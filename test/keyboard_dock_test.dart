@@ -9,19 +9,28 @@ void main() {
     viewPadding: EdgeInsets.only(bottom: 24),
   );
 
-  test('Keyboard hidden: only one safe-area inset and a 4px gap', () {
+  test('Keyboard hidden: flush to visible bottom, even with nav inset', () {
     expect(
       KeyboardDock.bottomOffset(hidden,
         availableHeight: 700, unobscuredHeight: 700),
-      28,
+      0,
     );
+  });
+
+  test('Hidden keyboard ignores even large gesture navigation safe area', () {
+    final gesture = hidden.copyWith(
+      viewPadding: const EdgeInsets.only(bottom: 68),
+      padding: const EdgeInsets.only(bottom: 68),
+    );
+    expect(KeyboardDock.bottomOffset(
+      gesture, availableHeight: 700, unobscuredHeight: 700), 0);
   });
 
   test('Keyboard visible, unresized viewport: move above keyboard once', () {
     expect(
       KeyboardDock.bottomOffset(withKeyboard,
         availableHeight: 700, unobscuredHeight: 700),
-      308,
+      300,
     );
   });
 
@@ -29,7 +38,7 @@ void main() {
     expect(
       KeyboardDock.bottomOffset(withKeyboard,
         availableHeight: 400, unobscuredHeight: 700),
-      8,
+      0,
     );
   });
 
@@ -37,7 +46,7 @@ void main() {
     expect(
       KeyboardDock.bottomOffset(withKeyboard,
         availableHeight: 500, unobscuredHeight: 700),
-      108,
+      100,
     );
   });
 
@@ -97,14 +106,14 @@ void main() {
     }
 
     final hiddenRect = await dockRect(viewport: 700, inset: 0);
-    expect(hiddenRect.bottom, closeTo(672, 1)); // nav safe area + 4
+    expect(hiddenRect.bottom, closeTo(700, 1)); // flush to body bottom
 
     final noResize = await dockRect(viewport: 700, inset: 300);
-    expect(noResize.bottom, closeTo(392, 1)); // keyboard top 400 - 8
+    expect(noResize.bottom, closeTo(400, 1)); // flush to keyboard top
     expect(noResize.top, greaterThan(0));
 
     final resized = await dockRect(viewport: 400, inset: 300);
-    expect(resized.bottom, closeTo(392, 1)); // no double subtraction
+    expect(resized.bottom, closeTo(400, 1)); // flush after Android resize
     expect(resized.top, greaterThanOrEqualTo(0));
     expect(resized.bottom, lessThanOrEqualTo(400));
 
