@@ -1,6 +1,8 @@
-name: Android APK preview
+name: Android Router v0.2 preview
 on:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
   workflow_dispatch:
 permissions:
@@ -20,6 +22,38 @@ jobs:
           channel: stable
           flutter-version: '3.35.7'
           cache: true
+      - name: Verify and apply v0.2 source patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f lib/src/import/searchevo_importer.dart ]]; then
+            echo 'Router v0.2 already materialized; skip patch.'
+            exit 0
+          fi
+          cat source/patches/router-v0.2.patch.xz.b64.part* | base64 --decode > /tmp/router-v0.2.patch.xz
+          echo "f8a8a3fda98c162089904e1acd990b318736504671d5db83a18e1b2b640f9471  /tmp/router-v0.2.patch.xz" | sha256sum --check
+          xz --decompress --stdout /tmp/router-v0.2.patch.xz > /tmp/router-v0.2-full.patch
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          text=Path('/tmp/router-v0.2-full.patch').read_text()
+          sections=re.split(r'(?=^--- (?:a/|/dev/null))',text,flags=re.M)
+          keep=[part for part in sections if part and not part.startswith('--- a/README.md')]
+          Path('/tmp/router-v0.2.patch').write_text(''.join(keep))
+          PY
+          git apply --check /tmp/router-v0.2.patch
+          git apply /tmp/router-v0.2.patch
+      - name: Apply nullable ZIP read compatibility fix
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('lib/src/import/searchevo_importer.dart')
+          s=p.read_text()
+          s=s.replace('return decodeInfoJson(utf8.decode(info.readBytes()));',
+            "final data=info.readBytes();\n    if(data==null)throw const FormatException('ZIP 中的 info.json 无法读取');\n    return decodeInfoJson(utf8.decode(data));")
+          p.write_text(s)
+          PY
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
       - name: Analyze
@@ -28,10 +62,22 @@ jobs:
         run: flutter test
       - name: Build installable debug APK
         run: flutter build apk --debug
+      - name: Persist v0.2 sources in Git
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add lib native test tools docs pubspec.yaml CHANGELOG.md
+          if ! git diff --cached --quiet; then
+            git commit -m "feat(router): materialize v0.2 SearchEvo migration source [skip ci]"
+            git push origin HEAD:main
+          fi
       - name: Store CI artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OmniFlow-Router-v0.1-debug-apk
+          name: OmniFlow-Router-v0.2-debug-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
       - name: Publish preview release
@@ -39,4 +85,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "router-v0.1-preview-${GITHUB_RUN_NUMBER}"             "build/app/outputs/flutter-apk/app-debug.apk#OmniFlow-Router-v0.1-debug.apk"             --target "${GITHUB_SHA}" --prerelease             --title "OmniFlow Router v0.1 Android Preview #${GITHUB_RUN_NUMBER}"             --notes "Unsigned-for-production debug APK for personal Android testing. Not yet verified on physical devices."
+          gh release create "router-v0.2-preview-${GITHUB_RUN_NUMBER}"             "build/app/outputs/flutter-apk/app-debug.apk#OmniFlow-Router-v0.2-debug.apk"             --target "$(git rev-parse HEAD)" --prerelease             --title "OmniFlow Router v0.2 Android Preview #${GITHUB_RUN_NUMBER}"             --notes "Unsigned-for-production debug APK for personal Android testing. Not yet verified on physical devices."
