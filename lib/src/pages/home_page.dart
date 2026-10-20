@@ -1,12 +1,15 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/route_rule.dart';
 import '../services/android_router.dart';
 import '../services/route_engine.dart';
 import '../services/route_repository.dart';
+import '../services/local_search.dart';
 import '../widgets/rule_icon.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/keyboard_dock.dart';
+import '../widgets/local_results_panel.dart';
 import '../widgets/search_source_tile.dart';
 import 'accessibility_settings_page.dart';
 import 'browser_page.dart';
@@ -23,6 +26,12 @@ class _HomePageState extends State<HomePage> {
   final _engine=const RouteEngine();
   final _repository=RouteRepository();
   final _router=AndroidRouter();
+  final _localSearch=const LocalSearchService();
+  LocalSearchResponse? _localResponse;
+  String? _localError;
+  bool _localBusy=false;
+  Timer? _debounce;
+  int _localGeneration=0;
   List<RouteRule> _rules=[];
   String? _selectedId;
   String? _loadError;
@@ -32,7 +41,12 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() { super.initState(); _load(); }
   @override
-  void dispose() { _controller.dispose(); super.dispose(); }
+  void dispose() {
+    _debounce?.cancel();
+    _localGeneration++;
+    _controller.dispose();
+    super.dispose();
+  }
 
   Future<void> _load() async {
     try {
@@ -50,6 +64,85 @@ class _HomePageState extends State<HomePage> {
     return null;
   }
 
+  RouteRule? get _visibleRule {
+    final text = _controller.text.trimLeft();
+    final match = RegExp(r'^([a-zA-Z0-9_-]{1,20})\\s+\\S')
+        .firstMatch(text);
+    if (match != null) {
+      final prefix = match.group(1)!.toLowerCase();
+      for (final rule in _rules) {
+        if (rule.enabled && rule.alias.isNotEmpty &&
+            rule.alias.toLowerCase() == prefix) return rule;
+      }
+    }
+    return _selected;
+  }
+
+  void _onQueryChanged(String _) {
+    setState(() {});
+    _debounce?.cancel();
+    final serial = ++_localGeneration;
+    final query = _controller.text.trim();
+    if (query.isEmpty) {
+      setState(() {
+        _localBusy = false;
+        _localResponse = null;
+        _localError = null;
+      });
+      return;
+    }
+    setState(() {
+      _localBusy = true;
+      _localError = null;
+    });
+    _debounce = Timer(const Duration(milliseconds: 220), () {
+      _searchDevice(query, serial);
+    });
+  }
+
+  Future<void> _searchDevice(String query, int serial) async {
+    try {
+      final response = await _localSearch.search(query);
+      if (!mounted || serial != _localGeneration) return;
+      setState(() {
+        _localResponse = response;
+        _localBusy = false;
+        _localError = null;
+      });
+    } catch (error) {
+      if (!mounted || serial != _localGeneration) return;
+      setState(() {
+        _localBusy = false;
+        _localResponse = null;
+        _localError = error.toString();
+      });
+    }
+  }
+
+  Future<void> _requestLocalPermission(LocalItemKind kind) async {
+    try {
+      final granted = await _localSearch.requestPermission(kind);
+      if (!mounted) return;
+      if (!granted) {
+        _showMessage('尚未获得${kind == LocalItemKind.contact ? '联系人' : '日历'}访问授权');
+        return;
+      }
+      _onQueryChanged(_controller.text);
+    } on PlatformException catch (e) {
+      if (mounted) _showMessage('授权失败：${e.message ?? e.code}');
+    }
+  }
+
+  Future<void> _openLocalResult(LocalSearchItem result) async {
+    try {
+      await _localSearch.open(result);
+    } on PlatformException catch (e) {
+      if (mounted) _showMessage('无法打开：${e.message ?? e.code}');
+    } catch (e) {
+      if (mounted) _showMessage('无法打开：$e');
+    }
+  }
+
   Future<void> _execute(RouteRule chosen,{bool honorAliases=false}) async {
     if(_busy)return;
     ResolvedRoute resolved;
@@ -59,7 +152,14 @@ class _HomePageState extends State<HomePage> {
       _showMessage(e.message);
       return;
     }
-    setState(()=>_busy=true);
+    // A typed alias (e.g. "g matrix") changes the active source icon even
+    // after navigation, but a quick-source tile never changes the selection.
+    setState(() {
+      _busy=true;
+      if (honorAliases && resolved.rule.id != _selectedId) {
+        _selectedId = resolved.rule.id;
+      }
+    });
     try {
       if(resolved.rule.actionType==RouteActionType.activity){
         await _router.openActivity(resolved.rule.packageName!,resolved.rule.targetClass!);
@@ -80,59 +180,6 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> _chooseSource() async {
-    final enabled = _rules.where((r) => r.enabled).toList();
-    if (enabled.isEmpty) {
-      _showMessage('没有已启用的搜索来源，请先到规则管理中启用。');
-      return;
-    }
-    final choice = await showModalBottomSheet<RouteRule>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: SizedBox(
-          height: MediaQuery.sizeOf(ctx).height * 0.62,
-          child: Column(children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 12, 8),
-              child: Row(children: [
-                Text('选择搜索来源', style: Theme.of(ctx).textTheme.titleLarge),
-                const Spacer(),
-                IconButton(
-                  tooltip: '关闭',
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  icon: const Icon(Icons.close),
-                ),
-              ]),
-            ),
-            Expanded(child: ListView.builder(
-              itemCount: enabled.length,
-              itemBuilder: (ctx, i) {
-                final rule = enabled[i];
-                return ListTile(
-                  leading: Icon(iconForKey(rule.iconKey)),
-                  title: Text(rule.name),
-                  subtitle: Text(rule.mode == OpenMode.specifiedApp
-                    ? '指定 App · ${rule.packageName ?? ''}'
-                    : rule.mode == OpenMode.internalBrowser
-                      ? 'OmniFlow 内置浏览器' : '使用系统默认应用',
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
-                  trailing: rule.id == _selectedId
-                    ? const Icon(Icons.check_circle_outline) : null,
-                  onTap: () => Navigator.of(ctx).pop(rule),
-                );
-              },
-            )),
-          ]),
-        ),
-      ),
-    );
-    if (choice != null && mounted) {
-      setState(() => _selectedId = choice.id);
-    }
-  }
-
   Future<void> _pasteFromClipboard() async {
     try {
       final clipboard = await Clipboard.getData('text/plain');
@@ -145,7 +192,7 @@ class _HomePageState extends State<HomePage> {
         text: text,
         selection: TextSelection.collapsed(offset: text.length),
       );
-      if (mounted) setState(() {});
+      if (mounted) _onQueryChanged(text);
     } on PlatformException catch (error) {
       _showMessage('无法读取剪贴板：${error.message ?? error.code}');
     }
@@ -230,200 +277,172 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final enabled = _rules.where((r) => r.enabled).toList();
-    final selected = _selected;
+    final selected = _visibleRule;
     final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
 
     return Scaffold(
-      // The window background is translucent on Android. Prevent opaque Flutter
-      // Scaffold paint from hiding the underlying app/launcher.
       backgroundColor: Colors.transparent,
       resizeToAvoidBottomInset: false,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        title: const Text('OmniFlow'),
-        actions: [
-          IconButton(
-            tooltip: '管理搜索来源',
-            onPressed: _rules.isEmpty ? null : _manage,
-            icon: const Icon(Icons.tune),
-          ),
-          PopupMenuButton<String>(
-            tooltip: '更多设置',
-            onSelected: (value) {
-              switch (value) {
-                case 'accessibility':
-                  Navigator.of(context).push(MaterialPageRoute<void>(
-                    builder: (_) => const AccessibilitySettingsPage()));
-                  break;
-                case 'manage': _manage(); break;
-                case 'export': _exportRules(); break;
-                case 'import': _importRules(); break;
-                case 'reset': _resetDefaults(); break;
-              }
-            },
-            itemBuilder: (ctx) => const [
-              PopupMenuItem(value: 'manage', child: Text('管理搜索来源')),
-              PopupMenuItem(value: 'accessibility', child: Text('无障碍授权设置')),
-              PopupMenuDivider(),
-              PopupMenuItem(value: 'export', child: Text('复制规则 JSON')),
-              PopupMenuItem(value: 'import', child: Text('导入规则 JSON')),
-              PopupMenuItem(value: 'reset', child: Text('恢复样例规则')),
-            ],
-          ),
-        ],
-      ),
-      body: _loadError != null
+      body: SafeArea(
+        bottom: false,
+        child: _loadError != null
           ? Center(child: GlassSurface(
               padding: const EdgeInsets.all(20),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 const Icon(Icons.error_outline, size: 42),
                 const SizedBox(height: 12),
-                Text('读取本地规则失败：$_loadError', textAlign: TextAlign.center),
+                Text('读取本地规则失败：$_loadError',
+                    textAlign: TextAlign.center),
                 const SizedBox(height: 12),
-                const Text('为保护现有配置，不会自动覆盖错误数据。'),
+                const Text('不会自动覆盖有问题的规则文件。'),
                 OutlinedButton(onPressed: _resetDefaults,
                     child: const Text('确认重置为样例规则')),
               ]),
             ))
           : _rules.isEmpty
-              ? const Center(child: CircularProgressIndicator())
-              : LayoutBuilder(builder: (context, constraints) {
-                  // Android translucent activities can report keyboard insets
-                  // with or without first shrinking their viewport.
-                  if (!keyboardVisible && constraints.hasBoundedHeight) {
-                    _unobscuredBodyHeight = constraints.maxHeight;
-                  }
-                  return DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: scheme.surface.withValues(alpha: 0.08),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-                      // Use vertical flow rather than stacked absolute offsets:
-                      // the source dock MUST NOT render over the input field.
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          GlassSurface(
-                            radius: 22,
-                            blur: 18,
-                            child: SizedBox(
-                              height: 64,
-                              child: Row(children: [
-                                IconButton(
-                                  tooltip: selected == null ? '选择搜索来源'
-                                      : '搜索来源：${selected.name}',
-                                  onPressed: enabled.isEmpty ? null : _chooseSource,
-                                  icon: Icon(
-                                    selected == null ? Icons.search
-                                        : iconForKey(selected.iconKey),
-                                    color: scheme.primary,
-                                  ),
-                                ),
-                                Container(height: 26, width: 1,
-                                    color: scheme.outlineVariant),
-                                const SizedBox(width: 10),
-                                Expanded(child: TextField(
-                                  controller: _controller,
-                                  autofocus: false,
-                                  maxLines: 1,
-                                  onChanged: (_) => setState(() {}),
-                                  decoration: const InputDecoration(
-                                    border: InputBorder.none,
-                                    isDense: true,
-                                    hintText: '搜索关键词、网址或命令',
-                                  ),
-                                  textInputAction: TextInputAction.search,
-                                  onSubmitted: (_) {
-                                    if (!_busy && selected != null) {
-                                      _execute(selected, honorAliases: true);
-                                    }
-                                  },
-                                )),
-                                IconButton(
-                                  tooltip: '粘贴剪贴板文本',
-                                  onPressed: _pasteFromClipboard,
-                                  icon: const Icon(Icons.content_paste_outlined),
-                                ),
-                                if (_controller.text.isNotEmpty)
-                                  IconButton(
-                                    tooltip: '清空输入',
-                                    onPressed: () {
-                                      _controller.clear();
-                                      setState(() {});
-                                    },
-                                    icon: const Icon(Icons.close, size: 20),
-                                  ),
-                                IconButton.filledTonal(
-                                  tooltip: '使用当前来源搜索',
-                                  onPressed: _busy || selected == null
-                                      ? null : () => _execute(selected, honorAliases: true),
-                                  icon: const Icon(Icons.arrow_forward, size: 22),
-                                ),
-                                const SizedBox(width: 6),
-                              ]),
+            ? const Center(child: CircularProgressIndicator())
+            : LayoutBuilder(builder: (context, constraints) {
+                if (!keyboardVisible && constraints.hasBoundedHeight) {
+                  _unobscuredBodyHeight = constraints.maxHeight;
+                }
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      GlassSurface(
+                        radius: 22,
+                        blur: 18,
+                        child: SizedBox(
+                          height: 62,
+                          child: Row(children: [
+                            IconButton(
+                              tooltip: selected == null ? '管理搜索来源'
+                                : '当前来源：${selected.name}，点击管理',
+                              onPressed: _manage,
+                              icon: Icon(selected == null ? Icons.search
+                                : iconForKey(selected.iconKey),
+                                color: scheme.primary),
                             ),
-                          ),
-                          const Expanded(child: SizedBox.shrink()),
-                          KeyboardDock(
-                            availableHeight: constraints.maxHeight,
-                            unobscuredHeight: _unobscuredBodyHeight,
-                            reservedTopHeight: 88,
-                            dockHeight: 84,
-                            child: GlassSurface(
-                              radius: 24,
-                              blur: 18,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7, vertical: 8),
-                              child: SizedBox(
-                                height: 68,
-                                child: Row(children: [
-                                  if (enabled.isEmpty)
-                                    const Expanded(child: Padding(
-                                      padding: EdgeInsets.symmetric(horizontal: 12),
-                                      child: Text('暂无启用的快捷搜索来源'),
-                                    ))
-                                  else
-                                    Expanded(child: ListView.separated(
-                                      scrollDirection: Axis.horizontal,
-                                      itemCount: enabled.length,
-                                      separatorBuilder: (_, __) =>
-                                          const SizedBox(width: 7),
-                                      itemBuilder: (ctx, i) {
-                                        final rule = enabled[i];
-                                        return SearchSourceTile(
-                                          key: ValueKey(rule.id),
-                                          rule: rule,
-                                          compact: true,
-                                          selected: rule.id == selected?.id,
-                                          disabled: _busy,
-                                          onTap: () {
-                                            setState(() => _selectedId = rule.id);
-                                            _execute(rule);
-                                          },
-                                          onLongPress: _manage,
-                                        );
-                                      },
-                                    )),
-                                  const SizedBox(width: 4),
-                                  Container(height: 35, width: 1,
-                                      color: scheme.outlineVariant),
-                                  IconButton(
-                                    tooltip: '全部来源',
-                                    onPressed: _chooseSource,
-                                    icon: const Icon(Icons.apps_rounded),
-                                  ),
-                                ]),
+                            Container(height: 24, width: 1,
+                                color: scheme.outlineVariant),
+                            const SizedBox(width: 8),
+                            Expanded(child: TextField(
+                              controller: _controller,
+                              autofocus: false,
+                              maxLines: 1,
+                              onChanged: _onQueryChanged,
+                              decoration: const InputDecoration(
+                                border: InputBorder.none,
+                                isDense: true,
+                                hintText: '搜索应用、联系人、日历或输入关键词',
                               ),
+                              textInputAction: TextInputAction.search,
+                              onSubmitted: (_) {
+                                if (!_busy && selected != null) {
+                                  _execute(selected, honorAliases: true);
+                                }
+                              },
+                            )),
+                            if (_controller.text.isNotEmpty)
+                              IconButton(
+                                tooltip: '清空',
+                                onPressed: () {
+                                  _controller.clear();
+                                  _onQueryChanged('');
+                                },
+                                icon: const Icon(Icons.close, size: 20),
+                              )
+                            else
+                              IconButton(
+                                tooltip: '粘贴',
+                                onPressed: _pasteFromClipboard,
+                                icon: const Icon(Icons.content_paste_outlined, size: 21),
+                              ),
+                            PopupMenuButton<String>(
+                              tooltip: '设置与来源管理',
+                              icon: const Icon(Icons.settings_outlined),
+                              onSelected: (value) {
+                                switch (value) {
+                                  case 'manage': _manage(); break;
+                                  case 'contacts': _requestLocalPermission(LocalItemKind.contact); break;
+                                  case 'calendar': _requestLocalPermission(LocalItemKind.calendar); break;
+                                  case 'accessibility':
+                                    Navigator.of(context).push(MaterialPageRoute<void>(
+                                      builder: (_) => const AccessibilitySettingsPage()));
+                                    break;
+                                  case 'export': _exportRules(); break;
+                                  case 'import': _importRules(); break;
+                                  case 'reset': _resetDefaults(); break;
+                                }
+                              },
+                              itemBuilder: (_) => const [
+                                PopupMenuItem(value: 'manage', child: Text('搜索来源 · 编辑与排序')),
+                                PopupMenuDivider(),
+                                PopupMenuItem(value: 'contacts', child: Text('授权搜索联系人')),
+                                PopupMenuItem(value: 'calendar', child: Text('授权搜索日历')),
+                                PopupMenuItem(value: 'accessibility', child: Text('无障碍授权')),
+                                PopupMenuDivider(),
+                                PopupMenuItem(value: 'export', child: Text('复制规则 JSON')),
+                                PopupMenuItem(value: 'import', child: Text('导入规则 JSON')),
+                                PopupMenuItem(value: 'reset', child: Text('恢复样例规则')),
+                              ],
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 4),
+                          ]),
+                        ),
                       ),
-                    ),
-                  );
-                })
+                      const SizedBox(height: 8),
+                      Expanded(
+                        child: _controller.text.trim().isEmpty
+                          ? const SizedBox.shrink()
+                          : LocalResultsPanel(
+                              response: _localResponse,
+                              loading: _localBusy,
+                              error: _localError,
+                              onOpen: _openLocalResult,
+                              onRequest: _requestLocalPermission,
+                            ),
+                      ),
+                      KeyboardDock(
+                        availableHeight: constraints.maxHeight,
+                        unobscuredHeight: _unobscuredBodyHeight,
+                        reservedTopHeight: 82,
+                        dockHeight: 84,
+                        child: GlassSurface(
+                          radius: 24,
+                          blur: 18,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 8),
+                          child: SizedBox(
+                            height: 68,
+                            child: enabled.isEmpty
+                              ? const Center(child: Text('请在设置中启用搜索来源'))
+                              : ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: enabled.length,
+                                  separatorBuilder: (_, __) =>
+                                      const SizedBox(width: 7),
+                                  itemBuilder: (ctx, i) {
+                                    final rule = enabled[i];
+                                    return SearchSourceTile(
+                                      key: ValueKey(rule.id),
+                                      rule: rule,
+                                      compact: true,
+                                      disabled: _busy,
+                                      onTap: () => _execute(rule),
+                                      onLongPress: _manage,
+                                    );
+                                  },
+                                ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+      ),
     );
   }
 
