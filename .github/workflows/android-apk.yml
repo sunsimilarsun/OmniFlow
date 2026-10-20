@@ -43,6 +43,17 @@ jobs:
           PY
           git apply --check /tmp/router-v0.2.patch
           git apply /tmp/router-v0.2.patch
+      - name: Apply nullable ZIP read compatibility fix
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('lib/src/import/searchevo_importer.dart')
+          s=p.read_text()
+          s=s.replace('return decodeInfoJson(utf8.decode(info.readBytes()));',
+            "final data=info.readBytes();\n    if(data==null)throw const FormatException('ZIP 中的 info.json 无法读取');\n    return decodeInfoJson(utf8.decode(data));")
+          p.write_text(s)
+          PY
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
       - name: Analyze
