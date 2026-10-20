@@ -5,6 +5,7 @@ import '../services/android_router.dart';
 import '../services/route_engine.dart';
 import '../services/route_repository.dart';
 import '../widgets/rule_icon.dart';
+import 'accessibility_settings_page.dart';
 import 'browser_page.dart';
 import 'rule_manager_page.dart';
 
@@ -155,11 +156,13 @@ class _HomePageState extends State<HomePage> {
     return Scaffold(
       appBar:AppBar(title:const Text('OmniFlow · 路由'),actions:[
         PopupMenuButton<String>(onSelected:(value){switch(value){
+          case 'accessibility':Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const AccessibilitySettingsPage()));break;
           case 'manage':_manage();break;
           case 'export':_exportRules();break;
           case 'import':_importRules();break;
           case 'reset':_resetDefaults();break;
         }},itemBuilder:(ctx)=>const [
+          PopupMenuItem(value:'accessibility',child:Text('无障碍授权设置')),
           PopupMenuItem(value:'manage',child:Text('管理快捷键')),
           PopupMenuItem(value:'export',child:Text('复制规则 JSON')),
           PopupMenuItem(value:'import',child:Text('导入规则 JSON')),
@@ -225,7 +228,7 @@ class _HomePageState extends State<HomePage> {
             Text(_selected!.urlTemplate,style:Theme.of(context).textTheme.bodySmall,maxLines:2,overflow:TextOverflow.ellipsis),
           ]))),
         const Spacer(),
-        Text('v0.2：只按用户选定目标执行；若系统拒绝启动，直接显示错误，不会自动换应用。',
+        Text('v0.2.1：无障碍仅用于授权状态检查；搜索仍按指定目标执行，失败直接报错。',
           textAlign:TextAlign.center,style:Theme.of(context).textTheme.bodySmall),
         const SizedBox(height:10),
       ]))),
