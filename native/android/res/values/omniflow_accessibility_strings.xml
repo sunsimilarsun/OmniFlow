@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="omniflow_accessibility_label">OmniFlow 无障碍服务</string>
+  <string name="omniflow_accessibility_description">可选无障碍授权状态验证。本版本不读取屏幕、不记录事件、不点击、不滚动、不控制其他应用。</string>
+</resources>

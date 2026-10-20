@@ -9,8 +9,37 @@ class AndroidAppInfo {
   );
 }
 
+class AndroidAccessibilityStatus {
+  const AndroidAccessibilityStatus({required this.registered, required this.enabled});
+  final bool registered;
+  final bool enabled;
+
+  factory AndroidAccessibilityStatus.fromMap(Map<dynamic, dynamic> value) =>
+      AndroidAccessibilityStatus(
+        registered: value['registered'] == true,
+        enabled: value['enabled'] == true,
+      );
+}
+
 class AndroidRouter {
   static const MethodChannel _channel = MethodChannel('dev.omniflow/router');
+
+  Future<AndroidAccessibilityStatus> getAccessibilityServiceStatus() async {
+    final result = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+      'getAccessibilityServiceStatus',
+    );
+    if (result == null) {
+      throw PlatformException(
+        code: 'ACCESSIBILITY_STATUS_FAILED',
+        message: 'Android 未返回无障碍服务状态',
+      );
+    }
+    return AndroidAccessibilityStatus.fromMap(result);
+  }
+
+  Future<void> openAccessibilitySettings() async {
+    await _channel.invokeMethod<void>('openAccessibilitySettings');
+  }
 
   Future<List<AndroidAppInfo>> getLaunchableApps() async {
     final apps = await _channel.invokeMethod<List<dynamic>>('getLaunchableApps');

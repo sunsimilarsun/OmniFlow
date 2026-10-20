@@ -1,5 +1,11 @@
 package dev.omniflow.omniflow
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.ComponentName
+import android.content.Context
+import android.view.accessibility.AccessibilityManager
+import android.provider.Settings
+import android.content.pm.PackageManager.NameNotFoundException
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,6 +24,39 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "getAccessibilityServiceStatus" -> try {
+                        val target = ComponentName(this, OmniFlowAccessibilityService::class.java)
+                        val registered = try {
+                            if (Build.VERSION.SDK_INT >= 33) {
+                                packageManager.getServiceInfo(target,
+                                    PackageManager.ComponentInfoFlags.of(0L))
+                            } else {
+                                @Suppress("DEPRECATION")
+                                packageManager.getServiceInfo(target, 0)
+                            }
+                            true
+                        } catch (e: NameNotFoundException) { false }
+                        val manager = getSystemService(Context.ACCESSIBILITY_SERVICE)
+                            as AccessibilityManager
+                        val enabled = registered &&
+                            manager.getEnabledAccessibilityServiceList(
+                                AccessibilityServiceInfo.FEEDBACK_ALL_MASK).any { info ->
+                                    val si = info.resolveInfo?.serviceInfo
+                                    si != null && si.packageName == packageName &&
+                                        si.name == target.className
+                                }
+                        result.success(mapOf("registered" to registered, "enabled" to enabled))
+                    } catch (e: Exception) {
+                        result.error("ACCESSIBILITY_STATUS_FAILED",
+                            e.message ?: "无法检查无障碍服务状态", null)
+                    }
+                    "openAccessibilitySettings" -> try {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("SETTINGS_FAILED",
+                            e.message ?: "无法打开无障碍设置", null)
+                    }
                     "getLaunchableApps" -> try {
                         result.success(listLaunchableApps())
                     } catch (e: Exception) {

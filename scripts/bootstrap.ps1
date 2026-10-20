@@ -1,31 +1,42 @@
-# Windows PowerShell: generates the Flutter Android host with the user's installed SDK.
+# Windows PowerShell: generate/sync native Android host and optional AccessibilityService.
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) {
   throw '未找到 flutter。请先安装 Flutter SDK，并将 flutter/bin 加入 PATH。'
 }
-if (Test-Path (Join-Path $project 'android')) {
-  Write-Host 'android/ 已存在：不覆盖原有原生工程。请直接运行 flutter pub get。'
-  exit 0
+$android = Join-Path $project 'android'
+if (-not (Test-Path $android)) {
+  $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('omniflow_' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $tmp | Out-Null
+  try {
+    $staging = Join-Path $tmp 'omniflow'
+    & flutter create --no-pub --platforms=android --org dev.omniflow --project-name omniflow $staging
+    if ($LASTEXITCODE -ne 0) { throw 'flutter create 执行失败' }
+    Copy-Item -Path (Join-Path $staging 'android') -Destination $android -Recurse
+    if (Test-Path (Join-Path $staging '.metadata')) {
+      Copy-Item (Join-Path $staging '.metadata') (Join-Path $project '.metadata')
+    }
+  } finally { if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force } }
 }
-$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('omniflow_' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $tmp | Out-Null
-try {
-  $staging = Join-Path $tmp 'omniflow'
-  & flutter create --no-pub --platforms=android --org dev.omniflow --project-name omniflow $staging
-  if ($LASTEXITCODE -ne 0) { throw 'flutter create 执行失败' }
-  Copy-Item -Path (Join-Path $staging 'android') -Destination (Join-Path $project 'android') -Recurse
-  if (Test-Path (Join-Path $staging '.metadata')) {
-    Copy-Item (Join-Path $staging '.metadata') (Join-Path $project '.metadata')
-  }
-  $src = Join-Path $project 'native/android/MainActivity.kt'
-  $dest = Join-Path $project 'android/app/src/main/kotlin/dev/omniflow/omniflow/MainActivity.kt'
-  New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
-  Copy-Item $src $dest -Force
-  $manifest = Join-Path $project 'android/app/src/main/AndroidManifest.xml'
-  $raw = Get-Content -Path $manifest -Raw -Encoding UTF8
-  $add = @'
-    <uses-permission android:name="android.permission.INTERNET" />
+$main = Join-Path $android 'app/src/main'
+$kotlin = Join-Path $main 'kotlin/dev/omniflow/omniflow'
+$xml = Join-Path $main 'res/xml'
+$values = Join-Path $main 'res/values'
+foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
+Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/OmniFlowAccessibilityService.kt') (Join-Path $kotlin 'OmniFlowAccessibilityService.kt') -Force
+Copy-Item (Join-Path $project 'native/android/res/xml/omniflow_accessibility_service.xml') (Join-Path $xml 'omniflow_accessibility_service.xml') -Force
+Copy-Item (Join-Path $project 'native/android/res/values/omniflow_accessibility_strings.xml') (Join-Path $values 'omniflow_accessibility_strings.xml') -Force
+$manifest = Join-Path $main 'AndroidManifest.xml'
+$raw = Get-Content -Path $manifest -Raw -Encoding UTF8
+if (-not $raw.Contains('<application') -or -not $raw.Contains('</application>')) {
+  throw 'AndroidManifest application 元素缺失'
+}
+if (-not $raw.Contains('android.permission.INTERNET')) {
+  $raw = $raw.Replace('<application', '    <uses-permission android:name="android.permission.INTERNET" />' + "`r`n    <application")
+}
+if (-not $raw.Substring(0,$raw.IndexOf('<application')).Contains('android.intent.category.LAUNCHER')) {
+  $queries = @'
     <queries>
       <intent>
         <action android:name="android.intent.action.MAIN" />
@@ -33,15 +44,29 @@ try {
       </intent>
     </queries>
 '@
-  if (-not $raw.Contains('<application')) { throw '无法在 AndroidManifest 中定位 application 元素' }
-  $raw = $raw.Replace('<application', "$add`r`n    <application")
-  [System.IO.File]::WriteAllText($manifest, $raw, [System.Text.UTF8Encoding]::new($false))
-  Push-Location $project
-  try {
-    & flutter pub get
-    if ($LASTEXITCODE -ne 0) { throw 'flutter pub get 执行失败，请检查网络或依赖版本' }
-    Write-Host '工程初始化完成：flutter run -d <Android设备ID>'
-  } finally { Pop-Location }
-} finally {
-  if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+  $raw = $raw.Replace('<application', "$queries`r`n    <application")
 }
+if (-not $raw.Contains('android:name=".OmniFlowAccessibilityService"')) {
+  $service = @'
+        <service
+            android:name=".OmniFlowAccessibilityService"
+            android:label="@string/omniflow_accessibility_label"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/omniflow_accessibility_service" />
+        </service>
+'@
+  $raw = $raw.Replace('</application>', "$service`r`n    </application>")
+}
+[System.IO.File]::WriteAllText($manifest, $raw, [System.Text.UTF8Encoding]::new($false))
+Push-Location $project
+try {
+  & flutter pub get
+  if ($LASTEXITCODE -ne 0) { throw 'flutter pub get 执行失败' }
+  Write-Host 'OmniFlow v0.2.1：Android 宿主及无障碍服务已同步。'
+} finally { Pop-Location }

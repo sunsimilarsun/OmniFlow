@@ -1,3 +1,10 @@
+## v0.2.1 (2026-10-20)
+
+- 新增使用系统保护绑定权限的 Android AccessibilityService，限制屏幕读取与手势能力。
+- 新增应用内设置入口、手动授权跳转、注册与启用状态显示。
+- 修改 Windows/Linux 原生工程初始化脚本，并增加 CI Manifest 配置检查。
+- 无障碍服务仅注册与检测：不实现界面自动化。
+
 # Changelog
 
 ## 0.2.0-alpha
