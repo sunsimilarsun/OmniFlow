@@ -10,7 +10,6 @@ void main() {
       child: SearchSourceTile(
         rule: defaultRules.first,
         onTap: () => taps++,
-        onLongPress: () {},
       ),
     ))));
     expect(find.text('Google'), findsOneWidget);
@@ -25,7 +24,6 @@ void main() {
         rule: defaultRules.first,
         disabled: true,
         onTap: () => taps++,
-        onLongPress: () {},
       ),
     ))));
     await tester.tap(find.text('Google'));
