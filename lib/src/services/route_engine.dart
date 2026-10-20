@@ -13,9 +13,10 @@ class RouteEngine {
   /// Detects a typed alias without launching. UI and execution use the same
   /// match rules, so "g math" immediately previews the Google source icon.
   RouteRule? aliasForInput(String input, Iterable<RouteRule> rules) {
-    final match = RegExp(r'^([a-zA-Z0-9_-]{1,20})\s+([\s\S]+)$').firstMatch(input.trim());
-    if (match == null) return null;
-    final alias = match.group(1)!.toLowerCase();
+    final trimmed = input.trim();
+    if (trimmed.isEmpty) return null;
+    final alias = trimmed.split(RegExp(r'\s+')).first.toLowerCase();
+    if (!RegExp(r'^[a-zA-Z0-9_-]{1,20}$').hasMatch(alias)) return null;
     for (final rule in rules) {
       if (rule.enabled && rule.alias.isNotEmpty &&
           rule.alias.toLowerCase() == alias) return rule;
