@@ -54,8 +54,11 @@ if 'android:name=".OmniFlowAccessibilityService"' not in raw:
 # Use a translucent NormalTheme for the search window.
 raw=raw.replace('android:resource="@style/NormalTheme"',
                 'android:resource="@style/OmniFlowGlassTheme"')
-assert '@style/OmniFlowGlassTheme' in raw, 'Flutter NormalTheme metadata not found'
+raw=raw.replace('android:theme="@style/LaunchTheme"',
+                'android:theme="@style/OmniFlowGlassLaunchTheme"')
+assert 'android:resource="@style/OmniFlowGlassTheme"' in raw, 'Flutter NormalTheme metadata not found'
+assert 'android:theme="@style/OmniFlowGlassLaunchTheme"' in raw, 'translucent Activity launch theme not found'
 manifest.write_text(raw,encoding='utf-8')
 PYS
 (cd "$root" && flutter pub get)
-echo 'OmniFlow v0.2.3：原生宿主、透明窗口和无障碍服务已同步。'
+echo 'OmniFlow v0.2.6：透明启动主题、输入法布局和无障碍服务已同步。'
