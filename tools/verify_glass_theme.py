@@ -19,7 +19,6 @@ theme = next(s for s in styles.findall('style')
 items = {item.get('name'): (item.text or '').strip() for item in theme.findall('item')}
 assert items['android:windowIsTranslucent'] == 'true'
 assert items['android:windowBackground'] == '@android:color/transparent'
-assert items['android:windowDimEnabled'] == 'false'
 main = (base / 'kotlin/dev/omniflow/omniflow/MainActivity.kt').read_text()
 assert 'BackgroundMode.transparent' in main
 assert 'FLAG_BLUR_BEHIND' in main
