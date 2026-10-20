@@ -6,6 +6,9 @@ import android.content.Context
 import android.view.accessibility.AccessibilityManager
 import android.provider.Settings
 import android.content.pm.PackageManager.NameNotFoundException
+import android.os.Bundle
+import android.view.WindowManager
+import io.flutter.embedding.android.FlutterActivityLaunchConfigs
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -16,6 +19,22 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    // Flutter must use a translucent render surface for a transparent home.
+    override fun getBackgroundMode(): FlutterActivityLaunchConfigs.BackgroundMode =
+        FlutterActivityLaunchConfigs.BackgroundMode.transparent
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // System blur-behind is optional and supported on Android 12+.
+        // When disabled by ROM or power saving, the UI keeps its acrylic tint.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            val params = window.attributes
+            params.blurBehindRadius = 26
+            window.attributes = params
+        }
+    }
+
     private val channelName = "dev.omniflow/router"
     private val prohibited = setOf("javascript", "file", "data", "content", "intent", "shell")
 

@@ -1,4 +1,4 @@
-name: Android Router v0.2.2 UI preview
+name: Android Router v0.2.3 Glass UI preview
 on:
   push:
     branches: [main]
@@ -58,6 +58,8 @@ jobs:
         run: bash scripts/bootstrap.sh
       - name: Verify minimal accessibility registration
         run: python3 tools/verify_accessibility.py
+      - name: Verify transparent window and blur integration
+        run: python3 tools/verify_glass_theme.py
       - name: Analyze
         run: flutter analyze --no-fatal-infos
       - name: Unit tests
@@ -79,7 +81,7 @@ jobs:
       - name: Store CI artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OmniFlow-Router-v0.2.2-debug-apk
+          name: OmniFlow-Router-v0.2.3-debug-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
       - name: Publish preview release
@@ -87,4 +89,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "router-v0.2.2-preview-${GITHUB_RUN_NUMBER}"             "build/app/outputs/flutter-apk/app-debug.apk#OmniFlow-Router-v0.2.2-debug.apk"             --target "$(git rev-parse HEAD)" --prerelease             --title "OmniFlow Router v0.2.2 Android UI Preview #${GITHUB_RUN_NUMBER}"             --notes "Unsigned-for-production debug APK for personal Android testing. Not yet verified on physical devices."
+          gh release create "router-v0.2.3-preview-${GITHUB_RUN_NUMBER}"             "build/app/outputs/flutter-apk/app-debug.apk#OmniFlow-Router-v0.2.3-debug.apk"             --target "$(git rev-parse HEAD)" --prerelease             --title "OmniFlow Router v0.2.3 Frosted Search Preview #${GITHUB_RUN_NUMBER}"             --notes "Unsigned-for-production debug APK for personal Android testing. Not yet verified on physical devices."

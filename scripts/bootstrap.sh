@@ -17,6 +17,7 @@ cp "$root/native/android/MainActivity.kt" "$kotlin_dir/MainActivity.kt"
 cp "$root/native/android/OmniFlowAccessibilityService.kt" "$kotlin_dir/OmniFlowAccessibilityService.kt"
 cp "$root/native/android/res/xml/omniflow_accessibility_service.xml" "$main_dir/res/xml/"
 cp "$root/native/android/res/values/omniflow_accessibility_strings.xml" "$main_dir/res/values/"
+cp "$root/native/android/res/values/omniflow_glass_theme.xml" "$main_dir/res/values/"
 
 ROOT="$root" python3 - <<'PYS'
 import os
@@ -49,7 +50,12 @@ if 'android:name=".OmniFlowAccessibilityService"' not in raw:
         </service>
 '''
     raw=raw.replace('</application>',service+'    </application>',1)
+# Flutter swaps LaunchTheme to NormalTheme after initialization.
+# Use a translucent NormalTheme for the search window.
+raw=raw.replace('android:resource="@style/NormalTheme"',
+                'android:resource="@style/OmniFlowGlassTheme"')
+assert '@style/OmniFlowGlassTheme' in raw, 'Flutter NormalTheme metadata not found'
 manifest.write_text(raw,encoding='utf-8')
 PYS
 (cd "$root" && flutter pub get)
-echo 'OmniFlow v0.2.1：Android 宿主及无障碍服务已同步。'
+echo 'OmniFlow v0.2.3：原生宿主、透明窗口和无障碍服务已同步。'
