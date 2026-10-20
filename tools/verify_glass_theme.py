@@ -1,25 +1,36 @@
 #!/usr/bin/env python3
-"""Verify Android translucent home wiring after Flutter host bootstrap."""
+"""Verify translucency is configured at Activity creation, not only post-launch."""
 from pathlib import Path
 from xml.etree import ElementTree as ET
+
 root = Path(__file__).resolve().parents[1]
 base = root / 'android/app/src/main'
+android = '{http://schemas.android.com/apk/res/android}'
 manifest = ET.parse(base / 'AndroidManifest.xml').getroot()
-ns = '{http://schemas.android.com/apk/res/android}'
 app = manifest.find('application')
-assert app is not None, 'Android application missing'
-activity = next(a for a in app.findall('activity')
-    if a.get(ns+'name') == '.MainActivity')
-normal = [m.get(ns+'resource') for m in activity.findall('meta-data')
-    if m.get(ns+'name') == 'io.flutter.embedding.android.NormalTheme']
+assert app is not None
+activities = [node for node in app.findall('activity')
+    if node.get(android+'name') == '.MainActivity']
+assert len(activities) == 1, 'Missing MainActivity'
+activity = activities[0]
+assert activity.get(android+'theme') == '@style/OmniFlowGlassLaunchTheme', (
+    'Translucent theme must be the Activity START theme, not just NormalTheme')
+normal = [node.get(android+'resource') for node in activity.findall('meta-data')
+    if node.get(android+'name') == 'io.flutter.embedding.android.NormalTheme']
 assert normal == ['@style/OmniFlowGlassTheme'], normal
-styles = ET.parse(base / 'res/values/omniflow_glass_theme.xml').getroot()
-theme = next(s for s in styles.findall('style')
-    if s.get('name') == 'OmniFlowGlassTheme')
-items = {item.get('name'): (item.text or '').strip() for item in theme.findall('item')}
-assert items['android:windowIsTranslucent'] == 'true'
-assert items['android:windowBackground'] == '@android:color/transparent'
-main = (base / 'kotlin/dev/omniflow/omniflow/MainActivity.kt').read_text()
+
+styles = ET.parse(base/'res/values/omniflow_glass_theme.xml').getroot()
+for name in ('OmniFlowGlassLaunchTheme', 'OmniFlowGlassTheme'):
+    matches = [s for s in styles.findall('style') if s.get('name') == name]
+    assert len(matches) == 1, name
+    items = {node.get('name'): (node.text or '').strip()
+        for node in matches[0].findall('item')}
+    assert items.get('android:windowIsTranslucent') == 'true', name
+    assert items.get('android:windowBackground') == '@android:color/transparent', name
+
+main = (base/'kotlin/dev/omniflow/omniflow/MainActivity.kt').read_text()
 assert 'BackgroundMode.transparent' in main
-assert 'FLAG_BLUR_BEHIND' in main
-print('Android translucent window and optional blur wiring verified.')
+assert 'setBackgroundDrawableResource(android.R.color.transparent)' in main
+assert 'window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)' not in main, (
+    'Forced system blur may black out desktop wallpaper on some Android ROMs')
+print('Activity launch theme, Flutter transparency and IME-safe window wiring verified.')
