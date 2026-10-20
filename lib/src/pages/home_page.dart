@@ -64,19 +64,8 @@ class _HomePageState extends State<HomePage> {
     return null;
   }
 
-  RouteRule? get _visibleRule {
-    final text = _controller.text.trimLeft();
-    final match = RegExp(r'^([a-zA-Z0-9_-]{1,20})\s+\S')
-        .firstMatch(text);
-    if (match != null) {
-      final prefix = match.group(1)!.toLowerCase();
-      for (final rule in _rules) {
-        if (rule.enabled && rule.alias.isNotEmpty &&
-            rule.alias.toLowerCase() == prefix) return rule;
-      }
-    }
-    return _selected;
-  }
+  RouteRule? get _visibleRule =>
+      _engine.aliasForInput(_controller.text, _rules) ?? _selected;
 
   void _onQueryChanged(String _) {
     setState(() {});
