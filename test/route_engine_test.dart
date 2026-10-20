@@ -7,6 +7,7 @@ void main() {
   test('live alias preview selects Google but ignores unknown or disabled source', () {
     const engine = RouteEngine();
     expect(engine.aliasForInput('g 数学', defaultRules)?.name, 'Google');
+    expect(engine.aliasForInput('g', defaultRules)?.id, 'google');
     expect(engine.aliasForInput('G   mathematics', defaultRules)?.id, 'google');
     expect(engine.aliasForInput('unknown 数学', defaultRules), isNull);
     final disabled = defaultRules.map((e) =>
