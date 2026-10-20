@@ -15,7 +15,6 @@ class KeyboardDock extends StatelessWidget {
     this.dockHeight = 84,
     this.reservedTopHeight = 100,
     this.keyboardGap = 0,
-    this.duration = const Duration(milliseconds: 180),
   });
 
   final Widget child;
@@ -24,7 +23,6 @@ class KeyboardDock extends StatelessWidget {
   final double dockHeight;
   final double reservedTopHeight;
   final double keyboardGap;
-  final Duration duration;
 
   /// Remaining lift in a viewport that may have *already* been resized.
   /// The guard keeps enough room for the top search field and the shortcut bar.
@@ -59,9 +57,9 @@ class KeyboardDock extends StatelessWidget {
       reservedTopHeight: reservedTopHeight,
       keyboardGap: keyboardGap,
     );
-    return AnimatedPadding(
-      duration: duration,
-      curve: Curves.easeOutCubic,
+    // Do not animate the padding separately from an IME/window resize.
+    // A stale animation value can overflow the current (smaller) viewport.
+    return Padding(
       padding: EdgeInsets.only(bottom: inset),
       child: child,
     );
