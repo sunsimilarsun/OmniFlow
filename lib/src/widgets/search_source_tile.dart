@@ -9,7 +9,6 @@ class SearchSourceTile extends StatelessWidget {
     super.key,
     required this.rule,
     required this.onTap,
-    required this.onLongPress,
     this.disabled = false,
     this.compact = false,
   });
@@ -18,7 +17,6 @@ class SearchSourceTile extends StatelessWidget {
   final bool disabled;
   final bool compact;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -28,7 +26,6 @@ class SearchSourceTile extends StatelessWidget {
       height: compact ? 66 : 88,
       child: OutlinedButton(
         onPressed: disabled ? null : onTap,
-        onLongPress: disabled ? null : onLongPress,
         style: OutlinedButton.styleFrom(
           padding: EdgeInsets.symmetric(horizontal: 5, vertical: compact ? 4 : 6),
           backgroundColor: colors.surface.withValues(alpha: 0.66),
