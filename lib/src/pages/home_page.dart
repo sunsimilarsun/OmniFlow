@@ -290,32 +290,21 @@ class _HomePageState extends State<HomePage> {
           : _rules.isEmpty
               ? const Center(child: CircularProgressIndicator())
               : LayoutBuilder(builder: (context, constraints) {
-                  // Some translucent Android windows reduce the viewport while
-                  // still reporting the full IME inset. Keep an unobscured
-                  // baseline so the dock only applies the remaining movement.
+                  // Android translucent activities can report keyboard insets
+                  // with or without first shrinking their viewport.
                   if (!keyboardVisible && constraints.hasBoundedHeight) {
                     _unobscuredBodyHeight = constraints.maxHeight;
                   }
-                  return Stack(children: [
-                  // This tint never paints a fully opaque fullscreen background.
-                  Positioned.fill(child: IgnorePointer(child: DecoratedBox(
-                    decoration: BoxDecoration(gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        scheme.surface.withValues(alpha: 0.28),
-                        scheme.surface.withValues(alpha: 0.07),
-                        scheme.surface.withValues(alpha: 0.14),
-                      ],
-                    )),
-                  ))),
-                  SafeArea(
-                    bottom: false,
+                  return DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.surface.withValues(alpha: 0.08),
+                    ),
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                      // Use vertical flow rather than stacked absolute offsets:
+                      // the source dock MUST NOT render over the input field.
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
-                        mainAxisSize: MainAxisSize.min,
                         children: [
                           GlassSurface(
                             radius: 22,
@@ -325,11 +314,13 @@ class _HomePageState extends State<HomePage> {
                               child: Row(children: [
                                 IconButton(
                                   tooltip: selected == null ? '选择搜索来源'
-                                    : '搜索来源：${selected.name}',
+                                      : '搜索来源：${selected.name}',
                                   onPressed: enabled.isEmpty ? null : _chooseSource,
-                                  icon: Icon(selected == null ? Icons.search
-                                      : iconForKey(selected.iconKey),
-                                    color: scheme.primary),
+                                  icon: Icon(
+                                    selected == null ? Icons.search
+                                        : iconForKey(selected.iconKey),
+                                    color: scheme.primary,
+                                  ),
                                 ),
                                 Container(height: 26, width: 1,
                                     color: scheme.outlineVariant),
@@ -375,65 +366,64 @@ class _HomePageState extends State<HomePage> {
                               ]),
                             ),
                           ),
-
+                          const Expanded(child: SizedBox.shrink()),
+                          KeyboardDock(
+                            availableHeight: constraints.maxHeight,
+                            unobscuredHeight: _unobscuredBodyHeight,
+                            reservedTopHeight: 88,
+                            dockHeight: 84,
+                            child: GlassSurface(
+                              radius: 24,
+                              blur: 18,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 8),
+                              child: SizedBox(
+                                height: 68,
+                                child: Row(children: [
+                                  if (enabled.isEmpty)
+                                    const Expanded(child: Padding(
+                                      padding: EdgeInsets.symmetric(horizontal: 12),
+                                      child: Text('暂无启用的快捷搜索来源'),
+                                    ))
+                                  else
+                                    Expanded(child: ListView.separated(
+                                      scrollDirection: Axis.horizontal,
+                                      itemCount: enabled.length,
+                                      separatorBuilder: (_, __) =>
+                                          const SizedBox(width: 7),
+                                      itemBuilder: (ctx, i) {
+                                        final rule = enabled[i];
+                                        return SearchSourceTile(
+                                          key: ValueKey(rule.id),
+                                          rule: rule,
+                                          compact: true,
+                                          selected: rule.id == selected?.id,
+                                          disabled: _busy,
+                                          onTap: () {
+                                            setState(() => _selectedId = rule.id);
+                                            _execute(rule);
+                                          },
+                                          onLongPress: _manage,
+                                        );
+                                      },
+                                    )),
+                                  const SizedBox(width: 4),
+                                  Container(height: 35, width: 1,
+                                      color: scheme.outlineVariant),
+                                  IconButton(
+                                    tooltip: '全部来源',
+                                    onPressed: _chooseSource,
+                                    icon: const Icon(Icons.apps_rounded),
+                                  ),
+                                ]),
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                     ),
-                  ),
-                  // The floating strip is independent from main layout. Do not
-                  // place it inside a resizing Column or SafeArea bottom slot.
-                  KeyboardDock(
-                    availableHeight: constraints.maxHeight,
-                    unobscuredHeight: _unobscuredBodyHeight,
-                    child: GlassSurface(
-                      radius: 24,
-                      blur: 18,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7, vertical: 8),
-                      child: SizedBox(
-                        height: 68,
-                        child: Row(children: [
-                          if (enabled.isEmpty)
-                            const Expanded(child: Padding(
-                              padding: EdgeInsets.symmetric(horizontal: 12),
-                              child: Text('暂无启用的快捷搜索来源'),
-                            ))
-                          else
-                            Expanded(child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              itemCount: enabled.length,
-                              separatorBuilder: (_, __) =>
-                                  const SizedBox(width: 7),
-                              itemBuilder: (ctx, i) {
-                                final rule = enabled[i];
-                                return SearchSourceTile(
-                                  key: ValueKey(rule.id),
-                                  rule: rule,
-                                  compact: true,
-                                  selected: rule.id == selected?.id,
-                                  disabled: _busy,
-                                  onTap: () {
-                                    setState(() => _selectedId = rule.id);
-                                    _execute(rule);
-                                  },
-                                  onLongPress: _manage,
-                                );
-                              },
-                            )),
-                          const SizedBox(width: 4),
-                          Container(height: 35, width: 1,
-                              color: scheme.outlineVariant),
-                          IconButton(
-                            tooltip: '全部来源',
-                            onPressed: _chooseSource,
-                            icon: const Icon(Icons.apps_rounded),
-                          ),
-                        ]),
-                      ),
-                    ),
-                  ),
-                ]);
-              }),
+                  );
+                })
     );
   }
 
