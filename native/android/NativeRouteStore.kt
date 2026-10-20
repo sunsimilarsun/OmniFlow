@@ -124,7 +124,7 @@ internal object NativeRouteStore {
 }
 
 /** Minimal protobuf wire reader for AndroidX DataStore's Preferences.proto.
- * Only reads string_value (field 4); unknown fields are skipped.
+ * Only reads string (field 5); unknown fields are skipped.
  * This is a read-only transition adapter, not a general protobuf implementation.
  */
 internal object PreferenceProtoReader {
@@ -145,7 +145,7 @@ internal object PreferenceProtoReader {
                             val v = Wire(entry.fieldBytes())
                             while (v.remaining()) {
                                 val vt = v.tag()
-                                if (vt ushr 3 == 4 && vt and 7 == 2) {
+                                if (vt ushr 3 == 5 && vt and 7 == 2) {
                                     value = v.fieldBytes().toString(Charsets.UTF_8)
                                 } else v.skip(vt and 7)
                             }
