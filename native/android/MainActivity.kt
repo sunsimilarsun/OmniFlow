@@ -7,7 +7,6 @@ import android.view.accessibility.AccessibilityManager
 import android.provider.Settings
 import android.content.pm.PackageManager.NameNotFoundException
 import android.os.Bundle
-import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivityLaunchConfigs
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -24,15 +23,13 @@ class MainActivity : FlutterActivity() {
         FlutterActivityLaunchConfigs.BackgroundMode.transparent
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // An Activity created with an opaque launch theme can remain opaque
+        // even when Flutter's NormalTheme later becomes transparent.
+        // Explicitly keep the decor transparent before attaching Flutter.
+        window.setBackgroundDrawableResource(android.R.color.transparent)
         super.onCreate(savedInstanceState)
-        // System blur-behind is optional and supported on Android 12+.
-        // When disabled by ROM or power saving, the UI keeps its acrylic tint.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-            val params = window.attributes
-            params.blurBehindRadius = 26
-            window.attributes = params
-        }
+        // Do NOT force FLAG_BLUR_BEHIND: some ROMs render a black backdrop.
+        // Flutter's bounded glass surfaces remain translucent without it.
     }
 
     private val channelName = "dev.omniflow/router"
