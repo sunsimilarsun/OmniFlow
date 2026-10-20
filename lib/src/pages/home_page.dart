@@ -82,6 +82,7 @@ class _HomePageState extends State<HomePage> {
     }
     setState(() {
       _localBusy = true;
+      _localResponse = null;
       _localError = null;
     });
     _debounce = Timer(const Duration(milliseconds: 220), () {
@@ -134,6 +135,16 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _execute(RouteRule chosen,{bool honorAliases=false}) async {
     if(_busy)return;
+    // A standalone alias switches the source without attempting an empty web
+    // search. This keeps source changes single-step from the IME search key.
+    if (honorAliases && chosen.alias.isNotEmpty &&
+        _controller.text.trim().toLowerCase() == chosen.alias.toLowerCase()) {
+      setState(() => _selectedId = chosen.id);
+      _controller.clear();
+      _onQueryChanged('');
+      _showMessage('已切换到${chosen.name}');
+      return;
+    }
     ResolvedRoute resolved;
     try {
       resolved=_engine.resolve(_controller.text,chosen,_rules,honorAliases:honorAliases);
@@ -420,7 +431,6 @@ class _HomePageState extends State<HomePage> {
                                       compact: true,
                                       disabled: _busy,
                                       onTap: () => _execute(rule),
-                                      onLongPress: _manage,
                                     );
                                   },
                                 ),
