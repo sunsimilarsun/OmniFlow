@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Applied as Flutter NormalTheme after the launch splash. -->
+    <style name="OmniFlowGlassTheme" parent="@style/NormalTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowDimEnabled">false</item>
+    </style>
+</resources>
