@@ -1,3 +1,18 @@
+# OmniFlow Router v0.2.6 — 黑底与输入框遮挡修复
+
+依据 2026-10-20 真机对比截图，本次修复两个实质问题：
+
+1. **启动时真实透明**：原版只修改 Flutter NormalTheme，Android 在创建 Activity 时仍可能以不透明主题启动。Android Manifest 现将 **OmniFlowGlassLaunchTheme** 设为 Activity 的启动主题，同时保留 NormalTheme、透明 Flutter 渲染和透明 Decor 背景。为了防止部分 ROM 将背景模糊成纯黑色，移除强制的系统 `FLAG_BLUR_BEHIND`。跨应用背景可以透出；能否直接模糊桌面取决于 ROM。卡片本身保留磨砂半透明质感。
+2. **快捷栏不再遮住输入框**：移除 Stack/AnimatedPositioned 绝对定位，将输入框与快捷栏放进同一个 Column，之间使用 Expanded 留白；快捷栏用 AnimatedPadding 响应 IME，避免被移动到输入框上方。继续在窗口被系统缩小时扣除已处理的高度。键盘关闭时贴近 App 底边。
+
+**测试**：增加键盘出现前后、已缩小或未缩小的窗口、极端窗口高度下输入框不被快捷栏遮挡的测试，并在 Android 打包前核验 Manifest 的**启动主题**。
+
+**仍需真机复验**：窗口下层是否实际显示桌面/上一应用、不同厂商输入法顶部位置以及手势导航栏。Debug APK 成功编译只能证明安装包有效，无法替代真实设备 UI 验收。
+
+旧规则数据、SearchEvo 导入、指定 App 跳转和无障碍基础服务均未更改。
+
+---
+
 # OmniFlow Router v0.2.5：快捷菜单紧贴底部
 
 对 v0.2.4 进一步调整：**不再为快捷菜单额外预留系统导航栏安全区**。键盘关闭时快捷菜单在 Flutter 页面底部使用 `bottom: 0`；键盘开启时使用 `keyboardGap: 0`，保持紧贴键盘顶部，同时延续 Android 窗口缩放高度去重与防越界处理。
