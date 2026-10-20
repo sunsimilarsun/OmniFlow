@@ -1,22 +1,90 @@
-# OmniFlow
+# OmniFlow · Router v0.1 (Android)
 
-Android-first modular interaction hub. Initial deliverable: Router v0.1 — custom search shortcuts, search URL templates, explicit target Android apps, and launch errors without automatic fallback.
+> 状态：**开发原型源码，未完成 Flutter/Android 真机编译验收**（交付环境没有 Flutter SDK）。
+> 本包包含可供 Flutter SDK 生成 Android Host 后运行的应用源码、Kotlin 通道实现、初始化脚本、单元测试与 PRD。**不包含 APK，也不声称已构建成功。**
 
-## Source and CI
+## 已编写
 
-Flutter + Kotlin. See `lib/`, `native/android/`, `scripts/`, and `.github/workflows/android-apk.yml`.
+- 统一搜索框：HTTP(S) URL 直达、普通关键词、`g 数学` 这样的指令前缀。
+- 搜索框下方水平快捷键：点击直接执行当前关键词；按钮排序、编辑、删除、启停。
+- 单条规则：名称、图标、前缀、HTTP(S) URL 模板 `{query}`、打开方式。
+- Android 端三种打开方式：系统默认、**指定用户选择的 App 包名**、应用内简易 WebView。
+- 指定 App 通过 `ACTION_VIEW + Uri + setPackage()` 启动。无法启动**仅显示错误**，不会改用其他 App / 浏览器。
+- 从 Android 可见的 Launcher 应用列表手动选择目标 App（注意：不是全量包清单）。
+- 规则 JSON 剪贴板导入/导出、校验、覆盖确认；存储于 SharedPreferencesAsync。
+- 跨 Flutter / Android 的 `MethodChannel` 通道与最小单元测试。
 
-This is an **alpha test build**, not a tested production release. GitHub Actions compiles and tests the APK; on successful completion, a prerelease APK is attached to GitHub Releases.
+## Windows 使用步骤（需要自己安装 Flutter / Android SDK）
 
-## Local testing
+1. 解压并进入 `omniflow_router_v0_1` 目录。
+2. 确认 Android Studio、Android SDK、Flutter SDK 已安装，Android 手机允许 USB 调试。
+3. 在该目录执行 `flutter doctor -v`，解决 Android 环境问题。
+4. **第一次初始化**：PowerShell 执行：
 
-```bash
-bash scripts/bootstrap.sh
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1
+```
+
+5. 检查、运行：
+
+```powershell
 flutter analyze
 flutter test
+flutter devices
 flutter run
 ```
 
-## Privacy
+6. 构建 Debug APK（自行完成）：`flutter build apk --debug`。
 
-Search rules are stored locally. No AI or broad system permission is required for v0.1.
+> 第一次初始化脚本：用本机 Flutter SDK 生成 `android/` 工程，再覆盖本包的 Kotlin `MainActivity.kt`，修改 Android Manifest 中的 Internet 权限与应用查询声明，最后 `flutter pub get`。
+> 脚本检测到现有 `android/` 后不会覆盖它。若第一次初始化因网络中断在一半失败，请检查 `android/` 的实际状态后再决定是否清理重试。
+
+macOS/Linux 可运行 `bash scripts/bootstrap.sh`。项目当前只包含 Android 平台接入代码，其他平台后续添加。
+
+## 默认规则
+
+| 名称 | 前缀 | URL 模板 | 启动模式 |
+|---|---|---|---|
+| Google | `g` | `https://www.google.com/search?q={query}` | 系统默认 |
+| Bing | `bing` | `https://www.bing.com/search?q={query}` | 系统默认 |
+| B站 | `b` | `https://search.bilibili.com/all?keyword={query}` | 系统默认 |
+| 知乎 | `zh` | `https://www.zhihu.com/search?type=content&q={query}` | 系统默认 |
+
+**默认不绑定第三方包名**；用户自行修改规则，选择设备上可发现的 App。B站/知乎网页版 URL 在某些版本可能调整，以设备实际可访问情况为准。
+
+## 用户交互例子
+
+- 输入 `圆锥曲线` 点击“B站”：得到 B站搜索 URL，交给 B站快捷键设置的打开方式。
+- 输入 `zh 极限` 按键盘搜索/输入框箭头：走“知乎”前缀规则（即使当前选中 Google）。
+- 输入 `https://example.org/`：**跳过搜索模板**，但仍按当前所选规则的打开方式执行。
+- 规则设置为“指定 App”，选择 Chrome；如果 Chrome 不存在或不支持该 URL，按 Android 系统返回报错，不自动回退。
+- 点击“复制规则 JSON”，可以复制配置；“导入规则 JSON”会先校验，再要求确认覆盖。
+
+## 首版不做
+
+- 完整 Launcher、联系人、文件、日历、通知、Tasker、系统助理、无障碍自动化（只为后续保留扩展方向）。
+- Deep Link 的任意自定义 Intent Extras、指定 Activity、URL 预检和跨 App 自动回退。
+- 音视频嗅探、多标签页、完整浏览器配置、API 聊天及 Agent 动作授权。
+- 线上规则库、插件 JS、账号、同步服务、AI 自主操作。
+
+## 开发文档
+
+- [PRD 与范围](docs/PRD.md)
+- [架构与数据模型](docs/ARCHITECTURE.md)
+- [MethodChannel 接口](docs/API_SPEC.md)
+- [测试验收清单](docs/ACCEPTANCE.md)
+- [后续路线图](docs/ROADMAP.md)
+- [技术与版权说明](docs/SOURCES_AND_LICENSE.md)
+
+## 已完成验证与未完成验证
+
+**已进行：**生成源码、清点文件、通道协议一致性/危险权限/自动回退逻辑的静态结构检查。
+
+**未进行：**`flutter pub get`、`flutter analyze`、`flutter test`、Gradle 构建、Android 真机启动和 App Deep Link 实测。本运行环境没有 Flutter 或 Dart SDK。
+
+可自行执行 `python tools/static_check.py` 做基本文件与接口静态校验；它无法代替编译、自动化测试和真机验收。
+
+
+## GitHub Actions APK preview
+
+See [Android APK preview](.github/workflows/android-apk.yml). Every main-branch commit runs Flutter analysis, unit tests and builds an installable Android **debug** APK. If the job succeeds, its release step creates a GitHub prerelease with `OmniFlow-Router-v0.1-debug.apk`. This is not production-signed and has not been verified on a physical device.
