@@ -56,12 +56,15 @@ class _HomePageState extends State<HomePage> {
     }
     setState(()=>_busy=true);
     try {
-      if(resolved.rule.mode==OpenMode.internalBrowser){
+      if(resolved.rule.actionType==RouteActionType.activity){
+        await _router.openActivity(resolved.rule.packageName!,resolved.rule.targetClass!);
+      }else if(resolved.rule.mode==OpenMode.internalBrowser){
         if(mounted) await Navigator.of(context).push(MaterialPageRoute(
           builder:(_)=>BrowserPage(url:resolved.url)));
       }else{
         await _router.openUrl(resolved.url,
-          packageName: resolved.rule.mode==OpenMode.specifiedApp ? resolved.rule.packageName : null);
+          packageName: resolved.rule.mode==OpenMode.specifiedApp ? resolved.rule.packageName : null,
+          targetClass: resolved.rule.targetClass);
       }
     } on PlatformException catch(e) {
       if(mounted) await _showLaunchError(resolved,e.code,e.message);
@@ -207,7 +210,7 @@ class _HomePageState extends State<HomePage> {
               child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
                 Icon(iconForKey(rule.iconKey),size:26),const SizedBox(height:6),
                 Text(rule.name,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12)),
-                Text(rule.alias,style:Theme.of(context).textTheme.labelSmall),
+                Text(rule.alias.isEmpty?'':rule.alias,style:Theme.of(context).textTheme.labelSmall),
               ])));
           },
         )),
@@ -222,7 +225,7 @@ class _HomePageState extends State<HomePage> {
             Text(_selected!.urlTemplate,style:Theme.of(context).textTheme.bodySmall,maxLines:2,overflow:TextOverflow.ellipsis),
           ]))),
         const Spacer(),
-        Text('v0.1：只按用户选定目标执行；若系统拒绝启动，直接显示错误，不会自动换应用。',
+        Text('v0.2：只按用户选定目标执行；若系统拒绝启动，直接显示错误，不会自动换应用。',
           textAlign:TextAlign.center,style:Theme.of(context).textTheme.bodySmall),
         const SizedBox(height:10),
       ]))),

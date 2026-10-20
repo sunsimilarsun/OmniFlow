@@ -27,13 +27,40 @@ void main() {
   test('空关键词会报错', () {
     expect(()=>engine.resolve(' ',defaultRules[0],defaultRules),throwsFormatException);
   });
-  test('规则缺少占位符失败', () {
+  test('不含关键词占位符的静态 URL 允许使用', () {
     final bad=defaultRules[0].copyWith(urlTemplate:'https://example.org');
-    expect(RouteRule.validationError(bad),contains('{query}'));
+    expect(RouteRule.validationError(bad),isNull);
   });
   test('指定 App 没有包名失败', () {
     final bad=defaultRules[0].copyWith(mode:OpenMode.specifiedApp,clearPackage:true);
     expect(RouteRule.validationError(bad),isNotNull);
+  });
+  test('bilibili 等自定义 Scheme 可以生成查询 URL', () {
+    final rule=defaultRules[2].copyWith(urlTemplate:'bilibili://search?keyword={query}',
+      mode:OpenMode.specifiedApp,packageName:'com.bilibili.app.in');
+    expect(RouteRule.validationError(rule),isNull);
+    final result=engine.resolve('圆锥曲线',rule,[rule]);
+    expect(result.url,startsWith('bilibili://search?keyword='));
+  });
+  test('无别名的规则有效', () {
+    expect(RouteRule.validationError(defaultRules[0].copyWith(alias:'')),isNull);
+  });
+  test('Activity 不传递搜索词', () {
+    final rule=RouteRule(id:'activity',name:'微信搜索',alias:'',urlTemplate:'',
+      mode:OpenMode.specifiedApp, actionType:RouteActionType.activity,
+      packageName:'com.tencent.mm',targetClass:'com.tencent.mm.plugin.fts.ui.FTSMainUI');
+    expect(RouteRule.validationError(rule),isNull);
+    expect(engine.resolve('',rule,[rule]).url,'');
+  });
+  test('不安全的 Scheme 被拒绝', () {
+    expect(RouteRule.validationError(defaultRules[0].copyWith(urlTemplate:'javascript:alert(1)')),isNotNull);
+    expect(RouteRule.validationError(defaultRules[0].copyWith(urlTemplate:'intent://example')),isNotNull);
+  });
+  test('旧 schema v1 配置兼容', () {
+    final legacy='{"schemaVersion":1,"rules":[{"id":"old","name":"旧规则",'
+      '"alias":"g","urlTemplate":"https://example.org/?q={query}","mode":"system"}]}';
+    final rules=RouteRepository.decode(legacy);
+    expect(rules.single.actionType,RouteActionType.url);
   });
   test('JSON 配置往返', () {
     final text=RouteRepository.encode(defaultRules);
@@ -45,6 +72,6 @@ void main() {
     expect(()=>RouteRepository.validateAll([defaultRules[0],defaultRules[1].copyWith(alias:'G')]),throwsFormatException);
   });
   test('不支持的 Schema 被拒绝', () {
-    expect(()=>RouteRepository.decode('{"schemaVersion":2,"rules":[]}'),throwsFormatException);
+    expect(()=>RouteRepository.decode('{"schemaVersion":3,"rules":[]}'),throwsFormatException);
   });
 }

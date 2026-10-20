@@ -41,3 +41,16 @@ P1: 编辑/排序/删除/停用规则、JSON 导入导出、内置简易 WebView
 ## 5. 非本期事项
 
 Launcher / Widget / 无障碍 / 系统信息读取 / 媒体嗅探 / AI Chat / Agent Tool / WebDAV。后续扩展保留接口，但不让第一版依赖它们。
+
+
+## Router v0.2：SearchEvo 搜索备份迁移
+
+1. 在「管理搜索快捷方式」右上角点击「导入 SearchEvo ZIP」。
+2. 本地读取 ZIP 中 `info.json` 的 `search` 数组，仅迁移搜索配置；不迁移应用清单、联系人、快捷动作、Corner 设置或原始图标文件。
+3. `%s` / `%q` 转为 `{query}`；允许自定义 URI Scheme、空别名、指定 App 和显式 Activity。
+4. 导入前展示预览、重复项及风险提示；显式 Activity 和包含 `externUrl` 的条目默认不选中。原始 `externUrl` 暂不执行。
+5. 点击确认后合并到已有配置；原有规则不删除，不进行网络上传。
+6. 用户选择的目标启动失败直接报错；不执行自动改用其他 App 的回退逻辑。
+7. 对只有 Activity 的入口仅尝试打开对应页面，不谎称搜索词已传入。
+
+**暂不支持**：原备份图标迁移、Intent URI Extras、Shell、Tasker、415 条快捷动作，以及 AI 自主执行。

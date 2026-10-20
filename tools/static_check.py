@@ -4,7 +4,8 @@ from pathlib import Path
 import re
 root=Path(__file__).resolve().parent.parent
 required=[
- 'pubspec.yaml','lib/main.dart','lib/src/services/route_engine.dart',
+ 'pubspec.yaml','lib/main.dart','lib/src/import/searchevo_importer.dart',
+ 'lib/src/pages/searchevo_import_page.dart','lib/src/services/route_engine.dart',
  'lib/src/services/android_router.dart','lib/src/services/route_repository.dart',
  'native/android/MainActivity.kt','scripts/bootstrap.ps1','scripts/bootstrap.sh',
  'test/route_engine_test.dart','docs/PRD.md','docs/API_SPEC.md',

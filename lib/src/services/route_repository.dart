@@ -22,16 +22,16 @@ class RouteRepository {
   static String encode(List<RouteRule> rules) {
     validateAll(rules);
     return const JsonEncoder.withIndent('  ').convert({
-      'schemaVersion': 1,
+      'schemaVersion': 2,
       'rules': rules.map((r) => r.toJson()).toList(),
     });
   }
 
   static List<RouteRule> decode(String raw) {
-    if (raw.length > 262144) throw const FormatException('导入数据超过 256KB');
+    if (raw.length > 524288) throw const FormatException('导入数据超过 512KB');
     final data = jsonDecode(raw);
-    if (data is! Map || data['schemaVersion'] != 1 || data['rules'] is! List) {
-      throw const FormatException('不是受支持的路由配置（schemaVersion=1）');
+    if (data is! Map || ![1,2].contains(data['schemaVersion']) || data['rules'] is! List) {
+      throw const FormatException('只支持 OmniFlow schemaVersion=1/2');
     }
     final rules = <RouteRule>[];
     for (final entry in data['rules'] as List) {
@@ -44,14 +44,16 @@ class RouteRepository {
 
   static void validateAll(List<RouteRule> rules) {
     if (rules.isEmpty) throw const FormatException('至少保留一条规则');
-    if (rules.length > 100) throw const FormatException('最多支持 100 条规则');
+    if (rules.length > 200) throw const FormatException('最多支持 200 条搜索规则');
     final ids = <String>{};
     final aliases = <String>{};
     for (final rule in rules) {
       final error = RouteRule.validationError(rule);
       if (error != null) throw FormatException('${rule.name}：$error');
       if (!ids.add(rule.id)) throw const FormatException('规则 ID 重复');
-      if (!aliases.add(rule.alias.toLowerCase())) throw const FormatException('快捷前缀重复');
+      if (rule.alias.isNotEmpty && !aliases.add(rule.alias.toLowerCase())) {
+        throw const FormatException('非空快捷前缀重复');
+      }
     }
   }
 }

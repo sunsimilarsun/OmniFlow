@@ -3,6 +3,7 @@ import '../models/route_rule.dart';
 import '../services/route_repository.dart';
 import '../widgets/rule_icon.dart';
 import 'rule_editor_page.dart';
+import 'searchevo_import_page.dart';
 
 class RuleManagerPage extends StatefulWidget {
   const RuleManagerPage({super.key,required this.initialRules});
@@ -24,6 +25,12 @@ class _RuleManagerPageState extends State<RuleManagerPage> {
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('保存失败：$error')));
     }
+  }
+
+  Future<void> _importSearchEvo() async {
+    final result=await Navigator.of(context).push<List<RouteRule>>(
+      MaterialPageRoute(builder:(_)=>SearchEvoImportPage(existingRules:_rules)));
+    if(result!=null&&mounted)setState(()=>_rules=result);
   }
 
   Future<void> _edit(RouteRule? existing) async {
@@ -48,7 +55,7 @@ class _RuleManagerPageState extends State<RuleManagerPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar:AppBar(title:const Text('管理搜索快捷方式'),actions:[IconButton(tooltip:'完成',icon:const Icon(Icons.done),onPressed:()=>Navigator.pop(context,_rules))]),
+    appBar:AppBar(title:const Text('管理搜索快捷方式'),actions:[IconButton(tooltip:'导入 SearchEvo ZIP',icon:const Icon(Icons.file_open),onPressed:_importSearchEvo),IconButton(tooltip:'完成',icon:const Icon(Icons.done),onPressed:()=>Navigator.pop(context,_rules))]),
     floatingActionButton:FloatingActionButton.extended(onPressed:()=>_edit(null),icon:const Icon(Icons.add),label:const Text('添加')),
     body:ReorderableListView.builder(
       padding:const EdgeInsets.only(bottom:90),
@@ -65,7 +72,7 @@ class _RuleManagerPageState extends State<RuleManagerPage> {
         return ListTile(
           key:ValueKey(rule.id),
           leading:Icon(iconForKey(rule.iconKey)),
-          title:Text('${rule.name}   ·   ${rule.alias}'),
+          title:Text(rule.alias.isEmpty ? rule.name : '${rule.name}   ·   ${rule.alias}'),
           subtitle:Text('${rule.mode.name} · ${rule.packageName??'未指定包名'}',maxLines:1,overflow:TextOverflow.ellipsis),
           trailing:Row(mainAxisSize:MainAxisSize.min,children:[
             IconButton(icon:const Icon(Icons.edit_outlined),tooltip:'编辑',onPressed:()=>_edit(rule)),

@@ -15,6 +15,8 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
   late final TextEditingController _alias;
   late final TextEditingController _template;
   late OpenMode _mode;
+  late RouteActionType _actionType;
+  late final TextEditingController _targetClass;
   late String _icon;
   String? _packageName;
   String? _appLabel;
@@ -28,6 +30,8 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
     _alias = TextEditingController(text: rule?.alias ?? '');
     _template = TextEditingController(text: rule?.urlTemplate ?? 'https://www.google.com/search?q={query}');
     _mode = rule?.mode ?? OpenMode.system;
+    _actionType=rule?.actionType ?? RouteActionType.url;
+    _targetClass=TextEditingController(text:rule?.targetClass ?? '');
     _packageName = rule?.packageName;
     _appLabel = rule?.packageName;
     _icon = rule?.iconKey ?? 'search';
@@ -36,7 +40,7 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
 
   @override
   void dispose() {
-    _name.dispose(); _alias.dispose(); _template.dispose();
+    _name.dispose(); _alias.dispose(); _template.dispose(); _targetClass.dispose();
     super.dispose();
   }
 
@@ -66,9 +70,11 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
       id: widget.original?.id ?? 'custom_${DateTime.now().microsecondsSinceEpoch}',
       name: _name.text.trim(),
       alias: _alias.text.trim(),
-      urlTemplate: _template.text.trim(),
-      mode: _mode,
-      packageName: _mode == OpenMode.specifiedApp ? _packageName : null,
+      urlTemplate: _actionType==RouteActionType.activity ? '' : _template.text.trim(),
+      mode: _actionType==RouteActionType.activity ? OpenMode.specifiedApp : _mode,
+      actionType: _actionType,
+      targetClass:(_mode != OpenMode.specifiedApp && _actionType != RouteActionType.activity) || _targetClass.text.trim().isEmpty?null:_targetClass.text.trim(),
+      packageName: (_mode == OpenMode.specifiedApp || _actionType == RouteActionType.activity) ? _packageName : null,
       iconKey: _icon,
       enabled: _enabled,
     );
@@ -87,13 +93,22 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
       body: ListView(padding: const EdgeInsets.all(20), children: [
         TextField(controller: _name, decoration: const InputDecoration(labelText: '名称', hintText: '例如：B站', border: OutlineInputBorder())),
         const SizedBox(height: 14),
-        TextField(controller: _alias, decoration: const InputDecoration(labelText: '命令前缀', hintText: '例如：b', border: OutlineInputBorder())),
+        TextField(controller: _alias, decoration: const InputDecoration(labelText: '命令前缀', hintText: '可留空，例如：b', border: OutlineInputBorder())),
         const SizedBox(height: 14),
-        TextField(controller: _template, maxLines: 2, decoration: const InputDecoration(
-          labelText: '搜索 URL 模板', helperText: '用 {query} 标记搜索词；执行时自动 URL 编码',
+        DropdownButtonFormField<RouteActionType>(
+          value:_actionType,decoration:const InputDecoration(labelText:'动作类型',border:OutlineInputBorder()),
+          items:const [
+            DropdownMenuItem(value:RouteActionType.url,child:Text('搜索 URL / 自定义 Scheme')),
+            DropdownMenuItem(value:RouteActionType.activity,child:Text('启动指定 Activity（不会传递搜索词）')),
+          ],
+          onChanged:(value){if(value!=null)setState(() { _actionType=value; if(value==RouteActionType.activity)_mode=OpenMode.specifiedApp; });},
+        ),
+        const SizedBox(height:14),
+        if(_actionType==RouteActionType.url)TextField(controller: _template, maxLines: 2, decoration: const InputDecoration(
+          labelText: 'URL / Scheme 模板', helperText: '可用 {query} 标记搜索词，支持 bilibili:// 等 Scheme',
           border: OutlineInputBorder())),
         const SizedBox(height: 14),
-        DropdownButtonFormField<OpenMode>(
+        if(_actionType==RouteActionType.url)DropdownButtonFormField<OpenMode>(
           value: _mode,
           decoration: const InputDecoration(labelText: '打开方式', border: OutlineInputBorder()),
           items: const [
@@ -103,7 +118,7 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
           ],
           onChanged: (value) { if(value != null) setState(() => _mode = value); },
         ),
-        if (_mode == OpenMode.specifiedApp) ...[
+        if (_mode == OpenMode.specifiedApp || _actionType==RouteActionType.activity) ...[
           const SizedBox(height: 12),
           ListTile(
             title: Text(_appLabel ?? '尚未选择应用'),
@@ -114,7 +129,10 @@ class _RuleEditorPageState extends State<RuleEditorPage> {
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: Theme.of(context).dividerColor)),
           ),
           const SizedBox(height: 6),
-          const Text('只尝试选中的应用；无法处理 URL 时直接报错，不自动切换。'),
+          TextField(controller:_targetClass,decoration:const InputDecoration(
+            labelText:'Activity 类名（可选，显式启动）',border:OutlineInputBorder())),
+          const SizedBox(height: 6),
+          const Text('只尝试选中的应用；失败直接报错，不自动切换。'),
         ],
         const SizedBox(height: 14),
         DropdownButtonFormField<String>(

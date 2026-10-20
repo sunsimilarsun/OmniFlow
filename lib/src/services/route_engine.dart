@@ -13,41 +13,41 @@ class RouteEngine {
   ResolvedRoute resolve(String input, RouteRule selected, List<RouteRule> rules,
       {bool honorAliases = true}) {
     var query = input.trim();
-    if (query.isEmpty) throw const FormatException('请输入关键词或网址');
     var rule = selected;
-    final parsed = Uri.tryParse(query);
-    if (parsed != null && (parsed.scheme == 'http' || parsed.scheme == 'https')) {
-      if (parsed.host.isEmpty || parsed.userInfo.isNotEmpty) {
-        throw const FormatException('请输入有效的 HTTP(S) 网址');
-      }
-      return ResolvedRoute(rule: rule, url: query, query: query);
-    }
-    if (honorAliases) {
+    if (honorAliases && query.isNotEmpty) {
       final match = RegExp(r'^([a-zA-Z0-9_-]{1,20})\s+([\s\S]+)$').firstMatch(query);
       if (match != null) {
         final alias = match.group(1)!.toLowerCase();
         for (final candidate in rules) {
-          if (candidate.enabled && candidate.alias.toLowerCase() == alias) {
+          if (candidate.enabled && candidate.alias.isNotEmpty &&
+              candidate.alias.toLowerCase() == alias) {
             rule = candidate;
             query = match.group(2)!.trim();
             break;
           }
         }
       }
-    } else {
-      // 点击快捷键时优先选择该快捷键，仅剥离与当前目标匹配的前缀。
+    } else if (rule.alias.isNotEmpty) {
       final prefix = '${rule.alias} ';
       if (query.toLowerCase().startsWith(prefix.toLowerCase())) {
         query = query.substring(prefix.length).trim();
       }
     }
-    if (query.isEmpty) throw const FormatException('搜索关键词不能为空');
-    final finalUrl = rule.urlTemplate.replaceAll('{query}', Uri.encodeComponent(query));
-    final uri = Uri.tryParse(finalUrl);
-    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty || uri.userInfo.isNotEmpty) {
-      throw const FormatException('生成的搜索 URL 无效');
+    // Explicit activities are not search APIs: no query is passed to the destination.
+    if (rule.actionType == RouteActionType.activity) {
+      return ResolvedRoute(rule:rule,url:'',query:query);
     }
-    return ResolvedRoute(rule: rule, url: finalUrl, query: query);
+    final direct = Uri.tryParse(query);
+    if (query.isNotEmpty && direct != null &&
+        (direct.scheme == 'http' || direct.scheme == 'https') && direct.host.isNotEmpty) {
+      return ResolvedRoute(rule:rule,url:query,query:query);
+    }
+    if (query.isEmpty && rule.urlTemplate.contains('{query}')) {
+      throw const FormatException('搜索关键词不能为空');
+    }
+    final url = rule.urlTemplate.replaceAll('{query}', Uri.encodeComponent(query));
+    final check = RouteRule.validationError(rule.copyWith(urlTemplate:url));
+    if (check != null) throw FormatException('生成的 URL 无效：$check');
+    return ResolvedRoute(rule:rule,url:url,query:query);
   }
 }

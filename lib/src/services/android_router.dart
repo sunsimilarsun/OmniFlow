@@ -17,9 +17,15 @@ class AndroidRouter {
     return (apps ?? []).map((e) => AndroidAppInfo.fromMap(e as Map)).toList();
   }
 
-  Future<void> openUrl(String url, {String? packageName}) async {
+  Future<void> openUrl(String url, {String? packageName,String? targetClass}) async {
     await _channel.invokeMethod('openUrl', <String, Object?>{
-      'url': url, 'packageName': packageName,
+      'url': url, 'packageName':packageName, 'targetClass':targetClass,
+    });
+  }
+
+  Future<void> openActivity(String packageName, String targetClass) async {
+    await _channel.invokeMethod('openActivity', <String, Object?>{
+      'packageName': packageName, 'targetClass':targetClass,
     });
   }
 }

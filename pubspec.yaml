@@ -1,7 +1,7 @@
 name: omniflow
-description: OmniFlow Android routing entrance prototype (v0.1)
+description: OmniFlow Android routing entrance prototype (v0.2)
 publish_to: none
-version: 0.1.0+1
+version: 0.2.0+2
 environment:
   sdk: '>=3.9.0 <4.0.0'
 dependencies:
@@ -9,6 +9,8 @@ dependencies:
     sdk: flutter
   flutter_inappwebview: 6.1.5
   shared_preferences: ^2.5.5
+  archive: ^4.0.7
+  file_picker: ^8.3.7
 dev_dependencies:
   flutter_test:
     sdk: flutter
