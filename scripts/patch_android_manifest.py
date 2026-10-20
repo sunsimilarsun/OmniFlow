@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Idempotently split the generated Flutter Android manifest into native launcher + Flutter host.
+
+Runs after flutter create and after the existing bootstrap permissions/theme updates.
+Never overwrites non-OmniFlow intent filters, permissions or accessibility service.
+"""
+from pathlib import Path
+import re
+import sys
+
+manifest = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("android/app/src/main/AndroidManifest.xml")
+xml = manifest.read_text(encoding="utf-8")
+pattern = re.compile(r'<activity\b[^>]*android:name="\.MainActivity"[^>]*>.*?</activity>', re.S)
+matches = list(pattern.finditer(xml))
+if len(matches) != 1:
+    raise SystemExit("Expected one Flutter MainActivity block")
+block = matches[0].group(0)
+filters = re.findall(r'<intent-filter\b[^>]*>.*?</intent-filter>', block, flags=re.S)
+launcher_filters = [f for f in filters
+                    if 'android.intent.action.MAIN' in f
+                    and 'android.intent.category.LAUNCHER' in f]
+if len(launcher_filters) > 1:
+    raise SystemExit("Multiple Flutter LAUNCHER filters; refusing to rewrite")
+for launcher in launcher_filters:
+    block = block.replace(launcher, "", 1)
+block = block.replace('android:exported="true"', 'android:exported="false"', 1)
+if 'android:taskAffinity=' not in block:
+    block = block.replace('android:name=".MainActivity"',
+                          'android:name=".MainActivity"\n            android:taskAffinity="dev.omniflow.omniflow.workspace"',
+                          1)
+xml = xml[:matches[0].start()] + block + xml[matches[0].end():]
+
+router_activity = """        <activity
+            android:name=".RouterEntryActivity"
+            android:exported="true"
+            android:theme="@style/OmniFlowRouterTheme"
+            android:taskAffinity="dev.omniflow.omniflow.router"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+"""
+if 'android:name=".RouterEntryActivity"' not in xml:
+    xml = xml.replace('</application>', router_activity + '    </application>', 1)
+else:
+    # Avoid accepting stale or partially upgraded manifests silently.
+    if not re.search(r'<activity\b[^>]*android:name="\.RouterEntryActivity"', xml):
+        raise SystemExit("Unexpected RouterEntryActivity declaration")
+
+if xml.count('android.intent.category.LAUNCHER') < 2:
+    # One LAUNCHER is the query-visibility declaration; one is the actual activity.
+    raise SystemExit("Missing launcher entry or package visibility query")
+
+manifest.write_text(xml, encoding="utf-8")
+print("Android host split: native RouterEntryActivity launcher + on-demand Flutter MainActivity")
