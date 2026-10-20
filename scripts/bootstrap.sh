@@ -2,33 +2,54 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 command -v flutter >/dev/null || { echo '请先安装 Flutter SDK，并加入 PATH' >&2; exit 1; }
-if [[ -d "$root/android" ]]; then
-  echo 'android/ 已存在，不覆盖。请运行 flutter pub get。'
-  exit 0
+if [[ ! -d "$root/android" ]]; then
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  flutter create --no-pub --platforms=android --org dev.omniflow --project-name omniflow "$tmp/omniflow"
+  cp -R "$tmp/omniflow/android" "$root/android"
+  [[ ! -f "$tmp/omniflow/.metadata" ]] || cp "$tmp/omniflow/.metadata" "$root/.metadata"
 fi
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-flutter create --no-pub --platforms=android --org dev.omniflow --project-name omniflow "$tmp/omniflow"
-cp -R "$tmp/omniflow/android" "$root/android"
-[[ ! -f "$tmp/omniflow/.metadata" ]] || cp "$tmp/omniflow/.metadata" "$root/.metadata"
-dest="$root/android/app/src/main/kotlin/dev/omniflow/omniflow/MainActivity.kt"
-mkdir -p "$(dirname "$dest")"
-cp "$root/native/android/MainActivity.kt" "$dest"
+
+main_dir="$root/android/app/src/main"
+kotlin_dir="$main_dir/kotlin/dev/omniflow/omniflow"
+mkdir -p "$kotlin_dir" "$main_dir/res/xml" "$main_dir/res/values"
+cp "$root/native/android/MainActivity.kt" "$kotlin_dir/MainActivity.kt"
+cp "$root/native/android/OmniFlowAccessibilityService.kt" "$kotlin_dir/OmniFlowAccessibilityService.kt"
+cp "$root/native/android/res/xml/omniflow_accessibility_service.xml" "$main_dir/res/xml/"
+cp "$root/native/android/res/values/omniflow_accessibility_strings.xml" "$main_dir/res/values/"
+
 ROOT="$root" python3 - <<'PYS'
 import os
 from pathlib import Path
 manifest=Path(os.environ['ROOT'])/'android/app/src/main/AndroidManifest.xml'
 raw=manifest.read_text(encoding='utf-8')
-assert '<application' in raw, 'Flutter AndroidManifest template changed'
-addition="""    <uses-permission android:name="android.permission.INTERNET" />
-    <queries>
+assert '<application' in raw and '</application>' in raw, 'AndroidManifest application 元素缺失'
+if 'android.permission.INTERNET' not in raw:
+    raw=raw.replace('<application','    <uses-permission android:name="android.permission.INTERNET" />\n    <application',1)
+if 'android.intent.category.LAUNCHER' not in raw.split('<application')[0]:
+    raw=raw.replace('<application', '''    <queries>
       <intent>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent>
     </queries>
-"""
-manifest.write_text(raw.replace('<application', addition+'    <application', 1), encoding='utf-8')
+    <application''',1)
+if 'android:name=".OmniFlowAccessibilityService"' not in raw:
+    service='''        <service
+            android:name=".OmniFlowAccessibilityService"
+            android:label="@string/omniflow_accessibility_label"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/omniflow_accessibility_service" />
+        </service>
+'''
+    raw=raw.replace('</application>',service+'    </application>',1)
+manifest.write_text(raw,encoding='utf-8')
 PYS
 (cd "$root" && flutter pub get)
-echo '工程初始化完成。运行 flutter devices，随后 flutter run。'
+echo 'OmniFlow v0.2.1：Android 宿主及无障碍服务已同步。'
