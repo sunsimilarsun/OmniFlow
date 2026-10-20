@@ -49,6 +49,7 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (localSearch.handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
+                    "getStartupBrowserUrl" -> result.success(intent?.getStringExtra("omniflow.browserUrl"))
                     "getAccessibilityServiceStatus" -> try {
                         val target = ComponentName(this, OmniFlowAccessibilityService::class.java)
                         val registered = try {
