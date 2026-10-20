@@ -5,6 +5,8 @@ import '../services/android_router.dart';
 import '../services/route_engine.dart';
 import '../services/route_repository.dart';
 import '../widgets/rule_icon.dart';
+import '../widgets/glass_surface.dart';
+import '../widgets/keyboard_dock.dart';
 import '../widgets/search_source_tile.dart';
 import 'accessibility_settings_page.dart';
 import 'browser_page.dart';
@@ -25,7 +27,6 @@ class _HomePageState extends State<HomePage> {
   String? _selectedId;
   String? _loadError;
   bool _busy=false;
-  bool _expandedSources=false;
 
   @override
   void initState() { super.initState(); _load(); }
@@ -229,8 +230,17 @@ class _HomePageState extends State<HomePage> {
     final scheme = Theme.of(context).colorScheme;
     final enabled = _rules.where((r) => r.enabled).toList();
     final selected = _selected;
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
+
     return Scaffold(
+      // The window background is translucent on Android. Prevent opaque Flutter
+      // Scaffold paint from hiding the underlying app/launcher.
+      backgroundColor: Colors.transparent,
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
         title: const Text('OmniFlow'),
         actions: [
           IconButton(
@@ -264,174 +274,183 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
       body: _loadError != null
-        ? Center(child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.error_outline, size: 42),
-              const SizedBox(height: 12),
-              Text('读取本地规则失败：$_loadError',
-                  textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              const Text('为保护原有规则，不会自动覆盖错误数据。'),
-              const SizedBox(height: 12),
-              OutlinedButton(
-                onPressed: _resetDefaults,
-                child: const Text('确认重置为样例规则'),
-              ),
-            ]),
-          ))
-        : _rules.isEmpty
-          ? const Center(child: CircularProgressIndicator())
-          : SafeArea(child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                // SearchEvo-inspired single search bar:
-                // left: source picker; right: explicit clipboard and search actions.
-                Container(
-                  height: 64,
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerLow,
-                    border: Border.all(color: scheme.outlineVariant),
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: Row(children: [
-                    IconButton(
-                      tooltip: selected == null ? '切换搜索来源' : '切换搜索来源：${selected.name}',
-                      onPressed: enabled.isEmpty ? null : _chooseSource,
-                      icon: Icon(selected == null
-                        ? Icons.search : iconForKey(selected.iconKey),
-                        color: scheme.primary),
-                    ),
-                    Container(height: 26, width: 1, color: scheme.outlineVariant),
-                    const SizedBox(width: 10),
-                    Expanded(child: TextField(
-                      controller: _controller,
-                      autofocus: true,
-                      minLines: 1,
-                      maxLines: 1,
-                      onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(
-                        border: InputBorder.none,
-                        isDense: true,
-                        hintText: '关键词、网址或命令',
-                      ),
-                      textInputAction: TextInputAction.search,
-                      onSubmitted: (_) {
-                        if (!_busy && selected != null) {
-                          _execute(selected, honorAliases: true);
-                        }
-                      },
-                    )),
-                    IconButton(
-                      tooltip: '粘贴剪贴板文本',
-                      onPressed: _pasteFromClipboard,
-                      icon: const Icon(Icons.content_paste_outlined),
-                    ),
-                    if (_controller.text.isNotEmpty)
-                      IconButton(
-                        tooltip: '清空输入',
-                        onPressed: () {
-                          _controller.clear();
-                          setState(() {});
-                        },
-                        icon: const Icon(Icons.close, size: 20),
-                      ),
-                    IconButton.filledTonal(
-                      tooltip: '使用当前来源搜索',
-                      onPressed: _busy || selected == null
-                        ? null : () => _execute(selected, honorAliases: true),
-                      icon: const Icon(Icons.arrow_forward, size: 22),
-                    ),
-                    const SizedBox(width: 5),
-                  ]),
-                ),
-                const SizedBox(height: 14),
-                Row(children: [
-                  Text('搜索来源', style: Theme.of(context).textTheme.titleSmall),
-                  const Spacer(),
-                  TextButton(
-                    onPressed: enabled.length <= 5
-                      ? null : () => setState(() =>
-                        _expandedSources = !_expandedSources),
-                    child: Text(_expandedSources ? '收起'
-                      : '全部 ${enabled.length}'),
-                  ),
-                  IconButton(
-                    tooltip: '编辑和排序搜索来源',
-                    onPressed: _manage,
-                    icon: const Icon(Icons.edit_outlined, size: 20),
-                  ),
-                ]),
-                if (enabled.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 18),
-                    child: Text('没有已启用的搜索来源，请点击编辑开启。',
-                      style: TextStyle(color: scheme.onSurfaceVariant)),
-                  )
-                else if (_expandedSources)
-                  Expanded(child: SingleChildScrollView(
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: enabled.map((rule) =>
-                        SearchSourceTile(
-                          key: ValueKey(rule.id),
-                          rule: rule,
-                          selected: rule.id == selected?.id,
-                          disabled: _busy,
-                          onTap: () {
-                            setState(() => _selectedId = rule.id);
-                            _execute(rule);
-                          },
-                          onLongPress: _manage,
-                        )).toList(),
-                    ),
-                  ))
-                else
-                  SizedBox(height: 88, child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: enabled.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
-                    itemBuilder: (ctx, i) {
-                      final rule = enabled[i];
-                      return SearchSourceTile(
-                        key: ValueKey(rule.id),
-                        rule: rule,
-                        selected: rule.id == selected?.id,
-                        disabled: _busy,
-                        onTap: () {
-                          setState(() => _selectedId = rule.id);
-                          _execute(rule);
-                        },
-                        onLongPress: _manage,
-                      );
-                    },
-                  )),
+          ? Center(child: GlassSurface(
+              padding: const EdgeInsets.all(20),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.error_outline, size: 42),
                 const SizedBox(height: 12),
-                if (selected != null)
-                  Row(children: [
-                    Icon(Icons.open_in_new, size: 16,
-                      color: scheme.onSurfaceVariant),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text(
-                      '当前：${selected.name} · ${selected.mode == OpenMode.specifiedApp ? '指定 App' : selected.mode == OpenMode.internalBrowser ? '内置浏览器' : '系统默认'}',
-                      maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant),
-                    )),
-                  ]),
-                if (!_expandedSources)
-                  const Spacer(),
-                if (!_expandedSources)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Text('点击快捷按钮直接搜索 · 长按管理',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant)),
-                  ),
+                Text('读取本地规则失败：$_loadError', textAlign: TextAlign.center),
+                const SizedBox(height: 12),
+                const Text('为保护现有配置，不会自动覆盖错误数据。'),
+                OutlinedButton(onPressed: _resetDefaults,
+                    child: const Text('确认重置为样例规则')),
               ]),
-            )),
+            ))
+          : _rules.isEmpty
+              ? const Center(child: CircularProgressIndicator())
+              : Stack(children: [
+                  // This tint never paints a fully opaque fullscreen background.
+                  Positioned.fill(child: IgnorePointer(child: DecoratedBox(
+                    decoration: BoxDecoration(gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        scheme.surface.withValues(alpha: 0.28),
+                        scheme.surface.withValues(alpha: 0.07),
+                        scheme.surface.withValues(alpha: 0.14),
+                      ],
+                    )),
+                  ))),
+                  SafeArea(
+                    bottom: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          GlassSurface(
+                            radius: 22,
+                            blur: 18,
+                            child: SizedBox(
+                              height: 64,
+                              child: Row(children: [
+                                IconButton(
+                                  tooltip: selected == null ? '选择搜索来源'
+                                    : '搜索来源：${selected.name}',
+                                  onPressed: enabled.isEmpty ? null : _chooseSource,
+                                  icon: Icon(selected == null ? Icons.search
+                                      : iconForKey(selected.iconKey),
+                                    color: scheme.primary),
+                                ),
+                                Container(height: 26, width: 1,
+                                    color: scheme.outlineVariant),
+                                const SizedBox(width: 10),
+                                Expanded(child: TextField(
+                                  controller: _controller,
+                                  autofocus: true,
+                                  maxLines: 1,
+                                  onChanged: (_) => setState(() {}),
+                                  decoration: const InputDecoration(
+                                    border: InputBorder.none,
+                                    isDense: true,
+                                    hintText: '搜索关键词、网址或命令',
+                                  ),
+                                  textInputAction: TextInputAction.search,
+                                  onSubmitted: (_) {
+                                    if (!_busy && selected != null) {
+                                      _execute(selected, honorAliases: true);
+                                    }
+                                  },
+                                )),
+                                IconButton(
+                                  tooltip: '粘贴剪贴板文本',
+                                  onPressed: _pasteFromClipboard,
+                                  icon: const Icon(Icons.content_paste_outlined),
+                                ),
+                                if (_controller.text.isNotEmpty)
+                                  IconButton(
+                                    tooltip: '清空输入',
+                                    onPressed: () {
+                                      _controller.clear();
+                                      setState(() {});
+                                    },
+                                    icon: const Icon(Icons.close, size: 20),
+                                  ),
+                                IconButton.filledTonal(
+                                  tooltip: '使用当前来源搜索',
+                                  onPressed: _busy || selected == null
+                                      ? null : () => _execute(selected, honorAliases: true),
+                                  icon: const Icon(Icons.arrow_forward, size: 22),
+                                ),
+                                const SizedBox(width: 6),
+                              ]),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: GlassSurface(
+                              radius: 14,
+                              blur: 12,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 7),
+                              child: Text(
+                                selected == null ? '请先启用搜索来源'
+                                    : '当前：${selected.name} · ${selected.mode == OpenMode.specifiedApp ? '指定 App' : selected.mode == OpenMode.internalBrowser ? '内置浏览器' : '系统默认'}',
+                                style: Theme.of(context).textTheme.labelSmall,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  // The floating strip is independent from main layout. Do not
+                  // place it inside a resizing Column or SafeArea bottom slot.
+                  KeyboardDock(
+                    child: GlassSurface(
+                      radius: 24,
+                      blur: 18,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7, vertical: 8),
+                      child: SizedBox(
+                        height: 68,
+                        child: Row(children: [
+                          if (enabled.isEmpty)
+                            const Expanded(child: Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 12),
+                              child: Text('暂无启用的快捷搜索来源'),
+                            ))
+                          else
+                            Expanded(child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: enabled.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(width: 7),
+                              itemBuilder: (ctx, i) {
+                                final rule = enabled[i];
+                                return SearchSourceTile(
+                                  key: ValueKey(rule.id),
+                                  rule: rule,
+                                  compact: true,
+                                  selected: rule.id == selected?.id,
+                                  disabled: _busy,
+                                  onTap: () {
+                                    setState(() => _selectedId = rule.id);
+                                    _execute(rule);
+                                  },
+                                  onLongPress: _manage,
+                                );
+                              },
+                            )),
+                          const SizedBox(width: 4),
+                          Container(height: 35, width: 1,
+                              color: scheme.outlineVariant),
+                          IconButton(
+                            tooltip: '全部来源',
+                            onPressed: _chooseSource,
+                            icon: const Icon(Icons.apps_rounded),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                  // Keyboard appearance never shifts the search box. Only the
+                  // bottom dock changes position, with the keyboard inset.
+                  if (!keyboardVisible)
+                    const Positioned(
+                      bottom: 110,
+                      left: 0,
+                      right: 0,
+                      child: IgnorePointer(child: Text(
+                        '点击快捷来源立即搜索 · 长按管理',
+                        textAlign: TextAlign.center,
+                      )),
+                    ),
+                ]),
     );
   }
 
