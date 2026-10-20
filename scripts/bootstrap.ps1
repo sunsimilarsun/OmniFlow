@@ -65,13 +65,17 @@ if (-not $raw.Contains('android:name=".OmniFlowAccessibilityService"')) {
   $raw = $raw.Replace('</application>', "$service`r`n    </application>")
 }
 $raw = $raw.Replace('android:resource="@style/NormalTheme"', 'android:resource="@style/OmniFlowGlassTheme"')
+$raw = $raw.Replace('android:theme="@style/LaunchTheme"', 'android:theme="@style/OmniFlowGlassLaunchTheme"')
 if (-not $raw.Contains('android:resource="@style/OmniFlowGlassTheme"')) {
   throw 'Flutter NormalTheme 元数据缺失'
+}
+if (-not $raw.Contains('android:theme="@style/OmniFlowGlassLaunchTheme"')) {
+  throw 'Android Activity 透明启动主题缺失'
 }
 [System.IO.File]::WriteAllText($manifest, $raw, [System.Text.UTF8Encoding]::new($false))
 Push-Location $project
 try {
   & flutter pub get
   if ($LASTEXITCODE -ne 0) { throw 'flutter pub get 执行失败' }
-  Write-Host 'OmniFlow v0.2.3：原生宿主、透明窗口和无障碍服务已同步。'
+  Write-Host 'OmniFlow v0.2.6：透明启动主题、输入法布局和无障碍服务已同步。'
 } finally { Pop-Location }
