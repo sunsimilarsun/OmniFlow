@@ -157,7 +157,7 @@ class RouterEntryActivity : Activity() {
         }
         val scroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            fillViewport = true
+            isFillViewport = true
         }
         shortcuts = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
