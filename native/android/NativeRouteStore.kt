@@ -88,6 +88,12 @@ internal object NativeRouteStore {
                 }
             }
         }
+        if (!honorAlias && rule.alias.isNotEmpty()) {
+            val prefix = rule.alias + " "
+            if (query.startsWith(prefix, ignoreCase = true)) {
+                query = query.substring(prefix.length).trim()
+            }
+        }
         if (rule.actionType == "activity") return Resolved(rule, "")
         val direct = Uri.parse(query)
         val url = if ((direct.scheme == "http" || direct.scheme == "https") && !direct.host.isNullOrBlank()) {
