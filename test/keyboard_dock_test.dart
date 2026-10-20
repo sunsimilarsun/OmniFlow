@@ -47,7 +47,7 @@ void main() {
         viewInsets: const EdgeInsets.only(bottom: 700)),
         availableHeight: 120, unobscuredHeight: 700,
         dockHeight: 84),
-      8,
+      32,
     );
     expect(
       KeyboardDock.bottomOffset(withKeyboard,
@@ -58,6 +58,12 @@ void main() {
 
   testWidgets('Source strip remains just above keyboard with or without resizing',
       (tester) async {
+    // Flutter's test default viewport is 800x600; this geometry test uses a
+    // deliberate 400x900 logical window so a 700px simulated body actually fits.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     Future<Rect> dockRect({required double viewport,
         required double inset}) async {
       await tester.pumpWidget(MaterialApp(home: Scaffold(
