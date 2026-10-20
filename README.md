@@ -1,3 +1,21 @@
+# OmniFlow Router v0.2.1 — 可选无障碍服务注册
+
+本版注册最小无障碍服务、支持跳转系统设置和检测授权状态。服务**不读取屏幕、不接收页面内容、不执行点击/手势、也不允许 AI 自动控制其他应用**。无障碍权限由用户在 Android 设置中手动启用；搜索和 URL 路由不要求此权限。
+
+## Android 真机测试
+
+1. 安装 v0.2.1 的 Debug APK，保留原有搜索规则。
+2. OmniFlow 右上角菜单 → **无障碍授权设置**。
+3. 检查状态显示“服务已注册，尚未授权”。
+4. 点击“前往 Android 无障碍设置”，在已安装服务中启用 **OmniFlow 无障碍服务**。
+5. 返回 OmniFlow，刷新状态应显示“服务已由用户启用”；关闭后重新刷新应回到“尚未授权”。
+
+Android 13+ 侧载 APK 有时触发“受限制的设置”保护，需要用户自行按系统提示决定是否允许。无障碍不是搜索功能必需项。
+
+Android 初始化脚本已更新：Windows 用 `scripts/bootstrap.ps1`，Linux/macOS 用 `bash scripts/bootstrap.sh`。会同步原生服务 XML、Kotlin 类和 Manifest 声明。
+
+---
+
 # OmniFlow · Router v0.1 (Android)
 
 > 状态：**开发原型源码，未完成 Flutter/Android 真机编译验收**（交付环境没有 Flutter SDK）。
