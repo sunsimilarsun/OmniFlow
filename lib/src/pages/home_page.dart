@@ -66,7 +66,7 @@ class _HomePageState extends State<HomePage> {
 
   RouteRule? get _visibleRule {
     final text = _controller.text.trimLeft();
-    final match = RegExp(r'^([a-zA-Z0-9_-]{1,20})\\s+\\S')
+    final match = RegExp(r'^([a-zA-Z0-9_-]{1,20})\s+\S')
         .firstMatch(text);
     if (match != null) {
       final prefix = match.group(1)!.toLowerCase();
