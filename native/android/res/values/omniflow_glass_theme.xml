@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Applied as Flutter NormalTheme after the launch splash. -->
+    <!-- The launch theme MUST be translucent at Activity creation. Merely
+         changing NormalTheme after Flutter starts cannot change Activity
+         translucency on many Android ROMs. -->
+    <style name="OmniFlowGlassLaunchTheme" parent="@style/LaunchTheme">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
     <style name="OmniFlowGlassTheme" parent="@style/NormalTheme">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
