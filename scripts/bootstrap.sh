@@ -14,6 +14,8 @@ main_dir="$root/android/app/src/main"
 kotlin_dir="$main_dir/kotlin/dev/omniflow/omniflow"
 mkdir -p "$kotlin_dir" "$main_dir/res/xml" "$main_dir/res/values"
 cp "$root/native/android/MainActivity.kt" "$kotlin_dir/MainActivity.kt"
+cp "$root/native/android/RouterEntryActivity.kt" "$kotlin_dir/RouterEntryActivity.kt"
+cp "$root/native/android/NativeRouteStore.kt" "$kotlin_dir/NativeRouteStore.kt"
 cp "$root/native/android/SystemSearchBridge.kt" "$kotlin_dir/SystemSearchBridge.kt"
 cp "$root/native/android/OmniFlowAccessibilityService.kt" "$kotlin_dir/OmniFlowAccessibilityService.kt"
 cp "$root/native/android/res/xml/omniflow_accessibility_service.xml" "$main_dir/res/xml/"
@@ -64,5 +66,6 @@ assert 'android:resource="@style/OmniFlowGlassTheme"' in raw, 'Flutter NormalThe
 assert 'android:theme="@style/OmniFlowGlassLaunchTheme"' in raw, 'translucent Activity launch theme not found'
 manifest.write_text(raw,encoding='utf-8')
 PYS
+python3 "$root/scripts/patch_android_manifest.py" "$main_dir/AndroidManifest.xml"
 (cd "$root" && flutter pub get)
-echo 'OmniFlow v0.3.0：本机搜索、权限声明、透明布局已同步。'
+echo 'OmniFlow P0：原生路由入口与按需 Flutter Host 已同步。'
