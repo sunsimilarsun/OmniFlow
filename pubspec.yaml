@@ -1,7 +1,7 @@
 name: omniflow
-description: OmniFlow Android routing entrance prototype (v0.2)
+description: OmniFlow Android routing entrance prototype (v0.2.1)
 publish_to: none
-version: 0.2.0+2
+version: 0.2.1+3
 environment:
   sdk: '>=3.9.0 <4.0.0'
 dependencies:
