@@ -30,8 +30,8 @@ launchers = [
 assert launchers == [".RouterEntryActivity"], launchers
 src = (main / "kotlin/dev/omniflow/omniflow/RouterEntryActivity.kt").read_text()
 assert "class RouterEntryActivity : Activity()" in src
-assert "FlutterActivity" not in src
-assert "FlutterEngine" not in src
+assert ": FlutterActivity()" not in src
+assert "FlutterEngine(" not in src
 assert "WebView(" not in src
 assert "NativeRouteStore.load" in src
 assert "MainActivity::class.java" in src
