@@ -27,6 +27,7 @@ Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotl
 Copy-Item (Join-Path $project 'native/android/OmniFlowAccessibilityService.kt') (Join-Path $kotlin 'OmniFlowAccessibilityService.kt') -Force
 Copy-Item (Join-Path $project 'native/android/res/xml/omniflow_accessibility_service.xml') (Join-Path $xml 'omniflow_accessibility_service.xml') -Force
 Copy-Item (Join-Path $project 'native/android/res/values/omniflow_accessibility_strings.xml') (Join-Path $values 'omniflow_accessibility_strings.xml') -Force
+Copy-Item (Join-Path $project 'native/android/res/values/omniflow_glass_theme.xml') (Join-Path $values 'omniflow_glass_theme.xml') -Force
 $manifest = Join-Path $main 'AndroidManifest.xml'
 $raw = Get-Content -Path $manifest -Raw -Encoding UTF8
 if (-not $raw.Contains('<application') -or -not $raw.Contains('</application>')) {
@@ -63,10 +64,14 @@ if (-not $raw.Contains('android:name=".OmniFlowAccessibilityService"')) {
 '@
   $raw = $raw.Replace('</application>', "$service`r`n    </application>")
 }
+$raw = $raw.Replace('android:resource="@style/NormalTheme"', 'android:resource="@style/OmniFlowGlassTheme"')
+if (-not $raw.Contains('android:resource="@style/OmniFlowGlassTheme"')) {
+  throw 'Flutter NormalTheme 元数据缺失'
+}
 [System.IO.File]::WriteAllText($manifest, $raw, [System.Text.UTF8Encoding]::new($false))
 Push-Location $project
 try {
   & flutter pub get
   if ($LASTEXITCODE -ne 0) { throw 'flutter pub get 执行失败' }
-  Write-Host 'OmniFlow v0.2.1：Android 宿主及无障碍服务已同步。'
+  Write-Host 'OmniFlow v0.2.3：原生宿主、透明窗口和无障碍服务已同步。'
 } finally { Pop-Location }
