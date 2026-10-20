@@ -88,3 +88,10 @@ macOS/Linux 可运行 `bash scripts/bootstrap.sh`。项目当前只包含 Androi
 ## GitHub Actions APK preview
 
 See [Android APK preview](.github/workflows/android-apk.yml). Every main-branch commit runs Flutter analysis, unit tests and builds an installable Android **debug** APK. If the job succeeds, its release step creates a GitHub prerelease with `OmniFlow-Router-v0.1-debug.apk`. This is not production-signed and has not been verified on a physical device.
+
+
+## Router v0.2：SearchEvo 搜索备份导入
+
+在 Android 应用「管理搜索快捷方式 → 导入 SearchEvo ZIP」选择本地备份，预览后选择性合并 18 条搜索配置。兼容自定义 Scheme、可选别名、指定 App 和显式 Activity；`%s`、`%q` 统一转为 `{query}`。重复条目默认不导入，Activity（不传递搜索词）和外部 Intent 条目需要人工核对。原始备份数据不会上传到 GitHub 或远端服务。
+
+**限制**：仅导入 `info.json` 的 `search`，不会执行 `externUrl`、`intent:`、`shell`，不迁移原图标、快捷动作、App 列表及联系人。不提供自动回退。需要从 GitHub Releases 下载最新 v0.2 测试 APK，真机仍需验收。
