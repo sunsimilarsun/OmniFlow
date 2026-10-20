@@ -12,11 +12,13 @@ class SearchSourceTile extends StatelessWidget {
     required this.onTap,
     required this.onLongPress,
     this.disabled = false,
+    this.compact = false,
   });
 
   final RouteRule rule;
   final bool selected;
   final bool disabled;
+  final bool compact;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
 
@@ -24,24 +26,24 @@ class SearchSourceTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return SizedBox(
-      width: 86,
-      height: 88,
+      width: compact ? 74 : 86,
+      height: compact ? 66 : 88,
       child: OutlinedButton(
         onPressed: disabled ? null : onTap,
         onLongPress: disabled ? null : onLongPress,
         style: OutlinedButton.styleFrom(
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
+          padding: EdgeInsets.symmetric(horizontal: 5, vertical: compact ? 4 : 6),
           backgroundColor: selected ? colors.primaryContainer : colors.surface,
           foregroundColor: selected ? colors.onPrimaryContainer : colors.onSurface,
           side: BorderSide(color: selected ? colors.primary : colors.outlineVariant),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(compact ? 14 : 16)),
         ),
         child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Icon(iconForKey(rule.iconKey), size: 26),
-          const SizedBox(height: 5),
+          Icon(iconForKey(rule.iconKey), size: compact ? 22 : 26),
+          SizedBox(height: compact ? 3 : 5),
           Text(rule.name, maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12), textAlign: TextAlign.center),
-          if (rule.alias.isNotEmpty)
+            style: TextStyle(fontSize: compact ? 11 : 12), textAlign: TextAlign.center),
+          if (!compact && rule.alias.isNotEmpty)
             Text(rule.alias, maxLines: 1, overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall),
         ]),
