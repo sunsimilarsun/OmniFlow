@@ -1,4 +1,4 @@
-name: Android Router v0.2.4 Keyboard Dock Fix
+name: Android Router v0.2.5 Flush Bottom Dock
 on:
   push:
     branches: [main]
@@ -81,7 +81,7 @@ jobs:
       - name: Store CI artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OmniFlow-Router-v0.2.4-debug-apk
+          name: OmniFlow-Router-v0.2.5-debug-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
       - name: Publish preview release
@@ -89,4 +89,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "router-v0.2.4-preview-${GITHUB_RUN_NUMBER}"             "build/app/outputs/flutter-apk/app-debug.apk#OmniFlow-Router-v0.2.4-debug.apk"             --target "$(git rev-parse HEAD)" --prerelease             --title "OmniFlow Router v0.2.4 Keyboard Dock Fix #${GITHUB_RUN_NUMBER}"             --notes "Unsigned-for-production debug APK for personal Android testing. Not yet verified on physical devices."
+          gh release create "router-v0.2.5-preview-${GITHUB_RUN_NUMBER}"             "build/app/outputs/flutter-apk/app-debug.apk#OmniFlow-Router-v0.2.5-debug.apk"             --target "$(git rev-parse HEAD)" --prerelease             --title "OmniFlow Router v0.2.5 Flush Bottom Dock #${GITHUB_RUN_NUMBER}"             --notes "Unsigned-for-production debug APK for personal Android testing. Not yet verified on physical devices."
