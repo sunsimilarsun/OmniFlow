@@ -296,7 +296,7 @@ class _HomePageState extends State<HomePage> {
                   ),
                   child: Row(children: [
                     IconButton(
-                      tooltip: '切换搜索来源${selected == null ? '' : '：${selected.name}'}',
+                      tooltip: selected == null ? '切换搜索来源' : '切换搜索来源：${selected.name}',
                       onPressed: enabled.isEmpty ? null : _chooseSource,
                       icon: Icon(selected == null
                         ? Icons.search : iconForKey(selected.iconKey),
