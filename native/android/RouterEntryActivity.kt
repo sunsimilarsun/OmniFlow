@@ -63,7 +63,7 @@ class RouterEntryActivity : Activity() {
         }
         if (!value.isNullOrBlank()) {
             query.setText(value)
-            query.setSelection(query.length())
+            query.setSelection(value.length)
             // Links explicitly delegated by Android are routed after rules are loaded.
             // Shares / selected text require a user action.
             launchRequested = if (incoming.action == Intent.ACTION_VIEW) value else null
@@ -226,12 +226,15 @@ class RouterEntryActivity : Activity() {
                 rule.actionType == "activity" -> {
                     val pkg = rule.packageName ?: throw IllegalArgumentException("缺少应用包名")
                     val cls = rule.targetClass ?: throw IllegalArgumentException("缺少 Activity 类名")
-                    startActivity(Intent(Intent.ACTION_MAIN).setClassName(pkg, cls))
+                    startActivity(Intent(Intent.ACTION_MAIN).setClassName(pkg, cls)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     finish()
                 }
                 else -> {
                     val uri = Uri.parse(route.url)
                     val target = Intent(Intent.ACTION_VIEW, uri).apply {
+                        // Never attach a third-party App to the excluded router task.
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         if (rule.mode == "specifiedApp") {
                             if (rule.targetClass.isNullOrBlank()) {
                                 setPackage(rule.packageName)
