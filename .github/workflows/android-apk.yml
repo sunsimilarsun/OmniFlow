@@ -1,4 +1,4 @@
-name: Android Router v0.2.1 preview
+name: Android Router v0.2.2 UI preview
 on:
   push:
     branches: [main]
@@ -79,7 +79,7 @@ jobs:
       - name: Store CI artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OmniFlow-Router-v0.2.1-debug-apk
+          name: OmniFlow-Router-v0.2.2-debug-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
       - name: Publish preview release
@@ -87,4 +87,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "router-v0.2.1-preview-${GITHUB_RUN_NUMBER}"             "build/app/outputs/flutter-apk/app-debug.apk#OmniFlow-Router-v0.2.1-debug.apk"             --target "$(git rev-parse HEAD)" --prerelease             --title "OmniFlow Router v0.2.1 Android Preview #${GITHUB_RUN_NUMBER}"             --notes "Unsigned-for-production debug APK for personal Android testing. Not yet verified on physical devices."
+          gh release create "router-v0.2.2-preview-${GITHUB_RUN_NUMBER}"             "build/app/outputs/flutter-apk/app-debug.apk#OmniFlow-Router-v0.2.2-debug.apk"             --target "$(git rev-parse HEAD)" --prerelease             --title "OmniFlow Router v0.2.2 Android UI Preview #${GITHUB_RUN_NUMBER}"             --notes "Unsigned-for-production debug APK for personal Android testing. Not yet verified on physical devices."
