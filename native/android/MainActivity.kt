@@ -42,7 +42,8 @@ class MainActivity : FlutterActivity() {
                             manager.getEnabledAccessibilityServiceList(
                                 AccessibilityServiceInfo.FEEDBACK_ALL_MASK).any { info ->
                                     val si = info.resolveInfo?.serviceInfo
-                                    si?.packageName == packageName && si.name == target.className
+                                    si != null && si.packageName == packageName &&
+                                        si.name == target.className
                                 }
                         result.success(mapOf("registered" to registered, "enabled" to enabled))
                     } catch (e: Exception) {
