@@ -9,7 +9,6 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(
       child: SearchSourceTile(
         rule: defaultRules.first,
-        selected: true,
         onTap: () => taps++,
         onLongPress: () {},
       ),
@@ -24,7 +23,6 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(
       child: SearchSourceTile(
         rule: defaultRules.first,
-        selected: false,
         disabled: true,
         onTap: () => taps++,
         onLongPress: () {},
