@@ -53,35 +53,99 @@ class _RuleManagerPageState extends State<RuleManagerPage> {
     if(yes==true) await _persist(_rules.where((r)=>r.id!=rule.id).toList());
   }
 
+  Future<void> _setEnabled(RouteRule rule, bool enabled) async {
+    final updated = _rules.map((r) =>
+      r.id == rule.id ? r.copyWith(enabled: enabled) : r).toList();
+    await _persist(updated);
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar:AppBar(title:const Text('管理搜索快捷方式'),actions:[IconButton(tooltip:'导入 SearchEvo ZIP',icon:const Icon(Icons.file_open),onPressed:_importSearchEvo),IconButton(tooltip:'完成',icon:const Icon(Icons.done),onPressed:()=>Navigator.pop(context,_rules))]),
-    floatingActionButton:FloatingActionButton.extended(onPressed:()=>_edit(null),icon:const Icon(Icons.add),label:const Text('添加')),
-    body:ReorderableListView.builder(
-      padding:const EdgeInsets.only(bottom:90),
-      itemCount:_rules.length,
-      onReorder:(oldIndex,newIndex) {
-        final items=List<RouteRule>.of(_rules);
-        if(newIndex>oldIndex) newIndex--;
-        final item=items.removeAt(oldIndex);
-        items.insert(newIndex,item);
-        _persist(items);
-      },
-      itemBuilder:(context,index) {
-        final rule=_rules[index];
-        return ListTile(
-          key:ValueKey(rule.id),
-          leading:Icon(iconForKey(rule.iconKey)),
-          title:Text(rule.alias.isEmpty ? rule.name : '${rule.name}   ·   ${rule.alias}'),
-          subtitle:Text('${rule.mode.name} · ${rule.packageName??'未指定包名'}',maxLines:1,overflow:TextOverflow.ellipsis),
-          trailing:Row(mainAxisSize:MainAxisSize.min,children:[
-            IconButton(icon:const Icon(Icons.edit_outlined),tooltip:'编辑',onPressed:()=>_edit(rule)),
-            IconButton(icon:const Icon(Icons.delete_outline),tooltip:'删除',onPressed:()=>_delete(rule)),
-            const Icon(Icons.drag_handle),
-          ]),
-          onTap:()=>_edit(rule),
-        );
-      },
+    appBar: AppBar(
+      title: const Text('搜索来源'),
+      actions: [
+        IconButton(
+          tooltip: '导入 SearchEvo ZIP',
+          icon: const Icon(Icons.file_open_outlined),
+          onPressed: _importSearchEvo,
+        ),
+        IconButton(
+          tooltip: '完成',
+          icon: const Icon(Icons.done),
+          onPressed: () => Navigator.pop(context, _rules),
+        ),
+      ],
     ),
+    floatingActionButton: FloatingActionButton.extended(
+      onPressed: () => _edit(null),
+      icon: const Icon(Icons.add),
+      label: const Text('添加来源'),
+    ),
+    body: Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            '点击编辑 · 长按拖动排序 · 开关控制首页显示',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+      ),
+      Expanded(child: ReorderableListView.builder(
+        padding: const EdgeInsets.only(bottom: 92),
+        itemCount: _rules.length,
+        onReorder: (oldIndex, newIndex) {
+          final items = List<RouteRule>.of(_rules);
+          if (newIndex > oldIndex) newIndex--;
+          final rule = items.removeAt(oldIndex);
+          items.insert(newIndex, rule);
+          _persist(items);
+        },
+        itemBuilder: (context, index) {
+          final rule = _rules[index];
+          final theme = Theme.of(context);
+          final target = rule.mode == OpenMode.specifiedApp
+              ? (rule.packageName ?? '指定 App')
+              : rule.mode == OpenMode.internalBrowser
+                  ? '内置浏览器'
+                  : '系统默认';
+          return ListTile(
+            key: ValueKey(rule.id),
+            leading: CircleAvatar(
+              radius: 22,
+              backgroundColor: theme.colorScheme.surfaceContainerHighest,
+              child: Icon(iconForKey(rule.iconKey),
+                color: theme.colorScheme.onSurface, size: 23),
+            ),
+            title: Text(rule.name, maxLines: 1,
+              overflow: TextOverflow.ellipsis),
+            subtitle: Text(
+              rule.alias.isEmpty ? target : '$target · ${rule.alias}',
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+            ),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              Switch.adaptive(
+                value: rule.enabled,
+                onChanged: (v) => _setEnabled(rule, v),
+              ),
+              PopupMenuButton<String>(
+                tooltip: '更多操作',
+                icon: const Icon(Icons.more_vert),
+                onSelected: (action) {
+                  if (action == 'edit') _edit(rule);
+                  if (action == 'delete') _delete(rule);
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'edit', child: Text('编辑规则')),
+                  PopupMenuItem(value: 'delete', child: Text('删除规则')),
+                ],
+              ),
+            ]),
+            onTap: () => _edit(rule),
+          );
+        },
+      )),
+    ]),
   );
 }
