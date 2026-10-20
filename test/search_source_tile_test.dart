@@ -9,9 +9,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(
       child: SearchSourceTile(
         rule: defaultRules.first,
-        selected: true,
         onTap: () => taps++,
-        onLongPress: () {},
       ),
     ))));
     expect(find.text('Google'), findsOneWidget);
@@ -24,10 +22,8 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(
       child: SearchSourceTile(
         rule: defaultRules.first,
-        selected: false,
         disabled: true,
         onTap: () => taps++,
-        onLongPress: () {},
       ),
     ))));
     await tester.tap(find.text('Google'));

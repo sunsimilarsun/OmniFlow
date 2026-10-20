@@ -8,19 +8,15 @@ class SearchSourceTile extends StatelessWidget {
   const SearchSourceTile({
     super.key,
     required this.rule,
-    required this.selected,
     required this.onTap,
-    required this.onLongPress,
     this.disabled = false,
     this.compact = false,
   });
 
   final RouteRule rule;
-  final bool selected;
   final bool disabled;
   final bool compact;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -30,12 +26,11 @@ class SearchSourceTile extends StatelessWidget {
       height: compact ? 66 : 88,
       child: OutlinedButton(
         onPressed: disabled ? null : onTap,
-        onLongPress: disabled ? null : onLongPress,
         style: OutlinedButton.styleFrom(
           padding: EdgeInsets.symmetric(horizontal: 5, vertical: compact ? 4 : 6),
-          backgroundColor: selected ? colors.primaryContainer : colors.surface,
-          foregroundColor: selected ? colors.onPrimaryContainer : colors.onSurface,
-          side: BorderSide(color: selected ? colors.primary : colors.outlineVariant),
+          backgroundColor: colors.surface.withValues(alpha: 0.66),
+          foregroundColor: colors.onSurface,
+          side: BorderSide(color: colors.outlineVariant),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(compact ? 14 : 16)),
         ),
         child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [

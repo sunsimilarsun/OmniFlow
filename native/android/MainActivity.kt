@@ -32,6 +32,14 @@ class MainActivity : FlutterActivity() {
         // Flutter's bounded glass surfaces remain translucent without it.
     }
 
+    private val localSearch by lazy { SystemSearchBridge(this) }
+
+    override fun onRequestPermissionsResult(requestCode: Int,
+        permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        localSearch.onPermissionsResult(requestCode, permissions, grantResults)
+    }
+
     private val channelName = "dev.omniflow/router"
     private val prohibited = setOf("javascript", "file", "data", "content", "intent", "shell")
 
@@ -39,6 +47,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
+                if (localSearch.handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
                     "getAccessibilityServiceStatus" -> try {
                         val target = ComponentName(this, OmniFlowAccessibilityService::class.java)

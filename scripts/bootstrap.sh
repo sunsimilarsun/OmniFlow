@@ -14,6 +14,7 @@ main_dir="$root/android/app/src/main"
 kotlin_dir="$main_dir/kotlin/dev/omniflow/omniflow"
 mkdir -p "$kotlin_dir" "$main_dir/res/xml" "$main_dir/res/values"
 cp "$root/native/android/MainActivity.kt" "$kotlin_dir/MainActivity.kt"
+cp "$root/native/android/SystemSearchBridge.kt" "$kotlin_dir/SystemSearchBridge.kt"
 cp "$root/native/android/OmniFlowAccessibilityService.kt" "$kotlin_dir/OmniFlowAccessibilityService.kt"
 cp "$root/native/android/res/xml/omniflow_accessibility_service.xml" "$main_dir/res/xml/"
 cp "$root/native/android/res/values/omniflow_accessibility_strings.xml" "$main_dir/res/values/"
@@ -25,6 +26,9 @@ from pathlib import Path
 manifest=Path(os.environ['ROOT'])/'android/app/src/main/AndroidManifest.xml'
 raw=manifest.read_text(encoding='utf-8')
 assert '<application' in raw and '</application>' in raw, 'AndroidManifest application 元素缺失'
+for p in ('android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR'):
+    if p not in raw:
+        raw=raw.replace('<application',f'    <uses-permission android:name="{p}" />\n    <application',1)
 if 'android.permission.INTERNET' not in raw:
     raw=raw.replace('<application','    <uses-permission android:name="android.permission.INTERNET" />\n    <application',1)
 if 'android.intent.category.LAUNCHER' not in raw.split('<application')[0]:
@@ -61,4 +65,4 @@ assert 'android:theme="@style/OmniFlowGlassLaunchTheme"' in raw, 'translucent Ac
 manifest.write_text(raw,encoding='utf-8')
 PYS
 (cd "$root" && flutter pub get)
-echo 'OmniFlow v0.2.6：透明启动主题、输入法布局和无障碍服务已同步。'
+echo 'OmniFlow v0.3.0：本机搜索、权限声明、透明布局已同步。'

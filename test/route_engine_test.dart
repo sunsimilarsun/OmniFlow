@@ -4,6 +4,17 @@ import 'package:omniflow/src/services/route_engine.dart';
 import 'package:omniflow/src/services/route_repository.dart';
 
 void main() {
+  test('live alias preview selects Google but ignores unknown or disabled source', () {
+    const engine = RouteEngine();
+    expect(engine.aliasForInput('g 数学', defaultRules)?.name, 'Google');
+    expect(engine.aliasForInput('g', defaultRules)?.id, 'google');
+    expect(engine.aliasForInput('G   mathematics', defaultRules)?.id, 'google');
+    expect(engine.aliasForInput('unknown 数学', defaultRules), isNull);
+    final disabled = defaultRules.map((e) =>
+      e.id == 'google' ? e.copyWith(enabled: false) : e).toList();
+    expect(engine.aliasForInput('g math', disabled), isNull);
+  });
+
   const engine = RouteEngine();
   test('点击快捷方式：中文编码', () {
     final result = engine.resolve('圆锥曲线', defaultRules[2], defaultRules, honorAliases: false);
