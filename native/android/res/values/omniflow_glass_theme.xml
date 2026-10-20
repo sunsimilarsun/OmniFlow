@@ -4,6 +4,5 @@
     <style name="OmniFlowGlassTheme" parent="@style/NormalTheme">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
-        <item name="android:windowDimEnabled">false</item>
     </style>
 </resources>
