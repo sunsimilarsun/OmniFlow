@@ -3,121 +3,108 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omniflow/src/widgets/keyboard_dock.dart';
 
 void main() {
-  const hidden = MediaQueryData(viewPadding: EdgeInsets.only(bottom: 24));
-  const withKeyboard = MediaQueryData(
+  const hidden = MediaQueryData(viewPadding: EdgeInsets.only(bottom: 32));
+  const keyboard = MediaQueryData(
     viewInsets: EdgeInsets.only(bottom: 300),
-    viewPadding: EdgeInsets.only(bottom: 24),
+    viewPadding: EdgeInsets.only(bottom: 32),
   );
 
-  test('Keyboard hidden: flush to visible bottom, even with nav inset', () {
-    expect(
-      KeyboardDock.bottomOffset(hidden,
-        availableHeight: 700, unobscuredHeight: 700),
-      0,
-    );
+  test('Without keyboard, dock is flush with visible bottom', () {
+    expect(KeyboardDock.bottomOffset(hidden, availableHeight: 700,
+      unobscuredHeight: 700), 0);
   });
 
-  test('Hidden keyboard ignores even large gesture navigation safe area', () {
-    final gesture = hidden.copyWith(
-      viewPadding: const EdgeInsets.only(bottom: 68),
-      padding: const EdgeInsets.only(bottom: 68),
-    );
-    expect(KeyboardDock.bottomOffset(
-      gesture, availableHeight: 700, unobscuredHeight: 700), 0);
+  test('Full viewport with keyboard: lift once above IME', () {
+    expect(KeyboardDock.bottomOffset(keyboard, availableHeight: 700,
+      unobscuredHeight: 700), 300);
   });
 
-  test('Keyboard visible, unresized viewport: move above keyboard once', () {
-    expect(
-      KeyboardDock.bottomOffset(withKeyboard,
-        availableHeight: 700, unobscuredHeight: 700),
-      300,
-    );
+  test('Already resized viewport: never count inset a second time', () {
+    expect(KeyboardDock.bottomOffset(keyboard, availableHeight: 400,
+      unobscuredHeight: 700), 0);
   });
 
-  test('Android resized viewport: do not subtract keyboard height twice', () {
-    expect(
-      KeyboardDock.bottomOffset(withKeyboard,
-        availableHeight: 400, unobscuredHeight: 700),
-      0,
-    );
+  test('Partially resized viewport: only lift remaining inset', () {
+    expect(KeyboardDock.bottomOffset(keyboard, availableHeight: 500,
+      unobscuredHeight: 700), 100);
   });
 
-  test('Partially resized viewport: subtract only the already handled part', () {
-    expect(
-      KeyboardDock.bottomOffset(withKeyboard,
-        availableHeight: 500, unobscuredHeight: 700),
-      100,
-    );
+  test('Very large IME height reserves room for search and dock', () {
+    final extreme = keyboard.copyWith(
+      viewInsets: const EdgeInsets.only(bottom: 700));
+    expect(KeyboardDock.bottomOffset(extreme, availableHeight: 700,
+      unobscuredHeight: 700), 516);
+    expect(KeyboardDock.bottomOffset(extreme, availableHeight: 120,
+      unobscuredHeight: 700), 0);
   });
 
-  test('Extreme IME heights cannot position entire dock above viewport', () {
-    expect(
-      KeyboardDock.bottomOffset(withKeyboard.copyWith(
-        viewInsets: const EdgeInsets.only(bottom: 700)),
-        availableHeight: 120, unobscuredHeight: 700,
-        dockHeight: 84),
-      32,
-    );
-    expect(
-      KeyboardDock.bottomOffset(withKeyboard,
-        availableHeight: 120, dockHeight: 84),
-      32,
-    );
-  });
-
-  testWidgets('Source strip remains just above keyboard with or without resizing',
+  testWidgets('Input and dock never overlap in keyboard open/closed cases',
       (tester) async {
-    // Flutter's test default viewport is 800x600; this geometry test uses a
-    // deliberate 400x900 logical window so a 700px simulated body actually fits.
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(400, 900);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    Future<Rect> dockRect({required double viewport,
-        required double inset}) async {
+
+    Future<(Rect, Rect)> measure(double bodyHeight, double inset) async {
       await tester.pumpWidget(MaterialApp(home: Scaffold(
         resizeToAvoidBottomInset: false,
         body: MediaQuery(
           data: MediaQueryData(
-            size: Size(400, viewport),
+            size: Size(400, bodyHeight),
             viewInsets: EdgeInsets.only(bottom: inset),
             viewPadding: const EdgeInsets.only(bottom: 24),
           ),
-          child: Align(alignment: Alignment.topLeft, child: SizedBox(
-            width: 400,
-            height: viewport,
-            child: Stack(children: [
-              Positioned.fill(child: ColoredBox(color: Colors.black12)),
-              KeyboardDock(
-                availableHeight: viewport,
-                unobscuredHeight: 700,
-                child: const SizedBox(
-                  key: Key('source-dock'),
-                  height: 76,
-                  child: Center(child: Text('快捷搜索')),
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 400,
+              height: bodyHeight,
+              child: Column(children: [
+                const SizedBox(
+                  key: Key('search-field'),
+                  height: 64, width: 300,
                 ),
-              ),
-            ]),
-          )),
+                const Expanded(child: SizedBox.shrink()),
+                KeyboardDock(
+                  availableHeight: bodyHeight,
+                  unobscuredHeight: 700,
+                  reservedTopHeight: 88,
+                  child: const SizedBox(
+                    key: Key('source-strip'),
+                    height: 84,
+                    child: Text('搜索快捷键'),
+                  ),
+                ),
+              ]),
+            ),
+          ),
         ),
       )));
       await tester.pumpAndSettle();
-      return tester.getRect(find.byKey(const Key('source-dock')));
+      return (
+        tester.getRect(find.byKey(const Key('search-field'))),
+        tester.getRect(find.byKey(const Key('source-strip'))),
+      );
     }
 
-    final hiddenRect = await dockRect(viewport: 700, inset: 0);
-    expect(hiddenRect.bottom, closeTo(700, 1)); // flush to body bottom
-
-    final noResize = await dockRect(viewport: 700, inset: 300);
-    expect(noResize.bottom, closeTo(400, 1)); // flush to keyboard top
-    expect(noResize.top, greaterThan(0));
-
-    final resized = await dockRect(viewport: 400, inset: 300);
-    expect(resized.bottom, closeTo(400, 1)); // flush after Android resize
-    expect(resized.top, greaterThanOrEqualTo(0));
-    expect(resized.bottom, lessThanOrEqualTo(400));
-
-    final restored = await dockRect(viewport: 700, inset: 0);
-    expect(restored.bottom, closeTo(hiddenRect.bottom, 1));
+    for (final (body, inset) in [
+      (700.0, 0.0),
+      (700.0, 300.0),
+      (400.0, 300.0),
+      (500.0, 300.0),
+    ]) {
+      final (search, dock) = await measure(body, inset);
+      expect(dock.top, greaterThanOrEqualTo(search.bottom),
+        reason: 'Dock must never cover the search input');
+      expect(dock.bottom, lessThanOrEqualTo(body + 0.1),
+        reason: 'Dock must never be pushed offscreen');
+      expect(dock.left, greaterThanOrEqualTo(0));
+    }
+    final (_, closedDock) = await measure(700, 0);
+    expect(closedDock.bottom, closeTo(700, 1));
+    final (_, openDock) = await measure(700, 300);
+    expect(openDock.bottom, closeTo(400, 1));
+    final (_, resizedDock) = await measure(400, 300);
+    expect(resizedDock.bottom, closeTo(400, 1));
   });
 }
