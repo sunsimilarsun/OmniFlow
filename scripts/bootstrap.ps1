@@ -24,6 +24,7 @@ $xml = Join-Path $main 'res/xml'
 $values = Join-Path $main 'res/values'
 foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/SystemSearchBridge.kt') (Join-Path $kotlin 'SystemSearchBridge.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniFlowAccessibilityService.kt') (Join-Path $kotlin 'OmniFlowAccessibilityService.kt') -Force
 Copy-Item (Join-Path $project 'native/android/res/xml/omniflow_accessibility_service.xml') (Join-Path $xml 'omniflow_accessibility_service.xml') -Force
 Copy-Item (Join-Path $project 'native/android/res/values/omniflow_accessibility_strings.xml') (Join-Path $values 'omniflow_accessibility_strings.xml') -Force
@@ -32,6 +33,11 @@ $manifest = Join-Path $main 'AndroidManifest.xml'
 $raw = Get-Content -Path $manifest -Raw -Encoding UTF8
 if (-not $raw.Contains('<application') -or -not $raw.Contains('</application>')) {
   throw 'AndroidManifest application 元素缺失'
+}
+foreach ($permission in @('android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR')) {
+  if (-not $raw.Contains($permission)) {
+    $raw = $raw.Replace('<application', '    <uses-permission android:name="' + $permission + '" />' + "`r`n    <application")
+  }
 }
 if (-not $raw.Contains('android.permission.INTERNET')) {
   $raw = $raw.Replace('<application', '    <uses-permission android:name="android.permission.INTERNET" />' + "`r`n    <application")
@@ -77,5 +83,5 @@ Push-Location $project
 try {
   & flutter pub get
   if ($LASTEXITCODE -ne 0) { throw 'flutter pub get 执行失败' }
-  Write-Host 'OmniFlow v0.2.6：透明启动主题、输入法布局和无障碍服务已同步。'
+  Write-Host 'OmniFlow v0.3.0：本机搜索、权限声明、透明布局已同步。'
 } finally { Pop-Location }
