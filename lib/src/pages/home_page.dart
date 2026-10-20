@@ -27,6 +27,7 @@ class _HomePageState extends State<HomePage> {
   String? _selectedId;
   String? _loadError;
   bool _busy=false;
+  double? _unobscuredBodyHeight;
 
   @override
   void initState() { super.initState(); _load(); }
@@ -288,7 +289,14 @@ class _HomePageState extends State<HomePage> {
             ))
           : _rules.isEmpty
               ? const Center(child: CircularProgressIndicator())
-              : Stack(children: [
+              : LayoutBuilder(builder: (context, constraints) {
+                  // Some translucent Android windows reduce the viewport while
+                  // still reporting the full IME inset. Keep an unobscured
+                  // baseline so the dock only applies the remaining movement.
+                  if (!keyboardVisible && constraints.hasBoundedHeight) {
+                    _unobscuredBodyHeight = constraints.maxHeight;
+                  }
+                  return Stack(children: [
                   // This tint never paints a fully opaque fullscreen background.
                   Positioned.fill(child: IgnorePointer(child: DecoratedBox(
                     decoration: BoxDecoration(gradient: LinearGradient(
@@ -328,7 +336,7 @@ class _HomePageState extends State<HomePage> {
                                 const SizedBox(width: 10),
                                 Expanded(child: TextField(
                                   controller: _controller,
-                                  autofocus: true,
+                                  autofocus: false,
                                   maxLines: 1,
                                   onChanged: (_) => setState(() {}),
                                   decoration: const InputDecoration(
@@ -367,23 +375,7 @@ class _HomePageState extends State<HomePage> {
                               ]),
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: GlassSurface(
-                              radius: 14,
-                              blur: 12,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 7),
-                              child: Text(
-                                selected == null ? '请先启用搜索来源'
-                                    : '当前：${selected.name} · ${selected.mode == OpenMode.specifiedApp ? '指定 App' : selected.mode == OpenMode.internalBrowser ? '内置浏览器' : '系统默认'}',
-                                style: Theme.of(context).textTheme.labelSmall,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ),
+
                         ],
                       ),
                     ),
@@ -391,6 +383,8 @@ class _HomePageState extends State<HomePage> {
                   // The floating strip is independent from main layout. Do not
                   // place it inside a resizing Column or SafeArea bottom slot.
                   KeyboardDock(
+                    availableHeight: constraints.maxHeight,
+                    unobscuredHeight: _unobscuredBodyHeight,
                     child: GlassSurface(
                       radius: 24,
                       blur: 18,
@@ -438,19 +432,8 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                   ),
-                  // Keyboard appearance never shifts the search box. Only the
-                  // bottom dock changes position, with the keyboard inset.
-                  if (!keyboardVisible)
-                    const Positioned(
-                      bottom: 110,
-                      left: 0,
-                      right: 0,
-                      child: IgnorePointer(child: Text(
-                        '点击快捷来源立即搜索 · 长按管理',
-                        textAlign: TextAlign.center,
-                      )),
-                    ),
-                ]),
+                ]);
+              }),
     );
   }
 
