@@ -72,6 +72,26 @@ internal object NativeRouteStore {
         Rule("zhihu", "知乎", "zh", "https://www.zhihu.com/search?type=content&q={query}", "system")
     )
 
+    /**
+     * Match Dart Uri.encodeComponent rather than Android Uri.encode, whose
+     * larger safe-character set would leak &, +, = and # into URL queries.
+     */
+    internal fun encodeQueryComponent(text: String): String = buildString {
+        val hex = "0123456789ABCDEF"
+        for (byte in text.toByteArray(Charsets.UTF_8)) {
+            val b = byte.toInt() and 0xFF
+            val safe = b in 65..90 || b in 97..122 || b in 48..57 ||
+                b.toChar() in "-_.!~*'()"
+            if (safe) {
+                append(b.toChar())
+            } else {
+                append('%')
+                append(hex[b shr 4])
+                append(hex[b and 15])
+            }
+        }
+    }
+
     data class Resolved(val rule: Rule, val url: String)
 
     fun resolve(input: String, selected: Rule, rules: List<Rule>, honorAlias: Boolean): Resolved {
@@ -102,7 +122,7 @@ internal object NativeRouteStore {
             if (query.isEmpty() && rule.urlTemplate.contains("{query}")) {
                 throw IllegalArgumentException("搜索关键词不能为空")
             }
-            rule.urlTemplate.replace("{query}", Uri.encode(query))
+            rule.urlTemplate.replace("{query}", encodeQueryComponent(query))
         }
         val uri = Uri.parse(url)
         val scheme = uri.scheme?.lowercase() ?: throw IllegalArgumentException("规则 URL 缺少协议")
