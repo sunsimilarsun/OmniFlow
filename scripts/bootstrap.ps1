@@ -143,6 +143,13 @@ if (-not $raw.Contains('android:name=".BrowserActivity"')) {
 '@
   $raw = $raw.Replace('</application>', $browser + [Environment]::NewLine + '    </application>')
 }
+# Android 9+ blocks plain HTTP by default. Native BrowserActivity accepts
+# explicitly entered HTTP sites and displays an unencrypted-connection warning.
+if (-not $raw.Contains('android:usesCleartextTraffic=')) {
+  $raw = $raw.Replace('<application', '<application android:usesCleartextTraffic="true"')
+} elseif (-not $raw.Contains('android:usesCleartextTraffic="true"')) {
+  throw '现有明文传输策略与浏览器 HTTP 兼容要求冲突'
+}
 [System.IO.File]::WriteAllText($manifest, $raw, [System.Text.UTF8Encoding]::new($false))
 
 Push-Location $project
