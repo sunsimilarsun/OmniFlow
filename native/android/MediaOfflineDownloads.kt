@@ -41,7 +41,7 @@ object MediaOfflineDownloads {
 
     /**
      * Persist only already-sanitized UA and HTTPS Origin Referer for an explicit
-     * user download. Never persist Cookie/Authorization/URL parameters.
+     * user download. Header preferences omit Cookie/Authorization; Media3's\n     * DownloadIndex still necessarily stores the original signed media URL.
      */
     private fun sanitizedHeaders(url: String, supplied: Map<String, String>): Map<String, String> {
         val origin = supplied["Referer"].orEmpty()
