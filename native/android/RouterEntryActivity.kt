@@ -2,11 +2,14 @@ package dev.omniflow.omniflow
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -42,9 +45,33 @@ class RouterEntryActivity : Activity() {
     private var focusedOnce = false
     private var readyReported = false
     private val createdAtMs = SystemClock.elapsedRealtime()
+    private val startupEvents = mutableListOf<Pair<String, Long>>()
 
     private fun stage(name: String) {
-        Log.i("OmniFlowStartup", "stage=$name elapsed_ms=${SystemClock.elapsedRealtime() - createdAtMs}")
+        val elapsedMs = SystemClock.elapsedRealtime() - createdAtMs
+        startupEvents.add(name to elapsedMs)
+        Log.i("OmniFlowStartup", "stage=$name elapsed_ms=$elapsedMs")
+    }
+
+    private fun showStartupReport() {
+        val report = buildString {
+            append("OmniFlow P0.6 Android 启动诊断\n")
+            append("设备：${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE}\n")
+            for ((name, milliseconds) in startupEvents) {
+                append(name).append(": ").append(milliseconds).append(" ms\n")
+            }
+            append("\n计时从 Activity 对象创建开始，不包含 Android 进程创建、")
+            append("桌面启动动画等更早阶段；first_predraw 不是屏幕最终显示时间。")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("启动诊断")
+            .setMessage(report)
+            .setPositiveButton("复制报告") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("OmniFlow 启动诊断", report))
+            }
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
     /** Fully drawn means rule shortcuts are usable, not merely an empty first frame. */
@@ -198,7 +225,12 @@ class RouterEntryActivity : Activity() {
         top.addView(textButton("搜索") {
             selectedRule()?.let { execute(it, honorAlias = true) }
         })
-        top.addView(textButton("设置") { openFlutterHost() })
+        top.addView(textButton("设置") { openFlutterHost() }.apply {
+            setOnLongClickListener {
+                showStartupReport()
+                true
+            }
+        })
         root.addView(top, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP
