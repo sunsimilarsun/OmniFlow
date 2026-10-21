@@ -161,6 +161,9 @@ internal object BrowserAbpRules {
         val index = line.indexOf('$')
         val target = if (index < 0) line else line.substring(0, index)
         val options = if (index < 0) "" else line.substring(index + 1)
+        // Malformed empty modifiers must never turn a conditional rule into
+        // an unconditional blocking rule.
+        if (index >= 0 && options.isBlank()) return null
         val split = target.indexOfFirst { it == '^' || it == '/' || it == '*' || it == '?' }
         val rawHost = if (split < 0) target else target.substring(0, split)
         val host = normalizeHost(rawHost) ?: return null
@@ -193,8 +196,9 @@ internal object BrowserAbpRules {
                     }
                     option.startsWith("domain=") -> {
                         if (includes.isNotEmpty() || excludes.isNotEmpty()) return null
-                        val domains = parseDomains(option.substringAfter('='),
-                            delimiter = '|') ?: return null
+                        val scope = option.substringAfter('=')
+                        if (scope.isBlank()) return null
+                        val domains = parseDomains(scope, delimiter = '|') ?: return null
                         includes = domains.first
                         excludes = domains.second
                     }
