@@ -22,6 +22,9 @@ cp "$root/native/android/BrowserActivity.kt" "$kotlin_dir/BrowserActivity.kt"
 cp "$root/native/android/MediaSniffer.kt" "$kotlin_dir/MediaSniffer.kt"
 cp "$root/native/android/MediaPlayerActivity.kt" "$kotlin_dir/MediaPlayerActivity.kt"
 cp "$root/native/android/MediaPlaybackCache.kt" "$kotlin_dir/MediaPlaybackCache.kt"
+cp "$root/native/android/MediaOfflineDownloads.kt" "$kotlin_dir/MediaOfflineDownloads.kt"
+cp "$root/native/android/MediaDownloadService.kt" "$kotlin_dir/MediaDownloadService.kt"
+cp "$root/native/android/MediaDownloadsActivity.kt" "$kotlin_dir/MediaDownloadsActivity.kt"
 cp "$root/native/android/BrowserAdBlockPolicy.kt" "$kotlin_dir/BrowserAdBlockPolicy.kt"
 cp "$root/native/android/BrowserSitePreferences.kt" "$kotlin_dir/BrowserSitePreferences.kt"
 cp "$root/native/android/BrowserContentScripts.kt" "$kotlin_dir/BrowserContentScripts.kt"
@@ -69,6 +72,11 @@ assert '<application' in raw and '</application>' in raw, 'AndroidManifest appli
 for p in ('android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR'):
     if p not in raw:
         raw=raw.replace('<application',f'    <uses-permission android:name="{p}" />\n    <application',1)
+for p in ('android.permission.FOREGROUND_SERVICE',
+          'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+          'android.permission.POST_NOTIFICATIONS'):
+    if p not in raw:
+        raw=raw.replace('<application', f'    <uses-permission android:name="{p}" />\n    <application', 1)
 if 'android.permission.INTERNET' not in raw:
     raw=raw.replace('<application','    <uses-permission android:name="android.permission.INTERNET" />\n    <application',1)
 if 'android.intent.category.LAUNCHER' not in raw.split('<application')[0]:
