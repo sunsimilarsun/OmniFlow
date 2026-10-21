@@ -29,6 +29,8 @@ Copy-Item (Join-Path $project 'native/android/NativeRouteStore.kt') (Join-Path $
 Copy-Item (Join-Path $project 'native/android/BrowserUrlPolicy.kt') (Join-Path $kotlin 'BrowserUrlPolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserHistoryStore.kt') (Join-Path $kotlin 'BrowserHistoryStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserActivity.kt') (Join-Path $kotlin 'BrowserActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaSniffer.kt') (Join-Path $kotlin 'MediaSniffer.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaPlayerActivity.kt') (Join-Path $kotlin 'MediaPlayerActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserAdBlockPolicy.kt') (Join-Path $kotlin 'BrowserAdBlockPolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserSitePreferences.kt') (Join-Path $kotlin 'BrowserSitePreferences.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserContentScripts.kt') (Join-Path $kotlin 'BrowserContentScripts.kt') -Force
@@ -38,12 +40,24 @@ Copy-Item (Join-Path $project 'native/android/BrowserSubscriptionsActivity.kt') 
 $testDir = Join-Path $android 'app/src/test/kotlin/dev/omniflow/omniflow'
 New-Item -ItemType Directory -Force -Path $testDir | Out-Null
 Copy-Item (Join-Path $project 'native/android/test/BrowserAbpRulesTest.kt') (Join-Path $testDir 'BrowserAbpRulesTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaSnifferTest.kt') (Join-Path $testDir 'MediaSnifferTest.kt') -Force
 $gradleFile = Join-Path $android 'app/build.gradle.kts'
 $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
 if (-not $gradleText.Contains('testImplementation("junit:junit:4.13.2")')) {
   Add-Content -Path $gradleFile -Encoding UTF8 -Value @'
 dependencies {
     testImplementation("junit:junit:4.13.2")
+}
+'@
+}
+$gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
+if (-not $gradleText.Contains('media3-exoplayer:1.9.4')) {
+  Add-Content -Path $gradleFile -Encoding UTF8 -Value @'
+dependencies {
+    implementation("androidx.media3:media3-exoplayer:1.9.4")
+    implementation("androidx.media3:media3-exoplayer-hls:1.9.4")
+    implementation("androidx.media3:media3-exoplayer-dash:1.9.4")
+    implementation("androidx.media3:media3-ui:1.9.4")
 }
 '@
 }
@@ -160,6 +174,15 @@ if (-not $raw.Contains('android:name=".BrowserActivity"')) {
             android:configChanges="orientation|screenSize|keyboardHidden" />
 '@
   $raw = $raw.Replace('</application>', $browser + [Environment]::NewLine + '    </application>')
+}
+if (-not $raw.Contains('android:name=".MediaPlayerActivity"')) {
+  $playerScreen = @'
+        <activity
+            android:name=".MediaPlayerActivity"
+            android:exported="false"
+            android:theme="@style/OmniFlowBrowserTheme" />
+'@
+  $raw = $raw.Replace('</application>', $playerScreen + [Environment]::NewLine + '    </application>')
 }
 if (-not $raw.Contains('android:name=".BrowserSubscriptionsActivity"')) {
   $subscriptionScreen = @'
