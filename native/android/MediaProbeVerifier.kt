@@ -19,12 +19,15 @@ class MediaProbeVerifier {
     private val client by lazy {
         OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)
-            .dns(Dns { host ->
-                val addresses = InetAddress.getAllByName(host).toList()
-                if (addresses.isEmpty() || addresses.any { !MediaProbePolicy.isPublicAddress(it) }) {
-                    throw UnknownHostException("Non-public destination denied")
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> {
+                    val addresses = InetAddress.getAllByName(hostname).toList()
+                    if (addresses.isEmpty() ||
+                        addresses.any { !MediaProbePolicy.isPublicAddress(it) }) {
+                        throw UnknownHostException("Non-public destination denied")
+                    }
+                    return addresses
                 }
-                addresses
             })
             .followRedirects(false)
             .followSslRedirects(false)
