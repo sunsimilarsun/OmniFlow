@@ -11,7 +11,12 @@ import java.util.Locale
 class MediaSniffer {
     enum class Source { REQUEST, DOM }
 
-    data class Candidate(val url: String, val kind: String, val source: Source)
+    data class Candidate(
+        val url: String,
+        val kind: String,
+        val source: Source,
+        val safeHeaders: Map<String, String> = emptyMap()
+    )
 
     private val candidates = LinkedHashMap<String, Candidate>()
 
@@ -21,15 +26,34 @@ class MediaSniffer {
     @Synchronized
     fun snapshot(): List<Candidate> = candidates.values.toList()
 
+    @Synchronized
+    fun rankedSnapshot(): List<Candidate> = candidates.values.sortedByDescending { entry ->
+        val kind = when (entry.kind) {
+            "HLS" -> 120
+            "DASH" -> 115
+            "VIDEO" -> 80
+            "AUDIO" -> 40
+            else -> 0
+        }
+        kind + (if (entry.source == Source.DOM) 10 else 0)
+    }
+
     /** Only media-looking request paths qualify; do not collect every subresource. */
-    fun observeRequest(url: String, isMainFrame: Boolean): Boolean {
-        if (isMainFrame) return false
-        val kind = detectKind(url) ?: return false
-        return record(url, kind, Source.REQUEST)
+    fun observeRequest(
+        url: String,
+        isMainFrame: Boolean,
+        safeHeaders: Map<String, String> = emptyMap(),
+        acceptHeader: String? = null
+    ): Boolean {
+        if (isMainFrame || isFragment(url)) return false
+        val kind = detectKind(url) ?: kindFromAccept(acceptHeader) ?: return false
+        return record(url, kind, Source.REQUEST, safeHeaders)
     }
 
     /** URLs come solely from user-triggered video/audio/source DOM inspection. */
-    fun observeDom(url: String, hint: String): Boolean {
+    fun observeDom(
+        url: String, hint: String, safeHeaders: Map<String, String> = emptyMap()
+    ): Boolean {
         if (hint !in setOf("video", "audio", "source", "hls", "dash")) return false
         val kind = detectKind(url) ?: when (hint) {
             "audio" -> "AUDIO"
@@ -37,22 +61,28 @@ class MediaSniffer {
             "dash" -> "DASH"
             else -> "VIDEO"
         }
-        return record(url, kind, Source.DOM)
+        return record(url, kind, Source.DOM, safeHeaders)
     }
 
     @Synchronized
-    private fun record(raw: String, kind: String, source: Source): Boolean {
+    private fun record(
+        raw: String, kind: String, source: Source, safeHeaders: Map<String, String>
+    ): Boolean {
         val url = safeHttpUrl(raw) ?: return false
         val existing = candidates[url]
         if (existing != null) {
             // A DOM-identified playing element is more meaningful than a request.
-            if (source == Source.DOM && existing.source != Source.DOM) {
-                candidates[url] = Candidate(url, kind, source)
+            if (source == Source.DOM || (existing.safeHeaders.isEmpty() && safeHeaders.isNotEmpty())) {
+                candidates[url] = Candidate(
+                    url, kind,
+                    if (source == Source.DOM) source else existing.source,
+                    if (safeHeaders.isNotEmpty()) safeHeaders.toMap() else existing.safeHeaders
+                )
             }
             return false
         }
         if (candidates.size >= MAX_CANDIDATES) return false
-        candidates[url] = Candidate(url, kind, source)
+        candidates[url] = Candidate(url, kind, source, safeHeaders.toMap())
         return true
     }
 
@@ -94,6 +124,26 @@ class MediaSniffer {
             val suffix = path.substringAfterLast('.', "")
             // Never label HLS .ts segments or generic CDN/API requests as a video.
             return extensions[suffix]
+        }
+
+        private val fragmentExtensions = setOf("ts", "m4s", "m4f", "cmfv", "cmfa", "vtt")
+        fun isFragment(raw: String): Boolean {
+            val url = safeHttpUrl(raw) ?: return false
+            val ext = try { URI(url).path.lowercase(Locale.ROOT).substringAfterLast('.', "") }
+                catch (_: Exception) { return false }
+            return ext in fragmentExtensions
+        }
+
+        fun kindFromAccept(value: String?): String? {
+            val accept = value?.lowercase(Locale.ROOT)?.take(256) ?: return null
+            return when {
+                "application/vnd.apple.mpegurl" in accept ||
+                    "application/x-mpegurl" in accept -> "HLS"
+                "application/dash+xml" in accept -> "DASH"
+                "video/mp4" in accept || "video/webm" in accept -> "VIDEO"
+                "audio/mpeg" in accept || "audio/mp4" in accept -> "AUDIO"
+                else -> null
+            }
         }
 
         /** DOM inspection only when the user taps '媒体'; returns a JSON string. */
