@@ -86,6 +86,19 @@ class MainActivity : FlutterActivity() {
                         result.error("ACCESSIBILITY_STATUS_FAILED",
                             e.message ?: "无法检查无障碍服务状态", null)
                     }
+                    "openNativeBrowser" -> try {
+                        // Explicit tap in Settings. This does not create WebView
+                        // in Flutter or Router; BrowserActivity owns the workspace.
+                        startActivity(Intent(this, BrowserActivity::class.java).apply {
+                            action = Intent.ACTION_VIEW
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
+                                Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                        })
+                        result.success(null)
+                    } catch (error: Exception) {
+                        result.error("BROWSER_LAUNCH_FAILED",
+                            error.message ?: "无法打开内置浏览器", null)
+                    }
                     "openAccessibilitySettings" -> try {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                         result.success(null)
