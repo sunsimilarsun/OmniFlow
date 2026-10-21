@@ -312,6 +312,17 @@ class RouterEntryActivity : Activity() {
             background = null
             setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_SEARCH
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(
+                    s: CharSequence?, start: Int, count: Int, after: Int
+                ) {}
+                override fun onTextChanged(
+                    s: CharSequence?, start: Int, before: Int, count: Int
+                ) {
+                    searchLocalOnInput(s?.toString().orEmpty())
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
             setOnEditorActionListener { _, actionId, event ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH ||
                     (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
@@ -334,6 +345,23 @@ class RouterEntryActivity : Activity() {
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP
         ).apply { setMargins(dp(12), dp(10), dp(12), 0) })
+
+        // Native local results occupy the area between search and shortcuts.
+        // Hidden on startup: no queries, permissions, or extra drawing overhead.
+        localPanel = ScrollView(this).apply {
+            background = glass()
+            elevation = dp(5).toFloat()
+            visibility = View.GONE
+            isFillViewport = false
+        }
+        localResults = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+        }
+        localPanel.addView(localResults)
+        root.addView(localPanel, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ).apply { setMargins(dp(12), dp(84), dp(12), dp(88)) })
 
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
