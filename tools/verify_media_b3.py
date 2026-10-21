@@ -27,6 +27,10 @@ for required in ("showMediaCandidates()", "MediaSniffer.DOM_SCAN_JS",
                  "tab.sniffer.observeRequest", "tab.sniffer.observeDom",
                  "mediaScanGeneration", "MediaPlayerActivity::class.java"):
     assert required in browser, required
+assert "MediaRequestContext.forCandidate" in browser
+assert "candidate.safeHeaders" in browser
+assert "rankedSnapshot()" in browser
+assert "MediaRequestContext.kt" not in router
 assert "shouldInterceptRequest" in browser
 assert "onPageStarted" in browser and "tab.sniffer.clear()" in browser
 assert "isForMainFrame" in browser
