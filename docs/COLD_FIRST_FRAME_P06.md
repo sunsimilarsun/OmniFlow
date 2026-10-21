@@ -22,7 +22,9 @@
 
 ## 不连接电脑也能反馈启动数据
 
-手机安装 P0.6 APK 后，点击 OmniFlow 图标，等搜索界面出现，**长按搜索框旁的「设置」**，会显示「启动诊断」弹窗；点击「复制报告」，把完整文本发回来即可。这里的时间从 Activity 对象创建开始，**不包括进程启动前的等待和桌面动画**。它适合判断原生布局是否慢，而不能单独解释全部图标点击延迟。
+CI 的 Profile 包会使用独立的测试包名 `dev.omniflow.omniflow.startupprobe`，手机上显示为**「OmniFlow 启动测试」**，可与原 OmniFlow 并存、使用单独的数据目录；**不要求卸载原 App，也不会复制或修改原规则**。该测试版会显示默认规则，专门用于首帧性能而非配置迁移。
+
+手机安装 P0.6 Profile 测试 APK 后，点击「OmniFlow 启动测试」图标，等搜索界面出现，**长按搜索框旁的「设置」**，会显示「启动诊断」弹窗；点击「复制报告」，把完整文本发回来即可。这里的时间从 Activity 对象创建开始，**不包括进程启动前的等待和桌面动画**。它适合判断原生布局是否慢，而不能单独解释全部图标点击延迟。
 
 建议分别记录两次：重启手机后首次打开，以及连续打开第二次。**不要卸载应用或清除数据来制造冷启动**。安装或覆盖之前导出规则，避免不同构建签名导致升级失败。
 
@@ -31,10 +33,11 @@
 1. **保存原配置**。不要为解决 APK 签名不匹配而卸载或清除用户数据。GitHub 不同 Run 的 Debug APK 可能采用不同签名。安装前先核实签名一致性；必要时先导出规则，并使用一致签名构建对比版本。
 2. 从同一次 P0.6 CI 取测试 APK。先用 Profile 包判断发布近似环境下的实际首帧；Debug 只用于同条件诊断。记录完整 commit SHA。长按「设置」得到的内置诊断报告也应一并保存。
 3. 开启 USB 调试，设备解锁，`adb devices` 确保连接；正常桌面启动数次并检查任务栈/透明效果。
-4. 冷启动 10 次：
+4. 冷启动 10 次（以下是独立 Profile 测试包；若测试 Debug 包则使用默认主包名）：
 
 ```sh
 python3 tools/diagnose_cold_start.py \
+  --component dev.omniflow.omniflow.startupprobe/dev.omniflow.omniflow.RouterEntryActivity \
   --samples 10 --settle 1.5 --output measurements/p06-profile-cold.csv
 ```
 
@@ -43,8 +46,9 @@ python3 tools/diagnose_cold_start.py \
 
 ```sh
 python3 tools/benchmark_router_startup.py \
+  --component dev.omniflow.omniflow.startupprobe/dev.omniflow.omniflow.RouterEntryActivity \
   --samples 10 --output measurements/p06-profile-all.csv
-adb shell dumpsys meminfo dev.omniflow.omniflow
+adb shell dumpsys meminfo dev.omniflow.omniflow.startupprobe
 ```
 
 若需要直接看打点：
@@ -69,7 +73,7 @@ adb logcat -d -s OmniFlowStartup:I '*:S'
 
 ## 验收和下一阶段
 
-- 最新 CI Debug、Profile 均编译通过且检查全部通过。
+- 最新 CI Debug 和独立包名的 Profile 测试包均编译通过且检查全部通过。独立 Profile 测试包不用于验证旧规则迁移或直接比较相同数据体量下的 TTFD。
 - 同设备/相同构建模式的 P0.5 与 P0.6 对照数据（至少 10 次冷启动）的中位数及 P90 有可核实改善，且规则可用时间没有无法接受的退化；性能阈值在取得真实基线后再确定。
 - 真机无闪白、黑屏、错误任务卡片，搜索/指定 App 错误无兜底、旧规则不丢失。
 - 未达标则按上表逐项实验，**不在没有证据时直接牺牲透明窗口**。
