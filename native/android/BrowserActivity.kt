@@ -18,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -52,7 +53,8 @@ class BrowserActivity : Activity() {
     private data class Tab(
         var url: String,
         var title: String = "",
-        var browser: WebView? = null
+        var browser: WebView? = null,
+        var loadFailed: Boolean = false
     )
 
     private val tabs = ArrayList<Tab>()
@@ -270,6 +272,7 @@ class BrowserActivity : Activity() {
         val browser = WebView(this)
         tab.browser = browser
         browser.visibility = View.GONE
+        CookieManager.getInstance().setAcceptThirdPartyCookies(browser, false)
         browser.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -297,6 +300,7 @@ class BrowserActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                tab.loadFailed = false
                 tab.url = url ?: tab.url
                 if (currentTab() === tab) {
                     progress.visibility = View.VISIBLE
@@ -311,7 +315,7 @@ class BrowserActivity : Activity() {
                 val loadedUrl = url ?: return
                 tab.url = loadedUrl
                 tab.title = view.title ?: loadedUrl
-                if (BrowserUrlPolicy.isNetworkUrl(loadedUrl)) {
+                if (!tab.loadFailed && BrowserUrlPolicy.isNetworkUrl(loadedUrl)) {
                     history.record(loadedUrl, tab.title)
                 }
                 if (currentTab() === tab) {
@@ -324,8 +328,11 @@ class BrowserActivity : Activity() {
             override fun onReceivedError(
                 view: WebView, request: WebResourceRequest, error: WebResourceError
             ) {
-                if (request.isForMainFrame && currentTab() === tab) {
-                    showMessage("页面加载失败：" + error.description)
+                if (request.isForMainFrame) {
+                    tab.loadFailed = true
+                    if (currentTab() === tab) {
+                        showMessage("页面加载失败：" + error.description)
+                    }
                 }
             }
         }
