@@ -6,17 +6,26 @@ import 'rule_editor_page.dart';
 import 'searchevo_import_page.dart';
 
 class RuleManagerPage extends StatefulWidget {
-  const RuleManagerPage({super.key,required this.initialRules});
+  const RuleManagerPage({
+    super.key,
+    required this.initialRules,
+    this.repository,
+  });
   final List<RouteRule> initialRules;
+  final RuleStore? repository;
   @override
   State<RuleManagerPage> createState() => _RuleManagerPageState();
 }
 
 class _RuleManagerPageState extends State<RuleManagerPage> {
   late List<RouteRule> _rules;
-  final _repository = RouteRepository();
+  late final RuleStore _repository;
   @override
-  void initState() { super.initState(); _rules = List.of(widget.initialRules); }
+  void initState() {
+    super.initState();
+    _repository = widget.repository ?? RouteRepository();
+    _rules = List.of(widget.initialRules);
+  }
 
   Future<void> _persist(List<RouteRule> next) async {
     try {
