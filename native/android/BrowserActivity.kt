@@ -134,6 +134,7 @@ class BrowserActivity : Activity() {
     override fun onResume() {
         super.onResume()
         currentBrowser()?.onResume()
+        subscriptions.checkOnBrowserOpened()
         val latest = subscriptions.snapshotGeneration()
         if (filterGeneration != latest) {
             filterGeneration = latest
