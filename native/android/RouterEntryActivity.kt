@@ -8,6 +8,9 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
+import android.view.ViewTreeObserver
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -31,13 +34,38 @@ class RouterEntryActivity : Activity() {
     private var selectedId: String? = null
     private var launchRequested: String? = null
     private var isLoading = true
+    private var refreshRunning = false
+    private var firstDrawSeen = false
+    private var readyReported = false
+    private val createdAtMs = SystemClock.elapsedRealtime()
+
+    private fun stage(name: String) {
+        Log.i("OmniFlowStartup", "stage=$name elapsed_ms=${SystemClock.elapsedRealtime() - createdAtMs}")
+    }
+
+    /** Fully drawn means rule shortcuts are usable, not merely an empty first frame. */
+    private fun markReady() {
+        if (readyReported || isFinishing || isDestroyed) return
+        readyReported = true
+        query.post {
+            if (!isFinishing && !isDestroyed) {
+                stage("rules_ready")
+                reportFullyDrawn()
+            }
+        }
+    }
+
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setBackgroundDrawableResource(android.R.color.transparent)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        stage("on_create")
         selectedId = uiPrefs.getString("selected_rule", null)
+        // Reuse last validated snapshot immediately in a warm process.
+        NativeRouteStore.peekCached()?.let { loaded.addAll(it) }
         render()
+        stage("view_attached")
         receiveIntent(intent)
         reloadRules()
     }
@@ -46,6 +74,7 @@ class RouterEntryActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         receiveIntent(intent)
+        reloadRules()
     }
 
     override fun onResume() {
@@ -71,11 +100,15 @@ class RouterEntryActivity : Activity() {
     }
 
     private fun reloadRules() {
+        if (refreshRunning) return
+        refreshRunning = true
         isLoading = true
-        Thread {
-            val outcome = runCatching { NativeRouteStore.load(applicationContext) }
+        stage("rules_load_begin")
+        Thread({
+            val outcome = runCatching { NativeRouteStore.loadCached(applicationContext) }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
+                refreshRunning = false
                 isLoading = false
                 outcome.onSuccess { rules ->
                     loaded.clear()
@@ -84,17 +117,19 @@ class RouterEntryActivity : Activity() {
                     paintShortcuts()
                     val pending = launchRequested
                     launchRequested = null
+                    markReady()
                     if (pending != null && loaded.isNotEmpty()) {
                         selectedRule()?.let { execute(it, honorAlias = false) }
                     }
                 }.onFailure { error ->
                     loaded.clear()
                     paintShortcuts()
+                    markReady()
                     showError("读取既有搜索规则失败：" + (error.message ?: "未知错误") +
                         "\n原有配置不会被覆盖，请进入完整设置检查。")
                 }
             }
-        }.start()
+        }, "omniflow-rule-load").start()
     }
 
     private fun dp(value: Int): Int = (resources.displayMetrics.density * value + 0.5f).toInt()
@@ -172,6 +207,16 @@ class RouterEntryActivity : Activity() {
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM
         ).apply { setMargins(dp(12), 0, dp(12), dp(6)) })
+        root.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (!firstDrawSeen) {
+                    firstDrawSeen = true
+                    root.viewTreeObserver.removeOnPreDrawListener(this)
+                    stage("first_predraw")
+                }
+                return true
+            }
+        })
         setContentView(root)
         paintShortcuts()
     }
