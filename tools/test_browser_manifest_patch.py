@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Exercise generated-host browser manifest migration without SDK/Flutter."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from xml.etree import ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts/patch_android_manifest.py"
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+
+FIXTURE = """<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.omniflow.omniflow">
+    <queries><intent>
+      <action android:name="android.intent.action.MAIN" />
+      <category android:name="android.intent.category.LAUNCHER" />
+    </intent></queries>
+    <application android:label="OmniFlow">
+      <activity android:name=".MainActivity" android:exported="true"
+        android:theme="@style/OmniFlowGlassLaunchTheme">
+        <intent-filter>
+          <action android:name="android.intent.action.MAIN" />
+          <category android:name="android.intent.category.LAUNCHER" />
+        </intent-filter>
+      </activity>
+    </application>
+</manifest>
+"""
+
+
+class BrowserManifestTests(unittest.TestCase):
+    def test_patch_is_idempotent_and_tasks_are_distinct(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "AndroidManifest.xml"
+            manifest.write_text(FIXTURE, encoding="utf-8")
+            for _ in range(2):
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), str(manifest)],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+                parsed = ET.fromstring(manifest.read_text(encoding="utf-8"))
+                app = parsed.find("application")
+                activities = {a.get(ANDROID + "name"): a
+                              for a in app.findall("activity")}
+                self.assertEqual(len(activities), 3)
+                browser = activities[".BrowserActivity"]
+                self.assertEqual(browser.get(ANDROID + "exported"), "false")
+                self.assertEqual(browser.get(ANDROID + "documentLaunchMode"), "always")
+                self.assertEqual(browser.get(ANDROID + "taskAffinity"),
+                                 "dev.omniflow.omniflow.browser")
+                self.assertFalse(browser.findall("intent-filter"))
+                self.assertEqual(activities[".RouterEntryActivity"].get(
+                    ANDROID + "excludeFromRecents"), "true")
+                if _ == 0:
+                    initial = manifest.read_text(encoding="utf-8")
+                else:
+                    self.assertEqual(manifest.read_text(encoding="utf-8"), initial)
+
+    def test_partial_browser_declaration_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "AndroidManifest.xml"
+            invalid = FIXTURE.replace("</application>", 
+                '<activity android:name=".BrowserActivity" android:exported="true"/>'
+                "</application>")
+            manifest.write_text(invalid, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), str(manifest)],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Unexpected BrowserActivity manifest", 
+                          result.stderr + result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
