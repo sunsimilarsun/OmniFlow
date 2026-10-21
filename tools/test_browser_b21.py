@@ -39,11 +39,8 @@ class BrowserSubscriptionsTests(unittest.TestCase):
         rules = self.read("BrowserAbpRules.kt")
         for token in (
             "Decision.ALLOW", "Decision.BLOCK", "Decision.NONE",
-            "host.endsWith", "parseNetwork", "parseCosmetic",
-            "MAX_ACTIVE",  # corrected below with optional allowance
+            "site.endsWith", "parseNetwork", "parseCosmetic",
         ):
-            if token == "MAX_ACTIVE":
-                continue
             self.assertIn(token, rules, token)
         self.assertIn("if (!line.startsWith", rules)
         self.assertIn('else -> return null', rules)
