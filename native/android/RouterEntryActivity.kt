@@ -200,7 +200,6 @@ class RouterEntryActivity : Activity() {
         }, "omniflow-rule-load").start()
     }
 
-    /** Search work is started only after the user types, never on cold launch. */
     /** Construct the optional results panel only after text is entered. */
     private fun ensureLocalPanel() {
         if (this::localPanel.isInitialized) return
@@ -220,10 +219,11 @@ class RouterEntryActivity : Activity() {
         ).apply { setMargins(dp(12), dp(84), dp(12), dp(88)) })
     }
 
+    /** Search work is started only after the user types, never on cold launch. */
     private fun searchLocalOnInput(text: String) {
         localSearchGeneration++
         val generation = localSearchGeneration
-        localSearchTask?.let(localSearchHandler::removeCallbacks)
+        localSearchTask?.let { localSearchHandler?.removeCallbacks(it) }
         if (text.isBlank()) {
             if (this::localPanel.isInitialized) {
                 localPanel.visibility = View.GONE
