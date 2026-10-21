@@ -11,11 +11,17 @@
 ## 本轮实际代码改动
 
 - 删除 `lib/src/pages/home_page.dart`，不再保留第二套 Flutter Router 搜索界面。
-- 新增 `lib/src/pages/router_settings_page.dart`：打开 Flutter 宿主默认直接显示“OmniFlow 设置”，不再先跳转旧搜索页。保留搜索来源编辑/排序、SearchEvo ZIP（由规则管理页进入）、复制规则 JSON、校验和确认后导入、手动确认恢复样例、联系人/日历权限、无障碍设置。
+- 新增 `lib/src/pages/router_settings_page.dart`：打开 Flutter 宿主默认直接显示“OmniFlow 设置”，不再先跳转旧搜索页。保留搜索来源编辑/排序、OmniFlow 规则 JSON 导入/导出、手动确认恢复样例、联系人/日历权限、无障碍设置。SearchEvo ZIP 备份导入已从当前 UI 移除，列入后续可选兼容功能。
 - `MainActivity.onNewIntent` 新增 `openSettingsFromNative` 事件：即使 Flutter 工作空间已经打开内置浏览器，再从 Kotlin Router 点击设置也能直接进入设置，而不停留在旧浏览器页面。
 - 新增完全原生且**用户输入后才运行**的 `NativeLocalSearch.kt`：应用、已授权联系人、已授权日历事件。Android 后台单工作线程搜索、输入 220ms 防抖、旧请求代际校验，结果显示在 Kotlin 搜索框和来源快捷栏之间。应用启动第一帧不主动加载本机数据。
 - 原生结果可点击打开目标 App / 联系人 / 日历事件。失败明确报错、不自动回退。联系人/日历未授权时不读取，用户可以打开 Flutter 设置手动授权。
 - `bootstrap.sh` 与 `bootstrap.ps1` 均同步复制新原生 Kotlin 源文件。新增 Settings Hub widget 测试及 `verify_native_host.py` 唯一 Router/功能迁移守卫。
+
+## P0.7 后续 UI 简化裁决
+
+- **原生 Router 搜索框右侧删除「搜索」按钮**，仅保留「设置」。提交关键词使用输入法搜索键，或点击底部搜索来源快捷按钮；二者仍调用原有指定目标规则，失败不自动切换其他 App。
+- **当前版本删除“导入 SearchEvo ZIP”入口及专用导入页面**。保留 OmniFlow 自己的 JSON 备份/导入。SearchEvo 的历史解析器可以作为暂未启用的迁移代码留在仓库，但不得通过当前 UI 触达，不在启动时加载；如需重新提供，应依照 `docs/ROADMAP.md` 重新评审范围、权限和测试。
+- 真机回归时重点确认：搜索框右侧仅保留设置；IME 搜索键仍能执行当前来源或别名搜索；底部来源按钮仍可执行；来源管理页不显示 SearchEvo 导入图标。
 
 ## 功能归属和验收
 
@@ -23,7 +29,7 @@
 | --- | --- | --- |
 | 点击桌面图标 | `RouterEntryActivity` | 原生搜索框与规则快捷栏，不需要 Flutter Engine |
 | 点击「设置」 | `MainActivity` → `RouterSettingsPage` | 直接显示设置列表，**不会出现第二个搜索框** |
-| 点击「搜索来源」 | `RuleManagerPage` | 编辑、排序、启用、删除及 SearchEvo 导入 |
+| 点击「搜索来源」 | `RuleManagerPage` | 编辑、排序、启用、删除；当前不显示 SearchEvo 备份导入 |
 | 规则 JSON 备份/导入 | `RouterSettingsPage` | 导出从现有仓库读取；导入校验、确认后才写入 |
 | 联系人/日历权限 | `RouterSettingsPage` | 用户主动触发系统权限，不静默申请 |
 | 在原生搜索框输入 App、联系人、日历名称 | `NativeLocalSearch` | 展示匹配本机结果；未授权的数据不访问 |
