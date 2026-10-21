@@ -485,9 +485,9 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
 
     private fun readContent(id: String): String? {
         return try {
-            val file = fileFor(id)
-            if (!file.isFile || file.length() > BrowserAbpRules.MAX_BYTES) return null
-            AtomicFile(file).openRead().use { readTextBounded(it) }
+            // openRead may recover the last good .bak after an interrupted
+            // write. A base-file existence check would bypass that recovery.
+            AtomicFile(fileFor(id)).openRead().use { readTextBounded(it) }
         } catch (_: Exception) {
             null
         }
