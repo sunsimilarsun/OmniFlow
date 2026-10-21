@@ -38,7 +38,7 @@ def patch_manifest(text: str) -> str:
 
     # Flutter's generated MainActivity may already declare an empty or custom
     # affinity. Replace its actual value rather than assuming a fixed name.
-    main = re.search(r'<activity\\b[^>]*android:name="\\.MainActivity"[^>]*>',
+    main = re.search(r'<activity\b[^>]*android:name="\.MainActivity"[^>]*>',
                      text, flags=re.S)
     if not main:
         raise ValueError("Missing Flutter MainActivity declaration")
