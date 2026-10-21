@@ -158,6 +158,14 @@ object MediaOfflineDownloads {
         )
     }
 
+    /** Failed-task retry keeps the request's original persisted UA/Referer. */
+    fun retry(context: Context, original: DownloadRequest) {
+        require(hasEnoughSpace(context)) { "剩余空间不足 512 MiB，下载未开始" }
+        DownloadService.sendAddDownload(
+            context, MediaDownloadService::class.java, original, false
+        )
+    }
+
     fun pause(context: Context, id: String) {
         DownloadService.sendSetStopReason(context, MediaDownloadService::class.java,
             id, PAUSE_REASON, false)
