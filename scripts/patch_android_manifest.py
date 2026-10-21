@@ -95,6 +95,37 @@ else:
     if not player_tag or 'android:exported="false"' not in player_tag.group(0):
         raise SystemExit("Unsafe MediaPlayerActivity declaration")
 
+# Explicit B4 persistent-download UI and private foreground service.
+download_activity = """        <activity
+            android:name=".MediaDownloadsActivity"
+            android:exported="false"
+            android:theme="@style/OmniFlowBrowserTheme" />
+"""
+if 'android:name=".MediaDownloadsActivity"' not in xml:
+    xml = xml.replace('</application>', download_activity + '    </application>', 1)
+else:
+    match = re.search(r'<activity\b[^>]*android:name="\.MediaDownloadsActivity"[^>]*>', xml, re.S)
+    if not match or 'android:exported="false"' not in match.group(0):
+        raise SystemExit("Unsafe MediaDownloadsActivity declaration")
+
+download_service = """        <service
+            android:name=".MediaDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync">
+            <intent-filter>
+                <action android:name="androidx.media3.exoplayer.downloadService.action.RESTART" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+"""
+if 'android:name=".MediaDownloadService"' not in xml:
+    xml = xml.replace('</application>', download_service + '    </application>', 1)
+else:
+    match = re.search(r'<service\b[^>]*android:name="\.MediaDownloadService"[^>]*>', xml, re.S)
+    if not match or 'android:exported="false"' not in match.group(0) or (
+            'android:foregroundServiceType="dataSync"' not in match.group(0)):
+        raise SystemExit("Unsafe MediaDownloadService declaration")
+
 # Browser-only subscription manager; no LAUNCHER or exported entry point.
 subscription_activity = """        <activity
             android:name=".BrowserSubscriptionsActivity"
