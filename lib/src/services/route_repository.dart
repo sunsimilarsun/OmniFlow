@@ -15,12 +15,14 @@ class RouteRepository implements RuleStore {
   static const storageKey = 'omniflow.router.rules.v1';
   final SharedPreferencesAsync _prefs;
 
+  @override
   Future<List<RouteRule>> load() async {
     final raw = await _prefs.getString(storageKey);
     if (raw == null) return List<RouteRule>.of(defaultRules);
     return decode(raw);
   }
 
+  @override
   Future<void> save(List<RouteRule> rules) async {
     validateAll(rules);
     await _prefs.setString(storageKey, encode(rules));
