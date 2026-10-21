@@ -154,7 +154,7 @@ object MediaOfflineDownloads {
         require(hasEnoughSpace(context)) { "剩余空间不足 512 MiB，下载未开始" }
         rememberHeaders(context, url, safeHeaders)
         DownloadService.sendAddDownload(
-            context, MediaDownloadService::class.java, request(url, kind), false
+            context, MediaDownloadService::class.java, request(url, kind), true
         )
     }
 
@@ -162,7 +162,7 @@ object MediaOfflineDownloads {
     fun retry(context: Context, original: DownloadRequest) {
         require(hasEnoughSpace(context)) { "剩余空间不足 512 MiB，下载未开始" }
         DownloadService.sendAddDownload(
-            context, MediaDownloadService::class.java, original, false
+            context, MediaDownloadService::class.java, original, true
         )
     }
 
@@ -173,7 +173,7 @@ object MediaOfflineDownloads {
 
     fun resume(context: Context, id: String) {
         DownloadService.sendSetStopReason(context, MediaDownloadService::class.java,
-            id, Download.STOP_REASON_NONE, false)
+            id, Download.STOP_REASON_NONE, true)
     }
 
     fun remove(context: Context, id: String) {
