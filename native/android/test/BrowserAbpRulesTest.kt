@@ -51,7 +51,7 @@ class BrowserAbpRulesTest {
     }
 
     @Test fun unrelatedCoUkDomainsAreThirdParty() {
-        val rules = parsed("||ads.shop.co.uk^\\$third-party")
+        val rules = parsed("||ads.shop.co.uk^\$third-party")
         assertEquals(BrowserAbpRules.Decision.BLOCK,
             rules.decide("https://news.co.uk/article",
                 "https://ads.shop.co.uk/track.js", false))
@@ -103,8 +103,8 @@ class BrowserAbpRulesTest {
 
     @Test fun malformedEmptyModifiersAreSkipped() {
         val list = parsed(
-            "||ads.bad.example^\\$",
-            "||ads.bad.example^\\$domain=",
+            "||ads.bad.example^\$",
+            "||ads.bad.example^\$domain=",
             "||cdn.good.example^"
         )
         assertEquals(1, list.supported)
