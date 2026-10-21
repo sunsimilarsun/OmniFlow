@@ -530,10 +530,9 @@ class RouterEntryActivity : Activity() {
         finish()
     }
 
-    private fun openFlutterHost(browserUrl: String? = null) {
+    private fun openFlutterHost() {
         val target = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (browserUrl != null) putExtra("omniflow.browserUrl", browserUrl)
         }
         try {
             startActivity(target)
