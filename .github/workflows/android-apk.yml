@@ -136,13 +136,13 @@ jobs:
           PY
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
-      - name: Isolate startup test package from existing user installation
+      - name: Isolate B1 browser test package from installed OmniFlow
         run: python3 tools/prepare_startup_probe.py
-      - name: Build Profile APK on independent runner
+      - name: Build B1 Profile APK on independent runner
         run: flutter build apk --profile
-      - name: Store P0.6 profile APK
+      - name: Store B1 browser profile APK
         uses: actions/upload-artifact@v4
         with:
-          name: OmniFlow-P06-startupprobe-profile-apk
+          name: OmniFlow-B1-browser-profile-apk
           path: build/app/outputs/flutter-apk/app-profile.apk
           if-no-files-found: error
