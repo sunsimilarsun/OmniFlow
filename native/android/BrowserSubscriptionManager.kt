@@ -162,7 +162,10 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
         return selectors.toList()
     }
 
-    fun addHttpsSubscription(rawUrl: String, callback: (OperationResult) -> Unit) {
+    fun addHttpsSubscription(
+        rawUrl: String, callback: (OperationResult) -> Unit,
+        displayName: String? = null
+    ) {
         worker.execute {
             val uri = safeHttpsUri(rawUrl)
             if (uri == null) {
@@ -191,7 +194,8 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
             }
             val next = Item(
                 id = UUID.randomUUID().toString(),
-                title = uri.host ?: "HTTPS 订阅",
+                title = displayName?.take(100)?.takeIf { it.isNotBlank() }
+                    ?: uri.host ?: "HTTPS 订阅",
                 url = uri.toString(),
                 enabled = true,
                 updatedAt = System.currentTimeMillis(),
