@@ -33,7 +33,7 @@ class BrowserAbpRulesTest {
     }
 
     @Test fun siteDomainIncludeAndExclude() {
-        val list = parsed("||ads.example.com^$domain=news.site|~shop.news.site")
+        val list = parsed("||ads.example.com^\$domain=news.site|~shop.news.site")
         assertEquals(BrowserAbpRules.Decision.BLOCK,
             list.decide("https://news.site/article", "https://ads.example.com/ad", false))
         assertEquals(BrowserAbpRules.Decision.NONE,
@@ -43,7 +43,7 @@ class BrowserAbpRulesTest {
     }
 
     @Test fun thirdPartyAndOwnDomain() {
-        val list = parsed("||ads.third.test^$third-party")
+        val list = parsed("||ads.third.test^\$third-party")
         assertEquals(BrowserAbpRules.Decision.BLOCK,
             list.decide("https://portal.other.test", "https://ads.third.test/ad.js", false))
         assertEquals(BrowserAbpRules.Decision.NONE,
@@ -75,9 +75,9 @@ class BrowserAbpRulesTest {
 
     @Test fun unknownModifiersNeverApproximate() {
         val list = parsed(
-            "||ads.example.com^$script",
-            "||ads.example.com^$redirect=empty",
-            "||ads.example.com^$important",
+            "||ads.example.com^\$script",
+            "||ads.example.com^\$redirect=empty",
+            "||ads.example.com^\$important",
             "/regex/",
             "example.org##+js(noopFunc)",
             "||safe.example.com^"
