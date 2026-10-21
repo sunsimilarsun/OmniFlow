@@ -13,7 +13,7 @@
 
 ## 与 B3.2b 的冲突处理
 
-- **请求头一致性：** 嗅探候选上的安全 User-Agent、HTTPS Origin Referer 在明确保存时再次经过 `MediaRequestContext.forCandidate` 筛选，保存到应用私有设置，索引使用 URL SHA-256 ID，不保存 Cookie、Authorization、网页查询参数或自定义 Header。Media3 下载和已保存资源播放使用同一 `ResolvingDataSource`，按**精确媒体 URL**查找所需的头，并防止把 A 站 Referer 不经确认发送给 B 站的 URL。
+- **请求头一致性：** 嗅探候选上的安全 User-Agent、HTTPS Origin Referer 在明确保存时再次经过 `MediaRequestContext.forCandidate` 筛选，保存到应用私有设置，索引使用 URL SHA-256 ID，不保存 Cookie、Authorization 或其它自定义 Header；但 **Media3 DownloadIndex 为恢复下载会存储完整媒体 URL（可能含签名 Query）**，因此所有下载数据只能留在应用私有存储，删除任务时应一并移除。Media3 下载和已保存资源播放使用同一 `ResolvingDataSource`，按**精确媒体 URL**查找所需的头，并防止把 A 站 Referer 不经确认发送给 B 站的 URL。
 - **HLS 局限：** 子清单/分片的 URL 与主索引不同。当前精确 URL 匹配策略不会无条件向不同 URL 继承 Referer，因而一部分 HLS 网站仍可能无法完整下载；后续需在获得用户授权的站点规则下实现同源/线路范围的请求头继承。
 - **保留 UI：** 新版媒体资源弹窗必须使用 `setCustomTitle + setItems`，不能重新使用 `setMessage + setItems` 导致候选列表隐藏；保留「深度识别」「独立播放」「尝试其他资源」。
 - **后台：** 发起/重试/恢复通过前台数据同步服务；Android 15+ 对 `dataSync` 类型存在运行时间限制。不承诺系统强杀或设备重启后**自动**恢复。
