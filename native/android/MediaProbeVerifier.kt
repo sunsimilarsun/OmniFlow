@@ -55,7 +55,8 @@ class MediaProbeVerifier {
                 MediaProbePolicy.Result(null, "HTTP ${head.status}：服务器拒绝", head.status)
             } else {
                 val type = head.type.orEmpty().substringBefore(';').lowercase()
-                if (type == "text/html" || type == "application/json") {
+                if (head.status !in setOf(405, 406, 501) &&
+                    (type == "text/html" || type == "application/json")) {
                     MediaProbePolicy.Result(null, "服务器返回网页或 JSON，不是媒体", head.status)
                 } else {
                     // HEAD cannot tell HLS master from media playlist. Range GET
