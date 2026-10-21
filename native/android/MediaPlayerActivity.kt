@@ -3,6 +3,8 @@ package dev.omniflow.omniflow
 import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
+import android.content.Intent
+import android.view.View
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -13,6 +15,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 
@@ -27,6 +30,8 @@ class MediaPlayerActivity : Activity() {
         const val EXTRA_TITLE = "omniflow.media.title"
         const val EXTRA_REFERER = "omniflow.media.safeReferer"
         const val EXTRA_USER_AGENT = "omniflow.media.safeUserAgent"
+        const val EXTRA_MEDIA_ERROR = "omniflow.media.error"
+        const val RESULT_TRY_OTHER = Activity.RESULT_FIRST_USER
         private const val STATE_POSITION = "omniflow.media.position"
     }
 
@@ -35,6 +40,7 @@ class MediaPlayerActivity : Activity() {
     private var positionMs = 0L
     private var isVisible = false
     private var resumeOnStart = true
+    private var lastMediaError = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,6 +112,20 @@ class MediaPlayerActivity : Activity() {
             setPadding(20, 12, 20, 12)
         }
         footer.addView(speed)
+        val alternate = TextView(this).apply {
+            text = "尝试其他资源"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(16, 12, 16, 12)
+            visibility = View.GONE
+            setOnClickListener {
+                setResult(RESULT_TRY_OTHER, Intent().apply {
+                    putExtra(EXTRA_MEDIA_ERROR, lastMediaError)
+                })
+                finish()
+            }
+        }
+        footer.addView(alternate)
         layout.addView(footer)
         setContentView(layout)
 
@@ -149,7 +169,14 @@ class MediaPlayerActivity : Activity() {
                 view.player = playback
                 playback.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                state.text = "播放失败：${error.errorCodeName}（可能需要登录或网站专属适配）"
+                val httpStatus = generateSequence<Throwable>(error) { it.cause }
+                    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                    .firstOrNull()?.responseCode
+                lastMediaError = if (httpStatus != null)
+                    "HTTP $httpStatus · ${error.errorCodeName}"
+                else "媒体错误 · ${error.errorCodeName}"
+                state.text = "播放失败：$lastMediaError。可返回网页尝试其它来源"
+                alternate.visibility = View.VISIBLE
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {

@@ -31,6 +31,8 @@ Copy-Item (Join-Path $project 'native/android/BrowserHistoryStore.kt') (Join-Pat
 Copy-Item (Join-Path $project 'native/android/BrowserActivity.kt') (Join-Path $kotlin 'BrowserActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaSniffer.kt') (Join-Path $kotlin 'MediaSniffer.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaRequestContext.kt') (Join-Path $kotlin 'MediaRequestContext.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaProbePolicy.kt') (Join-Path $kotlin 'MediaProbePolicy.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaProbeVerifier.kt') (Join-Path $kotlin 'MediaProbeVerifier.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaPlayerActivity.kt') (Join-Path $kotlin 'MediaPlayerActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaPlaybackCache.kt') (Join-Path $kotlin 'MediaPlaybackCache.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserAdBlockPolicy.kt') (Join-Path $kotlin 'BrowserAdBlockPolicy.kt') -Force
@@ -44,6 +46,7 @@ New-Item -ItemType Directory -Force -Path $testDir | Out-Null
 Copy-Item (Join-Path $project 'native/android/test/BrowserAbpRulesTest.kt') (Join-Path $testDir 'BrowserAbpRulesTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaSnifferTest.kt') (Join-Path $testDir 'MediaSnifferTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaRequestContextTest.kt') (Join-Path $testDir 'MediaRequestContextTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaProbePolicyTest.kt') (Join-Path $testDir 'MediaProbePolicyTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaPlaybackCacheTest.kt') (Join-Path $testDir 'MediaPlaybackCacheTest.kt') -Force
 $gradleFile = Join-Path $android 'app/build.gradle.kts'
 $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
@@ -64,6 +67,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.9.4")
     implementation("androidx.media3:media3-database:1.9.4")
     implementation("androidx.media3:media3-datasource:1.9.4")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
 '@
 }

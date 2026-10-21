@@ -21,6 +21,8 @@ cp "$root/native/android/BrowserHistoryStore.kt" "$kotlin_dir/BrowserHistoryStor
 cp "$root/native/android/BrowserActivity.kt" "$kotlin_dir/BrowserActivity.kt"
 cp "$root/native/android/MediaSniffer.kt" "$kotlin_dir/MediaSniffer.kt"
 cp "$root/native/android/MediaRequestContext.kt" "$kotlin_dir/MediaRequestContext.kt"
+cp "$root/native/android/MediaProbePolicy.kt" "$kotlin_dir/MediaProbePolicy.kt"
+cp "$root/native/android/MediaProbeVerifier.kt" "$kotlin_dir/MediaProbeVerifier.kt"
 cp "$root/native/android/MediaPlayerActivity.kt" "$kotlin_dir/MediaPlayerActivity.kt"
 cp "$root/native/android/MediaPlaybackCache.kt" "$kotlin_dir/MediaPlaybackCache.kt"
 cp "$root/native/android/BrowserAdBlockPolicy.kt" "$kotlin_dir/BrowserAdBlockPolicy.kt"
@@ -34,6 +36,7 @@ mkdir -p "$test_dir"
 cp "$root/native/android/test/BrowserAbpRulesTest.kt" "$test_dir/BrowserAbpRulesTest.kt"
 cp "$root/native/android/test/MediaSnifferTest.kt" "$test_dir/MediaSnifferTest.kt"
 cp "$root/native/android/test/MediaRequestContextTest.kt" "$test_dir/MediaRequestContextTest.kt"
+cp "$root/native/android/test/MediaProbePolicyTest.kt" "$test_dir/MediaProbePolicyTest.kt"
 cp "$root/native/android/test/MediaPlaybackCacheTest.kt" "$test_dir/MediaPlaybackCacheTest.kt"
 # The generated Flutter Android host does not track the test dependency in Git.
 # Keep the unit test dependency idempotent after flutter create/bootstrap.
@@ -52,6 +55,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.9.4")
     implementation("androidx.media3:media3-database:1.9.4")
     implementation("androidx.media3:media3-datasource:1.9.4")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
 GRADLE
 fi
