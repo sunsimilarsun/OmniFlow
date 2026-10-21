@@ -29,6 +29,9 @@ Copy-Item (Join-Path $project 'native/android/NativeRouteStore.kt') (Join-Path $
 Copy-Item (Join-Path $project 'native/android/BrowserUrlPolicy.kt') (Join-Path $kotlin 'BrowserUrlPolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserHistoryStore.kt') (Join-Path $kotlin 'BrowserHistoryStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserActivity.kt') (Join-Path $kotlin 'BrowserActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/BrowserAdBlockPolicy.kt') (Join-Path $kotlin 'BrowserAdBlockPolicy.kt') -Force
+Copy-Item (Join-Path $project 'native/android/BrowserSitePreferences.kt') (Join-Path $kotlin 'BrowserSitePreferences.kt') -Force
+Copy-Item (Join-Path $project 'native/android/BrowserContentScripts.kt') (Join-Path $kotlin 'BrowserContentScripts.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeLocalSearch.kt') (Join-Path $kotlin 'NativeLocalSearch.kt') -Force
 Copy-Item (Join-Path $project 'native/android/SystemSearchBridge.kt') (Join-Path $kotlin 'SystemSearchBridge.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniFlowAccessibilityService.kt') (Join-Path $kotlin 'OmniFlowAccessibilityService.kt') -Force

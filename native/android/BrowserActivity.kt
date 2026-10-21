@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -23,6 +25,7 @@ import android.webkit.DownloadListener
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -30,9 +33,15 @@ import android.webkit.URLUtil
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.ScrollView
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONObject
+import org.json.JSONTokener
 
 /**
  * Independent, document-style Browser workspace.
@@ -51,10 +60,11 @@ class BrowserActivity : Activity() {
     }
 
     private data class Tab(
-        var url: String,
+        @Volatile var url: String,
         var title: String = "",
         var browser: WebView? = null,
-        var loadFailed: Boolean = false
+        var loadFailed: Boolean = false,
+        val blockedCount: AtomicInteger = AtomicInteger()
     )
 
     private val tabs = ArrayList<Tab>()
@@ -68,7 +78,12 @@ class BrowserActivity : Activity() {
     private lateinit var back: TextView
     private lateinit var forward: TextView
     private lateinit var tabCount: TextView
+    private lateinit var cleanupButton: TextView
     private lateinit var history: BrowserHistoryStore
+    private lateinit var sitePreferences: BrowserSitePreferences
+    private var readerPanel: View? = null
+    private var readerRequestId = 0
+    private var readerFontSp = 18f
     private var fullScreenView: View? = null
     private var fullScreenCallback: WebChromeClient.CustomViewCallback? = null
 
@@ -80,6 +95,7 @@ class BrowserActivity : Activity() {
         window.navigationBarColor = Color.rgb(244, 249, 248)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         history = BrowserHistoryStore(this)
+        sitePreferences = BrowserSitePreferences(this)
         buildChrome()
 
         val restoredUrls = savedInstanceState?.getStringArrayList(STATE_URLS)
@@ -122,6 +138,7 @@ class BrowserActivity : Activity() {
     }
 
     override fun onDestroy() {
+        dismissReader()
         leaveFullscreen()
         for (tab in tabs) {
             tab.browser?.let { browser ->
@@ -138,6 +155,8 @@ class BrowserActivity : Activity() {
     override fun onBackPressed() {
         if (fullScreenView != null) {
             leaveFullscreen()
+        } else if (readerPanel != null) {
+            dismissReader()
         } else {
             val browser = currentBrowser()
             if (browser?.canGoBack() == true) browser.goBack() else super.onBackPressed()
@@ -207,6 +226,8 @@ class BrowserActivity : Activity() {
         actions.addView(chromeButton("刷新") {
             currentBrowser()?.let { if (it.url != BrowserUrlPolicy.BLANK) it.reload() }
         }, LinearLayout.LayoutParams(0, dp(48), 1.3f))
+        cleanupButton = chromeButton("净化") { showCleanupMenu() }
+        actions.addView(cleanupButton, LinearLayout.LayoutParams(0, dp(48), 1.3f))
         actions.addView(chromeButton("历史") { showHistory() },
             LinearLayout.LayoutParams(0, dp(48), 1.3f))
         tabCount = chromeButton("标签 1") { showTabs() }
@@ -252,6 +273,7 @@ class BrowserActivity : Activity() {
 
     private fun activate(index: Int) {
         if (index !in tabs.indices) return
+        dismissReader()
         if (active in tabs.indices) tabs[active].browser?.onPause()
         active = index
         tabs.forEachIndexed { position, tab ->
@@ -289,6 +311,23 @@ class BrowserActivity : Activity() {
             }
         }
         browser.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView, request: WebResourceRequest
+            ): WebResourceResponse? {
+                // Called on WebView IO threads: never access Views or disk.
+                val documentUrl = tab.url
+                if (!BrowserAdBlockPolicy.shouldBlock(
+                    documentUrl,
+                    request.url.toString(),
+                    request.isForMainFrame,
+                    sitePreferences.filteringEnabled(documentUrl)
+                )) return null
+                tab.blockedCount.incrementAndGet()
+                return WebResourceResponse(
+                    "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
+                )
+            }
+
             override fun shouldOverrideUrlLoading(
                 view: WebView, request: WebResourceRequest
             ): Boolean {
@@ -301,6 +340,8 @@ class BrowserActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                if (currentTab() === tab) dismissReader()
+                tab.blockedCount.set(0)
                 tab.loadFailed = false
                 tab.url = url ?: tab.url
                 if (currentTab() === tab) {
@@ -315,6 +356,11 @@ class BrowserActivity : Activity() {
 
             override fun onPageFinished(view: WebView, url: String?) {
                 val loadedUrl = url ?: return
+                if (sitePreferences.filteringEnabled(loadedUrl)) {
+                    // Cosmetic cleanup supplements the conservative host blocklist.
+                    // The script has no bridge and does not alter page navigation.
+                    view.evaluateJavascript(BrowserContentScripts.cosmeticCss, null)
+                }
                 tab.url = loadedUrl
                 tab.title = view.title ?: loadedUrl
                 if (!tab.loadFailed && BrowserUrlPolicy.isNetworkUrl(loadedUrl)) {
@@ -386,6 +432,7 @@ class BrowserActivity : Activity() {
         val inputMethod = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         inputMethod.hideSoftInputFromWindow(address.windowToken, 0)
         address.clearFocus()
+        dismissReader()
         currentTab()?.let { tab ->
             tab.url = normalized
             (tab.browser ?: run { createWebView(tab); tab.browser })?.loadUrl(normalized)
@@ -419,6 +466,7 @@ class BrowserActivity : Activity() {
 
     private fun closeCurrentTab() {
         val tab = tabs.getOrNull(active) ?: return
+        dismissReader()
         if (tabs.size == 1) {
             finish()
             return
@@ -434,6 +482,147 @@ class BrowserActivity : Activity() {
         activate(index.coerceAtMost(tabs.lastIndex))
     }
 
+    /** The single B2 toolbar entry: opt-out, counters and reader extraction. */
+    private fun showCleanupMenu() {
+        val tab = currentTab() ?: return
+        val documentUrl = tab.browser?.url ?: tab.url
+        val filterEnabled = sitePreferences.filteringEnabled(documentUrl)
+        val menu = PopupMenu(this, cleanupButton)
+        menu.menu.add(0, 1, 0, "提取正文/对话 · 阅读模式")
+            .isEnabled = BrowserAdBlockPolicy.hostOf(documentUrl) != null
+        val siteName = BrowserAdBlockPolicy.hostOf(documentUrl)
+        menu.menu.add(0, 2, 1,
+            if (filterEnabled) "在此网站关闭广告拦截" else "在此网站开启广告拦截")
+            .isEnabled = siteName != null
+        menu.menu.add(0, 3, 2, "已拦截请求：${tab.blockedCount.get()} 条")
+            .isEnabled = false
+        if (readerPanel != null) {
+            menu.menu.add(0, 4, 3, "退出阅读模式")
+        }
+        menu.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> { extractReaderText(); true }
+                2 -> {
+                    if (!sitePreferences.setFilteringEnabled(documentUrl, !filterEnabled)) {
+                        showMessage("暂时无法保存此网站的广告拦截设置")
+                    } else {
+                        dismissReader()
+                        tab.browser?.reload()
+                        showMessage(
+                            if (filterEnabled) "此网站已关闭广告拦截，可随时在净化菜单重新开启"
+                            else "此网站已开启广告拦截"
+                        )
+                    }
+                    true
+                }
+                4 -> { dismissReader(); true }
+                else -> false
+            }
+        }
+        menu.show()
+    }
+
+    /**
+     * Explicit user action only. evaluateJavascript returns a JSON-encoded
+     * string; never render remote HTML or execute returned page content.
+     */
+    private fun extractReaderText() {
+        val tab = currentTab() ?: return
+        val browser = tab.browser ?: return
+        val startUrl = browser.url ?: tab.url
+        if (!BrowserUrlPolicy.isNetworkUrl(startUrl)) {
+            showMessage("请先打开网页后再提取正文")
+            return
+        }
+        val request = ++readerRequestId
+        showMessage("正在提取正文与对话内容…")
+        browser.evaluateJavascript(BrowserContentScripts.extractReaderText) { raw ->
+            if (isFinishing || isDestroyed || readerRequestId != request ||
+                currentTab() !== tab || browser.url != startUrl) return@evaluateJavascript
+            try {
+                // WebView JSON-encodes the JavaScript string return value.
+                val payload = JSONTokener(raw).nextValue() as? String
+                    ?: throw IllegalArgumentException("网页未返回可识别文本")
+                val json = JSONObject(payload)
+                val error = json.optString("error")
+                if (error.isNotBlank()) {
+                    showMessage(error.take(160))
+                    return@evaluateJavascript
+                }
+                val text = json.optString("text").take(100000)
+                if (text.length < 40) {
+                    showMessage("当前页面没有足够的正文内容")
+                    return@evaluateJavascript
+                }
+                val title = json.optString("title").ifBlank { tab.title }.take(300)
+                presentReader(title, text)
+            } catch (error: Exception) {
+                showMessage("阅读模式不可用：" + (error.message ?: "网页返回格式无效"))
+            }
+        }
+    }
+
+    private fun presentReader(title: String, plainText: String) {
+        dismissReader()
+        val panel = ScrollView(this).apply {
+            setBackgroundColor(Color.rgb(251, 249, 242))
+            isFillViewport = true
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(30))
+        }
+        val menu = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        menu.addView(chromeButton("返回网页") { dismissReader() },
+            LinearLayout.LayoutParams(0, dp(48), 2f))
+        val body = TextView(this).apply {
+            text = plainText
+            textSize = readerFontSp
+            setTextColor(Color.rgb(42, 42, 37))
+            setTextIsSelectable(true)
+            setLineSpacing(dp(5).toFloat(), 1.13f)
+        }
+        menu.addView(chromeButton("A−") {
+            readerFontSp = (readerFontSp - 2f).coerceAtLeast(12f)
+            body.textSize = readerFontSp
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        menu.addView(chromeButton("A+") {
+            readerFontSp = (readerFontSp + 2f).coerceAtMost(32f)
+            body.textSize = readerFontSp
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        menu.addView(chromeButton("复制") {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText("OmniFlow 提取正文", plainText)
+            )
+            Toast.makeText(this, "正文已复制", Toast.LENGTH_SHORT).show()
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        content.addView(menu)
+        content.addView(TextView(this).apply {
+            text = title
+            textSize = 22f
+            setTextColor(Color.rgb(23, 72, 71))
+            setPadding(0, dp(16), 0, dp(16))
+        })
+        content.addView(body)
+        panel.addView(content)
+        webContainer.addView(panel, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        readerPanel = panel
+        status.visibility = View.GONE
+    }
+
+    private fun dismissReader() {
+        readerRequestId++
+        val panel = readerPanel ?: return
+        if (this::webContainer.isInitialized) webContainer.removeView(panel)
+        readerPanel = null
+    }
+
     private fun showHistory() {
         val entries = history.list()
         if (entries.isEmpty()) {
@@ -445,6 +634,7 @@ class BrowserActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("浏览历史（最近 40 条）")
             .setItems(labels) { _, position ->
+                dismissReader()
                 currentBrowser()?.loadUrl(entries[position].url)
             }
             .setNeutralButton("清空历史") { _, _ ->
