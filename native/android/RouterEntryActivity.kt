@@ -198,6 +198,85 @@ class RouterEntryActivity : Activity() {
         }, "omniflow-rule-load").start()
     }
 
+    /** Search work is started only after the user types, never on cold launch. */
+    private fun searchLocalOnInput(text: String) {
+        localSearchGeneration++
+        val generation = localSearchGeneration
+        localSearchTask?.let(localSearchHandler::removeCallbacks)
+        if (text.isBlank()) {
+            localPanel.visibility = View.GONE
+            localResults.removeAllViews()
+            return
+        }
+        localPanel.visibility = View.VISIBLE
+        localResults.removeAllViews()
+        localResults.addView(textButton("正在搜索本机…") {})
+        val task = Runnable {
+            if (isFinishing || isDestroyed || generation != localSearchGeneration) return@Runnable
+            val executor = localSearchExecutor ?: Executors.newSingleThreadExecutor { job ->
+                Thread(job, "omniflow-local-search").apply { isDaemon = true }
+            }.also { localSearchExecutor = it }
+            executor.execute {
+                val outcome = runCatching {
+                    NativeLocalSearch.search(applicationContext, text)
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || generation != localSearchGeneration) {
+                        return@runOnUiThread
+                    }
+                    localResults.removeAllViews()
+                    outcome.onSuccess { result ->
+                        showLocalResults(result)
+                    }.onFailure { error ->
+                        localResults.addView(textButton(
+                            "本机搜索失败：" + (error.message ?: "未知错误")
+                        ) {})
+                    }
+                }
+            }
+        }
+        localSearchTask = task
+        localSearchHandler.postDelayed(task, 220)
+    }
+
+    private fun showLocalResults(result: NativeLocalSearch.Result) {
+        if (result.items.isEmpty()) {
+            localResults.addView(textButton("未找到本机结果，可使用下方搜索来源") {})
+        }
+        result.items.forEach { item ->
+            val itemRow = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+            }
+            itemRow.addView(TextView(this).apply {
+                text = item.title
+                textSize = 16f
+                setTextColor(Color.rgb(22, 45, 49))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            itemRow.addView(TextView(this).apply {
+                text = item.subtitle
+                textSize = 12f
+                setTextColor(Color.DKGRAY)
+            })
+            itemRow.setOnClickListener {
+                try {
+                    NativeLocalSearch.open(this, item)
+                    finish()
+                } catch (error: Exception) {
+                    showError("无法打开本机结果：" + (error.message ?: "未知错误"))
+                }
+            }
+            localResults.addView(itemRow)
+        }
+        if (!result.contactsGranted || !result.calendarGranted) {
+            localResults.addView(textButton("授权联系人或日历搜索 · 设置") {
+                openFlutterHost()
+            })
+        }
+    }
+
     private fun dp(value: Int): Int = (resources.displayMetrics.density * value + 0.5f).toInt()
 
     private fun glass(): GradientDrawable = GradientDrawable().apply {
