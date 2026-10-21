@@ -1,0 +1,513 @@
+package dev.omniflow.omniflow
+
+import android.app.Activity
+import android.app.ActivityManager
+import android.app.AlertDialog
+import android.app.DownloadManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.text.InputType
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.DownloadListener
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.URLUtil
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+
+/**
+ * Independent, document-style Browser workspace.
+ *
+ * RouterEntry never references WebView. Only an explicit internal-browser
+ * routing action starts this Activity. Each workspace is its own recent task;
+ * tabs inside a workspace are created lazily (max 8).
+ */
+class BrowserActivity : Activity() {
+    companion object {
+        const val EXTRA_URL = "omniflow.browserUrl"
+        private const val STATE_URLS = "omniflow.browser.tabs"
+        private const val STATE_TITLES = "omniflow.browser.titles"
+        private const val STATE_ACTIVE = "omniflow.browser.active"
+        private const val MAX_TABS = 8
+    }
+
+    private data class Tab(
+        var url: String,
+        var title: String = "",
+        var browser: WebView? = null
+    )
+
+    private val tabs = ArrayList<Tab>()
+    private var active = 0
+    private lateinit var root: FrameLayout
+    private lateinit var mainLayout: LinearLayout
+    private lateinit var webContainer: FrameLayout
+    private lateinit var address: EditText
+    private lateinit var progress: ProgressBar
+    private lateinit var status: TextView
+    private lateinit var back: TextView
+    private lateinit var forward: TextView
+    private lateinit var tabCount: TextView
+    private lateinit var history: BrowserHistoryStore
+    private var fullScreenView: View? = null
+    private var fullScreenCallback: WebChromeClient.CustomViewCallback? = null
+
+    private fun dp(value: Int): Int = (resources.displayMetrics.density * value + .5f).toInt()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.rgb(244, 249, 248)
+        window.navigationBarColor = Color.rgb(244, 249, 248)
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        history = BrowserHistoryStore(this)
+        buildChrome()
+
+        val restoredUrls = savedInstanceState?.getStringArrayList(STATE_URLS)
+        val restoredTitles = savedInstanceState?.getStringArrayList(STATE_TITLES)
+        if (!restoredUrls.isNullOrEmpty()) {
+            for ((index, url) in restoredUrls.take(MAX_TABS).withIndex()) {
+                val normalized = BrowserUrlPolicy.normalize(url) ?: BrowserUrlPolicy.BLANK
+                tabs.add(Tab(normalized, restoredTitles?.getOrNull(index).orEmpty()))
+            }
+            active = (savedInstanceState.getInt(STATE_ACTIVE, 0)).coerceIn(0, tabs.lastIndex)
+            activate(active)
+        } else {
+            val incoming = intent?.getStringExtra(EXTRA_URL)
+            addTab(incoming, showInvalid = true)
+        }
+    }
+
+    override fun onNewIntent(incoming: Intent) {
+        super.onNewIntent(incoming)
+        setIntent(incoming)
+        addTab(incoming.getStringExtra(EXTRA_URL), showInvalid = true)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putStringArrayList(STATE_URLS,
+            ArrayList(tabs.map { it.browser?.url ?: it.url }))
+        outState.putStringArrayList(STATE_TITLES, ArrayList(tabs.map { it.title }))
+        outState.putInt(STATE_ACTIVE, active)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        currentBrowser()?.onResume()
+    }
+
+    override fun onPause() {
+        currentBrowser()?.onPause()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        leaveFullscreen()
+        for (tab in tabs) {
+            tab.browser?.let { browser ->
+                browser.stopLoading()
+                webContainer.removeView(browser)
+                browser.destroy()
+            }
+            tab.browser = null
+        }
+        super.onDestroy()
+    }
+
+    @Deprecated("Android back is deliberately mapped to browser history.")
+    override fun onBackPressed() {
+        if (fullScreenView != null) {
+            leaveFullscreen()
+        } else {
+            val browser = currentBrowser()
+            if (browser?.canGoBack() == true) browser.goBack() else super.onBackPressed()
+        }
+    }
+
+    private fun chromeButton(text: String, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = 15f
+            setTextColor(Color.rgb(21, 78, 77))
+            gravity = Gravity.CENTER
+            setPadding(dp(9), dp(10), dp(9), dp(10))
+            setOnClickListener { onClick() }
+        }
+
+    private fun buildChrome() {
+        root = FrameLayout(this).apply { setBackgroundColor(Color.WHITE) }
+        mainLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.WHITE)
+        }
+        val addressRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.rgb(244, 249, 248))
+        }
+        address = EditText(this).apply {
+            hint = "输入网址"
+            textSize = 15f
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setSelectAllOnFocus(true)
+            setOnEditorActionListener { _, actionId, event ->
+                if (actionId == EditorInfo.IME_ACTION_GO ||
+                    (event?.keyCode == KeyEvent.KEYCODE_ENTER &&
+                     event.action == KeyEvent.ACTION_DOWN)) {
+                    navigateTyped()
+                    true
+                } else false
+            }
+        }
+        addressRow.addView(address, LinearLayout.LayoutParams(0, dp(54), 1f).apply {
+            leftMargin = dp(8)
+        })
+        addressRow.addView(chromeButton("前往") { navigateTyped() })
+        mainLayout.addView(addressRow)
+
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            visibility = View.GONE
+        }
+        mainLayout.addView(progress, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(3)
+        ))
+
+        val actions = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.rgb(244, 249, 248))
+        }
+        back = chromeButton("←") { currentBrowser()?.let { if (it.canGoBack()) it.goBack() } }
+        forward = chromeButton("→") { currentBrowser()?.let { if (it.canGoForward()) it.goForward() } }
+        actions.addView(back, LinearLayout.LayoutParams(0, dp(48), 1f))
+        actions.addView(forward, LinearLayout.LayoutParams(0, dp(48), 1f))
+        actions.addView(chromeButton("刷新") {
+            currentBrowser()?.let { if (it.url != BrowserUrlPolicy.BLANK) it.reload() }
+        }, LinearLayout.LayoutParams(0, dp(48), 1.3f))
+        actions.addView(chromeButton("历史") { showHistory() },
+            LinearLayout.LayoutParams(0, dp(48), 1.3f))
+        tabCount = chromeButton("标签 1") { showTabs() }
+        actions.addView(tabCount, LinearLayout.LayoutParams(0, dp(48), 1.4f))
+        actions.addView(chromeButton("+") { addTab(null) },
+            LinearLayout.LayoutParams(0, dp(48), .8f))
+        mainLayout.addView(actions)
+
+        status = TextView(this).apply {
+            setPadding(dp(13), dp(8), dp(13), dp(8))
+            setBackgroundColor(Color.rgb(255, 245, 229))
+            setTextColor(Color.rgb(104, 55, 10))
+            visibility = View.GONE
+            setOnClickListener { visibility = View.GONE }
+        }
+        mainLayout.addView(status)
+
+        webContainer = FrameLayout(this)
+        mainLayout.addView(webContainer, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+        root.addView(mainLayout, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        setContentView(root)
+    }
+
+    private fun currentTab(): Tab? = tabs.getOrNull(active)
+    private fun currentBrowser(): WebView? = currentTab()?.browser
+
+    private fun addTab(rawUrl: String?, showInvalid: Boolean = false) {
+        val normalized = BrowserUrlPolicy.normalize(rawUrl)
+        if (tabs.size >= MAX_TABS) {
+            showMessage("最多保留 8 个标签页，请先关闭一个标签页。")
+            return
+        }
+        tabs.add(Tab(normalized ?: BrowserUrlPolicy.BLANK))
+        activate(tabs.lastIndex)
+        if (normalized == null && showInvalid) {
+            showMessage("内置浏览器仅支持 HTTP/HTTPS 网页，已阻止不支持的链接。")
+        }
+    }
+
+    private fun activate(index: Int) {
+        if (index !in tabs.indices) return
+        if (active in tabs.indices) tabs[active].browser?.onPause()
+        active = index
+        tabs.forEachIndexed { position, tab ->
+            tab.browser?.visibility = if (position == active) View.VISIBLE else View.GONE
+        }
+        val tab = tabs[active]
+        if (tab.browser == null) createWebView(tab)
+        tab.browser?.apply {
+            visibility = View.VISIBLE
+            onResume()
+        }
+        address.setText(if (tab.url == BrowserUrlPolicy.BLANK) "" else tab.url)
+        status.visibility = View.GONE
+        updateChrome()
+    }
+
+    private fun createWebView(tab: Tab) {
+        val browser = WebView(this)
+        tab.browser = browser
+        browser.visibility = View.GONE
+        browser.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            builtInZoomControls = true
+            displayZoomControls = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                safeBrowsingEnabled = true
+            }
+        }
+        browser.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView, request: WebResourceRequest
+            ): Boolean {
+                val link = request.url.toString()
+                if (BrowserUrlPolicy.isNetworkUrl(link)) return false
+                if (tabs.getOrNull(active) === tab) {
+                    showMessage("此链接不属于 HTTP/HTTPS 网页，未自动调用外部应用。")
+                }
+                return true
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                tab.url = url ?: tab.url
+                if (currentTab() === tab) {
+                    progress.visibility = View.VISIBLE
+                    progress.progress = 0
+                    address.setText(if (tab.url == BrowserUrlPolicy.BLANK) "" else tab.url)
+                    status.visibility = View.GONE
+                    updateChrome()
+                }
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                val loadedUrl = url ?: return
+                tab.url = loadedUrl
+                tab.title = view.title ?: loadedUrl
+                if (BrowserUrlPolicy.isNetworkUrl(loadedUrl)) {
+                    history.record(loadedUrl, tab.title)
+                }
+                if (currentTab() === tab) {
+                    progress.visibility = View.GONE
+                    address.setText(if (loadedUrl == BrowserUrlPolicy.BLANK) "" else loadedUrl)
+                    updateChrome()
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView, request: WebResourceRequest, error: WebResourceError
+            ) {
+                if (request.isForMainFrame && currentTab() === tab) {
+                    showMessage("页面加载失败：" + error.description)
+                }
+            }
+        }
+        browser.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView, value: Int) {
+                if (currentTab() !== tab) return
+                progress.progress = value
+                progress.visibility = if (value in 0..99) View.VISIBLE else View.GONE
+            }
+
+            override fun onReceivedTitle(view: WebView, title: String?) {
+                if (!title.isNullOrBlank()) tab.title = title
+                if (currentTab() === tab) updateChrome()
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null || callback == null || fullScreenView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                fullScreenView = view
+                fullScreenCallback = callback
+                mainLayout.visibility = View.GONE
+                root.addView(view, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                ))
+                window.decorView.systemUiVisibility =
+                    (View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
+            }
+
+            override fun onHideCustomView() { leaveFullscreen() }
+        }
+        browser.setDownloadListener(DownloadListener { url, userAgent, disposition, mime, _ ->
+            requestDownload(url, userAgent, disposition, mime)
+        })
+        webContainer.addView(browser, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        browser.loadUrl(tab.url)
+    }
+
+    private fun navigateTyped() {
+        val normalized = BrowserUrlPolicy.normalize(address.text.toString())
+        if (normalized == null) {
+            showMessage("请输入 HTTP/HTTPS 网址，例如 https://example.org")
+            return
+        }
+        val inputMethod = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        inputMethod.hideSoftInputFromWindow(address.windowToken, 0)
+        address.clearFocus()
+        currentTab()?.let { tab ->
+            tab.url = normalized
+            (tab.browser ?: run { createWebView(tab); tab.browser })?.loadUrl(normalized)
+        }
+    }
+
+    private fun updateChrome() {
+        val browser = currentBrowser()
+        back.alpha = if (browser?.canGoBack() == true) 1f else .4f
+        forward.alpha = if (browser?.canGoForward() == true) 1f else .4f
+        tabCount.text = "标签 " + tabs.size
+        val title = currentTab()?.title?.take(42).orEmpty()
+        setTaskDescription(ActivityManager.TaskDescription(
+            if (title.isBlank()) "OmniFlow 浏览器" else "OmniFlow · " + title
+        ))
+    }
+
+    private fun showTabs() {
+        val labels = tabs.mapIndexed { index, tab ->
+            (if (index == active) "● " else "   ") +
+                (tab.title.ifBlank { tab.url }.ifBlank { "新标签页" }).take(70)
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("浏览器标签页")
+            .setItems(labels) { _, index -> activate(index) }
+            .setNeutralButton("新建标签") { _, _ -> addTab(null) }
+            .setNegativeButton("关闭当前") { _, _ -> closeCurrentTab() }
+            .setPositiveButton("返回", null)
+            .show()
+    }
+
+    private fun closeCurrentTab() {
+        val tab = tabs.getOrNull(active) ?: return
+        if (tabs.size == 1) {
+            finish()
+            return
+        }
+        val index = active
+        tab.browser?.let { browser ->
+            browser.stopLoading()
+            webContainer.removeView(browser)
+            browser.destroy()
+        }
+        tabs.removeAt(index)
+        active = -1
+        activate(index.coerceAtMost(tabs.lastIndex))
+    }
+
+    private fun showHistory() {
+        val entries = history.list()
+        if (entries.isEmpty()) {
+            showMessage("尚无浏览历史")
+            return
+        }
+        val labels = entries.take(40).map { it.title.take(55) + "\n" + it.url.take(100) }
+            .toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("浏览历史（最近 40 条）")
+            .setItems(labels) { _, position ->
+                currentBrowser()?.loadUrl(entries[position].url)
+            }
+            .setNeutralButton("清空历史") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("清空全部浏览历史？")
+                    .setMessage("只删除 OmniFlow 的浏览历史列表，不清除浏览器 Cookie。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("清空") { _, _ ->
+                        history.clear()
+                        showMessage("浏览历史已清空")
+                    }.show()
+            }
+            .setPositiveButton("关闭", null)
+            .show()
+    }
+
+    private fun requestDownload(
+        rawUrl: String?, userAgent: String?, contentDisposition: String?, mime: String?
+    ) {
+        val normalized = BrowserUrlPolicy.normalize(rawUrl)
+        if (normalized == null || normalized == BrowserUrlPolicy.BLANK) {
+            showMessage("拒绝下载非 HTTP/HTTPS 链接")
+            return
+        }
+        val suggested = URLUtil.guessFileName(normalized, contentDisposition, mime)
+        val fileName = suggested.filter { it.isLetterOrDigit() || it in ".-_ ()" }
+            .trim('.', ' ').take(96).ifEmpty { "download" }
+        val host = Uri.parse(normalized).host ?: "网站"
+        AlertDialog.Builder(this)
+            .setTitle("下载文件？")
+            .setMessage("来源：" + host + "\n文件：" + fileName +
+                "\n下载将由 Android 系统管理。需要登录的文件可能下载失败。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("下载") { _, _ ->
+                try {
+                    val request = DownloadManager.Request(Uri.parse(normalized))
+                        .setTitle(fileName)
+                        .setDescription("OmniFlow 浏览器")
+                        .setNotificationVisibility(
+                            DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                        )
+                    if (!mime.isNullOrBlank()) request.setMimeType(mime)
+                    if (!userAgent.isNullOrBlank()) request.addRequestHeader("User-Agent", userAgent)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        request.setDestinationInExternalPublicDir(
+                            Environment.DIRECTORY_DOWNLOADS, fileName)
+                    } else {
+                        request.setDestinationInExternalFilesDir(
+                            this, Environment.DIRECTORY_DOWNLOADS, fileName)
+                    }
+                    val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+                    manager.enqueue(request)
+                    Toast.makeText(this, "已交给系统下载管理器", Toast.LENGTH_SHORT).show()
+                } catch (error: Exception) {
+                    showMessage("创建下载任务失败：" + (error.message ?: "未知错误"))
+                }
+            }.show()
+    }
+
+    private fun leaveFullscreen() {
+        val view = fullScreenView ?: return
+        root.removeView(view)
+        fullScreenView = null
+        mainLayout.visibility = View.VISIBLE
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        val callback = fullScreenCallback
+        fullScreenCallback = null
+        callback?.onCustomViewHidden()
+    }
+
+    private fun showMessage(message: String) {
+        status.text = message
+        status.visibility = View.VISIBLE
+    }
+}
