@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, refactor/native-router-host-p0]
   workflow_dispatch:
 permissions:
   contents: write
@@ -64,6 +64,8 @@ jobs:
         run: python3 tools/verify_local_search.py
       - name: Verify native Router Entry and lazy Flutter host
         run: python3 tools/verify_native_host.py
+      - name: Verify adb benchmark parser (no device required)
+        run: python3 -m unittest discover -s tools -p test_benchmark_router_startup.py -v
       - name: Analyze
         run: flutter analyze --no-fatal-infos
       - name: Unit tests
@@ -89,7 +91,7 @@ jobs:
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
       - name: Publish preview release
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
