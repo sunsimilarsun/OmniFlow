@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omniflow/src/models/route_rule.dart';
 import 'package:omniflow/src/pages/router_settings_page.dart';
 import 'package:omniflow/src/services/route_repository.dart';
 
-class _FakeRouteRepository extends RouteRepository {
+class _FakeRouteRepository implements RuleStore {
   _FakeRouteRepository(this.current);
   List<RouteRule> current;
   int writes = 0;
@@ -23,9 +22,6 @@ class _FakeRouteRepository extends RouteRepository {
 }
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
-  setUp(() => SharedPreferences.setMockInitialValues(<String, Object>{}));
-
   testWidgets('Flutter host starts in settings, not in a second Router',
       (tester) async {
     final repository = _FakeRouteRepository(List.of(defaultRules));
