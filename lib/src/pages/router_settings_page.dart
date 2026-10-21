@@ -61,7 +61,7 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
     if (_busy || rules == null) return;
     await Navigator.of(context).push<List<RouteRule>>(
       MaterialPageRoute(
-        builder: (_) => RuleManagerPage(initialRules: rules),
+        builder: (_) => RuleManagerPage(initialRules: rules, repository: _repository),
       ),
     );
     if (mounted) await _reload();
