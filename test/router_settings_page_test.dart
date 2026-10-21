@@ -39,6 +39,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('搜索来源'), findsOneWidget);
     expect(find.text('添加来源'), findsOneWidget);
+    expect(find.byTooltip('导入 SearchEvo ZIP'), findsNothing);
+    expect(find.text('导入 SearchEvo ZIP'), findsNothing);
   });
 
   testWidgets('reset is never implicit and requires explicit confirmation',
