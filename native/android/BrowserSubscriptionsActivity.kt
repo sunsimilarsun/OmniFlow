@@ -56,6 +56,15 @@ class BrowserSubscriptionsActivity : Activity() {
         controls.addView(button("更新全部") { updateAll() },
             LinearLayout.LayoutParams(0, dp(50), 1f))
         container.addView(controls)
+        container.addView(button("从推荐订阅选择（用户确认后下载）") {
+            showRecommendedLists()
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+        ).apply {
+            leftMargin = dp(12)
+            rightMargin = dp(12)
+            bottomMargin = dp(6)
+        })
         busyMessage = TextView(this).apply {
             setPadding(dp(18), dp(5), dp(18), dp(8))
             textSize = 13f
@@ -159,6 +168,36 @@ class BrowserSubscriptionsActivity : Activity() {
         listing.addView(block, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(9) })
+    }
+
+    /** Official list URLs are suggestions, never fetched automatically. */
+    private fun showRecommendedLists() {
+        val titles = arrayOf(
+            "EasyList · 通用广告过滤",
+            "AdGuard 中文过滤"
+        )
+        val urls = arrayOf(
+            "https://easylist.to/easylist/easylist.txt",
+            "https://filters.adtidy.org/extension/chromium/filters/224.txt"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("选择推荐规则")
+            .setMessage("订阅仅按当前支持的 ABP 语法子集执行；大型列表可能因文件或规则预算被拒绝。推荐地址不会自动订阅。")
+            .setItems(titles) { _, index ->
+                val label = titles[index]
+                val address = urls[index]
+                AlertDialog.Builder(this)
+                    .setTitle("确认下载此订阅？")
+                    .setMessage(label + "\n\n" + address +
+                        "\n\n规则将从提供方 HTTPS 服务器下载到应用私有存储。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("下载并添加") { _, _ ->
+                        begin("正在下载并编译：" + label)
+                        manager.addHttpsSubscription(address, { finishOperation(it) }, label)
+                    }.show()
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun promptHttps() {
