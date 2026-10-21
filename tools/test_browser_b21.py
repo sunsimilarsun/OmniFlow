@@ -28,12 +28,28 @@ class BrowserSubscriptionsTests(unittest.TestCase):
             "readTimeout", "MAX_BYTES", 'scheme.equals("https"',
             "AtomicFile(", "CodingErrorAction.REPORT",
             "@Volatile private var live", "Executors.newSingleThreadExecutor",
-            "previousText", "订阅超过 4 MiB", "saveMetadata", "snapshotGeneration",
+            "previousText", "订阅超过 32 MiB", "saveMetadata", "snapshotGeneration",
             "UPDATE_INTERVAL_MS"
         ):
             self.assertIn(token, data, token)
         self.assertNotIn("http://", data)
         self.assertIn("订阅跳转到非 HTTPS 地址", data)
+
+    def test_expanded_subscription_budgets_and_index(self):
+        rules = self.read("BrowserAbpRules.kt")
+        manager = self.read("BrowserSubscriptionManager.kt")
+        gui = self.read("BrowserSubscriptionsActivity.kt")
+        self.assertIn("const val MAX_BYTES = 32 * 1024 * 1024", rules)
+        self.assertIn("const val MAX_LINES = 600_000", rules)
+        self.assertIn("const val MAX_RULES = 200_000", rules)
+        self.assertIn("const val MAX_COSMETIC = 50_000", rules)
+        self.assertIn("private val domainCosmetics:", rules)
+        self.assertIn("fun supportedCosmeticCount()", rules)
+        self.assertIn("MAX_ACTIVE_NETWORK_RULES = 400_000", manager)
+        self.assertIn("MAX_ACTIVE_COSMETIC_RULES = 100_000", manager)
+        self.assertIn("32 MiB", gui)
+        self.assertIn("20 万网络规则", gui)
+        self.assertNotIn("MAX_ACTIVE_NETWORK_RULES = 60_000", manager)
 
     def test_adblock_network_semantics_guarded(self):
         rules = self.read("BrowserAbpRules.kt")
