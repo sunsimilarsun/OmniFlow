@@ -34,6 +34,12 @@ assert ": FlutterActivity()" not in src
 assert "FlutterEngine(" not in src
 assert "WebView(" not in src
 assert "NativeRouteStore.load" in src
+assert "NativeRouteStore.peekCached()" in src
+assert "NativeRouteStore.loadCached(applicationContext)" in src
+assert 'stage("first_predraw")' in src
+assert 'reportFullyDrawn()' in src
+assert "selectedId = uiPrefs.getString" not in src, (
+    "Synchronous SharedPreferences read must not return to Activity.onCreate")
 assert "MainActivity::class.java" in src
 assert "FLAG_ACTIVITY_NEW_TASK" in src
 assert "startActivity(target)" in src
