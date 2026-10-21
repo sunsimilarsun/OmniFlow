@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn a disposable generated Android project into a side-by-side B3 media sniff/playback test APK.
+"""Turn a disposable generated Android project into a side-by-side B4 offline media integration test APK.
 
 Used by CI only, after scripts/bootstrap.sh, never on checked-in native sources.
 Namespace and Kotlin package remain dev.omniflow.omniflow. Only applicationId,
@@ -13,8 +13,8 @@ import re
 from pathlib import Path
 
 BASE_ID = "dev.omniflow.omniflow"
-PROBE_ID = "dev.omniflow.omniflow.b3probe"
-PROBE_LABEL = "OmniFlow 媒体测试"
+PROBE_ID = "dev.omniflow.omniflow.b4probe"
+PROBE_LABEL = "OmniFlow 下载测试"
 
 
 def patch_gradle(text: str) -> str:
