@@ -92,13 +92,13 @@ jobs:
         run: test -f lib/src/import/searchevo_importer.dart
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
-      - name: Isolate B2.1 subscriptions test package from installed OmniFlow
+      - name: Isolate B3 media test package from installed OmniFlow
         run: python3 tools/prepare_startup_probe.py
-      - name: Build B2.1 Profile APK on independent runner
+      - name: Build B3.1 Media3 Profile APK on independent runner
         run: flutter build apk --profile
-      - name: Store B2.1 subscription profile APK
+      - name: Store B3 media profile APK
         uses: actions/upload-artifact@v4
         with:
-          name: OmniFlow-B21-adblock-subscriptions-profile-apk
+          name: OmniFlow-B3-media-profile-apk
           path: build/app/outputs/flutter-apk/app-profile.apk
           if-no-files-found: error
