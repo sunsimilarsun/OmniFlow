@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn a disposable generated Android project into a side-by-side profile probe.
+"""Turn a disposable generated Android project into a side-by-side B1 browser test APK.
 
 Used by CI only, after scripts/bootstrap.sh, never on checked-in native sources.
 Namespace and Kotlin package remain dev.omniflow.omniflow. Only applicationId,
@@ -13,8 +13,8 @@ import re
 from pathlib import Path
 
 BASE_ID = "dev.omniflow.omniflow"
-PROBE_ID = "dev.omniflow.omniflow.startupprobe"
-PROBE_LABEL = "OmniFlow 启动测试"
+PROBE_ID = "dev.omniflow.omniflow.b1probe"
+PROBE_LABEL = "OmniFlow 浏览器测试"
 
 
 def patch_gradle(text: str) -> str:
