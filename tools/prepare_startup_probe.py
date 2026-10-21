@@ -30,12 +30,29 @@ def patch_gradle(text: str) -> str:
 
 
 def patch_manifest(text: str) -> str:
-    for suffix in ("router", "workspace"):
-        original = f'android:taskAffinity="{BASE_ID}.{suffix}"'
-        replacement = f'android:taskAffinity="{PROBE_ID}.{suffix}"'
-        if original not in text and replacement not in text:
-            raise ValueError(f"Missing task affinity: {original}")
-        text = text.replace(original, replacement)
+    router_original = f'android:taskAffinity="{BASE_ID}.router"'
+    router_probe = f'android:taskAffinity="{PROBE_ID}.router"'
+    if router_original not in text and router_probe not in text:
+        raise ValueError("Missing native Router task affinity")
+    text = text.replace(router_original, router_probe)
+
+    # Flutter's generated MainActivity may already declare an empty or custom
+    # affinity. Replace its actual value rather than assuming a fixed name.
+    main = re.search(r'<activity\\b[^>]*android:name="\\.MainActivity"[^>]*>',
+                     text, flags=re.S)
+    if not main:
+        raise ValueError("Missing Flutter MainActivity declaration")
+    old_main = main.group(0)
+    workspace = f'android:taskAffinity="{PROBE_ID}.workspace"'
+    if 'android:taskAffinity=' in old_main:
+        new_main, count = re.subn(r'android:taskAffinity="[^"]*"',
+                                  workspace, old_main)
+        if count != 1:
+            raise ValueError("Unexpected MainActivity task affinity")
+    else:
+        new_main = old_main.replace('android:name=".MainActivity"',
+                                    f'android:name=".MainActivity" {workspace}', 1)
+    text = text[:main.start()] + new_main + text[main.end():]
 
     app = re.search(r"<application\b[^>]*>", text, flags=re.S)
     if not app:
