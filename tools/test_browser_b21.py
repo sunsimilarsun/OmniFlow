@@ -65,6 +65,12 @@ class BrowserSubscriptionsTests(unittest.TestCase):
         self.assertNotIn("addJavascriptInterface", browser)
         self.assertTrue((SRC / "test/BrowserAbpRulesTest.kt").exists())
 
+    def test_kotlin_fixtures_use_single_escape_for_abp_dollar(self):
+        fixtures = self.read("test/BrowserAbpRulesTest.kt")
+        # A doubled backslash inside a normal Kotlin string escapes the slash,
+        # leaving the dollar to interpolate an accidental variable name.
+        self.assertNotIn(chr(92) * 2 + "$", fixtures)
+
     def test_official_presets_are_explicit_opt_in(self):
         gui = self.read("BrowserSubscriptionsActivity.kt")
         self.assertIn("showRecommendedLists()", gui)
