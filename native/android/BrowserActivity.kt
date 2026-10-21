@@ -628,16 +628,44 @@ class BrowserActivity : Activity() {
                 (if (candidate.evidence.isNotEmpty()) " · " + candidate.evidence else "") +
                 "\n" + (uri.host.orEmpty() + "/" + path).take(95)
         }.toTypedArray()
+        // AlertDialog cannot display setMessage() and setItems() together:
+        // its message ScrollView replaces the items ListView. Keep the compact
+        // diagnostic in a custom TITLE, leaving the ListView visible/tappable.
+        val summary = buildString {
+            if (lastMediaFailure.isNotEmpty()) {
+                append("上次播放：")
+                append(lastMediaFailure)
+                append("\n")
+            }
+            append("已发现 ${found.size} 条候选 · ${possible.size} 条待探测")
+            append("\n候选不保证可播；探测不携带 Cookie")
+            val issues = tab.sniffer.diagnostics().take(1).joinToString("；") {
+                it.host + "：" + it.reason
+            }
+            if (issues.isNotEmpty()) {
+                append("\n")
+                append(issues.take(90))
+            }
+        }
+        val mediaHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(8))
+            addView(TextView(this@BrowserActivity).apply {
+                text = "媒体资源（${found.size}）"
+                textSize = 20f
+                setTextColor(Color.rgb(28, 38, 39))
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            })
+            addView(TextView(this@BrowserActivity).apply {
+                text = summary
+                textSize = 13f
+                setTextColor(Color.rgb(88, 98, 100))
+                maxLines = 5
+                setPadding(0, dp(8), 0, 0)
+            })
+        }
         AlertDialog.Builder(this)
-            .setTitle("媒体资源（${found.size}）")
-            .setMessage(
-                (if (lastMediaFailure.isNotEmpty()) "上次播放：$lastMediaFailure\n" else "") +
-                "已发现 ${found.size} 条候选，另有 ${possible.size} 条待探测。 " +
-                "格式识别不代表完整可播；探测不携带 Cookie。 " +
-                tab.sniffer.diagnostics().take(2).joinToString("；") {
-                    it.host + "：" + it.reason
-                }
-            )
+            .setCustomTitle(mediaHeader)
             .setItems(labels) { _, index ->
                 val chosen = found[index]
                 AlertDialog.Builder(this)
