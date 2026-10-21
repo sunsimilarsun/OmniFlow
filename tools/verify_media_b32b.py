@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""B3.2b safety/architecture guard. Runtime behavior is validated by Kotlin JVM."""
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+source = root / "android/app/src/main/kotlin/dev/omniflow/omniflow"
+router = (source / "RouterEntryActivity.kt").read_text()
+assert "MediaProbeVerifier" not in router
+assert "MediaProbePolicy" not in router
+browser = (source / "BrowserActivity.kt").read_text()
+sniffer = (source / "MediaSniffer.kt").read_text()
+policy = (source / "MediaProbePolicy.kt").read_text()
+verifier = (source / "MediaProbeVerifier.kt").read_text()
+player = (source / "MediaPlayerActivity.kt").read_text()
+for required in ("MediaProbePolicy.couldContainMedia", "observePotentialRequest(",
+                 "confirmDeepProbe(", "runDeepProbe(", "MediaProbeVerifier()",
+                 "Executors.newFixedThreadPool(2)", "onActivityResult",
+                 "MediaPlayerActivity.RESULT_TRY_OTHER"):
+    assert required in browser, required
+for required in ("MAX_PROBES_PER_SCAN = 12", "MAX_PENDING_REQUESTS = 80",
+                 "MAX_RESPONSE_BYTES = 2048", "isPublicAddress",
+                 "2001", "couldContainMedia", "#EXT-X-STREAM-INF"):
+    assert required in policy, required
+for required in ("proxy(Proxy.NO_PROXY)", ".dns(Dns",
+                 "isPublicAddress(it)", "followRedirects(false)",
+                 "followSslRedirects(false)", "connectTimeout(2500",
+                 "readTimeout(2500", "callTimeout(5",
+                 'header("Range",', "input.read(buffer", "cache-control"):
+    # HEAD and range reads are deliberately user-triggered and size bounded.
+    if required == "cache-control":
+        assert 'header("Cache-Control"' in verifier
+    else:
+        assert required in verifier, required
+assert "MediaProbeVerifier" not in sniffer
+assert "fun observeProbeResult(" in sniffer
+assert "fun probeTargets()" in sniffer
+assert "HttpDataSource.InvalidResponseCodeException" in player
+assert 'text = "尝试其他资源"' in player
+assert "RESULT_TRY_OTHER" in player
+gradle = (root / "android/app/build.gradle.kts").read_text()
+assert 'com.squareup.okhttp3:okhttp:4.12.0' in gradle
+assert (root / "android/app/src/test/kotlin/dev/omniflow/omniflow/MediaProbePolicyTest.kt").exists()
+print("B3.2b: opt-in bounded HTTPS media probes and user-directed alternate-source feedback.")
