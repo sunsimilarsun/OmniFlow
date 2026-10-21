@@ -32,6 +32,9 @@ Copy-Item (Join-Path $project 'native/android/BrowserActivity.kt') (Join-Path $k
 Copy-Item (Join-Path $project 'native/android/MediaSniffer.kt') (Join-Path $kotlin 'MediaSniffer.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaPlayerActivity.kt') (Join-Path $kotlin 'MediaPlayerActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaPlaybackCache.kt') (Join-Path $kotlin 'MediaPlaybackCache.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaOfflineDownloads.kt') (Join-Path $kotlin 'MediaOfflineDownloads.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaDownloadService.kt') (Join-Path $kotlin 'MediaDownloadService.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaDownloadsActivity.kt') (Join-Path $kotlin 'MediaDownloadsActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserAdBlockPolicy.kt') (Join-Path $kotlin 'BrowserAdBlockPolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserSitePreferences.kt') (Join-Path $kotlin 'BrowserSitePreferences.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserContentScripts.kt') (Join-Path $kotlin 'BrowserContentScripts.kt') -Force
@@ -77,6 +80,11 @@ if (-not $raw.Contains('<application') -or -not $raw.Contains('</application>'))
   throw 'AndroidManifest application 元素缺失'
 }
 foreach ($permission in @('android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR')) {
+  if (-not $raw.Contains($permission)) {
+    $raw = $raw.Replace('<application', '    <uses-permission android:name="' + $permission + '" />' + "`r`n    <application")
+  }
+}
+foreach ($permission in @('android.permission.FOREGROUND_SERVICE', 'android.permission.FOREGROUND_SERVICE_DATA_SYNC', 'android.permission.POST_NOTIFICATIONS')) {
   if (-not $raw.Contains($permission)) {
     $raw = $raw.Replace('<application', '    <uses-permission android:name="' + $permission + '" />' + "`r`n    <application")
   }
@@ -187,6 +195,29 @@ if (-not $raw.Contains('android:name=".MediaPlayerActivity"')) {
             android:theme="@style/OmniFlowBrowserTheme" />
 '@
   $raw = $raw.Replace('</application>', $playerScreen + [Environment]::NewLine + '    </application>')
+}
+if (-not $raw.Contains('android:name=".MediaDownloadsActivity"')) {
+  $downloadsScreen = @'
+        <activity
+            android:name=".MediaDownloadsActivity"
+            android:exported="false"
+            android:theme="@style/OmniFlowBrowserTheme" />
+'@
+  $raw = $raw.Replace('</application>', $downloadsScreen + [Environment]::NewLine + '    </application>')
+}
+if (-not $raw.Contains('android:name=".MediaDownloadService"')) {
+  $downloadService = @'
+        <service
+            android:name=".MediaDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync">
+            <intent-filter>
+                <action android:name="androidx.media3.exoplayer.downloadService.action.RESTART" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+'@
+  $raw = $raw.Replace('</application>', $downloadService + [Environment]::NewLine + '    </application>')
 }
 if (-not $raw.Contains('android:name=".BrowserSubscriptionsActivity"')) {
   $subscriptionScreen = @'
