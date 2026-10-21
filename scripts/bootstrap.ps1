@@ -91,7 +91,7 @@ foreach ($permission in @('android.permission.READ_CONTACTS', 'android.permissio
     $raw = $raw.Replace('<application', '    <uses-permission android:name="' + $permission + '" />' + "`r`n    <application")
   }
 }
-foreach ($permission in @('android.permission.FOREGROUND_SERVICE', 'android.permission.FOREGROUND_SERVICE_DATA_SYNC', 'android.permission.POST_NOTIFICATIONS')) {
+foreach ($permission in @('android.permission.FOREGROUND_SERVICE', 'android.permission.FOREGROUND_SERVICE_DATA_SYNC', 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.POST_NOTIFICATIONS')) {
   if (-not $raw.Contains($permission)) {
     $raw = $raw.Replace('<application', '    <uses-permission android:name="' + $permission + '" />' + "`r`n    <application")
   }
