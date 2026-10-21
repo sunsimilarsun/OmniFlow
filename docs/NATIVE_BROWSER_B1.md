@@ -10,7 +10,7 @@ Browser 使用 Android 系统 WebView，无额外 Chromium/Gecko 运行时。为
 
 | 需求 | 当前实现 | 限制 |
 | --- | --- | --- |
-| 独立浏览器工作空间 | `BrowserActivity` / Manifest `documentLaunchMode=always`，独立 `taskAffinity`；每次 Router 明确打开内置浏览器时新建浏览器文档 | Android 系统/ROM 最近任务表现待真机验收 |
+| 独立浏览器工作空间 | `BrowserActivity` / Manifest `documentLaunchMode=always`，独立 `taskAffinity`；每次 Router 明确打开内置浏览器，或在「OmniFlow 设置 → 打开内置浏览器」主动点击时，新建浏览器文档 | Android 系统/ROM 最近任务表现待真机验收 |
 | 地址栏 | 输入 HTTP/HTTPS 网址，自动补全无 scheme 的域名，回车或「前往」打开 | 暂不把任意普通关键词默认送到外部搜索引擎 |
 | 导航 | 后退、前进、刷新，返回键优先遍历当前 WebView 历史 | 跨进程销毁恢复只保存每个标签当前 URL，不承诺恢复完整 WebView back stack |
 | 多标签 | 每工作空间最多 8 个；按需创建标签 WebView；可切换、关闭；保留后台标签的当前状态直到工作空间销毁 | 后台活跃标签有额外内存成本，后续做标签冻结 |
@@ -36,7 +36,7 @@ Browser 打开网页之后，网页自身跟随普通 HTTP(S) 链接仍在当前
 在 CI 全部通过后下载最新 Debug APK（注意跨 Run 签名可能不一致），优先使用相同 Run 的独立包名 Profile 测试包验证，不卸载现有 OmniFlow、不清空配置。新浏览器已经直接成为 APK 的一部分。
 
 1. 打开 Router，确认首帧没有 WebView 或 Flutter 初始化。长按「设置」获取 P0.6 启动诊断报告，与上游版本在同设备对比。
-2. 在 **测试包内** 设置一个 HTTP(S) 网址规则，模式“内置浏览器”，执行。应打开浏览器地址栏与网页，Router 自身不加入最近任务。
+2. 在「OmniFlow 设置 → 打开内置浏览器」主动点击进入空白浏览器，测试地址栏；随后在 **测试包内** 设置一个 HTTP(S) 网址规则，模式“内置浏览器”，执行。应打开另一个网页工作空间，Router 自身不加入最近任务。
 3. 在浏览器点击链接，检查后退、前进、刷新、系统返回键；首次页面停止导航后，按返回应关闭浏览器文档，而非跳回 Flutter Router。
 4. 地址栏输入 `example.org`、`https://example.org`、`file:///etc/passwd`、`intent://test` 等，后两者必须显式拒绝，不能跳转其他 App。
 5. 新建三个标签、切换、关闭，网页状态合理，标签数量上限保护有效；浏览器在 Android 最近任务中显示独立工作空间。
