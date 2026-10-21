@@ -265,6 +265,7 @@ class BrowserActivity : Activity() {
         }
         address.setText(if (tab.url == BrowserUrlPolicy.BLANK) "" else tab.url)
         status.visibility = View.GONE
+        warnIfCleartext(tab.url)
         updateChrome()
     }
 
@@ -307,6 +308,7 @@ class BrowserActivity : Activity() {
                     progress.progress = 0
                     address.setText(if (tab.url == BrowserUrlPolicy.BLANK) "" else tab.url)
                     status.visibility = View.GONE
+                    warnIfCleartext(tab.url)
                     updateChrome()
                 }
             }
@@ -511,6 +513,12 @@ class BrowserActivity : Activity() {
         val callback = fullScreenCallback
         fullScreenCallback = null
         callback?.onCustomViewHidden()
+    }
+
+    private fun warnIfCleartext(url: String) {
+        if (url.startsWith("http://", ignoreCase = true)) {
+            showMessage("HTTP 未加密连接，请勿在此网页输入密码或敏感信息。")
+        }
     }
 
     private fun showMessage(message: String) {
