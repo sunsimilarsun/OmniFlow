@@ -23,6 +23,7 @@ class MediaPlayerActivity : Activity() {
         const val EXTRA_URL = "omniflow.media.url"
         const val EXTRA_KIND = "omniflow.media.kind"
         const val EXTRA_TITLE = "omniflow.media.title"
+        const val EXTRA_USE_OFFLINE = "omniflow.media.useOffline"
         private const val STATE_POSITION = "omniflow.media.position"
     }
 
@@ -43,6 +44,7 @@ class MediaPlayerActivity : Activity() {
         }
         positionMs = savedInstanceState?.getLong(STATE_POSITION) ?: 0L
         val kind = intent?.getStringExtra(EXTRA_KIND).orEmpty()
+        val useOffline = intent?.getBooleanExtra(EXTRA_USE_OFFLINE, false) == true
         val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().take(120)
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -111,7 +113,8 @@ class MediaPlayerActivity : Activity() {
         // Cache initialization reads disk. Do not block the first player frame.
         Thread({
             val source = runCatching {
-                MediaPlaybackCache.mediaSourceFactory(applicationContext)
+                if (useOffline) MediaOfflineDownloads.mediaSourceFactory(applicationContext)
+                else MediaPlaybackCache.mediaSourceFactory(applicationContext)
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -137,7 +140,7 @@ class MediaPlayerActivity : Activity() {
                 state.text = when (playbackState) {
                     Player.STATE_BUFFERING -> "正在缓冲…"
                     Player.STATE_READY -> "正在播放 · ${kind.ifBlank { "媒体" }}" +
-                        (if (caching) " · 临时缓存已启用" else " · 无缓存")
+                        (if (caching && useOffline) " · 持久下载缓存" else if (caching) " · 临时缓存" else " · 无缓存")
                     Player.STATE_ENDED -> "播放结束"
                     else -> "正在准备播放器"
                 }
