@@ -7,6 +7,7 @@ B2.1 在 B2.0 的 Kotlin `BrowserActivity` 中新增 **「净化 → 管理 Adbl
 | 功能 | B2.1 行为 |
 | --- | --- |
 | 添加远程订阅 | 仅接受 HTTPS URL，无用户名密码，最多跟随 3 次 HTTPS 重定向 |
+| 推荐订阅入口 | 仅在用户主动选择并二次确认下载时，提供 EasyList 和 AdGuard 中文过滤规则示例；**不会后台自动订阅** |
 | 导入本地文本 | Android 系统文件选择器 ACTION_OPEN_DOCUMENT，读取 TXT 文本 |
 | 订阅数量 | 最多 5 条，独立启停和确认删除 |
 | 更新 | 单项手动更新、更新全部；浏览器进入前台时按 24 小时到期机会检查，无常驻后台服务 |
@@ -31,6 +32,13 @@ B2.1 在 B2.0 的 Kotlin `BrowserActivity` 中新增 **「净化 → 管理 Adbl
 news.example.org##div.ad-banner
 news.example.org#@#div.ad-banner
 ```
+
+当前提供的可选推荐列表：
+
+- **EasyList**：`https://easylist.to/easylist/easylist.txt`
+- **AdGuard 中文过滤**：`https://filters.adtidy.org/extension/chromium/filters/224.txt`
+
+这些地址仅预置为添加界面的可选操作，不会随安装自动下载。列表在未来可能更新、变更大小或重定向；如果超出资源预算，浏览器会明确拒绝并保留已有订阅。**推荐列表的名称不意味着浏览器支持其中所有规则。** 对网站的 `$third-party` 判断采用保守的同站近似算法，针对常见 `.co.uk`、`.com.cn` 等复合公共后缀已避免明显误判；要实现完整准确性仍需后续引入公共后缀数据库。
 
 目前**不支持**正则 URL 规则、资源类型选项（如 `$script`、`$image`）、`$redirect`、`$removeparam`、`$csp`、复杂高级 ABP/AdGuard 脚本、扩展 CSS `:has()`、过程型元素过滤、JavaScript 规则及 Scriptlet。解析器遇到这些规则时明确跳过，避免错将高级规则解释成过宽拦截。已有的 B2 内置广告域名表仍继续启用。
 
