@@ -39,7 +39,8 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
         private const val PREF_KEY = "subscriptions"
         private const val MAX_REDIRECTS = 3
         private const val UPDATE_INTERVAL_MS = 24L * 60 * 60 * 1000
-        private const val MAX_ACTIVE_NETWORK_RULES = 60_000
+        private const val MAX_ACTIVE_NETWORK_RULES = 400_000
+        private const val MAX_ACTIVE_COSMETIC_RULES = 100_000
     }
 
     data class Item(
@@ -246,7 +247,7 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
         callback: (OperationResult) -> Unit
     ) {
         if (!withinBudget(item.id, rules, newEnabled = true)) {
-            respond(callback, false, "启用的网络规则超过 6 万条内存预算，请先禁用其他订阅")
+            respond(callback, false, "启用规则超过总预算（40 万网络 / 10 万元素），请先禁用其他订阅")
             return
         }
         try {
@@ -281,7 +282,7 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
                     return@execute
                 }
                 if (!withinBudget(id, rules, newEnabled = true)) {
-                    respond(callback, false, "启用后网络规则超过 6 万条预算")
+                    respond(callback, false, "启用后超过总预算（40 万网络 / 10 万元素）")
                     return@execute
                 }
             }
@@ -372,7 +373,7 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
             } else null
             if (reason != null) throw IllegalArgumentException(reason)
             if (!withinBudget(old.id, parsed.compiled, old.enabled)) {
-                throw IllegalArgumentException("启用规则超出 6 万条预算")
+                throw IllegalArgumentException("启用规则超过总预算（40 万网络 / 10 万元素）")
             }
             val previousText = readContent(old.id)
             writeContent(old.id, text)
@@ -409,24 +410,31 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
     private fun withinBudget(
         id: String, replacement: BrowserAbpRules.Compiled, newEnabled: Boolean
     ): Boolean {
-        var total = if (newEnabled) replacement.supportedNetworkCount() else 0
+        var networkCount = if (newEnabled) replacement.supportedNetworkCount() else 0
+        var cosmeticCount = if (newEnabled) replacement.supportedCosmeticCount() else 0
         for (item in items) {
             if (item.enabled && item.id != id) {
-                total += compiled[item.id]?.supportedNetworkCount() ?: 0
+                networkCount += compiled[item.id]?.supportedNetworkCount() ?: 0
+                cosmeticCount += compiled[item.id]?.supportedCosmeticCount() ?: 0
             }
         }
-        return total <= MAX_ACTIVE_NETWORK_RULES
+        return networkCount <= MAX_ACTIVE_NETWORK_RULES &&
+            cosmeticCount <= MAX_ACTIVE_COSMETIC_RULES
     }
 
     private fun publish() {
-        var count = 0
+        var networkCount = 0
+        var cosmeticCount = 0
         val accepted = ArrayList<BrowserAbpRules.Compiled>()
         for (item in items) {
             if (!item.enabled) continue
             val list = compiled[item.id] ?: continue
-            val nextCount = count + list.supportedNetworkCount()
-            if (nextCount > MAX_ACTIVE_NETWORK_RULES) continue
-            count = nextCount
+            val nextNetwork = networkCount + list.supportedNetworkCount()
+            val nextCosmetic = cosmeticCount + list.supportedCosmeticCount()
+            if (nextNetwork > MAX_ACTIVE_NETWORK_RULES ||
+                nextCosmetic > MAX_ACTIVE_COSMETIC_RULES) continue
+            networkCount = nextNetwork
+            cosmeticCount = nextCosmetic
             accepted.add(list)
         }
         live = accepted.toList()
@@ -534,7 +542,7 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
                 }
                 if (status != 200) throw IllegalArgumentException("HTTP $status")
                 if (connection.contentLengthLong > BrowserAbpRules.MAX_BYTES) {
-                    throw IllegalArgumentException("远程订阅超过 4 MiB")
+                    throw IllegalArgumentException("远程订阅超过 32 MiB")
                 }
                 return connection.inputStream.use { readTextBounded(it) }
             } finally {
@@ -553,7 +561,7 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
             if (count < 0) break
             length += count
             if (length > BrowserAbpRules.MAX_BYTES) {
-                throw IllegalArgumentException("订阅超过 4 MiB 文件上限")
+                throw IllegalArgumentException("订阅超过 32 MiB 文件上限")
             }
             out.write(buffer, 0, count)
         }
