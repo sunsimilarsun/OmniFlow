@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, refactor/native-router-host-p0]
+    branches: [main, refactor/native-router-host-p0, perf/native-router-startup-p05]
   workflow_dispatch:
 permissions:
   contents: write
@@ -66,12 +66,16 @@ jobs:
         run: python3 tools/verify_native_host.py
       - name: Verify adb benchmark parser (no device required)
         run: python3 -m unittest discover -s tools -p test_benchmark_router_startup.py -v
+      - name: Verify first-frame diagnostic parser (no device required)
+        run: python3 -m unittest discover -s tools -p test_diagnose_cold_start.py -v
       - name: Analyze
         run: flutter analyze --no-fatal-infos
       - name: Unit tests
         run: flutter test
       - name: Build installable debug APK
         run: flutter build apk --debug
+      - name: Build profile APK for measured startup comparisons
+        run: flutter build apk --profile
       - name: Persist v0.2 sources in Git
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: bash
@@ -89,6 +93,12 @@ jobs:
         with:
           name: OmniFlow-v0.3.0-debug-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+      - name: Store P0.6 profile APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: OmniFlow-P06-profile-apk
+          path: build/app/outputs/flutter-apk/app-profile.apk
           if-no-files-found: error
       - name: Publish preview release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
