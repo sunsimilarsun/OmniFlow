@@ -16,6 +16,15 @@
 
 以上 PR 在合并前的 GitHub Actions 均有成功记录，B2.1 PR head `5d9b613476376a4982bd46b241100d9216ceb84d` 的 Debug/Profile 构建与规则测试通过。**合并后的 main 独立 CI 和真机验收仍须再次确认**，不能仅凭 PR 成功宣称已正式发布或性能达标。
 
+### 主线 CI 复核（2026-10-21）
+
+- [GitHub Actions #138](https://github.com/sunsimilarsun/OmniFlow/actions/runs/39597412535) 已完成且**整体成功**，所测 main 提交为 `e1be8dbc0b8877b80ded7ffda01c540c59b00e57`；Flutter analyze/test、Kotlin ABP JVM 测试、Manifest/Browser guard、Debug APK 构建、独立 Profile APK 构建均成功。
+- #138 提供 `OmniFlow-v0.3.0-debug-apk` 和 `OmniFlow-B21-adblock-subscriptions-profile-apk` 两个 Artifact；[预览发布 #138](https://github.com/sunsimilarsun/OmniFlow/releases/tag/omniflow-v0.3.0-preview-138) 已生成 Debug APK。构建脚本在作业中提交 v0.2 物化源码，随后 `main` 成为 `22b2382e2ac012063c4e43a83a01bbeb3f59227f`（`[skip ci]`）。
+- 同时间的 #130—#137（除 #129）多次构建在 `Persist v0.2 sources in Git` 自动回写阶段失败；这些运行中的编译与单元测试步骤是成功的。属于并行 CI 自修改主分支冲突，不是已证实的应用编译失败。
+- 后续 CI 修正：源码既已提交，移除构建时动态补丁及回写主分支，改为检验已提交的文件存在。CI 是只读构建/发布；修正是否通过须以新工作流独立结果为准。
+- **未完成的验证**：对应实机的冷/温/热启动、页面绘制时间、浏览器/WebView 行为、升级兼容性与广告订阅效果。CI 成功不代表用户设备上的启动速度已解决。
+
+
 ## 当前代码事实
 
 - **一个 APK**，原生 Kotlin `RouterEntryActivity` 是唯一桌面搜索/路由入口。
