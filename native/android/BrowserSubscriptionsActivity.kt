@@ -193,7 +193,9 @@ class BrowserSubscriptionsActivity : Activity() {
                     .setNegativeButton("取消", null)
                     .setPositiveButton("下载并添加") { _, _ ->
                         begin("正在下载并编译：" + label)
-                        manager.addHttpsSubscription(address, { finishOperation(it) }, label)
+                        manager.addHttpsSubscription(address, label) {
+                            finishOperation(it)
+                        }
                     }.show()
             }
             .setNegativeButton("取消", null)
