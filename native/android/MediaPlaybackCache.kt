@@ -19,7 +19,7 @@ import java.security.MessageDigest
  * Instantiated only after explicit media playback. Initial cache disk scan must
  * occur off the main thread. The singleton is process-wide: constructing a
  * second SimpleCache for the same directory would violate its single-writer rule.
- * All cache records use SHA-256 keys, never signed media URL strings.
+ * Cache keys use SHA-256; internal Media3 redirect metadata may still contain\n * server response URLs, so cache contents remain private application data.
  */
 @OptIn(UnstableApi::class)
 object MediaPlaybackCache {
