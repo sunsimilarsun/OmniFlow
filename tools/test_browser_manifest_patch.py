@@ -46,7 +46,11 @@ class BrowserManifestTests(unittest.TestCase):
                 self.assertEqual(app.get(ANDROID + "usesCleartextTraffic"), "true")
                 activities = {a.get(ANDROID + "name"): a
                               for a in app.findall("activity")}
-                self.assertEqual(len(activities), 4)
+                self.assertEqual(len(activities), 5)
+                player = activities[".MediaPlayerActivity"]
+                self.assertEqual(player.get(ANDROID + "exported"), "false")
+                self.assertEqual(player.get(ANDROID + "theme"), "@style/OmniFlowBrowserTheme")
+                self.assertFalse(player.findall("intent-filter"))
                 browser = activities[".BrowserActivity"]
                 self.assertEqual(browser.get(ANDROID + "exported"), "false")
                 self.assertEqual(browser.get(ANDROID + "documentLaunchMode"), "always")
