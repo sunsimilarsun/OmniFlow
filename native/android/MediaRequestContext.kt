@@ -19,7 +19,7 @@ object MediaRequestContext {
     ): Map<String, String> {
         if (MediaSniffer.safeHttpUrl(mediaUrl) == null) return emptyMap()
         val result = linkedMapOf<String, String>()
-        val ua = webViewUserAgent.takeIf { it.length in 1..384 && it.none(Char::isISOControl) }
+        val ua = webViewUserAgent.takeIf { it.length in 1..384 && it.none { ch -> ch.code < 32 || ch.code == 127 } }
         if (ua != null) result["User-Agent"] = ua
 
         // Do not send page origin over cleartext media links, or send HTTPS
