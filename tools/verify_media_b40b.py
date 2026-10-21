@@ -31,7 +31,7 @@ browser = (src / "BrowserActivity.kt").read_text()
 for required in ("NoOpCacheEvictor()", "File(app.filesDir, DIRECTORY)",
                  "DownloadManager(", "StandaloneDatabaseProvider(app)",
                  "sendAddDownload(", "sendSetStopReason(", "sendRemoveDownload(",
-                 "downloadIndex.getDownloads()", "stableId(url)"):
+                 "downloadIndex.getDownloads()", "fun stableId(url: String)"):
     assert required in store, required
 assert "DownloadService(" in service and "Notification.Builder(" in service
 assert "getForegroundNotification(" in service and "getScheduler()" in service
