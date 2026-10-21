@@ -40,6 +40,8 @@ import android.widget.TextView
 import android.widget.Toast
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.Executors
+import java.util.concurrent.ExecutorService
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -58,6 +60,7 @@ class BrowserActivity : Activity() {
         private const val STATE_TITLES = "omniflow.browser.titles"
         private const val STATE_ACTIVE = "omniflow.browser.active"
         private const val MAX_TABS = 8
+        private const val MEDIA_PLAYER_REQUEST = 5201
     }
 
     private data class Tab(
@@ -86,6 +89,10 @@ class BrowserActivity : Activity() {
     private lateinit var subscriptions: BrowserSubscriptionManager
     private var filterGeneration: Long = 0L
     private var mediaScanGeneration = 0
+    private var mediaProbing = false
+    private var lastMediaFailure = ""
+    // Created only after explicit deep sniff, never by Router or browser startup.
+    private var mediaProbeWorkers: ExecutorService? = null
     private var readerPanel: View? = null
     private var readerRequestId = 0
     private var readerFontSp = 18f
@@ -153,6 +160,9 @@ class BrowserActivity : Activity() {
     }
 
     override fun onDestroy() {
+        mediaScanGeneration++
+        mediaProbeWorkers?.shutdownNow()
+        mediaProbeWorkers = null
         dismissReader()
         leaveFullscreen()
         for (tab in tabs) {
@@ -339,14 +349,25 @@ class BrowserActivity : Activity() {
                     it.key.equals("accept", ignoreCase = true)
                 }?.value
                 fun recordCandidate() {
-                    if (MediaSniffer.detectKind(requestUrl) == null &&
-                        MediaSniffer.kindFromAccept(accept) == null) return
+                    val recognized = MediaSniffer.detectKind(requestUrl) != null ||
+                        MediaSniffer.kindFromAccept(accept) != null
+                    val potential = MediaProbePolicy.couldContainMedia(
+                        requestUrl, request.method, request.isForMainFrame
+                    )
+                    if (!recognized && !potential) return
                     val safeHeaders = MediaRequestContext.forCandidate(
                         documentUrl, requestUrl, request.requestHeaders, mediaUserAgent
                     )
-                    tab.sniffer.observeRequest(
-                        requestUrl, request.isForMainFrame, safeHeaders, accept
-                    )
+                    if (recognized && request.method.equals("GET", ignoreCase = true)) {
+                        tab.sniffer.observeRequest(
+                            requestUrl, request.isForMainFrame, safeHeaders, accept
+                        )
+                    }
+                    if (potential) {
+                        tab.sniffer.observePotentialRequest(
+                            requestUrl, request.isForMainFrame, request.method, safeHeaders
+                        )
+                    }
                 }
                 val enabled = sitePreferences.filteringEnabled(documentUrl)
                 if (!enabled) {
@@ -590,21 +611,33 @@ class BrowserActivity : Activity() {
     private fun showMediaList(tab: Tab) {
         if (currentTab() !== tab) return
         val found = tab.sniffer.rankedSnapshot()
-        if (found.isEmpty()) {
-            showMessage("暂未发现可识别的媒体地址；blob/MSE/DRM 资源不支持直接嗅探")
+        val possible = tab.sniffer.probeTargets()
+        if (found.isEmpty() && possible.isEmpty()) {
+            showMessage("暂无可识别媒体；当前网页的请求中也没有找到待探测的媒体线索")
             return
         }
         val labels = found.map { candidate ->
             val uri = Uri.parse(candidate.url)
             val path = uri.lastPathSegment.orEmpty().take(55)
-            val from = if (candidate.source == MediaSniffer.Source.DOM) "网页播放器" else "网络请求"
-            candidate.kind + " · " + from + "\n" +
-                (uri.host.orEmpty() + "/" + path).take(95)
+            val from = when (candidate.source) {
+                MediaSniffer.Source.DOM -> "网页播放器"
+                MediaSniffer.Source.PROBE -> "网络验证"
+                else -> "网络请求"
+            }
+            candidate.kind + " · " + from +
+                (if (candidate.evidence.isNotEmpty()) " · " + candidate.evidence else "") +
+                "\n" + (uri.host.orEmpty() + "/" + path).take(95)
         }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("媒体资源（${found.size}）")
-            .setMessage("优先显示 HLS/DASH 索引；候选并非已验证可播放。" +
-                "仅发送 User-Agent / HTTPS 来源站点，不读取 Cookie。")
+            .setMessage(
+                (if (lastMediaFailure.isNotEmpty()) "上次播放：$lastMediaFailure\n" else "") +
+                "已发现 ${found.size} 条候选，另有 ${possible.size} 条待探测。 " +
+                "格式识别不代表完整可播；探测不携带 Cookie。 " +
+                tab.sniffer.diagnostics().take(2).joinToString("；") {
+                    it.host + "：" + it.reason
+                }
+            )
             .setItems(labels) { _, index ->
                 val chosen = found[index]
                 AlertDialog.Builder(this)
@@ -620,8 +653,69 @@ class BrowserActivity : Activity() {
                     .setNegativeButton("取消", null)
                     .show()
             }
+            .setNeutralButton("深度识别") { _, _ -> confirmDeepProbe(tab) }
             .setNegativeButton("关闭", null)
             .show()
+    }
+
+    /** User consent required before every bounded set of external HEAD/Range GET calls. */
+    private fun confirmDeepProbe(tab: Tab) {
+        val count = tab.sniffer.probeTargets().size
+        if (count == 0) {
+            showMessage("没有可探测的公网 HTTPS 媒体请求")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("深度识别媒体？")
+            .setMessage("将对当前网页已观察到的最多 $count 条公网 HTTPS 线索" +
+                " 发起限量 HEAD/Range GET，最多读取每条 2 KiB 内容。" +
+                "不携带 Cookie、登录凭证；不自动跳转或下载完整视频。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("开始") { _, _ -> runDeepProbe(tab) }
+            .show()
+    }
+
+    private fun runDeepProbe(tab: Tab) {
+        if (mediaProbing) { showMessage("上一批媒体探测仍在进行"); return }
+        val browser = tab.browser ?: return
+        val page = browser.url ?: tab.url
+        val generation = mediaScanGeneration
+        val targets = tab.sniffer.probeTargets()
+        if (targets.isEmpty()) { showMessage("没有符合安全策略的媒体线索"); return }
+        mediaProbing = true
+        val executor = mediaProbeWorkers ?: Executors.newFixedThreadPool(2) { runnable ->
+            Thread(runnable, "omniflow-user-media-probe").apply { isDaemon = true }
+        }.also { mediaProbeWorkers = it }
+        val verifier = MediaProbeVerifier()
+        val remaining = AtomicInteger(targets.size)
+        showMessage("正在识别 ${targets.size} 条媒体线索，限量请求中…")
+        for (entry in targets) {
+            executor.execute {
+                val outcome = verifier.verify(entry.url, entry.safeHeaders)
+                runOnUiThread {
+                    val valid = !isFinishing && !isDestroyed &&
+                        currentTab() === tab && tab.browser === browser &&
+                        generation == mediaScanGeneration &&
+                        (browser.url ?: tab.url) == page
+                    if (valid) tab.sniffer.observeProbeResult(entry.url, outcome)
+                    if (remaining.decrementAndGet() == 0) {
+                        mediaProbing = false
+                        if (valid) showMediaList(tab)
+                    }
+                }
+            }
+        }
+    }
+
+    @Deprecated("Returning from explicit media playback to current browser workspace.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == MEDIA_PLAYER_REQUEST &&
+            resultCode == MediaPlayerActivity.RESULT_TRY_OTHER) {
+            lastMediaFailure = data?.getStringExtra(MediaPlayerActivity.EXTRA_MEDIA_ERROR)
+                ?.take(90).orEmpty()
+            currentTab()?.let { showMediaList(it) }
+        }
     }
 
     private fun openMediaPlayer(candidate: MediaSniffer.Candidate, pageTitle: String) {
@@ -629,7 +723,8 @@ class BrowserActivity : Activity() {
             showMessage("拒绝非 HTTP/HTTPS 媒体链接")
             return
         }
-        startActivity(Intent(this, MediaPlayerActivity::class.java).apply {
+        lastMediaFailure = ""
+        startActivityForResult(Intent(this, MediaPlayerActivity::class.java).apply {
             putExtra(MediaPlayerActivity.EXTRA_URL, candidate.url)
             putExtra(MediaPlayerActivity.EXTRA_KIND, candidate.kind)
             putExtra(MediaPlayerActivity.EXTRA_TITLE, pageTitle.take(120))
@@ -639,7 +734,7 @@ class BrowserActivity : Activity() {
             candidate.safeHeaders["User-Agent"]?.let {
                 putExtra(MediaPlayerActivity.EXTRA_USER_AGENT, it)
             }
-        })
+        }, MEDIA_PLAYER_REQUEST)
     }
 
     /** The single B2 toolbar entry: opt-out, counters and reader extraction. */
