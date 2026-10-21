@@ -99,7 +99,7 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
             }
             // Do not delay the first browser layout or subscriptions screen
             // for a potentially slow automatic network update.
-            main.postDelayed({ worker.execute { checkDueSubscriptions() } }, 5000)
+            main.postDelayed({ checkOnBrowserOpened() }, 5000)
         }
     }
 
@@ -115,6 +115,13 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
                 main.post { callback(list) }
             }
         }
+    }
+
+    /** Called when the browser becomes visible; no background service needed. */
+    fun checkOnBrowserOpened() {
+        if (!initialized) return
+        if (refreshQueued.get()) return
+        worker.execute { checkDueSubscriptions() }
     }
 
     fun snapshotGeneration(): Long = generation
@@ -476,7 +483,7 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
         return try {
             val file = fileFor(id)
             if (!file.isFile || file.length() > BrowserAbpRules.MAX_BYTES) return null
-            file.inputStream().use { readTextBounded(it) }
+            AtomicFile(file).openRead().use { readTextBounded(it) }
         } catch (_: Exception) {
             null
         }
