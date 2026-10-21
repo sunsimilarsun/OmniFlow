@@ -30,6 +30,7 @@ Copy-Item (Join-Path $project 'native/android/BrowserUrlPolicy.kt') (Join-Path $
 Copy-Item (Join-Path $project 'native/android/BrowserHistoryStore.kt') (Join-Path $kotlin 'BrowserHistoryStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserActivity.kt') (Join-Path $kotlin 'BrowserActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaSniffer.kt') (Join-Path $kotlin 'MediaSniffer.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaRequestContext.kt') (Join-Path $kotlin 'MediaRequestContext.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaPlayerActivity.kt') (Join-Path $kotlin 'MediaPlayerActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaPlaybackCache.kt') (Join-Path $kotlin 'MediaPlaybackCache.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserAdBlockPolicy.kt') (Join-Path $kotlin 'BrowserAdBlockPolicy.kt') -Force
@@ -42,6 +43,7 @@ $testDir = Join-Path $android 'app/src/test/kotlin/dev/omniflow/omniflow'
 New-Item -ItemType Directory -Force -Path $testDir | Out-Null
 Copy-Item (Join-Path $project 'native/android/test/BrowserAbpRulesTest.kt') (Join-Path $testDir 'BrowserAbpRulesTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaSnifferTest.kt') (Join-Path $testDir 'MediaSnifferTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaRequestContextTest.kt') (Join-Path $testDir 'MediaRequestContextTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaPlaybackCacheTest.kt') (Join-Path $testDir 'MediaPlaybackCacheTest.kt') -Force
 $gradleFile = Join-Path $android 'app/build.gradle.kts'
 $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8

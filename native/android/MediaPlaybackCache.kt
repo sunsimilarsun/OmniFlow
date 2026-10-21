@@ -42,14 +42,19 @@ object MediaPlaybackCache {
     }
 
     /** Call on a worker thread (SimpleCache may scan disk). */
-    fun mediaSourceFactory(context: Context): DefaultMediaSourceFactory {
+    fun mediaSourceFactory(context: Context, headers: Map<String, String> = emptyMap()): DefaultMediaSourceFactory {
         val cache = obtainCache(context)
         val upstream = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(false)
+            .setDefaultRequestProperties(headers)
         val source = CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstream)
-            .setCacheKeyFactory(CacheKeyFactory { spec -> anonymousKey(spec.uri.toString()) })
+            .setCacheKeyFactory(CacheKeyFactory { spec ->
+                // Do not mix contents for the same URL loaded under different
+                // safe source origins. Cache keys are still opaque hashes.
+                anonymousKey(spec.uri.toString() + "|" + headers["Referer"].orEmpty())
+            })
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         return DefaultMediaSourceFactory(context.applicationContext)
             .setDataSourceFactory(source)

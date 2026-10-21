@@ -11,7 +11,7 @@ assert "CacheDataSource" not in router
 
 player = (native / "MediaPlayerActivity.kt").read_text(encoding="utf-8")
 cache = (native / "MediaPlaybackCache.kt").read_text(encoding="utf-8")
-assert "Thread({" in player and "MediaPlaybackCache.mediaSourceFactory(applicationContext)" in player
+assert "Thread({" in player and "MediaPlaybackCache.mediaSourceFactory(applicationContext, safeHeaders)" in player
 assert "runOnUiThread" in player and "isFinishing || isDestroyed" in player
 assert "setMediaSourceFactory(source.getOrThrow())" in player
 assert "playback.playWhenReady = isVisible && resumeOnStart" in player

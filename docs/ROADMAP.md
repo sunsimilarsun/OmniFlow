@@ -37,6 +37,13 @@
 - 这是临时缓存，不是下载完成声明。真正的持久下载、后台可恢复任务与边下边播归 B4.0b。
 - 详见 [B4 临时缓存](MEDIA_B4_CACHE.md)，不得在 Router 冷启动阶段初始化。
 
+## B3.2a 媒体请求上下文与主索引候选（开发中）
+
+- HTTP(S) 请求、HTML5 DOM 媒体候选与 Media3 播放增加严格筛选的 User-Agent / HTTPS Origin Referer，不转发 Cookie、Authorization 或任意网站自定义头。
+- HLS/DASH 主索引优先，排除 ts/m4s 分片；Accept 明确指向媒体格式的无后缀请求成为候选。这不是 WebView 响应 Content-Type 检测。
+- 参见 [B3.2a 规格及限制](MEDIA_B32_CONTEXT.md)。后续 B3.2b 才研究受控 document-start Fetch/XHR 观察和用户主动格式预检。
+- 本工作在独立分支，不影响 B4.0b 持久下载 PR #19；后续需整合播放与下载的安全请求上下文。
+
 ### 后续优先顺序
 
 1. **B1.1 可靠性**：标签冻结、会话/任务恢复、书签、下载管理、站点权限控制。

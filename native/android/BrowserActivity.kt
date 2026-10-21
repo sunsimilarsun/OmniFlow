@@ -327,15 +327,30 @@ class BrowserActivity : Activity() {
                 safeBrowsingEnabled = true
             }
         }
+        val mediaUserAgent = browser.settings.userAgentString.orEmpty()
         browser.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
                 view: WebView, request: WebResourceRequest
             ): WebResourceResponse? {
                 // Called on WebView IO threads: never access Views or disk.
                 val documentUrl = tab.url
+                val requestUrl = request.url.toString()
+                val accept = request.requestHeaders.entries.firstOrNull {
+                    it.key.equals("accept", ignoreCase = true)
+                }?.value
+                fun recordCandidate() {
+                    if (MediaSniffer.detectKind(requestUrl) == null &&
+                        MediaSniffer.kindFromAccept(accept) == null) return
+                    val safeHeaders = MediaRequestContext.forCandidate(
+                        documentUrl, requestUrl, request.requestHeaders, mediaUserAgent
+                    )
+                    tab.sniffer.observeRequest(
+                        requestUrl, request.isForMainFrame, safeHeaders, accept
+                    )
+                }
                 val enabled = sitePreferences.filteringEnabled(documentUrl)
                 if (!enabled) {
-                    tab.sniffer.observeRequest(request.url.toString(), request.isForMainFrame)
+                    recordCandidate()
                     return null
                 }
                 val decision = subscriptions.decide(
@@ -352,7 +367,7 @@ class BrowserActivity : Activity() {
                     )
                 }
                 if (!blocked) {
-                    tab.sniffer.observeRequest(request.url.toString(), request.isForMainFrame)
+                    recordCandidate()
                     return null
                 }
                 tab.blockedCount.incrementAndGet()
@@ -556,7 +571,14 @@ class BrowserActivity : Activity() {
                 val array = JSONArray(payload)
                 for (i in 0 until minOf(array.length(), MediaSniffer.MAX_CANDIDATES)) {
                     val entry = array.optJSONObject(i) ?: continue
-                    tab.sniffer.observeDom(entry.optString("url"), entry.optString("hint"))
+                    val mediaUrl = entry.optString("url")
+                    tab.sniffer.observeDom(
+                        mediaUrl, entry.optString("hint"),
+                        MediaRequestContext.forCandidate(
+                            initialUrl, mediaUrl, emptyMap(),
+                            browser.settings.userAgentString.orEmpty()
+                        )
+                    )
                 }
             } catch (_: Exception) {
                 // Passive observations are still useful when the DOM is inaccessible.
@@ -567,7 +589,7 @@ class BrowserActivity : Activity() {
 
     private fun showMediaList(tab: Tab) {
         if (currentTab() !== tab) return
-        val found = tab.sniffer.snapshot()
+        val found = tab.sniffer.rankedSnapshot()
         if (found.isEmpty()) {
             showMessage("暂未发现可识别的媒体地址；blob/MSE/DRM 资源不支持直接嗅探")
             return
@@ -581,7 +603,8 @@ class BrowserActivity : Activity() {
         }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("媒体资源（${found.size}）")
-            .setMessage("候选资源不保证可播放；暂不传递网站登录 Cookie，也不下载受保护内容。")
+            .setMessage("优先显示 HLS/DASH 索引；候选并非已验证可播放。" +
+                "仅发送 User-Agent / HTTPS 来源站点，不读取 Cookie。")
             .setItems(labels) { _, index ->
                 val chosen = found[index]
                 AlertDialog.Builder(this)
@@ -610,6 +633,12 @@ class BrowserActivity : Activity() {
             putExtra(MediaPlayerActivity.EXTRA_URL, candidate.url)
             putExtra(MediaPlayerActivity.EXTRA_KIND, candidate.kind)
             putExtra(MediaPlayerActivity.EXTRA_TITLE, pageTitle.take(120))
+            candidate.safeHeaders["Referer"]?.let {
+                putExtra(MediaPlayerActivity.EXTRA_REFERER, it)
+            }
+            candidate.safeHeaders["User-Agent"]?.let {
+                putExtra(MediaPlayerActivity.EXTRA_USER_AGENT, it)
+            }
         })
     }
 
