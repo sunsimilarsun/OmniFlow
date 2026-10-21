@@ -124,12 +124,12 @@ class BrowserAbpRulesTest {
             repeat(45_100) { index ->
                 append("||ads.biglist.example.com/path")
                 append(index)
-                append('\\n')
+                append('\n')
             }
             repeat(12_100) { index ->
                 append("news.example.org##.slot")
                 append(index)
-                append('\\n')
+                append('\n')
             }
         }
         val result = BrowserAbpRules.compile(fixture)
