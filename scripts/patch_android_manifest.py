@@ -82,6 +82,19 @@ else:
         if not browser_tag or item not in browser_tag.group(0):
             raise SystemExit("Unexpected BrowserActivity manifest; refusing partial upgrade")
 
+# Explicit B3 player never receives external intents or registers a launcher.
+player_activity = """        <activity
+            android:name=".MediaPlayerActivity"
+            android:exported="false"
+            android:theme="@style/OmniFlowBrowserTheme" />
+"""
+if 'android:name=".MediaPlayerActivity"' not in xml:
+    xml = xml.replace('</application>', player_activity + '    </application>', 1)
+else:
+    player_tag = re.search(r'<activity\b[^>]*android:name="\.MediaPlayerActivity"[^>]*>', xml, re.S)
+    if not player_tag or 'android:exported="false"' not in player_tag.group(0):
+        raise SystemExit("Unsafe MediaPlayerActivity declaration")
+
 # Browser-only subscription manager; no LAUNCHER or exported entry point.
 subscription_activity = """        <activity
             android:name=".BrowserSubscriptionsActivity"
