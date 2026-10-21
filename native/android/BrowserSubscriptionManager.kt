@@ -163,8 +163,8 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
     }
 
     fun addHttpsSubscription(
-        rawUrl: String, callback: (OperationResult) -> Unit,
-        displayName: String? = null
+        rawUrl: String, displayName: String? = null,
+        callback: (OperationResult) -> Unit
     ) {
         worker.execute {
             val uri = safeHttpsUri(rawUrl)
