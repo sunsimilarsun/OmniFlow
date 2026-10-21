@@ -24,6 +24,13 @@
 - 浏览器只接受 HTTP/HTTPS，不自动将不支持的链接交给其他 App；无未经确认的下载或脚本注入。
 - 详细实机验收与功能边界见 `docs/NATIVE_BROWSER_B1.md`，B1 已合并 `main`，但真机使用与恢复行为仍待验收。
 
+## B3.0/B3.1 媒体嗅探与独立播放（开发候选）
+
+- Browser 新增每标签媒体请求候选、用户点「媒体」主动读取 HTML5 节点、结果面板和显式播放/复制操作。
+- 使用 AndroidX Media3 1.9.4 的独立原生 PlayerActivity，HLS/DASH/MP4/MP3 等公开 HTTP(S) 资源优先；暂不转发 Cookie/授权请求头，不支持 blob/MSE、DRM 规避。
+- B3 代码与依赖不进入 Router 冷启动路径，当前分支仍需 Android CI 与真机验收；缓存/离线下载归 B4。
+- 详见 [B3 最小闭环方案](MEDIA_B3_MINIMAL.md)。
+
 ### 后续优先顺序
 
 1. **B1.1 可靠性**：标签冻结、会话/任务恢复、书签、下载管理、站点权限控制。

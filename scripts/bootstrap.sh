@@ -19,6 +19,8 @@ cp "$root/native/android/NativeRouteStore.kt" "$kotlin_dir/NativeRouteStore.kt"
 cp "$root/native/android/BrowserUrlPolicy.kt" "$kotlin_dir/BrowserUrlPolicy.kt"
 cp "$root/native/android/BrowserHistoryStore.kt" "$kotlin_dir/BrowserHistoryStore.kt"
 cp "$root/native/android/BrowserActivity.kt" "$kotlin_dir/BrowserActivity.kt"
+cp "$root/native/android/MediaSniffer.kt" "$kotlin_dir/MediaSniffer.kt"
+cp "$root/native/android/MediaPlayerActivity.kt" "$kotlin_dir/MediaPlayerActivity.kt"
 cp "$root/native/android/BrowserAdBlockPolicy.kt" "$kotlin_dir/BrowserAdBlockPolicy.kt"
 cp "$root/native/android/BrowserSitePreferences.kt" "$kotlin_dir/BrowserSitePreferences.kt"
 cp "$root/native/android/BrowserContentScripts.kt" "$kotlin_dir/BrowserContentScripts.kt"
@@ -28,11 +30,24 @@ cp "$root/native/android/BrowserSubscriptionsActivity.kt" "$kotlin_dir/BrowserSu
 test_dir="$root/android/app/src/test/kotlin/dev/omniflow/omniflow"
 mkdir -p "$test_dir"
 cp "$root/native/android/test/BrowserAbpRulesTest.kt" "$test_dir/BrowserAbpRulesTest.kt"
+cp "$root/native/android/test/MediaSnifferTest.kt" "$test_dir/MediaSnifferTest.kt"
 # The generated Flutter Android host does not track the test dependency in Git.
 # Keep the unit test dependency idempotent after flutter create/bootstrap.
 build_gradle="$root/android/app/build.gradle.kts"
 if ! grep -q 'testImplementation("junit:junit:4.13.2")' "$build_gradle"; then
   printf '\ndependencies {\n    testImplementation("junit:junit:4.13.2")\n}\n' >> "$build_gradle"
+fi
+# Media3 is used only by an explicit PlayerActivity; no startup initialization.
+if ! grep -q 'media3-exoplayer:1.9.4' "$build_gradle"; then
+  cat >> "$build_gradle" <<'GRADLE'
+
+dependencies {
+    implementation("androidx.media3:media3-exoplayer:1.9.4")
+    implementation("androidx.media3:media3-exoplayer-hls:1.9.4")
+    implementation("androidx.media3:media3-exoplayer-dash:1.9.4")
+    implementation("androidx.media3:media3-ui:1.9.4")
+}
+GRADLE
 fi
 cp "$root/native/android/NativeLocalSearch.kt" "$kotlin_dir/NativeLocalSearch.kt"
 cp "$root/native/android/SystemSearchBridge.kt" "$kotlin_dir/SystemSearchBridge.kt"

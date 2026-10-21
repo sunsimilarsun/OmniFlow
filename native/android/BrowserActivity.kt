@@ -40,6 +40,7 @@ import android.widget.TextView
 import android.widget.Toast
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 
@@ -64,7 +65,8 @@ class BrowserActivity : Activity() {
         var title: String = "",
         var browser: WebView? = null,
         var loadFailed: Boolean = false,
-        val blockedCount: AtomicInteger = AtomicInteger()
+        val blockedCount: AtomicInteger = AtomicInteger(),
+        val sniffer: MediaSniffer = MediaSniffer()
     )
 
     private val tabs = ArrayList<Tab>()
@@ -83,6 +85,7 @@ class BrowserActivity : Activity() {
     private lateinit var sitePreferences: BrowserSitePreferences
     private lateinit var subscriptions: BrowserSubscriptionManager
     private var filterGeneration: Long = 0L
+    private var mediaScanGeneration = 0
     private var readerPanel: View? = null
     private var readerRequestId = 0
     private var readerFontSp = 18f
@@ -240,6 +243,8 @@ class BrowserActivity : Activity() {
         }, LinearLayout.LayoutParams(0, dp(48), 1.3f))
         cleanupButton = chromeButton("净化") { showCleanupMenu() }
         actions.addView(cleanupButton, LinearLayout.LayoutParams(0, dp(48), 1.3f))
+        actions.addView(chromeButton("媒体") { showMediaCandidates() },
+            LinearLayout.LayoutParams(0, dp(48), 1.2f))
         actions.addView(chromeButton("历史") { showHistory() },
             LinearLayout.LayoutParams(0, dp(48), 1.3f))
         tabCount = chromeButton("标签 1") { showTabs() }
@@ -329,7 +334,10 @@ class BrowserActivity : Activity() {
                 // Called on WebView IO threads: never access Views or disk.
                 val documentUrl = tab.url
                 val enabled = sitePreferences.filteringEnabled(documentUrl)
-                if (!enabled) return null
+                if (!enabled) {
+                    tab.sniffer.observeRequest(request.url.toString(), request.isForMainFrame)
+                    return null
+                }
                 val decision = subscriptions.decide(
                     documentUrl, request.url.toString(), request.isForMainFrame
                 )
@@ -343,7 +351,10 @@ class BrowserActivity : Activity() {
                         true
                     )
                 }
-                if (!blocked) return null
+                if (!blocked) {
+                    tab.sniffer.observeRequest(request.url.toString(), request.isForMainFrame)
+                    return null
+                }
                 tab.blockedCount.incrementAndGet()
                 return WebResourceResponse(
                     "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
@@ -364,6 +375,8 @@ class BrowserActivity : Activity() {
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 if (currentTab() === tab) dismissReader()
                 tab.blockedCount.set(0)
+                tab.sniffer.clear()
+                mediaScanGeneration++
                 tab.loadFailed = false
                 tab.url = url ?: tab.url
                 if (currentTab() === tab) {
@@ -517,6 +530,87 @@ class BrowserActivity : Activity() {
         tabs.removeAt(index)
         active = -1
         activate(index.coerceAtMost(tabs.lastIndex))
+    }
+
+    /**
+     * B3: user-triggered DOM scan merged with passive, per-tab request candidates.
+     * Does not load remote scripts, fetch manifests, inspect blob/MSE or read cookies.
+     */
+    private fun showMediaCandidates() {
+        val tab = currentTab() ?: return
+        val browser = tab.browser ?: return
+        val initialUrl = browser.url ?: tab.url
+        if (!BrowserUrlPolicy.isNetworkUrl(initialUrl)) {
+            showMessage("请先打开网页，再使用媒体嗅探")
+            return
+        }
+        val generation = ++mediaScanGeneration
+        browser.evaluateJavascript(MediaSniffer.DOM_SCAN_JS) { raw ->
+            if (currentTab() !== tab || tab.browser !== browser ||
+                generation != mediaScanGeneration || (browser.url ?: tab.url) != initialUrl) {
+                return@evaluateJavascript
+            }
+            // evaluateJavascript returns a JSON-encoded JS string, not raw JSON.
+            try {
+                val payload = JSONTokener(raw).nextValue() as? String ?: "[]"
+                val array = JSONArray(payload)
+                for (i in 0 until minOf(array.length(), MediaSniffer.MAX_CANDIDATES)) {
+                    val entry = array.optJSONObject(i) ?: continue
+                    tab.sniffer.observeDom(entry.optString("url"), entry.optString("hint"))
+                }
+            } catch (_: Exception) {
+                // Passive observations are still useful when the DOM is inaccessible.
+            }
+            showMediaList(tab)
+        }
+    }
+
+    private fun showMediaList(tab: Tab) {
+        if (currentTab() !== tab) return
+        val found = tab.sniffer.snapshot()
+        if (found.isEmpty()) {
+            showMessage("暂未发现可识别的媒体地址；blob/MSE/DRM 资源不支持直接嗅探")
+            return
+        }
+        val labels = found.map { candidate ->
+            val uri = Uri.parse(candidate.url)
+            val path = uri.lastPathSegment.orEmpty().take(55)
+            val from = if (candidate.source == MediaSniffer.Source.DOM) "网页播放器" else "网络请求"
+            candidate.kind + " · " + from + "\n" +
+                (uri.host.orEmpty() + "/" + path).take(95)
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("媒体资源（${found.size}）")
+            .setMessage("候选资源不保证可播放；暂不传递网站登录 Cookie，也不下载受保护内容。")
+            .setItems(labels) { _, index ->
+                val chosen = found[index]
+                AlertDialog.Builder(this)
+                    .setTitle(chosen.kind + " · " + (Uri.parse(chosen.url).host ?: "媒体"))
+                    .setItems(arrayOf("独立播放", "复制资源链接")) { _, which ->
+                        if (which == 0) openMediaPlayer(chosen, tab.title)
+                        else {
+                            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("OmniFlow 媒体", chosen.url))
+                            Toast.makeText(this, "媒体链接已复制", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    private fun openMediaPlayer(candidate: MediaSniffer.Candidate, pageTitle: String) {
+        if (MediaSniffer.safeHttpUrl(candidate.url) == null) {
+            showMessage("拒绝非 HTTP/HTTPS 媒体链接")
+            return
+        }
+        startActivity(Intent(this, MediaPlayerActivity::class.java).apply {
+            putExtra(MediaPlayerActivity.EXTRA_URL, candidate.url)
+            putExtra(MediaPlayerActivity.EXTRA_KIND, candidate.kind)
+            putExtra(MediaPlayerActivity.EXTRA_TITLE, pageTitle.take(120))
+        })
     }
 
     /** The single B2 toolbar entry: opt-out, counters and reader extraction. */

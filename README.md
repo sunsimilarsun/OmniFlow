@@ -1,3 +1,9 @@
+## B3.0/B3.1 媒体嗅探 + 独立播放（开发候选）
+
+已新增每标签 HTTP(S) 媒体请求候选、用户主动触发的 HTML5 video/audio/source 扫描与资源面板，支持将 MP4/MP3/HLS/DASH 等候选交给独立的 Media3/ExoPlayer 播放器。仅为可编译验证的候选实现，**不提供下载缓存、边存边播、登录 Cookie 转发、blob/MSE 或 DRM 破解**，尚需 CI 与真机网页验收。详见 [B3 最小闭环](docs/MEDIA_B3_MINIMAL.md)。
+
+---
+
 # OmniFlow — Android 交互路由与原生浏览器
 
 > **当前代码：P0–B2.1 已在 2026-10-21 合并到 `main`，为待真机验收的 MVP 集成候选，不是经过实机验证的正式发布版本。**
