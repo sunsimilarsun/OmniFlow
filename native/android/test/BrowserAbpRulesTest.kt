@@ -117,6 +117,42 @@ class BrowserAbpRulesTest {
                 "https://cdn.good.example/file", false))
     }
 
+    @Test fun acceptsLargeRuleListsBeyondOldCaps() {
+        // Real parser + domain/cosmetic indexes: previously the parser
+        // rejected > 40,000 network entries or silently skipped > 10,000 CSS.
+        val fixture = buildString {
+            repeat(45_100) { index ->
+                append("||ads.biglist.example.com/path")
+                append(index)
+                append('\\n')
+            }
+            repeat(12_100) { index ->
+                append("news.example.org##.slot")
+                append(index)
+                append('\\n')
+            }
+        }
+        val result = BrowserAbpRules.compile(fixture)
+        assertEquals(null, result.fatalError)
+        assertEquals(45_100, result.compiled.supportedNetworkCount())
+        assertEquals(12_100, result.compiled.supportedCosmeticCount())
+        assertEquals(57_200, result.compiled.supported)
+        assertEquals(0, result.compiled.skipped)
+        assertEquals(BrowserAbpRules.Decision.BLOCK,
+            result.compiled.decide("https://news.example.org",
+                "https://ads.biglist.example.com/path45099", false))
+        assertTrue(result.compiled.selectors("https://news.example.org")
+            .contains(".slot0"))
+        assertTrue(result.compiled.selectors("https://unrelated.example.com").isEmpty())
+    }
+
+    @Test fun expandedBudgetsRemainFinite() {
+        assertEquals(32 * 1024 * 1024, BrowserAbpRules.MAX_BYTES)
+        assertEquals(600_000, BrowserAbpRules.MAX_LINES)
+        assertEquals(200_000, BrowserAbpRules.MAX_RULES)
+        assertEquals(50_000, BrowserAbpRules.MAX_COSMETIC)
+    }
+
     @Test fun emptyAndFileSizeLimit() {
         assertEquals(0, parsed("! comment", "[Adblock Plus 2.0]").supported)
         val oversize = "!".repeat(BrowserAbpRules.MAX_BYTES + 1)
