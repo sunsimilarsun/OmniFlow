@@ -7,6 +7,8 @@ import 'src/pages/browser_page.dart';
 // the settings/workspace UI or an internal-browser page. It never hosts
 // a second search/router HomePage.
 final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
+bool _flutterRootIsSettings = true;
+bool _settingsOverlayVisible = false;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -17,6 +19,7 @@ Future<void> main() async {
   } on PlatformException {
     // Keep the existing Flutter home usable if no native route was supplied.
   }
+  _flutterRootIsSettings = startupUrl == null;
   const MethodChannel('dev.omniflow/router').setMethodCallHandler((call) async {
     if (call.method == 'openBrowserFromNative' &&
         call.arguments is String &&
@@ -25,6 +28,18 @@ Future<void> main() async {
       _navKey.currentState?.push(MaterialPageRoute<void>(
         builder: (_) => BrowserPage(url: url),
       ));
+    } else if (call.method == 'openSettingsFromNative') {
+      final navigator = _navKey.currentState;
+      if (navigator == null) return;
+      if (_flutterRootIsSettings) {
+        navigator.popUntil((route) => route.isFirst);
+      } else if (!_settingsOverlayVisible) {
+        _settingsOverlayVisible = true;
+        await navigator.push(MaterialPageRoute<void>(
+          builder: (_) => const RouterSettingsPage(),
+        ));
+        _settingsOverlayVisible = false;
+      }
     }
   });
   runApp(OmniFlowApp(startupUrl: startupUrl));
