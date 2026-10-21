@@ -21,6 +21,7 @@ cp "$root/native/android/BrowserHistoryStore.kt" "$kotlin_dir/BrowserHistoryStor
 cp "$root/native/android/BrowserActivity.kt" "$kotlin_dir/BrowserActivity.kt"
 cp "$root/native/android/MediaSniffer.kt" "$kotlin_dir/MediaSniffer.kt"
 cp "$root/native/android/MediaPlayerActivity.kt" "$kotlin_dir/MediaPlayerActivity.kt"
+cp "$root/native/android/MediaPlaybackCache.kt" "$kotlin_dir/MediaPlaybackCache.kt"
 cp "$root/native/android/BrowserAdBlockPolicy.kt" "$kotlin_dir/BrowserAdBlockPolicy.kt"
 cp "$root/native/android/BrowserSitePreferences.kt" "$kotlin_dir/BrowserSitePreferences.kt"
 cp "$root/native/android/BrowserContentScripts.kt" "$kotlin_dir/BrowserContentScripts.kt"
@@ -46,6 +47,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.9.4")
     implementation("androidx.media3:media3-exoplayer-dash:1.9.4")
     implementation("androidx.media3:media3-ui:1.9.4")
+    implementation("androidx.media3:media3-database:1.9.4")
+    implementation("androidx.media3:media3-datasource:1.9.4")
 }
 GRADLE
 fi
