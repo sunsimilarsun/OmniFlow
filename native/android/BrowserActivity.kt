@@ -271,6 +271,7 @@ class BrowserActivity : Activity() {
 
     private fun activate(index: Int) {
         if (index !in tabs.indices) return
+        dismissReader()
         if (active in tabs.indices) tabs[active].browser?.onPause()
         active = index
         tabs.forEachIndexed { position, tab ->
@@ -308,6 +309,23 @@ class BrowserActivity : Activity() {
             }
         }
         browser.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView, request: WebResourceRequest
+            ): WebResourceResponse? {
+                // Called on WebView IO threads: never access Views or disk.
+                val documentUrl = tab.url
+                if (!BrowserAdBlockPolicy.shouldBlock(
+                    documentUrl,
+                    request.url.toString(),
+                    request.isForMainFrame,
+                    sitePreferences.filteringEnabled(documentUrl)
+                )) return null
+                tab.blockedCount.incrementAndGet()
+                return WebResourceResponse(
+                    "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
+                )
+            }
+
             override fun shouldOverrideUrlLoading(
                 view: WebView, request: WebResourceRequest
             ): Boolean {
@@ -320,6 +338,8 @@ class BrowserActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                if (currentTab() === tab) dismissReader()
+                tab.blockedCount.set(0)
                 tab.loadFailed = false
                 tab.url = url ?: tab.url
                 if (currentTab() === tab) {
@@ -334,6 +354,11 @@ class BrowserActivity : Activity() {
 
             override fun onPageFinished(view: WebView, url: String?) {
                 val loadedUrl = url ?: return
+                if (sitePreferences.filteringEnabled(loadedUrl)) {
+                    // Cosmetic cleanup supplements the conservative host blocklist.
+                    // The script has no bridge and does not alter page navigation.
+                    view.evaluateJavascript(BrowserContentScripts.cosmeticCss, null)
+                }
                 tab.url = loadedUrl
                 tab.title = view.title ?: loadedUrl
                 if (!tab.loadFailed && BrowserUrlPolicy.isNetworkUrl(loadedUrl)) {
@@ -438,6 +463,7 @@ class BrowserActivity : Activity() {
 
     private fun closeCurrentTab() {
         val tab = tabs.getOrNull(active) ?: return
+        dismissReader()
         if (tabs.size == 1) {
             finish()
             return
