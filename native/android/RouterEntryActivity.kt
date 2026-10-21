@@ -2,11 +2,14 @@ package dev.omniflow.omniflow
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -39,11 +42,36 @@ class RouterEntryActivity : Activity() {
     private var isLoading = true
     private var refreshRunning = false
     private var firstDrawSeen = false
+    private var focusedOnce = false
     private var readyReported = false
     private val createdAtMs = SystemClock.elapsedRealtime()
+    private val startupEvents = mutableListOf<Pair<String, Long>>()
 
     private fun stage(name: String) {
-        Log.i("OmniFlowStartup", "stage=$name elapsed_ms=${SystemClock.elapsedRealtime() - createdAtMs}")
+        val elapsedMs = SystemClock.elapsedRealtime() - createdAtMs
+        startupEvents.add(name to elapsedMs)
+        Log.i("OmniFlowStartup", "stage=$name elapsed_ms=$elapsedMs")
+    }
+
+    private fun showStartupReport() {
+        val report = buildString {
+            append("OmniFlow P0.6 Android 启动诊断\n")
+            append("设备：${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE}\n")
+            for ((name, milliseconds) in startupEvents) {
+                append(name).append(": ").append(milliseconds).append(" ms\n")
+            }
+            append("\n计时从 Activity 对象创建开始，不包含 Android 进程创建、")
+            append("桌面启动动画等更早阶段；first_predraw 不是屏幕最终显示时间。")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("启动诊断")
+            .setMessage(report)
+            .setPositiveButton("复制报告") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("OmniFlow 启动诊断", report))
+            }
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
     /** Fully drawn means rule shortcuts are usable, not merely an empty first frame. */
@@ -71,19 +99,28 @@ class RouterEntryActivity : Activity() {
         render()
         stage("view_attached")
         receiveIntent(intent)
-        reloadRules()
+        // First frame has priority. The initial disk-backed rule refresh starts
+        // only after the window's first pre-draw traversal has completed.
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         receiveIntent(intent)
-        reloadRules()
+        if (firstDrawSeen && !isLoading) reloadRules()
     }
 
     override fun onResume() {
         super.onResume()
         if (!isLoading) reloadRules()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !focusedOnce) {
+            focusedOnce = true
+            stage("first_window_focus")
+        }
     }
 
     private fun receiveIntent(incoming: Intent?) {
@@ -188,7 +225,12 @@ class RouterEntryActivity : Activity() {
         top.addView(textButton("搜索") {
             selectedRule()?.let { execute(it, honorAlias = true) }
         })
-        top.addView(textButton("设置") { openFlutterHost() })
+        top.addView(textButton("设置") { openFlutterHost() }.apply {
+            setOnLongClickListener {
+                showStartupReport()
+                true
+            }
+        })
         root.addView(top, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP
@@ -216,17 +258,26 @@ class RouterEntryActivity : Activity() {
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM
         ).apply { setMargins(dp(12), 0, dp(12), dp(6)) })
+        // Register after setContentView: the attached ViewTreeObserver is the
+        // one that receives the real window traversal.
+        setContentView(root)
         root.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
                 if (!firstDrawSeen) {
                     firstDrawSeen = true
                     root.viewTreeObserver.removeOnPreDrawListener(this)
                     stage("first_predraw")
+                    // Posted during pre-draw, so the initial layout/draw pass
+                    // can complete before file metadata and background parsing
+                    // begin competing for CPU. No splash delay or timer.
+                    root.post {
+                        stage("first_frame_posted")
+                        if (!isFinishing && !isDestroyed) reloadRules()
+                    }
                 }
                 return true
             }
         })
-        setContentView(root)
         paintShortcuts()
     }
 

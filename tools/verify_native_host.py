@@ -40,6 +40,14 @@ assert 'stage("first_predraw")' in src
 assert 'reportFullyDrawn()' in src
 assert "selectedId = uiPrefs.getString" not in src, (
     "Synchronous SharedPreferences read must not return to Activity.onCreate")
+# P0.6: route configuration must not race the first translucent draw.
+on_create_src = src.split("override fun onCreate(", 1)[1].split("override fun onNewIntent(", 1)[0]
+assert "reloadRules()" not in on_create_src, "Rule thread must be deferred beyond first draw"
+assert src.index("setContentView(root)") < src.index("root.viewTreeObserver.addOnPreDrawListener"), (
+    "Use the attached observer, not the detached root observer")
+assert 'stage("first_window_focus")' in src
+assert 'stage("first_frame_posted")' in src
+assert "root.post {" in src
 assert "MainActivity::class.java" in src
 assert "FLAG_ACTIVITY_NEW_TASK" in src
 assert "startActivity(target)" in src
