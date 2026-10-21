@@ -43,6 +43,7 @@ class BrowserManifestTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
                 parsed = ET.fromstring(manifest.read_text(encoding="utf-8"))
                 app = parsed.find("application")
+                self.assertEqual(app.get(ANDROID + "usesCleartextTraffic"), "true")
                 activities = {a.get(ANDROID + "name"): a
                               for a in app.findall("activity")}
                 self.assertEqual(len(activities), 3)
