@@ -15,6 +15,41 @@ import java.io.File
 internal object NativeRouteStore {
     private const val KEY = "omniflow.router.rules.v1"
     private const val MAX_BYTES = 1024 * 1024
+    // Process-local, immutable snapshot. File metadata is checked off the UI thread.
+    // The Flutter preferences plugin remains the only writer during P0.5.
+    private data class Stamp(val exists: Boolean, val size: Long, val modified: Long)
+    private data class Snapshot(val stamp: Stamp, val rules: List<Rule>)
+    @Volatile private var snapshot: Snapshot? = null
+
+    private fun storageFile(context: Context): File =
+        File(context.filesDir, "datastore/FlutterSharedPreferences.preferences_pb")
+
+    private fun stamp(file: File): Stamp =
+        if (file.exists()) Stamp(true, file.length(), file.lastModified())
+        else Stamp(false, 0L, 0L)
+
+    /** Safe to call from the Activity main thread: does not touch disk. */
+    fun peekCached(): List<Rule>? = snapshot?.rules
+
+    /** Call from a worker only. Re-parse only when the backing file changes. */
+    fun loadCached(context: Context): List<Rule> {
+        val file = storageFile(context)
+        val current = stamp(file)
+        snapshot?.let { if (it.stamp == current) return it.rules }
+        return synchronized(this) {
+            snapshot?.let { if (it.stamp == current) return@synchronized it.rules }
+            try {
+                val rules = load(context).toList()
+                snapshot = Snapshot(stamp(file), rules)
+                rules
+            } catch (error: Exception) {
+                // Never show an old cache as valid when the configuration is corrupt.
+                snapshot = null
+                throw error
+            }
+        }
+    }
+
 
     data class Rule(
         val id: String,
@@ -29,7 +64,7 @@ internal object NativeRouteStore {
     )
 
     fun load(context: Context): List<Rule> {
-        val file = File(context.filesDir, "datastore/FlutterSharedPreferences.preferences_pb")
+        val file = storageFile(context)
         if (!file.exists()) return defaults()
         if (file.length() > MAX_BYTES) throw IllegalArgumentException("规则存储文件过大")
         val raw = file.readBytes()
