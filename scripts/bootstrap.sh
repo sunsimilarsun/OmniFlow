@@ -36,6 +36,7 @@ mkdir -p "$test_dir"
 cp "$root/native/android/test/BrowserAbpRulesTest.kt" "$test_dir/BrowserAbpRulesTest.kt"
 cp "$root/native/android/test/MediaSnifferTest.kt" "$test_dir/MediaSnifferTest.kt"
 cp "$root/native/android/test/MediaPlaybackCacheTest.kt" "$test_dir/MediaPlaybackCacheTest.kt"
+cp "$root/native/android/test/MediaOfflineDownloadsTest.kt" "$test_dir/MediaOfflineDownloadsTest.kt"
 # The generated Flutter Android host does not track the test dependency in Git.
 # Keep the unit test dependency idempotent after flutter create/bootstrap.
 build_gradle="$root/android/app/build.gradle.kts"
