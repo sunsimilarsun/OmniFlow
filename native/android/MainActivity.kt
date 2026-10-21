@@ -32,21 +32,14 @@ class MainActivity : FlutterActivity() {
         // Flutter's bounded glass surfaces remain translucent without it.
     }
 
-    // When an existing Flutter workspace is top-of-task (singleTop), accept
-    // subsequent internal-browser URLs instead of silently retaining an old page.
+    // Reused Flutter host only handles settings; native BrowserActivity
+    // owns all browser tabs and WebView state.
     override fun onNewIntent(newIntent: Intent) {
         super.onNewIntent(newIntent)
         setIntent(newIntent)
-        val url = newIntent.getStringExtra("omniflow.browserUrl")
         flutterEngine?.let { engine ->
-            val channel = MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
-            if (url.isNullOrBlank()) {
-                // A reused Flutter workspace must reopen settings, not leave
-                // an old browser page in front of the native Router's settings.
-                channel.invokeMethod("openSettingsFromNative", null)
-            } else {
-                channel.invokeMethod("openBrowserFromNative", url)
-            }
+            MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
+                .invokeMethod("openSettingsFromNative", null)
         }
     }
 
@@ -67,7 +60,6 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (localSearch.handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
-                    "getStartupBrowserUrl" -> result.success(intent?.getStringExtra("omniflow.browserUrl"))
                     "getAccessibilityServiceStatus" -> try {
                         val target = ComponentName(this, OmniFlowAccessibilityService::class.java)
                         val registered = try {
