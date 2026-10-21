@@ -479,6 +479,147 @@ class BrowserActivity : Activity() {
         activate(index.coerceAtMost(tabs.lastIndex))
     }
 
+    /** The single B2 toolbar entry: opt-out, counters and reader extraction. */
+    private fun showCleanupMenu() {
+        val tab = currentTab() ?: return
+        val documentUrl = tab.browser?.url ?: tab.url
+        val filterEnabled = sitePreferences.filteringEnabled(documentUrl)
+        val menu = PopupMenu(this, cleanupButton)
+        menu.menu.add(0, 1, 0, "提取正文/对话 · 阅读模式")
+            .isEnabled = BrowserAdBlockPolicy.hostOf(documentUrl) != null
+        val siteName = BrowserAdBlockPolicy.hostOf(documentUrl)
+        menu.menu.add(0, 2, 1,
+            if (filterEnabled) "在此网站关闭广告拦截" else "在此网站开启广告拦截")
+            .isEnabled = siteName != null
+        menu.menu.add(0, 3, 2, "已拦截请求：${tab.blockedCount.get()} 条")
+            .isEnabled = false
+        if (readerPanel != null) {
+            menu.menu.add(0, 4, 3, "退出阅读模式")
+        }
+        menu.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> { extractReaderText(); true }
+                2 -> {
+                    if (!sitePreferences.setFilteringEnabled(documentUrl, !filterEnabled)) {
+                        showMessage("暂时无法保存此网站的广告拦截设置")
+                    } else {
+                        dismissReader()
+                        tab.browser?.reload()
+                        showMessage(
+                            if (filterEnabled) "此网站已关闭广告拦截，可随时在净化菜单重新开启"
+                            else "此网站已开启广告拦截"
+                        )
+                    }
+                    true
+                }
+                4 -> { dismissReader(); true }
+                else -> false
+            }
+        }
+        menu.show()
+    }
+
+    /**
+     * Explicit user action only. evaluateJavascript returns a JSON-encoded
+     * string; never render remote HTML or execute returned page content.
+     */
+    private fun extractReaderText() {
+        val tab = currentTab() ?: return
+        val browser = tab.browser ?: return
+        val startUrl = browser.url ?: tab.url
+        if (!BrowserUrlPolicy.isNetworkUrl(startUrl)) {
+            showMessage("请先打开网页后再提取正文")
+            return
+        }
+        val request = ++readerRequestId
+        showMessage("正在提取正文与对话内容…")
+        browser.evaluateJavascript(BrowserContentScripts.extractReaderText) { raw ->
+            if (isFinishing || isDestroyed || readerRequestId != request ||
+                currentTab() !== tab || browser.url != startUrl) return@evaluateJavascript
+            try {
+                // WebView JSON-encodes the JavaScript string return value.
+                val payload = JSONTokener(raw).nextValue() as? String
+                    ?: throw IllegalArgumentException("网页未返回可识别文本")
+                val json = JSONObject(payload)
+                val error = json.optString("error")
+                if (error.isNotBlank()) {
+                    showMessage(error.take(160))
+                    return@evaluateJavascript
+                }
+                val text = json.optString("text").take(100000)
+                if (text.length < 40) {
+                    showMessage("当前页面没有足够的正文内容")
+                    return@evaluateJavascript
+                }
+                val title = json.optString("title").ifBlank { tab.title }.take(300)
+                presentReader(title, text)
+            } catch (error: Exception) {
+                showMessage("阅读模式不可用：" + (error.message ?: "网页返回格式无效"))
+            }
+        }
+    }
+
+    private fun presentReader(title: String, plainText: String) {
+        dismissReader()
+        val panel = ScrollView(this).apply {
+            setBackgroundColor(Color.rgb(251, 249, 242))
+            isFillViewport = true
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(30))
+        }
+        val menu = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        menu.addView(chromeButton("返回网页") { dismissReader() },
+            LinearLayout.LayoutParams(0, dp(48), 2f))
+        val body = TextView(this).apply {
+            text = plainText
+            textSize = readerFontSp
+            setTextColor(Color.rgb(42, 42, 37))
+            setTextIsSelectable(true)
+            setLineSpacing(dp(5).toFloat(), 1.13f)
+        }
+        menu.addView(chromeButton("A−") {
+            readerFontSp = (readerFontSp - 2f).coerceAtLeast(12f)
+            body.textSize = readerFontSp
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        menu.addView(chromeButton("A+") {
+            readerFontSp = (readerFontSp + 2f).coerceAtMost(32f)
+            body.textSize = readerFontSp
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        menu.addView(chromeButton("复制") {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText("OmniFlow 提取正文", plainText)
+            )
+            Toast.makeText(this, "正文已复制", Toast.LENGTH_SHORT).show()
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        content.addView(menu)
+        content.addView(TextView(this).apply {
+            text = title
+            textSize = 22f
+            setTextColor(Color.rgb(23, 72, 71))
+            setPadding(0, dp(16), 0, dp(16))
+        })
+        content.addView(body)
+        panel.addView(content)
+        webContainer.addView(panel, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        readerPanel = panel
+        status.visibility = View.GONE
+    }
+
+    private fun dismissReader() {
+        readerRequestId++
+        val panel = readerPanel ?: return
+        if (this::webContainer.isInitialized) webContainer.removeView(panel)
+        readerPanel = null
+    }
+
     private fun showHistory() {
         val entries = history.list()
         if (entries.isEmpty()) {
