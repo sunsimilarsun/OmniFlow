@@ -78,6 +78,7 @@ class BrowserActivity : Activity() {
     private lateinit var back: TextView
     private lateinit var forward: TextView
     private lateinit var tabCount: TextView
+    private lateinit var cleanupButton: TextView
     private lateinit var history: BrowserHistoryStore
     private lateinit var sitePreferences: BrowserSitePreferences
     private var readerPanel: View? = null
@@ -223,9 +224,8 @@ class BrowserActivity : Activity() {
         actions.addView(chromeButton("刷新") {
             currentBrowser()?.let { if (it.url != BrowserUrlPolicy.BLANK) it.reload() }
         }, LinearLayout.LayoutParams(0, dp(48), 1.3f))
-        actions.addView(chromeButton("净化") { control ->
-            showCleanupMenu(control)
-        }, LinearLayout.LayoutParams(0, dp(48), 1.3f))
+        cleanupButton = chromeButton("净化") { showCleanupMenu() }
+        actions.addView(cleanupButton, LinearLayout.LayoutParams(0, dp(48), 1.3f))
         actions.addView(chromeButton("历史") { showHistory() },
             LinearLayout.LayoutParams(0, dp(48), 1.3f))
         tabCount = chromeButton("标签 1") { showTabs() }
