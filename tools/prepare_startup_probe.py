@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn a disposable generated Android project into a side-by-side B2 adblock and reading test APK.
+"""Turn a disposable generated Android project into a side-by-side B2.1 subscription test APK.
 
 Used by CI only, after scripts/bootstrap.sh, never on checked-in native sources.
 Namespace and Kotlin package remain dev.omniflow.omniflow. Only applicationId,
@@ -13,8 +13,8 @@ import re
 from pathlib import Path
 
 BASE_ID = "dev.omniflow.omniflow"
-PROBE_ID = "dev.omniflow.omniflow.b2probe"
-PROBE_LABEL = "OmniFlow 净化测试"
+PROBE_ID = "dev.omniflow.omniflow.b21probe"
+PROBE_LABEL = "OmniFlow 订阅测试"
 
 
 def patch_gradle(text: str) -> str:
