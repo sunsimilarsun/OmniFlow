@@ -149,6 +149,15 @@ if (-not $raw.Contains('android:name=".BrowserActivity"')) {
 '@
   $raw = $raw.Replace('</application>', $browser + [Environment]::NewLine + '    </application>')
 }
+if (-not $raw.Contains('android:name=".BrowserSubscriptionsActivity"')) {
+  $subscriptionScreen = @'
+        <activity
+            android:name=".BrowserSubscriptionsActivity"
+            android:exported="false"
+            android:theme="@style/OmniFlowBrowserTheme" />
+'@
+  $raw = $raw.Replace('</application>', $subscriptionScreen + [Environment]::NewLine + '    </application>')
+}
 # Android 9+ blocks plain HTTP by default. Native BrowserActivity accepts
 # explicitly entered HTTP sites and displays an unencrypted-connection warning.
 if (-not $raw.Contains('android:usesCleartextTraffic=')) {
