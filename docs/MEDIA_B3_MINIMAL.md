@@ -19,6 +19,10 @@
 5. 候选列表只保存在当前浏览器标签内存，切换或关闭标签不会把它同步到外部服务或磁盘；复制 URL 需用户主动选择。
 6. 非标准链接与未标注扩展名的媒体可通过真实 `video/audio/source` 节点进入候选；播放器并不保证能解析这些链接的编码及容器。
 
+## 独立 Profile 测试包
+
+PR CI 通过时，下载 Artifact `OmniFlow-B3-media-profile-apk` 并解压 `app-profile.apk`。测试包名是 `dev.omniflow.omniflow.b3probe`，桌面名称为 **「OmniFlow 媒体测试」**，与现有 OmniFlow、B2.1 订阅测试应用的安装/存储相互隔离；不用于验证主应用的旧数据迁移。首次打开会使用默认搜索规则。Profile 与 Debug 不是正式发行包。
+
 ## 操作与验收
 
 从本分支 Actions 的 Debug Artifact 安装 APK（注意不同 Debug 签名可能导致升级失败；**先导出 OmniFlow 规则 JSON，不要为了安装测试包直接清除数据**）。进入设置或搜索规则选择内置浏览器：
