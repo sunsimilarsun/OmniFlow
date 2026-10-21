@@ -69,6 +69,15 @@ internal object BrowserAbpRules {
             return if (block) Decision.BLOCK else Decision.NONE
         }
 
+        fun supportedNetworkCount(): Int = network.values.sumOf { it.size }
+
+        fun cosmeticExceptions(pageUrl: String?): Set<String> {
+            val host = parseUrl(pageUrl)?.first ?: return emptySet()
+            return cosmetics.filter {
+                it.exception && matchesSite(host, it.includes, it.excludes)
+            }.mapTo(HashSet()) { it.selector }
+        }
+
         fun selectors(pageUrl: String?): List<String> {
             val host = parseUrl(pageUrl)?.first ?: return emptyList()
             val exceptions = HashSet<String>()
@@ -98,6 +107,7 @@ internal object BrowserAbpRules {
         val index = HashMap<String, MutableList<NetworkRule>>()
         val css = ArrayList<CosmeticRule>()
         var supported = 0
+        var networkCount = 0
         var skipped = 0
         var lines = 0
 
@@ -126,7 +136,11 @@ internal object BrowserAbpRules {
             if (network == null) {
                 skipped++
             } else {
+                if (networkCount >= MAX_RULES) {
+                    return ParseResult(empty(), "订阅网络规则超过 4 万条预算")
+                }
                 index.getOrPut(network.host) { ArrayList() }.add(network)
+                networkCount++
                 supported++
             }
         }
@@ -152,7 +166,7 @@ internal object BrowserAbpRules {
         val host = normalizeHost(rawHost) ?: return null
         // Ports, IP-literals, wildcard hosts and token-separated URL patterns
         // are deferred; never interpret them as a wider host match.
-        if (rawHost != host || host.count { it == '.' } < 1) return null
+        if (rawHost.lowercase(Locale.ROOT) != host) return null
 
         val remaining = if (split < 0) "" else target.substring(split)
         val path = when {
