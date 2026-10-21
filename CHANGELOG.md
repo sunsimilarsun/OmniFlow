@@ -1,3 +1,11 @@
+## B1 原生浏览器 · 开发分支
+
+- 新增 Kotlin `BrowserActivity`：独立 Android 文档任务/最近任务、按需系统 WebView；原生路由的“内置浏览器”URL 直接进入，拒绝不支持的 Scheme，不自动回退外部 App。
+- 初步支持 HTTP/HTTPS 地址输入与导航、最多 8 个标签、历史记录、Android 后台状态恢复、网页全屏视频和需确认的系统下载。
+- 删除旧 Flutter `BrowserPage` 和 `flutter_inappwebview` 依赖；Flutter Host 只用于设置。单 APK 仍保留。
+- 增加原生 Manifest、安全策略、启动隔离、文档任务和 Profile 测试包验证；尚需完整 CI 和真机验收。
+- 广告清理、网页提取、媒体嗅探、缓存/边下边播安排至 B2—B4。
+
 ## P0.7 Router UI 简化（2026-10-21，开发分支）
 
 - 从 Kotlin Router 搜索框右侧移除独立「搜索」按钮，IME 搜索键及底部来源快捷方式继续执行搜索。
