@@ -74,11 +74,11 @@ browser_activity = """        <activity
 if 'android:name=".BrowserActivity"' not in xml:
     xml = xml.replace('</application>', browser_activity + '    </application>', 1)
 else:
-    if len(re.findall(r'<activity\\b[^>]*android:name="\\.BrowserActivity"', xml)) != 1:
+    if len(re.findall(r'<activity\b[^>]*android:name="\.BrowserActivity"', xml)) != 1:
         raise SystemExit("Expected one BrowserActivity declaration")
     for item in ('android:exported="false"', 'android:documentLaunchMode="always"',
                  'android:taskAffinity="dev.omniflow.omniflow.browser"'):
-        browser_tag = re.search(r'<activity\\b[^>]*android:name="\\.BrowserActivity"[^>]*>', xml, re.S)
+        browser_tag = re.search(r'<activity\b[^>]*android:name="\.BrowserActivity"[^>]*>', xml, re.S)
         if not browser_tag or item not in browser_tag.group(0):
             raise SystemExit("Unexpected BrowserActivity manifest; refusing partial upgrade")
 
