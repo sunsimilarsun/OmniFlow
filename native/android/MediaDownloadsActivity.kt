@@ -115,7 +115,7 @@ class MediaDownloadsActivity : Activity() {
             val percent = item.percentDownloaded
             val percentText = if (percent >= 0) " · %.1f%%".format(percent) else ""
             list.addView(label(
-                (url.substringAfter("://").take(85)) + "\n" + status + percentText
+                (android.net.Uri.parse(url).let { it.host.orEmpty() + it.encodedPath.orEmpty() }.take(85)) + "\n" + status + percentText
             ))
             val actions = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
             actions.addView(label("播放") {
@@ -140,8 +140,7 @@ class MediaDownloadsActivity : Activity() {
                                 toast("请先授予媒体下载通知权限，再重试")
                                 return@label
                             }
-                            MediaOfflineDownloads.enqueue(this, safe,
-                                MediaSniffer.detectKind(safe).orEmpty())
+                            MediaOfflineDownloads.retry(this, item.request)
                         } else if (paused) {
                             MediaOfflineDownloads.resume(this, item.request.id)
                         } else {
