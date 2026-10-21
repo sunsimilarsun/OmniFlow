@@ -81,4 +81,11 @@ assert "BrowserPage" not in flutter_app
 assert "browser_page.dart" not in flutter_app
 assert not (root / "lib/src/pages/browser_page.dart").exists()
 assert "flutter_inappwebview" not in pubspec
+bridge = (kotlin / "MainActivity.kt").read_text(encoding="utf-8")
+settings = (root / "lib/src/pages/router_settings_page.dart").read_text(encoding="utf-8")
+assert '"openNativeBrowser" -> try' in bridge
+assert "Intent(this, BrowserActivity::class.java)" in bridge
+assert "打开内置浏览器" in settings
+assert "AndroidRouter().openNativeBrowser()" in settings
+
 print("B1: native document BrowserActivity, lazy WebView, tabs/history/download, settings-only Flutter verified.")
