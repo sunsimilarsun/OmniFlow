@@ -85,7 +85,7 @@ else:
 # System WebView must be able to load explicitly requested legacy HTTP pages
 # on Android 9+; it otherwise inherits the app's default cleartext block.
 # BrowserActivity displays an "unencrypted HTTP" warning in its own chrome.
-app_tag = re.search(r'<application\\b[^>]*>', xml, re.S)
+app_tag = re.search(r'<application\b[^>]*>', xml, re.S)
 if app_tag is None:
     raise SystemExit("Missing Android application tag")
 if 'android:usesCleartextTraffic=' not in app_tag.group(0):
