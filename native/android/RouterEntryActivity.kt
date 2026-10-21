@@ -44,9 +44,10 @@ class RouterEntryActivity : Activity() {
     private val loaded = mutableListOf<NativeRouteStore.Rule>()
     private lateinit var query: EditText
     private lateinit var shortcuts: LinearLayout
+    private lateinit var routerRoot: FrameLayout
     private lateinit var localPanel: ScrollView
     private lateinit var localResults: LinearLayout
-    private val localSearchHandler = Handler(Looper.getMainLooper())
+    private var localSearchHandler: Handler? = null
     private var localSearchTask: Runnable? = null
     private var localSearchGeneration = 0
     private var localSearchExecutor: ExecutorService? = null
@@ -118,8 +119,9 @@ class RouterEntryActivity : Activity() {
 
     override fun onDestroy() {
         localSearchGeneration++
-        localSearchTask?.let(localSearchHandler::removeCallbacks)
+        localSearchTask?.let { localSearchHandler?.removeCallbacks(it) }
         localSearchExecutor?.shutdownNow()
+        localSearchHandler = null
         super.onDestroy()
     }
 
@@ -199,14 +201,39 @@ class RouterEntryActivity : Activity() {
     }
 
     /** Search work is started only after the user types, never on cold launch. */
+    /** Construct the optional results panel only after text is entered. */
+    private fun ensureLocalPanel() {
+        if (this::localPanel.isInitialized) return
+        localPanel = ScrollView(this).apply {
+            background = glass()
+            elevation = dp(5).toFloat()
+            visibility = View.GONE
+            isFillViewport = false
+        }
+        localResults = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+        }
+        localPanel.addView(localResults)
+        routerRoot.addView(localPanel, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ).apply { setMargins(dp(12), dp(84), dp(12), dp(88)) })
+    }
+
     private fun searchLocalOnInput(text: String) {
         localSearchGeneration++
         val generation = localSearchGeneration
         localSearchTask?.let(localSearchHandler::removeCallbacks)
         if (text.isBlank()) {
-            localPanel.visibility = View.GONE
-            localResults.removeAllViews()
+            if (this::localPanel.isInitialized) {
+                localPanel.visibility = View.GONE
+                localResults.removeAllViews()
+            }
             return
+        }
+        ensureLocalPanel()
+        val handler = localSearchHandler ?: Handler(Looper.getMainLooper()).also {
+            localSearchHandler = it
         }
         localPanel.visibility = View.VISIBLE
         localResults.removeAllViews()
@@ -236,7 +263,7 @@ class RouterEntryActivity : Activity() {
             }
         }
         localSearchTask = task
-        localSearchHandler.postDelayed(task, 220)
+        handler.postDelayed(task, 220)
     }
 
     private fun showLocalResults(result: NativeLocalSearch.Result) {
@@ -297,6 +324,7 @@ class RouterEntryActivity : Activity() {
 
     private fun render() {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
+        routerRoot = root
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -345,23 +373,6 @@ class RouterEntryActivity : Activity() {
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.TOP
         ).apply { setMargins(dp(12), dp(10), dp(12), 0) })
-
-        // Native local results occupy the area between search and shortcuts.
-        // Hidden on startup: no queries, permissions, or extra drawing overhead.
-        localPanel = ScrollView(this).apply {
-            background = glass()
-            elevation = dp(5).toFloat()
-            visibility = View.GONE
-            isFillViewport = false
-        }
-        localResults = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(4), dp(6), dp(4), dp(6))
-        }
-        localPanel.addView(localResults)
-        root.addView(localPanel, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
-        ).apply { setMargins(dp(12), dp(84), dp(12), dp(88)) })
 
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
