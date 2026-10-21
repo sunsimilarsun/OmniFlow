@@ -25,6 +25,15 @@ cp "$root/native/android/BrowserContentScripts.kt" "$kotlin_dir/BrowserContentSc
 cp "$root/native/android/BrowserAbpRules.kt" "$kotlin_dir/BrowserAbpRules.kt"
 cp "$root/native/android/BrowserSubscriptionManager.kt" "$kotlin_dir/BrowserSubscriptionManager.kt"
 cp "$root/native/android/BrowserSubscriptionsActivity.kt" "$kotlin_dir/BrowserSubscriptionsActivity.kt"
+test_dir="$root/android/app/src/test/kotlin/dev/omniflow/omniflow"
+mkdir -p "$test_dir"
+cp "$root/native/android/test/BrowserAbpRulesTest.kt" "$test_dir/BrowserAbpRulesTest.kt"
+# The generated Flutter Android host does not track the test dependency in Git.
+# Keep the unit test dependency idempotent after flutter create/bootstrap.
+build_gradle="$root/android/app/build.gradle.kts"
+if ! grep -q 'testImplementation("junit:junit:4.13.2")' "$build_gradle"; then
+  printf '\ndependencies {\n    testImplementation("junit:junit:4.13.2")\n}\n' >> "$build_gradle"
+fi
 cp "$root/native/android/NativeLocalSearch.kt" "$kotlin_dir/NativeLocalSearch.kt"
 cp "$root/native/android/SystemSearchBridge.kt" "$kotlin_dir/SystemSearchBridge.kt"
 cp "$root/native/android/OmniFlowAccessibilityService.kt" "$kotlin_dir/OmniFlowAccessibilityService.kt"
