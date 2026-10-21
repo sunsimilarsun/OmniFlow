@@ -281,14 +281,30 @@ internal object BrowserAbpRules {
             includes.any { site == it || site.endsWith(".$it") }
     }
 
-    // Conservative first-party approximation without an external PSL.
-    // Ambiguous domain relationships favor *not* treating as third-party.
+    // Conservative eTLD+1 approximation until a real public-suffix
+    // database is introduced. Do not classify unrelated .co.uk/.com.cn
+    // domains as first-party just because they share the public suffix.
+    private val commonMultiPartSuffixes = setOf(
+        "co.uk", "org.uk", "gov.uk", "ac.uk",
+        "com.cn", "net.cn", "org.cn", "gov.cn",
+        "com.au", "net.au", "org.au",
+        "co.jp", "ne.jp", "or.jp",
+        "co.kr", "or.kr", "com.hk", "com.tw",
+        "com.br", "com.sg", "com.my", "co.in", "com.mx"
+    )
+
     private fun sameSite(a: String, b: String): Boolean {
         if (a == b || a.endsWith(".$b") || b.endsWith(".$a")) return true
         val aa = a.split('.')
         val bb = b.split('.')
-        if (aa.size < 3 || bb.size < 3) return false
-        return aa.takeLast(2) == bb.takeLast(2)
+        if (aa.size < 2 || bb.size < 2) return false
+        val suffix = aa.takeLast(2)
+        if (suffix != bb.takeLast(2)) return false
+        if (suffix.joinToString(".") in commonMultiPartSuffixes) {
+            return aa.size >= 3 && bb.size >= 3 &&
+                aa.takeLast(3) == bb.takeLast(3)
+        }
+        return aa.size >= 2 && bb.size >= 2 && suffix == bb.takeLast(2)
     }
 
     private fun pathMatches(pattern: String, actual: String): Boolean {
