@@ -6,7 +6,7 @@
 
 # OmniFlow — Android 交互路由与原生浏览器
 
-> **当前代码：P0–B2.1 已在 2026-10-21 合并到 `main`，为待真机验收的 MVP 集成候选，不是经过实机验证的正式发布版本。**
+> **当前主线：P0–B3.1 已在 2026-10-21 合并到 `main`，B4.0a 临时播放缓存另见开发 PR #18。均为待真机验收的 MVP 集成候选，不是经过实机验证的正式发布版本。**
 > 应用版本字段仍为 `0.3.0+9`，不能将它误认为 B2.1 的独立正式版本号。
 
 ## 当前架构
@@ -15,9 +15,11 @@
 - **按需设置工作空间**：Flutter `MainActivity` 只显示规则、权限、无障碍等设置，不保留第二套 Flutter Router UI。
 - **按需原生浏览器**：Kotlin `BrowserActivity` 独立文档任务和 WebView；B1 支持标签、历史、HTML5 全屏与确认下载；B2.0 支持保守过滤和正文阅读；B2.1 支持 HTTPS/TXT 订阅及 ABP 规则子集。
 - **搜索与数据**：URL/别名/指定 App 路由和 JSON 规则管理仍在，目标 App 启动失败直接报错，不自动回退。旧 SearchEvo ZIP 备份导入入口和专用页面已移除，后续需另立迁移方案。
-- **尚未验证/实现**：真实设备启动 median/P90、主要网站兼容性与订阅误拦截尚待验收；媒体嗅探、边存边播和 AI 操作尚未实现。
+- **媒体 B3（已合并）**：Kotlin WebView 请求与 HTML5 媒体候选检测、独立 Media3 播放器；尚待真机播放验收。
+- **B4.0a（PR #18 开发中）**：独立播放器接入按需 128 MiB LRU 临时缓存，支持播放时缓存和重复播放复用；**不是永久下载或离线媒体库**。
+- **尚未验证/实现**：真实设备启动 median/P90、主要网站兼容及订阅误拦截尚待验收；持久下载、完整边下边播和 AI 操作尚未实现。
 
-参见 [本次主线集成与验收记录](docs/MAINLINE_INTEGRATION_20261021.md)、[路线图](docs/ROADMAP.md)、[B2.1 细节](docs/NATIVE_BROWSER_B21.md)。
+参见 [主线集成与验收记录](docs/MAINLINE_INTEGRATION_20261021.md)、[路线图](docs/ROADMAP.md)、[B3 媒体](docs/MEDIA_B3_MINIMAL.md)、[B4.0a 临时缓存](docs/MEDIA_B4_CACHE.md)。
 
 ---
 
