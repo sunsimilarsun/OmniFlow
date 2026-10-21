@@ -54,3 +54,26 @@
 ## 下一阶段顺序
 
 优先完成 main 集成 CI 与 Android 真机启动基准 → 修复主要回归 → B1.1 浏览器可靠性与 B2.2 净化改进 → B3 媒体嗅探 → B4 缓存播放。SearchEvo 备份导入如要恢复，必须重新评估并作为独立迁移工具，而不是回到 Router 首帧入口。
+
+
+## 本次主线 Profile 的真机启动测速命令
+
+在 [GitHub Actions #138](https://github.com/sunsimilarsun/OmniFlow/actions/runs/39597412535) 的 Artifacts 下载 `OmniFlow-B21-adblock-subscriptions-profile-apk`，解压得到 `app-profile.apk`。此包是**独立测试应用**：`dev.omniflow.omniflow.b21probe`（显示「OmniFlow 订阅测试」），不会覆盖现有正式应用的数据。
+
+电脑安装 Android Platform Tools / Python 3，手机解锁并启用 USB 调试，在项目根目录执行：
+
+```sh
+adb devices
+adb install -r app-profile.apk
+adb shell pm path dev.omniflow.omniflow.b21probe
+python3 tools/diagnose_cold_start.py \
+  --component dev.omniflow.omniflow.b21probe/dev.omniflow.omniflow.RouterEntryActivity \
+  --samples 10 --settle 1.5 --output measurements/b21-profile-cold.csv
+python3 tools/benchmark_router_startup.py \
+  --component dev.omniflow.omniflow.b21probe/dev.omniflow.omniflow.RouterEntryActivity \
+  --samples 10 --output measurements/b21-profile-all.csv
+```
+
+运行时避免手动触屏、锁屏或频繁切换应用。保存生成的 CSV/JSON 以及设备型号、Android 版本、安装包 SHA、测试前规则数量。报告至少核查 `activity_total_ms`、`first_predraw_ms`、`rules_ready_ms` 的 median/P90，并与主观图标点击延迟分开分析。
+
+**局限**：Profile 的独立包仅载入自己的默认规则，不能代替主包旧数据升级测试，也不能直接说明包含大量自定义规则时的 TTFD；`am start -W` 不包含用户点击图标前后的全部体感时间，首帧预绘制回调亦不等于实际合成/呈现帧。若 `adb install -r` 因测试包签名不同失败，不要卸载或清除现有主应用，先区分包名和测试数据再处理。
