@@ -32,6 +32,18 @@ class MainActivity : FlutterActivity() {
         // Flutter's bounded glass surfaces remain translucent without it.
     }
 
+    // When an existing Flutter workspace is top-of-task (singleTop), accept
+    // subsequent internal-browser URLs instead of silently retaining an old page.
+    override fun onNewIntent(newIntent: Intent) {
+        super.onNewIntent(newIntent)
+        setIntent(newIntent)
+        val url = newIntent.getStringExtra("omniflow.browserUrl") ?: return
+        flutterEngine?.let { engine ->
+            MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
+                .invokeMethod("openBrowserFromNative", url)
+        }
+    }
+
     private val localSearch by lazy { SystemSearchBridge(this) }
 
     override fun onRequestPermissionsResult(requestCode: Int,
@@ -49,6 +61,7 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (localSearch.handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
+                    "getStartupBrowserUrl" -> result.success(intent?.getStringExtra("omniflow.browserUrl"))
                     "getAccessibilityServiceStatus" -> try {
                         val target = ComponentName(this, OmniFlowAccessibilityService::class.java)
                         val registered = try {

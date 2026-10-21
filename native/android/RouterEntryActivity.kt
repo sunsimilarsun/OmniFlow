@@ -1,0 +1,290 @@
+package dev.omniflow.omniflow
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/**
+ * The only LAUNCHER entry point. This Activity does not inherit FlutterActivity,
+ * create a FlutterEngine, instantiate a WebView, or start background services.
+ */
+class RouterEntryActivity : Activity() {
+    private val uiPrefs by lazy { getSharedPreferences("omniflow_router_ui", MODE_PRIVATE) }
+    private val loaded = mutableListOf<NativeRouteStore.Rule>()
+    private lateinit var query: EditText
+    private lateinit var shortcuts: LinearLayout
+    private var selectedId: String? = null
+    private var launchRequested: String? = null
+    private var isLoading = true
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.setBackgroundDrawableResource(android.R.color.transparent)
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        selectedId = uiPrefs.getString("selected_rule", null)
+        render()
+        receiveIntent(intent)
+        reloadRules()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receiveIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!isLoading) reloadRules()
+    }
+
+    private fun receiveIntent(incoming: Intent?) {
+        if (incoming == null) return
+        val value = when (incoming.action) {
+            Intent.ACTION_VIEW -> incoming.dataString
+            Intent.ACTION_SEND -> incoming.getStringExtra(Intent.EXTRA_TEXT)
+            Intent.ACTION_PROCESS_TEXT -> incoming.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+            else -> null
+        }
+        if (!value.isNullOrBlank()) {
+            query.setText(value)
+            query.setSelection(value.length)
+            // Links explicitly delegated by Android are routed after rules are loaded.
+            // Shares / selected text require a user action.
+            launchRequested = if (incoming.action == Intent.ACTION_VIEW) value else null
+        }
+    }
+
+    private fun reloadRules() {
+        isLoading = true
+        Thread {
+            val outcome = runCatching { NativeRouteStore.load(applicationContext) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                isLoading = false
+                outcome.onSuccess { rules ->
+                    loaded.clear()
+                    loaded.addAll(rules)
+                    if (loaded.none { it.id == selectedId }) selectedId = loaded.firstOrNull()?.id
+                    paintShortcuts()
+                    val pending = launchRequested
+                    launchRequested = null
+                    if (pending != null && loaded.isNotEmpty()) {
+                        selectedRule()?.let { execute(it, honorAlias = false) }
+                    }
+                }.onFailure { error ->
+                    loaded.clear()
+                    paintShortcuts()
+                    showError("读取既有搜索规则失败：" + (error.message ?: "未知错误") +
+                        "\n原有配置不会被覆盖，请进入完整设置检查。")
+                }
+            }
+        }.start()
+    }
+
+    private fun dp(value: Int): Int = (resources.displayMetrics.density * value + 0.5f).toInt()
+
+    private fun glass(): GradientDrawable = GradientDrawable().apply {
+        setColor(Color.argb(223, 245, 249, 250))
+        cornerRadius = dp(20).toFloat()
+        setStroke(dp(1), Color.argb(110, 120, 150, 157))
+    }
+
+    private fun textButton(label: String, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 15f
+            setTextColor(Color.rgb(25, 82, 85))
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(11), dp(12), dp(11))
+            setOnClickListener { action() }
+        }
+
+    private fun render() {
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = glass()
+            setPadding(dp(10), dp(4), dp(4), dp(4))
+            elevation = dp(6).toFloat()
+        }
+        query = EditText(this).apply {
+            hint = "搜索或输入网址"
+            setHintTextColor(Color.DKGRAY)
+            setTextColor(Color.rgb(22, 45, 49))
+            textSize = 17f
+            background = null
+            setSingleLine(true)
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setOnEditorActionListener { _, actionId, event ->
+                if (actionId == EditorInfo.IME_ACTION_SEARCH ||
+                    (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
+                    selectedRule()?.let { execute(it, honorAlias = true) }
+                    true
+                } else false
+            }
+        }
+        top.addView(query, LinearLayout.LayoutParams(0, dp(54), 1f))
+        top.addView(textButton("搜索") {
+            selectedRule()?.let { execute(it, honorAlias = true) }
+        })
+        top.addView(textButton("设置") { openFlutterHost() })
+        root.addView(top, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP
+        ).apply { setMargins(dp(12), dp(10), dp(12), 0) })
+
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = glass()
+            elevation = dp(6).toFloat()
+        }
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+        }
+        shortcuts = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(7), dp(4), dp(7), dp(4))
+        }
+        scroll.addView(shortcuts)
+        bottom.addView(scroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(68)
+        ))
+        root.addView(bottom, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM
+        ).apply { setMargins(dp(12), 0, dp(12), dp(6)) })
+        setContentView(root)
+        paintShortcuts()
+    }
+
+    private fun selectedRule(): NativeRouteStore.Rule? =
+        loaded.firstOrNull { it.id == selectedId } ?: loaded.firstOrNull()
+
+    private fun paintShortcuts() {
+        shortcuts.removeAllViews()
+        if (loaded.isEmpty()) {
+            shortcuts.addView(textButton(if (isLoading) "正在读取规则…" else "无可用规则 · 进入设置") {
+                openFlutterHost()
+            })
+            return
+        }
+        loaded.forEach { rule ->
+            val item = textButton(rule.name) { execute(rule, honorAlias = false) }
+            if (rule.id == selectedId) {
+                item.setTextColor(Color.rgb(0, 98, 102))
+                item.setTypeface(null, android.graphics.Typeface.BOLD)
+            }
+            item.setOnLongClickListener { openFlutterHost(); true }
+            shortcuts.addView(item)
+        }
+    }
+
+    private fun execute(chosen: NativeRouteStore.Rule, honorAlias: Boolean) {
+        if (isLoading) return
+        try {
+            // Typing only an alias selects a rule, as in the current Flutter UI.
+            val input = query.text.toString().trim()
+            if (honorAlias) {
+                val aliasRule = loaded.firstOrNull { it.alias.isNotEmpty() &&
+                    it.alias.equals(input, ignoreCase = true) }
+                if (aliasRule != null) {
+                    selectedId = aliasRule.id
+                    uiPrefs.edit().putString("selected_rule", selectedId).apply()
+                    query.text.clear()
+                    paintShortcuts()
+                    return
+                }
+            }
+            val route = NativeRouteStore.resolve(input, chosen, loaded, honorAlias)
+            if (honorAlias && route.rule.id != selectedId) {
+                selectedId = route.rule.id
+                uiPrefs.edit().putString("selected_rule", selectedId).apply()
+                paintShortcuts()
+            }
+            val rule = route.rule
+            when {
+                rule.mode == "internalBrowser" -> openFlutterHost(route.url)
+                rule.actionType == "activity" -> {
+                    val pkg = rule.packageName ?: throw IllegalArgumentException("缺少应用包名")
+                    val cls = rule.targetClass ?: throw IllegalArgumentException("缺少 Activity 类名")
+                    startActivity(Intent(Intent.ACTION_MAIN).setClassName(pkg, cls)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    finish()
+                }
+                else -> {
+                    val uri = Uri.parse(route.url)
+                    val target = Intent(Intent.ACTION_VIEW, uri).apply {
+                        // Never attach a third-party App to the excluded router task.
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        if (rule.mode == "specifiedApp") {
+                            if (rule.targetClass.isNullOrBlank()) {
+                                setPackage(rule.packageName)
+                            } else {
+                                setClassName(rule.packageName!!, rule.targetClass)
+                            }
+                        }
+                    }
+                    if (rule.mode == "system" &&
+                        (uri.scheme == "http" || uri.scheme == "https")) {
+                        // Prevent an infinite loop if OmniFlow is the default browser.
+                        val resolved = packageManager.resolveActivity(
+                            target, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+                        if (resolved?.activityInfo?.packageName == packageName) {
+                            throw IllegalArgumentException(
+                                "OmniFlow 是当前默认浏览器，系统默认路由会形成循环；请指定目标 App")
+                        }
+                    }
+                    startActivity(target)
+                    finish()
+                }
+            }
+        } catch (error: ActivityNotFoundException) {
+            showError("指定应用不存在或无法处理此链接；不会自动切换应用。")
+        } catch (error: SecurityException) {
+            showError("Android 拒绝启动目标应用：" + error.message)
+        } catch (error: Exception) {
+            showError((error.message ?: "执行路由失败") + "\n不会自动切换应用。")
+        }
+    }
+
+    private fun openFlutterHost(browserUrl: String? = null) {
+        val target = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (browserUrl != null) putExtra("omniflow.browserUrl", browserUrl)
+        }
+        try {
+            startActivity(target)
+            finish()
+        } catch (error: Exception) {
+            showError("无法启动完整功能界面：" + error.message)
+        }
+    }
+
+    private fun showError(message: String) {
+        AlertDialog.Builder(this)
+            .setTitle("OmniFlow")
+            .setMessage(message)
+            .setPositiveButton("关闭", null)
+            .setNeutralButton("完整设置") { _, _ -> openFlutterHost() }
+            .show()
+    }
+}

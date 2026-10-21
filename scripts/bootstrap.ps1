@@ -24,6 +24,8 @@ $xml = Join-Path $main 'res/xml'
 $values = Join-Path $main 'res/values'
 foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/RouterEntryActivity.kt') (Join-Path $kotlin 'RouterEntryActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/NativeRouteStore.kt') (Join-Path $kotlin 'NativeRouteStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/SystemSearchBridge.kt') (Join-Path $kotlin 'SystemSearchBridge.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniFlowAccessibilityService.kt') (Join-Path $kotlin 'OmniFlowAccessibilityService.kt') -Force
 Copy-Item (Join-Path $project 'native/android/res/xml/omniflow_accessibility_service.xml') (Join-Path $xml 'omniflow_accessibility_service.xml') -Force
@@ -78,10 +80,56 @@ if (-not $raw.Contains('android:resource="@style/OmniFlowGlassTheme"')) {
 if (-not $raw.Contains('android:theme="@style/OmniFlowGlassLaunchTheme"')) {
   throw 'Android Activity 透明启动主题缺失'
 }
+
+# Keep Windows bootstrap independent of Python: same idempotent host split.
+$pattern = '<activity\b[^>]*android:name="\.MainActivity"[^>]*>.*?</activity>'
+$match = [regex]::Match($raw, $pattern, [Text.RegularExpressions.RegexOptions]::Singleline)
+if (-not $match.Success) { throw 'Flutter MainActivity 声明缺失' }
+$flutterBlock = $match.Value
+$filterMatches = [regex]::Matches($flutterBlock, '<intent-filter\b[^>]*>.*?</intent-filter>', [Text.RegularExpressions.RegexOptions]::Singleline)
+foreach ($filter in $filterMatches) {
+  if ($filter.Value.Contains('android.intent.action.MAIN') -and $filter.Value.Contains('android.intent.category.LAUNCHER')) {
+    $flutterBlock = $flutterBlock.Replace($filter.Value, '')
+  }
+}
+$flutterBlock = $flutterBlock.Replace('android:exported="true"', 'android:exported="false"')
+if (-not $flutterBlock.Contains('android:taskAffinity=')) {
+  $flutterBlock = $flutterBlock.Replace('android:name=".MainActivity"', 'android:name=".MainActivity"' + [Environment]::NewLine + '            android:taskAffinity="dev.omniflow.omniflow.workspace"')
+}
+$raw = $raw.Substring(0,$match.Index) + $flutterBlock + $raw.Substring($match.Index + $match.Length)
+if (-not $raw.Contains('android:name=".RouterEntryActivity"')) {
+  $router = @'
+        <activity
+            android:name=".RouterEntryActivity"
+            android:exported="true"
+            android:theme="@style/OmniFlowRouterTheme"
+            android:taskAffinity="dev.omniflow.omniflow.router"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+'@
+  $raw = $raw.Replace('</application>', $router + [Environment]::NewLine + '    </application>')
+}
 [System.IO.File]::WriteAllText($manifest, $raw, [System.Text.UTF8Encoding]::new($false))
+
 Push-Location $project
 try {
   & flutter pub get
   if ($LASTEXITCODE -ne 0) { throw 'flutter pub get 执行失败' }
-  Write-Host 'OmniFlow v0.3.0：本机搜索、权限声明、透明布局已同步。'
+  Write-Host 'OmniFlow P0：原生路由入口与按需 Flutter Host 已同步。'
 } finally { Pop-Location }
