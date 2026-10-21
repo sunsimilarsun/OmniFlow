@@ -1,3 +1,22 @@
+# OmniFlow — Android 交互路由与原生浏览器
+
+> **当前代码：P0–B2.1 已在 2026-10-21 合并到 `main`，为待真机验收的 MVP 集成候选，不是经过实机验证的正式发布版本。**
+> 应用版本字段仍为 `0.3.0+9`，不能将它误认为 B2.1 的独立正式版本号。
+
+## 当前架构
+
+- **单 APK、唯一原生 Router 搜索入口**：Kotlin `RouterEntryActivity` 直接显示搜索 UI，Flutter 不参与 Router 首帧。
+- **按需设置工作空间**：Flutter `MainActivity` 只显示规则、权限、无障碍等设置，不保留第二套 Flutter Router UI。
+- **按需原生浏览器**：Kotlin `BrowserActivity` 独立文档任务和 WebView；B1 支持标签、历史、HTML5 全屏与确认下载；B2.0 支持保守过滤和正文阅读；B2.1 支持 HTTPS/TXT 订阅及 ABP 规则子集。
+- **搜索与数据**：URL/别名/指定 App 路由和 JSON 规则管理仍在，目标 App 启动失败直接报错，不自动回退。旧 SearchEvo ZIP 备份导入入口和专用页面已移除，后续需另立迁移方案。
+- **尚未验证/实现**：真实设备启动 median/P90、主要网站兼容性与订阅误拦截尚待验收；媒体嗅探、边存边播和 AI 操作尚未实现。
+
+参见 [本次主线集成与验收记录](docs/MAINLINE_INTEGRATION_20261021.md)、[路线图](docs/ROADMAP.md)、[B2.1 细节](docs/NATIVE_BROWSER_B21.md)。
+
+---
+
+# 历史开发记录（下述“开发分支”“Draft”“尚未实现”等描述仅指当时阶段）
+
 ## B1 原生内置浏览器（开发分支，待真机验收）
 
 浏览器现采用独立的 Kotlin `BrowserActivity` 和 Android System WebView；只有 Router 规则选择“内置浏览器”时才按需创建浏览器。支持 HTTP(S) 地址栏、前进后退、刷新、最多 8 个标签、最近 100 条历史、HTML5 全屏视频和确认后提交系统下载。浏览器工作空间在 Android 最近任务中独立显示，桌面图标始终只打开轻量原生 Router。
