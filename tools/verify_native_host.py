@@ -64,3 +64,28 @@ items = {n.get("name"): (n.text or "").strip() for n in router_styles[0]}
 assert items.get("android:windowIsTranslucent") == "true"
 assert items.get("android:windowBackground") == "@android:color/transparent"
 print("P0 native host: one launcher, separate tasks, lazy Flutter, read-only rules verified.")
+# P0.7: there must be one Router SEARCH UI. Flutter is settings/browser only.
+flutter_main = (root / "lib/main.dart").read_text(encoding="utf-8")
+assert "router_settings_page.dart" in flutter_main
+assert "const RouterSettingsPage()" in flutter_main
+assert "home_page.dart" not in flutter_main and "HomePage(" not in flutter_main
+assert 'openSettingsFromNative' in flutter_main
+assert not (root / "lib/src/pages/home_page.dart").exists(), (
+    "Old Flutter Router UI must not be packaged after migration")
+hub = (root / "lib/src/pages/router_settings_page.dart").read_text(encoding="utf-8")
+for required in ("RuleManagerPage(", "RouteRepository", "AccessibilitySettingsPage(",
+                 "复制规则 JSON", "导入规则 JSON", "恢复样例规则", "授权搜索联系人", "授权搜索日历"):
+    assert required in hub, required
+main_activity = (main / "kotlin/dev/omniflow/omniflow/MainActivity.kt").read_text(encoding="utf-8")
+assert '"openSettingsFromNative"' in main_activity
+assert "NativeLocalSearch.search" in src
+assert "NativeLocalSearch.open" in src
+assert "addTextChangedListener" in src
+native_local = main / "kotlin/dev/omniflow/omniflow/NativeLocalSearch.kt"
+assert native_local.is_file()
+local_source = native_local.read_text(encoding="utf-8")
+assert "READ_CONTACTS" in local_source and "READ_CALENDAR" in local_source
+assert "requestPermissions(" not in local_source
+assert "FlutterEngine" not in local_source and "WebView(" not in local_source
+print("P0.7: one Kotlin Router UI, Flutter settings host and native local search verified.")
+
