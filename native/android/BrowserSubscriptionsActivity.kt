@@ -39,7 +39,7 @@ class BrowserSubscriptionsActivity : Activity() {
             setPadding(dp(18), dp(20), dp(18), dp(12))
         })
         container.addView(TextView(this).apply {
-            text = "最多 5 个订阅。支持 HTTPS 地址或本地 TXT、常用 ABP 域名、例外和基础元素规则。不支持的规则会跳过，更新失败保留旧规则。"
+            text = "最多 5 个订阅，单文件 32 MiB、20 万网络规则、5 万元素规则；全部启用订阅合计最多 40 万网络和 10 万元素规则。仅执行支持的 ABP 语法，其余跳过；更新失败保留旧规则。"
             textSize = 13f
             setPadding(dp(18), 0, dp(18), dp(16))
             setTextColor(Color.DKGRAY)
@@ -182,7 +182,7 @@ class BrowserSubscriptionsActivity : Activity() {
         )
         AlertDialog.Builder(this)
             .setTitle("选择推荐规则")
-            .setMessage("订阅仅按当前支持的 ABP 语法子集执行；大型列表可能因文件或规则预算被拒绝。推荐地址不会自动订阅。")
+            .setMessage("订阅仅执行当前支持的 ABP 语法子集；文件超过 32 MiB 或有效规则超预算时会提示。推荐订阅需要你确认后才会下载。")
             .setItems(titles) { _, index ->
                 val label = titles[index]
                 val address = urls[index]
@@ -212,7 +212,7 @@ class BrowserSubscriptionsActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("添加 Adblock 订阅")
-            .setMessage("只下载 HTTPS 文本规则，不执行远端脚本。单文件最多 4 MiB。")
+            .setMessage("仅下载 HTTPS 文本规则，不执行远端脚本。单文件最多 32 MiB。")
             .setView(input)
             .setNegativeButton("取消", null)
             .setPositiveButton("下载并导入") { _, _ ->
