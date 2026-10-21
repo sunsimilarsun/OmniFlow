@@ -10,6 +10,8 @@ manifest = ET.parse(main / "AndroidManifest.xml").getroot()
 ns = "{http://schemas.android.com/apk/res/android}"
 application = manifest.find("application")
 assert application is not None
+assert application.get(ns + "usesCleartextTraffic") == "true", (
+    "Android 9+ must permit explicitly browsed legacy HTTP sites")
 activities = {a.get(ns + "name"): a for a in application.findall("activity")}
 for required in (".RouterEntryActivity", ".BrowserActivity", ".MainActivity"):
     assert required in activities, required
@@ -60,6 +62,7 @@ assert "showTabs()" in browser and "MAX_TABS = 8" in browser
 assert "BrowserHistoryStore" in browser
 assert "DownloadManager.Request" in browser
 assert 'setPositiveButton("下载")' in browser
+assert "warnIfCleartext" in browser
 assert "onShowCustomView" in browser
 assert 'scheme != "http" && scheme != "https"' in policy
 assert "allowFileAccess = true" not in browser
