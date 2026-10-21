@@ -26,8 +26,14 @@
 - 真机：对照相同网页的一个可播放 MP4、一个 HLS 主索引和一个无后缀 `Accept` 候选。对需要来源站点但无需 Cookie 的合法媒体测试播放，确认媒体请求头确实被服务端接受；对仅有 Cookie/登录授权的媒体明确提示失败。
 - 检查 B2.1 Adblock 订阅、浏览器标签和 Router 首帧不回归；启动基准专项继续后置。
 
+## HikerView 公开源码复核后的优先级调整
+
+已对照海阔视界公开的 `ArticleWebViewHolder`、`UrlDetector`、`FloatVideoController`，发现更应优先学习的是 **WebView 请求入队后的异步类型检测、完整的请求上下文存取、URL 嵌套解包、播放错误后的换源反馈**，而非假定海阔完全依赖 JS Hook。
+
+详细代码位置、证据与 B3.2b/c/d 实施顺序见 [海阔视界源码对照](HIKERVIEW_SNIFF_REFERENCE.md)。
+
 ## 后续 B3.2b
 
-评估 `androidx.webkit.WebViewCompat.addDocumentStartJavaScript` 的特性检测 + 限定来源 `WebMessageListener`，在页面 JS 之前、仅在浏览器 WebView 中观察必要的 Fetch/XHR 媒体 URL。此接口在支持的 WebView 中可于 document start 执行，需要**提前在 loadUrl 前注册**；不能简单依赖 `onPageStarted.evaluateJavascript` 保证执行先后。避免把通用 JSInterface 暴露给不可信子框架。
+先实现有预算的异步响应类型验证、主索引/分片关系判定与用户可见的播放诊断。支持的 WebView 上的 document-start Fetch/XHR 观察后置到 B3.2c，不能简单依赖 `onPageStarted.evaluateJavascript` 来保证先后。
 
-响应证据则另走**用户主动触发**、预算严格受限的 HTTPS 网络验证：限制重定向、响应字节、时间、目标域名和私网地址，不做无限 Range/GET；并以“已识别 HLS/MP4 结构”而非“完整可播”显示。
+**B3.2c** 的 document-start Fetch/XHR 观察，必须在网页 loadUrl 前注册并限定可信来源与主框架，不能对所有 iframe 暴露可调用本地动作的 JSInterface。B3.2b 先保障有预算的用户主动响应验证及完整错误反馈，不把确认了格式的媒体错误标识为“完整可播放”。
