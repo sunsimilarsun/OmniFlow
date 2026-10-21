@@ -31,6 +31,15 @@ for required in ("proxy(Proxy.NO_PROXY)", ".dns(object : Dns",
         assert 'header("Cache-Control"' in verifier
     else:
         assert required in verifier, required
+# Android AlertDialog setMessage() suppresses setItems(), hiding every media
+# resource even when the title reports nonzero candidates.
+start = browser.index("private fun showMediaList(")
+end = browser.index("private fun confirmDeepProbe(", start)
+media_list = browser[start:end]
+assert ".setCustomTitle(mediaHeader)" in media_list
+assert ".setItems(labels)" in media_list
+assert ".setMessage(" not in media_list, "Message hides the candidate list"
+assert "if (which == 0) openMediaPlayer(" in media_list
 assert "MediaProbeVerifier" not in sniffer
 assert "fun observeProbeResult(" in sniffer
 assert "fun probeTargets()" in sniffer
