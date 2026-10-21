@@ -81,26 +81,45 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
         worker.execute {
             try {
                 items = loadMetadata().toMutableList()
-                for (item in items) {
-                    val raw = readContent(item.id) ?: continue
-                    val result = BrowserAbpRules.compile(raw)
-                    if (result.fatalError == null) compiled[item.id] = result.compiled
+                for (index in items.indices) {
+                    val item = items[index]
+                    val raw = readContent(item.id)
+                    val result = raw?.let { BrowserAbpRules.compile(it) }
+                    if (result != null && result.fatalError == null) {
+                        compiled[item.id] = result.compiled
+                    } else {
+                        items[index] = item.copy(
+                            lastError = result?.fatalError ?: "本地规则缓存不可用"
+                        )
+                    }
                 }
                 publish()
             } finally {
                 initialized = true
             }
-            // Opportunistic 24-hour checks, never an always-running service.
-            checkDueSubscriptions()
+            // Do not delay the first browser layout or subscriptions screen
+            // for a potentially slow automatic network update.
+            main.postDelayed({ worker.execute { checkDueSubscriptions() } }, 5000)
         }
     }
 
     fun summaries(callback: (List<Item>) -> Unit) {
-        worker.execute {
+        // From browser UI: return the currently published immutable list
+        // without waiting behind long-running subscription network updates.
+        if (initialized) {
             val list = visible
             main.post { callback(list) }
+        } else {
+            worker.execute {
+                val list = visible
+                main.post { callback(list) }
+            }
         }
     }
+
+    fun snapshotGeneration(): Long = generation
+
+    @Volatile private var generation: Long = 0L
 
     fun decide(
         pageUrl: String?, requestUrl: String?, mainFrame: Boolean
@@ -230,7 +249,7 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
             compiled[item.id] = rules
             publish()
             respond(callback, true,
-                "已导入：\${rules.supported} 条可用、\${rules.skipped} 条跳过")
+                "已导入：${rules.supported} 条可用、${rules.skipped} 条跳过")
         } catch (e: Exception) {
             respond(callback, false, "导入失败：" + (e.message ?: "存储错误"))
         }
@@ -344,17 +363,25 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
             if (!withinBudget(old.id, parsed.compiled, old.enabled)) {
                 throw IllegalArgumentException("启用规则超出 6 万条预算")
             }
+            val previousText = readContent(old.id)
             writeContent(old.id, text)
-            compiled[old.id] = parsed.compiled
             val newer = old.copy(
                 updatedAt = now, checkedAt = now,
                 supported = parsed.compiled.supported,
                 skipped = parsed.compiled.skipped,
                 lastError = ""
             )
-            items[index] = newer
-            if (!saveMetadata(items)) throw IllegalStateException("无法保存更新信息")
-            OperationResult(true, "更新成功：\${parsed.compiled.supported} 条可用规则")
+            val nextMetadata = items.toMutableList().apply { this[index] = newer }
+            if (!saveMetadata(nextMetadata)) {
+                // AtomicFile protects interrupted writes; rollback also handles
+                // a metadata commit failure without losing the prior filters.
+                if (previousText != null) writeContent(old.id, previousText)
+                else fileFor(old.id).delete()
+                throw IllegalStateException("无法保存更新信息")
+            }
+            items = nextMetadata
+            compiled[old.id] = parsed.compiled
+            OperationResult(true, "更新成功：${parsed.compiled.supported} 条可用规则")
         } catch (error: Exception) {
             // Previous compiled snapshot stays active on network/parse failure.
             items[index] = items[index].copy(
@@ -381,10 +408,19 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
     }
 
     private fun publish() {
-        live = items.filter { it.enabled }
-            .mapNotNull { compiled[it.id] }
-            .toList()
+        var count = 0
+        val accepted = ArrayList<BrowserAbpRules.Compiled>()
+        for (item in items) {
+            if (!item.enabled) continue
+            val list = compiled[item.id] ?: continue
+            val nextCount = count + list.supportedNetworkCount()
+            if (nextCount > MAX_ACTIVE_NETWORK_RULES) continue
+            count = nextCount
+            accepted.add(list)
+        }
+        live = accepted.toList()
         visible = items.toList()
+        generation++
     }
 
     private fun loadMetadata(): List<Item> {
