@@ -68,6 +68,8 @@ jobs:
         run: python3 -m unittest discover -s tools -p test_benchmark_router_startup.py -v
       - name: Verify first-frame diagnostic parser (no device required)
         run: python3 -m unittest discover -s tools -p test_diagnose_cold_start.py -v
+      - name: Verify startup probe isolation parser
+        run: python3 -m unittest discover -s tools -p test_prepare_startup_probe.py -v
       - name: Analyze
         run: flutter analyze --no-fatal-infos
       - name: Unit tests
@@ -130,11 +132,13 @@ jobs:
           PY
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
+      - name: Isolate startup test package from existing user installation
+        run: python3 tools/prepare_startup_probe.py
       - name: Build Profile APK on independent runner
         run: flutter build apk --profile
       - name: Store P0.6 profile APK
         uses: actions/upload-artifact@v4
         with:
-          name: OmniFlow-P06-profile-apk
+          name: OmniFlow-P06-startupprobe-profile-apk
           path: build/app/outputs/flutter-apk/app-profile.apk
           if-no-files-found: error
