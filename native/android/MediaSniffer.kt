@@ -9,19 +9,86 @@ import java.util.Locale
  * All request callbacks may arrive on WebView worker threads.
  */
 class MediaSniffer {
-    enum class Source { REQUEST, DOM }
+    enum class Source { REQUEST, DOM, PROBE }
 
     data class Candidate(
         val url: String,
         val kind: String,
         val source: Source,
-        val safeHeaders: Map<String, String> = emptyMap()
+        val safeHeaders: Map<String, String> = emptyMap(),
+        val evidence: String = ""
     )
+
+    data class Potential(val url: String, val safeHeaders: Map<String, String>)
+    data class Diagnostic(val host: String, val reason: String)
+    private val potentials = LinkedHashMap<String, Potential>()
+    private val diagnostics = LinkedHashMap<String, Diagnostic>()
 
     private val candidates = LinkedHashMap<String, Candidate>()
 
     @Synchronized
-    fun clear() = candidates.clear()
+    fun clear() {
+        candidates.clear()
+        potentials.clear()
+        diagnostics.clear()
+    }
+
+    /**
+     * All request callbacks are passive. Only a subsequent user tap triggers
+     * a limited probe of these already-observed, media-looking GET requests.
+     */
+    @Synchronized
+    fun observePotentialRequest(
+        url: String, mainFrame: Boolean, method: String,
+        safeHeaders: Map<String, String> = emptyMap()
+    ): Boolean {
+        if (!MediaProbePolicy.couldContainMedia(url, method, mainFrame)) return false
+        val safe = safeHttpUrl(url) ?: return false
+        if (potentials.containsKey(safe) || potentials.size >= MediaProbePolicy.MAX_PENDING_REQUESTS) {
+            return false
+        }
+        potentials[safe] = Potential(safe, safeHeaders.toMap())
+        return true
+    }
+
+    @Synchronized
+    fun probeTargets(): List<Potential> {
+        val ordered = LinkedHashMap<String, Potential>()
+        for (entry in rankedSnapshot()) {
+            if (MediaProbePolicy.canProbe(entry.url)) {
+                ordered[entry.url] = Potential(entry.url, entry.safeHeaders)
+            }
+        }
+        for ((url, candidate) in potentials) ordered.putIfAbsent(url, candidate)
+        return ordered.values.take(MediaProbePolicy.MAX_PROBES_PER_SCAN)
+    }
+
+    @Synchronized
+    fun diagnostics(): List<Diagnostic> = diagnostics.values.toList()
+
+    @Synchronized
+    fun observeProbeResult(url: String, result: MediaProbePolicy.Result): Boolean {
+        val safe = safeHttpUrl(url) ?: return false
+        val potential = potentials[safe]
+        val existing = candidates[safe]
+        if (result.kind == null) {
+            if (diagnostics.size < MediaProbePolicy.MAX_PROBES_PER_SCAN) {
+                val host = try { URI(safe).host.orEmpty() } catch (_: Exception) { "" }
+                diagnostics[safe] = Diagnostic(host, result.evidence)
+            }
+            return false
+        }
+        val kind = result.kind
+        val label = result.evidence +
+            (if (result.playlistType.isNotEmpty()) " · " + result.playlistType else "")
+        if (existing == null && candidates.size >= MAX_CANDIDATES) return false
+        candidates[safe] = Candidate(
+            safe, kind, existing?.source ?: Source.PROBE,
+            existing?.safeHeaders ?: potential?.safeHeaders ?: emptyMap(), label
+        )
+        diagnostics.remove(safe)
+        return true
+    }
 
     @Synchronized
     fun snapshot(): List<Candidate> = candidates.values.toList()
@@ -35,7 +102,8 @@ class MediaSniffer {
             "AUDIO" -> 40
             else -> 0
         }
-        kind + (if (entry.source == Source.DOM) 10 else 0)
+        kind + (if (entry.evidence.isNotEmpty()) 30 else 0) +
+            (if (entry.source == Source.DOM) 10 else 0)
     }
 
     /** Only media-looking request paths qualify; do not collect every subresource. */
@@ -76,7 +144,8 @@ class MediaSniffer {
                 candidates[url] = Candidate(
                     url, kind,
                     if (source == Source.DOM) source else existing.source,
-                    if (safeHeaders.isNotEmpty()) safeHeaders.toMap() else existing.safeHeaders
+                    if (safeHeaders.isNotEmpty()) safeHeaders.toMap() else existing.safeHeaders,
+                    existing.evidence
                 )
             }
             return false
