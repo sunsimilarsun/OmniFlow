@@ -46,7 +46,16 @@ class BrowserManifestTests(unittest.TestCase):
                 self.assertEqual(app.get(ANDROID + "usesCleartextTraffic"), "true")
                 activities = {a.get(ANDROID + "name"): a
                               for a in app.findall("activity")}
-                self.assertEqual(len(activities), 5)
+                self.assertEqual(len(activities), 6)
+                download_screen = activities[".MediaDownloadsActivity"]
+                self.assertEqual(download_screen.get(ANDROID + "exported"), "false")
+                self.assertFalse(download_screen.findall("intent-filter"))
+                services = {srv.get(ANDROID + "name"): srv
+                            for srv in app.findall("service")}
+                media_service = services[".MediaDownloadService"]
+                self.assertEqual(media_service.get(ANDROID + "exported"), "false")
+                self.assertEqual(media_service.get(ANDROID + "foregroundServiceType"),
+                                 "dataSync")
                 player = activities[".MediaPlayerActivity"]
                 self.assertEqual(player.get(ANDROID + "exported"), "false")
                 self.assertEqual(player.get(ANDROID + "theme"), "@style/OmniFlowBrowserTheme")
