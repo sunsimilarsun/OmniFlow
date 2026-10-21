@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, refactor/native-router-host-p0, perf/native-router-startup-p05]
+    branches: [main, refactor/native-router-host-p0, perf/native-router-startup-p05, perf/router-first-frame-p06]
   workflow_dispatch:
 permissions:
   contents: write

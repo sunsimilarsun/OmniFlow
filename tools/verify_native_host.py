@@ -64,3 +64,46 @@ items = {n.get("name"): (n.text or "").strip() for n in router_styles[0]}
 assert items.get("android:windowIsTranslucent") == "true"
 assert items.get("android:windowBackground") == "@android:color/transparent"
 print("P0 native host: one launcher, separate tasks, lazy Flutter, read-only rules verified.")
+# P0.7: there must be one Router SEARCH UI. Flutter is settings/browser only.
+flutter_main = (root / "lib/main.dart").read_text(encoding="utf-8")
+assert "router_settings_page.dart" in flutter_main
+assert "const RouterSettingsPage()" in flutter_main
+assert "home_page.dart" not in flutter_main and "HomePage(" not in flutter_main
+assert 'openSettingsFromNative' in flutter_main
+assert not (root / "lib/src/pages/home_page.dart").exists(), (
+    "Old Flutter Router UI must not be packaged after migration")
+hub = (root / "lib/src/pages/router_settings_page.dart").read_text(encoding="utf-8")
+for required in ("RuleManagerPage(", "RouteRepository", "AccessibilitySettingsPage(",
+                 "复制规则 JSON", "导入规则 JSON", "恢复样例规则", "授权搜索联系人", "授权搜索日历"):
+    assert required in hub, required
+main_activity = (main / "kotlin/dev/omniflow/omniflow/MainActivity.kt").read_text(encoding="utf-8")
+assert '"openSettingsFromNative"' in main_activity
+assert "NativeLocalSearch.search" in src
+assert "NativeLocalSearch.open" in src
+assert "addTextChangedListener" in src
+native_local = main / "kotlin/dev/omniflow/omniflow/NativeLocalSearch.kt"
+assert native_local.is_file()
+local_source = native_local.read_text(encoding="utf-8")
+assert "READ_CONTACTS" in local_source and "READ_CALENDAR" in local_source
+assert "requestPermissions(" not in local_source
+assert "FlutterEngine" not in local_source and "WebView(" not in local_source
+print("P0.7: one Kotlin Router UI, Flutter settings host and native local search verified.")
+# P0.7 UI decision: IME/search-source controls replace the redundant right-side
+# Search button; SearchEvo ZIP import is deferred, not reachable from current UI.
+assert 'top.addView(textButton("搜索")' not in src, (
+    "Do not restore duplicate Search button to native Router input row")
+assert "EditorInfo.IME_ACTION_SEARCH" in src
+assert "setOnEditorActionListener" in src
+assert 'selectedRule()?.let { execute(it, honorAlias = true) }' in src
+manager = (root / "lib/src/pages/rule_manager_page.dart").read_text(encoding="utf-8")
+assert "SearchEvoImportPage(" not in manager
+assert "_importSearchEvo" not in manager
+assert "导入 SearchEvo ZIP" not in manager
+assert "searchevo_import_page.dart" not in manager
+assert not (root / "lib/src/pages/searchevo_import_page.dart").exists(), (
+    "SearchEvo ZIP import belongs to a future optional migration tool, not current UI")
+roadmap = (root / "docs/ROADMAP.md").read_text(encoding="utf-8")
+assert "SearchEvo 备份导入（低优先级）" in roadmap
+print("P0.7: IME-only search submission, deferred SearchEvo ZIP import verified.")
+
+

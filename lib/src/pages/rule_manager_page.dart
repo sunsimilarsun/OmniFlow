@@ -3,20 +3,28 @@ import '../models/route_rule.dart';
 import '../services/route_repository.dart';
 import '../widgets/rule_icon.dart';
 import 'rule_editor_page.dart';
-import 'searchevo_import_page.dart';
 
 class RuleManagerPage extends StatefulWidget {
-  const RuleManagerPage({super.key,required this.initialRules});
+  const RuleManagerPage({
+    super.key,
+    required this.initialRules,
+    this.repository,
+  });
   final List<RouteRule> initialRules;
+  final RuleStore? repository;
   @override
   State<RuleManagerPage> createState() => _RuleManagerPageState();
 }
 
 class _RuleManagerPageState extends State<RuleManagerPage> {
   late List<RouteRule> _rules;
-  final _repository = RouteRepository();
+  late final RuleStore _repository;
   @override
-  void initState() { super.initState(); _rules = List.of(widget.initialRules); }
+  void initState() {
+    super.initState();
+    _repository = widget.repository ?? RouteRepository();
+    _rules = List.of(widget.initialRules);
+  }
 
   Future<void> _persist(List<RouteRule> next) async {
     try {
@@ -25,12 +33,6 @@ class _RuleManagerPageState extends State<RuleManagerPage> {
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('保存失败：$error')));
     }
-  }
-
-  Future<void> _importSearchEvo() async {
-    final result=await Navigator.of(context).push<List<RouteRule>>(
-      MaterialPageRoute(builder:(_)=>SearchEvoImportPage(existingRules:_rules)));
-    if(result!=null&&mounted)setState(()=>_rules=result);
   }
 
   Future<void> _edit(RouteRule? existing) async {
@@ -64,11 +66,6 @@ class _RuleManagerPageState extends State<RuleManagerPage> {
     appBar: AppBar(
       title: const Text('搜索来源'),
       actions: [
-        IconButton(
-          tooltip: '导入 SearchEvo ZIP',
-          icon: const Icon(Icons.file_open_outlined),
-          onPressed: _importSearchEvo,
-        ),
         IconButton(
           tooltip: '完成',
           icon: const Icon(Icons.done),

@@ -2,18 +2,27 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/route_rule.dart';
 
-class RouteRepository {
+/// Narrow contract used by UI pages and tests; the production implementation
+/// remains the single SharedPreferencesAsync writer.
+abstract interface class RuleStore {
+  Future<List<RouteRule>> load();
+  Future<void> save(List<RouteRule> rules);
+}
+
+class RouteRepository implements RuleStore {
   RouteRepository({SharedPreferencesAsync? preferences})
       : _prefs = preferences ?? SharedPreferencesAsync();
   static const storageKey = 'omniflow.router.rules.v1';
   final SharedPreferencesAsync _prefs;
 
+  @override
   Future<List<RouteRule>> load() async {
     final raw = await _prefs.getString(storageKey);
     if (raw == null) return List<RouteRule>.of(defaultRules);
     return decode(raw);
   }
 
+  @override
   Future<void> save(List<RouteRule> rules) async {
     validateAll(rules);
     await _prefs.setString(storageKey, encode(rules));

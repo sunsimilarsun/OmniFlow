@@ -11,6 +11,10 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
 import android.os.SystemClock
 import android.util.Log
 import android.view.ViewTreeObserver
@@ -23,6 +27,9 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import android.widget.TextView
 
 /**
@@ -37,6 +44,13 @@ class RouterEntryActivity : Activity() {
     private val loaded = mutableListOf<NativeRouteStore.Rule>()
     private lateinit var query: EditText
     private lateinit var shortcuts: LinearLayout
+    private lateinit var routerRoot: FrameLayout
+    private lateinit var localPanel: ScrollView
+    private lateinit var localResults: LinearLayout
+    private var localSearchHandler: Handler? = null
+    private var localSearchTask: Runnable? = null
+    private var localSearchGeneration = 0
+    private var localSearchExecutor: ExecutorService? = null
     private var selectedId: String? = null
     private var launchRequested: String? = null
     private var isLoading = true
@@ -101,6 +115,14 @@ class RouterEntryActivity : Activity() {
         receiveIntent(intent)
         // First frame has priority. The initial disk-backed rule refresh starts
         // only after the window's first pre-draw traversal has completed.
+    }
+
+    override fun onDestroy() {
+        localSearchGeneration++
+        localSearchTask?.let { localSearchHandler?.removeCallbacks(it) }
+        localSearchExecutor?.shutdownNow()
+        localSearchHandler = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -178,6 +200,110 @@ class RouterEntryActivity : Activity() {
         }, "omniflow-rule-load").start()
     }
 
+    /** Construct the optional results panel only after text is entered. */
+    private fun ensureLocalPanel() {
+        if (this::localPanel.isInitialized) return
+        localPanel = ScrollView(this).apply {
+            background = glass()
+            elevation = dp(5).toFloat()
+            visibility = View.GONE
+            isFillViewport = false
+        }
+        localResults = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+        }
+        localPanel.addView(localResults)
+        routerRoot.addView(localPanel, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ).apply { setMargins(dp(12), dp(84), dp(12), dp(88)) })
+    }
+
+    /** Search work is started only after the user types, never on cold launch. */
+    private fun searchLocalOnInput(text: String) {
+        localSearchGeneration++
+        val generation = localSearchGeneration
+        localSearchTask?.let { localSearchHandler?.removeCallbacks(it) }
+        if (text.isBlank()) {
+            if (this::localPanel.isInitialized) {
+                localPanel.visibility = View.GONE
+                localResults.removeAllViews()
+            }
+            return
+        }
+        ensureLocalPanel()
+        val handler = localSearchHandler ?: Handler(Looper.getMainLooper()).also {
+            localSearchHandler = it
+        }
+        localPanel.visibility = View.VISIBLE
+        localResults.removeAllViews()
+        localResults.addView(textButton("正在搜索本机…") {})
+        val task = Runnable {
+            if (isFinishing || isDestroyed || generation != localSearchGeneration) return@Runnable
+            val executor = localSearchExecutor ?: Executors.newSingleThreadExecutor { job ->
+                Thread(job, "omniflow-local-search").apply { isDaemon = true }
+            }.also { localSearchExecutor = it }
+            executor.execute {
+                val outcome = runCatching {
+                    NativeLocalSearch.search(applicationContext, text)
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || generation != localSearchGeneration) {
+                        return@runOnUiThread
+                    }
+                    localResults.removeAllViews()
+                    outcome.onSuccess { result ->
+                        showLocalResults(result)
+                    }.onFailure { error ->
+                        localResults.addView(textButton(
+                            "本机搜索失败：" + (error.message ?: "未知错误")
+                        ) {})
+                    }
+                }
+            }
+        }
+        localSearchTask = task
+        handler.postDelayed(task, 220)
+    }
+
+    private fun showLocalResults(result: NativeLocalSearch.Result) {
+        if (result.items.isEmpty()) {
+            localResults.addView(textButton("未找到本机结果，可使用下方搜索来源") {})
+        }
+        result.items.forEach { item ->
+            val itemRow = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+            }
+            itemRow.addView(TextView(this).apply {
+                text = item.title
+                textSize = 16f
+                setTextColor(Color.rgb(22, 45, 49))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            itemRow.addView(TextView(this).apply {
+                text = item.subtitle
+                textSize = 12f
+                setTextColor(Color.DKGRAY)
+            })
+            itemRow.setOnClickListener {
+                try {
+                    NativeLocalSearch.open(this, item)
+                    finish()
+                } catch (error: Exception) {
+                    showError("无法打开本机结果：" + (error.message ?: "未知错误"))
+                }
+            }
+            localResults.addView(itemRow)
+        }
+        if (!result.contactsGranted || !result.calendarGranted) {
+            localResults.addView(textButton("授权联系人或日历搜索 · 设置") {
+                openFlutterHost()
+            })
+        }
+    }
+
     private fun dp(value: Int): Int = (resources.displayMetrics.density * value + 0.5f).toInt()
 
     private fun glass(): GradientDrawable = GradientDrawable().apply {
@@ -198,6 +324,7 @@ class RouterEntryActivity : Activity() {
 
     private fun render() {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
+        routerRoot = root
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -213,6 +340,17 @@ class RouterEntryActivity : Activity() {
             background = null
             setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_SEARCH
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(
+                    s: CharSequence?, start: Int, count: Int, after: Int
+                ) {}
+                override fun onTextChanged(
+                    s: CharSequence?, start: Int, before: Int, count: Int
+                ) {
+                    searchLocalOnInput(s?.toString().orEmpty())
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
             setOnEditorActionListener { _, actionId, event ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH ||
                     (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
@@ -222,9 +360,6 @@ class RouterEntryActivity : Activity() {
             }
         }
         top.addView(query, LinearLayout.LayoutParams(0, dp(54), 1f))
-        top.addView(textButton("搜索") {
-            selectedRule()?.let { execute(it, honorAlias = true) }
-        })
         top.addView(textButton("设置") { openFlutterHost() }.apply {
             setOnLongClickListener {
                 showStartupReport()
