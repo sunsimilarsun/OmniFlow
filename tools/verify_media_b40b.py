@@ -41,7 +41,7 @@ for required in ("MediaOfflineDownloads.all(this)", "MediaOfflineDownloads.pause
     assert required in manager, required
 assert "MediaOfflineDownloads.mediaSourceFactory" in player
 assert "MediaPlaybackCache.mediaSourceFactory" in player
-for required in ("confirmMediaSave(", "requestPermissions(", "enqueueAndPlay(",
+for required in ("confirmMediaSave(", "requestPermissions(", "enqueueAndPlayMedia(",
                  "MediaOfflineDownloads.enqueue(", "MediaDownloadsActivity::class.java"):
     assert required in browser, required
 assert "NoOpCacheEvictor()" not in (src / "MediaPlaybackCache.kt").read_text()
