@@ -29,6 +29,8 @@ class MediaPlayerActivity : Activity() {
     private var player: ExoPlayer? = null
     private var playerView: PlayerView? = null
     private var positionMs = 0L
+    private var isVisible = false
+    private var resumeOnStart = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,7 +82,7 @@ class MediaPlayerActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val state = TextView(this).apply {
-            text = "准备播放 · 登录视频、DRM 或过期链接可能无法播放"
+            text = "准备播放缓存（最多 128 MiB，旧数据自动淘汰）"
             setTextColor(Color.LTGRAY)
             textSize = 12f
             setPadding(14, 12, 10, 12)
@@ -106,10 +108,27 @@ class MediaPlayerActivity : Activity() {
                     "DASH" -> setMimeType(MimeTypes.APPLICATION_MPD)
                 }
             }.build()
-        val playback = ExoPlayer.Builder(this).build()
-        player = playback
-        view.player = playback
-        playback.addListener(object : Player.Listener {
+        // Cache initialization reads disk. Do not block the first player frame.
+        Thread({
+            val source = runCatching {
+                MediaPlaybackCache.mediaSourceFactory(applicationContext)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val playback = if (source.isSuccess) {
+                    ExoPlayer.Builder(this)
+                        .setMediaSourceFactory(source.getOrThrow())
+                        .build()
+                } else {
+                    // A broken/full cache must not prevent an otherwise playable
+                    // public media resource. State the fallback visibly.
+                    state.text = "播放缓存不可用，将直接在线播放"
+                    ExoPlayer.Builder(this).build()
+                }
+                val caching = source.isSuccess
+                player = playback
+                view.player = playback
+                playback.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 state.text = "播放失败：${error.errorCodeName}（可能需要登录或网站专属适配）"
             }
@@ -117,7 +136,8 @@ class MediaPlayerActivity : Activity() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 state.text = when (playbackState) {
                     Player.STATE_BUFFERING -> "正在缓冲…"
-                    Player.STATE_READY -> "正在播放 · ${kind.ifBlank { "媒体" }}"
+                    Player.STATE_READY -> "正在播放 · ${kind.ifBlank { "媒体" }}" +
+                        (if (caching) " · 临时缓存已启用" else " · 无缓存")
                     Player.STATE_ENDED -> "播放结束"
                     else -> "正在准备播放器"
                 }
@@ -133,10 +153,18 @@ class MediaPlayerActivity : Activity() {
             playback.setPlaybackSpeed(next)
             speed.text = "${next}×"
         }
-        playback.setMediaItem(media)
-        playback.prepare()
-        if (positionMs > 0) playback.seekTo(positionMs)
-        playback.playWhenReady = true
+                playback.setMediaItem(media)
+                playback.prepare()
+                if (positionMs > 0) playback.seekTo(positionMs)
+                playback.playWhenReady = isVisible && resumeOnStart
+            }
+        }, "omniflow-media-cache-init").start()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        isVisible = true
+        if (resumeOnStart) player?.playWhenReady = true
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -145,8 +173,9 @@ class MediaPlayerActivity : Activity() {
     }
 
     override fun onStop() {
-        // B3.1 has no MediaSessionService; never play invisible background media.
-        player?.pause()
+        isVisible = false
+        // No background audio service yet; preserve manual pause state.
+        player?.let { resumeOnStart = it.playWhenReady; it.pause() }
         super.onStop()
     }
 
