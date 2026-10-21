@@ -39,6 +39,7 @@ class RouterEntryActivity : Activity() {
     private var isLoading = true
     private var refreshRunning = false
     private var firstDrawSeen = false
+    private var focusedOnce = false
     private var readyReported = false
     private val createdAtMs = SystemClock.elapsedRealtime()
 
@@ -71,19 +72,28 @@ class RouterEntryActivity : Activity() {
         render()
         stage("view_attached")
         receiveIntent(intent)
-        reloadRules()
+        // First frame has priority. The initial disk-backed rule refresh starts
+        // only after the window's first pre-draw traversal has completed.
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         receiveIntent(intent)
-        reloadRules()
+        if (firstDrawSeen && !isLoading) reloadRules()
     }
 
     override fun onResume() {
         super.onResume()
         if (!isLoading) reloadRules()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !focusedOnce) {
+            focusedOnce = true
+            stage("first_window_focus")
+        }
     }
 
     private fun receiveIntent(incoming: Intent?) {
@@ -216,17 +226,26 @@ class RouterEntryActivity : Activity() {
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM
         ).apply { setMargins(dp(12), 0, dp(12), dp(6)) })
+        // Register after setContentView: the attached ViewTreeObserver is the
+        // one that receives the real window traversal.
+        setContentView(root)
         root.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
                 if (!firstDrawSeen) {
                     firstDrawSeen = true
                     root.viewTreeObserver.removeOnPreDrawListener(this)
                     stage("first_predraw")
+                    // Posted during pre-draw, so the initial layout/draw pass
+                    // can complete before file metadata and background parsing
+                    // begin competing for CPU. No splash delay or timer.
+                    root.post {
+                        stage("first_frame_posted")
+                        if (!isFinishing && !isDestroyed) reloadRules()
+                    }
                 }
                 return true
             }
         })
-        setContentView(root)
         paintShortcuts()
     }
 
