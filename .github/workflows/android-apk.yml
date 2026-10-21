@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, refactor/native-router-host-p0, perf/native-router-startup-p05, perf/router-first-frame-p06, refactor/one-router-ui-p07, feat/native-browser-b1]
+    branches: [main, refactor/native-router-host-p0, perf/native-router-startup-p05, perf/router-first-frame-p06, refactor/one-router-ui-p07, feat/native-browser-b1, feat/native-browser-b2-ad-reader]
   workflow_dispatch:
 permissions:
   contents: write
@@ -70,6 +70,10 @@ jobs:
         run: python3 -m unittest discover -s tools -p test_browser_manifest_patch.py -v
       - name: Verify B2 ads and reader scripts with real JS engine
         run: python3 -m unittest discover -s tools -p test_browser_b2.py -v
+      - name: Verify B2.1 subscription safety boundaries
+        run: python3 -m unittest discover -s tools -p test_browser_b21.py -v
+      - name: Verify ABP parser on Kotlin JVM
+        run: cd android && ./gradlew :app:testDebugUnitTest --no-daemon
       - name: Verify adb benchmark parser (no device required)
         run: python3 -m unittest discover -s tools -p test_benchmark_router_startup.py -v
       - name: Verify first-frame diagnostic parser (no device required)
@@ -138,13 +142,13 @@ jobs:
           PY
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
-      - name: Isolate B1 browser test package from installed OmniFlow
+      - name: Isolate B2.1 subscriptions test package from installed OmniFlow
         run: python3 tools/prepare_startup_probe.py
-      - name: Build B2 Profile APK on independent runner
+      - name: Build B2.1 Profile APK on independent runner
         run: flutter build apk --profile
-      - name: Store B2 clean reader profile APK
+      - name: Store B2.1 subscription profile APK
         uses: actions/upload-artifact@v4
         with:
-          name: OmniFlow-B2-clean-reader-profile-apk
+          name: OmniFlow-B21-adblock-subscriptions-profile-apk
           path: build/app/outputs/flutter-apk/app-profile.apk
           if-no-files-found: error
