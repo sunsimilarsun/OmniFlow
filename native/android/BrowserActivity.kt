@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -23,6 +25,7 @@ import android.webkit.DownloadListener
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -30,9 +33,15 @@ import android.webkit.URLUtil
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.ScrollView
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONObject
+import org.json.JSONTokener
 
 /**
  * Independent, document-style Browser workspace.
@@ -51,10 +60,11 @@ class BrowserActivity : Activity() {
     }
 
     private data class Tab(
-        var url: String,
+        @Volatile var url: String,
         var title: String = "",
         var browser: WebView? = null,
-        var loadFailed: Boolean = false
+        var loadFailed: Boolean = false,
+        val blockedCount: AtomicInteger = AtomicInteger()
     )
 
     private val tabs = ArrayList<Tab>()
@@ -69,6 +79,10 @@ class BrowserActivity : Activity() {
     private lateinit var forward: TextView
     private lateinit var tabCount: TextView
     private lateinit var history: BrowserHistoryStore
+    private lateinit var sitePreferences: BrowserSitePreferences
+    private var readerPanel: View? = null
+    private var readerRequestId = 0
+    private var readerFontSp = 18f
     private var fullScreenView: View? = null
     private var fullScreenCallback: WebChromeClient.CustomViewCallback? = null
 
@@ -80,6 +94,7 @@ class BrowserActivity : Activity() {
         window.navigationBarColor = Color.rgb(244, 249, 248)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         history = BrowserHistoryStore(this)
+        sitePreferences = BrowserSitePreferences(this)
         buildChrome()
 
         val restoredUrls = savedInstanceState?.getStringArrayList(STATE_URLS)
@@ -122,6 +137,7 @@ class BrowserActivity : Activity() {
     }
 
     override fun onDestroy() {
+        dismissReader()
         leaveFullscreen()
         for (tab in tabs) {
             tab.browser?.let { browser ->
@@ -206,6 +222,9 @@ class BrowserActivity : Activity() {
         actions.addView(forward, LinearLayout.LayoutParams(0, dp(48), 1f))
         actions.addView(chromeButton("刷新") {
             currentBrowser()?.let { if (it.url != BrowserUrlPolicy.BLANK) it.reload() }
+        }, LinearLayout.LayoutParams(0, dp(48), 1.3f))
+        actions.addView(chromeButton("净化") { control ->
+            showCleanupMenu(control)
         }, LinearLayout.LayoutParams(0, dp(48), 1.3f))
         actions.addView(chromeButton("历史") { showHistory() },
             LinearLayout.LayoutParams(0, dp(48), 1.3f))
