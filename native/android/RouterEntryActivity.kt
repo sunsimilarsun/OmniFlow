@@ -11,6 +11,10 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
 import android.os.SystemClock
 import android.util.Log
 import android.view.ViewTreeObserver
@@ -23,6 +27,9 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import android.widget.TextView
 
 /**
@@ -37,6 +44,12 @@ class RouterEntryActivity : Activity() {
     private val loaded = mutableListOf<NativeRouteStore.Rule>()
     private lateinit var query: EditText
     private lateinit var shortcuts: LinearLayout
+    private lateinit var localPanel: ScrollView
+    private lateinit var localResults: LinearLayout
+    private val localSearchHandler = Handler(Looper.getMainLooper())
+    private var localSearchTask: Runnable? = null
+    private var localSearchGeneration = 0
+    private var localSearchExecutor: ExecutorService? = null
     private var selectedId: String? = null
     private var launchRequested: String? = null
     private var isLoading = true
@@ -101,6 +114,13 @@ class RouterEntryActivity : Activity() {
         receiveIntent(intent)
         // First frame has priority. The initial disk-backed rule refresh starts
         // only after the window's first pre-draw traversal has completed.
+    }
+
+    override fun onDestroy() {
+        localSearchGeneration++
+        localSearchTask?.let(localSearchHandler::removeCallbacks)
+        localSearchExecutor?.shutdownNow()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
