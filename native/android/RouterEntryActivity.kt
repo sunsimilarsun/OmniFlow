@@ -47,12 +47,12 @@ class RouterEntryActivity : Activity() {
     }
 
     /** Fully drawn means rule shortcuts are usable, not merely an empty first frame. */
-    private fun markReady() {
+    private fun markReady(stageName: String) {
         if (readyReported || isFinishing || isDestroyed) return
         readyReported = true
         query.post {
             if (!isFinishing && !isDestroyed) {
-                stage("rules_ready")
+                stage(stageName)
                 reportFullyDrawn()
             }
         }
@@ -126,14 +126,14 @@ class RouterEntryActivity : Activity() {
                     paintShortcuts()
                     val pending = launchRequested
                     launchRequested = null
-                    markReady()
+                    markReady(if (loaded.isEmpty()) "rules_empty" else "rules_ready")
                     if (pending != null && loaded.isNotEmpty()) {
                         selectedRule()?.let { execute(it, honorAlias = false) }
                     }
                 }.onFailure { error ->
                     loaded.clear()
                     paintShortcuts()
-                    markReady()
+                    markReady("rules_error")
                     showError("读取既有搜索规则失败：" + (error.message ?: "未知错误") +
                         "\n原有配置不会被覆盖，请进入完整设置检查。")
                 }
