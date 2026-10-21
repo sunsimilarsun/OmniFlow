@@ -13,14 +13,14 @@ class RouterSettingsPage extends StatefulWidget {
   const RouterSettingsPage({super.key, this.repository});
 
   /// Injected for widget tests; production uses the existing DataStore writer.
-  final RouteRepository? repository;
+  final RuleStore? repository;
 
   @override
   State<RouterSettingsPage> createState() => _RouterSettingsPageState();
 }
 
 class _RouterSettingsPageState extends State<RouterSettingsPage> {
-  late final RouteRepository _repository;
+  late final RuleStore _repository;
   List<RouteRule>? _rules;
   String? _loadError;
   bool _busy = false;
