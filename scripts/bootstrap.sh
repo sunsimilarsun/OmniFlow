@@ -81,6 +81,7 @@ for p in ('android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR'
         raw=raw.replace('<application',f'    <uses-permission android:name="{p}" />\n    <application',1)
 for p in ('android.permission.FOREGROUND_SERVICE',
           'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+          'android.permission.ACCESS_NETWORK_STATE',
           'android.permission.POST_NOTIFICATIONS'):
     if p not in raw:
         raw=raw.replace('<application', f'    <uses-permission android:name="{p}" />\n    <application', 1)
