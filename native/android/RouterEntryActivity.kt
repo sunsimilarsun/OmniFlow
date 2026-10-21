@@ -464,7 +464,12 @@ class RouterEntryActivity : Activity() {
             }
             val rule = route.rule
             when {
-                rule.mode == "internalBrowser" -> openFlutterHost(route.url)
+                rule.mode == "internalBrowser" -> {
+                    if (rule.actionType != "url") {
+                        throw IllegalArgumentException("内置浏览器仅支持 URL 规则")
+                    }
+                    openNativeBrowser(route.url)
+                }
                 rule.actionType == "activity" -> {
                     val pkg = rule.packageName ?: throw IllegalArgumentException("缺少应用包名")
                     val cls = rule.targetClass ?: throw IllegalArgumentException("缺少 Activity 类名")
@@ -506,6 +511,23 @@ class RouterEntryActivity : Activity() {
         } catch (error: Exception) {
             showError((error.message ?: "执行路由失败") + "\n不会自动切换应用。")
         }
+    }
+
+    private fun openNativeBrowser(url: String) {
+        val normalized = BrowserUrlPolicy.normalize(url)
+        if (normalized == null || normalized == BrowserUrlPolicy.BLANK) {
+            throw IllegalArgumentException("内置浏览器仅支持 HTTP/HTTPS 网页链接")
+        }
+        val target = Intent(this, BrowserActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            data = Uri.parse(normalized)
+            putExtra(BrowserActivity.EXTRA_URL, normalized)
+            // One browser document per explicit routing launch. The browser
+            // stays in Recents; the excluded Router task does not follow it.
+            addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        }
+        startActivity(target)
+        finish()
     }
 
     private fun openFlutterHost(browserUrl: String? = null) {
