@@ -82,6 +82,21 @@ else:
         if not browser_tag or item not in browser_tag.group(0):
             raise SystemExit("Unexpected BrowserActivity manifest; refusing partial upgrade")
 
+# Browser-only subscription manager; no LAUNCHER or exported entry point.
+subscription_activity = """        <activity
+            android:name=".BrowserSubscriptionsActivity"
+            android:exported="false"
+            android:theme="@style/OmniFlowBrowserTheme" />
+"""
+if 'android:name=".BrowserSubscriptionsActivity"' not in xml:
+    xml = xml.replace('</application>',
+                      subscription_activity + '    </application>', 1)
+else:
+    tag = re.search(r'<activity\b[^>]*android:name="\.BrowserSubscriptionsActivity"[^>]*>',
+                    xml, re.S)
+    if not tag or 'android:exported="false"' not in tag.group(0):
+        raise SystemExit("Unsafe BrowserSubscriptionsActivity declaration")
+
 # System WebView must be able to load explicitly requested legacy HTTP pages
 # on Android 9+; it otherwise inherits the app's default cleartext block.
 # BrowserActivity displays an "unencrypted HTTP" warning in its own chrome.

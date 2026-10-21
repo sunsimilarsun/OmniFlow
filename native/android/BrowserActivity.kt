@@ -81,6 +81,8 @@ class BrowserActivity : Activity() {
     private lateinit var cleanupButton: TextView
     private lateinit var history: BrowserHistoryStore
     private lateinit var sitePreferences: BrowserSitePreferences
+    private lateinit var subscriptions: BrowserSubscriptionManager
+    private var filterGeneration: Long = 0L
     private var readerPanel: View? = null
     private var readerRequestId = 0
     private var readerFontSp = 18f
@@ -96,6 +98,8 @@ class BrowserActivity : Activity() {
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         history = BrowserHistoryStore(this)
         sitePreferences = BrowserSitePreferences(this)
+        subscriptions = BrowserSubscriptionManager.get(this)
+        filterGeneration = subscriptions.snapshotGeneration()
         buildChrome()
 
         val restoredUrls = savedInstanceState?.getStringArrayList(STATE_URLS)
@@ -130,6 +134,14 @@ class BrowserActivity : Activity() {
     override fun onResume() {
         super.onResume()
         currentBrowser()?.onResume()
+        subscriptions.checkOnBrowserOpened()
+        val latest = subscriptions.snapshotGeneration()
+        if (filterGeneration != latest) {
+            filterGeneration = latest
+            currentBrowser()?.let { browser ->
+                if (BrowserUrlPolicy.isNetworkUrl(browser.url)) browser.reload()
+            }
+        }
     }
 
     override fun onPause() {
@@ -316,12 +328,22 @@ class BrowserActivity : Activity() {
             ): WebResourceResponse? {
                 // Called on WebView IO threads: never access Views or disk.
                 val documentUrl = tab.url
-                if (!BrowserAdBlockPolicy.shouldBlock(
-                    documentUrl,
-                    request.url.toString(),
-                    request.isForMainFrame,
-                    sitePreferences.filteringEnabled(documentUrl)
-                )) return null
+                val enabled = sitePreferences.filteringEnabled(documentUrl)
+                if (!enabled) return null
+                val decision = subscriptions.decide(
+                    documentUrl, request.url.toString(), request.isForMainFrame
+                )
+                val blocked = when (decision) {
+                    BrowserAbpRules.Decision.ALLOW -> false
+                    BrowserAbpRules.Decision.BLOCK -> true
+                    BrowserAbpRules.Decision.NONE -> BrowserAdBlockPolicy.shouldBlock(
+                        documentUrl,
+                        request.url.toString(),
+                        request.isForMainFrame,
+                        true
+                    )
+                }
+                if (!blocked) return null
                 tab.blockedCount.incrementAndGet()
                 return WebResourceResponse(
                     "text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))
@@ -357,9 +379,24 @@ class BrowserActivity : Activity() {
             override fun onPageFinished(view: WebView, url: String?) {
                 val loadedUrl = url ?: return
                 if (sitePreferences.filteringEnabled(loadedUrl)) {
-                    // Cosmetic cleanup supplements the conservative host blocklist.
-                    // The script has no bridge and does not alter page navigation.
+                    // Cosmetic cleanup is opt-out per site. All subscription
+                    // selectors are validated, then JSON-escaped into textContent
+                    // (never interpreted as executable JavaScript).
                     view.evaluateJavascript(BrowserContentScripts.cosmeticCss, null)
+                    val selectors = subscriptions.selectors(loadedUrl)
+                    if (selectors.isNotEmpty()) {
+                        val css = selectors.joinToString(",") +
+                            " {display:none !important;}"
+                        val script = "(function(){try{" +
+                            "var old=document.getElementById('omniflow-b21-style');" +
+                            "if(old)old.remove();" +
+                            "var node=document.createElement('style');" +
+                            "node.id='omniflow-b21-style';" +
+                            "node.textContent=" + JSONObject.quote(css) + ";" +
+                            "(document.head||document.documentElement).appendChild(node);" +
+                            "}catch(e){}})();"
+                        view.evaluateJavascript(script, null)
+                    }
                 }
                 tab.url = loadedUrl
                 tab.title = view.title ?: loadedUrl
@@ -496,6 +533,7 @@ class BrowserActivity : Activity() {
             .isEnabled = siteName != null
         menu.menu.add(0, 3, 2, "已拦截请求：${tab.blockedCount.get()} 条")
             .isEnabled = false
+        menu.menu.add(0, 5, 4, "管理 Adblock 订阅")
         if (readerPanel != null) {
             menu.menu.add(0, 4, 3, "退出阅读模式")
         }
@@ -516,6 +554,10 @@ class BrowserActivity : Activity() {
                     true
                 }
                 4 -> { dismissReader(); true }
+                5 -> {
+                    startActivity(Intent(this, BrowserSubscriptionsActivity::class.java))
+                    true
+                }
                 else -> false
             }
         }
