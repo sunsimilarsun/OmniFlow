@@ -18,7 +18,7 @@ Browser 使用 Android 系统 WebView，无额外 Chromium/Gecko 运行时。为
 | 浏览历史 | Browser 专用 `SharedPreferences` 存储最近 100 条 URL/标题，允许清空 | 未提供无痕模式与 Cookie 清理；历史功能只在浏览器启动后使用 |
 | HTML5 媒体 | WebChromeClient 支持网页自带视频全屏界面 | 暂无独立播放器或 HLS 嗅探 |
 | 下载 | `DownloadListener` → **确认对话框** → 系统 DownloadManager；限制 HTTP/HTTPS，净化文件名 | 登录 Cookie 不自动添加；需要鉴权的文件可能无法下载；不支持边下边播 |
-| 网页安全 | 拒绝 file/content/intent/javascript/custom scheme，禁用 file/content access、混合内容、JS 自动开窗、第三方 Cookie；允许正常网页 JS 与 DOM 存储 | 不承诺拦截广告；正常网页自身脚本仍可运行 |
+| 网页安全 | 拒绝 file/content/intent/javascript/custom scheme，禁用 file/content access、混合内容、JS 自动开窗、第三方 Cookie；允许正常网页 JS 与 DOM 存储；显示 HTTP 明文警告 | 应用级允许由用户主动打开的 HTTP 明文网站（Android 9+），但 HTTP 传输没有加密，不能保护站点隐私数据；不承诺拦截广告 |
 | 任务与数据隔离 | Router 最近任务隐藏、Browser 显示；Flutter 设置不参与浏览器导航 | 单 APK，同进程，不代表不同浏览器标签是独立进程 |
 
 ## 主入口与路由行为
@@ -29,7 +29,7 @@ Browser 使用 Android 系统 WebView，无额外 Chromium/Gecko 运行时。为
 
 拒绝不受支持的 Scheme 时**显示错误并保持 Router**，不能自动改用系统浏览器或其他 App。用户选定的其他路由模式（系统默认/指定 App/显式 Activity）保持原有“只尝试指定目标、失败不自动兜底”的逻辑。
 
-Browser 打开网页之后，网页自身跟随普通 HTTP(S) 链接仍在当前 WebView 中。浏览器遇到非 HTTP(S) 导航时中止，不自动拉起其他应用。以后如要打开 `mailto:`、`tel:` 或其他 App，必须做显式的用户确认与权限控制。
+Browser 打开网页之后，网页自身跟随普通 HTTP(S) 链接仍在当前 WebView 中。Android 9+ 上 B1 为了兼容用户主动打开的 HTTP 网站，明确启用应用级明文传输许可，并在浏览器地址栏下显示 HTTP 未加密提醒；请勿在此类页面输入密码或敏感信息。浏览器遇到非 HTTP(S) 导航时中止，不自动拉起其他应用。以后如要打开 `mailto:`、`tel:` 或其他 App，必须做显式的用户确认与权限控制。
 
 ## Android 真机验收
 
