@@ -155,6 +155,8 @@ class BrowserActivity : Activity() {
     override fun onBackPressed() {
         if (fullScreenView != null) {
             leaveFullscreen()
+        } else if (readerPanel != null) {
+            dismissReader()
         } else {
             val browser = currentBrowser()
             if (browser?.canGoBack() == true) browser.goBack() else super.onBackPressed()
@@ -430,6 +432,7 @@ class BrowserActivity : Activity() {
         val inputMethod = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         inputMethod.hideSoftInputFromWindow(address.windowToken, 0)
         address.clearFocus()
+        dismissReader()
         currentTab()?.let { tab ->
             tab.url = normalized
             (tab.browser ?: run { createWebView(tab); tab.browser })?.loadUrl(normalized)
@@ -631,6 +634,7 @@ class BrowserActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("浏览历史（最近 40 条）")
             .setItems(labels) { _, position ->
+                dismissReader()
                 currentBrowser()?.loadUrl(entries[position].url)
             }
             .setNeutralButton("清空历史") { _, _ ->
