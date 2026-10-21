@@ -65,6 +65,21 @@ class BrowserSubscriptionsTests(unittest.TestCase):
         self.assertNotIn("addJavascriptInterface", browser)
         self.assertTrue((SRC / "test/BrowserAbpRulesTest.kt").exists())
 
+    def test_official_presets_are_explicit_opt_in(self):
+        gui = self.read("BrowserSubscriptionsActivity.kt")
+        self.assertIn("showRecommendedLists()", gui)
+        self.assertIn("https://easylist.to/easylist/easylist.txt", gui)
+        self.assertIn(
+            "https://filters.adtidy.org/extension/chromium/filters/224.txt", gui
+        )
+        self.assertIn('setPositiveButton("下载并添加")', gui)
+        self.assertIn('setNegativeButton("取消"', gui)
+        self.assertIn("manager.addHttpsSubscription(address", gui)
+        rules = self.read("BrowserAbpRules.kt")
+        self.assertIn("commonMultiPartSuffixes", rules)
+        self.assertIn('"co.uk"', rules)
+        self.assertIn('"com.cn"', rules)
+
     def test_generated_native_sources_registered(self):
         shell = (ROOT / "scripts/bootstrap.sh").read_text(encoding="utf-8")
         windows = (ROOT / "scripts/bootstrap.ps1").read_text(encoding="utf-8")
