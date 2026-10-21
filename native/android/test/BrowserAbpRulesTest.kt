@@ -101,6 +101,22 @@ class BrowserAbpRulesTest {
             list.decide("https://news.site", "https://ads.example.com/ad.js", false))
     }
 
+    @Test fun malformedEmptyModifiersAreSkipped() {
+        val list = parsed(
+            "||ads.bad.example^\\$",
+            "||ads.bad.example^\\$domain=",
+            "||cdn.good.example^"
+        )
+        assertEquals(1, list.supported)
+        assertEquals(2, list.skipped)
+        assertEquals(BrowserAbpRules.Decision.NONE,
+            list.decide("https://news.example.com",
+                "https://ads.bad.example/pixel", false))
+        assertEquals(BrowserAbpRules.Decision.BLOCK,
+            list.decide("https://news.example.com",
+                "https://cdn.good.example/file", false))
+    }
+
     @Test fun emptyAndFileSizeLimit() {
         assertEquals(0, parsed("! comment", "[Adblock Plus 2.0]").supported)
         val oversize = "!".repeat(BrowserAbpRules.MAX_BYTES + 1)
