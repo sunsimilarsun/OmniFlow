@@ -19,6 +19,18 @@ void main() {
     expect(status.enabled, isFalse);
   });
 
+  test('Opening native browser requires explicit settings action', () async {
+    var launches = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'openNativeBrowser');
+      launches++;
+      return null;
+    });
+    expect(launches, 0);
+    await AndroidRouter().openNativeBrowser();
+    expect(launches, 1);
+  });
+
   test('Opening Android settings does not grant authorization', () async {
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(call.method, 'openAccessibilitySettings');
