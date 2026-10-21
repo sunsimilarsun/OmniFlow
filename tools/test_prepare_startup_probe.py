@@ -23,8 +23,8 @@ class StartupProbeTests(unittest.TestCase):
     def test_manifest_label_and_task_affinity(self):
         manifest = (
             '<manifest><application android:label="omniflow">'
-            f'<activity android:taskAffinity="{BASE_ID}.router"/>'
-            f'<activity android:taskAffinity="{BASE_ID}.workspace"/>'
+            f'<activity android:name=".RouterEntryActivity" android:taskAffinity="{BASE_ID}.router"/>'
+            '<activity android:name=".MainActivity" android:taskAffinity=""/>'
             '</application></manifest>'
         )
         modified = patch_manifest(manifest)
@@ -32,6 +32,17 @@ class StartupProbeTests(unittest.TestCase):
         self.assertIn(f'{PROBE_ID}.router', modified)
         self.assertIn(f'{PROBE_ID}.workspace', modified)
         self.assertEqual(patch_manifest(modified), modified)
+
+    def test_generated_main_with_custom_task_affinity(self):
+        manifest = (
+            '<manifest><application>'
+            f'<activity android:name=".RouterEntryActivity" android:taskAffinity="{BASE_ID}.router"/>'
+            '<activity android:name=".MainActivity" android:taskAffinity="custom.workspace"/>'
+            '</application></manifest>'
+        )
+        result = patch_manifest(manifest)
+        self.assertIn(f'{PROBE_ID}.workspace', result)
+        self.assertNotIn('custom.workspace', result)
 
     def test_missing_authoritative_data_rejected(self):
         with self.assertRaises(ValueError):
