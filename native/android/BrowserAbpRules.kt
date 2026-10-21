@@ -1,0 +1,291 @@
+package dev.omniflow.omniflow
+
+import java.net.URI
+import java.util.Locale
+
+/**
+ * B2.1 deliberately strict ABP subset:
+ *   ||ads.example^, ||ads.example/banner*, @@||cdn.example^
+ *   $third-party / $~third-party / $domain=example.org|~excluded.org
+ *   example.org##.ad-card, example.org#@#.ad-card, ##.sponsored
+ *
+ * Unknown modifiers, regex rules, scriptlets and redirect/CSP rules are
+ * *skipped*, never approximated. This parser has no Android dependencies
+ * so its matching semantics can be tested on a regular JVM.
+ */
+internal object BrowserAbpRules {
+    const val MAX_SUBSCRIPTIONS = 5
+    const val MAX_BYTES = 4 * 1024 * 1024
+    const val MAX_LINES = 200_000
+    const val MAX_RULES = 40_000
+    const val MAX_COSMETIC = 10_000
+    const val MAX_CSS_PER_PAGE = 300
+    private const val MAX_RULE_LENGTH = 512
+
+    enum class Decision { ALLOW, BLOCK, NONE }
+
+    data class NetworkRule(
+        val host: String,
+        val path: String?,
+        val exception: Boolean,
+        val thirdParty: Boolean?,
+        val includes: Set<String>,
+        val excludes: Set<String>
+    )
+
+    data class CosmeticRule(
+        val selector: String,
+        val exception: Boolean,
+        val includes: Set<String>,
+        val excludes: Set<String>
+    )
+
+    data class Compiled(
+        val network: Map<String, List<NetworkRule>>,
+        val cosmetics: List<CosmeticRule>,
+        val supported: Int,
+        val skipped: Int,
+        val totalLines: Int
+    ) {
+        fun decide(pageUrl: String?, requestUrl: String?, mainFrame: Boolean): Decision {
+            if (mainFrame) return Decision.NONE
+            val page = parseUrl(pageUrl) ?: return Decision.NONE
+            val request = parseUrl(requestUrl) ?: return Decision.NONE
+            var block = false
+            val thirdParty = !sameSite(page.first, request.first)
+            var domain = request.first
+            while (true) {
+                for (rule in network[domain].orEmpty()) {
+                    if (!matchesSite(page.first, rule.includes, rule.excludes)) continue
+                    if (rule.thirdParty != null && rule.thirdParty != thirdParty) continue
+                    if (rule.path != null && !pathMatches(rule.path, request.second)) continue
+                    if (rule.exception) return Decision.ALLOW
+                    block = true
+                }
+                val dot = domain.indexOf('.')
+                if (dot < 0) break
+                domain = domain.substring(dot + 1)
+            }
+            return if (block) Decision.BLOCK else Decision.NONE
+        }
+
+        fun selectors(pageUrl: String?): List<String> {
+            val host = parseUrl(pageUrl)?.first ?: return emptyList()
+            val exceptions = HashSet<String>()
+            for (rule in cosmetics) {
+                if (rule.exception && matchesSite(host, rule.includes, rule.excludes)) {
+                    exceptions.add(rule.selector)
+                }
+            }
+            val output = LinkedHashSet<String>()
+            for (rule in cosmetics) {
+                if (!rule.exception && rule.selector !in exceptions &&
+                    matchesSite(host, rule.includes, rule.excludes)) {
+                    output.add(rule.selector)
+                    if (output.size >= MAX_CSS_PER_PAGE) break
+                }
+            }
+            return output.toList()
+        }
+    }
+
+    data class ParseResult(val compiled: Compiled, val fatalError: String? = null)
+
+    fun compile(text: String): ParseResult {
+        if (text.toByteArray(Charsets.UTF_8).size > MAX_BYTES) {
+            return ParseResult(empty(), "订阅文件超过 4 MiB 上限")
+        }
+        val index = HashMap<String, MutableList<NetworkRule>>()
+        val css = ArrayList<CosmeticRule>()
+        var supported = 0
+        var skipped = 0
+        var lines = 0
+
+        for (raw in text.lineSequence()) {
+            lines++
+            if (lines > MAX_LINES) return ParseResult(empty(), "订阅超过 20 万行上限")
+            val line = raw.trim().removePrefix("\uFEFF")
+            if (line.isEmpty() || line.startsWith('!') || line.startsWith('[')) continue
+            if (line.length > MAX_RULE_LENGTH) { skipped++; continue }
+            if (supported >= MAX_RULES + MAX_COSMETIC) {
+                return ParseResult(empty(), "订阅可用规则超过安全预算")
+            }
+            val cosmetic = when {
+                "#@#" in line -> parseCosmetic(line, "#@#", true)
+                "##" in line -> parseCosmetic(line, "##", false)
+                else -> null
+            }
+            if ("#@#" in line || "##" in line) {
+                if (cosmetic != null && css.size < MAX_COSMETIC) {
+                    css.add(cosmetic)
+                    supported++
+                } else skipped++
+                continue
+            }
+            val network = parseNetwork(line)
+            if (network == null) {
+                skipped++
+            } else {
+                index.getOrPut(network.host) { ArrayList() }.add(network)
+                supported++
+            }
+        }
+        return ParseResult(
+            Compiled(index.mapValues { it.value.toList() }, css.toList(),
+                supported, skipped, lines)
+        )
+    }
+
+    fun empty(): Compiled = Compiled(emptyMap(), emptyList(), 0, 0, 0)
+
+    private fun parseNetwork(source: String): NetworkRule? {
+        var line = source
+        val exception = line.startsWith("@@")
+        if (exception) line = line.substring(2)
+        if (!line.startsWith("||")) return null
+        line = line.substring(2)
+        val index = line.indexOf('$')
+        val target = if (index < 0) line else line.substring(0, index)
+        val options = if (index < 0) "" else line.substring(index + 1)
+        val split = target.indexOfFirst { it == '^' || it == '/' || it == '*' || it == '?' }
+        val rawHost = if (split < 0) target else target.substring(0, split)
+        val host = normalizeHost(rawHost) ?: return null
+        // Ports, IP-literals, wildcard hosts and token-separated URL patterns
+        // are deferred; never interpret them as a wider host match.
+        if (rawHost != host || host.count { it == '.' } < 1) return null
+
+        val remaining = if (split < 0) "" else target.substring(split)
+        val path = when {
+            remaining.isEmpty() || remaining == "^" -> null
+            remaining.startsWith("/") && remaining.length in 2..256 &&
+                remaining.all { it.isLetterOrDigit() ||
+                    it in "/._~:%?=&+-*@,;!()" } -> remaining
+            else -> return null
+        }
+        var thirdParty: Boolean? = null
+        var includes = emptySet<String>()
+        var excludes = emptySet<String>()
+        if (options.isNotBlank()) {
+            for (rawOption in options.split(',')) {
+                val option = rawOption.trim().lowercase(Locale.ROOT)
+                when {
+                    option == "third-party" -> {
+                        if (thirdParty == false) return null
+                        thirdParty = true
+                    }
+                    option == "~third-party" -> {
+                        if (thirdParty == true) return null
+                        thirdParty = false
+                    }
+                    option.startsWith("domain=") -> {
+                        if (includes.isNotEmpty() || excludes.isNotEmpty()) return null
+                        val domains = parseDomains(option.substringAfter('='),
+                            delimiter = '|') ?: return null
+                        includes = domains.first
+                        excludes = domains.second
+                    }
+                    // The WebView interception callback does not reliably give
+                    // request resource type. Unknown options MUST be skipped.
+                    else -> return null
+                }
+            }
+        }
+        return NetworkRule(host, path, exception, thirdParty, includes, excludes)
+    }
+
+    private fun parseCosmetic(
+        source: String, delimiter: String, exception: Boolean
+    ): CosmeticRule? {
+        val p = source.indexOf(delimiter)
+        if (p < 0 || p != source.lastIndexOf(delimiter)) return null
+        val domains = parseDomains(source.substring(0, p), delimiter = ',')
+            ?: return null
+        val selector = source.substring(p + delimiter.length).trim()
+        if (!safeCssSelector(selector)) return null
+        return CosmeticRule(selector, exception, domains.first, domains.second)
+    }
+
+    private fun safeCssSelector(source: String): Boolean {
+        if (source.isEmpty() || source.length > 160 ||
+            source.contains(',') || source.contains(':') || source.contains('[') ||
+            source.contains('*') || source.contains('(') || source.contains('\\') ||
+            source.contains('"') || source.contains('\'') || source.contains('@')) return false
+        // Simple id/class and their descendants only. No selectors that can
+        // hide blanket site structure or execute extended ABP scriptlets.
+        val token = Regex("^(?:[a-zA-Z][a-zA-Z0-9_-]*)?(?:[.#][a-zA-Z_][a-zA-Z0-9_-]*)+$")
+        return source.split(Regex("\\s+|\\s*>\\s*")).let {
+            it.isNotEmpty() && it.size <= 4 && it.all(token::matches)
+        }
+    }
+
+    private fun parseDomains(
+        value: String, delimiter: Char
+    ): Pair<Set<String>, Set<String>>? {
+        if (value.isBlank()) return emptySet<String>() to emptySet()
+        val allow = LinkedHashSet<String>()
+        val deny = LinkedHashSet<String>()
+        val items = value.split(delimiter)
+        if (items.size > 20) return null
+        for (raw in items) {
+            val negative = raw.startsWith('~')
+            val host = normalizeHost(raw.removePrefix("~")) ?: return null
+            if (negative) deny.add(host) else allow.add(host)
+        }
+        return allow to deny
+    }
+
+    fun normalizeHost(raw: String): String? {
+        if (raw.length !in 3..253) return null
+        val host = raw.trimEnd('.').lowercase(Locale.ROOT)
+        if (host.length < 3 || !host.contains('.') ||
+            host.any { it !in 'a'..'z' && it !in '0'..'9' && it != '.' && it != '-' }) {
+            return null
+        }
+        if (host.split('.').any { it.isEmpty() || it.length > 63 ||
+            it.startsWith('-') || it.endsWith('-') }) return null
+        return host
+    }
+
+    private fun parseUrl(url: String?): Pair<String, String>? {
+        if (url.isNullOrBlank()) return null
+        return try {
+            val uri = URI(url)
+            if (uri.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https")) return null
+            val host = normalizeHost(uri.host ?: "") ?: return null
+            val path = (uri.rawPath ?: "/") + (uri.rawQuery?.let { "?$it" } ?: "")
+            host to path
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun matchesSite(
+        site: String, includes: Set<String>, excludes: Set<String>
+    ): Boolean {
+        if (excludes.any { site == it || site.endsWith(".$it") }) return false
+        return includes.isEmpty() ||
+            includes.any { site == it || site.endsWith(".$it") }
+    }
+
+    // Conservative first-party approximation without an external PSL.
+    // Ambiguous domain relationships favor *not* treating as third-party.
+    private fun sameSite(a: String, b: String): Boolean {
+        if (a == b || a.endsWith(".$b") || b.endsWith(".$a")) return true
+        val aa = a.split('.')
+        val bb = b.split('.')
+        if (aa.size < 3 || bb.size < 3) return false
+        return aa.takeLast(2) == bb.takeLast(2)
+    }
+
+    private fun pathMatches(pattern: String, actual: String): Boolean {
+        if ('*' !in pattern) return actual.startsWith(pattern)
+        var cursor = 0
+        for ((partIndex, fragment) in pattern.split('*').withIndex()) {
+            if (fragment.isEmpty()) continue
+            val found = actual.indexOf(fragment, cursor)
+            if (found < 0 || (partIndex == 0 && found != 0)) return false
+            cursor = found + fragment.length
+        }
+        return true
+    }
+}
