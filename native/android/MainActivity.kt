@@ -37,10 +37,16 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(newIntent: Intent) {
         super.onNewIntent(newIntent)
         setIntent(newIntent)
-        val url = newIntent.getStringExtra("omniflow.browserUrl") ?: return
+        val url = newIntent.getStringExtra("omniflow.browserUrl")
         flutterEngine?.let { engine ->
-            MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
-                .invokeMethod("openBrowserFromNative", url)
+            val channel = MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
+            if (url.isNullOrBlank()) {
+                // A reused Flutter workspace must reopen settings, not leave
+                // an old browser page in front of the native Router's settings.
+                channel.invokeMethod("openSettingsFromNative", null)
+            } else {
+                channel.invokeMethod("openBrowserFromNative", url)
+            }
         }
     }
 
