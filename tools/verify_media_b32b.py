@@ -21,7 +21,7 @@ for required in ("MAX_PROBES_PER_SCAN = 12", "MAX_PENDING_REQUESTS = 80",
                  "MAX_RESPONSE_BYTES = 2048", "isPublicAddress",
                  "2001", "couldContainMedia", "#EXT-X-STREAM-INF"):
     assert required in policy, required
-for required in ("proxy(Proxy.NO_PROXY)", ".dns(Dns",
+for required in ("proxy(Proxy.NO_PROXY)", ".dns(object : Dns",
                  "isPublicAddress(it)", "followRedirects(false)",
                  "followSslRedirects(false)", "connectTimeout(2500",
                  "readTimeout(2500", "callTimeout(5",
