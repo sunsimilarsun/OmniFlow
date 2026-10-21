@@ -46,13 +46,16 @@ class BrowserManifestTests(unittest.TestCase):
                 self.assertEqual(app.get(ANDROID + "usesCleartextTraffic"), "true")
                 activities = {a.get(ANDROID + "name"): a
                               for a in app.findall("activity")}
-                self.assertEqual(len(activities), 3)
+                self.assertEqual(len(activities), 4)
                 browser = activities[".BrowserActivity"]
                 self.assertEqual(browser.get(ANDROID + "exported"), "false")
                 self.assertEqual(browser.get(ANDROID + "documentLaunchMode"), "always")
                 self.assertEqual(browser.get(ANDROID + "taskAffinity"),
                                  "dev.omniflow.omniflow.browser")
                 self.assertFalse(browser.findall("intent-filter"))
+                subscriptions = activities[".BrowserSubscriptionsActivity"]
+                self.assertEqual(subscriptions.get(ANDROID + "exported"), "false")
+                self.assertFalse(subscriptions.findall("intent-filter"))
                 self.assertEqual(activities[".RouterEntryActivity"].get(
                     ANDROID + "excludeFromRecents"), "true")
                 if _ == 0:
