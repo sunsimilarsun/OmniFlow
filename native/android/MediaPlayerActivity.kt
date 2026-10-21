@@ -12,6 +12,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 
 /**
@@ -23,6 +25,8 @@ class MediaPlayerActivity : Activity() {
         const val EXTRA_URL = "omniflow.media.url"
         const val EXTRA_KIND = "omniflow.media.kind"
         const val EXTRA_TITLE = "omniflow.media.title"
+        const val EXTRA_REFERER = "omniflow.media.safeReferer"
+        const val EXTRA_USER_AGENT = "omniflow.media.safeUserAgent"
         private const val STATE_POSITION = "omniflow.media.position"
     }
 
@@ -43,6 +47,11 @@ class MediaPlayerActivity : Activity() {
         }
         positionMs = savedInstanceState?.getLong(STATE_POSITION) ?: 0L
         val kind = intent?.getStringExtra(EXTRA_KIND).orEmpty()
+        val providedReferer = intent?.getStringExtra(EXTRA_REFERER).orEmpty()
+        val safeHeaders = MediaRequestContext.forCandidate(
+            providedReferer, safe, mapOf("Referer" to providedReferer),
+            intent?.getStringExtra(EXTRA_USER_AGENT).orEmpty()
+        )
         val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().take(120)
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -111,7 +120,7 @@ class MediaPlayerActivity : Activity() {
         // Cache initialization reads disk. Do not block the first player frame.
         Thread({
             val source = runCatching {
-                MediaPlaybackCache.mediaSourceFactory(applicationContext)
+                MediaPlaybackCache.mediaSourceFactory(applicationContext, safeHeaders)
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -123,7 +132,17 @@ class MediaPlayerActivity : Activity() {
                     // A broken/full cache must not prevent an otherwise playable
                     // public media resource. State the fallback visibly.
                     state.text = "播放缓存不可用，将直接在线播放"
-                    ExoPlayer.Builder(this).build()
+                    if (safeHeaders.isEmpty()) {
+                        ExoPlayer.Builder(this).build()
+                    } else {
+                        ExoPlayer.Builder(this)
+                            .setMediaSourceFactory(
+                                DefaultMediaSourceFactory(this).setDataSourceFactory(
+                                    DefaultHttpDataSource.Factory()
+                                        .setDefaultRequestProperties(safeHeaders)
+                                )
+                            ).build()
+                    }
                 }
                 val caching = source.isSuccess
                 player = playback
