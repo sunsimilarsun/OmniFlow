@@ -360,9 +360,6 @@ class RouterEntryActivity : Activity() {
             }
         }
         top.addView(query, LinearLayout.LayoutParams(0, dp(54), 1f))
-        top.addView(textButton("搜索") {
-            selectedRule()?.let { execute(it, honorAlias = true) }
-        })
         top.addView(textButton("设置") { openFlutterHost() }.apply {
             setOnLongClickListener {
                 showStartupReport()
