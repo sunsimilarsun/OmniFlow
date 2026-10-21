@@ -27,6 +27,9 @@ import android.widget.TextView
  * create a FlutterEngine, instantiate a WebView, or start background services.
  */
 class RouterEntryActivity : Activity() {
+    companion object {
+        @Volatile private var processSelectedId: String? = null
+    }
     private val uiPrefs by lazy { getSharedPreferences("omniflow_router_ui", MODE_PRIVATE) }
     private val loaded = mutableListOf<NativeRouteStore.Rule>()
     private lateinit var query: EditText
@@ -61,7 +64,8 @@ class RouterEntryActivity : Activity() {
         window.setBackgroundDrawableResource(android.R.color.transparent)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         stage("on_create")
-        selectedId = uiPrefs.getString("selected_rule", null)
+        // No SharedPreferences disk read on the first UI frame.
+        selectedId = processSelectedId
         // Reuse last validated snapshot immediately in a warm process.
         NativeRouteStore.peekCached()?.let { loaded.addAll(it) }
         render()
@@ -105,15 +109,20 @@ class RouterEntryActivity : Activity() {
         isLoading = true
         stage("rules_load_begin")
         Thread({
-            val outcome = runCatching { NativeRouteStore.loadCached(applicationContext) }
+            val outcome = runCatching {
+                val storedSelection = uiPrefs.getString("selected_rule", null)
+                Pair(storedSelection, NativeRouteStore.loadCached(applicationContext))
+            }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 refreshRunning = false
                 isLoading = false
-                outcome.onSuccess { rules ->
+                outcome.onSuccess { (storedSelection, rules) ->
+                    if (selectedId == null) selectedId = storedSelection
                     loaded.clear()
                     loaded.addAll(rules)
                     if (loaded.none { it.id == selectedId }) selectedId = loaded.firstOrNull()?.id
+                    processSelectedId = selectedId
                     paintShortcuts()
                     val pending = launchRequested
                     launchRequested = null
@@ -253,6 +262,7 @@ class RouterEntryActivity : Activity() {
                     it.alias.equals(input, ignoreCase = true) }
                 if (aliasRule != null) {
                     selectedId = aliasRule.id
+                    processSelectedId = selectedId
                     uiPrefs.edit().putString("selected_rule", selectedId).apply()
                     query.text.clear()
                     paintShortcuts()
@@ -262,7 +272,8 @@ class RouterEntryActivity : Activity() {
             val route = NativeRouteStore.resolve(input, chosen, loaded, honorAlias)
             if (honorAlias && route.rule.id != selectedId) {
                 selectedId = route.rule.id
-                uiPrefs.edit().putString("selected_rule", selectedId).apply()
+                processSelectedId = selectedId
+                    uiPrefs.edit().putString("selected_rule", selectedId).apply()
                 paintShortcuts()
             }
             val rule = route.rule
