@@ -31,6 +31,7 @@ Copy-Item (Join-Path $project 'native/android/BrowserHistoryStore.kt') (Join-Pat
 Copy-Item (Join-Path $project 'native/android/BrowserActivity.kt') (Join-Path $kotlin 'BrowserActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaSniffer.kt') (Join-Path $kotlin 'MediaSniffer.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaPlayerActivity.kt') (Join-Path $kotlin 'MediaPlayerActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaPlaybackCache.kt') (Join-Path $kotlin 'MediaPlaybackCache.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserAdBlockPolicy.kt') (Join-Path $kotlin 'BrowserAdBlockPolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserSitePreferences.kt') (Join-Path $kotlin 'BrowserSitePreferences.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserContentScripts.kt') (Join-Path $kotlin 'BrowserContentScripts.kt') -Force
@@ -58,6 +59,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.9.4")
     implementation("androidx.media3:media3-exoplayer-dash:1.9.4")
     implementation("androidx.media3:media3-ui:1.9.4")
+    implementation("androidx.media3:media3-database:1.9.4")
+    implementation("androidx.media3:media3-datasource:1.9.4")
 }
 '@
 }
