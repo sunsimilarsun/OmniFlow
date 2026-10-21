@@ -129,6 +129,20 @@ if (-not $raw.Contains('android:name=".RouterEntryActivity"')) {
 '@
   $raw = $raw.Replace('</application>', $router + [Environment]::NewLine + '    </application>')
 }
+if (-not $raw.Contains('android:name=".BrowserActivity"')) {
+  $browser = @'
+        <activity
+            android:name=".BrowserActivity"
+            android:exported="false"
+            android:theme="@style/OmniFlowBrowserTheme"
+            android:taskAffinity="dev.omniflow.omniflow.browser"
+            android:launchMode="standard"
+            android:documentLaunchMode="always"
+            android:excludeFromRecents="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+'@
+  $raw = $raw.Replace('</application>', $browser + [Environment]::NewLine + '    </application>')
+}
 [System.IO.File]::WriteAllText($manifest, $raw, [System.Text.UTF8Encoding]::new($false))
 
 Push-Location $project
