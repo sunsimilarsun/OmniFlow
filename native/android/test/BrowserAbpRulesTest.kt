@@ -68,7 +68,7 @@ class BrowserAbpRulesTest {
         assertTrue(selectors.contains(".sponsored"))
         assertFalse(selectors.contains("div.ad-banner"))
         assertFalse(selectors.contains("body"))
-        assertEquals(2, list.supported)
+        assertEquals(3, list.supported)
         assertEquals(2, list.skipped)
         assertTrue(list.cosmeticExceptions("https://news.site").contains("div.ad-banner"))
     }
