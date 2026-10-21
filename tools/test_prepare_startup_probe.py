@@ -33,6 +33,19 @@ class StartupProbeTests(unittest.TestCase):
         self.assertIn(f'{PROBE_ID}.workspace', modified)
         self.assertEqual(patch_manifest(modified), modified)
 
+    def test_isolate_native_browser_document_affinity(self):
+        manifest = (
+            '<manifest><application>'
+            f'<activity android:name=".RouterEntryActivity" android:taskAffinity="{BASE_ID}.router"/>'
+            f'<activity android:name=".BrowserActivity" android:taskAffinity="{BASE_ID}.browser"/>'
+            '<activity android:name=".MainActivity" android:taskAffinity=""/>'
+            '</application></manifest>'
+        )
+        patched = patch_manifest(manifest)
+        self.assertIn(f'{PROBE_ID}.browser', patched)
+        self.assertNotIn(f'android:taskAffinity="{BASE_ID}.browser"', patched)
+        self.assertEqual(patch_manifest(patched), patched)
+
     def test_generated_main_with_custom_task_affinity(self):
         manifest = (
             '<manifest><application>'
