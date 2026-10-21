@@ -130,10 +130,23 @@ class MediaDownloadsActivity : Activity() {
             if (item.state != Download.STATE_COMPLETED &&
                 item.state != Download.STATE_REMOVING) {
                 val paused = item.state == Download.STATE_STOPPED
-                actions.addView(label(if (paused) "继续" else "暂停") {
+                val failed = item.state == Download.STATE_FAILED
+                actions.addView(label(if (failed) "重试" else if (paused) "继续" else "暂停") {
                     try {
-                        if (paused) MediaOfflineDownloads.resume(this, item.request.id)
-                        else MediaOfflineDownloads.pause(this, item.request.id)
+                        if (failed) {
+                            if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                                android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                toast("请先授予媒体下载通知权限，再重试")
+                                return@label
+                            }
+                            MediaOfflineDownloads.enqueue(this, safe,
+                                MediaSniffer.detectKind(safe).orEmpty())
+                        } else if (paused) {
+                            MediaOfflineDownloads.resume(this, item.request.id)
+                        } else {
+                            MediaOfflineDownloads.pause(this, item.request.id)
+                        }
                         redraw()
                     } catch (error: Exception) { toast(error.message ?: "操作失败") }
                 })
