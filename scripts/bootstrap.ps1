@@ -35,6 +35,18 @@ Copy-Item (Join-Path $project 'native/android/BrowserContentScripts.kt') (Join-P
 Copy-Item (Join-Path $project 'native/android/BrowserAbpRules.kt') (Join-Path $kotlin 'BrowserAbpRules.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserSubscriptionManager.kt') (Join-Path $kotlin 'BrowserSubscriptionManager.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserSubscriptionsActivity.kt') (Join-Path $kotlin 'BrowserSubscriptionsActivity.kt') -Force
+$testDir = Join-Path $android 'app/src/test/kotlin/dev/omniflow/omniflow'
+New-Item -ItemType Directory -Force -Path $testDir | Out-Null
+Copy-Item (Join-Path $project 'native/android/test/BrowserAbpRulesTest.kt') (Join-Path $testDir 'BrowserAbpRulesTest.kt') -Force
+$gradleFile = Join-Path $android 'app/build.gradle.kts'
+$gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
+if (-not $gradleText.Contains('testImplementation("junit:junit:4.13.2")')) {
+  Add-Content -Path $gradleFile -Encoding UTF8 -Value @'
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}
+'@
+}
 Copy-Item (Join-Path $project 'native/android/NativeLocalSearch.kt') (Join-Path $kotlin 'NativeLocalSearch.kt') -Force
 Copy-Item (Join-Path $project 'native/android/SystemSearchBridge.kt') (Join-Path $kotlin 'SystemSearchBridge.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniFlowAccessibilityService.kt') (Join-Path $kotlin 'OmniFlowAccessibilityService.kt') -Force
