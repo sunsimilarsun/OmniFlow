@@ -31,6 +31,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('OmniFlow 设置'), findsOneWidget);
     expect(find.text('搜索来源 · 编辑与排序'), findsOneWidget);
+    expect(find.text('打开内置浏览器'), findsOneWidget);
     expect(find.textContaining('共 4 条'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
     expect(find.text('搜索或输入网址'), findsNothing);

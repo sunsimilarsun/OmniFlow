@@ -26,6 +26,9 @@ foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -For
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/RouterEntryActivity.kt') (Join-Path $kotlin 'RouterEntryActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeRouteStore.kt') (Join-Path $kotlin 'NativeRouteStore.kt') -Force
+Copy-Item (Join-Path $project 'native/android/BrowserUrlPolicy.kt') (Join-Path $kotlin 'BrowserUrlPolicy.kt') -Force
+Copy-Item (Join-Path $project 'native/android/BrowserHistoryStore.kt') (Join-Path $kotlin 'BrowserHistoryStore.kt') -Force
+Copy-Item (Join-Path $project 'native/android/BrowserActivity.kt') (Join-Path $kotlin 'BrowserActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeLocalSearch.kt') (Join-Path $kotlin 'NativeLocalSearch.kt') -Force
 Copy-Item (Join-Path $project 'native/android/SystemSearchBridge.kt') (Join-Path $kotlin 'SystemSearchBridge.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniFlowAccessibilityService.kt') (Join-Path $kotlin 'OmniFlowAccessibilityService.kt') -Force
@@ -125,6 +128,27 @@ if (-not $raw.Contains('android:name=".RouterEntryActivity"')) {
         </activity>
 '@
   $raw = $raw.Replace('</application>', $router + [Environment]::NewLine + '    </application>')
+}
+if (-not $raw.Contains('android:name=".BrowserActivity"')) {
+  $browser = @'
+        <activity
+            android:name=".BrowserActivity"
+            android:exported="false"
+            android:theme="@style/OmniFlowBrowserTheme"
+            android:taskAffinity="dev.omniflow.omniflow.browser"
+            android:launchMode="standard"
+            android:documentLaunchMode="always"
+            android:excludeFromRecents="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+'@
+  $raw = $raw.Replace('</application>', $browser + [Environment]::NewLine + '    </application>')
+}
+# Android 9+ blocks plain HTTP by default. Native BrowserActivity accepts
+# explicitly entered HTTP sites and displays an unencrypted-connection warning.
+if (-not $raw.Contains('android:usesCleartextTraffic=')) {
+  $raw = $raw.Replace('<application', '<application android:usesCleartextTraffic="true"')
+} elseif (-not $raw.Contains('android:usesCleartextTraffic="true"')) {
+  throw '现有明文传输策略与浏览器 HTTP 兼容要求冲突'
 }
 [System.IO.File]::WriteAllText($manifest, $raw, [System.Text.UTF8Encoding]::new($false))
 

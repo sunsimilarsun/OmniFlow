@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turn a disposable generated Android project into a side-by-side profile probe.
+"""Turn a disposable generated Android project into a side-by-side B1 browser test APK.
 
 Used by CI only, after scripts/bootstrap.sh, never on checked-in native sources.
 Namespace and Kotlin package remain dev.omniflow.omniflow. Only applicationId,
@@ -13,8 +13,8 @@ import re
 from pathlib import Path
 
 BASE_ID = "dev.omniflow.omniflow"
-PROBE_ID = "dev.omniflow.omniflow.startupprobe"
-PROBE_LABEL = "OmniFlow 启动测试"
+PROBE_ID = "dev.omniflow.omniflow.b1probe"
+PROBE_LABEL = "OmniFlow 浏览器测试"
 
 
 def patch_gradle(text: str) -> str:
@@ -35,6 +35,15 @@ def patch_manifest(text: str) -> str:
     if router_original not in text and router_probe not in text:
         raise ValueError("Missing native Router task affinity")
     text = text.replace(router_original, router_probe)
+
+    # B1 BrowserActivity is also an independent document task and must not
+    # share the production app's affinity when the Profile probe is installed.
+    browser_original = f'android:taskAffinity="{BASE_ID}.browser"'
+    browser_probe = f'android:taskAffinity="{PROBE_ID}.browser"'
+    if 'android:name=".BrowserActivity"' in text:
+        if browser_original not in text and browser_probe not in text:
+            raise ValueError("Missing native Browser task affinity")
+        text = text.replace(browser_original, browser_probe)
 
     # Flutter's generated MainActivity may already declare an empty or custom
     # affinity. Replace its actual value rather than assuming a fixed name.

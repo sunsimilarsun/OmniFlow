@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/route_rule.dart';
+import '../services/android_router.dart';
 import '../services/local_search.dart';
 import '../services/route_repository.dart';
 import 'accessibility_settings_page.dart';
@@ -205,6 +206,16 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
     }
   }
 
+  Future<void> _openBrowser() async {
+    try {
+      await AndroidRouter().openNativeBrowser();
+    } on PlatformException catch (error) {
+      _message('无法打开浏览器：${error.message ?? error.code}');
+    } catch (error) {
+      _message('无法打开浏览器：$error');
+    }
+  }
+
   Future<void> _requestPermission(LocalItemKind kind) async {
     if (_busy) return;
     try {
@@ -284,6 +295,15 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
               subtitle: const Text('需要二次确认；不会自动清除错误配置'),
               enabled: !_busy,
               onTap: _resetRules,
+            ),
+            const Divider(height: 28),
+            const _SectionHeader('浏览器'),
+            ListTile(
+              leading: const Icon(Icons.language_outlined),
+              title: const Text('打开内置浏览器'),
+              subtitle: const Text('独立网页工作空间 · 地址栏、标签与浏览历史'),
+              trailing: const Icon(Icons.open_in_new),
+              onTap: _openBrowser,
             ),
             const Divider(height: 28),
             const _SectionHeader('系统交互与权限'),

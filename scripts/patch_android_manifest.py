@@ -61,6 +61,40 @@ else:
     if not re.search(r'<activity\b[^>]*android:name="\.RouterEntryActivity"', xml):
         raise SystemExit("Unexpected RouterEntryActivity declaration")
 
+browser_activity = """        <activity
+            android:name=".BrowserActivity"
+            android:exported="false"
+            android:theme="@style/OmniFlowBrowserTheme"
+            android:taskAffinity="dev.omniflow.omniflow.browser"
+            android:launchMode="standard"
+            android:documentLaunchMode="always"
+            android:excludeFromRecents="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+"""
+if 'android:name=".BrowserActivity"' not in xml:
+    xml = xml.replace('</application>', browser_activity + '    </application>', 1)
+else:
+    if len(re.findall(r'<activity\b[^>]*android:name="\.BrowserActivity"', xml)) != 1:
+        raise SystemExit("Expected one BrowserActivity declaration")
+    for item in ('android:exported="false"', 'android:documentLaunchMode="always"',
+                 'android:taskAffinity="dev.omniflow.omniflow.browser"'):
+        browser_tag = re.search(r'<activity\b[^>]*android:name="\.BrowserActivity"[^>]*>', xml, re.S)
+        if not browser_tag or item not in browser_tag.group(0):
+            raise SystemExit("Unexpected BrowserActivity manifest; refusing partial upgrade")
+
+# System WebView must be able to load explicitly requested legacy HTTP pages
+# on Android 9+; it otherwise inherits the app's default cleartext block.
+# BrowserActivity displays an "unencrypted HTTP" warning in its own chrome.
+app_tag = re.search(r'<application\b[^>]*>', xml, re.S)
+if app_tag is None:
+    raise SystemExit("Missing Android application tag")
+if 'android:usesCleartextTraffic=' not in app_tag.group(0):
+    tag = app_tag.group(0).replace('<application',
+                                   '<application android:usesCleartextTraffic="true"', 1)
+    xml = xml[:app_tag.start()] + tag + xml[app_tag.end():]
+elif 'android:usesCleartextTraffic="true"' not in app_tag.group(0):
+    raise SystemExit("Existing cleartext policy conflicts with B1 HTTP browsing")
+
 if xml.count('android.intent.category.LAUNCHER') < 2:
     # One LAUNCHER is the query-visibility declaration; one is the actual activity.
     raise SystemExit("Missing launcher entry or package visibility query")

@@ -37,6 +37,12 @@ class AndroidRouter {
     return AndroidAccessibilityStatus.fromMap(result);
   }
 
+  /// Opens a separate native browser document on an explicit user action.
+  /// Does not start Flutter's former WebView page.
+  Future<void> openNativeBrowser() async {
+    await _channel.invokeMethod<void>('openNativeBrowser');
+  }
+
   Future<void> openAccessibilitySettings() async {
     await _channel.invokeMethod<void>('openAccessibilitySettings');
   }
