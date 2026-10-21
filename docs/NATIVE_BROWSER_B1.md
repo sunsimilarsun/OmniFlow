@@ -33,7 +33,7 @@ Browser 打开网页之后，网页自身跟随普通 HTTP(S) 链接仍在当前
 
 ## Android 真机验收
 
-在 CI 全部通过后下载最新 Debug APK（注意跨 Run 签名可能不一致），优先使用相同 Run 的独立包名 Profile 测试包验证，不卸载现有 OmniFlow、不清空配置。新浏览器已经直接成为 APK 的一部分。
+在 CI 全部通过后，优先到相应 Actions Run 的 Artifacts 下载 **`OmniFlow-B1-browser-profile-apk`**，解压后安装 `app-profile.apk`。该测试版的应用名为**「OmniFlow 浏览器测试」**，应用包名 `dev.omniflow.omniflow.b1probe`，可以和正式 OmniFlow 以及旧 P0.6 启动测速包同时安装。不要卸载或清空原软件数据。需要使用旧配置验证迁移时，再通过同签名的常规 APK 进行。
 
 1. 打开 Router，确认首帧没有 WebView 或 Flutter 初始化。长按「设置」获取 P0.6 启动诊断报告，与上游版本在同设备对比。
 2. 在「OmniFlow 设置 → 打开内置浏览器」主动点击进入空白浏览器，测试地址栏；随后在 **测试包内** 设置一个 HTTP(S) 网址规则，模式“内置浏览器”，执行。应打开另一个网页工作空间，Router 自身不加入最近任务。
