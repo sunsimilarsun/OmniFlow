@@ -82,6 +82,19 @@ else:
         if not browser_tag or item not in browser_tag.group(0):
             raise SystemExit("Unexpected BrowserActivity manifest; refusing partial upgrade")
 
+# System WebView must be able to load explicitly requested legacy HTTP pages
+# on Android 9+; it otherwise inherits the app's default cleartext block.
+# BrowserActivity displays an "unencrypted HTTP" warning in its own chrome.
+app_tag = re.search(r'<application\\b[^>]*>', xml, re.S)
+if app_tag is None:
+    raise SystemExit("Missing Android application tag")
+if 'android:usesCleartextTraffic=' not in app_tag.group(0):
+    tag = app_tag.group(0).replace('<application',
+                                   '<application android:usesCleartextTraffic="true"', 1)
+    xml = xml[:app_tag.start()] + tag + xml[app_tag.end():]
+elif 'android:usesCleartextTraffic="true"' not in app_tag.group(0):
+    raise SystemExit("Existing cleartext policy conflicts with B1 HTTP browsing")
+
 if xml.count('android.intent.category.LAUNCHER') < 2:
     # One LAUNCHER is the query-visibility declaration; one is the actual activity.
     raise SystemExit("Missing launcher entry or package visibility query")
