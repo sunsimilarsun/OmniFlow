@@ -50,6 +50,19 @@ class BrowserAbpRulesTest {
             list.decide("https://ads.third.test", "https://ads.third.test/ad.js", false))
     }
 
+    @Test fun unrelatedCoUkDomainsAreThirdParty() {
+        val rules = parsed("||ads.shop.co.uk^\\$third-party")
+        assertEquals(BrowserAbpRules.Decision.BLOCK,
+            rules.decide("https://news.co.uk/article",
+                "https://ads.shop.co.uk/track.js", false))
+        assertEquals(BrowserAbpRules.Decision.NONE,
+            rules.decide("https://shop.co.uk",
+                "https://ads.shop.co.uk/track.js", false))
+        assertEquals(BrowserAbpRules.Decision.BLOCK,
+            rules.decide("https://reader.example.com.cn",
+                "https://ads.shop.co.uk/track.js", false))
+    }
+
     @Test fun pathPrefixAndWildcards() {
         val list = parsed("||cdn.example.org/banner*", "||cdn.example.org/tracker.js")
         assertEquals(BrowserAbpRules.Decision.BLOCK,
