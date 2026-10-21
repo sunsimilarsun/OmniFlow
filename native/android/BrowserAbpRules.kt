@@ -15,10 +15,10 @@ import java.util.Locale
  */
 internal object BrowserAbpRules {
     const val MAX_SUBSCRIPTIONS = 5
-    const val MAX_BYTES = 4 * 1024 * 1024
-    const val MAX_LINES = 200_000
-    const val MAX_RULES = 40_000
-    const val MAX_COSMETIC = 10_000
+    const val MAX_BYTES = 32 * 1024 * 1024
+    const val MAX_LINES = 600_000
+    const val MAX_RULES = 200_000
+    const val MAX_COSMETIC = 50_000
     const val MAX_CSS_PER_PAGE = 300
     private const val MAX_RULE_LENGTH = 512
 
@@ -69,25 +69,52 @@ internal object BrowserAbpRules {
             return if (block) Decision.BLOCK else Decision.NONE
         }
 
-        fun supportedNetworkCount(): Int = network.values.sumOf { it.size }
+        private val networkCount: Int = network.values.sumOf { it.size }
+
+        // Compiled on the worker, then immutable for all WebView threads.
+        // Site-specific cosmetics are indexed by host rather than scanning
+        // tens of thousands of irrelevant rules for every page.
+        private val globalCosmetics: List<CosmeticRule> =
+            cosmetics.filter { it.includes.isEmpty() }
+        private val domainCosmetics: Map<String, List<CosmeticRule>> =
+            buildMap<String, MutableList<CosmeticRule>> {
+                for (rule in cosmetics) {
+                    for (site in rule.includes) {
+                        getOrPut(site) { ArrayList() }.add(rule)
+                    }
+                }
+            }
+
+        fun supportedNetworkCount(): Int = networkCount
+        fun supportedCosmeticCount(): Int = cosmetics.size
+
+        private fun candidates(host: String): Sequence<CosmeticRule> = sequence {
+            yieldAll(globalCosmetics)
+            var suffix = host
+            while (true) {
+                yieldAll(domainCosmetics[suffix].orEmpty())
+                val dot = suffix.indexOf('.')
+                if (dot < 0) break
+                suffix = suffix.substring(dot + 1)
+            }
+        }
 
         fun cosmeticExceptions(pageUrl: String?): Set<String> {
             val host = parseUrl(pageUrl)?.first ?: return emptySet()
-            return cosmetics.filter {
-                it.exception && matchesSite(host, it.includes, it.excludes)
-            }.mapTo(HashSet()) { it.selector }
-        }
-
-        fun selectors(pageUrl: String?): List<String> {
-            val host = parseUrl(pageUrl)?.first ?: return emptyList()
             val exceptions = HashSet<String>()
-            for (rule in cosmetics) {
+            for (rule in candidates(host)) {
                 if (rule.exception && matchesSite(host, rule.includes, rule.excludes)) {
                     exceptions.add(rule.selector)
                 }
             }
+            return exceptions
+        }
+
+        fun selectors(pageUrl: String?): List<String> {
+            val host = parseUrl(pageUrl)?.first ?: return emptyList()
+            val exceptions = cosmeticExceptions(pageUrl)
             val output = LinkedHashSet<String>()
-            for (rule in cosmetics) {
+            for (rule in candidates(host)) {
                 if (!rule.exception && rule.selector !in exceptions &&
                     matchesSite(host, rule.includes, rule.excludes)) {
                     output.add(rule.selector)
@@ -102,7 +129,7 @@ internal object BrowserAbpRules {
 
     fun compile(text: String): ParseResult {
         if (text.toByteArray(Charsets.UTF_8).size > MAX_BYTES) {
-            return ParseResult(empty(), "订阅文件超过 4 MiB 上限")
+            return ParseResult(empty(), "订阅文件超过 32 MiB 上限")
         }
         val index = HashMap<String, MutableList<NetworkRule>>()
         val css = ArrayList<CosmeticRule>()
@@ -113,7 +140,7 @@ internal object BrowserAbpRules {
 
         for (raw in text.lineSequence()) {
             lines++
-            if (lines > MAX_LINES) return ParseResult(empty(), "订阅超过 20 万行上限")
+            if (lines > MAX_LINES) return ParseResult(empty(), "订阅超过 60 万行上限")
             val line = raw.trim().removePrefix("\uFEFF")
             if (line.isEmpty() || line.startsWith('!') || line.startsWith('[')) continue
             if (line.length > MAX_RULE_LENGTH) { skipped++; continue }
@@ -126,7 +153,10 @@ internal object BrowserAbpRules {
                 else -> null
             }
             if ("#@#" in line || "##" in line) {
-                if (cosmetic != null && css.size < MAX_COSMETIC) {
+                if (cosmetic != null) {
+                    if (css.size >= MAX_COSMETIC) {
+                        return ParseResult(empty(), "订阅元素规则超过 5 万条预算")
+                    }
                     css.add(cosmetic)
                     supported++
                 } else skipped++
@@ -137,7 +167,7 @@ internal object BrowserAbpRules {
                 skipped++
             } else {
                 if (networkCount >= MAX_RULES) {
-                    return ParseResult(empty(), "订阅网络规则超过 4 万条预算")
+                    return ParseResult(empty(), "订阅网络规则超过 20 万条预算")
                 }
                 index.getOrPut(network.host) { ArrayList() }.add(network)
                 networkCount++
