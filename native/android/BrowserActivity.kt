@@ -925,6 +925,10 @@ class BrowserActivity : Activity() {
                     showMessage("媒体下载任务正在更新，请稍后重试")
                     return
                 }
+                MediaOfflineDownloads.AddResult.THROTTLED -> {
+                    showMessage("短时间保存请求过多，请稍后再保存")
+                    return
+                }
             }
             openMediaPlayer(candidate, title, true,
                 result == MediaOfflineDownloads.AddResult.ALREADY_COMPLETE)
