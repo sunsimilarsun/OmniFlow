@@ -21,6 +21,21 @@ before_enqueue=store[store.index("fun enqueue(context: Context, url: String"):st
 assert before_enqueue.index("when (reuseMode(context, url))") < before_enqueue.index("DownloadService.sendAddDownload(")
 assert before_enqueue.count("DownloadService.sendAddDownload(")==1
 assert "rememberHeaders(context, url, safeHeaders, kind)" in before_enqueue
+assert "pendingSaves.claim(id, SystemClock.elapsedRealtime())" in before_enqueue
+assert "pendingSaves.release(id)" in before_enqueue
+assert "@Synchronized" in store
+assert "MediaOfflineDownloads.ReuseMode.IN_PROGRESS," in browser
+assert '"已找到之前的下载任务，未再次下载"' in browser
+pending = (src / "MediaPendingSaveGuard.kt").read_text()
+assert "MAX" not in pending or "maxPending" in pending
+assert "recent.entries.removeAll" in pending
+assert "fun claim(id: String, nowMs: Long): Boolean" in pending
+assert "fun release(id: String)" in pending
+assert (root/"android/app/src/test/kotlin/dev/omniflow/omniflow/MediaPendingSaveGuardTest.kt").exists()
+for bootstrap in ("bootstrap.sh", "bootstrap.ps1"):
+    assert "MediaPendingSaveGuard.kt" in (root/"scripts"/bootstrap).read_text()
+    assert "MediaPendingSaveGuardTest.kt" in (root/"scripts"/bootstrap).read_text()
+
 for token in (
     'MediaOfflineDownloads.reuseMode(this, candidate.url)',
     'MediaOfflineDownloads.ReuseMode.COMPLETED',
