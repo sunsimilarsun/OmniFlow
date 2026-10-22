@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, refactor/native-router-host-p0, perf/native-router-startup-p05, perf/router-first-frame-p06, refactor/one-router-ui-p07, feat/native-browser-b1, feat/native-browser-b2-ad-reader, feat/media-download-integration-b40b]
+    branches: [main, refactor/native-router-host-p0, perf/native-router-startup-p05, perf/router-first-frame-p06, refactor/one-router-ui-p07, feat/native-browser-b1, feat/native-browser-b2-ad-reader, feat/media-download-integration-b40b, feat/media-download-controls-b41]
   workflow_dispatch:
 permissions:
   contents: write
@@ -47,6 +47,8 @@ jobs:
         run: python3 tools/verify_media_b40b.py
       - name: Verify B4.1 download controls and notification progress
         run: python3 tools/verify_media_b41.py
+      - name: Verify M0 strict offline cache playback
+        run: python3 tools/verify_media_m01_offline.py
       - name: Verify document-task manifest patch tests
         run: python3 -m unittest discover -s tools -p test_browser_manifest_patch.py -v
       - name: Verify B2 ads and reader scripts with real JS engine
