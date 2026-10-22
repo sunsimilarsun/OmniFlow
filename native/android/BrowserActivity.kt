@@ -823,10 +823,27 @@ class BrowserActivity : Activity() {
         val existing = runCatching {
             MediaOfflineDownloads.reuseMode(this, candidate.url)
         }.getOrNull()
-        if (existing == MediaOfflineDownloads.ReuseMode.COMPLETED) {
-            openMediaPlayer(candidate, pageTitle, true, true)
-            Toast.makeText(this, "从已保存媒体离线播放", Toast.LENGTH_SHORT).show()
-            return
+        when (existing) {
+            MediaOfflineDownloads.ReuseMode.COMPLETED -> {
+                openMediaPlayer(candidate, pageTitle, true, true)
+                Toast.makeText(this, "从已保存媒体离线播放", Toast.LENGTH_SHORT).show()
+                return
+            }
+            MediaOfflineDownloads.ReuseMode.IN_PROGRESS,
+            MediaOfflineDownloads.ReuseMode.PAUSED,
+            MediaOfflineDownloads.ReuseMode.FAILED -> {
+                // Existing task is already persisted; reopening it is not a
+                // new save request and must not need another confirmation.
+                openMediaPlayer(candidate, pageTitle, true, false)
+                Toast.makeText(this, "已找到之前的下载任务，未再次下载",
+                    Toast.LENGTH_SHORT).show()
+                return
+            }
+            MediaOfflineDownloads.ReuseMode.BUSY -> {
+                showMessage("已有媒体任务正在更新，请从下载管理查看状态")
+                return
+            }
+            else -> Unit
         }
         // Signed media URL query parameters rotate frequently. The same
         // origin/path is only a hint, never proof of the same video. Surface
