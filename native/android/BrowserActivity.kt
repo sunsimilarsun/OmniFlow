@@ -752,6 +752,16 @@ class BrowserActivity : Activity() {
     }
 
     private fun confirmMediaSave(candidate: MediaSniffer.Candidate, pageTitle: String) {
+        // An already completed identical URL is a playback action, not a new
+        // download. It must not require download-notification permission.
+        val existing = runCatching {
+            MediaOfflineDownloads.reuseMode(this, candidate.url)
+        }.getOrNull()
+        if (existing == MediaOfflineDownloads.ReuseMode.COMPLETED) {
+            openMediaPlayer(candidate, pageTitle, true, true)
+            Toast.makeText(this, "从已保存媒体离线播放", Toast.LENGTH_SHORT).show()
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("保存并播放媒体？")
             .setMessage("这是用户主动发起的永久保存任务，不同于临时播放缓存。" +
@@ -784,29 +794,65 @@ class BrowserActivity : Activity() {
 
     private fun enqueueAndPlayMedia(candidate: MediaSniffer.Candidate, title: String) {
         try {
-            MediaOfflineDownloads.enqueue(
+            val result = MediaOfflineDownloads.enqueue(
                 this, candidate.url, candidate.kind, candidate.safeHeaders
             )
-            openMediaPlayer(candidate, title, true)
-            Toast.makeText(this, "已提交媒体保存任务", Toast.LENGTH_SHORT).show()
+            when (result) {
+                MediaOfflineDownloads.AddResult.STARTED ->
+                    Toast.makeText(this, "已提交媒体保存任务", Toast.LENGTH_SHORT).show()
+                MediaOfflineDownloads.AddResult.ALREADY_COMPLETE ->
+                    Toast.makeText(this, "检测到已完成的下载，直接离线播放", Toast.LENGTH_SHORT).show()
+                MediaOfflineDownloads.AddResult.ALREADY_DOWNLOADING ->
+                    Toast.makeText(this, "继续复用已有下载任务", Toast.LENGTH_SHORT).show()
+                MediaOfflineDownloads.AddResult.PAUSED ->
+                    Toast.makeText(this, "已有暂停任务，可在播放器中继续下载", Toast.LENGTH_SHORT).show()
+                MediaOfflineDownloads.AddResult.FAILED ->
+                    Toast.makeText(this, "已有失败任务，可在播放器中重试", Toast.LENGTH_SHORT).show()
+                MediaOfflineDownloads.AddResult.BUSY -> {
+                    showMessage("媒体下载任务正在更新，请稍后重试")
+                    return
+                }
+            }
+            openMediaPlayer(candidate, title, true,
+                result == MediaOfflineDownloads.AddResult.ALREADY_COMPLETE)
         } catch (error: Exception) {
             showMessage("无法保存媒体：" + (error.message ?: "未知错误"))
         }
     }
 
     private fun openMediaPlayer(
-        candidate: MediaSniffer.Candidate, pageTitle: String, useOffline: Boolean = false
+        candidate: MediaSniffer.Candidate, pageTitle: String,
+        useOffline: Boolean = false, cacheOnly: Boolean = false
     ) {
         if (MediaSniffer.safeHttpUrl(candidate.url) == null) {
             showMessage("拒绝非 HTTP/HTTPS 媒体链接")
             return
+        }
+        // Ordinary "独立播放" must also reuse a saved copy of the exact
+        // same media URL. This lookup is only on explicit playback selection,
+        // never on Router cold start or passive browser navigation.
+        val reusable = if (useOffline) null else runCatching {
+            MediaOfflineDownloads.reuseMode(this, candidate.url)
+        }.getOrNull()
+        val matchedDownload = reusable != null &&
+            reusable != MediaOfflineDownloads.ReuseMode.NONE &&
+            reusable != MediaOfflineDownloads.ReuseMode.BUSY
+        val useSavedCache = useOffline || matchedDownload
+        val playCacheOnly = cacheOnly ||
+            reusable == MediaOfflineDownloads.ReuseMode.COMPLETED
+        if (matchedDownload && !useOffline) {
+            Toast.makeText(this,
+                if (playCacheOnly) "已命中下载库，离线播放"
+                else "已命中下载任务，复用已保存片段",
+                Toast.LENGTH_SHORT).show()
         }
         lastMediaFailure = ""
         startActivityForResult(Intent(this, MediaPlayerActivity::class.java).apply {
             putExtra(MediaPlayerActivity.EXTRA_URL, candidate.url)
             putExtra(MediaPlayerActivity.EXTRA_KIND, candidate.kind)
             putExtra(MediaPlayerActivity.EXTRA_TITLE, pageTitle.take(120))
-            putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, useOffline)
+            putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, useSavedCache)
+            putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY, playCacheOnly)
             candidate.safeHeaders["Referer"]?.let {
                 putExtra(MediaPlayerActivity.EXTRA_REFERER, it)
             }
