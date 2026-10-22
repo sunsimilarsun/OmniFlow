@@ -28,6 +28,9 @@ cp "$root/native/android/MediaPlaybackCache.kt" "$kotlin_dir/MediaPlaybackCache.
 cp "$root/native/android/MediaOfflineDownloads.kt" "$kotlin_dir/MediaOfflineDownloads.kt"
 cp "$root/native/android/MediaDownloadPresentation.kt" "$kotlin_dir/MediaDownloadPresentation.kt"
 cp "$root/native/android/MediaOfflinePolicy.kt" "$kotlin_dir/MediaOfflinePolicy.kt"
+cp "$root/native/android/MediaStoragePolicy.kt" "$kotlin_dir/MediaStoragePolicy.kt"
+cp "$root/native/android/MediaHlsScope.kt" "$kotlin_dir/MediaHlsScope.kt"
+cp "$root/native/android/MediaNetworkStats.kt" "$kotlin_dir/MediaNetworkStats.kt"
 cp "$root/native/android/MediaDownloadService.kt" "$kotlin_dir/MediaDownloadService.kt"
 cp "$root/native/android/MediaDownloadsActivity.kt" "$kotlin_dir/MediaDownloadsActivity.kt"
 cp "$root/native/android/BrowserAdBlockPolicy.kt" "$kotlin_dir/BrowserAdBlockPolicy.kt"
@@ -46,6 +49,9 @@ cp "$root/native/android/test/MediaPlaybackCacheTest.kt" "$test_dir/MediaPlaybac
 cp "$root/native/android/test/MediaOfflineDownloadsTest.kt" "$test_dir/MediaOfflineDownloadsTest.kt"
 cp "$root/native/android/test/MediaDownloadPresentationTest.kt" "$test_dir/MediaDownloadPresentationTest.kt"
 cp "$root/native/android/test/MediaOfflinePolicyTest.kt" "$test_dir/MediaOfflinePolicyTest.kt"
+cp "$root/native/android/test/MediaStoragePolicyTest.kt" "$test_dir/MediaStoragePolicyTest.kt"
+cp "$root/native/android/test/MediaHlsScopeTest.kt" "$test_dir/MediaHlsScopeTest.kt"
+cp "$root/native/android/test/MediaNetworkStatsTest.kt" "$test_dir/MediaNetworkStatsTest.kt"
 # The generated Flutter Android host does not track the test dependency in Git.
 # Keep the unit test dependency idempotent after flutter create/bootstrap.
 build_gradle="$root/android/app/build.gradle.kts"
