@@ -30,5 +30,22 @@ class MediaHlsScopeTest {
         val allowed = MediaHlsScope.scopeForManifest("https://cdn.example.org/a/b/master.m3u8")!!
         assertFalse(MediaHlsScope.matches(allowed,
             "https://cdn.example.org/a/b/%2fother/seg.ts"))
+        // Terminal dot-segments are not caught by /../ or /./ substring checks.
+        // They must never inherit the playlist's scoped request headers.
+        assertFalse(MediaHlsScope.matches(allowed,
+            "https://cdn.example.org/a/b/.."))
+        assertFalse(MediaHlsScope.matches(allowed,
+            "https://cdn.example.org/a/b/."))
+        assertFalse(MediaHlsScope.matches(allowed,
+            "https://cdn.example.org/a/b/sub/.."))
+        assertFalse(MediaHlsScope.matches(allowed,
+            "https://cdn.example.org/a/b/sub/."))
+        assertNull(MediaHlsScope.scopeForManifest(
+            "https://cdn.example.org/a/b/.."))
+        assertNull(MediaHlsScope.scopeForManifest(
+            "https://cdn.example.org/a/b/."))
+        // Ordinary children and nested playlists stay accessible.
+        assertTrue(MediaHlsScope.matches(allowed,
+            "https://cdn.example.org/a/b/sub/chunk01.ts"))
     }
 }
