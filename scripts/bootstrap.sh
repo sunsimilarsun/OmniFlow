@@ -26,6 +26,7 @@ cp "$root/native/android/MediaProbeVerifier.kt" "$kotlin_dir/MediaProbeVerifier.
 cp "$root/native/android/MediaPlayerActivity.kt" "$kotlin_dir/MediaPlayerActivity.kt"
 cp "$root/native/android/MediaPlaybackCache.kt" "$kotlin_dir/MediaPlaybackCache.kt"
 cp "$root/native/android/MediaOfflineDownloads.kt" "$kotlin_dir/MediaOfflineDownloads.kt"
+cp "$root/native/android/MediaDownloadPresentation.kt" "$kotlin_dir/MediaDownloadPresentation.kt"
 cp "$root/native/android/MediaDownloadService.kt" "$kotlin_dir/MediaDownloadService.kt"
 cp "$root/native/android/MediaDownloadsActivity.kt" "$kotlin_dir/MediaDownloadsActivity.kt"
 cp "$root/native/android/BrowserAdBlockPolicy.kt" "$kotlin_dir/BrowserAdBlockPolicy.kt"
@@ -42,6 +43,7 @@ cp "$root/native/android/test/MediaRequestContextTest.kt" "$test_dir/MediaReques
 cp "$root/native/android/test/MediaProbePolicyTest.kt" "$test_dir/MediaProbePolicyTest.kt"
 cp "$root/native/android/test/MediaPlaybackCacheTest.kt" "$test_dir/MediaPlaybackCacheTest.kt"
 cp "$root/native/android/test/MediaOfflineDownloadsTest.kt" "$test_dir/MediaOfflineDownloadsTest.kt"
+cp "$root/native/android/test/MediaDownloadPresentationTest.kt" "$test_dir/MediaDownloadPresentationTest.kt"
 # The generated Flutter Android host does not track the test dependency in Git.
 # Keep the unit test dependency idempotent after flutter create/bootstrap.
 build_gradle="$root/android/app/build.gradle.kts"

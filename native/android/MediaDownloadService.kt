@@ -3,6 +3,8 @@ package dev.omniflow.omniflow
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
 import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -47,17 +49,41 @@ class MediaDownloadService : DownloadService(
         val active = downloads.count {
             it.state == Download.STATE_DOWNLOADING || it.state == Download.STATE_QUEUED
         }
-        val message = if (notMetRequirements != 0) "网络条件不足，任务等待恢复"
-            else "进行中 $active 项 · 可返回 OmniFlow 管理下载"
+        val single = downloads.singleOrNull()
+        val percent = single?.let { MediaDownloadPresentation.percentLabel(it.percentDownloaded) }
+        val saved = single?.let { MediaDownloadPresentation.humanBytes(it.bytesDownloaded) }
+        val message = when {
+            notMetRequirements != 0 -> "网络条件不足，任务等待恢复"
+            single != null -> buildString {
+                append(MediaDownloadPresentation.stateLabel(single.state))
+                if (percent != null) append(" · ").append(percent)
+                if (saved != null) append(" · ").append(saved)
+            }
+            else -> "进行中 $active 项 · 打开下载管理查看详情"
+        }
+        val openDownloads = Intent(this, MediaDownloadsActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pending = PendingIntent.getActivity(
+            this, NOTIFICATION_ID, openDownloads,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+        )
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             Notification.Builder(this, CHANNEL_ID)
         else Notification.Builder(this)
-        return builder
+        builder
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("OmniFlow 媒体下载")
             .setContentText(message)
+            .setContentIntent(pending)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .build()
+        if (single != null && percent != null) {
+            builder.setProgress(100, single.percentDownloaded.toInt().coerceIn(0, 100), false)
+        } else if (active > 0) {
+            builder.setProgress(0, 0, true)
+        }
+        return builder.build()
     }
 }

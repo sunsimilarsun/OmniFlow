@@ -182,12 +182,35 @@ object MediaOfflineDownloads {
         headerPrefs(context).edit().remove(id).apply()
     }
 
+    /**
+     * Live task state: active jobs from DownloadManager first, persisted index
+     * for paused/completed jobs. Read only while a download UI is visible;
+     * never from Router cold startup.
+     */
+    fun status(context: Context, url: String): Download? {
+        val safe = MediaSniffer.safeHttpUrl(url) ?: return null
+        val id = stableId(safe)
+        val active = getManager(context)
+        return active.currentDownloads.firstOrNull { it.request.id == id }
+            ?: active.downloadIndex.getDownload(id)
+    }
+
     fun all(context: Context): List<Download> {
-        val cursor = getManager(context).downloadIndex.getDownloads()
-        return cursor.use {
-            val found = ArrayList<Download>()
-            while (it.moveToNext() && found.size < 100) found.add(it.download)
-            found.sortedByDescending { download -> download.updateTimeMs }
+        val currentManager = getManager(context)
+        val inProgress = currentManager.currentDownloads.associateBy { it.request.id }
+        val merged = LinkedHashMap<String, Download>()
+        val cursor = currentManager.downloadIndex.getDownloads()
+        cursor.use {
+            while (it.moveToNext() && merged.size < 100) {
+                val indexed = it.download
+                merged[indexed.request.id] = inProgress[indexed.request.id] ?: indexed
+            }
         }
+        // Newly enqueued active tasks may not yet be present in the index.
+        for ((id, item) in inProgress) {
+            if (merged.size >= 100) break
+            merged.putIfAbsent(id, item)
+        }
+        return merged.values.sortedByDescending { it.updateTimeMs }
     }
 }
