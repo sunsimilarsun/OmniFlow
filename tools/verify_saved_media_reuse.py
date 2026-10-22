@@ -38,6 +38,11 @@ assert "fun sameLocationDifferentQuery(current: String, saved: String)" in match
 assert "first.origin == second.origin" in match and "first.path == second.path" in match
 assert "first.query != second.query" in match
 assert "仅同域名、同路径而签名参数不同" in browser
+assert 'if (matches.isNotEmpty()) {' in browser
+assert 'confirmNewMediaSave(candidate, pageTitle)' in browser
+assert '"可能已保存过此视频"' in browser
+assert '"仍要保存新链接"' in browser
+assert '"查看已存版本"' in browser
 assert "MediaOfflineDownloads.suggestCompletedByLocation(" in browser
 assert "MediaSavedCandidateMatch.sameLocationDifferentQuery(safe, existingUrl)" in store
 assert "it.state == Download.STATE_COMPLETED" in store
