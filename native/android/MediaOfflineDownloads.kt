@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.io.File
 import android.os.StatFs
+import android.os.SystemClock
 import java.util.concurrent.Executor
 
 /**
@@ -37,6 +38,7 @@ object MediaOfflineDownloads {
     private const val HEADER_PREFS = "omniflow_offline_request_context"
     @Volatile private var cache: SimpleCache? = null
     @Volatile private var manager: DownloadManager? = null
+    private val pendingSaves = MediaPendingSaveGuard()
 
     fun stableId(url: String): String = MediaPlaybackCache.anonymousKey(url)
 
@@ -247,6 +249,7 @@ object MediaOfflineDownloads {
     }
 
     /** Only invoke after foreground user confirmation and notification permission. */
+    @Synchronized
     fun enqueue(context: Context, url: String, kind: String,
                 safeHeaders: Map<String, String> = emptyMap()): AddResult {
         // Media3's AddDownload on an existing completed request can cause a
@@ -259,11 +262,22 @@ object MediaOfflineDownloads {
             ReuseMode.BUSY -> return AddResult.BUSY
             ReuseMode.NONE -> Unit
         }
-        requireSpace(context)
-        rememberHeaders(context, url, safeHeaders, kind)
-        DownloadService.sendAddDownload(
-            context, MediaDownloadService::class.java, request(url, kind), true
-        )
+        val id = request(url, kind).id
+        // A rapid double-tap may precede DownloadManager/index updates. Do not
+        // send duplicate intents for the same request in this short window.
+        if (!pendingSaves.claim(id, SystemClock.elapsedRealtime())) {
+            return AddResult.ALREADY_DOWNLOADING
+        }
+        try {
+            requireSpace(context)
+            rememberHeaders(context, url, safeHeaders, kind)
+            DownloadService.sendAddDownload(
+                context, MediaDownloadService::class.java, request(url, kind), true
+            )
+        } catch (error: Exception) {
+            pendingSaves.release(id)
+            throw error
+        }
         return AddResult.STARTED
     }
 
