@@ -675,7 +675,7 @@ class BrowserActivity : Activity() {
                 AlertDialog.Builder(this)
                     .setTitle(chosen.kind + " · " + (Uri.parse(chosen.url).host ?: "媒体"))
                     .setItems(arrayOf("独立播放", "保存并播放",
-                        "复制资源链接", "查看已保存媒体")) { _, which ->
+                        "复制资源链接", "查找旧签名的已存版本", "查看已保存媒体")) { _, which ->
                         when (which) {
                             0 -> openMediaPlayer(chosen, tab.title)
                             1 -> confirmMediaSave(chosen, tab.title)
@@ -684,7 +684,8 @@ class BrowserActivity : Activity() {
                                 clipboard.setPrimaryClip(ClipData.newPlainText("OmniFlow 媒体", chosen.url))
                                 Toast.makeText(this, "媒体链接已复制", Toast.LENGTH_SHORT).show()
                             }
-                            3 -> startActivity(Intent(this, MediaDownloadsActivity::class.java))
+                            3 -> showLikelySavedMatches(chosen)
+                            4 -> startActivity(Intent(this, MediaDownloadsActivity::class.java))
                         }
                     }
                     .setNegativeButton("取消", null)
@@ -753,6 +754,67 @@ class BrowserActivity : Activity() {
                 ?.take(90).orEmpty()
             currentTab()?.let { showMediaList(it) }
         }
+    }
+
+    /**
+     * Same HTTPS origin/path with changed query may indicate a renewed signed
+     * URL, but may also represent a completely different media resource.
+     * Explicit selection is mandatory; the OLD completed record is played
+     * cache-only without any new download or network fallback.
+     */
+    private fun showLikelySavedMatches(candidate: MediaSniffer.Candidate) {
+        val matches = try {
+            MediaOfflineDownloads.suggestCompletedByLocation(
+                this, candidate.url, candidate.kind)
+        } catch (error: Exception) {
+            showMessage("无法查询已保存媒体：" + (error.message ?: "未知错误"))
+            return
+        }
+        if (matches.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("没有找到同位置的已保存版本")
+                .setMessage("媒体地址可能更换了域名或文件路径。可在完整下载列表中手动选择之前保存的资源。")
+                .setPositiveButton("下载管理") { _, _ ->
+                    startActivity(Intent(this, MediaDownloadsActivity::class.java))
+                }
+                .setNegativeButton("关闭", null).show()
+            return
+        }
+        val header = TextView(this).apply {
+            text = "仅同域名、同路径而签名参数不同，并不能证明是同一个视频。请选择要离线打开的旧版本。"
+            textSize = 13f
+            setPadding(dp(18), dp(12), dp(18), dp(10))
+            setTextColor(Color.rgb(40, 60, 61))
+        }
+        val choices = matches.map { item ->
+            "已保存 · " + MediaDownloadPresentation.humanBytes(item.bytesDownloaded) +
+                " · " + java.text.DateFormat.getDateTimeInstance().format(
+                    java.util.Date(item.updateTimeMs))
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("可能匹配的离线版本")
+            .setCustomTitle(header)
+            .setItems(choices) { _, index ->
+                val saved = matches[index]
+                AlertDialog.Builder(this)
+                    .setTitle("打开这个已保存版本？")
+                    .setMessage("两条链接的位置相同，但签名不同，媒体内容可能不同。只播放已存储的旧版本，不会下载当前页面的新链接。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("离线播放旧版本") { _, _ ->
+                        startActivityForResult(Intent(this, MediaPlayerActivity::class.java).apply {
+                            putExtra(MediaPlayerActivity.EXTRA_URL, saved.request.uri.toString())
+                            putExtra(MediaPlayerActivity.EXTRA_KIND,
+                                saved.request.data.toString(Charsets.UTF_8).ifBlank {
+                                    MediaSniffer.detectKind(saved.request.uri.toString()).orEmpty()
+                                })
+                            putExtra(MediaPlayerActivity.EXTRA_TITLE, "已保存的旧版媒体")
+                            putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, true)
+                            putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY, true)
+                        }, MEDIA_PLAYER_REQUEST)
+                    }.show()
+            }
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
     private fun confirmMediaSave(candidate: MediaSniffer.Candidate, pageTitle: String) {
