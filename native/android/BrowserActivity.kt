@@ -828,6 +828,36 @@ class BrowserActivity : Activity() {
             Toast.makeText(this, "从已保存媒体离线播放", Toast.LENGTH_SHORT).show()
             return
         }
+        // Signed media URL query parameters rotate frequently. The same
+        // origin/path is only a hint, never proof of the same video. Surface
+        // the saved version before another potentially large download.
+        if (existing == MediaOfflineDownloads.ReuseMode.NONE) {
+            val matches = runCatching {
+                MediaOfflineDownloads.suggestCompletedByLocation(
+                    this, candidate.url, candidate.kind)
+            }.getOrDefault(emptyList())
+            if (matches.isNotEmpty()) {
+                AlertDialog.Builder(this)
+                    .setTitle("可能已保存过此视频")
+                    .setMessage("检测到同网站、同路径的已完成下载，但链接签名不同。" +
+                        "它可能是同一个视频，也可能不是。可先播放旧版本，无需重新下载；" +
+                        "或者明确选择下载当前新链接。")
+                    .setNegativeButton("取消", null)
+                    .setNeutralButton("查看已存版本") { _, _ ->
+                        showLikelySavedMatches(candidate)
+                    }
+                    .setPositiveButton("仍要保存新链接") { _, _ ->
+                        confirmNewMediaSave(candidate, pageTitle)
+                    }.show()
+                return
+            }
+        }
+        confirmNewMediaSave(candidate, pageTitle)
+    }
+
+    private fun confirmNewMediaSave(
+        candidate: MediaSniffer.Candidate, pageTitle: String
+    ) {
         AlertDialog.Builder(this)
             .setTitle("保存并播放媒体？")
             .setMessage("这是用户主动发起的永久保存任务，不同于临时播放缓存。" +
