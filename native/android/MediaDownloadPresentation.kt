@@ -1,11 +1,14 @@
 package dev.omniflow.omniflow
 
 import androidx.media3.exoplayer.offline.Download
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import java.util.Locale
 
 /** Shared display rules for the player, download list and foreground notification.
  * Percentage comes ONLY from Media3 Download, never from Player.bufferedPercentage.
  */
+@OptIn(UnstableApi::class)
 object MediaDownloadPresentation {
     fun humanBytes(bytes: Long): String {
         val value = bytes.coerceAtLeast(0L).toDouble()
