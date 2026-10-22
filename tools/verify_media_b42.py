@@ -34,6 +34,8 @@ assert "stopReason" in ui and "MediaStoragePolicy.label" in ui
 assert "fun matches(scope: Scope, url: String)" in hls
 assert 'uri.scheme.equals("https"' in hls
 assert "scope.directory" in hls
+assert 'uri.rawPath.orEmpty().endsWith("/..")' in hls
+assert 'uri.rawPath.orEmpty().endsWith("/.")' in hls
 assert "AtomicLong()" in net and "URI" in net
 assert "DEFAULT_MAX_BYTES" in policy and "MIN_FREE_BYTES" in policy
 assert "LOW_SPACE" in policy and "LIBRARY_LIMIT" in policy
