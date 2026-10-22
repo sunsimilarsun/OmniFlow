@@ -45,7 +45,7 @@ assert "putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY, true)" in browser
 assert "查找旧签名的已存版本" in browser
 assert (root/"android/app/src/test/kotlin/dev/omniflow/omniflow/MediaSavedCandidateMatchTest.kt").exists()
 assert '"查看已保存媒体"' in browser
-assert "3 -> startActivity(Intent(this, MediaDownloadsActivity::class.java))" in browser
+assert "4 -> startActivity(Intent(this, MediaDownloadsActivity::class.java))" in browser
 assert "MediaOfflineDownloads.mediaSourceFactory(applicationContext, cacheOnly)" in player
 assert "cacheSource.setUpstreamDataSourceFactory(null)" in store
 assert "MediaOfflineDownloads" not in router
