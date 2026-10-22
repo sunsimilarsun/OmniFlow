@@ -10,3 +10,14 @@ build/
 android/local.properties
 android/.gradle/
 *.iml
+
+# Generated Python and Flutter/Android host output
+__pycache__/
+*.py[cod]
+/android/
+.metadata
+coverage/
+.DS_Store
+
+# Local diagnostics (results should be attached to test reports)
+measurements/
