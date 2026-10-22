@@ -34,3 +34,12 @@ No automatic Preview Release or Actions APK artifact on ordinary pushes/PR build
 ## Dependency cleanup after successful validation
 
 When this integration PR is finally validated and merged into main, mark the three source Draft PRs (#26/#27/#28) as superseded by the integration merge; do not merge the same stacked commits separately, and do not delete their history. Reassess #30 mainline-cleanup PR against the integrated code before merging it.
+
+## 2026-10-23 additional P0 source hardening (not full Android acceptance)
+
+- `MediaHlsScope.httpsUri()` now rejects terminal `/..` and `/.` path segments, in addition to embedded or percent-encoded traversal aliases. Guarded by new Kotlin JVM cases and `tools/verify_media_b42.py`. A normalized segment URL must not escape a playlist's same-directory header context.
+- `MediaPendingSaveGuard` now preserves live 30-second admission records under the 64-token limit; it no longer evicts the oldest live record when overloaded. Invalid TTL or capacity parameters fail immediately.
+- Admission is explicitly `ACCEPTED`, `DUPLICATE`, or `SATURATED`. The download controller reuses existing pending tasks only for `DUPLICATE`; when saturated it returns `AddResult.THROTTLED` and the browser explains the temporary limit **without claiming a new download was started or opening a non-existent saved task**. Tests and static guard updated.
+- The two pure Kotlin helpers were also compiled using a portable command-line Kotlin/JVM smoke test with valid/suspicious HLS paths, duplicate claims, queue saturation, and expiry; the smoke test **passed**. This is **not** equivalent to executing Android Gradle JUnit/Flutter tests or a device build; those gates above remain outstanding.
+
+No disk cache, DownloadIndex schema, stored URL identity, app package ID or Router cold-start loading was changed by these fixes.
