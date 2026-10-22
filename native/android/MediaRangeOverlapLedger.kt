@@ -66,5 +66,8 @@ object MediaRangeOverlapLedger {
         while (spans.size > MAX_INTERVALS_PER_ROLE) spans.removeAt(0)
     }
 
+    /** Reset only anonymous volatile diagnostics; never touch media cache files. */
+    @Synchronized fun reset() { histories.clear() }
+
     @Synchronized fun retainedResourceCount(): Int = histories.size
 }
