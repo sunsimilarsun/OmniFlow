@@ -18,7 +18,9 @@ for feature in ("MAX_PARALLEL", "NoOpCacheEvictor()",
                 "fun setMaxLibraryBytes(context: Context, bytes: Long)",
                 "fun freeBytes(context: Context)", "MediaStoragePolicy.stopReason(",
                 "MediaHlsScope.scopeForManifest(safe)",
-                "MediaHlsScope.matches(scope, url)",
+                "hlsScopeIndex(context).headersFor(url)",
+                "hlsHeaderIndex = null",
+                "MediaHlsHeaderIndex.Entry(scope, decodeHeaders(probeUrl, obj))",
                 "candidates.singleOrNull() ?: emptyMap()",
                 "MediaNetworkStats.Role.DOWNLOAD", "MediaNetworkStats.Role.PLAYER",
                 "setCacheWriteDataSinkFactory(null)", "cacheSource.setUpstreamDataSourceFactory(null)"):
@@ -34,6 +36,12 @@ assert "stopReason" in ui and "MediaStoragePolicy.label" in ui
 assert "fun matches(scope: Scope, url: String)" in hls
 assert 'uri.scheme.equals("https"' in hls
 assert "scope.directory" in hls
+assert "fun locationFor(url: String): Location?" in hls
+assert "MediaHlsScope.locationFor(url)" in (root/"native/android/MediaHlsHeaderIndex.kt").read_text()
+assert "synchronized(this)" in store
+assert "MediaHlsHeaderIndex.kt" in (root/"scripts/bootstrap.sh").read_text()
+assert "MediaHlsHeaderIndexTest.kt" in (root/"scripts/bootstrap.ps1").read_text()
+assert (root/"native/android/test/MediaHlsHeaderIndexTest.kt").is_file()
 assert 'uri.rawPath.orEmpty().endsWith("/..")' in hls
 assert 'uri.rawPath.orEmpty().endsWith("/.")' in hls
 assert "AtomicLong()" in net and "URI" in net

@@ -19,11 +19,19 @@ object MediaHlsScope {
         return Scope(origin(uri), "$dir/")
     }
 
+    data class Location(val origin: String, val path: String)
+
+    /** Parse an HLS child URL only once for indexed directory resolution. */
+    fun locationFor(url: String): Location? {
+        val uri = httpsUri(url) ?: return null
+        return Location(origin(uri), uri.rawPath.orEmpty())
+    }
+
     fun matches(scope: Scope, url: String): Boolean {
-        val uri = httpsUri(url) ?: return false
-        return origin(uri) == scope.origin &&
-            uri.rawPath.orEmpty().startsWith(scope.directory) &&
-            uri.rawPath.orEmpty().length > scope.directory.length
+        val location = locationFor(url) ?: return false
+        return location.origin == scope.origin &&
+            location.path.startsWith(scope.directory) &&
+            location.path.length > scope.directory.length
     }
 
     private fun httpsUri(url: String): URI? = try {

@@ -43,3 +43,10 @@ When this integration PR is finally validated and merged into main, mark the thr
 - The two pure Kotlin helpers were also compiled using a portable command-line Kotlin/JVM smoke test with valid/suspicious HLS paths, duplicate claims, queue saturation, and expiry; the smoke test **passed**. This is **not** equivalent to executing Android Gradle JUnit/Flutter tests or a device build; those gates above remain outstanding.
 
 No disk cache, DownloadIndex schema, stored URL identity, app package ID or Router cold-start loading was changed by these fixes.
+
+## 2026-10-23 HLS segment header lookup hot-path optimization
+
+- A lazy immutable `MediaHlsHeaderIndex` now groups saved HLS origin/directory metadata and selects the longest matching directory after parsing the child URL once. The index is built on first explicit media request, never during Router cold start.
+- Persisted SharedPreferences values/JSON no longer need a full scan and parse for **every HLS segment**. The cached index is invalidated on successful `rememberHeaders` and explicit `remove`, without changing DownloadIndex, SimpleCache, saved downloads or URL identity.
+- Exact resource-specific headers still override directory scopes. Malformed or conflicting scopes fail closed. The HLS index only retains sanitized Referer/User-Agent; Cookie and Authorization cannot become inherited headers.
+- New Kotlin JUnit tests cover specificity, conflicting same-depth scopes, untrusted path traversal, origin isolation, disallowed header names and empty more-specific overrides. CI and Windows bootstrap now include the new helper/test. Full Gradle/Flutter compilation and real-device performance metrics remain **pending**.

@@ -42,6 +42,7 @@ Copy-Item (Join-Path $project 'native/android/MediaSavedCandidateMatch.kt') (Joi
 Copy-Item (Join-Path $project 'native/android/MediaPendingSaveGuard.kt') (Join-Path $kotlin 'MediaPendingSaveGuard.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaStoragePolicy.kt') (Join-Path $kotlin 'MediaStoragePolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaHlsScope.kt') (Join-Path $kotlin 'MediaHlsScope.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaHlsHeaderIndex.kt') (Join-Path $kotlin 'MediaHlsHeaderIndex.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaNetworkStats.kt') (Join-Path $kotlin 'MediaNetworkStats.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaRangeOverlapLedger.kt') (Join-Path $kotlin 'MediaRangeOverlapLedger.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaDownloadService.kt') (Join-Path $kotlin 'MediaDownloadService.kt') -Force
@@ -64,6 +65,7 @@ Copy-Item (Join-Path $project 'native/android/test/MediaDownloadPresentationTest
 Copy-Item (Join-Path $project 'native/android/test/MediaOfflinePolicyTest.kt') (Join-Path $testDir 'MediaOfflinePolicyTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaStoragePolicyTest.kt') (Join-Path $testDir 'MediaStoragePolicyTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaHlsScopeTest.kt') (Join-Path $testDir 'MediaHlsScopeTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaHlsHeaderIndexTest.kt') (Join-Path $testDir 'MediaHlsHeaderIndexTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaNetworkStatsTest.kt') (Join-Path $testDir 'MediaNetworkStatsTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaRangeOverlapLedgerTest.kt') (Join-Path $testDir 'MediaRangeOverlapLedgerTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaSavedReuseTest.kt') (Join-Path $testDir 'MediaSavedReuseTest.kt') -Force

@@ -38,6 +38,7 @@ object MediaOfflineDownloads {
     private const val HEADER_PREFS = "omniflow_offline_request_context"
     @Volatile private var cache: SimpleCache? = null
     @Volatile private var manager: DownloadManager? = null
+    @Volatile private var hlsHeaderIndex: MediaHlsHeaderIndex? = null
     private val pendingSaves = MediaPendingSaveGuard()
 
     fun stableId(url: String): String = MediaPlaybackCache.anonymousKey(url)
@@ -78,6 +79,7 @@ object MediaOfflineDownloads {
     private fun headerPrefs(context: Context) =
         context.applicationContext.getSharedPreferences(HEADER_PREFS, Context.MODE_PRIVATE)
 
+    @Synchronized
     fun rememberHeaders(context: Context, url: String,
                         headers: Map<String, String>, kind: String = "") {
         val safe = MediaSniffer.safeHttpUrl(url) ?: error("Invalid media URL")
@@ -94,6 +96,8 @@ object MediaOfflineDownloads {
             .putString(stableId(safe), objectData.toString()).commit()) {
             "Unable to store media request context"
         }
+        // A newly saved manifest may introduce a more specific HLS scope.
+        hlsHeaderIndex = null
     }
 
     private fun decodeHeaders(url: String, obj: JSONObject): Map<String, String> =
@@ -102,28 +106,42 @@ object MediaOfflineDownloads {
             "User-Agent" to obj.optString("User-Agent")
         ))
 
+    /**
+     * Rebuild HLS directory scopes only after an explicit metadata change.
+     * HLS playlists can request thousands of segments; the prior implementation
+     * scanned every saved record and parsed every JSON blob for each segment.
+     * No HLS index is initialized from Router startup.
+     */
+    private fun hlsScopeIndex(context: Context): MediaHlsHeaderIndex {
+        hlsHeaderIndex?.let { return it }
+        return synchronized(this) {
+            hlsHeaderIndex ?: run {
+                val entries = headerPrefs(context).all.values.asSequence()
+                    .filterIsInstance<String>()
+                    .mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
+                    .mapNotNull { obj ->
+                        val scope = MediaHlsScope.Scope(
+                            obj.optString("HlsOrigin"), obj.optString("HlsDirectory")
+                        )
+                        if (scope.origin.isBlank() || scope.directory.isBlank()) null
+                        else {
+                            val probeUrl = scope.origin.removeSuffix("/") +
+                                scope.directory + "__scope_check__.ts"
+                            MediaHlsHeaderIndex.Entry(scope, decodeHeaders(probeUrl, obj))
+                        }
+                    }.toList()
+                MediaHlsHeaderIndex(entries).also { hlsHeaderIndex = it }
+            }
+        }
+    }
+
     private fun headersFor(context: Context, url: String): Map<String, String> {
         val prefs = headerPrefs(context)
         prefs.getString(stableId(url), null)?.let { raw ->
+            // Exact request context wins over inherited HLS directory context.
             return try { decodeHeaders(url, JSONObject(raw)) } catch (_: Exception) { emptyMap() }
         }
-        // HLS child playlists/segments: only explicitly stored manifest scopes,
-        // same origin AND same manifest directory. No unrelated CDN or siblings.
-        val matches = prefs.all.values.asSequence().filterIsInstance<String>()
-            .mapNotNull { raw -> runCatching { JSONObject(raw) }.getOrNull() }
-            .mapNotNull { obj ->
-                val scope = MediaHlsScope.Scope(
-                    obj.optString("HlsOrigin"), obj.optString("HlsDirectory")
-                )
-                if (scope.origin.isBlank() || scope.directory.isBlank() ||
-                    !MediaHlsScope.matches(scope, url)) null
-                else scope.directory.length to decodeHeaders(url, obj)
-            }.toList()
-        if (matches.isEmpty()) return emptyMap()
-        val longest = matches.maxOf { it.first }
-        val candidates = matches.filter { it.first == longest }.map { it.second }.distinct()
-        // Ambiguous scoped headers fail closed, rather than choosing an unrelated page.
-        return candidates.singleOrNull() ?: emptyMap()
+        return hlsScopeIndex(context).headersFor(url)
     }
 
     /** The same per-resource resolver is used by downloads and offline playback.
@@ -302,10 +320,13 @@ object MediaOfflineDownloads {
             id, Download.STOP_REASON_NONE, true)
     }
 
+    @Synchronized
     fun remove(context: Context, id: String) {
         DownloadService.sendRemoveDownload(
             context, MediaDownloadService::class.java, id, false)
         headerPrefs(context).edit().remove(id).apply()
+        // Removed scoped credentials must not be inherited by later requests.
+        hlsHeaderIndex = null
     }
 
     /**
