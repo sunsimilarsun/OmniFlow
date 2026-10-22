@@ -305,6 +305,29 @@ object MediaOfflineDownloads {
             ?: active.downloadIndex.getDownload(id)
     }
 
+    /**
+     * Suggest completed saved requests whose public URL origin/path matches
+     * while query differs. Matches are NOT proof of content identity and must
+     * never trigger automatic cache reuse, DownloadRequest aliasing or transfer.
+     */
+    fun suggestCompletedByLocation(
+        context: Context, url: String, kind: String
+    ): List<Download> {
+        val safe = MediaSniffer.safeHttpUrl(url) ?: return emptyList()
+        return all(context).asSequence()
+            .filter { it.state == Download.STATE_COMPLETED }
+            .filter {
+                val existingUrl = it.request.uri.toString()
+                MediaSavedCandidateMatch.sameLocationDifferentQuery(safe, existingUrl)
+            }
+            .filter {
+                val savedKind = it.request.data.toString(Charsets.UTF_8)
+                    .ifBlank { MediaSniffer.detectKind(it.request.uri.toString()).orEmpty() }
+                savedKind.equals(kind, ignoreCase = true)
+            }
+            .take(6).toList()
+    }
+
     fun all(context: Context): List<Download> {
         val currentManager = getManager(context)
         val inProgress = currentManager.currentDownloads.associateBy { it.request.id }
