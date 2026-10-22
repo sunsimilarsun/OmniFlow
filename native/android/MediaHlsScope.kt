@@ -32,7 +32,12 @@ object MediaHlsScope {
             uri.host.isNullOrBlank() || uri.rawUserInfo != null ||
             uri.port !in -1..65535 || uri.rawFragment != null ||
             uri.rawPath.orEmpty().contains("/../") ||
-            uri.rawPath.orEmpty().contains("/./")) null else uri
+            uri.rawPath.orEmpty().contains("/./") ||
+            // Reject encoded dot/slash/backslash path aliases. Proxy/CDN
+            // canonicalization can otherwise escape a restricted directory.
+            uri.rawPath.orEmpty().lowercase(Locale.ROOT).let {
+                "%2e" in it || "%2f" in it || "%5c" in it || '\\' in it
+            }) null else uri
     } catch (_: Exception) { null }
 
     private fun origin(uri: URI): String {
