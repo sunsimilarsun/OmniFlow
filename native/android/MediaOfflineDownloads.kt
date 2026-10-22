@@ -62,7 +62,7 @@ object MediaOfflineDownloads {
         }
     }
 
-    enum class AddResult { STARTED, ALREADY_COMPLETE, ALREADY_DOWNLOADING, PAUSED, FAILED, BUSY }
+    enum class AddResult { STARTED, ALREADY_COMPLETE, ALREADY_DOWNLOADING, PAUSED, FAILED, BUSY, THROTTLED }
 
     /**
      * Persist only already-sanitized UA and HTTPS Origin Referer for an explicit
@@ -265,8 +265,10 @@ object MediaOfflineDownloads {
         val id = request(url, kind).id
         // A rapid double-tap may precede DownloadManager/index updates. Do not
         // send duplicate intents for the same request in this short window.
-        if (!pendingSaves.claim(id, SystemClock.elapsedRealtime())) {
-            return AddResult.ALREADY_DOWNLOADING
+        when (pendingSaves.admit(id, SystemClock.elapsedRealtime())) {
+            MediaPendingSaveGuard.Admission.ACCEPTED -> Unit
+            MediaPendingSaveGuard.Admission.DUPLICATE -> return AddResult.ALREADY_DOWNLOADING
+            MediaPendingSaveGuard.Admission.SATURATED -> return AddResult.THROTTLED
         }
         try {
             requireSpace(context)
