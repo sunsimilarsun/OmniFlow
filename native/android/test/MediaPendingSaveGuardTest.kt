@@ -35,6 +35,21 @@ class MediaPendingSaveGuardTest {
         assertFalse(guard.claim("id-2", 6))
     }
 
+    @Test fun distinguishDuplicateAdmissionFromResourceThrottle() {
+        val guard = MediaPendingSaveGuard(ttlMs = 100L, maxPending = 1)
+        assertEquals(MediaPendingSaveGuard.Admission.ACCEPTED,
+            guard.admit("existing", 100))
+        assertEquals(MediaPendingSaveGuard.Admission.DUPLICATE,
+            guard.admit("existing", 101))
+        assertEquals(MediaPendingSaveGuard.Admission.SATURATED,
+            guard.admit("new", 102))
+        guard.release("existing")
+        assertEquals(MediaPendingSaveGuard.Admission.ACCEPTED,
+            guard.admit("new", 103))
+        assertEquals(MediaPendingSaveGuard.Admission.DUPLICATE,
+            guard.admit("new", 104))
+    }
+
     @Test fun expiredTokensReleaseCapacityAndConstructorRequiresBounds() {
         val guard = MediaPendingSaveGuard(ttlMs = 10L, maxPending = 1)
         assertTrue(guard.claim("first", 10))
