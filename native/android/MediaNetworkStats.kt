@@ -1,11 +1,14 @@
 package dev.omniflow.omniflow
 
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import java.util.concurrent.atomic.AtomicLong
 
 /** Anonymous in-process diagnostics. No URLs, request headers or query strings recorded. */
+@OptIn(UnstableApi::class)
 object MediaNetworkStats {
     enum class Role { PLAYER, DOWNLOAD }
     private val playbackBytes = AtomicLong()
