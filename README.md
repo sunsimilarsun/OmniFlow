@@ -72,7 +72,7 @@ flutter build apk --debug
 
 - [当前路线图及验收门槛](docs/ROADMAP.md)
 - [产品与架构总体设计](docs/OMNIFLOW_MASTER_DESIGN_20261022.md) · [媒体交付规格与测试矩阵](docs/OMNIFLOW_MEDIA_DELIVERY_SPEC_20261022.md)
-- [B4.2a 存储保护/HLS](docs/MEDIA_B42_STORAGE_HLS.md) · [B4.2b 重复区间观测](docs/MEDIA_B42B_RANGE_OVERLAP.md)（相关文档随各开发 PR 合并后才出现在 `main`）
+- [B4.2a 存储保护/HLS（PR #26）](https://github.com/sunsimilarsun/OmniFlow/blob/feat/media-b42-storage-and-hls/docs/MEDIA_B42_STORAGE_HLS.md) · [B4.2b 重复区间观测（PR #27）](https://github.com/sunsimilarsun/OmniFlow/blob/feat/media-b42b-range-overlap/docs/MEDIA_B42B_RANGE_OVERLAP.md)
 - [历史 README 快照](docs/archive/README_PRE_B42_20261022.md) · [历史路线图快照](docs/archive/ROADMAP_PRE_B42_20261022.md)
 
 **开发原则：** 先修复已知可靠性问题，保持 Router 首帧轻量与现有用户数据，再逐步扩展媒体、站点规则和可审计的跨 App Action/AI。
