@@ -182,6 +182,19 @@ object MediaOfflineDownloads {
         headerPrefs(context).edit().remove(id).apply()
     }
 
+    /**
+     * Live task state: active jobs from DownloadManager first, persisted index
+     * for paused/completed jobs. Read only while a download UI is visible;
+     * never from Router cold startup.
+     */
+    fun status(context: Context, url: String): Download? {
+        val safe = MediaSniffer.safeHttpUrl(url) ?: return null
+        val id = stableId(safe)
+        val active = getManager(context)
+        return active.currentDownloads.firstOrNull { it.request.id == id }
+            ?: active.downloadIndex.getDownload(id)
+    }
+
     fun all(context: Context): List<Download> {
         val cursor = getManager(context).downloadIndex.getDownloads()
         return cursor.use {
