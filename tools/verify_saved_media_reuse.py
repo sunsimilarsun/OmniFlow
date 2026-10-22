@@ -31,6 +31,9 @@ assert "MAX" not in pending or "maxPending" in pending
 assert "recent.entries.removeAll" in pending
 assert "fun claim(id: String, nowMs: Long): Boolean" in pending
 assert "fun release(id: String)" in pending
+assert "if (recent.size >= maxPending) return false" in pending
+assert "require(maxPending > 0)" in pending
+assert "require(ttlMs > 0L)" in pending
 assert (root/"android/app/src/test/kotlin/dev/omniflow/omniflow/MediaPendingSaveGuardTest.kt").exists()
 for bootstrap in ("bootstrap.sh", "bootstrap.ps1"):
     assert "MediaPendingSaveGuard.kt" in (root/"scripts"/bootstrap).read_text()
