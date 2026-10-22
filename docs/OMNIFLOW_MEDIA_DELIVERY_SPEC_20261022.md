@@ -1,5 +1,8 @@
 # OmniFlow B4 媒体播放、下载、离线完整交付规格（2026-10-22）
 
+> **当前状态提示（2026-10-22 夜间审计）**：本文件属于交付规格，不表示所有条目已实现；B4.0b/B4.1/M0.1 已合入 main，B4.2 #26/#27 和重复下载修复 #28 仍待完整验收。版本事实请查 [README](../README.md) 和 [ROADMAP](ROADMAP.md)。
+
+
 状态：**技术与交互设计稿 v1.0，非已实现功能说明**。配套 [产品总设计](OMNIFLOW_MASTER_DESIGN_20261022.md)。前置开发候选：[PR #22 B4.0b](https://github.com/sunsimilarsun/OmniFlow/pull/22)、[PR #23 B4.1](https://github.com/sunsimilarsun/OmniFlow/pull/23)。任何“通过”的陈述须标明自动化还是实机。
 
 ## 1. 用户闭环与 5 种工作模式
