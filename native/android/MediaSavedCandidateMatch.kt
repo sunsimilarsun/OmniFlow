@@ -24,7 +24,8 @@ object MediaSavedCandidateMatch {
         val origin: String, val path: String, val query: String?
     )
 
-    private fun parse(url: String): SafeLocation? = try {
+    private fun parse(url: String): SafeLocation? {
+        return try {
         val uri = URI(url)
         val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
         if (scheme != "https" && scheme != "http") return null
@@ -46,7 +47,8 @@ object MediaSavedCandidateMatch {
         }
         val normalizedHost = if (host.contains(':')) "[$host]" else host
         SafeLocation("$scheme://$normalizedHost$normalizedPort", path, uri.rawQuery)
-    } catch (_: Exception) {
-        null
+        } catch (_: Exception) {
+            null
+        }
     }
 }
