@@ -1,3 +1,11 @@
+# 当前统一设计入口（2026-10-22）
+
+> **阅读最新产品规划请优先使用 [OmniFlow 产品与技术总体设计](docs/OMNIFLOW_MASTER_DESIGN_20261022.md) 和 [B4 媒体交付/验收规格](docs/OMNIFLOW_MEDIA_DELIVERY_SPEC_20261022.md)。**
+> 下方保留历史版本 README 和阶段记录，部分“开发中/未实现”结论对应旧时间点，不作为 2026-10-22 的最新状态。
+> 当前 main 已具备 B3.2b 嗅探与播放，用户已有真机成功案例；B4.0b [PR #22](https://github.com/sunsimilarsun/OmniFlow/pull/22)、B4.1 [PR #23](https://github.com/sunsimilarsun/OmniFlow/pull/23) **均未合并 main**，后台下载与断网播放尚须真机验收。
+
+---
+
 ## B3.0/B3.1 媒体嗅探 + 独立播放（开发候选）
 
 已新增每标签 HTTP(S) 媒体请求候选、用户主动触发的 HTML5 video/audio/source 扫描与资源面板，支持将 MP4/MP3/HLS/DASH 等候选交给独立的 Media3/ExoPlayer 播放器。仅为可编译验证的候选实现，**不提供下载缓存、边存边播、登录 Cookie 转发、blob/MSE 或 DRM 破解**，尚需 CI 与真机网页验收。详见 [B3 最小闭环](docs/MEDIA_B3_MINIMAL.md)。
