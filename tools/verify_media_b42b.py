@@ -11,7 +11,7 @@ store = (src / "MediaOfflineDownloads.kt").read_text()
 router = (src / "RouterEntryActivity.kt").read_text()
 
 for term in ("MAX_RESOURCES = 96", "MAX_INTERVALS_PER_ROLE = 48",
-             "opaqueResourceKey.length != 64", "synchronized", "insertCoalesced",
+             "opaqueResourceKey.length != 64", "@Synchronized", "insertCoalesced",
              "val other =", "retainedResourceCount()"):
     assert term in ledger, term
 assert "URI(" not in ledger and "Log." not in ledger
