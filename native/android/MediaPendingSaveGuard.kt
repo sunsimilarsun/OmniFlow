@@ -10,6 +10,11 @@ class MediaPendingSaveGuard(
     private val ttlMs: Long = 30_000L,
     private val maxPending: Int = 64
 ) {
+    init {
+        require(ttlMs > 0L) { "ttlMs must be positive" }
+        require(maxPending > 0) { "maxPending must be positive" }
+    }
+
     private val recent = LinkedHashMap<String, Long>()
 
     @Synchronized
@@ -19,10 +24,10 @@ class MediaPendingSaveGuard(
             nowMs < started || nowMs - started >= ttlMs
         }
         if (recent.containsKey(id)) return false
-        while (recent.size >= maxPending) {
-            val oldest = recent.keys.firstOrNull() ?: break
-            recent.remove(oldest)
-        }
+        // Do not evict a still-live token to accept another resource. That
+        // would allow a rapid repeat of the evicted download to be requeued
+        // before DownloadIndex has published the first request.
+        if (recent.size >= maxPending) return false
         recent[id] = nowMs
         return true
     }
