@@ -33,6 +33,17 @@ for token in (
     assert token in browser,token
 assert browser.index('val existing = runCatching {') < browser.index('requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)')
 assert "val useSavedCache = useOffline || matchedDownload" in browser
+match = (src/"MediaSavedCandidateMatch.kt").read_text()
+assert "fun sameLocationDifferentQuery(current: String, saved: String)" in match
+assert "first.origin == second.origin" in match and "first.path == second.path" in match
+assert "first.query != second.query" in match
+assert "仅同域名、同路径而签名参数不同" in browser
+assert "MediaOfflineDownloads.suggestCompletedByLocation(" in browser
+assert "MediaSavedCandidateMatch.sameLocationDifferentQuery(safe, existingUrl)" in store
+assert "it.state == Download.STATE_COMPLETED" in store
+assert "putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY, true)" in browser
+assert "查找旧签名的已存版本" in browser
+assert (root/"android/app/src/test/kotlin/dev/omniflow/omniflow/MediaSavedCandidateMatchTest.kt").exists()
 assert '"查看已保存媒体"' in browser
 assert "3 -> startActivity(Intent(this, MediaDownloadsActivity::class.java))" in browser
 assert "MediaOfflineDownloads.mediaSourceFactory(applicationContext, cacheOnly)" in player
