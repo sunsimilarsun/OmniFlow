@@ -131,7 +131,11 @@ class MediaDownloadsActivity : Activity() {
                 " · 下载联网 " +
                 MediaDownloadPresentation.humanBytes(stats.downloadNetwork) +
                 " · 播放缓存读取 " +
-                MediaDownloadPresentation.humanBytes(stats.playerCacheRead)
+                MediaDownloadPresentation.humanBytes(stats.playerCacheRead) +
+                "\n疑似播放/下载重复联网 " +
+                MediaDownloadPresentation.humanBytes(stats.suspectedOverlap) +
+                " · 网络请求 " + stats.trackedNetworkRequests +
+                " 次（仅当前进程、有限窗口估算）"
         } catch (_: Exception) {
             storageInfo.text = "无法读取媒体库容量与流量统计"
         }
