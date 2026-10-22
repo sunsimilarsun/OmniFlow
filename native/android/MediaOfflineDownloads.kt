@@ -45,9 +45,12 @@ object MediaOfflineDownloads {
      */
     enum class ReuseMode { NONE, IN_PROGRESS, COMPLETED, PAUSED, FAILED, BUSY }
 
-    fun reuseMode(context: Context, url: String): ReuseMode {
-        val existing = status(context, url) ?: return ReuseMode.NONE
-        return when (existing.state) {
+    fun reuseMode(context: Context, url: String): ReuseMode =
+        reuseModeForState(status(context, url)?.state)
+
+    /** Pure state mapping, deliberately independent from Activity and I/O. */
+    fun reuseModeForState(state: Int?): ReuseMode {
+        return when (state) {
             Download.STATE_COMPLETED -> ReuseMode.COMPLETED
             Download.STATE_DOWNLOADING, Download.STATE_QUEUED -> ReuseMode.IN_PROGRESS
             Download.STATE_STOPPED -> ReuseMode.PAUSED
