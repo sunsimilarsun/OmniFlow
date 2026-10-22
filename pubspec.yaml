@@ -1,5 +1,5 @@
 name: omniflow
-description: OmniFlow Android routing entrance prototype (v0.3.0)
+description: OmniFlow Android native router, browser, and local media assistant
 publish_to: none
 version: 0.3.0+9
 environment:
