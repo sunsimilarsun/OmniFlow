@@ -26,6 +26,10 @@ for term in ("IdentityHashMap<DataSource, NetworkTransfer>",
              "synchronized(active) { active.remove(source) }"):
     assert term in stats, term
 assert "return digest.joinToString" in stats
+assert "fun resetCounters()" in stats
+assert "MediaRangeOverlapLedger.reset()" in stats
+assert "@Synchronized fun reset()" in ledger
+assert "MediaNetworkStats.resetCounters()" in ui
 for term in ("stats.suspectedOverlap", "stats.trackedNetworkRequests",
              "仅当前进程、有限窗口估算"):
     assert term in ui, term
