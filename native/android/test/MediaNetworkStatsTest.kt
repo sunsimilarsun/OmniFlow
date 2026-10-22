@@ -7,6 +7,18 @@ import androidx.media3.common.util.UnstableApi
 
 @OptIn(UnstableApi::class)
 class MediaNetworkStatsTest {
+    @Test fun resetKeepsCountersIndependentOfDownloadTasks() {
+        MediaNetworkStats.record(MediaNetworkStats.Role.DOWNLOAD, 123, true)
+        MediaNetworkStats.cachedRead(55)
+        MediaNetworkStats.resetCounters()
+        val actual = MediaNetworkStats.snapshot()
+        assertEquals(0L, actual.playerNetwork)
+        assertEquals(0L, actual.downloadNetwork)
+        assertEquals(0L, actual.playerCacheRead)
+        assertEquals(0L, actual.suspectedOverlap)
+        assertEquals(0L, actual.trackedNetworkRequests)
+    }
+
     @Test fun onlyNetworkBytesAreCountedAndCacheReadsSeparate() {
         val before = MediaNetworkStats.snapshot()
         MediaNetworkStats.record(MediaNetworkStats.Role.PLAYER, 1024, true)
