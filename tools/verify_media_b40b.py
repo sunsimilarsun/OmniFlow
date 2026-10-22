@@ -48,7 +48,7 @@ assert "NoOpCacheEvictor()" not in (src / "MediaPlaybackCache.kt").read_text()
 assert 'candidate.safeHeaders' in browser
 assert 'EXTRA_REFERER' in browser
 assert 'MediaOfflineDownloads.enqueue(' in browser
-assert 'mediaSourceFactory(applicationContext)' in player
+assert 'mediaSourceFactory(applicationContext, cacheOnly)' in player
 assert 'mediaSourceFactory(applicationContext, safeHeaders)' in player
 assert 'ResolvingDataSource.Factory' in store
 assert 'rememberHeaders(context, url, safeHeaders)' in store

@@ -125,12 +125,21 @@ object MediaOfflineDownloads {
     }
 
     /** May initialize/cache scan on the caller thread: invoke from player worker. */
-    fun mediaSourceFactory(context: Context): DefaultMediaSourceFactory {
-        val upstream = networkFactory(context)
+    fun mediaSourceFactory(
+        context: Context, cacheOnly: Boolean = false
+    ): DefaultMediaSourceFactory {
         val cacheSource = CacheDataSource.Factory()
             .setCache(getCache(context))
-            .setUpstreamDataSourceFactory(upstream)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            // Playback never writes to a span owned by the downloader.
+            .setCacheWriteDataSinkFactory(null)
+        if (cacheOnly) {
+            // A completed download must never silently fall back to internet.
+            // A missing cache span is an error, not a hidden redownload.
+            cacheSource.setUpstreamDataSourceFactory(null)
+        } else {
+            cacheSource.setUpstreamDataSourceFactory(networkFactory(context))
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        }
         // Default cache keys are essential: DownloadManager must share media segments.
         return DefaultMediaSourceFactory(context.applicationContext)
             .setDataSourceFactory(cacheSource)

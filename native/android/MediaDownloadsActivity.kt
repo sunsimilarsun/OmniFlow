@@ -125,6 +125,10 @@ class MediaDownloadsActivity : Activity() {
                         item.request.data.toString(Charsets.UTF_8).ifBlank { MediaSniffer.detectKind(safe).orEmpty() })
                     putExtra(MediaPlayerActivity.EXTRA_TITLE, "已保存媒体")
                     putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, true)
+                    // Cache-only means a completed DownloadIndex record, never
+                    // an in-progress partial save.
+                    putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY,
+                        MediaOfflinePolicy.canPlayCacheOnly(item.state))
                 })
             })
             if (item.state != Download.STATE_COMPLETED &&

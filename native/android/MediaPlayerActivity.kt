@@ -40,6 +40,7 @@ class MediaPlayerActivity : Activity() {
         const val EXTRA_REFERER = "omniflow.media.safeReferer"
         const val EXTRA_USER_AGENT = "omniflow.media.safeUserAgent"
         const val EXTRA_USE_OFFLINE = "omniflow.media.useOffline"
+        const val EXTRA_CACHE_ONLY = "omniflow.media.cacheOnly"
         const val EXTRA_MEDIA_ERROR = "omniflow.media.error"
         const val RESULT_TRY_OTHER = Activity.RESULT_FIRST_USER
         private const val STATE_POSITION = "omniflow.media.position"
@@ -156,6 +157,9 @@ class MediaPlayerActivity : Activity() {
         positionMs = savedInstanceState?.getLong(STATE_POSITION) ?: 0L
         val kind = intent?.getStringExtra(EXTRA_KIND).orEmpty()
         val useOffline = intent?.getBooleanExtra(EXTRA_USE_OFFLINE, false) == true
+        // Only the DownloadIndex's COMPLETED state can authorize cache-only mode.
+        val cacheOnly = useOffline &&
+            intent?.getBooleanExtra(EXTRA_CACHE_ONLY, false) == true
         offlineMode = useOffline
         trackedDownloadUrl = safe
         val providedReferer = intent?.getStringExtra(EXTRA_REFERER).orEmpty()
@@ -202,7 +206,11 @@ class MediaPlayerActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val state = TextView(this).apply {
-            text = "准备播放缓存（最多 128 MiB，旧数据自动淘汰）"
+            text = when {
+                cacheOnly -> "严格离线播放：只读取已保存的媒体缓存，不使用网络"
+                useOffline -> "正在准备持久媒体缓存；缺失片段可能联网"
+                else -> "准备临时播放缓存（最多 128 MiB）"
+            }
             setTextColor(Color.LTGRAY)
             textSize = 12f
             setPadding(14, 12, 10, 12)
@@ -309,7 +317,7 @@ class MediaPlayerActivity : Activity() {
         // Cache initialization reads disk. Do not block the first player frame.
         Thread({
             val source = runCatching {
-                if (useOffline) MediaOfflineDownloads.mediaSourceFactory(applicationContext)
+                if (useOffline) MediaOfflineDownloads.mediaSourceFactory(applicationContext, cacheOnly)
                 else MediaPlaybackCache.mediaSourceFactory(applicationContext, safeHeaders)
             }
             runOnUiThread {
@@ -318,6 +326,13 @@ class MediaPlayerActivity : Activity() {
                     ExoPlayer.Builder(this)
                         .setMediaSourceFactory(source.getOrThrow())
                         .build()
+                } else if (cacheOnly) {
+                    // Do not fall back to online playback when the user selected
+                    // an explicitly completed download. Fail visibly instead.
+                    state.text = "严格离线播放失败：无法读取已保存缓存"
+                    alternate.visibility = View.VISIBLE
+                    lastMediaError = "离线缓存不可用"
+                    return@runOnUiThread
                 } else {
                     // A broken/full cache must not prevent an otherwise playable
                     // public media resource. State the fallback visibly.
@@ -353,7 +368,8 @@ class MediaPlayerActivity : Activity() {
                 state.text = when (playbackState) {
                     Player.STATE_BUFFERING -> "正在缓冲…"
                     Player.STATE_READY -> "正在播放 · ${kind.ifBlank { "媒体" }}" +
-                        (if (caching && useOffline) " · 保存缓存" else if (caching) " · 临时缓存" else " · 无缓存")
+                        (if (cacheOnly) " · 严格离线" else if (caching && useOffline)
+                            " · 保存缓存" else if (caching) " · 临时缓存" else " · 无缓存")
                     Player.STATE_ENDED -> "播放结束"
                     else -> "正在准备播放器"
                 }
