@@ -26,5 +26,9 @@ class MediaHlsScopeTest {
         assertNull(MediaHlsScope.scopeForManifest("http://cdn.example.org/video/master.m3u8"))
         assertNull(MediaHlsScope.scopeForManifest("https://name:pwd@cdn.example.org/video/master.m3u8"))
         assertNull(MediaHlsScope.scopeForManifest("https://cdn.example.org/a/../b/master.m3u8"))
+        assertNull(MediaHlsScope.scopeForManifest("https://cdn.example.org/a/%2e%2e/b/master.m3u8"))
+        val allowed = MediaHlsScope.scopeForManifest("https://cdn.example.org/a/b/master.m3u8")!!
+        assertFalse(MediaHlsScope.matches(allowed,
+            "https://cdn.example.org/a/b/%2fother/seg.ts"))
     }
 }
