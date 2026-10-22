@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
@@ -21,6 +23,28 @@ import androidx.media3.exoplayer.scheduler.Scheduler
 class MediaDownloadService : DownloadService(
     NOTIFICATION_ID, DEFAULT_FOREGROUND_NOTIFICATION_UPDATE_INTERVAL
 ) {
+    private val guardHandler = Handler(Looper.getMainLooper())
+    private val checkStorage = object : Runnable {
+        override fun run() {
+            try {
+                val manager = getDownloadManager()
+                val reason = MediaOfflineDownloads.storageStopReason(this@MediaDownloadService)
+                if (reason != 0) {
+                    // Pause without deleting any downloaded bytes. The user
+                    // must free space/raise the limit before explicit resume.
+                    manager.currentDownloads.filter {
+                        it.state == Download.STATE_DOWNLOADING ||
+                            it.state == Download.STATE_QUEUED
+                    }.forEach { manager.setStopReason(it.request.id, reason) }
+                }
+            } catch (_: Exception) {
+                // Do not crash an active foreground service due to a transient
+                // cache-index/stat failure. Next periodic poll will retry.
+            }
+            guardHandler.postDelayed(this, 2500L)
+        }
+    }
+
     companion object {
         const val CHANNEL_ID = "omniflow_media_downloads"
         private const val NOTIFICATION_ID = 4107
@@ -34,6 +58,12 @@ class MediaDownloadService : DownloadService(
             ))
         }
         super.onCreate()
+        guardHandler.postDelayed(checkStorage, 2500L)
+    }
+
+    override fun onDestroy() {
+        guardHandler.removeCallbacks(checkStorage)
+        super.onDestroy()
     }
 
     override fun getDownloadManager(): DownloadManager =
@@ -52,7 +82,13 @@ class MediaDownloadService : DownloadService(
         val single = downloads.singleOrNull()
         val percent = single?.let { MediaDownloadPresentation.percentLabel(it.percentDownloaded) }
         val saved = single?.let { MediaDownloadPresentation.humanBytes(it.bytesDownloaded) }
+        val pausedForSpace = downloads.firstOrNull {
+            it.state == Download.STATE_STOPPED &&
+                it.stopReason in listOf(MediaStoragePolicy.LOW_SPACE,
+                    MediaStoragePolicy.LIBRARY_LIMIT)
+        }
         val message = when {
+            pausedForSpace != null -> MediaStoragePolicy.label(pausedForSpace.stopReason)
             notMetRequirements != 0 -> "网络条件不足，任务等待恢复"
             single != null -> buildString {
                 append(MediaDownloadPresentation.stateLabel(single.state))

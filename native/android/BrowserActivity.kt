@@ -674,13 +674,18 @@ class BrowserActivity : Activity() {
                 val chosen = found[index]
                 AlertDialog.Builder(this)
                     .setTitle(chosen.kind + " · " + (Uri.parse(chosen.url).host ?: "媒体"))
-                    .setItems(arrayOf("独立播放", "保存并播放", "复制资源链接")) { _, which ->
-                        if (which == 0) openMediaPlayer(chosen, tab.title)
-                        else if (which == 1) confirmMediaSave(chosen, tab.title)
-                        else {
-                            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("OmniFlow 媒体", chosen.url))
-                            Toast.makeText(this, "媒体链接已复制", Toast.LENGTH_SHORT).show()
+                    .setItems(arrayOf("独立播放", "保存并播放",
+                        "复制资源链接", "查找旧签名的已存版本", "查看已保存媒体")) { _, which ->
+                        when (which) {
+                            0 -> openMediaPlayer(chosen, tab.title)
+                            1 -> confirmMediaSave(chosen, tab.title)
+                            2 -> {
+                                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("OmniFlow 媒体", chosen.url))
+                                Toast.makeText(this, "媒体链接已复制", Toast.LENGTH_SHORT).show()
+                            }
+                            3 -> showLikelySavedMatches(chosen)
+                            4 -> startActivity(Intent(this, MediaDownloadsActivity::class.java))
                         }
                     }
                     .setNegativeButton("取消", null)
@@ -751,7 +756,125 @@ class BrowserActivity : Activity() {
         }
     }
 
+    /**
+     * Same HTTPS origin/path with changed query may indicate a renewed signed
+     * URL, but may also represent a completely different media resource.
+     * Explicit selection is mandatory; the OLD completed record is played
+     * cache-only without any new download or network fallback.
+     */
+    private fun showLikelySavedMatches(candidate: MediaSniffer.Candidate) {
+        val matches = try {
+            MediaOfflineDownloads.suggestCompletedByLocation(
+                this, candidate.url, candidate.kind)
+        } catch (error: Exception) {
+            showMessage("无法查询已保存媒体：" + (error.message ?: "未知错误"))
+            return
+        }
+        if (matches.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("没有找到同位置的已保存版本")
+                .setMessage("媒体地址可能更换了域名或文件路径。可在完整下载列表中手动选择之前保存的资源。")
+                .setPositiveButton("下载管理") { _, _ ->
+                    startActivity(Intent(this, MediaDownloadsActivity::class.java))
+                }
+                .setNegativeButton("关闭", null).show()
+            return
+        }
+        val header = TextView(this).apply {
+            text = "仅同域名、同路径而签名参数不同，并不能证明是同一个视频。请选择要离线打开的旧版本。"
+            textSize = 13f
+            setPadding(dp(18), dp(12), dp(18), dp(10))
+            setTextColor(Color.rgb(40, 60, 61))
+        }
+        val choices = matches.map { item ->
+            "已保存 · " + MediaDownloadPresentation.humanBytes(item.bytesDownloaded) +
+                " · " + java.text.DateFormat.getDateTimeInstance().format(
+                    java.util.Date(item.updateTimeMs))
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("可能匹配的离线版本")
+            .setCustomTitle(header)
+            .setItems(choices) { _, index ->
+                val saved = matches[index]
+                AlertDialog.Builder(this)
+                    .setTitle("打开这个已保存版本？")
+                    .setMessage("两条链接的位置相同，但签名不同，媒体内容可能不同。只播放已存储的旧版本，不会下载当前页面的新链接。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("离线播放旧版本") { _, _ ->
+                        startActivityForResult(Intent(this, MediaPlayerActivity::class.java).apply {
+                            putExtra(MediaPlayerActivity.EXTRA_URL, saved.request.uri.toString())
+                            putExtra(MediaPlayerActivity.EXTRA_KIND,
+                                saved.request.data.toString(Charsets.UTF_8).ifBlank {
+                                    MediaSniffer.detectKind(saved.request.uri.toString()).orEmpty()
+                                })
+                            putExtra(MediaPlayerActivity.EXTRA_TITLE, "已保存的旧版媒体")
+                            putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, true)
+                            putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY, true)
+                        }, MEDIA_PLAYER_REQUEST)
+                    }.show()
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
     private fun confirmMediaSave(candidate: MediaSniffer.Candidate, pageTitle: String) {
+        // An already completed identical URL is a playback action, not a new
+        // download. It must not require download-notification permission.
+        val existing = runCatching {
+            MediaOfflineDownloads.reuseMode(this, candidate.url)
+        }.getOrNull()
+        when (existing) {
+            MediaOfflineDownloads.ReuseMode.COMPLETED -> {
+                openMediaPlayer(candidate, pageTitle, true, true)
+                Toast.makeText(this, "从已保存媒体离线播放", Toast.LENGTH_SHORT).show()
+                return
+            }
+            MediaOfflineDownloads.ReuseMode.IN_PROGRESS,
+            MediaOfflineDownloads.ReuseMode.PAUSED,
+            MediaOfflineDownloads.ReuseMode.FAILED -> {
+                // Existing task is already persisted; reopening it is not a
+                // new save request and must not need another confirmation.
+                openMediaPlayer(candidate, pageTitle, true, false)
+                Toast.makeText(this, "已找到之前的下载任务，未再次下载",
+                    Toast.LENGTH_SHORT).show()
+                return
+            }
+            MediaOfflineDownloads.ReuseMode.BUSY -> {
+                showMessage("已有媒体任务正在更新，请从下载管理查看状态")
+                return
+            }
+            else -> Unit
+        }
+        // Signed media URL query parameters rotate frequently. The same
+        // origin/path is only a hint, never proof of the same video. Surface
+        // the saved version before another potentially large download.
+        if (existing == MediaOfflineDownloads.ReuseMode.NONE) {
+            val matches = runCatching {
+                MediaOfflineDownloads.suggestCompletedByLocation(
+                    this, candidate.url, candidate.kind)
+            }.getOrDefault(emptyList())
+            if (matches.isNotEmpty()) {
+                AlertDialog.Builder(this)
+                    .setTitle("可能已保存过此视频")
+                    .setMessage("检测到同网站、同路径的已完成下载，但链接签名不同。" +
+                        "它可能是同一个视频，也可能不是。可先播放旧版本，无需重新下载；" +
+                        "或者明确选择下载当前新链接。")
+                    .setNegativeButton("取消", null)
+                    .setNeutralButton("查看已存版本") { _, _ ->
+                        showLikelySavedMatches(candidate)
+                    }
+                    .setPositiveButton("仍要保存新链接") { _, _ ->
+                        confirmNewMediaSave(candidate, pageTitle)
+                    }.show()
+                return
+            }
+        }
+        confirmNewMediaSave(candidate, pageTitle)
+    }
+
+    private fun confirmNewMediaSave(
+        candidate: MediaSniffer.Candidate, pageTitle: String
+    ) {
         AlertDialog.Builder(this)
             .setTitle("保存并播放媒体？")
             .setMessage("这是用户主动发起的永久保存任务，不同于临时播放缓存。" +
@@ -784,29 +907,65 @@ class BrowserActivity : Activity() {
 
     private fun enqueueAndPlayMedia(candidate: MediaSniffer.Candidate, title: String) {
         try {
-            MediaOfflineDownloads.enqueue(
+            val result = MediaOfflineDownloads.enqueue(
                 this, candidate.url, candidate.kind, candidate.safeHeaders
             )
-            openMediaPlayer(candidate, title, true)
-            Toast.makeText(this, "已提交媒体保存任务", Toast.LENGTH_SHORT).show()
+            when (result) {
+                MediaOfflineDownloads.AddResult.STARTED ->
+                    Toast.makeText(this, "已提交媒体保存任务", Toast.LENGTH_SHORT).show()
+                MediaOfflineDownloads.AddResult.ALREADY_COMPLETE ->
+                    Toast.makeText(this, "检测到已完成的下载，直接离线播放", Toast.LENGTH_SHORT).show()
+                MediaOfflineDownloads.AddResult.ALREADY_DOWNLOADING ->
+                    Toast.makeText(this, "继续复用已有下载任务", Toast.LENGTH_SHORT).show()
+                MediaOfflineDownloads.AddResult.PAUSED ->
+                    Toast.makeText(this, "已有暂停任务，可在播放器中继续下载", Toast.LENGTH_SHORT).show()
+                MediaOfflineDownloads.AddResult.FAILED ->
+                    Toast.makeText(this, "已有失败任务，可在播放器中重试", Toast.LENGTH_SHORT).show()
+                MediaOfflineDownloads.AddResult.BUSY -> {
+                    showMessage("媒体下载任务正在更新，请稍后重试")
+                    return
+                }
+            }
+            openMediaPlayer(candidate, title, true,
+                result == MediaOfflineDownloads.AddResult.ALREADY_COMPLETE)
         } catch (error: Exception) {
             showMessage("无法保存媒体：" + (error.message ?: "未知错误"))
         }
     }
 
     private fun openMediaPlayer(
-        candidate: MediaSniffer.Candidate, pageTitle: String, useOffline: Boolean = false
+        candidate: MediaSniffer.Candidate, pageTitle: String,
+        useOffline: Boolean = false, cacheOnly: Boolean = false
     ) {
         if (MediaSniffer.safeHttpUrl(candidate.url) == null) {
             showMessage("拒绝非 HTTP/HTTPS 媒体链接")
             return
+        }
+        // Ordinary "独立播放" must also reuse a saved copy of the exact
+        // same media URL. This lookup is only on explicit playback selection,
+        // never on Router cold start or passive browser navigation.
+        val reusable = if (useOffline) null else runCatching {
+            MediaOfflineDownloads.reuseMode(this, candidate.url)
+        }.getOrNull()
+        val matchedDownload = reusable != null &&
+            reusable != MediaOfflineDownloads.ReuseMode.NONE &&
+            reusable != MediaOfflineDownloads.ReuseMode.BUSY
+        val useSavedCache = useOffline || matchedDownload
+        val playCacheOnly = cacheOnly ||
+            reusable == MediaOfflineDownloads.ReuseMode.COMPLETED
+        if (matchedDownload && !useOffline) {
+            Toast.makeText(this,
+                if (playCacheOnly) "已命中下载库，离线播放"
+                else "已命中下载任务，复用已保存片段",
+                Toast.LENGTH_SHORT).show()
         }
         lastMediaFailure = ""
         startActivityForResult(Intent(this, MediaPlayerActivity::class.java).apply {
             putExtra(MediaPlayerActivity.EXTRA_URL, candidate.url)
             putExtra(MediaPlayerActivity.EXTRA_KIND, candidate.kind)
             putExtra(MediaPlayerActivity.EXTRA_TITLE, pageTitle.take(120))
-            putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, useOffline)
+            putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, useSavedCache)
+            putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY, playCacheOnly)
             candidate.safeHeaders["Referer"]?.let {
                 putExtra(MediaPlayerActivity.EXTRA_REFERER, it)
             }

@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""B4.2 guard for storage watchdog, strict HLS scoping and aggregate network counters."""
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+src=root/"android/app/src/main/kotlin/dev/omniflow/omniflow"
+store=(src/"MediaOfflineDownloads.kt").read_text()
+service=(src/"MediaDownloadService.kt").read_text()
+ui=(src/"MediaDownloadsActivity.kt").read_text()
+hls=(src/"MediaHlsScope.kt").read_text()
+net=(src/"MediaNetworkStats.kt").read_text()
+policy=(src/"MediaStoragePolicy.kt").read_text()
+router=(src/"RouterEntryActivity.kt").read_text()
+for name in ("MediaHlsScope", "MediaStoragePolicy", "MediaNetworkStats", "MediaOfflineDownloads"):
+    assert name not in router, name
+
+for feature in ("MAX_PARALLEL", "NoOpCacheEvictor()",
+                "fun storageStopReason(context: Context)", "fun maxLibraryBytes(context: Context)",
+                "fun setMaxLibraryBytes(context: Context, bytes: Long)",
+                "fun freeBytes(context: Context)", "MediaStoragePolicy.stopReason(",
+                "MediaHlsScope.scopeForManifest(safe)",
+                "MediaHlsScope.matches(scope, url)",
+                "candidates.singleOrNull() ?: emptyMap()",
+                "MediaNetworkStats.Role.DOWNLOAD", "MediaNetworkStats.Role.PLAYER",
+                "setCacheWriteDataSinkFactory(null)", "cacheSource.setUpstreamDataSourceFactory(null)"):
+    assert feature in store, feature
+assert "setTransferListener(MediaNetworkStats.listener(role))" in store
+assert "setEventListener(object : CacheDataSource.EventListener" in store
+assert "manager.setStopReason(it.request.id, reason)" in service
+assert "guardHandler.postDelayed(checkStorage, 2500L)" in service
+assert "guardHandler.removeCallbacks(checkStorage)" in service
+assert "setMaxLibraryBytes(" in ui and "chooseStorageLimit()" in ui
+assert "MediaNetworkStats.snapshot()" in ui
+assert "stopReason" in ui and "MediaStoragePolicy.label" in ui
+assert "fun matches(scope: Scope, url: String)" in hls
+assert 'uri.scheme.equals("https"' in hls
+assert "scope.directory" in hls
+assert "AtomicLong()" in net and "URI" in net
+assert "DEFAULT_MAX_BYTES" in policy and "MIN_FREE_BYTES" in policy
+assert "LOW_SPACE" in policy and "LIBRARY_LIMIT" in policy
+
+for name in ("MediaHlsScope", "MediaStoragePolicy", "MediaNetworkStats"):
+    assert (root/f"android/app/src/test/kotlin/dev/omniflow/omniflow/{name}Test.kt").exists()
+    for script in ("bootstrap.sh","bootstrap.ps1"):
+        assert f"{name}.kt" in (root/"scripts"/script).read_text()
+print("B4.2: bounded persistent storage, safe directory scope, anonymous byte counters.")

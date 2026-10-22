@@ -67,6 +67,12 @@ jobs:
         run: python3 tools/verify_media_b41.py
       - name: Verify M0 strict offline cache playback
         run: python3 tools/verify_media_m01_offline.py
+      - name: Verify B4.2 quota guard and HLS scope
+        run: python3 tools/verify_media_b42.py
+      - name: Verify B4.2b anonymous overlapping network ranges
+        run: python3 tools/verify_media_b42b.py
+      - name: Verify reusing already-saved media on repeated browser playback
+        run: python3 tools/verify_saved_media_reuse.py
       - name: Verify document-task manifest patch tests
         run: python3 -m unittest discover -s tools -p test_browser_manifest_patch.py -v
       - name: Verify B2 ads and reader scripts with real JS engine

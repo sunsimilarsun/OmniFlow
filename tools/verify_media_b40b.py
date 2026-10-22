@@ -51,10 +51,10 @@ assert 'MediaOfflineDownloads.enqueue(' in browser
 assert 'mediaSourceFactory(applicationContext, cacheOnly)' in player
 assert 'mediaSourceFactory(applicationContext, safeHeaders)' in player
 assert 'ResolvingDataSource.Factory' in store
-assert 'rememberHeaders(context, url, safeHeaders)' in store
+assert 'rememberHeaders(context, url, safeHeaders, kind)' in store
 assert 'dataSpec.withRequestHeaders' in store
 assert 'headerPrefs(context).edit().remove(id)' in store
-assert 'MIN_FREE_BYTES' in store
+assert 'MIN_FREE_BYTES' in (src / 'MediaStoragePolicy.kt').read_text()
 start = browser.index("private fun showMediaList(")
 end = browser.index("private fun confirmDeepProbe(", start)
 panel = browser[start:end]

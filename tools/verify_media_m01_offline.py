@@ -25,7 +25,7 @@ assert "fun mediaSourceFactory(" in store
 assert "cacheOnly: Boolean = false" in store
 assert ".setCacheWriteDataSinkFactory(null)" in store
 assert "cacheSource.setUpstreamDataSourceFactory(null)" in store
-assert "cacheSource.setUpstreamDataSourceFactory(networkFactory(context))" in store
+assert "networkFactory(context, MediaNetworkStats.Role.PLAYER)" in store
 assert "MediaOfflinePolicy" not in router
 assert "MediaOfflinePolicy" not in browser
 assert "MediaOfflineDownloads" not in router

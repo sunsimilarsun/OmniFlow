@@ -1,0 +1,36 @@
+# P0 B4.2 integration gate — 2026-10-23
+
+## Purpose and exact source baseline
+
+This **Draft integration PR** combines the feature trees underlying PR #26 (media library quota/HLS request scope), #27 (anonymous repeated range telemetry), and #28 (reuse existing saved content) on the current `main` baseline.
+
+- Main baseline: `f5e931257c23a89f45ca683e3541219c6e3f4e41`, including no automatic APK artifact upload or Preview Release and 3-day retention for manually requested APKs.
+- Media implementation head: `e2953b52e04fd147201917a8cfd4b6765cc52ab1` (contains #26 and #27 through stacked branch ancestry).
+- Merge strategy: take the **media feature's changed source, tests, scripts and feature docs**, but use the **latest main workflow** with three B4.2 verification steps. Keep all unrelated main updates, existing README, current roadmap, cleanup policy and cleanup workflow.
+- This PR is not an assertion of successful Android compilation or device acceptance. It must remain Draft until the gates below pass.
+
+## P0 execution checklist
+
+| Gate | Status at integration | Required evidence |
+| --- | --- | --- |
+| Hosted runner availability | **Blocked** | Job starts and reports nonempty steps (previous main run #236, even after re-run, failed with `steps=[]` and `runner_id=0`). Verify Actions billing/quota/runner entitlement outside source code. |
+| Source structure | Source guard wiring reviewed; **no SDK compilation** | Run `python3 tools/verify_media_b42.py`, `python3 tools/verify_media_b42b.py`, `python3 tools/verify_saved_media_reuse.py` |
+| JVM/Flutter | **Not executed for integration** | `bash scripts/bootstrap.sh`; `cd android && ./gradlew :app:testDebugUnitTest --no-daemon`; `flutter analyze --no-fatal-infos`; `flutter test` |
+| Android debug | **Not executed for integration** | Build `flutter build apk --debug` for this PR's commit |
+| Android profile | **Not executed for integration** | Manual workflow dispatch with `build_profile=true` and profile artifact enabled; never infer main package upgrade behavior from isolated profile package |
+| Main-package data upgrade | **Pending real device** | Install matching package/signature over existing app **without uninstall/clear-data**; confirm old DownloadIndex, cache, preferences and rules intact |
+| Same complete URL, existing download | **Pending real device** | COMPLETED and downloading/paused/failed/busy states: reopen from browser independent-play and save-and-play; no new AddDownload; completed content plays with network offline |
+| Signed URL changed | **Pending real device** | Same origin/path with different query only offers existing completed resource for explicit human choice; no automatic URL-key aliasing or implicit network fallback |
+| Rapid double taps | **Pending real device** | Only one download created for a fresh resource; repeated request while old task/index becomes visible does not reset it |
+| Capacity/HLS & counters | **Pending real device** | 512 MiB safety stop, persisted partial data and recovery; HLS same-origin/directory request context boundaries; overlapping Range is **measurement**, not guaranteed byte reduction |
+| Router regression | **Pending real device** | Cold-start lazy loading, native Router and IME action, explicit failure with no automatic alternate App, Adblock/text-reader/sniffing intact |
+
+## Release constraints
+
+Do **not** merge/deploy as a finished fix solely because these source files exist. Never delete user download caches or DownloadIndex to recover a failing test. First unblock CI and record matching commit SHA, app package ID, Android version and media URL class (without revealing signed tokens).
+
+No automatic Preview Release or Actions APK artifact on ordinary pushes/PR builds. For device testing use manual workflow_dispatch (3-day artifact retention), preserve a local rollback APK before any in-place upgrade.
+
+## Dependency cleanup after successful validation
+
+When this integration PR is finally validated and merged into main, mark the three source Draft PRs (#26/#27/#28) as superseded by the integration merge; do not merge the same stacked commits separately, and do not delete their history. Reassess #30 mainline-cleanup PR against the integrated code before merging it.

@@ -26,6 +26,7 @@ class MediaDownloadsActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var resumed = false
     private lateinit var list: LinearLayout
+    private lateinit var storageInfo: TextView
     private val refresh = object : Runnable {
         override fun run() {
             if (!resumed) return
@@ -50,6 +51,26 @@ class MediaDownloadsActivity : Activity() {
             setOnClickListener { finish() }
         }
         root.addView(heading)
+        storageInfo = TextView(this).apply {
+            text = "正在读取媒体库容量…"
+            textSize = 13f
+            setTextColor(Color.rgb(22, 79, 77))
+            setPadding(dp(16), dp(9), dp(16), dp(11))
+            setOnClickListener { chooseStorageLimit() }
+        }
+        root.addView(storageInfo)
+        root.addView(TextView(this).apply {
+            text = "重置本次流量统计（不影响下载任务和缓存）"
+            textSize = 12f
+            setTextColor(Color.rgb(22, 79, 77))
+            setPadding(dp(16), dp(5), dp(16), dp(7))
+            setOnClickListener {
+                MediaNetworkStats.resetCounters()
+                Toast.makeText(this@MediaDownloadsActivity,
+                    "已清零本次进程流量统计", Toast.LENGTH_SHORT).show()
+                redraw()
+            }
+        })
         root.addView(TextView(this).apply {
             text = "已下载资源保存在应用私有目录，暂不自动清理。移除任务会删除相关媒体数据；无法离线使用登录限制、DRM 或过期授权资源。"
             textSize = 13f
@@ -88,7 +109,48 @@ class MediaDownloadsActivity : Activity() {
             if (click != null) setOnClickListener { click() }
         }
 
+    private fun chooseStorageLimit() {
+        val options = MediaStoragePolicy.allowedGiB
+        val labels = options.map { "${it} GiB" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("媒体下载库容量上限")
+            .setSingleChoiceItems(labels,
+                options.indexOf((MediaOfflineDownloads.maxLibraryBytes(this) /
+                    MediaStoragePolicy.GIB).toInt())) { dialog, index ->
+                try {
+                    MediaOfflineDownloads.setMaxLibraryBytes(
+                        this, options[index] * MediaStoragePolicy.GIB)
+                    dialog.dismiss()
+                    redraw()
+                } catch (error: Exception) { toast(error.message ?: "无法修改容量") }
+            }
+            .setNegativeButton("取消", null).show()
+    }
+
     private fun redraw() {
+        try {
+            val maxBytes = MediaOfflineDownloads.maxLibraryBytes(this)
+            val savedBytes = MediaOfflineDownloads.libraryBytes(this)
+            val free = MediaOfflineDownloads.freeBytes(this)
+            val stats = MediaNetworkStats.snapshot()
+            storageInfo.text = "媒体库 " +
+                MediaDownloadPresentation.humanBytes(savedBytes) + " / " +
+                MediaDownloadPresentation.humanBytes(maxBytes) +
+                " · 剩余 " + MediaDownloadPresentation.humanBytes(free) +
+                "  （点此设置上限）\n" +
+                "本次进程流量：播放联网 " +
+                MediaDownloadPresentation.humanBytes(stats.playerNetwork) +
+                " · 下载联网 " +
+                MediaDownloadPresentation.humanBytes(stats.downloadNetwork) +
+                " · 播放缓存读取 " +
+                MediaDownloadPresentation.humanBytes(stats.playerCacheRead) +
+                "\n疑似播放/下载重复联网 " +
+                MediaDownloadPresentation.humanBytes(stats.suspectedOverlap) +
+                " · 网络请求 " + stats.trackedNetworkRequests +
+                " 次（仅当前进程、有限窗口估算）"
+        } catch (_: Exception) {
+            storageInfo.text = "无法读取媒体库容量与流量统计"
+        }
         val downloads = try { MediaOfflineDownloads.all(this) }
             catch (error: Exception) {
                 list.removeAllViews()
@@ -106,7 +168,8 @@ class MediaDownloadsActivity : Activity() {
             val status = when (item.state) {
                 Download.STATE_COMPLETED -> "已下载"
                 Download.STATE_DOWNLOADING -> "正在下载"
-                Download.STATE_STOPPED -> "已暂停"
+                Download.STATE_STOPPED ->
+                    MediaStoragePolicy.label(item.stopReason)
                 Download.STATE_QUEUED -> "等待网络或任务队列"
                 Download.STATE_FAILED -> "下载失败"
                 Download.STATE_REMOVING, Download.STATE_RESTARTING -> "正在更新"
