@@ -60,6 +60,18 @@ class MediaDownloadsActivity : Activity() {
         }
         root.addView(storageInfo)
         root.addView(TextView(this).apply {
+            text = "重置本次流量统计（不影响下载任务和缓存）"
+            textSize = 12f
+            setTextColor(Color.rgb(22, 79, 77))
+            setPadding(dp(16), dp(5), dp(16), dp(7))
+            setOnClickListener {
+                MediaNetworkStats.resetCounters()
+                Toast.makeText(this@MediaDownloadsActivity,
+                    "已清零本次进程流量统计", Toast.LENGTH_SHORT).show()
+                redraw()
+            }
+        })
+        root.addView(TextView(this).apply {
             text = "已下载资源保存在应用私有目录，暂不自动清理。移除任务会删除相关媒体数据；无法离线使用登录限制、DRM 或过期授权资源。"
             textSize = 13f
             setPadding(dp(16), dp(8), dp(16), dp(12))
