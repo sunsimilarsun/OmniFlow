@@ -39,6 +39,7 @@ Copy-Item (Join-Path $project 'native/android/MediaOfflineDownloads.kt') (Join-P
 Copy-Item (Join-Path $project 'native/android/MediaDownloadPresentation.kt') (Join-Path $kotlin 'MediaDownloadPresentation.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaOfflinePolicy.kt') (Join-Path $kotlin 'MediaOfflinePolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaSavedCandidateMatch.kt') (Join-Path $kotlin 'MediaSavedCandidateMatch.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaPendingSaveGuard.kt') (Join-Path $kotlin 'MediaPendingSaveGuard.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaStoragePolicy.kt') (Join-Path $kotlin 'MediaStoragePolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaHlsScope.kt') (Join-Path $kotlin 'MediaHlsScope.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaNetworkStats.kt') (Join-Path $kotlin 'MediaNetworkStats.kt') -Force
@@ -67,6 +68,7 @@ Copy-Item (Join-Path $project 'native/android/test/MediaNetworkStatsTest.kt') (J
 Copy-Item (Join-Path $project 'native/android/test/MediaRangeOverlapLedgerTest.kt') (Join-Path $testDir 'MediaRangeOverlapLedgerTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaSavedReuseTest.kt') (Join-Path $testDir 'MediaSavedReuseTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaSavedCandidateMatchTest.kt') (Join-Path $testDir 'MediaSavedCandidateMatchTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaPendingSaveGuardTest.kt') (Join-Path $testDir 'MediaPendingSaveGuardTest.kt') -Force
 $gradleFile = Join-Path $android 'app/build.gradle.kts'
 $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
 if (-not $gradleText.Contains('testImplementation("junit:junit:4.13.2")')) {
