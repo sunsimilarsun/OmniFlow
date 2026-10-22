@@ -101,7 +101,9 @@ jobs:
           flutter-version: '3.35.7'
           cache: true
       - name: Verify checked-in native Router source
-        run: test -f lib/src/import/searchevo_importer.dart
+        run: test -f native/android/RouterEntryActivity.kt
+      - name: Verify current source tree and retired migration/UI code
+        run: python3 tools/static_check.py
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
       - name: Isolate B4 download test package from installed OmniFlow
