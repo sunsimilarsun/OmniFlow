@@ -247,7 +247,7 @@ PlaybackSession {
 ## 8. 发布、CI 与分支策略
 
 - 原则：每个 PR 有明确基线、验收文档、测试记录及 rollback 方式。主线可用性优先，不能为了完成路线图把 Draft 功能提前合并。
-- **当前事实（2026-10-22 核查）**：`main` 已到 B3.2b，B4.0b 的 [PR #22](https://github.com/sunsimilarsun/OmniFlow/pull/22) 仍为 Draft（其 CI #173 Debug/Profile 通过），B4.1 的 [PR #23](https://github.com/sunsimilarsun/OmniFlow/pull/23) 是基于 PR #22 分支的 stacked PR（检查时 #175 Debug 成功、Profile 尚未确认完成），均未合并 main。
+- **当前事实（2026-10-22 核查）**：`main` 已到 B3.2b，B4.0b 的 [PR #22](https://github.com/sunsimilarsun/OmniFlow/pull/22) 仍为 Draft（其 CI #173 Debug/Profile 通过），B4.1 的 [PR #23](https://github.com/sunsimilarsun/OmniFlow/pull/23) 是基于 PR #22 分支的 stacked PR（#175 Android Debug/Profile 均成功，真实设备下载与离线播放仍待验收），均未合并 main。
 - 合并顺序：PR #22 实机验收通过 → 仅当下载的基础行为可靠才合并 main → PR #23 对齐新 main 并验收 → B4.2/后续小增量。
 - 独立 `b4probe` Profile 测试包不覆盖普通应用，也不能代替同包名升级/用户数据迁移测试；不要建议用户卸载正式包“解决签名冲突”。
 - 不在 GitHub Actions 中自动提交/推送源码回 main；CI 只读取源码、构建、测试、上传 Artifact、必要时发布明确标记的 Preview。
