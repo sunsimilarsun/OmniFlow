@@ -1,0 +1,43 @@
+name: Cleanup superseded APK artifacts
+
+# Manual-only: deleting artifacts is irreversible. Default is report-only.
+on:
+  workflow_dispatch:
+    inputs:
+      execute:
+        description: "Actually delete superseded Debug/Profile APK artifacts (irreversible)"
+        type: boolean
+        required: true
+        default: false
+      keep_per_kind:
+        description: "How many newest APK artifacts to keep in each category"
+        type: choice
+        options: ['2', '3', '5']
+        default: '2'
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: omniflow-artifact-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate cleanup policy (without GitHub changes)
+        run: python3 -m unittest discover -s tools -p test_cleanup_actions_artifacts.py -v
+      - name: Preview obsolete artifacts
+        if: ${{ !inputs.execute }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: ${{ inputs.keep_per_kind }}
+        run: python3 tools/cleanup_actions_artifacts.py --repo "$GITHUB_REPOSITORY" --keep-per-kind "$KEEP"
+      - name: Delete obsolete artifacts (explicit opt-in)
+        if: ${{ inputs.execute }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP: ${{ inputs.keep_per_kind }}
+        run: python3 tools/cleanup_actions_artifacts.py --repo "$GITHUB_REPOSITORY" --keep-per-kind "$KEEP" --apply
