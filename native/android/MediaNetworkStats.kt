@@ -41,6 +41,19 @@ object MediaNetworkStats {
         MediaRangeOverlapLedger.retainedResourceCount()
     )
 
+    /**
+     * Clear only ephemeral diagnostic counters. No download task, metadata,
+     * network header, index or cache span is modified by this action.
+     */
+    fun resetCounters() {
+        playbackBytes.set(0)
+        downloadBytes.set(0)
+        playerCacheBytes.set(0)
+        suspectedOverlapBytes.set(0)
+        trackedRequests.set(0)
+        MediaRangeOverlapLedger.reset()
+    }
+
     fun record(role: Role, bytes: Int, isNetwork: Boolean) {
         if (!isNetwork || bytes <= 0) return
         (if (role == Role.PLAYER) playbackBytes else downloadBytes)
