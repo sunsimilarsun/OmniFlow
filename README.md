@@ -17,7 +17,7 @@
 | B4.0a/0b | 普通播放 128 MiB LRU 临时缓存；用户确认的持久媒体下载、DownloadManager/前台 DownloadService/管理页、暂停/恢复/重试/删除 |
 | B4.1 + M0.1 | 播放器内下载进度、下载与播放各自暂停、退出播放不主动停止下载；已完成任务从下载管理打开时启用**严格只读离线缓存模式** |
 
-**主线最近媒体合并**：[#22](https://github.com/sunsimilarsun/OmniFlow/pull/22)（B4.0b）、[#23](https://github.com/sunsimilarsun/OmniFlow/pull/23)（B4.1）、[#25](https://github.com/sunsimilarsun/OmniFlow/pull/25)（M0.1），截至本次核对的 main HEAD 为 `00bed2cdc86d11cb51b2c0f5c9f8c18361c4beb3`。用户曾反馈基础嗅探/播放/下载链路可用；尚不能视为所有 HLS/签名 URL/后台系统限制均验收通过。
+**主线最近媒体合并**：[#22](https://github.com/sunsimilarsun/OmniFlow/pull/22)（B4.0b）、[#23](https://github.com/sunsimilarsun/OmniFlow/pull/23)（B4.1）、[#25](https://github.com/sunsimilarsun/OmniFlow/pull/25)（M0.1），这三项功能集成后的主线基线提交为 `00bed2cdc86d11cb51b2c0f5c9f8c18361c4beb3`；**当前 main HEAD 请以 GitHub 仓库为准**。用户曾反馈基础嗅探/播放/下载链路可用；尚不能视为所有 HLS/签名 URL/后台系统限制均验收通过。
 
 ## 正在开发，尚未进入 main
 
