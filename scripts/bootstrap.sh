@@ -31,6 +31,7 @@ cp "$root/native/android/MediaOfflinePolicy.kt" "$kotlin_dir/MediaOfflinePolicy.
 cp "$root/native/android/MediaStoragePolicy.kt" "$kotlin_dir/MediaStoragePolicy.kt"
 cp "$root/native/android/MediaHlsScope.kt" "$kotlin_dir/MediaHlsScope.kt"
 cp "$root/native/android/MediaNetworkStats.kt" "$kotlin_dir/MediaNetworkStats.kt"
+cp "$root/native/android/MediaRangeOverlapLedger.kt" "$kotlin_dir/MediaRangeOverlapLedger.kt"
 cp "$root/native/android/MediaDownloadService.kt" "$kotlin_dir/MediaDownloadService.kt"
 cp "$root/native/android/MediaDownloadsActivity.kt" "$kotlin_dir/MediaDownloadsActivity.kt"
 cp "$root/native/android/BrowserAdBlockPolicy.kt" "$kotlin_dir/BrowserAdBlockPolicy.kt"
@@ -52,6 +53,7 @@ cp "$root/native/android/test/MediaOfflinePolicyTest.kt" "$test_dir/MediaOffline
 cp "$root/native/android/test/MediaStoragePolicyTest.kt" "$test_dir/MediaStoragePolicyTest.kt"
 cp "$root/native/android/test/MediaHlsScopeTest.kt" "$test_dir/MediaHlsScopeTest.kt"
 cp "$root/native/android/test/MediaNetworkStatsTest.kt" "$test_dir/MediaNetworkStatsTest.kt"
+cp "$root/native/android/test/MediaRangeOverlapLedgerTest.kt" "$test_dir/MediaRangeOverlapLedgerTest.kt"
 # The generated Flutter Android host does not track the test dependency in Git.
 # Keep the unit test dependency idempotent after flutter create/bootstrap.
 build_gradle="$root/android/app/build.gradle.kts"
