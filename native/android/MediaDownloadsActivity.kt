@@ -128,7 +128,7 @@ class MediaDownloadsActivity : Activity() {
                     // Cache-only means a completed DownloadIndex record, never
                     // an in-progress partial save.
                     putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY,
-                        item.state == Download.STATE_COMPLETED)
+                        MediaOfflinePolicy.canPlayCacheOnly(item.state))
                 })
             })
             if (item.state != Download.STATE_COMPLETED &&
