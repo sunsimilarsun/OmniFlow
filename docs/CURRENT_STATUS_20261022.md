@@ -16,7 +16,7 @@
 | [#26](https://github.com/sunsimilarsun/OmniFlow/pull/26) B4.2a | main | CI #193 Debug/Profile 通过；容量限制是周期监测而非精确逐字节硬配额；HLS 同目录头需要实机验证 | 保留 Draft，验收后先合并 |
 | [#27](https://github.com/sunsimilarsun/OmniFlow/pull/27) B4.2b | #26 | CI #203 Debug/Profile 通过；Range 重叠字节是有限窗口**估算**，尚未实现去重调度 | 保留 Draft，#26 后再合并 |
 | [#28](https://github.com/sunsimilarsun/OmniFlow/pull/28) 已保存媒体重开 | #27 | 已有完整 URL 对应任务复用、暂停/失败分流、签名变化旧版本人工选择、短时重复入队防护和 Kotlin 测试；最新 #227 为 failure，数次快速失败未返回可用构建步骤/日志 | **最高优先阻塞**，不可把代码存在视为 CI/真机完成；先恢复 CI，再做复现验收 |
-| [#19](https://github.com/sunsimilarsun/OmniFlow/pull/19) 早期持久下载方案 | main | 已被后续合并到 main 的 #22 覆盖，且不应重复合并旧缓存实现 | 可关闭为 superseded，保留讨论/commit 供追溯 |
+| [#19](https://github.com/sunsimilarsun/OmniFlow/pull/19) 早期持久下载方案 | main | 已被后续合并到 main 的 #22 覆盖 | **已关闭（未合并）**，保留历史讨论/commit |
 
 ## 3. 当前最高风险
 
@@ -35,10 +35,10 @@
 | README/ROADMAP 现状与旧 PR 描述错位 | **已更新**（本维护 PR） | README 改为短的当前介绍；路线图按阻塞优先级重排 |
 | 旧的长篇版本记录 | **已归档**（本维护 PR） | `docs/history/README_PRE_CONSOLIDATION_20261022.md`、`docs/history/ROADMAP_PRE_CONSOLIDATION_20261022.md`，不再与实时进度混排 |
 | 已提交的 Python 字节码 | **清理**（本维护 PR） | 删除仅 `tools/__pycache__/*.pyc`，更新忽略规则，避免 CI 和源码树混杂 |
-| 旧 PR #19 | **按“由 #22 取代”关闭** | 不删除代码分支/历史讨论 |
+| 旧 PR #19 | **已关闭（由 #22 取代）** | 不删除代码分支/历史讨论 |
 | 未合并 #26/#27/#28 | **保留** | 与 main 的功能差异尚存在，不能当作垃圾删除 |
 | 旧史料与已合并特性分支 | **保留** | 不在未核清签名包/规则兼容性前批量删分支或文档 |
-| PR #28 CI failure | **未完成** | 先获得日志/Runner 诊断，确保 Kotlin/Flutter/Debug/Profile 全绿 |
+| PR #28 CI failure | **未完成** | 先获得日志/Runner 诊断，确保 Kotlin/Flutter/Debug/Profile 全绿。纯文档维护 PR #29 的 CI #228 也发生无步骤快速失败，增强对运行环境问题的怀疑，但根因未确认 |
 | MP4/HLS 重复下载复现 | **未完成** | 需要同包名设备对相同完整 URL、签名变化两种场景分别验收 |
 | Android 冷启动量化 | **后续** | 尚没有同设备可靠 median/P90 基线，不凭主观估时造指标 |
 
@@ -49,6 +49,11 @@
 3. 验证主包升级：相同 URL 的「独立播放」「保存并播放」不新建任务；不同签名只建议旧下载并经用户确认；暂停/失败/快速重复点击不重复 AddDownload。
 4. 在 main 或最终集成分支跑 Kotlin/JVM + Flutter + Debug/Profile，证据写回 PR，再合并；发布新测试 APK 时标清包名和 commit。
 5. 之后推进 B4.2c Range 协同、B4.2d HLS 多轨，再进入 B4.3 和 B5。
+
+## 6. CI 资源清理与当前限制
+
+- 维护 PR #29 为工作流添加按 PR/ref 的 `concurrency` 分组与 `cancel-in-progress: true`，减少连续改动时并发/过期 Runner 对资源的占用。它**不能修复** GitHub Actions 权限、计费或 Runner 本身的问题。
+- [CI #228](https://github.com/sunsimilarsun/OmniFlow/actions/runs/39807707018) 对此维护 PR 数秒内失败、Android Job 无步骤；[CI #227](https://github.com/sunsimilarsun/OmniFlow/actions/runs/39784168218) 在 #28 上有同类表现。对比 [CI #203](https://github.com/sunsimilarsun/OmniFlow/actions/runs/39725812945) 正常跑完 Kotlin/Flutter/Debug/Profile，可明确**尚无 Android/Kotlin 编译错误证据**。具体根因需管理员检查 Actions 运行详情、可用 Runner、账单额度与仓库工作流权限。
 
 ## 6. 垃圾清理安全边界
 
