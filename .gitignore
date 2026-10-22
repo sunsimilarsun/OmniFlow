@@ -10,3 +10,16 @@ build/
 android/local.properties
 android/.gradle/
 *.iml
+
+# Python test/inspection artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local OS/editor/diagnostics
+.DS_Store
+Thumbs.db
+*.log
+measurements/
