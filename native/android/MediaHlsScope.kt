@@ -33,6 +33,10 @@ object MediaHlsScope {
             uri.port !in -1..65535 || uri.rawFragment != null ||
             uri.rawPath.orEmpty().contains("/../") ||
             uri.rawPath.orEmpty().contains("/./") ||
+            // A terminal /.. or /. also traverses/aliases a directory on
+            // servers that normalize paths (the previous checks miss these).
+            uri.rawPath.orEmpty().endsWith("/..") ||
+            uri.rawPath.orEmpty().endsWith("/.") ||
             // Reject encoded dot/slash/backslash path aliases. Proxy/CDN
             // canonicalization can otherwise escape a restricted directory.
             uri.rawPath.orEmpty().lowercase(Locale.ROOT).let {
