@@ -26,6 +26,15 @@ class MediaRangeOverlapLedgerTest {
         assertEquals(0L, MediaRangeOverlapLedger.record(Role.PLAYER, id, 100, 10))
     }
 
+    @Test fun resetClearsOnlyVolatileOverlapWindow() {
+        val key = "e".repeat(64)
+        MediaRangeOverlapLedger.record(Role.DOWNLOAD, key, 0, 300)
+        assertEquals(120L, MediaRangeOverlapLedger.record(Role.PLAYER, key, 30, 120))
+        MediaRangeOverlapLedger.reset()
+        assertEquals(0, MediaRangeOverlapLedger.retainedResourceCount())
+        assertEquals(0L, MediaRangeOverlapLedger.record(Role.PLAYER, key, 30, 120))
+    }
+
     @Test fun rejectsInvalidKeysAndOverflowAndBoundsResourceMemory() {
         val role = MediaRangeOverlapLedger.Role.PLAYER
         assertEquals(0L, MediaRangeOverlapLedger.record(role, "https://secret", 0, 100))
