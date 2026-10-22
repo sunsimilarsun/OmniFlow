@@ -41,6 +41,7 @@ Copy-Item (Join-Path $project 'native/android/MediaOfflinePolicy.kt') (Join-Path
 Copy-Item (Join-Path $project 'native/android/MediaStoragePolicy.kt') (Join-Path $kotlin 'MediaStoragePolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaHlsScope.kt') (Join-Path $kotlin 'MediaHlsScope.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaNetworkStats.kt') (Join-Path $kotlin 'MediaNetworkStats.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaRangeOverlapLedger.kt') (Join-Path $kotlin 'MediaRangeOverlapLedger.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaDownloadService.kt') (Join-Path $kotlin 'MediaDownloadService.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaDownloadsActivity.kt') (Join-Path $kotlin 'MediaDownloadsActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserAdBlockPolicy.kt') (Join-Path $kotlin 'BrowserAdBlockPolicy.kt') -Force
@@ -62,6 +63,7 @@ Copy-Item (Join-Path $project 'native/android/test/MediaOfflinePolicyTest.kt') (
 Copy-Item (Join-Path $project 'native/android/test/MediaStoragePolicyTest.kt') (Join-Path $testDir 'MediaStoragePolicyTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaHlsScopeTest.kt') (Join-Path $testDir 'MediaHlsScopeTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaNetworkStatsTest.kt') (Join-Path $testDir 'MediaNetworkStatsTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaRangeOverlapLedgerTest.kt') (Join-Path $testDir 'MediaRangeOverlapLedgerTest.kt') -Force
 $gradleFile = Join-Path $android 'app/build.gradle.kts'
 $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
 if (-not $gradleText.Contains('testImplementation("junit:junit:4.13.2")')) {
