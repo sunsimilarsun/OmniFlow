@@ -26,6 +26,21 @@ concurrency:
 permissions:
   contents: write
 jobs:
+  # One small diagnostic runner request for the P0 integration PR only.
+  # No checkout, SDK setup, artifact, or release; distinguishes account-level
+  # runner scheduling failures from problems in the Android build steps.
+  runner_probe:
+    if: github.event_name == 'pull_request' && github.head_ref == 'integration/p0-b42-media-reuse-20261023'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - name: Verify hosted runner can execute a shell step
+        run: |
+          echo "P0 runner probe started"
+          uname -a
+          python3 --version
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 50
