@@ -40,6 +40,25 @@ object MediaOfflineDownloads {
 
     fun stableId(url: String): String = MediaPlaybackCache.anonymousKey(url)
 
+    /** Reopen an exact, already saved media URL without creating another task.
+     * Never infer identity from a filename/title or strip signed URL parameters.
+     */
+    enum class ReuseMode { NONE, IN_PROGRESS, COMPLETED, PAUSED, FAILED, BUSY }
+
+    fun reuseMode(context: Context, url: String): ReuseMode {
+        val existing = status(context, url) ?: return ReuseMode.NONE
+        return when (existing.state) {
+            Download.STATE_COMPLETED -> ReuseMode.COMPLETED
+            Download.STATE_DOWNLOADING, Download.STATE_QUEUED -> ReuseMode.IN_PROGRESS
+            Download.STATE_STOPPED -> ReuseMode.PAUSED
+            Download.STATE_FAILED -> ReuseMode.FAILED
+            Download.STATE_REMOVING, Download.STATE_RESTARTING -> ReuseMode.BUSY
+            else -> ReuseMode.NONE
+        }
+    }
+
+    enum class AddResult { STARTED, ALREADY_COMPLETE, ALREADY_DOWNLOADING, PAUSED, FAILED, BUSY }
+
     /**
      * Persist only already-sanitized UA and HTTPS Origin Referer for an explicit
      * user download. Header preferences omit Cookie/Authorization; Media3's\n     * DownloadIndex still necessarily stores the original signed media URL.
@@ -226,12 +245,23 @@ object MediaOfflineDownloads {
 
     /** Only invoke after foreground user confirmation and notification permission. */
     fun enqueue(context: Context, url: String, kind: String,
-                safeHeaders: Map<String, String> = emptyMap()) {
+                safeHeaders: Map<String, String> = emptyMap()): AddResult {
+        // Media3's AddDownload on an existing completed request can cause a
+        // new download or state reset. Never submit it again for the same URL.
+        when (reuseMode(context, url)) {
+            ReuseMode.COMPLETED -> return AddResult.ALREADY_COMPLETE
+            ReuseMode.IN_PROGRESS -> return AddResult.ALREADY_DOWNLOADING
+            ReuseMode.PAUSED -> return AddResult.PAUSED
+            ReuseMode.FAILED -> return AddResult.FAILED
+            ReuseMode.BUSY -> return AddResult.BUSY
+            ReuseMode.NONE -> Unit
+        }
         requireSpace(context)
         rememberHeaders(context, url, safeHeaders, kind)
         DownloadService.sendAddDownload(
             context, MediaDownloadService::class.java, request(url, kind), true
         )
+        return AddResult.STARTED
     }
 
     /** Failed-task retry keeps the request's original persisted UA/Referer. */
