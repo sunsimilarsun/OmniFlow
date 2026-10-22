@@ -23,13 +23,29 @@ class MediaPendingSaveGuardTest {
         assertFalse(guard.claim("same", 111))
     }
 
-    @Test fun guardHasBoundedMemoryAndDoesNotRetainUrls() {
+    @Test fun fullGuardNeverEvictsLiveTokensToAdmitMoreWork() {
         val guard = MediaPendingSaveGuard(maxPending = 2)
         assertFalse(guard.claim("", 1))
         assertTrue(guard.claim("id-1", 1))
         assertTrue(guard.claim("id-2", 2))
-        assertTrue(guard.claim("id-3", 3))
-        // The first token was evicted to bound memory.
-        assertTrue(guard.claim("id-1", 4))
+        assertFalse(guard.claim("id-3", 3)) // fail closed under burst load
+        assertFalse(guard.claim("id-1", 4)) // original token is still protected
+        guard.release("id-1")
+        assertTrue(guard.claim("id-3", 5))
+        assertFalse(guard.claim("id-2", 6))
+    }
+
+    @Test fun expiredTokensReleaseCapacityAndConstructorRequiresBounds() {
+        val guard = MediaPendingSaveGuard(ttlMs = 10L, maxPending = 1)
+        assertTrue(guard.claim("first", 10))
+        assertFalse(guard.claim("second", 19))
+        assertTrue(guard.claim("second", 20))
+        assertTrue(guard.claim("first", 30))
+        assertThrows(IllegalArgumentException::class.java) {
+            MediaPendingSaveGuard(ttlMs = 0L)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            MediaPendingSaveGuard(maxPending = 0)
+        }
     }
 }
