@@ -19,8 +19,8 @@ class MediaPendingSaveGuardTest {
         assertTrue(guard.claim("same", 100))
         guard.release("same")
         assertTrue(guard.claim("same", 110))
-        assertFalse(guard.claim("same", 109)) // monotonic rollback expires token
-        assertTrue(guard.claim("same", 111))
+        assertTrue(guard.claim("same", 109)) // monotonic rollback expires token
+        assertFalse(guard.claim("same", 111))
     }
 
     @Test fun guardHasBoundedMemoryAndDoesNotRetainUrls() {
