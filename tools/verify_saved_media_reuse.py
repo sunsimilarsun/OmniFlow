@@ -33,6 +33,8 @@ for token in (
     assert token in browser,token
 assert browser.index('val existing = runCatching {') < browser.index('requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)')
 assert "val useSavedCache = useOffline || matchedDownload" in browser
+assert '"查看已保存媒体"' in browser
+assert "3 -> startActivity(Intent(this, MediaDownloadsActivity::class.java))" in browser
 assert "MediaOfflineDownloads.mediaSourceFactory(applicationContext, cacheOnly)" in player
 assert "cacheSource.setUpstreamDataSourceFactory(null)" in store
 assert "MediaOfflineDownloads" not in router
