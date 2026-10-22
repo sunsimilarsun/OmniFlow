@@ -196,11 +196,21 @@ object MediaOfflineDownloads {
     }
 
     fun all(context: Context): List<Download> {
-        val cursor = getManager(context).downloadIndex.getDownloads()
-        return cursor.use {
-            val found = ArrayList<Download>()
-            while (it.moveToNext() && found.size < 100) found.add(it.download)
-            found.sortedByDescending { download -> download.updateTimeMs }
+        val currentManager = getManager(context)
+        val inProgress = currentManager.currentDownloads.associateBy { it.request.id }
+        val merged = LinkedHashMap<String, Download>()
+        val cursor = currentManager.downloadIndex.getDownloads()
+        cursor.use {
+            while (it.moveToNext() && merged.size < 100) {
+                val indexed = it.download
+                merged[indexed.request.id] = inProgress[indexed.request.id] ?: indexed
+            }
         }
+        // Newly enqueued active tasks may not yet be present in the index.
+        for ((id, item) in inProgress) {
+            if (merged.size >= 100) break
+            merged.putIfAbsent(id, item)
+        }
+        return merged.values.sortedByDescending { it.updateTimeMs }
     }
 }
