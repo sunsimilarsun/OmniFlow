@@ -2,7 +2,10 @@ package dev.omniflow.omniflow
 
 import org.junit.Assert.*
 import org.junit.Test
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 
+@OptIn(UnstableApi::class)
 class MediaNetworkStatsTest {
     @Test fun onlyNetworkBytesAreCountedAndCacheReadsSeparate() {
         val before = MediaNetworkStats.snapshot()
