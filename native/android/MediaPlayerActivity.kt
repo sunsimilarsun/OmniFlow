@@ -30,6 +30,7 @@ class MediaPlayerActivity : Activity() {
         const val EXTRA_TITLE = "omniflow.media.title"
         const val EXTRA_REFERER = "omniflow.media.safeReferer"
         const val EXTRA_USER_AGENT = "omniflow.media.safeUserAgent"
+        const val EXTRA_USE_OFFLINE = "omniflow.media.useOffline"
         const val EXTRA_MEDIA_ERROR = "omniflow.media.error"
         const val RESULT_TRY_OTHER = Activity.RESULT_FIRST_USER
         private const val STATE_POSITION = "omniflow.media.position"
@@ -53,6 +54,7 @@ class MediaPlayerActivity : Activity() {
         }
         positionMs = savedInstanceState?.getLong(STATE_POSITION) ?: 0L
         val kind = intent?.getStringExtra(EXTRA_KIND).orEmpty()
+        val useOffline = intent?.getBooleanExtra(EXTRA_USE_OFFLINE, false) == true
         val providedReferer = intent?.getStringExtra(EXTRA_REFERER).orEmpty()
         val safeHeaders = MediaRequestContext.forCandidate(
             providedReferer, safe, mapOf("Referer" to providedReferer),
@@ -140,7 +142,8 @@ class MediaPlayerActivity : Activity() {
         // Cache initialization reads disk. Do not block the first player frame.
         Thread({
             val source = runCatching {
-                MediaPlaybackCache.mediaSourceFactory(applicationContext, safeHeaders)
+                if (useOffline) MediaOfflineDownloads.mediaSourceFactory(applicationContext)
+                else MediaPlaybackCache.mediaSourceFactory(applicationContext, safeHeaders)
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
@@ -183,7 +186,7 @@ class MediaPlayerActivity : Activity() {
                 state.text = when (playbackState) {
                     Player.STATE_BUFFERING -> "正在缓冲…"
                     Player.STATE_READY -> "正在播放 · ${kind.ifBlank { "媒体" }}" +
-                        (if (caching) " · 临时缓存已启用" else " · 无缓存")
+                        (if (caching && useOffline) " · 保存缓存" else if (caching) " · 临时缓存" else " · 无缓存")
                     Player.STATE_ENDED -> "播放结束"
                     else -> "正在准备播放器"
                 }

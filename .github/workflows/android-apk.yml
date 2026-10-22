@@ -43,6 +43,8 @@ jobs:
         run: python3 tools/verify_media_b4.py
       - name: Verify B3.2b deep media probe boundaries
         run: python3 tools/verify_media_b32b.py
+      - name: Verify B4 persistent download and browser compatibility
+        run: python3 tools/verify_media_b40b.py
       - name: Verify document-task manifest patch tests
         run: python3 -m unittest discover -s tools -p test_browser_manifest_patch.py -v
       - name: Verify B2 ads and reader scripts with real JS engine
@@ -96,13 +98,13 @@ jobs:
         run: test -f lib/src/import/searchevo_importer.dart
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
-      - name: Isolate B3 media test package from installed OmniFlow
+      - name: Isolate B4 download test package from installed OmniFlow
         run: python3 tools/prepare_startup_probe.py
-      - name: Build B3.1 Media3 Profile APK on independent runner
+      - name: Build B4 integrated Media3 Profile APK on independent runner
         run: flutter build apk --profile
-      - name: Store B3 media profile APK
+      - name: Store B4 offline media profile APK
         uses: actions/upload-artifact@v4
         with:
-          name: OmniFlow-B3-media-profile-apk
+          name: OmniFlow-B4-integrated-media-profile-apk
           path: build/app/outputs/flutter-apk/app-profile.apk
           if-no-files-found: error

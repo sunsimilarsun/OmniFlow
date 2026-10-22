@@ -25,6 +25,9 @@ cp "$root/native/android/MediaProbePolicy.kt" "$kotlin_dir/MediaProbePolicy.kt"
 cp "$root/native/android/MediaProbeVerifier.kt" "$kotlin_dir/MediaProbeVerifier.kt"
 cp "$root/native/android/MediaPlayerActivity.kt" "$kotlin_dir/MediaPlayerActivity.kt"
 cp "$root/native/android/MediaPlaybackCache.kt" "$kotlin_dir/MediaPlaybackCache.kt"
+cp "$root/native/android/MediaOfflineDownloads.kt" "$kotlin_dir/MediaOfflineDownloads.kt"
+cp "$root/native/android/MediaDownloadService.kt" "$kotlin_dir/MediaDownloadService.kt"
+cp "$root/native/android/MediaDownloadsActivity.kt" "$kotlin_dir/MediaDownloadsActivity.kt"
 cp "$root/native/android/BrowserAdBlockPolicy.kt" "$kotlin_dir/BrowserAdBlockPolicy.kt"
 cp "$root/native/android/BrowserSitePreferences.kt" "$kotlin_dir/BrowserSitePreferences.kt"
 cp "$root/native/android/BrowserContentScripts.kt" "$kotlin_dir/BrowserContentScripts.kt"
@@ -38,6 +41,7 @@ cp "$root/native/android/test/MediaSnifferTest.kt" "$test_dir/MediaSnifferTest.k
 cp "$root/native/android/test/MediaRequestContextTest.kt" "$test_dir/MediaRequestContextTest.kt"
 cp "$root/native/android/test/MediaProbePolicyTest.kt" "$test_dir/MediaProbePolicyTest.kt"
 cp "$root/native/android/test/MediaPlaybackCacheTest.kt" "$test_dir/MediaPlaybackCacheTest.kt"
+cp "$root/native/android/test/MediaOfflineDownloadsTest.kt" "$test_dir/MediaOfflineDownloadsTest.kt"
 # The generated Flutter Android host does not track the test dependency in Git.
 # Keep the unit test dependency idempotent after flutter create/bootstrap.
 build_gradle="$root/android/app/build.gradle.kts"
@@ -75,6 +79,12 @@ assert '<application' in raw and '</application>' in raw, 'AndroidManifest appli
 for p in ('android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR'):
     if p not in raw:
         raw=raw.replace('<application',f'    <uses-permission android:name="{p}" />\n    <application',1)
+for p in ('android.permission.FOREGROUND_SERVICE',
+          'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+          'android.permission.ACCESS_NETWORK_STATE',
+          'android.permission.POST_NOTIFICATIONS'):
+    if p not in raw:
+        raw=raw.replace('<application', f'    <uses-permission android:name="{p}" />\n    <application', 1)
 if 'android.permission.INTERNET' not in raw:
     raw=raw.replace('<application','    <uses-permission android:name="android.permission.INTERNET" />\n    <application',1)
 if 'android.intent.category.LAUNCHER' not in raw.split('<application')[0]:

@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.DownloadManager
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -61,6 +63,7 @@ class BrowserActivity : Activity() {
         private const val STATE_ACTIVE = "omniflow.browser.active"
         private const val MAX_TABS = 8
         private const val MEDIA_PLAYER_REQUEST = 5201
+        private const val MEDIA_DOWNLOAD_NOTIFICATION_REQUEST = 5212
     }
 
     private data class Tab(
@@ -91,6 +94,7 @@ class BrowserActivity : Activity() {
     private var mediaScanGeneration = 0
     private var mediaProbing = false
     private var lastMediaFailure = ""
+    private var pendingMediaSave: Pair<MediaSniffer.Candidate, String>? = null
     // Created only after explicit deep sniff, never by Router or browser startup.
     private var mediaProbeWorkers: ExecutorService? = null
     private var readerPanel: View? = null
@@ -670,8 +674,9 @@ class BrowserActivity : Activity() {
                 val chosen = found[index]
                 AlertDialog.Builder(this)
                     .setTitle(chosen.kind + " · " + (Uri.parse(chosen.url).host ?: "媒体"))
-                    .setItems(arrayOf("独立播放", "复制资源链接")) { _, which ->
+                    .setItems(arrayOf("独立播放", "保存并播放", "复制资源链接")) { _, which ->
                         if (which == 0) openMediaPlayer(chosen, tab.title)
+                        else if (which == 1) confirmMediaSave(chosen, tab.title)
                         else {
                             val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
                             clipboard.setPrimaryClip(ClipData.newPlainText("OmniFlow 媒体", chosen.url))
@@ -746,7 +751,52 @@ class BrowserActivity : Activity() {
         }
     }
 
-    private fun openMediaPlayer(candidate: MediaSniffer.Candidate, pageTitle: String) {
+    private fun confirmMediaSave(candidate: MediaSniffer.Candidate, pageTitle: String) {
+        AlertDialog.Builder(this)
+            .setTitle("保存并播放媒体？")
+            .setMessage("这是用户主动发起的永久保存任务，不同于临时播放缓存。" +
+                "文件保存在应用私有目录，删除 App 时也会删除。" +
+                "本阶段先支持有权保存的 MP4/HLS 点播；需要登录和 DRM 的资源可能失败。" +
+                "下载期间会占用存储空间。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存并播放") { _, _ ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED) {
+                    pendingMediaSave = candidate to pageTitle
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                        MEDIA_DOWNLOAD_NOTIFICATION_REQUEST)
+                } else enqueueAndPlayMedia(candidate, pageTitle)
+            }.show()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != MEDIA_DOWNLOAD_NOTIFICATION_REQUEST) return
+        val pending = pendingMediaSave
+        pendingMediaSave = null
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && pending != null) {
+            enqueueAndPlayMedia(pending.first, pending.second)
+        } else showMessage("未获得下载通知权限，尚未开始保存")
+    }
+
+    private fun enqueueAndPlayMedia(candidate: MediaSniffer.Candidate, title: String) {
+        try {
+            MediaOfflineDownloads.enqueue(
+                this, candidate.url, candidate.kind, candidate.safeHeaders
+            )
+            openMediaPlayer(candidate, title, true)
+            Toast.makeText(this, "已提交媒体保存任务", Toast.LENGTH_SHORT).show()
+        } catch (error: Exception) {
+            showMessage("无法保存媒体：" + (error.message ?: "未知错误"))
+        }
+    }
+
+    private fun openMediaPlayer(
+        candidate: MediaSniffer.Candidate, pageTitle: String, useOffline: Boolean = false
+    ) {
         if (MediaSniffer.safeHttpUrl(candidate.url) == null) {
             showMessage("拒绝非 HTTP/HTTPS 媒体链接")
             return
@@ -756,6 +806,7 @@ class BrowserActivity : Activity() {
             putExtra(MediaPlayerActivity.EXTRA_URL, candidate.url)
             putExtra(MediaPlayerActivity.EXTRA_KIND, candidate.kind)
             putExtra(MediaPlayerActivity.EXTRA_TITLE, pageTitle.take(120))
+            putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, useOffline)
             candidate.safeHeaders["Referer"]?.let {
                 putExtra(MediaPlayerActivity.EXTRA_REFERER, it)
             }
@@ -780,6 +831,7 @@ class BrowserActivity : Activity() {
         menu.menu.add(0, 3, 2, "已拦截请求：${tab.blockedCount.get()} 条")
             .isEnabled = false
         menu.menu.add(0, 5, 4, "管理 Adblock 订阅")
+        menu.menu.add(0, 6, 5, "媒体下载管理")
         if (readerPanel != null) {
             menu.menu.add(0, 4, 3, "退出阅读模式")
         }
@@ -802,6 +854,10 @@ class BrowserActivity : Activity() {
                 4 -> { dismissReader(); true }
                 5 -> {
                     startActivity(Intent(this, BrowserSubscriptionsActivity::class.java))
+                    true
+                }
+                6 -> {
+                    startActivity(Intent(this, MediaDownloadsActivity::class.java))
                     true
                 }
                 else -> false

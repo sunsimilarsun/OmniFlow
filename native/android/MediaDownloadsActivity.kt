@@ -1,0 +1,174 @@
+package dev.omniflow.omniflow
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.offline.Download
+
+/**
+ * Download index UI; launched explicitly by the browser or player.
+ * No global file access, filesystem browsing or indiscriminate deletion.
+ */
+@OptIn(UnstableApi::class)
+class MediaDownloadsActivity : Activity() {
+    private val handler = Handler(Looper.getMainLooper())
+    private var resumed = false
+    private lateinit var list: LinearLayout
+    private val refresh = object : Runnable {
+        override fun run() {
+            if (!resumed) return
+            redraw()
+            handler.postDelayed(this, 1800)
+        }
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.WHITE)
+        }
+        val heading = TextView(this).apply {
+            text = "← 返回 · 媒体下载"
+            textSize = 20f
+            setTextColor(Color.rgb(22, 79, 77))
+            setPadding(dp(16), dp(18), dp(16), dp(16))
+            setOnClickListener { finish() }
+        }
+        root.addView(heading)
+        root.addView(TextView(this).apply {
+            text = "已下载资源保存在应用私有目录，暂不自动清理。移除任务会删除相关媒体数据；无法离线使用登录限制、DRM 或过期授权资源。"
+            textSize = 13f
+            setPadding(dp(16), dp(8), dp(16), dp(12))
+        })
+        val scroll = ScrollView(this)
+        list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(4), dp(12), dp(24))
+        }
+        scroll.addView(list)
+        root.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+        setContentView(root)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        refresh.run()
+    }
+
+    override fun onPause() {
+        resumed = false
+        handler.removeCallbacks(refresh)
+        super.onPause()
+    }
+
+    private fun label(text: String, click: (() -> Unit)? = null): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = 14f
+            setTextColor(Color.rgb(23, 68, 68))
+            setPadding(dp(11), dp(12), dp(11), dp(12))
+            if (click != null) setOnClickListener { click() }
+        }
+
+    private fun redraw() {
+        val downloads = try { MediaOfflineDownloads.all(this) }
+            catch (error: Exception) {
+                list.removeAllViews()
+                list.addView(label("读取下载记录失败：" + (error.message ?: "未知错误")))
+                return
+            }
+        list.removeAllViews()
+        if (downloads.isEmpty()) {
+            list.addView(label("暂无离线下载。请在浏览器媒体资源面板中选择「保存并播放」。"))
+            return
+        }
+        downloads.forEach { item ->
+            val url = item.request.uri.toString()
+            val safe = MediaSniffer.safeHttpUrl(url) ?: return@forEach
+            val status = when (item.state) {
+                Download.STATE_COMPLETED -> "已下载"
+                Download.STATE_DOWNLOADING -> "正在下载"
+                Download.STATE_STOPPED -> "已暂停"
+                Download.STATE_QUEUED -> "等待网络或任务队列"
+                Download.STATE_FAILED -> "下载失败"
+                Download.STATE_REMOVING, Download.STATE_RESTARTING -> "正在更新"
+                else -> "准备中"
+            }
+            val percent = item.percentDownloaded
+            val percentText = if (percent >= 0) " · %.1f%%".format(percent) else ""
+            list.addView(label(
+                (android.net.Uri.parse(url).let { it.host.orEmpty() + it.encodedPath.orEmpty() }.take(85)) + "\n" + status + percentText
+            ))
+            val actions = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            actions.addView(label("播放") {
+                startActivity(Intent(this, MediaPlayerActivity::class.java).apply {
+                    putExtra(MediaPlayerActivity.EXTRA_URL, safe)
+                    putExtra(MediaPlayerActivity.EXTRA_KIND,
+                        item.request.data.toString(Charsets.UTF_8).ifBlank { MediaSniffer.detectKind(safe).orEmpty() })
+                    putExtra(MediaPlayerActivity.EXTRA_TITLE, "已保存媒体")
+                    putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, true)
+                })
+            })
+            if (item.state != Download.STATE_COMPLETED &&
+                item.state != Download.STATE_REMOVING) {
+                val paused = item.state == Download.STATE_STOPPED
+                val failed = item.state == Download.STATE_FAILED
+                actions.addView(label(if (failed) "重试" else if (paused) "继续" else "暂停") {
+                    try {
+                        if (failed) {
+                            if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                                android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                toast("请先授予媒体下载通知权限，再重试")
+                                return@label
+                            }
+                            MediaOfflineDownloads.retry(this, item.request)
+                        } else if (paused) {
+                            MediaOfflineDownloads.resume(this, item.request.id)
+                        } else {
+                            MediaOfflineDownloads.pause(this, item.request.id)
+                        }
+                        redraw()
+                    } catch (error: Exception) { toast(error.message ?: "操作失败") }
+                })
+            }
+            actions.addView(label("删除") {
+                AlertDialog.Builder(this)
+                    .setTitle("删除下载和已保存数据？")
+                    .setMessage("该操作会清除此任务保存的媒体数据，无法撤销。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("删除") { _, _ ->
+                        try {
+                            MediaOfflineDownloads.remove(this, item.request.id)
+                            redraw()
+                        } catch (error: Exception) { toast(error.message ?: "删除失败") }
+                    }.show()
+            })
+            list.addView(actions)
+            list.addView(android.view.View(this).apply {
+                setBackgroundColor(Color.rgb(225, 231, 229))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+        }
+    }
+
+    private fun toast(text: String) =
+        Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+}

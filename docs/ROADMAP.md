@@ -2,7 +2,7 @@
 
 # 接续路线图（按可验收增量）
 
-> 2026-10-21：P0—B3.1 已按依赖次序合入 `main`。当前主线仍属 MVP 集成候选，真机验收和正式发布未完成。见 [主线集成记录](MAINLINE_INTEGRATION_20261021.md)。
+> 2026-10-22：P0—B3.2b（含 B4.0a 临时播放缓存）已合入 `main`，B4.0b 是待验收 PR #22。当前主线仍属 MVP 集成候选，真机验收和正式发布未完成。见 [主线集成记录](MAINLINE_INTEGRATION_20261021.md)。
 
 ## B2.1 Adblock 订阅（已合并 main，待真机验收）
 
@@ -33,18 +33,29 @@
 - B3 代码与依赖不进入 Router 冷启动路径，Android CI 已通过，真机验收待完成；缓存/离线下载归 B4。
 - 详见 [B3 最小闭环方案](MEDIA_B3_MINIMAL.md)。
 
-## B4.0a 临时播放缓存（开发 PR #18）
+## B4.0a 临时播放缓存（已合并 main）
 
 - Media3 默认按需启用 128 MiB LRU 播放缓存，复用已缓存的 MP4/HLS/DASH 媒体片段；磁盘初始化在独立播放器启动后异步进行。
 - 这是临时缓存，不是下载完成声明。真正的持久下载、后台可恢复任务与边下边播归 B4.0b。
 - 详见 [B4 临时缓存](MEDIA_B4_CACHE.md)，不得在 Router 冷启动阶段初始化。
 
-## B3.2a 媒体请求上下文与主索引候选（开发中）
+## B3.2a 媒体请求上下文与主索引候选（已合并 main）
 
 - HTTP(S) 请求、HTML5 DOM 媒体候选与 Media3 播放增加严格筛选的 User-Agent / HTTPS Origin Referer，不转发 Cookie、Authorization 或任意网站自定义头。
 - HLS/DASH 主索引优先，排除 ts/m4s 分片；Accept 明确指向媒体格式的无后缀请求成为候选。这不是 WebView 响应 Content-Type 检测。
 - 参见 [B3.2a 规格及限制](MEDIA_B32_CONTEXT.md)。后续 B3.2b 才研究受控 document-start Fetch/XHR 观察和用户主动格式预检。
 - 本工作在独立分支，不影响 B4.0b 持久下载 PR #19；后续需整合播放与下载的安全请求上下文。
+
+## B3.2b 深度识别与手动换源（已合并 main）
+
+- 用户确认后对有限数量的公网 HTTPS 已观察媒体请求进行 HEAD/Range 验证，并将 HLS/DASH/MP4/音频等格式证据补充到媒体资源列表。
+- 解决曾经 `setMessage + setItems` 导致 2 条候选却无法点选的 UI 问题，用户反馈手机嗅探与播放已成功；仍需多站点回归。
+
+## B4.0b 媒体持久下载（开发 PR #22）
+
+- 用户确认保存并播放，Media3 前台下载服务、不可自动淘汰的私有下载缓存和任务索引；管理暂停/继续/失败重试/确认删除。
+- 下载与持久缓存播放复用经过筛选的 UA / HTTPS Origin Referer，避免 B3 在线播放可用而 B4 直接丢请求头。仅按精确 URL 绑定 Header，HLS 子分片特殊请求头适配仍待后续验收。
+- 核心模块不进入原生 Router 冷启动；Android 双包 CI 与真机 MP4/HLS 断网验收后再决定合并。见 [B4.0b 整合规格](MEDIA_B40B_INTEGRATION.md)。
 
 ### 后续优先顺序
 
