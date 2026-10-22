@@ -674,13 +674,17 @@ class BrowserActivity : Activity() {
                 val chosen = found[index]
                 AlertDialog.Builder(this)
                     .setTitle(chosen.kind + " · " + (Uri.parse(chosen.url).host ?: "媒体"))
-                    .setItems(arrayOf("独立播放", "保存并播放", "复制资源链接")) { _, which ->
-                        if (which == 0) openMediaPlayer(chosen, tab.title)
-                        else if (which == 1) confirmMediaSave(chosen, tab.title)
-                        else {
-                            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("OmniFlow 媒体", chosen.url))
-                            Toast.makeText(this, "媒体链接已复制", Toast.LENGTH_SHORT).show()
+                    .setItems(arrayOf("独立播放", "保存并播放",
+                        "复制资源链接", "查看已保存媒体")) { _, which ->
+                        when (which) {
+                            0 -> openMediaPlayer(chosen, tab.title)
+                            1 -> confirmMediaSave(chosen, tab.title)
+                            2 -> {
+                                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(ClipData.newPlainText("OmniFlow 媒体", chosen.url))
+                                Toast.makeText(this, "媒体链接已复制", Toast.LENGTH_SHORT).show()
+                            }
+                            3 -> startActivity(Intent(this, MediaDownloadsActivity::class.java))
                         }
                     }
                     .setNegativeButton("取消", null)
