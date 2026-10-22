@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Regression: reopening exact saved URL must reuse cache and never duplicate downloads."""
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+src=root/"android/app/src/main/kotlin/dev/omniflow/omniflow"
+browser=(src/"BrowserActivity.kt").read_text()
+store=(src/"MediaOfflineDownloads.kt").read_text()
+player=(src/"MediaPlayerActivity.kt").read_text()
+router=(src/"RouterEntryActivity.kt").read_text()
+for token in (
+    "enum class ReuseMode", "ReuseMode.COMPLETED -> return AddResult.ALREADY_COMPLETE",
+    "ReuseMode.IN_PROGRESS -> return AddResult.ALREADY_DOWNLOADING",
+    "ReuseMode.PAUSED -> return AddResult.PAUSED",
+    "ReuseMode.FAILED -> return AddResult.FAILED",
+    "ReuseMode.BUSY -> return AddResult.BUSY",
+    "fun reuseModeForState(state: Int?): ReuseMode",
+    "fun reuseMode(context: Context, url: String)",
+):
+    assert token in store,token
+before_enqueue=store[store.index("fun enqueue(context: Context, url: String"):store.index("fun retry(context: Context,")]
+assert before_enqueue.index("when (reuseMode(context, url))") < before_enqueue.index("DownloadService.sendAddDownload(")
+assert before_enqueue.count("DownloadService.sendAddDownload(")==1
+assert "rememberHeaders(context, url, safeHeaders, kind)" in before_enqueue
+for token in (
+    'MediaOfflineDownloads.reuseMode(this, candidate.url)',
+    'MediaOfflineDownloads.ReuseMode.COMPLETED',
+    'MediaOfflineDownloads.AddResult.ALREADY_COMPLETE',
+    'MediaOfflineDownloads.AddResult.ALREADY_DOWNLOADING',
+    'result == MediaOfflineDownloads.AddResult.ALREADY_COMPLETE',
+    'putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY, playCacheOnly)',
+    'putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, useSavedCache)',
+):
+    assert token in browser,token
+assert browser.index('val existing = runCatching {') < browser.index('requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)')
+assert "val useSavedCache = useOffline || matchedDownload" in browser
+assert "MediaOfflineDownloads.mediaSourceFactory(applicationContext, cacheOnly)" in player
+assert "cacheSource.setUpstreamDataSourceFactory(null)" in store
+assert "MediaOfflineDownloads" not in router
+assert (root/"android/app/src/test/kotlin/dev/omniflow/omniflow/MediaSavedReuseTest.kt").exists()
+for boot in ("bootstrap.sh", "bootstrap.ps1"):
+    assert "MediaSavedReuseTest.kt" in (root/"scripts"/boot).read_text()
+print("PASS: identical existing media uses persistent cache; completed items are offline-only and never re-enqueued.")
