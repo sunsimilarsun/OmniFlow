@@ -64,6 +64,7 @@ Copy-Item (Join-Path $project 'native/android/test/MediaStoragePolicyTest.kt') (
 Copy-Item (Join-Path $project 'native/android/test/MediaHlsScopeTest.kt') (Join-Path $testDir 'MediaHlsScopeTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaNetworkStatsTest.kt') (Join-Path $testDir 'MediaNetworkStatsTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaRangeOverlapLedgerTest.kt') (Join-Path $testDir 'MediaRangeOverlapLedgerTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaSavedReuseTest.kt') (Join-Path $testDir 'MediaSavedReuseTest.kt') -Force
 $gradleFile = Join-Path $android 'app/build.gradle.kts'
 $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
 if (-not $gradleText.Contains('testImplementation("junit:junit:4.13.2")')) {
