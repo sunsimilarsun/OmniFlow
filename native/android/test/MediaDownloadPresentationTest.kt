@@ -1,9 +1,12 @@
 package dev.omniflow.omniflow
 
 import androidx.media3.exoplayer.offline.Download
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import org.junit.Assert.*
 import org.junit.Test
 
+@OptIn(UnstableApi::class)
 class MediaDownloadPresentationTest {
     @Test fun progressIsNotInventedWhenStreamLengthUnknown() {
         assertNull(MediaDownloadPresentation.percentLabel(-1f))
