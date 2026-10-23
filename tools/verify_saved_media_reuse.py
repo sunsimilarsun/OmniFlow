@@ -3,10 +3,10 @@
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 src=root/"android/app/src/main/kotlin/dev/omniflow/omniflow"
-browser=(src/"BrowserActivity.kt").read_text()
-store=(src/"MediaOfflineDownloads.kt").read_text()
-player=(src/"MediaPlayerActivity.kt").read_text()
-router=(src/"RouterEntryActivity.kt").read_text()
+browser=(src/"BrowserActivity.kt").read_text(encoding="utf-8")
+store=(src/"MediaOfflineDownloads.kt").read_text(encoding="utf-8")
+player=(src/"MediaPlayerActivity.kt").read_text(encoding="utf-8")
+router=(src/"RouterEntryActivity.kt").read_text(encoding="utf-8")
 for token in (
     "enum class ReuseMode", "ReuseMode.COMPLETED -> return AddResult.ALREADY_COMPLETE",
     "ReuseMode.IN_PROGRESS -> return AddResult.ALREADY_DOWNLOADING",
@@ -26,7 +26,7 @@ assert "pendingSaves.release(id)" in before_enqueue
 assert "@Synchronized" in store
 assert "MediaOfflineDownloads.ReuseMode.IN_PROGRESS," in browser
 assert '"已找到之前的下载任务，未再次下载"' in browser
-pending = (src / "MediaPendingSaveGuard.kt").read_text()
+pending = (src / "MediaPendingSaveGuard.kt").read_text(encoding="utf-8")
 assert "MAX" not in pending or "maxPending" in pending
 assert "recent.entries.removeAll" in pending
 assert "fun claim(id: String, nowMs: Long): Boolean" in pending
@@ -41,8 +41,8 @@ assert "require(maxPending > 0)" in pending
 assert "require(ttlMs > 0L)" in pending
 assert (root/"android/app/src/test/kotlin/dev/omniflow/omniflow/MediaPendingSaveGuardTest.kt").exists()
 for bootstrap in ("bootstrap.sh", "bootstrap.ps1"):
-    assert "MediaPendingSaveGuard.kt" in (root/"scripts"/bootstrap).read_text()
-    assert "MediaPendingSaveGuardTest.kt" in (root/"scripts"/bootstrap).read_text()
+    assert "MediaPendingSaveGuard.kt" in (root/"scripts"/bootstrap).read_text(encoding="utf-8")
+    assert "MediaPendingSaveGuardTest.kt" in (root/"scripts"/bootstrap).read_text(encoding="utf-8")
 
 for token in (
     'MediaOfflineDownloads.reuseMode(this, candidate.url)',
@@ -56,7 +56,7 @@ for token in (
     assert token in browser,token
 assert browser.index('val existing = runCatching {') < browser.index('requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)')
 assert "val useSavedCache = useOffline || matchedDownload" in browser
-match = (src/"MediaSavedCandidateMatch.kt").read_text()
+match = (src/"MediaSavedCandidateMatch.kt").read_text(encoding="utf-8")
 assert "fun sameLocationDifferentQuery(current: String, saved: String)" in match
 assert "first.origin == second.origin" in match and "first.path == second.path" in match
 assert "first.query != second.query" in match
@@ -93,5 +93,5 @@ assert "cacheSource.setUpstreamDataSourceFactory(null)" in store
 assert "MediaOfflineDownloads" not in router
 assert (root/"android/app/src/test/kotlin/dev/omniflow/omniflow/MediaSavedReuseTest.kt").exists()
 for boot in ("bootstrap.sh", "bootstrap.ps1"):
-    assert "MediaSavedReuseTest.kt" in (root/"scripts"/boot).read_text()
+    assert "MediaSavedReuseTest.kt" in (root/"scripts"/boot).read_text(encoding="utf-8")
 print("PASS: identical existing media uses persistent cache; completed items are offline-only and never re-enqueued.")
