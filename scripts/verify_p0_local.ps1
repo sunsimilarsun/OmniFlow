@@ -64,6 +64,9 @@ try {
     Invoke-Step 'Check Windows PowerShell source encoding' {
         Invoke-Python @('-m', 'unittest', 'discover', '-s', 'tools', '-p', 'test_windows_powershell_scripts.py', '-v')
     }
+    Invoke-Step 'Check explicit UTF-8 source file reads' {
+        Invoke-Python @('-m', 'unittest', 'discover', '-s', 'tools', '-p', 'test_explicit_utf8_source_io.py', '-v')
+    }
     Invoke-Step 'Parse Windows bootstrap before executing it' {
         $tokens = $null
         $parseErrors = $null
