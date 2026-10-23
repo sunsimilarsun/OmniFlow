@@ -99,3 +99,18 @@ flutter doctor -v
 
 Change the SDK path if you installed it elsewhere. Missing Visual Studio for Windows
 desktop development does not block an Android APK build.
+
+## Python GBK decode errors on Windows (2026-10-23)
+
+If a Python P0 source check raises UnicodeDecodeError: 'gbk' codec can't decode byte, the Kotlin source is not necessarily corrupt. In Chinese Windows locales, Python 3.14 can read UTF-8 Kotlin using the local GBK code page when Path.read_text() has no encoding argument.
+
+The P0 Python source verifier scripts now pass encoding='utf-8' for project files; reading a PowerShell script while stripping its BOM may instead use encoding='utf-8-sig'. The Windows verifier also sets PYTHONUTF8=1 for its Python child processes. An AST regression test guards new source reads and writes.
+
+~~~powershell
+Set-Location "D:\Documents\git\OmniFlow"
+git pull --ff-only
+py -3 -m unittest discover -s tools -p test_explicit_utf8_source_io.py -v
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify_p0_local.ps1
+~~~
+
+Immediate workaround without pulling: set $env:PYTHONUTF8 = '1' in the same PowerShell window before running Python. Do not convert Kotlin files to GBK. The error occurs before Gradle/Kotlin compilation.
