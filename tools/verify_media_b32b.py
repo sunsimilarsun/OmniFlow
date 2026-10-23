@@ -4,14 +4,14 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 source = root / "android/app/src/main/kotlin/dev/omniflow/omniflow"
-router = (source / "RouterEntryActivity.kt").read_text()
+router = (source / "RouterEntryActivity.kt").read_text(encoding="utf-8")
 assert "MediaProbeVerifier" not in router
 assert "MediaProbePolicy" not in router
-browser = (source / "BrowserActivity.kt").read_text()
-sniffer = (source / "MediaSniffer.kt").read_text()
-policy = (source / "MediaProbePolicy.kt").read_text()
-verifier = (source / "MediaProbeVerifier.kt").read_text()
-player = (source / "MediaPlayerActivity.kt").read_text()
+browser = (source / "BrowserActivity.kt").read_text(encoding="utf-8")
+sniffer = (source / "MediaSniffer.kt").read_text(encoding="utf-8")
+policy = (source / "MediaProbePolicy.kt").read_text(encoding="utf-8")
+verifier = (source / "MediaProbeVerifier.kt").read_text(encoding="utf-8")
+player = (source / "MediaPlayerActivity.kt").read_text(encoding="utf-8")
 for required in ("MediaProbePolicy.couldContainMedia", "observePotentialRequest(",
                  "confirmDeepProbe(", "runDeepProbe(", "MediaProbeVerifier()",
                  "Executors.newFixedThreadPool(2)", "onActivityResult",
@@ -46,7 +46,7 @@ assert "fun probeTargets()" in sniffer
 assert "HttpDataSource.InvalidResponseCodeException" in player
 assert 'text = "尝试其他资源"' in player
 assert "RESULT_TRY_OTHER" in player
-gradle = (root / "android/app/build.gradle.kts").read_text()
+gradle = (root / "android/app/build.gradle.kts").read_text(encoding="utf-8")
 assert 'com.squareup.okhttp3:okhttp:4.12.0' in gradle
 assert (root / "android/app/src/test/kotlin/dev/omniflow/omniflow/MediaProbePolicyTest.kt").exists()
 print("B3.2b: opt-in bounded HTTPS media probes and user-directed alternate-source feedback.")
