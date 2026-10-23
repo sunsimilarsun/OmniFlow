@@ -17,12 +17,12 @@ assert 'android.permission.WRITE_CALENDAR' not in permissions
 
 native = root/'android/app/src/main/kotlin/dev/omniflow/omniflow'
 assert (native/'SystemSearchBridge.kt').exists()
-content = (native/'SystemSearchBridge.kt').read_text()
+content = (native/'SystemSearchBridge.kt').read_text(encoding="utf-8")
 assert 'requestPermissions(arrayOf(permission), requestCode)' in content
 assert 'checkSelfPermission(permission)' in content
 assert 'searchLocalContent' in content
 assert 'openLocalResult' in content
 assert 'getLaunchIntentForPackage' in content
 assert 'onPermissionsResult' in content
-assert 'SystemSearchBridge(this)' in (native/'MainActivity.kt').read_text()
+assert 'SystemSearchBridge(this)' in (native/'MainActivity.kt').read_text(encoding="utf-8")
 print('On-device search, limited permissions and native bridge verified.')
