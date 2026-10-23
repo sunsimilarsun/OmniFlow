@@ -60,6 +60,8 @@ jobs:
         run: test -f lib/src/import/searchevo_importer.dart
       - name: Guard Windows PowerShell encoding
         run: python3 -m unittest discover -s tools -p test_windows_powershell_scripts.py -v
+      - name: Guard Python UTF-8 source I/O on non-UTF-8 Windows locales
+        run: python3 -m unittest discover -s tools -p test_explicit_utf8_source_io.py -v
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
       - name: Verify minimal accessibility registration
