@@ -60,3 +60,7 @@ The previous `all()` method stopped after reading the **first** 100 download-ind
 - Saved-version candidate lookup reads **all completed records** from the persisted index, filters by the existing origin/path/kind safety conditions, and selects only the six newest matching suggestions. It never treats changed signed URLs as the same cache identity.
 - Kotlin JUnit tests cover input ordering, >100 records, tie-breaking, capacity, and invalid limits; bootstrap for Windows/Linux and the structural guard include the helper.
 - This does **not** yet address Media3 SQLite cursor reads on the UI thread; source documentation says these can be slow. That is a separate threading/lifecycle refactor, not silently claimed resolved here.
+
+### 2026-10-23 P0 verification scripting follow-up
+
+After switching saved-version candidate lookup to `downloadIndex.getDownloads(Download.STATE_COMPLETED)`, the old string-assertion expecting `it.state == Download.STATE_COMPLETED` was stale and would report a false negative. The Python structural check now verifies the index-level completed filter and the safe type-match before enqueueing the candidate suggestion. Windows verifier also sets `PYTHONUTF8=1` inside its process, to read UTF-8 native source reliably regardless of the system ANSI codepage.

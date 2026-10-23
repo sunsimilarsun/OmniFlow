@@ -81,7 +81,8 @@ for boot in ("bootstrap.sh", "bootstrap.ps1"):
 assert (root/"native/android/test/MediaRecentItemsTest.kt").exists()
 
 assert "MediaSavedCandidateMatch.sameLocationDifferentQuery(safe, existingUrl)" in store
-assert "it.state == Download.STATE_COMPLETED" in store
+assert "getDownloads(Download.STATE_COMPLETED)" in store
+assert "if (savedKind.equals(kind, ignoreCase = true)) recent.offer(saved)" in store
 assert "putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY, true)" in browser
 assert "查找旧签名的已存版本" in browser
 assert (root/"android/app/src/test/kotlin/dev/omniflow/omniflow/MediaSavedCandidateMatchTest.kt").exists()

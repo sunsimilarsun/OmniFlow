@@ -46,6 +46,10 @@ try {
         throw ('Wrong branch: ' + $branch + '. Checkout integration/p0-b42-media-reuse-20261023 first.')
     }
 
+    # Python 3.14 on Windows may otherwise read UTF-8 Kotlin/Markdown as GBK.
+    # Keep this setting local to the verifier process.
+    $env:PYTHONUTF8 = '1'
+
     Start-Transcript -Path $log -Force | Out-Null
     $transcribing = $true
     Write-Host ('P0 branch: ' + $branch)
