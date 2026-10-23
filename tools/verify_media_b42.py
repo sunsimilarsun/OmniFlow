@@ -21,7 +21,6 @@ for feature in ("MAX_PARALLEL", "NoOpCacheEvictor()",
                 "hlsScopeIndex(context).headersFor(url)",
                 "hlsHeaderIndex = null",
                 "MediaHlsHeaderIndex.Entry(scope, decodeHeaders(probeUrl, obj))",
-                "candidates.singleOrNull() ?: emptyMap()",
                 "MediaNetworkStats.Role.DOWNLOAD", "MediaNetworkStats.Role.PLAYER",
                 "setCacheWriteDataSinkFactory(null)", "cacheSource.setUpstreamDataSourceFactory(null)"):
     assert feature in store, feature
@@ -38,6 +37,12 @@ assert 'uri.scheme.equals("https"' in hls
 assert "scope.directory" in hls
 assert "fun locationFor(url: String): Location?" in hls
 assert "MediaHlsScope.locationFor(url)" in (root/"native/android/MediaHlsHeaderIndex.kt").read_text(encoding="utf-8")
+# HLS conflict handling moved from MediaOfflineDownloads to MediaHlsHeaderIndex.
+# Check the actual implementation instead of demanding a deleted old variable.
+index_source = (root/"native/android/MediaHlsHeaderIndex.kt").read_text(encoding="utf-8")
+assert "if (ambiguous) emptyMap() else selected ?: emptyMap()" in index_source
+assert "sortedByDescending { it.scope.directory.length }" in index_source
+assert "if (location.path.length <= directory.length ||" in index_source
 assert "synchronized(this)" in store
 assert "MediaHlsHeaderIndex.kt" in (root/"scripts/bootstrap.sh").read_text(encoding="utf-8")
 assert "MediaHlsHeaderIndexTest.kt" in (root/"scripts/bootstrap.ps1").read_text(encoding="utf-8")
