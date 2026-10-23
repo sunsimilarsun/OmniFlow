@@ -67,6 +67,19 @@ assert '"可能已保存过此视频"' in browser
 assert '"仍要保存新链接"' in browser
 assert '"查看已存版本"' in browser
 assert "MediaOfflineDownloads.suggestCompletedByLocation(" in browser
+# Candidate discovery must query the complete persisted index, not the first
+# 100 UI rows. The UI list itself must select the latest 100, not the first 100.
+assert "val cursor = getManager(context).downloadIndex.getDownloads(Download.STATE_COMPLETED)" in store
+assert "getDownloads()" in store
+assert "while (it.moveToNext())" in store
+assert "recent.newestFirst()" in store
+assert "return all(context).asSequence()" not in store
+assert "merged.size < 100" not in store
+for boot in ("bootstrap.sh", "bootstrap.ps1"):
+    b = (root/"scripts"/boot).read_text(encoding="utf-8-sig")
+    assert "MediaRecentItems.kt" in b and "MediaRecentItemsTest.kt" in b
+assert (root/"native/android/test/MediaRecentItemsTest.kt").exists()
+
 assert "MediaSavedCandidateMatch.sameLocationDifferentQuery(safe, existingUrl)" in store
 assert "it.state == Download.STATE_COMPLETED" in store
 assert "putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY, true)" in browser

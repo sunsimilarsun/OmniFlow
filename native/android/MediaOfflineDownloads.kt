@@ -351,36 +351,47 @@ object MediaOfflineDownloads {
         context: Context, url: String, kind: String
     ): List<Download> {
         val safe = MediaSniffer.safeHttpUrl(url) ?: return emptyList()
-        return all(context).asSequence()
-            .filter { it.state == Download.STATE_COMPLETED }
-            .filter {
-                val existingUrl = it.request.uri.toString()
-                MediaSavedCandidateMatch.sameLocationDifferentQuery(safe, existingUrl)
+        // Do not use all(): that is a bounded *display* list. An older
+        // completed download may be the correct candidate even after the
+        // download library grows past the first 100 index entries.
+        val recent = MediaRecentItems<Download>(
+            6, { it.updateTimeMs }, { it.request.id }
+        )
+        val cursor = getManager(context).downloadIndex.getDownloads(Download.STATE_COMPLETED)
+        cursor.use {
+            while (it.moveToNext()) {
+                val saved = it.download
+                val existingUrl = saved.request.uri.toString()
+                if (!MediaSavedCandidateMatch.sameLocationDifferentQuery(safe, existingUrl)) continue
+                val savedKind = saved.request.data.toString(Charsets.UTF_8)
+                    .ifBlank { MediaSniffer.detectKind(existingUrl).orEmpty() }
+                if (savedKind.equals(kind, ignoreCase = true)) recent.offer(saved)
             }
-            .filter {
-                val savedKind = it.request.data.toString(Charsets.UTF_8)
-                    .ifBlank { MediaSniffer.detectKind(it.request.uri.toString()).orEmpty() }
-                savedKind.equals(kind, ignoreCase = true)
-            }
-            .take(6).toList()
+        }
+        return recent.newestFirst()
     }
 
     fun all(context: Context): List<Download> {
         val currentManager = getManager(context)
-        val inProgress = currentManager.currentDownloads.associateBy { it.request.id }
-        val merged = LinkedHashMap<String, Download>()
+        // Include active tasks even before the SQLite index publishes them.
+        // Active IDs are skipped in the cursor so their in-memory state wins.
+        val active = currentManager.currentDownloads.associateBy { it.request.id }
+        val recent = MediaRecentItems<Download>(
+            (100 - active.size).coerceAtLeast(0),
+            { it.updateTimeMs }, { it.request.id }
+        )
         val cursor = currentManager.downloadIndex.getDownloads()
         cursor.use {
-            while (it.moveToNext() && merged.size < 100) {
-                val indexed = it.download
-                merged[indexed.request.id] = inProgress[indexed.request.id] ?: indexed
+            while (it.moveToNext()) {
+                val item = it.download
+                if (item.request.id !in active) recent.offer(item)
             }
         }
-        // Newly enqueued active tasks may not yet be present in the index.
-        for ((id, item) in inProgress) {
-            if (merged.size >= 100) break
-            merged.putIfAbsent(id, item)
-        }
-        return merged.values.sortedByDescending { it.updateTimeMs }
+        // Limit the UI result, not the database cursor. getDownloads() does
+        // not promise the newest records first.
+        return (active.values + recent.newestFirst())
+            .sortedWith(compareByDescending<Download> { it.updateTimeMs }
+                .thenByDescending { it.request.id })
+            .take(100)
     }
 }

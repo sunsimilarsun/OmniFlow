@@ -50,3 +50,13 @@ No disk cache, DownloadIndex schema, stored URL identity, app package ID or Rout
 - Persisted SharedPreferences values/JSON no longer need a full scan and parse for **every HLS segment**. The cached index is invalidated on successful `rememberHeaders` and explicit `remove`, without changing DownloadIndex, SimpleCache, saved downloads or URL identity.
 - Exact resource-specific headers still override directory scopes. Malformed or conflicting scopes fail closed. The HLS index only retains sanitized Referer/User-Agent; Cookie and Authorization cannot become inherited headers.
 - New Kotlin JUnit tests cover specificity, conflicting same-depth scopes, untrusted path traversal, origin isolation, disallowed header names and empty more-specific overrides. CI and Windows bootstrap now include the new helper/test. Full Gradle/Flutter compilation and real-device performance metrics remain **pending**.
+
+## 2026-10-23 bounded library scan correctness audit
+
+The previous `all()` method stopped after reading the **first** 100 download-index records, then sorted only those records. The index cursor does not guarantee newest-first order, so downloads updated after the first 100 entries could be missing. `suggestCompletedByLocation` also searched only this UI subset and could miss a completed signed-URL candidate.
+
+- `MediaRecentItems` is a bounded min-heap (O(N log K) time, O(K) memory), selecting the newest K entries independent of cursor order; it does not mutate existing media or index rows.
+- The download manager UI now keeps active jobs plus the newest persisted entries within its existing 100-row display cap. Older records remain safely stored; UI pagination is a separate future improvement.
+- Saved-version candidate lookup reads **all completed records** from the persisted index, filters by the existing origin/path/kind safety conditions, and selects only the six newest matching suggestions. It never treats changed signed URLs as the same cache identity.
+- Kotlin JUnit tests cover input ordering, >100 records, tie-breaking, capacity, and invalid limits; bootstrap for Windows/Linux and the structural guard include the helper.
+- This does **not** yet address Media3 SQLite cursor reads on the UI thread; source documentation says these can be slow. That is a separate threading/lifecycle refactor, not silently claimed resolved here.

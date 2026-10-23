@@ -37,6 +37,7 @@ Copy-Item (Join-Path $project 'native/android/MediaProbeVerifier.kt') (Join-Path
 Copy-Item (Join-Path $project 'native/android/MediaPlayerActivity.kt') (Join-Path $kotlin 'MediaPlayerActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaPlaybackCache.kt') (Join-Path $kotlin 'MediaPlaybackCache.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaOfflineDownloads.kt') (Join-Path $kotlin 'MediaOfflineDownloads.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaRecentItems.kt') (Join-Path $kotlin 'MediaRecentItems.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaDownloadPresentation.kt') (Join-Path $kotlin 'MediaDownloadPresentation.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaOfflinePolicy.kt') (Join-Path $kotlin 'MediaOfflinePolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaSavedCandidateMatch.kt') (Join-Path $kotlin 'MediaSavedCandidateMatch.kt') -Force
@@ -62,6 +63,7 @@ Copy-Item (Join-Path $project 'native/android/test/MediaRequestContextTest.kt') 
 Copy-Item (Join-Path $project 'native/android/test/MediaProbePolicyTest.kt') (Join-Path $testDir 'MediaProbePolicyTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaPlaybackCacheTest.kt') (Join-Path $testDir 'MediaPlaybackCacheTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaOfflineDownloadsTest.kt') (Join-Path $testDir 'MediaOfflineDownloadsTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaRecentItemsTest.kt') (Join-Path $testDir 'MediaRecentItemsTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaDownloadPresentationTest.kt') (Join-Path $testDir 'MediaDownloadPresentationTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaOfflinePolicyTest.kt') (Join-Path $testDir 'MediaOfflinePolicyTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaStoragePolicyTest.kt') (Join-Path $testDir 'MediaStoragePolicyTest.kt') -Force
