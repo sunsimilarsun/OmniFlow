@@ -29,6 +29,12 @@
 
 特别注意：**从网页再次点「保存并播放」可能重新下载已保存的视频**是已报告缺陷；#28 正在修复，但**目前安装的主线/较旧 B4 测试包未包含这项修复**。网站重新签发的 URL 不可仅凭相同路径就自动复用，否则可能播错资源。
 
+### P0 集成审查快照（2026-10-23，未合并）
+
+[#34 集成 Draft PR](https://github.com/sunsimilarsun/OmniFlow/pull/34) 已把 #26/#27/#28 的媒体改动与 main 的 Actions 存储策略一起集成审查。新增 HLS 分片请求头惰性索引、Windows PowerShell 5.1 UTF-8 BOM 修复、保存任务重复入队防护，以及本轮 **100 条下载库截断问题修复**：UI 列表选择最新 100 条，签名变更时从完整的已完成下载索引挑选最多 6 条候选。完整 URL 不变时仍沿用旧持久 ID；不同签名不自动合并媒体身份。
+
+**状态不是已交付 APK**：GitHub Actions 仍在 Runner 分配前失败，Android Gradle / Flutter 与真机覆盖安装未验收；本地 Windows 还需 Android SDK。纯 Kotlin 的有界最近记录选择器已经过独立 JVM 冒烟测试。详见 [P0 代码审查与风险](docs/P0_CODE_REVIEW_20261023.md)、[Windows 本地执行](docs/P0_LOCAL_WINDOWS_20261023.md) 和 [Issue #31](https://github.com/sunsimilarsun/OmniFlow/issues/31)。**不要卸载旧 App 来绕过签名不匹配**。
+
 ## 架构与使用边界
 
 ```text
