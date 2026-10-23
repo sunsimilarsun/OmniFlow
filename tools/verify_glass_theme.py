@@ -28,7 +28,7 @@ for name in ('OmniFlowGlassLaunchTheme', 'OmniFlowGlassTheme'):
     assert items.get('android:windowIsTranslucent') == 'true', name
     assert items.get('android:windowBackground') == '@android:color/transparent', name
 
-main = (base/'kotlin/dev/omniflow/omniflow/MainActivity.kt').read_text()
+main = (base/'kotlin/dev/omniflow/omniflow/MainActivity.kt').read_text(encoding="utf-8")
 assert 'BackgroundMode.transparent' in main
 assert 'setBackgroundDrawableResource(android.R.color.transparent)' in main
 assert 'window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)' not in main, (
