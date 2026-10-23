@@ -13,13 +13,13 @@ required=[
 ]
 for x in required:
  assert (root/x).is_file(), f'missing: {x}'
-flutter=(root/'lib/src/services/android_router.dart').read_text()
-kotlin=(root/'native/android/MainActivity.kt').read_text()
+flutter=(root/'lib/src/services/android_router.dart').read_text(encoding="utf-8")
+kotlin=(root/'native/android/MainActivity.kt').read_text(encoding="utf-8")
 assert 'dev.omniflow/router' in flutter and 'dev.omniflow/router' in kotlin
 assert all(x in kotlin for x in ('getLaunchableApps','openUrl','ACTION_VIEW','setPackage','NO_HANDLER'))
 assert '自动回退' in kotlin and 'startActivity(intent)' in kotlin
 assert 'QUERY_ALL_PACKAGES' not in kotlin
 for p in root.rglob('*.dart'):
- s=p.read_text()
+ s=p.read_text(encoding="utf-8")
  assert not re.search(r'\\\\s\+',s),f'suspect doubled regex escape: {p}'
 print('结构与接口静态校验通过；未检查 Dart/Kotlin 编译。')
