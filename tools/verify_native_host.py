@@ -28,7 +28,7 @@ launchers = [
            for x in f.findall("category"))
 ]
 assert launchers == [".RouterEntryActivity"], launchers
-src = (main / "kotlin/dev/omniflow/omniflow/RouterEntryActivity.kt").read_text()
+src = (main / "kotlin/dev/omniflow/omniflow/RouterEntryActivity.kt").read_text(encoding="utf-8")
 assert "class RouterEntryActivity : Activity()" in src
 assert ": FlutterActivity()" not in src
 assert "FlutterEngine(" not in src
@@ -52,7 +52,7 @@ assert "MainActivity::class.java" in src
 assert "FLAG_ACTIVITY_NEW_TASK" in src
 assert "startActivity(target)" in src
 assert "不会自动切换应用" in src
-rules = (main / "kotlin/dev/omniflow/omniflow/NativeRouteStore.kt").read_text()
+rules = (main / "kotlin/dev/omniflow/omniflow/NativeRouteStore.kt").read_text(encoding="utf-8")
 assert "FlutterSharedPreferences.preferences_pb" in rules
 assert "readBytes()" in rules
 assert "writeBytes(" not in rules and "delete(" not in rules
