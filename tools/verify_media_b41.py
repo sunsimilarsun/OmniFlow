@@ -4,12 +4,12 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 generated = root / "android/app/src/main/kotlin/dev/omniflow/omniflow"
-router = (generated / "RouterEntryActivity.kt").read_text()
-player = (generated / "MediaPlayerActivity.kt").read_text()
-store = (generated / "MediaOfflineDownloads.kt").read_text()
-notification = (generated / "MediaDownloadService.kt").read_text()
-presentation = (generated / "MediaDownloadPresentation.kt").read_text()
-downloads = (generated / "MediaDownloadsActivity.kt").read_text()
+router = (generated / "RouterEntryActivity.kt").read_text(encoding="utf-8")
+player = (generated / "MediaPlayerActivity.kt").read_text(encoding="utf-8")
+store = (generated / "MediaOfflineDownloads.kt").read_text(encoding="utf-8")
+notification = (generated / "MediaDownloadService.kt").read_text(encoding="utf-8")
+presentation = (generated / "MediaDownloadPresentation.kt").read_text(encoding="utf-8")
+downloads = (generated / "MediaDownloadsActivity.kt").read_text(encoding="utf-8")
 
 for forbidden in ("MediaDownloadPresentation", "MediaOfflineDownloads",
                   "MediaDownloadService", "DownloadManager"):
