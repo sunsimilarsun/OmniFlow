@@ -4,11 +4,11 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 src = root / "android/app/src/main/kotlin/dev/omniflow/omniflow"
-ledger = (src / "MediaRangeOverlapLedger.kt").read_text()
-stats = (src / "MediaNetworkStats.kt").read_text()
-ui = (src / "MediaDownloadsActivity.kt").read_text()
-store = (src / "MediaOfflineDownloads.kt").read_text()
-router = (src / "RouterEntryActivity.kt").read_text()
+ledger = (src / "MediaRangeOverlapLedger.kt").read_text(encoding="utf-8")
+stats = (src / "MediaNetworkStats.kt").read_text(encoding="utf-8")
+ui = (src / "MediaDownloadsActivity.kt").read_text(encoding="utf-8")
+store = (src / "MediaOfflineDownloads.kt").read_text(encoding="utf-8")
+router = (src / "RouterEntryActivity.kt").read_text(encoding="utf-8")
 
 for term in ("MAX_RESOURCES = 96", "MAX_INTERVALS_PER_ROLE = 48",
              "opaqueResourceKey.length != 64", "@Synchronized", "insertCoalesced",
@@ -39,7 +39,7 @@ assert "MediaNetworkStats.Role.PLAYER" in store
 assert "MediaRangeOverlapLedger" not in router
 assert (root / "android/app/src/test/kotlin/dev/omniflow/omniflow/MediaRangeOverlapLedgerTest.kt").exists()
 for name in ("bootstrap.sh", "bootstrap.ps1"):
-    script = (root / "scripts" / name).read_text()
+    script = (root / "scripts" / name).read_text(encoding="utf-8")
     assert "MediaRangeOverlapLedger.kt" in script
     assert "MediaRangeOverlapLedgerTest.kt" in script
 print("B4.2b: bounded SHA-256 keyed overlap estimate, UI diagnostics and Router isolation.")
