@@ -57,8 +57,20 @@ try {
     Invoke-Step 'Java version' { & java -version }
     Invoke-Step 'Python version' { Invoke-Python @('--version') }
     Invoke-Step 'Node version' { & node --version }
+    Invoke-Step 'Check Windows PowerShell source encoding' {
+        Invoke-Python @('-m', 'unittest', 'discover', '-s', 'tools', '-p', 'test_windows_powershell_scripts.py', '-v')
+    }
+    Invoke-Step 'Parse Windows bootstrap before executing it' {
+        $tokens = $null
+        $parseErrors = $null
+        [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $root 'scripts\bootstrap.ps1'), [ref]$tokens, [ref]$parseErrors
+        ) | Out-Null
+        if ($parseErrors.Count -gt 0) { throw ('Bootstrap parser error: ' + $parseErrors[0].Message) }
+    }
     Invoke-Step 'Bootstrap native Android host (no device changes)' {
-        & (Join-Path $root 'scripts\bootstrap.ps1')
+        # Child process propagates parse/runtime failures through LASTEXITCODE.
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\bootstrap.ps1')
     }
     Invoke-Step 'P0 storage/HLS structural guard' {
         Invoke-Python @('tools/verify_media_b42.py')

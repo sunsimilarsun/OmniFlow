@@ -70,3 +70,32 @@ flutter build apk --profile
 5. 记录测试包 commit/SHA-256、设备型号、Android 版本及结果；日志不要泄露 Cookie、Authorization 或含令牌的媒体 URL。
 
 脚本保证 PC 上不执行 adb install；真机验收必须另行明确操作。完成本地构建不等于 GitHub Actions 的余额、账户权限、Runner 问题已经修复。
+
+## Windows PowerShell 5.1 encoding and Android SDK (2026-10-23)
+
+If scripts/bootstrap.ps1 fails with gibberish Chinese literals, UnexpectedToken,
+or a missing string terminator, pull the updated P0 branch. Windows PowerShell 5.1
+interprets non-BOM UTF-8 source through the system ANSI codepage. The bootstrap
+script now carries a UTF-8 BOM and the verifier checks parsing before execution;
+do not resave it as ANSI or strip the BOM.
+
+Run in PowerShell:
+
+~~~powershell
+Set-Location "D:\Documents\git\OmniFlow"
+git pull --ff-only
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify_p0_local.ps1
+~~~
+
+The previous flutter doctor output also reported "Unable to locate Android SDK."
+That is a separate build prerequisite. Install Android Studio and Android SDK
+platforms/platform-tools/command-line tools, then configure the actual SDK path:
+
+~~~powershell
+flutter config --android-sdk "$env:LOCALAPPDATA\Android\Sdk"
+flutter doctor --android-licenses
+flutter doctor -v
+~~~
+
+Change the SDK path if you installed it elsewhere. Missing Visual Studio for Windows
+desktop development does not block an Android APK build.

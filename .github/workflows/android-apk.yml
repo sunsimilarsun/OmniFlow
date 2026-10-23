@@ -58,6 +58,8 @@ jobs:
       # v0.2 sources are committed. Verification builds must never mutate main.
       - name: Verify checked-in Router sources
         run: test -f lib/src/import/searchevo_importer.dart
+      - name: Guard Windows PowerShell encoding
+        run: python3 -m unittest discover -s tools -p test_windows_powershell_scripts.py -v
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
       - name: Verify minimal accessibility registration

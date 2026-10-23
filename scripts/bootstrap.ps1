@@ -1,3 +1,4 @@
+﻿# UTF-8 BOM: required by Windows PowerShell 5.1 for Chinese script text.
 # Windows PowerShell: generate/sync native Android host and optional AccessibilityService.
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
