@@ -3,13 +3,13 @@
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 src=root/"android/app/src/main/kotlin/dev/omniflow/omniflow"
-store=(src/"MediaOfflineDownloads.kt").read_text()
-service=(src/"MediaDownloadService.kt").read_text()
-ui=(src/"MediaDownloadsActivity.kt").read_text()
-hls=(src/"MediaHlsScope.kt").read_text()
-net=(src/"MediaNetworkStats.kt").read_text()
-policy=(src/"MediaStoragePolicy.kt").read_text()
-router=(src/"RouterEntryActivity.kt").read_text()
+store=(src/"MediaOfflineDownloads.kt").read_text(encoding="utf-8")
+service=(src/"MediaDownloadService.kt").read_text(encoding="utf-8")
+ui=(src/"MediaDownloadsActivity.kt").read_text(encoding="utf-8")
+hls=(src/"MediaHlsScope.kt").read_text(encoding="utf-8")
+net=(src/"MediaNetworkStats.kt").read_text(encoding="utf-8")
+policy=(src/"MediaStoragePolicy.kt").read_text(encoding="utf-8")
+router=(src/"RouterEntryActivity.kt").read_text(encoding="utf-8")
 for name in ("MediaHlsScope", "MediaStoragePolicy", "MediaNetworkStats", "MediaOfflineDownloads"):
     assert name not in router, name
 
@@ -37,10 +37,10 @@ assert "fun matches(scope: Scope, url: String)" in hls
 assert 'uri.scheme.equals("https"' in hls
 assert "scope.directory" in hls
 assert "fun locationFor(url: String): Location?" in hls
-assert "MediaHlsScope.locationFor(url)" in (root/"native/android/MediaHlsHeaderIndex.kt").read_text()
+assert "MediaHlsScope.locationFor(url)" in (root/"native/android/MediaHlsHeaderIndex.kt").read_text(encoding="utf-8")
 assert "synchronized(this)" in store
-assert "MediaHlsHeaderIndex.kt" in (root/"scripts/bootstrap.sh").read_text()
-assert "MediaHlsHeaderIndexTest.kt" in (root/"scripts/bootstrap.ps1").read_text()
+assert "MediaHlsHeaderIndex.kt" in (root/"scripts/bootstrap.sh").read_text(encoding="utf-8")
+assert "MediaHlsHeaderIndexTest.kt" in (root/"scripts/bootstrap.ps1").read_text(encoding="utf-8")
 assert (root/"native/android/test/MediaHlsHeaderIndexTest.kt").is_file()
 assert 'uri.rawPath.orEmpty().endsWith("/..")' in hls
 assert 'uri.rawPath.orEmpty().endsWith("/.")' in hls
@@ -51,5 +51,5 @@ assert "LOW_SPACE" in policy and "LIBRARY_LIMIT" in policy
 for name in ("MediaHlsScope", "MediaStoragePolicy", "MediaNetworkStats"):
     assert (root/f"android/app/src/test/kotlin/dev/omniflow/omniflow/{name}Test.kt").exists()
     for script in ("bootstrap.sh","bootstrap.ps1"):
-        assert f"{name}.kt" in (root/"scripts"/script).read_text()
+        assert f"{name}.kt" in (root/"scripts"/script).read_text(encoding="utf-8")
 print("B4.2: bounded persistent storage, safe directory scope, anonymous byte counters.")
