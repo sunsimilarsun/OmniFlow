@@ -67,4 +67,5 @@ flutter build apk --debug
 - 下载通知现在正确识别“存储检查失败”保护性暂停原因；Android CI 增加本轮专项回归测试入口。
 - 修复 InfoCardsPage 里依赖运行时 `kind` 却写成 `const Text` 的明确 Dart 编译错误；补静态回归守卫。
 - 修复远程信息卡片连接工厂仅返回普通 TCP Socket、没有做 HTTPS TLS 握手的严重缺陷；现在在已检查公网 IP 上建立 TCP，再用原域名进行 TLS SNI/证书验证，不接受证书错误；使用 HTTP/1.1。
+- 修复历史或异常刷新间隔（如 37 分钟）在 `DropdownButtonFormField` 中触发断言的问题；卡片配置已保存而缓存写入失败时同步 UI 并准确提示。
 - 用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\doctor_android.ps1` 检查 Android 构建环境；该脚本不会安装组件或更改系统变量。

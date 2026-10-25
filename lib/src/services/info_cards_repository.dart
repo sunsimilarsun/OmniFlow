@@ -78,8 +78,10 @@ class InfoCardConfig {
       manualRemaining: json['manualRemaining']?.toString() ?? '',
       manualTotal: json['manualTotal']?.toString() ?? '',
       note: json['note']?.toString() ?? '',
-      refreshMinutes: (json['refreshMinutes'] is int &&
-              (json['refreshMinutes'] == 0 || json['refreshMinutes'] >= 15))
+      // The editor only offers these choices. An imported arbitrary integer
+      // otherwise trips DropdownButtonFormField's exactly-one-item assertion.
+      refreshMinutes: json['refreshMinutes'] is int &&
+              const [0, 15, 30, 60].contains(json['refreshMinutes'])
           ? json['refreshMinutes'] as int
           : 30,
     );

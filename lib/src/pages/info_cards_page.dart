@@ -122,12 +122,21 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
           updatedCache.remove(card.id);
         }
       }
-      await _repository.saveCache(updatedCache);
+      // Configuration has already been committed. Cache persistence is
+      // best-effort: do not leave the UI showing an old configuration after
+      // a cache-write error (which would reappear on the next launch).
+      var cacheSaved = true;
+      try {
+        await _repository.saveCache(updatedCache);
+      } catch (_) {
+        cacheSaved = false;
+      }
       if (!mounted) return;
       setState(() {
         _cards = next;
         _cache = updatedCache;
       });
+      if (!cacheSaved) _message('卡片配置已保存，但显示缓存未能持久化');
     } catch (error) {
       if (mounted) _message('保存失败：' + error.toString());
     }

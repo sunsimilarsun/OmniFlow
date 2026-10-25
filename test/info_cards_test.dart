@@ -95,6 +95,28 @@ void main() {
     expect(loaded.refreshMinutes, 0);
   });
 
+  test('legacy or invalid card refresh interval cannot break editor dropdown', () {
+    final card = InfoCardConfig.fromJson({
+      'id': 'legacy',
+      'kind': 'feed',
+      'title': '订阅',
+      'refreshMinutes': 37,
+    });
+    expect(card.refreshMinutes, 30);
+    expect(InfoCardConfig.fromJson({
+      'id': 'disabled',
+      'kind': 'note',
+      'title': '备忘',
+      'refreshMinutes': 0,
+    }).refreshMinutes, 0);
+    expect(InfoCardConfig.fromJson({
+      'id': 'enabled',
+      'kind': 'feed',
+      'title': '新闻',
+      'refreshMinutes': 60,
+    }).refreshMinutes, 60);
+  });
+
   test('cache snapshot round-trips parsed display fields', () {
     final snapshot = InfoCardSnapshot(
       fetchedAt: DateTime.fromMillisecondsSinceEpoch(123456789),
