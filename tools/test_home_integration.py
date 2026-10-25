@@ -86,6 +86,7 @@ class HomeIntegrationTests(unittest.TestCase):
         self.assertIn("launcher.startMainActivity", home)
         self.assertIn("createRequestRoleIntent(RoleManager.ROLE_HOME)", home)
         self.assertIn("AppWidgetHost(this, 41201)", home)
+        self.assertEqual(home.count("companion object {"), 1)
         self.assertIn("startAppWidgetConfigureActivityForResult", home)
         self.assertIn("widgets(removed).isNotEmpty()", model)
 
