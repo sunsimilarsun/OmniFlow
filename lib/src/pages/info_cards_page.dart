@@ -299,7 +299,7 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
                                 .colorScheme.error)),
                       ),
                     const SizedBox(height: 10),
-                    const Text(
+                    Text(
                       kind == InfoCardKind.feed
                           ? '支持 RSS 2.0 和 Atom（兼容部分 RSS 1.0）。'
                             '只显示标题、时间与 HTTPS 原文链接，不加载正文、媒体或脚本。'

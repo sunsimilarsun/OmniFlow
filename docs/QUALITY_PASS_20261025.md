@@ -65,4 +65,5 @@ flutter build apk --debug
 - 低空间检测由服务启动后 2.5 秒改为尽快执行，检测周期缩短至 1 秒，读取失败保护性暂停。
 - 浏览器完成下载匹配移动至专用 worker，防止已保存条目增多时阻塞网页或候选面板。
 - 下载通知现在正确识别“存储检查失败”保护性暂停原因；Android CI 增加本轮专项回归测试入口。
+- 修复 InfoCardsPage 里依赖运行时 `kind` 却写成 `const Text` 的明确 Dart 编译错误；补静态回归守卫。
 - 用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\doctor_android.ps1` 检查 Android 构建环境；该脚本不会安装组件或更改系统变量。

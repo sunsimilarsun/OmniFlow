@@ -35,6 +35,11 @@ class QualityPassGuards(unittest.TestCase):
         self.assertIn("MediaStoragePolicy.STORAGE_CHECK_FAILED)", service)
         self.assertIn('STORAGE_CHECK_FAILED -> "无法核验存储空间，已保护性暂停"', policy)
 
+    def test_card_editor_runtime_type_is_not_const_widget(self):
+        page = read("lib/src/pages/info_cards_page.dart")
+        self.assertNotIn("const Text(\n                      kind == InfoCardKind.feed", page)
+        self.assertIn("Text(\n                      kind == InfoCardKind.feed", page)
+
     def test_http_card_connections_pin_validated_ip(self):
         service = read("lib/src/services/info_cards_repository.dart")
         self.assertIn("Socket.startConnect(pinnedAddress, connectUri.port)", service)
