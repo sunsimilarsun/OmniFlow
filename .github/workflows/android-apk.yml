@@ -45,6 +45,8 @@ jobs:
         run: test -f lib/src/import/searchevo_importer.dart
       - name: Verify optional HOME integration (SDK independent)
         run: python3 -m unittest discover -s tools -p test_home_integration.py -v
+      - name: Verify Mail and RSS workspace routing (SDK independent)
+        run: python3 -m unittest discover -s tools -p test_communications_integration.py -v
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
       - name: Verify minimal accessibility registration

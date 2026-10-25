@@ -56,6 +56,10 @@ flutter build apk --debug
 
 Windows 使用 PowerShell：`powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1`。Debug/Profile 构建工件在 [GitHub Actions](https://github.com/sunsimilarsun/OmniFlow/actions) 相应运行的 **Artifacts** 下载；**确认构建所在 commit/PR**，不要仅根据相同压缩包名字判断功能是否已更新。Profile 测试包与普通 App 的包名/数据空间可能不同，不能证明对主包旧下载记录的升级复用。
 
+## 邮件与 RSS（独立候选）
+
+在 Home H0 之上的通信分支增加邮件调用入口与 RSS/Atom 信息面板。邮件目前借用用户已安装邮件客户端，不是独立同步收件箱；RSS 复用先前 Info Hub 的候选实现，仍需完整 Flutter 编译及真机验收。参见 [Mail / RSS 功能规格](docs/COMMUNICATIONS_MAIL_RSS_20261025.md)。
+
 ## 可选系统桌面（H0 候选）
 
 独立开发分支包含原生 Android HOME 入口、应用列表、基础多页面与第三方 Widget 宿主。用户不主动选择 HOME 角色时，不更改原来的系统桌面。当前未编译或真机验收；详见 [Home H0 说明](docs/HOME_H0_20261025.md)。

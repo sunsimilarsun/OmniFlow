@@ -10,6 +10,13 @@
 4. **Router 不变慢**：WebView、Media3、下载、规则大索引、AI 必须懒加载；维持指定 App 路由失败明确报错，且不自动兜底。
 5. **旧数据安全优先**：不清除永久下载 Cache / DownloadIndex / SharedPreferences、不更换稳定 ID 或包名；不得自动移除用户保存的视频。
 
+## 邮件与 RSS 信息入口（分阶段实施）
+- 新通信分支：`feat/home-mail-rss-20261025`，从 Home H0 分支衍生；保留 Home 独立于 Router 的生命周期。
+- 邮件首期仅通过 Android 系统邮件 Intent 打开已安装客户端及撰写邮件；**不读取邮件账户、未读数或自动发送**。
+- RSS 复用 #36 中的 Info Cards RSS/Atom 解析、HTTPS 安全限制、用户按需刷新/本地缓存，不引入第二套 RSS 库。
+- Home 提供邮件与 RSS 快捷入口；Flutter 设置提供入口；Router 保持原行为、首帧不初始化 Flutter/HTTP 客户端。
+- 后续账户授权、聚合收件箱、邮件卡片、RSS 未读/OPML/后台刷新须分阶段审核，详见 [通信中心规格](COMMUNICATIONS_MAIL_RSS_20261025.md)。
+
 ## 可选 Android 系统桌面（Home H0 开发候选）
 - `feat/omniflow-home-h0-20261025` 基于 main 单独开发，不依赖未合并的 PR #36。
 - 原生 HomeActivity 采用 Android HOME 角色，只有用户主动选择才替换默认桌面；原 Router 的唯一 LAUNCHER 不变。
