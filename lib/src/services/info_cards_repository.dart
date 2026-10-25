@@ -7,11 +7,18 @@ import 'package:xml/xml.dart';
 /// An explicitly configured card. Remote sources use public HTTPS JSON or XML.
 enum InfoCardKind { hotlist, quota, note, feed }
 
+String _safeFeedFolder(Object? value) {
+  final raw = value?.toString().trim() ?? '';
+  if (raw.isEmpty) return '未分类';
+  return raw.length > 40 ? raw.substring(0, 40) : raw;
+}
+
 class InfoCardConfig {
   const InfoCardConfig({
     required this.id,
     required this.kind,
     required this.title,
+    this.folder = '未分类',
     this.endpoint = '',
     this.listPath = 'data',
     this.itemTitlePath = 'title',
@@ -28,6 +35,7 @@ class InfoCardConfig {
   final String id;
   final InfoCardKind kind;
   final String title;
+  final String folder;
   final String endpoint;
   final String listPath;
   final String itemTitlePath;
@@ -46,6 +54,7 @@ class InfoCardConfig {
     'id': id,
     'kind': kind.name,
     'title': title,
+    'folder': folder,
     'endpoint': endpoint,
     'listPath': listPath,
     'itemTitlePath': itemTitlePath,
@@ -68,6 +77,7 @@ class InfoCardConfig {
         orElse: () => InfoCardKind.note,
       ),
       title: json['title']?.toString() ?? '',
+      folder: _safeFeedFolder(json['folder']),
       endpoint: json['endpoint']?.toString() ?? '',
       listPath: json['listPath']?.toString() ?? 'data',
       itemTitlePath: json['itemTitlePath']?.toString() ?? 'title',

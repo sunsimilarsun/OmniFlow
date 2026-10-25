@@ -18,6 +18,9 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
   final _readRepository = FeedReadRepository();
   Map<String, Set<String>> _readState = {};
   bool _unreadOnly = false;
+  String _selectedFolder = '全部';
+  String _keyword = '';
+  final _searchController = TextEditingController();
   Future<void> _readWriteTail = Future<void>.value();
   List<InfoCardConfig> _cards = [];
   Map<String, InfoCardSnapshot> _cache = {};
@@ -25,6 +28,12 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
   final Map<String, String> _errors = {};
   bool _loading = true;
   String? _loadError;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -189,6 +198,32 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     }
   }
 
+  List<HotItem> _filteredFeedItems(InfoCardConfig card, List<HotItem> items) {
+    final query = _keyword.trim().toLowerCase();
+    final read = _readState[card.id] ?? const <String>{};
+    return items.where((item) =>
+      (query.isEmpty || item.title.toLowerCase().contains(query) ||
+        (item.published ?? '').toLowerCase().contains(query)) &&
+      (!_unreadOnly || !read.contains(feedReadKey(item)))).toList();
+  }
+
+  Future<void> _markAllVisibleRead(InfoCardConfig card) async {
+    final items = _filteredFeedItems(card, _cache[card.id]?.items ?? const []);
+    if (items.isEmpty) return;
+    final next = {
+      for (final entry in _readState.entries)
+        entry.key: Set<String>.of(entry.value),
+    };
+    final keys = next.putIfAbsent(card.id, () => <String>{});
+    for (final item in items) { keys.add(feedReadKey(item)); }
+    if (mounted) setState(() => _readState = next);
+    final write = _readWriteTail.then((_) => _readRepository.save(next));
+    _readWriteTail = write.catchError((Object _) {});
+    try { await write; } catch (_) {
+      if (mounted) _message('批量已读未能保存');
+    }
+  }
+
   Future<void> _exportOpml() async {
     final feeds = _cards.where((card) => card.kind == InfoCardKind.feed);
     if (feeds.isEmpty) { _message('还没有 RSS 订阅'); return; }
@@ -341,6 +376,7 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
 
   Future<InfoCardConfig?> _showEditor([InfoCardConfig? existing]) async {
     final name = TextEditingController(text: existing?.title ?? '');
+    final folder = TextEditingController(text: existing?.folder ?? '未分类');
     final endpoint = TextEditingController(text: existing?.endpoint ?? '');
     final listPath = TextEditingController(text: existing?.listPath ?? 'data');
     final itemTitlePath =
@@ -358,7 +394,7 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
         TextEditingController(text: existing?.manualTotal ?? '');
     final note = TextEditingController(text: existing?.note ?? '');
     final controllers = [
-      name, endpoint, listPath, itemTitlePath, itemUrlPath, remainingPath,
+      name, folder, endpoint, listPath, itemTitlePath, itemUrlPath, remainingPath,
       totalPath, unit, manualRemaining, manualTotal, note,
     ];
     var kind = existing?.kind ?? InfoCardKind.hotlist;
@@ -409,6 +445,8 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
                     ),
                     const SizedBox(height: 12),
                     field('卡片名称', name),
+                    if (kind == InfoCardKind.feed)
+                      field('订阅文件夹', folder),
                     if (kind == InfoCardKind.note)
                       field('展示内容', note, lines: 4),
                     if (kind != InfoCardKind.note) ...[
@@ -494,6 +532,9 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
                         DateTime.now().microsecondsSinceEpoch.toString(),
                     kind: kind,
                     title: title,
+                    folder: folder.text.trim().isEmpty ? '未分类'
+                      : folder.text.trim().substring(0,
+                          folder.text.trim().length.clamp(0, 40)),
                     endpoint: url,
                     listPath: listPath.text.trim(),
                     itemTitlePath: itemTitlePath.text.trim(),
@@ -575,12 +616,44 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
                       ],
                     ),
                   ))
-                : ListView.builder(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: _cards.length,
-                    itemBuilder: (context, index) =>
-                        _buildCard(_cards[index], index),
-                  ),
+                : Column(children: [
+                    if (_cards.any((c) => c.kind == InfoCardKind.feed))
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                        child: Column(children: [
+                          DropdownButtonFormField<String>(
+                            value: _selectedFolder,
+                            decoration: const InputDecoration(labelText: '订阅文件夹'),
+                            items: <String>{
+                              '全部', ..._cards.where((c) =>
+                                c.kind == InfoCardKind.feed).map((c) => c.folder)
+                            }.map((folder) => DropdownMenuItem(
+                              value: folder, child: Text(folder),
+                            )).toList(),
+                            onChanged: (v) => setState(() =>
+                                _selectedFolder = v ?? '全部'),
+                          ),
+                          TextField(
+                            controller: _searchController,
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(Icons.search),
+                              hintText: '过滤文章标题或发布时间',
+                            ),
+                            onChanged: (value) => setState(() => _keyword = value),
+                          ),
+                        ]),
+                      ),
+                    Expanded(child: ListView(
+                      padding: const EdgeInsets.all(12),
+                      children: [
+                        for (var i = 0; i < _cards.length; i++)
+                          if (_cards[i].kind != InfoCardKind.feed ||
+                              _selectedFolder == '全部' ||
+                              _cards[i].folder == _selectedFolder)
+                            _buildCard(_cards[i], i),
+                      ],
+                    )),
+                  ]),
   );
 
   Widget _buildCard(InfoCardConfig card, int index) {
@@ -709,9 +782,7 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     final read = _readState[card.id] ?? const <String>{};
     final unreadCount = isFeed
         ? items.where((item) => !read.contains(feedReadKey(item))).length : 0;
-    final visible = isFeed && _unreadOnly
-        ? items.where((item) => !read.contains(feedReadKey(item))).toList()
-        : items;
+    final visible = isFeed ? _filteredFeedItems(card, items) : items;
 
     return Column(children: [
       if (isFeed)
@@ -722,6 +793,10 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
                 style: Theme.of(context).textTheme.bodySmall),
           ),
           const Spacer(),
+          TextButton(
+            onPressed: () => _markAllVisibleRead(card),
+            child: const Text('筛选结果全部已读'),
+          ),
           TextButton(
             onPressed: () => setState(() => _unreadOnly = !_unreadOnly),
             child: Text(_unreadOnly ? '显示全部' : '只看未读'),

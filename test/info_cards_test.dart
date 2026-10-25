@@ -54,6 +54,14 @@ void main() {
     expect(safeHotItemUrl('https://example.com/' + List.filled(2100, 'a').join()), isNull);
   });
 
+  test('legacy feed folder defaults and roundtrips', () {
+    const card = InfoCardConfig(id: 'f', kind: InfoCardKind.feed,
+      title: '数学', folder: '学习', endpoint: 'https://example.org/rss');
+    expect(InfoCardConfig.fromJson(card.toJson()).folder, '学习');
+    expect(InfoCardConfig.fromJson({'id':'old','kind':'feed','title':'Old'}).folder,
+        '未分类');
+  });
+
   test('quota parser extracts numeric remaining and total', () {
     const card = InfoCardConfig(
       id: 'b',
