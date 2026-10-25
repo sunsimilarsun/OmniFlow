@@ -97,6 +97,8 @@ class BrowserActivity : Activity() {
     private var pendingMediaSave: Pair<MediaSniffer.Candidate, String>? = null
     // Created only after explicit deep sniff, never by Router or browser startup.
     private var mediaProbeWorkers: ExecutorService? = null
+    // Only allocate after user requests saved-media lookup; never at startup.
+    private var savedMediaWorker: ExecutorService? = null
     private var readerPanel: View? = null
     private var readerRequestId = 0
     private var readerFontSp = 18f
@@ -167,6 +169,8 @@ class BrowserActivity : Activity() {
         mediaScanGeneration++
         mediaProbeWorkers?.shutdownNow()
         mediaProbeWorkers = null
+        savedMediaWorker?.shutdownNow()
+        savedMediaWorker = null
         dismissReader()
         leaveFullscreen()
         for (tab in tabs) {
@@ -762,14 +766,46 @@ class BrowserActivity : Activity() {
      * Explicit selection is mandatory; the OLD completed record is played
      * cache-only without any new download or network fallback.
      */
-    private fun showLikelySavedMatches(candidate: MediaSniffer.Candidate) {
-        val matches = try {
-            MediaOfflineDownloads.suggestCompletedByLocation(
-                this, candidate.url, candidate.kind)
-        } catch (error: Exception) {
-            showMessage("无法查询已保存媒体：" + (error.message ?: "未知错误"))
+    private fun querySavedMedia(
+        candidate: MediaSniffer.Candidate,
+        onResult: (List<Download>) -> Unit
+    ) {
+        // Access DownloadManager only on the main Looper. The cursor scan is
+        // worker-only and cannot freeze WebView or the media candidate sheet.
+        val index = try { MediaOfflineDownloads.getManager(this).downloadIndex }
+            catch (error: Exception) {
+                showMessage("无法打开已保存媒体索引：" + (error.message ?: "未知错误"))
+                return
+            }
+        val generation = mediaScanGeneration
+        val executor = savedMediaWorker ?: Executors.newSingleThreadExecutor { job ->
+            Thread(job, "omniflow-saved-index").apply { isDaemon = true }
+        }.also { savedMediaWorker = it }
+        executor.execute {
+            val outcome = runCatching {
+                MediaOfflineDownloads.suggestCompletedByLocation(
+                    index, candidate.url, candidate.kind)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || generation != mediaScanGeneration)
+                    return@runOnUiThread
+                outcome.onSuccess(onResult)
+                    .onFailure { error ->
+                        showMessage("无法查询已保存媒体：" + (error.message ?: "未知错误"))
+                    }
+            }
+        }
+    }
+
+    private fun showLikelySavedMatches(
+        candidate: MediaSniffer.Candidate,
+        preloaded: List<Download>? = null
+    ) {
+        if (preloaded == null) {
+            querySavedMedia(candidate) { showLikelySavedMatches(candidate, it) }
             return
         }
+        val matches = preloaded
         if (matches.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("没有找到同位置的已保存版本")
@@ -849,25 +885,26 @@ class BrowserActivity : Activity() {
         // origin/path is only a hint, never proof of the same video. Surface
         // the saved version before another potentially large download.
         if (existing == MediaOfflineDownloads.ReuseMode.NONE) {
-            val matches = runCatching {
-                MediaOfflineDownloads.suggestCompletedByLocation(
-                    this, candidate.url, candidate.kind)
-            }.getOrDefault(emptyList())
-            if (matches.isNotEmpty()) {
-                AlertDialog.Builder(this)
-                    .setTitle("可能已保存过此视频")
-                    .setMessage("检测到同网站、同路径的已完成下载，但链接签名不同。" +
-                        "它可能是同一个视频，也可能不是。可先播放旧版本，无需重新下载；" +
-                        "或者明确选择下载当前新链接。")
-                    .setNegativeButton("取消", null)
-                    .setNeutralButton("查看已存版本") { _, _ ->
-                        showLikelySavedMatches(candidate)
-                    }
-                    .setPositiveButton("仍要保存新链接") { _, _ ->
-                        confirmNewMediaSave(candidate, pageTitle)
-                    }.show()
-                return
+            Toast.makeText(this, "正在检查已保存版本…", Toast.LENGTH_SHORT).show()
+            querySavedMedia(candidate) { matches ->
+                if (matches.isNotEmpty()) {
+                    AlertDialog.Builder(this)
+                        .setTitle("可能已保存过此视频")
+                        .setMessage("检测到同网站、同路径的已完成下载，但链接签名不同。" +
+                            "它可能是同一个视频，也可能不是。可先播放旧版本，无需重新下载；" +
+                            "或者明确选择下载当前新链接。")
+                        .setNegativeButton("取消", null)
+                        .setNeutralButton("查看已存版本") { _, _ ->
+                            showLikelySavedMatches(candidate, matches)
+                        }
+                        .setPositiveButton("仍要保存新链接") { _, _ ->
+                            confirmNewMediaSave(candidate, pageTitle)
+                        }.show()
+                } else {
+                    confirmNewMediaSave(candidate, pageTitle)
+                }
             }
+            return
         }
         confirmNewMediaSave(candidate, pageTitle)
     }

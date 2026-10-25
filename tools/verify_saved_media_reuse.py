@@ -69,7 +69,11 @@ assert '"查看已存版本"' in browser
 assert "MediaOfflineDownloads.suggestCompletedByLocation(" in browser
 # Candidate discovery must query the complete persisted index, not the first
 # 100 UI rows. The UI list itself must select the latest 100, not the first 100.
-assert "val cursor = getManager(context).downloadIndex.getDownloads(Download.STATE_COMPLETED)" in store
+assert "val cursor = index.getDownloads(Download.STATE_COMPLETED)" in store
+assert "fun suggestCompletedByLocation(" in store
+assert "private fun querySavedMedia(" in browser
+assert "savedMediaWorker?.shutdownNow()" in browser
+assert "showLikelySavedMatches(candidate, matches)" in browser
 assert "getDownloads()" in store
 assert "while (it.moveToNext())" in store
 assert "recent.newestFirst()" in store

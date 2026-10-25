@@ -350,6 +350,12 @@ object MediaOfflineDownloads {
      */
     fun suggestCompletedByLocation(
         context: Context, url: String, kind: String
+    ): List<Download> =
+        suggestCompletedByLocation(getManager(context).downloadIndex, url, kind)
+
+    /** May scan the complete persisted index; invoke this overload on an IO worker. */
+    fun suggestCompletedByLocation(
+        index: DownloadIndex, url: String, kind: String
     ): List<Download> {
         val safe = MediaSniffer.safeHttpUrl(url) ?: return emptyList()
         // Do not use all(): that is a bounded *display* list. An older
@@ -358,7 +364,7 @@ object MediaOfflineDownloads {
         val recent = MediaRecentItems<Download>(
             6, { it.updateTimeMs }, { it.request.id }
         )
-        val cursor = getManager(context).downloadIndex.getDownloads(Download.STATE_COMPLETED)
+        val cursor = index.getDownloads(Download.STATE_COMPLETED)
         cursor.use {
             while (it.moveToNext()) {
                 val saved = it.download
