@@ -51,6 +51,7 @@ class RouterEntryActivity : Activity() {
     private var localSearchTask: Runnable? = null
     private var localSearchGeneration = 0
     private var localSearchExecutor: ExecutorService? = null
+    private var localSearchCancellation: android.os.CancellationSignal? = null
     private var selectedId: String? = null
     private var launchRequested: String? = null
     // Preserve an IME/shortcut action made while cold-start rules are loading.
@@ -123,6 +124,8 @@ class RouterEntryActivity : Activity() {
     override fun onDestroy() {
         localSearchGeneration++
         localSearchTask?.let { localSearchHandler?.removeCallbacks(it) }
+        localSearchCancellation?.cancel()
+        localSearchCancellation = null
         localSearchExecutor?.shutdownNow()
         localSearchHandler = null
         super.onDestroy()
@@ -237,6 +240,8 @@ class RouterEntryActivity : Activity() {
     /** Search work is started only after the user types, never on cold launch. */
     private fun searchLocalOnInput(text: String) {
         localSearchGeneration++
+        localSearchCancellation?.cancel()
+        localSearchCancellation = null
         val generation = localSearchGeneration
         localSearchTask?.let { localSearchHandler?.removeCallbacks(it) }
         if (!NativeLocalSearch.shouldSearchLocal(text)) {
@@ -253,6 +258,8 @@ class RouterEntryActivity : Activity() {
         localPanel.visibility = View.VISIBLE
         localResults.removeAllViews()
         localResults.addView(textButton("正在搜索本机…") {})
+        val cancellation = android.os.CancellationSignal()
+        localSearchCancellation = cancellation
         val task = Runnable {
             if (isFinishing || isDestroyed || generation != localSearchGeneration) return@Runnable
             val executor = localSearchExecutor ?: Executors.newSingleThreadExecutor { job ->
@@ -260,7 +267,7 @@ class RouterEntryActivity : Activity() {
             }.also { localSearchExecutor = it }
             executor.execute {
                 val outcome = runCatching {
-                    NativeLocalSearch.search(applicationContext, text)
+                    NativeLocalSearch.search(applicationContext, text, cancellation)
                 }
                 runOnUiThread {
                     if (isFinishing || isDestroyed || generation != localSearchGeneration) {
