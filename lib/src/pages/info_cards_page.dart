@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../services/android_router.dart';
+import '../services/feed_reader_repository.dart';
 import '../services/info_cards_repository.dart';
 
 /// Optional workspace. Nothing here is initialized by the native Router.
@@ -13,6 +15,9 @@ class InfoCardsPage extends StatefulWidget {
 
 class _InfoCardsPageState extends State<InfoCardsPage> {
   final _repository = InfoCardRepository();
+  final _readRepository = FeedReadRepository();
+  Map<String, Set<String>> _readState = {};
+  bool _unreadOnly = false;
   List<InfoCardConfig> _cards = [];
   Map<String, InfoCardSnapshot> _cache = {};
   final Set<String> _refreshing = {};
@@ -30,10 +35,12 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     try {
       final cards = await _repository.load();
       final cache = await _repository.loadCache();
+      final readState = await _readRepository.load();
       if (!mounted) return;
       setState(() {
         _cards = cards;
         _cache = cache;
+        _readState = readState;
         _loading = false;
         _loadError = null;
       });
@@ -95,10 +102,10 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     return '刷新失败，请检查 HTTPS 数据源、网络和字段路径';
   }
 
-  Future<void> _saveCards(List<InfoCardConfig> next) async {
+  Future<bool> _saveCards(List<InfoCardConfig> next) async {
     try {
       await _repository.save(next);
-      if (!mounted) return;
+      if (!mounted) return false;
       final activeIds = next.map((card) => card.id).toSet();
       final updatedCache = Map<String, InfoCardSnapshot>.of(_cache)
         ..removeWhere((id, _) => !activeIds.contains(id));
@@ -131,14 +138,149 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
       } catch (_) {
         cacheSaved = false;
       }
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         _cards = next;
         _cache = updatedCache;
       });
       if (!cacheSaved) _message('卡片配置已保存，但显示缓存未能持久化');
-    } catch (error) {
-      if (mounted) _message('保存失败：' + error.toString());
+      // Read markers are independent from card cache and never contain URLs.
+      final retained = next.where((card) => card.kind == InfoCardKind.feed)
+          .map((card) => card.id).toSet();
+      final readState = Map<String, Set<String>>.of(_readState)
+        ..removeWhere((id, _) => !retained.contains(id));
+      if (readState.length != _readState.length) {
+        try {
+          await _readRepository.save(readState);
+          if (mounted) setState(() => _readState = readState);
+        } catch (_) {
+          if (mounted) _message('卡片已保存，但旧已读记录清理失败');
+        }
+      }
+      return true;
+    } catch (_) {
+      if (mounted) _message('卡片保存失败，请检查存储空间');
+      return false;
+    }
+  }
+
+  Future<void> _setRead(InfoCardConfig card, HotItem item, bool read) async {
+    final before = {
+      for (final entry in _readState.entries)
+        entry.key: Set<String>.of(entry.value),
+    };
+    final next = {
+      for (final entry in _readState.entries)
+        entry.key: Set<String>.of(entry.value),
+    };
+    final current = next.putIfAbsent(card.id, () => <String>{});
+    final key = feedReadKey(item);
+    if (read) {
+      current.add(key);
+    } else {
+      current.remove(key);
+    }
+    if (mounted) setState(() => _readState = next);
+    try {
+      await _readRepository.save(next);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _readState = before);
+        _message('已读状态无法保存，请检查存储空间');
+      }
+    }
+  }
+
+  Future<void> _exportOpml() async {
+    final feeds = _cards.where((card) => card.kind == InfoCardKind.feed);
+    if (feeds.isEmpty) { _message('还没有 RSS 订阅'); return; }
+    try {
+      await Clipboard.setData(ClipboardData(text: exportOpmlFeeds(feeds)));
+      if (mounted) _message('已复制 OPML 订阅清单');
+    } catch (_) {
+      if (mounted) _message('无法复制 OPML 到剪贴板');
+    }
+  }
+
+  Future<void> _importOpml() async {
+    final input = TextEditingController();
+    try {
+      final text = await Clipboard.getData('text/plain');
+      if (text?.text?.trimLeft().startsWith('<') ?? false) {
+        input.text = text!.text!;
+      }
+    } catch (_) {
+      // Clipboard can be unavailable. Manual paste remains possible.
+    }
+    if (!mounted) { input.dispose(); return; }
+    final content = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('导入 OPML 订阅'),
+        content: SizedBox(width: 480, child: TextField(
+          controller: input, minLines: 5, maxLines: 8,
+          decoration: const InputDecoration(
+            hintText: '粘贴 OPML XML（仅支持公开 HTTPS 订阅源）',
+            border: OutlineInputBorder(),
+          ),
+        )),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, input.text),
+              child: const Text('校验')),
+        ],
+      ),
+    );
+    input.dispose();
+    if (content == null || !mounted) return;
+    try {
+      final parsed = parseOpmlFeeds(content);
+      final existing = _cards.where((card) => card.kind == InfoCardKind.feed)
+          .map((card) => card.endpoint).toSet();
+      final additions = <OpmlFeed>[];
+      for (final candidate in parsed) {
+        if (existing.add(candidate.endpoint)) additions.add(candidate);
+      }
+      final slots = InfoCardRepository.maxCards - _cards.length;
+      final selected = additions.take(slots).toList();
+      if (selected.isEmpty) {
+        _message('没有可添加的 HTTPS 订阅（可能已存在或达到 12 张卡片上限）');
+        return;
+      }
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('确认导入订阅'),
+          content: Text('发现 ${parsed.length} 个有效 HTTPS 订阅，'
+              '其中 ${additions.length} 个尚未添加。'
+              '本次可导入 ${selected.length} 个，其余跳过。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('导入')),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final epoch = DateTime.now().microsecondsSinceEpoch;
+      final next = [
+        ..._cards,
+        for (var i = 0; i < selected.length; i++)
+          InfoCardConfig(
+            id: 'opml-$epoch-$i',
+            kind: InfoCardKind.feed,
+            title: selected[i].title,
+            endpoint: selected[i].endpoint,
+          ),
+      ];
+      if (await _saveCards(next) && mounted) {
+        _message('已导入 ${selected.length} 个订阅；打开面板时按需刷新');
+        _refreshStale();
+      }
+    } on FormatException {
+      if (mounted) _message('OPML 格式不正确，或包含不安全/过多的条目');
     }
   }
 
@@ -153,8 +295,8 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     }
     final card = await _showEditor();
     if (card == null || !mounted) return;
-    await _saveCards([..._cards, card]);
-    if (card.isRemote) await _refresh(card);
+    final saved = await _saveCards([..._cards, card]);
+    if (saved && card.isRemote) await _refresh(card);
   }
 
   Future<void> _edit(InfoCardConfig old) async {
@@ -163,8 +305,8 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     final next = [
       for (final card in _cards) if (card.id == old.id) updated else card,
     ];
-    await _saveCards(next);
-    if (updated.isRemote) await _refresh(updated);
+    final saved = await _saveCards(next);
+    if (saved && updated.isRemote) await _refresh(updated);
   }
 
   Future<void> _delete(InfoCardConfig card) async {
@@ -385,6 +527,17 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     appBar: AppBar(
       title: const Text('信息面板'),
       actions: [
+        PopupMenuButton<String>(
+          tooltip: '订阅导入导出',
+          onSelected: (value) {
+            if (value == 'import') _importOpml();
+            if (value == 'export') _exportOpml();
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'import', child: Text('导入 OPML')),
+            PopupMenuItem(value: 'export', child: Text('复制 OPML')),
+          ],
+        ),
         IconButton(
           tooltip: '添加卡片',
           icon: const Icon(Icons.add),
@@ -498,7 +651,7 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
               _quotaBody(card, snapshot),
             if (card.kind == InfoCardKind.hotlist ||
                 card.kind == InfoCardKind.feed)
-              _hotlistBody(snapshot),
+              _hotlistBody(card, snapshot),
             if (error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -552,34 +705,74 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     );
   }
 
-  Widget _hotlistBody(InfoCardSnapshot? snapshot) {
+  Widget _hotlistBody(InfoCardConfig card, InfoCardSnapshot? snapshot) {
     final items = snapshot?.items ?? const <HotItem>[];
-    if (items.isEmpty) return const Padding(
-      padding: EdgeInsets.only(top: 8),
-      child: Text('尚无榜单条目'),
-    );
+    final isFeed = card.kind == InfoCardKind.feed;
+    final read = _readState[card.id] ?? const <String>{};
+    final unreadCount = isFeed
+        ? items.where((item) => !read.contains(feedReadKey(item))).length : 0;
+    final visible = isFeed && _unreadOnly
+        ? items.where((item) => !read.contains(feedReadKey(item))).toList()
+        : items;
+
     return Column(children: [
-      for (var i = 0; i < items.length; i++)
+      if (isFeed)
+        Row(children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Text('未读 $unreadCount / ${items.length}',
+                style: Theme.of(context).textTheme.bodySmall),
+          ),
+          const Spacer(),
+          TextButton(
+            onPressed: () => setState(() => _unreadOnly = !_unreadOnly),
+            child: Text(_unreadOnly ? '显示全部' : '只看未读'),
+          ),
+        ]),
+      if (visible.isEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(isFeed && _unreadOnly ? '当前订阅没有未读条目' : '尚无榜单条目'),
+        ),
+      for (var i = 0; i < visible.length; i++)
         ListTile(
           dense: true,
           contentPadding: const EdgeInsets.only(right: 8),
-          leading: SizedBox(width: 22, child: Text((i + 1).toString())),
-          title: Text(items[i].title, maxLines: 2,
+          leading: SizedBox(
+            width: 24,
+            child: Icon(isFeed && read.contains(feedReadKey(visible[i]))
+                ? Icons.check_circle_outline : Icons.circle_outlined, size: 16),
+          ),
+          title: Text(visible[i].title, maxLines: 2,
               overflow: TextOverflow.ellipsis),
-          subtitle: items[i].published == null
+          subtitle: visible[i].published == null
               ? null
-              : Text(items[i].published!, maxLines: 1,
+              : Text(visible[i].published!, maxLines: 1,
                   overflow: TextOverflow.ellipsis),
-          trailing: items[i].url == null
-              ? null : const Icon(Icons.open_in_new, size: 16),
-          onTap: items[i].url == null
-              ? null : () async {
-                  try {
-                    await AndroidRouter().openUrl(items[i].url!);
-                  } catch (_) {
-                    if (mounted) _message('链接无法打开，不会自动切换目标应用');
-                  }
-                },
+          trailing: isFeed
+              ? IconButton(
+                  tooltip: read.contains(feedReadKey(visible[i]))
+                      ? '标记未读' : '标记已读',
+                  icon: Icon(read.contains(feedReadKey(visible[i]))
+                      ? Icons.mark_email_unread_outlined : Icons.done),
+                  onPressed: () => _setRead(card, visible[i],
+                      !read.contains(feedReadKey(visible[i]))),
+                )
+              : visible[i].url == null
+                  ? null : const Icon(Icons.open_in_new, size: 16),
+          onTap: () async {
+            if (isFeed && !read.contains(feedReadKey(visible[i]))) {
+              await _setRead(card, visible[i], true);
+            }
+            final url = visible[i].url;
+            if (url != null) {
+              try {
+                await AndroidRouter().openUrl(url);
+              } catch (_) {
+                if (mounted) _message('链接无法打开，不会自动切换目标应用');
+              }
+            }
+          },
         ),
     ]);
   }
