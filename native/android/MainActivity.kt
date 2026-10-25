@@ -69,6 +69,19 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "getWorkspaceDestination" ->
                         result.success(intent?.getStringExtra(EXTRA_DESTINATION))
+                    "updateHomeRss" -> {
+                        HomeSnapshotStore.updateRss(this,
+                            call.argument<List<String>>("titles") ?: emptyList(),
+                            call.argument<Long>("updated") ?: 0L)
+                        result.success(null)
+                    }
+                    "updateHomeMail" -> {
+                        HomeSnapshotStore.updateUnread(this,
+                            call.argument<String>("provider") ?: "",
+                            call.argument<Int>("unread") ?: -1,
+                            call.argument<Long>("updated") ?: 0L)
+                        result.success(null)
+                    }
                     "openEmailInbox", "composeEmail" -> try {
                         startActivity(if (call.method == "openEmailInbox")
                             MailActions.inboxIntent() else MailActions.composeIntent())

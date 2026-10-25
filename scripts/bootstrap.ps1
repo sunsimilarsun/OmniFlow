@@ -26,6 +26,7 @@ foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -For
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/RouterEntryActivity.kt') (Join-Path $kotlin 'RouterEntryActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniHomeActivity.kt') (Join-Path $kotlin 'OmniHomeActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/HomeSnapshotStore.kt') (Join-Path $kotlin 'HomeSnapshotStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MailActions.kt') (Join-Path $kotlin 'MailActions.kt') -Force
 Copy-Item (Join-Path $project 'native/android/HomeLayoutStore.kt') (Join-Path $kotlin 'HomeLayoutStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeRouteStore.kt') (Join-Path $kotlin 'NativeRouteStore.kt') -Force
