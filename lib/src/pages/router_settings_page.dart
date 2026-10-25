@@ -302,7 +302,7 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
             ListTile(
               leading: const Icon(Icons.dashboard_customize_outlined),
               title: const Text('自定义信息卡片'),
-              subtitle: const Text('热榜、套餐余量、自定义文字与 HTTPS JSON 数据源'),
+              subtitle: const Text('RSS/Atom、热榜、套餐余量和自定义数据源'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
