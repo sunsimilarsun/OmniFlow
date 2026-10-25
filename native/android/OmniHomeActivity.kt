@@ -23,6 +23,7 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.util.LruCache
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.EditText
@@ -39,7 +40,7 @@ import java.util.concurrent.Executors
  * The old desktop's Home role remains unchanged until the user chooses us.
  */
 class OmniHomeActivity : Activity() {
-    private data class HomeApp(val info: LauncherActivityInfo, val label: String, val icon: Drawable?)
+    private data class HomeApp(val info: LauncherActivityInfo, val label: String)
     private val main = Handler(Looper.getMainLooper())
     private val loader = Executors.newSingleThreadExecutor { r ->
         Thread(r, "omniflow-home-apps").apply { isDaemon = true }
@@ -50,6 +51,8 @@ class OmniHomeActivity : Activity() {
     private var generation = 0
     private var drawerOpen = false
     private var lastRefreshAt = 0L
+    // Cache only a limited number of requested icons, not all installed apps.
+    private val iconCache = LruCache<String, Drawable>(64)
     private lateinit var root: LinearLayout
     private var adapter: AppListAdapter? = null
     private val widgetManager by lazy { AppWidgetManager.getInstance(this) }
@@ -356,12 +359,32 @@ class OmniHomeActivity : Activity() {
     private fun toast(text: String) = android.widget.Toast.makeText(
         this, text, android.widget.Toast.LENGTH_SHORT).show()
 
+    private fun bindIcon(target: ImageView, app: HomeApp) {
+        val key = app.info.componentName.flattenToString()
+        target.tag = key
+        val cached = iconCache.get(key)
+        if (cached != null) {
+            target.setImageDrawable(cached)
+            return
+        }
+        target.setImageResource(android.R.drawable.sym_def_app_icon)
+        loader.execute {
+            val icon = runCatching { app.info.getIcon(0) }.getOrNull()
+            main.post {
+                if (isFinishing || isDestroyed) return@post
+                if (icon != null) iconCache.put(key, icon)
+                // ListView may have recycled this icon slot.
+                if (target.tag == key && icon != null) target.setImageDrawable(icon)
+            }
+        }
+    }
+
     private fun tile(app: HomeApp): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
         setPadding(dp(3), dp(6), dp(3), dp(6))
         addView(ImageView(this@OmniHomeActivity).apply {
-            setImageDrawable(app.icon)
+            bindIcon(this, app)
         }, LinearLayout.LayoutParams(dp(47), dp(47)))
         addView(TextView(this@OmniHomeActivity).apply {
             text = app.label
@@ -430,17 +453,19 @@ class OmniHomeActivity : Activity() {
 
     private inner class AppListAdapter : BaseAdapter() {
         private var filtered = apps
+        private var term = ""
         override fun getCount(): Int = filtered.size
         override fun getItem(position: Int): HomeApp? = filtered.getOrNull(position)
         override fun getItemId(position: Int): Long = position.toLong()
         fun filter(text: String) {
-            val term = text.trim()
+            term = text.trim()
             filtered = if (term.isEmpty()) apps else apps.filter {
                 it.label.contains(term, ignoreCase = true) ||
                     it.info.componentName.packageName.contains(term, ignoreCase = true)
             }
             notifyDataSetChanged()
         }
+        fun refresh() = filter(term)
         override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
             val cell = (recycled as? LinearLayout) ?: LinearLayout(this@OmniHomeActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -456,7 +481,7 @@ class OmniHomeActivity : Activity() {
                 })
             }
             val app = filtered[position]
-            (cell.getChildAt(0) as ImageView).setImageDrawable(app.icon)
+            bindIcon(cell.getChildAt(0) as ImageView, app)
             (cell.getChildAt(1) as TextView).text = app.label
             return cell
         }
@@ -469,14 +494,20 @@ class OmniHomeActivity : Activity() {
             val loaded = runCatching {
                 launcher.getActivityList(null, Process.myUserHandle())
                     .map { info ->
-                        HomeApp(info, info.label.toString(), runCatching { info.getIcon(0) }.getOrNull())
+                        HomeApp(info, info.label.toString())
                     }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
             }
             main.post {
                 if (isFinishing || isDestroyed || token != generation) return@post
-                loaded.onSuccess {
-                    apps = it
-                    if (drawerOpen) adapter?.filter("") else showHome()
+                loaded.onSuccess { result ->
+                    val changed = apps.size != result.size || apps.zip(result).any {
+                        (a, b) -> a.label != b.label ||
+                            a.info.componentName != b.info.componentName
+                    }
+                    apps = result
+                    if (changed) iconCache.evictAll()
+                    // Do not recreate hosted Widgets on a no-op foreground resume.
+                    if (drawerOpen) adapter?.refresh() else if (changed) showHome()
                 }.onFailure {
                     if (apps.isEmpty()) {
                         android.widget.Toast.makeText(this,
