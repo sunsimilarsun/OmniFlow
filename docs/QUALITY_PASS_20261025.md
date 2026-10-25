@@ -13,7 +13,7 @@
 | P1 Router 已显示却不能提交 | 冷启动规则载入期间保存 IME/快捷入口的最后一次提交；载入成功后执行，载入失败给错误；不延迟首帧 | 需真机验证分享文本、ACTION_VIEW、快速连点和输入法 |
 | P1 默认浏览器网页链接 | Manifest 注册 VIEW+BROWSABLE+http/https，沿用显式规则及循环保护；加入 Manifest 幂等测试 | Android 默认浏览器角色/应用选择需设备侧测试，不假设系统自动设为默认 |
 | P1 后台任务恢复 | Media3 PlatformScheduler + Android JobScheduler service，增加 RECEIVE_BOOT_COMPLETED；用户打开下载管理时显式初始化可继续的下载任务；保持用户暂停/空间暂停 stopReason | Android 12+ getScheduler 可能不会调用；强制停止和前台服务限制不保证自动恢复 |
-| P1 本机搜索开销 | 对网址/过长内容提前跳过本机搜索，保留 220ms 防抖和后台查询 | 仍可进一步缓存应用清单并支持 ContentProvider CancellationSignal |
+| P1 本机搜索开销 | 对网址/过长内容提前跳过本机搜索，增加 Kotlin/JUnit 输入分类回归测试，保留 220ms 防抖和后台查询 | 仍可进一步缓存应用清单并支持 ContentProvider CancellationSignal |
 | P2 RSS/信息卡片 | 从 PR #35 复制候选代码、依赖和解析单测；新增响应全程 20s 限时及缓存写入失败检查 | 目前仅 Flutter 设置内可打开、公开 HTTPS 源；未做 Android 编译、无凭据连接器；公网 DNS 检查仍有重绑定竞态需后续安全强化 |
 | P2 Android 构建脚本 | 沿用 PR #34 的 UTF-8 BOM/Windows smoke 验证；Windows 验证脚本去掉旧分支硬编码，支持 `-ExpectedBranch`，加入 `flutter doctor -v` | 完整 Android Host 仍为 bootstrap 生成式；构建环境/CI Runner 待修复 |
 

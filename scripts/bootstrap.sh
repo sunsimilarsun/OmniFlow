@@ -61,6 +61,7 @@ cp "$root/native/android/test/MediaHlsHeaderIndexTest.kt" "$test_dir/MediaHlsHea
 cp "$root/native/android/test/MediaNetworkStatsTest.kt" "$test_dir/MediaNetworkStatsTest.kt"
 cp "$root/native/android/test/MediaRangeOverlapLedgerTest.kt" "$test_dir/MediaRangeOverlapLedgerTest.kt"
 cp "$root/native/android/test/MediaSavedReuseTest.kt" "$test_dir/MediaSavedReuseTest.kt"
+cp "$root/native/android/test/NativeLocalSearchInputTest.kt" "$test_dir/NativeLocalSearchInputTest.kt"
 cp "$root/native/android/test/MediaSavedCandidateMatchTest.kt" "$test_dir/MediaSavedCandidateMatchTest.kt"
 cp "$root/native/android/test/MediaPendingSaveGuardTest.kt" "$test_dir/MediaPendingSaveGuardTest.kt"
 # The generated Flutter Android host does not track the test dependency in Git.
