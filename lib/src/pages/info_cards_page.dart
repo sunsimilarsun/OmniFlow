@@ -65,7 +65,7 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
 
   Future<void> _refresh(InfoCardConfig card) async {
     if (!card.isRemote || _refreshing.contains(card.id)) return;
-    if (!_cards.any((entry) => entry.id == card.id)) return;
+    if (!_cards.any((entry) => identical(entry, card))) return;
     setState(() {
       _refreshing.add(card.id);
       _errors.remove(card.id);
@@ -73,7 +73,7 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     try {
       final snapshot = await fetchInfoCard(card);
       if (!mounted || !_cards.any((entry) =>
-          entry.id == card.id && entry.endpoint == card.endpoint)) return;
+          identical(entry, card))) return;
       final updated = Map<String, InfoCardSnapshot>.of(_cache)
         ..[card.id] = snapshot;
       await _repository.saveCache(updated);
@@ -90,7 +90,7 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     // jsonDecode can embed part of a remote response in FormatException.
     // Do not echo that response (or configured URLs) into UI or logs.
     if (error is FormatException) {
-      return '接口 JSON 格式错误或字段路径不匹配';
+      return '订阅源或接口格式错误，或字段路径不匹配';
     }
     return '刷新失败，请检查 HTTPS 数据源、网络和字段路径';
   }
@@ -249,6 +249,8 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
                             child: Text('热榜')),
                         DropdownMenuItem(value: InfoCardKind.quota,
                             child: Text('套餐 / 额度余量')),
+                        DropdownMenuItem(value: InfoCardKind.feed,
+                            child: Text('RSS / Atom 订阅')),
                         DropdownMenuItem(value: InfoCardKind.note,
                             child: Text('自定义文字')),
                       ],
@@ -261,12 +263,14 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
                     if (kind == InfoCardKind.note)
                       field('展示内容', note, lines: 4),
                     if (kind != InfoCardKind.note) ...[
-                      field('公开 HTTPS JSON 接口（余量卡可留空）', endpoint),
+                      field(kind == InfoCardKind.feed
+                          ? 'RSS / Atom HTTPS 订阅地址'
+                          : '公开 HTTPS JSON 接口（余量卡可留空）', endpoint),
                       if (kind == InfoCardKind.hotlist) ...[
                         field('榜单数组路径', listPath),
                         field('每条标题字段', itemTitlePath),
                         field('每条链接字段（可留空）', itemUrlPath),
-                      ] else ...[
+                      ] else if (kind == InfoCardKind.quota) ...[
                         field('剩余额度字段路径', remainingPath),
                         field('总额度字段路径（可留空）', totalPath),
                         field('单位（GB / 元 / 次等）', unit),
@@ -296,9 +300,12 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
                       ),
                     const SizedBox(height: 10),
                     const Text(
-                      'JSON 路径示例：data.items、data.remaining。'
-                      '不执行脚本，也不会读取其它 App 的套餐数据。'
-                      '不要在接口 URL 中填写 API 密钥或个人令牌。',
+                      kind == InfoCardKind.feed
+                          ? '支持 RSS 2.0 和 Atom（兼容部分 RSS 1.0）。'
+                            '只显示标题、时间与 HTTPS 原文链接，不加载正文、媒体或脚本。'
+                          : 'JSON 路径示例：data.items、data.remaining。'
+                            '不执行脚本，也不会读取其它 App 的套餐数据。'
+                            '不要在接口 URL 中填写 API 密钥或个人令牌。',
                       style: TextStyle(fontSize: 12),
                     ),
                   ],
@@ -315,8 +322,9 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
                   String? problem;
                   if (title.isEmpty) {
                     problem = '请输入卡片名称';
-                  } else if (kind == InfoCardKind.hotlist && url.isEmpty) {
-                    problem = '热榜卡需要公开 JSON 接口';
+                  } else if ((kind == InfoCardKind.hotlist ||
+                      kind == InfoCardKind.feed) && url.isEmpty) {
+                    problem = '请输入公开 HTTPS 订阅或接口地址';
                   } else if (kind == InfoCardKind.quota &&
                       url.isEmpty && manualRemaining.text.trim().isEmpty) {
                     problem = '请填写公开接口或手动剩余额度';
@@ -396,7 +404,8 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
                         const Text('还没有信息卡片'),
                         const SizedBox(height: 8),
                         const Text(
-                          '支持热榜、套餐余量和自定义文字。公开 JSON 接口可按需刷新；'
+                          '支持 RSS/Atom、热榜、套餐余量和自定义文字。'
+                          '仅打开面板时按需获取公开 HTTPS 数据；'
                           '无接口时也可以手动填写套餐数据。',
                           textAlign: TextAlign.center,
                         ),
@@ -423,6 +432,8 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     switch (card.kind) {
       case InfoCardKind.hotlist:
         icon = Icons.trending_up;
+      case InfoCardKind.feed:
+        icon = Icons.rss_feed;
       case InfoCardKind.quota:
         icon = Icons.data_usage;
       case InfoCardKind.note:
@@ -476,7 +487,8 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
               Text(card.note.isEmpty ? '无内容' : card.note),
             if (card.kind == InfoCardKind.quota)
               _quotaBody(card, snapshot),
-            if (card.kind == InfoCardKind.hotlist)
+            if (card.kind == InfoCardKind.hotlist ||
+                card.kind == InfoCardKind.feed)
               _hotlistBody(snapshot),
             if (error != null)
               Padding(
@@ -545,6 +557,10 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
           leading: SizedBox(width: 22, child: Text((i + 1).toString())),
           title: Text(items[i].title, maxLines: 2,
               overflow: TextOverflow.ellipsis),
+          subtitle: items[i].published == null
+              ? null
+              : Text(items[i].published!, maxLines: 1,
+                  overflow: TextOverflow.ellipsis),
           trailing: items[i].url == null
               ? null : const Icon(Icons.open_in_new, size: 16),
           onTap: items[i].url == null
