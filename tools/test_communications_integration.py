@@ -57,6 +57,25 @@ class CommunicationsIntegrationTests(unittest.TestCase):
         self.assertNotIn("omniflow_home_v1", repo)
         self.assertNotIn("omniflow.router.rules.v1", repo)
 
+    def test_rss_read_state_and_opml_boundaries(self):
+        repo = source("lib/src/services/feed_reader_repository.dart")
+        page = source("lib/src/pages/info_cards_page.dart")
+        tests = source("test/feed_reader_test.dart")
+        self.assertIn("omniflow_rss_read_v1", repo)
+        self.assertIn("maxPerFeed = 60", repo)
+        self.assertIn("parseOpmlFeeds", repo)
+        self.assertIn("exportOpmlFeeds", repo)
+        self.assertIn("xmlUrl", repo)
+        self.assertIn("DOCTYPE|ENTITY", repo)
+        self.assertIn("_readWriteTail.then", page)
+        self.assertIn("_importOpml()", page)
+        self.assertIn("_exportOpml()", page)
+        self.assertIn("只看未读", page)
+        self.assertIn("标记已读", page)
+        self.assertIn("SharedPreferences.setMockInitialValues", tests)
+        self.assertNotIn("'a' *", tests)
+        self.assertNotIn("'a' *", source("test/info_cards_test.dart"))
+
     def test_bootstraps_include_mail_helper(self):
         linux = source("scripts/bootstrap.sh")
         powershell = source("scripts/bootstrap.ps1")

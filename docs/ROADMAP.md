@@ -13,7 +13,7 @@
 ## 邮件与 RSS 信息入口（分阶段实施）
 - 新通信分支：`feat/home-mail-rss-20261025`，从 Home H0 分支衍生；保留 Home 独立于 Router 的生命周期。
 - 邮件首期仅通过 Android 系统邮件 Intent 打开已安装客户端及撰写邮件；**不读取邮件账户、未读数或自动发送**。
-- RSS 复用 #36 中的 Info Cards RSS/Atom 解析、HTTPS 安全限制、用户按需刷新/本地缓存，不引入第二套 RSS 库。
+- RSS 复用 #36 中的 Info Cards RSS/Atom 解析、HTTPS 安全限制、用户按需刷新/本地缓存，不引入第二套 RSS 库。通信分支后续已新增每源已读/未读、OPML 导入导出及独立测试，仍待 Flutter/设备验收。
 - Home 提供邮件与 RSS 快捷入口；Flutter 设置提供入口；Router 保持原行为、首帧不初始化 Flutter/HTTP 客户端。
 - 后续账户授权、聚合收件箱、邮件卡片、RSS 未读/OPML/后台刷新须分阶段审核，详见 [通信中心规格](COMMUNICATIONS_MAIL_RSS_20261025.md)。
 

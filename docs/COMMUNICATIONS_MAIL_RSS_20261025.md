@@ -32,3 +32,15 @@ RSS/Atom 当前仅支持用户输入的公开 HTTPS 源（443 端口）、最大
 - 需要通过 SDK-independent `tools/test_communications_integration.py`、现有 `test/info_cards_test.dart`、Flutter analyze/test、Kotlin/Gradle tests 和 Debug APK 编译。
 - 真机至少覆盖一个有默认邮件应用和一个无邮件应用的环境，以及 RSS 2.0/Atom、离线、慢接口、订阅解析失败和缓存恢复。
 - **PR #36 / PR #37 / 本候选 PR 具有依赖关系，不应并行无审查地分别合并 main**。先验收 Home，再审查 RSS 最小差异；媒体分支独立收口。
+
+## 2026-10-25 第二轮 RSS 增量（已提交候选，尚未编译）
+
+- 新增 `FeedReadRepository`：每个订阅独立的已读标记（仅保留 16 位十六进制文章标识，不复制文章 URL/正文）；每源最多 60 条，独立 `SharedPreferences` 存储。
+- RSS 卡片显示当前缓存中的未读数量、已读/未读切换和“只看未读”；点击原文前标记已读。快速连续操作使用串行保存队列，避免旧写入覆盖新状态。
+- 新增 OPML 2.0 导入与导出：从剪贴板粘贴 XML、解析后确认导入；检查 HTTPS（443 端口）、去除重复订阅、限制 200 个 outline 与 256 KiB，最终仍遵守全局最多 12 张卡片的限额。只导出 RSS 卡片。
+- 解析器拒绝 DOCTYPE / ENTITY，不加载任何外部 XML 实体、不运行 JS、不自动请求导入的订阅源。标题/XML 字符使用 `XmlBuilder` 转义。
+- 单独新增 `test/feed_reader_test.dart`，覆盖文章身份、状态保存、嵌套 OPML、重复项、非法 XML 与导出往返。
+- 编译修复：Home `OmniHomeActivity` 合并重复 Kotlin companion object；Info Cards 单测移除 Dart 不支持的 `'a' * 2100` 表达式（Home H0 的伴生对象修复也回写到了 PR #37）。
+- 待实机/SDK 验收：Flutter/Dart analyzer、单测、Android Gradle、Debug APK，以及 RSS 卡片点击/未读与 OPML 剪贴板体验。
+
+**未做**：邮件 OAuth 登录、邮件同步/未读数、RSS 全文离线抓取、自动后台订阅轮询。这些仍是后续独立阶段。
