@@ -1,4 +1,4 @@
-# Windows PowerShell: generate/sync native Android host and optional AccessibilityService.
+﻿# Windows PowerShell: generate/sync native Android host and optional AccessibilityService.
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) {

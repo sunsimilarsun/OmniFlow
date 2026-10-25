@@ -73,6 +73,8 @@ class HomeIntegrationTests(unittest.TestCase):
     def test_bootstraps_and_runtime_isolation(self):
         linux = (ROOT / "scripts/bootstrap.sh").read_text(encoding="utf-8")
         windows = (ROOT / "scripts/bootstrap.ps1").read_text(encoding="utf-8-sig")
+        self.assertTrue((ROOT / "scripts/bootstrap.ps1").read_bytes().startswith(
+            b"\xef\xbb\xbf"), "PowerShell 5.1 requires UTF-8 BOM")
         home = (ROOT / "native/android/OmniHomeActivity.kt").read_text(encoding="utf-8")
         model = (ROOT / "native/android/HomeLayoutStore.kt").read_text(encoding="utf-8")
         for src in [linux, windows]:
