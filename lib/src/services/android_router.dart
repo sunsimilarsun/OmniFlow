@@ -54,6 +54,10 @@ class AndroidRouter {
     await _channel.invokeMethod<void>('composeEmail');
   }
 
+  Future<void> openRssReader(String httpsUrl) async {
+    await _channel.invokeMethod<void>('openRssReader', {'url': httpsUrl});
+  }
+
   Future<void> openNativeBrowser() async {
     await _channel.invokeMethod<void>('openNativeBrowser');
   }

@@ -833,6 +833,15 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
                 )
               : visible[i].url == null
                   ? null : const Icon(Icons.open_in_new, size: 16),
+          onLongPress: isFeed && visible[i].url != null
+              ? () async {
+                  try {
+                    await AndroidRouter().openRssReader(visible[i].url!);
+                  } catch (_) {
+                    if (mounted) _message('无法提取正文，可尝试打开原文');
+                  }
+                }
+              : null,
           onTap: () async {
             if (isFeed && !read.contains(feedReadKey(visible[i]))) {
               await _setRead(card, visible[i], true);

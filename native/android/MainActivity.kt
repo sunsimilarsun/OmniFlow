@@ -113,6 +113,23 @@ class MainActivity : FlutterActivity() {
                         result.error("HOME_PREVIEW_FAILED",
                             error.message ?: "无法预览桌面", null)
                     }
+                    "openRssReader" -> try {
+                        val raw = call.argument<String>("url") ?: ""
+                        val normalized = BrowserUrlPolicy.normalize(raw)
+                        if (normalized == null || !normalized.startsWith("https://")) {
+                            result.error("INVALID_URL", "阅读模式仅支持 HTTPS 文章", null)
+                        } else {
+                            startActivity(Intent(this, BrowserActivity::class.java).apply {
+                                putExtra(BrowserActivity.EXTRA_URL, normalized)
+                                putExtra(BrowserActivity.EXTRA_OPEN_READER, true)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
+                                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                            })
+                            result.success(null)
+                        }
+                    } catch (_: Exception) {
+                        result.error("READER_FAILED", "无法打开阅读模式", null)
+                    }
                     "openNativeBrowser" -> try {
                         // Explicit tap in Settings. This does not create WebView
                         // in Flutter or Router; BrowserActivity owns the workspace.
