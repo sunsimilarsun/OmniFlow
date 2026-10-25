@@ -3,6 +3,9 @@ package dev.omniflow.omniflow
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.role.RoleManager
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
@@ -49,6 +52,16 @@ class OmniHomeActivity : Activity() {
     private var lastRefreshAt = 0L
     private lateinit var root: LinearLayout
     private var adapter: AppListAdapter? = null
+    private val widgetManager by lazy { AppWidgetManager.getInstance(this) }
+    private val widgetHost by lazy { AppWidgetHost(this, 41201) }
+    private var widgetListening = false
+    private var pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+    private var pendingWidgetPage = 0
+    private companion object {
+        const val REQUEST_BIND = 4101
+        const val REQUEST_CONFIGURE = 4102
+        const val REQUEST_HOME = 3101
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,8 +73,39 @@ class OmniHomeActivity : Activity() {
             setBackgroundColor(Color.argb(110, 14, 24, 32))
         }
         setContentView(root)
+        pendingWidgetId = savedInstanceState?.getInt("pendingWidgetId",
+            AppWidgetManager.INVALID_APPWIDGET_ID) ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        pendingWidgetPage = savedInstanceState?.getInt("pendingWidgetPage", 0) ?: 0
         showHome()
         loadApps()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("pendingWidgetId", pendingWidgetId)
+        outState.putInt("pendingWidgetPage", pendingWidgetPage)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // No AppWidgetHost binder work on a Home that has no widgets.
+        if ((0 until layout.pageCount).any { layout.widgets(it).isNotEmpty() }) {
+            startWidgetListening()
+        }
+    }
+
+    override fun onStop() {
+        if (widgetListening) {
+            widgetHost.stopListening()
+            widgetListening = false
+        }
+        super.onStop()
+    }
+
+    private fun startWidgetListening() {
+        if (widgetListening) return
+        runCatching { widgetHost.startListening() }
+            .onSuccess { widgetListening = true }
     }
 
     override fun onResume() {
@@ -124,6 +168,7 @@ class OmniHomeActivity : Activity() {
         val bar = row()
         bar.addView(heading("OmniFlow Home"), LinearLayout.LayoutParams(0,
             ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(button("组件") { selectWidget() })
         bar.addView(button("布局") { showLayoutOptions() })
         bar.addView(button("默认桌面") { requestHomeRole() })
         root.addView(bar)
@@ -163,6 +208,7 @@ class OmniHomeActivity : Activity() {
             body.addView(appRow)
         }
 
+        renderWidgets(body)
         val dock = row().apply { setBackgroundColor(Color.argb(110, 18, 29, 38)) }
         dock.addView(button("搜索") { startActivity(Intent(this, RouterEntryActivity::class.java)) },
             LinearLayout.LayoutParams(0, dp(65), 1f))
@@ -176,6 +222,139 @@ class OmniHomeActivity : Activity() {
         }, LinearLayout.LayoutParams(0, dp(65), 1f))
         root.addView(dock)
     }
+
+    private fun renderWidgets(body: LinearLayout) {
+        for (id in layout.widgets(layout.currentPage)) {
+            val widget = widgetManager.getAppWidgetInfo(id)
+            val frame = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+            }
+            val top = row()
+            top.addView(message(widget?.label ?: "组件暂时不可用"),
+                LinearLayout.LayoutParams(0, dp(48), 1f))
+            top.addView(button("移除") {
+                AlertDialog.Builder(this).setTitle("移除桌面组件？")
+                    .setMessage("只移除 OmniFlow 桌面上的此组件，不卸载来源应用。")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("移除") { _, _ ->
+                        layout.removeWidget(layout.currentPage, id)
+                        runCatching { widgetHost.deleteAppWidgetId(id) }
+                        showHome()
+                    }.show()
+            })
+            frame.addView(top)
+            if (widget != null) {
+                val hosted = runCatching { widgetHost.createView(this, id, widget) }.getOrNull()
+                if (hosted != null) {
+                    frame.addView(hosted, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(175)))
+                } else frame.addView(message("组件无法加载，可移除后重新添加"))
+            }
+            body.addView(frame)
+        }
+    }
+
+    private fun selectWidget() {
+        if (layout.widgets(layout.currentPage).size >= 3) {
+            toast("当前页最多 3 个组件")
+            return
+        }
+        val options = runCatching {
+            widgetManager.getInstalledProvidersForProfile(Process.myUserHandle())
+                .sortedBy { it.label.lowercase() }
+        }.getOrElse {
+            toast("无法获取系统组件目录")
+            return
+        }
+        if (options.isEmpty()) { toast("系统中没有可用组件"); return }
+        AlertDialog.Builder(this).setTitle("选择第三方 Widget")
+            .setItems(options.map { it.label }.toTypedArray()) { _, which ->
+                beginWidgetBinding(options[which])
+            }.show()
+    }
+
+    private fun beginWidgetBinding(provider: AppWidgetProviderInfo) {
+        pendingWidgetPage = layout.currentPage
+        val id = runCatching { widgetHost.allocateAppWidgetId() }.getOrElse {
+            toast("无法分配组件编号")
+            return
+        }
+        pendingWidgetId = id
+        try {
+            if (widgetManager.bindAppWidgetIdIfAllowed(id, provider.profile,
+                    provider.provider, null)) {
+                configureWidget(id)
+            } else {
+                val bind = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider.provider)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, provider.profile)
+                startActivityForResult(bind, REQUEST_BIND)
+            }
+        } catch (error: Exception) {
+            discardPendingWidget()
+            toast("系统不支持当前 Widget 绑定流程")
+        }
+    }
+
+    private fun configureWidget(id: Int) {
+        val info = widgetManager.getAppWidgetInfo(id)
+        if (info == null) { discardPendingWidget(); toast("组件绑定失败"); return }
+        if (info.configure != null) {
+            try {
+                widgetHost.startAppWidgetConfigureActivityForResult(
+                    this, id, 0, REQUEST_CONFIGURE, null)
+            } catch (error: Exception) {
+                discardPendingWidget()
+                toast("无法打开 Widget 配置页面")
+            }
+        } else commitWidget(id)
+    }
+
+    private fun commitWidget(id: Int) {
+        if (!layout.addWidget(pendingWidgetPage, id)) {
+            discardPendingWidget()
+            toast("组件数量已满或桌面页已移除")
+            return
+        }
+        pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+        layout.currentPage = pendingWidgetPage
+        startWidgetListening()
+        showHome()
+    }
+
+    private fun discardPendingWidget() {
+        val id = pendingWidgetId
+        pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+        if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            runCatching { widgetHost.deleteAppWidgetId(id) }
+        }
+    }
+
+    @Deprecated("Legacy activity results used for platform Widget bind/configure UI.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_HOME) {
+            showHome()
+            return
+        }
+        if (requestCode != REQUEST_BIND && requestCode != REQUEST_CONFIGURE) return
+        val id = pendingWidgetId
+        if (id == AppWidgetManager.INVALID_APPWIDGET_ID) return
+        // The pending host id is authoritative; never accept an unrelated id.
+        if (resultCode != RESULT_OK ||
+            (data?.hasExtra(AppWidgetManager.EXTRA_APPWIDGET_ID) == true &&
+             data.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id) != id)) {
+            discardPendingWidget()
+            showHome()
+            return
+        }
+        if (requestCode == REQUEST_BIND) configureWidget(id) else commitWidget(id)
+    }
+
+    private fun toast(text: String) = android.widget.Toast.makeText(
+        this, text, android.widget.Toast.LENGTH_SHORT).show()
 
     private fun tile(app: HomeApp): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -355,7 +534,7 @@ class OmniHomeActivity : Activity() {
                 }
                 try {
                     startActivityForResult(
-                        roles.createRequestRoleIntent(RoleManager.ROLE_HOME), 3101)
+                        roles.createRequestRoleIntent(RoleManager.ROLE_HOME), REQUEST_HOME)
                     return
                 } catch (_: ActivityNotFoundException) { /* OEM fallback below */ }
             }

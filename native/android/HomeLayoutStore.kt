@@ -38,6 +38,25 @@ internal class HomeLayoutStore(context: Context) {
         if (page !in 0 until pageCount) return
         save(page, pins(page).filterNot { it == component.flattenToString() })
     }
+    fun widgets(page: Int): List<Int> {
+        if (page !in 0 until pageCount) return emptyList()
+        return prefs.getString("widgets_$page", "").orEmpty()
+            .split(',').mapNotNull { it.toIntOrNull()?.takeIf { id -> id > 0 } }
+            .distinct().take(3)
+    }
+    fun addWidget(page: Int, id: Int): Boolean {
+        if (page !in 0 until pageCount || id <= 0) return false
+        val existing = widgets(page)
+        if (id in existing || existing.size >= 3) return false
+        prefs.edit().putString("widgets_$page", (existing + id).joinToString(",")).apply()
+        return true
+    }
+    fun removeWidget(page: Int, id: Int) {
+        if (page !in 0 until pageCount) return
+        prefs.edit().putString("widgets_$page",
+            widgets(page).filterNot { it == id }.joinToString(",")).apply()
+    }
+
     fun addPage(): Boolean {
         if (pageCount >= 5) return false
         pageCount += 1
@@ -47,8 +66,8 @@ internal class HomeLayoutStore(context: Context) {
     fun removeLastPage(): Boolean {
         if (pageCount <= 1) return false
         val removed = pageCount - 1
-        if (pins(removed).isNotEmpty()) return false // no silent data loss
-        prefs.edit().remove(key(removed)).putInt("pages", removed)
+        if (pins(removed).isNotEmpty() || widgets(removed).isNotEmpty()) return false // no silent data loss
+        prefs.edit().remove(key(removed)).remove("widgets_$removed").putInt("pages", removed)
             .putInt("current_page", currentPage.coerceAtMost(removed - 1)).apply()
         return true
     }
