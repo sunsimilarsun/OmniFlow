@@ -16,6 +16,7 @@ import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
+import java.util.concurrent.Executors
 
 /**
  * Download index UI; launched explicitly by the browser or player.
@@ -25,13 +26,19 @@ import androidx.media3.exoplayer.offline.Download
 class MediaDownloadsActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var resumed = false
+    private var scanRunning = false
+    private var scanGeneration = 0
+    private var renderFingerprint: String? = null
+    private val scanExecutor = Executors.newSingleThreadExecutor { job ->
+        Thread(job, "omniflow-downloads-scan").apply { isDaemon = true }
+    }
     private lateinit var list: LinearLayout
     private lateinit var storageInfo: TextView
     private val refresh = object : Runnable {
         override fun run() {
             if (!resumed) return
             redraw()
-            handler.postDelayed(this, 1800)
+            handler.postDelayed(this, 3000)
         }
     }
 
@@ -96,8 +103,15 @@ class MediaDownloadsActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        scanGeneration++
         handler.removeCallbacks(refresh)
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        scanGeneration++
+        scanExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     private fun label(text: String, click: (() -> Unit)? = null): TextView =
@@ -127,36 +141,67 @@ class MediaDownloadsActivity : Activity() {
             .setNegativeButton("取消", null).show()
     }
 
+
+    private data class LibrarySnapshot(val downloads: List<Download>, val storage: String)
+
     private fun redraw() {
-        try {
-            val maxBytes = MediaOfflineDownloads.maxLibraryBytes(this)
-            val savedBytes = MediaOfflineDownloads.libraryBytes(this)
-            val free = MediaOfflineDownloads.freeBytes(this)
-            val stats = MediaNetworkStats.snapshot()
-            storageInfo.text = "媒体库 " +
-                MediaDownloadPresentation.humanBytes(savedBytes) + " / " +
-                MediaDownloadPresentation.humanBytes(maxBytes) +
-                " · 剩余 " + MediaDownloadPresentation.humanBytes(free) +
-                "  （点此设置上限）\n" +
-                "本次进程流量：播放联网 " +
-                MediaDownloadPresentation.humanBytes(stats.playerNetwork) +
-                " · 下载联网 " +
-                MediaDownloadPresentation.humanBytes(stats.downloadNetwork) +
-                " · 播放缓存读取 " +
-                MediaDownloadPresentation.humanBytes(stats.playerCacheRead) +
-                "\n疑似播放/下载重复联网 " +
-                MediaDownloadPresentation.humanBytes(stats.suspectedOverlap) +
-                " · 网络请求 " + stats.trackedNetworkRequests +
-                " 次（仅当前进程、有限窗口估算）"
-        } catch (_: Exception) {
-            storageInfo.text = "无法读取媒体库容量与流量统计"
-        }
-        val downloads = try { MediaOfflineDownloads.all(this) }
+        if (!resumed || scanRunning) return
+        // Media3 DownloadManager is Looper-confined; capture live state here.
+        val source = try { MediaOfflineDownloads.listSource(this) }
             catch (error: Exception) {
                 list.removeAllViews()
-                list.addView(label("读取下载记录失败：" + (error.message ?: "未知错误")))
+                list.addView(label("读取下载索引失败：" + (error.message ?: "未知错误")))
                 return
             }
+        scanRunning = true
+        val generation = ++scanGeneration
+        val appContext = applicationContext
+        scanExecutor.execute {
+            val result = runCatching {
+                val downloads = MediaOfflineDownloads.scanList(source)
+                val maxBytes = MediaOfflineDownloads.maxLibraryBytes(appContext)
+                val savedBytes = MediaOfflineDownloads.libraryBytes(appContext)
+                val free = MediaOfflineDownloads.freeBytes(appContext)
+                val stats = MediaNetworkStats.snapshot()
+                val storage = "媒体库 " +
+                    MediaDownloadPresentation.humanBytes(savedBytes) + " / " +
+                    MediaDownloadPresentation.humanBytes(maxBytes) +
+                    " · 剩余 " + MediaDownloadPresentation.humanBytes(free) +
+                    "  （点此设置上限）\n" +
+                    "本次进程流量：播放联网 " +
+                    MediaDownloadPresentation.humanBytes(stats.playerNetwork) +
+                    " · 下载联网 " +
+                    MediaDownloadPresentation.humanBytes(stats.downloadNetwork) +
+                    " · 播放缓存读取 " +
+                    MediaDownloadPresentation.humanBytes(stats.playerCacheRead) +
+                    "\n疑似播放/下载重复联网 " +
+                    MediaDownloadPresentation.humanBytes(stats.suspectedOverlap) +
+                    " · 网络请求 " + stats.trackedNetworkRequests +
+                    " 次（仅当前进程、有限窗口估算）"
+                LibrarySnapshot(downloads, storage)
+            }
+            runOnUiThread {
+                scanRunning = false
+                if (!resumed || isFinishing || isDestroyed || generation != scanGeneration)
+                    return@runOnUiThread
+                result.onSuccess { snapshot ->
+                    storageInfo.text = snapshot.storage
+                    displayDownloads(snapshot.downloads)
+                }.onFailure {
+                    storageInfo.text = "无法读取媒体库容量或下载记录"
+                    toast("刷新失败，请稍后重试")
+                }
+            }
+        }
+    }
+
+    private fun displayDownloads(downloads: List<Download>) {
+        val fingerprint = downloads.joinToString("|") {
+            "${it.request.id}:${it.state}:${it.stopReason}:" +
+                "${it.percentDownloaded}:${it.bytesDownloaded}:${it.updateTimeMs}"
+        }
+        if (fingerprint == renderFingerprint) return
+        renderFingerprint = fingerprint
         list.removeAllViews()
         if (downloads.isEmpty()) {
             list.addView(label("暂无离线下载。请在浏览器媒体资源面板中选择「保存并播放」。"))

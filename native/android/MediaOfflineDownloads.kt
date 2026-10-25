@@ -16,6 +16,7 @@ import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
+import androidx.media3.exoplayer.offline.DownloadIndex
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -371,16 +372,22 @@ object MediaOfflineDownloads {
         return recent.newestFirst()
     }
 
-    fun all(context: Context): List<Download> {
-        val currentManager = getManager(context)
-        // Include active tasks even before the SQLite index publishes them.
-        // Active IDs are skipped in the cursor so their in-memory state wins.
-        val active = currentManager.currentDownloads.associateBy { it.request.id }
+    data class ListSource(val index: DownloadIndex, val activeDownloads: List<Download>)
+
+    /** Called on DownloadManager's Looper to copy its live task state. */
+    fun listSource(context: Context): ListSource {
+        val manager = getManager(context)
+        return ListSource(manager.downloadIndex, manager.currentDownloads.toList())
+    }
+
+    /** Call from an IO worker: DownloadIndex may scan many SQLite rows. */
+    fun scanList(source: ListSource): List<Download> {
+        val active = source.activeDownloads.associateBy { it.request.id }
         val recent = MediaRecentItems<Download>(
             (100 - active.size).coerceAtLeast(0),
             { it.updateTimeMs }, { it.request.id }
         )
-        val cursor = currentManager.downloadIndex.getDownloads()
+        val cursor = source.index.getDownloads()
         cursor.use {
             while (it.moveToNext()) {
                 val item = it.download
@@ -394,4 +401,7 @@ object MediaOfflineDownloads {
                 .thenByDescending { it.request.id })
             .take(100)
     }
+
+    /** Compatibility for existing explicit non-UI callers. */
+    fun all(context: Context): List<Download> = scanList(listSource(context))
 }
