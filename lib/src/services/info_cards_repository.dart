@@ -367,7 +367,16 @@ Future<InfoCardSnapshot> fetchInfoCard(InfoCardConfig card) async {
           connectUri.port != uri.port) {
         throw const FormatException('不允许通过代理或其他地址请求卡片接口');
       }
-      return Socket.startConnect(pinnedAddress, connectUri.port);
+      // HttpClient.connectionFactory uses the returned socket directly.
+      // A plain TCP Socket would send unencrypted HTTP to port 443.
+      // Establish TLS against the ORIGINAL hostname (SNI + certificate
+      // verification), while TCP connects only to the previously checked IP.
+      return Socket.startConnect(pinnedAddress, connectUri.port).then((tcp) {
+        final secure = tcp.socket.then<Socket>((socket) =>
+            SecureSocket.secure(socket, host: connectUri.host,
+                supportedProtocols: const ['http/1.1']));
+        return ConnectionTask.fromSocket<Socket>(secure, tcp.cancel);
+      });
     };
   try {
     final request = await client.getUrl(uri).timeout(const Duration(seconds: 8));

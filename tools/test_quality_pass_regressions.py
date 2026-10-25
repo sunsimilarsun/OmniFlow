@@ -43,6 +43,9 @@ class QualityPassGuards(unittest.TestCase):
     def test_http_card_connections_pin_validated_ip(self):
         service = read("lib/src/services/info_cards_repository.dart")
         self.assertIn("Socket.startConnect(pinnedAddress, connectUri.port)", service)
+        self.assertIn("SecureSocket.secure(socket, host: connectUri.host", service)
+        self.assertIn("ConnectionTask.fromSocket<Socket>(secure, tcp.cancel)", service)
+        self.assertIn("supportedProtocols: const ['http/1.1']", service)
         self.assertIn("..findProxy = (_) => 'DIRECT'", service)
         self.assertIn("addresses.any(isUnsafeInfoCardAddress)", service)
         self.assertIn("request.followRedirects = false", service)
