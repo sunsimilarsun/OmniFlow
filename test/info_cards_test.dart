@@ -87,4 +87,102 @@ void main() {
     expect(decoded.fetchedAt.millisecondsSinceEpoch, 123456789);
     expect(decoded.items.single.title, '标题');
   });
+  test('RSS 2.0 extracts titles, dates and HTTPS item URLs', () {
+    final snapshot = extractFeedSnapshot(
+      '''
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>News</title>
+  <item>
+    <title>Article &amp; update</title>
+    <link>https://example.com/first</link>
+    <pubDate>Sun, 25 Oct 2026 09:00:00 GMT</pubDate>
+    <description><![CDATA[<script>alert(1)</script>]]></description>
+  </item>
+  <item><title>Insecure link</title><link>http://example.org/unsafe</link></item>
+</channel></rss>
+''',
+      Uri.parse('https://example.com/feed.xml'),
+    );
+    expect(snapshot.items.length, 2);
+    expect(snapshot.items.first.title, 'Article & update');
+    expect(snapshot.items.first.url, 'https://example.com/first');
+    expect(snapshot.items.first.published, contains('25 Oct 2026'));
+    expect(snapshot.items.last.url, isNull);
+  });
+
+  test('Atom 1.0 selects alternate link and resolves relative HTTPS URL', () {
+    final snapshot = extractFeedSnapshot(
+      '''
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Feed</title>
+  <entry>
+    <title>Release notes</title>
+    <link rel="self" href="https://example.com/api/v1"/>
+    <link rel="alternate" href="/blog/123"/>
+    <updated>2026-10-25T10:00:00Z</updated>
+  </entry>
+</feed>
+''',
+      Uri.parse('https://example.com/feed.atom'),
+    );
+    expect(snapshot.items.single.title, 'Release notes');
+    expect(snapshot.items.single.url, 'https://example.com/blog/123');
+    expect(snapshot.items.single.published, '2026-10-25T10:00:00Z');
+  });
+
+  test('RSS 1.0 RDF returns entries', () {
+    final snapshot = extractFeedSnapshot(
+      '''
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns="http://purl.org/rss/1.0/">
+  <channel><title>RSS One</title></channel>
+  <item><title>Post One</title><link>https://example.org/post</link></item>
+</rdf:RDF>
+''',
+      Uri.parse('https://example.org/rss'),
+    );
+    expect(snapshot.items.single.title, 'Post One');
+  });
+
+  test('RSS limits display to ten and skips missing titles', () {
+    final xmlItems = [
+      '<item><description>no title</description></item>',
+      for (var i = 0; i < 20; i++)
+        '<item><title>Headline ' + i.toString() + '</title></item>',
+    ].join();
+    final snapshot = extractFeedSnapshot(
+      '<rss><channel>' + xmlItems + '</channel></rss>',
+      Uri.parse('https://example.org/rss'),
+    );
+    expect(snapshot.items.length, 10);
+    expect(snapshot.items.first.title, 'Headline 0');
+  });
+
+  test('unexpected XML root and broken feeds are rejected', () {
+    final uri = Uri.parse('https://example.org/rss');
+    expect(() => extractFeedSnapshot('<html/>', uri),
+        throwsFormatException);
+    expect(() => extractFeedSnapshot('<rss><channel>', uri),
+        throwsFormatException);
+  });
+
+  test('RSS card config and cached dates round-trip', () {
+    const feed = InfoCardConfig(
+      id: 'rss-1',
+      kind: InfoCardKind.feed,
+      title: 'Science RSS',
+      endpoint: 'https://example.com/feed.xml',
+      refreshMinutes: 60,
+    );
+    final restored = InfoCardConfig.fromJson(feed.toJson());
+    expect(restored.kind, InfoCardKind.feed);
+    expect(restored.endpoint, feed.endpoint);
+    final cached = InfoCardSnapshot.fromJson(InfoCardSnapshot(
+      fetchedAt: DateTime.fromMillisecondsSinceEpoch(123456),
+      items: const [HotItem('Post', 'https://example.com/a',
+          published: '2026-10-25')],
+    ).toJson());
+    expect(cached.items.single.published, '2026-10-25');
+  });
+
 }
