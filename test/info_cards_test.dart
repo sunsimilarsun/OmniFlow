@@ -89,8 +89,7 @@ void main() {
   });
   test('RSS 2.0 extracts titles, dates and HTTPS item URLs', () {
     final snapshot = extractFeedSnapshot(
-      '''
-<?xml version="1.0" encoding="UTF-8"?>
+      '''<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>News</title>
   <item>
     <title>Article &amp; update</title>
@@ -163,6 +162,9 @@ void main() {
     expect(() => extractFeedSnapshot('<html/>', uri),
         throwsFormatException);
     expect(() => extractFeedSnapshot('<rss><channel>', uri),
+        throwsFormatException);
+    expect(() => extractFeedSnapshot(
+        '<!DOCTYPE rss [<!ENTITY evil "unsafe">]><rss/>', uri),
         throwsFormatException);
   });
 
