@@ -332,6 +332,7 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
             kind: InfoCardKind.feed,
             title: selected[i].title,
             endpoint: selected[i].endpoint,
+            folder: selected[i].folder,
           ),
       ];
       if (await _saveCards(next) && mounted) {

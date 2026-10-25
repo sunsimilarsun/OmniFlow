@@ -37,6 +37,7 @@ void main() {
 </body></opml>''');
     expect(feeds.length, 2);
     expect(feeds.first.title, 'One');
+    expect(feeds.first.folder, 'News');
     expect(feeds.last.endpoint, 'https://other.org/feed');
   });
 
@@ -57,5 +58,6 @@ void main() {
     final imported = parseOpmlFeeds(xml);
     expect(imported.length, 1);
     expect(imported.single.title, 'Science & Math');
+    expect(imported.single.folder, '未分类');
   });
 }

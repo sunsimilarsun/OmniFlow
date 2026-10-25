@@ -68,9 +68,10 @@ class FeedReadRepository {
 }
 
 class OpmlFeed {
-  const OpmlFeed(this.title, this.endpoint);
+  const OpmlFeed(this.title, this.endpoint, {this.folder = '未分类'});
   final String title;
   final String endpoint;
+  final String folder;
 }
 
 bool _validOpmlEndpoint(String endpoint) {
@@ -106,21 +107,30 @@ List<OpmlFeed> parseOpmlFeeds(String raw) {
   if (body == null) throw const FormatException('OPML 缺少 body');
   final seen = <String>{};
   final feeds = <OpmlFeed>[];
-  var outlines = 0;
-  for (final node in body.descendants.whereType<XmlElement>()) {
-    if (node.name.local != 'outline') continue;
-    outlines++;
-    if (outlines > 200) throw const FormatException('OPML 包含过多条目');
-    final url = node.getAttribute('xmlUrl')?.trim();
-    if (url == null || !_validOpmlEndpoint(url)) continue;
-    final normalized = Uri.parse(url).toString();
-    if (!seen.add(normalized)) continue;
-    final name = (node.getAttribute('title') ??
-        node.getAttribute('text') ?? Uri.parse(url).host).trim();
-    feeds.add(OpmlFeed(name.isEmpty
-        ? Uri.parse(url).host
-        : (name.length > 80 ? name.substring(0, 80) : name), normalized));
+  var count = 0;
+  void visit(XmlElement parent, String folder, int depth) {
+    if (depth > 12) throw const FormatException('OPML 文件夹嵌套过深');
+    for (final node in parent.childElements) {
+      if (node.name.local != 'outline') continue;
+      count++;
+      if (count > 200) throw const FormatException('OPML 包含过多条目');
+      final title = (node.getAttribute('title') ??
+          node.getAttribute('text') ?? '').trim();
+      final url = node.getAttribute('xmlUrl')?.trim();
+      if (url != null && _validOpmlEndpoint(url)) {
+        final normalized = Uri.parse(url).toString();
+        if (!seen.add(normalized)) continue;
+        final name = title.isEmpty ? Uri.parse(url).host : title;
+        feeds.add(OpmlFeed(
+          name.length > 80 ? name.substring(0, 80) : name, normalized,
+          folder: folder.length > 40 ? folder.substring(0, 40) : folder,
+        ));
+      } else if (url == null) {
+        visit(node, title.isEmpty ? folder : title, depth + 1);
+      }
+    }
   }
+  visit(body, '未分类', 0);
   return feeds;
 }
 
@@ -132,16 +142,25 @@ String exportOpmlFeeds(Iterable<InfoCardConfig> cards) {
       builder.element('title', nest: 'OmniFlow RSS subscriptions');
     });
     builder.element('body', nest: () {
+      final groups = <String, List<InfoCardConfig>>{};
       for (final card in cards) {
         if (card.kind != InfoCardKind.feed ||
             !_validOpmlEndpoint(card.endpoint)) continue;
-        builder.element('outline', attributes: {
-          'type': 'rss',
-          'title': card.title,
-          'text': card.title,
-          'xmlUrl': card.endpoint,
+        groups.putIfAbsent(card.folder, () => []).add(card);
+      }
+      for (final folder in groups.entries) {
+        builder.element('outline', attributes: {'text': folder.key}, nest: () {
+          for (final card in folder.value) {
+            builder.element('outline', attributes: {
+              'type': 'rss',
+              'title': card.title,
+              'text': card.title,
+              'xmlUrl': card.endpoint,
+            });
+          }
         });
       }
+
     });
   });
   return builder.buildDocument().toXmlString(pretty: true);
