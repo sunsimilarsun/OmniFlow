@@ -10,6 +10,12 @@
 4. **Router 不变慢**：WebView、Media3、下载、规则大索引、AI 必须懒加载；维持指定 App 路由失败明确报错，且不自动兜底。
 5. **旧数据安全优先**：不清除永久下载 Cache / DownloadIndex / SharedPreferences、不更换稳定 ID 或包名；不得自动移除用户保存的视频。
 
+## 信息中心后续候选（RSS R1 / Mail M1 / Home）
+- 分支 `feat/info-center-rss-mail-readonly-20261025` 基于 PR #38，增加 RSS 文件夹、批量已读、关键词过滤和借用现有 Browser Reader 的正文提取；OPML 文件夹导入导出。
+- 新 Gmail/Outlook 只读 OAuth 候选，限邮件元数据与未读数；Google 的 restricted scope 以及微软客户端注册、真实登录尚未验收，发送/回复/附件没有实现。
+- Home 显示两条本地 RSS 标题缓存、邮箱未读数和状态快照，不联网、不初始化 Flutter。
+- 详细开发/风险/验证见 [信息中心增量规格](INFO_CENTER_MAIL_RSS_HOME_20261025.md)。不得将 Draft 当成已发布。
+
 ## 邮件与 RSS 信息入口（分阶段实施）
 - 新通信分支：`feat/home-mail-rss-20261025`，从 Home H0 分支衍生；保留 Home 独立于 Router 的生命周期。
 - 邮件首期仅通过 Android 系统邮件 Intent 打开已安装客户端及撰写邮件；**不读取邮件账户、未读数或自动发送**。
