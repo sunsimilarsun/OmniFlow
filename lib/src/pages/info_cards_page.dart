@@ -830,6 +830,13 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
             child: Text(_unreadOnly ? '显示全部' : '只看未读'),
           ),
         ]),
+      if (isFeed && items.isNotEmpty)
+        const Padding(
+          padding: EdgeInsets.only(left: 8, bottom: 4),
+          child: Align(alignment: Alignment.centerLeft,
+              child: Text('长按文章可进入正文阅读模式',
+                  style: TextStyle(fontSize: 11))),
+        ),
       if (visible.isEmpty)
         Padding(
           padding: const EdgeInsets.only(top: 8),

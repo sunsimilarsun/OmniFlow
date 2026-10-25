@@ -240,6 +240,9 @@ class OmniHomeActivity : Activity() {
             else "未读 " + summary.gmail))
         body.addView(message("Outlook：" + if (summary.outlook < 0) "未连接"
             else "未读 " + summary.outlook))
+        body.addView(message(if (summary.lastUpdate <= 0L) "同步状态：尚无缓存"
+            else "上次缓存更新：" + android.text.format.DateFormat.format(
+                "yyyy-MM-dd HH:mm", summary.lastUpdate).toString()))
         renderWidgets(body)
         val dock = row().apply { setBackgroundColor(Color.argb(110, 18, 29, 38)) }
         dock.addView(button("搜索") { startActivity(Intent(this, RouterEntryActivity::class.java)) },
