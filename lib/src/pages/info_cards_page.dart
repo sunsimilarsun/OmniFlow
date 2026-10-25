@@ -87,10 +87,10 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
   }
 
   String _readableError(Object error) {
-    final value = error.toString();
-    // Never surface configured URLs or credential-bearing response bodies.
-    if (value.contains('FormatException')) {
-      return value.replaceFirst('FormatException: ', '');
+    // jsonDecode can embed part of a remote response in FormatException.
+    // Do not echo that response (or configured URLs) into UI or logs.
+    if (error is FormatException) {
+      return '接口 JSON 格式错误或字段路径不匹配';
     }
     return '刷新失败，请检查 HTTPS 数据源、网络和字段路径';
   }
