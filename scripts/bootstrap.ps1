@@ -70,7 +70,9 @@ android {
     }
 }
 '@
-  Add-Content -Path $gradleFile -Encoding UTF8 -Value $appAuthGradle
+  [System.IO.File]::AppendAllText($gradleFile,
+    [Environment]::NewLine + $appAuthGradle + [Environment]::NewLine,
+    [System.Text.UTF8Encoding]::new($false))
   $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
 }
 if (-not $gradleText.Contains('testImplementation("junit:junit:4.13.2")')) {

@@ -18,8 +18,10 @@ internal object HomeSnapshotStore {
     }
     fun updateUnread(context: Context, provider: String, count: Int, whenMs: Long) {
         if (provider != "Gmail" && provider != "Outlook") return
-        context.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+        val editor = context.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
             .putInt(provider, count.coerceIn(-1, 99999))
-            .putLong("lastUpdate", whenMs).apply()
+        // Disconnecting a mailbox must not erase an unrelated RSS sync time.
+        if (whenMs > 0L) editor.putLong("lastUpdate", whenMs)
+        editor.apply()
     }
 }
