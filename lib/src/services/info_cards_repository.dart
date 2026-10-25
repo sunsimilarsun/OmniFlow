@@ -220,6 +220,12 @@ InfoCardSnapshot extractFeedSnapshot(
   Uri feedUri, {
   DateTime? fetchedAt,
 }) {
+  // Feeds do not require DTDs. Reject them to rule out entity expansion,
+  // external declarations and other unsafe XML complexity in user sources.
+  if (RegExp(r'<!\\s*(?:DOCTYPE|ENTITY)', caseSensitive: false)
+      .hasMatch(rawXml)) {
+    throw const FormatException('不接受含 DTD 或 ENTITY 声明的订阅源');
+  }
   final XmlElement root;
   try {
     root = XmlDocument.parse(rawXml).rootElement;
