@@ -14,6 +14,7 @@ import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.scheduler.Scheduler
+import androidx.media3.exoplayer.scheduler.PlatformScheduler
 
 /**
  * User-initiated downloads only. No auto-start from Router or boot receiver.
@@ -69,9 +70,10 @@ class MediaDownloadService : DownloadService(
     override fun getDownloadManager(): DownloadManager =
         MediaOfflineDownloads.getManager(applicationContext)
 
-    // No auto-restart scheduler in B4.0b: on next explicit access pending
-    // tasks remain in the persisted index, and can be resumed by the user.
-    override fun getScheduler(): Scheduler? = null
+    // Schedule unmet network requirements through Android JobScheduler.
+    // Explicit user pauses and low-space stops are never auto-cleared.
+    // Android may defer/restrict jobs or foreground starts; not a boot guarantee.
+    override fun getScheduler(): Scheduler = PlatformScheduler(applicationContext, 4110)
 
     override fun getForegroundNotification(
         downloads: MutableList<Download>, notMetRequirements: Int

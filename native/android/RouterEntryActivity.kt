@@ -53,6 +53,9 @@ class RouterEntryActivity : Activity() {
     private var localSearchExecutor: ExecutorService? = null
     private var selectedId: String? = null
     private var launchRequested: String? = null
+    // Preserve an IME/shortcut action made while cold-start rules are loading.
+    private var pendingSubmission: String? = null
+    private var pendingRuleId: String? = null
     private var isLoading = true
     private var refreshRunning = false
     private var firstDrawSeen = false
@@ -185,11 +188,23 @@ class RouterEntryActivity : Activity() {
                     paintShortcuts()
                     val pending = launchRequested
                     launchRequested = null
+                    val typed = pendingSubmission
+                    val requestedRule = pendingRuleId
+                    pendingSubmission = null
+                    pendingRuleId = null
                     markReady(if (loaded.isEmpty()) "rules_empty" else "rules_ready")
-                    if (pending != null && loaded.isNotEmpty()) {
+                    if (typed != null && loaded.isNotEmpty()) {
+                        // A user submission takes precedence over an incoming VIEW intent.
+                        query.setText(typed)
+                        query.setSelection(typed.length)
+                        val chosen = loaded.firstOrNull { it.id == requestedRule } ?: selectedRule()
+                        chosen?.let { execute(it, honorAlias = requestedRule == null) }
+                    } else if (pending != null && loaded.isNotEmpty()) {
                         selectedRule()?.let { execute(it, honorAlias = false) }
                     }
                 }.onFailure { error ->
+                    pendingSubmission = null
+                    pendingRuleId = null
                     loaded.clear()
                     paintShortcuts()
                     markReady("rules_error")
@@ -224,7 +239,7 @@ class RouterEntryActivity : Activity() {
         localSearchGeneration++
         val generation = localSearchGeneration
         localSearchTask?.let { localSearchHandler?.removeCallbacks(it) }
-        if (text.isBlank()) {
+        if (!NativeLocalSearch.shouldSearchLocal(text)) {
             if (this::localPanel.isInitialized) {
                 localPanel.visibility = View.GONE
                 localResults.removeAllViews()
@@ -354,7 +369,12 @@ class RouterEntryActivity : Activity() {
             setOnEditorActionListener { _, actionId, event ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH ||
                     (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
-                    selectedRule()?.let { execute(it, honorAlias = true) }
+                    if (isLoading) {
+                        pendingSubmission = query.text.toString()
+                        pendingRuleId = null
+                    } else {
+                        selectedRule()?.let { execute(it, honorAlias = true) }
+                    }
                     true
                 } else false
             }
@@ -439,7 +459,11 @@ class RouterEntryActivity : Activity() {
     }
 
     private fun execute(chosen: NativeRouteStore.Rule, honorAlias: Boolean) {
-        if (isLoading) return
+        if (isLoading) {
+            pendingSubmission = query.text.toString()
+            pendingRuleId = if (honorAlias) null else chosen.id
+            return
+        }
         try {
             // Typing only an alias selects a rule, as in the current Flutter UI.
             val input = query.text.toString().trim()

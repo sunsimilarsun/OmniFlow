@@ -32,6 +32,18 @@ internal object NativeLocalSearch {
         val calendarGranted: Boolean
     )
 
+    /** Do not scan contacts, calendars or launcher apps for long text and URLs. */
+    fun shouldSearchLocal(input: String): Boolean {
+        val text = input.trim()
+        if (text.isEmpty() || text.length > 80) return false
+        val lower = text.lowercase()
+        if ("://" in lower || lower.startsWith("www.") ||
+            lower.startsWith("mailto:") || lower.startsWith("tel:")) return false
+        if (!text.any(Char::isWhitespace) && ('/' in text || ('@' in text && '.' in text)))
+            return false
+        return true
+    }
+
     private fun granted(context: Context, permission: String): Boolean =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
@@ -39,7 +51,7 @@ internal object NativeLocalSearch {
         val term = text.trim().take(120)
         val contactsGranted = granted(context, Manifest.permission.READ_CONTACTS)
         val calendarGranted = granted(context, Manifest.permission.READ_CALENDAR)
-        if (term.isEmpty()) return Result(emptyList(), contactsGranted, calendarGranted)
+        if (!shouldSearchLocal(term)) return Result(emptyList(), contactsGranted, calendarGranted)
 
         val result = ArrayList<Item>(28)
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)

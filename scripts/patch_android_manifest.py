@@ -43,6 +43,13 @@ router_activity = """        <activity
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+            <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
@@ -125,6 +132,20 @@ else:
     if not match or 'android:exported="false"' not in match.group(0) or (
             'android:foregroundServiceType="dataSync"' not in match.group(0)):
         raise SystemExit("Unsafe MediaDownloadService declaration")
+
+# JobScheduler endpoint required by Media3 PlatformScheduler. Android's system
+# binds with BIND_JOB_SERVICE, while the Activity remains the only launcher.
+scheduler_service = """        <service
+            android:name="androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
+"""
+if 'android:name="androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService"' not in xml:
+    xml = xml.replace('</application>', scheduler_service + '    </application>', 1)
+else:
+    tag = re.search(r'<service\b[^>]*android:name="androidx\.media3\.exoplayer\.scheduler\.PlatformScheduler\$PlatformSchedulerService"[^>]*>', xml, re.S)
+    if not tag or 'android:permission="android.permission.BIND_JOB_SERVICE"' not in tag.group(0):
+        raise SystemExit("Unsafe PlatformSchedulerService declaration")
 
 # Browser-only subscription manager; no LAUNCHER or exported entry point.
 subscription_activity = """        <activity

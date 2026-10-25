@@ -47,11 +47,28 @@ class BrowserManifestTests(unittest.TestCase):
                 activities = {a.get(ANDROID + "name"): a
                               for a in app.findall("activity")}
                 self.assertEqual(len(activities), 6)
+                router = activities[".RouterEntryActivity"]
+                view_filters = [
+                    f for f in router.findall("intent-filter")
+                    if any(a.get(ANDROID + "name") == "android.intent.action.VIEW"
+                           for a in f.findall("action"))
+                ]
+                self.assertEqual(len(view_filters), 1)
+                view_filter = view_filters[0]
+                self.assertEqual({d.get(ANDROID + "scheme") for d in view_filter.findall("data")},
+                                 {"http", "https"})
+                self.assertIn("android.intent.category.BROWSABLE",
+                    {c.get(ANDROID + "name") for c in view_filter.findall("category")})
                 download_screen = activities[".MediaDownloadsActivity"]
                 self.assertEqual(download_screen.get(ANDROID + "exported"), "false")
                 self.assertFalse(download_screen.findall("intent-filter"))
                 services = {srv.get(ANDROID + "name"): srv
                             for srv in app.findall("service")}
+                scheduler = services[
+                    "androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService"]
+                self.assertEqual(scheduler.get(ANDROID + "permission"),
+                    "android.permission.BIND_JOB_SERVICE")
+                self.assertEqual(scheduler.get(ANDROID + "exported"), "true")
                 media_service = services[".MediaDownloadService"]
                 self.assertEqual(media_service.get(ANDROID + "exported"), "false")
                 self.assertEqual(media_service.get(ANDROID + "foregroundServiceType"), "dataSync")
