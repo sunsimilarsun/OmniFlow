@@ -94,6 +94,8 @@ jobs:
         run: python3 tools/verify_saved_media_reuse.py
       - name: Verify document-task manifest patch tests
         run: python3 -m unittest discover -s tools -p test_browser_manifest_patch.py -v
+      - name: Verify latest media, Router and card regression guards
+        run: python3 -m unittest discover -s tools -p test_quality_pass_regressions.py -v
       - name: Verify B2 ads and reader scripts with real JS engine
         run: python3 -m unittest discover -s tools -p test_browser_b2.py -v
       - name: Verify B2.1 subscription safety boundaries

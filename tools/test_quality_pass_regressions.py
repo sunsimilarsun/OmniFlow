@@ -32,6 +32,7 @@ class QualityPassGuards(unittest.TestCase):
         policy = read("native/android/MediaStoragePolicy.kt")
         self.assertIn("guardHandler.post(checkStorage)", service)
         self.assertIn("MediaStoragePolicy.STORAGE_CHECK_FAILED", service)
+        self.assertIn("MediaStoragePolicy.STORAGE_CHECK_FAILED)", service)
         self.assertIn('STORAGE_CHECK_FAILED -> "无法核验存储空间，已保护性暂停"', policy)
 
     def test_http_card_connections_pin_validated_ip(self):

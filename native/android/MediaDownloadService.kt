@@ -96,7 +96,8 @@ class MediaDownloadService : DownloadService(
         val pausedForSpace = downloads.firstOrNull {
             it.state == Download.STATE_STOPPED &&
                 it.stopReason in listOf(MediaStoragePolicy.LOW_SPACE,
-                    MediaStoragePolicy.LIBRARY_LIMIT)
+                    MediaStoragePolicy.LIBRARY_LIMIT,
+                    MediaStoragePolicy.STORAGE_CHECK_FAILED)
         }
         val message = when {
             pausedForSpace != null -> MediaStoragePolicy.label(pausedForSpace.stopReason)

@@ -64,4 +64,5 @@ flutter build apk --debug
 - 本机搜索缓存应用名称 60 秒，超过阈值的输入不查询联系人/日历，ContentProvider 支持取消过期查询。
 - 低空间检测由服务启动后 2.5 秒改为尽快执行，检测周期缩短至 1 秒，读取失败保护性暂停。
 - 浏览器完成下载匹配移动至专用 worker，防止已保存条目增多时阻塞网页或候选面板。
+- 下载通知现在正确识别“存储检查失败”保护性暂停原因；Android CI 增加本轮专项回归测试入口。
 - 用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\doctor_android.ps1` 检查 Android 构建环境；该脚本不会安装组件或更改系统变量。
