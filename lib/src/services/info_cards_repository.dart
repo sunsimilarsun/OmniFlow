@@ -297,7 +297,8 @@ XmlElement? _feedChild(XmlElement parent, String local) {
   return null;
 }
 
-bool _isUnsafeAddress(InternetAddress address) {
+/// Reject address families/ranges unsuitable for user-configured remote cards.
+bool isUnsafeInfoCardAddress(InternetAddress address) {
   if (address.isLoopback || address.isLinkLocal || address.isMulticast) {
     return true;
   }
@@ -311,11 +312,22 @@ bool _isUnsafeAddress(InternetAddress address) {
         (a == 169 && b == 254) ||
         (a == 172 && b >= 16 && b <= 31) ||
         (a == 192 && b == 168) ||
-        (a == 198 && (b == 18 || b == 19));
+        (a == 192 && b == 0 && (bytes[2] == 0 || bytes[2] == 2)) ||
+        (a == 192 && b == 88 && bytes[2] == 99) ||
+        (a == 198 && (b == 18 || b == 19 || (b == 51 && bytes[2] == 100))) ||
+        (a == 203 && b == 0 && bytes[2] == 113);
   }
   if (address.type == InternetAddressType.IPv6 && bytes.length == 16) {
+    final mappedV4 = bytes.sublist(0, 10).every((b) => b == 0) &&
+        bytes[10] == 255 && bytes[11] == 255;
+    if (mappedV4) {
+      return isUnsafeInfoCardAddress(
+        InternetAddress.fromRawAddress(bytes.sublist(12)));
+    }
     return (bytes[0] & 0xfe) == 0xfc || // IPv6 unique-local
-        (bytes[0] == 0 && bytes.every((b) => b == 0));
+        (bytes[0] == 0 && bytes.every((b) => b == 0)) ||
+        (bytes[0] == 0x20 && bytes[1] == 0x01 &&
+         bytes[2] == 0x0d && bytes[3] == 0xb8); // documentation prefix
   }
   return false;
 }
@@ -335,11 +347,28 @@ Future<InfoCardSnapshot> fetchInfoCard(InfoCardConfig card) async {
 
   final addresses = await InternetAddress.lookup(uri.host)
       .timeout(const Duration(seconds: 5));
-  if (addresses.isEmpty || addresses.any(_isUnsafeAddress)) {
+  if (addresses.isEmpty || addresses.any(isUnsafeInfoCardAddress)) {
     throw const FormatException('不允许访问本机、内网或保留地址');
   }
 
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+  // Connect to the vetted IP rather than resolving the hostname a second time.
+  // TLS still verifies the requested HTTPS hostname (SNI and certificate).
+  // Proxy routing is forbidden because it could defeat the IP restriction.
+  final pinnedAddress = addresses.firstWhere(
+    (address) => address.type == InternetAddressType.IPv4,
+    orElse: () => addresses.first,
+  );
+  final client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 5)
+    ..findProxy = (_) => 'DIRECT'
+    ..connectionFactory = (connectUri, proxyHost, proxyPort) {
+      if (proxyHost != null || proxyPort != null ||
+          connectUri.scheme != uri.scheme || connectUri.host != uri.host ||
+          connectUri.port != uri.port) {
+        throw const FormatException('不允许通过代理或其他地址请求卡片接口');
+      }
+      return Socket.startConnect(pinnedAddress, connectUri.port);
+    };
   try {
     final request = await client.getUrl(uri).timeout(const Duration(seconds: 8));
     request.followRedirects = false;

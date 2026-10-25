@@ -1,7 +1,24 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omniflow/src/services/info_cards_repository.dart';
 
 void main() {
+  test('remote card address restrictions reject local and reserved IPs', () {
+    for (final host in <String>[
+      '127.0.0.1', '10.0.0.2', '192.168.1.1', '169.254.1.2',
+      '100.64.0.1', '192.0.2.1', '198.51.100.7', '203.0.113.9',
+      '::1', 'fc00::1', '2001:db8::1',
+    ]) {
+      expect(isUnsafeInfoCardAddress(InternetAddress(host)), isTrue,
+          reason: host);
+    }
+    for (final host in <String>['1.1.1.1', '8.8.8.8', '2606:4700:4700::1111']) {
+      expect(isUnsafeInfoCardAddress(InternetAddress(host)), isFalse,
+          reason: host);
+    }
+  });
+
   test('nested dotted paths resolve objects and array indices', () {
     final data = {
       'data': {
