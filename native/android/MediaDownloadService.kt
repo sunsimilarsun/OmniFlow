@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
@@ -29,7 +30,13 @@ class MediaDownloadService : DownloadService(
         override fun run() {
             try {
                 val manager = getDownloadManager()
-                val reason = MediaOfflineDownloads.storageStopReason(this@MediaDownloadService)
+                val reason = try {
+                    MediaOfflineDownloads.storageStopReason(this@MediaDownloadService)
+                } catch (error: Exception) {
+                    // Never continue downloading if storage measurement fails.
+                    Log.e("OmniFlowDownloads", "Storage guard unavailable", error)
+                    MediaStoragePolicy.STORAGE_CHECK_FAILED
+                }
                 if (reason != 0) {
                     // Pause without deleting any downloaded bytes. The user
                     // must free space/raise the limit before explicit resume.
@@ -38,11 +45,11 @@ class MediaDownloadService : DownloadService(
                             it.state == Download.STATE_QUEUED
                     }.forEach { manager.setStopReason(it.request.id, reason) }
                 }
-            } catch (_: Exception) {
-                // Do not crash an active foreground service due to a transient
-                // cache-index/stat failure. Next periodic poll will retry.
+            } catch (error: Exception) {
+                // Keep service alive but surface an unexpected manager failure.
+                Log.e("OmniFlowDownloads", "Cannot enforce download storage guard", error)
             }
-            guardHandler.postDelayed(this, 2500L)
+            guardHandler.postDelayed(this, 1000L)
         }
     }
 
@@ -59,7 +66,9 @@ class MediaDownloadService : DownloadService(
             ))
         }
         super.onCreate()
-        guardHandler.postDelayed(checkStorage, 2500L)
+        // Enforce limits immediately on foreground-service start; don't grant
+        // an unrestricted first 2.5 seconds of download activity.
+        guardHandler.post(checkStorage)
     }
 
     override fun onDestroy() {

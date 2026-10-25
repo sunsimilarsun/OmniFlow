@@ -10,6 +10,11 @@ class MediaStoragePolicyTest {
         assertFalse(MediaStoragePolicy.validLimit(256 * MediaStoragePolicy.GIB))
     }
 
+    @Test fun storageCheckFailureHasExplicitUserVisibleLabel() {
+        assertTrue(MediaStoragePolicy.label(MediaStoragePolicy.STORAGE_CHECK_FAILED)
+            .contains("无法核验"))
+    }
+
     @Test fun lowFreeSpaceTakesPrecedenceAndPauses() {
         val floor = MediaStoragePolicy.MIN_FREE_BYTES
         val limit = MediaStoragePolicy.DEFAULT_MAX_BYTES

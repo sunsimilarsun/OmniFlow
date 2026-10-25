@@ -10,6 +10,7 @@ object MediaStoragePolicy {
     const val USER_PAUSE = 1
     const val LOW_SPACE = 2
     const val LIBRARY_LIMIT = 3
+    const val STORAGE_CHECK_FAILED = 4
 
     val allowedGiB = listOf(1, 2, 4, 8, 16)
 
@@ -25,6 +26,7 @@ object MediaStoragePolicy {
         USER_PAUSE -> "已由用户暂停"
         LOW_SPACE -> "存储空间不足，已保护性暂停"
         LIBRARY_LIMIT -> "已达到媒体库容量上限"
+        STORAGE_CHECK_FAILED -> "无法核验存储空间，已保护性暂停"
         else -> "暂停"
     }
 

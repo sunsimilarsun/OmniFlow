@@ -55,7 +55,7 @@ internal object NativeLocalSearch {
     /** Only package names and app labels are cached; never contacts/calendar data. */
     private fun launcherApps(context: Context): Map<String, String> {
         val now = SystemClock.elapsedRealtime()
-        launcherSnapshot?.takeIf { now - it.loadedAtMs in 0 until LAUNCHER_TTL_MS }
+        launcherSnapshot?.takeIf { now >= it.loadedAtMs && now - it.loadedAtMs < LAUNCHER_TTL_MS }
             ?.let { return it.items }
         return synchronized(this) {
             launcherSnapshot?.takeIf {
