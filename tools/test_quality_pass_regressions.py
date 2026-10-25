@@ -1,0 +1,46 @@
+"""Lightweight regression guards runnable without Flutter/Android SDK."""
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(path: str) -> str:
+    return (ROOT / path).read_text(encoding="utf-8-sig")
+
+
+class QualityPassGuards(unittest.TestCase):
+    def test_router_cancels_superseded_local_provider_queries(self):
+        router = read("native/android/RouterEntryActivity.kt")
+        local = read("native/android/NativeLocalSearch.kt")
+        self.assertIn("localSearchCancellation?.cancel()", router)
+        self.assertIn("NativeLocalSearch.search(applicationContext, text, cancellation)", router)
+        self.assertIn("cancellation?.throwIfCanceled()", local)
+        self.assertIn("LAUNCHER_TTL_MS", local)
+        self.assertIn("cancellation\n            )?.use { cursor ->", local)
+
+    def test_saved_media_full_index_lookup_is_async(self):
+        browser = read("native/android/BrowserActivity.kt")
+        index = read("native/android/MediaOfflineDownloads.kt")
+        self.assertIn("private fun querySavedMedia(", browser)
+        self.assertIn("savedMediaWorker", browser)
+        self.assertIn("MediaOfflineDownloads.suggestCompletedByLocation(\n                    index,", browser)
+        self.assertIn("val cursor = index.getDownloads(Download.STATE_COMPLETED)", index)
+
+    def test_fails_closed_on_storage_measurement_error(self):
+        service = read("native/android/MediaDownloadService.kt")
+        policy = read("native/android/MediaStoragePolicy.kt")
+        self.assertIn("guardHandler.post(checkStorage)", service)
+        self.assertIn("MediaStoragePolicy.STORAGE_CHECK_FAILED", service)
+        self.assertIn('STORAGE_CHECK_FAILED -> "无法核验存储空间，已保护性暂停"', policy)
+
+    def test_http_card_connections_pin_validated_ip(self):
+        service = read("lib/src/services/info_cards_repository.dart")
+        self.assertIn("Socket.startConnect(pinnedAddress, connectUri.port)", service)
+        self.assertIn("..findProxy = (_) => 'DIRECT'", service)
+        self.assertIn("addresses.any(isUnsafeInfoCardAddress)", service)
+        self.assertIn("request.followRedirects = false", service)
+
+
+if __name__ == "__main__":
+    unittest.main()
