@@ -102,6 +102,26 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
       final activeIds = next.map((card) => card.id).toSet();
       final updatedCache = Map<String, InfoCardSnapshot>.of(_cache)
         ..removeWhere((id, _) => !activeIds.contains(id));
+      // Discard snapshots after changing a source or its field mapping.
+      for (final card in next) {
+        InfoCardConfig? old;
+        for (final item in _cards) {
+          if (item.id == card.id) {
+            old = item;
+            break;
+          }
+        }
+        if (old != null &&
+            (old.endpoint != card.endpoint ||
+             old.kind != card.kind ||
+             old.listPath != card.listPath ||
+             old.itemTitlePath != card.itemTitlePath ||
+             old.itemUrlPath != card.itemUrlPath ||
+             old.remainingPath != card.remainingPath ||
+             old.totalPath != card.totalPath)) {
+          updatedCache.remove(card.id);
+        }
+      }
       await _repository.saveCache(updatedCache);
       if (!mounted) return;
       setState(() {
