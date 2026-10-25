@@ -44,7 +44,7 @@ void main() {
     expect(() => parseOpmlFeeds('<!DOCTYPE opml><opml/>'), throwsFormatException);
     expect(() => parseOpmlFeeds('<opml><body>'), throwsFormatException);
     expect(() => parseOpmlFeeds('<foo/>'), throwsFormatException);
-    expect(() => parseOpmlFeeds('a' * 10), throwsFormatException);
+    expect(() => parseOpmlFeeds(List.filled(10, 'a').join()), throwsFormatException);
   });
 
   test('OPML export escapes titles and round trips feeds', () {
