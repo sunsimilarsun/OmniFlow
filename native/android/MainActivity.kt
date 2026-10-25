@@ -88,7 +88,9 @@ class MainActivity : FlutterActivity() {
                     }
                     "openHomePreview" -> try {
                         // Explicit preview only; never request HOME role here.
-                        startActivity(Intent(this, OmniHomeActivity::class.java))
+                        startActivity(Intent(this, OmniHomeActivity::class.java).apply {
+                            putExtra(OmniHomeActivity.EXTRA_PREVIEW, true)
+                        })
                         result.success(null)
                     } catch (error: Exception) {
                         result.error("HOME_PREVIEW_FAILED",

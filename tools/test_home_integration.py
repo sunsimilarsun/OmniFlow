@@ -95,6 +95,8 @@ class HomeIntegrationTests(unittest.TestCase):
         self.assertIn("Intent(this, OmniHomeActivity::class.java)", kotlin)
         self.assertIn("openHomePreview()", bridge)
         self.assertIn("预览 OmniFlow Home", page)
+        self.assertIn("OmniHomeActivity.EXTRA_PREVIEW, true", kotlin)
+        self.assertIn("else if (isPreview)", (ROOT / "native/android/OmniHomeActivity.kt").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -40,6 +40,10 @@ import java.util.concurrent.Executors
  * The old desktop's Home role remains unchanged until the user chooses us.
  */
 class OmniHomeActivity : Activity() {
+    companion object {
+        const val EXTRA_PREVIEW = "dev.omniflow.home.PREVIEW"
+    }
+    private var isPreview = false
     private data class HomeApp(val info: LauncherActivityInfo, val label: String)
     private val main = Handler(Looper.getMainLooper())
     private val loader = Executors.newSingleThreadExecutor { r ->
@@ -68,6 +72,7 @@ class OmniHomeActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        isPreview = intent.getBooleanExtra(EXTRA_PREVIEW, false)
         window.setBackgroundDrawableResource(android.R.color.transparent)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
@@ -81,6 +86,14 @@ class OmniHomeActivity : Activity() {
         pendingWidgetPage = savedInstanceState?.getInt("pendingWidgetPage", 0) ?: 0
         showHome()
         loadApps()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // A system HOME intent supersedes a previous settings preview.
+        isPreview = intent.getBooleanExtra(EXTRA_PREVIEW, false)
+        showHome()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -131,8 +144,11 @@ class OmniHomeActivity : Activity() {
         } else if (layout.currentPage != 0) {
             layout.currentPage = 0
             showHome()
+        } else if (isPreview) {
+            // Explicit preview must be escapable without changing HOME role.
+            finish()
         } else {
-            // HOME must not finish into a blank screen.
+            // Real HOME must not finish into a blank screen.
             showHome()
         }
     }
@@ -172,6 +188,7 @@ class OmniHomeActivity : Activity() {
         bar.addView(heading("OmniFlow Home"), LinearLayout.LayoutParams(0,
             ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         // Keep a narrow header usable on small-screen Android devices.
+        if (isPreview) bar.addView(button("返回") { finish() })
         bar.addView(button("选项") { showHomeMenu() })
         root.addView(bar)
 
