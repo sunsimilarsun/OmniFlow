@@ -204,7 +204,7 @@ if (-not $raw.Contains('android:name=".OmniHomeActivity"')) {
 '@
   $raw = $raw.Replace('</application>', $homeActivity + [Environment]::NewLine + '    </application>')
 } else {
-  $homeMatch = [regex]::Match($raw, '<activity\\b[^>]*android:name="\\.OmniHomeActivity"[^>]*>.*?</activity>', [Text.RegularExpressions.RegexOptions]::Singleline)
+  $homeMatch = [regex]::Match($raw, '<activity\b[^>]*android:name="\.OmniHomeActivity"[^>]*>.*?</activity>', [Text.RegularExpressions.RegexOptions]::Singleline)
   if (-not $homeMatch.Success -or -not $homeMatch.Value.Contains('android:exported="true"') -or
       -not $homeMatch.Value.Contains('android.intent.category.HOME') -or
       -not $homeMatch.Value.Contains('android.intent.category.DEFAULT') -or

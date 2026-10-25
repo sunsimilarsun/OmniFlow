@@ -79,7 +79,7 @@ if 'android:name=".OmniHomeActivity"' not in xml:
     xml = xml.replace('</application>', home_activity + '    </application>', 1)
 else:
     home_blocks = re.findall(
-        r'<activity\\b[^>]*android:name="\\.OmniHomeActivity"[^>]*>.*?</activity>',
+        r'<activity\b[^>]*android:name="\.OmniHomeActivity"[^>]*>.*?</activity>',
         xml, re.S)
     if len(home_blocks) != 1 or any(
             required not in home_blocks[0]

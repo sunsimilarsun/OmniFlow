@@ -206,6 +206,16 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
     }
   }
 
+  Future<void> _openHomePreview() async {
+    try {
+      await AndroidRouter().openHomePreview();
+    } on PlatformException catch (error) {
+      _message('无法预览桌面：${error.message ?? error.code}');
+    } catch (error) {
+      _message('无法预览桌面：$error');
+    }
+  }
+
   Future<void> _openBrowser() async {
     try {
       await AndroidRouter().openNativeBrowser();
@@ -262,6 +272,15 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
                   ),
                 ),
               ),
+            const _SectionHeader('可选桌面（测试功能）'),
+            ListTile(
+              leading: const Icon(Icons.home_outlined),
+              title: const Text('预览 OmniFlow Home'),
+              subtitle: const Text('查看应用、页面和 Widgets；不自动更改默认桌面'),
+              trailing: const Icon(Icons.open_in_new),
+              onTap: _openHomePreview,
+            ),
+            const Divider(height: 28),
             const _SectionHeader('搜索规则'),
             ListTile(
               leading: const Icon(Icons.manage_search),

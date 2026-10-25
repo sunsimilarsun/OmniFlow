@@ -86,6 +86,14 @@ class MainActivity : FlutterActivity() {
                         result.error("ACCESSIBILITY_STATUS_FAILED",
                             e.message ?: "无法检查无障碍服务状态", null)
                     }
+                    "openHomePreview" -> try {
+                        // Explicit preview only; never request HOME role here.
+                        startActivity(Intent(this, OmniHomeActivity::class.java))
+                        result.success(null)
+                    } catch (error: Exception) {
+                        result.error("HOME_PREVIEW_FAILED",
+                            error.message ?: "无法预览桌面", null)
+                    }
                     "openNativeBrowser" -> try {
                         // Explicit tap in Settings. This does not create WebView
                         // in Flutter or Router; BrowserActivity owns the workspace.

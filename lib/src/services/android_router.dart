@@ -39,6 +39,11 @@ class AndroidRouter {
 
   /// Opens a separate native browser document on an explicit user action.
   /// Does not start Flutter's former WebView page.
+  /// Explicitly opens the optional native HOME preview without changing defaults.
+  Future<void> openHomePreview() async {
+    await _channel.invokeMethod<void>('openHomePreview');
+  }
+
   Future<void> openNativeBrowser() async {
     await _channel.invokeMethod<void>('openNativeBrowser');
   }
