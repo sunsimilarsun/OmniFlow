@@ -18,6 +18,7 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
   final _readRepository = FeedReadRepository();
   Map<String, Set<String>> _readState = {};
   bool _unreadOnly = false;
+  Future<void> _readWriteTail = Future<void>.value();
   List<InfoCardConfig> _cards = [];
   Map<String, InfoCardSnapshot> _cache = {};
   final Set<String> _refreshing = {};
@@ -165,10 +166,8 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
   }
 
   Future<void> _setRead(InfoCardConfig card, HotItem item, bool read) async {
-    final before = {
-      for (final entry in _readState.entries)
-        entry.key: Set<String>.of(entry.value),
-    };
+    // The UI updates immediately; writes are serialized so a rapid double-tap
+    // cannot complete an older SharedPreferences write after the newer state.
     final next = {
       for (final entry in _readState.entries)
         entry.key: Set<String>.of(entry.value),
@@ -181,13 +180,12 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
       current.remove(key);
     }
     if (mounted) setState(() => _readState = next);
+    final write = _readWriteTail.then((_) => _readRepository.save(next));
+    _readWriteTail = write.catchError((Object _) {});
     try {
-      await _readRepository.save(next);
+      await write;
     } catch (_) {
-      if (mounted) {
-        setState(() => _readState = before);
-        _message('已读状态无法保存，请检查存储空间');
-      }
+      if (mounted) _message('已读状态未保存，请检查存储空间后重试');
     }
   }
 
