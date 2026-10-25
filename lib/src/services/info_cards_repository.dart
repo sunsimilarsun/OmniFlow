@@ -1,0 +1,322 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// An explicitly configured card. Remote sources are public HTTPS JSON only.
+enum InfoCardKind { hotlist, quota, note }
+
+class InfoCardConfig {
+  const InfoCardConfig({
+    required this.id,
+    required this.kind,
+    required this.title,
+    this.endpoint = '',
+    this.listPath = 'data',
+    this.itemTitlePath = 'title',
+    this.itemUrlPath = 'url',
+    this.remainingPath = 'data.remaining',
+    this.totalPath = 'data.total',
+    this.unit = '',
+    this.manualRemaining = '',
+    this.manualTotal = '',
+    this.note = '',
+    this.refreshMinutes = 30,
+  });
+
+  final String id;
+  final InfoCardKind kind;
+  final String title;
+  final String endpoint;
+  final String listPath;
+  final String itemTitlePath;
+  final String itemUrlPath;
+  final String remainingPath;
+  final String totalPath;
+  final String unit;
+  final String manualRemaining;
+  final String manualTotal;
+  final String note;
+  final int refreshMinutes;
+
+  bool get isRemote => kind != InfoCardKind.note && endpoint.trim().isNotEmpty;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'kind': kind.name,
+    'title': title,
+    'endpoint': endpoint,
+    'listPath': listPath,
+    'itemTitlePath': itemTitlePath,
+    'itemUrlPath': itemUrlPath,
+    'remainingPath': remainingPath,
+    'totalPath': totalPath,
+    'unit': unit,
+    'manualRemaining': manualRemaining,
+    'manualTotal': manualTotal,
+    'note': note,
+    'refreshMinutes': refreshMinutes,
+  };
+
+  factory InfoCardConfig.fromJson(Map<String, dynamic> json) {
+    final name = json['kind']?.toString() ?? '';
+    return InfoCardConfig(
+      id: json['id']?.toString() ?? '',
+      kind: InfoCardKind.values.firstWhere(
+        (kind) => kind.name == name,
+        orElse: () => InfoCardKind.note,
+      ),
+      title: json['title']?.toString() ?? '',
+      endpoint: json['endpoint']?.toString() ?? '',
+      listPath: json['listPath']?.toString() ?? 'data',
+      itemTitlePath: json['itemTitlePath']?.toString() ?? 'title',
+      itemUrlPath: json['itemUrlPath']?.toString() ?? 'url',
+      remainingPath: json['remainingPath']?.toString() ?? 'data.remaining',
+      totalPath: json['totalPath']?.toString() ?? 'data.total',
+      unit: json['unit']?.toString() ?? '',
+      manualRemaining: json['manualRemaining']?.toString() ?? '',
+      manualTotal: json['manualTotal']?.toString() ?? '',
+      note: json['note']?.toString() ?? '',
+      refreshMinutes: (json['refreshMinutes'] is int &&
+              (json['refreshMinutes'] == 0 || json['refreshMinutes'] >= 15))
+          ? json['refreshMinutes'] as int
+          : 30,
+    );
+  }
+}
+
+class HotItem {
+  const HotItem(this.title, this.url);
+  final String title;
+  final String? url;
+
+  Map<String, Object?> toJson() => {'title': title, 'url': url};
+
+  factory HotItem.fromJson(Map<String, dynamic> json) =>
+      HotItem(json['title']?.toString() ?? '', json['url']?.toString());
+}
+
+class InfoCardSnapshot {
+  const InfoCardSnapshot({
+    required this.fetchedAt,
+    this.remaining,
+    this.total,
+    this.items = const [],
+  });
+
+  final DateTime fetchedAt;
+  final String? remaining;
+  final String? total;
+  final List<HotItem> items;
+
+  Map<String, Object?> toJson() => {
+    'fetchedAt': fetchedAt.millisecondsSinceEpoch,
+    'remaining': remaining,
+    'total': total,
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+
+  factory InfoCardSnapshot.fromJson(Map<String, dynamic> json) =>
+      InfoCardSnapshot(
+        fetchedAt: DateTime.fromMillisecondsSinceEpoch(
+          (json['fetchedAt'] as num?)?.toInt() ?? 0,
+        ),
+        remaining: json['remaining']?.toString(),
+        total: json['total']?.toString(),
+        items: [
+          for (final value in (json['items'] is List
+              ? json['items'] as List
+              : const []))
+            if (value is Map<String, dynamic>) HotItem.fromJson(value),
+        ],
+      );
+}
+
+/// A restricted dotted JSON path, e.g. data.items.0.title. No scripts/eval.
+Object? readInfoPath(Object? root, String path) {
+  if (path.trim().isEmpty) return root;
+  Object? current = root;
+  for (final part in path.split('.')) {
+    if (part.isEmpty) return null;
+    if (current is Map) {
+      current = current[part];
+    } else if (current is List) {
+      final index = int.tryParse(part);
+      if (index == null || index < 0 || index >= current.length) return null;
+      current = current[index];
+    } else {
+      return null;
+    }
+  }
+  return current;
+}
+
+String? safeHotItemUrl(Object? value) {
+  final raw = value?.toString();
+  if (raw == null || raw.isEmpty) return null;
+  final uri = Uri.tryParse(raw);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty) {
+    return null;
+  }
+  return uri.toString();
+}
+
+/// Parse and retain only the fields needed for display, not the full response.
+InfoCardSnapshot extractInfoSnapshot(
+  InfoCardConfig card,
+  Object? response, {
+  DateTime? fetchedAt,
+}) {
+  if (card.kind == InfoCardKind.hotlist) {
+    final rows = readInfoPath(response, card.listPath);
+    if (rows is! List) {
+      throw const FormatException('榜单路径未对应 JSON 数组');
+    }
+    final items = <HotItem>[];
+    for (final row in rows.take(10)) {
+      final text = readInfoPath(row, card.itemTitlePath)?.toString().trim();
+      if (text == null || text.isEmpty) continue;
+      items.add(HotItem(
+        text.length > 150 ? text.substring(0, 150) : text,
+        safeHotItemUrl(readInfoPath(row, card.itemUrlPath)),
+      ));
+    }
+    return InfoCardSnapshot(
+      fetchedAt: fetchedAt ?? DateTime.now(),
+      items: items,
+    );
+  }
+  if (card.kind == InfoCardKind.quota) {
+    final remaining = readInfoPath(response, card.remainingPath);
+    if (remaining == null) throw const FormatException('找不到剩余额度字段');
+    return InfoCardSnapshot(
+      fetchedAt: fetchedAt ?? DateTime.now(),
+      remaining: remaining.toString(),
+      total: readInfoPath(response, card.totalPath)?.toString(),
+    );
+  }
+  throw const FormatException('手动卡片不需要请求接口');
+}
+
+bool _isUnsafeAddress(InternetAddress address) {
+  if (address.isLoopback || address.isLinkLocal || address.isMulticast) {
+    return true;
+  }
+  final bytes = address.rawAddress;
+  if (address.type == InternetAddressType.IPv4 && bytes.length == 4) {
+    final a = bytes[0];
+    final b = bytes[1];
+    return a == 0 || a == 10 || a >= 224 ||
+        (a == 100 && b >= 64 && b <= 127) ||
+        (a == 127) ||
+        (a == 169 && b == 254) ||
+        (a == 172 && b >= 16 && b <= 31) ||
+        (a == 192 && b == 168) ||
+        (a == 198 && (b == 18 || b == 19));
+  }
+  if (address.type == InternetAddressType.IPv6 && bytes.length == 16) {
+    return (bytes[0] & 0xfe) == 0xfc || // IPv6 unique-local
+        (bytes[0] == 0 && bytes.every((b) => b == 0));
+  }
+  return false;
+}
+
+/// Does not send app cookies or authorization headers and never follows redirects.
+Future<InfoCardSnapshot> fetchInfoCard(InfoCardConfig card) async {
+  if (!card.isRemote) throw const FormatException('缺少数据源');
+  final uri = Uri.tryParse(card.endpoint.trim());
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      uri.fragment.isNotEmpty ||
+      (uri.hasPort && uri.port != 443)) {
+    throw const FormatException('仅支持公开 HTTPS JSON 接口（443 端口）');
+  }
+
+  final addresses = await InternetAddress.lookup(uri.host)
+      .timeout(const Duration(seconds: 5));
+  if (addresses.isEmpty || addresses.any(_isUnsafeAddress)) {
+    throw const FormatException('不允许访问本机、内网或保留地址');
+  }
+
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+  try {
+    final request = await client.getUrl(uri).timeout(const Duration(seconds: 8));
+    request.followRedirects = false;
+    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    final response = await request.close().timeout(const Duration(seconds: 8));
+    if (response.statusCode != 200) {
+      throw HttpException('接口 HTTP ' + response.statusCode.toString());
+    }
+    final bytes = <int>[];
+    await for (final chunk in response.timeout(const Duration(seconds: 8))) {
+      bytes.addAll(chunk);
+      if (bytes.length > 128 * 1024) {
+        throw const FormatException('接口响应超过 128 KiB');
+      }
+    }
+    final decoded = jsonDecode(utf8.decode(bytes));
+    return extractInfoSnapshot(card, decoded);
+  } finally {
+    client.close(force: true);
+  }
+}
+
+class InfoCardRepository {
+  static const maxCards = 12;
+  static const _cardsKey = 'omniflow_info_cards_v1';
+  static const _cacheKey = 'omniflow_info_cards_cache_v1';
+
+  Future<List<InfoCardConfig>> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_cardsKey);
+    if (raw == null || raw.isEmpty) return [];
+    final data = jsonDecode(raw);
+    if (data is! List) throw const FormatException('卡片配置格式错误');
+    return [
+      for (final item in data.take(maxCards))
+        if (item is Map<String, dynamic>) InfoCardConfig.fromJson(item),
+    ];
+  }
+
+  Future<void> save(List<InfoCardConfig> cards) async {
+    if (cards.length > maxCards) {
+      throw const FormatException('最多添加 12 张卡片');
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final encoded = jsonEncode(cards.map((card) => card.toJson()).toList());
+    if (encoded.length > 100 * 1024) {
+      throw const FormatException('卡片配置超出大小限制');
+    }
+    if (!await prefs.setString(_cardsKey, encoded)) {
+      throw const FileSystemException('卡片配置保存失败');
+    }
+  }
+
+  Future<Map<String, InfoCardSnapshot>> loadCache() async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      final decoded = jsonDecode(prefs.getString(_cacheKey) ?? '{}');
+      if (decoded is! Map<String, dynamic>) return {};
+      return {
+        for (final entry in decoded.entries)
+          if (entry.value is Map<String, dynamic>)
+            entry.key: InfoCardSnapshot.fromJson(entry.value as Map<String, dynamic>),
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> saveCache(Map<String, InfoCardSnapshot> cache) async {
+    final prefs = await SharedPreferences.getInstance();
+    final encoded = jsonEncode(cache.map(
+      (id, snapshot) => MapEntry(id, snapshot.toJson()),
+    ));
+    await prefs.setString(_cacheKey, encoded);
+  }
+}
