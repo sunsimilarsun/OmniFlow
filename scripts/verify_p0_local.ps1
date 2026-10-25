@@ -1,7 +1,7 @@
 # OmniFlow P0 verification on Windows PowerShell 5.1+.
 # Does not install APKs, delete app data, or publish releases.
 # Run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify_p0_local.ps1
-param([switch]$SkipBuild)
+param([switch]$SkipBuild, [string]$ExpectedBranch = '')
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -42,8 +42,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Unable to read Git revision' }
     $branch = (& git branch --show-current).Trim()
     if ($LASTEXITCODE -ne 0) { throw 'Unable to read Git branch' }
-    if ($branch -ne 'integration/p0-b42-media-reuse-20261023') {
-        throw ('Wrong branch: ' + $branch + '. Checkout integration/p0-b42-media-reuse-20261023 first.')
+    if ($ExpectedBranch -and $branch -ne $ExpectedBranch) {
+        throw ('Wrong branch: ' + $branch + '. Expected: ' + $ExpectedBranch)
     }
 
     # Python 3.14 on Windows may otherwise read UTF-8 Kotlin/Markdown as GBK.
@@ -58,6 +58,7 @@ try {
     Write-Host 'Profile builds require separate worktree (see docs/P0_LOCAL_WINDOWS_20261023.md).'
 
     Invoke-Step 'Flutter version' { & flutter --version }
+    Invoke-Step 'Android toolchain diagnostic' { & flutter doctor -v }
     Invoke-Step 'Java version' { & java -version }
     Invoke-Step 'Python version' { Invoke-Python @('--version') }
     Invoke-Step 'Node version' { & node --version }

@@ -353,14 +353,16 @@ Future<InfoCardSnapshot> fetchInfoCard(InfoCardConfig card) async {
     if (response.statusCode != 200) {
       throw HttpException('接口 HTTP ' + response.statusCode.toString());
     }
-    final bytes = <int>[];
-    await for (final chunk in response.timeout(const Duration(seconds: 8))) {
-      bytes.addAll(chunk);
-      final maxBytes = card.kind == InfoCardKind.feed ? 512 * 1024 : 128 * 1024;
-      if (bytes.length > maxBytes) {
+    final maxBytes = card.kind == InfoCardKind.feed ? 512 * 1024 : 128 * 1024;
+    // Enforce both a decompressed byte limit and an overall response time
+    // limit: a slow-drip server must not keep the page refresh alive forever.
+    final bytes = await response.fold<List<int>>(<int>[], (buffer, chunk) {
+      if (chunk.length > maxBytes - buffer.length) {
         throw const FormatException('订阅源或接口响应超过大小限制');
       }
-    }
+      buffer.addAll(chunk);
+      return buffer;
+    }).timeout(const Duration(seconds: 20));
     final body = utf8.decode(bytes);
     if (card.kind == InfoCardKind.feed) {
       return extractFeedSnapshot(body, uri);
@@ -423,6 +425,8 @@ class InfoCardRepository {
     final encoded = jsonEncode(cache.map(
       (id, snapshot) => MapEntry(id, snapshot.toJson()),
     ));
-    await prefs.setString(_cacheKey, encoded);
+    if (!await prefs.setString(_cacheKey, encoded)) {
+      throw const FileSystemException('卡片缓存保存失败');
+    }
   }
 }

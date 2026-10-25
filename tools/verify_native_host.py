@@ -19,6 +19,19 @@ assert router.get(ns + "exported") == "true"
 assert router.get(ns + "theme") == "@style/OmniFlowRouterTheme"
 assert router.get(ns + "excludeFromRecents") == "true"
 assert router.get(ns + "launchMode") == "singleTask"
+link_filters = [
+    f for f in router.findall("intent-filter")
+    if any(a.get(ns + "name") == "android.intent.action.VIEW"
+           for a in f.findall("action"))
+]
+assert len(link_filters) == 1, "Router must declare one browsable HTTP/HTTPS filter"
+assert {d.get(ns + "scheme") for d in link_filters[0].findall("data")} == {"http", "https"}
+assert "android.intent.category.BROWSABLE" in {
+    c.get(ns + "name") for c in link_filters[0].findall("category")
+}
+services = {s.get(ns + "name"): s for s in app.findall("service")}
+scheduler = services["androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService"]
+assert scheduler.get(ns + "permission") == "android.permission.BIND_JOB_SERVICE"
 assert router.get(ns + "taskAffinity") != flutter.get(ns + "taskAffinity")
 assert flutter.get(ns + "exported") == "false"
 launchers = [
@@ -78,6 +91,8 @@ for required in ("RuleManagerPage(", "RouteRepository", "AccessibilitySettingsPa
     assert required in hub, required
 main_activity = (main / "kotlin/dev/omniflow/omniflow/MainActivity.kt").read_text(encoding="utf-8")
 assert '"openSettingsFromNative"' in main_activity
+assert "pendingSubmission" in src
+assert "NativeLocalSearch.shouldSearchLocal(text)" in src
 assert "NativeLocalSearch.search" in src
 assert "NativeLocalSearch.open" in src
 assert "addTextChangedListener" in src
