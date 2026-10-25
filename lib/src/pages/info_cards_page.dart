@@ -173,6 +173,12 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
         _cards = next;
         _cache = updatedCache;
       });
+      if (_selectedFolder != '全部' &&
+          !next.any((card) => card.kind == InfoCardKind.feed &&
+              card.folder == _selectedFolder)) {
+        setState(() => _selectedFolder = '全部');
+      }
+      _publishRssSummary();
       if (!cacheSaved) _message('卡片配置已保存，但显示缓存未能持久化');
       // Read markers are independent from card cache and never contain URLs.
       final retained = next.where((card) => card.kind == InfoCardKind.feed)
@@ -553,8 +559,9 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
                     kind: kind,
                     title: title,
                     folder: folder.text.trim().isEmpty ? '未分类'
-                      : folder.text.trim().substring(0,
-                          folder.text.trim().length.clamp(0, 40)),
+                      : (folder.text.trim().length > 40
+                          ? folder.text.trim().substring(0, 40)
+                          : folder.text.trim()),
                     endpoint: url,
                     listPath: listPath.text.trim(),
                     itemTitlePath: itemTitlePath.text.trim(),
