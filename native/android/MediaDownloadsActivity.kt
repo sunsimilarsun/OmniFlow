@@ -98,6 +98,16 @@ class MediaDownloadsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        // A foreground user reopening Downloads may restart unfinished jobs.
+        // Per-task stopReason (user pause/quota) remains authoritative.
+        if (android.os.Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            runCatching {
+                androidx.media3.exoplayer.offline.DownloadService.startForeground(
+                    this, MediaDownloadService::class.java)
+            }
+        }
         refresh.run()
     }
 

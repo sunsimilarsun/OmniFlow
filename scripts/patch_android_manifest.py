@@ -147,6 +147,12 @@ else:
     if not tag or 'android:permission="android.permission.BIND_JOB_SERVICE"' not in tag.group(0):
         raise SystemExit("Unsafe PlatformSchedulerService declaration")
 
+# PlatformScheduler requires RECEIVE_BOOT_COMPLETED for persisted job recovery.
+# This does not register any exported boot receiver in OmniFlow itself.
+if 'android.permission.RECEIVE_BOOT_COMPLETED' not in xml:
+    xml = xml.replace('<application',
+                      '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <application', 1)
+
 # Browser-only subscription manager; no LAUNCHER or exported entry point.
 subscription_activity = """        <activity
             android:name=".BrowserSubscriptionsActivity"

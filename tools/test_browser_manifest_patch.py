@@ -44,6 +44,8 @@ class BrowserManifestTests(unittest.TestCase):
                 parsed = ET.fromstring(manifest.read_text(encoding="utf-8"))
                 app = parsed.find("application")
                 self.assertEqual(app.get(ANDROID + "usesCleartextTraffic"), "true")
+                permissions = {p.get(ANDROID + "name") for p in parsed.findall("uses-permission")}
+                self.assertIn("android.permission.RECEIVE_BOOT_COMPLETED", permissions)
                 activities = {a.get(ANDROID + "name"): a
                               for a in app.findall("activity")}
                 self.assertEqual(len(activities), 6)
