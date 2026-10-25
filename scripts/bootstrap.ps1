@@ -61,6 +61,17 @@ Copy-Item (Join-Path $project 'native/android/test/MediaDownloadPresentationTest
 Copy-Item (Join-Path $project 'native/android/test/MediaOfflinePolicyTest.kt') (Join-Path $testDir 'MediaOfflinePolicyTest.kt') -Force
 $gradleFile = Join-Path $android 'app/build.gradle.kts'
 $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
+if (-not $gradleText.Contains('appAuthRedirectScheme') ) {
+  $appAuthGradle = @'
+android {
+    defaultConfig {
+        manifestPlaceholders["appAuthRedirectScheme"] = "dev.omniflow.auth"
+    }
+}
+'@
+  Add-Content -Path $gradleFile -Encoding UTF8 -Value $appAuthGradle
+  $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
+}
 if (-not $gradleText.Contains('testImplementation("junit:junit:4.13.2")')) {
   Add-Content -Path $gradleFile -Encoding UTF8 -Value @'
 dependencies {

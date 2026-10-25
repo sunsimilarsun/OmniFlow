@@ -55,6 +55,18 @@ build_gradle="$root/android/app/build.gradle.kts"
 if ! grep -q 'testImplementation("junit:junit:4.13.2")' "$build_gradle"; then
   printf '\ndependencies {\n    testImplementation("junit:junit:4.13.2")\n}\n' >> "$build_gradle"
 fi
+# Public Microsoft OAuth client uses the AppAuth external browser redirect.
+# The receiver is contributed by the flutter_appauth plugin manifest.
+if ! grep -q 'appAuthRedirectScheme.*dev.omniflow.auth' "$build_gradle"; then
+  cat >> "$build_gradle" <<'GRADLE'
+
+android {
+    defaultConfig {
+        manifestPlaceholders["appAuthRedirectScheme"] = "dev.omniflow.auth"
+    }
+}
+GRADLE
+fi
 # Media3 is used only by an explicit PlayerActivity; no startup initialization.
 if ! grep -q 'media3-exoplayer:1.9.4' "$build_gradle"; then
   cat >> "$build_gradle" <<'GRADLE'

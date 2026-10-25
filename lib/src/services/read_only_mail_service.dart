@@ -32,8 +32,8 @@ class MailSummary {
 class ReadOnlyMailService {
   ReadOnlyMailService._();
   static final instance = ReadOnlyMailService._();
-  final FlutterAppAuth _auth = const FlutterAppAuth();
-  final FlutterSecureStorage _secure = const FlutterSecureStorage();
+  final FlutterAppAuth _auth = FlutterAppAuth();
+  final FlutterSecureStorage _secure = FlutterSecureStorage();
   GoogleSignInAccount? _google;
   bool _googleReady = false;
 

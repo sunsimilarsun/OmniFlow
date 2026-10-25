@@ -7,6 +7,7 @@ import '../services/local_search.dart';
 import '../services/route_repository.dart';
 import 'accessibility_settings_page.dart';
 import 'info_cards_page.dart';
+import 'mail_accounts_page.dart';
 import 'rule_manager_page.dart';
 
 /// Flutter is a settings/workspace host only. Android's native
@@ -332,6 +333,17 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
             ),
             const Divider(height: 28),
             const _SectionHeader('邮件'),
+            ListTile(
+              leading: const Icon(Icons.inbox_outlined),
+              title: const Text('Gmail / Outlook 只读账户'),
+              subtitle: const Text('主动 OAuth 授权后读取标题、发件人与未读数'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const MailAccountsPage(),
+                ),
+              ),
+            ),
             ListTile(
               leading: const Icon(Icons.mail_outline),
               title: const Text('打开邮件客户端'),

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'src/pages/router_settings_page.dart';
 import 'src/pages/info_cards_page.dart';
+import 'src/pages/mail_accounts_page.dart';
 
 // Kotlin Router is the only search UI; native Home never initializes Flutter.
 // This Flutter engine is started only for user-requested workspace screens.
@@ -52,6 +53,7 @@ class OmniFlowApp extends StatelessWidget {
       home: const RouterSettingsPage(),
       routes: {
         '/info': (_) => const InfoCardsPage(),
+        '/mail': (_) => const MailAccountsPage(),
       },
       initialRoute: initialInfoHub ? '/info' : '/',
     );
