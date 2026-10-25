@@ -203,7 +203,7 @@ class OmniHomeActivity : Activity() {
         nav.addView(button("‹") {
             if (layout.currentPage > 0) { layout.currentPage--; showHome() }
         }, LinearLayout.LayoutParams(dp(52), dp(56)))
-        nav.addView(message("桌面 NaN / undefined"),
+        nav.addView(message("桌面 ${layout.currentPage + 1} / ${layout.pageCount}"),
             LinearLayout.LayoutParams(0, dp(56), 1f))
         nav.addView(button("›") {
             if (layout.currentPage + 1 < layout.pageCount) { layout.currentPage++; showHome() }
@@ -232,6 +232,14 @@ class OmniHomeActivity : Activity() {
         communication.addView(button("RSS / 信息") { openInfoHub() },
             LinearLayout.LayoutParams(0, dp(54), 1f))
         body.addView(communication)
+        val summary = HomeSnapshotStore.read(this)
+        body.addView(heading("信息卡片 · 本地缓存"))
+        body.addView(message(if (summary.rss.isEmpty()) "RSS：暂无缓存"
+            else "RSS：\n" + summary.rss))
+        body.addView(message("Gmail：" + if (summary.gmail < 0) "未连接"
+            else "未读 " + summary.gmail))
+        body.addView(message("Outlook：" + if (summary.outlook < 0) "未连接"
+            else "未读 " + summary.outlook))
         renderWidgets(body)
         val dock = row().apply { setBackgroundColor(Color.argb(110, 18, 29, 38)) }
         dock.addView(button("搜索") { startActivity(Intent(this, RouterEntryActivity::class.java)) },

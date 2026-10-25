@@ -58,6 +58,20 @@ class AndroidRouter {
     await _channel.invokeMethod<void>('openRssReader', {'url': httpsUrl});
   }
 
+  Future<void> updateHomeRss(List<String> titles, DateTime updated) async {
+    await _channel.invokeMethod<void>('updateHomeRss', {
+      'titles': titles.take(2).toList(),
+      'updated': updated.millisecondsSinceEpoch,
+    });
+  }
+  Future<void> updateHomeMail(String provider, int unread, DateTime updated) async {
+    await _channel.invokeMethod<void>('updateHomeMail', {
+      'provider': provider,
+      'unread': unread,
+      'updated': updated.millisecondsSinceEpoch,
+    });
+  }
+
   Future<void> openNativeBrowser() async {
     await _channel.invokeMethod<void>('openNativeBrowser');
   }

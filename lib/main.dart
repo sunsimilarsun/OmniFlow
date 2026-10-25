@@ -19,6 +19,9 @@ Future<void> main() async {
     } else if (call.method == 'openInfoHubFromNative') {
       navigator?.pushNamed('/info');
     }
+    else if (call.method == 'openMailFromNative') {
+      navigator?.pushNamed('/mail');
+    }
   });
   String? destination;
   try {
@@ -28,12 +31,14 @@ Future<void> main() async {
   } catch (_) {
     // Normal settings is the safe fallback if the Android host is older.
   }
-  runApp(OmniFlowApp(initialInfoHub: destination == 'info_hub'));
+  runApp(OmniFlowApp(initialInfoHub: destination == 'info_hub',
+      initialMail: destination == 'mail'));
 }
 
 class OmniFlowApp extends StatelessWidget {
-  const OmniFlowApp({super.key, this.initialInfoHub = false});
+  const OmniFlowApp({super.key, this.initialInfoHub = false, this.initialMail = false});
   final bool initialInfoHub;
+  final bool initialMail;
 
   @override
   Widget build(BuildContext context) {
@@ -55,7 +60,7 @@ class OmniFlowApp extends StatelessWidget {
         '/info': (_) => const InfoCardsPage(),
         '/mail': (_) => const MailAccountsPage(),
       },
-      initialRoute: initialInfoHub ? '/info' : '/',
+      initialRoute: initialMail ? '/mail' : initialInfoHub ? '/info' : '/',
     );
   }
 }
