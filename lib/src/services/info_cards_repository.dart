@@ -2,9 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:xml/xml.dart';
 
-/// An explicitly configured card. Remote sources are public HTTPS JSON only.
-enum InfoCardKind { hotlist, quota, note }
+/// An explicitly configured card. Remote sources use public HTTPS JSON or XML.
+enum InfoCardKind { hotlist, quota, note, feed }
 
 class InfoCardConfig {
   const InfoCardConfig({
@@ -86,14 +87,23 @@ class InfoCardConfig {
 }
 
 class HotItem {
-  const HotItem(this.title, this.url);
+  const HotItem(this.title, this.url, {this.published});
   final String title;
   final String? url;
+  final String? published;
 
-  Map<String, Object?> toJson() => {'title': title, 'url': url};
+  Map<String, Object?> toJson() => {
+    'title': title,
+    'url': url,
+    if (published != null) 'published': published,
+  };
 
   factory HotItem.fromJson(Map<String, dynamic> json) =>
-      HotItem(json['title']?.toString() ?? '', json['url']?.toString());
+      HotItem(
+        json['title']?.toString() ?? '',
+        json['url']?.toString(),
+        published: json['published']?.toString(),
+      );
 }
 
 class InfoCardSnapshot {
@@ -201,6 +211,86 @@ InfoCardSnapshot extractInfoSnapshot(
   throw const FormatException('手动卡片不需要请求接口');
 }
 
+/// Parse RSS 2.0 and Atom 1.0 without running scripts or loading remote XML entities.
+///
+/// Relative article links resolve against the feed URL. Only resulting HTTPS
+/// links are offered for opening. No HTML description or enclosures are loaded.
+InfoCardSnapshot extractFeedSnapshot(
+  String rawXml,
+  Uri feedUri, {
+  DateTime? fetchedAt,
+}) {
+  final XmlElement root;
+  try {
+    root = XmlDocument.parse(rawXml).rootElement;
+  } on XmlException {
+    throw const FormatException('RSS / Atom XML 无法解析');
+  }
+
+  Iterable<XmlElement> entries;
+  bool atom;
+  if (root.name.local == 'rss') {
+    final channel = _feedChild(root, 'channel');
+    if (channel == null) throw const FormatException('RSS 缺少 channel');
+    entries = channel.childElements.where((item) => item.name.local == 'item');
+    atom = false;
+  } else if (root.name.local == 'feed') {
+    entries = root.childElements.where((item) => item.name.local == 'entry');
+    atom = true;
+  } else if (root.name.local == 'RDF') {
+    // RSS 1.0 frequently uses rdf:RDF and direct item descendants.
+    entries = root.childElements.where((item) => item.name.local == 'item');
+    atom = false;
+  } else {
+    throw const FormatException('不是受支持的 RSS / Atom 订阅源');
+  }
+
+  final items = <HotItem>[];
+  for (final entry in entries) {
+    if (items.length == 10) break;
+    final title = _feedChild(entry, 'title')?.innerText.trim();
+    if (title == null || title.isEmpty) continue;
+
+    String? link;
+    if (atom) {
+      final linkElement = entry.childElements
+          .where((child) => child.name.local == 'link')
+          .where((child) => (child.getAttribute('rel') ?? 'alternate') == 'alternate')
+          .firstOrNull;
+      link = linkElement?.getAttribute('href');
+    } else {
+      link = _feedChild(entry, 'link')?.innerText.trim();
+    }
+
+    final linkUri = link == null || link.isEmpty ? null : Uri.tryParse(link);
+    final safeLink = linkUri == null
+        ? null : safeHotItemUrl(feedUri.resolveUri(linkUri).toString());
+    final published = _feedChild(entry, atom ? 'published' : 'pubDate')
+            ?.innerText.trim() ??
+        (atom ? _feedChild(entry, 'updated')?.innerText.trim() : null);
+
+    items.add(HotItem(
+      title.length > 150 ? title.substring(0, 150) : title,
+      safeLink,
+      published: published == null || published.isEmpty
+          ? null
+          : (published.length > 60 ? published.substring(0, 60) : published),
+    ));
+  }
+
+  return InfoCardSnapshot(
+    fetchedAt: fetchedAt ?? DateTime.now(),
+    items: items,
+  );
+}
+
+XmlElement? _feedChild(XmlElement parent, String local) {
+  for (final child in parent.childElements) {
+    if (child.name.local == local) return child;
+  }
+  return null;
+}
+
 bool _isUnsafeAddress(InternetAddress address) {
   if (address.isLoopback || address.isLinkLocal || address.isMulticast) {
     return true;
@@ -234,7 +324,7 @@ Future<InfoCardSnapshot> fetchInfoCard(InfoCardConfig card) async {
       uri.userInfo.isNotEmpty ||
       uri.fragment.isNotEmpty ||
       (uri.hasPort && uri.port != 443)) {
-    throw const FormatException('仅支持公开 HTTPS JSON 接口（443 端口）');
+    throw const FormatException('仅支持公开 HTTPS JSON / RSS / Atom 数据源（443 端口）');
   }
 
   final addresses = await InternetAddress.lookup(uri.host)
@@ -247,7 +337,12 @@ Future<InfoCardSnapshot> fetchInfoCard(InfoCardConfig card) async {
   try {
     final request = await client.getUrl(uri).timeout(const Duration(seconds: 8));
     request.followRedirects = false;
-    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    request.headers.set(
+      HttpHeaders.acceptHeader,
+      card.kind == InfoCardKind.feed
+          ? 'application/rss+xml, application/atom+xml, application/xml, text/xml'
+          : 'application/json',
+    );
     final response = await request.close().timeout(const Duration(seconds: 8));
     if (response.statusCode != 200) {
       throw HttpException('接口 HTTP ' + response.statusCode.toString());
@@ -255,11 +350,16 @@ Future<InfoCardSnapshot> fetchInfoCard(InfoCardConfig card) async {
     final bytes = <int>[];
     await for (final chunk in response.timeout(const Duration(seconds: 8))) {
       bytes.addAll(chunk);
-      if (bytes.length > 128 * 1024) {
-        throw const FormatException('接口响应超过 128 KiB');
+      final maxBytes = card.kind == InfoCardKind.feed ? 512 * 1024 : 128 * 1024;
+      if (bytes.length > maxBytes) {
+        throw const FormatException('订阅源或接口响应超过大小限制');
       }
     }
-    final decoded = jsonDecode(utf8.decode(bytes));
+    final body = utf8.decode(bytes);
+    if (card.kind == InfoCardKind.feed) {
+      return extractFeedSnapshot(body, uri);
+    }
+    final decoded = jsonDecode(body);
     return extractInfoSnapshot(card, decoded);
   } finally {
     client.close(force: true);
