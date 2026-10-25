@@ -18,6 +18,9 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        const val EXTRA_DESTINATION = "dev.omniflow.workspace.destination"
+    }
     // Flutter must use a translucent render surface for a transparent home.
     override fun getBackgroundMode(): FlutterActivityLaunchConfigs.BackgroundMode =
         FlutterActivityLaunchConfigs.BackgroundMode.transparent
@@ -39,7 +42,11 @@ class MainActivity : FlutterActivity() {
         setIntent(newIntent)
         flutterEngine?.let { engine ->
             MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
-                .invokeMethod("openSettingsFromNative", null)
+                .invokeMethod(
+                    if (newIntent.getStringExtra(EXTRA_DESTINATION) == "info_hub")
+                        "openInfoHubFromNative" else "openSettingsFromNative",
+                    null
+                )
         }
     }
 
@@ -60,6 +67,16 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (localSearch.handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
+                    "getWorkspaceDestination" ->
+                        result.success(intent?.getStringExtra(EXTRA_DESTINATION))
+                    "openEmailInbox", "composeEmail" -> try {
+                        startActivity(if (call.method == "openEmailInbox")
+                            MailActions.inboxIntent() else MailActions.composeIntent())
+                        result.success(null)
+                    } catch (error: Exception) {
+                        result.error("MAIL_APP_UNAVAILABLE",
+                            "没有可处理该邮件操作的客户端", null)
+                    }
                     "getAccessibilityServiceStatus" -> try {
                         val target = ComponentName(this, OmniFlowAccessibilityService::class.java)
                         val registered = try {

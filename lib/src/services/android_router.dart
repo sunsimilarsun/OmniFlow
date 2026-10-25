@@ -44,6 +44,16 @@ class AndroidRouter {
     await _channel.invokeMethod<void>('openHomePreview');
   }
 
+  /// Opens an installed email client; OmniFlow does not read account data.
+  Future<void> openEmailInbox() async {
+    await _channel.invokeMethod<void>('openEmailInbox');
+  }
+
+  /// Prompts an installed email app to compose; never sends automatically.
+  Future<void> composeEmail() async {
+    await _channel.invokeMethod<void>('composeEmail');
+  }
+
   Future<void> openNativeBrowser() async {
     await _channel.invokeMethod<void>('openNativeBrowser');
   }

@@ -227,6 +227,13 @@ class OmniHomeActivity : Activity() {
             body.addView(appRow)
         }
 
+        // These are actions, not first-frame mail/feed synchronization.
+        val communication = row()
+        communication.addView(button("邮件") { showMailOptions() },
+            LinearLayout.LayoutParams(0, dp(54), 1f))
+        communication.addView(button("RSS / 信息") { openInfoHub() },
+            LinearLayout.LayoutParams(0, dp(54), 1f))
+        body.addView(communication)
         renderWidgets(body)
         val dock = row().apply { setBackgroundColor(Color.argb(110, 18, 29, 38)) }
         dock.addView(button("搜索") { startActivity(Intent(this, RouterEntryActivity::class.java)) },
@@ -551,6 +558,34 @@ class OmniHomeActivity : Activity() {
         AlertDialog.Builder(this).setTitle("无法打开应用")
             .setMessage("无法启动「$name」，不会自动改用其他应用。")
             .setPositiveButton("确定", null).show()
+    }
+
+    private fun openInfoHub() {
+        try {
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_DESTINATION, "info_hub")
+            })
+        } catch (error: Exception) {
+            toast("无法打开 RSS 信息面板")
+        }
+    }
+
+    private fun showMailOptions() {
+        AlertDialog.Builder(this)
+            .setTitle("邮件")
+            .setItems(arrayOf("打开邮件客户端", "撰写邮件")) { _, choice ->
+                try {
+                    // System-chosen email handler; no implicit switch from a
+                    // separately configured OmniFlow route.
+                    startActivity(if (choice == 0) MailActions.inboxIntent()
+                                  else MailActions.composeIntent())
+                } catch (error: Exception) {
+                    AlertDialog.Builder(this)
+                        .setTitle("没有可用的邮件应用")
+                        .setMessage("请先安装或配置能够处理此邮件操作的客户端。OmniFlow 不会自动选择其它操作。")
+                        .setPositiveButton("确定", null).show()
+                }
+            }.show()
     }
 
     private fun showHomeMenu() {

@@ -2,23 +2,37 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'src/pages/router_settings_page.dart';
+import 'src/pages/info_cards_page.dart';
 
-// Kotlin RouterEntryActivity is the only search UI; Kotlin BrowserActivity is
-// the only WebView UI. Flutter starts only for existing settings management.
+// Kotlin Router is the only search UI; native Home never initializes Flutter.
+// This Flutter engine is started only for user-requested workspace screens.
 final GlobalKey<NavigatorState> _settingsNavigator = GlobalKey<NavigatorState>();
+const MethodChannel _workspaceChannel = MethodChannel('dev.omniflow/router');
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  const MethodChannel('dev.omniflow/router').setMethodCallHandler((call) async {
+  _workspaceChannel.setMethodCallHandler((call) async {
+    final navigator = _settingsNavigator.currentState;
     if (call.method == 'openSettingsFromNative') {
-      _settingsNavigator.currentState?.popUntil((route) => route.isFirst);
+      navigator?.popUntil((route) => route.isFirst);
+    } else if (call.method == 'openInfoHubFromNative') {
+      navigator?.pushNamed('/info');
     }
   });
-  runApp(const OmniFlowApp());
+  String? destination;
+  try {
+    destination = await _workspaceChannel.invokeMethod<String>(
+      'getWorkspaceDestination',
+    );
+  } catch (_) {
+    // Normal settings is the safe fallback if the Android host is older.
+  }
+  runApp(OmniFlowApp(initialInfoHub: destination == 'info_hub'));
 }
 
 class OmniFlowApp extends StatelessWidget {
-  const OmniFlowApp({super.key});
+  const OmniFlowApp({super.key, this.initialInfoHub = false});
+  final bool initialInfoHub;
 
   @override
   Widget build(BuildContext context) {
@@ -36,6 +50,10 @@ class OmniFlowApp extends StatelessWidget {
         useMaterial3: true,
       ),
       home: const RouterSettingsPage(),
+      routes: {
+        '/info': (_) => const InfoCardsPage(),
+      },
+      initialRoute: initialInfoHub ? '/info' : '/',
     );
   }
 }

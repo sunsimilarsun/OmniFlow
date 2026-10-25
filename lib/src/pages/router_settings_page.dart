@@ -217,6 +217,20 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
     }
   }
 
+  Future<void> _mailAction({required bool compose}) async {
+    try {
+      if (compose) {
+        await AndroidRouter().composeEmail();
+      } else {
+        await AndroidRouter().openEmailInbox();
+      }
+    } on PlatformException catch (error) {
+      _message(error.message ?? '没有可用的邮件客户端');
+    } catch (_) {
+      _message('无法调用系统邮件客户端');
+    }
+  }
+
   Future<void> _openBrowser() async {
     try {
       await AndroidRouter().openNativeBrowser();
@@ -315,6 +329,20 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
               subtitle: const Text('需要二次确认；不会自动清除错误配置'),
               enabled: !_busy,
               onTap: _resetRules,
+            ),
+            const Divider(height: 28),
+            const _SectionHeader('邮件'),
+            ListTile(
+              leading: const Icon(Icons.mail_outline),
+              title: const Text('打开邮件客户端'),
+              subtitle: const Text('通过系统邮件应用读取收件箱，不同步账户数据'),
+              onTap: () => _mailAction(compose: false),
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('撰写邮件'),
+              subtitle: const Text('交给已安装的邮件应用发送，不自动发送'),
+              onTap: () => _mailAction(compose: true),
             ),
             const Divider(height: 28),
             const _SectionHeader('RSS 与信息面板'),
