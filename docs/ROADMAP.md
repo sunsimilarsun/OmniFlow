@@ -10,6 +10,12 @@
 4. **Router 不变慢**：WebView、Media3、下载、规则大索引、AI 必须懒加载；维持指定 App 路由失败明确报错，且不自动兜底。
 5. **旧数据安全优先**：不清除永久下载 Cache / DownloadIndex / SharedPreferences、不更换稳定 ID 或包名；不得自动移除用户保存的视频。
 
+## 可选 Android 系统桌面（Home H0 开发候选）
+- `feat/omniflow-home-h0-20261025` 基于 main 单独开发，不依赖未合并的 PR #36。
+- 原生 HomeActivity 采用 Android HOME 角色，只有用户主动选择才替换默认桌面；原 Router 的唯一 LAUNCHER 不变。
+- H0 含异步应用抽屉、固定应用、独立页面、网格列数和受系统授权的 AppWidgetHost；不在 Home 首帧加载 Flutter/WebView/Media3。
+- 限制与测试用例参见 [HOME H0](HOME_H0_20261025.md)。
+
 ## 最近两个开发周期
 
 | 次序 | 版本/工单 | 实施/修复 | 当前进度 | 完成门槛 |
