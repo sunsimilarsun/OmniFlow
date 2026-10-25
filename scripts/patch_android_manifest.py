@@ -64,9 +64,47 @@ router_activity = """        <activity
 if 'android:name=".RouterEntryActivity"' not in xml:
     xml = xml.replace('</application>', router_activity + '    </application>', 1)
 else:
-    # Avoid accepting stale or partially upgraded manifests silently.
-    if not re.search(r'<activity\b[^>]*android:name="\.RouterEntryActivity"', xml):
-        raise SystemExit("Unexpected RouterEntryActivity declaration")
+    # Migrate existing generated Android hosts without deleting the android directory.
+    router_pattern = re.compile(
+        r'<activity\b[^>]*android:name="\.RouterEntryActivity"[^>]*>.*?</activity>',
+        re.S,
+    )
+    existing = list(router_pattern.finditer(xml))
+    if len(existing) != 1:
+        raise SystemExit("Expected one complete RouterEntryActivity declaration")
+    start, end = existing[0].span()
+    current_router = existing[0].group(0)
+    if 'android.intent.action.VIEW' not in current_router:
+        if 'android.intent.action.MAIN' not in current_router or (
+                'android.intent.category.LAUNCHER' not in current_router):
+            raise SystemExit("Legacy RouterEntryActivity has no launcher; refusing migration")
+        view_filter = """            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+"""
+        current_router = current_router.replace(
+            '</activity>', view_filter + '        </activity>', 1)
+        xml = xml[:start] + current_router + xml[end:]
+    else:
+        # Do not silently accept incomplete or over-broad VIEW declarations.
+        view_filters = [
+            fragment for fragment in re.findall(
+                r'<intent-filter\b[^>]*>.*?</intent-filter>', current_router, re.S)
+            if 'android.intent.action.VIEW' in fragment
+        ]
+        if len(view_filters) != 1 or any(
+                token not in view_filters[0]
+                for token in (
+                    'android.intent.category.DEFAULT',
+                    'android.intent.category.BROWSABLE',
+                    'android:scheme="http"',
+                    'android:scheme="https"',
+                )):
+            raise SystemExit("Unexpected Router VIEW filter; refusing partial migration")
 
 browser_activity = """        <activity
             android:name=".BrowserActivity"

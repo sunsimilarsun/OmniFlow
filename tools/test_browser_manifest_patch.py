@@ -110,5 +110,51 @@ class BrowserManifestTests(unittest.TestCase):
                           result.stderr + result.stdout)
 
 
+    def test_existing_generated_host_migrates_missing_view_filter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "AndroidManifest.xml"
+            manifest.write_text(FIXTURE, encoding="utf-8")
+            first = subprocess.run([sys.executable, str(SCRIPT), str(manifest)],
+                                   capture_output=True, text=True)
+            self.assertEqual(first.returncode, 0, first.stderr or first.stdout)
+            text = manifest.read_text(encoding="utf-8")
+            # Simulate a generated host predating default-browser support.
+            old_filter = ('            <intent-filter>\n'
+                          '                <action android:name="android.intent.action.VIEW" />\n'
+                          '                <category android:name="android.intent.category.DEFAULT" />\n'
+                          '                <category android:name="android.intent.category.BROWSABLE" />\n'
+                          '                <data android:scheme="http" />\n'
+                          '                <data android:scheme="https" />\n'
+                          '            </intent-filter>\n')
+            self.assertIn(old_filter, text)
+            manifest.write_text(text.replace(old_filter, "", 1), encoding="utf-8")
+            upgraded = subprocess.run([sys.executable, str(SCRIPT), str(manifest)],
+                                      capture_output=True, text=True)
+            self.assertEqual(upgraded.returncode, 0,
+                             upgraded.stderr or upgraded.stdout)
+            updated = manifest.read_text(encoding="utf-8")
+            self.assertEqual(updated.count('android.intent.action.VIEW'), 1)
+            again = subprocess.run([sys.executable, str(SCRIPT), str(manifest)],
+                                   capture_output=True, text=True)
+            self.assertEqual(again.returncode, 0, again.stderr or again.stdout)
+            self.assertEqual(manifest.read_text(encoding="utf-8"), updated)
+
+    def test_incomplete_existing_view_filter_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "AndroidManifest.xml"
+            manifest.write_text(FIXTURE, encoding="utf-8")
+            subprocess.run([sys.executable, str(SCRIPT), str(manifest)],
+                           check=True, capture_output=True)
+            text = manifest.read_text(encoding="utf-8")
+            manifest.write_text(
+                text.replace('<category android:name="android.intent.category.BROWSABLE" />',
+                             '<category android:name="android.intent.category.DEFAULT" />', 1),
+                encoding="utf-8")
+            result = subprocess.run([sys.executable, str(SCRIPT), str(manifest)],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Router VIEW filter", result.stderr + result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
