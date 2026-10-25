@@ -204,8 +204,13 @@ class RouterEntryActivity : Activity() {
                         chosen?.let { execute(it, honorAlias = requestedRule == null) }
                     } else if (pending != null && loaded.isNotEmpty()) {
                         selectedRule()?.let { execute(it, honorAlias = false) }
+                    } else if ((typed != null || pending != null) && loaded.isEmpty()) {
+                        showError("没有已启用的路由规则，请在设置中先启用一个搜索来源。")
                     }
                 }.onFailure { error ->
+                    // A failed parse must not leave an old ACTION_VIEW URL
+                    // armed for an unrelated later reload.
+                    launchRequested = null
                     pendingSubmission = null
                     pendingRuleId = null
                     loaded.clear()

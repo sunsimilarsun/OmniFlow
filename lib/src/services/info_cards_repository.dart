@@ -165,7 +165,7 @@ Object? readInfoPath(Object? root, String path) {
 
 String? safeHotItemUrl(Object? value) {
   final raw = value?.toString();
-  if (raw == null || raw.isEmpty) return null;
+  if (raw == null || raw.isEmpty || raw.length > 2048) return null;
   final uri = Uri.tryParse(raw);
   if (uri == null ||
       uri.scheme != 'https' ||
@@ -465,6 +465,11 @@ class InfoCardRepository {
     final encoded = jsonEncode(cache.map(
       (id, snapshot) => MapEntry(id, snapshot.toJson()),
     ));
+    // Keep optional card data bounded. Even unusually long feed item links
+    // should not bloat persistent application preferences.
+    if (utf8.encode(encoded).length > 256 * 1024) {
+      throw const FormatException('卡片显示缓存超过 256 KiB，请缩短数据源链接');
+    }
     if (!await prefs.setString(_cacheKey, encoded)) {
       throw const FileSystemException('卡片缓存保存失败');
     }

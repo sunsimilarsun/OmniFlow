@@ -68,4 +68,6 @@ flutter build apk --debug
 - 修复 InfoCardsPage 里依赖运行时 `kind` 却写成 `const Text` 的明确 Dart 编译错误；补静态回归守卫。
 - 修复远程信息卡片连接工厂仅返回普通 TCP Socket、没有做 HTTPS TLS 握手的严重缺陷；现在在已检查公网 IP 上建立 TCP，再用原域名进行 TLS SNI/证书验证，不接受证书错误；使用 HTTP/1.1。
 - 修复历史或异常刷新间隔（如 37 分钟）在 `DropdownButtonFormField` 中触发断言的问题；卡片配置已保存而缓存写入失败时同步 UI 并准确提示。
+- 卡片链接设定 2048 字符上限，持久显示缓存设定 256 KiB 上限，避免异常 RSS 数据导致本地首选项膨胀。
+- Router 加载规则失败后取消遗留 ACTION_VIEW 自动执行；用户已提交搜索但无启用规则时显示可操作错误。
 - 用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\doctor_android.ps1` 检查 Android 构建环境；该脚本不会安装组件或更改系统变量。

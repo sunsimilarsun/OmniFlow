@@ -16,6 +16,8 @@ class QualityPassGuards(unittest.TestCase):
         self.assertIn("localSearchCancellation?.cancel()", router)
         self.assertIn("NativeLocalSearch.search(applicationContext, text, cancellation)", router)
         self.assertIn("cancellation?.throwIfCanceled()", local)
+        self.assertIn("launchRequested = null", router)
+        self.assertIn("没有已启用的路由规则", router)
         self.assertIn("LAUNCHER_TTL_MS", local)
         self.assertIn("cancellation\n            )?.use { cursor ->", local)
 
@@ -49,6 +51,8 @@ class QualityPassGuards(unittest.TestCase):
         self.assertIn("..findProxy = (_) => 'DIRECT'", service)
         self.assertIn("addresses.any(isUnsafeInfoCardAddress)", service)
         self.assertIn("request.followRedirects = false", service)
+        self.assertIn("raw.length > 2048", service)
+        self.assertIn("utf8.encode(encoded).length > 256 * 1024", service)
 
 
 if __name__ == "__main__":
