@@ -51,7 +51,7 @@ void main() {
     expect(snapshot.items.length, 10);
     expect(snapshot.items.first.url, isNull);
     expect(snapshot.items[1].url, 'https://example.com');
-    expect(safeHotItemUrl('https://example.com/' + 'a' * 2100), isNull);
+    expect(safeHotItemUrl('https://example.com/' + List.filled(2100, 'a').join()), isNull);
   });
 
   test('quota parser extracts numeric remaining and total', () {

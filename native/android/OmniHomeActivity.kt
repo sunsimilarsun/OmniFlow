@@ -42,6 +42,9 @@ import java.util.concurrent.Executors
 class OmniHomeActivity : Activity() {
     companion object {
         const val EXTRA_PREVIEW = "dev.omniflow.home.PREVIEW"
+        private const val REQUEST_BIND = 4101
+        private const val REQUEST_CONFIGURE = 4102
+        private const val REQUEST_HOME = 3101
     }
     private var isPreview = false
     private data class HomeApp(val info: LauncherActivityInfo, val label: String)
@@ -64,11 +67,6 @@ class OmniHomeActivity : Activity() {
     private var widgetListening = false
     private var pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
     private var pendingWidgetPage = 0
-    private companion object {
-        const val REQUEST_BIND = 4101
-        const val REQUEST_CONFIGURE = 4102
-        const val REQUEST_HOME = 3101
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

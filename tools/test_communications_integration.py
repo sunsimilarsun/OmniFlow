@@ -9,6 +9,12 @@ def source(path):
     return (ROOT / path).read_text(encoding="utf-8-sig")
 
 class CommunicationsIntegrationTests(unittest.TestCase):
+    def test_language_compile_guards(self):
+        home = source("native/android/OmniHomeActivity.kt")
+        rss_tests = source("test/info_cards_test.dart")
+        self.assertEqual(home.count("companion object {"), 1)
+        self.assertNotIn("'a' * 2100", rss_tests)
+
     def test_mail_delegation_never_reads_or_sends_account_content(self):
         mail = source("native/android/MailActions.kt")
         home = source("native/android/OmniHomeActivity.kt")
