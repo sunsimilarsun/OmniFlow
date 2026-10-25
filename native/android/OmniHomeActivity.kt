@@ -1,0 +1,369 @@
+package dev.omniflow.omniflow
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.role.RoleManager
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.LauncherActivityInfo
+import android.content.pm.LauncherApps
+import android.graphics.Color
+import android.graphics.drawable.Drawable
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.ScrollView
+import android.widget.TextView
+import java.util.concurrent.Executors
+
+/**
+ * Optional Android HOME entry; NEVER a second Router or an application-wide
+ * launcher replacement. No Flutter, WebView, Media3 or networking on startup.
+ * The old desktop's Home role remains unchanged until the user chooses us.
+ */
+class OmniHomeActivity : Activity() {
+    private data class HomeApp(val info: LauncherActivityInfo, val label: String, val icon: Drawable?)
+    private val main = Handler(Looper.getMainLooper())
+    private val loader = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "omniflow-home-apps").apply { isDaemon = true }
+    }
+    private val layout by lazy { HomeLayoutStore(this) }
+    private val launcher by lazy { getSystemService(LAUNCHER_APPS_SERVICE) as LauncherApps }
+    private var apps: List<HomeApp> = emptyList()
+    private var generation = 0
+    private var drawerOpen = false
+    private var lastRefreshAt = 0L
+    private lateinit var root: LinearLayout
+    private var adapter: AppListAdapter? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.setBackgroundDrawableResource(android.R.color.transparent)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(110, 14, 24, 32))
+        }
+        setContentView(root)
+        showHome()
+        loadApps()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Refresh only when returning after a reasonable interval; never
+        // enumerate applications synchronously on Home's first frame.
+        if (android.os.SystemClock.elapsedRealtime() - lastRefreshAt > 30000L) loadApps()
+    }
+
+    override fun onDestroy() {
+        generation++
+        loader.shutdownNow()
+        super.onDestroy()
+    }
+
+    @Deprecated("Handled for compatibility with Android devices without predictive back.")
+    override fun onBackPressed() {
+        if (drawerOpen) {
+            showHome()
+        } else if (layout.currentPage != 0) {
+            layout.currentPage = 0
+            showHome()
+        } else {
+            // HOME must not finish into a blank screen.
+            showHome()
+        }
+    }
+
+    private fun dp(n: Int) = (n * resources.displayMetrics.density + 0.5f).toInt()
+    private fun button(text: String, action: () -> Unit) = TextView(this).apply {
+        this.text = text
+        textSize = 15f
+        setTextColor(Color.WHITE)
+        gravity = Gravity.CENTER
+        setPadding(dp(12), dp(14), dp(12), dp(14))
+        setOnClickListener { action() }
+    }
+    private fun row() = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    private fun heading(text: String) = TextView(this).apply {
+        this.text = text
+        textSize = 21f
+        setTextColor(Color.WHITE)
+        setPadding(dp(18), dp(12), dp(8), dp(12))
+    }
+    private fun message(text: String) = TextView(this).apply {
+        this.text = text
+        textSize = 14f
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        setPadding(dp(22), dp(25), dp(22), dp(25))
+    }
+
+    private fun showHome() {
+        drawerOpen = false
+        adapter = null
+        root.removeAllViews()
+        val bar = row()
+        bar.addView(heading("OmniFlow Home"), LinearLayout.LayoutParams(0,
+            ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(button("布局") { showLayoutOptions() })
+        bar.addView(button("默认桌面") { requestHomeRole() })
+        root.addView(bar)
+
+        val content = ScrollView(this).apply { isFillViewport = true }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        content.addView(body)
+        root.addView(content, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val nav = row()
+        nav.addView(button("‹") {
+            if (layout.currentPage > 0) { layout.currentPage--; showHome() }
+        }, LinearLayout.LayoutParams(dp(52), dp(56)))
+        nav.addView(message("桌面 NaN / undefined"),
+            LinearLayout.LayoutParams(0, dp(56), 1f))
+        nav.addView(button("›") {
+            if (layout.currentPage + 1 < layout.pageCount) { layout.currentPage++; showHome() }
+        }, LinearLayout.LayoutParams(dp(52), dp(56)))
+        body.addView(nav)
+
+        val byKey = apps.associateBy { it.info.componentName.flattenToString() }
+        val pinned = layout.pins(layout.currentPage).mapNotNull(byKey::get)
+        if (pinned.isEmpty()) body.addView(message(
+            "当前页面尚无固定应用。\n打开「全部应用」，长按应用即可固定到此页。"))
+        val columns = layout.columns
+        for (chunk in pinned.chunked(columns)) {
+            val appRow = row()
+            for (app in chunk) appRow.addView(tile(app), LinearLayout.LayoutParams(
+                0, dp(114), 1f))
+            repeat(columns - chunk.size) {
+                appRow.addView(View(this), LinearLayout.LayoutParams(0, dp(114), 1f))
+            }
+            body.addView(appRow)
+        }
+
+        val dock = row().apply { setBackgroundColor(Color.argb(110, 18, 29, 38)) }
+        dock.addView(button("搜索") { startActivity(Intent(this, RouterEntryActivity::class.java)) },
+            LinearLayout.LayoutParams(0, dp(65), 1f))
+        dock.addView(button("全部应用") { showDrawer() },
+            LinearLayout.LayoutParams(0, dp(65), 1f))
+        dock.addView(button("浏览器") {
+            startActivity(Intent(this, BrowserActivity::class.java))
+        }, LinearLayout.LayoutParams(0, dp(65), 1f))
+        dock.addView(button("设置") {
+            startActivity(Intent(this, MainActivity::class.java))
+        }, LinearLayout.LayoutParams(0, dp(65), 1f))
+        root.addView(dock)
+    }
+
+    private fun tile(app: HomeApp): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        setPadding(dp(3), dp(6), dp(3), dp(6))
+        addView(ImageView(this@OmniHomeActivity).apply {
+            setImageDrawable(app.icon)
+        }, LinearLayout.LayoutParams(dp(47), dp(47)))
+        addView(TextView(this@OmniHomeActivity).apply {
+            text = app.label
+            textSize = 12f
+            maxLines = 2
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(5), 0, 0)
+        })
+        setOnClickListener { launch(app) }
+        setOnLongClickListener {
+            AlertDialog.Builder(this@OmniHomeActivity)
+                .setTitle(app.label)
+                .setItems(arrayOf("从当前桌面移除")) { _, _ ->
+                    layout.unpin(layout.currentPage, app.info.componentName)
+                    showHome()
+                }.show()
+            true
+        }
+    }
+
+    private fun showDrawer() {
+        drawerOpen = true
+        root.removeAllViews()
+        val heading = row()
+        heading.addView(button("‹ 桌面") { showHome() })
+        heading.addView(heading("全部应用"))
+        root.addView(heading)
+        val input = EditText(this).apply {
+            hint = "查找应用"
+            setSingleLine(true)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setBackgroundColor(Color.WHITE)
+            setTextColor(Color.BLACK)
+        }
+        root.addView(input)
+        val list = ListView(this).apply {
+            dividerHeight = 0
+            setBackgroundColor(Color.argb(235, 250, 250, 250))
+        }
+        val freshAdapter = AppListAdapter()
+        adapter = freshAdapter
+        list.adapter = freshAdapter
+        list.setOnItemClickListener { _, _, position, _ ->
+            freshAdapter.getItem(position)?.let(::launch)
+        }
+        list.setOnItemLongClickListener { _, _, position, _ ->
+            val app = freshAdapter.getItem(position) ?: return@setOnItemLongClickListener true
+            val added = layout.pin(layout.currentPage, app.info.componentName)
+            android.widget.Toast.makeText(this,
+                if (added) "已固定至第 NaN 页" else "已固定或当前页已满",
+                android.widget.Toast.LENGTH_SHORT).show()
+            true
+        }
+        root.addView(list, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, c: Int, x: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {
+                freshAdapter.filter(s?.toString().orEmpty())
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+    }
+
+    private inner class AppListAdapter : BaseAdapter() {
+        private var filtered = apps
+        override fun getCount(): Int = filtered.size
+        override fun getItem(position: Int): HomeApp? = filtered.getOrNull(position)
+        override fun getItemId(position: Int): Long = position.toLong()
+        fun filter(text: String) {
+            val term = text.trim()
+            filtered = if (term.isEmpty()) apps else apps.filter {
+                it.label.contains(term, ignoreCase = true) ||
+                    it.info.componentName.packageName.contains(term, ignoreCase = true)
+            }
+            notifyDataSetChanged()
+        }
+        override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
+            val cell = (recycled as? LinearLayout) ?: LinearLayout(this@OmniHomeActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(18), dp(8), dp(18), dp(8))
+                addView(ImageView(this@OmniHomeActivity), LinearLayout.LayoutParams(dp(42), dp(42)))
+                addView(TextView(this@OmniHomeActivity).apply {
+                    textSize = 16f
+                    setTextColor(Color.rgb(28, 38, 49))
+                    setPadding(dp(16), 0, 0, 0)
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+            }
+            val app = filtered[position]
+            (cell.getChildAt(0) as ImageView).setImageDrawable(app.icon)
+            (cell.getChildAt(1) as TextView).text = app.label
+            return cell
+        }
+    }
+
+    private fun loadApps() {
+        val token = ++generation
+        lastRefreshAt = android.os.SystemClock.elapsedRealtime()
+        loader.execute {
+            val loaded = runCatching {
+                launcher.getActivityList(null, Process.myUserHandle())
+                    .map { info ->
+                        HomeApp(info, info.label.toString(), runCatching { info.getIcon(0) }.getOrNull())
+                    }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+            }
+            main.post {
+                if (isFinishing || isDestroyed || token != generation) return@post
+                loaded.onSuccess {
+                    apps = it
+                    if (drawerOpen) adapter?.filter("") else showHome()
+                }.onFailure {
+                    if (apps.isEmpty()) {
+                        android.widget.Toast.makeText(this,
+                            "读取应用列表失败，可在系统设置中切换桌面应用", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun launch(app: HomeApp) {
+        try {
+            launcher.startMainActivity(app.info.componentName, app.info.user, null, null)
+        } catch (e: SecurityException) {
+            showLaunchError(app.label)
+        } catch (e: ActivityNotFoundException) {
+            showLaunchError(app.label)
+            loadApps()
+        } catch (e: IllegalStateException) {
+            showLaunchError(app.label)
+        }
+    }
+
+    private fun showLaunchError(name: String) {
+        AlertDialog.Builder(this).setTitle("无法打开应用")
+            .setMessage("无法启动「$name」，不会自动改用其他应用。")
+            .setPositiveButton("确定", null).show()
+    }
+
+    private fun showLayoutOptions() {
+        val choices = arrayOf("3 列", "4 列", "5 列", "6 列", "新增桌面页（最多 5 页）",
+            "删除最后一页（必须为空）")
+        AlertDialog.Builder(this).setTitle("桌面布局")
+            .setItems(choices) { _, which ->
+                when (which) {
+                    in 0..3 -> layout.columns = which + 3
+                    4 -> if (!layout.addPage()) {
+                        android.widget.Toast.makeText(this, "最多 5 页", 0).show()
+                    }
+                    5 -> if (!layout.removeLastPage()) {
+                        android.widget.Toast.makeText(this, "最后一页非空或仅剩一页", 0).show()
+                    }
+                }
+                showHome()
+            }.show()
+    }
+
+    private fun requestHomeRole() {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val roles = getSystemService(RoleManager::class.java)
+            if (roles.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                if (roles.isRoleHeld(RoleManager.ROLE_HOME)) {
+                    android.widget.Toast.makeText(this, "已是默认桌面", 0).show()
+                    return
+                }
+                try {
+                    startActivityForResult(
+                        roles.createRequestRoleIntent(RoleManager.ROLE_HOME), 3101)
+                    return
+                } catch (_: ActivityNotFoundException) { /* OEM fallback below */ }
+            }
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+}
