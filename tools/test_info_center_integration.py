@@ -33,7 +33,7 @@ class InfoCenterIntegration(unittest.TestCase):
         self.assertIn("visit(body, '未分类', 0)", reader)
     def test_mail_scopes_encryption_provider_endpoints(self):
         mail = read("lib/src/services/read_only_mail_service.dart")
-        for scope in ("gmail.readonly", "Mail.Read", "flutter_secure_storage",
+        for scope in ("gmail.metadata", "Mail.ReadBasic", "flutter_secure_storage",
                       "GoogleSignIn.instance.authenticate()", "authorizeAndExchangeCode"):
             self.assertIn(scope, mail)
         self.assertNotIn("Mail.ReadWrite", mail)

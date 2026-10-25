@@ -9,8 +9,8 @@ const microsoftMailClientId = String.fromEnvironment('OMNIFLOW_MS_CLIENT_ID');
 const microsoftMailRedirect = 'dev.omniflow.auth://oauth';
 const microsoftDiscovery =
     'https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration';
-const gmailReadScope = 'https://www.googleapis.com/auth/gmail.readonly';
-const outlookScopes = ['openid', 'offline_access', 'Mail.Read'];
+const gmailReadScope = 'https://www.googleapis.com/auth/gmail.metadata';
+const outlookScopes = ['openid', 'offline_access', 'Mail.ReadBasic'];
 
 class MailPreview {
   const MailPreview(this.sender, this.subject, this.timestamp, this.unread);

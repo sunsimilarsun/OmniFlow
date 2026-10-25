@@ -9,10 +9,10 @@
 - 已读存储与 Router/媒体/邮件账户相互隔离。单源最多保留 60 个已读标记。
 
 ## Gmail / Outlook（已编码候选，未配置生产 OAuth）
-- Gmail：通过 `google_sign_in` 的 Android 原生 Google 登录，再由用户点击同意 `https://www.googleapis.com/auth/gmail.readonly`；使用 Gmail API 获取 inbox 未读数与最多 6 条 **metadata**（From、Subject、Date、UNREAD），不请求 `format=full`、不存邮件正文或附件。
-- Outlook：`flutter_appauth` 外部浏览器 OAuth2 Authorization Code + PKCE，客户端 ID 由构建参数 `--dart-define=OMNIFLOW_MS_CLIENT_ID=...` 注入；AppAuth 回跳 URI：`dev.omniflow.auth://oauth`，必须在 Microsoft Entra 注册相同 URI；请求委托范围 `Mail.Read`、`offline_access`、`openid`。使用 Microsoft Graph 查询 Inbox 未读数和最多 10 封邮件的主题、发件人、时间、阅读状态。
+- Gmail：通过 `google_sign_in` 的 Android 原生 Google 登录，再由用户点击同意 `https://www.googleapis.com/auth/gmail.metadata`；使用 Gmail API 获取 inbox 未读数与最多 6 条 **metadata**（From、Subject、Date、UNREAD），不请求 `format=full`、不存邮件正文或附件。
+- Outlook：`flutter_appauth` 外部浏览器 OAuth2 Authorization Code + PKCE，客户端 ID 由构建参数 `--dart-define=OMNIFLOW_MS_CLIENT_ID=...` 注入；AppAuth 回跳 URI：`dev.omniflow.auth://oauth`，必须在 Microsoft Entra 注册相同 URI；请求委托范围 `Mail.ReadBasic`、`offline_access`、`openid`。使用 Microsoft Graph 查询 Inbox 未读数和最多 10 封邮件的主题、发件人、时间、阅读状态。
 - Outlook 刷新令牌用 `flutter_secure_storage` 加密存储；Gmail 不复制 token 到普通 SharedPreferences。断开操作清除本地会话标记。
-- 无客户端 ID 时 Outlook 登录按钮禁用；没有 Google Cloud OAuth/应用签名配置时，Gmail 授权不可验收。Google `gmail.readonly` 属于**受限范围**：正式发布可能需要 Google OAuth 应用验证及相关安全评估，不能绕过。两者真实账户测试前须核验 SDK、Google Cloud/Entra 注册、redirect 和设备签名。
+- 无客户端 ID 时 Outlook 登录按钮禁用；没有 Google Cloud OAuth/应用签名配置时，Gmail 授权不可验收。Google `gmail.metadata` 属于**受限范围**：正式发布可能需要 Google OAuth 应用验证及相关安全评估，不能绕过。两者真实账户测试前须核验 SDK、Google Cloud/Entra 注册、redirect 和设备签名。
 - 仅支持用户主动点击的读操作；**发送、回复、转发、附件、邮件正文读取均未实现**。不自动同步账户、不把邮件交给 AI。
 
 ## Home 桌面缓存（已编码候选）
