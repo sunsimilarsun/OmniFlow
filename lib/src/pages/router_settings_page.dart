@@ -6,6 +6,7 @@ import '../services/android_router.dart';
 import '../services/local_search.dart';
 import '../services/route_repository.dart';
 import 'accessibility_settings_page.dart';
+import 'info_cards_page.dart';
 import 'rule_manager_page.dart';
 
 /// Flutter is a settings/workspace host only. Android's native
@@ -295,6 +296,19 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
               subtitle: const Text('需要二次确认；不会自动清除错误配置'),
               enabled: !_busy,
               onTap: _resetRules,
+            ),
+            const Divider(height: 28),
+            const _SectionHeader('信息面板'),
+            ListTile(
+              leading: const Icon(Icons.dashboard_customize_outlined),
+              title: const Text('自定义信息卡片'),
+              subtitle: const Text('RSS/Atom、热榜、套餐余量和自定义数据源'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const InfoCardsPage(),
+                ),
+              ),
             ),
             const Divider(height: 28),
             const _SectionHeader('浏览器'),
