@@ -25,6 +25,8 @@ $values = Join-Path $main 'res/values'
 foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/RouterEntryActivity.kt') (Join-Path $kotlin 'RouterEntryActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/OmniHomeActivity.kt') (Join-Path $kotlin 'OmniHomeActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/HomeLayoutStore.kt') (Join-Path $kotlin 'HomeLayoutStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeRouteStore.kt') (Join-Path $kotlin 'NativeRouteStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserUrlPolicy.kt') (Join-Path $kotlin 'BrowserUrlPolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserHistoryStore.kt') (Join-Path $kotlin 'BrowserHistoryStore.kt') -Force
@@ -183,6 +185,32 @@ if (-not $raw.Contains('android:name=".RouterEntryActivity"')) {
         </activity>
 '@
   $raw = $raw.Replace('</application>', $router + [Environment]::NewLine + '    </application>')
+}
+if (-not $raw.Contains('android:name=".OmniHomeActivity"')) {
+  $homeActivity = @'
+        <activity
+            android:name=".OmniHomeActivity"
+            android:exported="true"
+            android:theme="@style/OmniFlowHomeTheme"
+            android:taskAffinity="dev.omniflow.omniflow.home"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+'@
+  $raw = $raw.Replace('</application>', $homeActivity + [Environment]::NewLine + '    </application>')
+} else {
+  $homeMatch = [regex]::Match($raw, '<activity\\b[^>]*android:name="\\.OmniHomeActivity"[^>]*>.*?</activity>', [Text.RegularExpressions.RegexOptions]::Singleline)
+  if (-not $homeMatch.Success -or -not $homeMatch.Value.Contains('android:exported="true"') -or
+      -not $homeMatch.Value.Contains('android.intent.category.HOME') -or
+      -not $homeMatch.Value.Contains('android.intent.category.DEFAULT') -or
+      -not $homeMatch.Value.Contains('android:theme="@style/OmniFlowHomeTheme"')) {
+    throw 'Unsafe OmniHomeActivity declaration'
+  }
 }
 if (-not $raw.Contains('android:name=".BrowserActivity"')) {
   $browser = @'

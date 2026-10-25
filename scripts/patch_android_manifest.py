@@ -61,6 +61,35 @@ else:
     if not re.search(r'<activity\b[^>]*android:name="\.RouterEntryActivity"', xml):
         raise SystemExit("Unexpected RouterEntryActivity declaration")
 
+home_activity = """        <activity
+            android:name=".OmniHomeActivity"
+            android:exported="true"
+            android:theme="@style/OmniFlowHomeTheme"
+            android:taskAffinity="dev.omniflow.omniflow.home"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+"""
+if 'android:name=".OmniHomeActivity"' not in xml:
+    xml = xml.replace('</application>', home_activity + '    </application>', 1)
+else:
+    home_blocks = re.findall(
+        r'<activity\\b[^>]*android:name="\\.OmniHomeActivity"[^>]*>.*?</activity>',
+        xml, re.S)
+    if len(home_blocks) != 1 or any(
+            required not in home_blocks[0]
+            for required in ('android:exported="true"',
+                             'android:theme="@style/OmniFlowHomeTheme"',
+                             'android.intent.category.HOME',
+                             'android.intent.category.DEFAULT',
+                             'android.intent.action.MAIN')):
+        raise SystemExit("Unsafe OmniHomeActivity declaration")
+
 browser_activity = """        <activity
             android:name=".BrowserActivity"
             android:exported="false"

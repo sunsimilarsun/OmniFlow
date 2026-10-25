@@ -208,10 +208,10 @@ class OmniHomeActivity : Activity() {
     private fun showDrawer() {
         drawerOpen = true
         root.removeAllViews()
-        val heading = row()
-        heading.addView(button("‹ 桌面") { showHome() })
-        heading.addView(heading("全部应用"))
-        root.addView(heading)
+        val topBar = row()
+        topBar.addView(button("‹ 桌面") { showHome() })
+        topBar.addView(heading("全部应用"))
+        root.addView(topBar)
         val input = EditText(this).apply {
             hint = "查找应用"
             setSingleLine(true)
