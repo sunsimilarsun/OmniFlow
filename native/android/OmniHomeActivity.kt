@@ -171,9 +171,8 @@ class OmniHomeActivity : Activity() {
         val bar = row()
         bar.addView(heading("OmniFlow Home"), LinearLayout.LayoutParams(0,
             ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(button("组件") { selectWidget() })
-        bar.addView(button("布局") { showLayoutOptions() })
-        bar.addView(button("默认桌面") { requestHomeRole() })
+        // Keep a narrow header usable on small-screen Android devices.
+        bar.addView(button("选项") { showHomeMenu() })
         root.addView(bar)
 
         val content = ScrollView(this).apply { isFillViewport = true }
@@ -535,6 +534,18 @@ class OmniHomeActivity : Activity() {
         AlertDialog.Builder(this).setTitle("无法打开应用")
             .setMessage("无法启动「$name」，不会自动改用其他应用。")
             .setPositiveButton("确定", null).show()
+    }
+
+    private fun showHomeMenu() {
+        AlertDialog.Builder(this).setTitle("OmniFlow Home")
+            .setItems(arrayOf("添加第三方 Widget", "调整页面与网格", "设为默认桌面")) {
+                _, which ->
+                when (which) {
+                    0 -> selectWidget()
+                    1 -> showLayoutOptions()
+                    2 -> requestHomeRole()
+                }
+            }.show()
     }
 
     private fun showLayoutOptions() {
