@@ -43,8 +43,11 @@ class MainActivity : FlutterActivity() {
         flutterEngine?.let { engine ->
             MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
                 .invokeMethod(
-                    if (newIntent.getStringExtra(EXTRA_DESTINATION) == "info_hub")
-                        "openInfoHubFromNative" else "openSettingsFromNative",
+                    when (newIntent.getStringExtra(EXTRA_DESTINATION)) {
+                        "info_hub" -> "openInfoHubFromNative"
+                        "mail" -> "openMailFromNative"
+                        else -> "openSettingsFromNative"
+                    },
                     null
                 )
         }

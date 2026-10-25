@@ -54,6 +54,7 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
         _loading = false;
         _loadError = null;
       });
+      _publishRssSummary();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _refreshStale();
       });
@@ -96,11 +97,30 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
       await _repository.saveCache(updated);
       if (!mounted) return;
       setState(() => _cache = updated);
+      _publishRssSummary();
     } catch (error) {
       if (mounted) setState(() => _errors[card.id] = _readableError(error));
     } finally {
       if (mounted) setState(() => _refreshing.remove(card.id));
     }
+  }
+
+  Future<void> _publishRssSummary() async {
+    final titles = <String>[];
+    DateTime? newest;
+    for (final card in _cards.where((c) => c.kind == InfoCardKind.feed)) {
+      final snapshot = _cache[card.id];
+      if (snapshot == null) continue;
+      titles.addAll(snapshot.items.take(2).map((item) => item.title));
+      if (newest == null || newest.isBefore(snapshot.fetchedAt)) {
+        newest = snapshot.fetchedAt;
+      }
+    }
+    try {
+      await AndroidRouter().updateHomeRss(
+        titles.take(2).toList(),
+        newest ?? DateTime.fromMillisecondsSinceEpoch(0));
+    } catch (_) { /* optional Home snapshot */ }
   }
 
   String _readableError(Object error) {

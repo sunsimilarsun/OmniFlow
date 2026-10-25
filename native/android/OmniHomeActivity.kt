@@ -579,7 +579,15 @@ class OmniHomeActivity : Activity() {
     private fun showMailOptions() {
         AlertDialog.Builder(this)
             .setTitle("邮件")
-            .setItems(arrayOf("打开邮件客户端", "撰写邮件")) { _, choice ->
+            .setItems(arrayOf("打开邮件客户端", "撰写邮件", "只读聚合邮箱")) { _, choice ->
+                if (choice == 2) {
+                    try {
+                        startActivity(Intent(this, MainActivity::class.java).apply {
+                            putExtra(MainActivity.EXTRA_DESTINATION, "mail")
+                        })
+                    } catch (_: Exception) { toast("无法打开只读邮箱") }
+                    return@setItems
+                }
                 try {
                     // System-chosen email handler; no implicit switch from a
                     // separately configured OmniFlow route.

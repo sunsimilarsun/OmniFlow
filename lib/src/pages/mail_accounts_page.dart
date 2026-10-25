@@ -58,14 +58,26 @@ class _MailAccountsPageState extends State<MailAccountsPage> {
           await _mail.connectGmail();
           final value = await _mail.loadGmail();
           if (mounted) setState(() => _gmail = value);
+          try {
+            await AndroidRouter().updateHomeMail('Gmail',
+                value.unread, value.checkedAt);
+          } catch (_) { /* optional Home snapshot */ }
         }), child: const Text('Google 授权')),
         OutlinedButton(onPressed: _busy ? null : () => _act(() async {
           final value = await _mail.loadGmail();
           if (mounted) setState(() => _gmail = value);
+          try {
+            await AndroidRouter().updateHomeMail('Gmail',
+                value.unread, value.checkedAt);
+          } catch (_) { /* optional Home snapshot */ }
         }), child: const Text('刷新')),
         TextButton(onPressed: _busy ? null : () => _act(() async {
           await _mail.disconnectGmail();
           if (mounted) setState(() => _gmail = null);
+          try {
+            await AndroidRouter().updateHomeMail('Gmail', -1,
+                DateTime.fromMillisecondsSinceEpoch(0));
+          } catch (_) {}
         }), child: const Text('断开')),
       ]),
       _preview(_gmail),
@@ -81,16 +93,28 @@ class _MailAccountsPageState extends State<MailAccountsPage> {
             await _mail.connectOutlook();
             final value = await _mail.loadOutlook();
             if (mounted) setState(() => _outlook = value);
+          try {
+            await AndroidRouter().updateHomeMail('Outlook',
+                value.unread, value.checkedAt);
+          } catch (_) { /* optional Home snapshot */ }
           }), child: const Text('Microsoft 授权')),
         OutlinedButton(
           onPressed: _busy || microsoftMailClientId.isEmpty ? null :
               () => _act(() async {
             final value = await _mail.loadOutlook();
             if (mounted) setState(() => _outlook = value);
+          try {
+            await AndroidRouter().updateHomeMail('Outlook',
+                value.unread, value.checkedAt);
+          } catch (_) { /* optional Home snapshot */ }
           }), child: const Text('刷新')),
         TextButton(onPressed: _busy ? null : () => _act(() async {
           await _mail.disconnectOutlook();
           if (mounted) setState(() => _outlook = null);
+          try {
+            await AndroidRouter().updateHomeMail('Outlook', -1,
+                DateTime.fromMillisecondsSinceEpoch(0));
+          } catch (_) {}
         }), child: const Text('断开')),
       ]),
       _preview(_outlook),
