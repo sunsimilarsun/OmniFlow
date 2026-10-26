@@ -156,7 +156,8 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
                 player.isPlaying -> "正在播放"
                 player.playbackState == Player.STATE_READY -> if (lifecycle.wantsPlay) "等待播放条件／音频焦点" else "已暂停"
                 else -> "准备播放…"
-            }, failure, cacheLabel, size.width, size.height)
+            }, failure, cacheLabel, size.width, size.height,
+            player.mediaMetadata.title?.toString()?.take(160).orEmpty())
     }
     fun close() {
         if (lifecycle.closed) return
