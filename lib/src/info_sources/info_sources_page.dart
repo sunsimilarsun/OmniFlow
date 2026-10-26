@@ -7,6 +7,7 @@ import 'info_hub_repository.dart';
 import 'info_models.dart';
 import 'info_source_editor_page.dart';
 import 'source_refresh_controller.dart';
+import 'restricted_http_client.dart';
 
 /// Separate navigation surface within the existing Info Hub. No work is
 /// started by Android Router or app startup; sources load on page open only.
@@ -111,8 +112,10 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
               child: const Text('关闭')),
         ],
       ));
+    } on SourceRequestException catch (error) {
+      if (mounted) _showMessage('连接失败：${_failureLabel(error.reason.name)}');
     } catch (_) {
-      if (mounted) _showMessage('连接失败：检查认证状态、网络与字段提取配置');
+      if (mounted) _showMessage('连接失败：凭据不可用或指标映射不正确');
     }
   }
 
@@ -255,6 +258,40 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
     );
   }
 
+  String _failureLabel(String? code) {
+    switch (code) {
+      case 'authentication':
+        return '认证缺失或已失效（HTTP 401）';
+      case 'forbidden':
+        return '接口拒绝访问（HTTP 403）';
+      case 'rateLimited':
+        return '请求频率受限（HTTP 429）';
+      case 'server':
+        return '服务端错误（HTTP 5xx）';
+      case 'redirect':
+        return '接口返回重定向，安全策略已阻止跳转';
+      case 'blockedAddress':
+        return '目标为内网或保留地址';
+      case 'invalidAddress':
+        return '必须使用公共 HTTPS 443 地址';
+      case 'dns':
+        return '域名解析失败';
+      case 'timeout':
+        return '请求超时';
+      case 'tooLarge':
+        return '响应超过 128 KiB';
+      case 'contentType':
+      case 'invalidJson':
+        return '响应不是有效 JSON';
+      case 'field':
+        return 'JSONPath 或指标类型不匹配';
+      case 'configChanged':
+        return '来源已修改，等待重新同步';
+      default:
+        return '网络、凭据或接口暂不可用';
+    }
+  }
+
   String _time(DateTime date) {
     if (date.millisecondsSinceEpoch == 0) return '尚未成功同步';
     return date.toLocal().toString().substring(0, 16);
@@ -356,7 +393,7 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
         _cardBody(card, source, snapshot),
         const SizedBox(height: 8),
         if (stale) Text('数据已过期 · 上次成功同步：${_time(snapshot!.fetchedAt)}'
-            ' · ${snapshot.errorCode ?? '未知错误'}',
+            ' · ${_failureLabel(snapshot.errorCode)}',
             style: TextStyle(color: Theme.of(context).colorScheme.error)),
         if (snapshot != null && !stale)
           Text('更新：${_time(snapshot.fetchedAt)} · ${source.name}',
