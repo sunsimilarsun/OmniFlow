@@ -60,7 +60,9 @@ class InfoMetric {
     // Never copy obvious auth fields into a snapshot or connection preview.
     // Credentials may only enter through CredentialStore.
     final secretField = RegExp(
-      r'(token|secret|password|authorization|cookie|api[_-]?key|credential)',
+      r'(access[_-]?token|refresh[_-]?token|id[_-]?token|'
+      r'(?:^|[.\\[_-])token(?:$|[.\\]_-])|'
+      r'secret|password|authorization|cookie|api[_-]?key|credential)',
       caseSensitive: false,
     );
     if ([id, path, otherPath, itemTitlePath, itemUrlPath]
