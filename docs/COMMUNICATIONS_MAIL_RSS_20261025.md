@@ -1,5 +1,7 @@
 # OmniFlow Mail 与 RSS 信息入口 v0.1（2026-10-25）
 
+> **2026-10-26 功能裁决（优先于下文 v0.1 历史描述）**：邮件不再委托系统已安装的其它邮件客户端。Home“邮件”和设置“OmniFlow 邮箱”只进入 OmniFlow 自身 Gmail / Outlook 只读 OAuth 账户页；外部收件箱 / 系统撰写 Intent 的入口及其辅助类已移除。当前仍不支持 OmniFlow 内的回复、发送、附件处理，后续单独开发。RSS 保持独立、不启动时联网。
+
 > 分支 `feat/home-mail-rss-20261025` 从 Home H0 PR #37 的已提交代码衍生。基线不包含 PR #36 的媒体变更；仅复用 #36 中 RSS/Info Cards 的 Flutter 页面、数据层与测试。
 > 当前是开发候选，未完成 Flutter/Android SDK 编译及真机验收。
 
