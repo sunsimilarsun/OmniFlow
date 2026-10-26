@@ -57,8 +57,15 @@ jobs:
         run: python3 -m unittest discover -s tools -p test_communications_integration.py -v
       - name: Verify RSS Home integration and mailbox retirement
         run: python3 -m unittest discover -s tools -p test_info_center_integration.py -v
+      - name: Verify B05 Host patch, contracts and safety (SDK independent)
+        run: python3 -m unittest discover -s tools -p 'test_content_*.py' -v
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
+      - name: Verify Content Host sources and Room configuration
+        run: |
+          python3 scripts/sync_content_sources.py --project . --check
+          python3 scripts/patch_content_room_host.py android --check
+          python3 tools/content_toolchain_report.py --project .
       - name: Verify minimal accessibility registration
         run: python3 tools/verify_accessibility.py
       - name: Verify transparent window and blur integration
