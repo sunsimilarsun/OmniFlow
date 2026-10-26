@@ -1,0 +1,53 @@
+# OmniFlow B08 · 浏览器用户脚本 MVP（Draft）
+
+代码基线：main `58b453b263e39fb4abd04455c51e6a59cf858136`，分支 `feature/b08-browser-userscripts-20261027`。
+
+## 使用入口
+
+原生浏览器 → 「净化/广告拦截」菜单 → 「管理用户脚本」。
+
+- 「新建脚本」：填写名称、版本、匹配规则、排除规则、运行时机和 JavaScript 代码。
+- 「导入本地 .js」：调用 Android ACTION_OPEN_DOCUMENT 读取本地 UTF-8 文件；识别文件头部 `// ==UserScript==` / `// ==/UserScript==` 之间的 `@name`、`@version`、`@match`、`@exclude`、`@run-at`。导入后进入同一个编辑器，先验证再保存。
+- 新脚本默认**关闭**；须手动勾选启用。可编辑、关闭、二次确认删除；原生浏览器菜单也能为**当前主机名**暂停/恢复全部用户脚本。
+- 设置存在浏览器专用的 SharedPreferences 中，使用同步 `.commit()` 确认持久化；遇到不可识别的旧数据/损坏数据禁止写入，避免覆盖原脚本。
+- 编辑、启停、删除或切换站点状态会更新 document-start 处理器并重载当前网络页面。**此前执行过的 JS 无法逆向撤销**，重载是使状态生效的必要步骤。
+
+## 语法（刻意的 Tampermonkey 子集）
+
+支持 `@match`、`@exclude` 的 `scheme://host/path`：
+
+```javascript
+ // ==UserScript==
+ // @name Demo
+ // @version 1.0
+ // @match https://example.org/*
+ // @exclude https://example.org/private/*
+ // @run-at document-end
+ // ==/UserScript==
+ document.documentElement.dataset.omniflowScript = 'on';
+```
+
+- scheme：`http`、`https` 或 `*`（仅二者）；host：精确主机、`*.example.org` 或 `*`；path：带 `*`NaN`<all_urls>`、IPv6/IDN 原文、URL 正则或带端口的元规则。
+- 无有效 `@match` 拒绝保存，而不是假设全部网站。`@exclude` 始终优先。
+- `document-end`：`onPageFinished` 时注入；`document-idle`：完成后约 350 毫秒，重新检查页面代际；`document-start`：只有当运行环境已有 AndroidX WebKit 1.9+ 且 WebView 内核支持 `DOCUMENT_START_SCRIPT`、`@match` 使用精确主机时，才通过 WebViewCompat 的文档启动钩子执行。否则降级至页面完成；因此**当前生成式 Host 不保证 document-start 发生在 DOM 构造前**。
+- 该独立分支不修改 Gradle/bootstrap。如后续集成要正式启用文档启动注入，集成负责人需统一评估并添加 AndroidX WebKit 依赖，复查兼容性及真实设备；当前 B08 源码不需要添加新的 Kotlin Host 映射。
+
+## 边界和运行时隔离
+
+- 仅在用户显式启动的 BrowserActivity 中实例化、加载，不修改 RouterEntry、Flutter、播放器、内容库、媒体嗅探/下载、Adblock 订阅管理和共享 bootstrap。
+- 仅在 HTTP/HTTPS 顶层页面执行。每个 WebView 的 document-start 处理器单独注册/释放。`onPageFinished`、延时回调和 JS 回复均校验 WebView 实例、导航代际、当前页面 URL（及错误消息的当前选中标签），JS 侧再次核验网址、匹配规则、排除规则和站点黑名单，以减少跨页面串执行。
+- 只允许本地文件和用户手工编辑；**没有**远程脚本自动更新、脚本商店、`@require` 下载、GM 高权限 API、跨域代理、Android 文件读写或 JSBridge。网页 JavaScript 仍受 WebView 原有同源/CORS 策略，不新增特权。
+- 这不是隔离沙箱：用户脚本可以像普通页面 JavaScript 一样读取当前匹配网站上的页面信息、Cookie 可访问部分或修改网页交互。不要在登录/支付页面启用不可信脚本。
+- 容量限制：最多 30 份；单份 UTF-8 ≤64 KiB、合计 ≤256 KiB；每份最多 20 条 match 与 20 条 exclude，每条不超过 250 字；站点暂停记录最多 200 个。
+
+## 检验与遗留事项
+
+代码覆盖的自动测试：
+
+- Kotlin/JUnit：`BrowserUserScriptsTest`（承载于已复制的 `native/android/test/BrowserAbpRulesTest.kt`）测试导入元数据、`@match`、`@exclude`、主机边界、禁用状态、非法 URL、错误规则、启动注入域限制。
+- Python：`python3 -m unittest discover -s tools -p test_browser_userscripts.py -v` 验证 Router 隔离、Host 已复制源文件、脚本上限、导航回调及无原生 JS 对象桥接。
+- Android CI：合并前须检查 PR 的 `:app:testDebugUnitTest`、`flutter analyze`、`flutter test` 和 Debug APK 构建/工件。
+
+仍须 **Android 真机 WebView** 逐项验证：新建并启用、保存重启后生效、暂停与删除、两标签不同网站互不串台、前后导航与刷新、重定向及排除规则、脚本同步异常的提示、返回键、Adblock/正文抽取/嗅探/媒体下载回归；另需测试 document-start 特性在不同系统 WebView 版本的降级效果、跨进程恢复、单页应用的 History API 导航（v1 不对 SPA 无刷新路由重跑）、JS 异步异常（v1 无 JSBridge 无法可靠捕捉）。
+
+不应将静态/JVM 测试通过等同于真实站点兼容性通过，也不应合并至 main，直至对应验收完成。
