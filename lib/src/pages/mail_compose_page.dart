@@ -49,18 +49,20 @@ class _MailComposePageState extends State<MailComposePage> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('确认发送这封邮件？'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('发送账户：${widget.provider}'),
-            const SizedBox(height: 8),
-            Text('收件人：${draft.recipients.join(", ")}'),
-            const SizedBox(height: 8),
-            Text('主题：${draft.subject}'),
-            const SizedBox(height: 12),
-            const Text('确认后会立即向邮箱服务提交发送请求。'),
-          ],
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('发送账户：${widget.provider}'),
+              const SizedBox(height: 8),
+              Text('收件人：${draft.recipients.join(", ")}'),
+              const SizedBox(height: 8),
+              Text('主题：${draft.subject}'),
+              const SizedBox(height: 12),
+              const Text('确认后会立即向邮箱服务提交发送请求。'),
+            ],
+          ),
         ),
         actions: [
           TextButton(
