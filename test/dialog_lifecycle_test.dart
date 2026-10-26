@@ -61,10 +61,13 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('导入规则 JSON'));
+    await tester.tap(find.text('搜索来源 · 编辑与排序'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('规则导入导出'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('导入规则 JSON'));
     await tester.pumpAndSettle();
-    expect(find.text('导入规则 JSON'), findsNWidgets(2));
+    expect(find.text('导入规则 JSON'), findsOneWidget);
 
     await tester.tap(find.text('取消').last);
     await tester.pump(const Duration(milliseconds: 40));
