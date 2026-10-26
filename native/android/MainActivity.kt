@@ -85,13 +85,19 @@ class MainActivity : FlutterActivity() {
                             call.argument<Long>("updated") ?: 0L)
                         result.success(null)
                     }
-                    "openEmailInbox", "composeEmail" -> try {
-                        startActivity(if (call.method == "openEmailInbox")
-                            MailActions.inboxIntent() else MailActions.composeIntent())
-                        result.success(null)
-                    } catch (error: Exception) {
-                        result.error("MAIL_APP_UNAVAILABLE",
-                            "没有可处理该邮件操作的客户端", null)
+                    "getRouterAutoKeyboard" -> result.success(
+                        getSharedPreferences("omniflow_router_ui", MODE_PRIVATE)
+                            .getBoolean("auto_show_keyboard", true)
+                    )
+                    "setRouterAutoKeyboard" -> {
+                        val enabled = call.argument<Boolean>("enabled")
+                        if (enabled == null) {
+                            result.error("INVALID_ARGUMENT", "缺少键盘启动设置", null)
+                        } else {
+                            getSharedPreferences("omniflow_router_ui", MODE_PRIVATE)
+                                .edit().putBoolean("auto_show_keyboard", enabled).apply()
+                            result.success(null)
+                        }
                     }
                     "getAccessibilityServiceStatus" -> try {
                         val target = ComponentName(this, OmniFlowAccessibilityService::class.java)
