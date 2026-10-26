@@ -27,6 +27,18 @@ class _History implements AiHistoryStore {
   }
 }
 
+
+class _BlockingHistory extends _History {
+  _BlockingHistory(this.gate);
+  final Completer<void> gate;
+  bool block = false;
+  @override
+  Future<void> save(AiChatData data) async {
+    if (block) await gate.future;
+    await super.save(data);
+  }
+}
+
 class _Secrets implements AiCredentialStore {
   final values = <String, String>{};
   String? get secret => values.values.firstOrNull;
@@ -304,4 +316,35 @@ void main() {
     expect(const AiModelSettings(baseUrl: 'https://api.example/v1/chat/completions')
         .endpoint().toString(), 'https://api.example/v1/chat/completions');
   });
+  test('fast repeated sends do not create duplicate remote requests', () async {
+    final api = _ScriptedApi();
+    final chat = AiChatController(historyStore: _History(), api: api);
+    await chat.load();
+    await chat.saveSettings(const AiModelSettings(), newApiKey: 'test-key');
+    final first = chat.send('only this message');
+    final repeated = chat.send('accidental double tap');
+    await Future.wait([first, repeated]);
+    expect(api.calls.length, 1);
+    expect(chat.data.conversations.length, 1);
+    expect(chat.selectedConversation!.messages.first.content,
+        'only this message');
+    chat.dispose();
+  });
+
+  test('page exit before history save completes prevents a late HTTP start', () async {
+    final gate = Completer<void>();
+    final history = _BlockingHistory(gate);
+    final api = _ScriptedApi();
+    final chat = AiChatController(historyStore: history, api: api);
+    await chat.load();
+    await chat.saveSettings(const AiModelSettings(), newApiKey: 'test-key');
+    history.block = true;
+    final operation = chat.send('request awaiting local persistence');
+    chat.cancelAll();
+    chat.dispose();
+    gate.complete();
+    await operation;
+    expect(api.calls, isEmpty);
+  });
+
 }
