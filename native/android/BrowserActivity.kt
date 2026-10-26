@@ -1256,9 +1256,11 @@ class BrowserActivity : Activity() {
         if (tab.loadFailed || !BrowserUrlPolicy.isNetworkUrl(loadedUrl)) return
         if (tab.browser !== view || tab.url != loadedUrl || view.url != loadedUrl) return
         val generation = tab.navigationGeneration
+        val scriptRevision = userScripts.revision
         fun stillCurrentDocument(): Boolean =
             !isFinishing && !isDestroyed && tab.browser === view &&
                 tab.navigationGeneration == generation &&
+                userScripts.revision == scriptRevision &&
                 tab.url == loadedUrl && view.url == loadedUrl
 
         val paused = userScripts.disabledHosts()
