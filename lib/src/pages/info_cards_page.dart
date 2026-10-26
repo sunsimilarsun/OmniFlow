@@ -661,7 +661,11 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
                         padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                         child: Column(children: [
                           DropdownButtonFormField<String>(
-                            value: _selectedFolder,
+                            // Keep the form field's internal value synchronized with
+                            // dynamic folder changes (including deleting a folder).
+                            key: ValueKey(_selectedFolder),
+                            initialValue: _selectedFolder,
+                            isExpanded: true,
                             decoration: const InputDecoration(labelText: '订阅文件夹'),
                             items: <String>{
                               '全部', ..._cards.where((c) =>
