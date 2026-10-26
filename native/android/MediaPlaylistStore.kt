@@ -1,0 +1,115 @@
+package dev.omniflow.omniflow
+
+import android.content.Context
+import android.net.Uri
+import android.util.AtomicFile
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.Executors
+
+/** Bounded private snapshots; Intents carry a token, never an entire playlist. */
+internal object MediaPlaylistStore {
+    const val MAX_ITEMS = 40
+    private const val MAX_BYTES = 96 * 1024
+    private const val TTL_MS = 60 * 60 * 1000L
+    private const val MAX_FILES = 12
+    private val tokenPattern = Regex("[a-f0-9]{32}")
+    private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "omniflow-playlist-store").apply { isDaemon = true } }
+    private val memory = LinkedHashMap<String, Snapshot>()
+    data class Item(val id: String, val url: String, val kind: String, val title: String,
+                    val referer: String, val userAgent: String) {
+        fun headers(): Map<String, String> = MediaRequestContext.forCandidate(
+            referer, url, mapOf("Referer" to referer), userAgent)
+        fun originLabel(): String = runCatching { Uri.parse(url).host }.getOrNull().orEmpty()
+        fun json() = JSONObject().put("id", id).put("url", url).put("kind", kind)
+            .put("title", title).put("referer", referer).put("userAgent", userAgent)
+    }
+    private data class Snapshot(val createdAt: Long, val items: List<Item>)
+    fun item(url: String, kind: String, title: String, headers: Map<String, String>): Item? {
+        if (url.length > 8192) return null
+        val safe = MediaSniffer.safeHttpUrl(url) ?: return null
+        val clean = MediaRequestContext.forCandidate(headers["Referer"].orEmpty(), safe,
+            mapOf("Referer" to headers["Referer"].orEmpty()), headers["User-Agent"].orEmpty())
+        val id = MessageDigest.getInstance("SHA-256").digest(safe.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        return Item(id, safe, kind.take(20), title.take(160), clean["Referer"].orEmpty().take(512), clean["User-Agent"].orEmpty().take(1024))
+    }
+    fun publish(context: Context, selected: MediaSniffer.Candidate,
+                candidates: List<MediaSniffer.Candidate>, title: String): String? {
+        val chosen = item(selected.url, selected.kind, title, selected.safeHeaders) ?: return null
+        val items = arrayListOf(chosen)
+        var bytes = chosen.json().toString().toByteArray(Charsets.UTF_8).size + 256
+        for (candidate in candidates.take(MAX_ITEMS)) {
+            val next = item(candidate.url, candidate.kind, title, candidate.safeHeaders) ?: continue
+            if (items.any { it.id == next.id }) continue
+            val count = next.json().toString().toByteArray(Charsets.UTF_8).size + 2
+            if (items.size >= MAX_ITEMS || bytes + count > MAX_BYTES) break
+            items.add(next); bytes += count
+        }
+        val token = UUID.randomUUID().toString().replace("-", "")
+        val snapshot = Snapshot(System.currentTimeMillis(), items.toList())
+        synchronized(memory) {
+            memory[token] = snapshot
+            while (memory.size > MAX_FILES) memory.remove(memory.keys.first())
+        }
+        val app = context.applicationContext
+        io.execute { runCatching { persist(app, token, snapshot) } }
+        return token
+    }
+    /** Worker call only. Missing/expired/corrupt tokens never rewrite other state. */
+    fun load(context: Context, token: String?): List<Item>? {
+        if (token == null || !tokenPattern.matches(token)) return null
+        synchronized(memory) { memory[token] }?.let { if (validTime(it.createdAt)) return it.items }
+        return runCatching {
+            val file = File(directory(context), "$token.json")
+            if (!file.isFile || file.length() !in 1L..MAX_BYTES.toLong()) return null
+            val raw = AtomicFile(file).openRead().use { stream ->
+                val buffer = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(4096)
+                while (true) {
+                    val n = stream.read(chunk); if (n < 0) break
+                    if (buffer.size() + n > MAX_BYTES) return null
+                    buffer.write(chunk, 0, n)
+                }
+                buffer.toString("UTF-8")
+            }
+            val obj = JSONObject(raw)
+            if (obj.optInt("version") != 1 || !validTime(obj.getLong("createdAt"))) return null
+            val records = obj.getJSONArray("items")
+            if (records.length() !in 1..MAX_ITEMS) return null
+            val list = ArrayList<Item>()
+            for (i in 0 until records.length()) {
+                val j = records.getJSONObject(i)
+                val next = item(j.getString("url"), j.getString("kind"), j.getString("title"),
+                    mapOf("Referer" to j.optString("referer"), "User-Agent" to j.optString("userAgent"))) ?: return null
+                if (next.id != j.getString("id") || list.any { it.id == next.id }) return null
+                list.add(next)
+            }
+            list.toList()
+        }.getOrNull()
+    }
+    private fun validTime(time: Long): Boolean {
+        val now = System.currentTimeMillis()
+        return time >= 0 && time <= now && now - time <= TTL_MS
+    }
+    private fun directory(context: Context) = File(context.cacheDir, "omniflow_player_lists_v1")
+    private fun persist(context: Context, token: String, snapshot: Snapshot) {
+        val dir = directory(context)
+        check(dir.isDirectory || dir.mkdirs())
+        val value = JSONObject().put("version", 1).put("createdAt", snapshot.createdAt)
+            .put("items", JSONArray().apply { snapshot.items.forEach { put(it.json()) } })
+            .toString().toByteArray(Charsets.UTF_8)
+        require(value.size <= MAX_BYTES)
+        val file = AtomicFile(File(dir, "$token.json"))
+        val output = file.startWrite()
+        try { output.write(value); file.finishWrite(output) }
+        catch (error: Exception) { file.failWrite(output); throw error }
+        val files = dir.listFiles()?.filter { it.isFile && tokenPattern.matches(it.name.removeSuffix(".json")) && it.extension == "json" }.orEmpty()
+        files.sortedByDescending { it.lastModified() }.forEachIndexed { i, f ->
+            if (f.name != "$token.json" && (i >= MAX_FILES || !validTime(f.lastModified()))) f.delete()
+        }
+    }
+}

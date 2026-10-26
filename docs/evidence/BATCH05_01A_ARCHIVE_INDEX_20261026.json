@@ -1,0 +1,135 @@
+{
+  "schema_version": 1,
+  "record_kind": "historical_archive_index_not_new_test_run",
+  "source_archive": "OmniFlow_Batch05_01a_Source_Evidence_20261026.zip",
+  "archive_bytes": 35431,
+  "archive_sha256": "7956fbdb049d9d2df09e537c605485b5a6ecc91eceeaf40b5576aad375d1c205",
+  "code_commit": "d4773e3d766ffa37af9a20487b34cecf43f2dbd1",
+  "integration_commit": "053565fe37e24dfed8bedd607a25f8fb826f6da0",
+  "archive_environment": {
+    "python": "3.13.5",
+    "sqlite": "3.46.1",
+    "platform": "Linux",
+    "kotlin": "kotlinc-jvm 1.9.0",
+    "java": "JRE 21.0.12.1+1-1-deb13u1-Debian",
+    "android_sdk_build": false,
+    "flutter_build": false
+  },
+  "source_files": [
+    {
+      "path": "docs/BATCH05_CONTENT_CONTRACT_20261026.md",
+      "bytes": 8293,
+      "git_blob": "9cb630dec54a81d9332c8cc4c050769b1194a5c7",
+      "sha256": "7e3802a8c624d99cf00e67f196ddfae34d2f6bdf4577f6715a079e8e6205147e"
+    },
+    {
+      "path": "native/android/content/CjkTokenCodec.kt",
+      "bytes": 5528,
+      "git_blob": "7b08d0e5703280e667c70a6b749d14a5864f1172",
+      "sha256": "410117e1d1cce136978168bfaf16fe1951ce9482c8c66fefbd65126db6374145"
+    },
+    {
+      "path": "native/android/content/ContentContract.kt",
+      "bytes": 9628,
+      "git_blob": "3530be54f65802572acf30f35586c737050f79d8",
+      "sha256": "99de448f218a1980ec1bdb56af25ae5917cef90e5cee65eee48e8da79519033d"
+    },
+    {
+      "path": "native/android/content/schema/codec_v1_vectors.json",
+      "bytes": 1752,
+      "git_blob": "dcb4119ec43505db6a9b668521d3263f8ad1ed9d",
+      "sha256": "d3488c9304570ae4da32cc8e269d96db87874e6f9e49234d6cefb5cab0d92acb"
+    },
+    {
+      "path": "native/android/content/schema/content_v1_reference.sql",
+      "bytes": 3420,
+      "git_blob": "803e64e4fdba1a344c81578e23de3a2790b0859b",
+      "sha256": "8f69feaa47db294d6642cb9a11e88c6e7a0783cea73440662897d52cc1b27953"
+    },
+    {
+      "path": "native/android/test/ContentContractChecks.kt",
+      "bytes": 14694,
+      "git_blob": "b54b60978283fc0f96a3838cdca491c1b78a3ccd",
+      "sha256": "f0ae381a1e1f709a22b7e0c1fd08733cbf3dd692f61200d86e2804ef77ff4b2b"
+    },
+    {
+      "path": "native/android/test/ContentContractTest.kt",
+      "bytes": 169,
+      "git_blob": "791a5f936eeb5aaa21e49c9608aa4235ad245ded",
+      "sha256": "e97e2f8984b1d77db2fd7f5a7268b852dc2122a92641b76ec51aaf830bf8937e"
+    },
+    {
+      "path": "tools/run_content_contract_smoke.py",
+      "bytes": 2304,
+      "git_blob": "f4b3fb6e3072e26b79cfc8313a45ed20e3d94b00",
+      "sha256": "31bb65470e8ec4ee0a130975b4c856e5b723935a74ccf6a9d8e2e19c4b1a171f"
+    },
+    {
+      "path": "tools/test_content_schema_contract.py",
+      "bytes": 11938,
+      "git_blob": "680c1aa040f1ccf93672e7301fc7caee9b443ab0",
+      "sha256": "988930a1b47f8ae841f3f6117843e15b9d51dcfdb69d59e8a5215678ce92672e"
+    }
+  ],
+  "evidence_files": [
+    {
+      "archive_path": "evidence/content_kotlin.txt",
+      "bytes": 4519,
+      "sha256": "9aabad8359f9a66681ab6bd52df1c528f93dc56c2b1697f0af445c44048bf239"
+    },
+    {
+      "archive_path": "evidence/content_kotlin_initial.txt",
+      "bytes": 4585,
+      "sha256": "405a72c16a54d16cf7ebf8bf4eff48371e01212af3b0cd7d98af97b7ef1c8d62"
+    },
+    {
+      "archive_path": "evidence/content_sqlite.txt",
+      "bytes": 5787,
+      "sha256": "793d1ae439beb830eecf60edd8dcf0c5483da356527e58051f53d9592484d8bb"
+    },
+    {
+      "archive_path": "evidence/environment.json",
+      "bytes": 205,
+      "sha256": "6c0193dca628f130800d0fe4683100509b406cfca6d700214c561e3ead8ec221"
+    },
+    {
+      "archive_path": "evidence/home_contract.txt",
+      "bytes": 4287,
+      "sha256": "ea637f1b7b1c50a2a8764bdcda30c4ba2231bb96cf51a3ff8b77c0b9464f8ab2"
+    },
+    {
+      "archive_path": "evidence/home_host.txt",
+      "bytes": 2121,
+      "sha256": "d0c56c133aa712e801c05f100251d7567548fd08d22201e54cb54e08b69acb42"
+    },
+    {
+      "archive_path": "evidence/home_kotlin.txt",
+      "bytes": 3030,
+      "sha256": "207f75ecb2519d33c42285fd9943e744af9dd409f27534887fa864912b2953f1"
+    },
+    {
+      "archive_path": "evidence/player_kotlin.txt",
+      "bytes": 61,
+      "sha256": "d8ce18e16872642bd963793e9e7c2a6a7531206bd331beddae107567f02a197f"
+    },
+    {
+      "archive_path": "evidence/player_python.txt",
+      "bytes": 4213,
+      "sha256": "01a214e79602cdfb5104e2dd25fbc30a61a7d607109c73f42fef8a5c3f29b443"
+    }
+  ],
+  "historical_results": {
+    "player_home_python_checks": 91,
+    "player_home_kotlin_cases": 133,
+    "content_kotlin_cases": 90,
+    "codec_vectors": 11,
+    "host_sqlite_tests": 40
+  },
+  "current_operation": {
+    "archive_source_hash_check": "9/9 passed",
+    "rerun_application_tests": false,
+    "android_build": false,
+    "device_tests": false
+  },
+  "note": "This JSON is an index, not the raw logs. The original archive is preserved as the conversation attachment. Source and rerun scripts are already tracked in PRs #50/#51."
+}

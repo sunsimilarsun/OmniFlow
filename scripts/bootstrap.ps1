@@ -34,12 +34,27 @@ $xml = Join-Path $main 'res/xml'
 $values = Join-Path $main 'res/values'
 foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/WorkspaceContract.kt') (Join-Path $kotlin 'WorkspaceContract.kt') -Force
+Copy-Item (Join-Path $project 'native/android/SearchUiContract.kt') (Join-Path $kotlin 'SearchUiContract.kt') -Force
+Copy-Item (Join-Path $project 'native/android/OmniUiPreferences.kt') (Join-Path $kotlin 'OmniUiPreferences.kt') -Force
+Copy-Item (Join-Path $project 'native/android/OmniNativeUi.kt') (Join-Path $kotlin 'OmniNativeUi.kt') -Force
+Copy-Item (Join-Path $project 'native/android/FloatingSearchPanel.kt') (Join-Path $kotlin 'FloatingSearchPanel.kt') -Force
+Copy-Item (Join-Path $project 'native/android/BrowserChromePanel.kt') (Join-Path $kotlin 'BrowserChromePanel.kt') -Force
+Copy-Item (Join-Path $project 'native/android/BrowserGestureController.kt') (Join-Path $kotlin 'BrowserGestureController.kt') -Force
+Copy-Item (Join-Path $project 'native/android/BrowserBookmarkStore.kt') (Join-Path $kotlin 'BrowserBookmarkStore.kt') -Force
+Copy-Item (Join-Path $project 'native/android/NativeRouteDispatch.kt') (Join-Path $kotlin 'NativeRouteDispatch.kt') -Force
 Copy-Item (Join-Path $project 'native/android/RouterEntryActivity.kt') (Join-Path $kotlin 'RouterEntryActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniHomeActivity.kt') (Join-Path $kotlin 'OmniHomeActivity.kt') -Force
 # Delete the retired delegate from older generated Android projects.
 Remove-Item (Join-Path $kotlin 'MailActions.kt') -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $project 'native/android/HomeSnapshotStore.kt') (Join-Path $kotlin 'HomeSnapshotStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/HomeLayoutStore.kt') (Join-Path $kotlin 'HomeLayoutStore.kt') -Force
+Copy-Item (Join-Path $project 'native/android/HomeLayoutModel.kt') (Join-Path $kotlin 'HomeLayoutModel.kt') -Force
+Copy-Item (Join-Path $project 'native/android/HomeGesturePolicy.kt') (Join-Path $kotlin 'HomeGesturePolicy.kt') -Force
+Copy-Item (Join-Path $project 'native/android/HomeGestureLayout.kt') (Join-Path $kotlin 'HomeGestureLayout.kt') -Force
+Copy-Item (Join-Path $project 'native/android/HomeWidgetState.kt') (Join-Path $kotlin 'HomeWidgetState.kt') -Force
+Copy-Item (Join-Path $project 'native/android/HomeWidgetCoordinator.kt') (Join-Path $kotlin 'HomeWidgetCoordinator.kt') -Force
+Copy-Item (Join-Path $project 'native/android/HomeUi.kt') (Join-Path $kotlin 'HomeUi.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeRouteStore.kt') (Join-Path $kotlin 'NativeRouteStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserUrlPolicy.kt') (Join-Path $kotlin 'BrowserUrlPolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserHistoryStore.kt') (Join-Path $kotlin 'BrowserHistoryStore.kt') -Force
@@ -49,6 +64,13 @@ Copy-Item (Join-Path $project 'native/android/MediaRequestContext.kt') (Join-Pat
 Copy-Item (Join-Path $project 'native/android/MediaProbePolicy.kt') (Join-Path $kotlin 'MediaProbePolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaProbeVerifier.kt') (Join-Path $kotlin 'MediaProbeVerifier.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaPlayerActivity.kt') (Join-Path $kotlin 'MediaPlayerActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/PlaybackUiState.kt') (Join-Path $kotlin 'PlaybackUiState.kt') -Force
+Copy-Item (Join-Path $project 'native/android/PlaybackSessionOwner.kt') (Join-Path $kotlin 'PlaybackSessionOwner.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaPlaylistStore.kt') (Join-Path $kotlin 'MediaPlaylistStore.kt') -Force
+Copy-Item (Join-Path $project 'native/android/DownloadTaskProjection.kt') (Join-Path $kotlin 'DownloadTaskProjection.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaPlayerPanel.kt') (Join-Path $kotlin 'MediaPlayerPanel.kt') -Force
+Copy-Item (Join-Path $project 'native/android/PlayerModeController.kt') (Join-Path $kotlin 'PlayerModeController.kt') -Force
+Copy-Item (Join-Path $project 'native/android/PlayerPipActionReceiver.kt') (Join-Path $kotlin 'PlayerPipActionReceiver.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaPlaybackCache.kt') (Join-Path $kotlin 'MediaPlaybackCache.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaOfflineDownloads.kt') (Join-Path $kotlin 'MediaOfflineDownloads.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaRecentItems.kt') (Join-Path $kotlin 'MediaRecentItems.kt') -Force
@@ -72,10 +94,18 @@ Copy-Item (Join-Path $project 'native/android/BrowserSubscriptionsActivity.kt') 
 $testDir = Join-Path $android 'app/src/test/kotlin/dev/omniflow/omniflow'
 New-Item -ItemType Directory -Force -Path $testDir | Out-Null
 Copy-Item (Join-Path $project 'native/android/test/BrowserAbpRulesTest.kt') (Join-Path $testDir 'BrowserAbpRulesTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractTest.kt') (Join-Path $testDir 'WorkspaceContractTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractChecks.kt') (Join-Path $testDir 'WorkspaceContractChecks.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/SearchUiContractTest.kt') (Join-Path $testDir 'SearchUiContractTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/SearchUiContractChecks.kt') (Join-Path $testDir 'SearchUiContractChecks.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaSnifferTest.kt') (Join-Path $testDir 'MediaSnifferTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaRequestContextTest.kt') (Join-Path $testDir 'MediaRequestContextTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaProbePolicyTest.kt') (Join-Path $testDir 'MediaProbePolicyTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaPlaybackCacheTest.kt') (Join-Path $testDir 'MediaPlaybackCacheTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/HomeContractChecks.kt') (Join-Path $testDir 'HomeContractChecks.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/HomeContractTest.kt') (Join-Path $testDir 'HomeContractTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/PlaybackUiContractChecks.kt') (Join-Path $testDir 'PlaybackUiContractChecks.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/PlaybackUiContractTest.kt') (Join-Path $testDir 'PlaybackUiContractTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaOfflineDownloadsTest.kt') (Join-Path $testDir 'MediaOfflineDownloadsTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaDownloadPresentationTest.kt') (Join-Path $testDir 'MediaDownloadPresentationTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaOfflinePolicyTest.kt') (Join-Path $testDir 'MediaOfflinePolicyTest.kt') -Force
@@ -91,19 +121,7 @@ Copy-Item (Join-Path $project 'native/android/test/MediaSavedCandidateMatchTest.
 Copy-Item (Join-Path $project 'native/android/test/MediaPendingSaveGuardTest.kt') (Join-Path $testDir 'MediaPendingSaveGuardTest.kt') -Force
 $gradleFile = Join-Path $android 'app/build.gradle.kts'
 $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
-if (-not $gradleText.Contains('appAuthRedirectScheme') ) {
-  $appAuthGradle = @'
-android {
-    defaultConfig {
-        manifestPlaceholders["appAuthRedirectScheme"] = "dev.omniflow.auth"
-    }
-}
-'@
-  [System.IO.File]::AppendAllText($gradleFile,
-    [Environment]::NewLine + $appAuthGradle + [Environment]::NewLine,
-    [System.Text.UTF8Encoding]::new($false))
-  $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
-}
+# R00: retired mail OAuth is not added to new hosts.
 if (-not $gradleText.Contains('testImplementation("junit:junit:4.13.2")')) {
   Add-Content -Path $gradleFile -Encoding UTF8 -Value @'
 dependencies {
@@ -380,6 +398,32 @@ if ($bootPermission.Count -eq 0) {
 [xml]$hostManifest = $hostManifest.OuterXml
 [System.IO.File]::WriteAllText($manifest, $hostManifest.OuterXml, [System.Text.UTF8Encoding]::new($false))
 
+# R00: use the same fail-closed cleanup for fresh and previously generated hosts.
+$retirementScript = Join-Path $project 'scripts/retire_mail_host.py'
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  & python $retirementScript $android --apply
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+  & py -3 $retirementScript $android --apply
+} else {
+  throw 'R00 旧 Host 清理需要现有 Python 3；未修改 OAuth 配置。'
+}
+if ($LASTEXITCODE -ne 0) { throw 'R00 邮箱 Host 清理失败，请核对已知回调配置。' }
+# B04: optional HOME / Widget capability declaration; never a permission grant.
+$homeScript = Join-Path $project 'scripts/patch_home_host.py'
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  & python $homeScript $manifest --apply
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+  & py -3 $homeScript $manifest --apply
+} else { throw 'Home Host 配置需要既有 Python 3。' }
+if ($LASTEXITCODE -ne 0) { throw 'B04 HOME/Widget 声明检查失败，请核对 Manifest。' }
+# B03: identical, fail-closed private Player/PiP migration on fresh and legacy hosts.
+$playerScript = Join-Path $project 'scripts/patch_player_host.py'
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  & python $playerScript $manifest --apply
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+  & py -3 $playerScript $manifest --apply
+} else { throw '播放器 Host 配置需要既有 Python 3。' }
+if ($LASTEXITCODE -ne 0) { throw 'B03 私有播放器声明检查失败；请核对 Manifest。' }
 Push-Location $project
 try {
   & flutter pub get

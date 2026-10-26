@@ -1,78 +1,184 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'src/pages/router_settings_page.dart';
 import 'src/pages/info_cards_page.dart';
-import 'src/pages/mail_accounts_page.dart';
+import 'src/pages/retired_mail_page.dart';
+import 'src/services/legacy_mail_retirement.dart';
+import 'src/workspace/workspace_bridge.dart';
+import 'src/workspace/workspace_launch.dart';
+import 'src/design/omniflow_theme.dart';
+import 'src/services/search_ui_preferences.dart';
 
-// Kotlin Router is the only search UI; native Home never initializes Flutter.
-// This Flutter engine is started only for user-requested workspace screens.
-final GlobalKey<NavigatorState> _settingsNavigator = GlobalKey<NavigatorState>();
+// Kotlin Router remains the only search UI. Construct the Flutter host only
+// after an explicit workspace request. Retirement never runs on Router/Home.
 const MethodChannel _workspaceChannel = MethodChannel('dev.omniflow/router');
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  _workspaceChannel.setMethodCallHandler((call) async {
-    final navigator = _settingsNavigator.currentState;
-    if (call.method == 'openSettingsFromNative') {
-      // The cold-start root can be RSS or Mail. Do not assume that
-      // popping to the first route always returns to Settings.
-      navigator?.pushNamedAndRemoveUntil('/settings', (route) => false);
-    } else if (call.method == 'openInfoHubFromNative') {
-      navigator?.pushNamed('/info');
-    }
-    else if (call.method == 'openMailFromNative') {
-      navigator?.pushNamed('/mail');
-    }
+  final bridge = WorkspaceBridge(_workspaceChannel);
+  final destination = await bridge.bootstrap();
+  runApp(OmniFlowApp(initialDestination: destination, workspaceBridge: bridge));
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(LegacyMailRetirement.instance.run());
   });
-  String? destination;
-  try {
-    destination = await _workspaceChannel.invokeMethod<String>(
-      'getWorkspaceDestination',
-    );
-  } catch (_) {
-    // Normal settings is the safe fallback if the Android host is older.
-  }
-  runApp(OmniFlowApp(initialInfoHub: destination == 'info_hub',
-      initialMail: destination == 'mail'));
 }
 
-class OmniFlowApp extends StatelessWidget {
-  const OmniFlowApp({super.key, this.initialInfoHub = false, this.initialMail = false});
+class OmniFlowApp extends StatefulWidget {
+  const OmniFlowApp({
+    super.key,
+    this.initialInfoHub = false,
+    this.initialRetiredMail = false,
+    this.initialSearchConfig = false,
+    this.initialDestination,
+    this.workspaceBridge,
+  });
+  // Retained local test/embedding constructors, not extra search UI instances.
   final bool initialInfoHub;
-  final bool initialMail;
+  final bool initialRetiredMail;
+  final bool initialSearchConfig;
+  final WorkspaceDestination? initialDestination;
+  final WorkspaceBridge? workspaceBridge;
+
+  @override
+  State<OmniFlowApp> createState() => _OmniFlowAppState();
+}
+
+class _OmniFlowAppState extends State<OmniFlowApp>
+    with WidgetsBindingObserver {
+  final _navigator = GlobalKey<NavigatorState>();
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    SearchAppearance.instance.addListener(_onAppearanceChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_loadAppearance());
+      unawaited(widget.workspaceBridge?.attach(
+        navigate: _navigate,
+        onFailure: _navigationFailure,
+      ));
+    });
+  }
+
+  void _onAppearanceChanged() { if (mounted) setState(() {}); }
+
+  Future<void> _loadAppearance() async {
+    try { await SearchAppearance.instance.load(); }
+    catch (_) { /* Read-only failure: keep current theme; configuration offers retry. */ }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(widget.workspaceBridge?.retry());
+      unawaited(_loadAppearance());
+    }
+  }
+
+  void _navigationFailure() {
+    if (!mounted) return;
+    _messenger.currentState?.showSnackBar(SnackBar(
+      content: const Text('工作区跳转未完成；可重试，原有配置未修改。'),
+      action: SnackBarAction(label: '重试', onPressed: () {
+        unawaited(widget.workspaceBridge?.retry());
+      }),
+    ));
+  }
+
+  Future<bool> _navigate(WorkspaceDestination destination) {
+    final done = Completer<bool>();
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      final navigator = _navigator.currentState;
+      if (!mounted || navigator == null) {
+        done.complete(false);
+        return;
+      }
+      // Replace the workspace root instead of leaving hidden Settings/RSS pages.
+      // Do not await pushNamedAndRemoveUntil: its Future ends when a route pops.
+      try {
+        navigator.pushNamedAndRemoveUntil<void>(destination.route, (route) => false);
+        binding.addPostFrameCallback((_) => done.complete(mounted));
+        binding.scheduleFrame();
+      } catch (_) {
+        done.complete(false);
+      }
+    });
+    binding.scheduleFrame();
+    return done.future;
+  }
+
+  @override
+  void dispose() {
+    SearchAppearance.instance.removeListener(_onAppearanceChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    widget.workspaceBridge?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final destination = widget.initialDestination ??
+        (widget.initialRetiredMail ? WorkspaceDestination.retiredMail :
+         widget.initialSearchConfig ? WorkspaceDestination.searchConfig :
+         widget.initialInfoHub ? WorkspaceDestination.infoHub :
+         WorkspaceDestination.settings);
     return MaterialApp(
       title: 'OmniFlow 设置',
-      navigatorKey: _settingsNavigator,
+      navigatorKey: _navigator,
+      scaffoldMessengerKey: _messenger,
       debugShowCheckedModeBanner: false,
-      // Override any platform route; the explicitly chosen workspace is home.
       initialRoute: '/',
-      theme: ThemeData(
-        colorSchemeSeed: const Color(0xFF186A65),
-        useMaterial3: true,
-      ),
-      darkTheme: ThemeData(
-        colorSchemeSeed: const Color(0xFF186A65),
-        brightness: Brightness.dark,
-        useMaterial3: true,
-      ),
-      // MaterialApp's default initial-route expansion for '/info' creates
-      // both '/' (Settings) and '/info' (RSS) on cold start. Start only the
-      // explicitly requested workspace to avoid mounting unused pages and
-      // running their async initialization beneath RSS.
-      home: initialMail
-          ? const MailAccountsPage()
-          : initialInfoHub
-              ? const InfoCardsPage()
-              : const RouterSettingsPage(),
+      theme: OmniFlowTheme.build(Brightness.light),
+      darkTheme: OmniFlowTheme.build(Brightness.dark),
+      themeMode: SearchAppearance.instance.value.theme.mode,
+      // Only the requested root is built. No default named-route expansion.
+      home: switch (destination) {
+        WorkspaceDestination.settings => const RouterSettingsPage(),
+        WorkspaceDestination.searchConfig => const RouterSettingsPage(searchOnly: true),
+        WorkspaceDestination.infoHub => const InfoCardsPage(),
+        WorkspaceDestination.retiredMail => const RetiredMailPage(),
+        WorkspaceDestination.unsupported => const _UnsupportedWorkspacePage(),
+      },
       routes: {
         '/settings': (_) => const RouterSettingsPage(),
+        '/search-config': (_) => const RouterSettingsPage(searchOnly: true),
         '/info': (_) => const InfoCardsPage(),
-        '/mail': (_) => const MailAccountsPage(),
+        '/mail': (_) => const RetiredMailPage(),
+        '/unsupported': (_) => const _UnsupportedWorkspacePage(),
       },
     );
   }
+}
+
+class _UnsupportedWorkspacePage extends StatelessWidget {
+  const _UnsupportedWorkspacePage();
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('入口不可用')),
+    body: Center(child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('当前版本无法打开此工作区。没有自动改用其他应用或修改配置。'),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pushNamedAndRemoveUntil(
+            '/settings', (route) => false,
+          ),
+          child: const Text('打开设置'),
+        ),
+        TextButton(
+          onPressed: () => SystemNavigator.pop(),
+          child: const Text('返回'),
+        ),
+      ]),
+    )),
+  );
 }

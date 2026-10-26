@@ -1,0 +1,60 @@
+{
+  "tokenizer_version": 1,
+  "vectors": [
+    {
+      "text": "中文",
+      "index": "c4e2d c6587 b4e2dz6587",
+      "query": "\"b4e2dz6587\""
+    },
+    {
+      "text": "中国人",
+      "index": "c4e2d c56fd b4e2dz56fd c4eba b56fdz4eba",
+      "query": "\"b4e2dz56fd\" AND \"b56fdz4eba\""
+    },
+    {
+      "text": "国人和中国",
+      "index": "c56fd c4eba b56fdz4eba c548c b4ebaz548c c4e2d b548cz4e2d b4e2dz56fd",
+      "query": "\"b56fdz4eba\" AND \"b4ebaz548c\" AND \"b548cz4e2d\" AND \"b4e2dz56fd\""
+    },
+    {
+      "text": "Flutter Android",
+      "index": "w666c7574746572 w616e64726f6964",
+      "query": "\"w666c7574746572\" AND \"w616e64726f6964\""
+    },
+    {
+      "text": "ＡＰＩ１２３",
+      "index": "w617069313233",
+      "query": "\"w617069313233\""
+    },
+    {
+      "text": "中，文",
+      "index": "c4e2d c6587",
+      "query": "\"c4e2d\" AND \"c6587\""
+    },
+    {
+      "text": "𠀀研究",
+      "index": "c20000 c7814 b20000z7814 c7a76 b7814z7a76",
+      "query": "\"b20000z7814\" AND \"b7814z7a76\""
+    },
+    {
+      "text": "café",
+      "index": "w636166c3a9",
+      "query": "\"w636166c3a9\""
+    },
+    {
+      "text": "内容 ' OR 1",
+      "index": "c5185 c5bb9 b5185z5bb9 w6f72 w31",
+      "query": "\"b5185z5bb9\" AND \"w6f72\" AND \"w31\""
+    },
+    {
+      "text": "保留原文\n第二行",
+      "index": "c4fdd c7559 b4fddz7559 c539f b7559z539f c6587 b539fz6587 c7b2c c4e8c b7b2cz4e8c c884c b4e8cz884c",
+      "query": "\"b4fddz7559\" AND \"b7559z539f\" AND \"b539fz6587\" AND \"b7b2cz4e8c\" AND \"b4e8cz884c\""
+    },
+    {
+      "text": "中文 Flutter",
+      "index": "c4e2d c6587 b4e2dz6587 w666c7574746572",
+      "query": "\"b4e2dz6587\" AND \"w666c7574746572\""
+    }
+  ]
+}

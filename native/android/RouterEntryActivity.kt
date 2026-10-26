@@ -25,6 +25,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -65,6 +66,14 @@ class RouterEntryActivity : Activity() {
     private var wantsLaunchKeyboard = false
     private var launchKeyboardRequested = false
     private var readyReported = false
+    private var openingSearchConfiguration = false
+    private lateinit var floatingPanel: FloatingSearchPanel
+    private var searchUi = OmniUiPreferences.peek()
+    private var defaultSelectionLoaded = false
+    private var sourceAppIcons = emptyMap<String, android.graphics.drawable.Drawable.ConstantState>()
+    private data class RuleUiLoad(val previousId: String?, val rules: List<NativeRouteStore.Rule>,
+        val preferences: SearchUiPreferences,
+        val icons: Map<String, android.graphics.drawable.Drawable.ConstantState>)
     private val createdAtMs = SystemClock.elapsedRealtime()
     private val startupEvents = mutableListOf<Pair<String, Long>>()
 
@@ -117,7 +126,8 @@ class RouterEntryActivity : Activity() {
         )
         stage("on_create")
         // No SharedPreferences disk read on the first UI frame.
-        selectedId = processSelectedId
+        // Each fresh Router entry starts from its configured default; never last temporary source.
+        selectedId = null
         // Reuse last validated snapshot immediately in a warm process.
         NativeRouteStore.peekCached()?.let { loaded.addAll(it) }
         render()
@@ -140,12 +150,16 @@ class RouterEntryActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        selectedId = null
+        defaultSelectionLoaded = false
         receiveIntent(intent)
         if (firstDrawSeen && !isLoading) reloadRules()
     }
 
     override fun onResume() {
         super.onResume()
+        if (openingSearchConfiguration) { defaultSelectionLoaded = false; selectedId = null }
+        openingSearchConfiguration = false
         if (!isLoading) reloadRules()
     }
 
@@ -192,19 +206,36 @@ class RouterEntryActivity : Activity() {
         Thread({
             val outcome = runCatching {
                 val storedSelection = uiPrefs.getString("selected_rule", null)
-                Pair(storedSelection, NativeRouteStore.loadCached(applicationContext))
+                val rules = NativeRouteStore.loadCached(applicationContext)
+                val preferences = OmniUiPreferences.read(applicationContext)
+                // Resolve only configured package icons, off the first-frame/UI thread.
+                val icons = rules.mapNotNull { rule ->
+                    val pkg = rule.packageName ?: return@mapNotNull null
+                    val kind = preferences.sourceIcons[rule.id] ?: "app"
+                    if (kind != "app") return@mapNotNull null
+                    runCatching { packageManager.getApplicationIcon(pkg).constantState }
+                        .getOrNull()?.let { rule.id to it }
+                }.toMap()
+                RuleUiLoad(storedSelection, rules, preferences, icons)
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 refreshRunning = false
                 isLoading = false
-                outcome.onSuccess { (storedSelection, rules) ->
-                    if (selectedId == null) selectedId = storedSelection
+                outcome.onSuccess { (storedSelection, rules, preferences, icons) ->
+                    sourceAppIcons = icons
+                    searchUi = preferences
+                    floatingPanel.setPalette(OmniPalette.current(this, searchUi.theme))
+                    if (!defaultSelectionLoaded) {
+                        selectedId = SearchSelectionPolicy.initial(preferences.defaultRuleId, storedSelection, rules.map { it.id })
+                        defaultSelectionLoaded = true
+                    }
                     loaded.clear()
                     loaded.addAll(rules)
-                    if (loaded.none { it.id == selectedId }) selectedId = loaded.firstOrNull()?.id
+                    // A removed configured source stays visibly unavailable; do not silently reroute.
                     processSelectedId = selectedId
                     paintShortcuts()
+                    if (query.text.isNotBlank()) searchLocalOnInput(query.text.toString())
                     val pending = launchRequested
                     launchRequested = null
                     val typed = pendingSubmission
@@ -216,10 +247,14 @@ class RouterEntryActivity : Activity() {
                         // A user submission takes precedence over an incoming VIEW intent.
                         query.setText(typed)
                         query.setSelection(typed.length)
-                        val chosen = loaded.firstOrNull { it.id == requestedRule } ?: selectedRule()
-                        chosen?.let { execute(it, honorAlias = requestedRule == null) }
+                        val chosen = if (requestedRule != null) loaded.firstOrNull { it.id == requestedRule }
+                            else selectedRule()
+                        if (chosen != null) execute(chosen, honorAlias = requestedRule == null)
+                        else showError("原请求的来源不可用；没有自动切换目标。")
                     } else if (pending != null && loaded.isNotEmpty()) {
-                        selectedRule()?.let { execute(it, honorAlias = false) }
+                        val chosen = selectedRule()
+                        if (chosen != null) execute(chosen, honorAlias = false)
+                        else showError("默认来源不可用；没有自动切换目标。")
                     } else if ((typed != null || pending != null) && loaded.isEmpty()) {
                         showError("没有已启用的路由规则，请在设置中先启用一个搜索来源。")
                     }
@@ -266,10 +301,7 @@ class RouterEntryActivity : Activity() {
         val generation = localSearchGeneration
         localSearchTask?.let { localSearchHandler?.removeCallbacks(it) }
         if (!NativeLocalSearch.shouldSearchLocal(text)) {
-            if (this::localPanel.isInitialized) {
-                localPanel.visibility = View.GONE
-                localResults.removeAllViews()
-            }
+            if (this::floatingPanel.isInitialized) showSearchLanding(text)
             return
         }
         ensureLocalPanel()
@@ -277,8 +309,8 @@ class RouterEntryActivity : Activity() {
             localSearchHandler = it
         }
         localPanel.visibility = View.VISIBLE
-        localResults.removeAllViews()
-        localResults.addView(textButton("正在搜索本机…") {})
+        floatingPanel.clearResults()
+        floatingPanel.message("正在搜索本机…")
         val cancellation = android.os.CancellationSignal()
         localSearchCancellation = cancellation
         val task = Runnable {
@@ -288,7 +320,7 @@ class RouterEntryActivity : Activity() {
             }.also { localSearchExecutor = it }
             executor.execute {
                 val outcome = runCatching {
-                    NativeLocalSearch.search(applicationContext, text, cancellation)
+                    NativeLocalSearch.search(applicationContext, text, cancellation, searchUi.scopes)
                 }
                 runOnUiThread {
                     if (isFinishing || isDestroyed || generation != localSearchGeneration) {
@@ -298,9 +330,7 @@ class RouterEntryActivity : Activity() {
                     outcome.onSuccess { result ->
                         showLocalResults(result)
                     }.onFailure { error ->
-                        localResults.addView(textButton(
-                            "本机搜索失败：" + (error.message ?: "未知错误")
-                        ) {})
+                        floatingPanel.message("本机搜索未完成；请检查权限或重试。")
                     }
                 }
             }
@@ -310,41 +340,86 @@ class RouterEntryActivity : Activity() {
     }
 
     private fun showLocalResults(result: NativeLocalSearch.Result) {
-        if (result.items.isEmpty()) {
-            localResults.addView(textButton("未找到本机结果，可使用下方搜索来源") {})
-        }
-        result.items.forEach { item ->
-            val itemRow = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(14), dp(11), dp(14), dp(11))
-            }
-            itemRow.addView(TextView(this).apply {
-                text = item.title
-                textSize = 16f
-                setTextColor(Color.rgb(22, 45, 49))
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
+        floatingPanel.clearResults()
+        val visible = result.items.filter { searchUi.scopes.allows(it.kind) }
+        visible.forEach { item ->
+            localResults.addView(floatingPanel.card(item.title, item.subtitle, item.kind) {
+                if (!searchUi.scopes.allows(item.kind)) return@card
+                try { NativeLocalSearch.open(this, item); finish() }
+                catch (_: Exception) { showError("无法打开此结果；没有改用其他目标。") }
             })
-            itemRow.addView(TextView(this).apply {
-                text = item.subtitle
-                textSize = 12f
-                setTextColor(Color.DKGRAY)
-            })
-            itemRow.setOnClickListener {
-                try {
-                    NativeLocalSearch.open(this, item)
-                    finish()
-                } catch (error: Exception) {
-                    showError("无法打开本机结果：" + (error.message ?: "未知错误"))
-                }
-            }
-            localResults.addView(itemRow)
         }
-        if (!result.contactsGranted || !result.calendarGranted) {
-            localResults.addView(textButton("授权联系人或日历搜索 · 设置") {
+        if (visible.isEmpty()) floatingPanel.message("没有找到本机结果，可使用下方来源继续搜索。")
+        addWebSearchCard()
+        if (searchUi.scopes.contacts && !result.contactsGranted ||
+            searchUi.scopes.calendar && !result.calendarGranted) {
+            localResults.addView(floatingPanel.card("搜索范围与权限", "联系人、日程仅在授权后查询", "settings") {
                 openFlutterHost()
             })
         }
+    }
+
+    private fun addWebSearchCard() {
+        if (query.text.isBlank()) return
+        val selected = selectedRule()
+        localResults.addView(floatingPanel.card(
+            selected?.let { "使用 ${it.name} 搜索" } ?: "默认来源不可用",
+            query.text.toString(), "search") {
+            if (selected == null) openSearchConfiguration() else execute(selected, honorAlias = true)
+        })
+    }
+
+    private fun showSearchLanding(text: String = query.text.toString()) {
+        floatingPanel.clearResults()
+        if (text.isNotBlank()) { addWebSearchCard(); return }
+        val shortcuts = if (searchUi.scopes.apps) loaded.filter { it.actionType == "activity" } else emptyList()
+        if (shortcuts.isEmpty()) floatingPanel.message("输入姓名、应用或日程标题；应用快捷入口可在搜索设置中添加。")
+        shortcuts.forEach { rule ->
+            localResults.addView(floatingPanel.card(rule.name, rule.packageName.orEmpty(), "app") {
+                execute(rule, honorAlias = false)
+            })
+        }
+    }
+
+    private fun showSourcePicker() {
+        if (isLoading) { showError("来源仍在读取，请稍后重试。"); return }
+        if (loaded.isEmpty()) { openSearchConfiguration(); return }
+        val palette = OmniPalette.current(this, searchUi.theme)
+        val dialog = android.app.Dialog(this)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(18), dp(18), dp(24))
+            background = OmniNativeUi.background(this@RouterEntryActivity, palette.panel, 24)
+            addView(OmniNativeUi.label(this@RouterEntryActivity, "这次使用哪个来源", 18f, palette.text))
+        }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        loaded.forEach { rule ->
+            list.addView(floatingPanel.card(rule.name,
+                if (rule.id == selectedId) "当前来源" else rule.packageName ?: "按现有规则打开", rule.iconKey) {
+                selectedId = rule.id
+                paintShortcuts()
+                if (query.text.isBlank()) showSearchLanding() else searchLocalOnInput(query.text.toString())
+                dialog.dismiss()
+            })
+        }
+        body.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        body.addView(textButton("搜索设置") { dialog.dismiss(); openSearchConfiguration() })
+        body.addView(textButton("返回搜索") { dialog.dismiss() })
+        dialog.setContentView(body)
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setGravity(Gravity.BOTTOM)
+            setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * .65f).toInt())
+        }
+        dialog.show()
+    }
+
+    private fun showAiAvailability() {
+        // Do not ship a simulated success as a native AI implementation.
+        AlertDialog.Builder(this).setTitle("AI 搜索与指令")
+            .setMessage("AI 服务及指令执行后端尚未接入此候选。当前输入未发送到网络，也未执行设备操作。")
+            .setPositiveButton("返回搜索", null).show()
     }
 
     private fun dp(value: Int): Int = (resources.displayMetrics.density * value + 0.5f).toInt()
@@ -366,16 +441,14 @@ class RouterEntryActivity : Activity() {
         }
 
     private fun render() {
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
+        floatingPanel = FloatingSearchPanel(this, { finish() }, { showSourcePicker() },
+            { openSearchConfiguration() }, { showAiAvailability() })
+        val root = floatingPanel
         routerRoot = root
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = glass()
-            setPadding(dp(10), dp(4), dp(4), dp(4))
-            elevation = dp(6).toFloat()
-        }
-        query = EditText(this).apply {
+        shortcuts = floatingPanel.sources
+        localPanel = floatingPanel.resultScroll
+        localResults = floatingPanel.results
+        query = floatingPanel.input.apply {
             hint = "搜索或输入网址"
             setHintTextColor(Color.DKGRAY)
             setTextColor(Color.rgb(22, 45, 49))
@@ -401,46 +474,19 @@ class RouterEntryActivity : Activity() {
                         pendingSubmission = query.text.toString()
                         pendingRuleId = null
                     } else {
-                        selectedRule()?.let { execute(it, honorAlias = true) }
+                        val chosen = selectedRule()
+                        if (chosen != null) execute(chosen, honorAlias = true)
+                        else showError("默认搜索来源不可用，请手动选择来源；没有自动切换目标。")
                     }
                     true
                 } else false
             }
         }
-        top.addView(query, LinearLayout.LayoutParams(0, dp(54), 1f))
-        top.addView(textButton("设置") { openFlutterHost() }.apply {
-            setOnLongClickListener {
-                showStartupReport()
-                true
-            }
-        })
-        root.addView(top, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP
-        ).apply { setMargins(dp(12), dp(10), dp(12), 0) })
-
-        val bottom = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = glass()
-            elevation = dp(6).toFloat()
-        }
-        val scroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            isFillViewport = true
-        }
-        shortcuts = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(7), dp(4), dp(7), dp(4))
-        }
-        scroll.addView(shortcuts)
-        bottom.addView(scroll, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(68)
-        ))
-        root.addView(bottom, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM
-        ).apply { setMargins(dp(12), 0, dp(12), dp(6)) })
+        // FloatingSearchPanel owns the visual tree. Real IME resizes this Activity;
+        // never embed the prototype keyboard or hard-code a 254px inset.
+        query.hint = "搜索内容或输入指令"
+        query.textSize = 15f
+        floatingPanel.setPalette(OmniPalette.current(this, searchUi.theme))
         // Register after setContentView: the attached ViewTreeObserver is the
         // one that receives the real window traversal.
         setContentView(root)
@@ -478,25 +524,26 @@ class RouterEntryActivity : Activity() {
     }
 
     private fun selectedRule(): NativeRouteStore.Rule? =
-        loaded.firstOrNull { it.id == selectedId } ?: loaded.firstOrNull()
+        loaded.firstOrNull { it.id == selectedId }
 
     private fun paintShortcuts() {
         shortcuts.removeAllViews()
-        if (loaded.isEmpty()) {
-            shortcuts.addView(textButton(if (isLoading) "正在读取规则…" else "无可用规则 · 进入设置") {
-                openFlutterHost()
-            })
-            return
-        }
         loaded.forEach { rule ->
-            val item = textButton(rule.name) { execute(rule, honorAlias = false) }
-            if (rule.id == selectedId) {
-                item.setTextColor(Color.rgb(0, 98, 102))
-                item.setTypeface(null, android.graphics.Typeface.BOLD)
-            }
-            item.setOnLongClickListener { openFlutterHost(); true }
-            shortcuts.addView(item)
+            val glyph = searchUi.sourceIcons[rule.id]?.takeUnless { it == "app" } ?: rule.iconKey
+            shortcuts.addView(floatingPanel.sourceTile(rule.name, glyph, rule.id == selectedId,
+                appIcon = sourceAppIcons[rule.id]?.newDrawable(resources)?.mutate(),
+                onTap = {
+                    selectedId = rule.id
+                    paintShortcuts()
+                    if (query.text.isNotBlank()) execute(rule, honorAlias = false)
+                }, onLongPress = { openSearchConfiguration() }))
         }
+        floatingPanel.finishSources { showStartupReport() }
+        val selected = selectedRule()
+        floatingPanel.selected(selected?.name ?: if (isLoading) "读取中" else "来源不可用",
+            selected?.let { searchUi.sourceIcons[it.id]?.takeUnless { icon -> icon == "app" } ?: it.iconKey } ?: "globe",
+            selected?.let { sourceAppIcons[it.id]?.newDrawable(resources)?.mutate() })
+        if (query.text.isBlank()) showSearchLanding()
     }
 
     private fun execute(chosen: NativeRouteStore.Rule, honorAlias: Boolean) {
@@ -514,7 +561,7 @@ class RouterEntryActivity : Activity() {
                 if (aliasRule != null) {
                     selectedId = aliasRule.id
                     processSelectedId = selectedId
-                    uiPrefs.edit().putString("selected_rule", selectedId).apply()
+                    // Temporary alias selection only; persisted default stays unchanged.
                     query.text.clear()
                     paintShortcuts()
                     return
@@ -524,51 +571,11 @@ class RouterEntryActivity : Activity() {
             if (honorAlias && route.rule.id != selectedId) {
                 selectedId = route.rule.id
                 processSelectedId = selectedId
-                    uiPrefs.edit().putString("selected_rule", selectedId).apply()
+                // Temporary source for this entry only.
                 paintShortcuts()
             }
-            val rule = route.rule
-            when {
-                rule.mode == "internalBrowser" -> {
-                    if (rule.actionType != "url") {
-                        throw IllegalArgumentException("内置浏览器仅支持 URL 规则")
-                    }
-                    openNativeBrowser(route.url)
-                }
-                rule.actionType == "activity" -> {
-                    val pkg = rule.packageName ?: throw IllegalArgumentException("缺少应用包名")
-                    val cls = rule.targetClass ?: throw IllegalArgumentException("缺少 Activity 类名")
-                    startActivity(Intent(Intent.ACTION_MAIN).setClassName(pkg, cls)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    finish()
-                }
-                else -> {
-                    val uri = Uri.parse(route.url)
-                    val target = Intent(Intent.ACTION_VIEW, uri).apply {
-                        // Never attach a third-party App to the excluded router task.
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        if (rule.mode == "specifiedApp") {
-                            if (rule.targetClass.isNullOrBlank()) {
-                                setPackage(rule.packageName)
-                            } else {
-                                setClassName(rule.packageName!!, rule.targetClass)
-                            }
-                        }
-                    }
-                    if (rule.mode == "system" &&
-                        (uri.scheme == "http" || uri.scheme == "https")) {
-                        // Prevent an infinite loop if OmniFlow is the default browser.
-                        val resolved = packageManager.resolveActivity(
-                            target, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
-                        if (resolved?.activityInfo?.packageName == packageName) {
-                            throw IllegalArgumentException(
-                                "OmniFlow 是当前默认浏览器，系统默认路由会形成循环；请指定目标 App")
-                        }
-                    }
-                    startActivity(target)
-                    finish()
-                }
-            }
+            NativeRouteDispatch.execute(this, route, ::openNativeBrowser)
+            finish()
         } catch (error: ActivityNotFoundException) {
             showError("指定应用不存在或无法处理此链接；不会自动切换应用。")
         } catch (error: SecurityException) {
@@ -593,6 +600,27 @@ class RouterEntryActivity : Activity() {
         }
         startActivity(target)
         finish()
+    }
+
+    private fun openSearchConfiguration() {
+        if (openingSearchConfiguration || isFinishing || isDestroyed) return
+        openingSearchConfiguration = true
+        // Configuration is an explicit change of intent. Do not dispatch a
+        // queued VIEW/submission later while another workspace is in front.
+        launchRequested = null
+        pendingSubmission = null
+        pendingRuleId = null
+        val target = Intent(this, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_DESTINATION, WorkspaceDestination.SEARCH_CONFIG.wireValue)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        try {
+            startActivity(target)
+            // No finish(): system Back must return to the same input/cursor.
+        } catch (error: Exception) {
+            openingSearchConfiguration = false
+            showError("无法打开搜索配置：" + error.message)
+        }
     }
 
     private fun openFlutterHost() {

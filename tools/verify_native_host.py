@@ -82,7 +82,11 @@ flutter_main = (root / "lib/main.dart").read_text(encoding="utf-8")
 assert "router_settings_page.dart" in flutter_main
 assert "const RouterSettingsPage()" in flutter_main
 assert "home_page.dart" not in flutter_main and "HomePage(" not in flutter_main
-assert 'openSettingsFromNative' in flutter_main
+workspace_bridge = (root / "lib/src/workspace/workspace_bridge.dart").read_text(encoding="utf-8")
+assert 'openSettingsFromNative' in workspace_bridge
+assert 'openSearchConfigFromNative' in workspace_bridge
+assert 'WorkspaceBridge(_workspaceChannel)' in flutter_main
+assert "initialRoute: '/'" in flutter_main
 assert not (root / "lib/src/pages/home_page.dart").exists(), (
     "Old Flutter Router UI must not be packaged after migration")
 hub = (root / "lib/src/pages/router_settings_page.dart").read_text(encoding="utf-8")
@@ -124,7 +128,11 @@ assert '"setRouterAutoKeyboard"' in main_activity
 assert 'wantsLaunchKeyboard = uiPrefs.getBoolean' in src
 assert "EditorInfo.IME_ACTION_SEARCH" in src
 assert "setOnEditorActionListener" in src
-assert 'selectedRule()?.let { execute(it, honorAlias = true) }' in src
+assert 'if (chosen != null) execute(chosen, honorAlias = true)' in src
+assert '默认搜索来源不可用' in src
+assert 'SearchSelectionPolicy.initial' in src
+assert 'FloatingSearchPanel' in src
+assert 'NativeRouteDispatch.execute(this, route, ::openNativeBrowser)' in src
 manager = (root / "lib/src/pages/rule_manager_page.dart").read_text(encoding="utf-8")
 assert "SearchEvoImportPage(" not in manager
 assert "_importSearchEvo" not in manager

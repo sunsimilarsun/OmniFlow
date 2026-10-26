@@ -65,13 +65,6 @@ class AndroidRouter {
       'updated': updated.millisecondsSinceEpoch,
     });
   }
-  Future<void> updateHomeMail(String provider, int unread, DateTime updated) async {
-    await _channel.invokeMethod<void>('updateHomeMail', {
-      'provider': provider,
-      'unread': unread,
-      'updated': updated.millisecondsSinceEpoch,
-    });
-  }
 
   Future<void> openNativeBrowser() async {
     await _channel.invokeMethod<void>('openNativeBrowser');

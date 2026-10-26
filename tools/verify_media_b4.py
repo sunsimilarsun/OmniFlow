@@ -11,12 +11,16 @@ assert "CacheDataSource" not in router
 
 player = (native / "MediaPlayerActivity.kt").read_text(encoding="utf-8")
 cache = (native / "MediaPlaybackCache.kt").read_text(encoding="utf-8")
-assert "Thread({" in player and "MediaPlaybackCache.mediaSourceFactory(applicationContext, safeHeaders)" in player
-assert "runOnUiThread" in player and "isFinishing || isDestroyed" in player
-assert "setMediaSourceFactory(source.getOrThrow())" in player
-assert "playback.playWhenReady = isVisible && resumeOnStart" in player
-assert "val caching = source.isSuccess" in player
-assert "onStop()" in player and "player?.release()" in player
+owner = (native / "PlaybackSessionOwner.kt").read_text(encoding="utf-8")
+policy = (native / "PlaybackUiState.kt").read_text(encoding="utf-8")
+assert "worker.execute" in owner and "MediaPlaybackCache.mediaSourceFactory(app, item.headers())" in owner
+assert "main.post" in owner and "generation.accepts(ticket)" in owner
+assert "player.setMediaSource(factory.createMediaSource(media)" in owner
+assert "lifecycle.mayPlay && !preparing && failure.isEmpty()" in owner
+assert "else if (cacheOnly)" in owner and "未回退网络" in owner
+assert "!closed && (visible || inPip) && wantsPlay" in policy
+assert "override fun onStop()" in player and "owner.setVisible(false)" in player
+assert "player.release()" in owner and "owner.close()" in player
 assert "128L * 1024 * 1024" in cache
 assert "LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES)" in cache
 assert "CacheDataSource.Factory()" in cache
