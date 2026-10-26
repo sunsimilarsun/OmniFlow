@@ -62,7 +62,7 @@ class SourceRefreshController {
       final values = await preview(source);
       outcome = InfoSourceSnapshot(
         sourceId: source.id, fetchedAt: DateTime.now(),
-        values: values,
+        sourceVersion: source.version, values: values,
       );
     } catch (error) {
       final prior = (await repository.loadSnapshots())[source.id];
