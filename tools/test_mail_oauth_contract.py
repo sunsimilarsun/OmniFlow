@@ -1,4 +1,4 @@
-"""SDK-independent guards for read-only mail OAuth. Not a device login test."""
+"""SDK-independent guards for Gmail/Outlook read and explicit send OAuth. Not a device login test."""
 from pathlib import Path
 import unittest
 
@@ -13,10 +13,11 @@ class MailOAuthContractTest(unittest.TestCase):
         self.assertIn("OMNIFLOW_GOOGLE_WEB_CLIENT_ID", service)
         self.assertIn("serverClientId: googleMailServerClientId", service)
         self.assertIn("GoogleSignIn.instance.attemptLightweightAuthentication()", service)
-        self.assertIn("authorizationForScopes([gmailReadScope])", service)
+        self.assertIn("authorizationForScopes([scope])", service)
         self.assertIn("GoogleSignIn.instance.authenticate()", service)
         self.assertIn("gmail.metadata", service)
-        self.assertNotIn("gmail.send", service)
+        self.assertIn("gmail.send", service)
+        self.assertIn("authorizeScopes([gmailSendScope])", service)
 
     def test_no_removed_external_email_bridge(self):
         page = source("lib/src/pages/mail_accounts_page.dart")
@@ -31,6 +32,8 @@ class MailOAuthContractTest(unittest.TestCase):
         self.assertIn("authorizeAndExchangeCode", service)
         self.assertIn("flutter_secure_storage", service)
         self.assertIn("Mail.ReadBasic", service)
+        self.assertIn("Mail.Send", service)
+        self.assertIn("enableSending ? outlookSendScopes : outlookScopes", service)
         self.assertNotIn("Mail.ReadWrite", service)
         for path in ("scripts/bootstrap.sh", "scripts/bootstrap.ps1"):
             self.assertIn('appAuthRedirectScheme', source(path))
@@ -42,6 +45,10 @@ class MailOAuthContractTest(unittest.TestCase):
         for status in (401, 403, 429):
             self.assertIn(f"response.statusCode == {status}", service)
         self.assertNotIn("format=full", service)
+        self.assertIn("successStatus: 200", service)
+        self.assertIn("successStatus: 202", service)
+        self.assertIn("final bytes = utf8.encode(jsonEncode(payload));", service)
+        self.assertIn("request.followRedirects = false", service)
         self.assertNotIn("print(token)", service)
         self.assertNotIn("debugPrint(token)", service)
 
