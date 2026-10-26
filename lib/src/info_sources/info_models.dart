@@ -57,6 +57,16 @@ class InfoMetric {
   );
 
   void validate() {
+    // Never copy obvious auth fields into a snapshot or connection preview.
+    // Credentials may only enter through CredentialStore.
+    final secretField = RegExp(
+      r'(token|secret|password|authorization|cookie|api[_-]?key|credential)',
+      caseSensitive: false,
+    );
+    if ([id, path, otherPath, itemTitlePath, itemUrlPath]
+        .any((value) => secretField.hasMatch(value))) {
+      throw const FormatException('认证字段不得作为展示指标');
+    }
     if (id.isEmpty || id.length > 90 || name.isEmpty || name.length > 80 ||
         path.length > 200 || otherPath.length > 200 ||
         itemTitlePath.length > 80 || itemUrlPath.length > 80 ||
