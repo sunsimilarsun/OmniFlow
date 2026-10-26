@@ -109,6 +109,7 @@ class BrowserActivity : Activity() {
     private lateinit var history: BrowserHistoryStore
     private lateinit var sitePreferences: BrowserSitePreferences
     private lateinit var userScripts: BrowserUserScriptStore
+    private var userScriptManagerDialog: AlertDialog? = null
     private lateinit var subscriptions: BrowserSubscriptionManager
     private var filterGeneration: Long = 0L
     private var mediaScanGeneration = 0
@@ -222,6 +223,8 @@ class BrowserActivity : Activity() {
         savedMediaWorker = null
         dismissReader()
         leaveFullscreen()
+        userScriptManagerDialog?.dismiss()
+        userScriptManagerDialog = null
         for (tab in tabs) {
             tab.browser?.let { browser ->
                 clearDocumentStart(tab)
@@ -1271,7 +1274,7 @@ class BrowserActivity : Activity() {
                     if (!stillCurrentDocument() || currentTab() !== tab) return@evaluateJavascript
                     val value = try { JSONTokener(raw).nextValue()?.toString() }
                         catch (_: Exception) { null }
-                    if (value == null || value.startsWith("error:")) {
+                    if (value == null || value == "null" || value.startsWith("error:")) {
                         showMessage("用户脚本「" + script.name.take(40) + "」执行失败：" +
                             (value?.removePrefix("error:") ?: "JavaScript 语法错误或执行未返回结果"))
                     }
@@ -1384,6 +1387,8 @@ class BrowserActivity : Activity() {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "*/*"
             }
+            userScriptManagerDialog?.dismiss()
+            userScriptManagerDialog = null
             startActivityForResult(choose, PICK_USER_SCRIPT)
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
         content.addView(actionRow)
@@ -1392,8 +1397,10 @@ class BrowserActivity : Activity() {
         content.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(340)))
         refresh()
-        AlertDialog.Builder(this).setTitle("用户脚本管理 · B08")
-            .setView(content).setPositiveButton("关闭", null).show()
+        userScriptManagerDialog = AlertDialog.Builder(this).setTitle("用户脚本管理 · B08")
+            .setView(content).setPositiveButton("关闭", null).show().also { dialog ->
+                dialog.setOnDismissListener { if (userScriptManagerDialog === dialog) userScriptManagerDialog = null }
+            }
     }
 
     private fun showUserScriptEditor(
@@ -1478,7 +1485,9 @@ class BrowserActivity : Activity() {
                 .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
                 .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
             val raw = decoder.decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString()
-            showUserScriptEditor(null, BrowserUserScriptRules.importSource(raw))
+            showUserScriptEditor(null, BrowserUserScriptRules.importSource(raw)) {
+                showUserScriptManager()
+            }
         } catch (error: Exception) {
             showMessage("导入失败：" + (error.message ?: "格式不受支持").take(120))
         }
