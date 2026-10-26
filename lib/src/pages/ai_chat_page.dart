@@ -65,6 +65,7 @@ class _AiChatPageState extends State<AiChatPage> {
     if (_ownsController) {
       _controller.dispose();
     } else {
+      _controller.cancelAll();
       unawaited(_controller.stop());
     }
     _composer.dispose();
@@ -73,7 +74,7 @@ class _AiChatPageState extends State<AiChatPage> {
   }
 
   Future<void> _openSettings() async {
-    if (!_controller.ready || _controller.sending) return;
+    if (!_controller.ready || _controller.sending || _controller.preparing) return;
     await showDialog<void>(
       context: context,
       builder: (_) => AiModelSettingsSheet(controller: _controller),
@@ -83,7 +84,7 @@ class _AiChatPageState extends State<AiChatPage> {
   void _send() {
     final text = _composer.text.trim();
     if (text.isEmpty || !_controller.ready ||
-        _controller.sending || _controller.testing) return;
+        _controller.sending || _controller.preparing || _controller.testing) return;
     if (!_controller.hasApiKey) {
       unawaited(_openSettings());
       return;
@@ -136,7 +137,7 @@ class _AiChatPageState extends State<AiChatPage> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: FilledButton.icon(
               key: const Key('ai-new-session'),
-              onPressed: !_controller.ready ? null : () {
+              onPressed: !_controller.ready || _controller.preparing ? null : () {
                 Navigator.pop(context);
                 unawaited(_controller.createConversation());
               },
@@ -375,7 +376,7 @@ class _AiChatPageState extends State<AiChatPage> {
               key: const Key('ai-send'),
               tooltip: '发送消息',
               onPressed: _composer.text.trim().isEmpty ||
-                  _controller.testing ? null : _send,
+                  _controller.testing || _controller.preparing ? null : _send,
               icon: const Icon(Icons.send),
             ),
         ]),
@@ -395,14 +396,14 @@ class _AiChatPageState extends State<AiChatPage> {
           actions: [
             IconButton(
               tooltip: '新建会话',
-              onPressed: !_controller.ready ? null :
+              onPressed: !_controller.ready || _controller.preparing ? null :
                   () => unawaited(_controller.createConversation()),
               icon: const Icon(Icons.add_comment_outlined),
             ),
             IconButton(
               key: const Key('ai-open-settings'),
               tooltip: '模型设置',
-              onPressed: !_controller.ready || _controller.sending
+              onPressed: !_controller.ready || _controller.sending || _controller.preparing
                   ? null : _openSettings,
               icon: const Icon(Icons.tune),
             ),

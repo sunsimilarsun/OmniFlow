@@ -34,6 +34,8 @@ class AiChatController extends ChangeNotifier {
   bool _loaded = false;
   bool _loading = false;
   bool _sending = false;
+  bool _preparing = false;
+  bool _cancelPending = false;
   bool _testing = false;
   bool _disposed = false;
   int _sequence = 0;
@@ -43,6 +45,7 @@ class AiChatController extends ChangeNotifier {
   bool get ready => _loaded;
   bool get loading => _loading;
   bool get sending => _sending;
+  bool get preparing => _preparing;
   bool get testing => _testing;
   bool get hasApiKey => _apiKey?.isNotEmpty == true;
   bool get usesSecureStore => _credentialStore != null;
@@ -109,6 +112,11 @@ class AiChatController extends ChangeNotifier {
       (++_sequence).toString();
 
   Future<void> createConversation() async {
+    if (_preparing) return;
+    await _createConversation();
+  }
+
+  Future<void> _createConversation() async {
     if (!_loaded || _disposed) return;
     await stop();
     if (_data.conversations.length >= 80) {
@@ -130,7 +138,7 @@ class AiChatController extends ChangeNotifier {
   }
 
   Future<void> selectConversation(String id) async {
-    if (!_loaded || _disposed ||
+    if (!_loaded || _disposed || _preparing ||
         !_data.conversations.any((c) => c.id == id)) return;
     await stop();
     _data = _data.copyWith(activeConversationId: id);
@@ -140,7 +148,7 @@ class AiChatController extends ChangeNotifier {
   }
 
   Future<void> deleteConversation(String id) async {
-    if (!_loaded || _disposed) return;
+    if (!_loaded || _disposed || _preparing) return;
     if (_data.activeConversationId == id) await stop();
     final next = _data.conversations
         .where((c) => c.id != id).toList(growable: false);
@@ -165,7 +173,7 @@ class AiChatController extends ChangeNotifier {
     String? newApiKey,
   }) async {
     if (!_loaded || _disposed) throw StateError('聊天数据尚未加载');
-    if (_sending || _testing) throw StateError('请先停止当前请求');
+    if (_sending || _preparing || _testing) throw StateError('请先停止当前请求');
     final invalid = value.validate();
     if (invalid != null) throw FormatException(invalid);
     final incoming = newApiKey?.trim();
@@ -192,7 +200,7 @@ class AiChatController extends ChangeNotifier {
   }
 
   Future<void> clearApiKey() async {
-    if (_sending || _testing) throw StateError('请先停止当前请求');
+    if (_sending || _preparing || _testing) throw StateError('请先停止当前请求');
     if (_credentialStore != null) {
       await _credentialStore.delete(aiApiCredentialIdFor(settings));
     }
@@ -206,7 +214,7 @@ class AiChatController extends ChangeNotifier {
     AiModelSettings value, {
     String? apiKey,
   }) async {
-    if (_sending || _testing || !_loaded) {
+    if (_sending || _preparing || _testing || !_loaded) {
       throw StateError('当前无法测试连接');
     }
     final changedProvider =
@@ -241,6 +249,22 @@ class AiChatController extends ChangeNotifier {
     String text, {
     List<AiChatContext> selectedContexts = const [],
   }) async {
+    if (!_loaded || _disposed || _sending || _testing || _preparing) return;
+    _preparing = true;
+    _cancelPending = false;
+    _notify();
+    try {
+      await _sendPrepared(text, selectedContexts: selectedContexts);
+    } finally {
+      _preparing = false;
+      _notify();
+    }
+  }
+
+  Future<void> _sendPrepared(
+    String text, {
+    List<AiChatContext> selectedContexts = const [],
+  }) async {
     if (!_loaded || _disposed || _sending || _testing) return;
     final content = text.trim();
     if (content.isEmpty) return;
@@ -261,7 +285,7 @@ class AiChatController extends ChangeNotifier {
       _notify();
       return;
     }
-    if (selectedConversation == null) await createConversation();
+    if (selectedConversation == null) await _createConversation();
     final selected = selectedConversation;
     if (selected == null || _disposed) return;
     final title = selected.messages.isEmpty
@@ -277,10 +301,26 @@ class AiChatController extends ChangeNotifier {
     ));
     _error = null;
     await _persist();
+    if (_disposed || _cancelPending) return;
+    _preparing = false; // Generation is now cancellable by the normal stop path.
+    _notify();
     await _startGeneration(key);
   }
 
   Future<void> retryLast() async {
+    if (!_loaded || _disposed || _sending || _testing || _preparing) return;
+    _preparing = true;
+    _cancelPending = false;
+    _notify();
+    try {
+      await _retryLastPrepared();
+    } finally {
+      _preparing = false;
+      _notify();
+    }
+  }
+
+  Future<void> _retryLastPrepared() async {
     if (!_loaded || _disposed || _sending || _testing) return;
     final key = _apiKey;
     if (key == null || key.isEmpty) {
@@ -302,6 +342,9 @@ class AiChatController extends ChangeNotifier {
     ));
     _error = null;
     await _persist();
+    if (_disposed || _cancelPending) return;
+    _preparing = false;
+    _notify();
     await _startGeneration(key);
   }
 
@@ -321,7 +364,7 @@ class AiChatController extends ChangeNotifier {
 
   Future<void> _startGeneration(String key) async {
     final conversation = selectedConversation;
-    if (conversation == null || _disposed) return;
+    if (conversation == null || _disposed || _cancelPending) return;
     final prompt = _promptMessages(conversation.messages);
     if (prompt.isEmpty || prompt.last.role != 'user') return;
     final placeholder = AiChatMessage(
@@ -338,6 +381,14 @@ class AiChatController extends ChangeNotifier {
     _requestToken = token;
     _notify();
     await _persist();
+    if (_cancelPending || _disposed) {
+      _discardEmptyResponse(conversationId, placeholder.id);
+      if (identical(_requestToken, token)) _requestToken = null;
+      _sending = false;
+      _notify();
+      await _persist();
+      return;
+    }
 
     final task = _runCompletion(
       token: token,
@@ -434,7 +485,18 @@ class AiChatController extends ChangeNotifier {
     }
   }
 
+  /// Synchronously blocks a request still waiting on persistence and closes
+  /// any active network streams. Called before the host page is disposed.
+  void cancelAll() {
+    _cancelPending = true;
+    _requestToken?.cancel();
+    _testToken?.cancel();
+  }
+
+  void cancelConnectionTest() => _testToken?.cancel();
+
   Future<void> stop() async {
+    _cancelPending = true;
     _requestToken?.cancel();
     final task = _runningRequest;
     if (task != null) await task;
@@ -443,8 +505,7 @@ class AiChatController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _requestToken?.cancel();
-    _testToken?.cancel();
+    cancelAll();
     super.dispose();
   }
 }

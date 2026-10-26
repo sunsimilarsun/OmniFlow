@@ -37,6 +37,7 @@ class _AiModelSettingsSheetState extends State<AiModelSettingsSheet> {
 
   @override
   void dispose() {
+    widget.controller.cancelConnectionTest();
     _url.dispose();
     _model.dispose();
     _secret.dispose();
