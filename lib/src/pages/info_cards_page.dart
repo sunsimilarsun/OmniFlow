@@ -272,7 +272,10 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
       // Clipboard can be unavailable. Manual paste remains possible.
     }
     if (!mounted) { input.dispose(); return; }
-    final content = await showDialog<String>(
+    // showDialog completes on pop, while its TextField can remain in
+    // the overlay until the reverse transition ends. Own the route so the
+    // controller is disposed only after its widgets have unmounted.
+    final dialogRoute = DialogRoute<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('导入 OPML 订阅'),
@@ -291,6 +294,9 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
         ],
       ),
     );
+    final content = await Navigator.of(context, rootNavigator: true)
+        .push<String>(dialogRoute);
+    await dialogRoute.completed;
     input.dispose();
     if (content == null || !mounted) return;
     try {
@@ -427,7 +433,7 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     var kind = existing?.kind ?? InfoCardKind.hotlist;
     var refresh = existing?.refreshMinutes ?? 30;
     String? validation;
-    final saved = await showDialog<InfoCardConfig>(
+    final dialogRoute = DialogRoute<InfoCardConfig>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, update) {
@@ -583,6 +589,11 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
         },
       ),
     );
+    final saved = await Navigator.of(context, rootNavigator: true)
+        .push<InfoCardConfig>(dialogRoute);
+    // Route.popped/showDialog returns before the reverse transition; the
+    // TextFields still depend on controllers while the overlay animates out.
+    await dialogRoute.completed;
     for (final controller in controllers) {
       controller.dispose();
     }

@@ -100,7 +100,7 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
       field.dispose();
       return;
     }
-    final raw = await showDialog<String>(
+    final dialogRoute = DialogRoute<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('导入规则 JSON'),
@@ -128,6 +128,9 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
         ],
       ),
     );
+    final raw = await Navigator.of(context, rootNavigator: true)
+        .push<String>(dialogRoute);
+    await dialogRoute.completed;
     field.dispose();
     if (raw == null || !mounted) return;
 
