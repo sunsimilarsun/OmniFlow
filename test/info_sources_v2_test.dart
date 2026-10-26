@@ -404,4 +404,56 @@ void main() {
     await refresh;
     expect((await repo.loadSnapshots()).containsKey(first.id), isFalse);
   });
+  test('auth-like metric fields are never copied into snapshots or previews', () {
+    final malicious = InfoSource(
+      id: 's', name: 'source', type: InfoSourceType.httpJson,
+      url: 'https://example.org/data',
+      metrics: const [
+        InfoMetric(id:'raw',name:'Raw',type:InfoMetricType.text,
+            path: r'$.access_token'),
+      ],
+    );
+    expect(() => malicious.validate(), throwsFormatException);
+    final safe = InfoSource(id:'safe',name:'safe',type:InfoSourceType.httpJson,
+      url:'https://example.org/data',
+      metrics: const [
+        InfoMetric(id:'total_tokens',name:'总次数',
+            type:InfoMetricType.number,path:r'$.data.total_tokens'),
+      ]);
+    expect(extractSourceMetrics(safe, {
+      'data': {'total_tokens': 5000, 'access_token': 'a-secret'},
+    })['total_tokens'], 5000);
+    final tokenText = safe.copyWith(metrics: const [
+      InfoMetric(id:'text',name:'文本',type:InfoMetricType.text,
+          path:r'$.data.message'),
+    ]);
+    expect(() => extractSourceMetrics(tokenText, {
+      'data': {'message':'Bearer abcdefghijklmnop'},
+    }), throwsFormatException);
+  });
+
+  test('rate limit retry metadata survives a snapshot round-trip', () async {
+    final retry = DateTime.utc(2026, 10, 27, 4, 5);
+    final snapshot = InfoSourceSnapshot(
+      sourceId:'s', sourceVersion:4,
+      fetchedAt:DateTime.utc(2026,10,27), values: const {'remain':5},
+    ).stale('rateLimited',retryAt:retry);
+    final restored = InfoSourceSnapshot.fromJson(snapshot.toJson());
+    expect(restored.status, 'stale');
+    expect(restored.sourceVersion, 4);
+    expect(restored.values['remain'], 5);
+    expect(restored.nextRetryAt, retry);
+    final response = const RestrictedReply(
+      statusCode:429,contentType:'application/json',
+      body:'{}',retryAfterSeconds:120);
+    await expectLater(
+      RestrictedHttpClient(
+        lookup: (_) async => [InternetAddress('1.1.1.1')],
+        exchange: (_, __, ___, ____) async => response,
+      ).getJson(sampleSource(), MemoryCredentials()),
+      throwsA(isA<SourceRequestException>().having(
+        (e) => e.retryAfterSeconds, 'retry', 120)),
+    );
+  });
+
 }
