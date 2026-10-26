@@ -73,9 +73,19 @@ assert 'openSettingsFromNative' in flutter_main
 assert not (root / "lib/src/pages/home_page.dart").exists(), (
     "Old Flutter Router UI must not be packaged after migration")
 hub = (root / "lib/src/pages/router_settings_page.dart").read_text(encoding="utf-8")
-for required in ("RuleManagerPage(", "RouteRepository", "AccessibilitySettingsPage(",
-                 "复制规则 JSON", "导入规则 JSON", "恢复样例规则", "授权搜索联系人", "授权搜索日历"):
+for required in ("RuleManagerPage(", "RouteRepository", "SystemPermissionsPage(",
+                 "打开搜索时自动唤起输入法", "权限与系统交互"):
     assert required in hub, required
+manager_page = (root / "lib/src/pages/rule_manager_page.dart").read_text(encoding="utf-8")
+for required in ("复制规则 JSON", "导入规则 JSON", "恢复样例规则"):
+    assert required in manager_page, required
+permissions_page = (root / "lib/src/pages/system_permissions_page.dart").read_text(encoding="utf-8")
+for required in ("AccessibilitySettingsPage(", "授权搜索联系人", "授权搜索日历"):
+    assert required in permissions_page, required
+for retired in ("复制规则 JSON", "导入规则 JSON", "授权搜索联系人", "授权搜索日历",
+                "不再提供第二套搜索入口", "打开邮件客户端", "撰写邮件"):
+    assert retired not in hub, retired
+assert '"getRouterAutoKeyboard"' in main_activity if 'main_activity' in globals() else True
 main_activity = (main / "kotlin/dev/omniflow/omniflow/MainActivity.kt").read_text(encoding="utf-8")
 assert '"openSettingsFromNative"' in main_activity
 assert "NativeLocalSearch.search" in src
@@ -92,6 +102,11 @@ print("P0.7: one Kotlin Router UI, Flutter settings host and native local search
 # Search button; SearchEvo ZIP import is deferred, not reachable from current UI.
 assert 'top.addView(textButton("搜索")' not in src, (
     "Do not restore duplicate Search button to native Router input row")
+assert 'uiPrefs.getBoolean("auto_show_keyboard", true)' in src
+assert 'requestLaunchKeyboard()' in src
+assert '"getRouterAutoKeyboard"' in main_activity
+assert '"setRouterAutoKeyboard"' in main_activity
+assert 'wantsLaunchKeyboard = uiPrefs.getBoolean' in src
 assert "EditorInfo.IME_ACTION_SEARCH" in src
 assert "setOnEditorActionListener" in src
 assert 'selectedRule()?.let { execute(it, honorAlias = true) }' in src
