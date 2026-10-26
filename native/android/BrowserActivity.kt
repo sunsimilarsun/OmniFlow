@@ -46,6 +46,7 @@ import android.widget.ArrayAdapter
 import android.widget.SeekBar
 import android.widget.Toast
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
@@ -70,6 +71,7 @@ class BrowserActivity : Activity() {
         private const val MAX_TABS = 8
         private const val MEDIA_PLAYER_REQUEST = 5201
         private const val MEDIA_DOWNLOAD_NOTIFICATION_REQUEST = 5212
+        private const val PICK_USER_SCRIPT = 5214
     }
 
     private data class Tab(
@@ -78,7 +80,9 @@ class BrowserActivity : Activity() {
         var browser: WebView? = null,
         var loadFailed: Boolean = false,
         val blockedCount: AtomicInteger = AtomicInteger(),
-        val sniffer: MediaSniffer = MediaSniffer()
+        val sniffer: MediaSniffer = MediaSniffer(),
+        var navigationGeneration: Long = 0L,
+        val userScriptHandlers: MutableList<Any> = mutableListOf()
     )
 
     private val tabs = ArrayList<Tab>()
@@ -104,6 +108,7 @@ class BrowserActivity : Activity() {
     private val mediaUiQueued = java.util.concurrent.atomic.AtomicBoolean(false)
     private lateinit var history: BrowserHistoryStore
     private lateinit var sitePreferences: BrowserSitePreferences
+    private lateinit var userScripts: BrowserUserScriptStore
     private lateinit var subscriptions: BrowserSubscriptionManager
     private var filterGeneration: Long = 0L
     private var mediaScanGeneration = 0
@@ -130,6 +135,7 @@ class BrowserActivity : Activity() {
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         history = BrowserHistoryStore(this)
         sitePreferences = BrowserSitePreferences(this)
+        userScripts = BrowserUserScriptStore(this)
         subscriptions = BrowserSubscriptionManager.get(this)
         filterGeneration = subscriptions.snapshotGeneration()
         buildChrome()
@@ -218,6 +224,7 @@ class BrowserActivity : Activity() {
         leaveFullscreen()
         for (tab in tabs) {
             tab.browser?.let { browser ->
+                clearDocumentStart(tab)
                 browser.stopLoading()
                 webContainer.removeView(browser)
                 browser.destroy()
@@ -508,6 +515,7 @@ class BrowserActivity : Activity() {
                 safeBrowsingEnabled = true
             }
         }
+        installDocumentStart(tab)
         val mediaUserAgent = browser.settings.userAgentString.orEmpty()
         browser.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
@@ -581,6 +589,7 @@ class BrowserActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                tab.navigationGeneration++
                 if (currentTab() === tab) dismissReader()
                 tab.blockedCount.set(0)
                 tab.sniffer.clear()
@@ -621,6 +630,7 @@ class BrowserActivity : Activity() {
                 }
                 tab.url = loadedUrl
                 tab.title = view.title ?: loadedUrl
+                runUserScripts(tab, view, loadedUrl)
                 if (!tab.loadFailed && BrowserUrlPolicy.isNetworkUrl(loadedUrl)) {
                     history.record(loadedUrl, tab.title)
                 }
@@ -743,6 +753,7 @@ class BrowserActivity : Activity() {
         }
         val index = active
         tab.browser?.let { browser ->
+            clearDocumentStart(tab)
             browser.stopLoading()
             webContainer.removeView(browser)
             browser.destroy()
@@ -937,6 +948,10 @@ class BrowserActivity : Activity() {
     @Deprecated("Returning from explicit media playback to current browser workspace.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_USER_SCRIPT && resultCode == RESULT_OK) {
+            importUserScript(data?.data)
+            return
+        }
         if (requestCode == MEDIA_PLAYER_REQUEST &&
             resultCode == MediaPlayerActivity.RESULT_TRY_OTHER) {
             lastMediaFailure = data?.getStringExtra(MediaPlayerActivity.EXTRA_MEDIA_ERROR)
@@ -1205,6 +1220,270 @@ class BrowserActivity : Activity() {
         }, MEDIA_PLAYER_REQUEST)
     }
 
+
+    /** Each WebView owns its own handlers; never share across tabs. */
+    private fun clearDocumentStart(tab: Tab) {
+        tab.userScriptHandlers.forEach(BrowserUserScriptInjection::uninstallStart)
+        tab.userScriptHandlers.clear()
+    }
+
+    private fun installDocumentStart(tab: Tab) {
+        val browser = tab.browser ?: return
+        clearDocumentStart(tab)
+        if (userScripts.loadError != null) return
+        val paused = userScripts.disabledHosts()
+        for (script in userScripts.entries()) {
+            if (!script.enabled || script.runAt != "document-start") continue
+            val origins = BrowserUserScriptRules.documentStartOrigins(script)
+            val handler = BrowserUserScriptInjection.installStart(
+                browser, BrowserUserScriptInjection.wrap(script, paused), origins)
+            if (handler != null) tab.userScriptHandlers.add(handler)
+        }
+    }
+
+    /** Editing settings changes *future* loads; reloading drops old DOM effects. */
+    private fun userScriptsChanged() {
+        tabs.forEach(::installDocumentStart)
+        currentBrowser()?.let {
+            if (BrowserUrlPolicy.isNetworkUrl(it.url)) it.reload()
+        }
+    }
+
+    private fun runUserScripts(tab: Tab, view: WebView, loadedUrl: String) {
+        if (tab.loadFailed || !BrowserUrlPolicy.isNetworkUrl(loadedUrl)) return
+        if (tab.browser !== view || tab.url != loadedUrl || view.url != loadedUrl) return
+        val generation = tab.navigationGeneration
+        fun stillCurrentDocument(): Boolean =
+            !isFinishing && !isDestroyed && tab.browser === view &&
+                tab.navigationGeneration == generation &&
+                tab.url == loadedUrl && view.url == loadedUrl
+
+        val paused = userScripts.disabledHosts()
+        for (script in userScripts.entries()) {
+            if (!BrowserUserScriptRules.applies(script, loadedUrl, paused)) continue
+            val inject = Runnable {
+                if (!stillCurrentDocument()) return@Runnable
+                // Neither a later navigation nor a different tab can consume this
+                // callback. The JS wrapper also checks its own document URL.
+                view.evaluateJavascript(
+                    BrowserUserScriptInjection.wrap(script, paused, loadedUrl)
+                ) { raw ->
+                    if (!stillCurrentDocument() || currentTab() !== tab) return@evaluateJavascript
+                    val value = try { JSONTokener(raw).nextValue()?.toString() }
+                        catch (_: Exception) { null }
+                    if (value == null || value.startsWith("error:")) {
+                        showMessage("用户脚本「" + script.name.take(40) + "」执行失败：" +
+                            (value?.removePrefix("error:") ?: "JavaScript 语法错误或执行未返回结果"))
+                    }
+                }
+            }
+            if (script.runAt == "document-idle") view.postDelayed(inject, 350)
+            else inject.run() // document-start falls back here if unsupported.
+        }
+    }
+
+    private fun userScriptButton(label: String, action: () -> Unit): android.widget.Button =
+        android.widget.Button(this).apply {
+            text = label
+            textSize = 13f
+            isAllCaps = false
+            setOnClickListener { action() }
+        }
+
+    private fun userScriptField(
+        hintText: String, value: String, lines: Int = 1
+    ): EditText = EditText(this).apply {
+        hint = hintText
+        setText(value)
+        textSize = 13f
+        setSingleLine(lines == 1)
+        if (lines > 1) {
+            minLines = lines
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            gravity = Gravity.TOP
+        }
+    }
+
+    private fun showUserScriptManager() {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(12))
+        }
+        content.addView(TextView(this).apply {
+            text = "仅添加可信脚本。脚本可读取和更改匹配网站的页面内容；" +
+                "不支持 GM_*、@require、自动更新或跨域权限。新脚本默认关闭，需手动启用。" +
+                "document-start 不可用时在页面加载完成后执行。"
+            textSize = 12f
+            setPadding(dp(5), dp(5), dp(5), dp(12))
+        })
+        val actionRow = LinearLayout(this)
+        val listing = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun refresh() {
+            listing.removeAllViews()
+            userScripts.loadError?.let {
+                listing.addView(TextView(this).apply { text = it; textSize = 14f })
+                return
+            }
+            val entries = userScripts.entries()
+            if (entries.isEmpty()) listing.addView(TextView(this).apply {
+                text = "还没有脚本。可以粘贴 JavaScript，或导入含 UserScript 元数据的本地 .js 文件。"
+                textSize = 13f
+                setPadding(dp(4), dp(14), dp(4), dp(14))
+            })
+            for (script in entries) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(5), dp(8), dp(5), dp(10))
+                }
+                val toggle = android.widget.CheckBox(this).apply {
+                    text = script.name + " · v" + script.version +
+                        " · " + script.runAt
+                    textSize = 14f
+                    isChecked = script.enabled
+                    setOnCheckedChangeListener { _, checked ->
+                        val failure = userScripts.setEnabled(script.id, checked)
+                        if (failure != null) showMessage(failure)
+                        else userScriptsChanged()
+                        refresh()
+                    }
+                }
+                row.addView(toggle)
+                row.addView(TextView(this).apply {
+                    text = script.matches.joinToString("，").take(220) +
+                        if (script.excludes.isNotEmpty()) "\n排除：" +
+                            script.excludes.joinToString("，").take(200) else ""
+                    textSize = 12f
+                    setPadding(dp(6), 0, dp(6), dp(5))
+                })
+                val actions = LinearLayout(this)
+                actions.addView(userScriptButton("编辑") {
+                    showUserScriptEditor(script) { refresh() }
+                }, LinearLayout.LayoutParams(0, dp(44), 1f))
+                actions.addView(userScriptButton("删除") {
+                    AlertDialog.Builder(this)
+                        .setTitle("删除用户脚本？")
+                        .setMessage("确定删除「" + script.name.take(80) + "」？此操作无法撤销。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("确认删除") { _, _ ->
+                            val failure = userScripts.delete(script.id)
+                            if (failure != null) showMessage(failure)
+                            else userScriptsChanged()
+                            refresh()
+                        }.show()
+                }, LinearLayout.LayoutParams(0, dp(44), 1f))
+                row.addView(actions)
+                listing.addView(row)
+            }
+        }
+        actionRow.addView(userScriptButton("新建脚本") {
+            showUserScriptEditor(null) { refresh() }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        actionRow.addView(userScriptButton("导入本地 .js") {
+            val choose = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            startActivityForResult(choose, PICK_USER_SCRIPT)
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        content.addView(actionRow)
+        val scroll = ScrollView(this)
+        scroll.addView(listing)
+        content.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(340)))
+        refresh()
+        AlertDialog.Builder(this).setTitle("用户脚本管理 · B08")
+            .setView(content).setPositiveButton("关闭", null).show()
+    }
+
+    private fun showUserScriptEditor(
+        existing: BrowserUserScriptRules.Entry?,
+        imported: BrowserUserScriptRules.Imported? = null,
+        afterSaved: () -> Unit = {}
+    ) {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(16))
+        }
+        val title = userScriptField("脚本名称", existing?.name ?: imported?.name ?: "新脚本")
+        val version = userScriptField("版本", existing?.version ?: imported?.version ?: "1.0")
+        val match = userScriptField("每行一条 @match；例如 https://example.org/*",
+            (existing?.matches ?: imported?.matches ?: emptyList()).joinToString("\n"), 3)
+        val exclude = userScriptField("可选，每行一条 @exclude",
+            (existing?.excludes ?: imported?.excludes ?: emptyList()).joinToString("\n"), 2)
+        val options = listOf("document-end", "document-idle", "document-start")
+        val runAt = Spinner(this)
+        runAt.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, options)
+        runAt.setSelection(options.indexOf(
+            existing?.runAt ?: imported?.runAt ?: "document-end").coerceAtLeast(0))
+        val source = userScriptField("JavaScript 源代码（不包含远程引用）",
+            existing?.source ?: imported?.source ?: "", 8)
+        for (field in listOf(title, version, match, exclude)) form.addView(field)
+        form.addView(TextView(this).apply { text = "@run-at"; textSize = 13f })
+        form.addView(runAt)
+        form.addView(source)
+        val scroll = ScrollView(this)
+        scroll.addView(form)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (existing == null) "添加本地脚本" else "编辑脚本")
+            .setView(scroll)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                fun patterns(value: CharSequence): List<String> = value.lineSequence()
+                    .map { it.trim() }.filter { it.isNotEmpty() }.toList()
+                val entry = BrowserUserScriptRules.Entry(
+                    id = existing?.id.orEmpty(),
+                    name = title.text.toString().trim(),
+                    version = version.text.toString().trim(),
+                    matches = patterns(match.text),
+                    excludes = patterns(exclude.text),
+                    runAt = options[runAt.selectedItemPosition.coerceIn(0, options.lastIndex)],
+                    source = source.text.toString(),
+                    enabled = existing?.enabled ?: false
+                )
+                val failure = userScripts.upsert(entry)
+                if (failure != null) showMessage(failure)
+                else {
+                    userScriptsChanged()
+                    dialog.dismiss()
+                    afterSaved()
+                    showMessage("脚本已保存。" +
+                        if (existing == null) "新脚本默认关闭，请在管理页勾选启用。" else "")
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun importUserScript(uri: Uri?) {
+        if (uri == null) { showMessage("未选择脚本文件"); return }
+        try {
+            val stream = contentResolver.openInputStream(uri)
+                ?: throw IllegalArgumentException("无法读取文件")
+            val bytes = ByteArrayOutputStream()
+            stream.use { input ->
+                val buffer = ByteArray(4096)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (bytes.size() + count > BrowserUserScriptRules.MAX_SOURCE_BYTES)
+                        throw IllegalArgumentException("文件超过 64 KiB")
+                    bytes.write(buffer, 0, count)
+                }
+            }
+            val decoder = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            val raw = decoder.decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString()
+            showUserScriptEditor(null, BrowserUserScriptRules.importSource(raw))
+        } catch (error: Exception) {
+            showMessage("导入失败：" + (error.message ?: "格式不受支持").take(120))
+        }
+    }
+
     /** The single B2 toolbar entry: opt-out, counters and reader extraction. */
     private fun showCleanupMenu() {
         val tab = currentTab() ?: return
@@ -1221,6 +1500,13 @@ class BrowserActivity : Activity() {
             .isEnabled = false
         menu.menu.add(0, 5, 4, "管理 Adblock 订阅")
         menu.menu.add(0, 6, 5, "媒体下载管理")
+        menu.menu.add(0, 7, 6, "管理用户脚本")
+        val userScriptSite = BrowserUserScriptRules.hostOf(documentUrl)
+        menu.menu.add(0, 8, 7,
+            if (userScripts.siteEnabled(documentUrl)) "在此网站暂停用户脚本" else "在此网站启用用户脚本")
+            .isEnabled = userScriptSite != null
+        menu.menu.add(0, 9, 8, "用户脚本：已启用 " +
+            userScripts.entries().count { it.enabled } + " 个").isEnabled = false
         if (readerPanel != null) {
             menu.menu.add(0, 4, 3, "退出阅读模式")
         }
@@ -1247,6 +1533,17 @@ class BrowserActivity : Activity() {
                 }
                 6 -> {
                     startActivity(Intent(this, MediaDownloadsActivity::class.java))
+                    true
+                }
+                7 -> { showUserScriptManager(); true }
+                8 -> {
+                    val nextEnabled = !userScripts.siteEnabled(documentUrl)
+                    val failure = userScripts.setSiteEnabled(documentUrl, nextEnabled)
+                    if (failure != null) showMessage(failure)
+                    else {
+                        userScriptsChanged()
+                        showMessage(if (nextEnabled) "此网站已启用用户脚本" else "此网站已暂停用户脚本")
+                    }
                     true
                 }
                 else -> false
