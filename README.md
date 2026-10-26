@@ -56,9 +56,14 @@ flutter build apk --debug
 
 Windows 使用 PowerShell：`powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1`。Debug/Profile 构建工件在 [GitHub Actions](https://github.com/sunsimilarsun/OmniFlow/actions) 相应运行的 **Artifacts** 下载；**确认构建所在 commit/PR**，不要仅根据相同压缩包名字判断功能是否已更新。Profile 测试包与普通 App 的包名/数据空间可能不同，不能证明对主包旧下载记录的升级复用。
 
-## 邮件与 RSS（独立候选）
+## Launcher / 设置 / 邮件（2026-10-26 开发候选）
 
-在 Home H0 之上的通信分支增加邮件调用入口与 RSS/Atom 信息面板。邮件目前借用用户已安装邮件客户端，不是独立同步收件箱；RSS 复用先前 Info Hub 的候选实现，仍需完整 Flutter 编译及真机验收。参见 [Mail / RSS 功能规格](docs/COMMUNICATIONS_MAIL_RSS_20261025.md)。
+- 可选 Launcher 删除顶部“OmniFlow Home / 返回 / 选项”栏；底部“设置”进入桌面选项，保留 Widget、布局和默认桌面操作，并提供通向完整设置的入口。预览退出仍可使用系统返回。
+- 搜索设置增加“打开搜索时自动唤起输入法”（默认开启，可关闭）；原生 Router 首帧绘制后再读取配置，不启动 Flutter 或浏览器。外部 URL 自动路由不触发主动弹键盘。
+- 主设置的权限操作收纳至“高级设置 → 权限与系统交互”；规则 JSON 导入、复制备份、恢复样例移至“搜索来源”管理页，导入仍需校验和覆盖确认；删除底部“第二套搜索入口”说明。
+- 邮件仅使用 OmniFlow 自己的 Gmail / Outlook 只读 OAuth 邮箱页面和桌面缓存摘要；不调用外部邮件客户端、不委托撰写或发送。**只读不等于已实现独立发信功能**。RSS 继续沿用独立阅读功能。
+
+这些改动在独立分支，尚未证明通过 Flutter/Android 构建与真机验收；不应描述为已合并主线。参见 [通信功能历史与后续](docs/COMMUNICATIONS_MAIL_RSS_20261025.md)。
 
 ## 可选系统桌面（H0 候选）
 
