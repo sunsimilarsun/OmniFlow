@@ -73,3 +73,44 @@ internal data class PlayerUiSnapshot(
     val speed: Float = 1f, val message: String = "准备播放…", val error: String = "",
     val cacheLabel: String = "", val videoWidth: Int = 0, val videoHeight: Int = 0,
 )
+
+/** Queue decisions contain only resource IDs. They never infer cache equivalence or download identity. */
+internal enum class AudioRepeatMode { ORDER, ALL, ONE }
+
+internal class AudioQueueState {
+    private var ids: List<String> = emptyList()
+    var currentId: String? = null
+        private set
+    var repeatMode: AudioRepeatMode = AudioRepeatMode.ORDER
+        private set
+    val count: Int get() = ids.size
+    val position: Int get() = ids.indexOf(currentId)
+    fun replace(values: List<String>, selected: String) {
+        ids = (listOf(selected) + values).filter { it.isNotBlank() }.distinct().take(40)
+        currentId = selected.takeIf { it in ids } ?: ids.firstOrNull()
+    }
+    fun select(id: String): Boolean {
+        if (id !in ids) return false
+        currentId = id
+        return true
+    }
+    fun cycleRepeat(): AudioRepeatMode {
+        repeatMode = when (repeatMode) {
+            AudioRepeatMode.ORDER -> AudioRepeatMode.ALL
+            AudioRepeatMode.ALL -> AudioRepeatMode.ONE
+            AudioRepeatMode.ONE -> AudioRepeatMode.ORDER
+        }
+        return repeatMode
+    }
+    /** null means the boundary was reached; manual previous ignores single-item repeat. */
+    fun target(delta: Int, automatic: Boolean = false): String? {
+        val index = position
+        if (index < 0 || ids.isEmpty()) return null
+        if (automatic && repeatMode == AudioRepeatMode.ONE) return ids[index]
+        val next = index + delta
+        if (next in ids.indices) return ids[next]
+        return if (repeatMode == AudioRepeatMode.ALL) ids[((next % ids.size) + ids.size) % ids.size] else null
+    }
+    fun canPrevious() = target(-1) != null
+    fun canNext() = target(1) != null
+}
