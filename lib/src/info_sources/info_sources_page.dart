@@ -67,6 +67,7 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
       if (source.refreshMinutes == 0 ||
           !_cards.any((card) => card.sourceId == source.id)) continue;
       final snapshot = _cache[source.id];
+      if (snapshot?.nextRetryAt?.isAfter(DateTime.now()) == true) continue;
       if (snapshot != null && snapshot.status == 'ready' &&
           DateTime.now().difference(snapshot.fetchedAt).inMinutes <
               source.refreshMinutes) continue;
