@@ -3,15 +3,44 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
 import 'package:omniflow/main.dart';
 import 'package:omniflow/src/pages/info_cards_page.dart';
+import 'package:omniflow/src/pages/mail_accounts_page.dart';
 import 'package:omniflow/src/pages/router_settings_page.dart';
 import 'package:omniflow/src/services/info_cards_repository.dart';
 
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    final previousAsyncStore = SharedPreferencesAsyncPlatform.instance;
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    addTearDown(() {
+      SharedPreferencesAsyncPlatform.instance = previousAsyncStore;
+    });
+  });
+
+  testWidgets('direct Mail cold start mounts only the Mail workspace',
+      (tester) async {
+    await tester.pumpWidget(const OmniFlowApp(initialMail: true));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(MailAccountsPage), findsOneWidget);
+    expect(find.byType(RouterSettingsPage, skipOffstage: false), findsNothing);
+    expect(find.byType(InfoCardsPage, skipOffstage: false), findsNothing);
+  });
+
+  testWidgets('default workspace cold start mounts only Settings',
+      (tester) async {
+    await tester.pumpWidget(const OmniFlowApp());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(RouterSettingsPage), findsOneWidget);
+    expect(find.byType(MailAccountsPage, skipOffstage: false), findsNothing);
+    expect(find.byType(InfoCardsPage, skipOffstage: false), findsNothing);
   });
 
   testWidgets('direct RSS cold start mounts only RSS, not hidden Settings',

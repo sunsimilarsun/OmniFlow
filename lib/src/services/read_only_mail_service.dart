@@ -80,12 +80,12 @@ class ReadOnlyMailService {
         scopes: enableSending ? outlookSendScopes : outlookScopes,
       ),
     );
-    if ((result?.accessToken ?? '').isEmpty ||
-        (result?.refreshToken ?? '').isEmpty) {
+    if ((result.accessToken ?? '').isEmpty ||
+        (result.refreshToken ?? '').isEmpty) {
       throw StateError('未收到可用的 Microsoft 授权令牌');
     }
     await _secure.write(key: 'mail_ms_refresh_v1',
-        value: result!.refreshToken);
+        value: result.refreshToken);
     // Only write the send flag after a successful OAuth exchange.
     await _secure.write(
         key: outlookSendConsentKey, value: enableSending ? '1' : '0');
@@ -136,12 +136,12 @@ class ReadOnlyMailService {
       refreshToken: refresh,
       scopes: forSending ? outlookSendScopes : outlookScopes,
     ));
-    if ((result?.accessToken ?? '').isEmpty) throw StateError('授权已失效');
-    if (result?.refreshToken?.isNotEmpty == true) {
+    if ((result.accessToken ?? '').isEmpty) throw StateError('授权已失效');
+    if (result.refreshToken?.isNotEmpty == true) {
       await _secure.write(key: 'mail_ms_refresh_v1',
-          value: result!.refreshToken);
+          value: result.refreshToken);
     }
-    return result!.accessToken!;
+    return result.accessToken!;
   }
 
   Future<Map<String, dynamic>> _fetch(Uri url, String token) async {
