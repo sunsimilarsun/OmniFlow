@@ -6,12 +6,16 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.scheduler.Scheduler
+import androidx.media3.exoplayer.scheduler.PlatformScheduler
 
 /**
  * User-initiated downloads only. No auto-start from Router or boot receiver.
@@ -21,6 +25,34 @@ import androidx.media3.exoplayer.scheduler.Scheduler
 class MediaDownloadService : DownloadService(
     NOTIFICATION_ID, DEFAULT_FOREGROUND_NOTIFICATION_UPDATE_INTERVAL
 ) {
+    private val guardHandler = Handler(Looper.getMainLooper())
+    private val checkStorage = object : Runnable {
+        override fun run() {
+            try {
+                val manager = getDownloadManager()
+                val reason = try {
+                    MediaOfflineDownloads.storageStopReason(this@MediaDownloadService)
+                } catch (error: Exception) {
+                    // Never continue downloading if storage measurement fails.
+                    Log.e("OmniFlowDownloads", "Storage guard unavailable", error)
+                    MediaStoragePolicy.STORAGE_CHECK_FAILED
+                }
+                if (reason != 0) {
+                    // Pause without deleting any downloaded bytes. The user
+                    // must free space/raise the limit before explicit resume.
+                    manager.currentDownloads.filter {
+                        it.state == Download.STATE_DOWNLOADING ||
+                            it.state == Download.STATE_QUEUED
+                    }.forEach { manager.setStopReason(it.request.id, reason) }
+                }
+            } catch (error: Exception) {
+                // Keep service alive but surface an unexpected manager failure.
+                Log.e("OmniFlowDownloads", "Cannot enforce download storage guard", error)
+            }
+            guardHandler.postDelayed(this, 1000L)
+        }
+    }
+
     companion object {
         const val CHANNEL_ID = "omniflow_media_downloads"
         private const val NOTIFICATION_ID = 4107
@@ -34,14 +66,23 @@ class MediaDownloadService : DownloadService(
             ))
         }
         super.onCreate()
+        // Enforce limits immediately on foreground-service start; don't grant
+        // an unrestricted first 2.5 seconds of download activity.
+        guardHandler.post(checkStorage)
+    }
+
+    override fun onDestroy() {
+        guardHandler.removeCallbacks(checkStorage)
+        super.onDestroy()
     }
 
     override fun getDownloadManager(): DownloadManager =
         MediaOfflineDownloads.getManager(applicationContext)
 
-    // No auto-restart scheduler in B4.0b: on next explicit access pending
-    // tasks remain in the persisted index, and can be resumed by the user.
-    override fun getScheduler(): Scheduler? = null
+    // Schedule unmet network requirements through Android JobScheduler.
+    // Explicit user pauses and low-space stops are never auto-cleared.
+    // Android may defer/restrict jobs or foreground starts; not a boot guarantee.
+    override fun getScheduler(): Scheduler = PlatformScheduler(applicationContext, 4110)
 
     override fun getForegroundNotification(
         downloads: MutableList<Download>, notMetRequirements: Int
@@ -52,7 +93,14 @@ class MediaDownloadService : DownloadService(
         val single = downloads.singleOrNull()
         val percent = single?.let { MediaDownloadPresentation.percentLabel(it.percentDownloaded) }
         val saved = single?.let { MediaDownloadPresentation.humanBytes(it.bytesDownloaded) }
+        val pausedForSpace = downloads.firstOrNull {
+            it.state == Download.STATE_STOPPED &&
+                it.stopReason in listOf(MediaStoragePolicy.LOW_SPACE,
+                    MediaStoragePolicy.LIBRARY_LIMIT,
+                    MediaStoragePolicy.STORAGE_CHECK_FAILED)
+        }
         val message = when {
+            pausedForSpace != null -> MediaStoragePolicy.label(pausedForSpace.stopReason)
             notMetRequirements != 0 -> "网络条件不足，任务等待恢复"
             single != null -> buildString {
                 append(MediaDownloadPresentation.stateLabel(single.state))

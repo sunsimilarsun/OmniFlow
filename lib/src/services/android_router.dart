@@ -39,6 +39,40 @@ class AndroidRouter {
 
   /// Opens a separate native browser document on an explicit user action.
   /// Does not start Flutter's former WebView page.
+  /// Explicitly opens the optional native HOME preview without changing defaults.
+  Future<void> openHomePreview() async {
+    await _channel.invokeMethod<void>('openHomePreview');
+  }
+
+  /// The native RouterEntryActivity reads this preference after its first frame.
+  Future<bool> getRouterAutoKeyboard() async =>
+      await _channel.invokeMethod<bool>('getRouterAutoKeyboard') ?? true;
+
+  Future<void> setRouterAutoKeyboard(bool enabled) async {
+    await _channel.invokeMethod<void>(
+      'setRouterAutoKeyboard',
+      {'enabled': enabled},
+    );
+  }
+
+  Future<void> openRssReader(String httpsUrl) async {
+    await _channel.invokeMethod<void>('openRssReader', {'url': httpsUrl});
+  }
+
+  Future<void> updateHomeRss(List<String> titles, DateTime updated) async {
+    await _channel.invokeMethod<void>('updateHomeRss', {
+      'titles': titles.take(2).toList(),
+      'updated': updated.millisecondsSinceEpoch,
+    });
+  }
+  Future<void> updateHomeMail(String provider, int unread, DateTime updated) async {
+    await _channel.invokeMethod<void>('updateHomeMail', {
+      'provider': provider,
+      'unread': unread,
+      'updated': updated.millisecondsSinceEpoch,
+    });
+  }
+
   Future<void> openNativeBrowser() async {
     await _channel.invokeMethod<void>('openNativeBrowser');
   }

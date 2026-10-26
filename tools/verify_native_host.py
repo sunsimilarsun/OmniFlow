@@ -19,6 +19,19 @@ assert router.get(ns + "exported") == "true"
 assert router.get(ns + "theme") == "@style/OmniFlowRouterTheme"
 assert router.get(ns + "excludeFromRecents") == "true"
 assert router.get(ns + "launchMode") == "singleTask"
+link_filters = [
+    f for f in router.findall("intent-filter")
+    if any(a.get(ns + "name") == "android.intent.action.VIEW"
+           for a in f.findall("action"))
+]
+assert len(link_filters) == 1, "Router must declare one browsable HTTP/HTTPS filter"
+assert {d.get(ns + "scheme") for d in link_filters[0].findall("data")} == {"http", "https"}
+assert "android.intent.category.BROWSABLE" in {
+    c.get(ns + "name") for c in link_filters[0].findall("category")
+}
+services = {s.get(ns + "name"): s for s in app.findall("service")}
+scheduler = services["androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService"]
+assert scheduler.get(ns + "permission") == "android.permission.BIND_JOB_SERVICE"
 assert router.get(ns + "taskAffinity") != flutter.get(ns + "taskAffinity")
 assert flutter.get(ns + "exported") == "false"
 launchers = [
@@ -28,7 +41,7 @@ launchers = [
            for x in f.findall("category"))
 ]
 assert launchers == [".RouterEntryActivity"], launchers
-src = (main / "kotlin/dev/omniflow/omniflow/RouterEntryActivity.kt").read_text()
+src = (main / "kotlin/dev/omniflow/omniflow/RouterEntryActivity.kt").read_text(encoding="utf-8")
 assert "class RouterEntryActivity : Activity()" in src
 assert ": FlutterActivity()" not in src
 assert "FlutterEngine(" not in src
@@ -52,7 +65,7 @@ assert "MainActivity::class.java" in src
 assert "FLAG_ACTIVITY_NEW_TASK" in src
 assert "startActivity(target)" in src
 assert "不会自动切换应用" in src
-rules = (main / "kotlin/dev/omniflow/omniflow/NativeRouteStore.kt").read_text()
+rules = (main / "kotlin/dev/omniflow/omniflow/NativeRouteStore.kt").read_text(encoding="utf-8")
 assert "FlutterSharedPreferences.preferences_pb" in rules
 assert "readBytes()" in rules
 assert "writeBytes(" not in rules and "delete(" not in rules
@@ -73,11 +86,23 @@ assert 'openSettingsFromNative' in flutter_main
 assert not (root / "lib/src/pages/home_page.dart").exists(), (
     "Old Flutter Router UI must not be packaged after migration")
 hub = (root / "lib/src/pages/router_settings_page.dart").read_text(encoding="utf-8")
-for required in ("RuleManagerPage(", "RouteRepository", "AccessibilitySettingsPage(",
-                 "复制规则 JSON", "导入规则 JSON", "恢复样例规则", "授权搜索联系人", "授权搜索日历"):
+for required in ("RuleManagerPage(", "RouteRepository", "SystemPermissionsPage(",
+                 "打开搜索时自动唤起输入法", "权限与系统交互"):
     assert required in hub, required
+manager_page = (root / "lib/src/pages/rule_manager_page.dart").read_text(encoding="utf-8")
+for required in ("复制规则 JSON", "导入规则 JSON", "恢复样例规则"):
+    assert required in manager_page, required
+permissions_page = (root / "lib/src/pages/system_permissions_page.dart").read_text(encoding="utf-8")
+for required in ("AccessibilitySettingsPage(", "授权搜索联系人", "授权搜索日历"):
+    assert required in permissions_page, required
+for retired in ("复制规则 JSON", "导入规则 JSON", "授权搜索联系人", "授权搜索日历",
+                "不再提供第二套搜索入口", "打开邮件客户端", "撰写邮件"):
+    assert retired not in hub, retired
+assert '"getRouterAutoKeyboard"' in main_activity if 'main_activity' in globals() else True
 main_activity = (main / "kotlin/dev/omniflow/omniflow/MainActivity.kt").read_text(encoding="utf-8")
 assert '"openSettingsFromNative"' in main_activity
+assert "pendingSubmission" in src
+assert "NativeLocalSearch.shouldSearchLocal(text)" in src
 assert "NativeLocalSearch.search" in src
 assert "NativeLocalSearch.open" in src
 assert "addTextChangedListener" in src
@@ -92,6 +117,11 @@ print("P0.7: one Kotlin Router UI, Flutter settings host and native local search
 # Search button; SearchEvo ZIP import is deferred, not reachable from current UI.
 assert 'top.addView(textButton("搜索")' not in src, (
     "Do not restore duplicate Search button to native Router input row")
+assert 'uiPrefs.getBoolean("auto_show_keyboard", true)' in src
+assert 'requestLaunchKeyboard()' in src
+assert '"getRouterAutoKeyboard"' in main_activity
+assert '"setRouterAutoKeyboard"' in main_activity
+assert 'wantsLaunchKeyboard = uiPrefs.getBoolean' in src
 assert "EditorInfo.IME_ACTION_SEARCH" in src
 assert "setOnEditorActionListener" in src
 assert 'selectedRule()?.let { execute(it, honorAlias = true) }' in src
@@ -102,8 +132,8 @@ assert "导入 SearchEvo ZIP" not in manager
 assert "searchevo_import_page.dart" not in manager
 assert not (root / "lib/src/pages/searchevo_import_page.dart").exists(), (
     "SearchEvo ZIP import belongs to a future optional migration tool, not current UI")
-# The UI boundary is checked above. Documentation headings can change without
-# making the removed migration page reachable again.
+roadmap = (root / "docs/ROADMAP.md").read_text(encoding="utf-8")
+assert "**低优先级/暂缓**：SearchEvo ZIP 备份导入" in roadmap
 print("P0.7: IME-only search submission, deferred SearchEvo ZIP import verified.")
 
 

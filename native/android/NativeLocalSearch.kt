@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.CancellationSignal
+import android.os.SystemClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
 
@@ -32,31 +34,67 @@ internal object NativeLocalSearch {
         val calendarGranted: Boolean
     )
 
+    /** Do not scan contacts, calendars or launcher apps for long text and URLs. */
+    fun shouldSearchLocal(input: String): Boolean {
+        val text = input.trim()
+        if (text.isEmpty() || text.length > 80) return false
+        val lower = text.lowercase()
+        if ("://" in lower || lower.startsWith("www.") ||
+            lower.startsWith("mailto:") || lower.startsWith("tel:")) return false
+        if (!text.any(Char::isWhitespace) && ('/' in text || ('@' in text && '.' in text)))
+            return false
+        return true
+    }
+
+    private data class LauncherSnapshot(
+        val loadedAtMs: Long, val items: Map<String, String>
+    )
+    private const val LAUNCHER_TTL_MS = 60000L
+    @Volatile private var launcherSnapshot: LauncherSnapshot? = null
+
+    /** Only package names and app labels are cached; never contacts/calendar data. */
+    private fun launcherApps(context: Context): Map<String, String> {
+        val now = SystemClock.elapsedRealtime()
+        launcherSnapshot?.takeIf { now >= it.loadedAtMs && now - it.loadedAtMs < LAUNCHER_TTL_MS }
+            ?.let { return it.items }
+        return synchronized(this) {
+            launcherSnapshot?.takeIf {
+                now - it.loadedAtMs in 0 until LAUNCHER_TTL_MS
+            }?.let { return@synchronized it.items }
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val pm = context.packageManager
+            val matches = if (Build.VERSION.SDK_INT >= 33) {
+                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(intent, 0)
+            }
+            val apps = linkedMapOf<String, String>()
+            for (entry in matches) {
+                val pkg = entry.activityInfo?.packageName ?: continue
+                if (pkg == context.packageName) continue
+                val label = entry.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
+                apps.putIfAbsent(pkg, label)
+            }
+            launcherSnapshot = LauncherSnapshot(SystemClock.elapsedRealtime(), apps)
+            apps
+        }
+    }
+
     private fun granted(context: Context, permission: String): Boolean =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
-    fun search(context: Context, text: String): Result {
+    fun search(context: Context, text: String,
+               cancellation: CancellationSignal? = null): Result {
         val term = text.trim().take(120)
         val contactsGranted = granted(context, Manifest.permission.READ_CONTACTS)
         val calendarGranted = granted(context, Manifest.permission.READ_CALENDAR)
-        if (term.isEmpty()) return Result(emptyList(), contactsGranted, calendarGranted)
+        if (!shouldSearchLocal(term)) return Result(emptyList(), contactsGranted, calendarGranted)
 
+        cancellation?.throwIfCanceled()
         val result = ArrayList<Item>(28)
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val pm = context.packageManager
-        val matches = if (Build.VERSION.SDK_INT >= 33) {
-            pm.queryIntentActivities(launcher, PackageManager.ResolveInfoFlags.of(0L))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.queryIntentActivities(launcher, 0)
-        }
-        val apps = linkedMapOf<String, String>()
-        for (entry in matches) {
-            val pkg = entry.activityInfo?.packageName ?: continue
-            if (pkg == context.packageName) continue
-            val label = entry.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
-            apps.putIfAbsent(pkg, label)
-        }
+        val apps = launcherApps(context)
+        cancellation?.throwIfCanceled()
         val search = term.lowercase()
         for ((pkg, label) in apps.entries
             .filter { it.value.lowercase().contains(search) || it.key.lowercase().contains(search) }
@@ -65,7 +103,8 @@ internal object NativeLocalSearch {
             result.add(Item("app", label, "应用", packageName = pkg))
         }
 
-        if (contactsGranted) {
+        // One-character LIKE searches are expensive and rarely actionable.
+        if (contactsGranted && term.length >= 2) {
             val columns = arrayOf(
                 ContactsContract.Contacts._ID,
                 ContactsContract.Contacts.DISPLAY_NAME_PRIMARY
@@ -76,7 +115,8 @@ internal object NativeLocalSearch {
                 columns,
                 "$name LIKE ?",
                 arrayOf("%$term%"),
-                "$name ASC"
+                "$name ASC",
+                cancellation
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(ContactsContract.Contacts._ID)
                 val titleCol = cursor.getColumnIndexOrThrow(name)
@@ -89,7 +129,8 @@ internal object NativeLocalSearch {
             }
         }
 
-        if (calendarGranted) {
+        cancellation?.throwIfCanceled()
+        if (calendarGranted && term.length >= 2) {
             val columns = arrayOf(
                 CalendarContract.Events._ID,
                 CalendarContract.Events.TITLE,
@@ -102,7 +143,8 @@ internal object NativeLocalSearch {
                 columns,
                 where,
                 arrayOf("%$term%"),
-                "${CalendarContract.Events.DTSTART} DESC"
+                "${CalendarContract.Events.DTSTART} DESC",
+                cancellation
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(CalendarContract.Events._ID)
                 val titleCol = cursor.getColumnIndexOrThrow(CalendarContract.Events.TITLE)
@@ -115,6 +157,7 @@ internal object NativeLocalSearch {
             }
         }
 
+        cancellation?.throwIfCanceled()
         return Result(result, contactsGranted, calendarGranted)
     }
 

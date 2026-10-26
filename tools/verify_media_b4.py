@@ -26,7 +26,7 @@ assert "MessageDigest.getInstance(\"SHA-256\")" in cache
 assert "NoOpCacheEvictor" not in cache
 assert "DownloadManager(" not in cache and "DownloadService" not in cache
 
-gradle = (root / "android/app/build.gradle.kts").read_text()
+gradle = (root / "android/app/build.gradle.kts").read_text(encoding="utf-8")
 for artifact in ("media3-datasource", "media3-database"):
     assert f"androidx.media3:{artifact}:1.9.4" in gradle, artifact
 assert (root / "android/app/src/test/kotlin/dev/omniflow/omniflow/MediaPlaybackCacheTest.kt").exists()

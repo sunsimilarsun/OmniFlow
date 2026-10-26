@@ -43,6 +43,13 @@ router_activity = """        <activity
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+            <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
@@ -57,9 +64,77 @@ router_activity = """        <activity
 if 'android:name=".RouterEntryActivity"' not in xml:
     xml = xml.replace('</application>', router_activity + '    </application>', 1)
 else:
-    # Avoid accepting stale or partially upgraded manifests silently.
-    if not re.search(r'<activity\b[^>]*android:name="\.RouterEntryActivity"', xml):
-        raise SystemExit("Unexpected RouterEntryActivity declaration")
+    # Migrate existing generated Android hosts without deleting the android directory.
+    router_pattern = re.compile(
+        r'<activity\b[^>]*android:name="\.RouterEntryActivity"[^>]*>.*?</activity>',
+        re.S,
+    )
+    existing = list(router_pattern.finditer(xml))
+    if len(existing) != 1:
+        raise SystemExit("Expected one complete RouterEntryActivity declaration")
+    start, end = existing[0].span()
+    current_router = existing[0].group(0)
+    if 'android.intent.action.VIEW' not in current_router:
+        if 'android.intent.action.MAIN' not in current_router or (
+                'android.intent.category.LAUNCHER' not in current_router):
+            raise SystemExit("Legacy RouterEntryActivity has no launcher; refusing migration")
+        view_filter = """            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+"""
+        current_router = current_router.replace(
+            '</activity>', view_filter + '        </activity>', 1)
+        xml = xml[:start] + current_router + xml[end:]
+    else:
+        # Do not silently accept incomplete or over-broad VIEW declarations.
+        view_filters = [
+            fragment for fragment in re.findall(
+                r'<intent-filter\b[^>]*>.*?</intent-filter>', current_router, re.S)
+            if 'android.intent.action.VIEW' in fragment
+        ]
+        if len(view_filters) != 1 or any(
+                token not in view_filters[0]
+                for token in (
+                    'android.intent.category.DEFAULT',
+                    'android.intent.category.BROWSABLE',
+                    'android:scheme="http"',
+                    'android:scheme="https"',
+                )):
+            raise SystemExit("Unexpected Router VIEW filter; refusing partial migration")
+
+
+home_activity = """        <activity
+            android:name=".OmniHomeActivity"
+            android:exported="true"
+            android:theme="@style/OmniFlowHomeTheme"
+            android:taskAffinity="dev.omniflow.omniflow.home"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+"""
+if 'android:name=".OmniHomeActivity"' not in xml:
+    xml = xml.replace('</application>', home_activity + '    </application>', 1)
+else:
+    home_blocks = re.findall(
+        r'<activity\b[^>]*android:name="\.OmniHomeActivity"[^>]*>.*?</activity>',
+        xml, re.S)
+    if len(home_blocks) != 1 or any(
+            required not in home_blocks[0]
+            for required in ('android:exported="true"',
+                             'android:theme="@style/OmniFlowHomeTheme"',
+                             'android.intent.category.HOME',
+                             'android.intent.category.DEFAULT',
+                             'android.intent.action.MAIN')):
+        raise SystemExit("Unsafe OmniHomeActivity declaration")
 
 browser_activity = """        <activity
             android:name=".BrowserActivity"
@@ -125,6 +200,26 @@ else:
     if not match or 'android:exported="false"' not in match.group(0) or (
             'android:foregroundServiceType="dataSync"' not in match.group(0)):
         raise SystemExit("Unsafe MediaDownloadService declaration")
+
+# JobScheduler endpoint required by Media3 PlatformScheduler. Android's system
+# binds with BIND_JOB_SERVICE, while the Activity remains the only launcher.
+scheduler_service = """        <service
+            android:name="androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
+"""
+if 'android:name="androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService"' not in xml:
+    xml = xml.replace('</application>', scheduler_service + '    </application>', 1)
+else:
+    tag = re.search(r'<service\b[^>]*android:name="androidx\.media3\.exoplayer\.scheduler\.PlatformScheduler\$PlatformSchedulerService"[^>]*>', xml, re.S)
+    if not tag or 'android:permission="android.permission.BIND_JOB_SERVICE"' not in tag.group(0):
+        raise SystemExit("Unsafe PlatformSchedulerService declaration")
+
+# PlatformScheduler requires RECEIVE_BOOT_COMPLETED for persisted job recovery.
+# This does not register any exported boot receiver in OmniFlow itself.
+if 'android.permission.RECEIVE_BOOT_COMPLETED' not in xml:
+    xml = xml.replace('<application',
+                      '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <application', 1)
 
 # Browser-only subscription manager; no LAUNCHER or exported entry point.
 subscription_activity = """        <activity

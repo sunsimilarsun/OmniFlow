@@ -101,7 +101,9 @@ class MediaPlayerActivity : Activity() {
         val size = MediaDownloadPresentation.humanBytes(task.bytesDownloaded)
         val rate = MediaDownloadPresentation.speedLabel(speed)
         status.text = buildString {
-            append(MediaDownloadPresentation.stateLabel(task.state))
+            append(if (task.state == Download.STATE_STOPPED)
+                MediaStoragePolicy.label(task.stopReason)
+            else MediaDownloadPresentation.stateLabel(task.state))
             if (percent != null) append(" · ").append(percent)
             append(" · 已保存 ").append(size)
             if (rate != null) append(" · ").append(rate)

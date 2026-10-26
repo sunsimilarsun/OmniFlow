@@ -4,12 +4,12 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 generated = root / "android/app/src/main/kotlin/dev/omniflow/omniflow"
-router = (generated / "RouterEntryActivity.kt").read_text()
-player = (generated / "MediaPlayerActivity.kt").read_text()
-store = (generated / "MediaOfflineDownloads.kt").read_text()
-notification = (generated / "MediaDownloadService.kt").read_text()
-presentation = (generated / "MediaDownloadPresentation.kt").read_text()
-downloads = (generated / "MediaDownloadsActivity.kt").read_text()
+router = (generated / "RouterEntryActivity.kt").read_text(encoding="utf-8")
+player = (generated / "MediaPlayerActivity.kt").read_text(encoding="utf-8")
+store = (generated / "MediaOfflineDownloads.kt").read_text(encoding="utf-8")
+notification = (generated / "MediaDownloadService.kt").read_text(encoding="utf-8")
+presentation = (generated / "MediaDownloadPresentation.kt").read_text(encoding="utf-8")
+downloads = (generated / "MediaDownloadsActivity.kt").read_text(encoding="utf-8")
 
 for forbidden in ("MediaDownloadPresentation", "MediaOfflineDownloads",
                   "MediaDownloadService", "DownloadManager"):
@@ -32,7 +32,9 @@ assert "MediaOfflineDownloads.pause(" not in player[player.index("override fun o
 assert "MediaOfflineDownloads.remove(" not in player
 
 for required in ("active.currentDownloads.firstOrNull", "downloadIndex.getDownload(id)",
-                 "inProgress = currentManager.currentDownloads.associateBy"):
+                 "manager.currentDownloads.toList()",
+                 "source.activeDownloads.associateBy { it.request.id }",
+                 "if (item.request.id !in active)"):
     assert required in store, required
 
 for required in ("getForegroundNotification(", "setProgress(100,",
@@ -42,7 +44,8 @@ for required in ("getForegroundNotification(", "setProgress(100,",
 assert "single.percentDownloaded" in notification
 assert "Download.STATE_STOPPED" in presentation
 assert "percent.takeIf" in presentation
-assert "MediaOfflineDownloads.all(this)" in downloads
+assert "MediaOfflineDownloads.listSource(this)" in downloads
+assert "MediaOfflineDownloads.scanList(source)" in downloads
 
 test = root / "android/app/src/test/kotlin/dev/omniflow/omniflow/MediaDownloadPresentationTest.kt"
 assert test.is_file(), "JVM coverage missing"

@@ -15,27 +15,28 @@ assert activities[".MediaDownloadsActivity"].get(ns + "exported") == "false"
 assert not activities[".MediaDownloadsActivity"].findall("intent-filter")
 assert services[".MediaDownloadService"].get(ns + "exported") == "false"
 assert services[".MediaDownloadService"].get(ns + "foregroundServiceType") == "dataSync"
-manifest = (main / "AndroidManifest.xml").read_text()
+manifest = (main / "AndroidManifest.xml").read_text(encoding="utf-8")
 for permission in ("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "POST_NOTIFICATIONS"):
     assert 'android.permission.' + permission in manifest, permission
 
-router = (src / "RouterEntryActivity.kt").read_text()
+router = (src / "RouterEntryActivity.kt").read_text(encoding="utf-8")
 for forbidden in ("MediaOfflineDownloads", "MediaDownloadService", "MediaDownloadsActivity"):
     assert forbidden not in router
 
-store = (src / "MediaOfflineDownloads.kt").read_text()
-service = (src / "MediaDownloadService.kt").read_text()
-manager = (src / "MediaDownloadsActivity.kt").read_text()
-player = (src / "MediaPlayerActivity.kt").read_text()
-browser = (src / "BrowserActivity.kt").read_text()
+store = (src / "MediaOfflineDownloads.kt").read_text(encoding="utf-8")
+service = (src / "MediaDownloadService.kt").read_text(encoding="utf-8")
+manager = (src / "MediaDownloadsActivity.kt").read_text(encoding="utf-8")
+player = (src / "MediaPlayerActivity.kt").read_text(encoding="utf-8")
+browser = (src / "BrowserActivity.kt").read_text(encoding="utf-8")
 for required in ("NoOpCacheEvictor()", "File(app.filesDir, DIRECTORY)",
                  "DownloadManager(", "StandaloneDatabaseProvider(app)",
                  "sendAddDownload(", "sendSetStopReason(", "sendRemoveDownload(",
-                 "downloadIndex.getDownloads()", "fun stableId(url: String)"):
+                 "source.index.getDownloads()", "fun stableId(url: String)"):
     assert required in store, required
 assert "DownloadService(" in service and "Notification.Builder(" in service
 assert "getForegroundNotification(" in service and "getScheduler()" in service
-for required in ("MediaOfflineDownloads.all(this)", "MediaOfflineDownloads.pause(",
+for required in ("MediaOfflineDownloads.listSource(this)", "MediaOfflineDownloads.scanList(source)",
+                 "MediaOfflineDownloads.pause(",
                  "MediaOfflineDownloads.resume(", "MediaOfflineDownloads.remove(",
                  "EXTRA_USE_OFFLINE"):
     assert required in manager, required
@@ -44,17 +45,17 @@ assert "MediaPlaybackCache.mediaSourceFactory" in player
 for required in ("confirmMediaSave(", "requestPermissions(", "enqueueAndPlayMedia(",
                  "MediaOfflineDownloads.enqueue(", "MediaDownloadsActivity::class.java"):
     assert required in browser, required
-assert "NoOpCacheEvictor()" not in (src / "MediaPlaybackCache.kt").read_text()
+assert "NoOpCacheEvictor()" not in (src / "MediaPlaybackCache.kt").read_text(encoding="utf-8")
 assert 'candidate.safeHeaders' in browser
 assert 'EXTRA_REFERER' in browser
 assert 'MediaOfflineDownloads.enqueue(' in browser
 assert 'mediaSourceFactory(applicationContext, cacheOnly)' in player
 assert 'mediaSourceFactory(applicationContext, safeHeaders)' in player
 assert 'ResolvingDataSource.Factory' in store
-assert 'rememberHeaders(context, url, safeHeaders)' in store
+assert 'rememberHeaders(context, url, safeHeaders, kind)' in store
 assert 'dataSpec.withRequestHeaders' in store
 assert 'headerPrefs(context).edit().remove(id)' in store
-assert 'MIN_FREE_BYTES' in store
+assert 'MIN_FREE_BYTES' in (src / 'MediaStoragePolicy.kt').read_text(encoding="utf-8")
 start = browser.index("private fun showMediaList(")
 end = browser.index("private fun confirmDeepProbe(", start)
 panel = browser[start:end]

@@ -11,15 +11,18 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
 import org.json.JSONObject
 import androidx.media3.datasource.cache.CacheDataSource
+import java.util.Locale
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
+import androidx.media3.exoplayer.offline.DownloadIndex
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.io.File
 import android.os.StatFs
+import android.os.SystemClock
 import java.util.concurrent.Executor
 
 /**
@@ -32,12 +35,36 @@ object MediaOfflineDownloads {
     private const val DIRECTORY = "media_downloads_v1"
     private const val PAUSE_REASON = 1
     private const val MAX_PARALLEL = 2
-    private const val MIN_FREE_BYTES = 512L * 1024 * 1024
+    private const val QUOTA_PREFS = "omniflow_media_storage_quota"
     private const val HEADER_PREFS = "omniflow_offline_request_context"
     @Volatile private var cache: SimpleCache? = null
     @Volatile private var manager: DownloadManager? = null
+    @Volatile private var hlsHeaderIndex: MediaHlsHeaderIndex? = null
+    private val pendingSaves = MediaPendingSaveGuard()
 
     fun stableId(url: String): String = MediaPlaybackCache.anonymousKey(url)
+
+    /** Reopen an exact, already saved media URL without creating another task.
+     * Never infer identity from a filename/title or strip signed URL parameters.
+     */
+    enum class ReuseMode { NONE, IN_PROGRESS, COMPLETED, PAUSED, FAILED, BUSY }
+
+    fun reuseMode(context: Context, url: String): ReuseMode =
+        reuseModeForState(status(context, url)?.state)
+
+    /** Pure state mapping, deliberately independent from Activity and I/O. */
+    fun reuseModeForState(state: Int?): ReuseMode {
+        return when (state) {
+            Download.STATE_COMPLETED -> ReuseMode.COMPLETED
+            Download.STATE_DOWNLOADING, Download.STATE_QUEUED -> ReuseMode.IN_PROGRESS
+            Download.STATE_STOPPED -> ReuseMode.PAUSED
+            Download.STATE_FAILED -> ReuseMode.FAILED
+            Download.STATE_REMOVING, Download.STATE_RESTARTING -> ReuseMode.BUSY
+            else -> ReuseMode.NONE
+        }
+    }
+
+    enum class AddResult { STARTED, ALREADY_COMPLETE, ALREADY_DOWNLOADING, PAUSED, FAILED, BUSY, THROTTLED }
 
     /**
      * Persist only already-sanitized UA and HTTPS Origin Referer for an explicit
@@ -53,33 +80,79 @@ object MediaOfflineDownloads {
     private fun headerPrefs(context: Context) =
         context.applicationContext.getSharedPreferences(HEADER_PREFS, Context.MODE_PRIVATE)
 
-    fun rememberHeaders(context: Context, url: String, headers: Map<String, String>) {
+    @Synchronized
+    fun rememberHeaders(context: Context, url: String,
+                        headers: Map<String, String>, kind: String = "") {
         val safe = MediaSniffer.safeHttpUrl(url) ?: error("Invalid media URL")
         val clean = sanitizedHeaders(safe, headers)
         val objectData = JSONObject()
         for ((key, value) in clean) objectData.put(key, value)
+        if (kind == "HLS" && safe.startsWith("https://", ignoreCase = true)) {
+            MediaHlsScope.scopeForManifest(safe)?.let {
+                objectData.put("HlsOrigin", it.origin)
+                objectData.put("HlsDirectory", it.directory)
+            }
+        }
         check(headerPrefs(context).edit()
             .putString(stableId(safe), objectData.toString()).commit()) {
             "Unable to store media request context"
         }
+        // A newly saved manifest may introduce a more specific HLS scope.
+        hlsHeaderIndex = null
+    }
+
+    private fun decodeHeaders(url: String, obj: JSONObject): Map<String, String> =
+        sanitizedHeaders(url, mapOf(
+            "Referer" to obj.optString("Referer"),
+            "User-Agent" to obj.optString("User-Agent")
+        ))
+
+    /**
+     * Rebuild HLS directory scopes only after an explicit metadata change.
+     * HLS playlists can request thousands of segments; the prior implementation
+     * scanned every saved record and parsed every JSON blob for each segment.
+     * No HLS index is initialized from Router startup.
+     */
+    private fun hlsScopeIndex(context: Context): MediaHlsHeaderIndex {
+        hlsHeaderIndex?.let { return it }
+        return synchronized(this) {
+            hlsHeaderIndex ?: run {
+                val entries = headerPrefs(context).all.values.asSequence()
+                    .filterIsInstance<String>()
+                    .mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
+                    .mapNotNull { obj ->
+                        val scope = MediaHlsScope.Scope(
+                            obj.optString("HlsOrigin"), obj.optString("HlsDirectory")
+                        )
+                        if (scope.origin.isBlank() || scope.directory.isBlank()) null
+                        else {
+                            val probeUrl = scope.origin.removeSuffix("/") +
+                                scope.directory + "__scope_check__.ts"
+                            MediaHlsHeaderIndex.Entry(scope, decodeHeaders(probeUrl, obj))
+                        }
+                    }.toList()
+                MediaHlsHeaderIndex(entries).also { hlsHeaderIndex = it }
+            }
+        }
     }
 
     private fun headersFor(context: Context, url: String): Map<String, String> {
-        val raw = headerPrefs(context).getString(stableId(url), null) ?: return emptyMap()
-        return try {
-            val obj = JSONObject(raw)
-            sanitizedHeaders(url, mapOf(
-                "Referer" to obj.optString("Referer"),
-                "User-Agent" to obj.optString("User-Agent")
-            ))
-        } catch (_: Exception) { emptyMap() }
+        val prefs = headerPrefs(context)
+        prefs.getString(stableId(url), null)?.let { raw ->
+            // Exact request context wins over inherited HLS directory context.
+            return try { decodeHeaders(url, JSONObject(raw)) } catch (_: Exception) { emptyMap() }
+        }
+        return hlsScopeIndex(context).headersFor(url)
     }
 
     /** The same per-resource resolver is used by downloads and offline playback.
      * Child HLS segments do not silently inherit a different site's Referer.
      * Sites requiring separate segment headers need future scoped adapters. */
-    private fun networkFactory(context: Context): ResolvingDataSource.Factory {
-        val upstream = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(false)
+    private fun networkFactory(context: Context,
+                               role: MediaNetworkStats.Role): ResolvingDataSource.Factory {
+        val upstream = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(false)
+            .setTransferListener(MediaNetworkStats.listener(role))
         val app = context.applicationContext
         val resolver = object : ResolvingDataSource.Resolver {
             override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
@@ -93,9 +166,39 @@ object MediaOfflineDownloads {
         return ResolvingDataSource.Factory(upstream, resolver)
     }
 
-    fun hasEnoughSpace(context: Context): Boolean {
-        val stats = StatFs(context.applicationContext.filesDir.absolutePath)
-        return stats.availableBytes >= MIN_FREE_BYTES
+    private fun quotaPrefs(context: Context) =
+        context.applicationContext.getSharedPreferences(QUOTA_PREFS, Context.MODE_PRIVATE)
+
+    fun maxLibraryBytes(context: Context): Long {
+        val saved = quotaPrefs(context).getLong("maxLibraryBytes", MediaStoragePolicy.DEFAULT_MAX_BYTES)
+        return saved.takeIf { MediaStoragePolicy.validLimit(it) }
+            ?: MediaStoragePolicy.DEFAULT_MAX_BYTES
+    }
+
+    fun setMaxLibraryBytes(context: Context, bytes: Long) {
+        require(MediaStoragePolicy.validLimit(bytes)) { "不支持的容量上限" }
+        check(quotaPrefs(context).edit().putLong("maxLibraryBytes", bytes).commit()) {
+            "无法保存容量配置"
+        }
+    }
+
+    fun libraryBytes(context: Context): Long = getCache(context).cacheSpace
+
+    fun freeBytes(context: Context): Long =
+        StatFs(context.applicationContext.filesDir.absolutePath).availableBytes
+
+    fun storageStopReason(context: Context): Int =
+        MediaStoragePolicy.stopReason(
+            freeBytes(context), libraryBytes(context), maxLibraryBytes(context)
+        )
+
+    fun hasEnoughSpace(context: Context): Boolean = storageStopReason(context) == 0
+
+    private fun requireSpace(context: Context) {
+        when (storageStopReason(context)) {
+            MediaStoragePolicy.LOW_SPACE -> error("设备剩余空间不足 512 MiB，任务未启动")
+            MediaStoragePolicy.LIBRARY_LIMIT -> error("媒体下载已达到设置的容量上限")
+        }
     }
 
     @Synchronized
@@ -117,7 +220,7 @@ object MediaOfflineDownloads {
         val provider = StandaloneDatabaseProvider(app)
         val built = DownloadManager(
             app, provider, getCache(app),
-            networkFactory(app),
+            networkFactory(app, MediaNetworkStats.Role.DOWNLOAD),
             Executor { runnable -> runnable.run() }
         ).apply { maxParallelDownloads = MAX_PARALLEL }
         manager = built
@@ -130,6 +233,12 @@ object MediaOfflineDownloads {
     ): DefaultMediaSourceFactory {
         val cacheSource = CacheDataSource.Factory()
             .setCache(getCache(context))
+            .setEventListener(object : CacheDataSource.EventListener {
+                override fun onCachedBytesRead(cacheSizeBytes: Long, cachedBytesRead: Long) {
+                    MediaNetworkStats.cachedRead(cachedBytesRead)
+                }
+                override fun onCacheIgnored(reason: Int) = Unit
+            })
             // Playback never writes to a span owned by the downloader.
             .setCacheWriteDataSinkFactory(null)
         if (cacheOnly) {
@@ -137,7 +246,8 @@ object MediaOfflineDownloads {
             // A missing cache span is an error, not a hidden redownload.
             cacheSource.setUpstreamDataSourceFactory(null)
         } else {
-            cacheSource.setUpstreamDataSourceFactory(networkFactory(context))
+            cacheSource.setUpstreamDataSourceFactory(
+                networkFactory(context, MediaNetworkStats.Role.PLAYER))
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         }
         // Default cache keys are essential: DownloadManager must share media segments.
@@ -158,18 +268,43 @@ object MediaOfflineDownloads {
     }
 
     /** Only invoke after foreground user confirmation and notification permission. */
+    @Synchronized
     fun enqueue(context: Context, url: String, kind: String,
-                safeHeaders: Map<String, String> = emptyMap()) {
-        require(hasEnoughSpace(context)) { "剩余空间不足 512 MiB，下载未开始" }
-        rememberHeaders(context, url, safeHeaders)
-        DownloadService.sendAddDownload(
-            context, MediaDownloadService::class.java, request(url, kind), true
-        )
+                safeHeaders: Map<String, String> = emptyMap()): AddResult {
+        // Media3's AddDownload on an existing completed request can cause a
+        // new download or state reset. Never submit it again for the same URL.
+        when (reuseMode(context, url)) {
+            ReuseMode.COMPLETED -> return AddResult.ALREADY_COMPLETE
+            ReuseMode.IN_PROGRESS -> return AddResult.ALREADY_DOWNLOADING
+            ReuseMode.PAUSED -> return AddResult.PAUSED
+            ReuseMode.FAILED -> return AddResult.FAILED
+            ReuseMode.BUSY -> return AddResult.BUSY
+            ReuseMode.NONE -> Unit
+        }
+        val id = request(url, kind).id
+        // A rapid double-tap may precede DownloadManager/index updates. Do not
+        // send duplicate intents for the same request in this short window.
+        when (pendingSaves.admit(id, SystemClock.elapsedRealtime())) {
+            MediaPendingSaveGuard.Admission.ACCEPTED -> Unit
+            MediaPendingSaveGuard.Admission.DUPLICATE -> return AddResult.ALREADY_DOWNLOADING
+            MediaPendingSaveGuard.Admission.SATURATED -> return AddResult.THROTTLED
+        }
+        try {
+            requireSpace(context)
+            rememberHeaders(context, url, safeHeaders, kind)
+            DownloadService.sendAddDownload(
+                context, MediaDownloadService::class.java, request(url, kind), true
+            )
+        } catch (error: Exception) {
+            pendingSaves.release(id)
+            throw error
+        }
+        return AddResult.STARTED
     }
 
     /** Failed-task retry keeps the request's original persisted UA/Referer. */
     fun retry(context: Context, original: DownloadRequest) {
-        require(hasEnoughSpace(context)) { "剩余空间不足 512 MiB，下载未开始" }
+        requireSpace(context)
         DownloadService.sendAddDownload(
             context, MediaDownloadService::class.java, original, true
         )
@@ -181,14 +316,18 @@ object MediaOfflineDownloads {
     }
 
     fun resume(context: Context, id: String) {
+        requireSpace(context)
         DownloadService.sendSetStopReason(context, MediaDownloadService::class.java,
             id, Download.STOP_REASON_NONE, true)
     }
 
+    @Synchronized
     fun remove(context: Context, id: String) {
         DownloadService.sendRemoveDownload(
             context, MediaDownloadService::class.java, id, false)
         headerPrefs(context).edit().remove(id).apply()
+        // Removed scoped credentials must not be inherited by later requests.
+        hlsHeaderIndex = null
     }
 
     /**
@@ -204,22 +343,71 @@ object MediaOfflineDownloads {
             ?: active.downloadIndex.getDownload(id)
     }
 
-    fun all(context: Context): List<Download> {
-        val currentManager = getManager(context)
-        val inProgress = currentManager.currentDownloads.associateBy { it.request.id }
-        val merged = LinkedHashMap<String, Download>()
-        val cursor = currentManager.downloadIndex.getDownloads()
+    /**
+     * Suggest completed saved requests whose public URL origin/path matches
+     * while query differs. Matches are NOT proof of content identity and must
+     * never trigger automatic cache reuse, DownloadRequest aliasing or transfer.
+     */
+    fun suggestCompletedByLocation(
+        context: Context, url: String, kind: String
+    ): List<Download> =
+        suggestCompletedByLocation(getManager(context).downloadIndex, url, kind)
+
+    /** May scan the complete persisted index; invoke this overload on an IO worker. */
+    fun suggestCompletedByLocation(
+        index: DownloadIndex, url: String, kind: String
+    ): List<Download> {
+        val safe = MediaSniffer.safeHttpUrl(url) ?: return emptyList()
+        // Do not use all(): that is a bounded *display* list. An older
+        // completed download may be the correct candidate even after the
+        // download library grows past the first 100 index entries.
+        val recent = MediaRecentItems<Download>(
+            6, { it.updateTimeMs }, { it.request.id }
+        )
+        val cursor = index.getDownloads(Download.STATE_COMPLETED)
         cursor.use {
-            while (it.moveToNext() && merged.size < 100) {
-                val indexed = it.download
-                merged[indexed.request.id] = inProgress[indexed.request.id] ?: indexed
+            while (it.moveToNext()) {
+                val saved = it.download
+                val existingUrl = saved.request.uri.toString()
+                if (!MediaSavedCandidateMatch.sameLocationDifferentQuery(safe, existingUrl)) continue
+                val savedKind = saved.request.data.toString(Charsets.UTF_8)
+                    .ifBlank { MediaSniffer.detectKind(existingUrl).orEmpty() }
+                if (savedKind.equals(kind, ignoreCase = true)) recent.offer(saved)
             }
         }
-        // Newly enqueued active tasks may not yet be present in the index.
-        for ((id, item) in inProgress) {
-            if (merged.size >= 100) break
-            merged.putIfAbsent(id, item)
-        }
-        return merged.values.sortedByDescending { it.updateTimeMs }
+        return recent.newestFirst()
     }
+
+    data class ListSource(val index: DownloadIndex, val activeDownloads: List<Download>)
+
+    /** Called on DownloadManager's Looper to copy its live task state. */
+    fun listSource(context: Context): ListSource {
+        val manager = getManager(context)
+        return ListSource(manager.downloadIndex, manager.currentDownloads.toList())
+    }
+
+    /** Call from an IO worker: DownloadIndex may scan many SQLite rows. */
+    fun scanList(source: ListSource): List<Download> {
+        val active = source.activeDownloads.associateBy { it.request.id }
+        val recent = MediaRecentItems<Download>(
+            (100 - active.size).coerceAtLeast(0),
+            { it.updateTimeMs }, { it.request.id }
+        )
+        val cursor = source.index.getDownloads()
+        cursor.use {
+            while (it.moveToNext()) {
+                val item = it.download
+                if (item.request.id !in active) recent.offer(item)
+            }
+        }
+        // Limit the UI result, not the database cursor. getDownloads() does
+        // not promise the newest records first.
+        return (active.values + recent.newestFirst())
+            .sortedWith(compareByDescending<Download> { it.updateTimeMs }
+                .thenByDescending { it.request.id })
+            .take(100)
+    }
+
+    /** Compatibility for existing explicit non-UI callers. */
+    fun all(context: Context): List<Download> = scanList(listSource(context))
 }

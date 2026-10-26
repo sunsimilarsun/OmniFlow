@@ -20,6 +20,15 @@
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
+    <!-- HOME is an opaque native workspace that shows the wallpaper.
+         This never replaces the transparent on-demand Router. -->
+    <style name="OmniFlowHomeTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowShowWallpaper">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
     <!-- Browser is a distinct opaque workspace; never use the transparent
          Router theme or the Flutter splash/theme for WebView startup. -->
     <style name="OmniFlowBrowserTheme" parent="@android:style/Theme.Material.Light.NoActionBar">

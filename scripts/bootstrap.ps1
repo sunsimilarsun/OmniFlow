@@ -1,4 +1,4 @@
-# Windows PowerShell: generate/sync native Android host and optional AccessibilityService.
+﻿# Windows PowerShell: generate/sync native Android host and optional AccessibilityService.
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) {
@@ -16,7 +16,17 @@ if (-not (Test-Path $android)) {
     if (Test-Path (Join-Path $staging '.metadata')) {
       Copy-Item (Join-Path $staging '.metadata') (Join-Path $project '.metadata')
     }
-  } finally { if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force } }
+  } finally {
+    if (Test-Path -LiteralPath $tmp) {
+      $resolvedTemp = (Resolve-Path -LiteralPath $tmp).Path
+      $tempParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+      if ([IO.Path]::GetDirectoryName($resolvedTemp) -ne $tempParent -or
+          [IO.Path]::GetFileName($resolvedTemp) -notmatch '^omniflow_[0-9a-f]{32}$') {
+        throw 'Refusing cleanup outside the generated bootstrap staging directory'
+      }
+      Remove-Item -LiteralPath $resolvedTemp -Recurse -Force
+    }
+  }
 }
 $main = Join-Path $android 'app/src/main'
 $kotlin = Join-Path $main 'kotlin/dev/omniflow/omniflow'
@@ -25,6 +35,11 @@ $values = Join-Path $main 'res/values'
 foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/RouterEntryActivity.kt') (Join-Path $kotlin 'RouterEntryActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/OmniHomeActivity.kt') (Join-Path $kotlin 'OmniHomeActivity.kt') -Force
+# Delete the retired delegate from older generated Android projects.
+Remove-Item (Join-Path $kotlin 'MailActions.kt') -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $project 'native/android/HomeSnapshotStore.kt') (Join-Path $kotlin 'HomeSnapshotStore.kt') -Force
+Copy-Item (Join-Path $project 'native/android/HomeLayoutStore.kt') (Join-Path $kotlin 'HomeLayoutStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeRouteStore.kt') (Join-Path $kotlin 'NativeRouteStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserUrlPolicy.kt') (Join-Path $kotlin 'BrowserUrlPolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserHistoryStore.kt') (Join-Path $kotlin 'BrowserHistoryStore.kt') -Force
@@ -36,8 +51,16 @@ Copy-Item (Join-Path $project 'native/android/MediaProbeVerifier.kt') (Join-Path
 Copy-Item (Join-Path $project 'native/android/MediaPlayerActivity.kt') (Join-Path $kotlin 'MediaPlayerActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaPlaybackCache.kt') (Join-Path $kotlin 'MediaPlaybackCache.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaOfflineDownloads.kt') (Join-Path $kotlin 'MediaOfflineDownloads.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaRecentItems.kt') (Join-Path $kotlin 'MediaRecentItems.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaDownloadPresentation.kt') (Join-Path $kotlin 'MediaDownloadPresentation.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaOfflinePolicy.kt') (Join-Path $kotlin 'MediaOfflinePolicy.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaSavedCandidateMatch.kt') (Join-Path $kotlin 'MediaSavedCandidateMatch.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaPendingSaveGuard.kt') (Join-Path $kotlin 'MediaPendingSaveGuard.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaStoragePolicy.kt') (Join-Path $kotlin 'MediaStoragePolicy.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaHlsScope.kt') (Join-Path $kotlin 'MediaHlsScope.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaHlsHeaderIndex.kt') (Join-Path $kotlin 'MediaHlsHeaderIndex.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaNetworkStats.kt') (Join-Path $kotlin 'MediaNetworkStats.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaRangeOverlapLedger.kt') (Join-Path $kotlin 'MediaRangeOverlapLedger.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaDownloadService.kt') (Join-Path $kotlin 'MediaDownloadService.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaDownloadsActivity.kt') (Join-Path $kotlin 'MediaDownloadsActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserAdBlockPolicy.kt') (Join-Path $kotlin 'BrowserAdBlockPolicy.kt') -Force
@@ -56,8 +79,31 @@ Copy-Item (Join-Path $project 'native/android/test/MediaPlaybackCacheTest.kt') (
 Copy-Item (Join-Path $project 'native/android/test/MediaOfflineDownloadsTest.kt') (Join-Path $testDir 'MediaOfflineDownloadsTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaDownloadPresentationTest.kt') (Join-Path $testDir 'MediaDownloadPresentationTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaOfflinePolicyTest.kt') (Join-Path $testDir 'MediaOfflinePolicyTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaRecentItemsTest.kt') (Join-Path $testDir 'MediaRecentItemsTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaStoragePolicyTest.kt') (Join-Path $testDir 'MediaStoragePolicyTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaHlsScopeTest.kt') (Join-Path $testDir 'MediaHlsScopeTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaHlsHeaderIndexTest.kt') (Join-Path $testDir 'MediaHlsHeaderIndexTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaNetworkStatsTest.kt') (Join-Path $testDir 'MediaNetworkStatsTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaRangeOverlapLedgerTest.kt') (Join-Path $testDir 'MediaRangeOverlapLedgerTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaSavedReuseTest.kt') (Join-Path $testDir 'MediaSavedReuseTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/NativeLocalSearchInputTest.kt') (Join-Path $testDir 'NativeLocalSearchInputTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaSavedCandidateMatchTest.kt') (Join-Path $testDir 'MediaSavedCandidateMatchTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaPendingSaveGuardTest.kt') (Join-Path $testDir 'MediaPendingSaveGuardTest.kt') -Force
 $gradleFile = Join-Path $android 'app/build.gradle.kts'
 $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
+if (-not $gradleText.Contains('appAuthRedirectScheme') ) {
+  $appAuthGradle = @'
+android {
+    defaultConfig {
+        manifestPlaceholders["appAuthRedirectScheme"] = "dev.omniflow.auth"
+    }
+}
+'@
+  [System.IO.File]::AppendAllText($gradleFile,
+    [Environment]::NewLine + $appAuthGradle + [Environment]::NewLine,
+    [System.Text.UTF8Encoding]::new($false))
+  $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
+}
 if (-not $gradleText.Contains('testImplementation("junit:junit:4.13.2")')) {
   Add-Content -Path $gradleFile -Encoding UTF8 -Value @'
 dependencies {
@@ -184,6 +230,32 @@ if (-not $raw.Contains('android:name=".RouterEntryActivity"')) {
 '@
   $raw = $raw.Replace('</application>', $router + [Environment]::NewLine + '    </application>')
 }
+if (-not $raw.Contains('android:name=".OmniHomeActivity"')) {
+  $homeActivity = @'
+        <activity
+            android:name=".OmniHomeActivity"
+            android:exported="true"
+            android:theme="@style/OmniFlowHomeTheme"
+            android:taskAffinity="dev.omniflow.omniflow.home"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+'@
+  $raw = $raw.Replace('</application>', $homeActivity + [Environment]::NewLine + '    </application>')
+} else {
+  $homeMatch = [regex]::Match($raw, '<activity\b[^>]*android:name="\.OmniHomeActivity"[^>]*>.*?</activity>', [Text.RegularExpressions.RegexOptions]::Singleline)
+  if (-not $homeMatch.Success -or -not $homeMatch.Value.Contains('android:exported="true"') -or
+      -not $homeMatch.Value.Contains('android.intent.category.HOME') -or
+      -not $homeMatch.Value.Contains('android.intent.category.DEFAULT') -or
+      -not $homeMatch.Value.Contains('android:theme="@style/OmniFlowHomeTheme"')) {
+    throw 'Unsafe OmniHomeActivity declaration'
+  }
+}
 if (-not $raw.Contains('android:name=".BrowserActivity"')) {
   $browser = @'
         <activity
@@ -246,7 +318,67 @@ if (-not $raw.Contains('android:usesCleartextTraffic=')) {
 } elseif (-not $raw.Contains('android:usesCleartextTraffic="true"')) {
   throw '现有明文传输策略与浏览器 HTTP 兼容要求冲突'
 }
-[System.IO.File]::WriteAllText($manifest, $raw, [System.Text.UTF8Encoding]::new($false))
+# Keep the Windows host aligned with patch_android_manifest.py: migrate a
+# pre-existing Router too, and reject partial/unsafe declarations.
+[xml]$hostManifest = $raw
+$androidNs = 'http://schemas.android.com/apk/res/android'
+$routerNodes = @($hostManifest.manifest.application.activity | Where-Object { $_.GetAttribute('name', $androidNs) -eq '.RouterEntryActivity' })
+if ($routerNodes.Count -ne 1) { throw 'Expected one complete RouterEntryActivity declaration' }
+$routerNode = $routerNodes[0]
+$viewFilters = @($routerNode.'intent-filter' | Where-Object {
+  @($_.action | Where-Object { $_.GetAttribute('name', $androidNs) -eq 'android.intent.action.VIEW' }).Count -gt 0
+})
+if ($viewFilters.Count -eq 0) {
+  $launcherFilters = @($routerNode.'intent-filter' | Where-Object {
+    @($_.action | Where-Object { $_.GetAttribute('name', $androidNs) -eq 'android.intent.action.MAIN' }).Count -gt 0 -and
+    @($_.category | Where-Object { $_.GetAttribute('name', $androidNs) -eq 'android.intent.category.LAUNCHER' }).Count -gt 0
+  })
+  if ($launcherFilters.Count -ne 1) { throw 'Legacy RouterEntryActivity has no unique launcher; refusing migration' }
+  $viewFilter = @'
+<intent-filter xmlns:android="http://schemas.android.com/apk/res/android">
+  <action android:name="android.intent.action.VIEW" />
+  <category android:name="android.intent.category.DEFAULT" />
+  <category android:name="android.intent.category.BROWSABLE" />
+  <data android:scheme="http" />
+  <data android:scheme="https" />
+</intent-filter>
+'@
+  $fragment = $hostManifest.CreateDocumentFragment()
+  $fragment.InnerXml = $viewFilter
+  [void]$routerNode.AppendChild($fragment)
+} elseif ($viewFilters.Count -ne 1) {
+  throw 'Expected one Router VIEW filter'
+} else {
+  $schemes = @($viewFilters[0].data | ForEach-Object { $_.GetAttribute('scheme', $androidNs) } | Sort-Object -Unique)
+  $categories = @($viewFilters[0].category | ForEach-Object { $_.GetAttribute('name', $androidNs) })
+  if (($schemes -join ',') -ne 'http,https' -or
+      $categories -notcontains 'android.intent.category.DEFAULT' -or
+      $categories -notcontains 'android.intent.category.BROWSABLE') {
+    throw 'Unexpected Router VIEW filter; refusing partial migration'
+  }
+}
+$schedulerName = 'androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService'
+$schedulerNodes = @($hostManifest.manifest.application.service | Where-Object { $_.GetAttribute('name', $androidNs) -eq $schedulerName })
+if ($schedulerNodes.Count -eq 0) {
+  $scheduler = $hostManifest.CreateElement('service')
+  [void]$scheduler.SetAttribute('name', $androidNs, $schedulerName)
+  [void]$scheduler.SetAttribute('permission', $androidNs, 'android.permission.BIND_JOB_SERVICE')
+  [void]$scheduler.SetAttribute('exported', $androidNs, 'true')
+  [void]$hostManifest.manifest.application.AppendChild($scheduler)
+} elseif ($schedulerNodes.Count -ne 1 -or
+          $schedulerNodes[0].GetAttribute('permission', $androidNs) -ne 'android.permission.BIND_JOB_SERVICE' -or
+          $schedulerNodes[0].GetAttribute('exported', $androidNs) -ne 'true') {
+  throw 'Unsafe PlatformSchedulerService declaration'
+}
+$bootPermission = @($hostManifest.manifest.'uses-permission' | Where-Object { $_.GetAttribute('name', $androidNs) -eq 'android.permission.RECEIVE_BOOT_COMPLETED' })
+if ($bootPermission.Count -eq 0) {
+  $permission = $hostManifest.CreateElement('uses-permission')
+  [void]$permission.SetAttribute('name', $androidNs, 'android.permission.RECEIVE_BOOT_COMPLETED')
+  [void]$hostManifest.manifest.InsertBefore($permission, $hostManifest.manifest.application)
+}
+# Normalize fragment whitespace on the first pass as well as subsequent runs.
+[xml]$hostManifest = $hostManifest.OuterXml
+[System.IO.File]::WriteAllText($manifest, $hostManifest.OuterXml, [System.Text.UTF8Encoding]::new($false))
 
 Push-Location $project
 try {

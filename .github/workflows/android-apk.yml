@@ -2,8 +2,8 @@ name: OmniFlow v0.3.0 Unified Search
 on:
   push:
     branches: [main]
+  # Stacked integration and acceptance PRs need the same checks as main PRs.
   pull_request:
-    branches: [main, refactor/native-router-host-p0, perf/native-router-startup-p05, perf/router-first-frame-p06, refactor/one-router-ui-p07, feat/native-browser-b1, feat/native-browser-b2-ad-reader, feat/media-download-integration-b40b, feat/media-download-controls-b41]
   workflow_dispatch:
     inputs:
       build_profile:
@@ -38,7 +38,21 @@ jobs:
           cache: true
       # v0.2 sources are committed. Verification builds must never mutate main.
       - name: Verify checked-in Router sources
-        run: test -f lib/src/import/searchevo_importer.dart
+        run: |
+          test -f native/android/RouterEntryActivity.kt
+          test -f lib/src/services/android_router.dart
+      - name: Guard Windows PowerShell encoding
+        run: python3 -m unittest discover -s tools -p 'test_windows_*.py' -v
+      - name: Guard Python UTF-8 source I/O
+        run: python3 -m unittest discover -s tools -p test_explicit_utf8_source_io.py -v
+      - name: Verify mail OAuth config and privacy invariants
+        run: python3 -m unittest discover -s tools -p test_mail_oauth_contract.py -v
+      - name: Verify optional HOME integration (SDK independent)
+        run: python3 -m unittest discover -s tools -p test_home_integration.py -v
+      - name: Verify Mail and RSS workspace routing (SDK independent)
+        run: python3 -m unittest discover -s tools -p test_communications_integration.py -v
+      - name: Verify read-only mail and RSS Home integration
+        run: python3 -m unittest discover -s tools -p test_info_center_integration.py -v
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
       - name: Verify minimal accessibility registration
@@ -63,8 +77,16 @@ jobs:
         run: python3 tools/verify_media_b41.py
       - name: Verify M0 strict offline cache playback
         run: python3 tools/verify_media_m01_offline.py
+      - name: Verify B4.2 quota guard and HLS scope
+        run: python3 tools/verify_media_b42.py
+      - name: Verify B4.2b anonymous overlapping network ranges
+        run: python3 tools/verify_media_b42b.py
+      - name: Verify reusing already-saved media on repeated browser playback
+        run: python3 tools/verify_saved_media_reuse.py
       - name: Verify document-task manifest patch tests
         run: python3 -m unittest discover -s tools -p test_browser_manifest_patch.py -v
+      - name: Verify latest media, Router and card regression guards
+        run: python3 -m unittest discover -s tools -p test_quality_pass_regressions.py -v
       - name: Verify B2 ads and reader scripts with real JS engine
         run: python3 -m unittest discover -s tools -p test_browser_b2.py -v
       - name: Verify B2.1 subscription safety boundaries
@@ -138,7 +160,9 @@ jobs:
           flutter-version: '3.35.7'
           cache: true
       - name: Verify checked-in Router sources
-        run: test -f lib/src/import/searchevo_importer.dart
+        run: |
+          test -f native/android/RouterEntryActivity.kt
+          test -f lib/src/services/android_router.dart
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
       - name: Isolate B4 download test package from installed OmniFlow

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omniflow/src/models/route_rule.dart';
-import 'package:omniflow/src/widgets/search_source_tile.dart';
+import 'support/legacy_router/search_source_tile.dart';
 
 void main() {
   testWidgets('quick source tap calls supplied search action', (tester) async {

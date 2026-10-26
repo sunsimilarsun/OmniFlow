@@ -4,12 +4,12 @@ from pathlib import Path
 
 root=Path(__file__).resolve().parents[1]
 kotlin=root/"android/app/src/main/kotlin/dev/omniflow/omniflow"
-player=(kotlin/"MediaPlayerActivity.kt").read_text()
-store=(kotlin/"MediaOfflineDownloads.kt").read_text()
-downloads=(kotlin/"MediaDownloadsActivity.kt").read_text()
-policy=(kotlin/"MediaOfflinePolicy.kt").read_text()
-browser=(kotlin/"BrowserActivity.kt").read_text()
-router=(kotlin/"RouterEntryActivity.kt").read_text()
+player=(kotlin/"MediaPlayerActivity.kt").read_text(encoding="utf-8")
+store=(kotlin/"MediaOfflineDownloads.kt").read_text(encoding="utf-8")
+downloads=(kotlin/"MediaDownloadsActivity.kt").read_text(encoding="utf-8")
+policy=(kotlin/"MediaOfflinePolicy.kt").read_text(encoding="utf-8")
+browser=(kotlin/"BrowserActivity.kt").read_text(encoding="utf-8")
+router=(kotlin/"RouterEntryActivity.kt").read_text(encoding="utf-8")
 
 assert "fun canPlayCacheOnly(state: Int): Boolean = state == Download.STATE_COMPLETED" in policy
 assert "MediaOfflinePolicy.canPlayCacheOnly(item.state)" in downloads
@@ -25,11 +25,11 @@ assert "fun mediaSourceFactory(" in store
 assert "cacheOnly: Boolean = false" in store
 assert ".setCacheWriteDataSinkFactory(null)" in store
 assert "cacheSource.setUpstreamDataSourceFactory(null)" in store
-assert "cacheSource.setUpstreamDataSourceFactory(networkFactory(context))" in store
+assert "networkFactory(context, MediaNetworkStats.Role.PLAYER)" in store
 assert "MediaOfflinePolicy" not in router
 assert "MediaOfflinePolicy" not in browser
 assert "MediaOfflineDownloads" not in router
-assert "MediaOfflinePolicyTest.kt" in (root/"scripts/bootstrap.sh").read_text()
-assert "MediaOfflinePolicyTest.kt" in (root/"scripts/bootstrap.ps1").read_text()
+assert "MediaOfflinePolicyTest.kt" in (root/"scripts/bootstrap.sh").read_text(encoding="utf-8")
+assert "MediaOfflinePolicyTest.kt" in (root/"scripts/bootstrap.ps1").read_text(encoding="utf-8")
 assert (root/"android/app/src/test/kotlin/dev/omniflow/omniflow/MediaOfflinePolicyTest.kt").exists()
 print("M0 offline: completed-only, cache-only network failure, no player write races.")

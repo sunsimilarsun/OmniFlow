@@ -16,13 +16,13 @@ assert player.get(ns + "exported") == "false"
 assert not player.findall("intent-filter"), "Player must never accept external URLs directly"
 assert player.get(ns + "theme") == "@style/OmniFlowBrowserTheme"
 
-router = (src / "RouterEntryActivity.kt").read_text()
+router = (src / "RouterEntryActivity.kt").read_text(encoding="utf-8")
 assert "MediaPlayerActivity" not in router
 assert "MediaSniffer" not in router
 assert "WebView(" not in router and "ExoPlayer" not in router
-browser = (src / "BrowserActivity.kt").read_text()
-sniffer = (src / "MediaSniffer.kt").read_text()
-playback = (src / "MediaPlayerActivity.kt").read_text()
+browser = (src / "BrowserActivity.kt").read_text(encoding="utf-8")
+sniffer = (src / "MediaSniffer.kt").read_text(encoding="utf-8")
+playback = (src / "MediaPlayerActivity.kt").read_text(encoding="utf-8")
 for required in ("showMediaCandidates()", "MediaSniffer.DOM_SCAN_JS",
                  "tab.sniffer.observeRequest", "tab.sniffer.observeDom",
                  "mediaScanGeneration", "MediaPlayerActivity::class.java"):
@@ -44,8 +44,8 @@ assert "player?.release()" in playback
 assert "setMimeType(MimeTypes.APPLICATION_M3U8)" in playback
 assert "setMimeType(MimeTypes.APPLICATION_MPD)" in playback
 assert "setResult(RESULT_CANCELED)" in playback
-assert "androidx.media3" not in (root / "pubspec.yaml").read_text()
-gradle = (android / "build.gradle.kts").read_text()
+assert "androidx.media3" not in (root / "pubspec.yaml").read_text(encoding="utf-8")
+gradle = (android / "build.gradle.kts").read_text(encoding="utf-8")
 for artifact in ("media3-exoplayer", "media3-exoplayer-hls",
                  "media3-exoplayer-dash", "media3-ui"):
     assert "androidx.media3:" + artifact + ":1.9.4" in gradle, artifact

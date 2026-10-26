@@ -23,6 +23,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -51,12 +52,18 @@ class RouterEntryActivity : Activity() {
     private var localSearchTask: Runnable? = null
     private var localSearchGeneration = 0
     private var localSearchExecutor: ExecutorService? = null
+    private var localSearchCancellation: android.os.CancellationSignal? = null
     private var selectedId: String? = null
     private var launchRequested: String? = null
+    // Preserve an IME/shortcut action made while cold-start rules are loading.
+    private var pendingSubmission: String? = null
+    private var pendingRuleId: String? = null
     private var isLoading = true
     private var refreshRunning = false
     private var firstDrawSeen = false
     private var focusedOnce = false
+    private var wantsLaunchKeyboard = false
+    private var launchKeyboardRequested = false
     private var readyReported = false
     private val createdAtMs = SystemClock.elapsedRealtime()
     private val startupEvents = mutableListOf<Pair<String, Long>>()
@@ -104,7 +111,10 @@ class RouterEntryActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setBackgroundDrawableResource(android.R.color.transparent)
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        window.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+        )
         stage("on_create")
         // No SharedPreferences disk read on the first UI frame.
         selectedId = processSelectedId
@@ -120,6 +130,8 @@ class RouterEntryActivity : Activity() {
     override fun onDestroy() {
         localSearchGeneration++
         localSearchTask?.let { localSearchHandler?.removeCallbacks(it) }
+        localSearchCancellation?.cancel()
+        localSearchCancellation = null
         localSearchExecutor?.shutdownNow()
         localSearchHandler = null
         super.onDestroy()
@@ -143,6 +155,16 @@ class RouterEntryActivity : Activity() {
             focusedOnce = true
             stage("first_window_focus")
         }
+        if (hasFocus) requestLaunchKeyboard()
+    }
+
+    private fun requestLaunchKeyboard() {
+        if (!wantsLaunchKeyboard || launchKeyboardRequested ||
+            isFinishing || isDestroyed || !window.decorView.hasWindowFocus()) return
+        launchKeyboardRequested = true
+        query.requestFocus()
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+            .showSoftInput(query, InputMethodManager.SHOW_IMPLICIT)
     }
 
     private fun receiveIntent(incoming: Intent?) {
@@ -185,11 +207,28 @@ class RouterEntryActivity : Activity() {
                     paintShortcuts()
                     val pending = launchRequested
                     launchRequested = null
+                    val typed = pendingSubmission
+                    val requestedRule = pendingRuleId
+                    pendingSubmission = null
+                    pendingRuleId = null
                     markReady(if (loaded.isEmpty()) "rules_empty" else "rules_ready")
-                    if (pending != null && loaded.isNotEmpty()) {
+                    if (typed != null && loaded.isNotEmpty()) {
+                        // A user submission takes precedence over an incoming VIEW intent.
+                        query.setText(typed)
+                        query.setSelection(typed.length)
+                        val chosen = loaded.firstOrNull { it.id == requestedRule } ?: selectedRule()
+                        chosen?.let { execute(it, honorAlias = requestedRule == null) }
+                    } else if (pending != null && loaded.isNotEmpty()) {
                         selectedRule()?.let { execute(it, honorAlias = false) }
+                    } else if ((typed != null || pending != null) && loaded.isEmpty()) {
+                        showError("没有已启用的路由规则，请在设置中先启用一个搜索来源。")
                     }
                 }.onFailure { error ->
+                    // A failed parse must not leave an old ACTION_VIEW URL
+                    // armed for an unrelated later reload.
+                    launchRequested = null
+                    pendingSubmission = null
+                    pendingRuleId = null
                     loaded.clear()
                     paintShortcuts()
                     markReady("rules_error")
@@ -222,9 +261,11 @@ class RouterEntryActivity : Activity() {
     /** Search work is started only after the user types, never on cold launch. */
     private fun searchLocalOnInput(text: String) {
         localSearchGeneration++
+        localSearchCancellation?.cancel()
+        localSearchCancellation = null
         val generation = localSearchGeneration
         localSearchTask?.let { localSearchHandler?.removeCallbacks(it) }
-        if (text.isBlank()) {
+        if (!NativeLocalSearch.shouldSearchLocal(text)) {
             if (this::localPanel.isInitialized) {
                 localPanel.visibility = View.GONE
                 localResults.removeAllViews()
@@ -238,6 +279,8 @@ class RouterEntryActivity : Activity() {
         localPanel.visibility = View.VISIBLE
         localResults.removeAllViews()
         localResults.addView(textButton("正在搜索本机…") {})
+        val cancellation = android.os.CancellationSignal()
+        localSearchCancellation = cancellation
         val task = Runnable {
             if (isFinishing || isDestroyed || generation != localSearchGeneration) return@Runnable
             val executor = localSearchExecutor ?: Executors.newSingleThreadExecutor { job ->
@@ -245,7 +288,7 @@ class RouterEntryActivity : Activity() {
             }.also { localSearchExecutor = it }
             executor.execute {
                 val outcome = runCatching {
-                    NativeLocalSearch.search(applicationContext, text)
+                    NativeLocalSearch.search(applicationContext, text, cancellation)
                 }
                 runOnUiThread {
                     if (isFinishing || isDestroyed || generation != localSearchGeneration) {
@@ -354,7 +397,12 @@ class RouterEntryActivity : Activity() {
             setOnEditorActionListener { _, actionId, event ->
                 if (actionId == EditorInfo.IME_ACTION_SEARCH ||
                     (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
-                    selectedRule()?.let { execute(it, honorAlias = true) }
+                    if (isLoading) {
+                        pendingSubmission = query.text.toString()
+                        pendingRuleId = null
+                    } else {
+                        selectedRule()?.let { execute(it, honorAlias = true) }
+                    }
                     true
                 } else false
             }
@@ -407,7 +455,20 @@ class RouterEntryActivity : Activity() {
                     // begin competing for CPU. No splash delay or timer.
                     root.post {
                         stage("first_frame_posted")
-                        if (!isFinishing && !isDestroyed) reloadRules()
+                        if (!isFinishing && !isDestroyed) {
+                            // Load the preference after first draw, not on the critical first-frame path.
+                            wantsLaunchKeyboard = uiPrefs.getBoolean("auto_show_keyboard", true) &&
+                                launchRequested == null
+                            if (wantsLaunchKeyboard) {
+                                query.requestFocus()
+                                window.setSoftInputMode(
+                                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                                        WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                                )
+                                requestLaunchKeyboard()
+                            }
+                            reloadRules()
+                        }
                     }
                 }
                 return true
@@ -439,7 +500,11 @@ class RouterEntryActivity : Activity() {
     }
 
     private fun execute(chosen: NativeRouteStore.Rule, honorAlias: Boolean) {
-        if (isLoading) return
+        if (isLoading) {
+            pendingSubmission = query.text.toString()
+            pendingRuleId = if (honorAlias) null else chosen.id
+            return
+        }
         try {
             // Typing only an alias selects a rule, as in the current Flutter UI.
             val input = query.text.toString().trim()

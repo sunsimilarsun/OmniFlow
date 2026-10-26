@@ -15,6 +15,11 @@ kotlin_dir="$main_dir/kotlin/dev/omniflow/omniflow"
 mkdir -p "$kotlin_dir" "$main_dir/res/xml" "$main_dir/res/values"
 cp "$root/native/android/MainActivity.kt" "$kotlin_dir/MainActivity.kt"
 cp "$root/native/android/RouterEntryActivity.kt" "$kotlin_dir/RouterEntryActivity.kt"
+cp "$root/native/android/OmniHomeActivity.kt" "$kotlin_dir/OmniHomeActivity.kt"
+# Older build directories may still contain the removed external mail delegate.
+rm -f "$kotlin_dir/MailActions.kt"
+cp "$root/native/android/HomeSnapshotStore.kt" "$kotlin_dir/HomeSnapshotStore.kt"
+cp "$root/native/android/HomeLayoutStore.kt" "$kotlin_dir/HomeLayoutStore.kt"
 cp "$root/native/android/NativeRouteStore.kt" "$kotlin_dir/NativeRouteStore.kt"
 cp "$root/native/android/BrowserUrlPolicy.kt" "$kotlin_dir/BrowserUrlPolicy.kt"
 cp "$root/native/android/BrowserHistoryStore.kt" "$kotlin_dir/BrowserHistoryStore.kt"
@@ -26,8 +31,16 @@ cp "$root/native/android/MediaProbeVerifier.kt" "$kotlin_dir/MediaProbeVerifier.
 cp "$root/native/android/MediaPlayerActivity.kt" "$kotlin_dir/MediaPlayerActivity.kt"
 cp "$root/native/android/MediaPlaybackCache.kt" "$kotlin_dir/MediaPlaybackCache.kt"
 cp "$root/native/android/MediaOfflineDownloads.kt" "$kotlin_dir/MediaOfflineDownloads.kt"
+cp "$root/native/android/MediaRecentItems.kt" "$kotlin_dir/MediaRecentItems.kt"
 cp "$root/native/android/MediaDownloadPresentation.kt" "$kotlin_dir/MediaDownloadPresentation.kt"
 cp "$root/native/android/MediaOfflinePolicy.kt" "$kotlin_dir/MediaOfflinePolicy.kt"
+cp "$root/native/android/MediaSavedCandidateMatch.kt" "$kotlin_dir/MediaSavedCandidateMatch.kt"
+cp "$root/native/android/MediaPendingSaveGuard.kt" "$kotlin_dir/MediaPendingSaveGuard.kt"
+cp "$root/native/android/MediaStoragePolicy.kt" "$kotlin_dir/MediaStoragePolicy.kt"
+cp "$root/native/android/MediaHlsScope.kt" "$kotlin_dir/MediaHlsScope.kt"
+cp "$root/native/android/MediaHlsHeaderIndex.kt" "$kotlin_dir/MediaHlsHeaderIndex.kt"
+cp "$root/native/android/MediaNetworkStats.kt" "$kotlin_dir/MediaNetworkStats.kt"
+cp "$root/native/android/MediaRangeOverlapLedger.kt" "$kotlin_dir/MediaRangeOverlapLedger.kt"
 cp "$root/native/android/MediaDownloadService.kt" "$kotlin_dir/MediaDownloadService.kt"
 cp "$root/native/android/MediaDownloadsActivity.kt" "$kotlin_dir/MediaDownloadsActivity.kt"
 cp "$root/native/android/BrowserAdBlockPolicy.kt" "$kotlin_dir/BrowserAdBlockPolicy.kt"
@@ -44,13 +57,35 @@ cp "$root/native/android/test/MediaRequestContextTest.kt" "$test_dir/MediaReques
 cp "$root/native/android/test/MediaProbePolicyTest.kt" "$test_dir/MediaProbePolicyTest.kt"
 cp "$root/native/android/test/MediaPlaybackCacheTest.kt" "$test_dir/MediaPlaybackCacheTest.kt"
 cp "$root/native/android/test/MediaOfflineDownloadsTest.kt" "$test_dir/MediaOfflineDownloadsTest.kt"
+cp "$root/native/android/test/MediaRecentItemsTest.kt" "$test_dir/MediaRecentItemsTest.kt"
 cp "$root/native/android/test/MediaDownloadPresentationTest.kt" "$test_dir/MediaDownloadPresentationTest.kt"
 cp "$root/native/android/test/MediaOfflinePolicyTest.kt" "$test_dir/MediaOfflinePolicyTest.kt"
+cp "$root/native/android/test/MediaStoragePolicyTest.kt" "$test_dir/MediaStoragePolicyTest.kt"
+cp "$root/native/android/test/MediaHlsScopeTest.kt" "$test_dir/MediaHlsScopeTest.kt"
+cp "$root/native/android/test/MediaHlsHeaderIndexTest.kt" "$test_dir/MediaHlsHeaderIndexTest.kt"
+cp "$root/native/android/test/MediaNetworkStatsTest.kt" "$test_dir/MediaNetworkStatsTest.kt"
+cp "$root/native/android/test/MediaRangeOverlapLedgerTest.kt" "$test_dir/MediaRangeOverlapLedgerTest.kt"
+cp "$root/native/android/test/MediaSavedReuseTest.kt" "$test_dir/MediaSavedReuseTest.kt"
+cp "$root/native/android/test/NativeLocalSearchInputTest.kt" "$test_dir/NativeLocalSearchInputTest.kt"
+cp "$root/native/android/test/MediaSavedCandidateMatchTest.kt" "$test_dir/MediaSavedCandidateMatchTest.kt"
+cp "$root/native/android/test/MediaPendingSaveGuardTest.kt" "$test_dir/MediaPendingSaveGuardTest.kt"
 # The generated Flutter Android host does not track the test dependency in Git.
 # Keep the unit test dependency idempotent after flutter create/bootstrap.
 build_gradle="$root/android/app/build.gradle.kts"
 if ! grep -q 'testImplementation("junit:junit:4.13.2")' "$build_gradle"; then
   printf '\ndependencies {\n    testImplementation("junit:junit:4.13.2")\n}\n' >> "$build_gradle"
+fi
+# Public Microsoft OAuth client uses the AppAuth external browser redirect.
+# The receiver is contributed by the flutter_appauth plugin manifest.
+if ! grep -q 'appAuthRedirectScheme.*dev.omniflow.auth' "$build_gradle"; then
+  cat >> "$build_gradle" <<'GRADLE'
+
+android {
+    defaultConfig {
+        manifestPlaceholders["appAuthRedirectScheme"] = "dev.omniflow.auth"
+    }
+}
+GRADLE
 fi
 # Media3 is used only by an explicit PlayerActivity; no startup initialization.
 if ! grep -q 'media3-exoplayer:1.9.4' "$build_gradle"; then

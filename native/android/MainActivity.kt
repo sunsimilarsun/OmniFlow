@@ -18,6 +18,9 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        const val EXTRA_DESTINATION = "dev.omniflow.workspace.destination"
+    }
     // Flutter must use a translucent render surface for a transparent home.
     override fun getBackgroundMode(): FlutterActivityLaunchConfigs.BackgroundMode =
         FlutterActivityLaunchConfigs.BackgroundMode.transparent
@@ -39,7 +42,14 @@ class MainActivity : FlutterActivity() {
         setIntent(newIntent)
         flutterEngine?.let { engine ->
             MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
-                .invokeMethod("openSettingsFromNative", null)
+                .invokeMethod(
+                    when (newIntent.getStringExtra(EXTRA_DESTINATION)) {
+                        "info_hub" -> "openInfoHubFromNative"
+                        "mail" -> "openMailFromNative"
+                        else -> "openSettingsFromNative"
+                    },
+                    null
+                )
         }
     }
 
@@ -60,6 +70,35 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (localSearch.handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
+                    "getWorkspaceDestination" ->
+                        result.success(intent?.getStringExtra(EXTRA_DESTINATION))
+                    "updateHomeRss" -> {
+                        HomeSnapshotStore.updateRss(this,
+                            call.argument<List<String>>("titles") ?: emptyList(),
+                            call.argument<Long>("updated") ?: 0L)
+                        result.success(null)
+                    }
+                    "updateHomeMail" -> {
+                        HomeSnapshotStore.updateUnread(this,
+                            call.argument<String>("provider") ?: "",
+                            call.argument<Int>("unread") ?: -1,
+                            call.argument<Long>("updated") ?: 0L)
+                        result.success(null)
+                    }
+                    "getRouterAutoKeyboard" -> result.success(
+                        getSharedPreferences("omniflow_router_ui", MODE_PRIVATE)
+                            .getBoolean("auto_show_keyboard", true)
+                    )
+                    "setRouterAutoKeyboard" -> {
+                        val enabled = call.argument<Boolean>("enabled")
+                        if (enabled == null) {
+                            result.error("INVALID_ARGUMENT", "缺少键盘启动设置", null)
+                        } else {
+                            getSharedPreferences("omniflow_router_ui", MODE_PRIVATE)
+                                .edit().putBoolean("auto_show_keyboard", enabled).apply()
+                            result.success(null)
+                        }
+                    }
                     "getAccessibilityServiceStatus" -> try {
                         val target = ComponentName(this, OmniFlowAccessibilityService::class.java)
                         val registered = try {
@@ -85,6 +124,33 @@ class MainActivity : FlutterActivity() {
                     } catch (e: Exception) {
                         result.error("ACCESSIBILITY_STATUS_FAILED",
                             e.message ?: "无法检查无障碍服务状态", null)
+                    }
+                    "openHomePreview" -> try {
+                        // Explicit preview only; never request HOME role here.
+                        startActivity(Intent(this, OmniHomeActivity::class.java).apply {
+                            putExtra(OmniHomeActivity.EXTRA_PREVIEW, true)
+                        })
+                        result.success(null)
+                    } catch (error: Exception) {
+                        result.error("HOME_PREVIEW_FAILED",
+                            error.message ?: "无法预览桌面", null)
+                    }
+                    "openRssReader" -> try {
+                        val raw = call.argument<String>("url") ?: ""
+                        val normalized = BrowserUrlPolicy.normalize(raw)
+                        if (normalized == null || !normalized.startsWith("https://")) {
+                            result.error("INVALID_URL", "阅读模式仅支持 HTTPS 文章", null)
+                        } else {
+                            startActivity(Intent(this, BrowserActivity::class.java).apply {
+                                putExtra(BrowserActivity.EXTRA_URL, normalized)
+                                putExtra(BrowserActivity.EXTRA_OPEN_READER, true)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
+                                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                            })
+                            result.success(null)
+                        }
+                    } catch (_: Exception) {
+                        result.error("READER_FAILED", "无法打开阅读模式", null)
                     }
                     "openNativeBrowser" -> try {
                         // Explicit tap in Settings. This does not create WebView
