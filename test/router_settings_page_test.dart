@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omniflow/src/models/route_rule.dart';
@@ -44,14 +45,23 @@ void main() {
     expect(find.text('导入 SearchEvo ZIP'), findsNothing);
   });
 
-  testWidgets('reset is never implicit and requires explicit confirmation',
+  testWidgets('JSON actions and reset are nested in rule manager',
       (tester) async {
     final repository = _FakeRouteRepository(List.of(defaultRules));
     await tester.pumpWidget(MaterialApp(
       home: RouterSettingsPage(repository: repository),
     ));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('恢复样例规则'));
+
+    expect(find.text('复制规则 JSON'), findsNothing);
+    expect(find.text('导入规则 JSON'), findsNothing);
+    await tester.tap(find.text('搜索来源 · 编辑与排序'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('规则导入导出'));
+    await tester.pumpAndSettle();
+    expect(find.text('复制规则 JSON'), findsOneWidget);
+    expect(find.text('导入规则 JSON'), findsOneWidget);
+
     await tester.tap(find.text('恢复样例规则'));
     await tester.pumpAndSettle();
     expect(find.text('恢复样例规则？'), findsOneWidget);
@@ -59,5 +69,59 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(repository.writes, 0);
+  });
+
+  testWidgets('permissions are nested and no external mail shortcuts remain',
+      (tester) async {
+    final repository = _FakeRouteRepository(List.of(defaultRules));
+    await tester.pumpWidget(MaterialApp(
+      home: RouterSettingsPage(repository: repository),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('打开邮件客户端'), findsNothing);
+    expect(find.text('撰写邮件'), findsNothing);
+    expect(find.text('OmniFlow 邮箱'), findsOneWidget);
+    expect(find.text('授权搜索联系人'), findsNothing);
+    await tester.ensureVisible(find.text('权限与系统交互'));
+    await tester.tap(find.text('权限与系统交互'));
+    await tester.pumpAndSettle();
+    expect(find.text('授权搜索联系人'), findsOneWidget);
+    expect(find.text('授权搜索日历'), findsOneWidget);
+    expect(find.text('无障碍服务'), findsOneWidget);
+  });
+
+  testWidgets('keyboard preference is saved using the native settings channel',
+      (tester) async {
+    const channel = MethodChannel('dev.omniflow/router');
+    bool enabled = true;
+    final calls = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'getRouterAutoKeyboard') return enabled;
+      if (call.method == 'setRouterAutoKeyboard') {
+        enabled = (call.arguments as Map)['enabled'] as bool;
+        return null;
+      }
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+    final repository = _FakeRouteRepository(List.of(defaultRules));
+    await tester.pumpWidget(MaterialApp(
+      home: RouterSettingsPage(repository: repository),
+    ));
+    await tester.pumpAndSettle();
+    expect(calls, contains('getRouterAutoKeyboard'));
+
+    final option = find.text('打开搜索时自动唤起输入法');
+    await tester.ensureVisible(option);
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+    expect(enabled, isFalse);
+    expect(calls, contains('setRouterAutoKeyboard'));
   });
 }
