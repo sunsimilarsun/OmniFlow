@@ -354,7 +354,7 @@ internal class AudioPlayerSurface(
     private val download = tool("下载", "保存音频", "download")
     private val queue = tool("队列", "播放队列", "playlist")
     private val source = text("", 12f, palette.secondary)
-    private val note = text("音频与下载共用资源身份和缓存；播放不会新建下载任务。", 11f, palette.muted)
+    private val note = text("播放与下载共用资源身份和缓存。后台续播及系统媒体通知尚待服务接入，离开播放器会暂停。", 11f, palette.muted)
     private val miniLayer = FrameLayout(context).apply { setBackgroundColor(palette.screen) }
     private val miniTitle = text("音频资源", 14f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
     private val miniStatus = text("", 11f, palette.secondary)
@@ -491,6 +491,9 @@ internal class AudioPlayerSurface(
         (queue.getChildAt(0) as TextView).text = count.toString()
     }
     fun render(s: PlayerUiSnapshot) {
+        val shownTitle = s.mediaTitle.ifBlank { displayTitle.ifBlank { "音频资源" } }
+        title.text = shownTitle
+        miniTitle.text = shownTitle
         val loading = s.preparing || s.buffering
         val isPlaying = s.playing
         play.setImageDrawable(PlayerGlyph(if (isPlaying || (s.wantsPlay && loading)) "pause" else "play", palette.panel))
