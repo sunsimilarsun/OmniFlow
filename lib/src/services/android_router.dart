@@ -44,14 +44,15 @@ class AndroidRouter {
     await _channel.invokeMethod<void>('openHomePreview');
   }
 
-  /// Opens an installed email client; OmniFlow does not read account data.
-  Future<void> openEmailInbox() async {
-    await _channel.invokeMethod<void>('openEmailInbox');
-  }
+  /// The native RouterEntryActivity reads this preference after its first frame.
+  Future<bool> getRouterAutoKeyboard() async =>
+      await _channel.invokeMethod<bool>('getRouterAutoKeyboard') ?? true;
 
-  /// Prompts an installed email app to compose; never sends automatically.
-  Future<void> composeEmail() async {
-    await _channel.invokeMethod<void>('composeEmail');
+  Future<void> setRouterAutoKeyboard(bool enabled) async {
+    await _channel.invokeMethod<void>(
+      'setRouterAutoKeyboard',
+      {'enabled': enabled},
+    );
   }
 
   Future<void> openRssReader(String httpsUrl) async {
