@@ -15,16 +15,20 @@ for forbidden in ("MediaDownloadPresentation", "MediaOfflineDownloads",
                   "MediaDownloadService", "DownloadManager"):
     assert forbidden not in router, forbidden
 
-for required in ("MediaOfflineDownloads.status(this, trackedDownloadUrl)",
-                 "MediaDownloadPresentation.percentLabel(task.percentDownloaded)",
+for required in ("MediaDownloadPresentation.percentLabel(task.percentDownloaded)",
                  "MediaDownloadPresentation.humanBytes(task.bytesDownloaded)",
                  "MediaDownloadPresentation.speedLabel(speed)",
-                 "MediaOfflineDownloads.pause(this, task.request.id)",
-                 "MediaOfflineDownloads.resume(this, task.request.id)",
-                 "MediaOfflineDownloads.retry(this, task.request)",
-                 "text = \"退出播放，继续下载\"", "setOnClickListener { finish() }",
-                 "downloadHandler.removeCallbacks(updateDownload)"):
+                 "MediaOfflineDownloads.pause(this,task.request.id)",
+                 "MediaOfflineDownloads.resume(this,task.request.id)",
+                 "MediaOfflineDownloads.retry(this,task.request)",
+                 "退出播放，保留下载任务", "to {finish()}",
+                 "downloads.setVisible(false)", "downloads.close()"):
     assert required in player, required
+projection = (generated / "DownloadTaskProjection.kt").read_text(encoding="utf-8")
+for required in ("manager?.addListener(listener)", "manager?.removeListener(listener)",
+                 "m.currentDownloads.firstOrNull", "index.getDownload(requested)",
+                 "ticket != generation", "main.removeCallbacksAndMessages(null)"):
+    assert required in projection, required
 assert "bufferedPercentage" not in player, "Player buffer must not masquerade as download"
 assert "MediaOfflineDownloads.pause(" not in player[player.index("override fun onStop()"):], (
     "Leaving the player must not pause persistent download"

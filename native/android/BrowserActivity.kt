@@ -1186,7 +1186,11 @@ class BrowserActivity : Activity() {
                 Toast.LENGTH_SHORT).show()
         }
         lastMediaFailure = ""
+        val playlistToken = MediaPlaylistStore.publish(
+            this, candidate, currentTab()?.sniffer?.rankedSnapshot().orEmpty(), pageTitle
+        )
         startActivityForResult(Intent(this, MediaPlayerActivity::class.java).apply {
+            putExtra(MediaPlayerActivity.EXTRA_PLAYLIST_TOKEN, playlistToken)
             putExtra(MediaPlayerActivity.EXTRA_URL, candidate.url)
             putExtra(MediaPlayerActivity.EXTRA_KIND, candidate.kind)
             putExtra(MediaPlayerActivity.EXTRA_TITLE, pageTitle.take(120))

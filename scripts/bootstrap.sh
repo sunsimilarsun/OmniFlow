@@ -29,6 +29,12 @@ cp "$root/native/android/OmniHomeActivity.kt" "$kotlin_dir/OmniHomeActivity.kt"
 rm -f "$kotlin_dir/MailActions.kt"
 cp "$root/native/android/HomeSnapshotStore.kt" "$kotlin_dir/HomeSnapshotStore.kt"
 cp "$root/native/android/HomeLayoutStore.kt" "$kotlin_dir/HomeLayoutStore.kt"
+cp "$root/native/android/HomeLayoutModel.kt" "$kotlin_dir/HomeLayoutModel.kt"
+cp "$root/native/android/HomeGesturePolicy.kt" "$kotlin_dir/HomeGesturePolicy.kt"
+cp "$root/native/android/HomeGestureLayout.kt" "$kotlin_dir/HomeGestureLayout.kt"
+cp "$root/native/android/HomeWidgetState.kt" "$kotlin_dir/HomeWidgetState.kt"
+cp "$root/native/android/HomeWidgetCoordinator.kt" "$kotlin_dir/HomeWidgetCoordinator.kt"
+cp "$root/native/android/HomeUi.kt" "$kotlin_dir/HomeUi.kt"
 cp "$root/native/android/NativeRouteStore.kt" "$kotlin_dir/NativeRouteStore.kt"
 cp "$root/native/android/BrowserUrlPolicy.kt" "$kotlin_dir/BrowserUrlPolicy.kt"
 cp "$root/native/android/BrowserHistoryStore.kt" "$kotlin_dir/BrowserHistoryStore.kt"
@@ -38,6 +44,13 @@ cp "$root/native/android/MediaRequestContext.kt" "$kotlin_dir/MediaRequestContex
 cp "$root/native/android/MediaProbePolicy.kt" "$kotlin_dir/MediaProbePolicy.kt"
 cp "$root/native/android/MediaProbeVerifier.kt" "$kotlin_dir/MediaProbeVerifier.kt"
 cp "$root/native/android/MediaPlayerActivity.kt" "$kotlin_dir/MediaPlayerActivity.kt"
+cp "$root/native/android/PlaybackUiState.kt" "$kotlin_dir/PlaybackUiState.kt"
+cp "$root/native/android/PlaybackSessionOwner.kt" "$kotlin_dir/PlaybackSessionOwner.kt"
+cp "$root/native/android/MediaPlaylistStore.kt" "$kotlin_dir/MediaPlaylistStore.kt"
+cp "$root/native/android/DownloadTaskProjection.kt" "$kotlin_dir/DownloadTaskProjection.kt"
+cp "$root/native/android/MediaPlayerPanel.kt" "$kotlin_dir/MediaPlayerPanel.kt"
+cp "$root/native/android/PlayerModeController.kt" "$kotlin_dir/PlayerModeController.kt"
+cp "$root/native/android/PlayerPipActionReceiver.kt" "$kotlin_dir/PlayerPipActionReceiver.kt"
 cp "$root/native/android/MediaPlaybackCache.kt" "$kotlin_dir/MediaPlaybackCache.kt"
 cp "$root/native/android/MediaOfflineDownloads.kt" "$kotlin_dir/MediaOfflineDownloads.kt"
 cp "$root/native/android/MediaRecentItems.kt" "$kotlin_dir/MediaRecentItems.kt"
@@ -69,6 +82,10 @@ cp "$root/native/android/test/MediaSnifferTest.kt" "$test_dir/MediaSnifferTest.k
 cp "$root/native/android/test/MediaRequestContextTest.kt" "$test_dir/MediaRequestContextTest.kt"
 cp "$root/native/android/test/MediaProbePolicyTest.kt" "$test_dir/MediaProbePolicyTest.kt"
 cp "$root/native/android/test/MediaPlaybackCacheTest.kt" "$test_dir/MediaPlaybackCacheTest.kt"
+cp "$root/native/android/test/HomeContractChecks.kt" "$test_dir/HomeContractChecks.kt"
+cp "$root/native/android/test/HomeContractTest.kt" "$test_dir/HomeContractTest.kt"
+cp "$root/native/android/test/PlaybackUiContractChecks.kt" "$test_dir/PlaybackUiContractChecks.kt"
+cp "$root/native/android/test/PlaybackUiContractTest.kt" "$test_dir/PlaybackUiContractTest.kt"
 cp "$root/native/android/test/MediaOfflineDownloadsTest.kt" "$test_dir/MediaOfflineDownloadsTest.kt"
 cp "$root/native/android/test/MediaRecentItemsTest.kt" "$test_dir/MediaRecentItemsTest.kt"
 cp "$root/native/android/test/MediaDownloadPresentationTest.kt" "$test_dir/MediaDownloadPresentationTest.kt"
@@ -163,5 +180,7 @@ manifest.write_text(raw,encoding='utf-8')
 PYS
 python3 "$root/scripts/patch_android_manifest.py" "$main_dir/AndroidManifest.xml"
 python3 "$root/scripts/retire_mail_host.py" "$root/android" --apply
+python3 "$root/scripts/patch_home_host.py" "$main_dir/AndroidManifest.xml" --apply
+python3 "$root/scripts/patch_player_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
 (cd "$root" && flutter pub get)
 echo 'OmniFlow P0：原生路由入口与按需 Flutter Host 已同步。'

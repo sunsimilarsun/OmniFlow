@@ -1,36 +1,27 @@
 package dev.omniflow.omniflow
 
+import android.Manifest
 import android.app.Activity
+import android.app.Dialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.widget.ProgressBar
-import android.widget.Toast
-import android.content.Intent
 import android.view.View
-import android.view.Gravity
-import android.view.ViewGroup
-import android.widget.LinearLayout
-import android.widget.TextView
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.datasource.HttpDataSource
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.PlayerView
+import android.view.WindowInsets
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
+import java.util.UUID
+import java.util.concurrent.Executors
 
-/**
- * B3.1 user-initiated playback. Only internal, explicit Intent can launch it.
- * No WebView, crawler, DRM bypass, cookies or persistent download workers.
- */
+/** B03: private playback Activity. No independent downloader, WebView, or AI runtime. */
 @OptIn(UnstableApi::class)
 class MediaPlayerActivity : Activity() {
     companion object {
@@ -42,387 +33,334 @@ class MediaPlayerActivity : Activity() {
         const val EXTRA_USE_OFFLINE = "omniflow.media.useOffline"
         const val EXTRA_CACHE_ONLY = "omniflow.media.cacheOnly"
         const val EXTRA_MEDIA_ERROR = "omniflow.media.error"
+        const val EXTRA_PLAYLIST_TOKEN = "omniflow.media.playlistToken"
         const val RESULT_TRY_OTHER = Activity.RESULT_FIRST_USER
         private const val STATE_POSITION = "omniflow.media.position"
+        private const val STATE_SPEED = "omniflow.media.speed"
+        private const val STATE_WANTS = "omniflow.media.wantsPlay"
+        private const val STATE_ORIENTATION = "omniflow.media.normalOrientation"
+        private const val STATE_MODE = "omniflow.media.mode"
+        private const val NOTIFICATION_REQUEST = 5301
     }
-
-    private var player: ExoPlayer? = null
-    private var playerView: PlayerView? = null
-    private var positionMs = 0L
-    private var isVisible = false
-    private var resumeOnStart = true
-    private var lastMediaError = ""
-    private var offlineMode = false
-    private var trackedDownloadUrl = ""
-    private var lastDownload: Download? = null
-    private var lastDownloadedBytes = -1L
-    private var lastSampleTimeMs = 0L
-    private var downloadStatus: TextView? = null
-    private var downloadProgress: ProgressBar? = null
-    private var downloadToggle: TextView? = null
-    private val downloadHandler = Handler(Looper.getMainLooper())
-    private val updateDownload = object : Runnable {
-        override fun run() {
-            if (!isVisible || !offlineMode) return
-            refreshDownloadStatus()
-            downloadHandler.postDelayed(this, 1800L)
-        }
+    private class Retained(val owner: PlaybackSessionOwner, val controlToken: String, val normalOrientation: Int)
+    private data class SelectionRequest(val item: MediaPlaylistStore.Item, val offline: Boolean, val strict: Boolean, val position: Long, val speed: Float)
+    private lateinit var owner: PlaybackSessionOwner
+    private lateinit var panel: MediaPlayerPanel
+    private lateinit var modes: PlayerModeController
+    private lateinit var modeState: PlayerModeState
+    private lateinit var downloads: DownloadTaskProjection
+    private var controlToken = ""
+    private var playlistToken: String? = null
+    private var playlist = emptyList<MediaPlaylistStore.Item>()
+    private var playlistRestored = false
+    private var current: MediaPlaylistStore.Item? = null
+    private var uiReady = false
+    private var normalOrientation = -1
+    private var retryRequest: SelectionRequest? = null
+    private var adoptSavedCacheFor: String? = null
+    private var sampleId = ""
+    private var sampleBytes = 0L
+    private var sampleAt = 0L
+    private var started = false
+    private var selectionGeneration = 0L
+    private var activityError = ""
+    private var lastError = ""
+    private var sheet: Dialog? = null
+    private var pendingSave: String? = null
+    private var saveBusy = false
+    private val main = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor { r -> Thread(r,"omniflow-player-state").apply { isDaemon=true } }
+    private val tick = object : Runnable {
+        override fun run() { if(started && !isFinishing && !isDestroyed){render();main.postDelayed(this,1000)} }
     }
-
-    /** Player pause/finish must never stop the independent DownloadService. */
-    private fun refreshDownloadStatus() {
-        val status = downloadStatus ?: return
-        val progress = downloadProgress ?: return
-        val button = downloadToggle ?: return
-        val task = try {
-            MediaOfflineDownloads.status(this, trackedDownloadUrl)
-        } catch (error: Exception) {
-            status.text = "读取保存进度失败，可进入下载管理重试"
-            button.visibility = View.GONE
-            return
-        }
-        lastDownload = task
-        if (task == null) {
-            status.text = "正在等待保存任务创建…"
-            progress.isIndeterminate = true
-            button.visibility = View.GONE
-            return
-        }
-        val now = SystemClock.elapsedRealtime()
-        val speed = if (lastSampleTimeMs > 0 && now > lastSampleTimeMs &&
-            task.bytesDownloaded >= lastDownloadedBytes && lastDownloadedBytes >= 0 &&
-            task.state == Download.STATE_DOWNLOADING) {
-            (task.bytesDownloaded - lastDownloadedBytes) * 1000L /
-                (now - lastSampleTimeMs).coerceAtLeast(1L)
-        } else 0L
-        lastDownloadedBytes = task.bytesDownloaded
-        lastSampleTimeMs = now
-        val percent = MediaDownloadPresentation.percentLabel(task.percentDownloaded)
-        val size = MediaDownloadPresentation.humanBytes(task.bytesDownloaded)
-        val rate = MediaDownloadPresentation.speedLabel(speed)
-        status.text = buildString {
-            append(if (task.state == Download.STATE_STOPPED)
-                MediaStoragePolicy.label(task.stopReason)
-            else MediaDownloadPresentation.stateLabel(task.state))
-            if (percent != null) append(" · ").append(percent)
-            append(" · 已保存 ").append(size)
-            if (rate != null) append(" · ").append(rate)
-        }
-        if (percent != null) {
-            progress.isIndeterminate = false
-            progress.progress = task.percentDownloaded.toInt().coerceIn(0, 100)
-        } else {
-            progress.isIndeterminate = task.state == Download.STATE_DOWNLOADING ||
-                task.state == Download.STATE_QUEUED
-            if (!progress.isIndeterminate) progress.progress = 0
-        }
-        button.visibility = when (task.state) {
-            Download.STATE_COMPLETED, Download.STATE_REMOVING -> View.GONE
-            else -> View.VISIBLE
-        }
-        button.text = when (task.state) {
-            Download.STATE_STOPPED -> "继续下载"
-            Download.STATE_FAILED -> "重试下载"
-            else -> "暂停下载"
-        }
-    }
-
-    private fun toggleDownload() {
-        val task = lastDownload ?: return
-        try {
-            when (task.state) {
-                Download.STATE_STOPPED ->
-                    MediaOfflineDownloads.resume(this, task.request.id)
-                Download.STATE_FAILED ->
-                    MediaOfflineDownloads.retry(this, task.request)
-                Download.STATE_DOWNLOADING, Download.STATE_QUEUED,
-                Download.STATE_RESTARTING ->
-                    MediaOfflineDownloads.pause(this, task.request.id)
-                else -> return
-            }
-            downloadHandler.postDelayed({ if (isVisible) refreshDownloadStatus() }, 500L)
-        } catch (error: Exception) {
-            Toast.makeText(this, "下载操作失败：${error.message ?: "未知错误"}",
-                Toast.LENGTH_SHORT).show()
-        }
-    }
+    private fun actuallyPip() = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val raw = intent?.getStringExtra(EXTRA_URL).orEmpty()
-        val safe = MediaSniffer.safeHttpUrl(raw)
-        if (safe == null) {
-            setResult(RESULT_CANCELED)
-            finish()
-            return
-        }
-        positionMs = savedInstanceState?.getLong(STATE_POSITION) ?: 0L
-        val kind = intent?.getStringExtra(EXTRA_KIND).orEmpty()
-        val useOffline = intent?.getBooleanExtra(EXTRA_USE_OFFLINE, false) == true
-        // Only the DownloadIndex's COMPLETED state can authorize cache-only mode.
-        val cacheOnly = useOffline &&
-            intent?.getBooleanExtra(EXTRA_CACHE_ONLY, false) == true
-        offlineMode = useOffline
-        trackedDownloadUrl = safe
-        val providedReferer = intent?.getStringExtra(EXTRA_REFERER).orEmpty()
-        val safeHeaders = MediaRequestContext.forCandidate(
-            providedReferer, safe, mapOf("Referer" to providedReferer),
-            intent?.getStringExtra(EXTRA_USER_AGENT).orEmpty()
-        )
-        val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().take(120)
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(12, 16, 18))
-        }
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val back = TextView(this).apply {
-            text = "← 返回网页"
-            textSize = 16f
-            setTextColor(Color.WHITE)
-            setPadding(18, 20, 20, 20)
-            setOnClickListener { finish() }
-        }
-        top.addView(back)
-        top.addView(TextView(this).apply {
-            text = title.ifBlank { "OmniFlow 播放器" }
-            textSize = 14f
-            maxLines = 1
-            setTextColor(Color.LTGRAY)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        layout.addView(top)
-
-        val view = PlayerView(this).apply {
-            useController = true
-            setBackgroundColor(Color.BLACK)
-            keepScreenOn = true
-        }
-        playerView = view
-        layout.addView(view, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
-        val footer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val state = TextView(this).apply {
-            text = when {
-                cacheOnly -> "严格离线播放：只读取已保存的媒体缓存，不使用网络"
-                useOffline -> "正在准备持久媒体缓存；缺失片段可能联网"
-                else -> "准备临时播放缓存（最多 128 MiB）"
+        window.statusBarColor = Color.rgb(16,24,23); window.navigationBarColor = Color.rgb(16,24,23)
+        window.decorView.systemUiVisibility = 0
+        val source = savedInstanceState ?: intent?.extras ?: Bundle()
+        val initial = MediaPlaylistStore.item(source.getString(EXTRA_URL).orEmpty(), source.getString(EXTRA_KIND).orEmpty(),
+            source.getString(EXTRA_TITLE).orEmpty(),mapOf("Referer" to source.getString(EXTRA_REFERER).orEmpty(),"User-Agent" to source.getString(EXTRA_USER_AGENT).orEmpty()))
+        if(initial==null){setResult(RESULT_CANCELED);finish();return}
+        @Suppress("DEPRECATION")
+        val retained = lastNonConfigurationInstance as? Retained
+        owner = retained?.owner ?: PlaybackSessionOwner(applicationContext,source.getBoolean(STATE_WANTS,true))
+        controlToken = retained?.controlToken ?: UUID.randomUUID().toString()
+        modeState=PlayerModeState(runCatching{PlayerDisplayMode.valueOf(source.getString(STATE_MODE).orEmpty())}.getOrDefault(PlayerDisplayMode.NORMAL))
+        if(actuallyPip())modeState.pipConfirmed()
+        normalOrientation=retained?.normalOrientation ?: source.getInt(STATE_ORIENTATION,requestedOrientation)
+        modes=PlayerModeController(this,controlToken,normalOrientation)
+        current=owner.selection?:initial; playlist=listOfNotNull(current)
+        playlistToken=source.getString(EXTRA_PLAYLIST_TOKEN)
+        panel=MediaPlayerPanel(this,::action){owner.seekFraction(it)}
+        panel.setItem(current!!);panel.videoView.player=owner.player
+        setContentView(panel)
+        if(Build.VERSION.SDK_INT>=30){
+            window.setDecorFitsSystemWindows(false)
+            panel.setOnApplyWindowInsetsListener { _, insets ->
+                val pip=modeState.mode==PlayerDisplayMode.PIP
+                val types=if(modeState.mode==PlayerDisplayMode.NORMAL) WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() else WindowInsets.Type.displayCutout()
+                val safe=insets.getInsets(types)
+                panel.setPadding(if(pip)0 else safe.left,if(pip)0 else safe.top,if(pip)0 else safe.right,if(pip)0 else safe.bottom)
+                panel.setMode(modeState.mode); insets
             }
-            setTextColor(Color.LTGRAY)
-            textSize = 12f
-            setPadding(14, 12, 10, 12)
-            maxLines = 2
+            panel.requestApplyInsets()
         }
-        footer.addView(state, LinearLayout.LayoutParams(0,
-            ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val speed = TextView(this).apply {
-            text = "1.0×"
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            setPadding(20, 12, 20, 12)
+        downloads=DownloadTaskProjection(applicationContext){task,error,loading->renderDownload(task,error,loading)}
+        owner.onChanged={if(!isDestroyed && !isFinishing)render()}
+        PlayerPipActionReceiver.register(controlToken,owner)
+        applyMode()
+        panel.post {
+            if(isFinishing||isDestroyed)return@post
+            uiReady=true
+            downloads.watch(current!!.url);downloads.setVisible(started)
+            if(retained?.owner?.selection==null) select(initial,source.getBoolean(EXTRA_USE_OFFLINE,false),source.getBoolean(EXTRA_CACHE_ONLY,false),source.getLong(STATE_POSITION,0),source.getFloat(STATE_SPEED,1f))
+            loadPlaylist()
         }
-        footer.addView(speed)
-        val alternate = TextView(this).apply {
-            text = "尝试其他资源"
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            setPadding(16, 12, 16, 12)
-            visibility = View.GONE
-            setOnClickListener {
-                setResult(RESULT_TRY_OTHER, Intent().apply {
-                    putExtra(EXTRA_MEDIA_ERROR, lastMediaError)
-                })
-                finish()
+    }
+    private fun loadPlaylist(){
+        val token=playlistToken
+        io.execute {
+            val found=MediaPlaylistStore.load(applicationContext,token)
+            main.post {
+                if(isDestroyed||isFinishing)return@post
+                val selected=current
+                playlist=if(found.isNullOrEmpty()) listOfNotNull(selected) else
+                    (listOfNotNull(selected)+found).distinctBy{it.id}.take(MediaPlaylistStore.MAX_ITEMS)
+                playlistRestored=found!=null
             }
         }
-        footer.addView(alternate)
-        layout.addView(footer)
-        if (useOffline) {
-            val density = resources.displayMetrics.density
-            fun px(v: Int) = (v * density + 0.5f).toInt()
-            val downloadPanel = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(px(12), px(9), px(12), px(12))
-                setBackgroundColor(Color.rgb(27, 35, 38))
-            }
-            val controls = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            val statusText = TextView(this).apply {
-                text = "正在读取保存进度…"
-                textSize = 12f
-                setTextColor(Color.WHITE)
-                maxLines = 2
-            }
-            downloadStatus = statusText
-            controls.addView(statusText, LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
-            ))
-            val toggle = TextView(this).apply {
-                text = "暂停下载"
-                setTextColor(Color.WHITE)
-                textSize = 13f
-                setPadding(px(9), px(8), px(9), px(8))
-                visibility = View.GONE
-                setOnClickListener { toggleDownload() }
-            }
-            downloadToggle = toggle
-            controls.addView(toggle)
-            downloadPanel.addView(controls)
-            val bar = ProgressBar(this, null,
-                android.R.attr.progressBarStyleHorizontal).apply {
-                max = 100
-                isIndeterminate = true
-            }
-            downloadProgress = bar
-            downloadPanel.addView(bar, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, px(6)
-            ))
-            val actions = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            actions.addView(TextView(this).apply {
-                text = "下载管理"
-                setTextColor(Color.LTGRAY)
-                setPadding(px(8), px(10), px(8), px(10))
-                setOnClickListener {
-                    startActivity(Intent(this@MediaPlayerActivity,
-                        MediaDownloadsActivity::class.java))
+    }
+    private fun select(item: MediaPlaylistStore.Item, requestedOffline: Boolean=false, requestedStrict: Boolean=false,
+                       position: Long=0L, speed: Float=owner.snapshot().speed){
+        retryRequest=SelectionRequest(item,requestedOffline,requestedStrict,position,speed)
+        val ticket=++selectionGeneration
+        val source=try{MediaOfflineDownloads.listSource(this)}catch(_:Exception){activityError="无法核对已存资源；未新建下载或偷偷回源";render();return}
+        io.execute {
+            val state=runCatching{source.activeDownloads.firstOrNull{it.request.id==MediaOfflineDownloads.stableId(item.url)}
+                ?:source.index.getDownload(MediaOfflineDownloads.stableId(item.url))}
+            main.post {
+                if(isDestroyed||isFinishing||ticket!=selectionGeneration)return@post
+                if(state.isFailure){activityError="无法读取保存索引，请重试；未自动重新下载";render();return@post}
+                val task=state.getOrNull()
+                if(requestedStrict && task?.state!=Download.STATE_COMPLETED){
+                    activityError="严格离线资源不再处于已完成状态；未回退网络";render();return@post
                 }
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            actions.addView(TextView(this).apply {
-                text = "退出播放，继续下载"
-                setTextColor(Color.WHITE)
-                setPadding(px(9), px(10), px(8), px(10))
-                setOnClickListener { finish() } // No pause/remove download command.
-            })
-            downloadPanel.addView(actions)
-            layout.addView(downloadPanel)
+                val reuse=MediaOfflineDownloads.reuseModeForState(task?.state)
+                if(reuse==MediaOfflineDownloads.ReuseMode.BUSY){activityError="该资源正在移除或重建，请稍后重试";render();return@post}
+                val offline=requestedOffline||requestedStrict||reuse!=MediaOfflineDownloads.ReuseMode.NONE
+                val strict=requestedStrict||reuse==MediaOfflineDownloads.ReuseMode.COMPLETED
+                activityError="";lastError="";retryRequest=null;current=item
+                panel.setItem(item);downloads.watch(item.url)
+                owner.select(item,offline,strict,position,speed)
+            }
         }
-        setContentView(layout)
-
-        val media = MediaItem.Builder()
-            .setUri(safe)
-            .apply {
-                when (kind) {
-                    "HLS" -> setMimeType(MimeTypes.APPLICATION_M3U8)
-                    "DASH" -> setMimeType(MimeTypes.APPLICATION_MPD)
-                }
-            }.build()
-        // Cache initialization reads disk. Do not block the first player frame.
-        Thread({
-            val source = runCatching {
-                if (useOffline) MediaOfflineDownloads.mediaSourceFactory(applicationContext, cacheOnly)
-                else MediaPlaybackCache.mediaSourceFactory(applicationContext, safeHeaders)
+    }
+    private fun action(name:String){
+        if(!this::owner.isInitialized)return
+        when(name){
+            "play"->{
+                val state=owner.snapshot()
+                if(activityError.isNotEmpty()&&retryRequest!=null){val retry=retryRequest!!;select(retry.item,retry.offline,retry.strict,retry.position,retry.speed)}
+                else if(state.error.isNotEmpty())current?.let{select(it,owner.requestedOffline,owner.strictOffline,state.positionMs,state.speed)}
+                else owner.toggle()
             }
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                val playback = if (source.isSuccess) {
-                    ExoPlayer.Builder(this)
-                        .setMediaSourceFactory(source.getOrThrow())
-                        .build()
-                } else if (cacheOnly) {
-                    // Do not fall back to online playback when the user selected
-                    // an explicitly completed download. Fail visibly instead.
-                    state.text = "严格离线播放失败：无法读取已保存缓存"
-                    alternate.visibility = View.VISIBLE
-                    lastMediaError = "离线缓存不可用"
-                    return@runOnUiThread
-                } else {
-                    // A broken/full cache must not prevent an otherwise playable
-                    // public media resource. State the fallback visibly.
-                    state.text = "播放缓存不可用，将直接在线播放"
-                    if (safeHeaders.isEmpty()) {
-                        ExoPlayer.Builder(this).build()
-                    } else {
-                        ExoPlayer.Builder(this)
-                            .setMediaSourceFactory(
-                                DefaultMediaSourceFactory(this).setDataSourceFactory(
-                                    DefaultHttpDataSource.Factory()
-                                        .setDefaultRequestProperties(safeHeaders)
-                                )
-                            ).build()
-                    }
-                }
-                val caching = source.isSuccess
-                player = playback
-                view.player = playback
-                playback.addListener(object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                val httpStatus = generateSequence<Throwable>(error) { it.cause }
-                    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
-                    .firstOrNull()?.responseCode
-                lastMediaError = if (httpStatus != null)
-                    "HTTP $httpStatus · ${error.errorCodeName}"
-                else "媒体错误 · ${error.errorCodeName}"
-                state.text = "播放失败：$lastMediaError。可返回网页尝试其它来源"
-                alternate.visibility = View.VISIBLE
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                state.text = when (playbackState) {
-                    Player.STATE_BUFFERING -> "正在缓冲…"
-                    Player.STATE_READY -> "正在播放 · ${kind.ifBlank { "媒体" }}" +
-                        (if (cacheOnly) " · 严格离线" else if (caching && useOffline)
-                            " · 保存缓存" else if (caching) " · 临时缓存" else " · 无缓存")
-                    Player.STATE_ENDED -> "播放结束"
-                    else -> "正在准备播放器"
-                }
-            }
+            "back"->onBackPressed()
+            "seek_back"->owner.seek(-10000)
+            "seek_forward"->owner.seek(10000)
+            "speed"->showSheet("播放速度","只影响当前播放，不影响保存任务",listOf(.5f,.75f,1f,1.25f,1.5f,2f).map{value->("${value}×" to {owner.setSpeed(value)})})
+            "playlist"->showPlaylist()
+            "download"->showDownload()
+            "landscape"->{modeState.fullScreen(false);applyMode()}
+            "portrait"->{modeState.fullScreen(true);applyMode()}
+            "pip"->enterPip()
+        }
+    }
+    private fun showPlaylist(){
+        val selected=current
+        val note=if(playlistRestored)"只切换你选择的资源。不同地址默认从头播放；原下载不受影响。" else
+            "仅保留当前资源，原网页列表未传入或已过期。可返回网页重新选择。"
+        val rows=playlist.mapIndexed{index,item->
+            val caption=(if(item.id==selected?.id)"✓ " else "")+"${index+1}. ${item.kind.ifBlank{"媒体"}} · ${item.originLabel()}"
+            caption to {if(item.id!=current?.id)select(item)}
+        }.toMutableList()
+        rows.add("返回网页选择其他资源" to {
+            setResult(RESULT_TRY_OTHER,Intent().putExtra(EXTRA_MEDIA_ERROR,lastError));finish()
         })
-        speed.setOnClickListener {
-            val next = when (playback.playbackParameters.speed) {
-                1f -> 1.25f
-                1.25f -> 1.5f
-                1.5f -> 2f
-                else -> 1f
-            }
-            playback.setPlaybackSpeed(next)
-            speed.text = "${next}×"
+        showSheet("播放列表与线路",note,rows)
+    }
+    private fun showDownload(){
+        val item=current?:return
+        val task=downloads.current?.takeIf{it.request.id==MediaOfflineDownloads.stableId(item.url)}
+        val rows=mutableListOf<Pair<String,()->Unit>>()
+        when(task?.state){
+            null->rows.add("保存当前资源" to {confirmSave(item)})
+            Download.STATE_STOPPED->rows.add("继续原下载任务" to {downloadOperation(item,"resume")})
+            Download.STATE_FAILED->rows.add("重试原下载任务" to {downloadOperation(item,"retry")})
+            Download.STATE_DOWNLOADING,Download.STATE_QUEUED,Download.STATE_RESTARTING->rows.add("暂停当前下载" to {downloadOperation(item,"pause")})
+            Download.STATE_COMPLETED->rows.add("使用现有缓存离线播放" to {select(item,true,true,owner.snapshot().positionMs)})
         }
-                playback.setMediaItem(media)
-                playback.prepare()
-                if (positionMs > 0) playback.seekTo(positionMs)
-                playback.playWhenReady = isVisible && resumeOnStart
-            }
-        }, "omniflow-media-cache-init").start()
+        rows.add("打开下载管理" to {startActivity(Intent(this,MediaDownloadsActivity::class.java))})
+        rows.add("退出播放，保留下载任务" to {finish()})
+        showSheet("下载当前资源","保存仅使用原任务身份；暂停播放和退出播放器不会主动暂停下载。",rows)
     }
-
-    override fun onStart() {
-        super.onStart()
-        isVisible = true
-        if (resumeOnStart) player?.playWhenReady = true
-        if (offlineMode) {
-            downloadHandler.removeCallbacks(updateDownload)
-            updateDownload.run()
+    private fun confirmSave(item:MediaPlaylistStore.Item){
+        if(saveBusy||pendingSave!=null)return
+        showSheet("保存当前资源？","来源：${item.originLabel()}\n格式：${item.kind}\n仅保存你有权使用的内容。系统可能限制后台下载；不绕过 DRM。",
+            listOf("确认保存" to {if(current?.id==item.id)requestSave(item)}))
+    }
+    private fun requestSave(item:MediaPlaylistStore.Item){
+        if(saveBusy||pendingSave!=null||current?.id!=item.id)return
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+            pendingSave=item.id;requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),NOTIFICATION_REQUEST);return
+        }
+        enqueue(item)
+    }
+    private fun enqueue(item:MediaPlaylistStore.Item){
+        if(saveBusy||current?.id!=item.id)return
+        saveBusy=true
+        try{
+            val result=MediaOfflineDownloads.enqueue(this,item.url,item.kind,item.headers())
+            notify(when(result){
+                MediaOfflineDownloads.AddResult.STARTED->"已请求保存，等待任务状态确认"
+                MediaOfflineDownloads.AddResult.ALREADY_COMPLETE->"已存在完成记录，未重新下载"
+                MediaOfflineDownloads.AddResult.ALREADY_DOWNLOADING->"复用现有保存任务"
+                MediaOfflineDownloads.AddResult.PAUSED->"已有任务暂停；请在下载菜单继续"
+                MediaOfflineDownloads.AddResult.FAILED->"已有任务失败；请明确选择重试"
+                MediaOfflineDownloads.AddResult.BUSY->"任务正在移除或重建"
+                MediaOfflineDownloads.AddResult.THROTTLED->"当前保存请求较多，请稍后重试"
+            })
+            if(result in listOf(MediaOfflineDownloads.AddResult.STARTED,MediaOfflineDownloads.AddResult.ALREADY_DOWNLOADING,MediaOfflineDownloads.AddResult.ALREADY_COMPLETE))adoptSavedCacheFor=item.id
+            downloads.refresh()
+        }catch(_:Exception){notify("保存请求未完成，请检查空间与下载管理；未自动重试")}
+        finally{saveBusy=false}
+    }
+    private fun downloadOperation(item:MediaPlaylistStore.Item, operation:String){
+        if(current?.id!=item.id||saveBusy)return
+        val task=downloads.current?.takeIf{it.request.id==MediaOfflineDownloads.stableId(item.url)}?:return
+        // Enforce actual state again, rather than executing a stale sheet action.
+        saveBusy=true
+        try{
+            when(operation){
+                "pause"->if(task.state in listOf(Download.STATE_DOWNLOADING,Download.STATE_QUEUED,Download.STATE_RESTARTING))MediaOfflineDownloads.pause(this,task.request.id)
+                "resume"->if(task.state==Download.STATE_STOPPED)MediaOfflineDownloads.resume(this,task.request.id)
+                "retry"->if(task.state==Download.STATE_FAILED)MediaOfflineDownloads.retry(this,task.request)
+            }
+            downloads.refresh()
+        }catch(_:Exception){notify("下载操作未完成，原任务保持独立；请在下载管理核对")}
+        finally{saveBusy=false}
+    }
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode!=NOTIFICATION_REQUEST)return
+        val expected=pendingSave;pendingSave=null
+        val item=current
+        if(expected==null||item?.id!=expected)return
+        if(grantResults.firstOrNull()==PackageManager.PERMISSION_GRANTED)enqueue(item)
+        else notify("通知权限未授予，本次未启动保存；仍可继续播放")
+    }
+    private fun renderDownload(task:Download?,error:String?,loading:Boolean){
+        if(!this::panel.isInitialized)return
+        if(loading){panel.renderDownload("读取保存状态…","正在核对原任务，不创建新下载",null,true);return}
+        if(error!=null){panel.renderDownload("保存状态暂不可读",error,null,false);return}
+        if(task==null){panel.renderDownload("尚无保存记录","点击「下载」保存；播放缓存不等于离线下载",null,false);return}
+        val title=if(task.state==Download.STATE_COMPLETED)"已保存 · 播放时校验缓存" else if(task.state==Download.STATE_STOPPED)
+            MediaStoragePolicy.label(task.stopReason) else MediaDownloadPresentation.stateLabel(task.state)
+        val percent=task.percentDownloaded.takeIf{it.isFinite()&&it>=0}?.toInt()?.coerceIn(0,100)
+        val now=SystemClock.elapsedRealtime()
+        val speed=if(sampleId==task.request.id&&sampleAt>0&&now>sampleAt&&task.state==Download.STATE_DOWNLOADING&&task.bytesDownloaded>=sampleBytes)
+            (task.bytesDownloaded-sampleBytes)*1000/(now-sampleAt) else 0L
+        sampleId=task.request.id;sampleBytes=task.bytesDownloaded;sampleAt=now
+        val detail="已保存 ${MediaDownloadPresentation.humanBytes(task.bytesDownloaded)}"+
+            (MediaDownloadPresentation.percentLabel(task.percentDownloaded)?.let{" · $it"}?:" · 总量未知")+
+            (MediaDownloadPresentation.speedLabel(speed)?.let{" · $it"}?:"")
+        panel.renderDownload(title,detail,percent,percent==null&&task.state in listOf(Download.STATE_DOWNLOADING,Download.STATE_QUEUED))
+        val item=current
+        if(item!=null&&adoptSavedCacheFor==item.id&&task.request.id==MediaOfflineDownloads.stableId(item.url)&&
+            task.state in listOf(Download.STATE_QUEUED,Download.STATE_DOWNLOADING,Download.STATE_COMPLETED)){
+            adoptSavedCacheFor=null
+            if(!owner.requestedOffline&&owner.selection?.id==item.id){
+                val state=owner.snapshot();select(item,true,task.state==Download.STATE_COMPLETED,state.positionMs,state.speed)
+            }
         }
     }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putLong(STATE_POSITION, player?.currentPosition ?: positionMs)
-        super.onSaveInstanceState(outState)
+    private fun showSheet(title:String,message:String,rows:List<Pair<String,()->Unit>>){
+        if(actuallyPip())return
+        sheet?.dismiss();sheet=panel.sheet(title,message,rows)
     }
-
-    override fun onStop() {
-        isVisible = false
-        downloadHandler.removeCallbacks(updateDownload)
-        // No background audio service yet; preserve manual pause state.
-        player?.let { resumeOnStart = it.playWhenReady; it.pause() }
+    private fun notify(message:String){Toast.makeText(this,message,Toast.LENGTH_LONG).show()}
+    private fun render(){
+        if(!this::owner.isInitialized||!this::panel.isInitialized)return
+        var s=owner.snapshot()
+        if(activityError.isNotEmpty())s=s.copy(error=activityError,message="操作未完成",preparing=false)
+        lastError=s.error;panel.render(s)
+        if(actuallyPip())modes.update(panel.sourceRect(),s.videoWidth,s.videoHeight,s.wantsPlay)
+    }
+    private fun applyMode(){
+        sheet?.dismiss();sheet=null
+        modes.apply(modeState.mode);panel.setMode(modeState.mode)
+        if(Build.VERSION.SDK_INT>=30)panel.requestApplyInsets()
+    }
+    private fun enterPip(){
+        val s=owner.snapshot()
+        if(!modes.supported()){notify("此系统或设备不支持系统画中画");return}
+        if(s.preparing||s.videoWidth<=0||s.videoHeight<=0||s.error.isNotEmpty()){notify("请等待视频画面就绪；纯音频不进入画中画");return}
+        if(!modeState.requestPip())return
+        sheet?.dismiss();sheet=null
+        if(!modes.request(panel.sourceRect(),s.videoWidth,s.videoHeight,s.wantsPlay)){
+            modeState.pipRejected();applyMode();notify("系统未允许进入画中画，仍保留当前播放界面")
+        }
+    }
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode:Boolean,newConfig:Configuration){
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode,newConfig)
+        if(!this::owner.isInitialized)return
+        if(isInPictureInPictureMode)modeState.pipConfirmed() else modeState.pipExited()
+        owner.setPip(isInPictureInPictureMode);applyMode();render()
+    }
+    override fun onConfigurationChanged(newConfig:Configuration){super.onConfigurationChanged(newConfig);if(this::panel.isInitialized){panel.setMode(modeState.mode);panel.requestLayout();render()}}
+    override fun onStart(){
+        super.onStart();started=true
+        if(!this::owner.isInitialized)return
+        owner.setPip(actuallyPip());owner.setVisible(true)
+        if(uiReady)downloads.setVisible(true)
+        main.removeCallbacks(tick);tick.run()
+    }
+    override fun onResume(){
+        super.onResume()
+        if(this::modeState.isInitialized&&modeState.mode==PlayerDisplayMode.PIP_REQUESTED&&!actuallyPip()){
+            modeState.pipRejected();applyMode()
+        }
+    }
+    override fun onStop(){
+        started=false;main.removeCallbacks(tick);sheet?.dismiss();sheet=null
+        if(this::owner.isInitialized){owner.setVisible(false);owner.setPip(false);downloads.setVisible(false)}
         super.onStop()
     }
-
-    override fun onDestroy() {
-        downloadHandler.removeCallbacksAndMessages(null)
-        playerView?.player = null
-        player?.release()
-        player = null
+    @Deprecated("Legacy Activity back routes through display state")
+    override fun onBackPressed(){if(this::modeState.isInitialized&&modeState.back())applyMode() else super.onBackPressed()}
+    override fun onSaveInstanceState(outState:Bundle){
+        current?.let{item->
+            outState.putString(EXTRA_URL,item.url);outState.putString(EXTRA_KIND,item.kind);outState.putString(EXTRA_TITLE,item.title)
+            outState.putString(EXTRA_REFERER,item.referer);outState.putString(EXTRA_USER_AGENT,item.userAgent)
+        }
+        if(this::owner.isInitialized){
+            val s=owner.snapshot();outState.putLong(STATE_POSITION,s.positionMs);outState.putFloat(STATE_SPEED,s.speed);outState.putBoolean(STATE_WANTS,s.wantsPlay)
+            outState.putBoolean(EXTRA_USE_OFFLINE,owner.requestedOffline);outState.putBoolean(EXTRA_CACHE_ONLY,owner.strictOffline)
+            outState.putInt(STATE_ORIENTATION,normalOrientation)
+            outState.putString(STATE_MODE,modeState.mode.name);outState.putString(EXTRA_PLAYLIST_TOKEN,playlistToken)
+        }
+        super.onSaveInstanceState(outState)
+    }
+    @Deprecated("Activity-scoped non-configuration owner; no background service")
+    override fun onRetainNonConfigurationInstance():Any?=if(this::owner.isInitialized)Retained(owner,controlToken,normalOrientation) else null
+    override fun onDestroy(){
+        selectionGeneration++;io.shutdownNow();main.removeCallbacksAndMessages(null);sheet?.dismiss()
+        if(this::owner.isInitialized){
+            downloads.close();panel.videoView.player=null;owner.onChanged=null
+            if(!isChangingConfigurations){PlayerPipActionReceiver.unregister(controlToken);owner.close()}
+        }
+        if(this::modes.isInitialized&&!isChangingConfigurations)modes.restore()
         super.onDestroy()
     }
 }

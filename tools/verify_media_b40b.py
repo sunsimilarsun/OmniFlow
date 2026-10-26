@@ -27,6 +27,7 @@ store = (src / "MediaOfflineDownloads.kt").read_text(encoding="utf-8")
 service = (src / "MediaDownloadService.kt").read_text(encoding="utf-8")
 manager = (src / "MediaDownloadsActivity.kt").read_text(encoding="utf-8")
 player = (src / "MediaPlayerActivity.kt").read_text(encoding="utf-8")
+player += (src / "PlaybackSessionOwner.kt").read_text(encoding="utf-8")
 browser = (src / "BrowserActivity.kt").read_text(encoding="utf-8")
 for required in ("NoOpCacheEvictor()", "File(app.filesDir, DIRECTORY)",
                  "DownloadManager(", "StandaloneDatabaseProvider(app)",
@@ -49,8 +50,8 @@ assert "NoOpCacheEvictor()" not in (src / "MediaPlaybackCache.kt").read_text(enc
 assert 'candidate.safeHeaders' in browser
 assert 'EXTRA_REFERER' in browser
 assert 'MediaOfflineDownloads.enqueue(' in browser
-assert 'mediaSourceFactory(applicationContext, cacheOnly)' in player
-assert 'mediaSourceFactory(applicationContext, safeHeaders)' in player
+assert 'mediaSourceFactory(app, cacheOnly)' in player
+assert 'mediaSourceFactory(app, item.headers())' in player
 assert 'ResolvingDataSource.Factory' in store
 assert 'rememberHeaders(context, url, safeHeaders, kind)' in store
 assert 'dataSpec.withRequestHeaders' in store

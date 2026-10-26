@@ -86,8 +86,12 @@ class HomeIntegrationTests(unittest.TestCase):
         self.assertIn("launcher.startMainActivity", home)
         self.assertIn("createRequestRoleIntent(RoleManager.ROLE_HOME)", home)
         self.assertIn("AppWidgetHost(this, 41201)", home)
-        self.assertIn("startAppWidgetConfigureActivityForResult", home)
-        self.assertIn("widgets(removed).isNotEmpty()", model)
+        coordinator = (ROOT / "native/android/HomeWidgetCoordinator.kt").read_text(encoding="utf-8")
+        self.assertIn("startAppWidgetConfigureActivityForResult", coordinator)
+        self.assertIn("HomeWidgetCoordinator", home)
+        policy = (ROOT / "native/android/HomeLayoutModel.kt").read_text(encoding="utf-8")
+        self.assertIn("removed.pins.isEmpty() && removed.widgets.isEmpty()", policy)
+        self.assertIn("HomeLayoutPolicy.commit", model)
 
     def test_flutter_settings_explicit_preview(self):
         kotlin = (ROOT / "native/android/MainActivity.kt").read_text(encoding="utf-8")

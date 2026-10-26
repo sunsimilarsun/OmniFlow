@@ -11,7 +11,7 @@ class InfoCenterIntegration(unittest.TestCase):
     def test_launcher_is_network_free_and_reads_local_snapshot_only(self):
         home = read("native/android/OmniHomeActivity.kt")
         store = read("native/android/HomeSnapshotStore.kt")
-        self.assertIn("HomeSnapshotStore.read(this)", home)
+        self.assertIn("HomeSnapshotStore.read(applicationContext)", home)
         self.assertIn("omniflow_home_summary_v1", store)
         self.assertNotIn("HttpClient(", home)
         self.assertNotIn("FlutterEngine", home)

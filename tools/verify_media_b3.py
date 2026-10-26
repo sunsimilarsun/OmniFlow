@@ -23,6 +23,7 @@ assert "WebView(" not in router and "ExoPlayer" not in router
 browser = (src / "BrowserActivity.kt").read_text(encoding="utf-8")
 sniffer = (src / "MediaSniffer.kt").read_text(encoding="utf-8")
 playback = (src / "MediaPlayerActivity.kt").read_text(encoding="utf-8")
+owner = (src / "PlaybackSessionOwner.kt").read_text(encoding="utf-8")
 for required in ("showMediaCandidates()", "MediaSniffer.DOM_SCAN_JS",
                  "tab.sniffer.observeRequest", "tab.sniffer.observeDom",
                  "mediaScanGeneration", "MediaPlayerActivity::class.java"):
@@ -39,10 +40,11 @@ assert "MAX_CANDIDATES = 40" in sniffer
 assert "safeHttpUrl" in sniffer and "observeRequest" in sniffer
 assert "new URL(raw, document.baseURI)" in sniffer
 assert "if (raw.length > MAX_URL_LENGTH" in sniffer
-assert "ExoPlayer.Builder(this).build()" in playback
-assert "player?.release()" in playback
-assert "setMimeType(MimeTypes.APPLICATION_M3U8)" in playback
-assert "setMimeType(MimeTypes.APPLICATION_MPD)" in playback
+assert "ExoPlayer.Builder(app).build()" in owner
+assert "panel.videoView.player=owner.player" in playback
+assert "player.release()" in owner and "owner.close()" in playback
+assert "setMimeType(MimeTypes.APPLICATION_M3U8)" in owner
+assert "setMimeType(MimeTypes.APPLICATION_MPD)" in owner
 assert "setResult(RESULT_CANCELED)" in playback
 assert "androidx.media3" not in (root / "pubspec.yaml").read_text(encoding="utf-8")
 gradle = (android / "build.gradle.kts").read_text(encoding="utf-8")
