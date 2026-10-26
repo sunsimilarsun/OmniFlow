@@ -14,6 +14,15 @@ main_dir="$root/android/app/src/main"
 kotlin_dir="$main_dir/kotlin/dev/omniflow/omniflow"
 mkdir -p "$kotlin_dir" "$main_dir/res/xml" "$main_dir/res/values"
 cp "$root/native/android/MainActivity.kt" "$kotlin_dir/MainActivity.kt"
+cp "$root/native/android/WorkspaceContract.kt" "$kotlin_dir/WorkspaceContract.kt"
+cp "$root/native/android/SearchUiContract.kt" "$kotlin_dir/SearchUiContract.kt"
+cp "$root/native/android/OmniUiPreferences.kt" "$kotlin_dir/OmniUiPreferences.kt"
+cp "$root/native/android/OmniNativeUi.kt" "$kotlin_dir/OmniNativeUi.kt"
+cp "$root/native/android/FloatingSearchPanel.kt" "$kotlin_dir/FloatingSearchPanel.kt"
+cp "$root/native/android/BrowserChromePanel.kt" "$kotlin_dir/BrowserChromePanel.kt"
+cp "$root/native/android/BrowserGestureController.kt" "$kotlin_dir/BrowserGestureController.kt"
+cp "$root/native/android/BrowserBookmarkStore.kt" "$kotlin_dir/BrowserBookmarkStore.kt"
+cp "$root/native/android/NativeRouteDispatch.kt" "$kotlin_dir/NativeRouteDispatch.kt"
 cp "$root/native/android/RouterEntryActivity.kt" "$kotlin_dir/RouterEntryActivity.kt"
 cp "$root/native/android/OmniHomeActivity.kt" "$kotlin_dir/OmniHomeActivity.kt"
 # Older build directories may still contain the removed external mail delegate.
@@ -52,6 +61,10 @@ cp "$root/native/android/BrowserSubscriptionsActivity.kt" "$kotlin_dir/BrowserSu
 test_dir="$root/android/app/src/test/kotlin/dev/omniflow/omniflow"
 mkdir -p "$test_dir"
 cp "$root/native/android/test/BrowserAbpRulesTest.kt" "$test_dir/BrowserAbpRulesTest.kt"
+cp "$root/native/android/test/WorkspaceContractTest.kt" "$test_dir/WorkspaceContractTest.kt"
+cp "$root/native/android/test/WorkspaceContractChecks.kt" "$test_dir/WorkspaceContractChecks.kt"
+cp "$root/native/android/test/SearchUiContractTest.kt" "$test_dir/SearchUiContractTest.kt"
+cp "$root/native/android/test/SearchUiContractChecks.kt" "$test_dir/SearchUiContractChecks.kt"
 cp "$root/native/android/test/MediaSnifferTest.kt" "$test_dir/MediaSnifferTest.kt"
 cp "$root/native/android/test/MediaRequestContextTest.kt" "$test_dir/MediaRequestContextTest.kt"
 cp "$root/native/android/test/MediaProbePolicyTest.kt" "$test_dir/MediaProbePolicyTest.kt"
@@ -75,18 +88,7 @@ build_gradle="$root/android/app/build.gradle.kts"
 if ! grep -q 'testImplementation("junit:junit:4.13.2")' "$build_gradle"; then
   printf '\ndependencies {\n    testImplementation("junit:junit:4.13.2")\n}\n' >> "$build_gradle"
 fi
-# Public Microsoft OAuth client uses the AppAuth external browser redirect.
-# The receiver is contributed by the flutter_appauth plugin manifest.
-if ! grep -q 'appAuthRedirectScheme.*dev.omniflow.auth' "$build_gradle"; then
-  cat >> "$build_gradle" <<'GRADLE'
-
-android {
-    defaultConfig {
-        manifestPlaceholders["appAuthRedirectScheme"] = "dev.omniflow.auth"
-    }
-}
-GRADLE
-fi
+# R00: retired mail OAuth is not added to new hosts.
 # Media3 is used only by an explicit PlayerActivity; no startup initialization.
 if ! grep -q 'media3-exoplayer:1.9.4' "$build_gradle"; then
   cat >> "$build_gradle" <<'GRADLE'
@@ -160,5 +162,6 @@ assert 'android:theme="@style/OmniFlowGlassLaunchTheme"' in raw, 'translucent Ac
 manifest.write_text(raw,encoding='utf-8')
 PYS
 python3 "$root/scripts/patch_android_manifest.py" "$main_dir/AndroidManifest.xml"
+python3 "$root/scripts/retire_mail_host.py" "$root/android" --apply
 (cd "$root" && flutter pub get)
 echo 'OmniFlow P0：原生路由入口与按需 Flutter Host 已同步。'

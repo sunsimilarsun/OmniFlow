@@ -34,6 +34,15 @@ $xml = Join-Path $main 'res/xml'
 $values = Join-Path $main 'res/values'
 foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/WorkspaceContract.kt') (Join-Path $kotlin 'WorkspaceContract.kt') -Force
+Copy-Item (Join-Path $project 'native/android/SearchUiContract.kt') (Join-Path $kotlin 'SearchUiContract.kt') -Force
+Copy-Item (Join-Path $project 'native/android/OmniUiPreferences.kt') (Join-Path $kotlin 'OmniUiPreferences.kt') -Force
+Copy-Item (Join-Path $project 'native/android/OmniNativeUi.kt') (Join-Path $kotlin 'OmniNativeUi.kt') -Force
+Copy-Item (Join-Path $project 'native/android/FloatingSearchPanel.kt') (Join-Path $kotlin 'FloatingSearchPanel.kt') -Force
+Copy-Item (Join-Path $project 'native/android/BrowserChromePanel.kt') (Join-Path $kotlin 'BrowserChromePanel.kt') -Force
+Copy-Item (Join-Path $project 'native/android/BrowserGestureController.kt') (Join-Path $kotlin 'BrowserGestureController.kt') -Force
+Copy-Item (Join-Path $project 'native/android/BrowserBookmarkStore.kt') (Join-Path $kotlin 'BrowserBookmarkStore.kt') -Force
+Copy-Item (Join-Path $project 'native/android/NativeRouteDispatch.kt') (Join-Path $kotlin 'NativeRouteDispatch.kt') -Force
 Copy-Item (Join-Path $project 'native/android/RouterEntryActivity.kt') (Join-Path $kotlin 'RouterEntryActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniHomeActivity.kt') (Join-Path $kotlin 'OmniHomeActivity.kt') -Force
 # Delete the retired delegate from older generated Android projects.
@@ -72,6 +81,10 @@ Copy-Item (Join-Path $project 'native/android/BrowserSubscriptionsActivity.kt') 
 $testDir = Join-Path $android 'app/src/test/kotlin/dev/omniflow/omniflow'
 New-Item -ItemType Directory -Force -Path $testDir | Out-Null
 Copy-Item (Join-Path $project 'native/android/test/BrowserAbpRulesTest.kt') (Join-Path $testDir 'BrowserAbpRulesTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractTest.kt') (Join-Path $testDir 'WorkspaceContractTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractChecks.kt') (Join-Path $testDir 'WorkspaceContractChecks.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/SearchUiContractTest.kt') (Join-Path $testDir 'SearchUiContractTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/SearchUiContractChecks.kt') (Join-Path $testDir 'SearchUiContractChecks.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaSnifferTest.kt') (Join-Path $testDir 'MediaSnifferTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaRequestContextTest.kt') (Join-Path $testDir 'MediaRequestContextTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaProbePolicyTest.kt') (Join-Path $testDir 'MediaProbePolicyTest.kt') -Force
@@ -91,19 +104,7 @@ Copy-Item (Join-Path $project 'native/android/test/MediaSavedCandidateMatchTest.
 Copy-Item (Join-Path $project 'native/android/test/MediaPendingSaveGuardTest.kt') (Join-Path $testDir 'MediaPendingSaveGuardTest.kt') -Force
 $gradleFile = Join-Path $android 'app/build.gradle.kts'
 $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
-if (-not $gradleText.Contains('appAuthRedirectScheme') ) {
-  $appAuthGradle = @'
-android {
-    defaultConfig {
-        manifestPlaceholders["appAuthRedirectScheme"] = "dev.omniflow.auth"
-    }
-}
-'@
-  [System.IO.File]::AppendAllText($gradleFile,
-    [Environment]::NewLine + $appAuthGradle + [Environment]::NewLine,
-    [System.Text.UTF8Encoding]::new($false))
-  $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
-}
+# R00: retired mail OAuth is not added to new hosts.
 if (-not $gradleText.Contains('testImplementation("junit:junit:4.13.2")')) {
   Add-Content -Path $gradleFile -Encoding UTF8 -Value @'
 dependencies {
@@ -380,6 +381,16 @@ if ($bootPermission.Count -eq 0) {
 [xml]$hostManifest = $hostManifest.OuterXml
 [System.IO.File]::WriteAllText($manifest, $hostManifest.OuterXml, [System.Text.UTF8Encoding]::new($false))
 
+# R00: use the same fail-closed cleanup for fresh and previously generated hosts.
+$retirementScript = Join-Path $project 'scripts/retire_mail_host.py'
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  & python $retirementScript $android --apply
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+  & py -3 $retirementScript $android --apply
+} else {
+  throw 'R00 旧 Host 清理需要现有 Python 3；未修改 OAuth 配置。'
+}
+if ($LASTEXITCODE -ne 0) { throw 'R00 邮箱 Host 清理失败，请核对已知回调配置。' }
 Push-Location $project
 try {
   & flutter pub get

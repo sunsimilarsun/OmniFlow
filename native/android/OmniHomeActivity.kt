@@ -217,10 +217,8 @@ class OmniHomeActivity : Activity() {
             body.addView(appRow)
         }
 
-        // These are actions, not first-frame mail/feed synchronization.
+        // This is an explicit action, not first-frame feed synchronization.
         val communication = row()
-        communication.addView(button("邮件") { openMailHub() },
-            LinearLayout.LayoutParams(0, dp(54), 1f))
         communication.addView(button("RSS / 信息") { openInfoHub() },
             LinearLayout.LayoutParams(0, dp(54), 1f))
         body.addView(communication)
@@ -228,10 +226,6 @@ class OmniHomeActivity : Activity() {
         body.addView(heading("信息卡片 · 本地缓存"))
         body.addView(message(if (summary.rss.isEmpty()) "RSS：暂无缓存"
             else "RSS：\n" + summary.rss))
-        body.addView(message("Gmail：" + if (summary.gmail < 0) "未连接"
-            else "未读 " + summary.gmail))
-        body.addView(message("Outlook：" + if (summary.outlook < 0) "未连接"
-            else "未读 " + summary.outlook))
         body.addView(message(if (summary.lastUpdate <= 0L) "同步状态：尚无缓存"
             else "上次缓存更新：" + android.text.format.DateFormat.format(
                 "yyyy-MM-dd HH:mm", summary.lastUpdate).toString()))
@@ -566,17 +560,6 @@ class OmniHomeActivity : Activity() {
             })
         } catch (error: Exception) {
             toast("无法打开 RSS 信息面板")
-        }
-    }
-
-    private fun openMailHub() {
-        try {
-            // OmniFlow Mail is self-contained; never dispatch an external mail intent.
-            startActivity(Intent(this, MainActivity::class.java).apply {
-                putExtra(MainActivity.EXTRA_DESTINATION, "mail")
-            })
-        } catch (_: Exception) {
-            toast("无法打开 OmniFlow 邮箱")
         }
     }
 

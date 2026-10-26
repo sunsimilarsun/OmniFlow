@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SDK-independent integration contract for explicit email and RSS workspace entry."""
+"""SDK-independent contract for RSS and the retired-mail compatibility entry."""
 import unittest
 from pathlib import Path
 
@@ -15,25 +15,24 @@ class CommunicationsIntegrationTests(unittest.TestCase):
         self.assertEqual(home.count("companion object {"), 1)
         self.assertNotIn("'a' * 2100", rss_tests)
 
-    def test_mail_is_omniflow_only_and_never_delegates_to_other_apps(self):
+    def test_retired_mail_has_no_launcher_or_external_delegate(self):
         home = source("native/android/OmniHomeActivity.kt")
         main = source("native/android/MainActivity.kt")
         settings = source("lib/src/pages/router_settings_page.dart")
-        mail = source("lib/src/pages/mail_accounts_page.dart")
-        self.assertIn('button("邮件") { openMailHub() }', home)
-        self.assertIn('putExtra(MainActivity.EXTRA_DESTINATION, "mail")', home)
-        self.assertIn("MailAccountsPage()", settings)
-        self.assertIn("Gmail", mail)
-        self.assertIn("Outlook", mail)
+        retired = source("lib/src/pages/retired_mail_page.dart")
+        self.assertNotIn("openMailHub", home)
+        self.assertNotIn('button("邮件")', home)
+        self.assertNotIn("MailAccountsPage", settings)
+        self.assertIn("功能已移除", retired)
+        self.assertIn("FEATURE_REMOVED", main)
         self.assertNotIn("MailActions.", home)
         self.assertNotIn("MailActions.", main)
-        self.assertNotIn("composeEmail(", mail)
-        self.assertNotIn("借用系统邮件客户端", mail)
         self.assertNotIn("composeEmail(", source("lib/src/services/android_router.dart"))
         self.assertNotIn('"openEmailInbox", "composeEmail"', main)
         self.assertNotIn("打开邮件客户端", settings)
         self.assertNotIn("撰写邮件", settings)
         self.assertFalse((ROOT / "native/android/MailActions.kt").exists())
+        self.assertFalse((ROOT / "lib/src/pages/mail_accounts_page.dart").exists())
 
     def test_rss_entry_is_lazy_flutter_workspace(self):
         home = source("native/android/OmniHomeActivity.kt")
@@ -44,13 +43,14 @@ class CommunicationsIntegrationTests(unittest.TestCase):
         self.assertIn('putExtra(MainActivity.EXTRA_DESTINATION, "info_hub")', home)
         self.assertIn('"getWorkspaceDestination"', main)
         self.assertIn('"openInfoHubFromNative"', main)
-        self.assertIn("'getWorkspaceDestination'", flutter)
+        self.assertIn("'getWorkspaceDestination'", source("lib/src/workspace/workspace_bridge.dart"))
         self.assertNotIn("initialRoute: initialMail ? '/mail'", flutter)
         self.assertIn("initialInfoHub", flutter)
-        self.assertIn("initialMail", flutter)
-        self.assertIn("home: initialMail", flutter)
+        self.assertIn("initialRetiredMail", flutter)
+        self.assertIn("home: switch (destination)", flutter)
         self.assertIn("'/settings': (_) => const RouterSettingsPage()", flutter)
-        self.assertIn("navigator?.pushNamedAndRemoveUntil('/settings'", flutter)
+        self.assertIn("navigator.pushNamedAndRemoveUntil<void>(destination.route", flutter)
+        self.assertIn("WorkspaceDestination.settings", flutter)
         self.assertIn("'/info': (_) => const InfoCardsPage()", flutter)
         self.assertIn("RSS 订阅与信息卡片", settings)
         for forbidden in ("FlutterEngine", "WebView(", "MediaOfflineDownloads",

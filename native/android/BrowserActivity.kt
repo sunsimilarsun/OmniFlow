@@ -41,6 +41,9 @@ import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Spinner
+import android.widget.ArrayAdapter
+import android.widget.SeekBar
 import android.widget.Toast
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicInteger
@@ -86,10 +89,19 @@ class BrowserActivity : Activity() {
     private lateinit var address: EditText
     private lateinit var progress: ProgressBar
     private lateinit var status: TextView
-    private lateinit var back: TextView
-    private lateinit var forward: TextView
-    private lateinit var tabCount: TextView
-    private lateinit var cleanupButton: TextView
+    private lateinit var browserUi: BrowserChromePanel
+    private lateinit var browserGestures: BrowserGestureController
+    private lateinit var bookmarks: BrowserBookmarkStore
+    private var browserRules = emptyList<NativeRouteStore.Rule>()
+    private var browserPreferences = SearchUiPreferences()
+    private var browserRulesLoading = false
+    private var browserSourceGeneration = 0
+    private var browserQueryGeneration = 0
+    private var browserSearchWorker: ExecutorService? = null
+    private val browserSearchHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var browserSearchTask: Runnable? = null
+    private var browserSearchCancellation: android.os.CancellationSignal? = null
+    private val mediaUiQueued = java.util.concurrent.atomic.AtomicBoolean(false)
     private lateinit var history: BrowserHistoryStore
     private lateinit var sitePreferences: BrowserSitePreferences
     private lateinit var subscriptions: BrowserSubscriptionManager
@@ -156,6 +168,25 @@ class BrowserActivity : Activity() {
     override fun onResume() {
         super.onResume()
         currentBrowser()?.onResume()
+        // Browser only: load appearance without constructing a second WebView.
+        browserWorker().execute {
+            val outcome = runCatching { OmniUiPreferences.read(applicationContext) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                outcome.onSuccess { preferences ->
+                    browserPreferences = preferences
+                    browserUi.refreshPalette()
+                    val palette = OmniPalette.current(this, preferences.theme)
+                    root.setBackgroundColor(palette.screen)
+                    status.setTextColor(palette.text)
+                    status.setBackgroundColor(palette.wash)
+                    window.statusBarColor = palette.screen
+                    window.navigationBarColor = palette.screen
+                    if (fullScreenView == null) window.decorView.systemUiVisibility =
+                        if (palette.dark) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                }.onFailure { showMessage("外观读取未完成，保留当前界面；原配置未重置。") }
+            }
+        }
         subscriptions.checkOnBrowserOpened()
         val latest = subscriptions.snapshotGeneration()
         if (filterGeneration != latest) {
@@ -172,6 +203,12 @@ class BrowserActivity : Activity() {
     }
 
     override fun onDestroy() {
+        browserSourceGeneration++
+        browserQueryGeneration++
+        browserSearchCancellation?.cancel()
+        browserSearchHandler.removeCallbacksAndMessages(null)
+        browserSearchWorker?.shutdownNow()
+        if (this::browserGestures.isInitialized) browserGestures.cancel()
         mediaScanGeneration++
         mediaProbeWorkers?.shutdownNow()
         mediaProbeWorkers = null
@@ -194,6 +231,8 @@ class BrowserActivity : Activity() {
     override fun onBackPressed() {
         if (fullScreenView != null) {
             leaveFullscreen()
+        } else if (this::browserUi.isInitialized && browserUi.back()) {
+            // Menu -> search -> existing webpage. No WebView recreation.
         } else if (readerPanel != null) {
             dismissReader()
         } else {
@@ -213,87 +252,199 @@ class BrowserActivity : Activity() {
         }
 
     private fun buildChrome() {
-        root = FrameLayout(this).apply { setBackgroundColor(Color.WHITE) }
-        mainLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.WHITE)
-        }
-        val addressRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.rgb(244, 249, 248))
-        }
-        address = EditText(this).apply {
-            hint = "输入网址"
-            textSize = 15f
-            setSingleLine(true)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            imeOptions = EditorInfo.IME_ACTION_GO
-            setSelectAllOnFocus(true)
-            setOnEditorActionListener { _, actionId, event ->
-                if (actionId == EditorInfo.IME_ACTION_GO ||
-                    (event?.keyCode == KeyEvent.KEYCODE_ENTER &&
-                     event.action == KeyEvent.ACTION_DOWN)) {
-                    navigateTyped()
-                    true
-                } else false
-            }
-        }
-        addressRow.addView(address, LinearLayout.LayoutParams(0, dp(54), 1f).apply {
-            leftMargin = dp(8)
-        })
-        addressRow.addView(chromeButton("前往") { navigateTyped() })
-        mainLayout.addView(addressRow)
-
+        val palette = OmniPalette.current(this)
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        root = FrameLayout(this).apply { setBackgroundColor(palette.screen) }
+        mainLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            visibility = View.GONE
+            max = 100; visibility = View.GONE
         }
-        mainLayout.addView(progress, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(3)
-        ))
-
-        val actions = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.rgb(244, 249, 248))
-        }
-        back = chromeButton("←") { currentBrowser()?.let { if (it.canGoBack()) it.goBack() } }
-        forward = chromeButton("→") { currentBrowser()?.let { if (it.canGoForward()) it.goForward() } }
-        actions.addView(back, LinearLayout.LayoutParams(0, dp(48), 1f))
-        actions.addView(forward, LinearLayout.LayoutParams(0, dp(48), 1f))
-        actions.addView(chromeButton("刷新") {
-            currentBrowser()?.let { if (it.url != BrowserUrlPolicy.BLANK) it.reload() }
-        }, LinearLayout.LayoutParams(0, dp(48), 1.3f))
-        cleanupButton = chromeButton("净化") { showCleanupMenu() }
-        actions.addView(cleanupButton, LinearLayout.LayoutParams(0, dp(48), 1.3f))
-        actions.addView(chromeButton("媒体") { showMediaCandidates() },
-            LinearLayout.LayoutParams(0, dp(48), 1.2f))
-        actions.addView(chromeButton("历史") { showHistory() },
-            LinearLayout.LayoutParams(0, dp(48), 1.3f))
-        tabCount = chromeButton("标签 1") { showTabs() }
-        actions.addView(tabCount, LinearLayout.LayoutParams(0, dp(48), 1.4f))
-        actions.addView(chromeButton("+") { addTab(null) },
-            LinearLayout.LayoutParams(0, dp(48), .8f))
-        mainLayout.addView(actions)
-
+        mainLayout.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)))
         status = TextView(this).apply {
-            setPadding(dp(13), dp(8), dp(13), dp(8))
-            setBackgroundColor(Color.rgb(255, 245, 229))
-            setTextColor(Color.rgb(104, 55, 10))
-            visibility = View.GONE
-            setOnClickListener { visibility = View.GONE }
+            textSize = 13f; setPadding(dp(13), dp(8), dp(13), dp(8))
+            setBackgroundColor(palette.wash); setTextColor(palette.text)
+            visibility = View.GONE; setOnClickListener { visibility = View.GONE }
         }
         mainLayout.addView(status)
-
         webContainer = FrameLayout(this)
-        mainLayout.addView(webContainer, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
-        root.addView(mainLayout, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-        ))
+        mainLayout.addView(webContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(mainLayout, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        browserUi = BrowserChromePanel(this, ::browserUiCommand, ::submitBrowserSearch,
+            ::queryBrowserSuggestions, ::loadBrowserSources)
+        address = browserUi.input
+        root.addView(browserUi, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        browserGestures = BrowserGestureController(this)
+        bookmarks = BrowserBookmarkStore(this)
         setContentView(root)
+    }
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (this::browserGestures.isInitialized && this::browserUi.isInitialized) {
+            val outcome = browserGestures.accept(event, currentBrowser(), browserUi.footerBounds(),
+                fullScreenView == null && readerPanel == null && !browserUi.overlayOpen)
+            if (outcome.consume) {
+                if (outcome.direction != null) {
+                    val cancel = android.view.MotionEvent.obtain(event)
+                    cancel.action = android.view.MotionEvent.ACTION_CANCEL
+                    super.dispatchTouchEvent(cancel); cancel.recycle()
+                    when (val action = browserGestures.settings.action(outcome.direction)) {
+                        "search" -> browserUi.openSearch(true)
+                        "prev" -> browserUiCommand("back")
+                        "next" -> browserUiCommand("forward")
+                        else -> browserUiCommand(action)
+                    }
+                }
+                return true
+            }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun browserUiCommand(command: String) {
+        when (command) {
+            "back" -> currentBrowser()?.let { if (it.canGoBack()) it.goBack() }
+            "forward" -> currentBrowser()?.let { if (it.canGoForward()) it.goForward() }
+            "refresh" -> currentBrowser()?.reload()
+            "home" -> { browserUi.closeSearch(); address.setText(BrowserUrlPolicy.BLANK); navigateTyped() }
+            "tabs" -> showTabs()
+            "history" -> showHistory()
+            "reader" -> { browserUi.closeSearch(); if (readerPanel != null) dismissReader() else extractReaderText() }
+            "media" -> { browserUi.closeSearch(); showMediaCandidates() }
+            "downloads" -> startActivity(Intent(this, MediaDownloadsActivity::class.java))
+            "adblock" -> showCleanupMenu()
+            "bookmark" -> showBookmarkActions()
+            "gestures" -> showBrowserGestures()
+        }
+    }
+
+    private fun browserWorker(): ExecutorService = browserSearchWorker ?: Executors.newSingleThreadExecutor { job ->
+        Thread(job, "omniflow-browser-search").apply { isDaemon = true }
+    }.also { browserSearchWorker = it }
+
+    private fun loadBrowserSources() {
+        browserRulesLoading = true
+        val generation = ++browserSourceGeneration
+        browserWorker().execute {
+            val outcome = runCatching { NativeRouteStore.loadCached(applicationContext) to OmniUiPreferences.read(applicationContext) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || generation != browserSourceGeneration) return@runOnUiThread
+                browserRulesLoading = false
+                outcome.onSuccess { (rules, ui) ->
+                    browserRules = rules; browserPreferences = ui
+                    browserUi.setSources(rules.map { it.id to it.name })
+                    queryBrowserSuggestions(address.text.toString().takeUnless { it == currentBrowser()?.url }.orEmpty())
+                }.onFailure { browserRules = emptyList(); showMessage("搜索来源读取失败；未覆盖配置或自动改用其他来源。") }
+            }
+        }
+    }
+
+    private fun queryBrowserSuggestions(query: String) {
+        val generation = ++browserQueryGeneration
+        browserSearchCancellation?.cancel()
+        browserSearchTask?.let { browserSearchHandler.removeCallbacks(it) }
+        val cancel = android.os.CancellationSignal(); browserSearchCancellation = cancel
+        val task = Runnable {
+            browserWorker().execute {
+                val outcome = runCatching {
+                    val entries = history.list().filter { query.isBlank() ||
+                        it.title.contains(query, true) || it.url.contains(query, true) }.take(4)
+                    val local = if (NativeLocalSearch.shouldSearchLocal(query))
+                        NativeLocalSearch.search(applicationContext, query, cancel, browserPreferences.scopes).items else emptyList()
+                    entries to local
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || generation != browserQueryGeneration || !browserUi.isSearching) return@runOnUiThread
+                    val rows = mutableListOf<Triple<String, String, () -> Unit>>()
+                    if (query.isNotBlank()) rows.add(Triple("在当前标签页搜索", query) { submitBrowserSearch(query, null) })
+                    outcome.onSuccess { (entries, local) ->
+                        entries.forEach { item -> rows.add(Triple(item.title, item.url) {
+                            browserUi.closeSearch(); address.setText(item.url); navigateTyped()
+                        }) }
+                        local.take(8).forEach { item -> rows.add(Triple(item.title, item.subtitle) {
+                            try { NativeLocalSearch.open(this, item) }
+                            catch (_: Exception) { showMessage("无法打开此结果；没有自动改用其他目标。") }
+                        }) }
+                    }.onFailure { showMessage("本机建议暂不可用；可继续访问网址。") }
+                    browserUi.replaceSuggestions(rows)
+                }
+            }
+        }
+        browserSearchTask = task
+        browserSearchHandler.postDelayed(task, 180)
+    }
+
+    private fun submitBrowserSearch(raw: String, ruleId: String?) {
+        val text = raw.trim()
+        if (text.isEmpty()) { showMessage("请输入网址或搜索词"); return }
+        try {
+            if (ruleId == null && BrowserUrlPolicy.isNetworkUrl(text)) {
+                browserUi.closeSearch(); address.setText(text); navigateTyped(); return
+            }
+            // Do not convert a forbidden scheme or malformed URL into a network search.
+            require(BrowserUrlPolicy.isNetworkUrl(text) || (!Regex("^[A-Za-z][A-Za-z0-9+.-]*:").containsMatchIn(text) &&
+                !(text.none(Char::isWhitespace) && (text.contains("/") || text.contains("@"))))) {
+                "此输入不是支持的网页地址，未执行搜索或打开外部应用"
+            }
+            check(!browserRulesLoading) { "来源仍在读取，请重试" }
+            val id = ruleId ?: SearchSelectionPolicy.initial(browserPreferences.defaultRuleId, null, browserRules.map { it.id })
+            val rule = browserRules.firstOrNull { it.id == id } ?: throw IllegalArgumentException("搜索来源不可用，请手动选择或修改配置")
+            val route = NativeRouteStore.resolve(text, rule, browserRules, false)
+            if (ruleId == null) {
+                require(rule.actionType == "url" && BrowserUrlPolicy.isNetworkUrl(route.url)) { "当前浏览器搜索需要 HTTP/HTTPS URL 来源" }
+                browserUi.closeSearch(); address.setText(route.url); navigateTyped()
+            } else {
+                NativeRouteDispatch.execute(this, route) { url ->
+                    require(BrowserUrlPolicy.isNetworkUrl(url))
+                    browserUi.closeSearch(); address.setText(url); navigateTyped()
+                }
+                browserUi.closeSearch()
+            }
+        } catch (error: Exception) { showMessage((error.message ?: "执行失败") + "；没有自动切换目标。") }
+    }
+
+    private fun showBookmarkActions() {
+        val page = currentBrowser()?.url.orEmpty()
+        AlertDialog.Builder(this).setTitle("网页收藏")
+            .setItems(arrayOf("收藏／取消收藏当前页", "查看收藏")) { _, index ->
+                try {
+                    if (index == 0) showMessage(if (bookmarks.toggle(page, currentTab()?.title.orEmpty())) "已收藏当前网页" else "已取消收藏")
+                    else {
+                        val list = bookmarks.list()
+                        if (list.isEmpty()) showMessage("尚无网页收藏")
+                        else AlertDialog.Builder(this).setTitle("网页收藏")
+                            .setItems(list.map { it.title.ifBlank { it.url } }.toTypedArray()) { _, i ->
+                                browserUi.closeSearch(); address.setText(list[i].url); navigateTyped()
+                            }.setNegativeButton("关闭", null).show()
+                    }
+                } catch (_: Exception) { showMessage("收藏操作未完成；原记录未清空。") }
+            }.setNegativeButton("关闭", null).show()
+    }
+
+    private fun showBrowserGestures() {
+        val value = browserGestures.settings
+        val codes = BrowserGestureSettings.actions.toList()
+        val names = mapOf("refresh" to "刷新", "prev" to "历史后退", "next" to "历史前进",
+            "search" to "搜索与全部操作", "reader" to "净化阅读", "media" to "媒体嗅探", "tabs" to "标签页", "none" to "无操作")
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(16), dp(8)) }
+        val selectors = listOf("下滑 · 网页顶部" to value.down, "右滑 · 左内缘" to value.right,
+            "左滑 · 右内缘" to value.left, "上滑 · 底栏" to value.up).map { (label, selected) ->
+            form.addView(TextView(this).apply { text = label; textSize = 13f })
+            Spinner(this).apply {
+                adapter = ArrayAdapter(this@BrowserActivity, android.R.layout.simple_spinner_dropdown_item, codes.map { names[it]!! })
+                setSelection(codes.indexOf(selected)); form.addView(this)
+            }
+        }
+        val distance = SeekBar(this).apply { max = 65; progress = value.distanceDp - 45 }
+        val edge = SeekBar(this).apply { max = 50; progress = value.edgeDp - 60 }
+        form.addView(TextView(this).apply { text = "识别距离 45–110 dp" }); form.addView(distance)
+        form.addView(TextView(this).apply { text = "内缘区域 60–110 dp（避开系统手势边缘）" }); form.addView(edge)
+        val scroll = ScrollView(this).apply { addView(form) }
+        AlertDialog.Builder(this).setTitle("手势设置").setView(scroll)
+            .setPositiveButton("保存") { _, _ -> browserGestures.save(BrowserGestureSettings(distance.progress + 45,
+                edge.progress + 60, codes[selectors[0].selectedItemPosition], codes[selectors[1].selectedItemPosition],
+                codes[selectors[2].selectedItemPosition], codes[selectors[3].selectedItemPosition])) }
+            .setNeutralButton("恢复默认") { _, _ -> browserGestures.save(BrowserGestureSettings()) }
+            .setNegativeButton("取消", null).show()
     }
 
     private fun currentTab(): Tab? = tabs.getOrNull(active)
@@ -314,6 +465,7 @@ class BrowserActivity : Activity() {
 
     private fun activate(index: Int) {
         if (index !in tabs.indices) return
+        if (this::browserUi.isInitialized && browserUi.isSearching) browserUi.closeSearch()
         dismissReader()
         if (active in tabs.indices) tabs[active].browser?.onPause()
         active = index
@@ -326,7 +478,7 @@ class BrowserActivity : Activity() {
             visibility = View.VISIBLE
             onResume()
         }
-        address.setText(if (tab.url == BrowserUrlPolicy.BLANK) "" else tab.url)
+        if (!browserUi.isSearching) address.setText(if (tab.url == BrowserUrlPolicy.BLANK) "" else tab.url)
         status.visibility = View.GONE
         warnIfCleartext(tab.url)
         updateChrome()
@@ -334,6 +486,11 @@ class BrowserActivity : Activity() {
 
     private fun createWebView(tab: Tab) {
         val browser = WebView(this)
+        browser.setOnScrollChangeListener { _, _, scrollY, _, oldY ->
+            if (currentTab() === tab && fullScreenView == null && readerPanel == null) {
+                browserUi.onScroll(scrollY - oldY, !browser.canScrollVertically(-1))
+            }
+        }
         tab.browser = browser
         browser.visibility = View.GONE
         CookieManager.getInstance().setAcceptThirdPartyCookies(browser, false)
@@ -376,6 +533,7 @@ class BrowserActivity : Activity() {
                         tab.sniffer.observeRequest(
                             requestUrl, request.isForMainFrame, safeHeaders, accept
                         )
+                        scheduleMediaIndicatorUpdate(tab)
                     }
                     if (potential) {
                         tab.sniffer.observePotentialRequest(
@@ -432,7 +590,7 @@ class BrowserActivity : Activity() {
                 if (currentTab() === tab) {
                     progress.visibility = View.VISIBLE
                     progress.progress = 0
-                    address.setText(if (tab.url == BrowserUrlPolicy.BLANK) "" else tab.url)
+                    if (!browserUi.isSearching) address.setText(if (tab.url == BrowserUrlPolicy.BLANK) "" else tab.url)
                     status.visibility = View.GONE
                     warnIfCleartext(tab.url)
                     updateChrome()
@@ -468,7 +626,7 @@ class BrowserActivity : Activity() {
                 }
                 if (currentTab() === tab) {
                     progress.visibility = View.GONE
-                    address.setText(if (loadedUrl == BrowserUrlPolicy.BLANK) "" else loadedUrl)
+                    if (!browserUi.isSearching) address.setText(if (loadedUrl == BrowserUrlPolicy.BLANK) "" else loadedUrl)
                     updateChrome()
                     if (pendingExplicitReader && !tab.loadFailed &&
                         loadedUrl.startsWith("https://")) {
@@ -513,6 +671,8 @@ class BrowserActivity : Activity() {
                 }
                 fullScreenView = view
                 fullScreenCallback = callback
+                browserUi.closeSearch()
+                browserUi.visibility = View.GONE
                 mainLayout.visibility = View.GONE
                 root.addView(view, FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -551,9 +711,9 @@ class BrowserActivity : Activity() {
 
     private fun updateChrome() {
         val browser = currentBrowser()
-        back.alpha = if (browser?.canGoBack() == true) 1f else .4f
-        forward.alpha = if (browser?.canGoForward() == true) 1f else .4f
-        tabCount.text = "标签 " + tabs.size
+        browserUi.update(browser?.url?.takeUnless { it == BrowserUrlPolicy.BLANK }.orEmpty(),
+            browser?.canGoBack() == true, browser?.canGoForward() == true, tabs.size,
+            currentTab()?.sniffer?.rankedSnapshot()?.size ?: 0)
         val title = currentTab()?.title?.take(42).orEmpty()
         setTaskDescription(ActivityManager.TaskDescription(
             if (title.isBlank()) "OmniFlow 浏览器" else "OmniFlow · " + title
@@ -632,8 +792,17 @@ class BrowserActivity : Activity() {
         }
     }
 
+    private fun scheduleMediaIndicatorUpdate(tab: Tab) {
+        if (!mediaUiQueued.compareAndSet(false, true)) return
+        browserSearchHandler.postDelayed({
+            mediaUiQueued.set(false)
+            if (!isFinishing && !isDestroyed) updateChrome()
+        }, 200)
+    }
+
     private fun showMediaList(tab: Tab) {
         if (currentTab() !== tab) return
+        updateChrome()
         val found = tab.sniffer.rankedSnapshot()
         val possible = tab.sniffer.probeTargets()
         if (found.isEmpty() && possible.isEmpty()) {
@@ -1037,7 +1206,7 @@ class BrowserActivity : Activity() {
         val tab = currentTab() ?: return
         val documentUrl = tab.browser?.url ?: tab.url
         val filterEnabled = sitePreferences.filteringEnabled(documentUrl)
-        val menu = PopupMenu(this, cleanupButton)
+        val menu = PopupMenu(this, browserUi.menuAnchor)
         menu.menu.add(0, 1, 0, "提取正文/对话 · 阅读模式")
             .isEnabled = BrowserAdBlockPolicy.hostOf(documentUrl) != null
         val siteName = BrowserAdBlockPolicy.hostOf(documentUrl)
@@ -1194,6 +1363,7 @@ class BrowserActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("浏览历史（最近 40 条）")
             .setItems(labels) { _, position ->
+                browserUi.closeSearch()
                 dismissReader()
                 currentBrowser()?.loadUrl(entries[position].url)
             }
@@ -1258,6 +1428,7 @@ class BrowserActivity : Activity() {
         val view = fullScreenView ?: return
         root.removeView(view)
         fullScreenView = null
+        browserUi.visibility = View.VISIBLE
         mainLayout.visibility = View.VISIBLE
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         val callback = fullScreenCallback
@@ -1272,6 +1443,7 @@ class BrowserActivity : Activity() {
     }
 
     private fun showMessage(message: String) {
+        if (this::browserUi.isInitialized) browserUi.showNotice(message)
         status.text = message
         status.visibility = View.VISIBLE
     }

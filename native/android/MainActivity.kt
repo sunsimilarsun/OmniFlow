@@ -7,6 +7,8 @@ import android.view.accessibility.AccessibilityManager
 import android.provider.Settings
 import android.content.pm.PackageManager.NameNotFoundException
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import io.flutter.embedding.android.FlutterActivityLaunchConfigs
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -26,6 +28,8 @@ class MainActivity : FlutterActivity() {
         FlutterActivityLaunchConfigs.BackgroundMode.transparent
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Store the launch before configureFlutterEngine can expose the channel.
+        workspaceLaunches.offer(intent?.getStringExtra(EXTRA_DESTINATION))
         // An Activity created with an opaque launch theme can remain opaque
         // even when Flutter's NormalTheme later becomes transparent.
         // Explicitly keep the decor transparent before attaching Flutter.
@@ -40,11 +44,13 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(newIntent: Intent) {
         super.onNewIntent(newIntent)
         setIntent(newIntent)
+        workspaceLaunches.offer(newIntent.getStringExtra(EXTRA_DESTINATION))
         flutterEngine?.let { engine ->
             MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
                 .invokeMethod(
                     when (newIntent.getStringExtra(EXTRA_DESTINATION)) {
                         "info_hub" -> "openInfoHubFromNative"
+                        "search_config" -> "openSearchConfigFromNative"
                         "mail" -> "openMailFromNative"
                         else -> "openSettingsFromNative"
                     },
@@ -61,6 +67,7 @@ class MainActivity : FlutterActivity() {
         localSearch.onPermissionsResult(requestCode, permissions, grantResults)
     }
 
+    private val workspaceLaunches = WorkspaceLaunchMailbox()
     private val channelName = "dev.omniflow/router"
     private val prohibited = setOf("javascript", "file", "data", "content", "intent", "shell")
 
@@ -72,18 +79,61 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "getWorkspaceDestination" ->
                         result.success(intent?.getStringExtra(EXTRA_DESTINATION))
+                    "getWorkspaceLaunch" -> result.success(workspaceLaunches.peek()?.toWire())
+                    "ackWorkspaceLaunch" -> {
+                        val requestId = (call.arguments as? Map<*, *>)?.get("requestId") as? String
+                        if (requestId == null || requestId.length !in 1..96) {
+                            result.error("INVALID_INPUT", "工作区请求编号无效", null)
+                        } else {
+                            result.success(workspaceLaunches.acknowledge(requestId))
+                        }
+                    }
                     "updateHomeRss" -> {
                         HomeSnapshotStore.updateRss(this,
                             call.argument<List<String>>("titles") ?: emptyList(),
                             call.argument<Long>("updated") ?: 0L)
                         result.success(null)
                     }
-                    "updateHomeMail" -> {
-                        HomeSnapshotStore.updateUnread(this,
-                            call.argument<String>("provider") ?: "",
-                            call.argument<Int>("unread") ?: -1,
-                            call.argument<Long>("updated") ?: 0L)
-                        result.success(null)
+                    // Compatibility for an old workspace: never recreate mail data.
+                    "updateHomeMail" -> result.error(
+                        "FEATURE_REMOVED", "独立邮箱功能已移除", null)
+                    "retireLegacyMailSnapshot" -> {
+                        val appContext = applicationContext
+                        Thread({
+                            val ok = try {
+                                HomeSnapshotStore.retireLegacyMail(appContext)
+                            } catch (_: Exception) { false }
+                            Handler(Looper.getMainLooper()).post { result.success(ok) }
+                        }, "omniflow-mail-retirement").start()
+                    }
+                    "getSearchUiPreferences", "setSearchUiPreferences" -> {
+                        val write = call.method == "setSearchUiPreferences"
+                        val requested = try {
+                            if (write) SearchUiPreferences.parse(call.arguments as? Map<*, *>
+                                ?: throw IllegalArgumentException("缺少配置")) else null
+                        } catch (_: Exception) {
+                            result.error("INVALID_INPUT", "搜索外观配置无效", null)
+                            return@setMethodCallHandler
+                        }
+                        val context = applicationContext
+                        Thread({
+                            val outcome = runCatching {
+                                if (requested != null) {
+                                    // Do not persist an invalid default target.
+                                    val rules = NativeRouteStore.loadCached(context)
+                                    val previous = OmniUiPreferences.read(context)
+                                    require(requested.defaultRuleId == previous.defaultRuleId ||
+                                        requested.defaultRuleId == null || rules.any { it.id == requested.defaultRuleId })
+                                    OmniUiPreferences.write(context, requested)
+                                }
+                                OmniUiPreferences.read(context).toWire()
+                            }
+                            Handler(Looper.getMainLooper()).post {
+                                outcome.onSuccess { result.success(it) }.onFailure {
+                                    result.error("PREFERENCES_FAILED", "读取或保存配置失败；未重置原配置", null)
+                                }
+                            }
+                        }, "omniflow-search-preferences").start()
                     }
                     "getRouterAutoKeyboard" -> result.success(
                         getSharedPreferences("omniflow_router_ui", MODE_PRIVATE)

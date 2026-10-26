@@ -8,7 +8,7 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 
 import 'package:omniflow/main.dart';
 import 'package:omniflow/src/pages/info_cards_page.dart';
-import 'package:omniflow/src/pages/mail_accounts_page.dart';
+import 'package:omniflow/src/pages/retired_mail_page.dart';
 import 'package:omniflow/src/pages/router_settings_page.dart';
 import 'package:omniflow/src/services/info_cards_repository.dart';
 
@@ -23,12 +23,12 @@ void main() {
     });
   });
 
-  testWidgets('direct Mail cold start mounts only the Mail workspace',
+  testWidgets('retired Mail cold start mounts only the removal notice',
       (tester) async {
-    await tester.pumpWidget(const OmniFlowApp(initialMail: true));
+    await tester.pumpWidget(const OmniFlowApp(initialRetiredMail: true));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.byType(MailAccountsPage), findsOneWidget);
+    expect(find.byType(RetiredMailPage), findsOneWidget);
     expect(find.byType(RouterSettingsPage, skipOffstage: false), findsNothing);
     expect(find.byType(InfoCardsPage, skipOffstage: false), findsNothing);
   });
@@ -39,7 +39,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byType(RouterSettingsPage), findsOneWidget);
-    expect(find.byType(MailAccountsPage, skipOffstage: false), findsNothing);
+    expect(find.byType(RetiredMailPage, skipOffstage: false), findsNothing);
     expect(find.byType(InfoCardsPage, skipOffstage: false), findsNothing);
   });
 

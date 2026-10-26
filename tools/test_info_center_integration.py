@@ -18,7 +18,9 @@ class InfoCenterIntegration(unittest.TestCase):
         self.assertNotIn("WebView(", home)
         self.assertNotIn("accessToken", store)
         self.assertNotIn("refreshToken", store)
-        self.assertIn("coerceIn(-1, 99999)", store)
+        self.assertNotIn("val gmail:", store)
+        self.assertNotIn("val outlook:", store)
+        self.assertIn("retireLegacyMail", store)
     def test_feed_supports_folders_batch_and_reader(self):
         repo = read("lib/src/services/info_cards_repository.dart")
         page = read("lib/src/pages/info_cards_page.dart")
@@ -31,29 +33,30 @@ class InfoCenterIntegration(unittest.TestCase):
         self.assertIn("EXTRA_OPEN_READER", browser)
         self.assertIn("folder: selected[i].folder", page)
         self.assertIn("visit(body, '未分类', 0)", reader)
-    def test_mail_scopes_encryption_provider_endpoints(self):
-        mail = read("lib/src/services/read_only_mail_service.dart")
-        for scope in ("gmail.metadata", "Mail.ReadBasic", "flutter_secure_storage",
-                      "GoogleSignIn.instance.authenticate()", "authorizeAndExchangeCode"):
-            self.assertIn(scope, mail)
-        self.assertNotIn("Mail.ReadWrite", mail)
-        self.assertIn("gmail.send", mail)
-        self.assertIn("Mail.Send", mail)
-        self.assertIn("request.followRedirects = false", mail)
-        self.assertIn("gmail.googleapis.com", mail)
-        self.assertIn("graph.microsoft.com", mail)
-    def test_oauth_redirect_in_both_bootstraps(self):
+    def test_mail_retirement_has_no_business_or_network(self):
+        cleanup = read("lib/src/services/legacy_mail_retirement.dart")
+        self.assertFalse((ROOT / "lib/src/services/read_only_mail_service.dart").exists())
+        self.assertIn("resetOnError: false", cleanup)
+        self.assertIn("migrateOnAlgorithmChange: false", cleanup)
+        self.assertNotIn("deleteAll(", cleanup)
+        self.assertNotIn("HttpClient(", cleanup)
+        self.assertNotIn("authorizeAndExchangeCode", cleanup)
+    def test_retired_oauth_is_cleaned_by_both_bootstraps(self):
         for path in ("scripts/bootstrap.sh", "scripts/bootstrap.ps1"):
             raw = read(path)
-            self.assertIn("appAuthRedirectScheme", raw)
-            self.assertIn("dev.omniflow.auth", raw)
+            self.assertNotIn("appAuthRedirectScheme", raw)
+            self.assertNotIn("dev.omniflow.auth", raw)
+            self.assertIn("retire_mail_host.py", raw)
             self.assertIn("HomeSnapshotStore.kt", raw)
     def test_flutter_workspace_does_not_start_from_router(self):
         main = read("lib/main.dart")
-        self.assertIn("initialMail", main)
-        self.assertIn("MailAccountsPage", main)
+        self.assertIn("initialRetiredMail", main)
+        self.assertIn("RetiredMailPage", main)
+        self.assertNotIn("MailAccountsPage", main)
+        self.assertIn("WorkspaceBridge(_workspaceChannel)", main)
+        self.assertIn("initialRoute: '/'", main)
         self.assertIn("updateHomeRss", read("lib/src/services/android_router.dart"))
-        self.assertIn("updateHomeMail", read("native/android/MainActivity.kt"))
+        self.assertIn("FEATURE_REMOVED", read("native/android/MainActivity.kt"))
 
 if __name__ == "__main__":
     unittest.main()

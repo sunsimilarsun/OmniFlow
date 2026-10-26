@@ -84,8 +84,7 @@ void main() {
 
     expect(find.text('打开邮件客户端'), findsNothing);
     expect(find.text('撰写邮件'), findsNothing);
-    await tester.scrollUntilVisible(find.text('OmniFlow 邮箱'), 100);
-    expect(find.text('OmniFlow 邮箱'), findsOneWidget);
+    expect(find.text('OmniFlow 邮箱'), findsNothing);
     expect(find.text('授权搜索联系人'), findsNothing);
     await tester.scrollUntilVisible(find.text('权限与系统交互'), 100);
     await tester.tap(find.text('权限与系统交互'));
