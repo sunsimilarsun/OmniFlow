@@ -258,8 +258,8 @@ internal object BrowserUserScriptInjection {
                         Object.defineProperty(window, '__omniflowB08Executed',
                             {value: executed, configurable: false});
                     }
-                    if (executed[$marker]) return 'already';
-                    executed[$marker] = true;
+                    if (executed[$marker]) return executed[$marker];
+                    executed[$marker] = 'already';
                     try {
                         (function () {
                         $source
@@ -267,7 +267,9 @@ internal object BrowserUserScriptInjection {
                         return 'ok';
                     } catch (error) {
                         console.error('OmniFlow 用户脚本', $scriptLabel, String(error));
-                        return 'error:' + String(error).slice(0, 180);
+                        var message = 'error:' + String(error).slice(0, 180);
+                        executed[$marker] = message;
+                        return message;
                     }
                 } catch (error) { return 'error:execution guard failed'; }
             })();
