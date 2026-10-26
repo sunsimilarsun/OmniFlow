@@ -173,7 +173,17 @@ class _MailAccountsPageState extends State<MailAccountsPage> {
             // Existing read-only tokens continue to work until the user
             // explicitly completes another Microsoft consent flow.
             await _mail.connectOutlook(enableSending: true);
-            if (mounted) setState(() => _outlookSendReady = true);
+            // Authorization may pick another Microsoft account; refresh the
+            // preview before enabling composing from that account.
+            final value = await _mail.loadOutlook();
+            if (mounted) setState(() {
+              _outlook = value;
+              _outlookSendReady = true;
+            });
+            try {
+              await AndroidRouter().updateHomeMail('Outlook',
+                  value.unread, value.checkedAt);
+            } catch (_) { /* optional Home snapshot */ }
           }),
           child: Text(_outlookSendReady ? '发送权限已授权' : '开启发送权限'),
         ),
