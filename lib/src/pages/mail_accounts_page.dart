@@ -84,6 +84,7 @@ class _MailAccountsPageState extends State<MailAccountsPage> {
         ElevatedButton(onPressed: _busy || googleMailServerClientId.isEmpty
             ? null : () => _act(() async {
           await _mail.connectGmail();
+          if (mounted) setState(() => _gmailSendReady = false);
           final value = await _mail.loadGmail();
           if (mounted) setState(() => _gmail = value);
           try {
@@ -136,6 +137,7 @@ class _MailAccountsPageState extends State<MailAccountsPage> {
           onPressed: _busy || microsoftMailClientId.isEmpty ? null :
               () => _act(() async {
             await _mail.connectOutlook();
+            if (mounted) setState(() => _outlookSendReady = false);
             final value = await _mail.loadOutlook();
             if (mounted) setState(() => _outlook = value);
           try {
