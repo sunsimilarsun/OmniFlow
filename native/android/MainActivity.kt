@@ -1,5 +1,6 @@
 package dev.omniflow.omniflow
 
+import dev.omniflow.omniflow.content.ContentBridge
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
@@ -60,6 +61,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private val localSearch by lazy { SystemSearchBridge(this) }
+    private var contentBridge: ContentBridge? = null
 
     override fun onRequestPermissionsResult(requestCode: Int,
         permissions: Array<out String>, grantResults: IntArray) {
@@ -73,6 +75,9 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Explicit Flutter workspace only: ContentDatabase is not opened here.
+        contentBridge?.close()
+        contentBridge = ContentBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 if (localSearch.handle(call, result)) return@setMethodCallHandler
@@ -273,6 +278,13 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        contentBridge?.close()
+        contentBridge = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     private fun listLaunchableApps(): List<Map<String, String>> {
