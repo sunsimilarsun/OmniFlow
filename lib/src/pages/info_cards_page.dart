@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../info_sources/info_sources_page.dart';
 import '../services/android_router.dart';
 import '../services/feed_reader_repository.dart';
 import '../services/info_cards_repository.dart';
@@ -605,6 +606,15 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     appBar: AppBar(
       title: const Text('信息面板'),
       actions: [
+        IconButton(
+          tooltip: 'HTTPS API 数据源与卡片',
+          icon: const Icon(Icons.api_outlined),
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const InfoSourcesPage(),
+            ),
+          ),
+        ),
         PopupMenuButton<String>(
           tooltip: '订阅导入导出',
           onSelected: (value) {
@@ -769,8 +779,12 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
             if (error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: Text(error, style: TextStyle(
-                    color: theme.colorScheme.error, fontSize: 12)),
+                child: Text(
+                  snapshot == null
+                      ? error : '数据已过期（上次成功快照）· ' + error,
+                  style: TextStyle(
+                    color: theme.colorScheme.error, fontSize: 12),
+                ),
               ),
             if (card.isRemote && snapshot != null)
               Padding(
