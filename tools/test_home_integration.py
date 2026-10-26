@@ -98,7 +98,7 @@ class HomeIntegrationTests(unittest.TestCase):
         self.assertIn("openHomePreview()", bridge)
         self.assertIn("预览 OmniFlow Home", page)
         self.assertIn("RSS 订阅与信息卡片", page)
-        self.assertIn("打开邮件客户端", page)
+        self.assertIn("OmniFlow 邮箱", page)
         self.assertIn("OmniHomeActivity.EXTRA_PREVIEW, true", kotlin)
         self.assertIn("else if (isPreview)", (ROOT / "native/android/OmniHomeActivity.kt").read_text(encoding="utf-8"))
 
