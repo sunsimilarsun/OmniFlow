@@ -69,11 +69,18 @@ class SourceRefreshController {
       final code = error is SourceRequestException
           ? error.reason.name
           : error is FormatException ? 'field' : 'credentialOrTransport';
+      final seconds = error is SourceRequestException &&
+              error.reason == SourceFailure.rateLimited
+          ? (error.retryAfterSeconds ?? 60).clamp(15, 3600).toInt()
+          : 30;
       outcome = (prior ?? InfoSourceSnapshot(
         sourceId: source.id,
+        sourceVersion: source.version,
         fetchedAt: DateTime.fromMillisecondsSinceEpoch(0),
         values: const {},
-      )).stale(code);
+      )).stale(code, retryAt: DateTime.now().add(
+        Duration(seconds: seconds),
+      ));
     }
     // Re-read current configuration before saving. Discard late results of
     // edit/delete; never overwrite snapshots belonging to another config.
