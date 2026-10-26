@@ -87,6 +87,8 @@ void main() {
     expect(find.text('OmniFlow 邮箱'), findsNothing);
     expect(find.text('授权搜索联系人'), findsNothing);
     await tester.scrollUntilVisible(find.text('权限与系统交互'), 100);
+    await tester.ensureVisible(find.text('权限与系统交互'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('权限与系统交互'));
     await tester.pumpAndSettle();
     expect(find.text('授权搜索联系人'), findsOneWidget);

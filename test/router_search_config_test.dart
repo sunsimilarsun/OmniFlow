@@ -129,7 +129,9 @@ void main() {
     final store = _Store();
     await tester.pumpWidget(MaterialApp(home: RouterSettingsPage(repository: store, searchOnly: true)));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('全部设置'), 300);
     await tester.ensureVisible(find.text('全部设置'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('全部设置'));
     await tester.pumpAndSettle();
     expect(find.text('OmniFlow 设置'), findsOneWidget);
