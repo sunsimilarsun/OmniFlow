@@ -37,7 +37,7 @@ internal abstract class ContentDatabase : RoomDatabase() {
         /** Testable file-backed builder; never use allowMainThreadQueries(). */
         fun open(context: Context, name: String): ContentDatabase =
             Room.databaseBuilder(context.applicationContext, ContentDatabase::class.java, name)
-                .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
+                .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
                 .build()
     }
 }
