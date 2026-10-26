@@ -13,8 +13,10 @@ enum SourceFailure {
 }
 
 class SourceRequestException implements Exception {
-  const SourceRequestException(this.reason);
+  const SourceRequestException(this.reason, {this.retryAfterSeconds});
   final SourceFailure reason;
+  /// Bounded Retry-After seconds (HTTP 429), if supplied by the server.
+  final int? retryAfterSeconds;
   @override
   String toString() => 'SourceRequestException(${reason.name})';
 }
@@ -24,10 +26,12 @@ class RestrictedReply {
     required this.statusCode,
     required this.contentType,
     required this.body,
+    this.retryAfterSeconds,
   });
   final int statusCode;
   final String contentType;
   final String body;
+  final int? retryAfterSeconds;
 }
 
 /// Injection seam: tests can emulate HTTPS replies, but the production
@@ -151,7 +155,8 @@ class RestrictedHttpClient {
       throw const SourceRequestException(SourceFailure.forbidden);
     }
     if (reply.statusCode == 429) {
-      throw const SourceRequestException(SourceFailure.rateLimited);
+      throw SourceRequestException(SourceFailure.rateLimited,
+          retryAfterSeconds: reply.retryAfterSeconds);
     }
     if (reply.statusCode >= 300 && reply.statusCode < 400) {
       throw const SourceRequestException(SourceFailure.redirect);
@@ -178,6 +183,11 @@ class RestrictedHttpClient {
     } catch (_) {
       throw const SourceRequestException(SourceFailure.invalidJson);
     }
+  }
+
+  static int? _boundedRetryAfter(String? value) {
+    final seconds = int.tryParse(value?.trim() ?? '');
+    return seconds == null ? null : seconds.clamp(0, 3600).toInt();
   }
 
   static Future<RestrictedReply> _realExchange(
@@ -227,6 +237,8 @@ class RestrictedHttpClient {
         statusCode: response.statusCode,
         contentType: response.headers.contentType?.mimeType ?? '',
         body: utf8.decode(bytes, allowMalformed: false),
+        retryAfterSeconds: _boundedRetryAfter(
+            response.headers.value('retry-after')),
       );
     } on SourceRequestException {
       rethrow;
