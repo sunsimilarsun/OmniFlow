@@ -82,7 +82,9 @@ class CommunicationsIntegrationTests(unittest.TestCase):
         linux = source("scripts/bootstrap.sh")
         powershell = source("scripts/bootstrap.ps1")
         for script in (linux, powershell):
-            self.assertNotIn("MailActions.kt", script)
+            self.assertIn("MailActions.kt", script)
+            self.assertNotIn('cp "$root/native/android/MailActions.kt"', script)
+            self.assertNotIn("Copy-Item (Join-Path $project 'native/android/MailActions.kt')", script)
             self.assertIn("OmniHomeActivity.kt", script)
 
 if __name__ == "__main__":
