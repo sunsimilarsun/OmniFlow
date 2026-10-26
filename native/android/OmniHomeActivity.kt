@@ -182,14 +182,6 @@ class OmniHomeActivity : Activity() {
         drawerOpen = false
         adapter = null
         root.removeAllViews()
-        val bar = row()
-        bar.addView(heading("OmniFlow Home"), LinearLayout.LayoutParams(0,
-            ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        // Keep a narrow header usable on small-screen Android devices.
-        if (isPreview) bar.addView(button("返回") { finish() })
-        bar.addView(button("选项") { showHomeMenu() })
-        root.addView(bar)
-
         val content = ScrollView(this).apply { isFillViewport = true }
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -227,7 +219,7 @@ class OmniHomeActivity : Activity() {
 
         // These are actions, not first-frame mail/feed synchronization.
         val communication = row()
-        communication.addView(button("邮件") { showMailOptions() },
+        communication.addView(button("邮件") { openMailHub() },
             LinearLayout.LayoutParams(0, dp(54), 1f))
         communication.addView(button("RSS / 信息") { openInfoHub() },
             LinearLayout.LayoutParams(0, dp(54), 1f))
@@ -252,9 +244,7 @@ class OmniHomeActivity : Activity() {
         dock.addView(button("浏览器") {
             startActivity(Intent(this, BrowserActivity::class.java))
         }, LinearLayout.LayoutParams(0, dp(65), 1f))
-        dock.addView(button("设置") {
-            startActivity(Intent(this, MainActivity::class.java))
-        }, LinearLayout.LayoutParams(0, dp(65), 1f))
+        dock.addView(button("设置") { showHomeMenu() }, LinearLayout.LayoutParams(0, dp(65), 1f))
         root.addView(dock)
     }
 
@@ -579,40 +569,26 @@ class OmniHomeActivity : Activity() {
         }
     }
 
-    private fun showMailOptions() {
-        AlertDialog.Builder(this)
-            .setTitle("邮件")
-            .setItems(arrayOf("打开邮件客户端", "撰写邮件", "只读聚合邮箱")) { _, choice ->
-                if (choice == 2) {
-                    try {
-                        startActivity(Intent(this, MainActivity::class.java).apply {
-                            putExtra(MainActivity.EXTRA_DESTINATION, "mail")
-                        })
-                    } catch (_: Exception) { toast("无法打开只读邮箱") }
-                    return@setItems
-                }
-                try {
-                    // System-chosen email handler; no implicit switch from a
-                    // separately configured OmniFlow route.
-                    startActivity(if (choice == 0) MailActions.inboxIntent()
-                                  else MailActions.composeIntent())
-                } catch (error: Exception) {
-                    AlertDialog.Builder(this)
-                        .setTitle("没有可用的邮件应用")
-                        .setMessage("请先安装或配置能够处理此邮件操作的客户端。OmniFlow 不会自动选择其它操作。")
-                        .setPositiveButton("确定", null).show()
-                }
-            }.show()
+    private fun openMailHub() {
+        try {
+            // OmniFlow Mail is self-contained; never dispatch an external mail intent.
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_DESTINATION, "mail")
+            })
+        } catch (_: Exception) {
+            toast("无法打开 OmniFlow 邮箱")
+        }
     }
 
     private fun showHomeMenu() {
         AlertDialog.Builder(this).setTitle("OmniFlow Home")
-            .setItems(arrayOf("添加第三方 Widget", "调整页面与网格", "设为默认桌面")) {
+            .setItems(arrayOf("添加第三方 Widget", "调整页面与网格", "设为默认桌面", "OmniFlow 设置")) {
                 _, which ->
                 when (which) {
                     0 -> selectWidget()
                     1 -> showLayoutOptions()
                     2 -> requestHomeRole()
+                    3 -> startActivity(Intent(this, MainActivity::class.java))
                 }
             }.show()
     }
