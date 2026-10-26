@@ -61,12 +61,15 @@ class InfoMetric {
     // Credentials may only enter through CredentialStore.
     final secretField = RegExp(
       r'(access[_-]?token|refresh[_-]?token|id[_-]?token|'
-      r'(?:^|[.\\[_-])token(?:$|[.\\]_-])|'
       r'secret|password|authorization|cookie|api[_-]?key|credential)',
       caseSensitive: false,
     );
-    if ([id, path, otherPath, itemTitlePath, itemUrlPath]
-        .any((value) => secretField.hasMatch(value))) {
+    final bareToken = RegExp(
+      r'(^|[^a-z0-9])token($|[^a-z0-9])', caseSensitive: false,
+    );
+    if ([id, path, otherPath, itemTitlePath, itemUrlPath].any(
+        (value) => secretField.hasMatch(value) ||
+            bareToken.hasMatch(value))) {
       throw const FormatException('认证字段不得作为展示指标');
     }
     if (id.isEmpty || id.length > 90 || name.isEmpty || name.length > 80 ||
