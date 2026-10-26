@@ -15,7 +15,9 @@ Future<void> main() async {
   _workspaceChannel.setMethodCallHandler((call) async {
     final navigator = _settingsNavigator.currentState;
     if (call.method == 'openSettingsFromNative') {
-      navigator?.popUntil((route) => route.isFirst);
+      // The cold-start root can be RSS or Mail. Do not assume that
+      // popping to the first route always returns to Settings.
+      navigator?.pushNamedAndRemoveUntil('/settings', (route) => false);
     } else if (call.method == 'openInfoHubFromNative') {
       navigator?.pushNamed('/info');
     }
@@ -55,12 +57,20 @@ class OmniFlowApp extends StatelessWidget {
         brightness: Brightness.dark,
         useMaterial3: true,
       ),
-      home: const RouterSettingsPage(),
+      // MaterialApp's default initial-route expansion for '/info' creates
+      // both '/' (Settings) and '/info' (RSS) on cold start. Start only the
+      // explicitly requested workspace to avoid mounting unused pages and
+      // running their async initialization beneath RSS.
+      home: initialMail
+          ? const MailAccountsPage()
+          : initialInfoHub
+              ? const InfoCardsPage()
+              : const RouterSettingsPage(),
       routes: {
+        '/settings': (_) => const RouterSettingsPage(),
         '/info': (_) => const InfoCardsPage(),
         '/mail': (_) => const MailAccountsPage(),
       },
-      initialRoute: initialMail ? '/mail' : initialInfoHub ? '/info' : '/',
     );
   }
 }
