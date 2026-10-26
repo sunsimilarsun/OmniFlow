@@ -5,6 +5,8 @@ import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
+const googleMailServerClientId = String.fromEnvironment(
+    'OMNIFLOW_GOOGLE_WEB_CLIENT_ID');
 const microsoftMailClientId = String.fromEnvironment('OMNIFLOW_MS_CLIENT_ID');
 const microsoftMailRedirect = 'dev.omniflow.auth://oauth';
 const microsoftDiscovery =
@@ -39,7 +41,13 @@ class ReadOnlyMailService {
 
   Future<void> _initGoogle() async {
     if (_googleReady) return;
-    await GoogleSignIn.instance.initialize();
+    if (googleMailServerClientId.isEmpty) {
+      throw StateError('Gmail 尚未配置：构建时须提供 Google Web OAuth Client ID');
+    }
+    // google_sign_in_android 7.x expects the Web OAuth client ID as
+    // serverClientId when google-services.json is not used.
+    await GoogleSignIn.instance.initialize(
+        serverClientId: googleMailServerClientId);
     _googleReady = true;
   }
 
@@ -75,10 +83,17 @@ class ReadOnlyMailService {
 
   Future<String> _gmailAccessToken() async {
     await _initGoogle();
-    if (_google == null) throw StateError('Gmail 尚未授权');
+    if (_google == null) {
+      // Only restore on explicit mail-page refresh, never on Router startup.
+      final restore = GoogleSignIn.instance.attemptLightweightAuthentication();
+      if (restore != null) _google = await restore;
+    }
+    if (_google == null) throw StateError('Gmail 尚未授权，请点击 Google 授权');
     final auth = await _google!.authorizationClient
         .authorizationForScopes([gmailReadScope]);
-    if (auth == null) throw StateError('Gmail 授权已失效');
+    if (auth == null) {
+      throw StateError('Gmail 读取权限已失效，请重新点击 Google 授权');
+    }
     return auth.accessToken;
   }
 
@@ -117,7 +132,18 @@ class ReadOnlyMailService {
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer ' + token);
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
       final response = await request.close().timeout(const Duration(seconds: 12));
-      if (response.statusCode != 200) throw StateError('邮件 API 拒绝请求');
+      if (response.statusCode == 401) {
+        throw StateError('邮箱登录已失效，请重新授权');
+      }
+      if (response.statusCode == 403) {
+        throw StateError('邮箱访问遭拒绝，请检查 API、OAuth 测试用户或邮箱权限');
+      }
+      if (response.statusCode == 429) {
+        throw StateError('邮箱 API 请求过于频繁，请稍后手动刷新');
+      }
+      if (response.statusCode != 200) {
+        throw StateError('邮件 API 请求失败（HTTP ${response.statusCode}）');
+      }
       final bytes = await response.fold<List<int>>(<int>[], (buffer, part) {
         if (part.length > 96 * 1024 - buffer.length) {
           throw const FormatException('邮件元数据超出限制');
