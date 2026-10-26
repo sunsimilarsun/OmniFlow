@@ -160,7 +160,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
     }
 
     private fun create(args: Map<String, Any?>): Map<String, Any?> {
-        val prepared = ContentContract.validate(draft(args))
+        ContentContract.validate(draft(args))
         val input = source(args)
         val targets = relations(args)
         if (input != null) {
@@ -435,7 +435,12 @@ internal object CanonicalContentJson {
     }
     private fun value(raw: Any?): Any? = when (raw) {
         JSONObject.NULL, null -> null
-        is JSONObject -> raw.keys().asSequence().associateWith { value(raw.get(it)) }
+        is JSONObject -> raw.keys().asSequence().associateWith { field ->
+            val decoded = value(raw.get(field))
+            // JSONObject decodes small JSON integers as Int; keep revision as Long
+            // so a replayed receipt is identical to the freshly committed result.
+            if (field == "revision" && decoded is Number) decoded.toLong() else decoded
+        }
         is JSONArray -> (0 until raw.length()).map { value(raw.get(it)) }
         else -> raw
     }

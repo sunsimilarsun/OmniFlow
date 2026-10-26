@@ -189,10 +189,10 @@ internal class ContentRepositoryRoomTest {
             createdAt = time, updatedAt = time, readAt = null, favorite = false,
             archivedAt = null, deletedAt = null)
         try {
-            database.runInTransaction {
+            database.runInTransaction(Runnable {
                 database.contentDao().insertItem(row)
                 throw IllegalStateException("intentional rollback")
-            }
+            })
             fail("should throw")
         } catch (_: IllegalStateException) { }
         assertNull(database.contentDao().item(id))
