@@ -7,7 +7,7 @@ void main() {
   test('Gmail MIME preserves UTF-8 subject/body with folded headers', () {
     final draft = MailComposition(
       to: 'first@example.com, SECOND@example.org; first@example.com',
-      subject: '中文标题与 Emoji 🌍' * 8,
+      subject: List.filled(8, '中文标题与 Emoji 🌍').join(),
       body: '第一行\n第二行 🌍',
     );
     expect(draft.recipients, hasLength(2));
@@ -52,7 +52,7 @@ void main() {
     expect(() => MailComposition(to: 'x@example.org', subject: 'Hi',
         body: ' '), throwsFormatException);
     expect(() => MailComposition(to: 'x@example.org', subject: 'Hi',
-        body: 'x' * (129 * 1024)), throwsFormatException);
+        body: List.filled(129 * 1024, 'x').join()), throwsFormatException);
     expect(() => MailComposition(to: 'x@example.org', subject: 'Hi',
         body: 'hello').toGmailPayload(sender: 'bad\r\nFrom:evil'),
         throwsFormatException);
