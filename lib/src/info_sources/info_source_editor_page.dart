@@ -140,8 +140,9 @@ class _InfoSourceEditorPageState extends State<InfoSourceEditorPage> {
   }
 
   Future<InfoSource> _withCredential(
-    Future<void> Function(InfoSource source) callback,
-  ) async {
+    Future<void> Function(InfoSource source) callback, {
+    bool retainCreatedCredential = false,
+  }) async {
     final kept = _keptRef();
     String newRef = '';
     if (_auth == 'bearer' || _auth == 'headerKey') {
@@ -157,6 +158,9 @@ class _InfoSourceEditorPageState extends State<InfoSourceEditorPage> {
     try {
       final draft = _draft(newRef.isNotEmpty ? newRef : kept);
       await callback(draft);
+      if (!retainCreatedCredential && newRef.isNotEmpty) {
+        await widget.credentials.delete(newRef);
+      }
       return draft;
     } catch (_) {
       if (newRef.isNotEmpty) await widget.credentials.delete(newRef);
@@ -184,7 +188,9 @@ class _InfoSourceEditorPageState extends State<InfoSourceEditorPage> {
     if (_busy) return;
     setState(() { _busy = true; _error = null; });
     try {
-      final draft = await _withCredential((_) async {});
+      final draft = await _withCredential(
+        (_) async {}, retainCreatedCredential: true,
+      );
       if (mounted) Navigator.pop(context, draft);
     } catch (_) {
       if (mounted) setState(() =>
