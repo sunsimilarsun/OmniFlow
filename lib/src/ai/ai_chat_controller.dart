@@ -116,9 +116,9 @@ class AiChatController extends ChangeNotifier {
     await _createConversation();
   }
 
-  Future<void> _createConversation() async {
+  Future<void> _createConversation({bool skipStop = false}) async {
     if (!_loaded || _disposed) return;
-    await stop();
+    if (!skipStop) await stop();
     if (_data.conversations.length >= 80) {
       _error = '会话数量已达上限，请删除旧会话';
       _notify();
@@ -285,7 +285,7 @@ class AiChatController extends ChangeNotifier {
       _notify();
       return;
     }
-    if (selectedConversation == null) await _createConversation();
+    if (selectedConversation == null) await _createConversation(skipStop: true);
     final selected = selectedConversation;
     if (selected == null || _disposed) return;
     final title = selected.messages.isEmpty
