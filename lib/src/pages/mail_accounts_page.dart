@@ -20,9 +20,11 @@ class _MailAccountsPageState extends State<MailAccountsPage> {
     setState(() { _busy = true; _error = null; });
     try {
       await action();
+    } on StateError catch (error) {
+      if (mounted) setState(() => _error = error.message.toString());
     } catch (_) {
       if (mounted) setState(() {
-        _error = '授权或读取失败，请检查应用登记、邮箱访问权限与网络连接';
+        _error = '授权或读取失败，请检查网络、OAuth 应用登记及授权回跳';
       });
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -53,8 +55,12 @@ class _MailAccountsPageState extends State<MailAccountsPage> {
       if (_error != null) Text(_error!),
       const Divider(),
       Text('Gmail', style: Theme.of(context).textTheme.titleLarge),
+      if (googleMailServerClientId.isEmpty)
+        const Text('尚未配置 Google Web OAuth Client ID，须在构建时提供；'
+            '同时在 Google Cloud 登记 Android 包名和签名 SHA-1。'),
       Wrap(spacing: 8, children: [
-        ElevatedButton(onPressed: _busy ? null : () => _act(() async {
+        ElevatedButton(onPressed: _busy || googleMailServerClientId.isEmpty
+            ? null : () => _act(() async {
           await _mail.connectGmail();
           final value = await _mail.loadGmail();
           if (mounted) setState(() => _gmail = value);
@@ -118,15 +124,6 @@ class _MailAccountsPageState extends State<MailAccountsPage> {
         }), child: const Text('断开')),
       ]),
       _preview(_outlook),
-      const Divider(),
-      TextButton.icon(
-        onPressed: _busy ? null : () async {
-          try { await AndroidRouter().composeEmail(); }
-          catch (_) { if (mounted) setState(() => _error = '没有可用邮件客户端'); }
-        },
-        icon: const Icon(Icons.edit_outlined),
-        label: const Text('借用系统邮件客户端撰写（不会自动发送）'),
-      ),
     ]),
   );
 }
