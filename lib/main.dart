@@ -48,6 +48,8 @@ class OmniFlowApp extends StatelessWidget {
       title: 'OmniFlow 设置',
       navigatorKey: _settingsNavigator,
       debugShowCheckedModeBanner: false,
+      // Override any platform route; the explicitly chosen workspace is home.
+      initialRoute: '/',
       theme: ThemeData(
         colorSchemeSeed: const Color(0xFF186A65),
         useMaterial3: true,
