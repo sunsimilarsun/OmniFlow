@@ -48,7 +48,8 @@ class QualityPassGuards(unittest.TestCase):
         self.assertIn("SecureSocket.secure(socket, host: connectUri.host", service)
         self.assertIn("ConnectionTask.fromSocket<Socket>(secure, tcp.cancel)", service)
         self.assertIn("supportedProtocols: const ['http/1.1']", service)
-        self.assertIn("..findProxy = (_) => 'DIRECT'", service)
+        self.assertRegex(service,
+                         r"\.\.findProxy\s*=\s*\(_\)\s*\{\s*return 'DIRECT';\s*\}")
         self.assertIn("addresses.any(isUnsafeInfoCardAddress)", service)
         self.assertIn("request.followRedirects = false", service)
         self.assertIn("raw.length > 2048", service)

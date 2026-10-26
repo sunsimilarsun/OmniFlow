@@ -8,12 +8,12 @@ dependencies:
   flutter:
     sdk: flutter
   shared_preferences: ^2.5.5
-  archive: ^4.0.7
   xml: ^6.6.1
   google_sign_in: ^7.2.0
   flutter_appauth: ^11.0.0
   flutter_secure_storage: ^10.3.4
 dev_dependencies:
+  archive: ^4.0.7
   flutter_test:
     sdk: flutter
   shared_preferences_platform_interface: ^2.4.2

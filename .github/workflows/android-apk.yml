@@ -2,8 +2,8 @@ name: OmniFlow v0.3.0 Unified Search
 on:
   push:
     branches: [main]
+  # Stacked integration and acceptance PRs need the same checks as main PRs.
   pull_request:
-    branches: [main, refactor/native-router-host-p0, perf/native-router-startup-p05, perf/router-first-frame-p06, refactor/one-router-ui-p07, feat/native-browser-b1, feat/native-browser-b2-ad-reader, feat/media-download-integration-b40b, feat/media-download-controls-b41, feat/omniflow-home-h0-20261025, feat/home-mail-rss-20261025, integration/consolidate-and-mail-login-20261026]
   workflow_dispatch:
     inputs:
       build_profile:
@@ -38,9 +38,11 @@ jobs:
           cache: true
       # v0.2 sources are committed. Verification builds must never mutate main.
       - name: Verify checked-in Router sources
-        run: test -f lib/src/import/searchevo_importer.dart
+        run: |
+          test -f native/android/RouterEntryActivity.kt
+          test -f lib/src/services/android_router.dart
       - name: Guard Windows PowerShell encoding
-        run: python3 -m unittest discover -s tools -p test_windows_powershell_scripts.py -v
+        run: python3 -m unittest discover -s tools -p 'test_windows_*.py' -v
       - name: Guard Python UTF-8 source I/O
         run: python3 -m unittest discover -s tools -p test_explicit_utf8_source_io.py -v
       - name: Verify mail OAuth config and privacy invariants
@@ -158,7 +160,9 @@ jobs:
           flutter-version: '3.35.7'
           cache: true
       - name: Verify checked-in Router sources
-        run: test -f lib/src/import/searchevo_importer.dart
+        run: |
+          test -f native/android/RouterEntryActivity.kt
+          test -f lib/src/services/android_router.dart
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
       - name: Isolate B4 download test package from installed OmniFlow

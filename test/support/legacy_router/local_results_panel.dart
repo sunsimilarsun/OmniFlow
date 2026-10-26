@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../services/local_search.dart';
+import 'package:omniflow/src/services/local_search.dart';
 import 'glass_surface.dart';
 
 /// Inline local results below the input, never another nested search page.
