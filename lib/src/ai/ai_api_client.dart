@@ -87,6 +87,7 @@ class OpenAiCompatibleClient implements AiChatApi {
   const OpenAiCompatibleClient({
     this.httpClientFactory,
     this.allowLoopbackHttpForTests = false,
+    this.testTimeoutOverride,
   });
 
   final AiHttpClientFactory? httpClientFactory;
@@ -94,6 +95,9 @@ class OpenAiCompatibleClient implements AiChatApi {
   /// For isolated HttpServer unit tests only. Production never sets this.
   /// Even in tests this flag only permits HTTP to literal loopback hosts.
   final bool allowLoopbackHttpForTests;
+
+  /// Shortens timeouts for local HttpServer tests. Never provided by the app.
+  final Duration? testTimeoutOverride;
 
   @override
   Future<void> complete({
@@ -155,7 +159,7 @@ class OpenAiCompatibleClient implements AiChatApi {
     final uri = settings.endpoint(
       allowLoopbackHttpForTests: allowLoopbackHttpForTests,
     );
-    final timeout = Duration(seconds: settings.timeoutSeconds);
+    final timeout = testTimeoutOverride ?? Duration(seconds: settings.timeoutSeconds);
     final client = httpClientFactory?.call() ?? HttpClient();
     client.connectionTimeout = timeout;
     cancelToken.bind(() => client.close(force: true));

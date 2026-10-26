@@ -213,4 +213,32 @@ void main() {
           (e) => e.statusCode, 'status', 307)),
     );
   });
+  test('a stalled server produces a timeout without leaving a live request', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      await utf8.decoder.bind(request).join();
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      try {
+        request.response.write('{"choices":[{"message":{"content":"late"}}]}');
+        await request.response.close();
+      } catch (_) {
+        // Request has timed out and its client connection is closed.
+      }
+    });
+    final client = OpenAiCompatibleClient(
+      allowLoopbackHttpForTests: true,
+      testTimeoutOverride: const Duration(milliseconds: 90),
+    );
+    await expectLater(
+      client.testConnection(
+        settings: _settings(server),
+        apiKey: 'test-key',
+        cancelToken: AiCancelToken(),
+      ),
+      throwsA(isA<AiApiException>().having(
+          (e) => e.kind, 'kind', AiApiErrorKind.timeout)),
+    );
+  });
+
 }
