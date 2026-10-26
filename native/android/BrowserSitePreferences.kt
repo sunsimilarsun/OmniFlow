@@ -76,7 +76,11 @@ internal class BrowserUserScriptStore(context: Context) {
         private set
 
     init {
-        val saved = prefs.getString("state_v1", null)
+        val saved = try { prefs.getString("state_v1", null) }
+            catch (_: ClassCastException) {
+                loadError = "脚本配置类型异常；已禁止写入以保护原始数据"
+                null
+            }
         if (saved != null) {
             try {
                 val root = org.json.JSONObject(saved)
