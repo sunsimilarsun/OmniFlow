@@ -14,7 +14,7 @@ class QualityPassGuards(unittest.TestCase):
         router = read("native/android/RouterEntryActivity.kt")
         local = read("native/android/NativeLocalSearch.kt")
         self.assertIn("localSearchCancellation?.cancel()", router)
-        self.assertIn("NativeLocalSearch.search(applicationContext, text, cancellation)", router)
+        self.assertIn("NativeLocalSearch.search(applicationContext, text, cancellation, searchUi.scopes)", router)
         self.assertIn("cancellation?.throwIfCanceled()", local)
         self.assertIn("launchRequested = null", router)
         self.assertIn("没有已启用的路由规则", router)

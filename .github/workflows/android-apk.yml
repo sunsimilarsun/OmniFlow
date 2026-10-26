@@ -45,13 +45,17 @@ jobs:
         run: python3 -m unittest discover -s tools -p 'test_windows_*.py' -v
       - name: Guard Python UTF-8 source I/O
         run: python3 -m unittest discover -s tools -p test_explicit_utf8_source_io.py -v
-      - name: Verify mail OAuth config and privacy invariants
-        run: python3 -m unittest discover -s tools -p test_mail_oauth_contract.py -v
+      - name: Verify retired mail boundaries
+        run: python3 -m unittest discover -s tools -p test_mail_retirement_contract.py -v
+      - name: Verify fresh and legacy mail host retirement
+        run: python3 -m unittest discover -s tools -p test_retire_mail_host.py -v
       - name: Verify optional HOME integration (SDK independent)
         run: python3 -m unittest discover -s tools -p test_home_integration.py -v
-      - name: Verify Mail and RSS workspace routing (SDK independent)
+      - name: Verify workspace handoff and Router configuration
+        run: python3 -m unittest discover -s tools -p test_workspace_integration.py -v
+      - name: Verify RSS and retired workspace routing (SDK independent)
         run: python3 -m unittest discover -s tools -p test_communications_integration.py -v
-      - name: Verify read-only mail and RSS Home integration
+      - name: Verify RSS Home integration and mailbox retirement
         run: python3 -m unittest discover -s tools -p test_info_center_integration.py -v
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh

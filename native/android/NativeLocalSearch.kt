@@ -85,7 +85,8 @@ internal object NativeLocalSearch {
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     fun search(context: Context, text: String,
-               cancellation: CancellationSignal? = null): Result {
+               cancellation: CancellationSignal? = null,
+               scopes: SearchScopes = SearchScopes()): Result {
         val term = text.trim().take(120)
         val contactsGranted = granted(context, Manifest.permission.READ_CONTACTS)
         val calendarGranted = granted(context, Manifest.permission.READ_CALENDAR)
@@ -93,7 +94,7 @@ internal object NativeLocalSearch {
 
         cancellation?.throwIfCanceled()
         val result = ArrayList<Item>(28)
-        val apps = launcherApps(context)
+        val apps = if (scopes.apps) launcherApps(context) else emptyMap()
         cancellation?.throwIfCanceled()
         val search = term.lowercase()
         for ((pkg, label) in apps.entries
@@ -104,7 +105,7 @@ internal object NativeLocalSearch {
         }
 
         // One-character LIKE searches are expensive and rarely actionable.
-        if (contactsGranted && term.length >= 2) {
+        if (scopes.contacts && contactsGranted && term.length >= 2) {
             val columns = arrayOf(
                 ContactsContract.Contacts._ID,
                 ContactsContract.Contacts.DISPLAY_NAME_PRIMARY
@@ -130,7 +131,7 @@ internal object NativeLocalSearch {
         }
 
         cancellation?.throwIfCanceled()
-        if (calendarGranted && term.length >= 2) {
+        if (scopes.calendar && calendarGranted && term.length >= 2) {
             val columns = arrayOf(
                 CalendarContract.Events._ID,
                 CalendarContract.Events.TITLE,

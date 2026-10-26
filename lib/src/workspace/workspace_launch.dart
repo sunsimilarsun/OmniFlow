@@ -1,0 +1,119 @@
+/// UI destination contract, mirrored by native WorkspaceContract.kt.
+/// This does not execute actions or claim dynamically installed features.
+enum WorkspaceDestination {
+  settings('settings', '/settings'),
+  searchConfig('search_config', '/search-config'),
+  infoHub('info_hub', '/info'),
+  retiredMail('mail', '/mail'),
+  unsupported('unsupported', '/unsupported');
+
+  const WorkspaceDestination(this.wireValue, this.route);
+  final String wireValue;
+  final String route;
+
+  static WorkspaceDestination fromWire(String? value) => switch (value) {
+        null || '' || 'settings' => settings,
+        'search_config' => searchConfig,
+        'info_hub' => infoHub,
+        'mail' => retiredMail,
+        _ => unsupported,
+      };
+}
+
+class WorkspaceLaunch {
+  const WorkspaceLaunch({required this.requestId, required this.destination});
+  final String requestId;
+  final WorkspaceDestination destination;
+
+  static WorkspaceLaunch parse(Object? raw) {
+    if (raw is! Map || raw['schemaVersion'] != 1) {
+      throw const FormatException('Unsupported workspace envelope');
+    }
+    final id = raw['requestId'];
+    final destination = raw['destination'];
+    if (id is! String || id.isEmpty || id.length > 96 ||
+        !RegExp(r'^[A-Za-z0-9_-]+:[1-9][0-9]*$').hasMatch(id) ||
+        destination is! String) {
+      throw const FormatException('Invalid workspace envelope');
+    }
+    return WorkspaceLaunch(
+      requestId: id,
+      destination: WorkspaceDestination.fromWire(destination),
+    );
+  }
+}
+
+/// Transport is injected for tests. No UI/network/plugin construction here.
+abstract class WorkspaceLaunchTransport {
+  Future<WorkspaceLaunch?> readPending();
+  Future<bool> acknowledge(String requestId);
+}
+
+/// Serialize native launch notifications and await a real navigation application
+/// before ACK. Initial page acknowledgement is called AFTER the first frame.
+/// No polling timer, side effects, disk access, or unbounded navigation stack.
+class WorkspaceLaunchPump {
+  WorkspaceLaunchPump({
+    required WorkspaceLaunchTransport transport,
+    required Future<bool> Function(WorkspaceDestination) navigate,
+    required void Function() onFailure,
+  }) : _transport = transport, _navigate = navigate, _onFailure = onFailure;
+
+  final WorkspaceLaunchTransport _transport;
+  final Future<bool> Function(WorkspaceDestination) _navigate;
+  final void Function() _onFailure;
+  Future<void>? _inFlight;
+  String? _appliedId;
+  bool _requested = false;
+  bool _started = false;
+  bool _disposed = false;
+
+  Future<void> start(WorkspaceLaunch? initial) async {
+    if (_disposed || _started) return;
+    _started = true;
+    // The caller rendered this request as the only initial root.
+    if (initial != null) _appliedId = initial.requestId;
+    await requestDrain();
+  }
+
+  Future<void> requestDrain() {
+    if (_disposed) return Future<void>.value();
+    _requested = true;
+    if (!_started) return Future<void>.value();
+    return _inFlight ??= Future<void>(_drain).whenComplete(() {
+      _inFlight = null;
+      if (_requested && !_disposed) requestDrain();
+    });
+  }
+
+  Future<void> _drain() async {
+    try {
+      // The mailbox keeps only one pending intent. Bound each drain so an
+      // invalid host cannot trap the UI in an endless ACK/read loop.
+      var attempts = 0;
+      while (!_disposed && (_requested || attempts > 0)) {
+        _requested = false;
+        final launch = await _transport.readPending();
+        if (_disposed || launch == null) return;
+        if (++attempts > 16) throw StateError('Workspace drain exceeded limit');
+        if (_appliedId != launch.requestId) {
+          final applied = await _navigate(launch.destination);
+          if (_disposed) return;
+          if (!applied) throw StateError('Workspace navigator not ready');
+          _appliedId = launch.requestId;
+        }
+        await _transport.acknowledge(launch.requestId);
+        // Re-read even on ACK=false: a newer native intent may have replaced it.
+        // On a lost ACK the same id is acknowledged again, not navigated again.
+      }
+    } catch (_) {
+      _requested = false; // Do not spin on a broken channel. Resume/tap can retry.
+      if (!_disposed) _onFailure();
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    _requested = false;
+  }
+}

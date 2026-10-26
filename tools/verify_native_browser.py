@@ -40,8 +40,14 @@ router = (kotlin / "RouterEntryActivity.kt").read_text(encoding="utf-8")
 browser = (kotlin / "BrowserActivity.kt").read_text(encoding="utf-8")
 policy = (kotlin / "BrowserUrlPolicy.kt").read_text(encoding="utf-8")
 history = (kotlin / "BrowserHistoryStore.kt").read_text(encoding="utf-8")
-assert 'rule.mode == "internalBrowser" -> {' in router
-assert "openNativeBrowser(route.url)" in router
+dispatch = (kotlin / "NativeRouteDispatch.kt").read_text(encoding="utf-8")
+assert 'NativeRouteDispatch.execute(this, route, ::openNativeBrowser)' in router
+assert 'rule.mode=="internalBrowser"' in dispatch
+assert 'openInternal(route.url)' in dispatch
+assert 'setPackage(rule.packageName)' in dispatch
+assert 'setClassName(rule.packageName!!,rule.targetClass)' in dispatch
+assert 'packageManager.resolveActivity' in dispatch
+assert 'FLAG_ACTIVITY_NEW_TASK' in dispatch
 assert "Intent(this, BrowserActivity::class.java)" in router
 assert "FLAG_ACTIVITY_NEW_DOCUMENT" in router
 assert "FLAG_ACTIVITY_MULTIPLE_TASK" in router

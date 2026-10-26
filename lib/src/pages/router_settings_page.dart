@@ -6,13 +6,18 @@ import '../services/android_router.dart';
 import '../services/route_repository.dart';
 import 'system_permissions_page.dart';
 import 'info_cards_page.dart';
-import 'mail_accounts_page.dart';
+import '../widgets/mail_retirement_status.dart';
 import 'rule_manager_page.dart';
+import 'search_configuration_surface.dart';
+import '../services/search_ui_preferences.dart';
 
 /// Flutter is a settings/workspace host only. Android's native
 /// RouterEntryActivity is the sole search and routing UI.
 class RouterSettingsPage extends StatefulWidget {
-  const RouterSettingsPage({super.key, this.repository});
+  const RouterSettingsPage({super.key, this.repository, this.searchOnly = false});
+
+  /// A focused configuration view, not a second Router or a second rule store.
+  final bool searchOnly;
 
   /// Injected for widget tests; production uses the existing DataStore writer.
   final RuleStore? repository;
@@ -27,11 +32,13 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
   String? _loadError;
   bool _autoShowKeyboard = true;
   bool _savingKeyboard = false;
+  bool _managingRules = false;
 
   @override
   void initState() {
     super.initState();
     _repository = widget.repository ?? RouteRepository();
+    if (widget.searchOnly) return; // The focused configuration owns its own loading.
     _reload();
     _loadKeyboardSetting();
   }
@@ -90,13 +97,18 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
 
   Future<void> _manageRules() async {
     final rules = _rules;
-    if (rules == null) return;
-    await Navigator.of(context).push<List<RouteRule>>(
-      MaterialPageRoute(
-        builder: (_) => RuleManagerPage(initialRules: rules, repository: _repository),
-      ),
-    );
-    if (mounted) await _reload();
+    if (rules == null || _managingRules) return;
+    setState(() => _managingRules = true);
+    try {
+      await Navigator.of(context).push<List<RouteRule>>(
+        MaterialPageRoute(
+          builder: (_) => RuleManagerPage(initialRules: rules, repository: _repository),
+        ),
+      );
+      if (mounted) await _reload();
+    } finally {
+      if (mounted) setState(() => _managingRules = false);
+    }
   }
 
   Future<void> _openHomePreview() async {
@@ -121,10 +133,22 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.searchOnly) return SearchConfigurationSurface(repository: _repository);
     final rules = _rules;
     final enabled = rules?.where((rule) => rule.enabled).length ?? 0;
     return Scaffold(
-      appBar: AppBar(title: const Text('OmniFlow 设置')),
+      appBar: AppBar(
+        title: Text(widget.searchOnly ? '搜索配置' : 'OmniFlow 设置'),
+        leading: widget.searchOnly ? BackButton(onPressed: () {
+          final navigator = Navigator.of(context);
+          if (navigator.canPop()) {
+            navigator.pop();
+          } else {
+            // Return to the still-alive native Router, preserving its input.
+            SystemNavigator.pop();
+          }
+        }) : null,
+      ),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.symmetric(vertical: 8),
@@ -152,6 +176,7 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
                   ),
                 ),
               ),
+            if (!widget.searchOnly) ...[
             const _SectionHeader('可选桌面（测试功能）'),
             ListTile(
               leading: const Icon(Icons.home_outlined),
@@ -161,6 +186,16 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
               onTap: _openHomePreview,
             ),
             const Divider(height: 28),
+            ],
+            const AppearancePreference(),
+            ListTile(
+              leading: const Icon(Icons.manage_search),
+              title: const Text('快捷搜索设置'),
+              subtitle: const Text('默认来源、图标、搜索范围与应用入口'),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => RouterSettingsPage(searchOnly: true, repository: _repository),
+              )),
+            ),
             const _SectionHeader('搜索规则'),
             ListTile(
               leading: const Icon(Icons.manage_search),
@@ -171,7 +206,7 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
                     : '共 ${rules.length} 条 · 已启用 $enabled 条',
               ),
               trailing: const Icon(Icons.chevron_right),
-              enabled: rules != null,
+              enabled: rules != null && !_managingRules,
               onTap: _manageRules,
             ),
             SwitchListTile.adaptive(
@@ -182,19 +217,7 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
               onChanged: _savingKeyboard ? null : _setAutoShowKeyboard,
             ),
             const Divider(height: 28),
-            const _SectionHeader('邮件'),
-            ListTile(
-              leading: const Icon(Icons.inbox_outlined),
-              title: const Text('OmniFlow 邮箱'),
-              subtitle: const Text('管理 Gmail / Outlook 账户与只读收件箱'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const MailAccountsPage(),
-                ),
-              ),
-            ),
-            const Divider(height: 28),
+            if (!widget.searchOnly) ...[
             const _SectionHeader('RSS 与信息面板'),
             ListTile(
               leading: const Icon(Icons.rss_feed),
@@ -218,6 +241,7 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
             ),
             const Divider(height: 28),
             const _SectionHeader('高级设置'),
+            const MailRetirementStatus(),
             ListTile(
               leading: const Icon(Icons.admin_panel_settings_outlined),
               title: const Text('权限与系统交互'),
@@ -229,7 +253,22 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
                 ),
               ),
             ),
-
+            ],
+            if (widget.searchOnly) ...[
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                child: Text('来源的 URL、指定应用、排序和 JSON 备份均在来源管理中设置。'
+                    '指定目标无法处理时只报错，不自动切换其他应用。'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.settings_outlined),
+                title: const Text('全部设置'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => RouterSettingsPage(repository: _repository),
+                )),
+              ),
+            ],
           ],
         ),
       ),

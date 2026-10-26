@@ -1,0 +1,106 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+enum OmniThemePreference {
+  light, auto, dark;
+  ThemeMode get mode => switch (this) {
+    OmniThemePreference.light => ThemeMode.light,
+    OmniThemePreference.auto => ThemeMode.system,
+    OmniThemePreference.dark => ThemeMode.dark,
+  };
+}
+
+class SearchUiPreferences {
+  const SearchUiPreferences({this.theme = OmniThemePreference.auto, this.defaultRuleId,
+    this.apps = true, this.contacts = true, this.calendar = true, this.sourceIcons = const {}});
+  final OmniThemePreference theme;
+  final String? defaultRuleId;
+  final bool apps, contacts, calendar;
+  final Map<String, String> sourceIcons;
+  static const iconNames = {'app','globe','search','compass','bookmark','chat','grid','rss','zap'};
+  SearchUiPreferences copyWith({OmniThemePreference? theme, String? defaultRuleId,
+    bool? apps, bool? contacts, bool? calendar, Map<String,String>? sourceIcons}) => SearchUiPreferences(
+    theme: theme ?? this.theme, defaultRuleId: defaultRuleId ?? this.defaultRuleId,
+    apps: apps ?? this.apps, contacts: contacts ?? this.contacts, calendar: calendar ?? this.calendar,
+    sourceIcons: Map.unmodifiable(sourceIcons ?? this.sourceIcons));
+  Map<String,Object?> toWire() => {'schemaVersion':1,'theme':theme.name,'defaultRuleId':defaultRuleId,
+    'scopes':{'apps':apps,'contacts':contacts,'calendar':calendar},'sourceIcons':sourceIcons};
+  factory SearchUiPreferences.fromWire(Object? value) {
+    if (value is! Map || value['schemaVersion'] != 1) throw const FormatException('搜索外观版本无效');
+    final theme = OmniThemePreference.values.where((x) => x.name == value['theme']).firstOrNull;
+    final id = value['defaultRuleId'], scopes = value['scopes'], icons = value['sourceIcons'];
+    if (theme == null || id != null && (id is! String || id.isEmpty || id.length > 200) ||
+        scopes is! Map || icons is! Map || icons.length > 200 ||
+        ['apps','contacts','calendar'].any((key) => scopes[key] is! bool)) {
+      throw const FormatException('搜索外观字段无效');
+    }
+    final parsed = <String,String>{};
+    for (final item in icons.entries) {
+      if (item.key is! String || (item.key as String).isEmpty || (item.key as String).length > 200 ||
+          item.value is! String || !iconNames.contains(item.value)) throw const FormatException('来源图标无效');
+      parsed[item.key as String] = item.value as String;
+    }
+    return SearchUiPreferences(theme: theme, defaultRuleId: id as String?, apps: scopes['apps'] as bool,
+      contacts: scopes['contacts'] as bool, calendar: scopes['calendar'] as bool,
+      sourceIcons: Map.unmodifiable(parsed));
+  }
+}
+
+abstract class SearchUiTransport {
+  Future<SearchUiPreferences> read();
+  Future<SearchUiPreferences> write(SearchUiPreferences value);
+}
+class NativeSearchUiTransport implements SearchUiTransport {
+  const NativeSearchUiTransport();
+  static const channel = MethodChannel('dev.omniflow/router');
+  @override Future<SearchUiPreferences> read() async => SearchUiPreferences.fromWire(
+    await channel.invokeMethod<Object?>('getSearchUiPreferences').timeout(const Duration(seconds:8)));
+  @override Future<SearchUiPreferences> write(SearchUiPreferences value) async => SearchUiPreferences.fromWire(
+    await channel.invokeMethod<Object?>('setSearchUiPreferences',value.toWire()).timeout(const Duration(seconds:8)));
+}
+
+/// One native persistent owner; widgets observe a single in-process snapshot.
+/// Queued transforms run on the newest snapshot, so rapid edits cannot overwrite
+/// a newer selection with an older captured entire form.
+class SearchAppearance extends ChangeNotifier {
+  SearchAppearance({SearchUiTransport? transport}): _transport = transport ?? const NativeSearchUiTransport();
+  static final instance = SearchAppearance();
+  final SearchUiTransport _transport;
+  SearchUiPreferences _value = const SearchUiPreferences();
+  SearchUiPreferences get value => _value;
+  Future<void> _tail = Future.value();
+  Future<void> _queue(Future<void> Function() action) {
+    final result = _tail.then((_) => action());
+    _tail = result.catchError((Object _) {});
+    return result;
+  }
+  Future<void> load() => _queue(() async { _value = await _transport.read(); notifyListeners(); });
+  Future<void> update(SearchUiPreferences Function(SearchUiPreferences) change) => _queue(() async {
+    _value = await _transport.write(change(_value)); notifyListeners();
+  });
+}
+
+class AppearancePreference extends StatelessWidget {
+  const AppearancePreference({super.key});
+  @override Widget build(BuildContext context) => AnimatedBuilder(
+    animation: SearchAppearance.instance,
+    builder: (context, _) => Padding(padding: const EdgeInsets.all(16), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('外观',style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height:8),
+        SegmentedButton<OmniThemePreference>(
+          segments: const [ButtonSegment(value:OmniThemePreference.light, label:Text('浅色'),icon:Icon(Icons.light_mode_outlined)),
+            ButtonSegment(value:OmniThemePreference.auto,label:Text('自动'),icon:Icon(Icons.brightness_auto_outlined)),
+            ButtonSegment(value:OmniThemePreference.dark,label:Text('深色'),icon:Icon(Icons.dark_mode_outlined))],
+          selected:{SearchAppearance.instance.value.theme},
+          onSelectionChanged:(value) async {
+            try {await SearchAppearance.instance.update((p)=>p.copyWith(theme:value.single));}
+            catch (_) {if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content:Text('外观保存未完成；请重新进入设置核对。')));}
+          }),
+        const SizedBox(height:6),const Text('自动跟随系统；手动选择会保留。'),
+      ])),
+  );
+}

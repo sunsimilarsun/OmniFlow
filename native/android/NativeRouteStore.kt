@@ -60,7 +60,8 @@ internal object NativeRouteStore {
         val actionType: String = "url",
         val packageName: String? = null,
         val targetClass: String? = null,
-        val enabled: Boolean = true
+        val enabled: Boolean = true,
+        val iconKey: String = "globe"
     )
 
     fun load(context: Context): List<Rule> {
@@ -88,7 +89,8 @@ internal object NativeRouteStore {
                 actionType = json.optString("actionType", "url"),
                 packageName = json.optString("packageName").takeIf { it.isNotEmpty() && it != "null" },
                 targetClass = json.optString("targetClass").takeIf { it.isNotEmpty() && it != "null" },
-                enabled = json.optBoolean("enabled", true)
+                enabled = json.optBoolean("enabled", true),
+                iconKey = json.optString("iconKey", "globe").take(32)
             )
             require(rule.id.isNotBlank() && rule.name.isNotBlank()) { "规则 ID 或名称无效" }
             require(ids.add(rule.id)) { "规则 ID 重复" }
