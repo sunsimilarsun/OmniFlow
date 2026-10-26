@@ -15,20 +15,22 @@ class CommunicationsIntegrationTests(unittest.TestCase):
         self.assertEqual(home.count("companion object {"), 1)
         self.assertNotIn("'a' * 2100", rss_tests)
 
-    def test_mail_delegation_never_reads_or_sends_account_content(self):
-        mail = source("native/android/MailActions.kt")
+    def test_mail_is_omniflow_only_and_never_delegates_to_other_apps(self):
         home = source("native/android/OmniHomeActivity.kt")
         main = source("native/android/MainActivity.kt")
-        for required in ("Intent.makeMainSelectorActivity(", "Intent.CATEGORY_APP_EMAIL",
-                         "Intent.ACTION_SENDTO", 'Uri.parse("mailto:")'):
-            self.assertIn(required, mail)
-        self.assertIn('button("邮件") { showMailOptions() }', home)
-        self.assertIn("MailActions.inboxIntent()", home)
-        self.assertIn("MailActions.composeIntent()", home)
-        self.assertIn('"openEmailInbox", "composeEmail"', main)
-        for forbidden in ("READ_SMS", "READ_CONTACTS", "READ_EMAIL",
-                          "sendMessage(", "ContentResolver.query(", "IMAPStore"):
-            self.assertNotIn(forbidden, mail)
+        settings = source("lib/src/pages/router_settings_page.dart")
+        mail = source("lib/src/pages/mail_accounts_page.dart")
+        self.assertIn('button("邮件") { openMailHub() }', home)
+        self.assertIn('putExtra(MainActivity.EXTRA_DESTINATION, "mail")', home)
+        self.assertIn("MailAccountsPage()", settings)
+        self.assertIn("Gmail", mail)
+        self.assertIn("Outlook", mail)
+        self.assertNotIn("MailActions.", home)
+        self.assertNotIn("MailActions.", main)
+        self.assertNotIn('"openEmailInbox", "composeEmail"', main)
+        self.assertNotIn("打开邮件客户端", settings)
+        self.assertNotIn("撰写邮件", settings)
+        self.assertFalse((ROOT / "native/android/MailActions.kt").exists())
 
     def test_rss_entry_is_lazy_flutter_workspace(self):
         home = source("native/android/OmniHomeActivity.kt")
@@ -40,7 +42,7 @@ class CommunicationsIntegrationTests(unittest.TestCase):
         self.assertIn('"getWorkspaceDestination"', main)
         self.assertIn('"openInfoHubFromNative"', main)
         self.assertIn("'getWorkspaceDestination'", flutter)
-        self.assertIn("initialRoute: initialInfoHub ? '/info' : '/'", flutter)
+        self.assertIn("initialRoute: initialMail ? '/mail' : initialInfoHub ? '/info' : '/'", flutter)
         self.assertIn("'/info': (_) => const InfoCardsPage()", flutter)
         self.assertIn("RSS 订阅与信息卡片", settings)
         for forbidden in ("FlutterEngine", "WebView(", "MediaOfflineDownloads",
@@ -76,11 +78,11 @@ class CommunicationsIntegrationTests(unittest.TestCase):
         self.assertNotIn("'a' *", tests)
         self.assertNotIn("'a' *", source("test/info_cards_test.dart"))
 
-    def test_bootstraps_include_mail_helper(self):
+    def test_bootstraps_exclude_legacy_mail_delegate(self):
         linux = source("scripts/bootstrap.sh")
         powershell = source("scripts/bootstrap.ps1")
         for script in (linux, powershell):
-            self.assertIn("MailActions.kt", script)
+            self.assertNotIn("MailActions.kt", script)
             self.assertIn("OmniHomeActivity.kt", script)
 
 if __name__ == "__main__":
