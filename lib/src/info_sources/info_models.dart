@@ -333,9 +333,11 @@ class InfoSourceSnapshot {
     required this.values,
     this.status = 'ready',
     this.errorCode,
+    this.sourceVersion = 1,
   });
   final String sourceId;
   final DateTime fetchedAt;
+  final int sourceVersion;
   final Map<String, Object?> values;
   /// ready on success; stale on failure, with last successful values retained.
   final String status;
@@ -343,6 +345,7 @@ class InfoSourceSnapshot {
 
   Map<String, Object?> toJson() => {
     'sourceId': sourceId,
+    'sourceVersion': sourceVersion,
     'fetchedAt': fetchedAt.millisecondsSinceEpoch,
     'values': values,
     'status': status,
@@ -352,6 +355,8 @@ class InfoSourceSnapshot {
     final raw = value['values'];
     return InfoSourceSnapshot(
       sourceId: value['sourceId']?.toString() ?? '',
+      sourceVersion: value['sourceVersion'] is int
+          ? value['sourceVersion'] as int : 1,
       fetchedAt: DateTime.fromMillisecondsSinceEpoch(
         (value['fetchedAt'] as num?)?.toInt() ?? 0,
       ),
@@ -362,6 +367,7 @@ class InfoSourceSnapshot {
   }
   InfoSourceSnapshot stale(String code) => InfoSourceSnapshot(
     sourceId: sourceId, fetchedAt: fetchedAt, values: values,
+    sourceVersion: sourceVersion,
     status: 'stale', errorCode: code,
   );
 }
