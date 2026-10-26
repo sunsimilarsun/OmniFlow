@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/route_rule.dart';
 import '../services/route_repository.dart';
 import '../widgets/rule_icon.dart';
@@ -19,6 +20,7 @@ class RuleManagerPage extends StatefulWidget {
 class _RuleManagerPageState extends State<RuleManagerPage> {
   late List<RouteRule> _rules;
   late final RuleStore _repository;
+  bool _busy = false;
   @override
   void initState() {
     super.initState();
@@ -26,12 +28,152 @@ class _RuleManagerPageState extends State<RuleManagerPage> {
     _rules = List.of(widget.initialRules);
   }
 
-  Future<void> _persist(List<RouteRule> next) async {
+  Future<bool> _persist(List<RouteRule> next) async {
     try {
       await _repository.save(next);
-      if (mounted) setState(()=>_rules=next);
+      if (mounted) setState(() => _rules = next);
+      return true;
     } catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('保存失败：$error')));
+      _message('保存失败：$error');
+      return false;
+    }
+  }
+
+  void _message(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  Future<void> _exportRules() async {
+    if (_busy) return;
+    try {
+      final rules = await _repository.load();
+      await Clipboard.setData(
+        ClipboardData(text: RouteRepository.encode(rules)),
+      );
+      _message('已复制规则 JSON，请妥善保存');
+    } catch (error) {
+      _message('导出失败：$error');
+    }
+  }
+
+  Future<void> _importRules() async {
+    if (_busy) return;
+    final field = TextEditingController();
+    try {
+      final clipboard = await Clipboard.getData('text/plain');
+      final value = clipboard?.text;
+      if (value != null && value.trim().startsWith('{')) field.text = value;
+    } catch (_) {
+      // The user can paste JSON manually.
+    }
+    if (!mounted) {
+      field.dispose();
+      return;
+    }
+    final dialogRoute = DialogRoute<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('导入规则 JSON'),
+        content: SizedBox(
+          width: 480,
+          child: TextField(
+            controller: field,
+            minLines: 5,
+            maxLines: 10,
+            decoration: const InputDecoration(
+              hintText: '粘贴 OmniFlow 导出的规则 JSON',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, field.text),
+            child: const Text('校验数据'),
+          ),
+        ],
+      ),
+    );
+    final raw = await Navigator.of(context, rootNavigator: true)
+        .push<String>(dialogRoute);
+    await dialogRoute.completed;
+    field.dispose();
+    if (raw == null || !mounted) return;
+
+    List<RouteRule> imported;
+    try {
+      imported = RouteRepository.decode(raw);
+    } catch (error) {
+      _message('导入校验失败：$error');
+      return;
+    }
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('覆盖全部搜索规则？'),
+        content: Text(
+          '将以 ${imported.length} 条导入规则替换当前配置。'
+          '请先通过“复制规则 JSON”备份原配置。此操作不会自动备份。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('确认覆盖'),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      if (await _persist(imported)) {
+        _message('已导入 ${imported.length} 条规则');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _resetRules() async {
+    if (_busy) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('恢复样例规则？'),
+        content: const Text(
+          '将覆盖全部现有规则。请先使用“复制规则 JSON”备份原配置。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('确认重置'),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      if (await _persist(List<RouteRule>.of(defaultRules))) {
+        _message('已恢复样例规则');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -66,6 +208,28 @@ class _RuleManagerPageState extends State<RuleManagerPage> {
     appBar: AppBar(
       title: const Text('搜索来源'),
       actions: [
+        PopupMenuButton<String>(
+          tooltip: '规则导入导出',
+          enabled: !_busy,
+          onSelected: (action) {
+            switch (action) {
+              case 'export':
+                _exportRules();
+                break;
+              case 'import':
+                _importRules();
+                break;
+              case 'reset':
+                _resetRules();
+                break;
+            }
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'export', child: Text('复制规则 JSON')),
+            PopupMenuItem(value: 'import', child: Text('导入规则 JSON')),
+            PopupMenuItem(value: 'reset', child: Text('恢复样例规则')),
+          ],
+        ),
         IconButton(
           tooltip: '完成',
           icon: const Icon(Icons.done),
@@ -74,7 +238,7 @@ class _RuleManagerPageState extends State<RuleManagerPage> {
       ],
     ),
     floatingActionButton: FloatingActionButton.extended(
-      onPressed: () => _edit(null),
+      onPressed: _busy ? null : () => _edit(null),
       icon: const Icon(Icons.add),
       label: const Text('添加来源'),
     ),
@@ -93,6 +257,7 @@ class _RuleManagerPageState extends State<RuleManagerPage> {
         padding: const EdgeInsets.only(bottom: 92),
         itemCount: _rules.length,
         onReorder: (oldIndex, newIndex) {
+          if (_busy) return;
           final items = List<RouteRule>.of(_rules);
           if (newIndex > oldIndex) newIndex--;
           final rule = items.removeAt(oldIndex);
@@ -124,7 +289,7 @@ class _RuleManagerPageState extends State<RuleManagerPage> {
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
               Switch.adaptive(
                 value: rule.enabled,
-                onChanged: (v) => _setEnabled(rule, v),
+                onChanged: _busy ? null : (v) => _setEnabled(rule, v),
               ),
               PopupMenuButton<String>(
                 tooltip: '更多操作',
