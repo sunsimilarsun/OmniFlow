@@ -16,7 +16,17 @@ if (-not (Test-Path $android)) {
     if (Test-Path (Join-Path $staging '.metadata')) {
       Copy-Item (Join-Path $staging '.metadata') (Join-Path $project '.metadata')
     }
-  } finally { if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force } }
+  } finally {
+    if (Test-Path -LiteralPath $tmp) {
+      $resolvedTemp = (Resolve-Path -LiteralPath $tmp).Path
+      $tempParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+      if ([IO.Path]::GetDirectoryName($resolvedTemp) -ne $tempParent -or
+          [IO.Path]::GetFileName($resolvedTemp) -notmatch '^omniflow_[0-9a-f]{32}$') {
+        throw 'Refusing cleanup outside the generated bootstrap staging directory'
+      }
+      Remove-Item -LiteralPath $resolvedTemp -Recurse -Force
+    }
+  }
 }
 $main = Join-Path $android 'app/src/main'
 $kotlin = Join-Path $main 'kotlin/dev/omniflow/omniflow'
@@ -308,7 +318,67 @@ if (-not $raw.Contains('android:usesCleartextTraffic=')) {
 } elseif (-not $raw.Contains('android:usesCleartextTraffic="true"')) {
   throw '现有明文传输策略与浏览器 HTTP 兼容要求冲突'
 }
-[System.IO.File]::WriteAllText($manifest, $raw, [System.Text.UTF8Encoding]::new($false))
+# Keep the Windows host aligned with patch_android_manifest.py: migrate a
+# pre-existing Router too, and reject partial/unsafe declarations.
+[xml]$hostManifest = $raw
+$androidNs = 'http://schemas.android.com/apk/res/android'
+$routerNodes = @($hostManifest.manifest.application.activity | Where-Object { $_.GetAttribute('name', $androidNs) -eq '.RouterEntryActivity' })
+if ($routerNodes.Count -ne 1) { throw 'Expected one complete RouterEntryActivity declaration' }
+$routerNode = $routerNodes[0]
+$viewFilters = @($routerNode.'intent-filter' | Where-Object {
+  @($_.action | Where-Object { $_.GetAttribute('name', $androidNs) -eq 'android.intent.action.VIEW' }).Count -gt 0
+})
+if ($viewFilters.Count -eq 0) {
+  $launcherFilters = @($routerNode.'intent-filter' | Where-Object {
+    @($_.action | Where-Object { $_.GetAttribute('name', $androidNs) -eq 'android.intent.action.MAIN' }).Count -gt 0 -and
+    @($_.category | Where-Object { $_.GetAttribute('name', $androidNs) -eq 'android.intent.category.LAUNCHER' }).Count -gt 0
+  })
+  if ($launcherFilters.Count -ne 1) { throw 'Legacy RouterEntryActivity has no unique launcher; refusing migration' }
+  $viewFilter = @'
+<intent-filter xmlns:android="http://schemas.android.com/apk/res/android">
+  <action android:name="android.intent.action.VIEW" />
+  <category android:name="android.intent.category.DEFAULT" />
+  <category android:name="android.intent.category.BROWSABLE" />
+  <data android:scheme="http" />
+  <data android:scheme="https" />
+</intent-filter>
+'@
+  $fragment = $hostManifest.CreateDocumentFragment()
+  $fragment.InnerXml = $viewFilter
+  [void]$routerNode.AppendChild($fragment)
+} elseif ($viewFilters.Count -ne 1) {
+  throw 'Expected one Router VIEW filter'
+} else {
+  $schemes = @($viewFilters[0].data | ForEach-Object { $_.GetAttribute('scheme', $androidNs) } | Sort-Object -Unique)
+  $categories = @($viewFilters[0].category | ForEach-Object { $_.GetAttribute('name', $androidNs) })
+  if (($schemes -join ',') -ne 'http,https' -or
+      $categories -notcontains 'android.intent.category.DEFAULT' -or
+      $categories -notcontains 'android.intent.category.BROWSABLE') {
+    throw 'Unexpected Router VIEW filter; refusing partial migration'
+  }
+}
+$schedulerName = 'androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService'
+$schedulerNodes = @($hostManifest.manifest.application.service | Where-Object { $_.GetAttribute('name', $androidNs) -eq $schedulerName })
+if ($schedulerNodes.Count -eq 0) {
+  $scheduler = $hostManifest.CreateElement('service')
+  [void]$scheduler.SetAttribute('name', $androidNs, $schedulerName)
+  [void]$scheduler.SetAttribute('permission', $androidNs, 'android.permission.BIND_JOB_SERVICE')
+  [void]$scheduler.SetAttribute('exported', $androidNs, 'true')
+  [void]$hostManifest.manifest.application.AppendChild($scheduler)
+} elseif ($schedulerNodes.Count -ne 1 -or
+          $schedulerNodes[0].GetAttribute('permission', $androidNs) -ne 'android.permission.BIND_JOB_SERVICE' -or
+          $schedulerNodes[0].GetAttribute('exported', $androidNs) -ne 'true') {
+  throw 'Unsafe PlatformSchedulerService declaration'
+}
+$bootPermission = @($hostManifest.manifest.'uses-permission' | Where-Object { $_.GetAttribute('name', $androidNs) -eq 'android.permission.RECEIVE_BOOT_COMPLETED' })
+if ($bootPermission.Count -eq 0) {
+  $permission = $hostManifest.CreateElement('uses-permission')
+  [void]$permission.SetAttribute('name', $androidNs, 'android.permission.RECEIVE_BOOT_COMPLETED')
+  [void]$hostManifest.manifest.InsertBefore($permission, $hostManifest.manifest.application)
+}
+# Normalize fragment whitespace on the first pass as well as subsequent runs.
+[xml]$hostManifest = $hostManifest.OuterXml
+[System.IO.File]::WriteAllText($manifest, $hostManifest.OuterXml, [System.Text.UTF8Encoding]::new($false))
 
 Push-Location $project
 try {

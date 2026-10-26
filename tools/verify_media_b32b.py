@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """B3.2b safety/architecture guard. Runtime behavior is validated by Kotlin JVM."""
 from pathlib import Path
+import re
 
 root = Path(__file__).resolve().parents[1]
 source = root / "android/app/src/main/kotlin/dev/omniflow/omniflow"
@@ -39,7 +40,8 @@ media_list = browser[start:end]
 assert ".setCustomTitle(mediaHeader)" in media_list
 assert ".setItems(labels)" in media_list
 assert ".setMessage(" not in media_list, "Message hides the candidate list"
-assert "if (which == 0) openMediaPlayer(" in media_list
+assert re.search(r"when\s*\(which\)\s*\{\s*0\s*->\s*openMediaPlayer\(chosen,\s*tab\.title\)", media_list), (
+    "The first resource action must open the selected candidate")
 assert "MediaProbeVerifier" not in sniffer
 assert "fun observeProbeResult(" in sniffer
 assert "fun probeTargets()" in sniffer

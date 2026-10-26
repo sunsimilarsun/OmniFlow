@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import '../models/route_rule.dart';
-import 'rule_icon.dart';
+import 'package:omniflow/src/models/route_rule.dart';
+import 'package:omniflow/src/widgets/rule_icon.dart';
 
 /// Compact source shortcut: tap searches the current query, long-press opens editing.
 /// Deliberately does not assume that selecting a source should silently fall back.

@@ -1,5 +1,7 @@
 # OmniFlow 分支整合记录（2026-10-26）
 
+> 本文保留首次未验证整合时的历史状态。后续源码修复、实际构建和合并门槛以[最终验收记录](FINAL_ACCEPTANCE_20261026.md)及[完整分支审计](FINAL_BRANCH_AUDIT_20261026.md)为准。
+
 > 事实基线：GitHub `sunsimilarsun/OmniFlow`；生产 `main` 仍未修改。本文件描述候选集成分支，不宣称 Android 构建、真机或 OAuth 授权通过。
 
 ## 主干与功能链

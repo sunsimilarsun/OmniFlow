@@ -37,7 +37,8 @@ class InfoCenterIntegration(unittest.TestCase):
                       "GoogleSignIn.instance.authenticate()", "authorizeAndExchangeCode"):
             self.assertIn(scope, mail)
         self.assertNotIn("Mail.ReadWrite", mail)
-        self.assertNotIn("gmail.send", mail)
+        self.assertIn("gmail.send", mail)
+        self.assertIn("Mail.Send", mail)
         self.assertIn("request.followRedirects = false", mail)
         self.assertIn("gmail.googleapis.com", mail)
         self.assertIn("graph.microsoft.com", mail)

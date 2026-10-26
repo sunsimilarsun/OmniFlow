@@ -32,7 +32,9 @@ assert "MediaOfflineDownloads.pause(" not in player[player.index("override fun o
 assert "MediaOfflineDownloads.remove(" not in player
 
 for required in ("active.currentDownloads.firstOrNull", "downloadIndex.getDownload(id)",
-                 "inProgress = currentManager.currentDownloads.associateBy"):
+                 "manager.currentDownloads.toList()",
+                 "source.activeDownloads.associateBy { it.request.id }",
+                 "if (item.request.id !in active)"):
     assert required in store, required
 
 for required in ("getForegroundNotification(", "setProgress(100,",
@@ -42,7 +44,8 @@ for required in ("getForegroundNotification(", "setProgress(100,",
 assert "single.percentDownloaded" in notification
 assert "Download.STATE_STOPPED" in presentation
 assert "percent.takeIf" in presentation
-assert "MediaOfflineDownloads.all(this)" in downloads
+assert "MediaOfflineDownloads.listSource(this)" in downloads
+assert "MediaOfflineDownloads.scanList(source)" in downloads
 
 test = root / "android/app/src/test/kotlin/dev/omniflow/omniflow/MediaDownloadPresentationTest.kt"
 assert test.is_file(), "JVM coverage missing"

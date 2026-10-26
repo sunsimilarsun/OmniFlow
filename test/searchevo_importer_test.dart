@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omniflow/src/models/route_rule.dart';
-import 'package:omniflow/src/import/searchevo_importer.dart';
+import 'support/legacy_router/searchevo_importer.dart';
 
 void main(){
   const importer=SearchEvoImporter();

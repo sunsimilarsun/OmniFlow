@@ -27,7 +27,8 @@ for feature in ("MAX_PARALLEL", "NoOpCacheEvictor()",
 assert "setTransferListener(MediaNetworkStats.listener(role))" in store
 assert "setEventListener(object : CacheDataSource.EventListener" in store
 assert "manager.setStopReason(it.request.id, reason)" in service
-assert "guardHandler.postDelayed(checkStorage, 2500L)" in service
+assert "guardHandler.post(checkStorage)" in service
+assert "guardHandler.postDelayed(this, 1000L)" in service
 assert "guardHandler.removeCallbacks(checkStorage)" in service
 assert "setMaxLibraryBytes(" in ui and "chooseStorageLimit()" in ui
 assert "MediaNetworkStats.snapshot()" in ui
