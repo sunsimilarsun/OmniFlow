@@ -23,6 +23,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -57,6 +58,8 @@ class RouterEntryActivity : Activity() {
     private var refreshRunning = false
     private var firstDrawSeen = false
     private var focusedOnce = false
+    private var wantsLaunchKeyboard = false
+    private var launchKeyboardRequested = false
     private var readyReported = false
     private val createdAtMs = SystemClock.elapsedRealtime()
     private val startupEvents = mutableListOf<Pair<String, Long>>()
@@ -104,7 +107,10 @@ class RouterEntryActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setBackgroundDrawableResource(android.R.color.transparent)
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        window.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+        )
         stage("on_create")
         // No SharedPreferences disk read on the first UI frame.
         selectedId = processSelectedId
@@ -143,6 +149,16 @@ class RouterEntryActivity : Activity() {
             focusedOnce = true
             stage("first_window_focus")
         }
+        if (hasFocus) requestLaunchKeyboard()
+    }
+
+    private fun requestLaunchKeyboard() {
+        if (!wantsLaunchKeyboard || launchKeyboardRequested ||
+            isFinishing || isDestroyed || !window.decorView.hasWindowFocus()) return
+        launchKeyboardRequested = true
+        query.requestFocus()
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+            .showSoftInput(query, InputMethodManager.SHOW_IMPLICIT)
     }
 
     private fun receiveIntent(incoming: Intent?) {
@@ -407,7 +423,20 @@ class RouterEntryActivity : Activity() {
                     // begin competing for CPU. No splash delay or timer.
                     root.post {
                         stage("first_frame_posted")
-                        if (!isFinishing && !isDestroyed) reloadRules()
+                        if (!isFinishing && !isDestroyed) {
+                            // Load the preference after first draw, not on the critical first-frame path.
+                            wantsLaunchKeyboard = uiPrefs.getBoolean("auto_show_keyboard", true) &&
+                                launchRequested == null
+                            if (wantsLaunchKeyboard) {
+                                query.requestFocus()
+                                window.setSoftInputMode(
+                                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                                        WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                                )
+                                requestLaunchKeyboard()
+                            }
+                            reloadRules()
+                        }
                     }
                 }
                 return true
