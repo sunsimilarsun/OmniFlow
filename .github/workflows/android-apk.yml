@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, refactor/native-router-host-p0, perf/native-router-startup-p05, perf/router-first-frame-p06, refactor/one-router-ui-p07, feat/native-browser-b1, feat/native-browser-b2-ad-reader, feat/media-download-integration-b40b, feat/media-download-controls-b41]
+    branches: [main, refactor/native-router-host-p0, perf/native-router-startup-p05, perf/router-first-frame-p06, refactor/one-router-ui-p07, feat/native-browser-b1, feat/native-browser-b2-ad-reader, feat/media-download-integration-b40b, feat/media-download-controls-b41, feat/omniflow-home-h0-20261025, feat/home-mail-rss-20261025]
   workflow_dispatch:
     inputs:
       upload_test_apks:
@@ -26,21 +26,6 @@ concurrency:
 permissions:
   contents: write
 jobs:
-  # One small diagnostic runner request for the P0 integration PR only.
-  # No checkout, SDK setup, artifact, or release; distinguishes account-level
-  # runner scheduling failures from problems in the Android build steps.
-  runner_probe:
-    if: github.event_name == 'pull_request' && github.head_ref == 'integration/p0-b42-media-reuse-20261023'
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      contents: read
-    steps:
-      - name: Verify hosted runner can execute a shell step
-        run: |
-          echo "P0 runner probe started"
-          uname -a
-          python3 --version
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 50
@@ -60,8 +45,16 @@ jobs:
         run: test -f lib/src/import/searchevo_importer.dart
       - name: Guard Windows PowerShell encoding
         run: python3 -m unittest discover -s tools -p test_windows_powershell_scripts.py -v
-      - name: Guard Python UTF-8 source I/O on non-UTF-8 Windows locales
+      - name: Guard Python UTF-8 source I/O
         run: python3 -m unittest discover -s tools -p test_explicit_utf8_source_io.py -v
+      - name: Verify mail OAuth config and privacy invariants
+        run: python3 -m unittest discover -s tools -p test_mail_oauth_contract.py -v
+      - name: Verify optional HOME integration (SDK independent)
+        run: python3 -m unittest discover -s tools -p test_home_integration.py -v
+      - name: Verify Mail and RSS workspace routing (SDK independent)
+        run: python3 -m unittest discover -s tools -p test_communications_integration.py -v
+      - name: Verify read-only mail and RSS Home integration
+        run: python3 -m unittest discover -s tools -p test_info_center_integration.py -v
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
       - name: Verify minimal accessibility registration

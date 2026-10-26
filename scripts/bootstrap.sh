@@ -15,6 +15,11 @@ kotlin_dir="$main_dir/kotlin/dev/omniflow/omniflow"
 mkdir -p "$kotlin_dir" "$main_dir/res/xml" "$main_dir/res/values"
 cp "$root/native/android/MainActivity.kt" "$kotlin_dir/MainActivity.kt"
 cp "$root/native/android/RouterEntryActivity.kt" "$kotlin_dir/RouterEntryActivity.kt"
+cp "$root/native/android/OmniHomeActivity.kt" "$kotlin_dir/OmniHomeActivity.kt"
+# Older build directories may still contain the removed external mail delegate.
+rm -f "$kotlin_dir/MailActions.kt"
+cp "$root/native/android/HomeSnapshotStore.kt" "$kotlin_dir/HomeSnapshotStore.kt"
+cp "$root/native/android/HomeLayoutStore.kt" "$kotlin_dir/HomeLayoutStore.kt"
 cp "$root/native/android/NativeRouteStore.kt" "$kotlin_dir/NativeRouteStore.kt"
 cp "$root/native/android/BrowserUrlPolicy.kt" "$kotlin_dir/BrowserUrlPolicy.kt"
 cp "$root/native/android/BrowserHistoryStore.kt" "$kotlin_dir/BrowserHistoryStore.kt"
@@ -69,6 +74,18 @@ cp "$root/native/android/test/MediaPendingSaveGuardTest.kt" "$test_dir/MediaPend
 build_gradle="$root/android/app/build.gradle.kts"
 if ! grep -q 'testImplementation("junit:junit:4.13.2")' "$build_gradle"; then
   printf '\ndependencies {\n    testImplementation("junit:junit:4.13.2")\n}\n' >> "$build_gradle"
+fi
+# Public Microsoft OAuth client uses the AppAuth external browser redirect.
+# The receiver is contributed by the flutter_appauth plugin manifest.
+if ! grep -q 'appAuthRedirectScheme.*dev.omniflow.auth' "$build_gradle"; then
+  cat >> "$build_gradle" <<'GRADLE'
+
+android {
+    defaultConfig {
+        manifestPlaceholders["appAuthRedirectScheme"] = "dev.omniflow.auth"
+    }
+}
+GRADLE
 fi
 # Media3 is used only by an explicit PlayerActivity; no startup initialization.
 if ! grep -q 'media3-exoplayer:1.9.4' "$build_gradle"; then

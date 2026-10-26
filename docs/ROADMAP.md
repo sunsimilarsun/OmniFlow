@@ -10,6 +10,25 @@
 4. **Router 不变慢**：WebView、Media3、下载、规则大索引、AI 必须懒加载；维持指定 App 路由失败明确报错，且不自动兜底。
 5. **旧数据安全优先**：不清除永久下载 Cache / DownloadIndex / SharedPreferences、不更换稳定 ID 或包名；不得自动移除用户保存的视频。
 
+## 信息中心后续候选（RSS R1 / Mail M1 / Home）
+- 分支 `feat/info-center-rss-mail-readonly-20261025` 基于 PR #38，增加 RSS 文件夹、批量已读、关键词过滤和借用现有 Browser Reader 的正文提取；OPML 文件夹导入导出。
+- 新 Gmail/Outlook 只读 OAuth 候选，限邮件元数据与未读数；Google 的 restricted scope 以及微软客户端注册、真实登录尚未验收，发送/回复/附件没有实现。
+- Home 显示两条本地 RSS 标题缓存、邮箱未读数和状态快照，不联网、不初始化 Flutter。
+- 详细开发/风险/验证见 [信息中心增量规格](INFO_CENTER_MAIL_RSS_HOME_20261025.md)。不得将 Draft 当成已发布。
+
+## 邮件与 RSS 信息入口（分阶段实施）
+- 新通信分支：`feat/home-mail-rss-20261025`，从 Home H0 分支衍生；保留 Home 独立于 Router 的生命周期。
+- 邮件首期仅通过 Android 系统邮件 Intent 打开已安装客户端及撰写邮件；**不读取邮件账户、未读数或自动发送**。
+- RSS 复用 #36 中的 Info Cards RSS/Atom 解析、HTTPS 安全限制、用户按需刷新/本地缓存，不引入第二套 RSS 库。通信分支后续已新增每源已读/未读、OPML 导入导出及独立测试，仍待 Flutter/设备验收。
+- Home 提供邮件与 RSS 快捷入口；Flutter 设置提供入口；Router 保持原行为、首帧不初始化 Flutter/HTTP 客户端。
+- 后续账户授权、聚合收件箱、邮件卡片、RSS 未读/OPML/后台刷新须分阶段审核，详见 [通信中心规格](COMMUNICATIONS_MAIL_RSS_20261025.md)。
+
+## 可选 Android 系统桌面（Home H0 开发候选）
+- `feat/omniflow-home-h0-20261025` 基于 main 单独开发，不依赖未合并的 PR #36。
+- 原生 HomeActivity 采用 Android HOME 角色，只有用户主动选择才替换默认桌面；原 Router 的唯一 LAUNCHER 不变。
+- H0 含异步应用抽屉、固定应用、独立页面、网格列数和受系统授权的 AppWidgetHost；不在 Home 首帧加载 Flutter/WebView/Media3。
+- 限制与测试用例参见 [HOME H0](HOME_H0_20261025.md)。
+
 ## 最近两个开发周期
 
 | 次序 | 版本/工单 | 实施/修复 | 当前进度 | 完成门槛 |

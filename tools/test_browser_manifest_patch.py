@@ -48,7 +48,7 @@ class BrowserManifestTests(unittest.TestCase):
                 self.assertIn("android.permission.RECEIVE_BOOT_COMPLETED", permissions)
                 activities = {a.get(ANDROID + "name"): a
                               for a in app.findall("activity")}
-                self.assertEqual(len(activities), 6)
+                self.assertEqual(len(activities), 7)
                 router = activities[".RouterEntryActivity"]
                 view_filters = [
                     f for f in router.findall("intent-filter")
@@ -61,6 +61,16 @@ class BrowserManifestTests(unittest.TestCase):
                                  {"http", "https"})
                 self.assertIn("android.intent.category.BROWSABLE",
                     {c.get(ANDROID + "name") for c in view_filter.findall("category")})
+                home = activities[".OmniHomeActivity"]
+                self.assertEqual(home.get(ANDROID + "exported"), "true")
+                self.assertEqual(home.get(ANDROID + "theme"), "@style/OmniFlowHomeTheme")
+                home_filters = home.findall("intent-filter")
+                self.assertEqual(len(home_filters), 1)
+                self.assertEqual({c.get(ANDROID + "name") for c in
+                    home_filters[0].findall("category")},
+                    {"android.intent.category.HOME", "android.intent.category.DEFAULT"})
+                self.assertEqual(home.get(ANDROID + "taskAffinity"),
+                                 "dev.omniflow.omniflow.home")
                 download_screen = activities[".MediaDownloadsActivity"]
                 self.assertEqual(download_screen.get(ANDROID + "exported"), "false")
                 self.assertFalse(download_screen.findall("intent-filter"))

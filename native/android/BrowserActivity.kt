@@ -58,6 +58,7 @@ import org.json.JSONTokener
 class BrowserActivity : Activity() {
     companion object {
         const val EXTRA_URL = "omniflow.browserUrl"
+        const val EXTRA_OPEN_READER = "omniflow.browser.openReader"
         private const val STATE_URLS = "omniflow.browser.tabs"
         private const val STATE_TITLES = "omniflow.browser.titles"
         private const val STATE_ACTIVE = "omniflow.browser.active"
@@ -97,10 +98,11 @@ class BrowserActivity : Activity() {
     private var pendingMediaSave: Pair<MediaSniffer.Candidate, String>? = null
     // Created only after explicit deep sniff, never by Router or browser startup.
     private var mediaProbeWorkers: ExecutorService? = null
-    // Only allocate after user requests saved-media lookup; never at startup.
+    // User-initiated media index lookup only, not Router startup.
     private var savedMediaWorker: ExecutorService? = null
     private var readerPanel: View? = null
     private var readerRequestId = 0
+    private var pendingExplicitReader = false
     private var readerFontSp = 18f
     private var fullScreenView: View? = null
     private var fullScreenCallback: WebChromeClient.CustomViewCallback? = null
@@ -129,6 +131,7 @@ class BrowserActivity : Activity() {
             activate(active)
         } else {
             val incoming = intent?.getStringExtra(EXTRA_URL)
+            pendingExplicitReader = intent?.getBooleanExtra(EXTRA_OPEN_READER, false) == true
             addTab(incoming, showInvalid = true)
         }
     }
@@ -136,6 +139,7 @@ class BrowserActivity : Activity() {
     override fun onNewIntent(incoming: Intent) {
         super.onNewIntent(incoming)
         setIntent(incoming)
+        pendingExplicitReader = incoming.getBooleanExtra(EXTRA_OPEN_READER, false)
         addTab(incoming.getStringExtra(EXTRA_URL), showInvalid = true)
     }
 
@@ -169,6 +173,8 @@ class BrowserActivity : Activity() {
         mediaScanGeneration++
         mediaProbeWorkers?.shutdownNow()
         mediaProbeWorkers = null
+        savedMediaWorker?.shutdownNow()
+        savedMediaWorker = null
         savedMediaWorker?.shutdownNow()
         savedMediaWorker = null
         dismissReader()
@@ -464,6 +470,16 @@ class BrowserActivity : Activity() {
                     progress.visibility = View.GONE
                     address.setText(if (loadedUrl == BrowserUrlPolicy.BLANK) "" else loadedUrl)
                     updateChrome()
+                    if (pendingExplicitReader && !tab.loadFailed &&
+                        loadedUrl.startsWith("https://")) {
+                        pendingExplicitReader = false
+                        view.postDelayed({
+                            if (!isFinishing && !isDestroyed &&
+                                currentTab() === tab && view.url == loadedUrl) {
+                                extractReaderText()
+                            }
+                        }, 650)
+                    }
                 }
             }
 
