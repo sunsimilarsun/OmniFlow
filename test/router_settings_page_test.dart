@@ -32,8 +32,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('OmniFlow 设置'), findsOneWidget);
     expect(find.text('搜索来源 · 编辑与排序'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('打开内置浏览器'), 100);
-    expect(find.text('打开内置浏览器'), findsOneWidget);
     expect(find.textContaining('共 4 条'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
     expect(find.text('搜索或输入网址'), findsNothing);
@@ -44,6 +42,10 @@ void main() {
     expect(find.text('添加来源'), findsOneWidget);
     expect(find.byTooltip('导入 SearchEvo ZIP'), findsNothing);
     expect(find.text('导入 SearchEvo ZIP'), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('打开内置浏览器'), 100);
+    expect(find.text('打开内置浏览器'), findsOneWidget);
   });
 
   testWidgets('JSON actions and reset are nested in rule manager',
