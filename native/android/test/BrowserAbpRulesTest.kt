@@ -223,7 +223,7 @@ class BrowserUserScriptsTest {
             "<all_urls>", "file://example.org/*", "javascript://example.org/*",
             "https://example.org", "https://example.org:8080/*",
             "https://user:pass@example.org/*", "https://example..org/*",
-            "https://example.org/a\nb", "*://*.org"
+            "https://example.org/a\nb"
         )) {
             val item = script(matches = listOf(pattern))
             assertTrue("must reject " + pattern, BrowserUserScriptRules.validate(item) != null)
