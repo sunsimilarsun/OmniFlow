@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -16,7 +17,18 @@ class _MemoryRules implements RuleStore {
 }
 
 void main() {
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') return <String, dynamic>{'text': ''};
+      return null;
+    });
+  });
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null);
+  });
 
   testWidgets('Info Card editor survives cancel and reverse transition',
       (tester) async {
@@ -41,17 +53,19 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: InfoCardsPage()));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('订阅导入导出'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('导入 OPML'));
-    await tester.pumpAndSettle();
-    expect(find.text('导入 OPML 订阅'), findsOneWidget);
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byTooltip('订阅导入导出'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('导入 OPML'));
+      await tester.pumpAndSettle();
+      expect(find.text('导入 OPML 订阅'), findsOneWidget);
 
-    await tester.tap(find.text('取消').last);
-    await tester.pump(const Duration(milliseconds: 40));
-    expect(tester.takeException(), isNull);
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
+      await tester.tap(find.text('取消').last);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets('route rules JSON import survives canceled dialog animation',
@@ -63,16 +77,18 @@ void main() {
 
     await tester.tap(find.text('搜索来源 · 编辑与排序'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('规则导入导出'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('导入规则 JSON'));
-    await tester.pumpAndSettle();
-    expect(find.text('导入规则 JSON'), findsOneWidget);
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byTooltip('规则导入导出'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('导入规则 JSON'));
+      await tester.pumpAndSettle();
+      expect(find.text('导入规则 JSON'), findsOneWidget);
 
-    await tester.tap(find.text('取消').last);
-    await tester.pump(const Duration(milliseconds: 40));
-    expect(tester.takeException(), isNull);
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
+      await tester.tap(find.text('取消').last);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
   });
 }

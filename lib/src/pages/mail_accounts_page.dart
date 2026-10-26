@@ -118,15 +118,6 @@ class _MailAccountsPageState extends State<MailAccountsPage> {
         }), child: const Text('断开')),
       ]),
       _preview(_outlook),
-      const Divider(),
-      TextButton.icon(
-        onPressed: _busy ? null : () async {
-          try { await AndroidRouter().composeEmail(); }
-          catch (_) { if (mounted) setState(() => _error = '没有可用邮件客户端'); }
-        },
-        icon: const Icon(Icons.edit_outlined),
-        label: const Text('借用系统邮件客户端撰写（不会自动发送）'),
-      ),
     ]),
   );
 }
