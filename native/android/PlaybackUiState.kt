@@ -86,7 +86,8 @@ internal class AudioQueueState {
     val count: Int get() = ids.size
     val position: Int get() = ids.indexOf(currentId)
     fun replace(values: List<String>, selected: String) {
-        ids = (listOf(selected) + values).filter { it.isNotBlank() }.distinct().take(40)
+        val unique = values.filter { it.isNotBlank() }.distinct().take(40)
+        ids = if (selected.isBlank() || selected in unique) unique else unique.take(39) + selected
         currentId = selected.takeIf { it in ids } ?: ids.firstOrNull()
     }
     fun select(id: String): Boolean {
