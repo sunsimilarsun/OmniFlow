@@ -69,7 +69,7 @@ class AiChatController extends ChangeNotifier {
     try {
       final snapshot = await _historyStore.load();
       // Credentials are never part of the shared-preferences snapshot.
-      final secret = await _credentialStore?.read(aiApiCredentialId);
+      final secret = await _credentialStore?.read(aiApiCredentialIdFor(snapshot.settings));
       if (_disposed) return;
       _data = snapshot;
       _apiKey = secret;
@@ -169,15 +169,22 @@ class AiChatController extends ChangeNotifier {
     final invalid = value.validate();
     if (invalid != null) throw FormatException(invalid);
     final incoming = newApiKey?.trim();
+    final oldScope = aiApiCredentialIdFor(_data.settings);
+    final nextScope = aiApiCredentialIdFor(value);
+    String? nextKey = _apiKey;
     if (incoming != null && incoming.isNotEmpty) {
       if (incoming.contains('\n') || incoming.contains('\r')) {
         throw const FormatException('API Key 不得包含换行');
       }
       if (_credentialStore != null) {
-        await _credentialStore.write(aiApiCredentialId, incoming);
+        await _credentialStore.write(nextScope, incoming);
       }
-      _apiKey = incoming;
+      nextKey = incoming;
+    } else if (nextScope != oldScope) {
+      // Never reuse a credential from a different HTTPS origin.
+      nextKey = await _credentialStore?.read(nextScope);
     }
+    _apiKey = nextKey;
     _data = _data.copyWith(settings: value);
     _error = null;
     _notify();
@@ -187,7 +194,7 @@ class AiChatController extends ChangeNotifier {
   Future<void> clearApiKey() async {
     if (_sending || _testing) throw StateError('请先停止当前请求');
     if (_credentialStore != null) {
-      await _credentialStore.delete(aiApiCredentialId);
+      await _credentialStore.delete(aiApiCredentialIdFor(settings));
     }
     _apiKey = null;
     _notify();
@@ -201,6 +208,13 @@ class AiChatController extends ChangeNotifier {
   }) async {
     if (_sending || _testing || !_loaded) {
       throw StateError('当前无法测试连接');
+    }
+    final changedProvider =
+        aiApiCredentialIdFor(value) != aiApiCredentialIdFor(settings);
+    if (changedProvider && (apiKey == null || apiKey.trim().isEmpty)) {
+      throw const AiApiException(
+          AiApiErrorKind.invalidCredentials,
+          '测试新的 API 服务地址时，请重新输入该服务的 API Key');
     }
     final credential = apiKey?.trim().isNotEmpty == true
         ? apiKey!.trim() : _apiKey;

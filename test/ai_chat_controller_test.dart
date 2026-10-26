@@ -28,24 +28,20 @@ class _History implements AiHistoryStore {
 }
 
 class _Secrets implements AiCredentialStore {
-  String? secret;
+  final values = <String, String>{};
+  String? get secret => values.values.firstOrNull;
 
   @override
-  Future<String?> read(String id) async {
-    expect(id, aiApiCredentialId);
-    return secret;
-  }
+  Future<String?> read(String id) async => values[id];
 
   @override
   Future<void> write(String id, String value) async {
-    expect(id, aiApiCredentialId);
-    secret = value;
+    values[id] = value;
   }
 
   @override
   Future<void> delete(String id) async {
-    expect(id, aiApiCredentialId);
-    secret = null;
+    values.remove(id);
   }
 }
 
@@ -148,6 +144,56 @@ void main() {
     await restored.clearApiKey();
     expect(vault.secret, isNull);
     restored.dispose();
+  });
+
+  test('API key is isolated by provider origin when Base URL changes', () async {
+    final history = _History(), vault = _Secrets(), api = _ScriptedApi();
+    final chat = AiChatController(
+      historyStore: history, credentialStore: vault, api: api,
+    );
+    await chat.load();
+    const hostA = AiModelSettings(baseUrl: 'https://first.example/v1');
+    const hostB = AiModelSettings(baseUrl: 'https://second.example/v1');
+    await chat.saveSettings(hostA, newApiKey: 'first-secret');
+    expect(vault.values[aiApiCredentialIdFor(hostA)], 'first-secret');
+
+    // Editing the provider without a new credential must not reuse host A.
+    await chat.saveSettings(hostB);
+    expect(chat.hasApiKey, isFalse);
+    await chat.send('must not send');
+    expect(api.calls, isEmpty);
+
+    await chat.saveSettings(hostB, newApiKey: 'second-secret');
+    expect(vault.values[aiApiCredentialIdFor(hostB)], 'second-secret');
+    expect(vault.values[aiApiCredentialIdFor(hostA)], 'first-secret');
+    await chat.send('send to second provider');
+    expect(api.calls.length, 1);
+
+    await chat.saveSettings(hostA);
+    expect(chat.hasApiKey, isTrue);
+    await chat.clearApiKey();
+    expect(vault.values.containsKey(aiApiCredentialIdFor(hostA)), isFalse);
+    expect(vault.values[aiApiCredentialIdFor(hostB)], 'second-secret');
+    chat.dispose();
+  });
+
+  test('unsaved provider change cannot test with another provider key', () async {
+    final chat = AiChatController(
+      historyStore: _History(),
+      credentialStore: _Secrets(),
+      api: _ScriptedApi(),
+    );
+    await chat.load();
+    await chat.saveSettings(
+        const AiModelSettings(baseUrl: 'https://first.example/v1'),
+        newApiKey: 'secret-A');
+    await expectLater(
+      chat.testConnection(
+          const AiModelSettings(baseUrl: 'https://second.example/v1')),
+      throwsA(isA<AiApiException>()
+          .having((e) => e.kind, 'kind', AiApiErrorKind.invalidCredentials)),
+    );
+    chat.dispose();
   });
 
   test('temporary API key works but is never written to chat history', () async {
