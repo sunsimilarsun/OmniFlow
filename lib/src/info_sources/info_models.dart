@@ -287,10 +287,41 @@ class InfoCardLink {
         kind != InfoCardView.legacy && source.type != InfoSourceType.httpJson) {
       throw const FormatException('卡片与指标引用不一致');
     }
-    if (kind == InfoCardView.progress &&
-        metricIds.length == 2 &&
-        metricIds[0] == metricIds[1]) {
-      throw const FormatException('进度卡需要不同的两个指标');
+    if (kind != InfoCardView.legacy) {
+      final selected = [
+        for (final id in metricIds)
+          source.metrics.firstWhere((m) => m.id == id),
+      ];
+      switch (kind) {
+        case InfoCardView.number:
+          if (selected.length != 1 ||
+              (selected.first.type != InfoMetricType.number &&
+               selected.first.type != InfoMetricType.percentage)) {
+            throw const FormatException('数值卡指标类型不匹配');
+          }
+        case InfoCardView.progress:
+          final percent = selected.length == 1 &&
+              selected.first.type == InfoMetricType.percentage;
+          final pair = selected.length == 2 &&
+              selected.every((m) => m.type == InfoMetricType.number) &&
+              selected[0].id != selected[1].id;
+          if (!percent && !pair) {
+            throw const FormatException('进度卡需要百分比或剩余与总量');
+          }
+        case InfoCardView.text:
+          if (selected.length != 1 ||
+              (selected.first.type != InfoMetricType.text &&
+               selected.first.type != InfoMetricType.datetime)) {
+            throw const FormatException('文本卡指标类型不匹配');
+          }
+        case InfoCardView.list:
+          if (selected.length != 1 ||
+              selected.first.type != InfoMetricType.list) {
+            throw const FormatException('列表卡指标类型不匹配');
+          }
+        case InfoCardView.legacy:
+          break;
+      }
     }
   }
 }
