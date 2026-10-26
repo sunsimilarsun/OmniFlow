@@ -36,6 +36,13 @@ Object? readMetricPath(Object? root, String raw) {
   return current;
 }
 
+bool _looksLikeSecret(String value) {
+  return RegExp(
+    r'(Bearer\\s+\\S{8,}|(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]{20,}\\.eyJ)',
+    caseSensitive: false,
+  ).hasMatch(value);
+}
+
 double _number(Object? value) {
   final n = value is num ? value.toDouble()
       : value is String ? double.tryParse(value.trim()) : null;
@@ -53,9 +60,19 @@ Object _extractMetric(InfoMetric metric, Object? response) {
     for (final row in list.take(10)) {
       final title = readMetricPath(row, metric.itemTitlePath)?.toString().trim();
       if (title == null || title.isEmpty) continue;
+      if (_looksLikeSecret(title)) {
+        throw const FormatException('列表条目包含疑似认证令牌');
+      }
+      final url = safeHotItemUrl(readMetricPath(row, metric.itemUrlPath));
+      final parsedUrl = url == null ? null : Uri.tryParse(url);
+      final safeUrl = parsedUrl != null &&
+          !parsedUrl.queryParameters.keys.any((key) =>
+            RegExp(r'(token|secret|password|auth|api[_-]?key|signature|sig)',
+                caseSensitive: false).hasMatch(key))
+          ? url : null;
       items.add({
         'title': title.length > 150 ? title.substring(0, 150) : title,
-        'url': safeHotItemUrl(readMetricPath(row, metric.itemUrlPath)),
+        'url': safeUrl,
       });
     }
     return items;
@@ -70,6 +87,9 @@ Object _extractMetric(InfoMetric metric, Object? response) {
     }
     final text = value.toString().trim();
     if (text.isEmpty) throw const FormatException('指标文本为空');
+    if (_looksLikeSecret(text)) {
+      throw const FormatException('指标值疑似认证令牌，拒绝保存');
+    }
     return text.length > 500 ? text.substring(0, 500) : text;
   }
 
