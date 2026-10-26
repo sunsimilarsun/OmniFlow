@@ -187,5 +187,7 @@ python3 "$root/scripts/patch_home_host.py" "$main_dir/AndroidManifest.xml" --app
 python3 "$root/scripts/patch_player_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
 # B05: recursive content sources/tests; no Room dependency or runtime initialization.
 python3 "$root/scripts/sync_content_sources.py" --project "$root" --apply
+# Apply version-locked Room/KAPT only after a generated Host exists.
+python3 "$root/scripts/patch_content_room_host.py" "$root/android" --apply
 (cd "$root" && flutter pub get)
 echo 'OmniFlow P0：原生路由入口与按需 Flutter Host 已同步。'
