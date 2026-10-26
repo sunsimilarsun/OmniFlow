@@ -54,7 +54,9 @@ cd android && ./gradlew :app:testDebugUnitTest --no-daemon && cd ..
 flutter build apk --debug
 ```
 
-Windows 使用 PowerShell：`powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1`。Debug/Profile 构建工件在 [GitHub Actions](https://github.com/sunsimilarsun/OmniFlow/actions) 相应运行的 **Artifacts** 下载；**确认构建所在 commit/PR**，不要仅根据相同压缩包名字判断功能是否已更新。Profile 测试包与普通 App 的包名/数据空间可能不同，不能证明对主包旧下载记录的升级复用。
+Windows 使用 PowerShell：`powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1`。每次 main / PR / 手动构建成功后，Debug APK 会自动上传到 [GitHub Actions](https://github.com/sunsimilarsun/OmniFlow/actions) 的 **Artifacts**；手动选择构建的 Profile APK 也会在编译成功后自动上传。每份工件包含 APK 和 SHA-256 校验文件，保留 **3 天**，运行摘要提供直接下载链接及提交 SHA；上传失败会让工作流失败。工件名称包含运行编号和重跑次数。
+
+编译交付时应确认 Actions 工件已上传并提供下载链接。**确认构建所在 commit/PR**，不要仅根据相同压缩包名字判断功能是否已更新。Profile 测试包与普通 App 的包名/数据空间可能不同，不能证明对主包旧下载记录的升级复用。完整策略见 [APK 存储与交付说明](docs/ACTIONS_STORAGE_POLICY_20261022.md)。
 
 ## 文档入口
 

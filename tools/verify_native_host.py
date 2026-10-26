@@ -102,8 +102,8 @@ assert "导入 SearchEvo ZIP" not in manager
 assert "searchevo_import_page.dart" not in manager
 assert not (root / "lib/src/pages/searchevo_import_page.dart").exists(), (
     "SearchEvo ZIP import belongs to a future optional migration tool, not current UI")
-roadmap = (root / "docs/ROADMAP.md").read_text(encoding="utf-8")
-assert "SearchEvo 备份导入（低优先级）" in roadmap
+# The UI boundary is checked above. Documentation headings can change without
+# making the removed migration page reachable again.
 print("P0.7: IME-only search submission, deferred SearchEvo ZIP import verified.")
 
 

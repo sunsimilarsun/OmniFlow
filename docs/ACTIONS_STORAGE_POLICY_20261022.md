@@ -1,4 +1,6 @@
-# GitHub Actions APK 存储治理（2026-10-22）
+# GitHub Actions APK 存储与交付策略（2026-10-26 更新）
+
+根据用户要求，每次成功编译都应自动上传可下载的 APK。此前“仅手动上传”的策略已被下述策略替换。
 
 ## 已确认的旧策略问题
 
@@ -8,9 +10,11 @@
 
 ## 新工作流策略
 
-- PR / main 自动构建：继续执行 Kotlin/Flutter 单测、静态检查和 Debug APK 构建用于校验；**不自动上传 APK Artifact**；不再每次 push 自动发布 Preview Release。
+- PR / main 自动构建：执行 Kotlin/Flutter 单测、静态检查和 Debug APK 构建，**成功编译后自动上传 Debug APK Artifact**，保留 **3 天**。
 - Profile APK：仅手动 `workflow_dispatch` 且 `build_profile=true` 时构建。
-- 手动 `workflow_dispatch`：默认 `upload_test_apks=true`，所生成的 Debug/Profile APK 工件均仅保留 **3 天**。
+- 手动 `workflow_dispatch`：Debug 及所选 Profile APK 均在成功编译后自动上传，保留 **3 天**；不再提供关闭 APK 上传的开关。
+- 工件包含 APK 及 SHA-256 校验文件，名称包含工作流运行编号与重跑次数；运行摘要提供工件下载链接和提交 SHA。
+- 上传失败会让工作流失败，摘要明确标记交付未完成；本地文件生成成功不能替代已上传工件的下载验证。
 - 创建 Preview Release：只有手动勾选 `publish_preview=true` 才执行；Release 资源不受该工件保留天数控制。
 - 所有设定只影响**未来的新工件**，不会追溯改变旧工件的 `expires_at`。旧工件需显式删除。
 
@@ -56,8 +60,8 @@ GitHub 文档说明工件删除无法撤销，需仓库写权限。删除工件�
 
 1. 本脚本 3 项安全策略测试通过；在本地运行 dry-run、核实候选清单后再决定 `--apply`。
 2. 用 `GET /repos/sunsimilarsun/OmniFlow/actions/artifacts` 复核剩余工件数量和总字节。
-3. 验证 PR/main 后续构建不再自动上传 APK 或发布 Preview Release。
-4. 手动工作流产出 Debug/Profile APK，`expires_at` 约为创建后 3 天。
+3. 验证 PR/main 后续成功构建自动上传 Debug APK，摘要链接可下载 APK 与校验文件；仍仅按手动选项创建 Preview Release。
+4. 手动工作流成功构建的 Debug/Profile APK 自动上传，`expires_at` 约为创建后 3 天；重跑时使用不同工件名称。
 5. 若仍出现 Runner 0 steps 失败，另查 Actions 账户额度/计费/Runner 服务；不能因为清理提交已合并就宣称运行故障必然已消失。
 
 参考：[GitHub 移除 Workflow Artifacts](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/remove-workflow-artifacts) · [GitHub Actions 计费与存储](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
