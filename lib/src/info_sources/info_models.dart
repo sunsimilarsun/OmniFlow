@@ -349,10 +349,12 @@ class InfoSourceSnapshot {
     this.status = 'ready',
     this.errorCode,
     this.sourceVersion = 1,
+    this.nextRetryAt,
   });
   final String sourceId;
   final DateTime fetchedAt;
   final int sourceVersion;
+  final DateTime? nextRetryAt;
   final Map<String, Object?> values;
   /// ready on success; stale on failure, with last successful values retained.
   final String status;
@@ -362,6 +364,8 @@ class InfoSourceSnapshot {
     'sourceId': sourceId,
     'sourceVersion': sourceVersion,
     'fetchedAt': fetchedAt.millisecondsSinceEpoch,
+    if (nextRetryAt != null)
+      'nextRetryAt': nextRetryAt!.millisecondsSinceEpoch,
     'values': values,
     'status': status,
     'errorCode': errorCode,
@@ -372,6 +376,9 @@ class InfoSourceSnapshot {
       sourceId: value['sourceId']?.toString() ?? '',
       sourceVersion: value['sourceVersion'] is int
           ? value['sourceVersion'] as int : 1,
+      nextRetryAt: value['nextRetryAt'] is num
+          ? DateTime.fromMillisecondsSinceEpoch(
+              (value['nextRetryAt'] as num).toInt()) : null,
       fetchedAt: DateTime.fromMillisecondsSinceEpoch(
         (value['fetchedAt'] as num?)?.toInt() ?? 0,
       ),
@@ -380,9 +387,10 @@ class InfoSourceSnapshot {
       errorCode: value['errorCode']?.toString(),
     );
   }
-  InfoSourceSnapshot stale(String code) => InfoSourceSnapshot(
-    sourceId: sourceId, fetchedAt: fetchedAt, values: values,
-    sourceVersion: sourceVersion,
-    status: 'stale', errorCode: code,
-  );
+  InfoSourceSnapshot stale(String code, {DateTime? retryAt}) =>
+      InfoSourceSnapshot(
+        sourceId: sourceId, fetchedAt: fetchedAt, values: values,
+        sourceVersion: sourceVersion,
+        status: 'stale', errorCode: code, nextRetryAt: retryAt,
+      );
 }
