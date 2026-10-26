@@ -67,7 +67,7 @@ Windows 使用 PowerShell：`powershell -ExecutionPolicy Bypass -File .\scripts\
 - 可选 Launcher 删除顶部“OmniFlow Home / 返回 / 选项”栏；底部“设置”进入桌面选项，保留 Widget、布局和默认桌面操作，并提供通向完整设置的入口。预览退出仍可使用系统返回。
 - 搜索设置增加“打开搜索时自动唤起输入法”（默认开启，可关闭）；原生 Router 首帧绘制后再读取配置，不启动 Flutter 或浏览器。外部 URL 自动路由不触发主动弹键盘。
 - 主设置的权限操作收纳至“高级设置 → 权限与系统交互”；规则 JSON 导入、复制备份、恢复样例移至“搜索来源”管理页，导入仍需校验和覆盖确认；删除底部“第二套搜索入口”说明。
-- 邮件仅使用 OmniFlow 自己的 Gmail / Outlook 只读 OAuth 邮箱页面和桌面缓存摘要；不调用外部邮件客户端、不委托撰写或发送。**只读不等于已实现独立发信功能**。RSS 继续沿用独立阅读功能。
+- 邮件：OmniFlow 内置 Gmail / Outlook 收件箱、未读缓存及新建纯文本邮件；发送通过用户主动申请的 Gmail `gmail.send` / Graph `Mail.Send` 权限完成，逐封确认，不依赖外部邮件客户端，不后台自动发送/重试。当前为**未通过编译、OAuth 实号及真机验收的代码候选**；附件、回复/转发仍待后续。参见 `docs/MAIL_SEND_MVP_20261026.md`。RSS 继续沿用独立阅读功能。
 
 这些改动在独立分支，尚未证明通过 Flutter/Android 构建与真机验收；不应描述为已合并主线。参见 [通信功能历史与后续](docs/COMMUNICATIONS_MAIL_RSS_20261025.md)。
 
