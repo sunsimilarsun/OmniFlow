@@ -38,7 +38,7 @@ Object? readMetricPath(Object? root, String raw) {
 
 bool _looksLikeSecret(String value) {
   return RegExp(
-    r'(Bearer\\s+\\S{8,}|(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]{20,}\\.eyJ)',
+    r'(Bearer\s+\S{8,}|(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]{20,}\.eyJ)',
     caseSensitive: false,
   ).hasMatch(value);
 }
