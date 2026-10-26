@@ -72,6 +72,7 @@ internal data class PlayerUiSnapshot(
     val durationMs: Long = -1, val seekable: Boolean = false,
     val speed: Float = 1f, val message: String = "准备播放…", val error: String = "",
     val cacheLabel: String = "", val videoWidth: Int = 0, val videoHeight: Int = 0,
+    val mediaTitle: String = "",
 )
 
 /** Queue decisions contain only resource IDs. They never infer cache equivalence or download identity. */
