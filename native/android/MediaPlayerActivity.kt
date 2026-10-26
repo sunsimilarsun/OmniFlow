@@ -152,8 +152,11 @@ class MediaPlayerActivity : Activity() {
             main.post {
                 if(isDestroyed||isFinishing)return@post
                 val selected=current
-                playlist=if(found.isNullOrEmpty()) listOfNotNull(selected) else
-                    (listOfNotNull(selected)+found).distinctBy{it.id}.take(MediaPlaylistStore.MAX_ITEMS)
+                playlist=if(found.isNullOrEmpty()) listOfNotNull(selected) else {
+                    val restored=found.distinctBy { it.id }.take(MediaPlaylistStore.MAX_ITEMS)
+                    if (selected==null || restored.any { it.id==selected.id }) restored
+                    else restored.take(MediaPlaylistStore.MAX_ITEMS-1)+selected
+                }
                 playlistRestored=found!=null
                 if (selected?.isAudio() == true) {
                     playlist = playlist.filter { it.isAudio() }
