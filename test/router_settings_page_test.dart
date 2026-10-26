@@ -32,6 +32,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('OmniFlow 设置'), findsOneWidget);
     expect(find.text('搜索来源 · 编辑与排序'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('打开内置浏览器'), 100);
     expect(find.text('打开内置浏览器'), findsOneWidget);
     expect(find.textContaining('共 4 条'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
@@ -81,9 +82,10 @@ void main() {
 
     expect(find.text('打开邮件客户端'), findsNothing);
     expect(find.text('撰写邮件'), findsNothing);
+    await tester.scrollUntilVisible(find.text('OmniFlow 邮箱'), 100);
     expect(find.text('OmniFlow 邮箱'), findsOneWidget);
     expect(find.text('授权搜索联系人'), findsNothing);
-    await tester.ensureVisible(find.text('权限与系统交互'));
+    await tester.scrollUntilVisible(find.text('权限与系统交互'), 100);
     await tester.tap(find.text('权限与系统交互'));
     await tester.pumpAndSettle();
     expect(find.text('授权搜索联系人'), findsOneWidget);
