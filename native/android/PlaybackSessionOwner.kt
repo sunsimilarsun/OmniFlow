@@ -50,7 +50,13 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
             val code = generateSequence<Throwable>(error) { it.cause }
                 .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
             // Do not expose exception messages containing signed URLs or headers.
-            failure = (if (code == null) "" else "HTTP $code · ") + error.errorCodeName
+            failure = when (error.errorCode) {
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "音频或视频格式不受支持 · " + error.errorCodeName
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "网络连接失败 · " + error.errorCodeName
+                else -> (if (code == null) "" else "HTTP $code · ") + error.errorCodeName
+            }
             onChanged?.invoke()
         }
     }
@@ -71,7 +77,12 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         selection = item; requestedOffline = offline || cacheOnly; strictOffline = cacheOnly
         preparing = true; failure = ""; prepareMessage = "正在准备播放资源…"; cacheLabel = ""
         syncingTransport = true
-        try { player.stop(); player.clearMediaItems(); player.setPlaybackSpeed(PlaybackMath.speed(speed)) }
+        try {
+            player.stop(); player.clearMediaItems()
+            player.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                .setContentType(if (item.isAudio()) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            player.setPlaybackSpeed(PlaybackMath.speed(speed))
+        }
         finally { syncingTransport = false }
         onChanged?.invoke()
         worker.execute {
@@ -118,6 +129,11 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         if (player.playbackState == Player.STATE_ENDED) {
             player.seekToDefaultPosition(); lifecycle.wantsPlay = true
         } else lifecycle.wantsPlay = !lifecycle.wantsPlay
+        syncTransport(); onChanged?.invoke()
+    }
+    fun pause() {
+        if (lifecycle.closed) return
+        lifecycle.wantsPlay = false
         syncTransport(); onChanged?.invoke()
     }
     fun seek(delta: Long) { PlaybackMath.seek(player.currentPosition, delta, player.duration, player.isCurrentMediaItemSeekable)?.let(player::seekTo) }
