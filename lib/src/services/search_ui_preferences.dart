@@ -70,10 +70,14 @@ class SearchAppearance extends ChangeNotifier {
   final SearchUiTransport _transport;
   SearchUiPreferences _value = const SearchUiPreferences();
   SearchUiPreferences get value => _value;
-  Future<void> _tail = Future.value();
+  Future<void>? _tail;
   Future<void> _queue(Future<void> Function() action) {
-    final result = _tail.then((_) => action());
-    _tail = result.catchError((Object _) {});
+    final result = (_tail ?? Future<void>.value()).then((_) => action());
+    // An idle queue must not retain a completed caller's async context.
+    late final Future<void> settled;
+    void clear() { if (identical(_tail, settled)) _tail = null; }
+    settled = result.then<void>((_) => clear(), onError: (Object _, StackTrace __) => clear());
+    _tail = settled;
     return result;
   }
   Future<void> load() => _queue(() async { _value = await _transport.read(); notifyListeners(); });

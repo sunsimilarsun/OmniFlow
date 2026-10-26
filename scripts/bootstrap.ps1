@@ -28,6 +28,21 @@ if (-not (Test-Path $android)) {
     }
   }
 }
+# Check content conflicts before the existing root-source copy steps.
+function Sync-OmniContentSources {
+  param([switch]$Apply)
+  $contentSyncScript = Join-Path $project 'scripts/sync_content_sources.py'
+  $syncArgs = @('--project', $project)
+  if ($Apply) { $syncArgs += '--apply' }
+  if (Get-Command python -ErrorAction SilentlyContinue) {
+    & python $contentSyncScript @syncArgs
+  } elseif (Get-Command py -ErrorAction SilentlyContinue) {
+    & py -3 $contentSyncScript @syncArgs
+  } else { throw 'Content source synchronization requires existing Python 3.' }
+  if ($LASTEXITCODE -ne 0) { throw 'Content source sync refused; inspect conflicts before continuing.' }
+}
+Sync-OmniContentSources
+
 $main = Join-Path $android 'app/src/main'
 $kotlin = Join-Path $main 'kotlin/dev/omniflow/omniflow'
 $xml = Join-Path $main 'res/xml'
@@ -424,6 +439,8 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
   & py -3 $playerScript $manifest --apply
 } else { throw '播放器 Host 配置需要既有 Python 3。' }
 if ($LASTEXITCODE -ne 0) { throw 'B03 私有播放器声明检查失败；请核对 Manifest。' }
+# B05: one source mapping for both platforms; no Room runtime initialization.
+Sync-OmniContentSources -Apply
 Push-Location $project
 try {
   & flutter pub get

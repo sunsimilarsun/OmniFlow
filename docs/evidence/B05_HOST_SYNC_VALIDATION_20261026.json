@@ -1,0 +1,36 @@
+{
+  "date": "2026-10-26",
+  "baseline": "9b4e066ddbc6d9d2f532dc58d7d08bdebf2f33ec",
+  "scope": "local_subset_not_android_build",
+  "python": "3.13.5",
+  "sqlite": "3.46.1",
+  "kotlin": "kotlinc-jvm 1.9.0",
+  "java": "openjdk version \"21.0.12.1\" 2026-08-18",
+  "python_tests": {
+    "registered": 98,
+    "passed": 97,
+    "skipped": 1,
+    "new_passed": 57,
+    "prior_sqlite_rerun_passed": 40,
+    "skip_reason": "Windows PowerShell runtime check on Linux"
+  },
+  "kotlin_distinct_scenarios": 90,
+  "kotlin_execution_paths": [
+    "canonical_source",
+    "synchronized_host_fixture"
+  ],
+  "codec_vectors": 11,
+  "android_apk_build": "not_run",
+  "powershell_runtime": "not_run",
+  "room_dependencies": "not_selected",
+  "log_hashes": {
+    "all_content_python.txt": "1f5584bcbef381e1eca2184ae28cefed4832a206680006d21daedf683fc16d05",
+    "content_contract_smoke.txt": "9aabad8359f9a66681ab6bd52df1c528f93dc56c2b1697f0af445c44048bf239",
+    "content_host_sync.txt": "4b229b3413f636c5beff568f4a77019071c49d5e40e154e553233cbdb49e4a0c",
+    "host_declarations_in_this_environment.json": "8e57580134803784af6c68d7a54a8d2cd9bf4a7ff630d1a63db427cd1f9dbf88",
+    "sync_check.json": "7a0f54de322425d7dcc057be7662f05dc142113323ca5df59d8cc28619f6e9f5",
+    "sync_first_apply.json": "a56779cb5499a26a3206e25ee9d7a461ee65c5e8cd3aed1e1a670d57561fb152",
+    "synced_kotlin_compile.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "synced_kotlin_run.txt": "1c97628d9f78200c60bb0dcdb90c0ca245ae477bca0d7126f6289a2ef53ab12d"
+  }
+}

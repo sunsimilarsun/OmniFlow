@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -11,9 +12,20 @@ import 'package:omniflow/src/pages/info_cards_page.dart';
 import 'package:omniflow/src/pages/retired_mail_page.dart';
 import 'package:omniflow/src/pages/router_settings_page.dart';
 import 'package:omniflow/src/services/info_cards_repository.dart';
+import 'package:omniflow/src/services/search_ui_preferences.dart';
 
 void main() {
   setUp(() {
+    const channel = MethodChannel('dev.omniflow/router');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getSearchUiPreferences') {
+        return const SearchUiPreferences().toWire();
+      }
+      return null;
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null));
     SharedPreferences.setMockInitialValues({});
     final previousAsyncStore = SharedPreferencesAsyncPlatform.instance;
     SharedPreferencesAsyncPlatform.instance =
