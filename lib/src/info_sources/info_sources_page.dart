@@ -42,8 +42,16 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
     try {
       final data = await _repository.load();
       final cache = await _repository.loadSnapshots();
+      final versions = {
+        for (final source in data.sources) source.id: source.version,
+      };
+      final reconciled = cache.map((id, snapshot) => MapEntry(
+        id,
+        versions[id] != null && snapshot.sourceVersion != versions[id]
+            ? snapshot.stale('configChanged') : snapshot,
+      ));
       if (!mounted) return;
-      setState(() { _data = data; _cache = cache; _error = null; });
+      setState(() { _data = data; _cache = reconciled; _error = null; });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _refreshExpired();
       });
