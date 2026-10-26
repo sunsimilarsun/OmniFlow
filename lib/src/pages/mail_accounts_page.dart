@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/android_router.dart';
 import '../services/read_only_mail_service.dart';
+import 'mail_compose_page.dart';
 
 class MailAccountsPage extends StatefulWidget {
   const MailAccountsPage({super.key});
@@ -13,6 +14,8 @@ class _MailAccountsPageState extends State<MailAccountsPage> {
   MailSummary? _gmail;
   MailSummary? _outlook;
   bool _busy = false;
+  bool _gmailSendReady = false;
+  bool _outlookSendReady = false;
   String? _error;
 
   Future<void> _act(Future<void> Function() action) async {
@@ -28,6 +31,25 @@ class _MailAccountsPageState extends State<MailAccountsPage> {
       });
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _compose(String provider) async {
+    if (_busy) return;
+    final accepted = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => MailComposePage(
+          provider: provider,
+          onSend: provider == 'Gmail'
+              ? _mail.sendGmail
+              : _mail.sendOutlook,
+        ),
+      ),
+    );
+    if (accepted == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$provider 已接受发送请求，请在已发送邮件中确认。')),
+      );
     }
   }
 
@@ -47,10 +69,10 @@ class _MailAccountsPageState extends State<MailAccountsPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('只读邮箱')),
+    appBar: AppBar(title: const Text('OmniFlow 邮箱')),
     body: ListView(padding: const EdgeInsets.all(16), children: [
-      const Text('只在用户主动授权或点击刷新时读取发件人、主题与未读数量。'
-          '不读取邮件正文、不自动发送、不在桌面启动时联网。'),
+      const Text('主动授权后可读取收件箱和新建发送纯文本邮件。'
+          '发送权限单独申请，每封邮件必须确认；不后台自动发送，也不在桌面启动时联网。'),
       if (_busy) const LinearProgressIndicator(),
       if (_error != null) Text(_error!),
       const Divider(),
@@ -79,12 +101,29 @@ class _MailAccountsPageState extends State<MailAccountsPage> {
         }), child: const Text('刷新')),
         TextButton(onPressed: _busy ? null : () => _act(() async {
           await _mail.disconnectGmail();
-          if (mounted) setState(() => _gmail = null);
+          if (mounted) setState(() {
+            _gmail = null;
+            _gmailSendReady = false;
+          });
           try {
             await AndroidRouter().updateHomeMail('Gmail', -1,
                 DateTime.fromMillisecondsSinceEpoch(0));
           } catch (_) {}
         }), child: const Text('断开')),
+      ]),
+      Wrap(spacing: 8, children: [
+        OutlinedButton(
+          onPressed: _busy || _gmail == null ? null : () => _act(() async {
+            await _mail.authorizeGmailSending();
+            if (mounted) setState(() => _gmailSendReady = true);
+          }),
+          child: Text(_gmailSendReady ? '发送权限已授权' : '开启发送权限'),
+        ),
+        FilledButton.icon(
+          onPressed: _busy || !_gmailSendReady ? null : () => _compose('Gmail'),
+          icon: const Icon(Icons.edit_outlined),
+          label: const Text('新建邮件'),
+        ),
       ]),
       _preview(_gmail),
       const Divider(),
@@ -116,12 +155,32 @@ class _MailAccountsPageState extends State<MailAccountsPage> {
           }), child: const Text('刷新')),
         TextButton(onPressed: _busy ? null : () => _act(() async {
           await _mail.disconnectOutlook();
-          if (mounted) setState(() => _outlook = null);
+          if (mounted) setState(() {
+            _outlook = null;
+            _outlookSendReady = false;
+          });
           try {
             await AndroidRouter().updateHomeMail('Outlook', -1,
                 DateTime.fromMillisecondsSinceEpoch(0));
           } catch (_) {}
         }), child: const Text('断开')),
+      ]),
+      Wrap(spacing: 8, children: [
+        OutlinedButton(
+          onPressed: _busy || _outlook == null ? null : () => _act(() async {
+            // Existing read-only tokens continue to work until the user
+            // explicitly completes another Microsoft consent flow.
+            await _mail.connectOutlook(enableSending: true);
+            if (mounted) setState(() => _outlookSendReady = true);
+          }),
+          child: Text(_outlookSendReady ? '发送权限已授权' : '开启发送权限'),
+        ),
+        FilledButton.icon(
+          onPressed: _busy || !_outlookSendReady
+              ? null : () => _compose('Outlook'),
+          icon: const Icon(Icons.edit_outlined),
+          label: const Text('新建邮件'),
+        ),
       ]),
       _preview(_outlook),
     ]),
