@@ -10,6 +10,9 @@ if [[ ! -d "$root/android" ]]; then
   [[ ! -f "$tmp/omniflow/.metadata" ]] || cp "$tmp/omniflow/.metadata" "$root/.metadata"
 fi
 
+# Check content conflicts before the existing root-source copy steps.
+python3 "$root/scripts/sync_content_sources.py" --project "$root"
+
 main_dir="$root/android/app/src/main"
 kotlin_dir="$main_dir/kotlin/dev/omniflow/omniflow"
 mkdir -p "$kotlin_dir" "$main_dir/res/xml" "$main_dir/res/values"
@@ -182,5 +185,7 @@ python3 "$root/scripts/patch_android_manifest.py" "$main_dir/AndroidManifest.xml
 python3 "$root/scripts/retire_mail_host.py" "$root/android" --apply
 python3 "$root/scripts/patch_home_host.py" "$main_dir/AndroidManifest.xml" --apply
 python3 "$root/scripts/patch_player_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
+# B05: recursive content sources/tests; no Room dependency or runtime initialization.
+python3 "$root/scripts/sync_content_sources.py" --project "$root" --apply
 (cd "$root" && flutter pub get)
 echo 'OmniFlow P0：原生路由入口与按需 Flutter Host 已同步。'
