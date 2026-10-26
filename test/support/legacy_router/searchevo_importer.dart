@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
-import '../models/route_rule.dart';
+import 'package:omniflow/src/models/route_rule.dart';
 
 class SearchEvoCandidate {
   const SearchEvoCandidate({required this.index,required this.name,required this.rule,

@@ -31,11 +31,12 @@ browser = (src / "BrowserActivity.kt").read_text(encoding="utf-8")
 for required in ("NoOpCacheEvictor()", "File(app.filesDir, DIRECTORY)",
                  "DownloadManager(", "StandaloneDatabaseProvider(app)",
                  "sendAddDownload(", "sendSetStopReason(", "sendRemoveDownload(",
-                 "downloadIndex.getDownloads()", "fun stableId(url: String)"):
+                 "source.index.getDownloads()", "fun stableId(url: String)"):
     assert required in store, required
 assert "DownloadService(" in service and "Notification.Builder(" in service
 assert "getForegroundNotification(" in service and "getScheduler()" in service
-for required in ("MediaOfflineDownloads.all(this)", "MediaOfflineDownloads.pause(",
+for required in ("MediaOfflineDownloads.listSource(this)", "MediaOfflineDownloads.scanList(source)",
+                 "MediaOfflineDownloads.pause(",
                  "MediaOfflineDownloads.resume(", "MediaOfflineDownloads.remove(",
                  "EXTRA_USE_OFFLINE"):
     assert required in manager, required

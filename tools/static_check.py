@@ -4,8 +4,9 @@ from pathlib import Path
 import re
 root=Path(__file__).resolve().parent.parent
 required=[
- 'pubspec.yaml','lib/main.dart','lib/src/import/searchevo_importer.dart',
- 'lib/src/pages/searchevo_import_page.dart','lib/src/services/route_engine.dart',
+ 'pubspec.yaml','lib/main.dart','native/android/RouterEntryActivity.kt',
+ 'test/support/legacy_router/searchevo_importer.dart',
+ 'lib/src/pages/router_settings_page.dart','lib/src/services/route_engine.dart',
  'lib/src/services/android_router.dart','lib/src/services/route_repository.dart',
  'native/android/MainActivity.kt','scripts/bootstrap.ps1','scripts/bootstrap.sh',
  'test/route_engine_test.dart','docs/PRD.md','docs/API_SPEC.md',
@@ -13,6 +14,11 @@ required=[
 ]
 for x in required:
  assert (root/x).is_file(), f'missing: {x}'
+assert not (root/'lib/src/pages/searchevo_import_page.dart').exists(), (
+ 'Retired SearchEvo import UI must not return to the application')
+workspace=(root/'lib/main.dart').read_text(encoding="utf-8")
+assert 'HomePage(' not in workspace and 'home_page.dart' not in workspace
+assert "home: initialMail" in workspace and "initialRoute: '/'" in workspace
 flutter=(root/'lib/src/services/android_router.dart').read_text(encoding="utf-8")
 kotlin=(root/'native/android/MainActivity.kt').read_text(encoding="utf-8")
 assert 'dev.omniflow/router' in flutter and 'dev.omniflow/router' in kotlin

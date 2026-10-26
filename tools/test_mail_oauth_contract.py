@@ -13,7 +13,7 @@ class MailOAuthContractTest(unittest.TestCase):
         self.assertIn("OMNIFLOW_GOOGLE_WEB_CLIENT_ID", service)
         self.assertIn("serverClientId: googleMailServerClientId", service)
         self.assertIn("GoogleSignIn.instance.attemptLightweightAuthentication()", service)
-        self.assertIn("authorizationForScopes([scope])", service)
+        self.assertRegex(service, r"authorizationForScopes\(\[\s*scope,?\s*\]\)")
         self.assertIn("GoogleSignIn.instance.authenticate()", service)
         self.assertIn("gmail.metadata", service)
         self.assertIn("gmail.send", service)
@@ -21,11 +21,18 @@ class MailOAuthContractTest(unittest.TestCase):
 
     def test_no_removed_external_email_bridge(self):
         page = source("lib/src/pages/mail_accounts_page.dart")
+        service = source("lib/src/services/read_only_mail_service.dart")
         router = source("lib/src/services/android_router.dart")
         self.assertNotIn("composeEmail(", page)
         self.assertNotIn("composeEmail(", router)
-        self.assertIn("googleMailServerClientId.isEmpty", page)
-        self.assertIn("microsoftMailClientId.isEmpty", page)
+        self.assertIn("bool get gmailConfigured => googleMailServerClientId.isNotEmpty", service)
+        self.assertIn("_outlookClientId = microsoftMailClientId", service)
+        self.assertIn("String outlookClientId = microsoftMailClientId", service)
+        self.assertIn("bool get outlookConfigured => _outlookClientId.isNotEmpty", service)
+        self.assertIn("if (!_mail.gmailConfigured)", page)
+        self.assertIn("if (!_mail.outlookConfigured)", page)
+        self.assertIn("_busy || !_mail.gmailConfigured", page)
+        self.assertIn("_busy || !_mail.outlookConfigured", page)
 
     def test_outlook_uses_pkce_appauth_and_secure_refresh(self):
         service = source("lib/src/services/read_only_mail_service.dart")

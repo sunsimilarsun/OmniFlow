@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omniflow/src/widgets/keyboard_dock.dart';
+import 'support/legacy_router/keyboard_dock.dart';
 
 void main() {
   const hidden = MediaQueryData(viewPadding: EdgeInsets.only(bottom: 32));

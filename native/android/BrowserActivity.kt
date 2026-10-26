@@ -1,5 +1,7 @@
 package dev.omniflow.omniflow
 
+import androidx.media3.exoplayer.offline.Download
+
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
@@ -173,8 +175,6 @@ class BrowserActivity : Activity() {
         mediaScanGeneration++
         mediaProbeWorkers?.shutdownNow()
         mediaProbeWorkers = null
-        savedMediaWorker?.shutdownNow()
-        savedMediaWorker = null
         savedMediaWorker?.shutdownNow()
         savedMediaWorker = null
         dismissReader()
