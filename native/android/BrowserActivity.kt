@@ -1275,8 +1275,10 @@ class BrowserActivity : Activity() {
                     val value = try { JSONTokener(raw).nextValue()?.toString() }
                         catch (_: Exception) { null }
                     if (value == null || value == "null" || value.startsWith("error:")) {
-                        showMessage("用户脚本「" + script.name.take(40) + "」执行失败：" +
-                            (value?.removePrefix("error:") ?: "JavaScript 语法错误或执行未返回结果"))
+                        val detail = if (value == null || value == "null")
+                            "JavaScript 语法错误或执行未返回结果"
+                            else value.removePrefix("error:")
+                        showMessage("用户脚本「" + script.name.take(40) + "」执行失败：" + detail)
                     }
                 }
             }
@@ -1346,8 +1348,10 @@ class BrowserActivity : Activity() {
                     isChecked = script.enabled
                     setOnCheckedChangeListener { _, checked ->
                         val failure = userScripts.setEnabled(script.id, checked)
-                        if (failure != null) showMessage(failure)
-                        else userScriptsChanged()
+                        if (failure != null) {
+                            showMessage(failure)
+                            Toast.makeText(this, failure, Toast.LENGTH_LONG).show()
+                        } else userScriptsChanged()
                         refresh()
                     }
                 }
@@ -1370,8 +1374,10 @@ class BrowserActivity : Activity() {
                         .setNegativeButton("取消", null)
                         .setPositiveButton("确认删除") { _, _ ->
                             val failure = userScripts.delete(script.id)
-                            if (failure != null) showMessage(failure)
-                            else userScriptsChanged()
+                            if (failure != null) {
+                                showMessage(failure)
+                                Toast.makeText(this, failure, Toast.LENGTH_LONG).show()
+                            } else userScriptsChanged()
                             refresh()
                         }.show()
                 }, LinearLayout.LayoutParams(0, dp(44), 1f))
@@ -1452,8 +1458,10 @@ class BrowserActivity : Activity() {
                     enabled = existing?.enabled ?: false
                 )
                 val failure = userScripts.upsert(entry)
-                if (failure != null) showMessage(failure)
-                else {
+                if (failure != null) {
+                    match.error = failure
+                    Toast.makeText(this, failure, Toast.LENGTH_LONG).show()
+                } else {
                     userScriptsChanged()
                     dialog.dismiss()
                     afterSaved()
