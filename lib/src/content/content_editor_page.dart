@@ -111,18 +111,20 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
     setState(() { _saving = true; _error = null; });
     try {
       final entry = _entry;
-      final result = await ContentWriteService(widget.client).run(
-        method: entry == null ? 'create' : 'update',
-        idempotencyKey: key,
-        send: () => entry == null
-            ? widget.client.create(content: draft, source: widget.source,
-                idempotencyKey: key)
-            : widget.client.update(itemId: entry.itemId,
-                expectedRevision: entry.revision, content: draft, idempotencyKey: key),
-      );
+      final writer = ContentWriteService(widget.client);
+      final method = entry == null ? 'create' : 'update';
+      Future<ContentMutation> send() => entry == null
+          ? widget.client.create(content: draft, source: widget.source,
+              idempotencyKey: key)
+          : widget.client.update(itemId: entry.itemId,
+              expectedRevision: entry.revision, content: draft, idempotencyKey: key);
+      final result = _uncertain
+          ? await writer.recover(method: method, idempotencyKey: key, send: send)
+          : await writer.run(method: method, idempotencyKey: key, send: send);
       if (!mounted) return;
       _pendingKey = null;
       _pendingContent = null;
+      _uncertain = false;
       Navigator.of(context).pop(result);
     } on ContentWriteUncertain {
       if (mounted) setState(() {
