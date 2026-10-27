@@ -164,10 +164,10 @@ internal object BrowserOpenDataBookmarks {
             item.title.any { it.isISOControl() }) return "INVALID_TITLE"
         if (item.order < 0 || item.folder.size > MAX_FOLDER_DEPTH ||
             item.folder.any { it.isBlank() || it.length > 120 ||
-                it.any(Char::isISOControl) }) return "INVALID_FOLDER"
+                it.any { char -> char.isISOControl() } }) return "INVALID_FOLDER"
         if (item.tags.size > 12 || item.tags.distinct().size != item.tags.size ||
             item.tags.any { it.isBlank() || it.length > 40 ||
-                it.any(Char::isISOControl) }) return "INVALID_TAGS"
+                it.any { char -> char.isISOControl() } }) return "INVALID_TAGS"
         return null
     }
 
