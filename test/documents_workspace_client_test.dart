@@ -42,6 +42,14 @@ void main() {
           'state': 'attested_candidate', 'authority': 'none',
           'file': 'note-id-attest-r1-abcd.json',
         },
+        'commitNoteCandidate' => {
+          'state': 'candidate_head_only', 'generation': 2,
+          'authority': 'none', 'unchanged': false,
+        },
+        'inspectCandidateCommit' => {
+          'state': 'candidate_head_only', 'generation': 2,
+          'authority': 'none', 'revision': 5,
+        },
         _ => throw PlatformException(code: 'NO_SUCH_METHOD'),
       };
     });
@@ -146,6 +154,29 @@ void main() {
     final args = Map<String, Object?>.from(calls.single.arguments as Map);
     expect(args['currentRevision'], 8);
     expect(args['currentBodyHash'], hash);
+  });
+
+  test('candidate commit is explicit and cannot invent Room version', () async {
+    const client = DocumentsWorkspaceClient();
+    final hash = List<String>.filled(64, 'c').join();
+    final committed = await client.commitNoteCandidate(
+      '00000000-0000-0000-0000-000000000001',
+      currentRevision: 5, currentBodyHash: hash);
+    expect(committed['generation'], 2);
+    expect(committed['authority'], 'none');
+    expect(calls.single.method, 'commitNoteCandidate');
+    final args = Map<String, Object?>.from(calls.single.arguments as Map);
+    expect(args['currentRevision'], 5);
+    expect(args['currentBodyHash'], hash);
+  });
+
+  test('portable candidate history can be inspected without Room', () async {
+    const client = DocumentsWorkspaceClient();
+    final head = await client.inspectCandidateCommit(
+      '00000000-0000-0000-0000-000000000001');
+    expect(head['state'], 'candidate_head_only');
+    expect(head['authority'], 'none');
+    expect(calls.map((call) => call.method), ['inspectCandidateCommit']);
   });
 
   test('native SAF failures propagate rather than becoming success', () async {
