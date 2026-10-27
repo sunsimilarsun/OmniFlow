@@ -79,6 +79,8 @@ ICS 导入只有 `preflightImport`；`canReplaceExisting=false`，不允许 ICS 
 | G4 Flutter/Router/Home | **NOT IMPLEMENTED** |
 | G5 Gradle/Flutter/JUnit/APK/设备/SAF | 用户要求最终 Batch B 统一验收，全部 **NOT RUN** |
 
+**自动 CI 现场（PR #104）**：GitHub Actions 在 S04 分支提交 `1339640896bf5901b74b26cce5dcb57bdfbcaf0d` 上自动触发 [`40534039950`](https://github.com/sunsimilarsun/OmniFlow/actions/runs/40534039950)，结果为 **FAILURE**（android job failure，profile skipped）。该 job **没有步骤记录、没有 runner 名称，计费 runner 时间 0ms**；API 日志返回 `BlobNotFound`，因此失败根因目前**未知**。不能将其视为编译/测试已通过，也不能据此断定本轮 Kotlin 代码造成失败。后续每次新提交都应以最新 Actions run 为准，勿把本条历史 run 当作新 SHA 验证。
+
 本轮已执行：GitHub 源码读取、blob 回读及基础静态结构/ownership 检查 27/27 `STATIC_OK`（第一批 5 文件的纯源码检查，非测试通过）；JSON Schema 内容通过 JS JSON.parse 解析。防重复键增量与 handoff 同样要进行 GitHub 提交后回读。没有编译器、单测、SAF 设备日志的可用通过证据。
 
 ## 7. 风险、遗留及下轮第一步
