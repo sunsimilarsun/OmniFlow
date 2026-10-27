@@ -21,6 +21,7 @@ PROCESS_FILTER = """
 QUERY_INTENT = """
         <intent>
             <action android:name="android.intent.action.INSERT" />
+            <data android:mimeType="vnd.android.cursor.dir/event" />
         </intent>"""
 
 
@@ -44,7 +45,10 @@ def inspect(raw: str) -> tuple[bool, list[str]]:
     if PROCESS_TEXT not in body:
         issues.append("ACTION_PROCESS_TEXT filter missing")
     if not re.search(
-        r'<queries\b[^>]*>.*?android:name="android\.intent\.action\.INSERT".*?</queries>',
+        r'<queries\b[^>]*>.*?<intent\b[^>]*>.*?'
+        r'android:name="android\.intent\.action\.INSERT".*?'
+        r'android:mimeType="vnd\.android\.cursor\.dir/event".*?'
+        r'</intent>.*?</queries>',
         raw,
         flags=re.S,
     ):
@@ -74,7 +78,10 @@ def apply_patch(raw: str) -> str:
     raw = raw[: activity.start()] + opening + body + closing + raw[activity.end() :]
 
     has_insert_query = re.search(
-        r'<queries\b[^>]*>.*?android:name="android\.intent\.action\.INSERT".*?</queries>',
+        r'<queries\b[^>]*>.*?<intent\b[^>]*>.*?'
+        r'android:name="android\.intent\.action\.INSERT".*?'
+        r'android:mimeType="vnd\.android\.cursor\.dir/event".*?'
+        r'</intent>.*?</queries>',
         raw,
         flags=re.S,
     )
