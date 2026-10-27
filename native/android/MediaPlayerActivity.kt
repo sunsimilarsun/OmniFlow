@@ -249,7 +249,8 @@ class MediaPlayerActivity : Activity() {
                     playlist = playlist.filter { it.isAudio() }
                     audioQueue.replace(playlist.map { it.id }, selected.id)
                 }
-                if (this::owner.isInitialized) owner.attachPlaylist(token)
+                // This is a read-only UI list. The service attaches the queue
+                // atomically with SELECT, so UI restoration cannot reset playback.
                 updateAudioQueueUi()
             }
         }
@@ -283,7 +284,7 @@ class MediaPlayerActivity : Activity() {
                 }
                 panel.setItem(item);panel.setAudioMini(audioMini);updateAudioQueueUi()
                 downloads.watch(item.url)
-                owner.select(item,offline,strict,position,speed,wantsPlay)
+                owner.select(item,offline,strict,position,speed,wantsPlay,playlistToken)
             }
         }
     }
