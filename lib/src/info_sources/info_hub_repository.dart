@@ -93,15 +93,18 @@ class InfoHubRepository {
     final current = InfoHubData.fromJson(parsed);
     if (current.legacyFingerprint == fingerprint) return current;
     final legacy = _migrateLegacy(legacyCards, fingerprint);
+    // Legacy cards retain their original v1 order at the front; custom API
+    // cards keep their own relative order after them. This matches saveCustom
+    // and prevents a legacy edit/import from silently flipping the two groups.
     final combined = InfoHubData(
       legacyFingerprint: fingerprint,
       sources: [
-        ...current.sources.where((s) => s.type != InfoSourceType.legacy),
         ...legacy.sources,
+        ...current.sources.where((s) => s.type != InfoSourceType.legacy),
       ],
       cards: [
-        ...current.cards.where((c) => c.kind != InfoCardView.legacy),
         ...legacy.cards,
+        ...current.cards.where((c) => c.kind != InfoCardView.legacy),
       ],
     )..validate();
     await save(combined);
