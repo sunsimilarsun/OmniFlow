@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'content_client.dart';
 import 'documents_workspace_client.dart';
 import 'portable_notes_catalog_page.dart';
+import 'primary_markdown_notes_page.dart';
 
 /// Explicit grant -> select existing B05 note -> SAF Markdown/TXT write.
 class DocumentsWorkspacePage extends StatefulWidget {
@@ -644,6 +645,14 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                 PortableNotesCatalogPage(documents: widget.documents))),
             icon: const Icon(Icons.folder_open),
             label: const Text('从 Markdown 文件独立浏览（只读）'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _busy || !ready ? null : () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) =>
+                PrimaryMarkdownNotesPage(documents: widget.documents))),
+            icon: const Icon(Icons.edit_note),
+            label: const Text('新建和编辑文件优先笔记（独立工作区）'),
           ),
           const SizedBox(height: 20),
           Text('从内容库选择备忘录', style: Theme.of(context).textTheme.titleMedium),
