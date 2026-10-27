@@ -1630,26 +1630,43 @@ class BrowserActivity : Activity() {
     private fun showCapturePreview(
         title: String, url: String, extracted: String?, stillCurrent: () -> Boolean
     ) {
-        val choices = if (extracted == null) arrayOf("仅保存链接")
-            else arrayOf("保存 Reader 提取的正文摘录", "仅保存链接")
-        var selected = 0
         val preview = if (extracted == null)
             "Reader 未能提取有效正文，可手动确认仅保存来源链接。"
         else extracted.take(350) + if (extracted.length > 350) "…" else ""
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(8))
+        }
+        val scroll = ScrollView(this).apply { addView(column) }
+        column.addView(TextView(this).apply {
+            text = "标题：" + title.take(130) + "\n来源：" + url.take(300) +
+                "\n\n预览：\n" + preview
+            setTextIsSelectable(true)
+        })
+        val choices = android.widget.RadioGroup(this)
+        val excerpt = android.widget.RadioButton(this).apply {
+            id = View.generateViewId()
+            text = "保存 Reader 提取的正文摘录"
+        }
+        val link = android.widget.RadioButton(this).apply {
+            id = View.generateViewId()
+            text = "仅保存链接"
+        }
+        if (extracted != null) choices.addView(excerpt)
+        choices.addView(link)
+        choices.check(if (extracted != null) excerpt.id else link.id)
+        column.addView(choices)
         AlertDialog.Builder(this)
             .setTitle("保存网页到内容库？")
-            .setMessage("标题：" + title.take(130) + "\n来源：" +
-                url.take(300) + "\n\n预览：\n" + preview)
-            .setSingleChoiceItems(choices, 0) { _, selectedIndex ->
-                selected = selectedIndex
-            }
+            .setView(scroll)
             .setNegativeButton("取消", null)
             .setPositiveButton("确认保存") { _, _ ->
                 if (!stillCurrent()) {
                     showMessage("页面已导航或标签已切换，请重新采集")
                     return@setPositiveButton
                 }
-                val body = if (extracted != null && selected == 0) extracted else null
+                val body = if (extracted != null &&
+                    choices.checkedRadioButtonId == excerpt.id) extracted else null
                 persistBrowserCapture(title, url, body)
             }.show()
     }
