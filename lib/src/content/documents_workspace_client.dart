@@ -47,6 +47,15 @@ class DocumentsWorkspaceClient {
   Future<Map<String, Object?>> scanNoteMigrationCandidates(String id) =>
       call('scanNoteMigrationCandidates', {'itemId': id});
 
+  /// Completes an interrupted mapping without writing file or Room contents.
+  /// The native side requires an exact current B05 revision and body hash.
+  Future<Map<String, Object?>> recoverStagedNoteMigration(String id, {
+    required int currentRevision, required String currentBodyHash,
+  }) => call('recoverStagedNoteMigration', {
+    'itemId': id,
+    'currentRevision': currentRevision, 'currentBodyHash': currentBodyHash,
+  });
+
   Future<Map<String, Object?>> inspectNote(String id) =>
       call('inspectNote', {'itemId': id});
 
