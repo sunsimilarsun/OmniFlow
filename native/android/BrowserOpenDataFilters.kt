@@ -71,7 +71,7 @@ internal object BrowserOpenDataFilters {
             add("DUPLICATE_SUBSCRIPTION_ID")
         config.subscriptions.forEach { item ->
             if (!uuid.matches(item.id) || item.title.isBlank() ||
-                item.title.length > 100 || item.title.any(Char::isISOControl))
+                item.title.length > 100 || item.title.any { char -> char.isISOControl() })
                 add("INVALID_SUBSCRIPTION")
             if (item.url != null && !safeSubscriptionUrl(item.url))
                 add("UNSAFE_SUBSCRIPTION_URL")
