@@ -7,6 +7,7 @@ import 'src/pages/router_settings_page.dart';
 import 'src/content/content_search_target_page.dart';
 import 'src/pages/info_cards_page.dart';
 import 'src/pages/action_hub_page.dart';
+import 'src/todos/todos_page.dart';
 import 'src/pages/retired_mail_page.dart';
 import 'src/services/legacy_mail_retirement.dart';
 import 'src/workspace/workspace_bridge.dart';
@@ -189,6 +190,7 @@ class _OmniFlowAppState extends State<OmniFlowApp>
         WorkspaceDestination.settings => const RouterSettingsPage(),
         WorkspaceDestination.searchConfig => const RouterSettingsPage(searchOnly: true),
         WorkspaceDestination.infoHub => const InfoCardsPage(),
+        WorkspaceDestination.todos => const TodosPage(),
         WorkspaceDestination.actionHub => const ActionHubPage(),
         WorkspaceDestination.contentDetail => widget.initialLaunch?.contentItemId == null
             ? const _UnsupportedWorkspacePage()
@@ -200,6 +202,7 @@ class _OmniFlowAppState extends State<OmniFlowApp>
         '/settings': (_) => const RouterSettingsPage(),
         '/search-config': (_) => const RouterSettingsPage(searchOnly: true),
         '/info': (_) => const InfoCardsPage(),
+        '/todos': (_) => const TodosPage(),
         '/actions': (_) => const ActionHubPage(),
         '/mail': (_) => const RetiredMailPage(),
         '/unsupported': (_) => const _UnsupportedWorkspacePage(),

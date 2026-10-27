@@ -10,6 +10,7 @@ internal enum class WorkspaceDestination(val wireValue: String) {
     SETTINGS("settings"),
     SEARCH_CONFIG("search_config"),
     INFO_HUB("info_hub"),
+    TODOS("todos"),
     ACTION_HUB("action_hub"),
     CONTENT_DETAIL("content_detail"),
     RETIRED_MAIL("mail"),
@@ -20,6 +21,7 @@ internal enum class WorkspaceDestination(val wireValue: String) {
             null, "", "settings" -> SETTINGS // Existing MainActivity entry.
             "search_config" -> SEARCH_CONFIG
             "info_hub" -> INFO_HUB
+            "todos" -> TODOS
             "action_hub" -> ACTION_HUB
             "content_detail" -> CONTENT_DETAIL
             "mail" -> RETIRED_MAIL // Notice only. Never revive authentication.

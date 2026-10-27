@@ -29,6 +29,7 @@ class WorkspaceBridge {
         'openSettingsFromNative' => WorkspaceDestination.settings,
         'openSearchConfigFromNative' => WorkspaceDestination.searchConfig,
         'openInfoHubFromNative' => WorkspaceDestination.infoHub,
+        'openTodosFromNative' => WorkspaceDestination.todos,
         'openActionHubFromNative' => WorkspaceDestination.actionHub,
         'openContentDetailFromNative' => WorkspaceDestination.contentDetail,
         'openMailFromNative' => WorkspaceDestination.retiredMail,
