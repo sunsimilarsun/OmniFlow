@@ -156,6 +156,15 @@ class MainActivity : FlutterActivity() {
                         result.error("INVALID_HOME_SNAPSHOT",
                             "Home 信息卡片快照格式无效", null)
                     }
+                    "updateHomeFocusCards" -> try {
+                        val raw = call.arguments as? Map<*, *>
+                            ?: throw IllegalArgumentException("missing focus data")
+                        HomeSnapshotStore.updateFocusCards(this, raw)
+                        result.success(null)
+                    } catch (_: IllegalArgumentException) {
+                        result.error("INVALID_HOME_FOCUS",
+                            "待办、提醒和备忘快照格式无效；旧快照未被清除", null)
+                    }
                     // Compatibility for an old workspace: never recreate mail data.
                     "updateHomeMail" -> result.error(
                         "FEATURE_REMOVED", "独立邮箱功能已移除", null)

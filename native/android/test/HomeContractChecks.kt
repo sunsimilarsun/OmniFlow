@@ -173,6 +173,42 @@ internal object HomeContractChecks {
             val s = HomeLayoutPolicy.addCard(base(), "p0", HomeCard("todo", HomeCardKind.TODAY_TODO))
             reject("BAD_CARD_SIZE") { HomeLayoutPolicy.resizeCard(s, "todo", 2, 40) }
         }
+        case("focus_snapshot_todo_counts_and_memo_states") {
+            val id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+            val wire = mapOf(
+                "schemaVersion" to 1, "updatedAt" to 1_000L,
+                "todo" to mapOf("status" to "ready", "incompleteCount" to 4,
+                    "overdueCount" to 1, "upcoming" to listOf("交资料")),
+                "nextReminder" to mapOf("status" to "missing",
+                    "itemId" to null, "title" to "", "dueAt" to 0L),
+                "memos" to listOf(mapOf("itemId" to id, "status" to "permission_lost",
+                    "title" to "", "excerpt" to "")),
+            )
+            val snap = HomeFocusSnapshotPolicy.fromWire(wire)
+            check(snap.todo.incompleteCount == 4 && snap.todo.overdueCount == 1)
+            check(snap.memos.single().status == "permission_lost")
+            check(!snap.isStaleAt(1_000L) && snap.isStaleAt(86_401_000L))
+        }
+        case("focus_snapshot_does_not_treat_missing_as_zero_completed") {
+            val wire = mapOf("schemaVersion" to 1, "updatedAt" to 1L,
+                "todo" to mapOf("status" to "missing", "incompleteCount" to 1,
+                    "overdueCount" to 0, "upcoming" to emptyList<String>()),
+                "nextReminder" to mapOf("status" to "missing",
+                    "itemId" to null, "title" to "", "dueAt" to 0L),
+                "memos" to emptyList<Map<String, Any>>())
+            reject { HomeFocusSnapshotPolicy.fromWire(wire) }
+        }
+        case("focus_snapshot_deleted_memo_must_not_leak_old_excerpt") {
+            val id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+            val wire = mapOf("schemaVersion" to 1, "updatedAt" to 1L,
+                "todo" to mapOf("status" to "ready", "incompleteCount" to 0,
+                    "overdueCount" to 0, "upcoming" to emptyList<String>()),
+                "nextReminder" to mapOf("status" to "missing",
+                    "itemId" to null, "title" to "", "dueAt" to 0L),
+                "memos" to listOf(mapOf("itemId" to id, "status" to "deleted",
+                    "title" to "old private data", "excerpt" to "")))
+            reject { HomeFocusSnapshotPolicy.fromWire(wire) }
+        }
         case("binding_allocates_only_planned") { check(HomeWidgetState.allocate(tx(),41).phase == HomeWidgetPhase.ALLOCATED);reject { HomeWidgetState.allocate(tx(HomeWidgetPhase.WAITING_BIND),42) } }
         case("binding_matching_result_accepted") { check(HomeWidgetState.accepts(tx(HomeWidgetPhase.WAITING_BIND),8000,41)) }
         case("binding_null_id_uses_journal") { check(HomeWidgetState.accepts(tx(HomeWidgetPhase.WAITING_CONFIGURE),8001,null)) }
