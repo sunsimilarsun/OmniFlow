@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omniflow/src/actions/action_core.dart';
 import 'package:omniflow/src/actions/action_engine.dart';
@@ -7,12 +8,18 @@ import 'package:omniflow/src/models/route_rule.dart';
 import 'package:omniflow/src/services/android_router.dart';
 import 'package:omniflow/src/services/route_repository.dart';
 
-class _Platform implements ActionPlatform {
+class _Platform implements ActionPlatform, ActionTargetPlatform {
   int count = 0;
+  ActionPlan? lastPlan;
   @override Future<List<AndroidAppInfo>> listApps() async =>
       [const AndroidAppInfo('时钟', 'example.clock')];
+  @override Future<List<AndroidAppInfo>> listTargets(String actionId) async =>
+      actionId == ActionIds.calendar
+          ? [const AndroidAppInfo('日历', 'test.calendar')]
+          : const [];
   @override Future<ActionOutcome> dispatch(ActionPlan plan) async {
     count++;
+    lastPlan = plan;
     return const ActionOutcome(ActionStatus.launchedExternal, '已发起交接');
   }
 }
@@ -51,7 +58,76 @@ void main() {
     await tester.tap(find.text('确认并执行'));
     await tester.pumpAndSettle();
     expect(native.count, 1);
-    expect(find.textContaining('launchedExternal'), findsWidgets);
+    expect(find.textContaining('已打开，等待你在目标应用继续'), findsWidgets);
+    await tester.pumpWidget(const SizedBox());
+    hub.dispose();
+    expect(tester.takeException(), null);
+  });
+
+  testWidgets('PROCESS_TEXT meeting -> edit target -> confirm -> handoff', (tester) async {
+    const channel = MethodChannel('dev.omniflow/actions.v1');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'takeContext') {
+        return {
+          'schemaVersion': 1,
+          'selectedText': '会议通知\n主题：产品评审\n时间：2026-10-28 15:30\n'
+              '地点：A301\n时长：90分钟',
+          'sourceScope': 'external_process_text',
+          'readOnly': true,
+        };
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(channel, null));
+
+    final native = _Platform();
+    final hub = ActionCoordinator(
+      executor: ActionExecutor(platform: native),
+      rules: _Rules(),
+      store: _Store(),
+      clock: () => DateTime(2026, 10, 27, 9),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: ActionHubPage(coordinator: hub),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('当前选区快捷动作'), findsOneWidget);
+    expect(find.textContaining('只读选区'), findsOneWidget);
+    expect(find.text('产品评审'), findsWidgets);
+    expect(hub.plan, isNull);
+
+    final target = find.byType(DropdownButtonFormField<String>).first;
+    await tester.ensureVisible(target);
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('日历 · test.calendar').last);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.byKey(const Key('action-preview')));
+    await tester.tap(find.byKey(const Key('action-preview')));
+    await tester.pumpAndSettle();
+    expect(hub.plan, isNotNull);
+    expect(hub.plan!.arguments['targetPackage'], 'test.calendar');
+    expect(hub.plan!.arguments['location'], 'A301');
+    expect(hub.plan!.arguments['startMillis'],
+        DateTime(2026, 10, 28, 15, 30).millisecondsSinceEpoch);
+
+    await tester.ensureVisible(find.byKey(const Key('action-confirm')));
+    await tester.tap(find.byKey(const Key('action-confirm')));
+    await tester.pumpAndSettle();
+    expect(native.count, 0);
+    await tester.tap(find.text('确认并执行'));
+    await tester.pumpAndSettle();
+
+    expect(native.count, 1);
+    expect(native.lastPlan!.arguments['targetPackage'], 'test.calendar');
+    expect(find.textContaining('已打开，等待你在目标应用继续'), findsWidgets);
+    expect(find.textContaining('不代表保存成功'), findsNothing);
+
     await tester.pumpWidget(const SizedBox());
     hub.dispose();
     expect(tester.takeException(), null);
