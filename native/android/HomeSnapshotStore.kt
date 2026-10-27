@@ -90,7 +90,7 @@ internal data class HomeFocusSummary(
 ) {
     // A lost deletion/SAF revoke event must not leave a permanently authoritative card.
     fun isStaleAt(nowMs: Long): Boolean =
-        nowMs < updatedAt || nowMs - updatedAt > 24L * 60L * 60L * 1000L
+        nowMs < updatedAt || nowMs - updatedAt >= 24L * 60L * 60L * 1000L
 }
 
 internal object HomeFocusSnapshotPolicy {
@@ -126,7 +126,7 @@ internal object HomeFocusSnapshotPolicy {
         val todoStatus = state(t["status"])
         val incomplete = number(t["incompleteCount"])
         val overdue = number(t["overdueCount"])
-        require(incomplete in 0..1_000_000 && overdue in 0..incomplete)
+        require(incomplete in 0L..1_000_000L && overdue in 0L..incomplete)
         val lines = t["upcoming"] as? List<*> ?: throw IllegalArgumentException("upcoming missing")
         require(lines.size <= 3)
         val titles = lines.map { text(it, 100, false) }
