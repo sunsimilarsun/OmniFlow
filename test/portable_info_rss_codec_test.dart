@@ -124,6 +124,21 @@ void main() {
           throwsFormatException);
     });
 
+    test('import refuses coercion that could corrupt config values', () {
+      final raw = jsonDecode(PortableInfoConfig.fromRuntime(
+          mixedData()).encode()) as Map<String, dynamic>;
+      final source = (raw['sources'] as List).last as Map<String, dynamic>;
+      final metric = (source['metrics'] as List).first as Map<String, dynamic>;
+      metric['factor'] = '1';
+      expect(() => PortableInfoConfig.decode(jsonEncode(raw)),
+          throwsFormatException);
+      metric['factor'] = 1.0;
+      final card = (raw['cards'] as List).first as Map<String, dynamic>;
+      card['metricIds'] = [9];
+      expect(() => PortableInfoConfig.decode(jsonEncode(raw)),
+          throwsFormatException);
+    });
+
     test('source and card capacities are enforced separately 12 + 12', () {
       final sources = <InfoSource>[];
       final cards = <InfoCardLink>[];
