@@ -18,6 +18,8 @@ import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
+import androidx.media3.session.MediaController
+import com.google.common.util.concurrent.ListenableFuture
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -46,9 +48,11 @@ class MediaPlayerActivity : Activity() {
         private const val STATE_AUDIO_SLEEP = "omniflow.audio.sleepDeadline"
         private const val STATE_AUDIO_STOP_END = "omniflow.audio.stopAtEnd"
     }
-    private class Retained(val owner: PlaybackSessionOwner, val controlToken: String, val normalOrientation: Int)
+    private class Retained(val owner: PlaybackSessionClient, val controlToken: String, val normalOrientation: Int)
     private data class SelectionRequest(val item: MediaPlaylistStore.Item, val offline: Boolean, val strict: Boolean, val position: Long, val speed: Float)
-    private lateinit var owner: PlaybackSessionOwner
+    private lateinit var owner: PlaybackSessionClient
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var resumeExistingSession = false
     private lateinit var panel: MediaPlayerPanel
     private lateinit var modes: PlayerModeController
     private lateinit var modeState: PlayerModeState
@@ -59,9 +63,6 @@ class MediaPlayerActivity : Activity() {
     private var playlistRestored = false
     private val audioQueue = AudioQueueState()
     private var audioMini = false
-    private var audioSleepDeadline: Long = 0L
-    private var audioStopAtEndId: String? = null
-    private var advancePendingId: String? = null
     private var current: MediaPlaylistStore.Item? = null
     private var uiReady = false
     private var normalOrientation = -1
