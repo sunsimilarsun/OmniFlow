@@ -36,6 +36,10 @@ void main() {
       apps: apps, rules: rules, clock: () => at);
     expect(search.arguments['sourceId'], 'google');
     expect(search.arguments['query'], '空间向量');
+    expect(search.arguments['sourceUrlTemplate'],
+        'https://www.google.com/search?q={query}');
+    expect(search.arguments['sourceMode'], OpenMode.system.name);
+    expect(search.arguments['sourcePackageName'], '');
     expect(() => parser.parse('关闭蓝牙'), throwsA(isA<ActionInputException>()));
   });
 
