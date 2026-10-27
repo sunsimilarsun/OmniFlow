@@ -8,7 +8,7 @@
 - 本轮基线 main HEAD：76fd7bce232cd368e1d223a244f20cdaa72783ac。
 - 独立分支：feature/r2-b11-resume-20261027（从该 main SHA 创建，只提交本任务分支）。
 - 独立 Draft PR：[PR #80](https://github.com/sunsimilarsun/OmniFlow/pull/80)，目标 main；未合并。
-- 最近本轮功能/测试提交：ce96da7ff366295fb437baa61738cc0964fae5da。
+- 最近本轮功能/测试提交：50ec07bd7ce36e9b2adf05a014dec842cc3f8ab7（恢复页安全凭据接线修复）。
 - 已检查 AGENTS.md；真实 APK 交付须核验 workflow 上传步骤及工件，本轮没有 APK。
 - 并行 PR：#78 B07 来源删除与隐私；#75 B05 Inbox；#76 B09 上下文动作。需总控顺序集成。
 
@@ -24,6 +24,7 @@
 2. 小范围修改 lib/src/pages/ai_content_process_page.dart。
    - B07 默认运行存储接入检查点 adapter。不会改变 B07 SSE、ContentClient、Room 或 B09 执行器。
    - AiTraceSnapshotPage 在 prepared/interrupted/failed 时显示「继续处理」；点击后重读 B07 run 与 B05 当前正文，并保存最小检查点。来源一致时预填上次范围与模板，正文变化则从当前正文重新选范围。
+   - 从历史记录恢复时，新的 B07 处理页仍注入已有 SecureAiCredentialAdapter，复用 B06 加密凭据，不会退化为“只能重新输入 API Key”的内存会话。
    - 页面允许查看先前部分结果，不覆盖旧 run；继续时创建全新 run，仍必须经过原 B07 外发预览、来源再次复核、用户点击「确认并发送」。没有自动重发或自动创建 B05 产物。
    - 显式删除 trace 时，尝试一并删除相应 B11 指针。
 
@@ -34,7 +35,7 @@
 ## 本轮实际执行与证据
 
 - GitHub compare main...feature/r2-b11-resume-20261027：首次代码比较仅 4 个文件（新工作流和两份新测试，加 B07 页面小修改）；没有触碰 B05 Room schema、B09 执行器、Media3、Home/Router、Manifest 或 bootstrap。
-- PR GitHub Actions [run #40458566380](https://github.com/sunsimilarsun/OmniFlow/actions/runs/40458566380)：android job 122037519601 报 failure，实际 steps=[]；profile 为 skipped。这是**步骤执行前阻塞**，没有任何 Flutter test/analyze/Gradle/APK 源码执行结论。
+- PR GitHub Actions [run #40458566380](https://github.com/sunsimilarsun/OmniFlow/actions/runs/40458566380)：android job 122037519601 报 failure，实际 steps=[]；profile 为 skipped。后续交接提交的 [run #40459210498](https://github.com/sunsimilarsun/OmniFlow/actions/runs/40459210498) 也失败，android job 122039570237 的 steps=[]；同样没有进入源码步骤。这是**步骤执行前阻塞**，没有任何 Flutter test/analyze/Gradle/APK 源码执行结论。
 - 本次执行容器检查 command -v dart/flutter 均不存在；git ls-remote 私库失败（不能解析 github.com）；没有本地可用 Flutter 工作树。通过已授权 GitHub 连接器把各源码/测试提交直接写入远端独立分支。
 - **未执行** Flutter test、Flutter analyze、APK 构建、Gradle/Room、真实 API 请求或 Android 设备重启/覆盖安装。没有 APK 工件。静态文件检查和新增测试文件不能冒充测试通过。
 
