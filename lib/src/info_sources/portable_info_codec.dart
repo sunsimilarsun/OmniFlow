@@ -170,7 +170,9 @@ class PortableInfoConfig {
           () {
             final safe = _safePortableUri(source.url);
             final cleaned = safe == null
-                ? null : safe.replace(query: null, fragment: null).toString();
+                ? null : Uri(scheme: safe.scheme, host: safe.host,
+                    port: safe.hasPort ? safe.port : null,
+                    path: safe.path).toString();
             final disposition = cleaned == null
                 ? 'omitted' : safe!.hasQuery ? 'query_removed' : 'included';
             return PortableInfoSource(
