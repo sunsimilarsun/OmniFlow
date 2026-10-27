@@ -85,6 +85,10 @@ abstract final class SearchPortableConfigCodec {
       throw const RouterPortableException(RouterPortableErrorCode.invalidRule);
     }
     for (final rule in rules) {
+      if (rule.id.length > 200 || rule.iconKey.isEmpty ||
+          rule.iconKey.length > 32) {
+        throw const RouterPortableException(RouterPortableErrorCode.invalidRule);
+      }
       if (rule.actionType == RouteActionType.activity) continue;
       final uri = Uri.tryParse(rule.urlTemplate.replaceAll('{query}', 'probe'));
       if (uri == null || uri.userInfo.isNotEmpty) {
@@ -181,6 +185,13 @@ abstract final class SearchPortableConfigCodec {
       throw const RouterPortableException(RouterPortableErrorCode.invalidFormat);
     }
     _keys(prefsRaw, _searchFields);
+    final scopesRaw = prefsRaw['scopes'];
+    if (scopesRaw is! Map) {
+      throw const RouterPortableException(RouterPortableErrorCode.invalidFormat);
+    }
+    _keys(scopesRaw, {
+      'apps', 'contacts', 'calendar', 'content', 'memos', 'todos',
+    });
     try {
       final pref = SearchUiPreferences.fromWire(prefsRaw);
       return RouterPortableSnapshot(
