@@ -77,7 +77,7 @@ internal object HomePortableLayoutCodec {
     private val idPattern = Regex("[A-Za-z0-9_-]{1,80}")
     private val refIdPattern = Regex("[A-Za-z0-9_-]{1,90}")
     private val themePattern = Regex("[A-Za-z0-9_.-]{1,48}")
-    private val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[0-9a-f]{12}")
+    private val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     private val allowedKinds = mapOf(
         "today_todo" to HomePortableRef("todo", "today", "summary"),
         "next_reminder" to HomePortableRef("todo", "next", "summary"),
