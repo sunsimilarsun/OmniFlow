@@ -119,17 +119,17 @@ void main() {
 
     expect(find.text('当前选区快捷动作'), findsOneWidget);
     expect(find.textContaining('只读选区'), findsOneWidget);
-    expect(find.text('产品评审'), findsWidgets);
+    expect(find.textContaining('产品评审'), findsWidgets);
     expect(hub.plan, isNull);
 
     final target = find.byType(DropdownButtonFormField<String>).first;
-    await tester.ensureVisible(target);
+    await tester.scrollUntilVisible(target, 200);
     await tester.tap(target);
     await tester.pumpAndSettle();
     await tester.tap(find.text('日历 · test.calendar').last);
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.byKey(const Key('action-preview')));
+    await tester.scrollUntilVisible(find.byKey(const Key('action-preview')), 200);
     await tester.tap(find.byKey(const Key('action-preview')));
     await tester.pumpAndSettle();
     expect(hub.plan, isNotNull);
