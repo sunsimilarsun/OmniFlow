@@ -19,7 +19,7 @@
 | --- | --- |
 | 已有源码 | 是。B08 导入、人工 HTTPS 安装、匹配、站点关闭、JS 注入、复制、导出、回退均来自 main |
 | 已接入真实入口 | 是。复用 `BrowserUserScriptRules` → `BrowserUserScriptStore` → `BrowserUserScriptInjection.wrap`；document-start 与 onPageFinished 两条原有路径均调用同一 wrap |
-| 已运行自动测试/构建 | 仅 **130/130 条 GitHub 分支源码结构断言通过**（工具内存断言，非 Python unittest 或 JUnit）。Android Actions 本轮执行前失败，见下文 |
+| 已运行自动测试/构建 | **130/130 GitHub 分支源码结构断言通过**；隔离复制的纯 Kotlin 规则经 JDK 21 / Kotlin 1.9 编译并运行 **16/16 烟测通过**（均非仓库 JUnit/Android 编译）。Android Actions 本轮执行前失败，见下文 |
 | Android 实机通过 | 否。无本轮真实 WebView/设备验证 |
 
 ## 本轮代码切片
@@ -50,8 +50,9 @@
 
 1. GitHub 直接获取功能提交 `26463b60…` 的 diff：确认仅改动以上 4 个文件，未改 Host/Router/Flutter/Room 等。
 2. 针对 **PR #72 功能提交上的真实 GitHub 源码**，执行内存中 130 项可重复的字符串/结构断言：`130 passed / 0 failed`。覆盖 Bootstrap 映射仍可读、无 JavascriptInterface、安装与下载守卫、原有导航隔离、存储/回退、GM 限权、HTTPS guard、双注入入口、Kotlin 回归用例存在等。**这是静态校验，不是执行 Python unittest/真实 JS 或 Kotlin 编译。**
-3. GitHub Actions 本轮实际运行：[run #40453659263](https://github.com/sunsimilarsun/OmniFlow/actions/runs/40453659263)，head 为 `26463b60…`，结论 failure。其 android job `122021895533` 的 `steps=[]`，profile job skipped；属于 Runner/环境在测试执行前的阻塞，**不是代码编译失败，也不是测试通过**。
-4. 本会话容器有 Kotlin/JVM 1.9、Java 21、Python、Node，但无 repo checkout（私有仓库、容器网络 DNS 不可用），无 Flutter、ADB、Gradle/Android SDK；无法在这里执行仓库的 `python3 -m unittest ...`、`:app:testDebugUnitTest`、Flutter analyze/test 或 Debug APK。
+3. 额外将当前分支 `BrowserUserScriptRules` 的纯 Kotlin 策略片段复制到独立临时 JVM harness（`/tmp/omniflow_b08_rules_smoke.kt`，未提交、不是项目源码树），执行 `kotlinc /tmp/omniflow_b08_rules_smoke.kt -include-runtime -d /tmp/omniflow_b08_rules_smoke.jar && java -jar /tmp/omniflow_b08_rules_smoke.jar`：**16/16 PASS**，覆盖 GM grant 白名单/冲突/未知授权、HTTPS 运行、站点关闭、文档启动 origin 限制。初次仅该临时 harness 使用 `r.Entry` 非法类型引用导致编译失败；改为 `BrowserUserScriptRules.Entry` 后重新编译及运行通过（编译器另有 1 条原有冗余 Elvis 表达式警告）。**不等于 Android Host 源码/JUnit 编译或运行通过**。
+4. GitHub Actions 本轮实际运行：[run #40453659263](https://github.com/sunsimilarsun/OmniFlow/actions/runs/40453659263)，head 为 `26463b60…`，结论 failure。其 android job `122021895533` 的 `steps=[]`，profile job skipped；属于 Runner/环境在测试执行前的阻塞，**不是代码编译失败，也不是测试通过**。
+5. 本会话容器有 Kotlin/JVM 1.9、Java 21、Python、Node，但无 repo checkout（私有仓库、容器网络 DNS 不可用），无 Flutter、ADB、Gradle/Android SDK；无法在这里执行仓库的 `python3 -m unittest ...`、`:app:testDebugUnitTest`、Flutter analyze/test 或 Debug APK。
 
 ## 未验证与风险
 
