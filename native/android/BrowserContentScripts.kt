@@ -114,37 +114,84 @@ internal object BrowserUserScriptRules {
 
     data class Imported(
         val name: String,
+        val namespace: String,
         val version: String,
+        val description: String,
+        val author: String,
         val matches: List<String>,
         val excludes: List<String>,
         val runAt: String,
+        val grants: List<String>,
+        val noframes: Boolean,
+        val compatibilityIssues: List<String>,
         val source: String
     )
 
+    /**
+     * Parse only the metadata that OmniFlow can explain to the user. Metadata
+     * is descriptive, never a trust identity. Unsupported privileged features
+     * are reported explicitly and blocked by upsert/runtime checks.
+     */
     fun importSource(source: String): Imported {
         var inHeader = false
         var name = "新脚本"
+        var namespace = ""
         var version = "1.0"
+        var description = ""
+        var author = ""
         var runAt = "document-end"
+        var noframes = false
         val matches = mutableListOf<String>()
         val excludes = mutableListOf<String>()
+        val grants = mutableListOf<String>()
+        val issues = linkedSetOf<String>()
         for (line in source.lineSequence().take(150)) {
             val value = line.trim()
             if (value == "// ==UserScript==") { inHeader = true; continue }
             if (value == "// ==/UserScript==") break
             if (!inHeader) continue
-            val meta = Regex("""^//\s*@([\w-]+)\s+(.+)$""").matchEntire(value) ?: continue
-            val argument = meta.groupValues[2].trim()
-            when (meta.groupValues[1]) {
+            val meta = Regex("""^//\s*@([\w-]+)(?:\s+(.*))?$""").matchEntire(value) ?: continue
+            val key = meta.groupValues[1]
+            val argument = meta.groupValues.getOrElse(2) { "" }.trim()
+            when (key) {
                 "name" -> name = argument.take(80)
+                "namespace" -> namespace = argument.take(160)
                 "version" -> version = argument.take(32)
+                "description" -> description = argument.take(240)
+                "author" -> author = argument.take(120)
                 "match" -> matches.add(argument)
                 "exclude" -> excludes.add(argument)
                 "run-at" -> runAt = argument
+                "noframes" -> noframes = true
+                "grant" -> {
+                    grants.add(argument)
+                    if (!argument.equals("none", ignoreCase = true)) {
+                        issues.add("暂不支持 @grant " + argument.take(80))
+                    }
+                }
+                "include" -> issues.add("当前版本不支持 @include，请改用 @match")
+                "require" -> issues.add("暂不支持 @require 外部依赖")
+                "resource" -> issues.add("暂不支持 @resource 外部资源")
+                "connect" -> issues.add("暂不支持 @connect / 跨域 GM 请求")
             }
         }
-        return Imported(name, version, matches, excludes, runAt, source)
+        return Imported(
+            name = name,
+            namespace = namespace,
+            version = version,
+            description = description,
+            author = author,
+            matches = matches,
+            excludes = excludes,
+            runAt = runAt,
+            grants = grants,
+            noframes = noframes,
+            compatibilityIssues = issues.toList(),
+            source = source
+        )
     }
+
+    fun compatibilityIssues(source: String): List<String> = importSource(source).compatibilityIssues
 
     /** Always reject invalid patterns rather than widening them to all sites. */
     fun validate(entry: Entry): String? {
@@ -202,7 +249,7 @@ internal object BrowserUserScriptRules {
 
     fun applies(entry: Entry, url: String?, disabledHosts: Set<String>): Boolean {
         val host = hostOf(url) ?: return false
-        if (!entry.enabled || host in disabledHosts) return false
+        if (!entry.enabled || host in disabledHosts || compatibilityIssues(entry.source).isNotEmpty()) return false
         val candidate = url ?: return false
         return entry.matches.any { compile(it)?.matches(candidate) == true } &&
             entry.excludes.none { compile(it)?.matches(candidate) == true }
