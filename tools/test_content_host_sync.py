@@ -47,7 +47,7 @@ class ContentHostSyncTests(unittest.TestCase):
     def test_default_plan_has_zero_writes(self):
         before = self.snapshot()
         report = sync.synchronize(self.root)
-        self.assertEqual(report["source_count"], 5)
+        self.assertEqual(report["source_count"], len(sync.TEST_FILES) + 2)
         self.assertEqual(before, self.snapshot())
         self.assertFalse((self.root / "android/.omniflow").exists())
 

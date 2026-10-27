@@ -64,6 +64,7 @@ Copy-Item (Join-Path $project 'native/android/BrowserGestureController.kt') (Joi
 Copy-Item (Join-Path $project 'native/android/BrowserBookmarkStore.kt') (Join-Path $kotlin 'BrowserBookmarkStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeRouteDispatch.kt') (Join-Path $kotlin 'NativeRouteDispatch.kt') -Force
 Copy-Item (Join-Path $project 'native/android/RouterEntryActivity.kt') (Join-Path $kotlin 'RouterEntryActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/ContentShareActivity.kt') (Join-Path $kotlin 'ContentShareActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniHomeActivity.kt') (Join-Path $kotlin 'OmniHomeActivity.kt') -Force
 # Delete the retired delegate from older generated Android projects.
 Remove-Item (Join-Path $kotlin 'MailActions.kt') -Force -ErrorAction SilentlyContinue
@@ -465,6 +466,14 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
   & py -3 $todoHostScript $manifest
 } else { throw 'R3 Todo Host 需要既有 Python 3。' }
 if ($LASTEXITCODE -ne 0) { throw 'R3 Todo 通知 Manifest 配置失败。' }
+# Share target is additive; the original Router SEND entry stays untouched.
+$sharePatch = Join-Path $project 'scripts/patch_content_share_host.py'
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  & python $sharePatch $manifest
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+  & py -3 $sharePatch $manifest
+} else { throw '内容分享 Host 配置需要现有 Python 3。' }
+if ($LASTEXITCODE -ne 0) { throw '内容分享 Activity 的 Manifest 接线失败。' }
 # B05: one source mapping for both platforms; no Room runtime initialization.
 Sync-OmniContentSources -Apply
 # Same conservative Gradle patch on Windows and Bash; retain existing Kotlin/AGP versions.

@@ -42,13 +42,14 @@ class ContentClient {
 
   Future<ContentPage> list({int limit = 30, String? cursor, String? kind, String? tag,
       bool favoriteOnly = false, bool unreadOnly = false, bool inboxOnly = false,
-      bool archivedOnly = false, String? titleQuery}) async =>
+      bool archivedOnly = false, String? titleQuery, String? textQuery}) async =>
       ContentPage.fromWire(await _call('list', {
         'limit': limit, if (cursor != null) 'cursor': cursor,
         if (kind != null) 'kind': kind, if (tag != null) 'tag': tag,
         'favoriteOnly': favoriteOnly, 'unreadOnly': unreadOnly,
         'inboxOnly': inboxOnly, 'archivedOnly': archivedOnly,
         if (titleQuery != null) 'titleQuery': titleQuery,
+        if (textQuery != null) 'textQuery': textQuery,
       }));
 
   Future<ContentSearchPage> search({required String query, int limit = 30, String? cursor,

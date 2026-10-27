@@ -122,6 +122,7 @@ internal interface ContentDao {
               WHERE ct.item_id = c.item_id AND t.normalized_name = :tagName
           ))
           AND (:titlePattern IS NULL OR c.title LIKE :titlePattern ESCAPE '\')
+          AND (:textPattern IS NULL OR c.title LIKE :textPattern ESCAPE '\' OR c.body LIKE :textPattern ESCAPE '\')
           AND (:beforeTime IS NULL OR c.updated_at < :beforeTime OR
               (c.updated_at = :beforeTime AND c.local_id < :beforeId))
         ORDER BY c.updated_at DESC, c.local_id DESC LIMIT :take
@@ -129,7 +130,7 @@ internal interface ContentDao {
     fun page(
         kind: String?, favoriteOnly: Boolean, unreadOnly: Boolean,
         inboxOnly: Boolean, archivedOnly: Boolean, tagName: String?, titlePattern: String?,
-        beforeTime: Long?, beforeId: Long?, take: Int
+        beforeTime: Long?, beforeId: Long?, take: Int, textPattern: String? = null
     ): List<ContentSummaryRow>
 
     /** Only the 120 most recent visible notes are considered for phonetic title/tag

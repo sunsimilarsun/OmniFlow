@@ -57,6 +57,7 @@ internal class ContentBridge(
                 "protocolVersion" to VERSION, "schemaVersion" to ContentDatabase.SCHEMA_VERSION,
                 "database" to "room", "persistence" to "sqlite_file",
                 "searchScope" to "full_text",
+                "searchScopes" to listOf("full_text", "title_only", "title_body_substring"),
                 "methods" to listOf("get", "list", "create", "update", "setFlags", "setNoteArchived",
                     "delete", "linkSource", "relate", "receipt", "search")
             )))

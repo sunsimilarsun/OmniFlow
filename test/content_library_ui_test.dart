@@ -232,6 +232,49 @@ void main() {
     expect(find.textContaining('无法可靠地在当前正文中重新定位'), findsOneWidget);
   });
 
+  testWidgets('body-only hit opens real bridge detail, not a fake list body', (tester) async {
+    final queries = <Object?>[];
+    const id = '33333333-3333-3333-3333-333333333333';
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map;
+      if (call.method == 'list' || call.method == 'search') {
+        queries.add(args['query']);
+        return envelope(call, {
+          'items': args['query'] == '非对称韦达' ? [{
+            'itemId': id, 'title': '无关键字标题', 'kind': 'note',
+            'sourceLabel': '系统分享', 'bodyState': 'user_authored',
+            'bodyCoverage': 'full', 'revision': 1, 'updatedAt': 1,
+            'favorite': false, 'readAt': null,
+          }] : [],
+          'hasMore': false, 'nextCursor': null, 'snapshotStable': false,
+          'partial': false, 'indexStatus': 'ready',
+        });
+      }
+      if (call.method == 'get') {
+        expect(args['itemId'], id);
+        return envelope(call, {
+          'itemId': id, 'revision': 1, 'kind': 'note',
+          'title': '无关键字标题', 'body': '学习非对称韦达的笔记',
+          'bodyState': 'user_authored', 'bodyCoverage': 'full',
+          'favorite': false, 'readAt': null, 'tags': <String>[],
+        });
+      }
+      fail('unexpected content method: ' + call.method);
+    });
+    final client = ContentClient(channel: channel);
+    await tester.pumpWidget(MaterialApp(home: ContentLibraryPage(client: client)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '非对称韦达');
+    await tester.tap(find.byTooltip('搜索'));
+    await tester.pumpAndSettle();
+    expect(queries, contains('非对称韦达'));
+    expect(find.text('无关键字标题'), findsOneWidget);
+    await tester.tap(find.text('无关键字标题'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('学习非对称韦达的笔记'), findsOneWidget);
+    client.dispose();
+  });
+
   testWidgets('revision conflicts preserve the edited title and body', (tester) async {
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'update') {

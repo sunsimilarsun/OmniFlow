@@ -32,6 +32,7 @@ cp "$root/native/android/BrowserGestureController.kt" "$kotlin_dir/BrowserGestur
 cp "$root/native/android/BrowserBookmarkStore.kt" "$kotlin_dir/BrowserBookmarkStore.kt"
 cp "$root/native/android/NativeRouteDispatch.kt" "$kotlin_dir/NativeRouteDispatch.kt"
 cp "$root/native/android/RouterEntryActivity.kt" "$kotlin_dir/RouterEntryActivity.kt"
+cp "$root/native/android/ContentShareActivity.kt" "$kotlin_dir/ContentShareActivity.kt"
 cp "$root/native/android/OmniHomeActivity.kt" "$kotlin_dir/OmniHomeActivity.kt"
 # Older build directories may still contain the removed external mail delegate.
 rm -f "$kotlin_dir/MailActions.kt"
@@ -197,6 +198,7 @@ python3 "$root/scripts/patch_home_host.py" "$main_dir/AndroidManifest.xml" --app
 python3 "$root/scripts/patch_player_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
 python3 "$root/scripts/patch_action_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
 python3 "$root/scripts/patch_todo_host.py" "$root/android/app/src/main/AndroidManifest.xml"
+python3 "$root/scripts/patch_content_share_host.py" "$main_dir/AndroidManifest.xml"
 # B05: recursive content sources/tests; no Room dependency or runtime initialization.
 python3 "$root/scripts/sync_content_sources.py" --project "$root" --apply
 # Apply version-locked Room/KAPT only after a generated Host exists.

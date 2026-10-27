@@ -452,6 +452,40 @@ internal class ContentRepositoryRoomTest {
         assertNull(repo.execute("get", mapOf("itemId" to id))["archivedAt"])
     }
 
+    @Test fun sharedTextIsDurableAndBodyQueryOnlyProjectsSummary() {
+        val candidate = ContentSharePayload.parse("课堂素材\n圆锥曲线非对称韦达")
+        val saved = repo.execute("create", mapOf("content" to candidate.content),
+            "key-search-00001")
+        val id = requestId(saved)
+        val titleOnly = repo.execute("list", mapOf("titleQuery" to "非对称韦达"))
+        assertTrue((titleOnly["items"] as List<*>).isEmpty())
+        database.close()
+        database = ContentDatabase.open(context, filename)
+        repo = ContentRepository(database)
+        val page = repo.execute("list", mapOf("textQuery" to "非对称韦达", "limit" to 10))
+        val hits = page["items"] as List<*>
+        assertEquals("title_body_substring", page["searchScope"])
+        assertEquals(1, hits.size)
+        assertEquals(id, (hits.single() as Map<*, *>)["itemId"])
+        assertFalse((hits.single() as Map<*, *>).containsKey("body"))
+        assertEquals("课堂素材\n圆锥曲线非对称韦达",
+            repo.execute("get", mapOf("itemId" to id))["body"])
+        repo.execute("delete", mapOf("itemId" to id, "expectedRevision" to 1L),
+            "key-search-00002")
+        assertTrue((repo.execute("list", mapOf("textQuery" to "非对称韦达"))["items"]
+            as List<*>).isEmpty())
+    }
+
+    @Test fun substringQueryTreatsSqlWildcardsAsLiteralText() {
+        val a = ContentSharePayload.parse("进度100%可用")
+        val b = ContentSharePayload.parse("进度100X可用")
+        val first = repo.execute("create", mapOf("content" to a.content), "key-like-00001")
+        repo.execute("create", mapOf("content" to b.content), "key-like-00002")
+        val hits = repo.execute("list", mapOf("textQuery" to "100%"))["items"] as List<*>
+        assertEquals(listOf(first["itemId"]), hits.map { (it as Map<*, *>)["itemId"] })
+        error("INVALID_INPUT") { repo.execute("list", mapOf("textQuery" to "bad\nquery")) }
+    }
+
     @Test fun incompatibleUnknownSchemaDoesNotDeleteUserDatabase() {
         database.close()
         context.deleteDatabase(filename)
