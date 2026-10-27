@@ -59,3 +59,12 @@
 修正任何实际 Dart 编译、Widget fixture 或生命周期问题并提交（保留失败日志）；随后 `flutter analyze --no-fatal-infos`，再检查 CI runner 及 Android build。只有这些验证成功后，才继续串行 B08 浏览器显式选区的真实入口接线并进行 Android 设备验收。
 
 本次交接文档最终提交 SHA 在 Draft PR 与对话回复中记录，本文件不自引用。
+
+
+## 新发现的同范围并行开发与第二次 CI
+
+- Draft PR [#75](https://github.com/sunsimilarsun/OmniFlow/pull/75)（B05 Inbox）也修改 `lib/src/content/content_library_page.dart`：筛选器、列表摘要、详情待整理标记和 `_flag` 参数。
+- Draft PR [#78](https://github.com/sunsimilarsun/OmniFlow/pull/78)（B07 Trace Privacy）也修改该文件：详情构造器、`_mutate`、删除流程及关联 AI 数据清理。
+- B09 R2 与两者**确有文件级重叠**；各 PR 从共同 `main` 独立起步，不能把任一版本整文件覆盖其他版本。总控应保留 #75/#78 的各自功能并逐处整合 B09 `_load` 代际守卫、`_actOnContent` 与详情快捷按钮，然后运行 B05/B07/B09 联合回归测试。
+- Draft PR #72（B08）本轮核对的变更文件不与 B09 R2 五个文件重合，仍需等待浏览器入口所有者后续串行接线。
+- 本交接文档提交对应的另一轮 GitHub Actions [#40454603957](https://github.com/sunsimilarsun/OmniFlow/actions/runs/40454603957) 为 `failure`；`android` job `steps=[]`、`profile` skipped：依然是步骤执行前阻塞，不是 Dart/Android 实际编译结果。
