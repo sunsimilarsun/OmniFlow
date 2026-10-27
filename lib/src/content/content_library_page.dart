@@ -11,6 +11,7 @@ import '../excerpts/excerpts_page.dart';
 import '../security/ai_credential_adapter.dart';
 import 'content_client.dart';
 import 'content_editor_page.dart';
+import 'documents_workspace_page.dart';
 import 'markdown_preview_page.dart';
 import 'content_write.dart';
 
@@ -153,6 +154,12 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
     _ => '读取失败（${error.runtimeType}）',
   };
 
+  Future<void> _showDocuments() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => DocumentsWorkspacePage(client: _client)));
+    if (mounted) _refresh();
+  }
+
   Future<void> _create() async {
     final result = await Navigator.of(context).push<ContentMutation>(
       MaterialPageRoute(builder: (_) => ContentEditorPage(client: _client)),
@@ -198,6 +205,8 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
               onPressed: _refresh),
           IconButton(tooltip: '我的摘录', icon: const Icon(Icons.bookmarks_outlined),
               onPressed: _showExcerpts),
+          IconButton(tooltip: '用户文件', icon: const Icon(Icons.folder_open_outlined),
+              onPressed: _showDocuments),
           IconButton(tooltip: '新建内容', icon: const Icon(Icons.add),
               onPressed: _create),
         ],

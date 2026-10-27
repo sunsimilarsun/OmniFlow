@@ -19,6 +19,8 @@ internal class ContentBridge(
     messenger: BinaryMessenger
 ) {
     private val channel = MethodChannel(messenger, CHANNEL)
+    // Attached only to explicit Flutter workspace; no Router/Home startup work.
+    private val documentsBridge = DocumentsWorkspaceBridge(context, messenger)
     private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor { action ->
         Thread(action, "omniflow-content-db").apply { isDaemon = true }
@@ -104,6 +106,7 @@ internal class ContentBridge(
     fun close() {
         closed = true
         channel.setMethodCallHandler(null)
+        documentsBridge.close()
         // In-flight writes may finish, with their receipts durable; do not interrupt them.
         executor.shutdown()
     }

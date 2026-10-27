@@ -200,5 +200,7 @@ python3 "$root/scripts/patch_todo_host.py" "$root/android/app/src/main/AndroidMa
 python3 "$root/scripts/sync_content_sources.py" --project "$root" --apply
 # Apply version-locked Room/KAPT only after a generated Host exists.
 python3 "$root/scripts/patch_content_room_host.py" "$root/android" --apply
+# R3 SAF user-selected Documents tree; non-exported permission picker only.
+python3 "$root/scripts/patch_documents_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
 (cd "$root" && flutter pub get)
 echo 'OmniFlow P0：原生路由入口与按需 Flutter Host 已同步。'
