@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,7 +52,42 @@ class _MemoryTraceStore implements AiTraceRunStore {
   @override
   Future<AiTraceRun?> read(String runId) async => values[runId];
   @override
+  Future<List<AiTraceRun>> listForSource(String sourceItemId) async {
+    final runs = values.values.where((run) => run.sourceItemId == sourceItemId).toList();
+    runs.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return runs;
+  }
+  @override
   Future<void> delete(String runId) async => values.remove(runId);
+}
+
+class _PausedApi implements AiChatApi {
+  final emitted = Completer<void>();
+  final release = Completer<void>();
+  int calls = 0;
+
+  @override
+  Future<void> complete({
+    required AiModelSettings settings,
+    required String apiKey,
+    required List<AiPromptMessage> messages,
+    required AiCancelToken cancelToken,
+    required void Function(String delta) onDelta,
+  }) async {
+    calls++;
+    onDelta('部分结果');
+    emitted.complete();
+    await release.future;
+    cancelToken.throwIfCancelled();
+    onDelta('多余的后续文本');
+  }
+
+  @override
+  Future<void> testConnection({
+    required AiModelSettings settings,
+    required String apiKey,
+    required AiCancelToken cancelToken,
+  }) async {}
 }
 
 void main() {
@@ -131,7 +168,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('确认外发范围'), findsOneWidget);
     expect(find.textContaining('2–7 / 10'), findsOneWidget);
-    expect(find.text('cdefg'), findsOneWidget);
+    expect(find.textContaining('cdefg'), findsOneWidget);
+    expect(find.textContaining('请基于引用材料生成准确'), findsOneWidget);
     expect(find.textContaining('https://api.example.com'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('ai-trace-confirm-send')));
@@ -159,6 +197,16 @@ void main() {
     expect(find.text('当次输入快照（原文）'), findsOneWidget);
     expect(find.text('cdefg'), findsOneWidget);
     expect(find.textContaining('当前正文 hash 与当次输入一致'), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ai-trace-open-history')));
+    await tester.pumpAndSettle();
+    expect(find.text('本篇 AI 处理记录'), findsOneWidget);
+    expect(find.byKey(ValueKey('ai-trace-run-${run.runId}')), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey('ai-trace-run-${run.runId}')));
+    await tester.pumpAndSettle();
+    expect(find.text('cdefg'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     controller.dispose();
@@ -212,6 +260,130 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.calls, isEmpty);
     expect(find.textContaining('原文在确认后发生变化'), findsOneWidget);
+    controller.dispose();
+  });
+  testWidgets('title change after confirmation blocks sending even with same body hash',
+      (tester) async {
+    final api = _ImmediateApi();
+    final controller = AiChatController(historyStore: _MemoryHistory(), api: api);
+    await controller.load();
+    await controller.saveSettings(const AiModelSettings(), newApiKey: 'key');
+    final source = ContentEntry.fromWire({
+      'itemId': '44444444-4444-4444-4444-444444444444',
+      'revision': 1, 'kind': 'note', 'title': '原始标题', 'body': '正文不变',
+      'bodyHash': 'same-hash', 'bodyState': 'user_authored',
+      'bodyCoverage': 'full', 'tags': <String>[],
+    });
+    var reads = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      reads++;
+      expect(call.method, 'get');
+      return envelope(call, {
+        ...source.fields,
+        'title': reads == 1 ? '原始标题' : '新版标题',
+        'revision': reads == 1 ? 1 : 2,
+      });
+    });
+    await tester.pumpWidget(MaterialApp(home: AiContentProcessPage(
+      source: source, contentClient: ContentClient(channel: channel),
+      controller: controller, runStore: _MemoryTraceStore(),
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ai-trace-preview')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ai-trace-confirm-send')));
+    await tester.pumpAndSettle();
+    expect(api.calls, isEmpty);
+    expect(find.textContaining('原文在确认后发生变化'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+  });
+
+  testWidgets('preview lock prevents overlapping requests while source read is pending',
+      (tester) async {
+    final api = _ImmediateApi();
+    final controller = AiChatController(historyStore: _MemoryHistory(), api: api);
+    await controller.load();
+    await controller.saveSettings(const AiModelSettings(), newApiKey: 'key');
+    final source = ContentEntry.fromWire({
+      'itemId': '55555555-5555-5555-5555-555555555555',
+      'revision': 1, 'kind': 'note', 'title': '并发测试', 'body': 'abcdef',
+      'bodyHash': 'same', 'bodyState': 'user_authored',
+      'bodyCoverage': 'full', 'tags': <String>[],
+    });
+    final gate = Completer<void>();
+    var calls = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls++;
+      expect(call.method, 'get');
+      if (calls == 1) await gate.future;
+      return envelope(call, {...source.fields});
+    });
+    await tester.pumpWidget(MaterialApp(home: AiContentProcessPage(
+      source: source, contentClient: ContentClient(channel: channel),
+      controller: controller, runStore: _MemoryTraceStore(),
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ai-trace-preview')));
+    await tester.pump();
+    expect(tester.widget<FilledButton>(
+        find.byKey(const Key('ai-trace-preview'))).onPressed, isNull);
+    expect(calls, 1);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('确认外发范围'), findsOneWidget);
+    expect(calls, 1);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+  });
+
+  testWidgets('stopped stream retains partial result only when explicitly saved',
+      (tester) async {
+    final api = _PausedApi();
+    final controller = AiChatController(historyStore: _MemoryHistory(), api: api);
+    await controller.load();
+    await controller.saveSettings(const AiModelSettings(), newApiKey: 'key');
+    final source = ContentEntry.fromWire({
+      'itemId': '66666666-6666-6666-6666-666666666666',
+      'revision': 1, 'kind': 'note', 'title': '等待中断的正文', 'body': 'abcdef',
+      'bodyHash': 'same', 'bodyState': 'user_authored',
+      'bodyCoverage': 'full', 'tags': <String>[],
+    });
+    Map<String, Object?>? saved;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'get') return envelope(call, {...source.fields});
+      if (call.method == 'create') {
+        saved = Map<String, Object?>.from((call.arguments as Map)['content'] as Map);
+        return envelope(call, {'itemId':'77777777-7777-7777-7777-777777777777',
+          'revision':1, 'created':true});
+      }
+      fail('Unexpected method: ${call.method}');
+    });
+    final traceStore = _MemoryTraceStore();
+    await tester.pumpWidget(MaterialApp(home: AiContentProcessPage(
+      source: source, contentClient: ContentClient(channel: channel),
+      controller: controller, runStore: traceStore,
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ai-trace-preview')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('ai-trace-confirm-send')));
+    await tester.pump();
+    await api.emitted.future;
+    await tester.pump();
+    expect(find.byKey(const Key('ai-trace-stop')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ai-trace-stop')));
+    api.release.complete();
+    await tester.pumpAndSettle();
+    expect(traceStore.values.values.single.status, AiTraceRunStatus.interrupted);
+    expect(saved, isNull);
+    await tester.tap(find.byKey(const Key('ai-trace-save-artifact')));
+    await tester.pumpAndSettle();
+    expect(saved?['body'], '部分结果');
+    expect((saved?['tags'] as List).contains('ai-incomplete'), isTrue);
+    await tester.pumpWidget(const SizedBox());
     controller.dispose();
   });
 }
