@@ -7,6 +7,7 @@ import '../actions/action_context_adapter.dart';
 import '../pages/action_hub_page.dart';
 import '../pages/ai_content_process_page.dart';
 import '../ai/ai_trace_privacy.dart';
+import '../excerpts/excerpts_page.dart';
 import '../security/ai_credential_adapter.dart';
 import 'content_client.dart';
 import 'content_editor_page.dart';
@@ -161,6 +162,18 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
     _refresh();
   }
 
+  Future<void> _openExcerptSource(BuildContext from, String itemId,
+      Map<String, Object?>? anchor) async {
+    await Navigator.of(from).push<void>(MaterialPageRoute(builder: (_) =>
+        ContentDetailPage(itemId: itemId, client: _client, anchor: anchor)));
+  }
+
+  Future<void> _showExcerpts() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+        ContentExcerptsPage(client: _client, onOpenSource: _openExcerptSource)));
+    if (mounted) _refresh();
+  }
+
   Future<void> _open(String itemId, {Map<String, Object?>? anchor}) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(builder: (_) =>
@@ -182,6 +195,8 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
         actions: [
           IconButton(tooltip: '刷新', icon: const Icon(Icons.refresh),
               onPressed: _refresh),
+          IconButton(tooltip: '我的摘录', icon: const Icon(Icons.bookmarks_outlined),
+              onPressed: _showExcerpts),
           IconButton(tooltip: '新建内容', icon: const Icon(Icons.add),
               onPressed: _create),
         ],
@@ -527,6 +542,30 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
         AiTraceSnapshotPage(runId: runId, contentClient: widget.client)));
   }
 
+  Future<void> _captureExcerpt() async {
+    final entry = _entry;
+    if (entry == null || entry.body.isEmpty || _writing || _retryPending != null) return;
+    final mutation = await Navigator.of(context).push<ContentMutation>(
+      MaterialPageRoute(builder: (_) =>
+          ExcerptCapturePage(client: widget.client, sourceItemId: entry.itemId)),
+    );
+    if (!mounted || mutation == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(mutation.sourceDuplicate
+          ? '相同原文选区已有摘录；未覆盖原批注'
+          : '摘录与引用关系已写入内容库'),
+    ));
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+        ExcerptDetailPage(
+          itemId: mutation.itemId, client: widget.client,
+          onOpenSource: (from, itemId, anchor) async {
+            await Navigator.of(from).push<void>(MaterialPageRoute(builder: (_) =>
+                ContentDetailPage(
+                  itemId: itemId, client: widget.client, anchor: anchor)));
+          },
+        )));
+  }
+
   Future<void> _edit() async {
     final entry = _entry;
     if (entry == null || _writing || _retryPending != null) return;
@@ -591,6 +630,9 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
         entry.body.substring(start, end) == quote) {
       offset = start;
     } else {
+      // Durable B10 excerpts may never guess a new location after any source
+      // change. B05 transient search anchors retain legacy unique relocation.
+      if (anchor['requireExactHash'] == true) return null;
       // Old hash or invalid offsets: relocate only an unambiguous exact quote.
       // Never highlight a guessed occurrence when the quote is duplicated.
       final first = entry.body.indexOf(quote);
@@ -678,6 +720,16 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
                           label: const Text('用 AI 处理已保存正文'),
                         ),
                     ]),
+                    if (entry.body.isNotEmpty && entry.bodyState != 'link_only' &&
+                        entry.bodyState != 'unavailable')
+                      Align(alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          key: const Key('b10-excerpt-action'),
+                          onPressed: _writing || _retryPending != null
+                              ? null : _captureExcerpt,
+                          icon: const Icon(Icons.format_quote),
+                          label: const Text('摘录原文选区'),
+                        )),
                     const SizedBox(height: 8),
                     Wrap(spacing: 12, runSpacing: 8, children: [
                       FilterChip(
