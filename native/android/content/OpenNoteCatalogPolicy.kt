@@ -19,16 +19,19 @@ internal object OpenNoteCatalogPolicy {
         val snapshotDigest: String
     )
 
-    fun page(names: List<String>, cursor: String?, limit: Int): Page {
+    fun page(names: List<String>, cursor: String?, limit: Int,
+             primary: Boolean = false): Page {
         require(limit in 1..MAX_PAGE_SIZE && names.size <= MAX_DIRECTORY_ENTRIES) {
             "INVALID_PAGE_OR_DIRECTORY_SIZE"
         }
         // Treat malformed commit-like filenames as an inventory error.
         val known = mutableSetOf<String>()
         for (name in names) {
-            val id = OpenNoteCommitChain.noteIdFromFileName(name)
+            val id = if (primary) OpenNotePrimaryChain.noteIdFromMarker(name)
+                else OpenNoteCommitChain.noteIdFromFileName(name)
             if (id != null) known += id
-            else if (name.startsWith("note-") && name.contains("-commit-")) {
+            else if (name.startsWith("note-") &&
+                name.contains(if (primary) "-primary-" else "-commit-")) {
                 throw IllegalArgumentException("MALFORMED_COMMIT_MARKER")
             }
         }
