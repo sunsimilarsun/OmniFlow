@@ -55,6 +55,7 @@ class MediaPlayerActivity : Activity() {
     private lateinit var owner: PlaybackSessionClient
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var resumeExistingSession = false
+    private var coldProcessRestore = false
     private lateinit var panel: MediaPlayerPanel
     private lateinit var modes: PlayerModeController
     private lateinit var modeState: PlayerModeState
@@ -114,6 +115,10 @@ class MediaPlayerActivity : Activity() {
 
         @Suppress("DEPRECATION")
         val retained = lastNonConfigurationInstance as? Retained
+        // A saved Bundle after process death is history, not user authorization
+        // to resume network playback automatically.
+        coldProcessRestore = savedInstanceState != null &&
+            retained?.owner == null && MediaPlaybackRuntime.currentItem() == null
         controlToken = retained?.controlToken ?: UUID.randomUUID().toString()
         modeState = PlayerModeState(
             runCatching { PlayerDisplayMode.valueOf(source.getString(STATE_MODE).orEmpty()) }
@@ -177,11 +182,19 @@ class MediaPlayerActivity : Activity() {
                         notify(activityError)
                         finish()
                     } else {
+                        val live = client.selection
+                        val requestedOffline = source.getBoolean(EXTRA_USE_OFFLINE, false)
+                        val requestedStrict = source.getBoolean(EXTRA_CACHE_ONLY, false)
+                        // Activity recreation and re-opening the same already active item
+                        // must not prepare/re-request it a second time.
+                        val canReuse = live?.id == initial.id &&
+                            (!requestedOffline || client.requestedOffline) &&
+                            (!requestedStrict || client.strictOffline)
                         attachController(
                             client,
                             initial,
                             source,
-                            selectInitial = !resumeExistingSession,
+                            selectInitial = !resumeExistingSession && !canReuse,
                         )
                     }
                 }.onFailure {
@@ -225,7 +238,7 @@ class MediaPlayerActivity : Activity() {
                 source.getBoolean(EXTRA_CACHE_ONLY, false),
                 source.getLong(STATE_POSITION, 0L),
                 source.getFloat(STATE_SPEED, 1f),
-                source.getBoolean(STATE_WANTS, true),
+                if (coldProcessRestore) false else source.getBoolean(STATE_WANTS, true),
             )
         }
         loadPlaylist()
