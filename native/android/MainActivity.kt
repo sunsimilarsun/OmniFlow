@@ -64,6 +64,7 @@ class MainActivity : FlutterActivity() {
     private var contentBridge: ContentBridge? = null
     private var mediaWorkspaceClient: PlaybackSessionClient? = null
     private var mediaWorkspaceConnecting = false
+    private var mediaWorkspaceGeneration = 0L
     private val mediaWorkspaceWaiters =
         mutableListOf<(Result<PlaybackSessionClient>) -> Unit>()
 
@@ -365,7 +366,12 @@ class MainActivity : FlutterActivity() {
             return
         }
         mediaWorkspaceConnecting = true
+        val ticket = ++mediaWorkspaceGeneration
         PlaybackSessionClient.connect(applicationContext) { outcome ->
+            if (ticket != mediaWorkspaceGeneration) {
+                outcome.getOrNull()?.close()
+                return@connect
+            }
             mediaWorkspaceConnecting = false
             outcome.onSuccess { client ->
                 if (MediaPlaybackRuntime.currentWire() == null || isFinishing || isDestroyed) {
@@ -403,6 +409,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun releaseMediaWorkspaceClient() {
+        mediaWorkspaceGeneration += 1
         mediaWorkspaceWaiters.clear()
         mediaWorkspaceClient?.close()
         mediaWorkspaceClient = null
