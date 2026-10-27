@@ -142,6 +142,34 @@ void main() {
     await expectLater(pending, throwsA(isA<ContentClientDisposed>()));
   });
 
+  test('note archive is an explicit CAS write and archived list is note-only', () async {
+    final seen = <String, Map<String, Object?>>{};
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = Map<String, Object?>.from(call.arguments as Map);
+      seen[call.method] = args;
+      if (call.method == 'list') {
+        return echo(call, {'items': [], 'hasMore': false,
+          'nextCursor': null, 'snapshotStable': false});
+      }
+      if (call.method == 'setNoteArchived') {
+        return echo(call, {'itemId': 'id', 'revision': 9, 'changed': true});
+      }
+      fail('Unexpected method ${call.method}');
+    });
+    final client = ContentClient(channel: channel);
+    await client.list(kind: 'note', archivedOnly: true);
+    final result = await client.setNoteArchived(
+      itemId: 'id', expectedRevision: 8,
+      idempotencyKey: 'key-note-archive-0009', archived: true);
+    expect(result.revision, 9);
+    expect(seen['list']?['kind'], 'note');
+    expect(seen['list']?['archivedOnly'], true);
+    expect(seen['setNoteArchived']?['expectedRevision'], 8);
+    expect(seen['setNoteArchived']?['archived'], true);
+    expect(seen['setNoteArchived']?['idempotencyKey'], 'key-note-archive-0009');
+    expect(seen['setNoteArchived']?.containsKey('favorite'), false);
+  });
+
   test('native revision errors keep machine-readable code', () async {
     messenger.setMockMethodCallHandler(channel, (call) async =>
         throw PlatformException(code: 'REVISION_CONFLICT', message: '内容操作失败'));
