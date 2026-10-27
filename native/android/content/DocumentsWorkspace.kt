@@ -177,27 +177,107 @@ internal class DocumentsWorkspace(private val context: Context) {
         return receipt(name, digest, revision, false)
     }
 
+    /** Minimal, validated file identity; the JSON record is not a grant of authority. */
+    private fun migrationProjection(key: String, id: String): JSONObject? {
+        val raw = prefs.getString(key + id, null) ?: return null
+        val record = try { JSONObject(raw) }
+            catch (_: Exception) { throw DocumentsFailure("INVALID_PROJECTION") }
+        val rev = record.optLong("revision")
+        val hash = record.optString("sha256")
+        val name = record.optString("name")
+        if (!OpenNoteMigrationPolicy.verifyName(id, rev, hash, name) ||
+            record.optString("tree").isBlank() ||
+            record.optString("workspaceId").isBlank() ||
+            (key == "migration:" && record.optString("documentId").isBlank())) {
+            throw DocumentsFailure("INVALID_PROJECTION")
+        }
+        val bodyHash = record.optString("sourceBodyHash")
+        if (bodyHash.isNotBlank() && !Regex("[0-9a-f]{64}").matches(bodyHash)) {
+            throw DocumentsFailure("INVALID_PROJECTION")
+        }
+        return record
+    }
+
+    private fun migrationScope(record: JSONObject, scope: Scope) {
+        if (record.optString("tree") != scope.tree.toString() ||
+            record.optString("workspaceId") != scope.root.id) {
+            throw DocumentsFailure("MIGRATION_REQUIRED")
+        }
+    }
+
     /**
-     * Stage a portable Markdown migration candidate without replacing Room or
-     * modifying any previously exported user document.
-     *
-     * The filename includes the original revision and the rendered file hash;
-     * a repeated request checks bytes instead of overwriting. This is NOT a
-     * source-of-truth cutover. An explicit migration verifier must promote it.
+     * Prepare a durable intent before writing an immutable migration candidate.
+     * Retrying the same source reuses the file after SHA verification; other
+     * intents are rejected until the pending candidate has been reconciled.
+     * No version pointer is promoted, Room remains authoritative.
      */
     @Synchronized fun stageNoteMigration(
-        itemId: String, revision: Long, title: String, body: String
+        itemId: String, revision: Long, title: String, body: String,
+        expectedBodyHash: String? = null
     ): Map<String, Any?> {
         val id = ContentContract.uuid(itemId)
         ContentContract.requireUnicode(title)
         ContentContract.requireUnicode(body)
+        val sourceBodyHash = ContentContract.sha256(body)
+        if (expectedBodyHash != null && expectedBodyHash != sourceBodyHash) {
+            throw DocumentsFailure("SOURCE_BODY_CHANGED")
+        }
         val text = try { OpenNoteMarkdown.render(id, revision, title, body) }
             catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_INPUT") }
         val content = bytes(text)
         val hash = sha(content)
         val name = OpenNoteMarkdown.candidateName(id, revision, hash)
         val scope = access(true)
-        // Never overwrite another file, even one with the same name.
+
+        val previous = migrationProjection("migration:", id)
+        if (previous != null) {
+            migrationScope(previous, scope)
+            val verdict = try {
+                OpenNoteMigrationPolicy.decide(
+                    previous.optLong("revision"), previous.optString("sha256"), revision, hash)
+            } catch (_: IllegalArgumentException) {
+                throw DocumentsFailure("INVALID_PROJECTION")
+            }
+            when (verdict) {
+                OpenNoteMigrationPolicy.Decision.STALE_REVISION ->
+                    throw DocumentsFailure("STALE_REVISION")
+                OpenNoteMigrationPolicy.Decision.REVISION_CONFLICT ->
+                    throw DocumentsFailure("REVISION_PAYLOAD_CONFLICT")
+                else -> Unit
+            }
+            // Never replace a previous mapping if its backing bytes were edited
+            // or disappeared. The user must resolve that ambiguity explicitly.
+            val prev = children(scope.tree, scope.notes.id)
+                .singleOrNull { it.id == previous.optString("documentId") &&
+                    it.name == previous.optString("name") }
+                ?: throw DocumentsFailure("MIGRATION_BASE_MISSING")
+            if (sha(read(scope.tree, prev.id)) != previous.optString("sha256")) {
+                throw DocumentsFailure("MIGRATION_BASE_CONFLICT")
+            }
+        }
+        val pending = migrationProjection("migration_pending:", id)
+        if (pending != null) {
+            migrationScope(pending, scope)
+            if (pending.optString("name") != name ||
+                pending.optString("sha256") != hash ||
+                pending.optLong("revision") != revision ||
+                (pending.optString("sourceBodyHash").isNotEmpty() &&
+                    pending.optString("sourceBodyHash") != sourceBodyHash)) {
+                throw DocumentsFailure("MIGRATION_PENDING_RECOVERY")
+            }
+        } else {
+            // Commit the intent before creating the SAF document, so a crash
+            // between writing and mapping leaves recoverable state.
+            val prepared = JSONObject().put("tree", scope.tree.toString())
+                .put("workspaceId", scope.root.id)
+                .put("name", name).put("sha256", hash)
+                .put("revision", revision).put("sourceBodyHash", sourceBodyHash)
+                .put("state", "prepared")
+            if (!prefs.edit().putString("migration_pending:$id", prepared.toString()).commit()) {
+                throw DocumentsFailure("STATE_NOT_SAVED")
+            }
+        }
+
         val existing = child(scope.tree, scope.notes.id, name)
         val file = existing ?: createFile(scope.tree, scope.notes, name)
         if (existing == null) {
@@ -214,52 +294,81 @@ internal class DocumentsWorkspace(private val context: Context) {
                 throw DocumentsFailure("WRITE_UNCERTAIN")
             }
         }
+        // Do not adopt a same-name but different-content file after a crash.
         if (sha(read(scope.tree, file.id)) != hash) {
             throw DocumentsFailure(if (existing == null) "WRITE_UNCERTAIN" else "FILE_CONFLICT")
         }
         val record = JSONObject().put("tree", scope.tree.toString())
             .put("workspaceId", scope.root.id).put("documentId", file.id)
             .put("name", name).put("sha256", hash).put("revision", revision)
-            .put("state", "candidate_only")
-        if (!prefs.edit().putString("migration:$id", record.toString()).commit()) {
+            .put("sourceBodyHash", sourceBodyHash).put("state", "candidate_only")
+        if (!prefs.edit().putString("migration:$id", record.toString())
+                .remove("migration_pending:$id").commit()) {
             throw DocumentsFailure("STATE_NOT_SAVED")
         }
         return mapOf("state" to "candidate_only", "name" to name,
             "sha256" to hash, "revision" to revision,
-            "unchanged" to (existing != null))
+            "sourceBodyHash" to sourceBodyHash, "unchanged" to (existing != null))
     }
 
-    /** Reconcile a staged candidate after process death or an external edit.
-     * No promotion, overwrite, deletion, or Room mutation occurs here. */
-    @Synchronized fun inspectNoteMigration(itemId: String): Map<String, Any?> {
+    /**
+     * Read-only crash recovery inspection. 'verified' means that the candidate
+     * bytes match the staged hash, NOT that Room is up-to-date or was migrated.
+     */
+    @Synchronized fun inspectNoteMigration(
+        itemId: String, currentRevision: Long? = null, currentBodyHash: String? = null
+    ): Map<String, Any?> {
         val id = ContentContract.uuid(itemId)
-        val serialized = prefs.getString("migration:$id", null)
+        val pending = migrationProjection("migration_pending:", id)
+        val committed = migrationProjection("migration:", id)
+        val record = pending ?: committed
             ?: return mapOf("state" to "not_staged", "itemId" to id)
-        val record = try { JSONObject(serialized) }
-            catch (_: Exception) { throw DocumentsFailure("INVALID_PROJECTION") }
         val scope = access(false)
-        if (record.optString("tree") != scope.tree.toString() ||
-            record.optString("workspaceId") != scope.root.id) {
-            throw DocumentsFailure("MIGRATION_REQUIRED")
-        }
-        val expected = record.optString("sha256")
+        migrationScope(record, scope)
         val name = record.optString("name")
-        val version = record.optLong("revision")
-        if (!Regex("[0-9a-f]{64}").matches(expected) ||
-            version <= 0 || name != OpenNoteMarkdown.candidateName(id, version, expected)) {
-            throw DocumentsFailure("INVALID_PROJECTION")
+        val revision = record.optLong("revision")
+        val expected = record.optString("sha256")
+        val match = if (pending != null) {
+            child(scope.tree, scope.notes.id, name)
+        } else {
+            children(scope.tree, scope.notes.id)
+                .singleOrNull { it.id == record.optString("documentId") && it.name == name }
         }
-        val matches = children(scope.tree, scope.notes.id)
-            .filter { it.id == record.optString("documentId") }
-        if (matches.size != 1 || matches[0].name != name) {
-            return mapOf("state" to "missing", "itemId" to id,
-                "name" to name, "revision" to version)
+        val state = if (match == null) "missing" else {
+            val actual = sha(read(scope.tree, match.id))
+            if (actual == expected) "verified" else "conflict"
         }
-        val file = matches.single()
-        val observed = sha(read(scope.tree, file.id))
-        return mapOf("state" to if (observed == expected) "verified" else "conflict",
-            "itemId" to id, "name" to name, "revision" to version,
-            "expectedSha256" to expected, "actualSha256" to observed)
+        val sourceState = try {
+            OpenNoteMigrationPolicy.source(
+                revision, record.optString("sourceBodyHash").takeIf { it.isNotBlank() },
+                currentRevision, currentBodyHash
+            ).name.lowercase(Locale.ROOT)
+        } catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_INPUT") }
+        return mapOf("state" to (if (pending != null) "pending_$state" else state),
+            "sourceState" to sourceState, "itemId" to id, "name" to name,
+            "revision" to revision, "expectedSha256" to expected,
+            "pendingRecovery" to (pending != null))
+    }
+
+    /**
+     * List recognizable candidate filenames without assuming they are trusted.
+     * Older untracked files may be orphaned after a crash. No bytes or Room
+     * records are modified or imported by this method.
+     */
+    @Synchronized fun scanNoteMigrationCandidates(itemId: String): Map<String, Any?> {
+        val id = ContentContract.uuid(itemId)
+        val scope = access(false)
+        val tracked = listOfNotNull(
+            migrationProjection("migration:", id),
+            migrationProjection("migration_pending:", id)
+        ).onEach { migrationScope(it, scope) }
+            .map { it.optString("name") }.toSet()
+        val found = children(scope.tree, scope.notes.id)
+            .filter { OpenNoteMigrationPolicy.parseName(it.name)?.id == id }
+        val untracked = found.filter { it.name !in tracked }
+        return mapOf("state" to "scanned", "trackedCount" to found.size - untracked.size,
+            "untrackedCount" to untracked.size, "truncated" to (untracked.size > 32),
+            "untrackedNames" to untracked.take(32).map { it.name })
     }
 
     /** Non-destructive alternative to a collision or a format change. */
