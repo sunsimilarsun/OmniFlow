@@ -134,6 +134,45 @@ internal object HomeContractChecks {
             reject { HomeInfoSnapshotPolicy.fromWire(
                 listOf(infoWire(refreshMinutes = 1))) }
         }
+        case("home_card_add_upgrades_layout_without_replacing_widgets") {
+            val old = HomeLayoutPolicy.addWidget(base(), "p0", widget())
+            val next = HomeLayoutPolicy.addCard(old, "p0", HomeCard("focus-todo", HomeCardKind.TODAY_TODO))
+            check(next.schemaVersion == 3 && next.containsWidget(41))
+            check(next.pages[0].cards.single().kind == HomeCardKind.TODAY_TODO)
+        }
+        case("home_card_reorder_move_resize_remove") {
+            var s = HomeLayoutPolicy.addCard(base(), "p0", HomeCard("todo", HomeCardKind.TODAY_TODO))
+            s = HomeLayoutPolicy.addCard(s, "p0", HomeCard("reminder", HomeCardKind.NEXT_REMINDER))
+            s = HomeLayoutPolicy.moveCard(s, "reminder", "p0", -1)
+            check(s.pages[0].cards.first().id == "reminder")
+            s = HomeLayoutPolicy.moveCard(s, "reminder", "p1")
+            s = HomeLayoutPolicy.resizeCard(s, "reminder", 1, 192)
+            check(s.pages[1].cards.single().widthUnits == 1)
+            s = HomeLayoutPolicy.removeCard(s, "reminder")
+            check(s.pages[1].cards.isEmpty() && s.pages[0].cards.single().id == "todo")
+        }
+        case("home_card_duplicate_kind_refused") {
+            val s = HomeLayoutPolicy.addCard(base(), "p0", HomeCard("todo", HomeCardKind.TODAY_TODO))
+            reject("DUPLICATE_CARD") { HomeLayoutPolicy.addCard(s, "p1", HomeCard("todo2", HomeCardKind.TODAY_TODO)) }
+        }
+        case("home_card_bad_memo_target_refused") {
+            reject("BAD_CARD_TARGET") { HomeLayoutPolicy.addCard(base(), "p0",
+                HomeCard("memo", HomeCardKind.PINNED_MEMO, itemId = "../../bad")) }
+        }
+        case("home_card_memo_exact_uuid_preserved") {
+            val id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+            val s = HomeLayoutPolicy.addCard(base(), "p0",
+                HomeCard("memo", HomeCardKind.PINNED_MEMO, itemId = id))
+            check(s.pages[0].cards.single().itemId == id)
+        }
+        case("home_card_page_cannot_be_deleted_while_nonempty") {
+            val s = HomeLayoutPolicy.addCard(base(), "p1", HomeCard("todo", HomeCardKind.TODAY_TODO))
+            reject("PAGE_NOT_EMPTY") { HomeLayoutPolicy.removeLastPage(s) }
+        }
+        case("home_card_bad_height_rejected") {
+            val s = HomeLayoutPolicy.addCard(base(), "p0", HomeCard("todo", HomeCardKind.TODAY_TODO))
+            reject("BAD_CARD_SIZE") { HomeLayoutPolicy.resizeCard(s, "todo", 2, 40) }
+        }
         case("binding_allocates_only_planned") { check(HomeWidgetState.allocate(tx(),41).phase == HomeWidgetPhase.ALLOCATED);reject { HomeWidgetState.allocate(tx(HomeWidgetPhase.WAITING_BIND),42) } }
         case("binding_matching_result_accepted") { check(HomeWidgetState.accepts(tx(HomeWidgetPhase.WAITING_BIND),8000,41)) }
         case("binding_null_id_uses_journal") { check(HomeWidgetState.accepts(tx(HomeWidgetPhase.WAITING_CONFIGURE),8001,null)) }
