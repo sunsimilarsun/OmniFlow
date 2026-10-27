@@ -42,7 +42,6 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
     val player: ExoPlayer = ExoPlayer.Builder(app).build().apply {
         setHandleAudioBecomingNoisy(true)
         setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
-        setHandleAudioBecomingNoisy(true)
     }
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) { onChanged?.invoke() }
@@ -156,6 +155,27 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         if (closed) return
         wantsPlay = false
         syncTransport(); onChanged?.invoke()
+    }
+    fun stopSelection() {
+        if (closed) return
+        generation.next()
+        wantsPlay = false
+        preparing = false
+        failure = ""
+        cacheLabel = ""
+        prepareMessage = "播放会话已停止"
+        selection = null
+        requestedOffline = false
+        strictOffline = false
+        syncingTransport = true
+        try {
+            player.playWhenReady = false
+            player.stop()
+            player.clearMediaItems()
+        } finally {
+            syncingTransport = false
+        }
+        onChanged?.invoke()
     }
     fun seek(delta: Long) { PlaybackMath.seek(player.currentPosition, delta, player.duration, player.isCurrentMediaItemSeekable)?.let(player::seekTo) }
     fun seekFraction(value: Int) {
