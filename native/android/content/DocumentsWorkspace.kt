@@ -229,6 +229,39 @@ internal class DocumentsWorkspace(private val context: Context) {
             "unchanged" to (existing != null))
     }
 
+    /** Reconcile a staged candidate after process death or an external edit.
+     * No promotion, overwrite, deletion, or Room mutation occurs here. */
+    @Synchronized fun inspectNoteMigration(itemId: String): Map<String, Any?> {
+        val id = ContentContract.uuid(itemId)
+        val serialized = prefs.getString("migration:$id", null)
+            ?: return mapOf("state" to "not_staged", "itemId" to id)
+        val record = try { JSONObject(serialized) }
+            catch (_: Exception) { throw DocumentsFailure("INVALID_PROJECTION") }
+        val scope = access(false)
+        if (record.optString("tree") != scope.tree.toString() ||
+            record.optString("workspaceId") != scope.root.id) {
+            throw DocumentsFailure("MIGRATION_REQUIRED")
+        }
+        val expected = record.optString("sha256")
+        val name = record.optString("name")
+        val version = record.optLong("revision")
+        if (!Regex("[0-9a-f]{64}").matches(expected) ||
+            version <= 0 || name != OpenNoteMarkdown.candidateName(id, version, expected)) {
+            throw DocumentsFailure("INVALID_PROJECTION")
+        }
+        val matches = children(scope.tree, scope.notes.id)
+            .filter { it.id == record.optString("documentId") }
+        if (matches.size != 1 || matches[0].name != name) {
+            return mapOf("state" to "missing", "itemId" to id,
+                "name" to name, "revision" to version)
+        }
+        val file = matches.single()
+        val observed = sha(read(scope.tree, file.id))
+        return mapOf("state" to if (observed == expected) "verified" else "conflict",
+            "itemId" to id, "name" to name, "revision" to version,
+            "expectedSha256" to expected, "actualSha256" to observed)
+    }
+
     /** Non-destructive alternative to a collision or a format change. */
     @Synchronized fun publishCopy(
         itemId: String, format: String, body: String
