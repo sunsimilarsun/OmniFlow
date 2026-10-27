@@ -117,14 +117,14 @@ internal class TodoBridge(private val activity: MainActivity, messenger: BinaryM
                             resync()
                         }
                         "postpone" -> store.postpone(args).also {
-                            TodoReminders.reconcile(app, TodoStore.validId(args["id"]))
+                            dismiss(TodoStore.validId(args["id"]))
+                            rearm(TodoStore.validId(args["id"]))
                         }
                         "createList" -> store.createList(args)
-                        "deleteList" -> store.deleteList(args).also {
-                            TodoReminders.reconcileAll(app)
-                        }
+                        "deleteList" -> store.deleteList(args).also { resync() }
                         "snooze" -> store.snooze(args).also {
-                            TodoReminders.reconcile(app, TodoStore.validId(args["id"]))
+                            dismiss(TodoStore.validId(args["id"]))
+                            rearm(TodoStore.validId(args["id"]))
                         }
                         else -> throw TodoRejected("UNSUPPORTED_METHOD")
                     }
