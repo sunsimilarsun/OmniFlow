@@ -792,7 +792,8 @@ internal class DocumentsWorkspace(private val context: Context) {
         }
         // Re-scan verifies the new marker is the unique linked tip.
         val head = candidateHead(scope, id, children(scope.tree, scope.notes.id))
-        if (head?.sha256 != OpenNoteCommitChain.sha256(next)) {
+            ?: throw DocumentsFailure("COMMIT_CHANGED_DURING_WRITE")
+        if (head.sha256 != OpenNoteCommitChain.sha256(next)) {
             throw DocumentsFailure("COMMIT_CHANGED_DURING_WRITE")
         }
         if (!prefs.edit().remove(pendingKey).commit()) throw DocumentsFailure("STATE_NOT_SAVED")
