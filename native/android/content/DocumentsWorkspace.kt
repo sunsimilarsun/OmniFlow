@@ -36,8 +36,11 @@ internal class DocumentsWorkspace(private val context: Context) {
     @Synchronized fun status(): Map<String, Any?> {
         val count = prefs.all.keys.count { it.startsWith("note:") }
         val pending = prefs.all.keys.count { it.startsWith("pending:") }
+        val migration = prefs.all.keys.count { it.startsWith("migration:") }
+        val migrationPending = prefs.all.keys.count { it.startsWith("migration_pending:") }
         if (prefs.getString("treeUri", null) == null) {
-            return mapOf("state" to "unconfigured", "exportedCount" to count, "pendingCount" to pending)
+            return mapOf("state" to "unconfigured", "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
+                "migrationPending" to migrationPending)
         }
         return try {
             val scope = access(false)
@@ -46,13 +49,16 @@ internal class DocumentsWorkspace(private val context: Context) {
             } && scope.notes.flags and DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE != 0
             mapOf("state" to if (writable) "available" else "read_only",
                 "location" to (scope.root.name + "/Notes"),
-                "exportedCount" to count, "pendingCount" to pending)
+                "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
+                "migrationPending" to migrationPending)
         } catch (e: DocumentsFailure) {
             mapOf("state" to e.code.lowercase(Locale.ROOT),
-                "exportedCount" to count, "pendingCount" to pending)
+                "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
+                "migrationPending" to migrationPending)
         } catch (_: Exception) {
             mapOf("state" to "provider_unavailable",
-                "exportedCount" to count, "pendingCount" to pending)
+                "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
+                "migrationPending" to migrationPending)
         }
     }
 
@@ -65,7 +71,8 @@ internal class DocumentsWorkspace(private val context: Context) {
         }
         val previous = prefs.getString("treeUri", null)
         if (previous != null && previous != tree.toString() &&
-            prefs.all.keys.any { it.startsWith("note:") || it.startsWith("migration:") }) {
+            prefs.all.keys.any { it.startsWith("note:") ||
+                it.startsWith("migration:") || it.startsWith("migration_pending:") }) {
             throw DocumentsFailure("MIGRATION_REQUIRED")
         }
         try {
@@ -189,6 +196,10 @@ internal class DocumentsWorkspace(private val context: Context) {
             record.optString("tree").isBlank() ||
             record.optString("workspaceId").isBlank() ||
             (key == "migration:" && record.optString("documentId").isBlank())) {
+            throw DocumentsFailure("INVALID_PROJECTION")
+        }
+        val schema = record.optString("schema", "note.v1")
+        if (schema !in setOf("note.v1", "note.v2")) {
             throw DocumentsFailure("INVALID_PROJECTION")
         }
         val bodyHash = record.optString("sourceBodyHash")
