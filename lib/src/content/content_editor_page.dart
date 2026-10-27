@@ -211,7 +211,7 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
           if (!_isNote) ...[
             const SizedBox(height: 8),
             TextField(
-              controller: _url, enabled: !_locked && original == null,
+              controller: _url, enabled: !_locked && original == null && widget.source == null,
               keyboardType: TextInputType.url,
               decoration: const InputDecoration(labelText: '来源 URL',
                   border: OutlineInputBorder()),
