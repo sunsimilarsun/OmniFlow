@@ -17,6 +17,9 @@ main_dir="$root/android/app/src/main"
 kotlin_dir="$main_dir/kotlin/dev/omniflow/omniflow"
 mkdir -p "$kotlin_dir" "$main_dir/res/xml" "$main_dir/res/values"
 cp "$root/native/android/MainActivity.kt" "$kotlin_dir/MainActivity.kt"
+for task_source in TodoStore.kt TodoReminders.kt TodoBridge.kt; do
+  cp "$root/native/android/$task_source" "$kotlin_dir/$task_source"
+done
 cp "$root/native/android/ActionBridge.kt" "$kotlin_dir/ActionBridge.kt"
 cp "$root/native/android/ActionRequestPolicy.kt" "$kotlin_dir/ActionRequestPolicy.kt"
 cp "$root/native/android/WorkspaceContract.kt" "$kotlin_dir/WorkspaceContract.kt"
@@ -190,6 +193,7 @@ python3 "$root/scripts/retire_mail_host.py" "$root/android" --apply
 python3 "$root/scripts/patch_home_host.py" "$main_dir/AndroidManifest.xml" --apply
 python3 "$root/scripts/patch_player_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
 python3 "$root/scripts/patch_action_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
+python3 "$root/scripts/patch_todo_host.py" "$root/android/app/src/main/AndroidManifest.xml"
 # B05: recursive content sources/tests; no Room dependency or runtime initialization.
 python3 "$root/scripts/sync_content_sources.py" --project "$root" --apply
 # Apply version-locked Room/KAPT only after a generated Host exists.
