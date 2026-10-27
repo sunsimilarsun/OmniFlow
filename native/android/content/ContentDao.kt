@@ -79,6 +79,18 @@ internal interface ContentDao {
         readAt: Long?, favorite: Boolean, inboxPending: Boolean, now: Long
     ): Int
 
+    // Archived notes remain durable and reopenable; only active notes appear in the default library.
+    @Query("""
+        UPDATE content_item SET archived_at = :archivedAt, updated_at = :now,
+            revision = :nextRevision
+        WHERE item_id = :itemId AND kind = 'note'
+          AND revision = :expectedRevision AND deleted_at IS NULL
+    """)
+    fun changeNoteArchive(
+        itemId: String, expectedRevision: Long, nextRevision: Long,
+        archivedAt: Long?, now: Long
+    ): Int
+
     @Query("""
         UPDATE content_item SET updated_at = :now, revision = :nextRevision
         WHERE item_id = :itemId AND revision = :expectedRevision AND deleted_at IS NULL
@@ -98,7 +110,9 @@ internal interface ContentDao {
                body_coverage AS bodyCoverage, revision, updated_at AS updatedAt,
                read_at AS readAt, favorite, c.inbox_pending AS inboxPending
         FROM content_item AS c
-        WHERE c.deleted_at IS NULL AND c.archived_at IS NULL
+        WHERE c.deleted_at IS NULL
+          AND ((:archivedOnly = 0 AND c.archived_at IS NULL)
+            OR (:archivedOnly = 1 AND c.archived_at IS NOT NULL))
           AND (:kind IS NULL OR c.kind = :kind)
           AND (:favoriteOnly = 0 OR c.favorite = 1)
           AND (:inboxOnly = 0 OR c.inbox_pending = 1)
@@ -114,7 +128,7 @@ internal interface ContentDao {
     """)
     fun page(
         kind: String?, favoriteOnly: Boolean, unreadOnly: Boolean,
-        inboxOnly: Boolean, tagName: String?, titlePattern: String?,
+        inboxOnly: Boolean, archivedOnly: Boolean, tagName: String?, titlePattern: String?,
         beforeTime: Long?, beforeId: Long?, take: Int
     ): List<ContentSummaryRow>
 
