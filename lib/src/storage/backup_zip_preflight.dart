@@ -421,7 +421,37 @@ class BackupZipPreflight {
 
   static bool _portableExtension(String path) {
     return RegExp(
-      r'(?i)\.(json|md|markdown|txt|opml|html|ics|xml|m3u|user\.js)$',
+      r'\.(json|md|markdown|txt|opml|html|ics|xml|m3u|user\.js),
+    ).hasMatch(path);
+  }
+
+  static void _inspectPrivacy(Uint8List bytes) {
+    String value;
+    try {
+      value = utf8.decode(bytes, allowMalformed: false);
+    } on FormatException {
+      throw const FormatException('S03_NON_TEXT_PAYLOAD_UNSUPPORTED');
+    }
+    // Deliberately fail closed for suspected tokens even in freeform text.
+    // An owner's domain-level privacy audit is still required in B2.
+    if (RegExp(
+      r'(?:api[_-]?key|access[_-]?token|refresh[_-]?token|'
+      r'client[_-]?secret|credential[_-]?(?:ref|id)?|'
+      r'authorization|cookie|password|appwidget[_-]?id|'
+      r'downloadindex)\s*["' + "'" + r'=:]',
+      caseSensitive: false,
+    ).hasMatch(value) ||
+        RegExp(
+          r'(?:x-amz-signature|x-amz-credential|x-amz-security-token|'
+          r'x-goog-signature|[?&](?:token|sig|signature|expires|auth|key)=|'
+          r'\bbearer\s+[A-Za-z0-9._~+/=-]{8,})',
+          caseSensitive: false,
+        ).hasMatch(value)) {
+      throw const FormatException('S03_SENSITIVE_PAYLOAD');
+    }
+  }
+}
+,
     ).hasMatch(path);
   }
 
