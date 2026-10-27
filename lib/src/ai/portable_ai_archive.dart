@@ -220,6 +220,14 @@ class PortableAiArchive {
     );
   }
 
+  /// The import/backup entrypoint. Callers must supply current durable
+  /// tombstones and permission-revoked source identities before displaying or
+  /// activating restored conversations. A bare decode is format parsing only.
+  static PortableAiArchive decodeForRestore(
+    String input, {
+    required Set<String> revokedSourceKeys,
+  }) => decode(input).withoutRevokedSources(revokedSourceKeys);
+
   /// A revoked source invalidates the entire associated conversation, not
   /// merely its link: follow-up answers may contain copies of the source.
   PortableAiArchive withoutRevokedSources(Set<String> sourceKeys) {
