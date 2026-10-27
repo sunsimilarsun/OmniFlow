@@ -94,6 +94,67 @@ void main() {
     expect(calls, containsAllInOrder(['create', 'list', 'get', 'setFlags', 'delete']));
   });
 
+  testWidgets('inbox tab and organize flag are independent of favorite and read', (tester) async {
+    var pending = true;
+    var revision = 1;
+    final commands = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      commands.add(call.method);
+      final args = call.arguments as Map;
+      switch (call.method) {
+        case 'list':
+          return envelope(call, {
+            'items': args['inboxOnly'] == true && !pending ? <Object>[] : [{
+              'itemId': '77777777-7777-7777-7777-777777777777',
+              'title': '待整理网页', 'kind': 'web',
+              'bodyState': 'unavailable', 'bodyCoverage': 'none',
+              'sourceLabel': '外部分享', 'favorite': true, 'readAt': 111,
+              'revision': revision, 'updatedAt': 12, 'inboxPending': pending,
+            }],
+            'hasMore': false, 'nextCursor': null, 'snapshotStable': false,
+          });
+        case 'get':
+          return envelope(call, {
+            'itemId': '77777777-7777-7777-7777-777777777777',
+            'title': '待整理网页', 'kind': 'web', 'body': '',
+            'bodyState': 'unavailable', 'bodyCoverage': 'none',
+            'originUrl': 'https://example.org/article',
+            'sourceLabel': '外部分享', 'favorite': true, 'readAt': 111,
+            'revision': revision, 'inboxPending': pending, 'tags': <String>[],
+          });
+        case 'setFlags':
+          expect(args['inboxPending'], false);
+          expect(args.containsKey('read'), false);
+          expect(args.containsKey('favorite'), false);
+          pending = false;
+          revision++;
+          return envelope(call, {
+            'itemId': '77777777-7777-7777-7777-777777777777',
+            'revision': revision, 'changed': true,
+          });
+        default:
+          fail('Unexpected bridge call ${call.method}');
+      }
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: ContentLibraryPage(client: ContentClient(channel: channel))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('待整理').first);
+    await tester.pumpAndSettle();
+    expect(find.text('待整理网页'), findsOneWidget);
+    expect(find.textContaining('正文提取失败'), findsOneWidget);
+    await tester.tap(find.text('待整理网页'));
+    await tester.pumpAndSettle();
+    expect(find.text('正文提取失败，没有保存离线正文。'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('content-inbox-flag')));
+    await tester.pumpAndSettle();
+    expect(pending, false);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('没有符合条件的内容'), findsOneWidget);
+    expect(commands, containsAllInOrder(['list', 'get', 'setFlags', 'get', 'list']));
+  });
+
   testWidgets('index backfill is not shown as zero search results', (tester) async {
     var calls = 0;
     messenger.setMockMethodCallHandler(channel, (call) async {

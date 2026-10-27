@@ -261,6 +261,8 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
                 _saving ? '正在写入…' : '保存到内容库'),
           ),
           const SizedBox(height: 8),
+          if (original == null) const Text('保存成功后将进入待整理；整理状态独立于已读和收藏。',
+              textAlign: TextAlign.center),
           Text('取消或返回不会新建记录。成功提示仅以数据库回执为准。',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall),
