@@ -577,6 +577,17 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
     ));
   }
 
+  Future<void> _openHistory() async {
+    if (_running || _previewBusy || _savingArtifact) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => AiTraceHistoryPage(
+        sourceItemId: _source.itemId,
+        contentClient: widget.contentClient,
+        runStore: _runStore,
+      ),
+    ));
+  }
+
   Widget _rangeEditor(BuildContext context) {
     final tooLong = _source.body.length > _maxSnapshotChars;
     return Card(
@@ -695,6 +706,16 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
             Text(_source.title, style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 4),
             Text('来源类型：${_source.kind} · 保存范围：${_source.bodyCoverage}'),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                key: const Key('ai-trace-open-history'),
+                onPressed: _running || _previewBusy ? null : _openHistory,
+                icon: const Icon(Icons.history_outlined),
+                label: const Text('查看本篇处理记录'),
+              ),
+            ),
             const SizedBox(height: 14),
             if (!_controller.ready)
               Card(child: Padding(
@@ -799,6 +820,7 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
   String? _error;
   String? _currentBodyHash;
   bool _sourceMissing = false;
+  bool _sourceVerificationUnavailable = false;
   bool _loading = true;
 
   @override
@@ -809,7 +831,14 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
   }
 
   Future<void> _load() async {
-    setState(() { _loading = true; _error = null; });
+    setState(() {
+      _loading = true;
+      _error = null;
+      _run = null;
+      _currentBodyHash = null;
+      _sourceMissing = false;
+      _sourceVerificationUnavailable = false;
+    });
     try {
       final run = await _store.read(widget.runId);
       if (run == null) {
@@ -818,21 +847,26 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
       }
       String? hash;
       var missing = false;
+      var unknown = false;
       try {
         final current = await widget.contentClient.get(run.sourceItemId);
         hash = current.fields['bodyHash'] as String?;
+        unknown = hash == null || hash.isEmpty;
       } on PlatformException catch (error) {
         if (error.code == 'ITEM_NOT_FOUND' || error.code == 'ITEM_DELETED') {
           missing = true;
         } else {
-          rethrow;
+          unknown = true;
         }
+      } catch (_) {
+        unknown = true;
       }
       if (!mounted) return;
       setState(() {
         _run = run;
         _currentBodyHash = hash;
         _sourceMissing = missing;
+        _sourceVerificationUnavailable = unknown;
       });
     } catch (_) {
       if (mounted) setState(() => _error = '无法读取追溯记录或当前来源。');
@@ -873,7 +907,7 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
         actions: [
           IconButton(
             tooltip: '删除本次追溯记录',
-            onPressed: run == null ? null : _deleteTrace,
+            onPressed: run == null && _error == null ? null : _deleteTrace,
             icon: const Icon(Icons.delete_outline),
           ),
         ],
@@ -884,6 +918,11 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
               ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Text(_error ?? '追溯记录不可用'),
                   TextButton(onPressed: _load, child: const Text('重试')),
+                  if (_error != null)
+                    TextButton(
+                      onPressed: _deleteTrace,
+                      child: const Text('删除无法读取的本地快照'),
+                    ),
                 ]))
               : SafeArea(child: ListView(
                   padding: const EdgeInsets.all(18),
@@ -902,6 +941,11 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
                         icon: Icons.delete_outline,
                         text: '来源当前已删除或不可读取。下面仅显示当次实际发送的本地快照；'
                             '本切片尚未接到 B05 的彻底删除联动，需由统一删除策略继续收口。',
+                      )
+                    else if (_sourceVerificationUnavailable)
+                      const _TraceNotice(
+                        icon: Icons.help_outline,
+                        text: '当前无法核对来源正文；不能判断引用是否过期。以下快照只代表当次输入。',
                       )
                     else if (run.isStaleForBodyHash(_currentBodyHash))
                       const _TraceNotice(
@@ -935,6 +979,97 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
                 )),
     );
   }
+}
+
+/// On-demand source-scoped history. No cross-library startup enumeration.
+class AiTraceHistoryPage extends StatefulWidget {
+  const AiTraceHistoryPage({
+    super.key,
+    required this.sourceItemId,
+    required this.contentClient,
+    this.runStore,
+  });
+
+  final String sourceItemId;
+  final ContentClient contentClient;
+  final AiTraceRunStore? runStore;
+
+  @override
+  State<AiTraceHistoryPage> createState() => _AiTraceHistoryPageState();
+}
+
+class _AiTraceHistoryPageState extends State<AiTraceHistoryPage> {
+  late final AiTraceRunStore _store;
+  List<AiTraceRun> _runs = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _store = widget.runStore ?? PreferencesAiTraceRunStore();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    if (!mounted) return;
+    setState(() { _loading = true; _error = null; });
+    try {
+      final runs = await _store.listForSource(widget.sourceItemId);
+      if (!mounted) return;
+      setState(() => _runs = runs);
+    } catch (_) {
+      if (mounted) setState(() => _error = '读取处理记录失败，原有记录未清除。');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _open(AiTraceRun run) async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => AiTraceSnapshotPage(
+        runId: run.runId,
+        contentClient: widget.contentClient,
+        runStore: _store,
+      ),
+    ));
+    if (mounted) await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('本篇 AI 处理记录'),
+      actions: [
+        IconButton(onPressed: _loading ? null : _load,
+          icon: const Icon(Icons.refresh), tooltip: '刷新处理记录'),
+      ],
+    ),
+    body: _loading && _runs.isEmpty
+        ? const Center(child: CircularProgressIndicator())
+        : _error != null && _runs.isEmpty
+            ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(_error!),
+                TextButton(onPressed: _load, child: const Text('重试')),
+              ]))
+            : _runs.isEmpty
+                ? const Center(child: Text('本篇尚无 AI 处理记录'))
+                : ListView.builder(
+                    itemCount: _runs.length,
+                    itemBuilder: (context, index) {
+                      final run = _runs[index];
+                      return ListTile(
+                        key: ValueKey('ai-trace-run-${run.runId}'),
+                        title: Text('${run.templateId} · ${run.model}'),
+                        subtitle: Text('${run.createdAt.toLocal()} · '
+                            '${run.status.name}'
+                            '${run.artifactItemId == null ? '' : ' · 已另存'}'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _open(run),
+                      );
+                    },
+                  ),
+  );
 }
 
 class _TraceNotice extends StatelessWidget {
