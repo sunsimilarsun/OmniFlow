@@ -51,6 +51,7 @@ class _PortableNotesCatalogPageState extends State<PortableNotesCatalogPage> {
         'COMMIT_CANDIDATE_CHANGED' => 'Markdown 文件与登记的 SHA-256 不一致',
         'ATTESTATION_REQUIRED' => '版本缺少独立校验凭据，已停止展示',
         'ATTESTATION_CONFLICT' => '版本校验凭据损坏或被修改',
+        'DIRECTORY_TOO_LARGE' => '文件夹超过当前安全扫描上限，请先分批整理文件',
         _ => '读取失败：${error.code}',
       };
     }
@@ -66,11 +67,22 @@ class _PortableNotesCatalogPageState extends State<PortableNotesCatalogPage> {
         cursor: requestedCursor, limit: 10);
       if (!mounted || _disposed) return;
       if (raw['state'] != 'candidate_catalog_only' ||
+          raw['authority'] != 'none' ||
           raw['items'] is! List || raw['hasMore'] is! bool) {
         throw const FormatException('Invalid portable catalog response');
       }
       final rows = (raw['items'] as List)
           .map((row) => Map<String, Object?>.from(row as Map)).toList();
+      final seen = _items.map((row) => row['itemId']).toSet();
+      for (final row in rows) {
+        final id = row['itemId'];
+        if (id is! String || row['title'] is! String ||
+            row['revision'] is! int || row['generation'] is! int ||
+            row['authority'] != 'none' || seen.contains(id) && !reset ||
+            !seen.add(id)) {
+          throw const FormatException('Invalid or duplicate candidate row');
+        }
+      }
       final next = raw['nextCursor'];
       final hasMore = raw['hasMore'] == true;
       if (hasMore && (next is! String ||
@@ -99,14 +111,16 @@ class _PortableNotesCatalogPageState extends State<PortableNotesCatalogPage> {
     }
   }
 
-  Future<void> _open(String itemId) async {
+  Future<void> _open(String itemId, int expectedRevision) async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
       final item = await widget.documents.previewPortableNote(itemId);
       if (!mounted || _disposed) return;
       if (item['state'] != 'file_preview_unverified' ||
-          item['candidateHead'] != true || item['authority'] != 'none') {
+          item['candidateHead'] != true || item['attested'] != true ||
+          item['revision'] != expectedRevision ||
+          item['authority'] != 'none') {
         throw const FormatException('Uncommitted portable file');
       }
       final metadata = Map<String, Object?>.from(item['metadata'] as Map);
@@ -185,7 +199,8 @@ class _PortableNotesCatalogPageState extends State<PortableNotesCatalogPage> {
               '${item['archived'] == true ? '已归档' : '未归档'}'),
             onTap: _busy ? null : () {
               final id = item['itemId'];
-              if (id is String) _open(id);
+              final version = item['revision'];
+              if (id is String && version is int) _open(id, version);
             },
           ),
         if (_more) TextButton(
