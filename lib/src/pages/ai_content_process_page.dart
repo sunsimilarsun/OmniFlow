@@ -823,12 +823,15 @@ class AiTraceSnapshotPage extends StatefulWidget {
     required this.contentClient,
     this.runStore,
     this.checkpointStore,
+    this.resumeController,
   });
 
   final String runId;
   final ContentClient contentClient;
   final AiTraceRunStore? runStore;
   final OperationCheckpointStore? checkpointStore;
+  /// Optional injected controller for widget tests; no implicit send.
+  final AiChatController? resumeController;
 
   @override
   State<AiTraceSnapshotPage> createState() => _AiTraceSnapshotPageState();
@@ -928,6 +931,7 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
         builder: (_) => AiContentProcessPage(
           source: current,
           contentClient: widget.contentClient,
+          controller: widget.resumeController,
           runStore: CheckpointingAiTraceRunStore(
             delegate: _store, checkpoints: _checkpoints,
           ),
