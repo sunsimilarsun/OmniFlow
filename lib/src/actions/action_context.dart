@@ -107,6 +107,12 @@ class DeterministicContextActions {
         detail: '当前 Action Hub 尚未注册独立 URL 打开动作',
         enabled: false,
       ));
+      result.add(const ContextActionSuggestion(
+        id: 'extract_url',
+        label: '提取正文',
+        detail: '浏览器正文提取尚未接入本轮上下文动作',
+        enabled: false,
+      ));
     }
 
     if (text.isNotEmpty && text.length <= 10000) {
