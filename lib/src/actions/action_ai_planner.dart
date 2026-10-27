@@ -35,18 +35,22 @@ class ActionAiPlanner {
     if (instruction.trim().isEmpty || instruction.length > 4000) {
       throw const ActionInputException('AI 指令长度须在 1—4000 字之间');
     }
-    final data = await _history.load(); // Only settings is sent; history stays local.
-    final settings = data.settings;
-    final key = await _credentials.read(aiApiCredentialIdFor(settings));
-    if (key == null || key.isEmpty) {
-      throw const ActionInputException('尚未配置该模型来源的安全 API Key；确定性指令仍可使用');
-    }
+    // Own a cancellation token before any asynchronous storage read.
+    // Stopping during settings/key loading must also prevent network dispatch.
     final token = AiCancelToken();
     _token = token;
+    try {
+      final data = await _history.load(); // Only settings is sent; history stays local.
+      token.throwIfCancelled();
+      final settings = data.settings;
+      final key = await _credentials.read(aiApiCredentialIdFor(settings));
+      token.throwIfCancelled();
+      if (key == null || key.isEmpty) {
+        throw const ActionInputException('尚未配置该模型来源的安全 API Key；确定性指令仍可使用');
+      }
     final text = StringBuffer();
     var length = 0;
     final now = _clock().toLocal();
-    try {
       await _api.complete(
         settings: settings, apiKey: key, cancelToken: token,
         messages: [
@@ -77,6 +81,8 @@ class ActionAiPlanner {
       token.throwIfCancelled();
       return ActionRegistry.fromModelJson(text.toString());
     } finally {
+      // The same token guards async settings, credentials and transport.
+      // A cancelled older request must never clear a newer token.
       if (identical(_token, token)) _token = null;
     }
   }
