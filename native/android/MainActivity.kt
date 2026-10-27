@@ -326,7 +326,7 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
-    private fun listLaunchableApps(): List<Map<String, String>> {
+    internal fun listLaunchableApps(): List<Map<String, String>> {
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val matches = if (Build.VERSION.SDK_INT >= 33) {
             packageManager.queryIntentActivities(query, PackageManager.ResolveInfoFlags.of(0L))
