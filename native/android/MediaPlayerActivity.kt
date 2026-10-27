@@ -303,7 +303,8 @@ class MediaPlayerActivity : Activity() {
             "audio_more"->showSheet("音频选项","音频控制由系统媒体会话执行；离开页面后仍使用同一播放会话。",listOf(
                 "播放队列" to {showPlaylist()},
                 "音频来源与下载" to {showDownload()},
-                "播放速度" to {action("speed")}
+                "播放速度" to {action("speed")},
+                "停止播放会话" to {owner.stopSession(); finish()}
             ))
             "audio_timer"->showAudioTimer()
             "audio_repeat"->{owner.cycleRepeat();main.postDelayed({updateAudioQueueUi();showPlaylist()},100)}
@@ -399,7 +400,7 @@ class MediaPlayerActivity : Activity() {
             Download.STATE_COMPLETED->rows.add("使用现有缓存离线播放" to {select(item,true,true,owner.snapshot().positionMs)})
         }
         rows.add("打开下载管理" to {startActivity(Intent(this,MediaDownloadsActivity::class.java))})
-        rows.add("退出播放，保留下载任务" to {finish()})
+        rows.add((if(item.isAudio()) "关闭播放器页面，继续后台音频与下载" else "退出播放，保留下载任务") to {finish()})
         showSheet("下载当前资源","保存仅使用原任务身份；暂停播放和退出播放器不会主动暂停下载。",rows)
     }
     private fun confirmSave(item:MediaPlaylistStore.Item){
