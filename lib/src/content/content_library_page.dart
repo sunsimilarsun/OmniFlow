@@ -30,6 +30,8 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
   String? _error;
   bool _loading = false;
   bool _hasMore = true;
+  bool _partial = false;
+  String _indexStatus = 'ready';
   int _generation = 0;
 
   @override
@@ -60,6 +62,8 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
       _rows.clear();
       _cursor = null;
       _hasMore = true;
+      _partial = false;
+      _indexStatus = 'ready';
       _error = null;
       _loading = false;
     });
@@ -75,24 +79,46 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
     }
     setState(() { _loading = true; _error = null; });
     try {
-      final page = await _client.list(
-        limit: 30,
-        cursor: _cursor,
-        kind: _filter == 'note' ? 'note' : null,
-        tag: _filter == 'tag' ? _appliedTag : null,
-        favoriteOnly: _filter == 'favorite',
-        unreadOnly: _filter == 'unread',
-        titleQuery: _appliedSearch.isEmpty ? null : _appliedSearch,
-      );
-      if (!mounted || generation != _generation) return;
-      if (page.hasMore && (page.nextCursor == null || page.nextCursor == _cursor)) {
-        throw const ContentProtocolException();
+      if (_appliedSearch.isNotEmpty) {
+        final page = await _client.search(
+          query: _appliedSearch,
+          limit: 30,
+          cursor: _cursor,
+          kind: _filter == 'note' ? 'note' : null,
+          tag: _filter == 'tag' ? _appliedTag : null,
+          favoriteOnly: _filter == 'favorite',
+          unreadOnly: _filter == 'unread',
+        );
+        if (!mounted || generation != _generation) return;
+        if (page.hasMore && (page.nextCursor == null || page.nextCursor == _cursor)) {
+          throw const ContentProtocolException();
+        }
+        setState(() {
+          _rows.addAll(page.items);
+          _hasMore = page.hasMore;
+          _cursor = page.nextCursor;
+          _partial = page.partial;
+          _indexStatus = page.indexStatus;
+        });
+      } else {
+        final page = await _client.list(
+          limit: 30,
+          cursor: _cursor,
+          kind: _filter == 'note' ? 'note' : null,
+          tag: _filter == 'tag' ? _appliedTag : null,
+          favoriteOnly: _filter == 'favorite',
+          unreadOnly: _filter == 'unread',
+        );
+        if (!mounted || generation != _generation) return;
+        if (page.hasMore && (page.nextCursor == null || page.nextCursor == _cursor)) {
+          throw const ContentProtocolException();
+        }
+        setState(() {
+          _rows.addAll(page.items);
+          _hasMore = page.hasMore;
+          _cursor = page.nextCursor;
+        });
       }
-      setState(() {
-        _rows.addAll(page.items);
-        _hasMore = page.hasMore;
-        _cursor = page.nextCursor;
-      });
     } catch (error) {
       if (mounted && generation == _generation) {
         setState(() => _error = _errorLabel(error));
@@ -118,10 +144,10 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
     _refresh();
   }
 
-  Future<void> _open(String itemId) async {
+  Future<void> _open(String itemId, {Map<String, Object?>? anchor}) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(builder: (_) =>
-          ContentDetailPage(itemId: itemId, client: _client)),
+          ContentDetailPage(itemId: itemId, client: _client, anchor: anchor)),
     );
     if (mounted) _refresh();
   }
@@ -150,7 +176,7 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
           child: TextField(
             controller: _search, maxLength: 128,
             decoration: InputDecoration(
-              labelText: '仅搜索标题（全文检索尚未接入）',
+              labelText: '搜索标题、正文、标签和来源',
               prefixIcon: const Icon(Icons.search),
               border: const OutlineInputBorder(),
               suffixIcon: IconButton(tooltip: '搜索', icon: const Icon(Icons.arrow_forward),
@@ -190,6 +216,16 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
                     icon: const Icon(Icons.arrow_forward), tooltip: '应用'),
               ),
               onSubmitted: (_) => _refresh(),
+            ),
+          ),
+        if (_partial || _indexStatus != 'ready')
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Text(
+              _indexStatus != 'ready'
+                  ? '部分内容索引异常；正文仍保留，可稍后重试重建。'
+                  : '本页已达到候选复核预算，可继续加载后续结果。',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
         Expanded(child: _rows.isEmpty
@@ -234,14 +270,24 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
                         Icons.article_outlined),
                     title: Text(item['title'] as String? ?? '', maxLines: 2,
                         overflow: TextOverflow.ellipsis),
-                    subtitle: Text([
-                      (item['sourceLabel'] as String? ?? '').trim(),
-                      item['bodyState'] == 'link_only' ? '仅链接' :
-                          item['bodyCoverage'] == 'excerpt' ? '已保存摘录' : '已保存正文',
-                      if (unread) '未读',
-                    ].where((part) => part.isNotEmpty).join(' · ')),
+                    subtitle: Text(
+                      (item['snippet'] as String?)?.trim().isNotEmpty == true
+                          ? item['snippet'] as String
+                          : [
+                              (item['sourceLabel'] as String? ?? '').trim(),
+                              item['bodyState'] == 'link_only' ? '仅链接' :
+                                  item['bodyCoverage'] == 'excerpt' ? '已保存摘录' : '已保存正文',
+                              if (unread) '未读',
+                            ].where((part) => part.isNotEmpty).join(' · '),
+                      maxLines: 3, overflow: TextOverflow.ellipsis,
+                    ),
                     trailing: favorite ? const Icon(Icons.star, size: 19) : null,
-                    onTap: id == null ? null : () => _open(id),
+                    onTap: id == null ? null : () => _open(
+                      id,
+                      anchor: item['anchor'] is Map
+                          ? Map<String, Object?>.from(item['anchor'] as Map)
+                          : null,
+                    ),
                   );
                 },
               )),
@@ -251,9 +297,10 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
 }
 
 class ContentDetailPage extends StatefulWidget {
-  const ContentDetailPage({super.key, required this.itemId, required this.client});
+  const ContentDetailPage({super.key, required this.itemId, required this.client, this.anchor});
   final String itemId;
   final ContentClient client;
+  final Map<String, Object?>? anchor;
   @override
   State<ContentDetailPage> createState() => _ContentDetailPageState();
 }
@@ -434,6 +481,16 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
                         TextButton(onPressed: _load, child: const Text('重新加载')),
                     ],
                     const Divider(height: 30),
+                    if (widget.anchor case final Map<String, Object?> anchor)
+                      if (anchor['bodyHash'] == entry.fields['bodyHash'] &&
+                          anchor['quote'] is String) ...[
+                        Text('命中位置', style: Theme.of(context).textTheme.titleMedium),
+                        const SizedBox(height: 6),
+                        SelectableText(
+                          "${anchor['before'] ?? ''}${anchor['quote']}${anchor['after'] ?? ''}",
+                        ),
+                        const Divider(height: 30),
+                      ],
                     if (entry.bodyState == 'link_only')
                       const Text('仅保存了链接，没有离线正文。')
                     else
