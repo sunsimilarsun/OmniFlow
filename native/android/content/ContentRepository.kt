@@ -336,8 +336,16 @@ internal class ContentRepository(private val database: ContentDatabase) {
         if (keyword != null && (keyword.length > 128 || keyword.any { it.isISOControl() })) bad()
         val pattern = keyword?.replace("\\", "\\\\")?.replace("%", "\\%")?.replace("_", "\\_")
             ?.let { "%" + it + "%" }
+        // Bounded result pages; this is SQLite LIKE, NOT an FTS index.
+        val textQuery = optionalString(args, "textQuery")?.trim()?.takeIf { it.isNotEmpty() }
+        if (textQuery != null) {
+            ContentContract.requireUnicode(textQuery)
+            if (textQuery.length > 128 || textQuery.any { it.isISOControl() }) bad()
+        }
+        val textPattern = textQuery?.replace("\\", "\\\\")?.replace("%", "\\%")?.replace("_", "\\_")
+            ?.let { "%" + it + "%" }
         val position = decodeCursor(optionalString(args, "cursor"))
-        val rows = dao.page(kind, favorite, unread, tagName, pattern,
+        val rows = dao.page(kind, favorite, unread, tagName, pattern, textPattern,
             position?.first, position?.second, limit + 1)
         val data = rows.take(limit)
         val hasMore = rows.size > limit
@@ -352,7 +360,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
             "nextCursor" to (if (hasMore && data.isNotEmpty())
                 cursor(data.last().updatedAt, data.last().localId) else null),
             "snapshotStable" to false,
-            "searchScope" to "title_only"
+            "searchScope" to (if (textPattern == null) "title_only" else "title_body_substring")
         )
     }
 
