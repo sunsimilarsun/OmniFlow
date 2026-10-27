@@ -52,11 +52,11 @@ internal class ContentBridge(
         }
         if (call.method == "capabilities") {
             result.success(envelope(requestId, mapOf(
-                "protocolVersion" to VERSION, "schemaVersion" to 1,
+                "protocolVersion" to VERSION, "schemaVersion" to ContentDatabase.SCHEMA_VERSION,
                 "database" to "room", "persistence" to "sqlite_file",
-                "searchScope" to "title_only",
+                "searchScope" to "full_text",
                 "methods" to listOf("get", "list", "create", "update", "setFlags",
-                    "delete", "linkSource", "relate", "receipt")
+                    "delete", "linkSource", "relate", "receipt", "search")
             )))
             return // Does not open the database or create a worker thread.
         }
@@ -116,7 +116,7 @@ internal class ContentBridge(
         const val CHANNEL = "dev.omniflow/content.v1"
         private val METHODS = setOf(
             "get", "list", "create", "update", "setFlags",
-            "delete", "linkSource", "relate", "receipt"
+            "delete", "linkSource", "relate", "receipt", "search"
         )
     }
 }
