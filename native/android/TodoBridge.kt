@@ -22,6 +22,12 @@ internal class TodoBridge(private val activity: MainActivity, messenger: BinaryM
     @Volatile private var closed = false
 
     init { channel.setMethodCallHandler(::handle) }
+    // Scheduling is secondary to the committed task mutation. A scheduler error
+    // must never turn a successful SQLite write into a false save failure.
+    private fun rearm(id: String) { runCatching { TodoReminders.reconcile(app, id) } }
+    private fun resync() { runCatching { TodoReminders.reconcileAll(app) } }
+    private fun dismiss(id: String) { runCatching { TodoReminders.dismiss(app, id) } }
+    private fun cancel(id: String) { runCatching { TodoReminders.cancel(app, id) } }
     private fun input(call: MethodCall): Map<String, Any?> {
         val raw = call.arguments as? Map<*, *> ?: throw TodoRejected("INVALID_ARGUMENTS")
         if (raw.keys.any { it !is String }) throw TodoRejected("INVALID_ARGUMENTS")
@@ -68,7 +74,7 @@ internal class TodoBridge(private val activity: MainActivity, messenger: BinaryM
                     val data: Any? = when (call.method) {
                         "status" -> {
                             // Permission may have changed while settings were open.
-                            TodoReminders.reconcileAll(app)
+                            resync()
                             TodoReminders.status(app)
                         }
                         "setReminders" -> {
@@ -86,25 +92,29 @@ internal class TodoBridge(private val activity: MainActivity, messenger: BinaryM
                         "get" -> store.getItem(TodoStore.validId(args["id"]))
                         "lists" -> store.lists()
                         "create" -> store.create(args).also {
-                            TodoReminders.reconcile(app, TodoStore.validId(args["id"]))
+                            rearm(TodoStore.validId(args["id"]))
                         }
                         "edit" -> store.edit(args).also {
-                            TodoReminders.reconcile(app, TodoStore.validId(args["id"]))
+                            dismiss(TodoStore.validId(args["id"]))
+                            rearm(TodoStore.validId(args["id"]))
                         }
                         "complete" -> store.complete(args).also { updated ->
-                            TodoReminders.reconcile(app, TodoStore.validId(args["id"]))
-                            (updated["nextId"] as? String)?.let { TodoReminders.reconcile(app, it) }
+                            dismiss(TodoStore.validId(args["id"]))
+                            rearm(TodoStore.validId(args["id"]))
+                            (updated["nextId"] as? String)?.let { rearm(it) }
                         }
                         "delete" -> store.delete(args).also {
                             // Children orphaning changes their revision. Re-arm all pending.
-                            TodoReminders.cancel(app, TodoStore.validId(args["id"]))
-                            TodoReminders.reconcileAll(app)
+                            cancel(TodoStore.validId(args["id"]))
+                            dismiss(TodoStore.validId(args["id"]))
+                            resync()
                         }
                         "batch" -> store.batch(args).also { output ->
                             (output["affectedIds"] as? List<*>)?.forEach {
-                                TodoReminders.cancel(app, it as String)
+                                cancel(it as String)
+                                dismiss(it)
                             }
-                            TodoReminders.reconcileAll(app)
+                            resync()
                         }
                         "postpone" -> store.postpone(args).also {
                             TodoReminders.reconcile(app, TodoStore.validId(args["id"]))
