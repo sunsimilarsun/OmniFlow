@@ -520,6 +520,95 @@ internal class DocumentsWorkspace(private val context: Context) {
         )
     }
 
+    /**
+     * Durable, user-readable portable proof that a specific note.v2 candidate
+     * matches the current B05 record at the moment of checking.
+     *
+     * This is append-only and independent of private SharedPreferences after
+     * writing. It is NOT an active-head pointer or a cutover: Room remains the
+     * sole writer and may change immediately afterwards.
+     */
+    @Synchronized fun attestNoteCandidate(
+        itemId: String, currentRevision: Long, currentBodyHash: String
+    ): Map<String, Any?> {
+        val id = ContentContract.uuid(itemId)
+        if (migrationProjection("migration_pending:", id) != null) {
+            throw DocumentsFailure("MIGRATION_PENDING_RECOVERY")
+        }
+        val record = migrationProjection("migration:", id)
+            ?: throw DocumentsFailure("MIGRATION_NOT_STAGED")
+        if (record.optString("schema", "note.v1") != "note.v2") {
+            throw DocumentsFailure("PORTABLE_SCHEMA_INCOMPLETE")
+        }
+        val source = try {
+            OpenNoteMigrationPolicy.source(record.optLong("revision"),
+                record.optString("sourceBodyHash").takeIf { it.isNotBlank() },
+                currentRevision, currentBodyHash)
+        } catch (_: IllegalArgumentException) {
+            throw DocumentsFailure("INVALID_INPUT")
+        }
+        if (source != OpenNoteMigrationPolicy.SourceCheck.CURRENT) {
+            throw DocumentsFailure("MIGRATION_SOURCE_STALE")
+        }
+        val scope = access(true)
+        migrationScope(record, scope)
+        val notes = children(scope.tree, scope.notes.id)
+        val sourceFile = notes.singleOrNull {
+            it.id == record.optString("documentId") &&
+                it.name == record.optString("name")
+        } ?: throw DocumentsFailure("MIGRATION_BASE_MISSING")
+        val raw = read(scope.tree, sourceFile.id, maxPortableBytes)
+        val digest = sha(raw)
+        if (digest != record.optString("sha256")) {
+            throw DocumentsFailure("MIGRATION_BASE_CONFLICT")
+        }
+        val text = try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(raw)).toString()
+        } catch (_: Exception) { throw DocumentsFailure("INVALID_UTF8") }
+        val parsed = try { OpenNotePortableReader.parse(text) }
+            catch (_: Exception) { throw DocumentsFailure("INVALID_PORTABLE_NOTE") }
+        if (parsed.id != id || parsed.revision != currentRevision ||
+            parsed.bodyHash != currentBodyHash) {
+            throw DocumentsFailure("MIGRATION_SOURCE_STALE")
+        }
+        val attestation = OpenNoteAttestation.Record(
+            itemId = id, revision = parsed.revision,
+            candidateName = sourceFile.name, candidateSha256 = digest,
+            bodySha256 = parsed.bodyHash
+        )
+        val name = OpenNoteAttestation.fileName(attestation)
+        val value = OpenNoteAttestation.encode(attestation)
+        // Same-revision concurrent variants are evidence of a conflict and
+        // must never be silently treated as one authoritative version.
+        val prefix = "note-$id-attest-r${parsed.revision}-"
+        if (notes.any { it.name.startsWith(prefix) && it.name != name }) {
+            throw DocumentsFailure("ATTESTATION_REVISION_CONFLICT")
+        }
+        val old = child(scope.tree, scope.notes.id, name)
+        val target = old ?: createFile(scope.tree, scope.notes, name)
+        if (old == null) {
+            try {
+                resolver.openOutputStream(documentUri(scope.tree, target.id), "wt")?.use {
+                    it.write(value.toByteArray(Charsets.UTF_8))
+                    it.flush()
+                } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) { throw e }
+            catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+            catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        }
+        val verified = read(scope.tree, target.id)
+        if (!verified.contentEquals(value.toByteArray(Charsets.UTF_8))) {
+            throw DocumentsFailure("ATTESTATION_CONFLICT")
+        }
+        return mapOf("state" to "attested_candidate", "itemId" to id,
+            "file" to name, "revision" to parsed.revision,
+            "fileSha256" to digest, "authority" to "none",
+            "unchanged" to (old != null))
+    }
+
     /** Non-destructive alternative to a collision or a format change. */
     @Synchronized fun publishCopy(
         itemId: String, format: String, body: String
