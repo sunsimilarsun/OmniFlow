@@ -44,7 +44,7 @@ class _ExcerptCapturePageState extends State<ExcerptCapturePage> {
   }
 
   void _trackSelection() {
-    if (_saving || _uncertain || !mounted) return;
+    if (_loading || _saving || _uncertain || !mounted) return;
     final selection = _body.selection;
     if (selection != _selection) setState(() => _selection = selection);
   }
