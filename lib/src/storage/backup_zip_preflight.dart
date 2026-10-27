@@ -105,6 +105,7 @@ class BackupZipPreflight {
       }
       final rawManifest = await _inflateEntry(archive, root);
       manifest = BackupManifest.fromCanonicalUtf8(rawManifest);
+      BackupEntryPrivacy.checkSensitiveText(utf8.decode(rawManifest));
       expanded += rawManifest.length;
 
       final declared = <String, BackupFileManifest>{
