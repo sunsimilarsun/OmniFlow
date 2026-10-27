@@ -95,56 +95,139 @@ class MediaPlayerActivity : Activity() {
         window.statusBarColor = Color.rgb(16,24,23); window.navigationBarColor = Color.rgb(16,24,23)
         window.decorView.systemUiVisibility = 0
         val source = savedInstanceState ?: intent?.extras ?: Bundle()
-        val initial = MediaPlaylistStore.item(source.getString(EXTRA_URL).orEmpty(), source.getString(EXTRA_KIND).orEmpty(),
-            source.getString(EXTRA_TITLE).orEmpty(),mapOf("Referer" to source.getString(EXTRA_REFERER).orEmpty(),"User-Agent" to source.getString(EXTRA_USER_AGENT).orEmpty()))
-        if(initial==null){setResult(RESULT_CANCELED);finish();return}
+        resumeExistingSession = source.getBoolean(EXTRA_RESUME_SESSION, false)
+        val runtimeItem = if (resumeExistingSession) MediaPlaybackRuntime.currentItem() else null
+        val intentItem = MediaPlaylistStore.item(
+            source.getString(EXTRA_URL).orEmpty(),
+            source.getString(EXTRA_KIND).orEmpty(),
+            source.getString(EXTRA_TITLE).orEmpty(),
+            mapOf(
+                "Referer" to source.getString(EXTRA_REFERER).orEmpty(),
+                "User-Agent" to source.getString(EXTRA_USER_AGENT).orEmpty(),
+            ),
+        )
+        val initial = runtimeItem ?: intentItem
+        if (initial == null) { setResult(RESULT_CANCELED); finish(); return }
+
         @Suppress("DEPRECATION")
         val retained = lastNonConfigurationInstance as? Retained
-        owner = retained?.owner ?: PlaybackSessionOwner(applicationContext,source.getBoolean(STATE_WANTS,true))
         controlToken = retained?.controlToken ?: UUID.randomUUID().toString()
-        modeState=PlayerModeState(runCatching{PlayerDisplayMode.valueOf(source.getString(STATE_MODE).orEmpty())}.getOrDefault(PlayerDisplayMode.NORMAL))
-        if(actuallyPip())modeState.pipConfirmed()
-        normalOrientation=retained?.normalOrientation ?: source.getInt(STATE_ORIENTATION,requestedOrientation)
-        modes=PlayerModeController(this,controlToken,normalOrientation)
-        current=owner.selection?:initial; playlist=listOfNotNull(current)
+        modeState = PlayerModeState(
+            runCatching { PlayerDisplayMode.valueOf(source.getString(STATE_MODE).orEmpty()) }
+                .getOrDefault(PlayerDisplayMode.NORMAL),
+        )
+        if (actuallyPip()) modeState.pipConfirmed()
+        normalOrientation = retained?.normalOrientation ?: source.getInt(STATE_ORIENTATION, requestedOrientation)
+        modes = PlayerModeController(this, controlToken, normalOrientation)
+        current = retained?.owner?.selection ?: runtimeItem ?: initial
+        playlist = listOfNotNull(current)
         audioQueue.replace(playlist.filter { it.isAudio() }.map { it.id }, current?.id.orEmpty())
-        audioMini=source.getBoolean(STATE_AUDIO_MINI,false)
-        val savedRepeat=source.getString(STATE_AUDIO_REPEAT).orEmpty()
-        when (savedRepeat) {
-            AudioRepeatMode.ALL.name -> audioQueue.cycleRepeat()
-            AudioRepeatMode.ONE.name -> { audioQueue.cycleRepeat(); audioQueue.cycleRepeat() }
+        audioMini = source.getBoolean(STATE_AUDIO_MINI, false)
+        playlistToken = source.getString(EXTRA_PLAYLIST_TOKEN)
+            ?: if (resumeExistingSession) MediaPlaybackRuntime.currentPlaylistToken() else null
+
+        panel = MediaPlayerPanel(this, ::action) {
+            if (this::owner.isInitialized) owner.seekFraction(it)
         }
-        audioSleepDeadline=source.getLong(STATE_AUDIO_SLEEP,0L)
-        audioStopAtEndId=source.getString(STATE_AUDIO_STOP_END)
-        playlistToken=source.getString(EXTRA_PLAYLIST_TOKEN)
-        panel=MediaPlayerPanel(this,::action){owner.seekFraction(it)}
-        panel.setItem(current!!);panel.videoView.player=owner.player
+        panel.setItem(current!!)
         panel.setAudioMini(audioMini)
-        updateAudioQueueUi()
         setContentView(panel)
-        if(Build.VERSION.SDK_INT>=30){
+        if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
             panel.setOnApplyWindowInsetsListener { _, insets ->
-                val pip=modeState.mode==PlayerDisplayMode.PIP
-                val types=if(modeState.mode==PlayerDisplayMode.NORMAL) WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() else WindowInsets.Type.displayCutout()
-                val safe=insets.getInsets(types)
-                panel.setPadding(if(pip)0 else safe.left,if(pip)0 else safe.top,if(pip)0 else safe.right,if(pip)0 else safe.bottom)
-                panel.setMode(modeState.mode); insets
+                val pip = modeState.mode == PlayerDisplayMode.PIP
+                val types = if (modeState.mode == PlayerDisplayMode.NORMAL)
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                else WindowInsets.Type.displayCutout()
+                val safe = insets.getInsets(types)
+                panel.setPadding(
+                    if (pip) 0 else safe.left,
+                    if (pip) 0 else safe.top,
+                    if (pip) 0 else safe.right,
+                    if (pip) 0 else safe.bottom,
+                )
+                panel.setMode(modeState.mode)
+                insets
             }
             panel.requestApplyInsets()
         }
-        downloads=DownloadTaskProjection(applicationContext){task,error,loading->renderDownload(task,error,loading)}
-        owner.onChanged={if(!isDestroyed && !isFinishing)render()}
-        PlayerPipActionReceiver.register(controlToken,owner)
+
+        downloads = DownloadTaskProjection(applicationContext) { task, error, loading ->
+            renderDownload(task, error, loading)
+        }
         applyMode()
-        panel.post {
-            if(isFinishing||isDestroyed)return@post
-            uiReady=true
-            downloads.watch(current!!.url);downloads.setVisible(started)
-            if(retained?.owner?.selection==null) select(initial,source.getBoolean(EXTRA_USE_OFFLINE,false),source.getBoolean(EXTRA_CACHE_ONLY,false),source.getLong(STATE_POSITION,0),source.getFloat(STATE_SPEED,1f))
-            loadPlaylist()
+
+        val retainedClient = retained?.owner
+        if (retainedClient != null) {
+            attachController(retainedClient, initial, source, selectInitial = false)
+        } else {
+            controllerFuture = PlaybackSessionClient.connect(applicationContext) { outcome ->
+                controllerFuture = null
+                if (isDestroyed || isFinishing) {
+                    outcome.getOrNull()?.close()
+                    return@connect
+                }
+                outcome.onSuccess { client ->
+                    if (resumeExistingSession && client.selection == null) {
+                        client.close()
+                        activityError = "原播放会话已经结束；未自动重新请求媒体"
+                        notify(activityError)
+                        finish()
+                    } else {
+                        attachController(
+                            client,
+                            initial,
+                            source,
+                            selectInitial = !resumeExistingSession,
+                        )
+                    }
+                }.onFailure {
+                    activityError = "无法连接系统媒体会话；未启动隐藏播放器"
+                    notify(activityError)
+                    finish()
+                }
+            }
         }
     }
+
+    private fun attachController(
+        client: PlaybackSessionClient,
+        initial: MediaPlaylistStore.Item,
+        source: Bundle,
+        selectInitial: Boolean,
+    ) {
+        if (isDestroyed || isFinishing) { client.close(); return }
+        owner = client
+        owner.onChanged = { if (!isDestroyed && !isFinishing) render() }
+        panel.videoView.player = owner.player
+        PlayerPipActionReceiver.register(controlToken, owner)
+
+        val live = owner.selection
+        if (live != null) {
+            current = live
+            panel.setItem(live)
+            downloads.watch(live.url)
+        } else {
+            current = initial
+            panel.setItem(initial)
+            downloads.watch(initial.url)
+        }
+        uiReady = true
+        downloads.setVisible(started)
+
+        if (selectInitial) {
+            select(
+                initial,
+                source.getBoolean(EXTRA_USE_OFFLINE, false),
+                source.getBoolean(EXTRA_CACHE_ONLY, false),
+                source.getLong(STATE_POSITION, 0L),
+                source.getFloat(STATE_SPEED, 1f),
+            )
+        }
+        loadPlaylist()
+        render()
+    }
+
     private fun loadPlaylist(){
         val token=playlistToken
         io.execute {
