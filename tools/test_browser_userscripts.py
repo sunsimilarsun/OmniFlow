@@ -77,6 +77,7 @@ class UserScriptHostChecks(unittest.TestCase):
         self.assertIn("确认删除", browser)
         rules = self.text("BrowserContentScripts.kt")
         self.assertIn("compatibilityIssues", rules)
+        self.assertIn("supportsDocumentStart", rules)
         self.assertIn("暂不支持 @require", rules)
         self.assertIn("暂不支持 @grant", rules)
 
@@ -91,6 +92,7 @@ class UserScriptHostChecks(unittest.TestCase):
                      "onlyExactOriginsRegisterAtDocumentStart",
                      "remoteInstallPolicyRequiresExplicitHttpsUserScript",
                      "remoteResponsePolicyRejectsHtmlAndNonUtf8",
+                     "documentStartCapabilityProbeIsFailureSafe",
                      "nonHttpContextsAndInvalidUrlCannotExecute"):
             self.assertIn(name, cases)
 
