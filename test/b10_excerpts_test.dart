@@ -188,4 +188,67 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('保存的命中位置已失效'), findsOneWidget);
   });
+
+  testWidgets('read-only selection and annotation create one linked B05 note',
+      (tester) async {
+    final original = source('甲😀原文后续内容');
+    final originalWire = {
+      'itemId': original.itemId, 'kind': original.kind,
+      'revision': original.revision, 'title': original.title,
+      'body': original.body, 'bodyHash': hash,
+      'bodyState': original.bodyState, 'bodyCoverage': original.bodyCoverage,
+      'tags': <String>[], 'favorite': false, 'readAt': null,
+    };
+    ContentMutation? result;
+    var writes = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments as Map;
+      switch (call.method) {
+        case 'get':
+          expect(args['itemId'], sourceId);
+          return envelope(call, originalWire);
+        case 'create':
+          writes++;
+          final draft = args['content'] as Map;
+          expect(draft['kind'], 'note');
+          expect(draft['body'], contains('😀'));
+          expect(draft['body'], contains('读后批注'));
+          expect(draft['tags'], contains(ExcerptAnchor.tag));
+          final link = args['source'] as Map;
+          expect(link['owner'], ExcerptAnchor.owner);
+          final anchor = ExcerptAnchor.parse(link['sourceKey'] as String);
+          expect(anchor.start, 1);
+          expect(anchor.end, 3);
+          expect((args['relations'] as List).single['toItemId'], sourceId);
+          expect(args['idempotencyKey'], isNotEmpty);
+          return envelope(call, {'itemId': noteId, 'revision': 1, 'created': true});
+        default:
+          fail('Unexpected method ${call.method}');
+      }
+    });
+    await tester.pumpWidget(MaterialApp(home: Builder(builder: (context) =>
+      Scaffold(body: TextButton(
+        onPressed: () async {
+          result = await Navigator.of(context).push<ContentMutation>(
+            MaterialPageRoute(builder: (_) => ExcerptCapturePage(
+              client: ContentClient(channel: channel),
+              sourceItemId: sourceId,
+            )),
+          );
+        },
+        child: const Text('打开摘录'),
+      )),
+    )));
+    await tester.tap(find.text('打开摘录'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('b10-annotation')), '读后批注');
+    final field = tester.widget<TextField>(find.byKey(const Key('b10-source-text')));
+    field.controller!.selection =
+        const TextSelection(baseOffset: 1, extentOffset: 3);
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('b10-save-excerpt')));
+    await tester.pumpAndSettle();
+    expect(result?.created, true);
+    expect(writes, 1);
+  });
 }
