@@ -82,6 +82,31 @@ class UserScriptHostChecks(unittest.TestCase):
         self.assertIn("暂不支持 @require", rules)
         self.assertIn("暂不支持 @grant", rules)
 
+    def test_duplicate_export_and_rollback_use_existing_store(self):
+        store = self.text("BrowserSitePreferences.kt")
+        for token in ("previousVersion(", "restorePrevious(", "duplicate(",
+                      '"backups"', "totalSourceBytes(", ".commit()",
+                      "BrowserUserScriptRevisionPolicy.beforeEdit(",
+                      "backups = state.backups - id"):
+            self.assertIn(token, store)
+        self.assertIn("getJSONArray(\"backups\")", store)
+        self.assertIn("if (backup == null) backups.remove(id)", store)
+
+        code = self.text("BrowserContentScripts.kt")
+        for token in ("BrowserUserScriptRevisionPolicy", "sameContent(",
+                      "isRecoverable(", "BrowserUserScriptExport", "fun source(",
+                      "fun fileName("):
+            self.assertIn(token, code)
+
+        activity = self.text("BrowserActivity.kt")
+        for token in ("ACTION_CREATE_DOCUMENT", "EXPORT_USER_SCRIPT",
+                      "pendingUserScriptExportId", "pendingUserScriptExportHash",
+                      "openOutputStream(uri, \"wt\")", "userScriptExportHash(exported)",
+                      "showUserScriptMore(", "userScripts.restorePrevious(",
+                      "userScripts.duplicate(", "currentRevision != userScripts.revision"):
+            self.assertIn(token, activity)
+        self.assertNotIn("FileOutputStream(", activity)
+
     def test_kotlin_semantics_tests_are_compiled_via_existing_source(self):
         cases = self.text("test/BrowserAbpRulesTest.kt")
         self.assertIn("class BrowserUserScriptsTest", cases)
@@ -94,6 +119,8 @@ class UserScriptHostChecks(unittest.TestCase):
                      "remoteInstallPolicyRequiresExplicitHttpsUserScript",
                      "remoteResponsePolicyRejectsHtmlAndNonUtf8",
                      "documentStartCapabilityProbeIsFailureSafe",
+                     "oneStepRevisionKeepsPreviousValidContentOnly",
+                     "exportingPreservesEffectiveRulesAndIsRoundTrippable",
                      "nonHttpContextsAndInvalidUrlCannotExecute"):
             self.assertIn(name, cases)
 
