@@ -229,8 +229,8 @@ class RouterEntryActivity : Activity() {
             .setMessage(if (isWeb) "标题：$title\n链接：$preview" else "标题：$title\n\n$preview")
             .setNegativeButton("取消", null)
             .setPositiveButton("保存") { _, _ ->
-                val payload = mapOf<String, Any?>(
-                    "content" to if (isWeb) mapOf(
+                val payload = buildMap<String, Any?> {
+                    put("content", if (isWeb) mapOf(
                         "kind" to "web", "title" to title, "body" to "",
                         "bodyState" to "link_only", "bodyCoverage" to "none",
                         "originUrl" to shared, "sourceLabel" to "外部分享",
@@ -239,11 +239,10 @@ class RouterEntryActivity : Activity() {
                         "kind" to "note", "title" to title, "body" to shared,
                         "bodyState" to "user_authored", "bodyCoverage" to "full",
                         "sourceLabel" to "外部分享", "tags" to emptyList<String>()
-                    ),
-                    *if (isWeb) arrayOf(
-                        "source" to mapOf("owner" to "share", "sourceKey" to shared)
-                    ) else emptyArray()
-                )
+                    ))
+                    if (isWeb) put("source",
+                        mapOf("owner" to "share", "sourceKey" to shared))
+                }
                 Thread({
                     val outcome = runCatching {
                         ContentRepository(ContentDatabase.instance(applicationContext))
