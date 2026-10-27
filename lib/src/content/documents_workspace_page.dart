@@ -97,6 +97,7 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
         'MIGRATION_BASE_MISSING' => '先前候选文件不见了，旧数据库未变更',
         'MIGRATION_BASE_CONFLICT' => '先前候选已被外部修改，拒绝覆盖迁移记录',
         'INVALID_PROJECTION' => '本地迁移状态损坏，已停止写入；请保留原文件',
+        'INVALID_METADATA' => '笔记元数据缺失或格式不受支持；拒绝生成不完整候选',
         'MIGRATION_REQUIRED' => '已有文件尚未迁移，不能直接更换存储位置',
         'WRITE_UNCERTAIN' => '写入未确认，先检查文件管理器中的版本',
         _ => '文件操作失败：' + error.code,
@@ -161,12 +162,32 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
       }
       final note = await widget.client.get(itemId);
       if (note.kind != 'note') throw const FormatException('Expected note');
+      // The v2 candidate carries all B05 user-visible note metadata and
+      // source relations; do not silently drop tags, archive or provenance.
+      final fields = note.fields;
+      final metadata = <String, Object?>{
+        'kind': note.kind,
+        'bodyFormat': note.bodyFormat,
+        'createdAt': fields['createdAt'],
+        'updatedAt': fields['updatedAt'],
+        'archivedAt': fields['archivedAt'],
+        'readAt': fields['readAt'],
+        'favorite': note.favorite,
+        'inboxPending': note.inboxPending,
+        'sourceLabel': fields['sourceLabel'] ?? '',
+        'originUrl': fields['originUrl'],
+        'tags': note.tags,
+        'sources': fields['sources'],
+        'relations': fields['relations'],
+      };
       final result = await widget.documents.stageNoteMigration(
         itemId: note.itemId, revision: note.revision,
         title: note.title, body: note.body,
-        expectedBodyHash: note.fields['bodyHash'] as String?);
-      _notice('已创建待迁移 Markdown：Notes/' +
-          (result['name'] as String? ?? '') + '；原数据库仍为主存储');
+        expectedBodyHash: fields['bodyHash'] as String?,
+        metadata: metadata);
+      _notice('已生成可核对 Markdown 快照：Notes/' +
+          (result['name'] as String? ?? '') +
+          '（包含来源、标签等元数据）；Room 尚未切换主存储');
     } catch (error) {
       _notice(_message(error));
     } finally {
@@ -318,8 +339,9 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
       body: SafeArea(child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('文件管理器可见的 Markdown/TXT 是 B05 笔记的用户文件副本；'
-              '只有手动授权和导出才会写入。内部凭据、动作审批和 Room 数据库不在这里。'),
+          const Text('Markdown 主存储正在迁移：当前候选文件不是权威数据。'
+              '文件包含标题、标签、来源链接及引用信息，授权目录中的其他文件应用可能读取。'
+              '旧 Room 数据库会保留，不能将候选文件当作已完成备份。'),
           const SizedBox(height: 12),
           ListTile(
             leading: Icon(ready ? Icons.folder_open : Icons.folder_off_outlined),
