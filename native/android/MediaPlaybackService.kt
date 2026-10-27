@@ -596,6 +596,7 @@ internal class PlaybackSessionClient private constructor(
         cacheOnly: Boolean,
         positionMs: Long = 0L,
         speed: Float = 1f,
+        wantsPlay: Boolean? = null,
     ) {
         send(
             MediaPlaybackService.ACTION_SELECT,
@@ -611,7 +612,7 @@ internal class PlaybackSessionClient private constructor(
                 putFloat(MediaPlaybackService.ARG_SPEED, PlaybackMath.speed(speed))
                 putBoolean(
                     MediaPlaybackService.ARG_WANTS_PLAY,
-                    if (controller.mediaItemCount == 0) true else controller.playWhenReady,
+                    wantsPlay ?: if (controller.mediaItemCount == 0) true else controller.playWhenReady,
                 )
             },
         )
