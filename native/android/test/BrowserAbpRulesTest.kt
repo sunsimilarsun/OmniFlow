@@ -179,22 +179,49 @@ class BrowserUserScriptsTest {
         val source = """
             // ==UserScript==
             // @name Page Test
+            // @namespace https://example.org/scripts
+            // @author Tester
+            // @description Expand article cards
             // @version 2.1
             // @match https://example.org/*
             // @exclude https://example.org/private/*
             // @run-at document-idle
-            // @require https://cdn.example.org/library.js
+            // @noframes
+            // @grant none
             // ==/UserScript==
             document.body.dataset.test = 'yes';
         """.trimIndent()
         val result = BrowserUserScriptRules.importSource(source)
         assertEquals("Page Test", result.name)
+        assertEquals("https://example.org/scripts", result.namespace)
+        assertEquals("Tester", result.author)
+        assertEquals("Expand article cards", result.description)
         assertEquals("2.1", result.version)
         assertEquals(listOf("https://example.org/*"), result.matches)
         assertEquals(listOf("https://example.org/private/*"), result.excludes)
         assertEquals("document-idle", result.runAt)
-        // @require is not downloaded or executed; it remains only a comment.
-        assertTrue(result.source.contains("@require"))
+        assertEquals(listOf("none"), result.grants)
+        assertTrue(result.noframes)
+        assertTrue(result.compatibilityIssues.isEmpty())
+    }
+
+    @Test fun unsupportedCapabilitiesAreVisibleAndCannotExecute() {
+        val source = """
+            // ==UserScript==
+            // @name Privileged
+            // @match https://example.org/*
+            // @grant GM_getValue
+            // @require https://cdn.example.org/library.js
+            // @include https://example.org/*
+            // ==/UserScript==
+            window.test = true;
+        """.trimIndent()
+        val issues = BrowserUserScriptRules.compatibilityIssues(source)
+        assertTrue(issues.any { it.contains("@grant GM_getValue") })
+        assertTrue(issues.any { it.contains("@require") })
+        assertTrue(issues.any { it.contains("@include") })
+        assertFalse(BrowserUserScriptRules.applies(
+            script().copy(source = source), "https://example.org/read", emptySet()))
     }
 
     @Test fun exactHostPathAndExcludeOverrideMatch() {
