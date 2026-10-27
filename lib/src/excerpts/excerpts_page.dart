@@ -39,11 +39,19 @@ class _ExcerptCapturePageState extends State<ExcerptCapturePage> {
   @override
   void initState() {
     super.initState();
+    _body.addListener(_trackSelection);
     unawaited(_load());
+  }
+
+  void _trackSelection() {
+    if (_saving || _uncertain || !mounted) return;
+    final selection = _body.selection;
+    if (selection != _selection) setState(() => _selection = selection);
   }
 
   @override
   void dispose() {
+    _body.removeListener(_trackSelection);
     _body.dispose();
     _annotation.dispose();
     super.dispose();
@@ -172,11 +180,6 @@ class _ExcerptCapturePageState extends State<ExcerptCapturePage> {
               key: const Key('b10-source-text'),
               controller: _body, readOnly: true, maxLines: null,
               enableInteractiveSelection: true,
-              onSelectionChanged: (selection, _) {
-                if (!_saving && !_uncertain && mounted) {
-                  setState(() => _selection = selection);
-                }
-              },
               decoration: const InputDecoration(
                 labelText: '已保存原文（可选择）',
                 border: OutlineInputBorder(),
