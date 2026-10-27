@@ -33,6 +33,14 @@ class ContentWriteService {
     }
   }
 
+  /// Resume an uncertain command by checking its original receipt BEFORE
+  /// issuing another write. The original payload and key must remain unchanged.
+  Future<ContentMutation> recover({
+    required String method,
+    required String idempotencyKey,
+    required Future<ContentMutation> Function() send,
+  }) => _recover(method, idempotencyKey, send);
+
   Future<ContentMutation> _recover(
     String method,
     String key,
