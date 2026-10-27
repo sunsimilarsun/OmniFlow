@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../security/credential_store.dart';
@@ -28,6 +30,9 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
   Map<String, InfoSourceSnapshot> _cache = {};
   final Set<String> _refreshing = {};
   String? _error;
+  Future<void> _homeWriteTail = Future<void>.value();
+  int _homeWriteGeneration = 0;
+  String? _lastHomePayload;
 
   List<InfoSource> get _sources => _data?.sources
       .where((s) => s.type == InfoSourceType.httpJson).toList() ?? [];
@@ -40,6 +45,12 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
     _load();
   }
 
+  @override
+  void dispose() {
+    ++_homeWriteGeneration;
+    super.dispose();
+  }
+
   Future<void> _load() async {
     try {
       final data = await _repository.load();
@@ -50,7 +61,7 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
       final reconciled = cache.map((id, snapshot) => MapEntry(
         id,
         versions[id] != null && snapshot.sourceVersion != versions[id]
-            ? snapshot.stale('configChanged') : snapshot,
+            ? snapshot.invalidateForVersion(versions[id]!) : snapshot,
       ));
       if (!mounted) return;
       setState(() { _data = data; _cache = reconciled; _error = null; });
@@ -83,9 +94,9 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
     setState(() => _refreshing.add(source.id));
     try {
       final snapshot = await _refresher.refresh(source);
+      final signature = jsonEncode(source.toJson());
       if (!mounted || !_sources.any((s) =>
-          s.id == source.id && s.version == source.version &&
-          s.url == source.url)) return;
+          s.id == source.id && jsonEncode(s.toJson()) == signature)) return;
       setState(() => _cache = {..._cache, source.id: snapshot});
       await _publishHomeSnapshot();
     } catch (_) {
@@ -149,7 +160,8 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
         if (old != null && old.version != updated.version &&
             _cache[old.id] != null) {
           _cache = {
-            ..._cache, old.id: _cache[old.id]!.stale('configChanged'),
+            ..._cache,
+            old.id: _cache[old.id]!.invalidateForVersion(updated.version),
           };
         }
       });
@@ -259,19 +271,31 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
     }
   }
 
-  Future<void> _publishHomeSnapshot() async {
+  Future<void> _publishHomeSnapshot() {
     final data = _data;
-    if (data == null) return;
-    try {
-      await AndroidRouter().updateHomeInfoCards(buildHomeInfoCardSnapshots(
-        sources: data.sources,
-        cards: data.cards,
-        snapshots: _cache,
-      ));
-    } catch (_) {
-      // Home is an optional native projection. A failed publish must not
-      // block source/card persistence or refresh in the Info Hub itself.
-    }
+    if (data == null) return Future<void>.value();
+    final cards = buildHomeInfoCardSnapshots(
+      sources: data.sources,
+      cards: data.cards,
+      snapshots: _cache,
+    );
+    final encoded = jsonEncode(cards.map((card) => card.toWire()).toList());
+    final generation = ++_homeWriteGeneration;
+    // Never allow an older platform write to finish after a newer one.
+    // Keep at most one in-flight call; superseded queued generations skip.
+    final write = _homeWriteTail.then((_) async {
+      if (!mounted || generation != _homeWriteGeneration ||
+          encoded == _lastHomePayload) return;
+      try {
+        await AndroidRouter().updateHomeInfoCards(cards);
+        _lastHomePayload = encoded;
+      } catch (_) {
+        // Home is an optional native projection; no fake success or changes
+        // to the source/card repository when the Host is unavailable.
+      }
+    });
+    _homeWriteTail = write.catchError((Object _) {});
+    return write;
   }
 
   void _showMessage(String message) {
