@@ -12,8 +12,7 @@ import org.json.JSONObject
  * Existing BrowserSubscriptionManager remains the sole B08/B2.1 runtime owner.
  */
 internal object BrowserOpenDataFilters {
-    const val SUBSCRIPTIONS = "Browser/filters/subscriptions.json"
-    const val SITE_EXCEPTIONS = "Browser/filters/site-exceptions.json"
+    const val CONFIG = "Browser/filters/config.json"
     const val USER_RULES = "Browser/filters/user-rules.txt"
     private const val MAX_CONFIG_BYTES = 64 * 1024
     private const val MAX_USER_RULE_BYTES = 512 * 1024
