@@ -38,6 +38,24 @@ internal object SearchUiContractChecks {
         scenario("unknown scope rejected") {
             rejects { SearchUiPreferences.parse(map().apply { put("scopes", mapOf("apps" to true,"contacts" to true,"calendar" to true,"mail" to true)) }) }
         }
+        scenario("R3 scopes round trip and legacy schema-v1 migration") {
+            val current = SearchUiPreferences(scopes = SearchScopes(
+                apps = true, contacts = false, calendar = false,
+                content = false, memos = true, todos = false
+            ))
+            check(SearchUiPreferences.parse(current.toWire()) == current)
+            val legacy = map().apply {
+                put("scopes", mapOf("apps" to true,
+                    "contacts" to false, "calendar" to true))
+            }
+            val upgraded = SearchUiPreferences.parse(legacy)
+            check(upgraded.scopes.content && upgraded.scopes.memos && upgraded.scopes.todos)
+            val invalid = map().apply {
+                put("scopes", mapOf("apps" to true, "contacts" to true,
+                    "calendar" to true, "memos" to "on"))
+            }
+            rejects { SearchUiPreferences.parse(invalid) }
+        }
         scenario("scope filtering is deny by default for unknown kinds") {
             val s = SearchScopes(apps=false,contacts=false,calendar=true)
             check(!s.allows("app") && !s.allows("shortcut") && !s.allows("contact"))

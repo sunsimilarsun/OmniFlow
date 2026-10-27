@@ -29,6 +29,20 @@ void main(){
    final p=SearchUiPreferences.fromWire(const SearchUiPreferences(contacts:false).toWire());
    expect(p.contacts,isFalse);expect(p.apps,isTrue);
  });
+ test('separate R3 source switches and legacy scopes migrate without reset',(){
+   final old = <String,Object?>{'schemaVersion':1,'theme':'auto','defaultRuleId':null,
+     'scopes':<String,bool>{'apps':true,'contacts':false,'calendar':true},
+     'sourceIcons':<String,String>{}};
+   final loaded = SearchUiPreferences.fromWire(old);
+   expect(loaded.content,isTrue);expect(loaded.memos,isTrue);expect(loaded.todos,isTrue);
+   final edited = loaded.copyWith(content:false,memos:false,todos:false);
+   final scopes = edited.toWire()['scopes'] as Map<String,Object?>;
+   expect(scopes['content'],isFalse);expect(scopes['memos'],isFalse);
+   expect(scopes['todos'],isFalse);expect(scopes['contacts'],isFalse);
+   expect(SearchUiPreferences.fromWire(edited.toWire()).content,isFalse);
+   final invalid = edited.toWire()..['scopes'] = {...scopes,'todos':'sometimes'};
+   expect(()=>SearchUiPreferences.fromWire(invalid),throwsFormatException);
+ });
  test('three theme modes map explicitly',(){
    expect(OmniThemePreference.values.map((x)=>x.mode),[ThemeMode.light,ThemeMode.system,ThemeMode.dark]);
  });

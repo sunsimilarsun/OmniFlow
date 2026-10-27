@@ -13,8 +13,10 @@ class _Mailbox implements WorkspaceLaunchTransport {
   bool neverAcknowledges = false;
   void Function()? afterAck;
 
-  WorkspaceLaunch offer(WorkspaceDestination target) => pending = WorkspaceLaunch(
-      requestId: 'fixture:${++revision}', destination: target);
+  WorkspaceLaunch offer(WorkspaceDestination target, {String? contentItemId}) =>
+      pending = WorkspaceLaunch(
+      requestId: 'fixture:${++revision}', destination: target,
+      contentItemId: contentItemId);
 
   @override
   Future<WorkspaceLaunch?> readPending() async {
@@ -43,6 +45,7 @@ void main() {
     expect(WorkspaceDestination.fromWire('search_config'), WorkspaceDestination.searchConfig);
     expect(WorkspaceDestination.fromWire('info_hub'), WorkspaceDestination.infoHub);
     expect(WorkspaceDestination.fromWire('action_hub'), WorkspaceDestination.actionHub);
+    expect(WorkspaceDestination.fromWire('content_detail'), WorkspaceDestination.contentDetail);
     expect(WorkspaceDestination.fromWire('mail'), WorkspaceDestination.retiredMail);
     expect(WorkspaceDestination.fromWire('file:///x'), WorkspaceDestination.unsupported);
   });
@@ -63,6 +66,39 @@ void main() {
     }
   });
 
+  test('content detail carries exact UUID, never a title or ambient search', () {
+    const id = '123e4567-e89b-12d3-a456-426614174000';
+    final launch = WorkspaceLaunch.parse({
+      'schemaVersion': 1, 'requestId': 'content:1', 'destination': 'content_detail',
+      'contentItemId': id,
+    });
+    expect(launch.destination, WorkspaceDestination.contentDetail);
+    expect(launch.contentItemId, id);
+    for (final raw in <Map<String, Object?>>[
+      {'schemaVersion': 1, 'requestId': 'content:1', 'destination': 'content_detail'},
+      {'schemaVersion': 1, 'requestId': 'content:1', 'destination': 'content_detail',
+       'contentItemId': '../arbitrary'},
+      {'schemaVersion': 1, 'requestId': 'content:1', 'destination': 'settings',
+       'contentItemId': id},
+    ]) {
+      expect(() => WorkspaceLaunch.parse(raw), throwsFormatException);
+    }
+  });
+
+  test('latest content item is delivered atomically to workspace navigator', () async {
+    const id = '123e4567-e89b-12d3-a456-426614174000';
+    final transport = _Mailbox()..offer(WorkspaceDestination.contentDetail, contentItemId:id);
+    final delivered = <WorkspaceLaunch>[];
+    final pump = WorkspaceLaunchPump(
+      transport: transport, navigate: (_) async => false,
+      navigateLaunch: (value) async { delivered.add(value); return true; },
+      onFailure: () => fail('navigation must not fail'),
+    );
+    await pump.start(null);
+    expect(delivered.single.contentItemId, id);
+    expect(transport.pending, isNull);
+  });
+
   test('all native notifications have bounded destination mappings', () {
     expect(WorkspaceBridge.destinationForCallback('openSearchConfigFromNative'),
         WorkspaceDestination.searchConfig);
@@ -70,6 +106,8 @@ void main() {
         WorkspaceDestination.retiredMail);
     expect(WorkspaceBridge.destinationForCallback('openActionHubFromNative'),
         WorkspaceDestination.actionHub);
+    expect(WorkspaceBridge.destinationForCallback('openContentDetailFromNative'),
+        WorkspaceDestination.contentDetail);
     expect(WorkspaceBridge.destinationForCallback('runShell'), isNull);
   });
 

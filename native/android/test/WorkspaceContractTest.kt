@@ -5,6 +5,6 @@ import org.junit.Test
 
 class WorkspaceContractTest {
     @Test fun workspaceNavigationContract() {
-        assertEquals(15, WorkspaceContractChecks.runAll().size)
+        assertEquals(16, WorkspaceContractChecks.runAll().size)
     }
 }

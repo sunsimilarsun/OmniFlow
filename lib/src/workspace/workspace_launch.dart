@@ -115,7 +115,7 @@ class WorkspaceLaunchPump {
         if (++attempts > 16) throw StateError('Workspace drain exceeded limit');
         if (_appliedId != launch.requestId) {
           final applied = _navigateLaunch != null
-              ? await _navigateLaunch(launch)
+              ? await _navigateLaunch!(launch)
               : launch.destination != WorkspaceDestination.contentDetail &&
                   await _navigate(launch.destination);
           if (_disposed) return;

@@ -26,6 +26,12 @@ class NativeLocalSearchInputTest {
 
     @Test fun appQuerySafetyAndScopeDefaults() {
         assertTrue(SearchScopes().apps)
+        assertTrue(SearchScopes().content)
+        assertTrue(SearchScopes().memos)
+        assertTrue(SearchScopes().todos)
+        assertFalse(SearchScopes(content = false, memos = false, todos = false).allows("memo"))
+        assertFalse(SearchScopes(content = false, memos = false, todos = false).allows("content"))
+        assertFalse(SearchScopes(content = false, memos = false, todos = false).allows("todo"))
         assertTrue(NativeLocalSearch.shouldSearchLocal("微信"))
         assertTrue(NativeLocalSearch.shouldSearchLocal("weixin"))
         assertTrue(NativeLocalSearch.shouldSearchLocal("wx"))
