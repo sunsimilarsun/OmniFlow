@@ -113,6 +113,14 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, stop)
 
+    def test_process_restore_preserves_paused_intent(self):
+        service = native("MediaPlaybackService")
+        activity = native("MediaPlayerActivity")
+        self.assertIn("wantsPlay: Boolean? = null", service)
+        self.assertIn("wantsPlay ?: if (controller.mediaItemCount == 0)", service)
+        self.assertIn("source.getBoolean(STATE_WANTS, true)", activity)
+        self.assertIn("owner.select(item,offline,strict,position,speed,wantsPlay)", activity)
+
     def test_activity_leaves_audio_to_service_but_pauses_background_video(self):
         activity = native("MediaPlayerActivity")
         start = activity.index("override fun onStop()")
