@@ -112,6 +112,8 @@ class BrowserActivity : Activity() {
     private lateinit var sitePreferences: BrowserSitePreferences
     private lateinit var userScripts: BrowserUserScriptStore
     private var userScriptManagerDialog: AlertDialog? = null
+    private var userScriptFetchWorker: ExecutorService? = null
+    private var userScriptFetchGeneration = 0L
     private lateinit var subscriptions: BrowserSubscriptionManager
     private var filterGeneration: Long = 0L
     private var mediaScanGeneration = 0
@@ -227,6 +229,9 @@ class BrowserActivity : Activity() {
         leaveFullscreen()
         userScriptManagerDialog?.dismiss()
         userScriptManagerDialog = null
+        userScriptFetchGeneration++
+        userScriptFetchWorker?.shutdownNow()
+        userScriptFetchWorker = null
         for (tab in tabs) {
             tab.browser?.let { browser ->
                 clearDocumentStart(tab)
@@ -586,6 +591,12 @@ class BrowserActivity : Activity() {
                 view: WebView, request: WebResourceRequest
             ): Boolean {
                 val link = request.url.toString()
+                val installLink = BrowserUserScriptRemotePolicy.installUrl(link)
+                if (installLink != null && request.isForMainFrame &&
+                    request.method.equals("GET", ignoreCase = true) && request.hasGesture()) {
+                    if (tabs.getOrNull(active) === tab) requestRemoteUserScriptInstall(installLink)
+                    return true
+                }
                 if (BrowserUrlPolicy.isNetworkUrl(link)) return false
                 if (tabs.getOrNull(active) === tab) {
                     showMessage("此链接不属于 HTTP/HTTPS 网页，未自动调用外部应用。")
@@ -719,6 +730,10 @@ class BrowserActivity : Activity() {
         inputMethod.hideSoftInputFromWindow(address.windowToken, 0)
         address.clearFocus()
         dismissReader()
+        BrowserUserScriptRemotePolicy.installUrl(normalized)?.let {
+            requestRemoteUserScriptInstall(it)
+            return
+        }
         currentTab()?.let { tab ->
             tab.url = normalized
             (tab.browser ?: run { createWebView(tab); tab.browser })?.loadUrl(normalized)
@@ -1560,6 +1575,138 @@ class BrowserActivity : Activity() {
             if (cursor.moveToFirst()) cursor.getString(0) else null
         }
     }.getOrNull()
+
+    private data class RemoteUserScriptDownload(
+        val originalUrl: String,
+        val finalUrl: String,
+        val source: String,
+        val redirects: Int
+    )
+
+    private fun userScriptNetworkWorker(): ExecutorService =
+        userScriptFetchWorker ?: Executors.newSingleThreadExecutor { job ->
+            Thread(job, "omniflow-userscript-fetch").apply { isDaemon = true }
+        }.also { userScriptFetchWorker = it }
+
+    private fun requestRemoteUserScriptInstall(rawUrl: String) {
+        val installUrl = BrowserUserScriptRemotePolicy.installUrl(rawUrl)
+        if (installUrl == null) {
+            showMessage("远程脚本只接受 HTTPS 的 .user.js 安装链接")
+            return
+        }
+        val host = runCatching { java.net.URI(installUrl).host }.getOrNull().orEmpty()
+        AlertDialog.Builder(this)
+            .setTitle("获取用户脚本？")
+            .setMessage(
+                "将从 " + host.take(120) + " 获取并检查此 .user.js。\n\n" +
+                    installUrl.take(1200) +
+                    "\n\n不会携带 WebView Cookie 或 Authorization；最多允许 " +
+                    BrowserUserScriptRemotePolicy.MAX_REDIRECTS + " 次 HTTPS 重定向。获取后仍需再次确认安装。"
+            )
+            .setNegativeButton("取消", null)
+            .setPositiveButton("获取并检查") { _, _ -> fetchRemoteUserScript(installUrl) }
+            .show()
+    }
+
+    private fun fetchRemoteUserScript(initialUrl: String) {
+        val generation = ++userScriptFetchGeneration
+        showMessage("正在获取用户脚本…")
+        userScriptNetworkWorker().execute {
+            val outcome = runCatching { downloadRemoteUserScript(initialUrl) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || generation != userScriptFetchGeneration) {
+                    return@runOnUiThread
+                }
+                outcome.onSuccess { downloaded ->
+                    val imported = BrowserUserScriptRules.importSource(downloaded.source)
+                    val sourceLabel = buildString {
+                        append("HTTPS · ").append(downloaded.finalUrl)
+                        if (downloaded.redirects > 0) {
+                            append("\n原链接：").append(downloaded.originalUrl)
+                            append("\n重定向：").append(downloaded.redirects).append(" 次")
+                        }
+                    }
+                    showUserScriptInstallPreview(imported, sourceLabel)
+                }.onFailure { error ->
+                    showMessage("脚本获取失败：" + (error.message ?: "网络或格式不受支持").take(180))
+                }
+            }
+        }
+    }
+
+    private fun downloadRemoteUserScript(initialUrl: String): RemoteUserScriptDownload {
+        val original = BrowserUserScriptRemotePolicy.installUrl(initialUrl)
+            ?: throw IllegalArgumentException("只接受 HTTPS .user.js 链接")
+        var current = original
+        var redirects = 0
+        while (true) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("已取消")
+            val connection = (java.net.URL(current).openConnection() as? javax.net.ssl.HttpsURLConnection)
+                ?: throw IllegalArgumentException("只允许 HTTPS")
+            try {
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = BrowserUserScriptRemotePolicy.CONNECT_TIMEOUT_MS
+                connection.readTimeout = BrowserUserScriptRemotePolicy.READ_TIMEOUT_MS
+                connection.requestMethod = "GET"
+                connection.useCaches = false
+                connection.setRequestProperty(
+                    "Accept",
+                    "text/javascript, application/javascript, text/plain;q=0.9"
+                )
+                connection.setRequestProperty("Accept-Encoding", "identity")
+                connection.setRequestProperty("Cookie", "")
+                connection.setRequestProperty("User-Agent", "OmniFlow-Userscript/1")
+                connection.connect()
+
+                val code = connection.responseCode
+                if (code in 300..399) {
+                    if (redirects >= BrowserUserScriptRemotePolicy.MAX_REDIRECTS)
+                        throw IllegalArgumentException("重定向次数超过限制")
+                    val next = BrowserUserScriptRemotePolicy.redirectUrl(
+                        current, connection.getHeaderField("Location")
+                    ) ?: throw IllegalArgumentException("重定向目标不是安全 HTTPS")
+                    current = next
+                    redirects++
+                    continue
+                }
+                if (code !in 200..299) throw IllegalArgumentException("服务器返回 HTTP " + code)
+                if (!BrowserUserScriptRemotePolicy.acceptsContentType(connection.contentType))
+                    throw IllegalArgumentException("脚本 Content-Type/字符集不受支持")
+                val contentEncoding = connection.contentEncoding
+                if (!contentEncoding.isNullOrBlank() &&
+                    !contentEncoding.equals("identity", ignoreCase = true)) {
+                    throw IllegalArgumentException("脚本传输编码不受支持")
+                }
+                val declaredLength = connection.getHeaderField("Content-Length")?.toLongOrNull()
+                if (declaredLength != null &&
+                    declaredLength > BrowserUserScriptRules.MAX_SOURCE_BYTES) {
+                    throw IllegalArgumentException("远程脚本超过 64 KiB")
+                }
+
+                val bytes = ByteArrayOutputStream()
+                connection.inputStream.use { input ->
+                    val buffer = ByteArray(4096)
+                    while (true) {
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException("已取消")
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (bytes.size() + count > BrowserUserScriptRules.MAX_SOURCE_BYTES)
+                            throw IllegalArgumentException("远程脚本超过 64 KiB")
+                        bytes.write(buffer, 0, count)
+                    }
+                }
+                val decoder = Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                val source = decoder.decode(
+                    java.nio.ByteBuffer.wrap(bytes.toByteArray())
+                ).toString()
+                return RemoteUserScriptDownload(original, current, source, redirects)
+            } finally {
+                connection.disconnect()
+            }
+        }
+    }
 
     private fun importUserScript(uri: Uri?) {
         if (uri == null) { showMessage("未选择脚本文件"); return }
