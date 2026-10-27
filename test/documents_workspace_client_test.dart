@@ -57,6 +57,28 @@ void main() {
           'total': 0, 'hasMore': false, 'nextCursor': null,
           'snapshotDigest': List<String>.filled(64, 'a').join(),
         },
+        'createPrimaryNote' => {
+          'state': 'file_primary', 'authority': 'file',
+          'itemId': '550e8400-e29b-41d4-a716-446655440000',
+          'revision': 1, 'commitSha256': List<String>.filled(64, 'c').join(),
+        },
+        'readPrimaryNote' => {
+          'state': 'file_primary', 'authority': 'file',
+          'itemId': '550e8400-e29b-41d4-a716-446655440000',
+          'revision': 1, 'commitSha256': List<String>.filled(64, 'c').join(),
+          'title': '文件笔记', 'body': '# 文件正文',
+          'metadata': {'tags': ['教程'], 'updatedAt': 1000},
+        },
+        'listPrimaryNotes' => {
+          'state': 'file_primary_catalog', 'authority': 'file',
+          'items': <Map<String, Object?>>[], 'total': 0,
+          'hasMore': false, 'nextCursor': null,
+        },
+        'updatePrimaryNote' => {
+          'state': 'file_primary', 'authority': 'file',
+          'itemId': '550e8400-e29b-41d4-a716-446655440000',
+          'revision': 2, 'commitSha256': List<String>.filled(64, 'd').join(),
+        },
         _ => throw PlatformException(code: 'NO_SUCH_METHOD'),
       };
     });
@@ -196,6 +218,44 @@ void main() {
     final args = Map<String, Object?>.from(calls.single.arguments as Map);
     expect(args['cursor'], cursor);
     expect(args['limit'], 5);
+  });
+
+  test('file-first note creation uses caller-stable UUID and timestamp', () async {
+    const client = DocumentsWorkspaceClient();
+    final reply = await client.createPrimaryNote(
+      itemId: '550e8400-e29b-41d4-a716-446655440000',
+      createdAt: 1000, title: '文件笔记', body: '# 文件正文', tags: ['教程']);
+    expect(reply['authority'], 'file');
+    expect(calls.single.method, 'createPrimaryNote');
+    final args = Map<String, Object?>.from(calls.single.arguments as Map);
+    expect(args['createdAt'], 1000);
+    expect(args['title'], '文件笔记');
+    expect(args['tags'], ['教程']);
+  });
+
+  test('file-primary listing and reading do not call B05 Room', () async {
+    const client = DocumentsWorkspaceClient();
+    final listed = await client.listPrimaryNotes(limit: 10);
+    final opened = await client.readPrimaryNote(
+      '550e8400-e29b-41d4-a716-446655440000');
+    expect(listed['authority'], 'file');
+    expect(opened['body'], '# 文件正文');
+    expect(calls.map((x) => x.method), ['listPrimaryNotes', 'readPrimaryNote']);
+  });
+
+  test('file-primary update carries exact expected commit hash and archive', () async {
+    const client = DocumentsWorkspaceClient();
+    final hash = List<String>.filled(64, 'c').join();
+    final response = await client.updatePrimaryNote(
+      itemId: '550e8400-e29b-41d4-a716-446655440000',
+      expectedRevision: 1, expectedCommitSha256: hash,
+      updatedAt: 2000, title: '更新', body: '正文', tags: ['教程'],
+      archived: true);
+    expect(response['revision'], 2);
+    final args = Map<String, Object?>.from(calls.single.arguments as Map);
+    expect(args['expectedCommitSha256'], hash);
+    expect(args['expectedRevision'], 1);
+    expect(args['archived'], true);
   });
 
   test('native SAF failures propagate rather than becoming success', () async {
