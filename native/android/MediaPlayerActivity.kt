@@ -224,6 +224,7 @@ class MediaPlayerActivity : Activity() {
                 source.getBoolean(EXTRA_CACHE_ONLY, false),
                 source.getLong(STATE_POSITION, 0L),
                 source.getFloat(STATE_SPEED, 1f),
+                source.getBoolean(STATE_WANTS, true),
             )
         }
         loadPlaylist()
@@ -253,7 +254,8 @@ class MediaPlayerActivity : Activity() {
         }
     }
     private fun select(item: MediaPlaylistStore.Item, requestedOffline: Boolean=false, requestedStrict: Boolean=false,
-                       position: Long=0L, speed: Float=owner.snapshot().speed){
+                       position: Long=0L, speed: Float=owner.snapshot().speed,
+                       wantsPlay: Boolean?=null){
         retryRequest=SelectionRequest(item,requestedOffline,requestedStrict,position,speed)
         val ticket=++selectionGeneration
         val source=try{MediaOfflineDownloads.listSource(this)}catch(_:Exception){activityError="无法核对已存资源；未新建下载或偷偷回源";render();return}
@@ -280,7 +282,7 @@ class MediaPlayerActivity : Activity() {
                 }
                 panel.setItem(item);panel.setAudioMini(audioMini);updateAudioQueueUi()
                 downloads.watch(item.url)
-                owner.select(item,offline,strict,position,speed)
+                owner.select(item,offline,strict,position,speed,wantsPlay)
             }
         }
     }
