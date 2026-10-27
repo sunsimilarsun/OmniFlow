@@ -89,8 +89,9 @@ internal object PortableTodoReminderPlan {
                 needed[item.id] = trigger
             }
         }
+        val currentById = snapshot.tasks.associateBy { it.id }
         val toCancel = past.keys.filterTo(mutableSetOf()) { id ->
-            val item = snapshot.tasks.find { it.id == id }
+            val item = currentById[id]
             val receipt = past.getValue(id)
             item == null || needed[id] != receipt.triggerAt ||
                 item.revision != receipt.itemRevision ||

@@ -239,6 +239,12 @@ internal class PortableTodoCodecTest {
         val revoked = plan(listOf(receipt), source = null, state = "permission_lost")
         assertEquals("AUTHORITY_UNAVAILABLE", revoked.blocked)
         assertEquals(setOf(active.id), revoked.cancelIds)
+        val denied = PortableTodoReminderPlan.build(
+            data, "file_primary", fileHead, listOf(receipt), nowMillis = 1000,
+            optedIn = true, notificationsGranted = false, exactAllowed = false
+        )
+        assertEquals("NOTIFICATION_PERMISSION_REQUIRED", denied.blocked)
+        assertEquals(setOf(active.id), denied.cancelIds)
         val legacy = plan(listOf(receipt), state = "legacy_authority")
         assertEquals("NO_FILE_PRIMARY_RECEIPT", legacy.blocked)
         assertTrue(legacy.cancelIds.isEmpty()) // Never alter real legacy scheduling in B1
