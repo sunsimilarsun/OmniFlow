@@ -3,6 +3,8 @@ import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'ai_source_purge_guard.dart';
+
 enum AiTraceRunStatus {
   prepared,
   running,
@@ -233,7 +235,8 @@ class PreferencesAiTraceRunStore implements AiTraceRunStore {
   PreferencesAiTraceRunStore({SharedPreferencesAsync? preferences})
       : _preferences = preferences ?? SharedPreferencesAsync();
 
-  static const _prefix = 'omniflow.ai.trace.run.v1.';
+  static const runKeyPrefix = 'omniflow.ai.trace.run.v1.';
+  static const _prefix = runKeyPrefix;
   final SharedPreferencesAsync _preferences;
 
   static String newRunId() {
@@ -253,14 +256,25 @@ class PreferencesAiTraceRunStore implements AiTraceRunStore {
 
   @override
   Future<void> save(AiTraceRun run) async {
+    final guard = AiSourcePurgeGuard(_preferences);
+    if (await guard.isPurged(run.sourceItemId)) {
+      throw StateError('Cannot retain an AI snapshot of a deleted source');
+    }
     await _preferences.setString(_key(run.runId), jsonEncode(run.toJson()));
+    // Purge may race with this asynchronous write. Remove any late copy.
+    if (await guard.isPurged(run.sourceItemId)) {
+      await _preferences.remove(_key(run.runId));
+      throw StateError('Source deleted during AI trace persistence');
+    }
   }
 
   @override
   Future<AiTraceRun?> read(String runId) async {
     final raw = await _preferences.getString(_key(runId));
     if (raw == null) return null;
-    return AiTraceRun.fromJson(jsonDecode(raw));
+    final run = AiTraceRun.fromJson(jsonDecode(raw));
+    return await AiSourcePurgeGuard(_preferences).isPurged(run.sourceItemId)
+        ? null : run;
   }
 
   @override
@@ -268,6 +282,8 @@ class PreferencesAiTraceRunStore implements AiTraceRunStore {
     if (sourceItemId.isEmpty || sourceItemId.length > 128) {
       throw const FormatException('Invalid source item id');
     }
+    final guard = AiSourcePurgeGuard(_preferences);
+    if (await guard.isPurged(sourceItemId)) return const [];
     // Enumerate this module's records only, and only on explicit history open.
     // Do not silently delete corrupt entries; they may be recoverable later.
     final keys = await _preferences.getKeys();
@@ -288,6 +304,7 @@ class PreferencesAiTraceRunStore implements AiTraceRunStore {
       final byTime = b.createdAt.compareTo(a.createdAt);
       return byTime == 0 ? b.runId.compareTo(a.runId) : byTime;
     });
+    if (await guard.isPurged(sourceItemId)) return const [];
     return List<AiTraceRun>.unmodifiable(runs);
   }
 
