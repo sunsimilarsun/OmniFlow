@@ -90,6 +90,46 @@ class BackupEntryPrivacy {
     }
     // Freeform notes can trigger conservative false positives; do not silently
     // drop only the offending record and then report "complete".
+    if (canonical.toLowerCase().endsWith('.json')) {
+      Object? document;
+      try {
+        document = jsonDecode(value);
+      } on FormatException {
+        throw const FormatException('S03_INVALID_JSON_PAYLOAD');
+      }
+      _checkJsonFields(document, 0);
+    }
+    checkSensitiveText(value);
+  }
+
+  static void _checkJsonFields(Object? value, int depth) {
+    if (depth > 32) throw const FormatException('S03_JSON_DEPTH_LIMIT');
+    if (value is Map) {
+      const blocked = <String>{
+        'apikey', 'apitoken', 'token', 'accesstoken', 'refreshtoken',
+        'password', 'cookie', 'authorization', 'headers', 'secret',
+        'secretkey', 'clientsecret', 'credential', 'credentialref',
+        'credentialid', 'appwidgetid', 'downloadindex', 'requestcontext',
+        'signedurl', 'approval', 'approved', 'approvedaction',
+        'pendingaction', 'grant', 'oauth', 'sessionid',
+      };
+      for (final e in value.entries) {
+        if (e.key is! String ||
+            blocked.contains((e.key as String)
+                .replaceAll(RegExp(r'[_\\s-]'), '').toLowerCase())) {
+          throw const FormatException('S03_SENSITIVE_PAYLOAD');
+        }
+        _checkJsonFields(e.value, depth + 1);
+      }
+    } else if (value is List) {
+      for (final item in value) {
+        _checkJsonFields(item, depth + 1);
+      }
+    }
+  }
+
+  /// Also checks untrusted manifest values (watermarks, IDs, and revisions).
+  static void checkSensitiveText(String value) {
     if (RegExp(
       r'(?:api[_-]?key|access[_-]?token|refresh[_-]?token|'
       r'client[_-]?secret|credential[_-]?(?:ref|id)?|'
