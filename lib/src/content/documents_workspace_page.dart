@@ -92,6 +92,11 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
         'FORMAT_CHANGE_REQUIRED' => '格式已变化，不能靠重命名进行 .md/.txt 转换',
         'STALE_REVISION' || 'REVISION_PAYLOAD_CONFLICT' =>
           '数据库版本不一致，请刷新再操作',
+        'SOURCE_BODY_CHANGED' => '源正文哈希与当前内容不一致，拒绝生成候选',
+        'MIGRATION_PENDING_RECOVERY' => '前次迁移仍待恢复，请先核对候选文件',
+        'MIGRATION_BASE_MISSING' => '先前候选文件不见了，旧数据库未变更',
+        'MIGRATION_BASE_CONFLICT' => '先前候选已被外部修改，拒绝覆盖迁移记录',
+        'INVALID_PROJECTION' => '本地迁移状态损坏，已停止写入；请保留原文件',
         'MIGRATION_REQUIRED' => '已有文件尚未迁移，不能直接更换存储位置',
         'WRITE_UNCERTAIN' => '写入未确认，先检查文件管理器中的版本',
         _ => '文件操作失败：' + error.code,
@@ -158,7 +163,8 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
       if (note.kind != 'note') throw const FormatException('Expected note');
       final result = await widget.documents.stageNoteMigration(
         itemId: note.itemId, revision: note.revision,
-        title: note.title, body: note.body);
+        title: note.title, body: note.body,
+        expectedBodyHash: note.fields['bodyHash'] as String?);
       _notice('已创建待迁移 Markdown：Notes/' +
           (result['name'] as String? ?? '') + '；原数据库仍为主存储');
     } catch (error) {
@@ -172,16 +178,42 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
     if (_busy) return;
     setState(() { _busy = true; _error = null; });
     try {
-      final result = await widget.documents.inspectNoteMigration(itemId);
+      // Read the current Room source before inspecting the file. A verified
+      // staged hash is not proof that the B05 source is still the same version.
+      int? revision;
+      String? sourceHash;
+      try {
+        final note = await widget.client.get(itemId);
+        if (note.kind == 'note') {
+          revision = note.revision;
+          sourceHash = note.fields['bodyHash'] as String?;
+        }
+      } catch (_) {
+        // A missing/deleted Room source is explicitly unverified, not current.
+      }
+      final result = await widget.documents.inspectNoteMigration(
+        itemId, currentRevision: revision, currentBodyHash: sourceHash);
+      final candidates = await widget.documents.scanNoteMigrationCandidates(itemId);
       if (!mounted) return;
       final state = result['state'] as String? ?? 'unknown';
-      _notice(switch (state) {
-        'verified' => '迁移候选文件与已记录哈希一致；数据库尚未切换主存储',
-        'conflict' => '候选文件已被修改，请保留两侧版本并人工处理',
-        'missing' => '迁移候选文件已移动或删除，旧数据库数据仍保留',
-        'not_staged' => '该笔记尚未生成迁移候选文件',
+      final source = result['sourceState'] as String? ?? 'unverified';
+      final orphans = candidates['untrackedCount'] as int? ?? 0;
+      final base = switch (state) {
+        'verified' => '候选文件哈希一致，但仍未切换 Markdown 主存储',
+        'pending_verified' => '候选文件已写入但提交记录待恢复；可用原源数据重新生成候选以恢复',
+        'pending_missing' => '迁移意图已记录，但未找到候选文件；请核对后重试',
+        'pending_conflict' => '中断候选文件哈希不符，拒绝自动覆盖',
+        'conflict' => '候选文件被外部修改，请保留两侧版本',
+        'missing' => '已记录的迁移文件被移动或删除；Room 未删除',
+        'not_staged' => '尚未登记有效候选文件',
         _ => '迁移候选状态：' + state,
-      });
+      };
+      final sourceNotice = source == 'changed'
+          ? '；Room 正文或修订已变化，候选已过期'
+          : source == 'current' ? '；Room 版本一致' : '；Room 最新版本尚未验证';
+      final orphanNotice = orphans > 0
+          ? '；另发现 $orphans 个未登记候选文件，请勿手动覆盖' : '';
+      _notice(base + sourceNotice + orphanNotice);
     } catch (error) {
       _notice(_message(error));
     } finally {
