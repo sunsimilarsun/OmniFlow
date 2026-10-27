@@ -59,6 +59,8 @@ class MediaPlaybackService : MediaSessionService() {
         const val ARG_SLEEP_MODE = "sleepMode"
         const val ARG_SLEEP_MINUTES = "sleepMinutes"
 
+        private const val QUEUE_SELECT_TIMEOUT_MS = 8_000L
+
         const val SLEEP_CANCEL = "cancel"
         const val SLEEP_MINUTES = "minutes"
         const val SLEEP_END = "end"
@@ -77,6 +79,7 @@ class MediaPlaybackService : MediaSessionService() {
     private var destroyed = false
     private var queueSelectionGeneration = 0L
     private val pendingQueueReceipts = LinkedHashSet<SettableFuture<SessionResult>>()
+    private val pendingQueueDeadlines = HashMap<SettableFuture<SessionResult>, Runnable>()
     private var sessionError = ""
     private var stopAtEndId: String? = null
     private var sleepDeadlineElapsed = 0L
@@ -302,6 +305,7 @@ class MediaPlaybackService : MediaSessionService() {
         Futures.immediateFuture(SessionResult(code))
 
     private fun completeQueueResult(receipt: SettableFuture<SessionResult>, code: Int) {
+        pendingQueueDeadlines.remove(receipt)?.let { main.removeCallbacks(it) }
         pendingQueueReceipts.remove(receipt)
         receipt.set(SessionResult(code))
     }
@@ -346,6 +350,16 @@ class MediaPlaybackService : MediaSessionService() {
         val ticket = queueSelectionGeneration
         val receipt = SettableFuture.create<SessionResult>()
         pendingQueueReceipts.add(receipt)
+        val deadline = Runnable {
+            if (receipt in pendingQueueReceipts) {
+                sessionError = "保存状态查询超时；已暂停且未重新请求媒体"
+                owner.pause()
+                publish()
+                invalidatePendingQueueCommands()
+            }
+        }
+        pendingQueueDeadlines[receipt] = deadline
+        main.postDelayed(deadline, QUEUE_SELECT_TIMEOUT_MS)
         val source = try {
             MediaOfflineDownloads.listSource(this)
         } catch (_: Exception) {
