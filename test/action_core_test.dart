@@ -65,6 +65,10 @@ void main() {
     expect(plan.arguments['targetPackage'], 'com.example.calendar');
     expect(plan.arguments['startMillis'],
       DateTime(2026, 10, 28, 15).millisecondsSinceEpoch);
+    expect(plan.preview, contains('时区：'));
+    expect(plan.preview, contains('UTC'));
+    expect(plan.preview, contains('重复规则：未设置'));
+    expect(plan.preview, contains('com.example.calendar'));
     expect(() => parser.parse('新建2026-02-30下午三点的会议日程',
       clock: () => at), throwsA(isA<ActionInputException>()));
     expect(() => registry.prepare(withCalendarTarget(parser.parse(
