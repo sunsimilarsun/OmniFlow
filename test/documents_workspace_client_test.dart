@@ -50,6 +50,13 @@ void main() {
           'state': 'candidate_head_only', 'generation': 2,
           'authority': 'none', 'revision': 5,
         },
+        'listPortableNoteCatalog' => {
+          'state': 'candidate_catalog_only',
+          'authority': 'none',
+          'items': <Map<String, Object?>>[],
+          'total': 0, 'hasMore': false, 'nextCursor': null,
+          'snapshotDigest': List<String>.filled(64, 'a').join(),
+        },
         _ => throw PlatformException(code: 'NO_SUCH_METHOD'),
       };
     });
@@ -177,6 +184,18 @@ void main() {
     expect(head['state'], 'candidate_head_only');
     expect(head['authority'], 'none');
     expect(calls.map((call) => call.method), ['inspectCandidateCommit']);
+  });
+
+  test('file-only catalog transmits page cursor without a Room query', () async {
+    const client = DocumentsWorkspaceClient();
+    final cursor = List<String>.filled(64, 'a').join() +
+        ':550e8400-e29b-41d4-a716-446655440000';
+    final page = await client.listPortableNoteCatalog(cursor: cursor, limit: 5);
+    expect(page['authority'], 'none');
+    expect(calls.map((call) => call.method), ['listPortableNoteCatalog']);
+    final args = Map<String, Object?>.from(calls.single.arguments as Map);
+    expect(args['cursor'], cursor);
+    expect(args['limit'], 5);
   });
 
   test('native SAF failures propagate rather than becoming success', () async {
