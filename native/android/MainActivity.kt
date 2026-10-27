@@ -30,7 +30,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Store the launch before configureFlutterEngine can expose the channel.
-        workspaceLaunches.offer(intent?.getStringExtra(EXTRA_DESTINATION))
+        captureActionContext(intent)
+        workspaceLaunches.offer(workspaceDestinationFor(intent))
         // An Activity created with an opaque launch theme can remain opaque
         // even when Flutter's NormalTheme later becomes transparent.
         // Explicitly keep the decor transparent before attaching Flutter.
@@ -45,12 +46,14 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(newIntent: Intent) {
         super.onNewIntent(newIntent)
         setIntent(newIntent)
-        workspaceLaunches.offer(newIntent.getStringExtra(EXTRA_DESTINATION))
+        captureActionContext(newIntent)
+        workspaceLaunches.offer(workspaceDestinationFor(newIntent))
         flutterEngine?.let { engine ->
             MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
                 .invokeMethod(
                     when (newIntent.getStringExtra(EXTRA_DESTINATION)) {
                         "info_hub" -> "openInfoHubFromNative"
+                        "action_hub" -> "openActionHubFromNative"
                         "search_config" -> "openSearchConfigFromNative"
                         "mail" -> "openMailFromNative"
                         else -> "openSettingsFromNative"
