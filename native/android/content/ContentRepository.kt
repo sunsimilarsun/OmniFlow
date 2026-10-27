@@ -253,7 +253,6 @@ internal class ContentRepository(private val database: ContentDatabase) {
         for (relation in targets) {
             dao.insertRelation(ContentRelationEntity(record.itemId, relation.to, relation.type))
         }
-        indexItem(record.itemId)
         return mapOf("itemId" to id, "revision" to 1L,
             "created" to true, "sourceDuplicate" to false)
     }
@@ -273,7 +272,6 @@ internal class ContentRepository(private val database: ContentDatabase) {
                 content.originUrl, content.sourceLabel, content.bodyHash, changed.updatedAt) != 1)
             throw ContentRejected("REVISION_CONFLICT")
         replaceTags(id, content.tags)
-        indexItem(id)
         return mapOf("itemId" to id, "revision" to changed.revision, "changed" to true)
     }
 
@@ -303,11 +301,6 @@ internal class ContentRepository(private val database: ContentDatabase) {
         if (dao.tombstone(id, expected, revision, clock) != 1)
             throw ContentRejected("REVISION_CONFLICT")
         // Tombstone preserves audit identity, but no active tag/source/edge linkage survives.
-        dao.deleteFts(old.localId)
-        dao.upsertIndexState(ContentIndexStateEntity(
-            itemId = id, indexedRevision = revision,
-            tokenizerVersion = CjkTokenCodec.VERSION, state = "deleted"
-        ))
         dao.clearSources(id)
         dao.clearTags(id)
         dao.clearRelations(id)
@@ -329,7 +322,6 @@ internal class ContentRepository(private val database: ContentDatabase) {
         if (dao.touch(id, expected, revision, maxOf(now(), old.updatedAt)) != 1)
             throw ContentRejected("REVISION_CONFLICT")
         insertSource(id, input, old.originUrl)
-        indexItem(id)
         return mapOf("itemId" to id, "revision" to revision, "changed" to true)
     }
 
@@ -549,18 +541,44 @@ internal class ContentRepository(private val database: ContentDatabase) {
         if (key == null || !commandKey.matches(key)) throw ContentRejected("INVALID_IDEMPOTENCY_KEY")
         val digest = ContentContract.sha256(
             "content-v1\u0000" + method + "\u0000" + CanonicalContentJson.stringify(args))
-        return database.runInTransaction(Callable {
+        val response = database.runInTransaction(Callable {
             val prior = dao.receipt(key)
             if (prior != null) {
                 if (prior.method != method || prior.requestDigest != digest)
                     throw ContentRejected("IDEMPOTENCY_CONFLICT")
                 return@Callable CanonicalContentJson.decodeObject(prior.responseJson)
             }
-            val response = action()
+            val committed = action()
             dao.insertReceipt(ContentCommandReceiptEntity(
-                key, method, digest, CanonicalContentJson.stringify(response), now()))
-            response
+                key, method, digest, CanonicalContentJson.stringify(committed), now()))
+            committed
         })
+        // Search indexing is derived state. It runs only after the content+receipt
+        // transaction commits, so an FTS failure can never roll back user content.
+        refreshIndexAfterWrite(method, response)
+        return response
+    }
+
+    private fun refreshIndexAfterWrite(method: String, response: Map<String, Any?>) {
+        val itemId = response["itemId"] as? String ?: return
+        try {
+            when (method) {
+                "create", "update", "linkSource" -> indexItem(itemId)
+                "delete" -> {
+                    val row = dao.item(itemId) ?: return
+                    dao.deleteFts(row.localId)
+                    dao.upsertIndexState(ContentIndexStateEntity(
+                        itemId = itemId,
+                        indexedRevision = row.revision,
+                        tokenizerVersion = CjkTokenCodec.VERSION,
+                        state = "failed"
+                    ))
+                }
+            }
+        } catch (_: Exception) {
+            // The durable content/receipt transaction already committed.
+            // A later explicit search will retry stale/missing active indexes.
+        }
     }
 
     /** Querying a receipt is safe after a timeout or lost response; no mutation. */
