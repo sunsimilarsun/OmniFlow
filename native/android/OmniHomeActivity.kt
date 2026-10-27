@@ -213,6 +213,9 @@ class OmniHomeActivity : Activity() {
         "BINDING_PENDING" -> "该页仍有待处理的组件添加，请先完成或取消"
         "REVISION_CONFLICT" -> "布局已经更新，请查看最新布局后重试"
         "DUPLICATE_PIN" -> "目标页已有这个入口"
+        "DUPLICATE_CARD" -> "桌面已添加相同的卡片或备忘录"
+        "BAD_CARD_SIZE" -> "卡片尺寸不在允许范围"
+        "BAD_CARD_TARGET" -> "备忘录编号无效，未更改布局"
         "UNSUPPORTED_SCHEMA", "UNSUPPORTED_JOURNAL" -> "布局版本不受支持，原文件保留，已停止写入"
         else -> "无法安全读取或保存桌面布局，原文件保留；未重置配置"
     }
@@ -400,6 +403,7 @@ class OmniHomeActivity : Activity() {
                     isFocusable = true; setOnClickListener { openInfoHub() }
                 }, LinearLayout.LayoutParams(0, -2, 1f))
             }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+            renderFocusCards(body, s.page(s.activePageId)!!)
             renderWidgets(body, s.page(s.activePageId)!!)
             val label = u.row()
             label.addView(u.text("常用功能", 12f, true), LinearLayout.LayoutParams(0, -2, 1f))
@@ -473,6 +477,162 @@ class OmniHomeActivity : Activity() {
             u.tile("桌面定制", "sliders") { rememberScroll(); screen = Screen.CUSTOMIZE; render() },
             u.tile("设置", "settings", onClick = ::openSettings))
     }
+    /** Native Home only reads an already-written, bounded projection.
+     * Card taps only manage placement until exact-item workspace routes exist.
+     */
+    private fun renderFocusCards(body: LinearLayout, page: HomePage) {
+        if (page.cards.isEmpty()) return
+        body.addView(ui.section("我的卡片"))
+        var index = 0
+        while (index < page.cards.size) {
+            val current = page.cards[index]
+            if (current.widthUnits == 2) {
+                body.addView(focusCardView(current), LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = dp(8)
+                })
+                index++
+            } else {
+                val row = ui.row().apply { gravity = Gravity.TOP }
+                row.addView(focusCardView(current), LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    marginEnd = dp(5)
+                })
+                val next = page.cards.getOrNull(index + 1)
+                if (next?.widthUnits == 1) {
+                    row.addView(focusCardView(next), LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        marginStart = dp(5)
+                    })
+                    index += 2
+                } else {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
+                    index++
+                }
+                body.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            }
+        }
+    }
+
+    private fun focusCardTitle(card: HomeCard): String = when (card.kind) {
+        HomeCardKind.TODAY_TODO -> "今日待办"
+        HomeCardKind.NEXT_REMINDER -> "下次提醒"
+        HomeCardKind.PINNED_MEMO -> "固定备忘录"
+    }
+
+    private fun focusStatus(status: String): String = when (status) {
+        "missing" -> "来源项目不存在或尚无记录"
+        "deleted" -> "来源项目已删除"
+        "permission_lost" -> "存储授权已失效，请重新授权"
+        else -> "来源状态异常，请重新同步"
+    }
+
+    private fun focusCardView(card: HomeCard): View = ui.card().apply {
+        val u = ui
+        minimumHeight = dp(card.heightDp)
+        val title = focusCardTitle(card)
+        addView(u.text(title, 13f).apply { setTypeface(null, Typeface.BOLD) })
+        val focus = summary.focus
+        if (focus == null || focus.isStaleAt(System.currentTimeMillis())) {
+            addView(u.text(if (focus == null) "尚未同步内容，请先进入对应工作区"
+                else "本地快照已过期，请进入对应工作区更新", 12f, true))
+        } else when (card.kind) {
+            HomeCardKind.TODAY_TODO -> {
+                val todo = focus.todo
+                if (todo.status != "ready") addView(u.text(focusStatus(todo.status), 12f, true))
+                else {
+                    addView(u.text("${todo.incompleteCount} 项未完成", 21f).apply {
+                        setPadding(0, dp(8), 0, dp(4))
+                    })
+                    if (todo.overdueCount > 0)
+                        addView(u.text("${todo.overdueCount} 项已逾期", 12f, true))
+                    todo.upcoming.take(if (card.heightDp < 190) 1 else 3).forEach { item ->
+                        addView(u.text("· $item", 12f, true).apply {
+                            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                        })
+                    }
+                }
+            }
+            HomeCardKind.NEXT_REMINDER -> {
+                val reminder = focus.nextReminder
+                if (reminder.status != "ready") addView(u.text(focusStatus(reminder.status), 12f, true))
+                else {
+                    addView(u.text(reminder.title, 17f).apply {
+                        setPadding(0, dp(8), 0, dp(4))
+                        maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+                    })
+                    val past = reminder.dueAt < System.currentTimeMillis()
+                    addView(u.text(
+                        (if (past) "已逾期 · " else "提醒时间 · ") +
+                        android.text.format.DateFormat.format("MM-dd HH:mm", reminder.dueAt), 12f, past
+                    ))
+                }
+            }
+            HomeCardKind.PINNED_MEMO -> {
+                val memo = focus.memos.firstOrNull { it.itemId == card.itemId }
+                if (memo == null) addView(u.text("该备忘录未在本地快照中，需重新同步", 12f, true))
+                else if (memo.status != "ready") addView(u.text(focusStatus(memo.status), 12f, true))
+                else {
+                    addView(u.text(memo.title, 17f).apply {
+                        setPadding(0, dp(8), 0, dp(4))
+                        maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+                    })
+                    if (memo.excerpt.isNotBlank()) addView(u.text(memo.excerpt, 12f, true).apply {
+                        maxLines = if (card.heightDp < 190) 2 else 5
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    })
+                }
+            }
+        }
+        addView(u.text("点击管理卡片 · 内容详情入口待接线", 11f, true).apply {
+            setPadding(0, dp(10), 0, 0)
+        })
+        isFocusable = true
+        contentDescription = "$title，点击管理布局"
+        setOnClickListener { focusCardOptions(card) }
+        setOnLongClickListener { focusCardOptions(card); true }
+    }
+
+    private fun addFocusCard(kind: HomeCardKind) {
+        val s = state ?: return
+        if (kind != HomeCardKind.PINNED_MEMO) {
+            mutate({ HomeLayoutPolicy.addCard(it, s.activePageId,
+                HomeCard("focus-" + UUID.randomUUID(), kind)) })
+            return
+        }
+        val focus = summary.focus
+        if (focus == null || focus.isStaleAt(System.currentTimeMillis())) {
+            toast("备忘录索引尚未同步，无法选择具体备忘录"); return
+        }
+        val memos = focus.memos.filter { it.status == "ready" }
+        if (memos.isEmpty()) { toast("没有可固定的备忘录快照"); return }
+        showSheet("选择要固定的备忘录", memos.map { memo ->
+            memo.title to {
+                mutate({ HomeLayoutPolicy.addCard(it, s.activePageId,
+                    HomeCard("focus-" + UUID.randomUUID(), kind, itemId = memo.itemId)) })
+            }
+        }, "仅将已同步的具体备忘录固定到桌面；不复制正文。")
+    }
+
+    private fun focusCardOptions(card: HomeCard) {
+        val s = state ?: return
+        val page = s.pages.firstOrNull { p -> p.cards.any { it.id == card.id } } ?: return
+        showSheet(focusCardTitle(card), listOf(
+            "向前移动" to { mutate({ HomeLayoutPolicy.moveCard(it, card.id, page.id, -1) }) },
+            "向后移动" to { mutate({ HomeLayoutPolicy.moveCard(it, card.id, page.id, 1) }) },
+            "移动到其他页面" to { choosePage { id ->
+                mutate({ HomeLayoutPolicy.moveCard(it, card.id, id) })
+            } },
+            "调整宽度" to { showSheet("卡片宽度", listOf(
+                "半宽" to { mutate({ HomeLayoutPolicy.resizeCard(it, card.id, 1, card.heightDp) }) },
+                "整行" to { mutate({ HomeLayoutPolicy.resizeCard(it, card.id, 2, card.heightDp) }) },
+            )) },
+            "调整高度" to { showSheet("卡片最小高度", listOf(112, 152, 192, 256, 320, 400).map { h ->
+                "$h dp" to { mutate({ HomeLayoutPolicy.resizeCard(it, card.id, card.widthUnits, h) }) }
+            }) },
+            "从桌面移除" to { confirm("移除此卡片？", "只移除桌面展示，不删除来源待办、提醒或备忘录。") {
+                mutate({ HomeLayoutPolicy.removeCard(it, card.id) })
+            } },
+        ))
+    }
+
     private fun pendingBanner(body: LinearLayout) {
         val t = widgetCoordinator?.pending ?: pendingJournal
         if (journalFailure) body.addView(ui.card().apply { addView(ui.text("组件恢复记录无法读取，已停止添加/回收；其他布局不重置", 13f)) })
@@ -686,10 +846,21 @@ class OmniHomeActivity : Activity() {
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
             pendingBanner(body)
             body.addView(u.section("卡片与组件"))
+            body.addView(u.listRow("添加今日待办卡", "本地只读摘要；不将下载任务算作待办", "list") {
+                addFocusCard(HomeCardKind.TODAY_TODO)
+            })
+            body.addView(u.listRow("添加下次提醒卡", "只展示实际同步的提醒状态", "list") {
+                addFocusCard(HomeCardKind.NEXT_REMINDER)
+            })
+            body.addView(u.listRow("固定备忘录卡", "按具体备忘录编号固定，需要先同步索引", "folder") {
+                addFocusCard(HomeCardKind.PINNED_MEMO)
+            })
             body.addView(u.listRow("信息卡片", "打开现有信息中心；通用桌面卡片待信息中心 2.0 接入", "sliders", ::openInfoHub))
             body.addView(u.listRow("添加第三方 Widget", "系统授权与配置，不读取组件内部内容", "grid", ::selectWidget),
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-            body.addView(u.listRow("管理应用与组件", "${s.pages.sumOf { it.pins.size }} 个固定应用 · ${s.pages.sumOf { it.widgets.size }} 个 Widget", "list", ::manageItems),
+            body.addView(u.listRow("管理应用、卡片与组件",
+                "${s.pages.sumOf { it.pins.size }} 个固定应用 · ${s.pages.sumOf { it.cards.size }} 张卡片 · ${s.pages.sumOf { it.widgets.size }} 个 Widget",
+                "list", ::manageItems),
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
             body.addView(u.section("系统桌面"))
             body.addView(u.listRow("设为默认桌面", if (isDefaultHome()) "当前已是默认桌面" else "由 Android 系统确认选择", "home", ::requestHomeRole))
@@ -708,9 +879,11 @@ class OmniHomeActivity : Activity() {
                 showPinMenu(pin, apps.firstOrNull { it.key == "${pin.userSerial}|${pin.component}" })
             } } + page.widgets.map { w -> "第 ${index + 1} 页 · Widget ${w.widgetId}" to {
                 widgetOptions(w, runCatching { widgetManager.getAppWidgetInfo(w.widgetId) }.getOrNull())
+            } } + page.cards.map { card -> "第 ${index + 1} 页 · ${focusCardTitle(card)}" to {
+                focusCardOptions(card)
             } }
         }
-        showSheet("已添加的应用与组件", rows, if (rows.isEmpty()) "尚未固定应用或添加组件。" else "删除非空页面前，请先移动或移除该页内容。")
+        showSheet("已添加的桌面项目", rows, if (rows.isEmpty()) "尚未添加桌面项目。" else "删除非空页面前，请先移动或移除该页内容。")
     }
     private fun showSheet(title: String, rows: List<Pair<String, () -> Unit>>, description: String = "") {
         sheet?.dismiss(); sheet = ui.sheet(this, title, rows, description)

@@ -174,13 +174,18 @@ internal object HomeLayoutJson {
     private fun maybeString(j: JSONObject, key: String) = if (j.isNull(key)) null else string(j, key)
     private fun maybeLong(j: JSONObject, key: String) = if (j.isNull(key)) null else number(j, key)
     fun decode(j: JSONObject): HomeLayoutSnapshot {
+        val schema = int(j, "schemaVersion")
+        if (schema !in 2..3) throw HomeStateException("UNSUPPORTED_SCHEMA")
         keys(j, setOf("schemaVersion", "revision", "columns", "showClock", "activePageId", "pages", "releaseWidgetIds"))
-        if (int(j, "schemaVersion") != 2) throw HomeStateException("UNSUPPORTED_SCHEMA")
         val pages = j.getJSONArray("pages"); require(pages.length() in 1..5)
         val decoded = (0 until pages.length()).map { index ->
-            val p = pages.getJSONObject(index); keys(p, setOf("id", "pins", "widgets"))
+            val p = pages.getJSONObject(index)
+            keys(p, if (schema == 3) setOf("id", "pins", "widgets", "cards")
+                else setOf("id", "pins", "widgets"))
             val pins = p.getJSONArray("pins"); val widgets = p.getJSONArray("widgets")
-            require(pins.length() <= 30 && widgets.length() <= 3)
+            val cards = if (schema == 3 && p.has("cards")) p.getJSONArray("cards") else JSONArray()
+            require(pins.length() <= 30 && widgets.length() <= 3 &&
+                cards.length() <= HomeLayoutPolicy.MAX_CARDS)
             HomePage(string(p, "id"), (0 until pins.length()).map { n ->
                 val a = pins.getJSONObject(n); keys(a, setOf("id", "component", "userSerial", "shortcutId", "label"))
                 HomePin(string(a, "id"), string(a, "component"), number(a, "userSerial"),
@@ -189,6 +194,11 @@ internal object HomeLayoutJson {
                 val w = widgets.getJSONObject(n); keys(w, setOf("id", "widgetId", "provider", "userSerial", "heightDp"))
                 HomeWidget(string(w, "id"), int(w, "widgetId"), maybeString(w, "provider"),
                     maybeLong(w, "userSerial"), int(w, "heightDp"))
+            }, (0 until cards.length()).map { n ->
+                val c = cards.getJSONObject(n)
+                keys(c, setOf("id", "kind", "itemId", "widthUnits", "heightDp"))
+                HomeCard(string(c, "id"), HomeCardKind.fromWire(string(c, "kind")),
+                    maybeString(c, "itemId"), int(c, "widthUnits"), int(c, "heightDp"))
             })
         }
         val releases = j.getJSONArray("releaseWidgetIds"); require(releases.length() <= 32)
@@ -196,13 +206,13 @@ internal object HomeLayoutJson {
             val v = releases.get(i); require(v is Int || v is Long)
             val n = (v as Number).toLong(); require(n in 1..Int.MAX_VALUE.toLong()); n.toInt()
         }
-        return HomeLayoutPolicy.validate(HomeLayoutSnapshot(revision = number(j, "revision"),
+        return HomeLayoutPolicy.validate(HomeLayoutSnapshot(schemaVersion = schema, revision = number(j, "revision"),
             columns = int(j, "columns"), showClock = bool(j, "showClock"),
             activePageId = string(j, "activePageId"), pages = decoded, releaseWidgetIds = ids))
     }
     fun encode(s: HomeLayoutSnapshot): JSONObject {
         HomeLayoutPolicy.validate(s)
-        return JSONObject().put("schemaVersion", 2).put("revision", s.revision)
+        return JSONObject().put("schemaVersion", s.schemaVersion).put("revision", s.revision)
             .put("columns", s.columns).put("showClock", s.showClock).put("activePageId", s.activePageId)
             .put("pages", JSONArray(s.pages.map { page ->
                 JSONObject().put("id", page.id).put("pins", JSONArray(page.pins.map { pin ->
@@ -212,7 +222,13 @@ internal object HomeLayoutJson {
                     JSONObject().put("id", w.id).put("widgetId", w.widgetId)
                         .put("provider", w.provider ?: JSONObject.NULL).put("userSerial", w.userSerial ?: JSONObject.NULL)
                         .put("heightDp", w.heightDp)
-                }))
+                })).apply {
+                    if (s.schemaVersion == 3) put("cards", JSONArray(page.cards.map { c ->
+                        JSONObject().put("id", c.id).put("kind", c.kind.wireValue)
+                            .put("itemId", c.itemId ?: JSONObject.NULL)
+                            .put("widthUnits", c.widthUnits).put("heightDp", c.heightDp)
+                    }))
+                }
             })).put("releaseWidgetIds", JSONArray(s.releaseWidgetIds))
     }
     fun transaction(j: JSONObject): HomeWidgetTransaction {
