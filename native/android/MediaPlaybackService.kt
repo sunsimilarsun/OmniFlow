@@ -73,6 +73,7 @@ class MediaPlaybackService : MediaSessionService() {
     private var playlist: List<MediaPlaylistStore.Item> = emptyList()
     private var playlistToken: String? = null
     private var repeatGeneration = 0L
+    private var destroyed = false
     private var queueSelectionGeneration = 0L
     private var sessionError = ""
     private var stopAtEndId: String? = null
@@ -87,7 +88,7 @@ class MediaPlaybackService : MediaSessionService() {
     }
     private val snapshotTick = object : Runnable {
         override fun run() {
-            if (!::owner.isInitialized) return
+            if (destroyed || !::owner.isInitialized) return
             publish()
             val selected = owner.selection
             if (selected != null) {
@@ -123,8 +124,10 @@ class MediaPlaybackService : MediaSessionService() {
         mediaSession
 
     override fun onDestroy() {
-        main.removeCallbacksAndMessages(null)
+        destroyed = true
         repeatGeneration += 1
+        queueSelectionGeneration += 1
+        main.removeCallbacksAndMessages(null)
         io.shutdownNow()
         // Release the session before its Player (Media3 service lifetime contract).
         if (::mediaSession.isInitialized) mediaSession.release()
@@ -273,7 +276,7 @@ class MediaPlaybackService : MediaSessionService() {
         io.execute {
             val found = MediaPlaylistStore.load(applicationContext, token)
             main.post {
-                if (ticket != repeatGeneration || !::owner.isInitialized) return@post
+                if (destroyed || ticket != repeatGeneration || !::owner.isInitialized) return@post
                 val selected = owner.selection ?: return@post
                 val restored = found.orEmpty()
                     .filter { !selected.isAudio() || it.isAudio() }
@@ -324,7 +327,7 @@ class MediaPlaybackService : MediaSessionService() {
                 } ?: source.index.getDownload(MediaOfflineDownloads.stableId(target.url))
             }
             main.post {
-                if (ticket != queueSelectionGeneration || owner.selection?.id != previousId) return@post
+                if (destroyed || ticket != queueSelectionGeneration || owner.selection?.id != previousId) return@post
                 if (state.isFailure) {
                     sessionError = "无法读取下一首保存状态；已暂停且未自动重试"
                     owner.pause()
@@ -407,6 +410,7 @@ class MediaPlaybackService : MediaSessionService() {
     }
 
     private fun handlePlaybackChange() {
+        if (destroyed) return
         val selected = owner.selection
         val snapshot = owner.snapshot()
         if (selected?.isAudio() == true) {
@@ -415,7 +419,7 @@ class MediaPlaybackService : MediaSessionService() {
             } else if (snapshot.wantsPlay && advancePendingId != selected.id) {
                 advancePendingId = selected.id
                 main.post {
-                    if (!::owner.isInitialized || owner.selection?.id != selected.id) return@post
+                    if (destroyed || !::owner.isInitialized || owner.selection?.id != selected.id) return@post
                     val latest = owner.snapshot()
                     if (!latest.ended) return@post
                     if (stopAtEndId == selected.id) {
@@ -431,12 +435,13 @@ class MediaPlaybackService : MediaSessionService() {
     }
 
     private fun scheduleSnapshotTick() {
+        if (destroyed) return
         main.removeCallbacks(snapshotTick)
         if (owner.selection != null) main.postDelayed(snapshotTick, 1000L)
     }
 
     private fun publish() {
-        if (!::owner.isInitialized) return
+        if (destroyed || !::owner.isInitialized) return
         val selected = owner.selection
         val rawUi = owner.snapshot()
         val ui = if (sessionError.isBlank()) rawUi else rawUi.copy(
