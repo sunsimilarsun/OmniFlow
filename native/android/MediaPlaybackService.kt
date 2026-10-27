@@ -204,6 +204,7 @@ class MediaPlaybackService : MediaSessionService() {
             cancelSleepTimer()
         }
         if (previous?.id != item.id) advancePendingId = null
+        sessionError = ""
         owner.setWantsPlay(wantsPlay)
         owner.select(item, offline, strict, position, speed)
         publish()
