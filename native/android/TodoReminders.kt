@@ -39,7 +39,7 @@ internal object TodoReminders {
                 .edit().putBoolean(OPTED_IN, enabled).commit()) {
             throw TodoRejected("SETTINGS_WRITE_FAILED")
         }
-        reconcileAll(context)
+        runCatching { reconcileAll(context) }
     }
 
     fun granted(context: Context): Boolean {
@@ -70,6 +70,10 @@ internal object TodoReminders {
             action = ACTION_FIRE
             data = Uri.parse("omniflow://todo/alarm/$id")
         }, flags)
+
+    fun dismiss(context: Context, id: String) {
+        (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(id, 1)
+    }
 
     fun cancel(context: Context, id: String) {
         pending(context, id, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)?.let {
@@ -133,7 +137,7 @@ internal object TodoReminders {
 
     fun reconcileAll(context: Context) {
         val ids = TodoStore.get(context).pendingIds()
-        for (id in ids) reconcile(context, id)
+        for (id in ids) runCatching { reconcile(context, id) }
     }
 
     private fun createChannel(context: Context) {
