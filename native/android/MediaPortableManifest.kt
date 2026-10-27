@@ -1,0 +1,326 @@
+package dev.omniflow.omniflow
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
+import java.util.Locale
+
+/**
+ * S08M B1: bounded, strictly allowlisted portable *business metadata*.
+ *
+ * Not a SAF writer, a Media3 cache export, or proof that a referenced file exists.
+ * B2 must obtain explicit user consent, provider permission and read-back SHA-256
+ * from S00 before publishing any workspace_file as an included backup file.
+ */
+internal object MediaPortableManifest {
+    const val SCHEMA = "omniflow.media.playlists.v1"
+    const val LOGICAL_PATH = "Media/playlists.json"
+    private const val MAX_BYTES = 512 * 1024
+    private const val MAX_PLAYLISTS = 40
+    private const val MAX_ITEMS_PER_PLAYLIST = 40
+    private const val MAX_TOTAL_ITEMS = 400
+    private val stableId = Regex("[A-Za-z0-9][A-Za-z0-9_-]{7,127}")
+    private val sourceId = Regex("[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}")
+    private val sha256 = Regex("[a-f0-9]{64}")
+    private val language = Regex("[a-z]{2,3}(-[A-Z]{2})?")
+    private val titleSecrets = Regex(
+        "(?i)(https?://|\\b(?:authorization|cookie|bearer|token|signature|secret|apikey|api[_-]?key|sessionid|x-amz-|x-goog-)\\b)"
+    )
+    private val pathSecrets = Regex(
+        "(?i)(token|signature|signed|secret|session|bearer|auth|apikey|api[_-]?key|expires?|credential|private)"
+    )
+    private val hostname = Regex("[a-z0-9-]+(\\.[a-z0-9-]+)+")
+    private val safePath = Regex("[A-Za-z0-9/_.+~-]+")
+
+    data class NativeRef(val module: String, val nativeId: String)
+    data class FileRef(val path: String, val sha256: String, val lengthBytes: Long)
+    sealed class Source {
+        object Unavailable : Source()
+        data class PublicUrl(val url: String) : Source()
+        data class WorkspaceFile(val file: FileRef) : Source()
+    }
+    data class Chapter(val id: String, val title: String, val startMs: Long)
+    data class Subtitle(val id: String, val language: String, val format: String, val file: FileRef)
+    data class Anchor(val id: String, val label: String, val positionMs: Long,
+                      val linkedNote: NativeRef? = null)
+    data class Item(
+        val id: String,
+        val sourceRef: NativeRef,
+        val mediaKind: String,
+        val title: String,
+        val durationMs: Long?,
+        val source: Source,
+        val chapters: List<Chapter> = emptyList(),
+        val subtitles: List<Subtitle> = emptyList(),
+        val anchors: List<Anchor> = emptyList()
+    )
+    data class Playlist(val id: String, val title: String, val items: List<Item>)
+    data class Library(val playlists: List<Playlist>)
+
+    /**
+     * Existing MediaPlaylistStore snapshots are expiring private playback state,
+     * NOT saved user playlists. Caller supplies a stable logical entry ID.
+     * Raw Referer/User-Agent are never read; original signed URLs never leave
+     * Media3 or the private transient playlist store.
+     */
+    fun fromTransientItem(
+        item: MediaPlaylistStore.Item,
+        entryId: String,
+        userApprovedPublicUrl: Boolean
+    ): Item = Item(
+        id = entryId,
+        sourceRef = NativeRef("media", item.id),
+        mediaKind = item.kind.ifBlank { "UNKNOWN" }.take(20),
+        title = safeDisplayTitle(item.displayTitle()),
+        durationMs = null,
+        source = if (userApprovedPublicUrl && allowPublicUrl(item.url) != null)
+            Source.PublicUrl(item.url) else Source.Unavailable
+    )
+
+    /** Reject (rather than strip) query strings: stripping signatures creates false links. */
+    fun allowPublicUrl(raw: String): String? {
+        if (raw.length !in 12..2048 || raw.any { it.code <= 32 || it.code == 127 }) return null
+        return try {
+            val uri = URI(raw)
+            if (uri.scheme?.lowercase(Locale.ROOT) != "https" ||
+                uri.rawUserInfo != null || uri.rawQuery != null ||
+                uri.rawFragment != null || uri.port !in listOf(-1, 443)) return null
+            val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+            if (host.length > 253 || !hostname.matches(host) ||
+                host.split('.').any { it.isEmpty() || it.length > 63 || it.startsWith('-') || it.endsWith('-') } ||
+                host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")) return null
+            val path = uri.rawPath.orEmpty()
+            if (path.isEmpty() || path == "/" || !safePath.matches(path) ||
+                path.split('/').any { it == "." || it == ".." || pathSecrets.containsMatchIn(it) }) return null
+            // No implicit URL normalization, redirects, query-removal or signed path guesses.
+            if (uri.toASCIIString() != raw) return null
+            raw
+        } catch (_: Exception) { null }
+    }
+
+    fun safeDisplayTitle(raw: String): String {
+        val value = raw.trim()
+        return if (safeText(value, 160)) value else "媒体项目"
+    }
+
+    private fun safeText(value: String, max: Int): Boolean =
+        value.isNotBlank() && value.length <= max &&
+            value.none { it.code < 32 || it.code == 127 } &&
+            !titleSecrets.containsMatchIn(value)
+
+    private fun requireId(id: String) { require(stableId.matches(id)) { "Invalid portable ID" } }
+    private fun requireRef(ref: NativeRef, note: Boolean = false) {
+        require(ref.module in (if (note) setOf("b05", "notes") else setOf("media")) &&
+            sourceId.matches(ref.nativeId)) { "Invalid cross-module reference" }
+    }
+    private fun requireFile(file: FileRef, directory: String) {
+        require(file.path.length <= 384 && file.path.startsWith("Media/$directory/") &&
+            file.path.split('/').all {
+                it.isNotEmpty() && it != "." && it != ".." &&
+                    it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*"))
+            } && !file.path.contains("..") && !pathSecrets.containsMatchIn(file.path) &&
+            sha256.matches(file.sha256) && file.lengthBytes >= 0L) {
+            "Invalid portable file reference"
+        }
+        // A valid relative path is NOT a verified SAF grant, included file or cache export.
+    }
+
+    fun validate(library: Library) {
+        require(library.playlists.size <= MAX_PLAYLISTS) { "Too many playlists" }
+        require(library.playlists.sumOf { it.items.size } <= MAX_TOTAL_ITEMS) { "Too many media items" }
+        require(library.playlists.map { it.id }.distinct().size == library.playlists.size)
+        library.playlists.forEach { playlist ->
+            requireId(playlist.id)
+            require(safeText(playlist.title, 160))
+            require(playlist.items.size <= MAX_ITEMS_PER_PLAYLIST)
+            require(playlist.items.map { it.id }.distinct().size == playlist.items.size)
+            playlist.items.forEach { item ->
+                requireId(item.id)
+                requireRef(item.sourceRef)
+                require(item.mediaKind.matches(Regex("[A-Za-z0-9/+.-]{1,32}")))
+                require(safeText(item.title, 160))
+                require(item.durationMs == null || item.durationMs in 0L..Long.MAX_VALUE)
+                when (val source = item.source) {
+                    Source.Unavailable -> Unit
+                    is Source.PublicUrl -> require(allowPublicUrl(source.url) == source.url) {
+                        "Unsafe URL: use unavailable source instead"
+                    }
+                    is Source.WorkspaceFile -> requireFile(source.file, "Files")
+                }
+                require(item.chapters.size <= 128 && item.subtitles.size <= 16 && item.anchors.size <= 256)
+                require(item.chapters.map { it.id }.distinct().size == item.chapters.size)
+                require(item.subtitles.map { it.id }.distinct().size == item.subtitles.size)
+                require(item.anchors.map { it.id }.distinct().size == item.anchors.size)
+                var previous = -1L
+                item.chapters.forEach { chapter ->
+                    requireId(chapter.id)
+                    require(safeText(chapter.title, 160) && chapter.startMs >= 0L &&
+                        chapter.startMs > previous && (item.durationMs == null || chapter.startMs <= item.durationMs))
+                    previous = chapter.startMs
+                }
+                item.subtitles.forEach { subtitle ->
+                    requireId(subtitle.id)
+                    require(language.matches(subtitle.language) &&
+                        subtitle.format in setOf("srt", "vtt"))
+                    requireFile(subtitle.file, "Subtitles")
+                }
+                item.anchors.forEach { anchor ->
+                    requireId(anchor.id)
+                    require(safeText(anchor.label, 160) && anchor.positionMs >= 0L &&
+                        (item.durationMs == null || anchor.positionMs <= item.durationMs))
+                    anchor.linkedNote?.let { requireRef(it, note = true) }
+                }
+            }
+        }
+    }
+
+    fun encode(library: Library): String {
+        validate(library)
+        val json = JSONObject().put("schema", SCHEMA).put("playlists", JSONArray().also { playlists ->
+            library.playlists.forEach { list ->
+                playlists.put(JSONObject()
+                    .put("id", list.id).put("title", list.title)
+                    .put("items", JSONArray().also { items ->
+                        list.items.forEach { item ->
+                            items.put(JSONObject()
+                                .put("id", item.id)
+                                .put("sourceRef", encodeRef(item.sourceRef))
+                                .put("mediaKind", item.mediaKind)
+                                .put("title", item.title)
+                                .put("durationMs", item.durationMs ?: JSONObject.NULL)
+                                .put("source", encodeSource(item.source))
+                                .put("chapters", JSONArray().also { chapters ->
+                                    item.chapters.forEach { c ->
+                                        chapters.put(JSONObject().put("id", c.id)
+                                            .put("title", c.title).put("startMs", c.startMs))
+                                    }
+                                })
+                                .put("subtitles", JSONArray().also { subtitles ->
+                                    item.subtitles.forEach { s ->
+                                        subtitles.put(JSONObject().put("id", s.id)
+                                            .put("language", s.language).put("format", s.format)
+                                            .put("file", encodeFile(s.file)))
+                                    }
+                                })
+                                .put("anchors", JSONArray().also { anchors ->
+                                    item.anchors.forEach { a ->
+                                        anchors.put(JSONObject().put("id", a.id)
+                                            .put("label", a.label).put("positionMs", a.positionMs)
+                                            .put("linkedNote", a.linkedNote?.let(::encodeRef) ?: JSONObject.NULL))
+                                    }
+                                }))
+                        }
+                    }))
+            }
+        })
+        val result = json.toString()
+        require(result.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "Manifest too large" }
+        return result
+    }
+
+    fun decode(raw: String): Library {
+        require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "Manifest too large" }
+        val root = JSONObject(raw)
+        keys(root, "schema", "playlists")
+        require(root.string("schema") == SCHEMA) { "Unknown manifest version" }
+        val lists = root.getJSONArray("playlists")
+        require(lists.length() <= MAX_PLAYLISTS)
+        val playlists = ArrayList<Playlist>()
+        for (i in 0 until lists.length()) {
+            val list = lists.getJSONObject(i)
+            keys(list, "id", "title", "items")
+            val rows = list.getJSONArray("items")
+            require(rows.length() <= MAX_ITEMS_PER_PLAYLIST)
+            val items = ArrayList<Item>()
+            for (j in 0 until rows.length()) {
+                val obj = rows.getJSONObject(j)
+                keys(obj, "id", "sourceRef", "mediaKind", "title", "durationMs",
+                    "source", "chapters", "subtitles", "anchors")
+                val chapters = obj.getJSONArray("chapters")
+                val subtitles = obj.getJSONArray("subtitles")
+                val anchors = obj.getJSONArray("anchors")
+                require(chapters.length() <= 128 && subtitles.length() <= 16 && anchors.length() <= 256)
+                items.add(Item(
+                    id = obj.string("id"),
+                    sourceRef = decodeRef(obj.getJSONObject("sourceRef")),
+                    mediaKind = obj.string("mediaKind"),
+                    title = obj.string("title"),
+                    durationMs = obj.optionalLong("durationMs"),
+                    source = decodeSource(obj.getJSONObject("source")),
+                    chapters = (0 until chapters.length()).map { k ->
+                        val c = chapters.getJSONObject(k)
+                        keys(c, "id", "title", "startMs")
+                        Chapter(c.string("id"), c.string("title"), c.naturalLong("startMs"))
+                    },
+                    subtitles = (0 until subtitles.length()).map { k ->
+                        val s = subtitles.getJSONObject(k)
+                        keys(s, "id", "language", "format", "file")
+                        Subtitle(s.string("id"), s.string("language"),
+                            s.string("format"), decodeFile(s.getJSONObject("file")))
+                    },
+                    anchors = (0 until anchors.length()).map { k ->
+                        val a = anchors.getJSONObject(k)
+                        keys(a, "id", "label", "positionMs", "linkedNote")
+                        Anchor(a.string("id"), a.string("label"), a.naturalLong("positionMs"),
+                            if (a.isNull("linkedNote")) null else decodeRef(a.getJSONObject("linkedNote")))
+                    }
+                ))
+            }
+            playlists.add(Playlist(list.string("id"), list.string("title"), items))
+        }
+        return Library(playlists).also(::validate)
+    }
+
+    private fun encodeRef(ref: NativeRef): JSONObject =
+        JSONObject().put("module", ref.module).put("nativeId", ref.nativeId)
+    private fun decodeRef(obj: JSONObject): NativeRef {
+        keys(obj, "module", "nativeId")
+        return NativeRef(obj.string("module"), obj.string("nativeId"))
+    }
+    private fun encodeFile(file: FileRef): JSONObject = JSONObject()
+        .put("path", file.path).put("sha256", file.sha256)
+        .put("lengthBytes", file.lengthBytes)
+    private fun decodeFile(obj: JSONObject): FileRef {
+        keys(obj, "path", "sha256", "lengthBytes")
+        return FileRef(obj.string("path"), obj.string("sha256"),
+            obj.naturalLong("lengthBytes"))
+    }
+    private fun encodeSource(source: Source): JSONObject = when (source) {
+        Source.Unavailable -> JSONObject().put("type", "unavailable")
+        is Source.PublicUrl -> JSONObject().put("type", "public_url").put("url", source.url)
+        is Source.WorkspaceFile -> JSONObject().put("type", "workspace_file")
+            .put("file", encodeFile(source.file))
+    }
+    private fun decodeSource(obj: JSONObject): Source = when (obj.string("type")) {
+        "unavailable" -> {
+            keys(obj, "type")
+            Source.Unavailable
+        }
+        "public_url" -> {
+            keys(obj, "type", "url")
+            Source.PublicUrl(obj.string("url"))
+        }
+        "workspace_file" -> {
+            keys(obj, "type", "file")
+            Source.WorkspaceFile(decodeFile(obj.getJSONObject("file")))
+        }
+        else -> throw IllegalArgumentException("Unknown media source type")
+    }
+    private fun keys(obj: JSONObject, vararg expected: String) {
+        val found = HashSet<String>()
+        val iter = obj.keys()
+        while (iter.hasNext()) found.add(iter.next())
+        require(found == expected.toSet()) { "Unexpected or missing manifest fields" }
+    }
+    private fun JSONObject.string(key: String): String =
+        (get(key) as? String) ?: throw IllegalArgumentException("Expected text: $key")
+    private fun JSONObject.naturalLong(key: String): Long {
+        val number = get(key) as? Number
+            ?: throw IllegalArgumentException("Expected number: $key")
+        val value = number.toLong()
+        require(value >= 0L && number.toDouble() == value.toDouble()) { "Invalid value: $key" }
+        return value
+    }
+    private fun JSONObject.optionalLong(key: String): Long? =
+        if (isNull(key)) null else naturalLong(key)
+}
