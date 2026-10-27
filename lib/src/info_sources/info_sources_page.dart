@@ -28,7 +28,7 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
   );
   InfoHubData? _data;
   Map<String, InfoSourceSnapshot> _cache = {};
-  final Set<String> _refreshing = {};
+  final SourceRefreshBusyTracker _refreshing = SourceRefreshBusyTracker();
   String? _error;
   Future<void> _homeWriteTail = Future<void>.value();
   int _homeWriteGeneration = 0;
@@ -90,8 +90,8 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
   }
 
   Future<void> _refresh(InfoSource source) async {
-    if (_refreshing.contains(source.id)) return;
-    setState(() => _refreshing.add(source.id));
+    if (!mounted || !_refreshing.begin(source)) return;
+    setState(() {});
     try {
       final snapshot = await _refresher.refresh(source);
       final signature = jsonEncode(source.toJson());
@@ -102,7 +102,7 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
     } catch (_) {
       if (mounted) _showMessage('刷新失败；显示缓存可能未持久化');
     } finally {
-      if (mounted) setState(() => _refreshing.remove(source.id));
+      if (mounted && _refreshing.finish(source)) setState(() {});
     }
   }
 
@@ -422,7 +422,7 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
           Expanded(child: Text(card.title,
               style: Theme.of(context).textTheme.titleMedium)),
           IconButton(tooltip: '刷新共享数据源',
-              onPressed: _refreshing.contains(source.id)
+              onPressed: _refreshing.isBusy(source.id)
                   ? null : () => _refresh(source),
               icon: const Icon(Icons.refresh)),
           PopupMenuButton<String>(
