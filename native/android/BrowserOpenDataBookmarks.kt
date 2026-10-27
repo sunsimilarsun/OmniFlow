@@ -91,12 +91,16 @@ internal object BrowserOpenDataBookmarks {
         })
     }
 
-    private fun attributes(tag: String): Map<String, String> = attributePattern.findAll(tag)
-        .associate { match ->
+    private fun attributes(tag: String): Map<String, String> {
+        val matches = attributePattern.findAll(tag).toList()
+        require(matches.map { it.groupValues[1].lowercase(Locale.ROOT) }.distinct().size ==
+            matches.size) { "DUPLICATE_ATTRIBUTE" }
+        return matches.associate { match ->
             match.groupValues[1].lowercase(Locale.ROOT) to decodeEntities(
                 match.groupValues.drop(2).firstOrNull { it.isNotEmpty() }.orEmpty()
             )
         }
+    }
 
     /** Tokenizes HTML without evaluating scripts or interpreting arbitrary DOM. */
     private fun tokens(text: String): Sequence<Pair<Boolean, String>> = sequence {
@@ -232,10 +236,12 @@ internal object BrowserOpenDataBookmarks {
                     .find(value) ?: continue
                 val closing = nameMatch.groupValues[1] == "/"
                 val name = nameMatch.groupValues[2].lowercase(Locale.ROOT)
+                require(name !in setOf("script", "iframe", "object", "embed",
+                    "style", "svg", "form")) { "ACTIVE_MARKUP" }
                 when {
                     name == "h3" && !closing -> folderTitle = StringBuilder()
                     name == "h3" -> {
-                        pendingFolder = folderTitle?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                        pendingFolder = folderTitle?.toString()?.takeIf { it.isNotEmpty() }
                         folderTitle = null
                     }
                     name == "dl" && !closing -> {
@@ -259,11 +265,13 @@ internal object BrowserOpenDataBookmarks {
                     name == "a" -> {
                         val attrs = anchorAttrs ?: throw IllegalArgumentException("ORPHAN_ANCHOR")
                         val url = attrs["href"].orEmpty()
-                        val order = attrs["data-omniflow-order"]?.toIntOrNull()
-                            ?: found.size + issues.size
+                        val orderText = attrs["data-omniflow-order"]
+                        val order = if (orderText == null) found.size + issues.size
+                            else orderText.toIntOrNull()
+                                ?: throw IllegalArgumentException("INVALID_ORDER")
                         val bookmark = Bookmark(
                             id = attrs["data-omniflow-id"] ?: stableId(url),
-                            title = anchorTitle.toString().trim(),
+                            title = anchorTitle.toString(),
                             url = url,
                             folder = folders.toList(),
                             order = order,
