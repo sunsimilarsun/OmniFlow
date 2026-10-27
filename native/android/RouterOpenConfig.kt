@@ -109,7 +109,7 @@ internal data class RouterOpenRule(
                 mode !in setOf("system", "specifiedApp", "internalBrowser") ||
                 actionType !in setOf("url", "activity")) fail()
             if (packageName != null && !PACKAGE.matches(packageName)) fail()
-            if (targetClass != null && (mode != "specifiedApp" ||
+            if (!targetClass.isNullOrEmpty() && (mode != "specifiedApp" ||
                 packageName == null || !CLASS.matches(targetClass))) fail()
             if (mode == "specifiedApp" && packageName.isNullOrBlank()) fail()
             if (actionType == "activity") {
