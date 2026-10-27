@@ -236,6 +236,8 @@ void main() {
     expect(() => sampleSource(method:'POST',
       jsonBody:'{"access_token":"secret"}').validate(), throwsFormatException);
     final source = sampleSource();
+    expect(() => source.copyWith(refreshMinutes: 7).validate(),
+        throwsFormatException);
     expect(() => source.copyWith(headers:{'Authorization':'bearer secret'})
         .validate(), throwsFormatException);
     expect(() => source.copyWith(headers:{'Cookie':'abc'})
