@@ -76,6 +76,16 @@ def audit(jobs_payload: dict, artifacts_payload: dict | None = None,
             "device_upgrade_verified": False, "room_migration_verified": False}
 
 
+def load_json(path: Path) -> dict:
+    """Accept UTF-8, UTF-8 BOM and PowerShell 5.1 UTF-16 redirection."""
+    data = path.read_bytes()
+    encoding = "utf-16" if data.startswith((bytes((255, 254)), bytes((254, 255)))) else "utf-8-sig"
+    result = json.loads(data.decode(encoding))
+    if not isinstance(result, dict):
+        raise ValueError("GitHub export must contain a JSON object")
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=Path, required=True, help="GitHub Actions jobs JSON export")
@@ -84,10 +94,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--job", default="android", help="Job name (default: android)")
     args = parser.parse_args(argv)
     try:
-        jobs = json.loads(args.jobs.read_text(encoding="utf-8"))
-        artifacts = json.loads(args.artifacts.read_text(encoding="utf-8")) if args.artifacts else None
+        jobs = load_json(args.jobs)
+        artifacts = load_json(args.artifacts) if args.artifacts else None
         report = audit(jobs, artifacts, expected_sha=args.expected_sha, job_name=args.job)
-    except (OSError, ValueError, TypeError) as exc:
+    except (OSError, UnicodeError, ValueError, TypeError) as exc:
         print("INVALID_CI_EVIDENCE: " + str(exc), file=sys.stderr)
         return 2
     print(json.dumps(report, ensure_ascii=False, sort_keys=True))

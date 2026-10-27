@@ -82,6 +82,21 @@ class AuditTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             audit_tool.audit(jobs(), {"artifacts": "not a list"}, expected_sha=SHA)
 
+    def test_cli_accepts_powershell_and_utf8_bom_exports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            jpath = Path(directory) / "jobs.json"
+            apath = Path(directory) / "artifacts.json"
+            script = Path(audit_tool.__file__)
+            cmd = [sys.executable, str(script), "--jobs", str(jpath),
+                   "--artifacts", str(apath), "--expected-sha", SHA]
+            for encoding in ("utf-16", "utf-8-sig"):
+                with self.subTest(encoding=encoding):
+                    jpath.write_text(json.dumps(jobs()), encoding=encoding)
+                    apath.write_text(json.dumps(artifacts()), encoding=encoding)
+                    result = subprocess.run(cmd, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertTrue(json.loads(result.stdout)["ci_artifact_verified"])
+
     def test_cli_nonzero_when_no_steps_and_zero_when_evidence_complete(self):
         with tempfile.TemporaryDirectory() as directory:
             jpath = Path(directory) / "jobs.json"
