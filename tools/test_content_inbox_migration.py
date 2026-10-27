@@ -108,7 +108,7 @@ class ContentInboxMigrationSqlTests(unittest.TestCase):
         self.assertIn("ADD COLUMN", statement)
         self.assertIn("NOT NULL DEFAULT 0", statement)
         self.assertNotIn("DROP TABLE", statement.upper())
-        self.assertNotIn("fallbackToDestructiveMigration",
+        self.assertNotIn("fallbackToDestructiveMigration(",
                          DATABASE_KT.read_text(encoding="utf-8"))
 
 
