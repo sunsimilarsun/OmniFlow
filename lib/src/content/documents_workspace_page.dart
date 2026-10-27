@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'content_client.dart';
 import 'documents_workspace_client.dart';
+import 'portable_notes_catalog_page.dart';
 
 /// Explicit grant -> select existing B05 note -> SAF Markdown/TXT write.
 class DocumentsWorkspacePage extends StatefulWidget {
@@ -636,6 +637,14 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
           const SizedBox(height: 10),
           const Text('将创建或复用 OmniFlow/Notes、Tasks、Exports、Attachments、'
               'Backups；更换位置时不会自动移动或删除旧文件。'),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) =>
+                PortableNotesCatalogPage(documents: widget.documents))),
+            icon: const Icon(Icons.folder_open),
+            label: const Text('从 Markdown 文件独立浏览（只读）'),
+          ),
           const SizedBox(height: 20),
           Text('从内容库选择备忘录', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
