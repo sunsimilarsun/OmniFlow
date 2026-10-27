@@ -90,6 +90,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('加粗'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('保存到内容库'));
     await tester.tap(find.text('保存到内容库'));
     await tester.pumpAndSettle();
     expect(saved?['bodyFormat'], 'markdown');
