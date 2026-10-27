@@ -116,6 +116,45 @@ internal interface ContentDao {
         beforeTime: Long?, beforeId: Long?, take: Int
     ): List<ContentSummaryRow>
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun upsertFts(row: ContentFtsEntity)
+
+    @Query("DELETE FROM content_fts WHERE rowid = :rowId")
+    fun deleteFts(rowId: Long)
+
+    @Query("SELECT * FROM index_state WHERE item_id = :itemId LIMIT 1")
+    fun indexState(itemId: String): ContentIndexStateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun upsertIndexState(state: ContentIndexStateEntity)
+
+    @Query("SELECT * FROM content_item WHERE deleted_at IS NULL AND archived_at IS NULL ORDER BY local_id ASC")
+    fun activeItems(): List<ContentItemEntity>
+
+    @Query("""
+        SELECT c.local_id AS localId, c.item_id AS itemId, c.kind, c.title, c.body,
+               c.body_hash AS bodyHash, c.source_label AS sourceLabel,
+               c.body_state AS bodyState, c.body_coverage AS bodyCoverage,
+               c.revision, c.updated_at AS updatedAt, c.read_at AS readAt, c.favorite
+        FROM content_item AS c
+        INNER JOIN content_fts ON content_fts.rowid = c.local_id
+        WHERE content_fts MATCH :matchArgument
+          AND c.deleted_at IS NULL AND c.archived_at IS NULL
+          AND (:kind IS NULL OR c.kind = :kind)
+          AND (:favoriteOnly = 0 OR c.favorite = 1)
+          AND (:unreadOnly = 0 OR c.read_at IS NULL)
+          AND (:tagName IS NULL OR EXISTS (
+              SELECT 1 FROM content_tag AS ct INNER JOIN tag AS t ON ct.tag_id = t.tag_id
+              WHERE ct.item_id = c.item_id AND t.normalized_name = :tagName
+          ))
+        ORDER BY c.updated_at DESC, c.local_id DESC
+        LIMIT :take OFFSET :skip
+    """)
+    fun searchCandidates(
+        matchArgument: String, kind: String?, favoriteOnly: Boolean, unreadOnly: Boolean,
+        tagName: String?, take: Int, skip: Int
+    ): List<ContentSearchCandidateRow>
+
     @Query("SELECT * FROM content_command_receipt WHERE idempotency_key = :key LIMIT 1")
     fun receipt(key: String): ContentCommandReceiptEntity?
 
