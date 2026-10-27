@@ -47,6 +47,11 @@ class DocumentsWorkspaceClient {
   Future<Map<String, Object?>> scanNoteMigrationCandidates(String id) =>
       call('scanNoteMigrationCandidates', {'itemId': id});
 
+  /// Reconstructs a complete note.v2 directly from the user-authorized file
+  /// without consulting Room. Read-only preview, NOT an authority cutover.
+  Future<Map<String, Object?>> previewPortableNote(String id) =>
+      call('previewPortableNote', {'itemId': id});
+
   /// Completes an interrupted mapping without writing file or Room contents.
   /// The native side requires an exact current B05 revision and body hash.
   Future<Map<String, Object?>> recoverStagedNoteMigration(String id, {
