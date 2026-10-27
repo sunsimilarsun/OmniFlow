@@ -7,6 +7,14 @@ const apps = [
   AndroidAppInfo('时钟', 'com.example.clock'),
   AndroidAppInfo('浏览器', 'com.example.browser'),
 ];
+const calendarApps = [
+  AndroidAppInfo('系统日历', 'com.example.calendar'),
+];
+
+ActionDraft withCalendarTarget(ActionDraft draft) => ActionDraft(
+  draft.actionId,
+  {...draft.arguments, 'targetPackage': 'com.example.calendar'},
+);
 const rules = [
   RouteRule(id: 'google', name: 'Google', alias: 'g',
     urlTemplate: 'https://www.google.com/search?q={query}',
@@ -47,16 +55,21 @@ void main() {
   test('calendar uses injected local clock and checks past/invalid dates', () {
     final draft = parser.parse('新建明天下午三点的会议日程', clock: () => at);
     expect(draft.arguments['date'], '2026-10-28');
-    final plan = registry.prepare(draft, apps: apps, rules: rules,
-      clock: () => at);
+    final plan = registry.prepare(withCalendarTarget(draft),
+      apps: apps, rules: rules, calendarApps: calendarApps, clock: () => at);
     expect(plan.arguments['title'], '会议');
+    expect(plan.arguments['targetPackage'], 'com.example.calendar');
     expect(plan.arguments['startMillis'],
       DateTime(2026, 10, 28, 15).millisecondsSinceEpoch);
     expect(() => parser.parse('新建2026-02-30下午三点的会议日程',
       clock: () => at), throwsA(isA<ActionInputException>()));
-    expect(() => registry.prepare(parser.parse(
-      '新建今天上午八点的会议日程', clock: () => at),
-      apps: apps, rules: rules, clock: () => at),
+    expect(() => registry.prepare(withCalendarTarget(parser.parse(
+      '新建今天上午八点的会议日程', clock: () => at)),
+      apps: apps, rules: rules, calendarApps: calendarApps, clock: () => at),
+      throwsA(isA<ActionInputException>()));
+    expect(() => registry.prepare(ActionDraft(
+      ActionIds.calendar, {...draft.arguments, 'targetPackage': 'missing.calendar'}),
+      apps: apps, rules: rules, calendarApps: calendarApps, clock: () => at),
       throwsA(isA<ActionInputException>()));
   });
 
@@ -93,6 +106,7 @@ void main() {
     for (final raw in [
       'not-json', '{"actionId":"run_shell","arguments":{}}',
       '{"actionId":"open_app","arguments":{"packageName":"evil.pkg"}}',
+      '{"actionId":"calendar_draft","arguments":{"title":"x","date":"2026-10-28","hour":9,"minute":0,"durationMinutes":60,"targetPackage":"evil.calendar"}}',
       '{"actionId":"search","arguments":{"sourceName":123,"query":"x"}}',
       '{"actionId":"open_app","arguments":{"appName":"时钟"},"other":"attack"}',
       '{"actionId":"search","arguments":{"query":"text"}',
