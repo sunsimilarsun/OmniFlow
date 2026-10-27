@@ -625,8 +625,8 @@ internal class PlaybackSessionClient private constructor(
         )
     }
 
-    fun stepQueue(direction: Int, automatic: Boolean = false) {
-        send(
+    fun stepQueue(direction: Int, automatic: Boolean = false): ListenableFuture<SessionResult> {
+        return send(
             MediaPlaybackService.ACTION_STEP_QUEUE,
             Bundle().apply {
                 putInt(MediaPlaybackService.ARG_DIRECTION, direction)
@@ -635,9 +635,10 @@ internal class PlaybackSessionClient private constructor(
         )
     }
 
-    fun cycleRepeat() = send(MediaPlaybackService.ACTION_CYCLE_REPEAT, Bundle.EMPTY)
+    fun cycleRepeat(): ListenableFuture<SessionResult> =
+        send(MediaPlaybackService.ACTION_CYCLE_REPEAT, Bundle.EMPTY)
 
-    fun sleepMinutes(minutes: Int) = send(
+    fun sleepMinutes(minutes: Int): ListenableFuture<SessionResult> = send(
         MediaPlaybackService.ACTION_SLEEP,
         Bundle().apply {
             putString(MediaPlaybackService.ARG_SLEEP_MODE, MediaPlaybackService.SLEEP_MINUTES)
@@ -645,25 +646,25 @@ internal class PlaybackSessionClient private constructor(
         },
     )
 
-    fun sleepAtEnd() = send(
+    fun sleepAtEnd(): ListenableFuture<SessionResult> = send(
         MediaPlaybackService.ACTION_SLEEP,
         Bundle().apply {
             putString(MediaPlaybackService.ARG_SLEEP_MODE, MediaPlaybackService.SLEEP_END)
         },
     )
 
-    fun cancelSleep() = send(
+    fun cancelSleep(): ListenableFuture<SessionResult> = send(
         MediaPlaybackService.ACTION_SLEEP,
         Bundle().apply {
             putString(MediaPlaybackService.ARG_SLEEP_MODE, MediaPlaybackService.SLEEP_CANCEL)
         },
     )
 
-    fun stopSession() = send(MediaPlaybackService.ACTION_STOP_SESSION, Bundle.EMPTY)
+    fun stopSession(): ListenableFuture<SessionResult> =
+        send(MediaPlaybackService.ACTION_STOP_SESSION, Bundle.EMPTY)
 
-    private fun send(action: String, args: Bundle) {
+    private fun send(action: String, args: Bundle): ListenableFuture<SessionResult> =
         controller.sendCustomCommand(SessionCommand(action, Bundle.EMPTY), args)
-    }
 
     fun close() {
         onChanged = null
