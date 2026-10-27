@@ -77,6 +77,14 @@ class PortableInfoSource {
               'id', 'name', 'type', 'path', 'operator', 'otherPath',
               'factor', 'itemTitlePath', 'itemUrlPath',
             });
+            if (raw['id'] is! String || raw['name'] is! String ||
+                raw['type'] is! String || raw['path'] is! String ||
+                raw['operator'] is! String || raw['otherPath'] is! String ||
+                raw['factor'] is! num ||
+                raw['itemTitlePath'] is! String ||
+                raw['itemUrlPath'] is! String) {
+              throw const FormatException('指标字段类型错误，拒绝有损读取');
+            }
             return InfoMetric.fromJson(raw);
           }(),
       ],
@@ -230,6 +238,16 @@ class PortableInfoConfig {
               'id', 'title', 'kind', 'sourceId', 'metricIds',
               'unit', 'legacyKind',
             });
+            final metricIds = raw['metricIds'];
+            if (raw['id'] is! String || raw['title'] is! String ||
+                raw['kind'] is! String || raw['sourceId'] is! String ||
+                raw['unit'] is! String ||
+                (raw.containsKey('legacyKind') &&
+                    raw['legacyKind'] is! String) ||
+                metricIds is! List ||
+                metricIds.any((item) => item is! String)) {
+              throw const FormatException('卡片字段类型错误，拒绝有损读取');
+            }
             return InfoCardLink.fromJson(raw);
           }(),
       ],
