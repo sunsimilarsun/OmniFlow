@@ -185,6 +185,7 @@ class MediaPlaybackService : MediaSessionService() {
         val position = args.getLong(ARG_POSITION, 0L).coerceAtLeast(0L)
         val offline = args.getBoolean(ARG_OFFLINE, false)
         val strict = args.getBoolean(ARG_STRICT, false)
+        val wantsPlay = args.getBoolean(ARG_WANTS_PLAY, true)
         val previous = owner.selection
         if (item.isAudio()) {
             if (playlist.none { it.id == item.id }) {
@@ -200,6 +201,7 @@ class MediaPlaybackService : MediaSessionService() {
             cancelSleepTimer()
         }
         if (previous?.id != item.id) advancePendingId = null
+        owner.setWantsPlay(wantsPlay)
         owner.select(item, offline, strict, position, speed)
         publish()
         return true
@@ -520,6 +522,10 @@ internal class PlaybackSessionClient private constructor(
                 putBoolean(MediaPlaybackService.ARG_STRICT, cacheOnly)
                 putLong(MediaPlaybackService.ARG_POSITION, positionMs.coerceAtLeast(0L))
                 putFloat(MediaPlaybackService.ARG_SPEED, PlaybackMath.speed(speed))
+                putBoolean(
+                    MediaPlaybackService.ARG_WANTS_PLAY,
+                    if (controller.mediaItemCount == 0) true else controller.playWhenReady,
+                )
             },
         )
     }
@@ -583,11 +589,16 @@ internal class PlaybackSessionClient private constructor(
             val app = context.applicationContext
             val token = SessionToken(app, ComponentName(app, MediaPlaybackService::class.java))
             val future = MediaController.Builder(app, token).buildAsync()
+            val main = Handler(Looper.getMainLooper())
+            val executor = Executor { runnable ->
+                if (Looper.myLooper() == Looper.getMainLooper()) runnable.run()
+                else main.post(runnable)
+            }
             future.addListener(
                 {
                     callback(runCatching { PlaybackSessionClient(future.get()) })
                 },
-                ContextCompat.getMainExecutor(app),
+                executor,
             )
             return future
         }
