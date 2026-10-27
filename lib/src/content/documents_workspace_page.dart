@@ -103,6 +103,11 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
         'MIGRATION_BASE_CONFLICT' => '先前候选已被外部修改，拒绝覆盖迁移记录',
         'INVALID_PROJECTION' => '本地迁移状态损坏，已停止写入；请保留原文件',
         'INVALID_METADATA' => '笔记元数据缺失或格式不受支持；拒绝生成不完整候选',
+        'INVALID_PORTABLE_NOTE' => 'Markdown 文件格式或正文校验异常，不能恢复',
+        'PORTABLE_FILE_CHANGED' => '文件内容与名称哈希不一致，拒绝自动读取',
+        'PORTABLE_REVISION_CONFLICT' => '同一修订存在多个文件版本，需要人工处理',
+        'PORTABLE_SCHEMA_INCOMPLETE' => '当前最高修订只有旧版不完整候选，不能恢复全部元数据',
+        'PORTABLE_IDENTITY_CONFLICT' => 'Markdown 内部身份与文件名不一致',
         'MIGRATION_REQUIRED' => '已有文件尚未迁移，不能直接更换存储位置',
         'WRITE_UNCERTAIN' => '写入未确认，先检查文件管理器中的版本',
         _ => '文件操作失败：' + error.code,
@@ -325,6 +330,48 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
     }
   }
 
+  Future<void> _previewPortable(String itemId) async {
+    if (_busy) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      // Works without an available Room index or original record.
+      final note = await widget.documents.previewPortableNote(itemId);
+      if (!mounted) return;
+      if (note['state'] == 'not_found') {
+        _notice('未发现此笔记的 Markdown 候选文件');
+        return;
+      }
+      final metadata = Map<String, Object?>.from(note['metadata'] as Map);
+      final tags = (metadata['tags'] as List?)?.join('、') ?? '';
+      final links = (metadata['sources'] as List?)?.length ?? 0;
+      final relations = (metadata['relations'] as List?)?.length ?? 0;
+      final title = note['title'] as String? ?? '未命名';
+      final body = note['body'] as String? ?? '';
+      await showDialog<void>(context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text('文件独立读取：$title'),
+          content: SizedBox(width: 520, height: 410,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('文件内容可独立读取，但尚未切换主存储；不执行任何来源链接或动作。'),
+              const SizedBox(height: 8),
+              Text('版本 ${note['revision']} · 标签：$tags · 来源 $links · 关联 $relations'),
+              const Divider(),
+              Expanded(child: SingleChildScrollView(
+                child: SelectableText(body))),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('关闭')),
+          ],
+        ),
+      );
+    } catch (error) {
+      _notice(_message(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _recoverMigration(String itemId) async {
     if (_busy) return;
     final approve = await showDialog<bool>(context: context,
@@ -525,6 +572,7 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                   final id = note['itemId'] as String;
                   if (action == 'stage') _stage(id);
                   if (action == 'inspect') _inspectMigration(id);
+                  if (action == 'preview') _previewPortable(id);
                   if (action == 'recover') _recoverMigration(id);
                   if (action == 'export') _publish(id);
                 },
@@ -533,6 +581,8 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                       child: const Text('生成迁移候选')),
                   const PopupMenuItem(value: 'inspect',
                       child: Text('核对候选文件')),
+                  const PopupMenuItem(value: 'preview',
+                      child: Text('从 Markdown 独立读取')),
                   PopupMenuItem(value: 'recover', enabled: ready,
                       child: const Text('恢复中断登记')),
                   PopupMenuItem(value: 'export', enabled: ready,
