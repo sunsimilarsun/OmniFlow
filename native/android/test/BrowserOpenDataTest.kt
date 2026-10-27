@@ -59,6 +59,16 @@ class BrowserOpenDataTest {
         assertTrue(preview.issues.any { it.code == "UNSAFE_SCHEME" })
     }
 
+    @Test fun unicodeDomainsRemainPortableButActiveHtmlIsRejected() {
+        val unicode = """<DL><p><DT><A HREF="https://数学.example/知识">中文域名</A></DL><p>"""
+        val inspected = bookmarks.preview(unicode)
+        assertTrue(inspected.canApply)
+        assertEquals("https://数学.example/知识", inspected.ready.single().url)
+        assertTrue(bookmarks.preview(bookmarks.encode(inspected.ready)).canApply)
+        val active = """<DL><p><script><A HREF="https://attacker.example/">X</A></script></DL><p>"""
+        assertNotNull(bookmarks.preview(active).fatalError)
+    }
+
     @Test fun importedSameUrlDifferentTitleIsNotMergedByName() {
         val existing = listOf(bookmarks.fromLegacy("https://example.org/doc", "旧标题", 0))
         val html = """<DL><p><DT><A HREF="https://example.org/doc">新标题</A></DL><p>"""
