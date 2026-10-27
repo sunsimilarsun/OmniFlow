@@ -65,6 +65,38 @@ class MainActivity : FlutterActivity() {
 
     private val localSearch by lazy { SystemSearchBridge(this) }
     private var contentBridge: ContentBridge? = null
+    private var actionBridge: ActionBridge? = null
+    private var actionContextSeed: Map<String, Any?>? = null
+
+    @Synchronized
+    private fun captureActionContext(source: Intent?) {
+        actionContextSeed = null
+        if (source?.action != Intent.ACTION_PROCESS_TEXT) return
+        val selected = source.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+            ?: return
+        if (selected.isEmpty() || selected.length > 60_000 ||
+            selected.any { it == '\u0000' }) return
+        actionContextSeed = mapOf(
+            "schemaVersion" to 1,
+            "selectedText" to selected,
+            "sourceScope" to "external_process_text",
+            "readOnly" to source.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true),
+        )
+    }
+
+    private fun workspaceDestinationFor(source: Intent?): String? =
+        if (source?.action == Intent.ACTION_PROCESS_TEXT) "action_hub"
+        else source?.getStringExtra(EXTRA_DESTINATION)
+
+    @Synchronized
+    internal fun takeActionContext(): Map<String, Any?>? {
+        val value = actionContextSeed
+        actionContextSeed = null
+        return value
+    }
+
+    // Existing B09 seed contract remains explicit. No Router/clipboard read.
+    internal fun takeActionCommand(): String? = null
 
     override fun onRequestPermissionsResult(requestCode: Int,
         permissions: Array<out String>, grantResults: IntArray) {
