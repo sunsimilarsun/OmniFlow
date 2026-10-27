@@ -464,7 +464,7 @@ Uri _publicFeedUri(String raw) {
 }
 
 bool _looksLikeSecret(String value) => RegExp(
-  r'(Bearer\\s+\\S{8,}|(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{12,})',
+  r'(Bearer\s+\S{8,}|(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{12,})',
   caseSensitive: false,
 ).hasMatch(value);
 
