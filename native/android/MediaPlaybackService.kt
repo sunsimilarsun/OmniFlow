@@ -126,11 +126,12 @@ class MediaPlaybackService : MediaSessionService() {
         main.removeCallbacksAndMessages(null)
         repeatGeneration += 1
         io.shutdownNow()
+        // Release the session before its Player (Media3 service lifetime contract).
+        if (::mediaSession.isInitialized) mediaSession.release()
         if (::owner.isInitialized) {
             owner.onChanged = null
             owner.close()
         }
-        if (::mediaSession.isInitialized) mediaSession.release()
         MediaPlaybackRuntime.clear(sessionId)
         super.onDestroy()
     }
@@ -515,6 +516,7 @@ internal object MediaPlaybackRuntime {
             "sessionId" to current.sessionId,
             "generation" to current.generation,
             "mediaRef" to item.id,
+            "isAudio" to item.isAudio(),
             "title" to item.displayTitle(),
             "positionMs" to ui.positionMs.coerceAtLeast(0L),
             "durationMs" to ui.durationMs,
@@ -563,9 +565,15 @@ internal class PlaybackSessionClient private constructor(
     }
 
     fun snapshot(): PlayerUiSnapshot {
-        val runtime = MediaPlaybackRuntime.currentState()?.ui ?: PlayerUiSnapshot()
+        val state = MediaPlaybackRuntime.currentState()
+        val runtime = state?.ui ?: PlayerUiSnapshot()
+        // MediaController may still expose the previous item while the service
+        // prepares the next one. Never overwrite its authoritative preparing,
+        // error or intended-play state with this stale controller projection.
+        if (runtime.preparing || state?.item?.id != controller.currentMediaItem?.mediaId) {
+            return runtime
+        }
         return runtime.copy(
-            preparing = controller.playbackState == Player.STATE_IDLE && controller.mediaItemCount > 0,
             buffering = controller.playbackState == Player.STATE_BUFFERING,
             playing = controller.isPlaying,
             wantsPlay = controller.playWhenReady,
@@ -709,10 +717,9 @@ internal class PlaybackSessionClient private constructor(
             val token = SessionToken(app, ComponentName(app, MediaPlaybackService::class.java))
             val future = MediaController.Builder(app, token).buildAsync()
             val main = Handler(Looper.getMainLooper())
-            val executor = Executor { runnable ->
-                if (Looper.myLooper() == Looper.getMainLooper()) runnable.run()
-                else main.post(runnable)
-            }
+            // Always dispatch later: a synchronously completed future must not
+            // run before the caller stores its controllerFuture reference.
+            val executor = Executor { runnable -> main.post(runnable) }
             future.addListener(
                 {
                     callback(runCatching { PlaybackSessionClient(future.get()) })
