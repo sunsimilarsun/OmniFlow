@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("status", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration")) {
+        if (call.method !in setOf("status", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration")) {
             result.notImplemented()
             return
         }
@@ -55,6 +55,9 @@ internal class DocumentsWorkspaceBridge(
                                 ?: throw DocumentsFailure("INVALID_INPUT"),
                             args["format"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
                             args["body"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
+                        )
+                        "inspectNoteMigration" -> workspace.inspectNoteMigration(
+                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
                         )
                         "stageNoteMigration" -> workspace.stageNoteMigration(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
