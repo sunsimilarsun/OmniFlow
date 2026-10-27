@@ -46,6 +46,7 @@ class AiTraceArtifactWriter {
       'sourceLabel': label.length <= 120 ? label : label.substring(0, 120),
       'tags': <String>[
         'ai',
+        if (template.isPlanningDraft) 'ai-draft',
         'ai-${run.templateId}',
         'ai-run-${run.runId}',
         if (incomplete) 'ai-incomplete',

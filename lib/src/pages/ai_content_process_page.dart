@@ -16,6 +16,54 @@ import '../content/content_write.dart';
 import '../security/ai_credential_adapter.dart';
 import '../workflows/operation_checkpoint.dart';
 
+/// An AI plan is text, not an authorization to schedule or execute anything.
+/// The same review gate applies to live runs and history/recovery entrypoints.
+Future<bool> _reviewPlanningDraft(BuildContext context, AiTraceRun run) async {
+  final template = AiContentTemplate.values
+      .where((item) => item.id == run.templateId).firstOrNull;
+  if (template == null || !template.isPlanningDraft) return true;
+  return await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('核对 AI 草稿后另存'),
+      content: SizedBox(
+        width: 620,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('来源：${run.sourceTitle}'),
+              Text('类型：${template.label}'),
+              const SizedBox(height: 8),
+              const Text('本次仅另存内容库文稿，不会创建待办、提醒、闹钟或日历事件。'
+                  '请先核对文本，保存后仍可在内容库中编辑。'),
+              const SizedBox(height: 10),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 320),
+                child: SingleChildScrollView(
+                  child: SelectableText(run.output),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          key: const Key('ai-draft-confirm-save'),
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('确认另存草稿'),
+        ),
+      ],
+    ),
+  ) ?? false;
+}
+
 class AiContentProcessPage extends StatefulWidget {
   const AiContentProcessPage({
     super.key,
@@ -526,6 +574,7 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
     final run = _run;
     if (run == null || run.output.trim().isEmpty || _savingArtifact ||
         run.artifactItemId != null || (_artifactWriteUncertain && !recover)) return;
+    if (!await _reviewPlanningDraft(context, run) || !mounted) return;
     final incomplete = run.status != AiTraceRunStatus.complete;
     setState(() {
       _savingArtifact = true;
@@ -668,6 +717,14 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
             const Text('尚未收到文本。')
           else
             SelectableText(live),
+          if (run != null &&
+              (AiContentTemplate.values
+                  .where((item) => item.id == run.templateId)
+                  .firstOrNull?.isPlanningDraft ?? false))
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('AI 生成草稿 · 尚未创建任何系统待办、提醒或日历事项。'),
+            ),
           if (run != null && !_running) ...[
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: [
@@ -767,6 +824,10 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
                   if (value != null) setState(() => _template = value);
                 },
               ),
+              if (_template.isPlanningDraft) ...[
+                const SizedBox(height: 8),
+                const Text('只生成可核对的文字草稿，不会直接创建待办、提醒或日历事件。'),
+              ],
               if (_template == AiContentTemplate.translate) ...[
                 const SizedBox(height: 10),
                 TextField(
@@ -957,6 +1018,7 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
     final run = _run;
     if (run == null || run.artifactItemId != null ||
         run.output.trim().isEmpty || _savingArtifact) return;
+    if (!await _reviewPlanningDraft(context, run) || !mounted) return;
     setState(() { _savingArtifact = true; _error = null; });
     try {
       final saved = await AiTraceArtifactWriter(
@@ -1080,6 +1142,10 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
                     Text('模型产物', style: Theme.of(context).textTheme.titleMedium),
                     const SizedBox(height: 6),
                     Text('状态：${run.status.name}${run.artifactIncomplete ? ' · 已另存为不完整产物' : ''}'),
+                    if (AiContentTemplate.values
+                        .where((item) => item.id == run.templateId)
+                        .firstOrNull?.isPlanningDraft ?? false)
+                      const Text('此结果仅为 AI 生成草稿；没有创建待办、提醒、闹钟或日历事件。'),
                     const SizedBox(height: 8),
                     SelectableText(run.output.isEmpty ? '没有保存到可展示的模型文本。' : run.output),
                     if ((run.status == AiTraceRunStatus.prepared ||
