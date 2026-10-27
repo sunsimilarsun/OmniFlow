@@ -57,6 +57,31 @@ void main() {
     expect(page.snapshotStable, false);
   });
 
+  test('full-text search preserves snippet, anchor and partial state', () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'search');
+      expect((call.arguments as Map)['query'], '正文关键词');
+      return echo(call, {
+        'items': [{
+          'itemId': 'a', 'revision': 1, 'title': '标题',
+          'snippet': '前文正文关键词后文',
+          'anchor': {
+            'bodyHash': 'hash', 'quote': '正文关键词',
+            'start': 2, 'end': 7, 'unit': 'utf16',
+            'before': '前文', 'after': '后文',
+          },
+        }],
+        'hasMore': true, 'nextCursor': '20', 'snapshotStable': false,
+        'partial': true, 'indexStatus': 'ready',
+      });
+    });
+    final page = await ContentClient(channel: channel).search(query: '正文关键词');
+    expect(page.items.single['snippet'], contains('正文关键词'));
+    expect((page.items.single['anchor'] as Map)['quote'], '正文关键词');
+    expect(page.partial, true);
+    expect(page.nextCursor, '20');
+  });
+
   test('stale request ID is rejected', () async {
     messenger.setMockMethodCallHandler(channel, (call) async => {
       'protocolVersion': 1, 'requestId': 'old-reply', 'data': {'found': false},
