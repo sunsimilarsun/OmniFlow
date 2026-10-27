@@ -63,6 +63,10 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
   Future<void> _loadNext() async {
     if (_loading || !_hasMore) return;
     final generation = _generation;
+    if (_filter == 'tag' && _tag.text.trim().isEmpty) {
+      setState(() { _hasMore = false; _error = '请输入需要筛选的标签'; });
+      return;
+    }
     setState(() { _loading = true; _error = null; });
     try {
       final page = await _client.list(
