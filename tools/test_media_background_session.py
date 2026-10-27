@@ -168,6 +168,7 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         root = ET.fromstring(first)
         ns = "{http://schemas.android.com/apk/res/android}"
         permissions = [p.get(ns + "name") for p in root.findall("uses-permission")]
+        self.assertIn("android.permission.FOREGROUND_SERVICE", permissions)
         self.assertIn("android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK", permissions)
         self.assertIn("android.permission.WAKE_LOCK", permissions)
         self.assertEqual(permissions.count("android.permission.WAKE_LOCK"), 1)
