@@ -73,13 +73,12 @@ class _PortableNotesCatalogPageState extends State<PortableNotesCatalogPage> {
       }
       final rows = (raw['items'] as List)
           .map((row) => Map<String, Object?>.from(row as Map)).toList();
-      final seen = _items.map((row) => row['itemId']).toSet();
+      final seen = reset ? <Object?>{} : _items.map((row) => row['itemId']).toSet();
       for (final row in rows) {
         final id = row['itemId'];
         if (id is! String || row['title'] is! String ||
             row['revision'] is! int || row['generation'] is! int ||
-            row['authority'] != 'none' || seen.contains(id) && !reset ||
-            !seen.add(id)) {
+            row['authority'] != 'none' || !seen.add(id)) {
           throw const FormatException('Invalid or duplicate candidate row');
         }
       }
