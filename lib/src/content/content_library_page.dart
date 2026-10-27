@@ -447,9 +447,45 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
     ), delete: true);
   }
 
+  ({String before, String quote, String after, bool relocated})?
+      _resolveHit(ContentEntry entry) {
+    final anchor = widget.anchor;
+    if (anchor == null || anchor['quote'] is! String) return null;
+    final quote = anchor['quote'] as String;
+    if (quote.isEmpty || entry.body.isEmpty) return null;
+    final start = anchor['start'];
+    final end = anchor['end'];
+    var offset = -1;
+    var relocated = false;
+    if (anchor['bodyHash'] == entry.fields['bodyHash'] &&
+        start is int && end is int &&
+        start >= 0 && end > start && end <= entry.body.length &&
+        entry.body.substring(start, end) == quote) {
+      offset = start;
+    } else {
+      // Old hash or invalid offsets: relocate only an unambiguous exact quote.
+      // Never highlight a guessed occurrence when the quote is duplicated.
+      final first = entry.body.indexOf(quote);
+      if (first < 0 || entry.body.indexOf(quote, first + quote.length) >= 0) {
+        return null;
+      }
+      offset = first;
+      relocated = true;
+    }
+    return (
+      before: entry.body.substring(offset > 48 ? offset - 48 : 0, offset),
+      quote: quote,
+      after: entry.body.substring(
+          offset + quote.length,
+          (offset + quote.length + 72).clamp(0, entry.body.length)),
+      relocated: relocated,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final entry = _entry;
+    final hit = entry == null ? null : _resolveHit(entry);
     return Scaffold(
       appBar: AppBar(
         title: const Text('内容详情'),
@@ -510,16 +546,27 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
                         TextButton(onPressed: _load, child: const Text('重新加载')),
                     ],
                     const Divider(height: 30),
-                    if (widget.anchor case final Map<String, Object?> anchor)
-                      if (anchor['bodyHash'] == entry.fields['bodyHash'] &&
-                          anchor['quote'] is String) ...[
-                        Text('命中位置', style: Theme.of(context).textTheme.titleMedium),
+                    if (widget.anchor != null) ...[
+                      if (hit != null) ...[
+                        Text(hit.relocated ? '命中位置（按引用重新定位）' : '命中位置',
+                            style: Theme.of(context).textTheme.titleMedium),
                         const SizedBox(height: 6),
-                        SelectableText(
-                          "${anchor['before'] ?? ''}${anchor['quote']}${anchor['after'] ?? ''}",
-                        ),
-                        const Divider(height: 30),
-                      ],
+                        SelectableText.rich(TextSpan(
+                          style: DefaultTextStyle.of(context).style,
+                          children: [
+                            TextSpan(text: hit.before),
+                            TextSpan(text: hit.quote, style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
+                            )),
+                            TextSpan(text: hit.after),
+                          ],
+                        )),
+                      ] else
+                        Text('保存的命中位置已失效，无法可靠地在当前正文中重新定位。',
+                            style: Theme.of(context).textTheme.bodySmall),
+                      const Divider(height: 30),
+                    ],
                     if (entry.bodyState == 'link_only')
                       const Text('仅保存了链接，没有离线正文。')
                     else
