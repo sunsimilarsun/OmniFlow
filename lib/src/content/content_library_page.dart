@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../pages/ai_content_process_page.dart';
+import '../ai/ai_trace_privacy.dart';
 import '../security/ai_credential_adapter.dart';
 import 'content_client.dart';
 import 'content_editor_page.dart';
@@ -328,10 +329,12 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
 }
 
 class ContentDetailPage extends StatefulWidget {
-  const ContentDetailPage({super.key, required this.itemId, required this.client, this.anchor});
+  const ContentDetailPage({super.key, required this.itemId, required this.client,
+      this.anchor, this.aiTracePrivacy});
   final String itemId;
   final ContentClient client;
   final Map<String, Object?>? anchor;
+  final AiTracePrivacyService? aiTracePrivacy;
   @override
   State<ContentDetailPage> createState() => _ContentDetailPageState();
 }
@@ -342,10 +345,12 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
   bool _loading = true;
   bool _writing = false;
   Future<void> Function()? _retryPending;
+  late final AiTracePrivacyService _aiTracePrivacy;
 
   @override
   void initState() {
     super.initState();
+    _aiTracePrivacy = widget.aiTracePrivacy ?? AiTracePrivacyService();
     unawaited(_load());
   }
 
@@ -368,7 +373,8 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
     String method,
     String idempotencyKey,
     Future<ContentMutation> Function() send,
-    {bool delete = false, bool resume = false}
+    {bool delete = false, bool resume = false,
+     Future<AiTracePrivacyReceipt> Function()? onDeleted}
   ) async {
     if (_writing) return;
     setState(() { _writing = true; _error = null; });
@@ -382,7 +388,24 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
       _retryPending = null;
       if (!mounted) return;
       if (delete && result.deleted) {
-        Navigator.pop(context);
+        try {
+          final cleared = await onDeleted?.call();
+          if (!mounted) return;
+          if (cleared != null) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+              '已清理 ${cleared.removedRuns} 条 AI 快照、'
+              '${cleared.removedConversations} 个关联对话；另存文稿保留。')));
+          }
+          Navigator.pop(context);
+        } catch (_) {
+          // B05 already committed. Preserve its original write key/arguments.
+          if (mounted) setState(() {
+            _retryPending = () => _mutate(method, idempotencyKey, send,
+                delete: delete, resume: true, onDeleted: onDeleted);
+            _error = '内容库已删除，但关联 AI 快照清理未完成。'
+                '请查询原回执并重试；不要将此状态视为彻底清除。';
+          });
+        }
         return;
       }
       await _load();
@@ -456,10 +479,24 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
   Future<void> _remove() async {
     final entry = _entry;
     if (entry == null || _writing || _retryPending != null) return;
+    AiTracePrivacyPreview preview;
+    try {
+      preview = await _aiTracePrivacy.inspect(entry.itemId);
+    } catch (_) {
+      if (mounted) setState(() =>
+          _error = '无法核对关联 AI 快照或对话，已取消删除，避免遗留正文副本。');
+      return;
+    }
+    if (!mounted) return;
     final confirmed = await showDialog<bool>(context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('删除这条内容？'),
-        content: const Text('将从内容库移除这条记录；不会删除网站、RSS 订阅或更改订阅已读状态。'),
+        content: Text('将从内容库移除这条记录，并清理本地 '
+            '${preview.runCount} 条 AI 输入快照与 '
+            '${preview.chatCount} 个关联 AI 对话（包括其后续消息）。'
+            '已另存的 AI 文稿不会删除（其中 ${preview.savedArtifactCount} 条有明确追溯关系）。'
+            '不会删除网站、RSS 订阅或更改订阅已读状态。'
+            '注意：内容库目前使用软删除，本操作不等于备份或数据库文件的物理擦除。'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext, false),
               child: const Text('取消')),
@@ -473,7 +510,8 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
     await _mutate('delete', key, () => widget.client.delete(
       itemId: entry.itemId, expectedRevision: entry.revision,
       idempotencyKey: key,
-    ), delete: true);
+    ), delete: true,
+       onDeleted: () => _aiTracePrivacy.purgeAfterConfirmedDelete(entry.itemId));
   }
 
   ({String before, String quote, String after, bool relocated})?
