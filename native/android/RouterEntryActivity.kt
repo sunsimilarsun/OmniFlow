@@ -37,6 +37,7 @@ import android.widget.Toast
 import dev.omniflow.omniflow.content.ContentDatabase
 import dev.omniflow.omniflow.content.ContentRejected
 import dev.omniflow.omniflow.content.ContentRepository
+import dev.omniflow.omniflow.content.ContentContract
 import java.util.UUID
 
 /**
@@ -72,6 +73,9 @@ class RouterEntryActivity : Activity() {
     private var launchKeyboardRequested = false
     private var readyReported = false
     private var openingSearchConfiguration = false
+    private var shareGeneration = 0
+    private var activeShareKey: String? = null
+    private var activeShareDigest: String? = null
     private lateinit var floatingPanel: FloatingSearchPanel
     private var searchUi = OmniUiPreferences.peek()
     private var defaultSelectionLoaded = false
@@ -124,6 +128,8 @@ class RouterEntryActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activeShareKey = savedInstanceState?.getString("b05_share_key")
+        activeShareDigest = savedInstanceState?.getString("b05_share_digest")
         window.setBackgroundDrawableResource(android.R.color.transparent)
         window.setSoftInputMode(
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
@@ -142,7 +148,14 @@ class RouterEntryActivity : Activity() {
         // only after the window's first pre-draw traversal has completed.
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        activeShareKey?.let { outState.putString("b05_share_key", it) }
+        activeShareDigest?.let { outState.putString("b05_share_digest", it) }
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onDestroy() {
+        shareGeneration++
         localSearchGeneration++
         localSearchTask?.let { localSearchHandler?.removeCallbacks(it) }
         localSearchCancellation?.cancel()
@@ -154,6 +167,10 @@ class RouterEntryActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // A new external delivery must not reuse the old capture's write key.
+        shareGeneration++
+        activeShareKey = null
+        activeShareDigest = null
         setIntent(intent)
         selectedId = null
         defaultSelectionLoaded = false
@@ -189,16 +206,29 @@ class RouterEntryActivity : Activity() {
     private fun receiveIntent(incoming: Intent?) {
         if (incoming == null) return
         if (incoming.action == Intent.ACTION_SEND) {
-            if (incoming.type != "text/plain") {
-                showError("仅支持用户主动分享的纯文字或 HTTP/HTTPS 链接。")
+            // Never read incoming content:// attachments or temporary Uri grants.
+            if (incoming.type != "text/plain" || incoming.hasExtra(Intent.EXTRA_STREAM) ||
+                (incoming.clipData?.let { clip ->
+                    (0 until clip.itemCount).any { clip.getItemAt(it).uri != null }
+                } == true)) {
+                showError("仅支持纯文本；不读取分享附带的文件或临时 URI。")
                 return
             }
             val shared = incoming.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-            if (shared.isBlank()) {
-                showError("分享内容为空，没有创建内容记录。")
+            if (shared.isBlank() || shared.toByteArray(Charsets.UTF_8).size > ContentContract.MAX_BODY_BYTES) {
+                showError("分享文字为空或超出 2 MB，未写入内容库。")
                 return
             }
-            showSharedContentPreview(shared)
+            val digest = runCatching { ContentContract.sha256(shared) }.getOrNull()
+            if (digest == null) {
+                showError("分享内容存在无效字符，未写入内容库。")
+                return
+            }
+            if (activeShareDigest != digest || activeShareKey == null) {
+                activeShareDigest = digest
+                activeShareKey = "share-" + UUID.randomUUID().toString()
+            }
+            showSharedContentPreview(shared, activeShareKey!!, shareGeneration)
             return
         }
         val value = when (incoming.action) {
@@ -213,7 +243,7 @@ class RouterEntryActivity : Activity() {
         }
     }
 
-    private fun showSharedContentPreview(shared: String) {
+    private fun showSharedContentPreview(shared: String, key: String, generation: Int) {
         val trimmed = shared.trim()
         val uri = runCatching { Uri.parse(trimmed) }.getOrNull()
         val isWeb = uri?.scheme?.lowercase() in setOf("http", "https") &&
@@ -244,25 +274,50 @@ class RouterEntryActivity : Activity() {
                     if (isWeb) put("source",
                         mapOf("owner" to "share", "sourceKey" to trimmed))
                 }
-                Thread({
-                    val outcome = runCatching {
-                        ContentRepository(ContentDatabase.instance(applicationContext))
-                            .execute("create", payload, "share-" + UUID.randomUUID().toString())
-                    }
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        outcome.onSuccess {
-                            Toast.makeText(this, if (it["sourceDuplicate"] == true)
-                                "该链接已在内容库中" else "已保存到内容库", Toast.LENGTH_SHORT).show()
-                            finish()
-                        }.onFailure { error ->
-                            val code = (error as? ContentRejected)?.code ?: "DATABASE_UNAVAILABLE"
-                            showError("保存失败（$code），未确认创建内容记录。")
-                        }
-                    }
-                }, "omniflow-share-save").start()
+                saveSharedContent(payload, key, generation)
             }
             .show()
+    }
+
+    private fun saveSharedContent(payload: Map<String, Any?>, key: String, generation: Int) {
+        Thread({
+            val outcome = runCatching {
+                val repository = ContentRepository(ContentDatabase.instance(applicationContext))
+                val receipt = repository.execute("receipt", mapOf("idempotencyKey" to key))
+                if (receipt["found"] == true) {
+                    if (receipt["method"] != "create" || receipt["result"] !is Map<*, *>) {
+                        throw IllegalStateException("Invalid content receipt")
+                    }
+                    receipt["result"] as Map<*, *>
+                } else {
+                    repository.execute("create", payload, key)
+                }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || generation != shareGeneration) return@runOnUiThread
+                outcome.onSuccess {
+                    Toast.makeText(this, if (it["sourceDuplicate"] == true)
+                        "该链接已在内容库中" else "已保存到内容库", Toast.LENGTH_SHORT).show()
+                    activeShareKey = null
+                    activeShareDigest = null
+                    finish()
+                }.onFailure { error ->
+                    val definitive = error is ContentRejected &&
+                        error.code !in setOf("DATABASE_UNAVAILABLE")
+                    val code = (error as? ContentRejected)?.code ?: "DATABASE_UNAVAILABLE"
+                    AlertDialog.Builder(this)
+                        .setTitle(if (definitive) "保存失败" else "写入结果未确认")
+                        .setMessage("内容库返回：$code。原始分享文字未自动丢弃。")
+                        .setNegativeButton("返回", null)
+                        .apply {
+                            if (!definitive) setPositiveButton("核对回执并重试") { _, _ ->
+                                saveSharedContent(payload, key, generation)
+                            }
+                        }
+                        .show()
+                }
+            }
+        }, "omniflow-share-save").start()
     }
 
     private fun reloadRules() {
