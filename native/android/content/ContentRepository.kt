@@ -501,8 +501,12 @@ internal class ContentRepository(private val database: ContentDatabase) {
         var scanned = 0
         var offset = start
         var rawHasMore = false
+        var nextVerified = false
         val budget = 200
-        while (verified.size <= limit && scanned < budget) {
+        // Cursor counts only candidates that have actually been processed.
+        // A full candidate batch can contain more verified hits than a page:
+        // advancing by the entire fetched batch silently loses those hits.
+        searchLoop@ while (scanned < budget) {
             val take = minOf(50, budget - scanned)
             val rows = dao.searchCandidates(query.matchArgument, kind, favorite, unread,
                 tagName, take, offset)
@@ -510,19 +514,27 @@ internal class ContentRepository(private val database: ContentDatabase) {
                 rawHasMore = false
                 break
             }
-            scanned += rows.size
-            offset += rows.size
             rawHasMore = rows.size == take
             for (row in rows) {
-                if (CjkTokenCodec.verifies(query, searchableFields(requireItem(row.itemId)))) {
-                    verified.add(hitPayload(row, query))
-                    if (verified.size > limit) break
+                val verifiedHit = CjkTokenCodec.verifies(
+                    query, searchableFields(requireItem(row.itemId)))
+                if (verifiedHit && verified.size >= limit) {
+                    // Do not consume the lookahead hit: it is the first result
+                    // of the next page. Preserve the offset before this row.
+                    nextVerified = true
+                    break@searchLoop
                 }
+                scanned += 1
+                offset += 1
+                if (verifiedHit) verified.add(hitPayload(row, query))
             }
-            if (rows.size < take) break
+            if (rows.size < take) {
+                rawHasMore = false
+                break
+            }
         }
-        val hasMore = verified.size > limit || rawHasMore
-        val partial = scanned >= budget && rawHasMore
+        val hasMore = nextVerified || rawHasMore
+        val partial = !nextVerified && scanned >= budget && rawHasMore
         return mapOf(
             "items" to verified.take(limit),
             "hasMore" to hasMore,
