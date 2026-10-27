@@ -129,24 +129,26 @@ class BrowserOpenDataTest {
         val raw = header("// @grant GM_addStyle\n// @grant GM_info")
         val preview = scripts.preview(raw)
         assertEquals(BrowserOpenDataScripts.ReviewState.PENDING_REVIEW, preview.state)
-        assertNotNull(preview.candidate)
-        assertFalse(preview.candidate!!.enabled)
+        val candidate = preview.candidate ?: error("no candidate")
+        assertFalse(candidate.enabled)
         assertFalse(preview.canAutoEnable)
         assertEquals(listOf("GM_addStyle", "GM_info"), preview.requestedGrants)
-        val entry = preview.candidate.copy(
+        val entry = candidate.copy(
             id = "10203040-1020-4020-8020-102030405060",
             enabled = true
         )
         val exported = scripts.export(entry)
         assertNull(exported.blockedReason)
-        assertTrue(exported.source!!.contains("// @namespace https://omniflow.test/tool"))
-        assertTrue(exported.source.contains("// @noframes"))
-        val restored = scripts.preview(exported.source)
+        val exportedText = exported.source ?: error("missing export")
+        assertTrue(exportedText.contains("// @namespace https://omniflow.test/tool"))
+        assertTrue(exportedText.contains("// @noframes"))
+        val restored = scripts.preview(exportedText)
         assertEquals(BrowserOpenDataScripts.ReviewState.PENDING_REVIEW, restored.state)
-        assertEquals(entry.matches, restored.candidate!!.matches)
-        assertEquals(entry.excludes, restored.candidate.excludes)
-        assertEquals(entry.runAt, restored.candidate.runAt)
-        assertFalse(restored.candidate.enabled)
+        val restoredCandidate = restored.candidate ?: error("restore missing")
+        assertEquals(entry.matches, restoredCandidate.matches)
+        assertEquals(entry.excludes, restoredCandidate.excludes)
+        assertEquals(entry.runAt, restoredCandidate.runAt)
+        assertFalse(restoredCandidate.enabled)
     }
 
     @Test fun manuallyEnteredPlainJavaScriptCanBeExportedAsReviewOnly() {
@@ -159,9 +161,10 @@ class BrowserOpenDataTest {
         )
         val exported = scripts.export(entry)
         assertNull(exported.blockedReason)
+        val exportedText = exported.source ?: error("missing script")
         assertEquals(BrowserOpenDataScripts.ReviewState.PENDING_REVIEW,
-            scripts.preview(exported.source!!).state)
-        assertFalse(scripts.preview(exported.source).canAutoEnable)
+            scripts.preview(exportedText).state)
+        assertFalse(scripts.preview(exportedText).canAutoEnable)
     }
 
     @Test fun unknownGrantAndRemoteDependencyCannotBeActivated() {
