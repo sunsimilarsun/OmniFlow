@@ -41,12 +41,14 @@ class ContentClient {
       ContentEntry.fromWire(await _call('get', {'itemId': itemId}));
 
   Future<ContentPage> list({int limit = 30, String? cursor, String? kind, String? tag,
-      bool favoriteOnly = false, bool unreadOnly = false, String? titleQuery}) async =>
+      bool favoriteOnly = false, bool unreadOnly = false, String? titleQuery,
+      String? textQuery}) async =>
       ContentPage.fromWire(await _call('list', {
         'limit': limit, if (cursor != null) 'cursor': cursor,
         if (kind != null) 'kind': kind, if (tag != null) 'tag': tag,
         'favoriteOnly': favoriteOnly, 'unreadOnly': unreadOnly,
         if (titleQuery != null) 'titleQuery': titleQuery,
+        if (textQuery != null) 'textQuery': textQuery,
       }));
 
   Future<ContentMutation> create({required Map<String, Object?> content,
