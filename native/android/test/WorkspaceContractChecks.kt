@@ -20,6 +20,9 @@ internal object WorkspaceContractChecks {
         scenario("RSS remains info_hub") {
             check(WorkspaceDestination.fromWire("info_hub") == WorkspaceDestination.INFO_HUB)
         }
+        scenario("Action Hub uses dedicated workspace destination") {
+            check(WorkspaceDestination.fromWire("action_hub") == WorkspaceDestination.ACTION_HUB)
+        }
         scenario("mail is only a removal notice") {
             check(WorkspaceDestination.fromWire("mail") == WorkspaceDestination.RETIRED_MAIL)
         }

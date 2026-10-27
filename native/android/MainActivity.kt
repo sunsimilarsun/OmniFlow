@@ -30,7 +30,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Store the launch before configureFlutterEngine can expose the channel.
-        workspaceLaunches.offer(intent?.getStringExtra(EXTRA_DESTINATION))
+        captureActionContext(intent)
+        workspaceLaunches.offer(workspaceDestinationFor(intent))
         // An Activity created with an opaque launch theme can remain opaque
         // even when Flutter's NormalTheme later becomes transparent.
         // Explicitly keep the decor transparent before attaching Flutter.
@@ -45,12 +46,14 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(newIntent: Intent) {
         super.onNewIntent(newIntent)
         setIntent(newIntent)
-        workspaceLaunches.offer(newIntent.getStringExtra(EXTRA_DESTINATION))
+        captureActionContext(newIntent)
+        workspaceLaunches.offer(workspaceDestinationFor(newIntent))
         flutterEngine?.let { engine ->
             MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
                 .invokeMethod(
-                    when (newIntent.getStringExtra(EXTRA_DESTINATION)) {
+                    when (workspaceDestinationFor(newIntent)) {
                         "info_hub" -> "openInfoHubFromNative"
+                        "action_hub" -> "openActionHubFromNative"
                         "search_config" -> "openSearchConfigFromNative"
                         "mail" -> "openMailFromNative"
                         else -> "openSettingsFromNative"
@@ -62,6 +65,38 @@ class MainActivity : FlutterActivity() {
 
     private val localSearch by lazy { SystemSearchBridge(this) }
     private var contentBridge: ContentBridge? = null
+    private var actionBridge: ActionBridge? = null
+    private var actionContextSeed: Map<String, Any?>? = null
+
+    @Synchronized
+    private fun captureActionContext(source: Intent?) {
+        actionContextSeed = null
+        if (source?.action != Intent.ACTION_PROCESS_TEXT) return
+        val selected = source.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+            ?: return
+        if (selected.isEmpty() || selected.length > 60_000 ||
+            selected.any { it == '\u0000' }) return
+        actionContextSeed = mapOf(
+            "schemaVersion" to 1,
+            "selectedText" to selected,
+            "sourceScope" to "external_process_text",
+            "readOnly" to source.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true),
+        )
+    }
+
+    private fun workspaceDestinationFor(source: Intent?): String? =
+        if (source?.action == Intent.ACTION_PROCESS_TEXT) "action_hub"
+        else source?.getStringExtra(EXTRA_DESTINATION)
+
+    @Synchronized
+    internal fun takeActionContext(): Map<String, Any?>? {
+        val value = actionContextSeed
+        actionContextSeed = null
+        return value
+    }
+
+    // Existing B09 seed contract remains explicit. No Router/clipboard read.
+    internal fun takeActionCommand(): String? = null
 
     override fun onRequestPermissionsResult(requestCode: Int,
         permissions: Array<out String>, grantResults: IntArray) {
@@ -78,12 +113,14 @@ class MainActivity : FlutterActivity() {
         // Explicit Flutter workspace only: ContentDatabase is not opened here.
         contentBridge?.close()
         contentBridge = ContentBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        actionBridge?.close()
+        actionBridge = ActionBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 if (localSearch.handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
                     "getWorkspaceDestination" ->
-                        result.success(intent?.getStringExtra(EXTRA_DESTINATION))
+                        result.success(workspaceDestinationFor(intent))
                     "getWorkspaceLaunch" -> result.success(workspaceLaunches.peek()?.toWire())
                     "ackWorkspaceLaunch" -> {
                         val requestId = (call.arguments as? Map<*, *>)?.get("requestId") as? String
@@ -294,12 +331,14 @@ class MainActivity : FlutterActivity() {
 
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        actionBridge?.close()
+        actionBridge = null
         contentBridge?.close()
         contentBridge = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
-    private fun listLaunchableApps(): List<Map<String, String>> {
+    internal fun listLaunchableApps(): List<Map<String, String>> {
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val matches = if (Build.VERSION.SDK_INT >= 33) {
             packageManager.queryIntentActivities(query, PackageManager.ResolveInfoFlags.of(0L))

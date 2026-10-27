@@ -42,6 +42,7 @@ void main() {
     expect(WorkspaceDestination.fromWire(null), WorkspaceDestination.settings);
     expect(WorkspaceDestination.fromWire('search_config'), WorkspaceDestination.searchConfig);
     expect(WorkspaceDestination.fromWire('info_hub'), WorkspaceDestination.infoHub);
+    expect(WorkspaceDestination.fromWire('action_hub'), WorkspaceDestination.actionHub);
     expect(WorkspaceDestination.fromWire('mail'), WorkspaceDestination.retiredMail);
     expect(WorkspaceDestination.fromWire('file:///x'), WorkspaceDestination.unsupported);
   });
@@ -67,6 +68,8 @@ void main() {
         WorkspaceDestination.searchConfig);
     expect(WorkspaceBridge.destinationForCallback('openMailFromNative'),
         WorkspaceDestination.retiredMail);
+    expect(WorkspaceBridge.destinationForCallback('openActionHubFromNative'),
+        WorkspaceDestination.actionHub);
     expect(WorkspaceBridge.destinationForCallback('runShell'), isNull);
   });
 
