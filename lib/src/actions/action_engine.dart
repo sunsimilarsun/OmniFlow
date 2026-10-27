@@ -155,6 +155,7 @@ class ActionExecutor {
       }
       return ActionOutcome(ActionStatus.failed, switch (error.code) {
         'NO_HANDLER' || 'NO_TARGET' => '目标应用不可用，未自动更换目标',
+        'STALE_PLAN' => '来源或目标配置已变化，请重新预览并确认',
         'SECURITY' => 'Android 拒绝该操作或权限不足',
         'INVALID_INPUT' => '动作参数不符合系统限制',
         _ => '设备动作未能正常发起（' + error.code + '）',
