@@ -19,7 +19,7 @@ class BrowserOpenDataTest {
         val original = listOf(
             bookmarks.fromLegacy("https://example.com/?q=math&lang=zh",
                 "函数 <图像> \"解析\" & 解答", 7)
-                .copy(folder = listOf("数学 & 科学"), tags = listOf("课程", "练习")),
+                .copy(folder = listOf("数学 & 科学"), tags = listOf("课程", "练习|复盘")),
             bookmarks.fromLegacy("https://else.example.net/path", "第二条", 8),
             bookmarks.fromLegacy("https://example.org/three", "第三条", 9)
                 .copy(folder = listOf("数学 & 科学", "考前"))
@@ -137,6 +137,21 @@ class BrowserOpenDataTest {
         assertEquals(entry.excludes, restored.candidate.excludes)
         assertEquals(entry.runAt, restored.candidate.runAt)
         assertFalse(restored.candidate.enabled)
+    }
+
+    @Test fun manuallyEnteredPlainJavaScriptCanBeExportedAsReviewOnly() {
+        val entry = BrowserUserScriptRules.Entry(
+            id = "10203040-1020-4020-8020-102030405060",
+            name = "手工脚本", version = "1.0",
+            matches = listOf("https://example.com/*"),
+            source = "document.body.dataset.enabled = 'true';",
+            enabled = true
+        )
+        val exported = scripts.export(entry)
+        assertNull(exported.blockedReason)
+        assertEquals(BrowserOpenDataScripts.ReviewState.PENDING_REVIEW,
+            scripts.preview(exported.source!!).state)
+        assertFalse(scripts.preview(exported.source).canAutoEnable)
     }
 
     @Test fun unknownGrantAndRemoteDependencyCannotBeActivated() {
