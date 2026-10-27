@@ -471,6 +471,88 @@ internal class DocumentsWorkspace(private val context: Context) {
     }
 
     /**
+     * User-triggered file-only candidate catalog (not the active Notes list).
+     *
+     * Every row is recovered and verified from the SAF tree. Only IDs with
+     * intact append-only candidate commit chains are shown. FTS and Room are
+     * never initialized. Cursor invalidation detects directory changes; a
+     * corrupt chain aborts the entire page instead of silently omitting data.
+     */
+    @Synchronized fun listPortableNoteCatalog(
+        cursor: String?, limit: Int
+    ): Map<String, Any?> {
+        val scope = access(false)
+        val directory = children(scope.tree, scope.notes.id)
+        val page = try {
+            OpenNoteCatalogPolicy.page(directory.map { it.name }, cursor, limit)
+        } catch (error: IllegalArgumentException) {
+            throw DocumentsFailure(
+                if (error.message == "CATALOG_CHANGED") "CATALOG_CHANGED"
+                else "CATALOG_INVALID"
+            )
+        }
+        val entries = page.ids.map { id ->
+            val head = candidateHead(scope, id, directory)
+                ?: throw DocumentsFailure("COMMIT_CHAIN_CONFLICT")
+            val source = directory.singleOrNull {
+                it.name == head.entry.candidateName
+            } ?: throw DocumentsFailure("COMMIT_CANDIDATE_MISSING")
+            val bytes = read(scope.tree, source.id, maxPortableBytes)
+            val fullHash = sha(bytes)
+            if (fullHash != head.entry.candidateSha256) {
+                throw DocumentsFailure("COMMIT_CANDIDATE_CHANGED")
+            }
+            val text = try {
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes)).toString()
+            } catch (_: Exception) { throw DocumentsFailure("INVALID_UTF8") }
+            val note = try { OpenNotePortableReader.parse(text) }
+                catch (_: Exception) { throw DocumentsFailure("INVALID_PORTABLE_NOTE") }
+            if (note.id != id ||
+                note.revision != head.entry.sourceRevision ||
+                note.bodyHash != head.entry.bodySha256) {
+                throw DocumentsFailure("COMMIT_CANDIDATE_CHANGED")
+            }
+            // A candidate commit can only be listed as verified when its
+            // exact portable attestation is present and readable.
+            val attestation = OpenNoteAttestation.Record(
+                id, note.revision, source.name, fullHash, note.bodyHash)
+            val expected = OpenNoteAttestation.fileName(attestation)
+            val prefix = "note-$id-attest-r${note.revision}-"
+            val proofs = directory.filter { it.name.startsWith(prefix) }
+            if (proofs.size != 1 || proofs.single().name != expected) {
+                throw DocumentsFailure("ATTESTATION_REQUIRED")
+            }
+            val proof = try {
+                OpenNoteAttestation.decode(
+                    read(scope.tree, proofs.single().id, 4096).toString(Charsets.UTF_8))
+            } catch (_: Exception) { throw DocumentsFailure("ATTESTATION_CONFLICT") }
+            if (proof != attestation) throw DocumentsFailure("ATTESTATION_CONFLICT")
+            mapOf<String, Any?>(
+                "itemId" to id,
+                "title" to note.title,
+                "revision" to note.revision,
+                "bodyFormat" to note.bodyFormat,
+                "updatedAt" to note.metadata["updatedAt"],
+                "archived" to (note.metadata["archivedAt"] != null),
+                "tags" to note.metadata["tags"],
+                "generation" to head.entry.generation,
+                "authority" to "none"
+            )
+        }
+        return mapOf(
+            "state" to "candidate_catalog_only",
+            "items" to entries, "total" to page.total,
+            "hasMore" to (page.nextCursor != null),
+            "nextCursor" to page.nextCursor,
+            "snapshotDigest" to page.snapshotDigest,
+            "authority" to "none"
+        )
+    }
+
+    /**
      * File-only recovery preview for a portable note.v2. This does not consult
      * Room, local migration mappings or file write receipts, so it can be used
      * to reconstruct a record even if the private index is lost. It NEVER
