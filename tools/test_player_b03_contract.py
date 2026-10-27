@@ -6,9 +6,12 @@ def read(path):return (ROOT/path).read_text(encoding='utf-8-sig')
 def native(name):return read('native/android/'+name+'.kt')
 class PlayerContractTests(unittest.TestCase):
     def test_single_player_owner(self):
-        owner=native('PlaybackSessionOwner');activity=native('MediaPlayerActivity')
-        self.assertEqual(owner.count('ExoPlayer.Builder('),1);self.assertNotIn('ExoPlayer.Builder(',activity)
-        self.assertIn('panel.videoView.player=owner.player',activity)
+        owner=native('PlaybackSessionOwner');activity=native('MediaPlayerActivity');service=native('MediaPlaybackService')
+        self.assertEqual(owner.count('ExoPlayer.Builder('),1)
+        self.assertNotIn('ExoPlayer.Builder(',activity);self.assertNotIn('ExoPlayer.Builder(',service)
+        self.assertIn('panel.videoView.player = owner.player',activity)
+        self.assertIn('PlaybackSessionOwner(applicationContext',service)
+        self.assertIn('MediaSession.Builder(this, owner.player)',service)
     def test_async_prepare_generations(self):
         t=native('PlaybackSessionOwner')
         for s in ('worker.execute','main.post','generation.accepts(ticket)','generation.close()','player.release()'):self.assertIn(s,t)
@@ -19,8 +22,10 @@ class PlayerContractTests(unittest.TestCase):
     def test_owner_never_controls_download(self):
         t=native('PlaybackSessionOwner')
         for s in ('MediaOfflineDownloads.enqueue(', 'MediaOfflineDownloads.pause(', 'MediaOfflineDownloads.remove(', 'MediaOfflineDownloads.resume('):self.assertNotIn(s,t)
-    def test_activity_stop_destroy_do_not_stop_download(self):
+    def test_activity_stop_preserves_audio_session_and_download(self):
         t=native('MediaPlayerActivity');t=t[t.index('override fun onStop()'):]
+        self.assertIn('current?.isAudio()!=true',t);self.assertIn('owner.pause()',t)
+        self.assertNotIn('owner.setVisible(false)',t);self.assertNotIn('owner.setPip(false)',t)
         for s in ('MediaOfflineDownloads.pause(', 'MediaOfflineDownloads.remove(', 'MediaOfflineDownloads.enqueue('):self.assertNotIn(s,t)
     def test_cache_identity_not_reimplemented(self):
         t=native('MediaPlayerActivity');self.assertIn('MediaOfflineDownloads.stableId(item.url)',t)
@@ -52,6 +57,6 @@ class PlayerContractTests(unittest.TestCase):
         for s in ('lastNonConfigurationInstance','onRetainNonConfigurationInstance','STATE_WANTS','STATE_SPEED','STATE_ORIENTATION','onPictureInPictureModeChanged'):self.assertIn(s,t)
         self.assertNotIn('override fun onPause()',t)
     def test_no_sensitive_exception_message(self):
-        for f in ('PlaybackSessionOwner','MediaPlayerActivity','DownloadTaskProjection'):
+        for f in ('PlaybackSessionOwner','MediaPlaybackService','MediaPlayerActivity','DownloadTaskProjection'):
             self.assertNotIn('error.message',native(f));self.assertNotIn('printStackTrace',native(f))
 if __name__=='__main__':unittest.main()

@@ -18,6 +18,9 @@ import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.ListenableFuture
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -34,6 +37,7 @@ class MediaPlayerActivity : Activity() {
         const val EXTRA_CACHE_ONLY = "omniflow.media.cacheOnly"
         const val EXTRA_MEDIA_ERROR = "omniflow.media.error"
         const val EXTRA_PLAYLIST_TOKEN = "omniflow.media.playlistToken"
+        const val EXTRA_RESUME_SESSION = "omniflow.media.resumeSession"
         const val RESULT_TRY_OTHER = Activity.RESULT_FIRST_USER
         private const val STATE_POSITION = "omniflow.media.position"
         private const val STATE_SPEED = "omniflow.media.speed"
@@ -46,9 +50,12 @@ class MediaPlayerActivity : Activity() {
         private const val STATE_AUDIO_SLEEP = "omniflow.audio.sleepDeadline"
         private const val STATE_AUDIO_STOP_END = "omniflow.audio.stopAtEnd"
     }
-    private class Retained(val owner: PlaybackSessionOwner, val controlToken: String, val normalOrientation: Int)
+    private class Retained(val owner: PlaybackSessionClient, val controlToken: String, val normalOrientation: Int)
     private data class SelectionRequest(val item: MediaPlaylistStore.Item, val offline: Boolean, val strict: Boolean, val position: Long, val speed: Float)
-    private lateinit var owner: PlaybackSessionOwner
+    private lateinit var owner: PlaybackSessionClient
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var resumeExistingSession = false
+    private var coldProcessRestore = false
     private lateinit var panel: MediaPlayerPanel
     private lateinit var modes: PlayerModeController
     private lateinit var modeState: PlayerModeState
@@ -59,9 +66,6 @@ class MediaPlayerActivity : Activity() {
     private var playlistRestored = false
     private val audioQueue = AudioQueueState()
     private var audioMini = false
-    private var audioSleepDeadline: Long = 0L
-    private var audioStopAtEndId: String? = null
-    private var advancePendingId: String? = null
     private var current: MediaPlaylistStore.Item? = null
     private var uiReady = false
     private var normalOrientation = -1
@@ -95,56 +99,152 @@ class MediaPlayerActivity : Activity() {
         window.statusBarColor = Color.rgb(16,24,23); window.navigationBarColor = Color.rgb(16,24,23)
         window.decorView.systemUiVisibility = 0
         val source = savedInstanceState ?: intent?.extras ?: Bundle()
-        val initial = MediaPlaylistStore.item(source.getString(EXTRA_URL).orEmpty(), source.getString(EXTRA_KIND).orEmpty(),
-            source.getString(EXTRA_TITLE).orEmpty(),mapOf("Referer" to source.getString(EXTRA_REFERER).orEmpty(),"User-Agent" to source.getString(EXTRA_USER_AGENT).orEmpty()))
-        if(initial==null){setResult(RESULT_CANCELED);finish();return}
+        resumeExistingSession = source.getBoolean(EXTRA_RESUME_SESSION, false)
+        val runtimeItem = if (resumeExistingSession) MediaPlaybackRuntime.currentItem() else null
+        val intentItem = MediaPlaylistStore.item(
+            source.getString(EXTRA_URL).orEmpty(),
+            source.getString(EXTRA_KIND).orEmpty(),
+            source.getString(EXTRA_TITLE).orEmpty(),
+            mapOf(
+                "Referer" to source.getString(EXTRA_REFERER).orEmpty(),
+                "User-Agent" to source.getString(EXTRA_USER_AGENT).orEmpty(),
+            ),
+        )
+        val initial = runtimeItem ?: intentItem
+        if (initial == null) { setResult(RESULT_CANCELED); finish(); return }
+
         @Suppress("DEPRECATION")
         val retained = lastNonConfigurationInstance as? Retained
-        owner = retained?.owner ?: PlaybackSessionOwner(applicationContext,source.getBoolean(STATE_WANTS,true))
+        // A saved Bundle after process death is history, not user authorization
+        // to resume network playback automatically.
+        coldProcessRestore = savedInstanceState != null &&
+            retained?.owner == null && MediaPlaybackRuntime.currentItem() == null
         controlToken = retained?.controlToken ?: UUID.randomUUID().toString()
-        modeState=PlayerModeState(runCatching{PlayerDisplayMode.valueOf(source.getString(STATE_MODE).orEmpty())}.getOrDefault(PlayerDisplayMode.NORMAL))
-        if(actuallyPip())modeState.pipConfirmed()
-        normalOrientation=retained?.normalOrientation ?: source.getInt(STATE_ORIENTATION,requestedOrientation)
-        modes=PlayerModeController(this,controlToken,normalOrientation)
-        current=owner.selection?:initial; playlist=listOfNotNull(current)
+        modeState = PlayerModeState(
+            runCatching { PlayerDisplayMode.valueOf(source.getString(STATE_MODE).orEmpty()) }
+                .getOrDefault(PlayerDisplayMode.NORMAL),
+        )
+        if (actuallyPip()) modeState.pipConfirmed()
+        normalOrientation = retained?.normalOrientation ?: source.getInt(STATE_ORIENTATION, requestedOrientation)
+        modes = PlayerModeController(this, controlToken, normalOrientation)
+        current = retained?.owner?.selection ?: runtimeItem ?: initial
+        playlist = listOfNotNull(current)
         audioQueue.replace(playlist.filter { it.isAudio() }.map { it.id }, current?.id.orEmpty())
-        audioMini=source.getBoolean(STATE_AUDIO_MINI,false)
-        val savedRepeat=source.getString(STATE_AUDIO_REPEAT).orEmpty()
-        when (savedRepeat) {
-            AudioRepeatMode.ALL.name -> audioQueue.cycleRepeat()
-            AudioRepeatMode.ONE.name -> { audioQueue.cycleRepeat(); audioQueue.cycleRepeat() }
+        audioMini = source.getBoolean(STATE_AUDIO_MINI, false)
+        playlistToken = source.getString(EXTRA_PLAYLIST_TOKEN)
+            ?: if (resumeExistingSession) MediaPlaybackRuntime.currentPlaylistToken() else null
+
+        panel = MediaPlayerPanel(this, ::action) {
+            if (this::owner.isInitialized) owner.seekFraction(it)
         }
-        audioSleepDeadline=source.getLong(STATE_AUDIO_SLEEP,0L)
-        audioStopAtEndId=source.getString(STATE_AUDIO_STOP_END)
-        playlistToken=source.getString(EXTRA_PLAYLIST_TOKEN)
-        panel=MediaPlayerPanel(this,::action){owner.seekFraction(it)}
-        panel.setItem(current!!);panel.videoView.player=owner.player
+        panel.setItem(current!!)
         panel.setAudioMini(audioMini)
-        updateAudioQueueUi()
         setContentView(panel)
-        if(Build.VERSION.SDK_INT>=30){
+        if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
             panel.setOnApplyWindowInsetsListener { _, insets ->
-                val pip=modeState.mode==PlayerDisplayMode.PIP
-                val types=if(modeState.mode==PlayerDisplayMode.NORMAL) WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() else WindowInsets.Type.displayCutout()
-                val safe=insets.getInsets(types)
-                panel.setPadding(if(pip)0 else safe.left,if(pip)0 else safe.top,if(pip)0 else safe.right,if(pip)0 else safe.bottom)
-                panel.setMode(modeState.mode); insets
+                val pip = modeState.mode == PlayerDisplayMode.PIP
+                val types = if (modeState.mode == PlayerDisplayMode.NORMAL)
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                else WindowInsets.Type.displayCutout()
+                val safe = insets.getInsets(types)
+                panel.setPadding(
+                    if (pip) 0 else safe.left,
+                    if (pip) 0 else safe.top,
+                    if (pip) 0 else safe.right,
+                    if (pip) 0 else safe.bottom,
+                )
+                panel.setMode(modeState.mode)
+                insets
             }
             panel.requestApplyInsets()
         }
-        downloads=DownloadTaskProjection(applicationContext){task,error,loading->renderDownload(task,error,loading)}
-        owner.onChanged={if(!isDestroyed && !isFinishing)render()}
-        PlayerPipActionReceiver.register(controlToken,owner)
+
+        downloads = DownloadTaskProjection(applicationContext) { task, error, loading ->
+            renderDownload(task, error, loading)
+        }
         applyMode()
-        panel.post {
-            if(isFinishing||isDestroyed)return@post
-            uiReady=true
-            downloads.watch(current!!.url);downloads.setVisible(started)
-            if(retained?.owner?.selection==null) select(initial,source.getBoolean(EXTRA_USE_OFFLINE,false),source.getBoolean(EXTRA_CACHE_ONLY,false),source.getLong(STATE_POSITION,0),source.getFloat(STATE_SPEED,1f))
-            loadPlaylist()
+
+        val retainedClient = retained?.owner
+        if (retainedClient != null) {
+            attachController(retainedClient, initial, source, selectInitial = false)
+        } else {
+            controllerFuture = PlaybackSessionClient.connect(applicationContext) { outcome ->
+                controllerFuture = null
+                if (isDestroyed || isFinishing) {
+                    outcome.getOrNull()?.close()
+                    return@connect
+                }
+                outcome.onSuccess { client ->
+                    if (resumeExistingSession && client.selection == null) {
+                        client.close()
+                        activityError = "原播放会话已经结束；未自动重新请求媒体"
+                        notify(activityError)
+                        finish()
+                    } else {
+                        val live = client.selection
+                        val requestedOffline = source.getBoolean(EXTRA_USE_OFFLINE, false)
+                        val requestedStrict = source.getBoolean(EXTRA_CACHE_ONLY, false)
+                        // Activity recreation and re-opening the same already active item
+                        // must not prepare/re-request it a second time.
+                        val canReuse = live?.id == initial.id &&
+                            (!requestedOffline || client.requestedOffline) &&
+                            (!requestedStrict || client.strictOffline)
+                        attachController(
+                            client,
+                            initial,
+                            source,
+                            selectInitial = !resumeExistingSession && !canReuse,
+                        )
+                    }
+                }.onFailure {
+                    activityError = "无法连接系统媒体会话；未启动隐藏播放器"
+                    notify(activityError)
+                    finish()
+                }
+            }
         }
     }
+
+    private fun attachController(
+        client: PlaybackSessionClient,
+        initial: MediaPlaylistStore.Item,
+        source: Bundle,
+        selectInitial: Boolean,
+    ) {
+        if (isDestroyed || isFinishing) { client.close(); return }
+        owner = client
+        owner.onChanged = { if (!isDestroyed && !isFinishing) render() }
+        panel.videoView.player = owner.player
+        PlayerPipActionReceiver.register(controlToken, owner)
+
+        val live = owner.selection
+        if (live != null) {
+            current = live
+            panel.setItem(live)
+            downloads.watch(live.url)
+        } else {
+            current = initial
+            panel.setItem(initial)
+            downloads.watch(initial.url)
+        }
+        uiReady = true
+        downloads.setVisible(started)
+
+        if (selectInitial) {
+            select(
+                initial,
+                source.getBoolean(EXTRA_USE_OFFLINE, false),
+                source.getBoolean(EXTRA_CACHE_ONLY, false),
+                source.getLong(STATE_POSITION, 0L),
+                source.getFloat(STATE_SPEED, 1f),
+                if (coldProcessRestore) false else source.getBoolean(STATE_WANTS, true),
+            )
+        }
+        loadPlaylist()
+        render()
+    }
+
     private fun loadPlaylist(){
         val token=playlistToken
         io.execute {
@@ -161,13 +261,16 @@ class MediaPlayerActivity : Activity() {
                 if (selected?.isAudio() == true) {
                     playlist = playlist.filter { it.isAudio() }
                     audioQueue.replace(playlist.map { it.id }, selected.id)
-                    updateAudioQueueUi()
                 }
+                // This is a read-only UI list. The service attaches the queue
+                // atomically with SELECT, so UI restoration cannot reset playback.
+                updateAudioQueueUi()
             }
         }
     }
     private fun select(item: MediaPlaylistStore.Item, requestedOffline: Boolean=false, requestedStrict: Boolean=false,
-                       position: Long=0L, speed: Float=owner.snapshot().speed){
+                       position: Long=0L, speed: Float=owner.snapshot().speed,
+                       wantsPlay: Boolean?=null){
         retryRequest=SelectionRequest(item,requestedOffline,requestedStrict,position,speed)
         val ticket=++selectionGeneration
         val source=try{MediaOfflineDownloads.listSource(this)}catch(_:Exception){activityError="无法核对已存资源；未新建下载或偷偷回源";render();return}
@@ -185,18 +288,37 @@ class MediaPlayerActivity : Activity() {
                 if(reuse==MediaOfflineDownloads.ReuseMode.BUSY){activityError="该资源正在移除或重建，请稍后重试";render();return@post}
                 val offline=requestedOffline||requestedStrict||reuse!=MediaOfflineDownloads.ReuseMode.NONE
                 val strict=requestedStrict||reuse==MediaOfflineDownloads.ReuseMode.COMPLETED
-                activityError="";lastError="";retryRequest=null;current=item
-                if (playlist.none { it.id == item.id }) playlist = (playlist + item).take(MediaPlaylistStore.MAX_ITEMS)
-                if (item.isAudio()) {
-                    if (!audioQueue.select(item.id)) audioQueue.replace(playlist.filter { it.isAudio() }.map { it.id }, item.id)
-                    // End-of-track timers belong to the original track, not its successor.
-                    if (audioStopAtEndId != item.id) audioStopAtEndId = null
-                } else {
-                    audioMini = false; audioSleepDeadline = 0L; audioStopAtEndId = null
-                }
-                panel.setItem(item);panel.setAudioMini(audioMini);updateAudioQueueUi()
-                downloads.watch(item.url)
-                owner.select(item,offline,strict,position,speed)
+                activityError="";lastError=""
+                // A validated download index does not mean the media service has
+                // accepted the request. Only commit UI selection after its receipt.
+                val receipt = owner.select(item,offline,strict,position,speed,wantsPlay,playlistToken)
+                receipt.addListener(
+                    {
+                        if (isDestroyed || isFinishing || ticket != selectionGeneration) return@addListener
+                        val accepted = runCatching { receipt.get() }.getOrNull()
+                            ?.resultCode == SessionResult.RESULT_SUCCESS
+                        if (!accepted) {
+                            activityError = "媒体会话没有接受本次选源；未切换下载或播放器状态"
+                            render()
+                            return@addListener
+                        }
+                        retryRequest=null
+                        current=item
+                        if (playlist.none { it.id == item.id }) playlist =
+                            (playlist + item).take(MediaPlaylistStore.MAX_ITEMS)
+                        if (item.isAudio()) {
+                            if (!audioQueue.select(item.id)) audioQueue.replace(
+                                playlist.filter { it.isAudio() }.map { it.id }, item.id,
+                            )
+                        } else {
+                            audioMini=false
+                        }
+                        panel.setItem(item);panel.setAudioMini(audioMini);updateAudioQueueUi()
+                        downloads.watch(item.url)
+                        render()
+                    },
+                    java.util.concurrent.Executor { runnable -> main.post(runnable) },
+                )
             }
         }
     }
@@ -216,13 +338,14 @@ class MediaPlayerActivity : Activity() {
             "audio_seek_forward"->owner.seek(15000)
             "audio_collapse"->{audioMini=true;panel.setAudioMini(true)}
             "audio_expand"->{audioMini=false;panel.setAudioMini(false)}
-            "audio_more"->showSheet("音频选项","音频控制由当前 Media3 会话执行；后台播放需要系统媒体服务接线。",listOf(
+            "audio_more"->showSheet("音频选项","音频控制由系统媒体会话执行；离开页面后仍使用同一播放会话。",listOf(
                 "播放队列" to {showPlaylist()},
                 "音频来源与下载" to {showDownload()},
-                "播放速度" to {action("speed")}
+                "播放速度" to {action("speed")},
+                "停止播放会话" to {stopPlaybackSession()}
             ))
             "audio_timer"->showAudioTimer()
-            "audio_repeat"->{audioQueue.cycleRepeat();updateAudioQueueUi();showPlaylist()}
+            "audio_repeat"->{owner.cycleRepeat();main.postDelayed({updateAudioQueueUi();showPlaylist()},100)}
             "seek_back"->owner.seek(-10000)
             "seek_forward"->owner.seek(10000)
             "speed"->showSheet("播放速度","只影响当前播放，不影响保存任务",listOf(.75f,1f,1.25f,1.5f,1.75f,2f).map{value->("${value}×" to {owner.setSpeed(value)})})
@@ -245,7 +368,7 @@ class MediaPlayerActivity : Activity() {
             caption to {if(item.id!=current?.id)select(item)}
         }.toMutableList()
         if (selected?.isAudio()==true) {
-            val mode = when(audioQueue.repeatMode) {
+            val mode = when(owner.snapshot().repeatMode) {
                 AudioRepeatMode.ORDER -> "顺序播放"
                 AudioRepeatMode.ALL -> "列表循环"
                 AudioRepeatMode.ONE -> "单曲循环"
@@ -258,50 +381,69 @@ class MediaPlayerActivity : Activity() {
         showSheet("播放列表与线路",note,rows)
     }
     private fun updateAudioQueueUi() {
-        if (!this::panel.isInitialized || current?.isAudio() != true) return
-        panel.setAudioQueue(audioQueue.position, audioQueue.count, audioQueue.canPrevious(), audioQueue.canNext(), audioQueue.repeatMode)
+        if (!this::panel.isInitialized || !this::owner.isInitialized || current?.isAudio() != true) return
+        val state = owner.snapshot()
+        panel.setAudioQueue(
+            state.queuePosition,
+            state.queueCount,
+            state.canPrevious,
+            state.canNext,
+            state.repeatMode,
+        )
     }
+
     private fun stepAudio(direction: Int, automatic: Boolean = false) {
-        if (current?.isAudio() != true) return
-        val targetId = audioQueue.target(direction, automatic)
-        if (targetId == null) {
-            if (automatic) owner.pause() else notify("队列已到边界，没有可切换的音频")
+        if (current?.isAudio() != true || !this::owner.isInitialized) return
+        val state = owner.snapshot()
+        val allowed = if (direction < 0) state.canPrevious else state.canNext
+        if (!allowed && !automatic) {
+            notify("队列已到边界，没有可切换的音频")
             return
         }
-        if (targetId == current?.id) {
-            // Media3 owns the ended->seek->play transition; never fake a position.
-            if (automatic && owner.snapshot().ended) owner.toggle()
-            return
-        }
-        val item = playlist.firstOrNull { it.id == targetId && it.isAudio() }
-        if (item == null) { notify("队列资源已失效，请从网页重新选择");return }
-        select(item,position=0L,speed=owner.snapshot().speed)
+        owner.stepQueue(direction, automatic)
+        main.postDelayed({ render() }, 100)
     }
+
+    private fun stopPlaybackSession() {
+        val receipt = owner.stopSession()
+        receipt.addListener(
+            {
+                val outcome = runCatching { receipt.get() }
+                val code = outcome.getOrNull()?.resultCode
+                if (!isDestroyed && !isFinishing) {
+                    if (code == SessionResult.RESULT_SUCCESS) {
+                        finish()
+                    } else {
+                        notify("停止播放未完成；当前会话保持原状态")
+                    }
+                }
+            },
+            java.util.concurrent.Executor { runnable -> main.post(runnable) },
+        )
+    }
+
     private fun showAudioTimer() {
-        if (current?.isAudio() != true) return
+        if (current?.isAudio() != true || !this::owner.isInitialized) return
         val rows = listOf(15,30,60).map { minutes ->
             (minutes.toString() + " 分钟后暂停") to {
-                audioStopAtEndId=null
-                audioSleepDeadline=SystemClock.elapsedRealtime()+minutes*60_000L
-                notify("已设置 " + minutes + " 分钟定时，当前播放器运行时生效")
+                owner.sleepMinutes(minutes)
+                notify("已设置 " + minutes + " 分钟定时；后台由媒体会话执行")
             }
         } + listOf(
             "本集结束后暂停" to {
-                audioSleepDeadline=0L
-                audioStopAtEndId=current?.id
+                owner.sleepAtEnd()
                 notify("本集结束后将暂停")
             },
-            "取消定时" to { audioSleepDeadline=0L;audioStopAtEndId=null;notify("已取消定时关闭") }
+            "取消定时" to {
+                owner.cancelSleep()
+                notify("已取消定时关闭")
+            },
         )
-        showSheet("定时关闭","暂停操作使用真实播放器状态。应用退至后台时播放本身受系统限制。",rows)
+        showSheet("定时关闭","计时与本集结束动作由同一媒体会话执行，关闭播放器页面不会取消。",rows)
     }
-    private fun checkAudioTimer() {
-        val deadline = audioSleepDeadline
-        if (deadline > 0L && SystemClock.elapsedRealtime() >= deadline) {
-            audioSleepDeadline=0L
-            if (current?.isAudio()==true) {owner.pause();notify("定时已到，音频已暂停")}
-        }
-    }
+
+    private fun checkAudioTimer() = Unit
+
     private fun showDownload(){
         val item=current?:return
         val task=downloads.current?.takeIf{it.request.id==MediaOfflineDownloads.stableId(item.url)}
@@ -314,7 +456,7 @@ class MediaPlayerActivity : Activity() {
             Download.STATE_COMPLETED->rows.add("使用现有缓存离线播放" to {select(item,true,true,owner.snapshot().positionMs)})
         }
         rows.add("打开下载管理" to {startActivity(Intent(this,MediaDownloadsActivity::class.java))})
-        rows.add("退出播放，保留下载任务" to {finish()})
+        rows.add((if(item.isAudio()) "关闭播放器页面，继续后台音频与下载" else "退出播放，保留下载任务") to {finish()})
         showSheet("下载当前资源","保存仅使用原任务身份；暂停播放和退出播放器不会主动暂停下载。",rows)
     }
     private fun confirmSave(item:MediaPlaylistStore.Item){
@@ -404,26 +546,20 @@ class MediaPlayerActivity : Activity() {
     private fun notify(message:String){Toast.makeText(this,message,Toast.LENGTH_LONG).show()}
     private fun render(){
         if(!this::owner.isInitialized||!this::panel.isInitialized)return
+        val live = owner.selection
+        if (live != null && live.id != current?.id) {
+            current = live
+            panel.setItem(live)
+            downloads.watch(live.url)
+        }
         var s=owner.snapshot()
         if(activityError.isNotEmpty())s=s.copy(error=activityError,message="操作未完成",preparing=false)
-        lastError=s.error;panel.render(s)
-        if (current?.isAudio() == true) {
-            updateAudioQueueUi()
-            if (!s.ended) advancePendingId = null
-            if (s.ended && s.wantsPlay && advancePendingId != current?.id) {
-                val finishedId = current?.id
-                advancePendingId = finishedId
-                main.post {
-                    if (isDestroyed || isFinishing || current?.id != finishedId || !owner.snapshot().ended) return@post
-                    if (audioStopAtEndId == finishedId) {
-                        audioStopAtEndId = null
-                        owner.pause()
-                    } else stepAudio(1, automatic = true)
-                }
-            }
-        }
+        lastError=s.error
+        panel.render(s)
+        if (current?.isAudio() == true) updateAudioQueueUi()
         if(actuallyPip())modes.update(panel.sourceRect(),s.videoWidth,s.videoHeight,s.wantsPlay)
     }
+
     private fun applyMode(){
         sheet?.dismiss();sheet=null
         modes.apply(modeState.mode);panel.setMode(modeState.mode)
@@ -443,13 +579,12 @@ class MediaPlayerActivity : Activity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode,newConfig)
         if(!this::owner.isInitialized)return
         if(isInPictureInPictureMode)modeState.pipConfirmed() else modeState.pipExited()
-        owner.setPip(isInPictureInPictureMode);applyMode();render()
+        applyMode();render()
     }
     override fun onConfigurationChanged(newConfig:Configuration){super.onConfigurationChanged(newConfig);if(this::panel.isInitialized){panel.setMode(modeState.mode);panel.requestLayout();render()}}
     override fun onStart(){
         super.onStart();started=true
         if(!this::owner.isInitialized)return
-        owner.setPip(actuallyPip());owner.setVisible(true)
         if(uiReady)downloads.setVisible(true)
         main.removeCallbacks(tick);tick.run()
     }
@@ -461,7 +596,10 @@ class MediaPlayerActivity : Activity() {
     }
     override fun onStop(){
         started=false;main.removeCallbacks(tick);sheet?.dismiss();sheet=null
-        if(this::owner.isInitialized){owner.setVisible(false);owner.setPip(false);downloads.setVisible(false)}
+        if(this::owner.isInitialized){
+            if(current?.isAudio()!=true && !actuallyPip() && !isChangingConfigurations) owner.pause()
+            downloads.setVisible(false)
+        }
         super.onStop()
     }
     @Deprecated("Legacy Activity back routes through display state")
@@ -476,20 +614,28 @@ class MediaPlayerActivity : Activity() {
             outState.putBoolean(EXTRA_USE_OFFLINE,owner.requestedOffline);outState.putBoolean(EXTRA_CACHE_ONLY,owner.strictOffline)
             outState.putInt(STATE_ORIENTATION,normalOrientation)
             outState.putBoolean(STATE_AUDIO_MINI,audioMini)
-            outState.putString(STATE_AUDIO_REPEAT,audioQueue.repeatMode.name)
-            outState.putLong(STATE_AUDIO_SLEEP,audioSleepDeadline)
-            outState.putString(STATE_AUDIO_STOP_END,audioStopAtEndId)
+            outState.putString(STATE_AUDIO_REPEAT,s.repeatMode.name)
+            outState.putLong(STATE_AUDIO_SLEEP,s.sleepDeadlineElapsed)
+            outState.putString(STATE_AUDIO_STOP_END,if(s.stopAtEnd) current?.id else null)
             outState.putString(STATE_MODE,modeState.mode.name);outState.putString(EXTRA_PLAYLIST_TOKEN,playlistToken)
         }
         super.onSaveInstanceState(outState)
     }
-    @Deprecated("Activity-scoped non-configuration owner; no background service")
+    @Deprecated("Retains only the UI MediaController across configuration changes")
     override fun onRetainNonConfigurationInstance():Any?=if(this::owner.isInitialized)Retained(owner,controlToken,normalOrientation) else null
     override fun onDestroy(){
-        selectionGeneration++;io.shutdownNow();main.removeCallbacksAndMessages(null);sheet?.dismiss()
+        selectionGeneration++
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture=null
+        io.shutdownNow();main.removeCallbacksAndMessages(null);sheet?.dismiss()
+        if(this::downloads.isInitialized) downloads.close()
+        if(this::panel.isInitialized) panel.videoView.player=null
         if(this::owner.isInitialized){
-            downloads.close();panel.videoView.player=null;owner.onChanged=null
-            if(!isChangingConfigurations){PlayerPipActionReceiver.unregister(controlToken);owner.close()}
+            owner.onChanged=null
+            if(!isChangingConfigurations){
+                PlayerPipActionReceiver.unregister(controlToken)
+                owner.close()
+            }
         }
         if(this::modes.isInitialized&&!isChangingConfigurations)modes.restore()
         super.onDestroy()

@@ -12,15 +12,20 @@ assert "CacheDataSource" not in router
 player = (native / "MediaPlayerActivity.kt").read_text(encoding="utf-8")
 cache = (native / "MediaPlaybackCache.kt").read_text(encoding="utf-8")
 owner = (native / "PlaybackSessionOwner.kt").read_text(encoding="utf-8")
+service = (native / "MediaPlaybackService.kt").read_text(encoding="utf-8")
 policy = (native / "PlaybackUiState.kt").read_text(encoding="utf-8")
 assert "worker.execute" in owner and "MediaPlaybackCache.mediaSourceFactory(app, item.headers())" in owner
 assert "main.post" in owner and "generation.accepts(ticket)" in owner
 assert "player.setMediaSource(factory.createMediaSource(media)" in owner
-assert "lifecycle.mayPlay && !preparing && failure.isEmpty()" in owner
+assert "wantsPlay && !preparing && failure.isEmpty()" in owner
 assert "else if (cacheOnly)" in owner and "未回退网络" in owner
-assert "!closed && (visible || inPip) && wantsPlay" in policy
-assert "override fun onStop()" in player and "owner.setVisible(false)" in player
-assert "player.release()" in owner and "owner.close()" in player
+assert "!closed && (visible || inPip) && wantsPlay" in policy  # legacy pure policy remains tested
+assert "class MediaPlaybackService : MediaSessionService()" in service
+assert "PlaybackSessionOwner(applicationContext" in service
+stop = player[player.index("override fun onStop()"):]
+assert "current?.isAudio()!=true" in stop and "owner.pause()" in stop
+assert "owner.setVisible(false)" not in stop and "owner.setPip(false)" not in stop
+assert "player.release()" in owner and "owner.close()" in service
 assert "128L * 1024 * 1024" in cache
 assert "LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES)" in cache
 assert "CacheDataSource.Factory()" in cache
@@ -34,4 +39,4 @@ gradle = (root / "android/app/build.gradle.kts").read_text(encoding="utf-8")
 for artifact in ("media3-datasource", "media3-database"):
     assert f"androidx.media3:{artifact}:1.9.4" in gradle, artifact
 assert (root / "android/app/src/test/kotlin/dev/omniflow/omniflow/MediaPlaybackCacheTest.kt").exists()
-print("B4.0a bounded on-demand playback cache, async initialization, hashed keys and JVM coverage verified.")
+print("B4.0a/MEDIA-A2 bounded cache, strict offline path and service-owned background lifecycle verified.")
