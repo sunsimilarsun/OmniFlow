@@ -1,6 +1,8 @@
 package dev.omniflow.omniflow
 
 import java.net.URI
+import java.net.URL
+import java.net.IDN
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -141,11 +143,25 @@ internal object BrowserOpenDataBookmarks {
     private fun urlError(raw: String): String? {
         if (raw.isBlank() || raw.length > 16384 ||
             raw.any { it.isWhitespace() || it.isISOControl() }) return "INVALID_URL"
-        val uri = try { URI(raw) } catch (_: Exception) { return "INVALID_URL" }
-        val scheme = uri.scheme?.lowercase(Locale.ROOT)
-        if (scheme !in setOf("https", "http") || uri.host.isNullOrBlank() ||
-            uri.rawUserInfo != null || uri.port == 0 || uri.port > 65535) return "UNSAFE_SCHEME"
-        val sensitive = uri.rawQuery.orEmpty().split('&', ';').any { item ->
+        if ('\\' in raw) return "INVALID_URL"
+        // java.net.URI.host is null for an otherwise valid Unicode IDN.
+        // URL + STD3 IDN validation accepts Chinese domains without relaxing
+        // the HTTP(S), credential or port boundaries.
+        val uri = runCatching { URI(raw) }.getOrNull()
+        val url = try { URL(raw) } catch (_: Exception) { return "INVALID_URL" }
+        val scheme = url.protocol.lowercase(Locale.ROOT)
+        val authority = raw.substringAfter("://", "").substringBefore('/')
+            .substringBefore('?').substringBefore('#')
+        val host = url.host
+        val asciiHost = runCatching {
+            if (uri?.host?.contains(':') == true) uri.host
+            else IDN.toASCII(host, IDN.USE_STD3_ASCII_RULES)
+        }.getOrNull()
+        if (scheme !in setOf("https", "http") || host.isBlank() ||
+            asciiHost.isNullOrBlank() || '@' in authority ||
+            uri?.rawUserInfo != null || url.port == 0 || url.port > 65535 ||
+            uri?.isOpaque == true) return "UNSAFE_SCHEME"
+        val sensitive = url.query.orEmpty().split('&', ';').any { item ->
             val rawKey = item.substringBefore('=')
             val key = runCatching {
                 URLDecoder.decode(rawKey, StandardCharsets.UTF_8.name())
@@ -153,7 +169,7 @@ internal object BrowserOpenDataBookmarks {
             sensitiveQueryKey.matches(key)
         }
         if (sensitive || Regex("""(?i)(token|signature|secret|password|credential)=""")
-                .containsMatchIn(uri.rawFragment.orEmpty())) return "SENSITIVE_URL"
+                .containsMatchIn(url.ref.orEmpty())) return "SENSITIVE_URL"
         return null
     }
 
