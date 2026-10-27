@@ -158,6 +158,20 @@ class MediaPlaybackService : MediaSessionService() {
                     .add(SessionCommand(ACTION_STOP_SESSION, Bundle.EMPTY))
                     .build()
                 builder.setAvailableSessionCommands(commands)
+            } else {
+                // Trusted system/media controllers can transport the current item,
+                // but cannot inject/replace media URLs or mutate the queue.
+                builder.setAvailablePlayerCommands(
+                    Player.Commands.Builder()
+                        .add(Player.COMMAND_PLAY_PAUSE)
+                        .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                        .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+                        .add(Player.COMMAND_GET_TIMELINE)
+                        .add(Player.COMMAND_GET_METADATA)
+                        .add(Player.COMMAND_GET_AUDIO_ATTRIBUTES)
+                        .add(Player.COMMAND_GET_VOLUME)
+                        .build(),
+                )
             }
             return builder.build()
         }
