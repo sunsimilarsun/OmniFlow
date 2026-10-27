@@ -53,7 +53,7 @@ class ActionApproval {
 class DeterministicActionParser {
   const DeterministicActionParser();
   static final _time = RegExp(
-    r'(凌晨|早上|上午|中午|下午|晚上)?([0-2]?\d)点(半|[0-9]{1,2}分?)?');
+    r'(凌晨|早上|上午|中午|下午|晚上)?([0-2]?\d|[一二三四五六七八九十]{1,3})点(半|[0-9]{1,2}分?|[一二三四五六七八九十]{1,3}分?)?');
   ActionDraft parse(String raw, {ActionClock? clock}) {
     final value = raw.trim();
     if (value.isEmpty || value.length > 12000) {
@@ -131,7 +131,7 @@ class DeterministicActionParser {
     if (RegExp(r'^[0-9]+').hasMatch(tail)) {
       throw const ActionInputException('分钟必须在 0—59 之间', field: 'minute');
     }
-    var hour = int.parse(match.group(2)!);
+    var hour = _cnNumber(match.group(2)!);
     final prefix = match.group(1);
     if (prefix != null) {
       if (hour < 1 || hour > 12) {
@@ -143,11 +143,189 @@ class DeterministicActionParser {
     }
     final suffix = match.group(3);
     final minute = suffix == '半' ? 30 : suffix == null
-        ? 0 : int.parse(suffix.replaceAll('分', ''));
+        ? 0 : _cnNumber(suffix.replaceAll('分', ''));
     if (hour > 23 || minute > 59) {
       throw const ActionInputException('时间必须在 00:00—23:59 范围内');
     }
     return (hour, minute);
+  }
+  static int _cnNumber(String raw) {
+    if (RegExp(r'^\d+
+    final parts = text.split('-').map(int.parse).toList();
+    final d = DateTime(parts[0], parts[1], parts[2]);
+    if (d.year != parts[0] || d.month != parts[1] || d.day != parts[2]) {
+      throw const ActionInputException('日期不存在', field: 'date');
+    }
+    return d;
+  }
+  static String _dateText(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+}
+
+class ActionRegistry {
+  static const allowedDraftFields = <String, Set<String>>{
+    ActionIds.openApp: {'appName'}, ActionIds.search: {'sourceName', 'query'},
+    ActionIds.alarm: {'hour', 'minute'},
+    ActionIds.calendar: {'title', 'date', 'hour', 'minute', 'durationMinutes'},
+    ActionIds.copy: {'text'}, ActionIds.save: {'text'},
+  };
+  static ActionDraft fromModelJson(String value) {
+    if (value.length > 16000) {
+      throw const ActionInputException('模型输出超过限制');
+    }
+    Object? decoded;
+    try { decoded = jsonDecode(value.trim()); }
+    on FormatException { throw const ActionInputException('模型没有返回有效 JSON'); }
+    if (decoded is! Map<String, dynamic> ||
+        decoded.keys.toSet().difference({'actionId', 'arguments'}).isNotEmpty ||
+        decoded['actionId'] is! String ||
+        decoded['arguments'] is! Map<String, dynamic>) {
+      throw const ActionInputException('模型草稿格式不支持');
+    }
+    final id = decoded['actionId'] as String;
+    final allowed = allowedDraftFields[id];
+    if (allowed == null) throw const ActionInputException('模型请求了未授权动作');
+    final args = Map<String, dynamic>.from(decoded['arguments'] as Map);
+    if (args.keys.toSet().difference(allowed).isNotEmpty ||
+        args.values.any((v) => v is! String && v is! int)) {
+      throw const ActionInputException('模型参数类型或字段不合法');
+    }
+    return ActionDraft(id, Map<String, Object?>.from(args));
+  }
+
+  ActionPlan prepare(ActionDraft draft, {
+    required List<AndroidAppInfo> apps, required List<RouteRule> rules,
+    ActionClock? clock, String? planId, int revision = 1,
+  }) {
+    final fields = allowedDraftFields[draft.actionId];
+    if (fields == null || draft.arguments.keys.toSet().difference(fields).isNotEmpty) {
+      throw const ActionInputException('未知动作或未登记字段');
+    }
+    final now = (clock ?? DateTime.now)().toLocal();
+    final result = <String, Object?>{};
+    late final String preview;
+    switch (draft.actionId) {
+      case ActionIds.openApp:
+        final value = _str(draft, 'appName', 120);
+        final matches = apps.where((app) =>
+          app.label.toLowerCase() == value.toLowerCase() ||
+          app.packageName.toLowerCase() == value.toLowerCase()).toList();
+        if (matches.isEmpty) {
+          throw const ActionInputException('设备找不到指定应用，请从已安装应用中选择',
+              field: 'appName');
+        }
+        if (matches.length != 1) {
+          throw const ActionInputException('应用名称重复，请选择具体包名', field: 'appName');
+        }
+        result['packageName'] = matches.single.packageName;
+        preview = '打开 ${matches.single.label}（${matches.single.packageName}）';
+      case ActionIds.search:
+        final name = _str(draft, 'sourceName', 120), query = _str(draft, 'query', 2000);
+        final matches = rules.where((r) => r.enabled &&
+            r.actionType == RouteActionType.url &&
+            (r.id.toLowerCase() == name.toLowerCase() ||
+             r.name.toLowerCase() == name.toLowerCase() ||
+             (r.alias.isNotEmpty && r.alias.toLowerCase() == name.toLowerCase()))).toList();
+        if (matches.isEmpty) {
+          throw const ActionInputException('来源不存在或已关闭，请从配置中选择', field: 'sourceName');
+        }
+        if (matches.length != 1) {
+          throw const ActionInputException('来源名称有歧义，请选择规则 ID', field: 'sourceName');
+        }
+        result.addAll({'sourceId': matches.single.id, 'query': query});
+        preview = '使用 ${matches.single.name} 搜索：$query';
+      case ActionIds.alarm:
+        final hour = _int(draft, 'hour', 0, 23), minute = _int(draft, 'minute', 0, 59);
+        if (hour < now.hour || (hour == now.hour && minute <= now.minute)) {
+          throw const ActionInputException('当地时间已过，不自动推测为明天', field: 'hour');
+        }
+        result.addAll({'hour': hour, 'minute': minute});
+        preview = '请求闹钟应用设置 ${_timeText(hour, minute)}（不指定日期）';
+      case ActionIds.calendar:
+        final title = _str(draft, 'title', 160);
+        final date = _str(draft, 'date', 10);
+        if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
+          throw const ActionInputException('日期应为 YYYY-MM-DD', field: 'date');
+        }
+        final parts = date.split('-').map(int.parse).toList();
+        final hour = _int(draft, 'hour', 0, 23), minute = _int(draft, 'minute', 0, 59);
+        final duration = _int(draft, 'durationMinutes', 1, 1440);
+        final start = DateTime(parts[0], parts[1], parts[2], hour, minute);
+        if (start.year != parts[0] || start.month != parts[1] ||
+            start.day != parts[2] || start.hour != hour || start.minute != minute) {
+          throw const ActionInputException('日期或当地时间不存在', field: 'date');
+        }
+        if (!start.isAfter(now)) {
+          throw const ActionInputException('日程开始时间已经过去', field: 'date');
+        }
+        result.addAll({'title': title, 'startMillis': start.millisecondsSinceEpoch,
+          'endMillis': start.add(Duration(minutes: duration)).millisecondsSinceEpoch});
+        preview = '打开日历草稿：$date ${_timeText(hour, minute)}，$duration 分钟，$title';
+      case ActionIds.copy:
+      case ActionIds.save:
+        final body = _str(draft, 'text', draft.actionId == ActionIds.copy ? 10000 : 60000);
+        if (draft.actionId == ActionIds.copy) {
+          result['text'] = body;
+          preview = '复制已选择的文字（${body.length} 字）';
+        } else {
+          final uri = Uri.tryParse(body);
+          final link = uri != null && uri.hasAuthority &&
+              uri.userInfo.isEmpty && uri.host.isNotEmpty &&
+              (uri.scheme == 'http' || uri.scheme == 'https') &&
+              !body.contains(RegExp(r'\s'));
+          result.addAll({
+            'kind': link ? 'web' : 'note',
+            'title': link ? uri.host : (body.length <= 40 ? body : body.substring(0, 40)),
+            'text': body,
+          });
+          preview = link ? '保存网页链接：${uri.host}' : '保存笔记（${body.length} 字）';
+        }
+      default:
+        throw const ActionInputException('动作不在白名单中');
+    }
+    return ActionPlan(planId: planId ?? ActionPlan.newId(),
+      revision: revision, actionId: draft.actionId,
+      arguments: result, preview: preview);
+  }
+
+  static String _str(ActionDraft draft, String key, int limit) {
+    final value = draft.arguments[key];
+    if (value is! String || value.trim().isEmpty) {
+      throw ActionInputException('缺少参数 $key', field: key);
+    }
+    final text = value.trim();
+    if (text.length > limit || text.contains('\u0000')) {
+      throw ActionInputException('参数 $key 长度或字符不合法', field: key);
+    }
+    return text;
+  }
+  static int _int(ActionDraft draft, String key, int min, int max) {
+    final value = draft.arguments[key];
+    if (value is! int || value < min || value > max) {
+      throw ActionInputException('参数 $key 应在 $min—$max 之间', field: key);
+    }
+    return value;
+  }
+  static String _timeText(int hour, int minute) =>
+      '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+}
+).hasMatch(raw)) return int.parse(raw);
+    const values = {'一': 1, '二': 2, '三': 3, '四': 4, '五': 5,
+      '六': 6, '七': 7, '八': 8, '九': 9};
+    if (raw == '十') return 10;
+    if (values.containsKey(raw)) return values[raw]!;
+    if (raw.startsWith('十') && values.containsKey(raw.substring(1))) {
+      return 10 + values[raw.substring(1)]!;
+    }
+    if (raw.endsWith('十') && values.containsKey(raw.substring(0, raw.length - 1))) {
+      return values[raw.substring(0, raw.length - 1)]! * 10;
+    }
+    final parts = raw.split('十');
+    if (parts.length == 2 &&
+        values.containsKey(parts[0]) && values.containsKey(parts[1])) {
+      return values[parts[0]]! * 10 + values[parts[1]]!;
+    }
+    throw const ActionInputException('无法识别中文时间数字');
   }
   static DateTime _date(String text) {
     final parts = text.split('-').map(int.parse).toList();
