@@ -1,0 +1,120 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omniflow/src/content/content_client.dart';
+import 'package:omniflow/src/content/content_editor_page.dart';
+import 'package:omniflow/src/content/content_library_page.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel(ContentClient.channelName);
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+  Map<String, Object?> envelope(MethodCall call, Map<String, Object?> data) => {
+    'protocolVersion': 1,
+    'requestId': (call.arguments as Map)['requestId'],
+    'data': data,
+  };
+
+  testWidgets('note creates, lists, reopens and can be deleted through the bridge', (tester) async {
+    Map<String, Object?>? saved;
+    var calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      final args = call.arguments as Map;
+      switch (call.method) {
+        case 'list':
+          return envelope(call, {
+            'items': saved == null ? [] : [{
+              'itemId': saved!['itemId'], 'title': saved!['title'],
+              'kind': 'note', 'sourceLabel': '', 'bodyState': 'user_authored',
+              'bodyCoverage': 'full', 'revision': saved!['revision'],
+              'favorite': saved!['favorite'], 'readAt': saved!['readAt'],
+              'updatedAt': 1,
+            }],
+            'hasMore': false, 'nextCursor': null, 'snapshotStable': false,
+          });
+        case 'create':
+          final draft = Map<String, Object?>.from(args['content'] as Map);
+          saved = {...draft, 'itemId': '11111111-1111-1111-1111-111111111111',
+            'revision': 1, 'readAt': null, 'favorite': false,
+            'sources': <Object>[], 'relations': <Object>[]};
+          return envelope(call, {'itemId': saved!['itemId'],
+            'revision': 1, 'created': true});
+        case 'get':
+          return envelope(call, {...saved!, 'tags': saved!['tags'] ?? []});
+        case 'setFlags':
+          saved!['readAt'] = args['read'] == true ? 1 : null;
+          saved!['favorite'] = args['favorite'] ?? saved!['favorite'];
+          saved!['revision'] = (saved!['revision'] as int) + 1;
+          return envelope(call, {'itemId': saved!['itemId'],
+            'revision': saved!['revision'], 'changed': true});
+        case 'delete':
+          final id = saved!['itemId'];
+          saved = null;
+          return envelope(call, {'itemId': id, 'revision': 3, 'deleted': true});
+        default:
+          fail('Unexpected bridge method ${call.method}');
+      }
+    });
+    Future<void> mount() async {
+      await tester.pumpWidget(MaterialApp(
+        home: ContentLibraryPage(client: ContentClient(channel: channel)),
+      ));
+      await tester.pumpAndSettle();
+    }
+    await mount();
+    expect(find.text('没有符合条件的内容'), findsOneWidget);
+    await tester.tap(find.text('新建').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), '复习笔记');
+    await tester.enterText(find.byType(TextField).at(1), '这是一条需保存的正文');
+    await tester.tap(find.text('保存到内容库'));
+    await tester.pumpAndSettle();
+    expect(saved!['title'], '复习笔记');
+    expect(find.text('复习笔记'), findsOneWidget);
+    expect((saved!['body'] as String), '这是一条需保存的正文');
+
+    await tester.pumpWidget(const SizedBox());
+    await mount();
+    await tester.tap(find.text('复习笔记'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('这是一条需保存的正文'), findsOneWidget);
+    await tester.tap(find.text('收藏'));
+    await tester.pumpAndSettle();
+    expect(saved!['favorite'], true);
+    expect(saved!['readAt'], isNull);
+    await tester.tap(find.byTooltip('删除'));
+    await tester.pumpAndSettle();
+    expect(saved, isNotNull);
+    await tester.tap(find.text('删除').last);
+    await tester.pumpAndSettle();
+    expect(saved, isNull);
+    expect(calls, containsAllInOrder(['create', 'list', 'get', 'setFlags', 'delete']));
+  });
+
+  testWidgets('revision conflicts preserve the edited title and body', (tester) async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'update') {
+        throw PlatformException(code: 'REVISION_CONFLICT');
+      }
+      fail('Unexpected ${call.method}');
+    });
+    final entry = ContentEntry.fromWire({
+      'itemId': '22222222-2222-2222-2222-222222222222', 'revision': 3,
+      'kind': 'note', 'title': '旧标题', 'body': '旧正文',
+      'bodyState': 'user_authored', 'bodyCoverage': 'full',
+      'favorite': false, 'tags': ['旧标签'],
+    });
+    await tester.pumpWidget(MaterialApp(home:
+      ContentEditorPage(client: ContentClient(channel: channel), entry: entry)));
+    await tester.enterText(find.byType(TextField).at(0), '未保存的新标题');
+    await tester.enterText(find.byType(TextField).at(1), '未保存的新正文');
+    await tester.tap(find.text('保存到内容库'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('记录已被其他操作修改'), findsOneWidget);
+    expect(find.text('未保存的新标题'), findsOneWidget);
+    expect(find.text('未保存的新正文'), findsOneWidget);
+  });
+}
