@@ -224,8 +224,14 @@ class MediaPlaybackService : MediaSessionService() {
         val offline = args.getBoolean(ARG_OFFLINE, false)
         val strict = args.getBoolean(ARG_STRICT, false)
         val wantsPlay = args.getBoolean(ARG_WANTS_PLAY, true)
+        val requestedToken = args.getString(ARG_PLAYLIST_TOKEN)
         val previous = owner.selection
+        // Explicit selection and queue ownership are one serialized session command.
+        // A separate Activity-side ATTACH command could arrive before SELECT and be
+        // rejected (no selected item), or replace a newer queue on UI reattachment.
+        val sameQueue = item.isAudio() && requestedToken != null && requestedToken == playlistToken
         if (item.isAudio()) {
+            if (!sameQueue) playlist = listOf(item)
             if (playlist.none { it.id == item.id }) {
                 playlist = (playlist.filter { it.isAudio() } + item)
                     .distinctBy { it.id }
@@ -234,6 +240,7 @@ class MediaPlaybackService : MediaSessionService() {
             queue.replace(playlist.map { it.id }, item.id)
             if (stopAtEndId != item.id) stopAtEndId = null
         } else {
+            playlist = listOf(item)
             queue.replace(emptyList(), "")
             stopAtEndId = null
             cancelSleepTimer()
@@ -242,6 +249,12 @@ class MediaPlaybackService : MediaSessionService() {
         sessionError = ""
         owner.setWantsPlay(wantsPlay)
         owner.select(item, offline, strict, position, speed)
+        if (item.isAudio() && requestedToken != null) {
+            if (!sameQueue) attachPlaylist(requestedToken)
+        } else {
+            repeatGeneration += 1 // Discard any previous asynchronous playlist load.
+            playlistToken = null
+        }
         publish()
         return true
     }
@@ -610,10 +623,12 @@ internal class PlaybackSessionClient private constructor(
         positionMs: Long = 0L,
         speed: Float = 1f,
         wantsPlay: Boolean? = null,
+        playlistToken: String? = null,
     ) {
         send(
             MediaPlaybackService.ACTION_SELECT,
             Bundle().apply {
+                putString(MediaPlaybackService.ARG_PLAYLIST_TOKEN, playlistToken)
                 putString(MediaPlaybackService.ARG_URL, item.url)
                 putString(MediaPlaybackService.ARG_KIND, item.kind)
                 putString(MediaPlaybackService.ARG_TITLE, item.title)
