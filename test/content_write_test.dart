@@ -71,6 +71,30 @@ void main() {
     expect(observed[0]['requestId'], isNot(observed[1]['requestId']));
   });
 
+  test('resuming an uncertain command checks receipt before any write', () async {
+    var writes = 0;
+    final seen = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      seen.add(call.method);
+      if (call.method == 'receipt') {
+        return envelope(call, {
+          'found': true, 'method': 'create',
+          'result': {'itemId': 'original-id', 'revision': 1, 'created': true},
+        });
+      }
+      ++writes;
+      return envelope(call, {'itemId': 'unexpected', 'revision': 1, 'created': true});
+    });
+    final client = ContentClient(channel: channel);
+    final result = await ContentWriteService(client).recover(
+      method: 'create', idempotencyKey: 'stable-key-05',
+      send: () => client.create(content: draft, idempotencyKey: 'stable-key-05'),
+    );
+    expect(result.itemId, 'original-id');
+    expect(writes, 0);
+    expect(seen, ['receipt']);
+  });
+
   test('a revision conflict does not silently retry or change the command key', () async {
     var sends = 0;
     messenger.setMockMethodCallHandler(channel, (call) async {
