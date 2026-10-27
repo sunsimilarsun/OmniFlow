@@ -160,3 +160,73 @@ Still pending serial slices:
 - recurring calendar rules;
 - physical-device evidence for external handoffs;
 - full Flutter analyze/test and Android Debug build on a suitable toolchain.
+
+## R1 optimization pass — 2026-10-27
+
+This is a continuation on the same isolated R1 branch, not a new action engine
+or second Action Hub. All previous module ownership boundaries remain intact.
+
+### Correctness fixes
+
+1. AI cancellation is now registered **before** reading B07 settings or B06
+   credentials. Cancelling during either await prevents the subsequent model
+   request. An older cancelled response cannot clear a newer request token.
+2. Action Hub command editing invalidates any old preview and draft, cancels
+   pending AI planning, and prevents a late model response from replacing a
+   more recent user instruction. The busy flag covers model-setting reads and
+   the consent dialog, preventing duplicate consent/network requests.
+3. Deterministic meeting extraction now requires a unique calendar date and
+   start time. Duplicate equivalent textual values are accepted, but conflicting
+   dates, conflicting times, conflicting venues, invalid explicit duration and
+   explicitly named nonlocal time zones require clarification.
+4. An ambiguous meeting offers an **editable, incomplete calendar form**, with
+   date/time/duration/target left unset. There is no executable plan until the
+   user fills those values and passes all normal local/Android capability checks.
+5. The calendar confirmation preview includes the future event's device-local
+   time-zone name and numeric UTC offset, and states that no recurrence rule is
+   specified. Local times duplicated by DST fallback are rejected rather than
+   silently choosing one offset.
+6. After a durable native one-shot reservation, an unclassified launch exception
+   now maps to **unknown**, not conclusively failed; no automatic retry occurs.
+   Known missing-target and permission-denied exceptions still report failure.
+7. Existing B09 Host manifest tests are explicitly wired into the Android CI
+   workflow, with a post-bootstrap `--check` of the actual generated manifest.
+
+### Tests and limits
+
+New/extended source tests (committed, **not Flutter-executed** in this environment):
+- AI cancellation while settings or credentials are still loading;
+- command edits invalidating confirmation and late AI results;
+- ambiguous, equivalent, out-of-range and zoned meeting notifications;
+- ambiguous meeting form cannot dispatch with missing fields;
+- timezone/recurrence/target included in calendar preview;
+- unknown native handoff remains unknown in the persistent audit without replay.
+
+Actual executable local verification in this follow-up used exact copies of
+repository files, with `git hash-object` matching the fetched GitHub blob SHA:
+
+- `tools/test_action_host.py`: **4/4 passed** (original repository test source).
+- `scripts/patch_action_host.py`: `py_compile` passed; five additional
+  independent behavior checks passed.
+- `native/android/ActionRequestPolicy.kt`: compiled and executed with
+  `kotlinc` and Java; **16 assertions passed**.
+
+These checks verify only the specified Python/Kotlin subset. They are **not**
+evidence of a Flutter analyze/test run, generated Android Host compilation,
+Debug APK creation or physical-device handoff.
+
+GitHub Actions on PR #67 has repeatedly reported Android job failures with
+`steps=[]`; no Android/Flutter test step actually started in those attempts.
+The workflow/runner gate remains blocked and must not be labeled a source
+compile failure or a passing build.
+
+### Outstanding integration
+
+- Re-run GitHub Actions on a functional runner, including the newly wired
+  Action Host guard, Flutter analyze/tests, Android Unit Tests and Debug APK.
+- Real-device validation of PROCESS_TEXT, calendar target capability,
+  one-time confirmation, restart behavior and user-vs-system receipts.
+- Later serial integration of Browser/RSS/content-detail entrypoints must
+  avoid overwriting concurrent B05 shared files.
+- No Room/content schema, B06 transport, B07 client or B08 user-script executor
+  has been duplicated or changed in this optimization pass.
