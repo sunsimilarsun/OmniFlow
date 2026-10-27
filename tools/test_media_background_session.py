@@ -68,11 +68,14 @@ class MediaBackgroundSessionTests(unittest.TestCase):
 
     def test_trusted_external_controller_cannot_replace_media(self):
         service = native("MediaPlaybackService")
-        start = service.index("else {\n                // Trusted system/media controllers")
-        end = service.index("return builder.build()", start)
+        start = service.index("builder.setAvailablePlayerCommands(")
+        end = service.index(".build(),", start)
         external = service[start:end]
         self.assertIn("Player.COMMAND_PLAY_PAUSE", external)
         self.assertIn("Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM", external)
+        self.assertIn("Player.COMMAND_GET_METADATA", external)
+        self.assertNotIn("Player.COMMAND_GET_CURRENT_MEDIA_ITEM", external)
+        self.assertNotIn("Player.COMMAND_GET_TIMELINE", external)
         self.assertNotIn("Player.COMMAND_SET_MEDIA_ITEM", external)
         self.assertNotIn("Player.COMMAND_CHANGE_MEDIA_ITEMS", external)
         self.assertNotIn("ACTION_SELECT", external)
@@ -144,7 +147,49 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         self.assertIn("wantsPlay: Boolean? = null", service)
         self.assertIn("wantsPlay ?: if (controller.mediaItemCount == 0)", service)
         self.assertIn("source.getBoolean(STATE_WANTS, true)", activity)
-        self.assertIn("owner.select(item,offline,strict,position,speed,wantsPlay)", activity)
+        self.assertIn("coldProcessRestore = savedInstanceState != null", activity)
+        self.assertIn("if (coldProcessRestore) false", activity)
+        self.assertIn("val canReuse = live?.id == initial.id", activity)
+        self.assertIn("owner.select(item,offline,strict,position,speed,wantsPlay,playlistToken)", activity)
+
+    def test_playlist_selection_is_atomic_and_ui_restoration_read_only(self):
+        service = native("MediaPlaybackService")
+        activity = native("MediaPlayerActivity")
+        self.assertIn("val requestedToken = args.getString(ARG_PLAYLIST_TOKEN)", service)
+        self.assertIn("val sameQueue =", service)
+        self.assertIn("if (!sameQueue) attachPlaylist(requestedToken)", service)
+        self.assertIn("putString(MediaPlaybackService.ARG_PLAYLIST_TOKEN, playlistToken)", service)
+        self.assertNotIn("owner.attachPlaylist(token)", activity)
+        self.assertIn("receipt.addListener(", activity)
+        self.assertIn("accepted = runCatching { receipt.get() }", activity)
+        self.assertIn("if (!accepted)", activity)
+
+    def test_controller_snapshot_does_not_override_preparing_and_errors(self):
+        service = native("MediaPlaybackService")
+        start = service.index("fun snapshot(): PlayerUiSnapshot")
+        end = service.index("fun toggleFromPip()", start)
+        snapshot = service[start:end]
+        self.assertIn("if (runtime.preparing", snapshot)
+        self.assertIn("state?.item?.id != controller.currentMediaItem?.mediaId", snapshot)
+        self.assertIn("return runtime", snapshot)
+        self.assertNotIn("preparing = controller.playbackState", snapshot)
+
+    def test_flutter_snapshot_does_not_connect_or_hang_waiting_commands(self):
+        host = native("MainActivity")
+        start = host.index('"getMediaSessionSnapshot" ->')
+        end = host.index('"mediaSessionCommand" ->', start)
+        self.assertNotIn("ensureMediaWorkspaceClient(", host[start:end])
+        self.assertIn("mediaWorkspaceSessionId = activeSessionId", host)
+        self.assertIn("pending.forEach { it(closed) }", host)
+        self.assertIn("Result.failure<PlaybackSessionClient>", host)
+
+    def test_audio_mini_is_not_mistaken_for_video(self):
+        service = native("MediaPlaybackService")
+        bridge = read("lib/src/media/media_session_bridge.dart")
+        mini = read("lib/src/widgets/media_mini_player.dart")
+        self.assertIn('"isAudio" to item.isAudio()', service)
+        self.assertIn("isAudio: boolean('isAudio')", bridge)
+        self.assertIn("if (state == null || !state.isAudio)", mini)
 
     def test_activity_leaves_audio_to_service_but_pauses_background_video(self):
         activity = native("MediaPlayerActivity")
