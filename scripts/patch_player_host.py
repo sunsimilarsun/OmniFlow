@@ -19,6 +19,7 @@ PLAYER = '.MediaPlayerActivity'
 RECEIVER = '.PlayerPipActionReceiver'
 SESSION_SERVICE = '.MediaPlaybackService'
 SESSION_ACTION = 'androidx.media3.session.MediaSessionService'
+FOREGROUND_PERMISSION = 'android.permission.FOREGROUND_SERVICE'
 MEDIA_PERMISSION = 'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK'
 WAKE_PERMISSION = 'android.permission.WAKE_LOCK'
 CONFIG = ('orientation', 'screenSize', 'smallestScreenSize', 'screenLayout')
@@ -74,7 +75,7 @@ def rewrite(text: str) -> str:
     permissions = [
         p.get(NS+'name','') for p in root.findall('uses-permission')
     ]
-    for permission in (MEDIA_PERMISSION, WAKE_PERMISSION):
+    for permission in (FOREGROUND_PERMISSION, MEDIA_PERMISSION, WAKE_PERMISSION):
         if permissions.count(permission) > 1:
             raise ValueError('Duplicate media playback permission: ' + permission)
 
@@ -110,7 +111,7 @@ def rewrite(text: str) -> str:
             1,
         )
 
-    for permission in (MEDIA_PERMISSION, WAKE_PERMISSION):
+    for permission in (FOREGROUND_PERMISSION, MEDIA_PERMISSION, WAKE_PERMISSION):
         if permission not in permissions:
             output = output.replace(
                 '<application',
