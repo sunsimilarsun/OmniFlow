@@ -65,7 +65,7 @@ internal class DocumentsWorkspace(private val context: Context) {
         }
         val previous = prefs.getString("treeUri", null)
         if (previous != null && previous != tree.toString() &&
-            prefs.all.keys.any { it.startsWith("note:") }) {
+            prefs.all.keys.any { it.startsWith("note:") || it.startsWith("migration:") }) {
             throw DocumentsFailure("MIGRATION_REQUIRED")
         }
         try {
