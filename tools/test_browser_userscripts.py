@@ -63,7 +63,8 @@ class UserScriptHostChecks(unittest.TestCase):
                       "tab.browser === view", "view.url == loadedUrl",
                       "currentTab() !== tab", "clearDocumentStart(tab)",
                       "installDocumentStart(tab)", "browser.reload()",
-                      "BrowserUserScriptRules.applies("):
+                      "BrowserUserScriptRules.applies(",
+                      "BrowserUserScriptRules.compatibilityIssues(script.source).isNotEmpty()"):
             self.assertIn(token, browser)
         self.assertIn("PICK_USER_SCRIPT", browser)
         self.assertIn("ACTION_OPEN_DOCUMENT", browser)
