@@ -11,10 +11,12 @@ class MediaMiniPlayer extends StatefulWidget {
     super.key,
     this.gateway,
     this.pollInterval = const Duration(seconds: 1),
+    this.idlePollInterval = const Duration(seconds: 5),
   });
 
   final MediaSessionGateway? gateway;
   final Duration pollInterval;
+  final Duration idlePollInterval;
 
   @override
   State<MediaMiniPlayer> createState() => _MediaMiniPlayerState();
@@ -27,6 +29,7 @@ class _MediaMiniPlayerState extends State<MediaMiniPlayer>
   MediaSessionSnapshot? _snapshot;
   bool _foreground = true;
   bool _reading = false;
+  int _failedReads = 0;
   String? _commandError;
 
   @override
@@ -35,14 +38,12 @@ class _MediaMiniPlayerState extends State<MediaMiniPlayer>
     _gateway = widget.gateway ?? AndroidMediaSessionGateway();
     WidgetsBinding.instance.addObserver(this);
     _refresh();
-    _timer = Timer.periodic(widget.pollInterval, (_) {
-      if (_foreground) _refresh();
-    });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) _timer?.cancel();
     if (_foreground) _refresh();
   }
 
@@ -51,6 +52,7 @@ class _MediaMiniPlayerState extends State<MediaMiniPlayer>
     _reading = true;
     try {
       final next = await _gateway.read();
+      _failedReads = 0;
       if (!mounted) return;
       final current = _snapshot;
       if (next == null ||
@@ -63,11 +65,27 @@ class _MediaMiniPlayerState extends State<MediaMiniPlayer>
         });
       }
     } catch (_) {
-      // A transient bridge failure must not fabricate or overwrite playback
-      // state. Keep the last real snapshot and retry on the next poll.
+      // Keep a last real snapshot only through a bounded transient failure.
+      // Otherwise a dead native service could leave a ghost 'playing' mini.
+      _failedReads += 1;
+      if (mounted && _failedReads >= 3) {
+        setState(() {
+          _snapshot = null;
+          _commandError = null;
+        });
+      }
     } finally {
       _reading = false;
+      _schedulePoll();
     }
+  }
+
+  void _schedulePoll() {
+    _timer?.cancel();
+    if (!mounted || !_foreground) return;
+    // An empty/paused slot does not need a 1 Hz native MethodChannel poll.
+    final active = _snapshot?.isAudio == true && _snapshot?.playing == true;
+    _timer = Timer(active ? widget.pollInterval : widget.idlePollInterval, _refresh);
   }
 
   Future<void> _command(
