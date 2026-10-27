@@ -476,7 +476,8 @@ internal class DocumentsWorkspace(private val context: Context) {
     @Synchronized fun previewPortableNote(itemId: String): Map<String, Any?> {
         val id = ContentContract.uuid(itemId)
         val scope = access(false)
-        val revisions = children(scope.tree, scope.notes.id).mapNotNull { file ->
+        val directory = children(scope.tree, scope.notes.id)
+        val revisions = directory.mapNotNull { file ->
             val parsed = OpenNoteMigrationPolicy.parseName(file.name)
             if (parsed?.id == id) parsed to file else null
         }
@@ -485,6 +486,7 @@ internal class DocumentsWorkspace(private val context: Context) {
         val latest = revisions.filter { it.first.revision == highest }
         var snapshot: OpenNotePortableReader.Snapshot? = null
         var acceptedName: String? = null
+        var acceptedSha256: String? = null
         for ((name, file) in latest) {
             val raw = read(scope.tree, file.id, maxPortableBytes)
             val digest = sha(raw)
@@ -508,14 +510,37 @@ internal class DocumentsWorkspace(private val context: Context) {
             if (snapshot != null) throw DocumentsFailure("PORTABLE_REVISION_CONFLICT")
             snapshot = parsed
             acceptedName = file.name
+            acceptedSha256 = digest
         }
         val note = snapshot ?: throw DocumentsFailure("PORTABLE_SCHEMA_INCOMPLETE")
+        val fileHash = acceptedSha256 ?: throw DocumentsFailure("PORTABLE_FILE_CHANGED")
+        val candidateName = acceptedName ?: throw DocumentsFailure("PORTABLE_FILE_CHANGED")
+        val receipt = OpenNoteAttestation.Record(
+            itemId = id, revision = note.revision,
+            candidateName = candidateName, candidateSha256 = fileHash,
+            bodySha256 = note.bodyHash
+        )
+        val expectedMarkerName = OpenNoteAttestation.fileName(receipt)
+        val prefix = "note-$id-attest-r${note.revision}-"
+        val markers = directory.filter { it.name.startsWith(prefix) }
+        if (markers.size > 1 || (markers.size == 1 &&
+            markers.single().name != expectedMarkerName)) {
+            throw DocumentsFailure("ATTESTATION_REVISION_CONFLICT")
+        }
+        val attested = if (markers.isEmpty()) false else {
+            val contents = read(scope.tree, markers.single().id)
+            val recorded = try {
+                OpenNoteAttestation.decode(contents.toString(Charsets.UTF_8))
+            } catch (_: Exception) { throw DocumentsFailure("ATTESTATION_CONFLICT") }
+            if (recorded != receipt) throw DocumentsFailure("ATTESTATION_CONFLICT")
+            true
+        }
         return mapOf(
             "state" to "file_preview_unverified", "itemId" to id,
             "revision" to note.revision, "title" to note.title,
             "body" to note.body, "bodyFormat" to note.bodyFormat,
-            "bodyHash" to note.bodyHash, "name" to (acceptedName ?: ""),
-            "metadata" to note.metadata,
+            "bodyHash" to note.bodyHash, "name" to candidateName,
+            "metadata" to note.metadata, "attested" to attested,
             "authority" to "none"
         )
     }
