@@ -254,6 +254,67 @@ internal class ContentRepositoryRoomTest {
         assertEquals("no duplicate or missing hit across page boundaries", 73, read.size)
     }
 
+    @Test fun boundedBackfillNeverReturnsFalseNoMatchDuringPendingWork() {
+        val expected = mutableSetOf<String>()
+        repeat(40) { number ->
+            expected.add(requestId(create("回填查找关键字 " + number,
+                "key-backfill-" + number.toString().padStart(5, '0'))))
+        }
+        val sqlite = database.openHelper.writableDatabase
+        sqlite.execSQL("DELETE FROM content_fts")
+        sqlite.execSQL("DELETE FROM index_state")
+        var result = repo.execute("search", mapOf("query" to "回填查找关键字", "limit" to 50))
+        assertEquals("building", result["indexStatus"])
+        assertEquals(true, result["partial"])
+        assertEquals(true, result["hasMore"])
+        assertEquals(0, (result["items"] as List<*>).size)
+        var cursor = result["nextCursor"] as String
+        var attempts = 0
+        while (result["indexStatus"] == "building") {
+            attempts++
+            assertTrue("bounded rebuild must progress", attempts <= 45)
+            result = repo.execute("search", mapOf(
+                "query" to "回填查找关键字", "limit" to 50, "cursor" to cursor))
+            if (result["indexStatus"] == "building") {
+                val next = result["nextCursor"] as String
+                assertNotEquals(cursor, next)
+                cursor = next
+            }
+        }
+        assertEquals("ready", result["indexStatus"])
+        assertEquals(false, result["partial"])
+        assertEquals(expected, (result["items"] as List<*>)
+            .map { (it as Map<*, *>)["itemId"] as String }.toSet())
+    }
+
+    @Test fun flagOnlyMutationCarriesIndexedRevisionWithoutRebuildingBody() {
+        val first = create("独有检索标记", "key-flagindex-00001")
+        val id = requestId(first)
+        assertEquals("indexed", database.contentDao().indexState(id)?.state)
+        repo.execute("setFlags", mapOf(
+            "itemId" to id, "expectedRevision" to 1L, "favorite" to true
+        ), "key-flagindex-00002")
+        assertEquals(2L, database.contentDao().indexState(id)?.indexedRevision)
+        val result = repo.execute("search", mapOf("query" to "独有检索标记"))
+        assertEquals("ready", result["indexStatus"])
+        assertEquals(1, (result["items"] as List<*>).size)
+    }
+
+    @Test fun normalizedUnicodeAnchorRetainsRawCombiningMarkOffsets() {
+        val original = "e\u0301"
+        val item = repo.execute("create", mapOf("content" to mapOf(
+            "kind" to "note", "title" to "常规标题", "body" to original,
+            "bodyState" to "user_authored", "bodyCoverage" to "full"
+        )), "key-unicode-00001")
+        val result = repo.execute("search", mapOf("query" to "é"))
+        val hit = (result["items"] as List<*>).single() as Map<*, *>
+        assertEquals(requestId(item), hit["itemId"])
+        val anchor = hit["anchor"] as Map<*, *>
+        assertEquals(original, anchor["quote"])
+        assertEquals(0, anchor["start"])
+        assertEquals(2, anchor["end"])
+    }
+
     @Test fun rollbackAndForeignKeysAreRealSQLiteTransactions() {
         val id = UUID.randomUUID().toString()
         val time = System.currentTimeMillis()
