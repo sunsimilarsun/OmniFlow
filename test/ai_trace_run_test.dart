@@ -55,6 +55,17 @@ void main() {
     expect(() => AiTraceRun.fromJson(huge), throwsFormatException);
   });
 
+  test('a running status on disk is interrupted on the next read, preserving partial output', () {
+    final pending = sample(status: AiTraceRunStatus.running).copyWith(
+      output: '部分回复',
+    );
+    final restored = AiTraceRun.fromJson(pending.toJson());
+    expect(restored.status, AiTraceRunStatus.interrupted);
+    expect(restored.output, '部分回复');
+    expect(AiTraceRun.fromJson(sample(status: AiTraceRunStatus.complete).toJson()).status,
+        AiTraceRunStatus.complete);
+  });
+
   test('template marks interrupted artifact as incomplete and bounds title', () {
     final title = AiContentTemplate.translate.artifactTitle(
       List<String>.filled(80, '很长的标题').join(),
