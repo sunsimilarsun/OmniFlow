@@ -32,6 +32,7 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
   bool _hasMore = true;
   bool _partial = false;
   String _indexStatus = 'ready';
+  int _autoBuildRounds = 12;
   int _generation = 0;
 
   @override
@@ -64,6 +65,7 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
       _hasMore = true;
       _partial = false;
       _indexStatus = 'ready';
+      _autoBuildRounds = 12;
       _error = null;
       _loading = false;
     });
@@ -100,6 +102,14 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
           _partial = page.partial;
           _indexStatus = page.indexStatus;
         });
+        if (page.indexStatus == 'building' && _autoBuildRounds > 0) {
+          --_autoBuildRounds;
+          // The current request completes before starting another bounded
+          // native batch. Stop automatically when the page changes/disposes.
+          scheduleMicrotask(() {
+            if (mounted && generation == _generation) unawaited(_loadNext());
+          });
+        }
       } else {
         final page = await _client.list(
           limit: 30,
@@ -222,9 +232,11 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: Text(
-              _indexStatus != 'ready'
-                  ? '部分内容索引异常；正文仍保留，可稍后重试重建。'
-                  : '本页已达到候选复核预算，可继续加载后续结果。',
+              _indexStatus == 'building'
+                  ? '正在分批建立旧内容的全文索引。完成前不报告无匹配结果。'
+                  : _indexStatus == 'degraded'
+                      ? '部分内容索引失败；正文仍保留，当前结果可能不完整。'
+                      : '本页已达到候选复核预算，可继续加载后续结果。',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
@@ -237,7 +249,22 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
                         const SizedBox(height: 8),
                         TextButton(onPressed: _loadNext, child: const Text('重试')),
                       ])
-                    : const Text('没有符合条件的内容'))
+                    : _indexStatus == 'building'
+                        ? Column(mainAxisSize: MainAxisSize.min, children: [
+                            const Text('正在建立正文索引，尚不能判断是否有命中'),
+                            const SizedBox(height: 8),
+                            TextButton(onPressed: _loadNext,
+                                child: const Text('继续建立索引')),
+                          ])
+                        : _hasMore
+                            ? Column(mainAxisSize: MainAxisSize.min, children: [
+                                const Text('本批候选尚未匹配，仍有结果待核查'),
+                                TextButton(onPressed: _loadNext,
+                                    child: const Text('继续搜索')),
+                              ])
+                            : Text(_indexStatus == 'degraded'
+                                ? '已索引内容中没有命中；部分记录尚未成功索引'
+                                : '没有符合条件的内容')))
             : ListView.builder(
                 itemCount: _rows.length + 1,
                 itemBuilder: (context, index) {
@@ -250,7 +277,9 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
                     }
                     if (!_hasMore) {
                       return const Padding(padding: EdgeInsets.all(24),
-                          child: Center(child: Text('已加载全部结果')));
+                          child: Center(child: Text(_indexStatus == 'degraded'
+                              ? '已加载已索引范围内的结果，部分内容索引失败'
+                              : '已加载全部结果')));
                     }
                     if (!_loading) {
                       // Loads only the next native cursor page.
