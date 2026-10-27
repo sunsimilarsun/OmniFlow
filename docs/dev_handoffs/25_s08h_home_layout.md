@@ -21,7 +21,7 @@
 
 ## 2. 已提交的 B1 源码及范围
 
-代码实现 HEAD：74ba88617d0bbea76b4b58293e1dfef2274811b1（提交本交接前，GitHub PR 以之后最新 HEAD 为准）。
+代码实现 HEAD：fec1bee8b6daaebff0f7233aa6e97b9f9f5d4841（提交本交接前，GitHub PR 以之后最新 HEAD 为准）。
 
 | 文件 | 本轮行为 |
 | --- | --- |
@@ -50,7 +50,7 @@
 - HomePortableProjectionIndex.replaceSource 只接受 complete=true 的来源快照，sourceGeneration 必须增加；被省略旧实体同步变为 missing 且清空文字/数量。部分来源扫描直接拒绝覆盖。
 - invalidateItem / invalidateSource 即时按 deleted、permission_lost、missing、unsupported、error 清除 title/excerpt/count。已有 generation 的旧生产者回放不能重新变成 ready；更高 generation 的真实恢复才能重新显示。
 - 此 reducer 是**内存 DTO/适配规则**，**不是**已接线的持久 native Home 快照 writer。24h TTL 仍存在于旧 HomeFocusSummary；B10 必须让真实来源事件同步覆盖或撤销旧 SharedPreferences 投影，并在重启时执行 generation/permission 栅栏，不能只等 TTL。
-- 日期 helper 从时间戳按指定 IANA 时区计算日期，不存静态“今天”标签。
+- 日期 helper 从时间戳按指定 IANA 时区计算日期，不存静态“今天”标签；使用 Java Calendar/TimeZone 避免引入 Android API 26 的 java.time 依赖。
 
 ## 3. 数据完整性与不变项
 
