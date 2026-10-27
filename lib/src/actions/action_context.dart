@@ -151,6 +151,15 @@ class DeterministicContextActions {
   ActionDraft? meetingDraft(ActionContext context, {ActionClock? clock}) {
     final text = context.selectedText?.trim();
     if (text == null || text.isEmpty) return null;
+    // The current MVP intentionally does not convert named time zones.
+    // Treat an explicit zone as a clarification request, not as local time.
+    if (RegExp(
+      r'\b(?:UTC|GMT|PST|PDT|EST|EDT|CST|CDT|JST)\b'
+      r'|北京时间|东京时间|美东时间|美西时间|上海时间',
+      caseSensitive: false,
+    ).hasMatch(text)) {
+      return null;
+    }
     final now = (clock ?? DateTime.now)().toLocal();
     final date = _date(text, now);
     final time = _time(text);
