@@ -420,7 +420,7 @@ class MainActivity : FlutterActivity() {
                                     result.error("MEDIA_COMMAND_FAILED", "媒体操作未完成", null)
                                 }
                             },
-                            mainExecutor,
+                            java.util.concurrent.Executor { runnable -> runOnUiThread(runnable) },
                         )
                     }
                 } catch (_: IllegalArgumentException) {
