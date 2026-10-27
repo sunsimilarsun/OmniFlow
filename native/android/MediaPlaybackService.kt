@@ -489,7 +489,7 @@ internal object MediaPlaybackRuntime {
             "sessionId" to current.sessionId,
             "generation" to current.generation,
             "mediaRef" to item.id,
-            "title" to item.title.ifBlank { "音频" }.take(160),
+            "title" to item.displayTitle(),
             "positionMs" to ui.positionMs.coerceAtLeast(0L),
             "durationMs" to ui.durationMs,
             "seekable" to ui.seekable,
