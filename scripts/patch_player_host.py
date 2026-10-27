@@ -20,6 +20,7 @@ RECEIVER = '.PlayerPipActionReceiver'
 SESSION_SERVICE = '.MediaPlaybackService'
 SESSION_ACTION = 'androidx.media3.session.MediaSessionService'
 MEDIA_PERMISSION = 'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK'
+WAKE_PERMISSION = 'android.permission.WAKE_LOCK'
 CONFIG = ('orientation', 'screenSize', 'smallestScreenSize', 'screenLayout')
 MEDIA3_VERSION = '1.9.4'
 
@@ -73,8 +74,9 @@ def rewrite(text: str) -> str:
     permissions = [
         p.get(NS+'name','') for p in root.findall('uses-permission')
     ]
-    if permissions.count(MEDIA_PERMISSION) > 1:
-        raise ValueError('Duplicate media playback foreground permission')
+    for permission in (MEDIA_PERMISSION, WAKE_PERMISSION):
+        if permissions.count(permission) > 1:
+            raise ValueError('Duplicate media playback permission: ' + permission)
 
     pattern = r'<activity\b[^>]*android:name="(?:dev\.omniflow\.omniflow)?\.MediaPlayerActivity"[^>]*>'
     found = list(re.finditer(pattern, text, re.S))
@@ -108,12 +110,13 @@ def rewrite(text: str) -> str:
             1,
         )
 
-    if MEDIA_PERMISSION not in permissions:
-        output = output.replace(
-            '<application',
-            f'    <uses-permission android:name="{MEDIA_PERMISSION}" />\n    <application',
-            1,
-        )
+    for permission in (MEDIA_PERMISSION, WAKE_PERMISSION):
+        if permission not in permissions:
+            output = output.replace(
+                '<application',
+                f'    <uses-permission android:name="{permission}" />\n    <application',
+                1,
+            )
 
     if not services:
         declaration = (
