@@ -155,6 +155,58 @@ void main() {
     expect(tester.takeException(), null);
   });
 
+  testWidgets('ambiguous meeting opens editable form but cannot dispatch', (tester) async {
+    const channel = MethodChannel('dev.omniflow/actions.v1');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'takeContext') {
+        return {
+          'schemaVersion': 1,
+          'selectedText': '会议通知\n主题：排期讨论\n'
+              '日期：2026-10-28，候选：2026-10-29\n时间：15:30',
+          'readOnly': true,
+        };
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(channel, null));
+
+    final native = _Platform();
+    final hub = ActionCoordinator(
+      executor: ActionExecutor(platform: native),
+      rules: _Rules(), store: _Store(),
+      clock: () => DateTime(2026, 10, 27, 9),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: ActionHubPage(coordinator: hub),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('手动核对日历草稿'), findsOneWidget);
+    final row = find.ancestor(
+      of: find.text('手动核对日历草稿'),
+      matching: find.byType(ListTile),
+    );
+    await tester.tap(find.descendant(
+      of: row, matching: find.text('使用'),
+    ));
+    await tester.pumpAndSettle();
+    expect(hub.plan, isNull);
+
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('action-preview')), 200,
+    );
+    await tester.tap(find.byKey(const Key('action-preview')));
+    await tester.pumpAndSettle();
+    expect(hub.plan, isNull);
+    expect(find.byKey(const Key('action-confirm')), findsNothing);
+    expect(native.count, 0);
+
+    await tester.pumpWidget(const SizedBox());
+    hub.dispose();
+  });
+
   testWidgets('editing command revokes prepared approval', (tester) async {
     final native = _Platform();
     final hub = ActionCoordinator(
