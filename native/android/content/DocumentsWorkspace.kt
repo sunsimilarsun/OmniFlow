@@ -499,7 +499,7 @@ internal class DocumentsWorkspace(private val context: Context) {
             } catch (_: Exception) { throw DocumentsFailure("INVALID_UTF8") }
             // An old v1 snapshot contains incomplete metadata. It must never
             // win over a complete v2 at the same source revision.
-            if (text.startsWith("---\\nomni_schema: note.v1\\n")) continue
+            if (text.startsWith("---\nomni_schema: note.v1\n")) continue
             val parsed = try { OpenNotePortableReader.parse(text) }
                 catch (_: Exception) { throw DocumentsFailure("INVALID_PORTABLE_NOTE") }
             if (parsed.id != id || parsed.revision != name.revision) {
