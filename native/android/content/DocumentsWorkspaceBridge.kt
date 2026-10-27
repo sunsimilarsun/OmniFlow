@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("status", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration")) {
+        if (call.method !in setOf("status", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates")) {
             result.notImplemented()
             return
         }
@@ -57,6 +57,11 @@ internal class DocumentsWorkspaceBridge(
                             args["body"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
                         )
                         "inspectNoteMigration" -> workspace.inspectNoteMigration(
+                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+                            (args["currentRevision"] as? Number)?.toLong(),
+                            args["currentBodyHash"] as? String
+                        )
+                        "scanNoteMigrationCandidates" -> workspace.scanNoteMigrationCandidates(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
                         )
                         "stageNoteMigration" -> workspace.stageNoteMigration(
@@ -64,7 +69,8 @@ internal class DocumentsWorkspaceBridge(
                             (args["revision"] as? Number)?.toLong()
                                 ?: throw DocumentsFailure("INVALID_INPUT"),
                             args["title"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["body"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
+                            args["body"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedBodyHash"] as? String
                         )
                         "publishCopy" -> workspace.publishCopy(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
