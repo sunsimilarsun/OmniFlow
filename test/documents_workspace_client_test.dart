@@ -73,13 +73,13 @@ void main() {
     final result = await client.stageNoteMigration(
       itemId: '00000000-0000-0000-0000-000000000001',
       revision: 4, title: '教学计划', body: '# 内容',
-      expectedBodyHash: 'a' * 64, metadata: metadata,
+      expectedBodyHash: List<String>.filled(64, 'a').join(), metadata: metadata,
     );
     expect(result['state'], 'candidate_only');
     expect(calls.map((x) => x.method), ['stageNoteMigration']);
     final args = Map<String, Object?>.from(calls.single.arguments as Map);
     expect(args['revision'], 4);
-    expect(args['expectedBodyHash'], 'a' * 64);
+    expect(args['expectedBodyHash'], List<String>.filled(64, 'a').join());
     expect((args['metadata'] as Map)['tags'], ['教学']);
   });
 
@@ -87,7 +87,7 @@ void main() {
     const client = DocumentsWorkspaceClient();
     final id = '00000000-0000-0000-0000-000000000001';
     final inspected = await client.inspectNoteMigration(id,
-      currentRevision: 4, currentBodyHash: 'a' * 64);
+      currentRevision: 4, currentBodyHash: List<String>.filled(64, 'a').join());
     final scanned = await client.scanNoteMigrationCandidates(id);
     expect(inspected['state'], 'pending_verified');
     expect(scanned['untrackedCount'], 1);
@@ -95,7 +95,7 @@ void main() {
         ['inspectNoteMigration', 'scanNoteMigrationCandidates']);
     final args = Map<String, Object?>.from(calls.first.arguments as Map);
     expect(args['currentRevision'], 4);
-    expect(args['currentBodyHash'], 'a' * 64);
+    expect(args['currentBodyHash'], List<String>.filled(64, 'a').join());
   });
 
   test('native SAF failures propagate rather than becoming success', () async {
