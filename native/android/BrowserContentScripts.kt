@@ -270,6 +270,57 @@ internal object BrowserUserScriptRules {
     }
 }
 
+internal object BrowserUserScriptRemotePolicy {
+    const val MAX_REDIRECTS = 3
+    const val CONNECT_TIMEOUT_MS = 10_000
+    const val READ_TIMEOUT_MS = 10_000
+
+    private val allowedMimeTypes = setOf(
+        "text/plain",
+        "text/javascript",
+        "application/javascript",
+        "application/x-javascript"
+    )
+
+    /** Remote installation is intentionally narrower than local .js import. */
+    fun installUrl(raw: String?): String? {
+        val safe = safeHttpsUrl(raw) ?: return null
+        return try {
+            val uri = java.net.URI(safe)
+            if (!uri.rawPath.lowercase(java.util.Locale.ROOT).endsWith(".user.js")) null else safe
+        } catch (_: Exception) { null }
+    }
+
+    fun redirectUrl(current: String, location: String?): String? {
+        if (location.isNullOrBlank()) return null
+        return try {
+            val resolved = java.net.URI(current).resolve(location.trim()).normalize().toASCIIString()
+            safeHttpsUrl(resolved)
+        } catch (_: Exception) { null }
+    }
+
+    fun safeHttpsUrl(raw: String?): String? = try {
+        val uri = java.net.URI(raw ?: "").normalize()
+        if (!uri.scheme.equals("https", ignoreCase = true) ||
+            uri.host.isNullOrBlank() || !uri.rawUserInfo.isNullOrEmpty() ||
+            uri.port !in setOf(-1, 443) || !uri.rawFragment.isNullOrEmpty()) null
+        else uri.toASCIIString()
+    } catch (_: Exception) { null }
+
+    fun acceptsContentType(value: String?): Boolean {
+        if (value.isNullOrBlank()) return true
+        val pieces = value.split(';')
+        val mime = pieces.first().trim().lowercase(java.util.Locale.ROOT)
+        if (mime !in allowedMimeTypes) return false
+        val charset = pieces.drop(1).firstOrNull {
+            it.substringBefore('=').trim().equals("charset", ignoreCase = true)
+        }?.substringAfter('=', "").trim()?.trim('"', '\'')
+        return charset.isNullOrBlank() ||
+            charset.equals("utf-8", ignoreCase = true) ||
+            charset.equals("utf8", ignoreCase = true)
+    }
+}
+
 internal object BrowserUserScriptInjection {
     /** JS checks both the current main-frame URL and all @match/@exclude globs. */
     fun wrap(
