@@ -47,7 +47,10 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) { onChanged?.invoke() }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (!syncingTransport && !preparing) wantsPlay = playWhenReady
+            // System/MediaController pause (including becoming-noisy) must win
+            // even while a media source is preparing asynchronously. Ignoring
+            // this event would start playing again as soon as prepare completes.
+            if (!syncingTransport) wantsPlay = playWhenReady
         }
         override fun onPlayerError(error: PlaybackException) {
             val code = generateSequence<Throwable>(error) { it.cause }
