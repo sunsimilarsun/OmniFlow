@@ -36,7 +36,8 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         service = native("MediaPlaybackService")
         activity = native("MediaPlayerActivity")
         self.assertEqual(owner.count("ExoPlayer.Builder("), 1)
-        self.assertIn("setHandleAudioBecomingNoisy(true)", owner)
+        self.assertEqual(owner.count("setHandleAudioBecomingNoisy(true)"), 1)
+        self.assertIn("setWakeMode(C.WAKE_MODE_LOCAL)", owner)
         self.assertIn("setAudioAttributes(", owner)
         self.assertNotIn("ExoPlayer.Builder(", service)
         self.assertNotIn("ExoPlayer.Builder(", activity)
@@ -151,6 +152,8 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         ns = "{http://schemas.android.com/apk/res/android}"
         permissions = [p.get(ns + "name") for p in root.findall("uses-permission")]
         self.assertIn("android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK", permissions)
+        self.assertIn("android.permission.WAKE_LOCK", permissions)
+        self.assertEqual(permissions.count("android.permission.WAKE_LOCK"), 1)
         app = root.find("application")
         self.assertIsNotNone(app)
         services = [
