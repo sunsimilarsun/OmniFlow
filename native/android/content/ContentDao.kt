@@ -128,8 +128,49 @@ internal interface ContentDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun upsertIndexState(state: ContentIndexStateEntity)
 
-    @Query("SELECT * FROM content_item WHERE deleted_at IS NULL AND archived_at IS NULL ORDER BY local_id ASC")
-    fun activeItems(): List<ContentItemEntity>
+    // Backfill is opt-in, lightweight and bounded: fetch IDs rather than materializing
+    // every stored body in a single search request.
+    @Query("""
+        SELECT c.item_id FROM content_item AS c
+        LEFT JOIN index_state AS s ON s.item_id = c.item_id
+        WHERE c.deleted_at IS NULL AND c.archived_at IS NULL
+          AND (s.item_id IS NULL OR s.indexed_revision != c.revision
+               OR s.tokenizer_version != :tokenizerVersion OR s.state = 'pending')
+        ORDER BY c.local_id ASC LIMIT :take
+    """)
+    fun pendingIndexItemIds(tokenizerVersion: Int, take: Int): List<String>
+
+    @Query("""
+        SELECT EXISTS (
+            SELECT 1 FROM content_item AS c
+            LEFT JOIN index_state AS s ON s.item_id = c.item_id
+            WHERE c.deleted_at IS NULL AND c.archived_at IS NULL
+              AND (s.item_id IS NULL OR s.indexed_revision != c.revision
+                   OR s.tokenizer_version != :tokenizerVersion OR s.state = 'pending')
+        )
+    """)
+    fun hasPendingIndex(tokenizerVersion: Int): Boolean
+
+    @Query("""
+        SELECT EXISTS (
+            SELECT 1 FROM index_state AS s
+            INNER JOIN content_item AS c ON c.item_id = s.item_id
+            WHERE c.deleted_at IS NULL AND c.archived_at IS NULL
+              AND s.indexed_revision = c.revision AND s.tokenizer_version = :tokenizerVersion
+              AND s.state = 'failed'
+        )
+    """)
+    fun hasFailedIndex(tokenizerVersion: Int): Boolean
+
+    // Read/favorite and graph relations do not change indexed text.
+    @Query("""
+        UPDATE index_state SET indexed_revision = :nextRevision
+        WHERE item_id = :itemId AND indexed_revision = :expectedRevision
+          AND tokenizer_version = :tokenizerVersion AND state = 'indexed'
+    """)
+    fun carryIndexRevision(
+        itemId: String, expectedRevision: Long, nextRevision: Long, tokenizerVersion: Int
+    ): Int
 
     @Query("""
         SELECT c.local_id AS localId, c.item_id AS itemId, c.kind, c.title, c.body,
@@ -138,6 +179,10 @@ internal interface ContentDao {
                c.revision, c.updated_at AS updatedAt, c.read_at AS readAt, c.favorite
         FROM content_item AS c
         INNER JOIN content_fts ON content_fts.rowid = c.local_id
+        INNER JOIN index_state AS s ON s.item_id = c.item_id
+            AND s.indexed_revision = c.revision
+            AND s.tokenizer_version = :tokenizerVersion
+            AND s.state = 'indexed'
         WHERE content_fts MATCH :matchArgument
           AND c.deleted_at IS NULL AND c.archived_at IS NULL
           AND (:kind IS NULL OR c.kind = :kind)
@@ -151,7 +196,8 @@ internal interface ContentDao {
         LIMIT :take OFFSET :skip
     """)
     fun searchCandidates(
-        matchArgument: String, kind: String?, favoriteOnly: Boolean, unreadOnly: Boolean,
+        matchArgument: String, tokenizerVersion: Int, kind: String?,
+        favoriteOnly: Boolean, unreadOnly: Boolean,
         tagName: String?, take: Int, skip: Int
     ): List<ContentSearchCandidateRow>
 
