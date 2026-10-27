@@ -159,3 +159,97 @@ class BrowserAbpRulesTest {
         assertTrue(BrowserAbpRules.compile(oversize).fatalError != null)
     }
 }
+
+
+/** B08 userscript grammar and navigation policy tests live in an existing
+ * compiled Kotlin test source to avoid any shared Host bootstrap edits. */
+class BrowserUserScriptsTest {
+    private fun script(
+        matches: List<String> = listOf("https://example.org/*"),
+        excludes: List<String> = emptyList(),
+        runAt: String = "document-end",
+        enabled: Boolean = true
+    ) = BrowserUserScriptRules.Entry(
+        id = "test-id", name = "test-script", matches = matches,
+        excludes = excludes, runAt = runAt, source = "window.test = true;",
+        enabled = enabled
+    )
+
+    @Test fun metadataImportIsExplicitAndBounded() {
+        val source = """
+            // ==UserScript==
+            // @name Page Test
+            // @version 2.1
+            // @match https://example.org/*
+            // @exclude https://example.org/private/*
+            // @run-at document-idle
+            // @require https://cdn.example.org/library.js
+            // ==/UserScript==
+            document.body.dataset.test = 'yes';
+        """.trimIndent()
+        val result = BrowserUserScriptRules.importSource(source)
+        assertEquals("Page Test", result.name)
+        assertEquals("2.1", result.version)
+        assertEquals(listOf("https://example.org/*"), result.matches)
+        assertEquals(listOf("https://example.org/private/*"), result.excludes)
+        assertEquals("document-idle", result.runAt)
+        // @require is not downloaded or executed; it remains only a comment.
+        assertTrue(result.source.contains("@require"))
+    }
+
+    @Test fun exactHostPathAndExcludeOverrideMatch() {
+        val item = script(excludes = listOf("https://example.org/private/*"))
+        assertTrue(BrowserUserScriptRules.applies(item, "https://example.org/read", emptySet()))
+        assertFalse(BrowserUserScriptRules.applies(item, "https://example.org/private/card", emptySet()))
+        assertFalse(BrowserUserScriptRules.applies(item, "https://evil-example.org/read", emptySet()))
+        assertFalse(BrowserUserScriptRules.applies(item, "http://example.org/read", emptySet()))
+        assertFalse(BrowserUserScriptRules.applies(item, "https://example.org/read",
+            setOf("example.org")))
+        assertFalse(BrowserUserScriptRules.applies(item.copy(enabled = false),
+            "https://example.org/read", emptySet()))
+    }
+
+    @Test fun wildcardSubdomainsDoNotCrossSuffix() {
+        val pattern = BrowserUserScriptRules.compile("*://*.example.org/path*")!!
+        assertTrue(pattern.matches("https://example.org/path"))
+        assertTrue(pattern.matches("http://a.b.example.org/path?q=1"))
+        assertFalse(pattern.matches("https://fakeexample.org/path"))
+        assertFalse(pattern.matches("https://example.org.attacker.net/path"))
+        assertFalse(pattern.matches("file:///example.org/path"))
+    }
+
+    @Test fun invalidOrOverbroadMetadataIsRejected() {
+        for (pattern in listOf(
+            "<all_urls>", "file://example.org/*", "javascript://example.org/*",
+            "https://example.org", "https://example.org:8080/*",
+            "https://user:pass@example.org/*", "https://example..org/*",
+            "https://example.org/a\nb"
+        )) {
+            val item = script(matches = listOf(pattern))
+            assertTrue("must reject " + pattern, BrowserUserScriptRules.validate(item) != null)
+        }
+        assertTrue(BrowserUserScriptRules.validate(script(matches = emptyList())) != null)
+        assertTrue(BrowserUserScriptRules.validate(script(runAt = "document-body")) != null)
+        assertTrue(BrowserUserScriptRules.validate(script().copy(source = "x".repeat(65537))) != null)
+    }
+
+    @Test fun onlyExactOriginsRegisterAtDocumentStart() {
+        assertEquals(setOf("https://example.org"),
+            BrowserUserScriptRules.documentStartOrigins(script()))
+        assertEquals(setOf("http://example.org", "https://example.org"),
+            BrowserUserScriptRules.documentStartOrigins(script(matches = listOf("*://example.org/*"))))
+        assertEquals(emptySet<String>(),
+            BrowserUserScriptRules.documentStartOrigins(script(matches = listOf("https://*.example.org/*"))))
+        assertEquals(emptySet<String>(),
+            BrowserUserScriptRules.documentStartOrigins(script(matches = listOf("*://*/*"))))
+    }
+
+    @Test fun nonHttpContextsAndInvalidUrlCannotExecute() {
+        val item = script(matches = listOf("*://*/*"))
+        for (url in listOf("about:blank", "file:///tmp/secret", "data:text/html,abc",
+            "javascript:alert(1)", "https://user:pass@example.org/")) {
+            assertFalse(BrowserUserScriptRules.applies(item, url, emptySet()))
+        }
+        assertTrue(BrowserUserScriptRules.applies(item, "https://news.example.org/", emptySet()))
+    }
+}

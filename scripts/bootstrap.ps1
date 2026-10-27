@@ -441,6 +441,15 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
 if ($LASTEXITCODE -ne 0) { throw 'B03 私有播放器声明检查失败；请核对 Manifest。' }
 # B05: one source mapping for both platforms; no Room runtime initialization.
 Sync-OmniContentSources -Apply
+# Same conservative Gradle patch on Windows and Bash; retain existing Kotlin/AGP versions.
+$contentRoomScript = Join-Path $project 'scripts/patch_content_room_host.py'
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  & python $contentRoomScript $android --apply
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+  & py -3 $contentRoomScript $android --apply
+} else { throw 'Content Room configuration requires existing Python 3.' }
+if ($LASTEXITCODE -ne 0) { throw 'B05 Room Gradle integration refused; review the Host configuration.' }
+
 Push-Location $project
 try {
   & flutter pub get
