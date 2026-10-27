@@ -1565,6 +1565,10 @@ class BrowserActivity : Activity() {
             showMessage("导出未完成，请重新选择脚本")
             return
         }
+        if (uri.scheme != android.content.ContentResolver.SCHEME_CONTENT) {
+            showMessage("文件选择器未返回受支持的 content URI；拒绝直接写入文件路径")
+            return
+        }
         val script = userScripts.entries().firstOrNull { it.id == id }
         if (script == null) {
             showMessage("脚本已删除；未写入导出文件")
