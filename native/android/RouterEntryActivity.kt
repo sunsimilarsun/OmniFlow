@@ -443,6 +443,10 @@ class RouterEntryActivity : Activity() {
         val generation = localSearchGeneration
         localSearchTask?.let { localSearchHandler?.removeCallbacks(it) }
         if (!NativeLocalSearch.shouldSearchLocal(text)) {
+            if (this::localPanel.isInitialized) {
+                localResults.removeAllViews()
+                localPanel.visibility = View.GONE
+            }
             if (this::floatingPanel.isInitialized) showSearchLanding(text)
             return
         }
@@ -452,7 +456,8 @@ class RouterEntryActivity : Activity() {
         }
         localPanel.visibility = View.VISIBLE
         floatingPanel.clearResults()
-        floatingPanel.message("正在搜索本机…")
+        localResults.removeAllViews()
+        localResultMessage("正在搜索本机…")
         val cancellation = android.os.CancellationSignal()
         localSearchCancellation = cancellation
         val task = Runnable {
@@ -474,13 +479,22 @@ class RouterEntryActivity : Activity() {
                     outcome.onSuccess { result ->
                         showLocalResults(result)
                     }.onFailure { error ->
-                        floatingPanel.message("本机搜索未完成；请检查权限或重试。")
+                        localResultMessage("本机搜索未完成；请检查权限或重试。")
                     }
                 }
             }
         }
         localSearchTask = task
         handler.postDelayed(task, 220)
+    }
+
+    private fun localResultMessage(message: String, heading: Boolean = false) {
+        val palette = OmniPalette.current(this, searchUi.theme)
+        localResults.addView(OmniNativeUi.label(this, message,
+            if (heading) 14f else 13f, if (heading) palette.text else palette.secondary).apply {
+            setPadding(dp(12), dp(if (heading) 14 else 9), dp(12), dp(9))
+            if (heading) setTypeface(null, android.graphics.Typeface.BOLD)
+        })
     }
 
     private fun showLocalResults(result: NativeLocalSearch.Result) {
@@ -494,7 +508,7 @@ class RouterEntryActivity : Activity() {
             val found = visible.filter { it.kind == kind }
                 .sortedWith(compareBy<NativeLocalSearch.Item>({ it.rank }, { it.title }))
             if (found.isEmpty()) continue
-            floatingPanel.message(heading)
+            localResultMessage(heading, heading = true)
             found.forEach { item ->
                 localResults.addView(floatingPanel.card(item.title, item.subtitle,
                     if (item.kind == "memo") "bookmark" else item.kind) {
@@ -504,26 +518,26 @@ class RouterEntryActivity : Activity() {
                 })
             }
         }
-        if (visible.isEmpty()) floatingPanel.message("未找到匹配的本机结果，可使用下方来源搜索。")
+        if (visible.isEmpty()) localResultMessage("未找到匹配的本机结果，可使用下方来源搜索。")
         when {
-            !result.appsEnabled -> floatingPanel.message("应用搜索已关闭，可在搜索范围中启用。")
+            !result.appsEnabled -> localResultMessage("应用搜索已关闭，可在搜索范围中启用。")
             result.appDiscoveryStatus == "permission_denied" ->
-                floatingPanel.message("Android 拒绝枚举启动器应用；请检查系统限制。")
+                localResultMessage("Android 拒绝枚举启动器应用；请检查系统限制。")
             result.appDiscoveryStatus == "query_failed" ->
-                floatingPanel.message("应用枚举接口不可用，未将失败当作无匹配。")
+                localResultMessage("应用枚举接口不可用，未将失败当作无匹配。")
             result.appsDiscovered == 0 ->
-                floatingPanel.message("系统未返回可枚举应用；可能是设备范围限制或没有可启动应用。")
+                localResultMessage("系统未返回可枚举应用；可能是设备范围限制或没有可启动应用。")
         }
         when (result.contentIndexStatus) {
-            "building" -> floatingPanel.message("内容库全文索引正在构建，当前结果可能不完整。")
-            "degraded" -> floatingPanel.message("部分内容索引失败；结果可能不完整。")
-            "unavailable" -> floatingPanel.message("内容库暂不可检索，未将错误视作没有内容。")
+            "building" -> localResultMessage("内容库全文索引正在构建，当前结果可能不完整。")
+            "degraded" -> localResultMessage("部分内容索引失败；结果可能不完整。")
+            "unavailable" -> localResultMessage("内容库暂不可检索，未将错误视作没有内容。")
             "disabled" -> if (!searchUi.scopes.content && !searchUi.scopes.memos)
-                floatingPanel.message("内容库与备忘录搜索已关闭。")
+                localResultMessage("内容库与备忘录搜索已关闭。")
         }
         if (searchUi.scopes.todos) {
             // No todo repository in this base yet: never fabricate an entry.
-            floatingPanel.message("待办搜索来源尚未接入；未读取或生成待办结果。")
+            localResultMessage("待办搜索来源尚未接入；未读取或生成待办结果。")
         }
         addWebSearchCard()
         if (searchUi.scopes.contacts && !result.contactsGranted ||
@@ -537,7 +551,9 @@ class RouterEntryActivity : Activity() {
     private fun addWebSearchCard() {
         if (query.text.isBlank()) return
         val selected = selectedRule()
-        localResults.addView(floatingPanel.card(
+        val target = if (this::localPanel.isInitialized &&
+            localPanel.visibility == View.VISIBLE) localResults else floatingPanel.results
+        target.addView(floatingPanel.card(
             selected?.let { "使用 ${it.name} 搜索" } ?: "默认来源不可用",
             query.text.toString(), "search") {
             if (selected == null) openSearchConfiguration() else execute(selected, honorAlias = true)
@@ -548,9 +564,9 @@ class RouterEntryActivity : Activity() {
         floatingPanel.clearResults()
         if (text.isNotBlank()) { addWebSearchCard(); return }
         val shortcuts = if (searchUi.scopes.apps) loaded.filter { it.actionType == "activity" } else emptyList()
-        if (shortcuts.isEmpty()) floatingPanel.message("输入姓名、应用或日程标题；应用快捷入口可在搜索设置中添加。")
+        if (shortcuts.isEmpty()) floatingPanel.message("输入应用、内容、备忘录或日程；快捷入口可在设置中添加。")
         shortcuts.forEach { rule ->
-            localResults.addView(floatingPanel.card(rule.name, rule.packageName.orEmpty(), "app") {
+            floatingPanel.results.addView(floatingPanel.card(rule.name, rule.packageName.orEmpty(), "app") {
                 execute(rule, honorAlias = false)
             })
         }
