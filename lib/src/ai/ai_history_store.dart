@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'ai_models.dart';
+import 'ai_source_purge_guard.dart';
 
 /// Only non-secret chat text and model options live here. Credentials are
 /// intentionally absent from AiChatData and its JSON serialization.
@@ -25,11 +26,22 @@ class PreferencesAiHistoryStore implements AiHistoryStore {
     final content = await _preferences.getString(key);
     if (content == null) return const AiChatData();
     // Corruption is surfaced to the UI: never overwrite an unreadable history.
-    return AiChatData.fromJson(jsonDecode(content));
+    final data = AiChatData.fromJson(jsonDecode(content));
+    final deleted = await AiSourcePurgeGuard(_preferences).purgedIds();
+    return AiSourcePurgeGuard.withoutSources(data, deleted);
   }
 
   @override
   Future<void> save(AiChatData data) async {
-    await _preferences.setString(key, jsonEncode(data.toJson()));
+    final guard = AiSourcePurgeGuard(_preferences);
+    final filtered = AiSourcePurgeGuard.withoutSources(
+        data, await guard.purgedIds());
+    await _preferences.setString(key, jsonEncode(filtered.toJson()));
+    // A deletion marker can be written during an asynchronous chat save.
+    final after = AiSourcePurgeGuard.withoutSources(
+        filtered, await guard.purgedIds());
+    if (!identical(after, filtered)) {
+      await _preferences.setString(key, jsonEncode(after.toJson()));
+    }
   }
 }
