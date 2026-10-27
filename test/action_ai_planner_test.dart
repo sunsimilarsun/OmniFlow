@@ -8,13 +8,26 @@ import 'package:omniflow/src/ai/ai_history_store.dart';
 import 'package:omniflow/src/ai/ai_models.dart';
 
 class _History implements AiHistoryStore {
-  @override Future<AiChatData> load() async => const AiChatData();
+  _History({this.hold});
+  final Future<void>? hold;
+  int reads = 0;
+  @override Future<AiChatData> load() async {
+    reads++;
+    if (hold != null) await hold;
+    return const AiChatData();
+  }
   @override Future<void> save(AiChatData data) async {}
 }
 class _Credentials implements AiCredentialStore {
-  _Credentials(this.key);
+  _Credentials(this.key, {this.hold});
   final String? key;
-  @override Future<String?> read(String id) async => key;
+  final Future<void>? hold;
+  int reads = 0;
+  @override Future<String?> read(String id) async {
+    reads++;
+    if (hold != null) await hold;
+    return key;
+  }
   @override Future<void> write(String id, String key) async {}
   @override Future<void> delete(String id) async {}
 }
@@ -72,6 +85,42 @@ void main() {
     await expectLater(planner.generate('执行危险程序'),
       throwsA(isA<ActionInputException>()));
   });
+  test('cancel during history read never reads key or dispatches HTTP', () async {
+    final gate = Completer<void>();
+    final history = _History(hold: gate.future);
+    final credentials = _Credentials('fixture-key');
+    final api = _Api('{"actionId":"copy_text","arguments":{"text":"x"}}');
+    final planner = ActionAiPlanner(
+      api: api, history: history, credentials: credentials,
+    );
+    final task = planner.generate('复制x');
+    expect(planner.planning, isTrue);
+    await Future<void>.delayed(Duration.zero);
+    planner.cancel();
+    gate.complete();
+    await expectLater(task, throwsA(isA<AiApiException>()));
+    expect(credentials.reads, 0);
+    expect(api.calls, 0);
+    expect(planner.planning, isFalse);
+  });
+
+  test('cancel during credential read prevents late model request', () async {
+    final gate = Completer<void>();
+    final credentials = _Credentials('fixture-key', hold: gate.future);
+    final api = _Api('{"actionId":"copy_text","arguments":{"text":"x"}}');
+    final planner = ActionAiPlanner(
+      api: api, history: _History(), credentials: credentials,
+    );
+    final task = planner.generate('复制x');
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(credentials.reads, 1);
+    planner.cancel();
+    gate.complete();
+    await expectLater(task, throwsA(isA<AiApiException>()));
+    expect(api.calls, 0);
+  });
+
   test('stop cancels B07 token and cannot produce an actionable draft', () async {
     final api = _Api('{"actionId":"open_app","arguments":{"appName":"时钟"}}')
       ..stall = true;
