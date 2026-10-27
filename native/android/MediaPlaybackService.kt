@@ -1,6 +1,8 @@
 package dev.omniflow.omniflow
 
+import android.app.PendingIntent
 import android.content.ComponentName
+import android.content.Intent
 import android.content.Context
 import android.os.Bundle
 import android.os.Handler
@@ -99,7 +101,17 @@ class MediaPlaybackService : MediaSessionService() {
             handlePlaybackChange()
             scheduleSnapshotTick()
         }
+        val resumeIntent = PendingIntent.getActivity(
+            this,
+            5302,
+            Intent(this, MediaPlayerActivity::class.java).apply {
+                putExtra(MediaPlayerActivity.EXTRA_RESUME_SESSION, true)
+                addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         mediaSession = MediaSession.Builder(this, owner.player)
+            .setSessionActivity(resumeIntent)
             .setCallback(SessionCallback())
             .build()
         publish()
