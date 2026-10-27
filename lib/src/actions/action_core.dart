@@ -276,7 +276,93 @@ class ActionRegistry {
       case ActionIds.calendar:
         final title = _str(draft, 'title', 160);
         final date = _str(draft, 'date', 10);
-        if (!RegExp(r'^\\d{4}-\\d{2}-\\d{2}$').hasMatch(date)) {
+        if (!RegExp(r'^\d{4}-\d{2}-\d{2}).hasMatch(date)) {
+          throw const ActionInputException('日期应为 YYYY-MM-DD', field: 'date');
+        }
+        final parts = date.split('-').map(int.parse).toList();
+        final hour = _int(draft, 'hour', 0, 23), minute = _int(draft, 'minute', 0, 59);
+        final duration = _int(draft, 'durationMinutes', 1, 1440);
+        final targetPackage = _str(draft, 'targetPackage', 180);
+        final targetMatches = calendarApps
+            .where((app) => app.packageName == targetPackage)
+            .toList();
+        if (targetMatches.length != 1) {
+          throw const ActionInputException(
+            '请选择当前确实支持日历草稿的目标应用',
+            field: 'targetPackage',
+          );
+        }
+        String? location;
+        if (draft.arguments['location'] != null) {
+          location = _str(draft, 'location', 500);
+        }
+        final start = DateTime(parts[0], parts[1], parts[2], hour, minute);
+        if (start.year != parts[0] || start.month != parts[1] ||
+            start.day != parts[2] || start.hour != hour || start.minute != minute) {
+          throw const ActionInputException('日期或当地时间不存在', field: 'date');
+        }
+        if (!start.isAfter(now)) {
+          throw const ActionInputException('日程开始时间已经过去', field: 'date');
+        }
+        result.addAll({
+          'title': title,
+          'startMillis': start.millisecondsSinceEpoch,
+          'endMillis': start.add(Duration(minutes: duration)).millisecondsSinceEpoch,
+          'targetPackage': targetPackage,
+          if (location != null) 'location': location,
+        });
+        final place = location == null ? '' : '，地点：$location';
+        preview = '打开 ${targetMatches.single.label} 日历草稿：'
+            '$date ${_timeText(hour, minute)}，$duration 分钟，$title$place';
+      case ActionIds.copy:
+      case ActionIds.save:
+        final body = _str(draft, 'text', draft.actionId == ActionIds.copy ? 10000 : 60000);
+        if (draft.actionId == ActionIds.copy) {
+          result['text'] = body;
+          preview = '复制已选择的文字（${body.length} 字）';
+        } else {
+          final uri = Uri.tryParse(body);
+          final link = uri != null && uri.hasAuthority &&
+              uri.userInfo.isEmpty && uri.host.isNotEmpty &&
+              (uri.scheme == 'http' || uri.scheme == 'https') &&
+              !body.contains(RegExp(r'\s'));
+          result.addAll({
+            'kind': link ? 'web' : 'note',
+            'title': link ? uri.host : (body.length <= 40 ? body : body.substring(0, 40)),
+            'text': body,
+          });
+          preview = link ? '保存网页链接：${uri.host}' : '保存笔记（${body.length} 字）';
+        }
+      default:
+        throw const ActionInputException('动作不在白名单中');
+    }
+    return ActionPlan(planId: planId ?? ActionPlan.newId(),
+      revision: revision, actionId: draft.actionId,
+      arguments: result, preview: preview);
+  }
+
+  static String _str(ActionDraft draft, String key, int limit) {
+    final value = draft.arguments[key];
+    if (value is! String || value.trim().isEmpty) {
+      throw ActionInputException('缺少参数 $key', field: key);
+    }
+    final text = value.trim();
+    if (text.length > limit || text.contains('\u0000')) {
+      throw ActionInputException('参数 $key 长度或字符不合法', field: key);
+    }
+    return text;
+  }
+  static int _int(ActionDraft draft, String key, int min, int max) {
+    final value = draft.arguments[key];
+    if (value is! int || value < min || value > max) {
+      throw ActionInputException('参数 $key 应在 $min—$max 之间', field: key);
+    }
+    return value;
+  }
+  static String _timeText(int hour, int minute) =>
+      '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+}
+).hasMatch(date)) {
           throw const ActionInputException('日期应为 YYYY-MM-DD', field: 'date');
         }
         final parts = date.split('-').map(int.parse).toList();
