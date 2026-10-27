@@ -59,7 +59,8 @@ internal object OpenNotePortableReader {
         fun str(key: String): String = json(key) as? String ?: fail()
         fun optionalStr(key: String): String? {
             val value = json(key)
-            return if (value == JSONObject.NULL) null else value as? String ?: fail()
+            if (value == JSONObject.NULL) return null
+            return value as? String ?: fail()
         }
         fun number(key: String, optional: Boolean = false): Long? {
             val value = raw[key] ?: fail()
@@ -95,12 +96,13 @@ internal object OpenNotePortableReader {
                 val owner = obj.opt("owner") as? String ?: fail()
                 val key = obj.opt("sourceKey") as? String ?: fail()
                 val captured = obj.opt("capturedAt") as? Number ?: fail()
-                val rev = obj.opt("sourceRevision").let {
-                    if (it == JSONObject.NULL) null else it as? String ?: fail()
+                fun nullableField(name: String): String? {
+                    val field = obj.opt(name)
+                    if (field == JSONObject.NULL) return null
+                    return field as? String ?: fail()
                 }
-                val url = obj.opt("originalUrl").let {
-                    if (it == JSONObject.NULL) null else it as? String ?: fail()
-                }
+                val rev = nullableField("sourceRevision")
+                val url = nullableField("originalUrl")
                 mapOf<String, Any?>(
                     "owner" to owner, "sourceKey" to key,
                     "sourceRevision" to rev, "capturedAt" to captured.toLong(),
