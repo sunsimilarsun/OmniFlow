@@ -195,8 +195,7 @@ internal object BrowserOpenDataScripts {
 internal object BrowserOpenDataOwnership {
     val portable = setOf(
         "Browser/bookmarks.html", "Browser/userscripts/*.user.js",
-        "Browser/filters/subscriptions.json", "Browser/filters/user-rules.txt",
-        "Browser/filters/site-exceptions.json"
+        "Browser/filters/config.json", "Browser/filters/user-rules.txt"
     )
     val notPortable = setOf(
         "WebView cookies", "WebView sessions", "history session state",
