@@ -48,6 +48,61 @@ void main() {
     expect(draft.arguments['minute'], 30);
   });
 
+  test('two different meeting dates or times require clarification', () {
+    const dateAmbiguous = ActionContext(
+      selectedText: '会议通知\n主题：版本评审\n'
+          '日期：2026-10-28，候选日期：2026-10-29\n时间：15:30',
+    );
+    const timeAmbiguous = ActionContext(
+      selectedText: '会议通知\n主题：版本评审\n日期：2026-10-28\n'
+          '时间：15:30-16:30',
+    );
+    expect(actions.meetingDraft(dateAmbiguous), isNull);
+    expect(actions.meetingDraft(timeAmbiguous), isNull);
+    final suggestions = actions.suggestions(dateAmbiguous);
+    expect(suggestions.first.id, 'calendar_review');
+    expect(suggestions.first.enabled, isFalse);
+    expect(suggestions.any((item) => item.draft?.actionId ==
+        ActionIds.calendar), isFalse);
+  });
+
+  test('repeated equivalent meeting date/time remains unambiguous', () {
+    const context = ActionContext(
+      selectedText: '会议通知\n主题：安全检查\n'
+          '日期：2030年10月28日\n确认日期：2030-10-28\n'
+          '时间：15:30（下午三点半）\n地点：会议室',
+    );
+    final draft = actions.meetingDraft(
+      context, clock: () => DateTime(2026, 10, 27),
+    );
+    expect(draft, isNotNull);
+    expect(draft!.arguments['date'], '2030-10-28');
+    expect(draft.arguments['hour'], 15);
+    expect(draft.arguments['minute'], 30);
+  });
+
+  test('venue conflicts and unsafe durations never auto-create calendar plans', () {
+    const places = ActionContext(
+      selectedText: '会议通知\n时间：2026-10-28 15:30\n'
+          '地点：一楼\n地点：二楼',
+    );
+    expect(actions.meetingDraft(places), isNull);
+    for (final duration in ['0分钟', '2000分钟', '999小时', '未知']) {
+      final text = '会议通知\n时间：2026-10-28 15:30\n'
+          '时长：$duration';
+      expect(actions.meetingDraft(ActionContext(selectedText: text)),
+          isNull, reason: duration);
+    }
+  });
+
+  test('malformed time does not silently fall back to another time', () {
+    const context = ActionContext(
+      selectedText: '会议通知\n日期：2026-10-28\n'
+          '时间：15:30\n候选时间：25:90',
+    );
+    expect(actions.meetingDraft(context), isNull);
+  });
+
   test('native context rejects empty or oversized untrusted fields', () {
     expect(() => ActionContext.fromNative({
       'schemaVersion': 1,
