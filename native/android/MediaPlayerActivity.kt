@@ -19,6 +19,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -306,7 +307,7 @@ class MediaPlayerActivity : Activity() {
                 "播放队列" to {showPlaylist()},
                 "音频来源与下载" to {showDownload()},
                 "播放速度" to {action("speed")},
-                "停止播放会话" to {owner.stopSession(); finish()}
+                "停止播放会话" to {stopPlaybackSession()}
             ))
             "audio_timer"->showAudioTimer()
             "audio_repeat"->{owner.cycleRepeat();main.postDelayed({updateAudioQueueUi();showPlaylist()},100)}
@@ -366,6 +367,24 @@ class MediaPlayerActivity : Activity() {
         }
         owner.stepQueue(direction, automatic)
         main.postDelayed({ render() }, 100)
+    }
+
+    private fun stopPlaybackSession() {
+        val receipt = owner.stopSession()
+        receipt.addListener(
+            {
+                val outcome = runCatching { receipt.get() }
+                val code = outcome.getOrNull()?.resultCode
+                if (!isDestroyed && !isFinishing) {
+                    if (code == SessionResult.RESULT_SUCCESS) {
+                        finish()
+                    } else {
+                        notify("停止播放未完成；当前会话保持原状态")
+                    }
+                }
+            },
+            java.util.concurrent.Executor { runnable -> main.post(runnable) },
+        )
     }
 
     private fun showAudioTimer() {
