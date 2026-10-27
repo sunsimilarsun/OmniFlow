@@ -45,3 +45,11 @@
 ## 5. 下一轮第一步
 
 先由总控将待办分支真实 `TodoStore/TodoBridge` 纳入包含 PR #83 的依赖集成基线，确认唯一任务 ID、查询上限、数据来源与 Flutter 指定详情入口；本分支再只补 `NativeTodoSuggestions` 和精确待办导航，不添加平行 SQLite。随后在 00 总控组织的最终统一测试中先确认 Room 注解生成、双平台 bootstrap 与中文输入法结果代际。
+
+
+## R3 PR #91 集成候选补充（2026-10-27）
+
+以上“Todo 未接入”描述仅适用于原独立 PR #89 的历史工作分支，不代表最新 R3 集成状态。
+- [R3 Draft PR #91](https://github.com/sunsimilarsun/OmniFlow/pull/91) 已保留 #89、#90 及其他 R3 来源祖先，真正接入 `TodoStore` 标题 SQL 查询 + 最多 160 条拼音候选、任务 UUID → `TodoBridge` → `TodosPage`。
+- 真实待办提供者接入后，新安装默认待办搜索开启；先前用户手动设为 false 的配置保持关闭，不在后台私自改动。
+- 此处只是源码已合并，不能替代构建或 Android 实测。完整记录：[`15_r3_integration.md`](15_r3_integration.md)。
