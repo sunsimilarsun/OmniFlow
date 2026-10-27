@@ -146,9 +146,9 @@ void main() {
     expect(updated.sources.where((s) => s.type == InfoSourceType.httpJson).length, 1);
     expect(updated.cards.where((c) => c.kind == InfoCardView.legacy).length, 2);
     expect(updated.cards.where((c) => c.kind == InfoCardView.progress).length, 1);
-    expect(updated.cards.take(2).map((c) => c.legacyKind).toList(),
-        ['feed', 'quota']);
-    expect(updated.cards.last.id, 'card-1');
+    // New v1 cards append without moving an existing API card.
+    expect(updated.cards.map((c) => c.kind == InfoCardView.legacy
+        ? c.legacyKind : c.id).toList(), ['feed', 'card-1', 'quota']);
   });
 
   test('failed v2 parsing leaves original configuration intact', () async {
@@ -572,6 +572,84 @@ void main() {
       throwsA(isA<SourceRequestException>().having(
         (e) => e.retryAfterSeconds, 'retry', 120)),
     );
+  });
+
+
+  test('mixed ordering survives legacy reprojection and API editor saves', () async {
+    final legacy = InfoCardRepository();
+    await legacy.save([
+      const InfoCardConfig(id: 'rss', kind: InfoCardKind.feed,
+          title: '订阅', endpoint: 'https://example.org/rss'),
+      const InfoCardConfig(id: 'memo', kind: InfoCardKind.note,
+          title: '便笺', note: 'old'),
+    ]);
+    final repo = InfoHubRepository();
+    final source = sampleSource();
+    await repo.saveCustom(sources: [source], cards: [sampleCard(source.id)]);
+    final rssId = InfoHubRepository.legacyCardId('rss', 0);
+    final memoId = InfoHubRepository.legacyCardId('memo', 1);
+    await repo.reorderCards(['card-1', memoId, rssId]);
+    expect((await repo.load()).cards.map((c) => c.id).toList(),
+        ['card-1', memoId, rssId]);
+
+    // Old editor/OPML changes still write only V1, and re-projection updates
+    // content without resetting the mixed V2 order or read-state keys.
+    await legacy.save([
+      const InfoCardConfig(id: 'rss', kind: InfoCardKind.feed,
+          title: '订阅', endpoint: 'https://example.org/rss'),
+      const InfoCardConfig(id: 'memo', kind: InfoCardKind.note,
+          title: '新便笺', note: 'kept'),
+      const InfoCardConfig(id: 'new', kind: InfoCardKind.note, title: '新卡'),
+    ]);
+    final newId = InfoHubRepository.legacyCardId('new', 2);
+    final reprojected = await repo.load();
+    expect(reprojected.cards.map((c) => c.id).toList(),
+        ['card-1', memoId, rssId, newId]);
+    expect(reprojected.cards[1].title, '新便笺');
+
+    await repo.saveCustom(sources: [source], cards: [sampleCard(source.id)]);
+    expect((await repo.load()).cards.map((c) => c.id).toList(),
+        ['card-1', memoId, rssId, newId]);
+    final prefs = await SharedPreferences.getInstance();
+    final rawV1 = prefs.getString('omniflow_info_cards_v1')!;
+    expect(rawV1, contains('kept'));
+    expect(rawV1, isNot(contains('card-1')));
+  });
+
+  test('reorder rejects missing, duplicate and obsolete IDs without data loss',
+      () async {
+    final repo = InfoHubRepository();
+    final source = sampleSource();
+    await repo.saveCustom(sources: [source], cards: [sampleCard(source.id)]);
+    final original = (await repo.load()).toJson();
+    await expectLater(repo.reorderCards([]), throwsFormatException);
+    await expectLater(
+        repo.reorderCards(['card-1', 'card-1']), throwsFormatException);
+    await expectLater(repo.reorderCards(['missing']), throwsFormatException);
+    expect((await repo.load()).toJson(), original);
+  });
+
+  test('full V1 capacity can coexist with API cards in the unified list',
+      () async {
+    final legacy = InfoCardRepository();
+    await legacy.save([
+      for (var i = 0; i < InfoCardRepository.maxCards; i++)
+        InfoCardConfig(id: 'old-' + i.toString(),
+            kind: InfoCardKind.note, title: '旧卡 ' + i.toString()),
+    ]);
+    final repo = InfoHubRepository();
+    final source = sampleSource();
+    await repo.saveCustom(sources: [source], cards: [
+      for (var i = 0; i < 12; i++)
+        InfoCardLink(id: 'api-' + i.toString(), title: 'API ' + i.toString(),
+          kind: InfoCardView.number, sourceId: source.id,
+          metricIds: const ['remaining']),
+    ]);
+    final saved = await repo.load();
+    expect(saved.cards.length, 24);
+    expect(saved.cards.where((c) => c.kind == InfoCardView.legacy).length, 12);
+    expect(saved.cards.where((c) => c.kind != InfoCardView.legacy).length, 12);
+    expect((await legacy.load()).length, InfoCardRepository.maxCards);
   });
 
 }
