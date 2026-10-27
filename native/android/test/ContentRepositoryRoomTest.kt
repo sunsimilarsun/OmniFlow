@@ -177,6 +177,49 @@ internal class ContentRepositoryRoomTest {
         error("INVALID_INPUT") { repo.execute("list", mapOf("limit" to 101)) }
     }
 
+    @Test fun bodyOnlyChineseSearchPersistsAndReturnsAnchor() {
+        val response = repo.execute("create", mapOf("content" to mapOf(
+            "kind" to "note",
+            "title" to "不含检索词的标题",
+            "body" to "前文。唯一正文关键词在这里。后文。",
+            "bodyState" to "user_authored",
+            "bodyCoverage" to "full",
+            "tags" to emptyList<String>()
+        )), "key-search-00001")
+        val id = requestId(response)
+        var search = repo.execute("search", mapOf("query" to "唯一正文关键词", "limit" to 10))
+        var rows = search["items"] as List<*>
+        assertEquals(1, rows.size)
+        val hit = rows.single() as Map<*, *>
+        assertEquals(id, hit["itemId"])
+        assertTrue((hit["snippet"] as String).contains("唯一正文关键词"))
+        val anchor = hit["anchor"] as Map<*, *>
+        assertEquals("唯一正文关键词", anchor["quote"])
+        assertEquals("utf16", anchor["unit"])
+        assertEquals(false, search["partial"])
+
+        database.close()
+        database = ContentDatabase.open(context, filename)
+        repo = ContentRepository(database)
+        search = repo.execute("search", mapOf("query" to "唯一正文关键词", "limit" to 10))
+        rows = search["items"] as List<*>
+        assertEquals(1, rows.size)
+
+        val current = repo.execute("get", mapOf("itemId" to id))
+        repo.execute("update", mapOf(
+            "itemId" to id,
+            "expectedRevision" to current["revision"],
+            "content" to mapOf(
+                "kind" to "note", "title" to "不含检索词的标题",
+                "body" to "正文已经替换",
+                "bodyState" to "user_authored", "bodyCoverage" to "full",
+                "tags" to emptyList<String>()
+            )
+        ), "key-search-00002")
+        assertEquals(0, (repo.execute("search",
+            mapOf("query" to "唯一正文关键词", "limit" to 10))["items"] as List<*>).size)
+    }
+
     @Test fun rollbackAndForeignKeysAreRealSQLiteTransactions() {
         val id = UUID.randomUUID().toString()
         val time = System.currentTimeMillis()
