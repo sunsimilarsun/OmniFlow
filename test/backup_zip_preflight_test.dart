@@ -372,6 +372,16 @@ void main() {
     expect(r.issues.first.code, 'S03_SENSITIVE_PAYLOAD');
   });
 
+  test('JSON-unescaped signed URLs are refused', () async {
+    final bytes = utf8.encode(r'{"url":"https://example.org/file?\u0074oken=hidden"}');
+    final file = {'path': 'payload/s01/item.json',
+      'byteLength': bytes.length, 'sha256': backupSha256(bytes)};
+    final m = _manifest([_module('s01', files: [file])]);
+    final r = await BackupZipPreflight.inspectBytes(
+        _archive(m, [_File('payload/s01/item.json', bytes)]));
+    expect(r.issues.first.code, 'S03_SENSITIVE_PAYLOAD');
+  });
+
   test('binary or invalid JSON payloads are refused rather than included',
       () async {
     for (final bytes in [
