@@ -49,6 +49,9 @@ $xml = Join-Path $main 'res/xml'
 $values = Join-Path $main 'res/values'
 foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
+foreach ($taskSource in @('TodoStore.kt', 'TodoReminders.kt', 'TodoBridge.kt')) {
+  Copy-Item (Join-Path $project ('native/android/' + $taskSource)) (Join-Path $kotlin $taskSource) -Force
+}
 Copy-Item (Join-Path $project 'native/android/ActionBridge.kt') (Join-Path $kotlin 'ActionBridge.kt') -Force
 Copy-Item (Join-Path $project 'native/android/ActionRequestPolicy.kt') (Join-Path $kotlin 'ActionRequestPolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/WorkspaceContract.kt') (Join-Path $kotlin 'WorkspaceContract.kt') -Force
@@ -451,6 +454,16 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
   & py -3 $actionScript $manifest --apply
 } else { throw 'Action Hub Host 配置需要既有 Python 3。' }
 if ($LASTEXITCODE -ne 0) { throw 'B09 Action Hub Manifest 配置失败；请核对 MainActivity。' }
+# R3 Todo receiver: same idempotent post-process as Linux, no extra launcher.
+$todoHostScript = Join-Path $project 'scripts/patch_todo_host.py'
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  & python $todoHostScript $manifest
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+  & py -3 $todoHostScript $manifest
+} else {
+  throw 'R3 Todo Host 需要既有 Python 3。'
+}
+if ($LASTEXITCODE -ne 0) { throw 'R3 Todo 通知 Manifest 配置失败。' }
 # B05: one source mapping for both platforms; no Room runtime initialization.
 Sync-OmniContentSources -Apply
 # Same conservative Gradle patch on Windows and Bash; retain existing Kotlin/AGP versions.
