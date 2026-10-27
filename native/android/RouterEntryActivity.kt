@@ -637,7 +637,7 @@ class RouterEntryActivity : Activity() {
                         if (!isFinishing && !isDestroyed) {
                             // Load the preference after first draw, not on the critical first-frame path.
                             wantsLaunchKeyboard = uiPrefs.getBoolean("auto_show_keyboard", true) &&
-                                launchRequested == null
+                                launchRequested == null && intent?.action != Intent.ACTION_SEND
                             if (wantsLaunchKeyboard) {
                                 query.requestFocus()
                                 window.setSoftInputMode(
