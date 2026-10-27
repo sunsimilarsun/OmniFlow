@@ -1,0 +1,167 @@
+"""MEDIA-A2 structural and Host-patch guards.
+
+These are SDK-independent checks. They intentionally do not claim Media3 or
+Android-device runtime validation.
+"""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import unittest
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(relative: str) -> str:
+    return (ROOT / relative).read_text(encoding="utf-8-sig")
+
+
+def native(name: str) -> str:
+    return read("native/android/" + name + ".kt")
+
+
+def load_patch_module():
+    path = ROOT / "scripts/patch_player_host.py"
+    spec = importlib.util.spec_from_file_location("patch_player_host", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class MediaBackgroundSessionTests(unittest.TestCase):
+    def test_single_exoplayer_builder_remains_in_owner(self):
+        owner = native("PlaybackSessionOwner")
+        service = native("MediaPlaybackService")
+        activity = native("MediaPlayerActivity")
+        self.assertEqual(owner.count("ExoPlayer.Builder("), 1)
+        self.assertNotIn("ExoPlayer.Builder(", service)
+        self.assertNotIn("ExoPlayer.Builder(", activity)
+        self.assertIn("PlaybackSessionOwner(applicationContext", service)
+        self.assertIn("PlaybackSessionClient", activity)
+
+    def test_service_owns_media_session_and_private_commands(self):
+        service = native("MediaPlaybackService")
+        for token in (
+            "class MediaPlaybackService : MediaSessionService()",
+            "MediaSession.Builder(this, owner.player)",
+            "MediaController.Builder(app, token).buildAsync()",
+            "controller.packageName == packageName",
+            "controller.packageName != packageName",
+            "ACTION_SELECT",
+            "ACTION_ATTACH_PLAYLIST",
+        ):
+            self.assertIn(token, service)
+        self.assertNotIn("SimpleCache(", service)
+        self.assertNotIn("DownloadManager(", service)
+
+    def test_public_projection_never_contains_source_url_or_headers(self):
+        service = native("MediaPlaybackService")
+        start = service.index("fun currentWire(): Map<String, Any?>?")
+        end = service.index("@Synchronized\n    fun clear", start)
+        wire = service[start:end]
+        for secret in ('"url"', '"referer"', '"userAgent"', ".url", ".referer", ".userAgent"):
+            self.assertNotIn(secret, wire)
+        for required in (
+            '"sessionId"',
+            '"generation"',
+            '"mediaRef"',
+            '"positionMs"',
+            '"seekable"',
+            '"title"',
+        ):
+            self.assertIn(required, wire)
+
+    def test_background_queue_reuses_existing_download_identity(self):
+        service = native("MediaPlaybackService")
+        start = service.index("private fun selectQueueTarget")
+        end = service.index("private fun configureSleep", start)
+        block = service[start:end]
+        for token in (
+            "MediaOfflineDownloads.stableId(target.url)",
+            "MediaOfflineDownloads.reuseModeForState",
+            "ReuseMode.COMPLETED",
+            "cacheOnly = strict",
+            "offline = offline",
+        ):
+            self.assertIn(token, block)
+        self.assertNotIn("MediaOfflineDownloads.enqueue(", block)
+
+    def test_activity_leaves_audio_to_service_but_pauses_background_video(self):
+        activity = native("MediaPlayerActivity")
+        start = activity.index("override fun onStop()")
+        end = activity.index("@Deprecated", start)
+        block = activity[start:end]
+        self.assertIn("current?.isAudio()!=true", block)
+        self.assertIn("owner.pause()", block)
+        self.assertNotIn("owner.setVisible", block)
+        self.assertNotIn("owner.setPip", block)
+        self.assertIn("panel.videoView.player = owner.player", activity)
+        self.assertIn("EXTRA_RESUME_SESSION", activity)
+
+    def test_flutter_bridge_is_bounded_and_root_mini_is_not_overlay(self):
+        bridge = read("lib/src/media/media_session_bridge.dart")
+        mini = read("lib/src/widgets/media_mini_player.dart")
+        main = read("lib/main.dart")
+        self.assertIn("getMediaSessionSnapshot", bridge)
+        self.assertNotIn("'url'", bridge)
+        self.assertNotIn("'referer'", bridge)
+        self.assertIn("Column(", main)
+        self.assertIn("const MediaMiniPlayer()", main)
+        self.assertNotIn("OverlayEntry", mini)
+        self.assertNotIn("Stack(", mini)
+
+    def test_host_patch_adds_private_session_service_and_permission_idempotently(self):
+        patch = load_patch_module()
+        raw = """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <application>
+        <activity android:name=".MediaPlayerActivity" android:exported="false" />
+    </application>
+</manifest>"""
+        first = patch.rewrite(raw)
+        second = patch.rewrite(first)
+        self.assertEqual(first, second)
+        root = ET.fromstring(first)
+        ns = "{http://schemas.android.com/apk/res/android}"
+        permissions = [p.get(ns + "name") for p in root.findall("uses-permission")]
+        self.assertIn("android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK", permissions)
+        app = root.find("application")
+        self.assertIsNotNone(app)
+        services = [
+            s for s in app.findall("service")
+            if s.get(ns + "name") == ".MediaPlaybackService"
+        ]
+        self.assertEqual(len(services), 1)
+        service = services[0]
+        self.assertEqual(service.get(ns + "exported"), "false")
+        self.assertEqual(service.get(ns + "foregroundServiceType"), "mediaPlayback")
+        actions = [
+            a.get(ns + "name")
+            for filt in service.findall("intent-filter")
+            for a in filt.findall("action")
+        ]
+        self.assertEqual(actions, ["androidx.media3.session.MediaSessionService"])
+
+    def test_host_patch_rejects_exported_media_service(self):
+        patch = load_patch_module()
+        raw = """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name=".MediaPlayerActivity" android:exported="false" />
+        <service
+            android:name=".MediaPlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>"""
+        with self.assertRaisesRegex(ValueError, "private"):
+            patch.rewrite(raw)
+
+
+if __name__ == "__main__":
+    unittest.main()
