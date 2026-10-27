@@ -270,6 +270,35 @@ internal object BrowserUserScriptRules {
     }
 }
 
+
+/** Revision logic is pure so the same rules drive persistence and JUnit cases. */
+internal object BrowserUserScriptRevisionPolicy {
+    fun sameContent(a: BrowserUserScriptRules.Entry, b: BrowserUserScriptRules.Entry): Boolean =
+        a.name == b.name && a.version == b.version &&
+            a.matches == b.matches && a.excludes == b.excludes &&
+            a.runAt == b.runAt && a.source == b.source
+
+    fun isRecoverable(entry: BrowserUserScriptRules.Entry): Boolean =
+        BrowserUserScriptRules.validate(entry) == null &&
+            BrowserUserScriptRules.compatibilityIssues(entry.source).isEmpty()
+
+    /** Never let an unsupported legacy script replace the last usable backup. */
+    fun beforeEdit(
+        existing: BrowserUserScriptRules.Entry,
+        previous: BrowserUserScriptRules.Entry?,
+        replacement: BrowserUserScriptRules.Entry
+    ): BrowserUserScriptRules.Entry? {
+        if (sameContent(existing, replacement)) return previous
+        return if (isRecoverable(existing)) existing.copy(enabled = false) else previous
+    }
+
+    fun restore(
+        current: BrowserUserScriptRules.Entry,
+        previous: BrowserUserScriptRules.Entry
+    ): BrowserUserScriptRules.Entry =
+        previous.copy(id = current.id, enabled = current.enabled)
+}
+
 internal object BrowserUserScriptRemotePolicy {
     const val MAX_REDIRECTS = 3
     const val CONNECT_TIMEOUT_MS = 10_000
