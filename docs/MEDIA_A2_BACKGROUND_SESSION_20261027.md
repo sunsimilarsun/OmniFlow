@@ -55,6 +55,23 @@
 - 跨进程持久的历史断点展示尚未实现；即使后续增加，也必须默认不自动恢复播放。
 - Home 仍按任务书作为独立接线；本 PR 不让 Router/Home 首帧启动 Flutter/Media3/网络。
 
+## 2026-10-27 接续优化：安全、竞态与资源控制
+
+本轮沿原 `feature/audio-background-session-20261027` 分支和 Draft PR #68 增量修改，不新建同功能 PR，也不修改 PR #61 的三个页面文件。
+
+- **外部控制器数据边界：** 可信的第三方/系统控制器不再获得 `COMMAND_GET_CURRENT_MEDIA_ITEM` 或 `COMMAND_GET_TIMELINE`，避免读取携带签名 URL 的 `MediaItem.localConfiguration`；保留有限播放、当前 seek 和安全媒体元数据。
+- **选源—队列原子性：** `ARG_PLAYLIST_TOKEN` 随 SELECT 进入 Service；Activity 恢复只读本地列表，不再异步发独立 ATTACH，使前一资源的列表不覆盖新资源。队列加载仍受代际检查保护。
+- **不重复启动：** Activity 重新接入同一活跃 `mediaRef` 且满足离线约束时，直接复用 Service 会话，不重复 prepare/网络请求。只有 Bundle 而没有活跃 Session 的冷进程恢复默认 `wantsPlay=false`。
+- **真实 UI 回执：** SELECT 现在返回 `ListenableFuture<SessionResult>`；Activity 只有收到 `RESULT_SUCCESS` 才提交标题/下载观察目标。失败保留原状态和明确错误。
+- **真实下一首回执：** 之前异步索引查询一启动就回成功。现在下一首/上一首的结果在索引核对与新资源接受后才完成；并发新命令、显式停止、服务销毁都会使旧请求失败，8 秒内未完成的查询超时并暂停，避免永久悬挂。
+- **准备期间暂停：** `PlaybackSessionOwner` 在异步 preparing 期间也接受来自 `MediaController`、音频焦点/noisy 的 `playWhenReady` 变化，防止准备完成时旧播放意图把用户暂停撤销。
+- **生命周期：** Service 销毁前标记 `destroyed` 并使异步队列失效，禁止结束后重新发布幽灵快照；MediaSession 先于 ExoPlayer release。Flutter 端控制器缓存以 `sessionId` 识别，销毁/换代时使待处理 MethodChannel 命令得到失败回执而不永久挂起。
+- **轻量 mini：** `getMediaSessionSnapshot` 只读进程内状态，不因轮询绑定 Controller。snapshot 带 `isAudio`，视频不会出现音频 mini。只有前台正在播放的音频按 1 秒轮询，无/暂停会话按 5 秒轮询；后台停止计时，连续 3 次读取失败撤销过期 mini，恢复后仍可重新出现。播放器准备期间不使用较慢 Controller 状态覆盖 Service 的准备/错误快照。
+
+**验证事实：** 已核对 GitHub 远端 HEAD 的优化调用链与结构断言；新增/扩充了 `tools/test_media_background_session.py` 和 `test/media_mini_player_test.dart`。这不等同于 Python unittest、Flutter widget、Kotlin/Gradle 或真机运行通过。CI 若仍在分配 Runner 前失败（0 steps），继续保持 Draft，不提供 APK 交付结论。
+
+**仍需优先真机验收：** 系统锁屏界面的元数据是否在限制 `GET_CURRENT_MEDIA_ITEM` 后正常显示；音频准备过程中暂停与拔耳机；连续切歌/停止服务/8 秒超时；同 URL 返回播放器不重开流；后台回到 Flutter mini；严格离线与旧下载独立性。
+
 ## 集成顺序
 
 1. 先审查本 PR 的媒体内核提交。
