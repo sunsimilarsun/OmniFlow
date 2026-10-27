@@ -41,6 +41,7 @@ internal class ActionBridge(
         val route: NativeRouteStore.Resolved? = null,
         val copied: String? = null
     )
+    private enum class Reservation { RESERVED, CONSUMED, FAILED }
     private class Invalid(val reason: String, val code: String = "INVALID_INPUT")
         : IllegalArgumentException(reason)
 
@@ -103,31 +104,55 @@ internal class ActionBridge(
                 }
                 executor.execute {
                     val prepared = runCatching { prepare(id!!, values) }
-                    main.post {
-                        if (closed) return@post
-                        prepared.onSuccess { action ->
-                            // Do not reserve or dispatch until the full action is verified.
-                            if (!reserve(planId, revision, signature)) {
-                                result.error("ALREADY_CONSUMED",
-                                    "该计划可能已经执行，禁止重复发送", null)
-                                return@onSuccess
-                            }
-                            try {
-                                val status = dispatch(action)
-                                result.success(mapOf("status" to status))
-                            } catch (_: ActivityNotFoundException) {
-                                result.error("NO_HANDLER", "设备没有可处理此动作的应用", null)
-                            } catch (_: SecurityException) {
-                                result.error("SECURITY", "系统拒绝了目标交接", null)
-                            } catch (_: Exception) {
-                                result.error("LAUNCH_FAILED", "无法完成系统动作交接", null)
-                            }
-                        }.onFailure { failure ->
+                    val failure = prepared.exceptionOrNull()
+                    if (failure != null) {
+                        main.post {
+                            if (closed) return@post
                             if (failure is Invalid) {
                                 result.error(failure.code, failure.reason, null)
                             } else {
                                 result.error("INVALID_INPUT", "动作准备失败", null)
                             }
+                        }
+                        return@execute
+                    }
+                    // Durable one-shot reservation happens off the UI thread and
+                    // strictly before any external side effect.
+                    when (reserve(planId, revision)) {
+                        Reservation.CONSUMED -> {
+                            main.post {
+                                if (!closed) result.error(
+                                    "ALREADY_CONSUMED",
+                                    "该计划可能已经执行，禁止重复发送",
+                                    null
+                                )
+                            }
+                            return@execute
+                        }
+                        Reservation.FAILED -> {
+                            main.post {
+                                if (!closed) result.error(
+                                    "RESERVATION_FAILED",
+                                    "无法持久化一次性执行预留，动作未执行",
+                                    null
+                                )
+                            }
+                            return@execute
+                        }
+                        Reservation.RESERVED -> Unit
+                    }
+                    val action = prepared.getOrThrow()
+                    main.post {
+                        if (closed) return@post
+                        try {
+                            val status = dispatch(action)
+                            result.success(mapOf("status" to status))
+                        } catch (_: ActivityNotFoundException) {
+                            result.error("NO_HANDLER", "设备没有可处理此动作的应用", null)
+                        } catch (_: SecurityException) {
+                            result.error("SECURITY", "系统拒绝了目标交接", null)
+                        } catch (_: Exception) {
+                            result.error("LAUNCH_FAILED", "无法完成系统动作交接", null)
                         }
                     }
                 }
@@ -316,17 +341,27 @@ internal class ActionBridge(
     /** Synchronously reserve before any external effect; process death => unknown,
      * not automatic replay. Bounded opaque IDs, no user contents in this store. */
     @Synchronized
-    private fun reserve(id: String, revision: Int, signature: String): Boolean {
+    private fun reserve(id: String, revision: Int): Reservation {
         val token = id + ":" + revision
-        val current = try { JSONArray(preferences.getString("consumed", "[]")) }
-                      catch (_: Exception) { return false }
-        for (i in 0 until current.length()) if (current.optString(i) == token) return false
+        val current = try {
+            JSONArray(preferences.getString("consumed", "[]"))
+        } catch (_: Exception) {
+            return Reservation.FAILED
+        }
+        for (i in 0 until current.length()) {
+            if (current.optString(i) == token) return Reservation.CONSUMED
+        }
         val next = JSONArray()
-        // Keep the newest 199 tokens plus this one. Never save the signature/text.
+        // Keep the newest 199 tokens plus this one. Never save user contents.
         val start = (current.length() - 199).coerceAtLeast(0)
         for (i in start until current.length()) next.put(current.optString(i))
         next.put(token)
-        return preferences.edit().putString("consumed", next.toString()).commit()
+        return if (preferences.edit()
+                .putString("consumed", next.toString()).commit()) {
+            Reservation.RESERVED
+        } else {
+            Reservation.FAILED
+        }
     }
 
     private fun dispatch(prepared: Prepared): String {
