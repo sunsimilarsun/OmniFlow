@@ -68,7 +68,8 @@ internal class ContentRepository(private val database: ContentDatabase) {
             coverage = enumCoverage(string(values, "bodyCoverage")),
             originUrl = optionalString(values, "originUrl"),
             sourceLabel = optionalString(values, "sourceLabel") ?: "",
-            tags = tags
+            tags = tags,
+            bodyFormat = optionalString(values, "bodyFormat") ?: "plain"
         )
     }
 
@@ -118,9 +119,10 @@ internal class ContentRepository(private val database: ContentDatabase) {
     private fun rowToRecord(row: ContentItemEntity): ContentRecord {
         val draft = ContentDraft(enumKind(row.kind), row.title, row.body,
             enumState(row.bodyState), enumCoverage(row.bodyCoverage),
-            row.originUrl, row.sourceLabel, dao.tags(row.itemId).map { it.displayName })
+            row.originUrl, row.sourceLabel, dao.tags(row.itemId).map { it.displayName },
+            row.bodyFormat)
         val validated = ContentContract.validate(draft)
-        if (validated.bodyHash != row.bodyHash || row.bodyFormat != "plain")
+        if (validated.bodyHash != row.bodyHash || validated.bodyFormat != row.bodyFormat)
             throw ContentRejected("DATABASE_INTEGRITY")
         return ContentRecord(row.itemId, row.revision, row.createdAt, row.updatedAt,
             validated, row.readAt, row.favorite, row.inboxPending, row.archivedAt, row.deletedAt)
@@ -260,7 +262,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
         val item = record.content
         dao.insertItem(ContentItemEntity(
             itemId = record.itemId, kind = item.kind.name.lowercase(Locale.ROOT),
-            title = item.title, body = item.body,
+            title = item.title, body = item.body, bodyFormat = item.bodyFormat,
             bodyState = item.bodyState.name.lowercase(Locale.ROOT),
             bodyCoverage = item.coverage.name.lowercase(Locale.ROOT),
             originUrl = item.originUrl, sourceLabel = item.sourceLabel,
@@ -289,7 +291,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
         val content = changed.content
         if (dao.replaceContent(id, expected, changed.revision,
                 content.kind.name.lowercase(Locale.ROOT), content.title, content.body,
-                content.bodyState.name.lowercase(Locale.ROOT), content.coverage.name.lowercase(Locale.ROOT),
+                content.bodyFormat, content.bodyState.name.lowercase(Locale.ROOT), content.coverage.name.lowercase(Locale.ROOT),
                 content.originUrl, content.sourceLabel, content.bodyHash, changed.updatedAt) != 1)
             throw ContentRejected("REVISION_CONFLICT")
         replaceTags(id, content.tags)
@@ -373,7 +375,8 @@ internal class ContentRepository(private val database: ContentDatabase) {
             "itemId" to record.itemId, "revision" to record.revision,
             "createdAt" to record.createdAt, "updatedAt" to record.updatedAt,
             "kind" to value.kind.name.lowercase(Locale.ROOT), "title" to value.title,
-            "body" to value.body, "bodyHash" to value.bodyHash,
+            "body" to value.body, "bodyFormat" to value.bodyFormat,
+            "bodyHash" to value.bodyHash,
             "bodyState" to value.bodyState.name.lowercase(Locale.ROOT),
             "bodyCoverage" to value.coverage.name.lowercase(Locale.ROOT),
             "originUrl" to value.originUrl, "sourceLabel" to value.sourceLabel,

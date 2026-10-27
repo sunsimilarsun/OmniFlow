@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import 'content_client.dart';
 import 'content_write.dart';
@@ -36,6 +37,8 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
   late final TextEditingController _url;
   late final TextEditingController _tags;
   late String _kind;
+  late String _bodyFormat;
+  bool _showMarkdownPreview = false;
   ContentEntry? _entry;
   bool _saving = false;
   bool _uncertain = false;
@@ -49,6 +52,7 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
     _entry = widget.entry;
     _kind = widget.entry?.kind ?? widget.captureKind ??
         (widget.suggestedUrl == null ? 'note' : 'web');
+    _bodyFormat = widget.entry?.bodyFormat == 'markdown' ? 'markdown' : 'plain';
     _title = TextEditingController(text: widget.entry?.title ?? widget.suggestedTitle ?? '');
     _body = TextEditingController(text: widget.entry?.body ?? '');
     _url = TextEditingController(text: widget.entry?.fields['originUrl'] as String? ??
@@ -85,6 +89,7 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
     final original = _entry;
     return <String, Object?>{
       'kind': _kind,
+      'bodyFormat': note ? _bodyFormat : 'plain',
       'title': _title.text.trim(),
       'body': note ? _body.text : (original?.body ?? ''),
       'bodyState': original?.bodyState ?? (note ? 'user_authored' : 'link_only'),
@@ -171,6 +176,8 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
       if (!mounted) return;
       setState(() {
         _entry = latest;
+        _bodyFormat = latest.bodyFormat == 'markdown' ? 'markdown' : 'plain';
+        _showMarkdownPreview = false;
         _title.text = latest.title;
         _body.text = latest.body;
         _url.text = latest.fields['originUrl'] as String? ?? '';
@@ -225,12 +232,51 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
           ],
           if (_isNote) ...[
             const SizedBox(height: 8),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'plain', label: Text('纯文本')),
+                ButtonSegment(value: 'markdown', label: Text('Markdown')),
+              ],
+              selected: {_bodyFormat},
+              onSelectionChanged: _locked ? null : (values) => setState(() {
+                _bodyFormat = values.first;
+                _showMarkdownPreview = false;
+              }),
+            ),
+            const SizedBox(height: 10),
             TextField(
               controller: _body, enabled: !_locked,
               maxLines: 12, minLines: 5,
-              decoration: const InputDecoration(labelText: '笔记正文',
-                  alignLabelWithHint: true, border: OutlineInputBorder()),
+              onChanged: (_) {
+                if (_showMarkdownPreview) setState(() {});
+              },
+              decoration: InputDecoration(
+                labelText: _bodyFormat == 'markdown'
+                    ? 'Markdown 源码' : '笔记正文',
+                alignLabelWithHint: true, border: const OutlineInputBorder(),
+              ),
             ),
+            if (_bodyFormat == 'markdown') ...[
+              const SizedBox(height: 9),
+              TextButton.icon(
+                onPressed: () => setState(() {
+                  _showMarkdownPreview = !_showMarkdownPreview;
+                }),
+                icon: Icon(_showMarkdownPreview
+                    ? Icons.visibility_off_outlined : Icons.preview_outlined),
+                label: Text(_showMarkdownPreview ? '隐藏预览' : '预览 Markdown'),
+              ),
+              if (_showMarkdownPreview)
+                Card(child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: MarkdownBody(
+                    data: _body.text,
+                    selectable: true,
+                    imageBuilder: (uri, title, alt) => Text('[图片：${alt ?? uri.toString()}，未自动加载]'),
+                    onTapLink: (label, href, title) {},
+                  ),
+                )),
+            ],
           ],
           const SizedBox(height: 14),
           TextField(

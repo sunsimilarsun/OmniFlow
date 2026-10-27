@@ -22,13 +22,15 @@ internal data class ContentDraft(
     val coverage: BodyCoverage,
     val originUrl: String? = null,
     val sourceLabel: String = "",
-    val tags: List<String> = emptyList()
+    val tags: List<String> = emptyList(),
+    val bodyFormat: String = "plain"
 )
 internal data class ValidatedContent(
     val kind: ContentKind, val title: String, val body: String,
     val bodyState: BodyState, val coverage: BodyCoverage,
     val originUrl: String?, val canonicalOriginUrl: String?, val sourceLabel: String,
-    val tags: List<ContentTagName>, val bodyHash: String
+    val tags: List<ContentTagName>, val bodyHash: String,
+    val bodyFormat: String
 )
 internal data class ContentRecord(
     val itemId: String, val revision: Long, val createdAt: Long, val updatedAt: Long,
@@ -112,6 +114,9 @@ internal object ContentContract {
     }
 
     fun validate(draft: ContentDraft): ValidatedContent {
+        if (draft.bodyFormat !in setOf("plain", "markdown") ||
+            (draft.bodyFormat == "markdown" && draft.kind != ContentKind.NOTE))
+            reject("UNSUPPORTED_BODY_FORMAT")
         val title = text(draft.title, 300, "TITLE_TOO_LARGE").trim()
         if (title.isEmpty()) reject("EMPTY_TITLE")
         if (draft.body.length > MAX_BODY_BYTES) reject("BODY_TOO_LARGE")
@@ -136,7 +141,8 @@ internal object ContentContract {
         if (draft.tags.size > MAX_TAGS) reject("TOO_MANY_TAGS")
         val tags = draft.tags.map(::tag).distinctBy { it.normalized }
         return ValidatedContent(draft.kind, title, draft.body, draft.bodyState, draft.coverage,
-            original, canonical, label, Collections.unmodifiableList(tags), sha256(draft.body))
+            original, canonical, label, Collections.unmodifiableList(tags), sha256(draft.body),
+            draft.bodyFormat)
     }
 
     fun create(itemId: String, draft: ContentDraft, now: Long): ContentRecord {

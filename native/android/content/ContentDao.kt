@@ -57,15 +57,15 @@ internal interface ContentDao {
 
     @Query("""
         UPDATE content_item SET kind = :kind, title = :title, body = :body,
-        body_state = :bodyState, body_coverage = :coverage,
+        body_format = :bodyFormat, body_state = :bodyState, body_coverage = :coverage,
         origin_url = :originUrl, source_label = :label, body_hash = :bodyHash,
         updated_at = :now, revision = :nextRevision
         WHERE item_id = :itemId AND revision = :expectedRevision AND deleted_at IS NULL
     """)
     fun replaceContent(
         itemId: String, expectedRevision: Long, nextRevision: Long,
-        kind: String, title: String, body: String, bodyState: String,
-        coverage: String, originUrl: String?, label: String, bodyHash: String, now: Long
+        kind: String, title: String, body: String, bodyFormat: String,
+        bodyState: String, coverage: String, originUrl: String?, label: String, bodyHash: String, now: Long
     ): Int
 
     @Query("""

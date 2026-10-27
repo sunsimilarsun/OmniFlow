@@ -11,6 +11,7 @@ import '../excerpts/excerpts_page.dart';
 import '../security/ai_credential_adapter.dart';
 import 'content_client.dart';
 import 'content_editor_page.dart';
+import 'markdown_preview_page.dart';
 import 'content_write.dart';
 
 /// The library is created only by an explicit workspace navigation.
@@ -785,6 +786,16 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
                             style: Theme.of(context).textTheme.bodySmall),
                       const Divider(height: 30),
                     ],
+                    if (entry.kind == 'note' && entry.bodyFormat == 'markdown')
+                      Align(alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          icon: const Icon(Icons.preview_outlined),
+                          label: const Text('预览 Markdown'),
+                          onPressed: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute(builder: (_) =>
+                              MarkdownPreviewPage(title: entry.title, source: entry.body)),
+                          ),
+                        )),
                     if (entry.bodyState == 'link_only')
                       const Text('仅保存了链接，没有离线正文。')
                     else if (entry.bodyState == 'unavailable')
