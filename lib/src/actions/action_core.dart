@@ -264,8 +264,19 @@ class ActionRegistry {
         if (matches.length != 1) {
           throw const ActionInputException('来源名称有歧义，请选择规则 ID', field: 'sourceName');
         }
-        result.addAll({'sourceId': matches.single.id, 'query': query});
-        preview = '使用 ${matches.single.name} 搜索：$query';
+        final source = matches.single;
+        result.addAll({
+          'sourceId': source.id,
+          'query': query,
+          'sourceName': source.name,
+          'sourceAlias': source.alias,
+          'sourceUrlTemplate': source.urlTemplate,
+          'sourceMode': source.mode.name,
+          'sourceActionType': source.actionType.name,
+          'sourcePackageName': source.packageName ?? '',
+          'sourceTargetClass': source.targetClass ?? '',
+        });
+        preview = '使用 ${source.name} 搜索：$query';
       case ActionIds.alarm:
         final hour = _int(draft, 'hour', 0, 23), minute = _int(draft, 'minute', 0, 59);
         if (hour < now.hour || (hour == now.hour && minute <= now.minute)) {
