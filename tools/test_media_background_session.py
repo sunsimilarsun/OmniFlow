@@ -112,7 +112,9 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         self.assertIn("player.clearMediaItems()", owner)
         self.assertIn("ACTION_STOP_SESSION", service)
         self.assertIn("owner.stopSelection()", service)
-        self.assertIn('"停止播放会话" to {owner.stopSession(); finish()}', activity)
+        self.assertIn('"停止播放会话" to {stopPlaybackSession()}', activity)
+        self.assertIn("code == SessionResult.RESULT_SUCCESS", activity)
+        self.assertIn("停止播放未完成；当前会话保持原状态", activity)
         stop = service[service.index("private fun stopPlaybackSession"):]
         stop = stop[:stop.index("private fun configureSleep")]
         for forbidden in (
