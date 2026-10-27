@@ -49,4 +49,20 @@ class OpenNoteCatalogPolicyTest {
         assertEquals(emptyList<String>(),
             OpenNoteCatalogPolicy.page(listOf("readme.md"), null, 10).ids)
     }
+    @Test fun primaryModeListsOnlyFileFirstNotesAndRejectsCorruptMarkers() {
+        val names = listOf(
+            "note-$id1-primary-g1-$hash.json",
+            "note-$id2-primary-g1-$hash.json",
+            "note-$id1-commit-g1-$hash.json",
+            "note-$id3-v1-$hash.md"
+        )
+        val page = OpenNoteCatalogPolicy.page(names, null, 10, primary = true)
+        assertEquals(listOf(id1, id2), page.ids)
+        assertEquals(2, page.total)
+        assertThrows(IllegalArgumentException::class.java) {
+            OpenNoteCatalogPolicy.page(names +
+                "note-$id3-primary-malformed.json", null, 10, primary = true)
+        }
+    }
+
 }
