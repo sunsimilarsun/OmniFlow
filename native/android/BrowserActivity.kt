@@ -1474,15 +1474,19 @@ class BrowserActivity : Activity() {
                             AlertDialog.Builder(this)
                                 .setTitle("确认回退脚本？")
                                 .setMessage(
-                                    "当前版本：「" + script.name.take(50) + "」v" +
-                                        script.version + "\n匹配：" +
-                                        script.matches.joinToString("，").take(360) +
+                                    "当前：「" + script.name.take(50) + "」v" + script.version +
+                                        "\n匹配：" + script.matches.joinToString("，").take(200) +
+                                        "\n排除：" + script.excludes.joinToString("，").take(160) +
+                                        "\n运行：" + script.runAt +
                                         "\n\n回退至：「" + previous.name.take(50) + "」v" +
-                                        previous.version + "\n匹配：" +
-                                        previous.matches.joinToString("，").take(360) +
-                                        "\n\n将恢复代码、匹配/排除范围和运行时机；" +
-                                        "保持当前启停开关，重新加载当前网页。" +
-                                        "仅保留一份上一有效版本，可再次切回。"
+                                        previous.version +
+                                        "\n匹配：" + previous.matches.joinToString("，").take(200) +
+                                        "\n排除：" + previous.excludes.joinToString("，").take(160) +
+                                        "\n运行：" + previous.runAt +
+                                        "\n源码：" + if (script.source == previous.source)
+                                            "与当前相同" else "将恢复上次源码" +
+                                        "\n\n保持当前启停开关，并重新加载当前网页。" +
+                                        "回退版本经静态校验，但不保证实站运行成功；可再次切回。"
                                 )
                                 .setNegativeButton("取消", null)
                                 .setPositiveButton("确认回退") { _, _ ->
