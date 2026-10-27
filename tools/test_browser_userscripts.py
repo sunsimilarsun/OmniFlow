@@ -108,6 +108,32 @@ class UserScriptHostChecks(unittest.TestCase):
             self.assertIn(token, activity)
         self.assertNotIn("FileOutputStream(", activity)
 
+    def test_gm_grants_are_bounded_and_reuse_the_existing_execution_paths(self):
+        rules = self.text("BrowserContentScripts.kt")
+        self.assertIn('setOf("GM_addStyle", "GM_info")', rules)
+        self.assertIn('grant !in supportedGrants', rules)
+        self.assertIn('if ("none" in grants && grants.any { it != "none" })', rules)
+        self.assertIn('val grantedApi = buildString', rules)
+        self.assertIn('function GM_addStyle(css)', rules)
+        self.assertIn('var GM_info = Object.freeze(', rules)
+        self.assertIn('$grantedApi', rules)
+        self.assertIn('error:unsupported @grant or metadata', rules)
+        self.assertIn('metadata.grants.distinct().filter { it != "none" }', rules)
+        self.assertIn('if (url?.startsWith("https://", ignoreCase = true) != true)', rules)
+        self.assertIn("if (!/^https:", rules)
+        self.assertNotIn("window.GM_addStyle =", rules)
+        self.assertNotIn("window.GM_info =", rules)
+
+        browser = self.text("BrowserActivity.kt")
+        self.assertIn("BrowserUserScriptInjection.wrap(script, paused)", browser)
+        self.assertIn("BrowserUserScriptInjection.wrap(script, paused, loadedUrl)", browser)
+        self.assertIn("GM_addStyle / GM_info 仅作用于当前网页", browser)
+        cases = self.text("test/BrowserAbpRulesTest.kt")
+        for test in ("gmGrantSubsetIsExplicitAndFailClosed",
+                     "gmApisAreLexicalAndOnlyInjectedOnGrant",
+                     "exportingPreservesExplicitGmGrants"):
+            self.assertIn(test, cases)
+
     def test_kotlin_semantics_tests_are_compiled_via_existing_source(self):
         cases = self.text("test/BrowserAbpRulesTest.kt")
         self.assertIn("class BrowserUserScriptsTest", cases)

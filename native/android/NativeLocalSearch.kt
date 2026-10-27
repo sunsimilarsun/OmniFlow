@@ -2,11 +2,16 @@ package dev.omniflow.omniflow
 
 import android.Manifest
 import android.app.Activity
+import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.LauncherApps
 import android.os.Build
+import android.os.Process
+import android.icu.text.Transliterator
+import java.util.Collections
 import android.os.CancellationSignal
 import android.os.SystemClock
 import android.provider.CalendarContract
@@ -25,13 +30,16 @@ internal object NativeLocalSearch {
         val title: String,
         val subtitle: String,
         val packageName: String? = null,
+        val componentName: String? = null,
         val id: Long? = null
     )
 
     data class Result(
         val items: List<Item>,
         val contactsGranted: Boolean,
-        val calendarGranted: Boolean
+        val calendarGranted: Boolean,
+        val appsDiscovered: Int = 0,
+        val appsEnabled: Boolean = true
     )
 
     /** Do not scan contacts, calendars or launcher apps for long text and URLs. */
@@ -46,14 +54,38 @@ internal object NativeLocalSearch {
         return true
     }
 
-    private data class LauncherSnapshot(
-        val loadedAtMs: Long, val items: Map<String, String>
+    private data class LauncherEntry(
+        val packageName: String, val label: String, val componentName: String?,
+        val reading: String?
     )
+    private data class LauncherSnapshot(val loadedAtMs: Long, val items: List<LauncherEntry>)
     private const val LAUNCHER_TTL_MS = 60000L
     @Volatile private var launcherSnapshot: LauncherSnapshot? = null
 
-    /** Only package names and app labels are cached; never contacts/calendar data. */
-    private fun launcherApps(context: Context): Map<String, String> {
+    // ICU transliteration was exposed by Android API 29. Some ROMs omit the
+    // Han-Latin ID; in that case native Han and package searches still work.
+    // Creating the transformer and computing app readings never happens on the first Router frame.
+    private val pinyin by lazy {
+        if (Build.VERSION.SDK_INT < 29) null
+        else runCatching {
+            val ids = Collections.list(Transliterator.getAvailableIDs())
+            if ("Han-Latin" in ids && "Latin-ASCII" in ids)
+                Transliterator.getInstance("Han-Latin; Latin-ASCII")
+            else null
+        }.getOrNull()
+    }
+
+    private fun reading(label: String): String? {
+        if (!label.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN })
+            return null
+        val transformer = pinyin ?: return null
+        return runCatching {
+            synchronized(transformer) { transformer.transliterate(label) }
+        }.getOrNull()
+    }
+
+    /** App discovery is on demand, capped by a 60s snapshot, and never needs QUERY_ALL_PACKAGES. */
+    private fun launcherApps(context: Context): List<LauncherEntry> {
         val now = SystemClock.elapsedRealtime()
         launcherSnapshot?.takeIf { now >= it.loadedAtMs && now - it.loadedAtMs < LAUNCHER_TTL_MS }
             ?.let { return it.items }
@@ -63,21 +95,42 @@ internal object NativeLocalSearch {
             }?.let { return@synchronized it.items }
             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             val pm = context.packageManager
-            val matches = if (Build.VERSION.SDK_INT >= 33) {
-                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
-            } else {
-                @Suppress("DEPRECATION")
-                pm.queryIntentActivities(intent, 0)
-            }
-            val apps = linkedMapOf<String, String>()
+            val matches = runCatching {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.queryIntentActivities(intent, 0)
+                }
+            }.getOrDefault(emptyList())
+            val entries = linkedMapOf<String, LauncherEntry>()
             for (entry in matches) {
-                val pkg = entry.activityInfo?.packageName ?: continue
+                val info = entry.activityInfo ?: continue
+                val pkg = info.packageName
                 if (pkg == context.packageName) continue
                 val label = entry.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
-                apps.putIfAbsent(pkg, label)
+                entries.putIfAbsent(pkg, LauncherEntry(pkg, label,
+                    ComponentName(pkg, info.name).flattenToString(), reading(label)))
             }
-            launcherSnapshot = LauncherSnapshot(SystemClock.elapsedRealtime(), apps)
-            apps
+            // Some devices filter PackageManager launch queries even with the
+            // scoped manifest declaration. LauncherApps is a same-profile,
+            // system-supported secondary discovery path, not a package scan.
+            if (entries.isEmpty()) {
+                val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+                val fallback = runCatching {
+                    launcher?.getActivityList(null, Process.myUserHandle()).orEmpty()
+                }.getOrDefault(emptyList())
+                for (entry in fallback) {
+                    val pkg = entry.componentName.packageName
+                    if (pkg == context.packageName) continue
+                    val label = entry.label?.toString()?.takeIf { it.isNotBlank() } ?: pkg
+                    entries.putIfAbsent(pkg, LauncherEntry(pkg, label,
+                        entry.componentName.flattenToString(), reading(label)))
+                }
+            }
+            entries.values.toList().also {
+                launcherSnapshot = LauncherSnapshot(SystemClock.elapsedRealtime(), it)
+            }
         }
     }
 
@@ -90,18 +143,23 @@ internal object NativeLocalSearch {
         val term = text.trim().take(120)
         val contactsGranted = granted(context, Manifest.permission.READ_CONTACTS)
         val calendarGranted = granted(context, Manifest.permission.READ_CALENDAR)
-        if (!shouldSearchLocal(term)) return Result(emptyList(), contactsGranted, calendarGranted)
+        if (!shouldSearchLocal(term)) return Result(emptyList(), contactsGranted, calendarGranted, appsEnabled = scopes.apps)
 
         cancellation?.throwIfCanceled()
         val result = ArrayList<Item>(28)
-        val apps = if (scopes.apps) launcherApps(context) else emptyMap()
+        val apps = if (scopes.apps) launcherApps(context) else emptyList()
         cancellation?.throwIfCanceled()
-        val search = term.lowercase()
-        for ((pkg, label) in apps.entries
-            .filter { it.value.lowercase().contains(search) || it.key.lowercase().contains(search) }
-            .sortedBy { it.value.lowercase() }
-            .take(12)) {
-            result.add(Item("app", label, "应用", packageName = pkg))
+        val queryReading = reading(term)
+        val ranked = apps.mapNotNull { app ->
+            val rank = NativeAppNameMatcher.rank(term, app.label, app.packageName,
+                app.reading, queryReading) ?: return@mapNotNull null
+            rank to app
+        }.sortedWith(compareBy<Pair<Int, LauncherEntry>>(
+            { it.first }, { it.second.label.lowercase() }, { it.second.packageName }
+        )).take(12)
+        for ((_, app) in ranked) {
+            result.add(Item("app", app.label, "应用", packageName = app.packageName,
+                componentName = app.componentName))
         }
 
         // One-character LIKE searches are expensive and rarely actionable.
@@ -159,7 +217,8 @@ internal object NativeLocalSearch {
         }
 
         cancellation?.throwIfCanceled()
-        return Result(result, contactsGranted, calendarGranted)
+        return Result(result, contactsGranted, calendarGranted,
+            appsDiscovered = apps.size, appsEnabled = scopes.apps)
     }
 
     fun open(activity: Activity, item: Item) {
@@ -167,8 +226,16 @@ internal object NativeLocalSearch {
             "app" -> {
                 val pkg = item.packageName?.takeIf { it.isNotBlank() }
                     ?: throw IllegalArgumentException("应用缺少包名")
-                activity.packageManager.getLaunchIntentForPackage(pkg)
-                    ?: throw IllegalArgumentException("应用未安装或没有可用启动入口")
+                activity.packageManager.getLaunchIntentForPackage(pkg) ?: run {
+                    val component = item.componentName?.let(ComponentName::unflattenFromString)
+                        ?.takeIf { it.packageName == pkg }
+                        ?: throw IllegalArgumentException("应用未安装或没有可用启动入口")
+                    val launcher = activity.getSystemService(Context.LAUNCHER_APPS_SERVICE)
+                        as? LauncherApps
+                        ?: throw IllegalArgumentException("系统无法打开此应用")
+                    launcher.startMainActivity(component, Process.myUserHandle(), null, null)
+                    return
+                }
             }
             "contact" -> {
                 require(granted(activity, Manifest.permission.READ_CONTACTS)) {

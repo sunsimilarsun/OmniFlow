@@ -10,6 +10,27 @@ class NativeLocalSearchInputTest {
         assertTrue(NativeLocalSearch.shouldSearchLocal("Calendar event"))
     }
 
+    @Test fun hanziAndPinyinAppNames() {
+        assertEquals(0, NativeAppNameMatcher.rank("微信", "微信", "com.tencent.mm", "wei xin"))
+        assertEquals(1, NativeAppNameMatcher.rank("微", "微信", "com.tencent.mm", "wei xin"))
+        assertEquals(4, NativeAppNameMatcher.rank("weixin", "微信", "com.tencent.mm", "wei xin"))
+        assertEquals(4, NativeAppNameMatcher.rank("WEI XIN", "微信", "com.tencent.mm", "wei xin"))
+        assertEquals(6, NativeAppNameMatcher.rank("wx", "微信", "com.tencent.mm", "wei xin"))
+        assertEquals(6, NativeAppNameMatcher.rank("jd", "京东", "com.jingdong.app.mall", "jing dong"))
+        assertEquals(4, NativeAppNameMatcher.rank("wei信", "微信", "com.tencent.mm",
+            "wei xin", "wei xin"))
+        assertEquals(0, NativeAppNameMatcher.rank("ｑｑ", "QQ", "com.tencent.mobileqq"))
+        assertEquals(3, NativeAppNameMatcher.rank("com.tencent.mm", "微信", "com.tencent.mm"))
+        assertNull(NativeAppNameMatcher.rank("未知", "微信", "com.tencent.mm", "wei xin"))
+    }
+
+    @Test fun appQuerySafetyAndScopeDefaults() {
+        assertTrue(SearchScopes().apps)
+        assertTrue(NativeLocalSearch.shouldSearchLocal("微信"))
+        assertTrue(NativeLocalSearch.shouldSearchLocal("weixin"))
+        assertTrue(NativeLocalSearch.shouldSearchLocal("wx"))
+    }
+
     @Test fun remoteInputsSkipLocalProviders() {
         assertFalse(NativeLocalSearch.shouldSearchLocal("https://example.com/video"))
         assertFalse(NativeLocalSearch.shouldSearchLocal("http://example.org"))

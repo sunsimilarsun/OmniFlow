@@ -43,7 +43,10 @@ class InfoHubData {
   }
 
   void validate() {
-    if (sources.length > 36 || cards.length > 12) {
+    if (sources.length > 36 || cards.length > 24 ||
+        cards.where((c) => c.kind == InfoCardView.legacy).length >
+            InfoCardRepository.maxCards ||
+        cards.where((c) => c.kind != InfoCardView.legacy).length > 12) {
       throw const FormatException('信息中心容量超出限制');
     }
     final byId = <String, InfoSource>{};
@@ -93,19 +96,18 @@ class InfoHubRepository {
     final current = InfoHubData.fromJson(parsed);
     if (current.legacyFingerprint == fingerprint) return current;
     final legacy = _migrateLegacy(legacyCards, fingerprint);
-    // Legacy cards retain their original v1 order at the front; custom API
-    // cards keep their own relative order after them. This matches saveCustom
-    // and prevents a legacy edit/import from silently flipping the two groups.
+    // Regenerate v1 projections from the real legacy store, but retain the
+    // user's mixed card order by stable ID. New cards append at the end.
     final combined = InfoHubData(
       legacyFingerprint: fingerprint,
       sources: [
         ...legacy.sources,
         ...current.sources.where((s) => s.type != InfoSourceType.legacy),
       ],
-      cards: [
+      cards: _retainOrder(current.cards, [
         ...legacy.cards,
         ...current.cards.where((c) => c.kind != InfoCardView.legacy),
-      ],
+      ]),
     )..validate();
     await save(combined);
     return combined;
@@ -165,12 +167,56 @@ class InfoHubRepository {
         ...latest.sources.where((s) => s.type == InfoSourceType.legacy),
         ...sources.where((s) => s.type == InfoSourceType.httpJson),
       ],
-      cards: [
+      cards: _retainOrder(latest.cards, [
         ...latest.cards.where((c) => c.kind == InfoCardView.legacy),
         ...cards.where((c) => c.kind != InfoCardView.legacy),
-      ],
+      ]),
     );
     await save(document);
+  }
+
+  /// The order in InfoHubData.cards is the only ordering authority; no
+  /// duplicate per-type order keys are stored in the old v1 configuration.
+  /// Re-read before writing so stale UI lists cannot drop added/deleted cards.
+  Future<void> reorderCards(List<String> orderedIds) async {
+    final latest = await load();
+    final byId = {for (final card in latest.cards) card.id: card};
+    if (orderedIds.length != byId.length ||
+        orderedIds.toSet().length != byId.length ||
+        orderedIds.any((id) => !byId.containsKey(id))) {
+      throw const FormatException('卡片列表已发生变化，请重新加载后排序');
+    }
+    await save(InfoHubData(
+      legacyFingerprint: latest.legacyFingerprint,
+      sources: latest.sources,
+      cards: [for (final id in orderedIds) byId[id]!],
+    ));
+  }
+
+  /// Stable v1 projection identity for nonempty IDs. Historic empty IDs use
+  /// their existing index-based fallback, matching the original migration.
+  static String legacyCardId(String rawId, int index) =>
+      'legacy-card-' + _idHash(
+        rawId.isEmpty ? 'index-' + index.toString() : rawId,
+      );
+
+  static List<InfoCardLink> _retainOrder(
+    List<InfoCardLink> previous, List<InfoCardLink> active,
+  ) {
+    final remaining = <String, InfoCardLink>{};
+    for (final card in active) {
+      if (remaining.containsKey(card.id)) {
+        throw const FormatException('卡片 ID 重复');
+      }
+      remaining[card.id] = card;
+    }
+    final ordered = <InfoCardLink>[];
+    for (final old in previous) {
+      final current = remaining.remove(old.id);
+      if (current != null) ordered.add(current);
+    }
+    ordered.addAll(remaining.values);
+    return ordered;
   }
 
   static String _legacyHash(List<InfoCardConfig> cards) {

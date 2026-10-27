@@ -44,6 +44,29 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         self.assertIn("PlaybackSessionOwner(applicationContext", service)
         self.assertIn("PlaybackSessionClient", activity)
 
+    def test_checked_timepoint_seek_is_atomic_and_selection_generation_is_stable(self):
+        service = native("MediaPlaybackService")
+        host = native("MainActivity")
+        bridge = read("lib/src/media/media_session_bridge.dart")
+        policy = native("PlaybackUiState")
+        self.assertIn("internal object MediaSeekPolicy", policy)
+        self.assertIn("expectedGeneration != generation", policy)
+        self.assertIn("!PlaybackMath.canSeek(durationMs, seekable)", policy)
+        self.assertIn("ACTION_SEEK_TO_MATCHED -> seekToMatched(args)", service)
+        self.assertIn("controller.sendCustomCommand(", service)
+        self.assertIn("owner.player.currentMediaItem?.mediaId != selected.id", service)
+        self.assertIn("generation = selectionGeneration", service)
+        self.assertIn("selectionGeneration += 1 // Every explicit reselect", service)
+        self.assertIn("selectionGeneration += 1 // Advance epoch before owner", service)
+        self.assertNotIn("generation += 1\\n        state = State", service)
+        self.assertIn('"seek_to_checked" ->', host)
+        self.assertIn("client.seekToMatched(expectedSession, expectedRef, expectedGeneration, position)", host)
+        self.assertIn("Future<void> seekToSnapshot(MediaSessionSnapshot expected, int positionMs)", bridge)
+        self.assertIn("'action': 'seek_to_checked'", bridge)
+        for name in ("'sessionId'", "'mediaRef'", "'generation'", "'positionMs'"):
+            self.assertIn(name, bridge)
+        self.assertNotIn("'url'", bridge)
+
     def test_service_owns_media_session_and_private_commands(self):
         service = native("MediaPlaybackService")
         for token in (
