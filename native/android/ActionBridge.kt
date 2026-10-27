@@ -93,8 +93,9 @@ internal class ActionBridge(
                 val signature = args?.get("signature") as? String
                 val id = args?.get("actionId") as? String
                 val values = args?.get("arguments") as? Map<*, *>
-                if (planId == null || !ActionRequestPolicy.validPlan(planId, revision) ||
-                    signature.isNullOrEmpty() || signature.length > 80000 ||
+                if (planId == null || revision == null ||
+                    !ActionRequestPolicy.validPlan(planId, revision) ||
+                    signature == null || signature.isEmpty() || signature.length > 80000 ||
                     !ActionRequestPolicy.allowedNativeAction(id) ||
                     values == null || values.keys.any { it !is String }) {
                     result.error("INVALID_INPUT", "动作信封不合法", null)
