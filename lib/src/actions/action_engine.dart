@@ -239,6 +239,16 @@ class ActionCoordinator extends ChangeNotifier {
   Future<List<AndroidAppInfo>> listApps() => executor.platform.listApps();
   Future<List<RouteRule>> listRules() => rules.load();
 
+  /// Invalidates any previously shown preview or approval, including
+  /// model/network results still awaiting resolution.
+  void invalidatePlan() {
+    if (_busy || _disposed) return;
+    ++_revision;
+    plan = null;
+    outcome = null;
+    _notify();
+  }
+
   Future<void> proposeText(String text) =>
       propose(parser.parse(text, clock: clock));
 
