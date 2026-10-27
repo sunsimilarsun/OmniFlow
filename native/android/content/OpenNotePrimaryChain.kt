@@ -27,7 +27,7 @@ internal object OpenNotePrimaryChain {
     data class Head(val record: Record, val sha256: String, val name: String)
 
     fun markdownName(id: String, revision: Long, digest: String): String {
-        require(uuid.matches(id) && revision in 1..MAX_REVISIONS.toLong() && sha.matches(digest)) {
+        require(uuid.matches(id) && revision in 1L..MAX_REVISIONS.toLong() && sha.matches(digest)) {
             "INVALID_FILE_ID"
         }
         return "note-$id-v$revision-${digest.take(12)}.md"
@@ -39,7 +39,7 @@ internal object OpenNotePrimaryChain {
         name.startsWith("note-$id-primary-")
 
     private fun validate(r: Record) {
-        require(uuid.matches(r.id) && r.generation in 1..MAX_REVISIONS.toLong() &&
+        require(uuid.matches(r.id) && r.generation in 1L..MAX_REVISIONS.toLong() &&
             r.noteRevision == r.generation &&
             sha.matches(r.markdownSha256) && sha.matches(r.bodySha256) &&
             markdownName(r.id, r.noteRevision, r.markdownSha256) == r.markdownName &&
@@ -105,7 +105,7 @@ internal object OpenNotePrimaryChain {
             "INVALID_PRIMARY_ID"
         }
         val generation = (parent?.record?.generation ?: 0L) + 1L
-        require(generation in 1..MAX_REVISIONS.toLong()) { "PRIMARY_HISTORY_LIMIT" }
+        require(generation in 1L..MAX_REVISIONS.toLong()) { "PRIMARY_HISTORY_LIMIT" }
         val name = markdownName(id, generation, markdownHash)
         val entry = Record(id, generation, generation, name, markdownHash, bodyHash, parent?.sha256)
         validate(entry)
