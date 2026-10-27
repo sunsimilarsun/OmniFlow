@@ -378,6 +378,71 @@ internal class DocumentsWorkspace(private val context: Context) {
     }
 
     /**
+     * Finish a crash-interrupted mapping only after independently checking that
+     * the user's current Room source matches the persisted source fingerprint.
+     * This writes the mapping receipt, never edits SAF bytes or Room content.
+     */
+    @Synchronized fun recoverStagedNoteMigration(
+        itemId: String, currentRevision: Long, currentBodyHash: String
+    ): Map<String, Any?> {
+        val id = ContentContract.uuid(itemId)
+        val pending = migrationProjection("migration_pending:", id)
+            ?: return mapOf("state" to "not_pending", "itemId" to id)
+        val verdict = try {
+            OpenNoteMigrationPolicy.source(
+                pending.optLong("revision"),
+                pending.optString("sourceBodyHash").takeIf { it.isNotBlank() },
+                currentRevision, currentBodyHash)
+        } catch (_: IllegalArgumentException) {
+            throw DocumentsFailure("INVALID_INPUT")
+        }
+        if (verdict != OpenNoteMigrationPolicy.SourceCheck.CURRENT) {
+            throw DocumentsFailure("MIGRATION_SOURCE_STALE")
+        }
+        val scope = access(true)
+        migrationScope(pending, scope)
+        val previous = migrationProjection("migration:", id)
+        if (previous != null) {
+            migrationScope(previous, scope)
+            val decision = try {
+                OpenNoteMigrationPolicy.decide(previous.optLong("revision"),
+                    previous.optString("sha256"), pending.optLong("revision"),
+                    pending.optString("sha256"))
+            } catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_PROJECTION") }
+            if (decision in setOf(OpenNoteMigrationPolicy.Decision.STALE_REVISION,
+                OpenNoteMigrationPolicy.Decision.REVISION_CONFLICT) &&
+                !(decision == OpenNoteMigrationPolicy.Decision.REVISION_CONFLICT &&
+                    previous.optString("schema", "note.v1") == "note.v1" &&
+                    pending.optString("schema", "note.v1") == "note.v2" &&
+                    previous.optLong("revision") == pending.optLong("revision"))) {
+                throw DocumentsFailure("MIGRATION_BASE_CONFLICT")
+            }
+            val oldFile = children(scope.tree, scope.notes.id).singleOrNull {
+                it.id == previous.optString("documentId") &&
+                    it.name == previous.optString("name")
+            } ?: throw DocumentsFailure("MIGRATION_BASE_MISSING")
+            if (sha(read(scope.tree, oldFile.id)) != previous.optString("sha256")) {
+                throw DocumentsFailure("MIGRATION_BASE_CONFLICT")
+            }
+        }
+        val name = pending.optString("name")
+        val file = child(scope.tree, scope.notes.id, name)
+            ?: return mapOf("state" to "pending_missing", "itemId" to id)
+        if (sha(read(scope.tree, file.id)) != pending.optString("sha256")) {
+            throw DocumentsFailure("MIGRATION_PENDING_CONFLICT")
+        }
+        val committed = JSONObject(pending.toString())
+            .put("documentId", file.id).put("state", "candidate_only")
+        if (!prefs.edit().putString("migration:$id", committed.toString())
+                .remove("migration_pending:$id").commit()) {
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        }
+        return mapOf("state" to "candidate_only", "itemId" to id,
+            "name" to name, "revision" to pending.optLong("revision"),
+            "recovered" to true, "schema" to pending.optString("schema", "note.v1"))
+    }
+
+    /**
      * List recognizable candidate filenames without assuming they are trusted.
      * Older untracked files may be orphaned after a crash. No bytes or Room
      * records are modified or imported by this method.
