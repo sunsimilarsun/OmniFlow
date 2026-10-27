@@ -806,6 +806,30 @@ internal class DocumentsWorkspace(private val context: Context) {
         val scope = access(true)
         val directory = children(scope.tree, scope.notes.id)
         val (head, note) = primarySnapshot(scope, id, directory)
+        val desiredTags = validated.tags.map { it.display }
+        // Repeating the exact request after an uncertain commit is safe: the
+        // new head must directly reference the caller's old full commit SHA.
+        if (head.record.noteRevision == expectedRevision + 1 &&
+            head.record.parentSha256 == expectedCommitSha256 &&
+            note.metadata["updatedAt"] == updatedAt &&
+            note.title == validated.title && note.body == validated.body &&
+            (note.metadata["tags"] as? List<*>) == desiredTags &&
+            (archived == null ||
+                (note.metadata["archivedAt"] != null) == archived)) {
+            val pendingKey = "primary_note_pending:$id"
+            val pending = prefs.getString(pendingKey, null)
+            if (pending != null && pending != OpenNotePrimaryChain.encode(head.record)) {
+                throw DocumentsFailure("PRIMARY_PENDING_CONFLICT")
+            }
+            if (!prefs.edit().putString("primary_note:$id", head.sha256)
+                    .remove(pendingKey).commit()) {
+                throw DocumentsFailure("STATE_NOT_SAVED")
+            }
+            return@synchronized mapOf<String, Any?>(
+                "state" to "file_primary", "authority" to "file",
+                "itemId" to id, "revision" to head.record.noteRevision,
+                "commitSha256" to head.sha256, "unchanged" to true)
+        }
         if (expectedRevision != head.record.noteRevision ||
             expectedCommitSha256 != head.sha256) {
             throw DocumentsFailure("PRIMARY_REVISION_CONFLICT")
@@ -813,7 +837,6 @@ internal class DocumentsWorkspace(private val context: Context) {
         val oldTime = note.metadata["updatedAt"] as? Long
             ?: throw DocumentsFailure("INVALID_PORTABLE_NOTE")
         if (updatedAt <= oldTime) throw DocumentsFailure("INVALID_UPDATED_TIME")
-        val desiredTags = validated.tags.map { it.display }
         val nowArchived = note.metadata["archivedAt"] != null
         val nextArchived = archived ?: nowArchived
         if (note.title == validated.title &&
