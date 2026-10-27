@@ -73,7 +73,7 @@ class OmniHomeActivity : Activity() {
     private var appsLoading = true
     private var appError = ""
     private val iconCache = LruCache<String, Drawable>(64)
-    private var summary = HomeSnapshotStore.Data("", 0L)
+    private var summary = HomeSnapshotStore.Data("", 0L, emptyList())
     private lateinit var root: LinearLayout
     private var scroll: ScrollView? = null
     private var renderedPageId: String? = null
