@@ -114,37 +114,84 @@ internal object BrowserUserScriptRules {
 
     data class Imported(
         val name: String,
+        val namespace: String,
         val version: String,
+        val description: String,
+        val author: String,
         val matches: List<String>,
         val excludes: List<String>,
         val runAt: String,
+        val grants: List<String>,
+        val noframes: Boolean,
+        val compatibilityIssues: List<String>,
         val source: String
     )
 
+    /**
+     * Parse only the metadata that OmniFlow can explain to the user. Metadata
+     * is descriptive, never a trust identity. Unsupported privileged features
+     * are reported explicitly and blocked by upsert/runtime checks.
+     */
     fun importSource(source: String): Imported {
         var inHeader = false
         var name = "新脚本"
+        var namespace = ""
         var version = "1.0"
+        var description = ""
+        var author = ""
         var runAt = "document-end"
+        var noframes = false
         val matches = mutableListOf<String>()
         val excludes = mutableListOf<String>()
+        val grants = mutableListOf<String>()
+        val issues = linkedSetOf<String>()
         for (line in source.lineSequence().take(150)) {
             val value = line.trim()
             if (value == "// ==UserScript==") { inHeader = true; continue }
             if (value == "// ==/UserScript==") break
             if (!inHeader) continue
-            val meta = Regex("""^//\s*@([\w-]+)\s+(.+)$""").matchEntire(value) ?: continue
-            val argument = meta.groupValues[2].trim()
-            when (meta.groupValues[1]) {
+            val meta = Regex("""^//\s*@([\w-]+)(?:\s+(.*))?$""").matchEntire(value) ?: continue
+            val key = meta.groupValues[1]
+            val argument = meta.groupValues.getOrElse(2) { "" }.trim()
+            when (key) {
                 "name" -> name = argument.take(80)
+                "namespace" -> namespace = argument.take(160)
                 "version" -> version = argument.take(32)
+                "description" -> description = argument.take(240)
+                "author" -> author = argument.take(120)
                 "match" -> matches.add(argument)
                 "exclude" -> excludes.add(argument)
                 "run-at" -> runAt = argument
+                "noframes" -> noframes = true
+                "grant" -> {
+                    grants.add(argument)
+                    if (!argument.equals("none", ignoreCase = true)) {
+                        issues.add("暂不支持 @grant " + argument.take(80))
+                    }
+                }
+                "include" -> issues.add("当前版本不支持 @include，请改用 @match")
+                "require" -> issues.add("暂不支持 @require 外部依赖")
+                "resource" -> issues.add("暂不支持 @resource 外部资源")
+                "connect" -> issues.add("暂不支持 @connect / 跨域 GM 请求")
             }
         }
-        return Imported(name, version, matches, excludes, runAt, source)
+        return Imported(
+            name = name,
+            namespace = namespace,
+            version = version,
+            description = description,
+            author = author,
+            matches = matches,
+            excludes = excludes,
+            runAt = runAt,
+            grants = grants,
+            noframes = noframes,
+            compatibilityIssues = issues.toList(),
+            source = source
+        )
     }
+
+    fun compatibilityIssues(source: String): List<String> = importSource(source).compatibilityIssues
 
     /** Always reject invalid patterns rather than widening them to all sites. */
     fun validate(entry: Entry): String? {
@@ -202,7 +249,7 @@ internal object BrowserUserScriptRules {
 
     fun applies(entry: Entry, url: String?, disabledHosts: Set<String>): Boolean {
         val host = hostOf(url) ?: return false
-        if (!entry.enabled || host in disabledHosts) return false
+        if (!entry.enabled || host in disabledHosts || compatibilityIssues(entry.source).isNotEmpty()) return false
         val candidate = url ?: return false
         return entry.matches.any { compile(it)?.matches(candidate) == true } &&
             entry.excludes.none { compile(it)?.matches(candidate) == true }
@@ -220,6 +267,140 @@ internal object BrowserUserScriptRules {
             for (scheme in schemes) result.add(scheme + "://" + host)
         }
         return result
+    }
+}
+
+
+/** Revision logic is pure so the same rules drive persistence and JUnit cases. */
+
+/**
+ * Export is a portable .user.js, not a second persisted format. Its metadata
+ * must describe the stored effective match/exclude/run-at settings, which may
+ * differ from the source header after an in-app edit.
+ */
+internal object BrowserUserScriptExport {
+    private fun oneLine(value: String): String =
+        value.replace('\r', ' ').replace('\n', ' ')
+            .filterNot { it.isISOControl() }.trim()
+
+    fun fileName(name: String): String {
+        val safe = oneLine(name).replace(Regex("""[^a-zA-Z0-9_\u4e00-\u9fff.-]"""), "_")
+            .trim('.', '_').take(64).ifBlank { "userscript" }
+        return safe + ".user.js"
+    }
+
+    fun source(entry: BrowserUserScriptRules.Entry): String {
+        // A legacy script with unsupported features may still be exported
+        // byte-for-byte for backup, but is not reclassified as compatible.
+        if (BrowserUserScriptRules.compatibilityIssues(entry.source).isNotEmpty())
+            return entry.source
+
+        val metadata = BrowserUserScriptRules.importSource(entry.source)
+        val lines = entry.source.replace("\r\n", "\n").replace('\r', '\n').lines()
+        val start = lines.indexOfFirst { it.trim() == "// ==UserScript==" }
+        val end = if (start >= 0) {
+            (start + 1 until minOf(lines.size, 150)).firstOrNull {
+                lines[it].trim() == "// ==/UserScript=="
+            } ?: -1
+        } else -1
+        val stripHeader = start in 0..19 && end > start && lines.take(start).all { it.isBlank() }
+        val body = if (stripHeader)
+            lines.drop(end + 1).joinToString("\n").trimStart('\n')
+        else entry.source
+
+        val header = buildList {
+            add("// ==UserScript==")
+            add("// @name " + oneLine(entry.name))
+            if (metadata.namespace.isNotBlank()) add("// @namespace " + oneLine(metadata.namespace))
+            add("// @version " + oneLine(entry.version))
+            if (metadata.author.isNotBlank()) add("// @author " + oneLine(metadata.author))
+            if (metadata.description.isNotBlank()) add("// @description " + oneLine(metadata.description))
+            entry.matches.forEach { add("// @match " + it) }
+            entry.excludes.forEach { add("// @exclude " + it) }
+            add("// @run-at " + entry.runAt)
+            if (metadata.noframes) add("// @noframes")
+            add("// @grant none")
+            add("// ==/UserScript==")
+        }.joinToString("\n")
+        return header + "\n" + body
+    }
+}
+
+internal object BrowserUserScriptRevisionPolicy {
+    fun sameContent(a: BrowserUserScriptRules.Entry, b: BrowserUserScriptRules.Entry): Boolean =
+        a.name == b.name && a.version == b.version &&
+            a.matches == b.matches && a.excludes == b.excludes &&
+            a.runAt == b.runAt && a.source == b.source
+
+    fun isRecoverable(entry: BrowserUserScriptRules.Entry): Boolean =
+        BrowserUserScriptRules.validate(entry) == null &&
+            BrowserUserScriptRules.compatibilityIssues(entry.source).isEmpty()
+
+    /** Never let an unsupported legacy script replace the last usable backup. */
+    fun beforeEdit(
+        existing: BrowserUserScriptRules.Entry,
+        previous: BrowserUserScriptRules.Entry?,
+        replacement: BrowserUserScriptRules.Entry
+    ): BrowserUserScriptRules.Entry? {
+        if (sameContent(existing, replacement)) return previous
+        return if (isRecoverable(existing)) existing.copy(enabled = false) else previous
+    }
+
+    fun restore(
+        current: BrowserUserScriptRules.Entry,
+        previous: BrowserUserScriptRules.Entry
+    ): BrowserUserScriptRules.Entry =
+        previous.copy(id = current.id, enabled = current.enabled)
+}
+
+internal object BrowserUserScriptRemotePolicy {
+    const val MAX_REDIRECTS = 3
+    const val CONNECT_TIMEOUT_MS = 10_000
+    const val READ_TIMEOUT_MS = 10_000
+
+    private val allowedMimeTypes = setOf(
+        "text/plain",
+        "text/javascript",
+        "application/javascript",
+        "application/x-javascript"
+    )
+
+    /** Remote installation is intentionally narrower than local .js import. */
+    fun installUrl(raw: String?): String? {
+        val safe = safeHttpsUrl(raw) ?: return null
+        return try {
+            val uri = java.net.URI(safe)
+            if (!uri.rawPath.lowercase(java.util.Locale.ROOT).endsWith(".user.js")) null else safe
+        } catch (_: Exception) { null }
+    }
+
+    fun redirectUrl(current: String, location: String?): String? {
+        if (location.isNullOrBlank()) return null
+        return try {
+            val resolved = java.net.URI(current).resolve(location.trim()).normalize().toASCIIString()
+            safeHttpsUrl(resolved)
+        } catch (_: Exception) { null }
+    }
+
+    fun safeHttpsUrl(raw: String?): String? = try {
+        val uri = java.net.URI(raw ?: "").normalize()
+        if (!uri.scheme.equals("https", ignoreCase = true) ||
+            uri.host.isNullOrBlank() || !uri.rawUserInfo.isNullOrEmpty() ||
+            uri.port !in setOf(-1, 443) || !uri.rawFragment.isNullOrEmpty()) null
+        else uri.toASCIIString()
+    } catch (_: Exception) { null }
+
+    fun acceptsContentType(value: String?): Boolean {
+        if (value.isNullOrBlank()) return false
+        val pieces = value.split(';')
+        val mime = pieces.first().trim().lowercase(java.util.Locale.ROOT)
+        if (mime !in allowedMimeTypes) return false
+        val charset = pieces.drop(1).firstOrNull {
+            it.substringBefore('=').trim().equals("charset", ignoreCase = true)
+        }?.substringAfter('=', "").trim()?.trim('"', '\'')
+        return charset.isNullOrBlank() ||
+            charset.equals("utf-8", ignoreCase = true) ||
+            charset.equals("utf8", ignoreCase = true)
     }
 }
 
@@ -282,12 +463,18 @@ internal object BrowserUserScriptInjection {
      * DOCUMENT_START_SCRIPT, install before loadUrl. Otherwise fall back to
      * onPageFinished. No JavascriptInterface is ever registered.
      */
+    fun supportsDocumentStart(): Boolean = try {
+        val features = Class.forName("androidx.webkit.WebViewFeature")
+        features.getMethod("isFeatureSupported", String::class.java)
+            .invoke(null, "DOCUMENT_START_SCRIPT") == true
+    } catch (_: ReflectiveOperationException) { false }
+      catch (_: IllegalArgumentException) { false }
+      catch (_: UnsupportedOperationException) { false }
+      catch (_: LinkageError) { false }
+
     fun installStart(webView: android.webkit.WebView, script: String, origins: Set<String>): Any? {
-        if (origins.isEmpty()) return null
+        if (origins.isEmpty() || !supportsDocumentStart()) return null
         return try {
-            val features = Class.forName("androidx.webkit.WebViewFeature")
-            if (features.getMethod("isFeatureSupported", String::class.java)
-                    .invoke(null, "DOCUMENT_START_SCRIPT") != true) return null
             val webkit = Class.forName("androidx.webkit.WebViewCompat")
             webkit.getMethod("addDocumentStartJavaScript", android.webkit.WebView::class.java,
                 String::class.java, Set::class.java)

@@ -51,3 +51,54 @@
 仍须 **Android 真机 WebView** 逐项验证：新建并启用、保存重启后生效、暂停与删除、两标签不同网站互不串台、前后导航与刷新、重定向及排除规则、脚本同步异常的提示、返回键、Adblock/正文抽取/嗅探/媒体下载回归；另需测试 document-start 特性在不同系统 WebView 版本的降级效果、跨进程恢复、单页应用的 History API 导航（v1 不对 SPA 无刷新路由重跑）、JS 异步异常（v1 无 JSBridge 无法可靠捕捉）。
 
 不应将静态/JVM 测试通过等同于真实站点兼容性通过，也不应合并至 main，直至对应验收完成。
+
+
+## 2026-10-27 Via 风格接续 R1
+
+本切片从集成分支 `integration/b05-b08-audio-20261027` 接续，不建立第二套脚本引擎。
+
+已补齐首个本地安装流程：
+
+1. 用户通过“导入本地 .js”主动选择 `.js/.user.js`。
+2. UTF-8 与 64 KiB 上限检查后解析元数据；安装前展示来源、名称、namespace、作者、版本、说明、站点范围、排除范围、运行时机、frame 约束与 grant。
+3. `@grant none` 可继续；`@require/@resource/@connect/@include` 及其他 `@grant` 当前明确显示为不兼容并阻止新安装，不再静默忽略。
+4. 用户点击“安装并启用”后才写入既有 B08 存储；匹配页面重载后仍使用原有 URL / WebView / navigationGeneration 防串页逻辑。
+5. “本页脚本”显示已关闭、本站禁用、不匹配、不兼容、等待执行、已执行或执行错误；站点暂停仍会触发重载，因为既有 DOM 修改无法逆向撤销。
+
+兼容旧数据：没有提高 SharedPreferences schema 版本。旧记录继续读取；若其源码包含本轮判定为不兼容的能力，则停止后续注入并在本页状态中标注，不把整个旧存储判为损坏，也不清空用户脚本。
+
+R1 本地安装之后继续完成了下述 R1.1 HTTPS 安装链路。当前仍**尚未**实现：复制/导出、最近有效版本回退、SPA History API 重新匹配、iframe 执行、GM_addStyle/GM_info、脚本私有存储、受控远端更新。document-start 的设备支持边界仍须实机验证。
+
+
+### R1.1 · HTTPS `.user.js` 主动安装
+
+- 只拦截顶层页面、GET、带用户手势的 HTTPS `.user.js` 导航；普通 `.js` 子资源、iframe、无手势自动跳转不会触发安装。
+- 地址栏手工输入 HTTPS `.user.js` 也进入同一安装流程，不先让 WebView 渲染脚本源码。
+- 第一次确认只授权“获取并检查”；下载完成后仍进入 R1 安装预览，第二次确认才保存并启用。
+- 独立 HTTPS GET 不读取或转发 WebView Cookie / Authorization；关闭自动重定向，最多手工跟随 3 次 HTTPS 重定向，拒绝 userinfo、非 443 显式端口和 fragment。
+- 远程脚本限制 64 KiB；只接受明确的 JavaScript/text MIME 与 UTF-8（或未声明 charset），请求 `Accept-Encoding: identity`，不接受 HTML、GBK 或其他传输编码。
+- 新远程请求会取消上一条仍在进行的脚本下载；Activity 销毁时取消任务并关闭专用 worker。
+- 安装预览显式提示当前 WebView 的 document-start 能力；不支持时用户确认代表接受降级到页面完成阶段。当前 S1 仍只执行顶层页面，未声明 `@noframes` 时会显示有限兼容提示。
+
+CI 已新增 `test_browser_userscripts.py` 的独立步骤；若 GitHub Actions 在任何 step 创建前失败，仍按执行环境阻塞记录，不能把它算作测试通过或源码测试失败。
+
+
+### R1.2 · 复制、导出与最近有效版本回退
+
+在“用户脚本管理”单项的“更多”菜单中：
+
+- **复制为新脚本**：生成新 scriptId；沿用当前源码、站点范围与运行时机，但副本默认关闭，且不复制旧脚本的回退历史。
+- **导出 .user.js**：用户明确选择 Android 系统文档保存器（ACTION_CREATE_DOCUMENT）后写出 UTF-8 文件。对兼容脚本重新生成头部，使 @name/@version/@match/@exclude/@run-at 与实际保存的配置一致，并保留可支持的作者/说明等字段。旧的不兼容脚本仅能原样导出备份，不会被宣称兼容。
+- **回退上一有效版本**：编辑并保存*有实质差异*的代码或规则时，将当前静态校验合格版本保存为一份回退快照；纯启停不改变快照。回退需展示当前/备份站点范围并再次确认，恢复代码、匹配、排除、运行时机、名称与版本，**保持用户当前的启停状态**，并重载当前页面。再次回退可以切回先前状态。
+- **删除**：删除主脚本时同步删除回退快照；保留既有二次确认。
+
+数据约束：复用原有 SharedPreferences \`state_v1\`（schema=1），只增加可选的根字段 \`backups\`。旧配置缺少它时视为无备份；不迁移 Room，不另建数据库或事实源。当前所有源码与回退源码**合计**仍不超过 256 KiB；不足时拒绝本次保存，不会以丢弃历史掩盖容量问题。损坏配置仍禁止写入和清空。历史脚本若包含不兼容能力，不能替换一个可恢复版本。
+
+导出生命周期：只缓存待导出脚本的 ID 与文件内容 SHA-256；Activity 重建后可以校验，若选择文件期间脚本内容已变化或被删除则拒绝写入。写出仅接受 SAF 返回的 **content URI**，不读取敏感 Key，也不请求任意文件路径权限。系统提供者写入异常时明确提示目标文件**可能不完整**，不宣称成功。
+
+“有效版本”的范围仅为**静态规则校验和 B08 兼容性检查通过**，不是已经证实目标网站真实执行成功。运行时与真机检查继续留为 Draft 门禁。
+
+自动化检查代码新增：\`oneStepRevisionKeepsPreviousValidContentOnly\`、\`exportingPreservesEffectiveRulesAndIsRoundTrippable\`、Python guard 的存储及 SAF 接线断言。测试文件已提交，不代表在 Android/Flutter 环境实际通过。
+
+
+验证补充：会话容器仅提供 Kotlin/JVM 1.9 / JDK 21。用纯策略实现与简化的 UserScriptRules 桩做了 6 项独立烟测（复制/恢复的内容语义、启停保留、导出匹配同步、header 单一性、文件名净化），通过；该独立烟测**不是**项目原始源码的 JUnit 执行、Android Host 编译或真机运行。
