@@ -29,3 +29,13 @@
 
 当前 R2 总控 Draft PR：[ #73 ](https://github.com/sunsimilarsun/OmniFlow/pull/73)。
 交接详情：[00_integration.md](00_integration.md)。
+
+
+## R2 总验收候选更新（2026-10-27，后于上面的历史基线）
+
+- 最新已核对主分支：`3d148fadb9180a22b9fbe38c5f5661cfd6a789e9`，其中 PR #73 的只读 CI 证据工具和 #79 的备份边界交接已合并。文档前部的 `76fd7bc` 是原各任务启动时的基线，并非此刻最新 main。
+- 统一源码验收分支：`integration/r2-functional-acceptance-20261027`，Draft [PR #83](https://github.com/sunsimilarsun/OmniFlow/pull/83)；汇合 #72、#74、#75、#76、#77、#78、#80、#81 以及新原生应用搜索 [PR #82](https://github.com/sunsimilarsun/OmniFlow/pull/82)，保留各源分支 Git 祖先。
+- R2 共享内容详情页涉及 B05 Inbox、B07 AI 隐私删除、B09 动作、B10 摘录，已在 PR #83 做源码三方合并但没有 Flutter/Android 构建通过证据。
+- R2 关键验收门槛：**Room v2→v3 真实迁移和 3.json**、全仓 Flutter/Android/Gradle 构建、同签名旧数据升级、用户真实应用搜索（汉字/拼音）、WebView、AI、Media3 设备回归。
+- [R2 功能验收交接](../R2_ACCEPTANCE_CANDIDATE_20261027.md)；[R3 搜索与中文规划](../R3_NATIVE_SEARCH_CHINESE_PLAN_20261027.md)；[原生应用搜索交接](11_native_app_search.md)。
+- 未满足门槛前保持 R2 集成 Draft，不将此处的静态源码核对标记成测试通过；继续开发的分对话只用各自模块交接路径，不重复建设同一套索引或 App 枚举。
