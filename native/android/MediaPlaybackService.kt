@@ -42,6 +42,7 @@ class MediaPlaybackService : MediaSessionService() {
         const val ACTION_CYCLE_REPEAT = "dev.omniflow.media.CYCLE_REPEAT"
         const val ACTION_SLEEP = "dev.omniflow.media.SLEEP"
         const val ACTION_STOP_SESSION = "dev.omniflow.media.STOP_SESSION"
+        const val ACTION_SEEK_TO_MATCHED = "dev.omniflow.media.SEEK_TO_MATCHED"
 
         const val ARG_URL = "url"
         const val ARG_KIND = "kind"
@@ -51,6 +52,9 @@ class MediaPlaybackService : MediaSessionService() {
         const val ARG_OFFLINE = "offline"
         const val ARG_STRICT = "strict"
         const val ARG_POSITION = "positionMs"
+        const val ARG_EXPECTED_SESSION_ID = "expectedSessionId"
+        const val ARG_EXPECTED_MEDIA_REF = "expectedMediaRef"
+        const val ARG_EXPECTED_GENERATION = "expectedGeneration"
         const val ARG_SPEED = "speed"
         const val ARG_WANTS_PLAY = "wantsPlay"
         const val ARG_PLAYLIST_TOKEN = "playlistToken"
@@ -78,6 +82,7 @@ class MediaPlaybackService : MediaSessionService() {
     private var repeatGeneration = 0L
     private var destroyed = false
     private var queueSelectionGeneration = 0L
+    private var selectionGeneration = 0L
     private val pendingQueueReceipts = LinkedHashSet<SettableFuture<SessionResult>>()
     private val pendingQueueDeadlines = HashMap<SettableFuture<SessionResult>, Runnable>()
     private var sessionError = ""
@@ -165,6 +170,7 @@ class MediaPlaybackService : MediaSessionService() {
                     .add(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_SLEEP, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_STOP_SESSION, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_SEEK_TO_MATCHED, Bundle.EMPTY))
                     .build()
                 builder.setAvailableSessionCommands(commands)
             } else {
@@ -211,6 +217,7 @@ class MediaPlaybackService : MediaSessionService() {
                 }
                 ACTION_SLEEP -> configureSleep(args)
                 ACTION_STOP_SESSION -> stopPlaybackSession()
+                ACTION_SEEK_TO_MATCHED -> seekToMatched(args)
                 else -> false
             }
             return Futures.immediateFuture(
@@ -261,6 +268,7 @@ class MediaPlaybackService : MediaSessionService() {
         }
         if (previous?.id != item.id) advancePendingId = null
         sessionError = ""
+        selectionGeneration += 1 // Every explicit reselect invalidates older timepoint tokens.
         owner.setWantsPlay(wantsPlay)
         owner.select(item, offline, strict, position, speed)
         if (item.isAudio() && requestedToken != null) {
@@ -404,6 +412,7 @@ class MediaPlaybackService : MediaSessionService() {
                     stopAtEndId = stopAtEndId?.takeIf { it == target.id }
                     advancePendingId = null
                     sessionError = ""
+                    selectionGeneration += 1 // Advance epoch before owner callbacks publish.
                     owner.select(
                         target,
                         offline = offline,
@@ -424,6 +433,32 @@ class MediaPlaybackService : MediaSessionService() {
         return receipt
     }
 
+    /**
+     * All identity checks and the Player seek run on the service main thread.
+     * A queued timepoint cannot jump into a newly selected track or session.
+     * Neither the command nor its receipt contains a URL or request headers.
+     */
+    private fun seekToMatched(args: Bundle): Boolean {
+        val selected = owner.selection ?: return false
+        if (owner.player.currentMediaItem?.mediaId != selected.id) return false
+        val ui = owner.snapshot()
+        val target = MediaSeekPolicy.targetPosition(
+            expectedSessionId = args.getString(ARG_EXPECTED_SESSION_ID),
+            expectedMediaRef = args.getString(ARG_EXPECTED_MEDIA_REF),
+            expectedGeneration = args.getLong(ARG_EXPECTED_GENERATION, -1L),
+            sessionId = sessionId,
+            mediaRef = selected.id,
+            generation = selectionGeneration,
+            positionMs = args.getLong(ARG_POSITION, -1L),
+            durationMs = ui.durationMs,
+            seekable = ui.seekable,
+            preparing = ui.preparing,
+        ) ?: return false
+        owner.player.seekTo(target)
+        publish()
+        return true
+    }
+
     private fun stopPlaybackSession(): Boolean {
         repeatGeneration += 1
         invalidatePendingQueueCommands()
@@ -434,6 +469,7 @@ class MediaPlaybackService : MediaSessionService() {
         stopAtEndId = null
         advancePendingId = null
         sessionError = ""
+        selectionGeneration += 1
         owner.stopSelection()
         publish()
         return true
@@ -516,6 +552,7 @@ class MediaPlaybackService : MediaSessionService() {
         val audio = selected?.isAudio() == true
         MediaPlaybackRuntime.publish(
             sessionId = sessionId,
+            generation = selectionGeneration,
             item = selected,
             ui = ui.copy(
                 queuePosition = if (audio) queue.position else -1,
@@ -548,19 +585,18 @@ internal object MediaPlaybackRuntime {
         val playlistToken: String?,
     )
 
-    private var generation = 0L
     @Volatile private var state: State? = null
 
     @Synchronized
     fun publish(
         sessionId: String,
+        generation: Long,
         item: MediaPlaylistStore.Item?,
         ui: PlayerUiSnapshot,
         requestedOffline: Boolean,
         strictOffline: Boolean,
         playlistToken: String?,
     ) {
-        generation += 1
         state = State(
             sessionId,
             generation,
@@ -683,6 +719,22 @@ internal class PlaybackSessionClient private constructor(
         if (!controller.isCurrentMediaItemSeekable || controller.duration <= 0L) return
         controller.seekTo(positionMs.coerceIn(0L, controller.duration))
     }
+
+    /** For B10 timepoints: service rechecks all identities immediately before seek. */
+    fun seekToMatched(
+        sessionId: String,
+        mediaRef: String,
+        generation: Long,
+        positionMs: Long,
+    ): ListenableFuture<SessionResult> = send(
+        MediaPlaybackService.ACTION_SEEK_TO_MATCHED,
+        Bundle().apply {
+            putString(MediaPlaybackService.ARG_EXPECTED_SESSION_ID, sessionId)
+            putString(MediaPlaybackService.ARG_EXPECTED_MEDIA_REF, mediaRef)
+            putLong(MediaPlaybackService.ARG_EXPECTED_GENERATION, generation)
+            putLong(MediaPlaybackService.ARG_POSITION, positionMs)
+        },
+    )
 
     fun seekFraction(value: Int) {
         if (!controller.isCurrentMediaItemSeekable) return

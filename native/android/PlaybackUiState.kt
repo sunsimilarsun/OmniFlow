@@ -65,6 +65,38 @@ internal object PlaybackMath {
         if (oldUrl == nextUrl) position.coerceAtLeast(0) else 0
 }
 
+/**
+ * Service-side seek policy for an explicit timepoint. The generation is a
+ * selection epoch, not a periodic progress tick. Reject stale sessions and
+ * non-seekable or in-flight sources without touching the Player.
+ */
+internal object MediaSeekPolicy {
+    fun targetPosition(
+        expectedSessionId: String?,
+        expectedMediaRef: String?,
+        expectedGeneration: Long,
+        sessionId: String,
+        mediaRef: String?,
+        generation: Long,
+        positionMs: Long,
+        durationMs: Long,
+        seekable: Boolean,
+        preparing: Boolean,
+    ): Long? {
+        if (expectedSessionId.isNullOrBlank() ||
+            expectedMediaRef.isNullOrBlank() ||
+            expectedSessionId != sessionId ||
+            expectedMediaRef != mediaRef ||
+            expectedGeneration <= 0L ||
+            expectedGeneration != generation ||
+            positionMs < 0L ||
+            preparing ||
+            !PlaybackMath.canSeek(durationMs, seekable)
+        ) return null
+        return positionMs.coerceAtMost(durationMs)
+    }
+}
+
 internal data class PlayerUiSnapshot(
     val preparing: Boolean = false, val buffering: Boolean = false,
     val playing: Boolean = false, val wantsPlay: Boolean = true,

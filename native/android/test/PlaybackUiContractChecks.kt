@@ -55,6 +55,32 @@ internal object PlaybackUiContractChecks {
         case("exact resource retains position") { PlaybackMath.switchPosition("https://a/v?x=1","https://a/v?x=1",20)==20L }
         case("new signed URL is not same resource") { PlaybackMath.switchPosition("https://a/v?x=1","https://a/v?x=2",20)==0L }
         case("different format no implicit position") { PlaybackMath.switchPosition("https://a/v.m3u8","https://a/v.mp4",20)==0L }
+        // MEDIA-A3/B10: actual pure Kotlin policy, not a static source assertion.
+        fun matchedSeek(
+            session: String? = "session-a",
+            ref: String? = "ref-a",
+            epoch: Long = 3L,
+            position: Long = 2_000L,
+            duration: Long = 10_000L,
+            seekable: Boolean = true,
+            preparing: Boolean = false,
+            activeRef: String? = "ref-a",
+        ) = MediaSeekPolicy.targetPosition(
+            session, ref, epoch, "session-a", activeRef, 3L,
+            position, duration, seekable, preparing,
+        )
+        case("matched timepoint seek") { matchedSeek() == 2_000L }
+        case("timepoint clamps to known duration") { matchedSeek(position = Long.MAX_VALUE) == 10_000L }
+        case("different session rejects seek") { matchedSeek(session = "session-b") == null }
+        case("missing session rejects seek") { matchedSeek(session = null) == null }
+        case("different media ref rejects seek") { matchedSeek(ref = "ref-b") == null }
+        case("missing live media rejects seek") { matchedSeek(activeRef = null) == null }
+        case("stale epoch rejects seek") { matchedSeek(epoch = 2L) == null }
+        case("zero epoch rejects seek") { matchedSeek(epoch = 0L) == null }
+        case("preparation rejects seek") { matchedSeek(preparing = true) == null }
+        case("nonseekable media rejects seek") { matchedSeek(seekable = false) == null }
+        case("unknown duration rejects seek") { matchedSeek(duration = -1L) == null }
+        case("negative target rejects seek") { matchedSeek(position = -1L) == null }
         return n
     }
 }

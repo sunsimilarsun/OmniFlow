@@ -232,6 +232,20 @@ class MainActivity : FlutterActivity() {
                                     client.seekTo(position.coerceAtLeast(0L))
                                     null
                                 }
+                                "seek_to_checked" -> {
+                                    val expectedSession = call.argument<String>("sessionId").orEmpty()
+                                    val expectedRef = call.argument<String>("mediaRef").orEmpty()
+                                    val expectedGeneration = call.argument<Number>("generation")?.toLong()
+                                        ?: throw IllegalArgumentException("缺少媒体代际")
+                                    val position = call.argument<Number>("positionMs")?.toLong()
+                                        ?: throw IllegalArgumentException("缺少 seek 位置")
+                                    if (expectedSession.isEmpty() || expectedSession.length > 96 ||
+                                        expectedRef.isEmpty() || expectedRef.length > 128 ||
+                                        expectedGeneration <= 0L || position < 0L) {
+                                        throw IllegalArgumentException("时间点操作身份无效")
+                                    }
+                                    client.seekToMatched(expectedSession, expectedRef, expectedGeneration, position)
+                                }
                                 "previous" -> client.stepQueue(-1)
                                 "next" -> client.stepQueue(1)
                                 else -> throw IllegalArgumentException("不支持的媒体操作")
