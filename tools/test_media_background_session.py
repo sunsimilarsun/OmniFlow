@@ -36,6 +36,8 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         service = native("MediaPlaybackService")
         activity = native("MediaPlayerActivity")
         self.assertEqual(owner.count("ExoPlayer.Builder("), 1)
+        self.assertIn("setHandleAudioBecomingNoisy(true)", owner)
+        self.assertIn("setAudioAttributes(", owner)
         self.assertNotIn("ExoPlayer.Builder(", service)
         self.assertNotIn("ExoPlayer.Builder(", activity)
         self.assertIn("PlaybackSessionOwner(applicationContext", service)
