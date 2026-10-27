@@ -52,6 +52,15 @@ class DocumentsWorkspaceClient {
   Future<Map<String, Object?>> previewPortableNote(String id) =>
       call('previewPortableNote', {'itemId': id});
 
+  /// Creates an immutable verified receipt alongside the Markdown file.
+  /// Not a writable active-head pointer or an authoritative cutover.
+  Future<Map<String, Object?>> attestNoteCandidate(String id, {
+    required int currentRevision, required String currentBodyHash,
+  }) => call('attestNoteCandidate', {
+    'itemId': id, 'currentRevision': currentRevision,
+    'currentBodyHash': currentBodyHash,
+  });
+
   /// Completes an interrupted mapping without writing file or Room contents.
   /// The native side requires an exact current B05 revision and body hash.
   Future<Map<String, Object?>> recoverStagedNoteMigration(String id, {
