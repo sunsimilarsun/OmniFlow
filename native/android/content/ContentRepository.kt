@@ -165,10 +165,13 @@ internal class ContentRepository(private val database: ContentDatabase) {
         }
     }
 
+
+    // Derived search state only. Each FTS row and its revision marker commit
+    // atomically, separately from the durable user-content/receipt transaction.
     private fun indexItem(itemId: String) {
-        val row = requireItem(itemId)
-        try {
-            val tagsAndSources = buildList {
+        val row = dao.item(itemId)?.takeIf { it.deletedAt == null && it.archivedAt == null } ?: return
+        val tokens = try {
+            val sources = buildList {
                 add(row.sourceLabel)
                 row.originUrl?.let(::add)
                 addAll(dao.tags(row.itemId).map { it.displayName })
@@ -178,41 +181,57 @@ internal class ContentRepository(private val database: ContentDatabase) {
                     source.originalUrl?.let(::add)
                 }
             }.joinToString("\n")
-            dao.upsertFts(ContentFtsEntity(
+            ContentFtsEntity(
                 row.localId,
                 CjkTokenCodec.index(row.title),
                 CjkTokenCodec.index(row.body),
-                CjkTokenCodec.index(tagsAndSources)
-            ))
-            dao.upsertIndexState(ContentIndexStateEntity(
-                itemId = row.itemId,
-                indexedRevision = row.revision,
-                tokenizerVersion = CjkTokenCodec.VERSION,
-                state = "indexed"
-            ))
+                CjkTokenCodec.index(sources)
+            )
         } catch (_: ContentRejected) {
-            // Index failure must not destroy or roll back the source content.
-            dao.deleteFts(row.localId)
-            dao.upsertIndexState(ContentIndexStateEntity(
-                itemId = row.itemId,
-                indexedRevision = row.revision,
-                tokenizerVersion = CjkTokenCodec.VERSION,
-                state = "failed"
-            ))
+            markIndexFailed(row)
+            return
+        }
+        try {
+            database.runInTransaction(Callable {
+                // A Router share can update the content concurrently with Flutter.
+                // Never mark tokens from an older revision as current.
+                if (dao.item(itemId)?.revision == row.revision) {
+                    dao.upsertFts(tokens)
+                    dao.upsertIndexState(ContentIndexStateEntity(
+                        row.itemId, row.revision, CjkTokenCodec.VERSION, "indexed"
+                    ))
+                }
+            })
+        } catch (_: Exception) {
+            markIndexFailed(row)
         }
     }
 
-    private fun ensureSearchIndex(): Boolean {
-        var degraded = false
-        for (row in dao.activeItems()) {
-            val state = dao.indexState(row.itemId)
-            if (state == null || state.indexedRevision != row.revision ||
-                state.tokenizerVersion != CjkTokenCodec.VERSION || state.state != "indexed") {
-                indexItem(row.itemId)
+    private fun markIndexFailed(row: ContentItemEntity) {
+        database.runInTransaction(Callable {
+            if (dao.item(row.itemId)?.revision == row.revision) {
+                dao.deleteFts(row.localId)
+                dao.upsertIndexState(ContentIndexStateEntity(
+                    row.itemId, row.revision, CjkTokenCodec.VERSION, "failed"
+                ))
             }
-            if (dao.indexState(row.itemId)?.state != "indexed") degraded = true
+        })
+    }
+
+    private data class SearchIndexProgress(val pending: Boolean, val degraded: Boolean)
+
+    /** Explicit search may backfill a small batch, never allocate every saved body. */
+    private fun ensureSearchIndex(): SearchIndexProgress {
+        val queue = dao.pendingIndexItemIds(CjkTokenCodec.VERSION, 32)
+        val started = System.nanoTime()
+        for (itemId in queue) {
+            indexItem(itemId)
+            if (System.nanoTime() - started >= 250_000_000L) break
         }
-        return degraded
+        return SearchIndexProgress(
+            pending = dao.hasPendingIndex(CjkTokenCodec.VERSION),
+            degraded = dao.hasFailedIndex(CjkTokenCodec.VERSION)
+        )
     }
 
     private fun checkTargets(from: String, targets: List<RelationInput>) {
@@ -288,6 +307,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
             return mapOf("itemId" to id, "revision" to record.revision, "changed" to false)
         if (dao.changeFlags(id, expected, changed.revision, changed.readAt,
                 changed.favorite, changed.updatedAt) != 1) throw ContentRejected("REVISION_CONFLICT")
+        dao.carryIndexRevision(id, expected, changed.revision, CjkTokenCodec.VERSION)
         return mapOf("itemId" to id, "revision" to changed.revision, "changed" to true)
     }
 
@@ -338,6 +358,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
         if (dao.touch(id, expected, revision, maxOf(now(), old.updatedAt)) != 1)
             throw ContentRejected("REVISION_CONFLICT")
         dao.insertRelation(ContentRelationEntity(id, target.to, target.type))
+        dao.carryIndexRevision(id, expected, revision, CjkTokenCodec.VERSION)
         return mapOf("itemId" to id, "revision" to revision, "changed" to true)
     }
 
@@ -444,19 +465,19 @@ internal class ContentRepository(private val database: ContentDatabase) {
         else null
     }
 
-    private fun hitPayload(row: ContentSearchCandidateRow, query: CjkTokenCodec.Query): Map<String, Any?> {
+    private fun hitPayload(row: ContentSearchCandidateRow, body: String, query: CjkTokenCodec.Query): Map<String, Any?> {
         val bodyMatch = query.fragments.asSequence()
-            .mapNotNull { fragment -> normalizedRange(row.body, fragment)?.let { fragment to it } }
+            .mapNotNull { fragment -> normalizedRange(body, fragment)?.let { fragment to it } }
             .firstOrNull()
         val titleMatch = if (bodyMatch == null) query.fragments.asSequence()
             .mapNotNull { fragment -> normalizedRange(row.title, fragment)?.let { fragment to it } }
             .firstOrNull() else null
         val bodyRange = bodyMatch?.second
-        val quote = if (bodyRange != null) row.body.substring(bodyRange.first, bodyRange.second) else null
+        val quote = if (bodyRange != null) body.substring(bodyRange.first, bodyRange.second) else null
         val before = if (bodyRange != null)
-            row.body.substring(maxOf(0, bodyRange.first - 48), bodyRange.first) else ""
+            body.substring(maxOf(0, bodyRange.first - 48), bodyRange.first) else ""
         val after = if (bodyRange != null)
-            row.body.substring(bodyRange.second, minOf(row.body.length, bodyRange.second + 72)) else ""
+            body.substring(bodyRange.second, minOf(body.length, bodyRange.second + 72)) else ""
         val snippet = when {
             quote != null -> before + quote + after
             titleMatch != null -> row.title
@@ -490,13 +511,34 @@ internal class ContentRepository(private val database: ContentDatabase) {
         }
         if (limit !in 1..50) bad()
         val cursor = optionalString(args, "cursor")
-        val start = cursor?.toIntOrNull() ?: 0
-        if (start < 0 || (cursor != null && start.toString() != cursor)) throw ContentRejected("INVALID_CURSOR")
+        // i:<step> indicates a bounded v1->v2 index backfill continuation.
+        // Candidate offsets remain decimal and never double as build commands.
+        val rebuilding = cursor?.startsWith("i:") == true
+        val buildStep = if (rebuilding) cursor!!.substring(2).toIntOrNull() else null
+        if (rebuilding && (buildStep == null || buildStep !in 1..1000000 ||
+                cursor != "i:$buildStep")) throw ContentRejected("INVALID_CURSOR")
+        val start = if (rebuilding) 0 else cursor?.toIntOrNull() ?: 0
+        if (start < 0 || (!rebuilding && cursor != null && start.toString() != cursor))
+            throw ContentRejected("INVALID_CURSOR")
         val kind = optionalString(args, "kind")?.let { enumKind(it).name.lowercase(Locale.ROOT) }
         val favorite = optionalBoolean(args, "favoriteOnly") ?: false
         val unread = optionalBoolean(args, "unreadOnly") ?: false
         val tagName = optionalString(args, "tag")?.let { ContentContract.tag(it).normalized }
-        val degraded = ensureSearchIndex()
+        val index = ensureSearchIndex()
+        if (index.pending) {
+            if (buildStep == 1000000) throw ContentRejected("INVALID_CURSOR")
+            // Return no partial hit set until every pending item has been indexed:
+            // otherwise an empty first page could falsely imply no later match.
+            return mapOf(
+                "items" to emptyList<Map<String, Any?>>(),
+                "hasMore" to true,
+                "nextCursor" to "i:${(buildStep ?: 0) + 1}",
+                "snapshotStable" to false,
+                "partial" to true,
+                "searchScope" to "full_text",
+                "indexStatus" to "building"
+            )
+        }
         val verified = mutableListOf<Map<String, Any?>>()
         var scanned = 0
         var offset = start
@@ -508,25 +550,29 @@ internal class ContentRepository(private val database: ContentDatabase) {
         // advancing by the entire fetched batch silently loses those hits.
         searchLoop@ while (scanned < budget) {
             val take = minOf(50, budget - scanned)
-            val rows = dao.searchCandidates(query.matchArgument, kind, favorite, unread,
-                tagName, take, offset)
+            val rows = dao.searchCandidates(
+                query.matchArgument, CjkTokenCodec.VERSION, kind, favorite, unread,
+                tagName, take, offset
+            )
             if (rows.isEmpty()) {
                 rawHasMore = false
                 break
             }
             rawHasMore = rows.size == take
             for (row in rows) {
-                val verifiedHit = CjkTokenCodec.verifies(
-                    query, searchableFields(requireItem(row.itemId)))
+                // Fetch only one body at a time, after the lightweight FTS batch.
+                val current = dao.item(row.itemId)
+                val verifiedHit = current != null && current.revision == row.revision &&
+                    current.deletedAt == null &&
+                    CjkTokenCodec.verifies(query, searchableFields(current))
                 if (verifiedHit && verified.size >= limit) {
-                    // Do not consume the lookahead hit: it is the first result
-                    // of the next page. Preserve the offset before this row.
+                    // The lookahead was not consumed: keep its index for next page.
                     nextVerified = true
                     break@searchLoop
                 }
                 scanned += 1
                 offset += 1
-                if (verifiedHit) verified.add(hitPayload(row, query))
+                if (verifiedHit && current != null) verified.add(hitPayload(row, current.body, query))
             }
             if (rows.size < take) {
                 rawHasMore = false
@@ -534,7 +580,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
             }
         }
         val hasMore = nextVerified || rawHasMore
-        val partial = !nextVerified && scanned >= budget && rawHasMore
+        val partial = (!nextVerified && scanned >= budget && rawHasMore) || index.degraded
         return mapOf(
             "items" to verified.take(limit),
             "hasMore" to hasMore,
@@ -542,7 +588,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
             "snapshotStable" to false,
             "partial" to partial,
             "searchScope" to "full_text",
-            "indexStatus" to if (degraded) "degraded" else "ready"
+            "indexStatus" to if (index.degraded) "degraded" else "ready"
         )
     }
 
@@ -573,6 +619,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
 
     private fun refreshIndexAfterWrite(method: String, response: Map<String, Any?>) {
         val itemId = response["itemId"] as? String ?: return
+        if (response["sourceDuplicate"] == true || response["changed"] == false) return
         try {
             when (method) {
                 "create", "update", "linkSource" -> indexItem(itemId)
