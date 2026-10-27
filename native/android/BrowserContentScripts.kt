@@ -308,7 +308,7 @@ internal object BrowserUserScriptRemotePolicy {
     } catch (_: Exception) { null }
 
     fun acceptsContentType(value: String?): Boolean {
-        if (value.isNullOrBlank()) return true
+        if (value.isNullOrBlank()) return false
         val pieces = value.split(';')
         val mime = pieces.first().trim().lowercase(java.util.Locale.ROOT)
         if (mime !in allowedMimeTypes) return false
@@ -380,12 +380,18 @@ internal object BrowserUserScriptInjection {
      * DOCUMENT_START_SCRIPT, install before loadUrl. Otherwise fall back to
      * onPageFinished. No JavascriptInterface is ever registered.
      */
+    fun supportsDocumentStart(): Boolean = try {
+        val features = Class.forName("androidx.webkit.WebViewFeature")
+        features.getMethod("isFeatureSupported", String::class.java)
+            .invoke(null, "DOCUMENT_START_SCRIPT") == true
+    } catch (_: ReflectiveOperationException) { false }
+      catch (_: IllegalArgumentException) { false }
+      catch (_: UnsupportedOperationException) { false }
+      catch (_: LinkageError) { false }
+
     fun installStart(webView: android.webkit.WebView, script: String, origins: Set<String>): Any? {
-        if (origins.isEmpty()) return null
+        if (origins.isEmpty() || !supportsDocumentStart()) return null
         return try {
-            val features = Class.forName("androidx.webkit.WebViewFeature")
-            if (features.getMethod("isFeatureSupported", String::class.java)
-                    .invoke(null, "DOCUMENT_START_SCRIPT") != true) return null
             val webkit = Class.forName("androidx.webkit.WebViewCompat")
             webkit.getMethod("addDocumentStartJavaScript", android.webkit.WebView::class.java,
                 String::class.java, Set::class.java)
