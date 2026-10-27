@@ -18,7 +18,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.util.concurrent.Executors
 
-/** One application-context Player per Activity session. No download mutation here. */
+/** Sole application-context Player owned by MediaPlaybackService. No download mutation here. */
 @OptIn(UnstableApi::class)
 internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true) {
     private val app = context.applicationContext
