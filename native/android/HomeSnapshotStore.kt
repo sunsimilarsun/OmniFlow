@@ -12,7 +12,14 @@ internal data class HomeInfoCardSummary(
     val secondary: String,
     val status: String,
     val updatedAt: Long,
-)
+    val refreshMinutes: Int = 0,
+) {
+    fun isStaleAt(nowMs: Long): Boolean =
+        status == "stale" ||
+            (status == "ready" && refreshMinutes > 0 && updatedAt > 0 &&
+                nowMs >= updatedAt &&
+                nowMs - updatedAt >= refreshMinutes.toLong() * 60_000L)
+}
 
 internal object HomeInfoSnapshotPolicy {
     const val MAX_CARDS = 4
@@ -27,6 +34,16 @@ internal object HomeInfoSnapshotPolicy {
             require(status == "ready" || status == "stale" || status == "missing") {
                 "invalid status"
             }
+            // Older persisted snapshots did not carry the TTL. Treat those
+            // as manual-only rather than inventing a refresh interval.
+            val rawMinutes = item["refreshMinutes"]
+            val minutes = when {
+                rawMinutes == null && !item.containsKey("refreshMinutes") -> 0
+                rawMinutes is Int -> rawMinutes
+                else -> throw IllegalArgumentException("invalid refreshMinutes")
+            }
+            require(minutes == 0 || minutes == 15 || minutes == 30 ||
+                minutes == 60) { "unsupported refreshMinutes" }
             HomeInfoCardSummary(
                 cardId = text(item["cardId"], 90, "cardId", required = true),
                 sourceId = text(item["sourceId"], 90, "sourceId", required = true),
@@ -35,6 +52,7 @@ internal object HomeInfoSnapshotPolicy {
                 secondary = text(item["secondary"], 120, "secondary"),
                 status = status,
                 updatedAt = updatedAt,
+                refreshMinutes = minutes,
             )
         }
     }
@@ -88,6 +106,7 @@ internal object HomeSnapshotStore {
                 put("secondary", card.secondary)
                 put("status", card.status)
                 put("updatedAt", card.updatedAt)
+                put("refreshMinutes", card.refreshMinutes)
             })
         }
         context.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
@@ -111,6 +130,7 @@ internal object HomeSnapshotStore {
                     "secondary" to item.optString("secondary", ""),
                     "status" to item.optString("status", ""),
                     "updatedAt" to item.optLong("updatedAt", -1L),
+                    "refreshMinutes" to item.optInt("refreshMinutes", 0),
                 )
             }
             HomeInfoSnapshotPolicy.fromWire(wire)
