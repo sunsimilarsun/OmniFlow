@@ -120,6 +120,36 @@ void main() {
     expect(wire, isNot(contains('secret.example')));
   });
 
+  test('config version mismatch never projects old account values', () {
+    final revisedSource = source('s1').copyWith(version: 2);
+    final result = buildHomeInfoCardSnapshots(
+      sources: [revisedSource],
+      cards: const [
+        InfoCardLink(
+          id: 'balance',
+          title: '余量',
+          kind: InfoCardView.number,
+          sourceId: 's1',
+          metricIds: ['remaining'],
+        ),
+      ],
+      snapshots: {
+        's1': InfoSourceSnapshot(
+          sourceId: 's1',
+          sourceVersion: 1,
+          fetchedAt: DateTime.utc(2026, 10, 26),
+          values: const {'remaining': 999},
+        ),
+      },
+    );
+    expect(result.single.status, 'missing');
+    expect(result.single.primary, '未同步');
+    expect(result.single.updatedAt.millisecondsSinceEpoch, 0);
+    expect(result.single.toWire().values.join(','), isNot(contains('999')));
+    expect(result.single.refreshMinutes, revisedSource.refreshMinutes);
+    expect(result.single.toWire()['refreshMinutes'], revisedSource.refreshMinutes);
+  });
+
   test('home projection is bounded and skips legacy cards', () {
     final sources = [for (var i = 0; i < 6; i++) source('s$i')];
     final cards = <InfoCardLink>[
