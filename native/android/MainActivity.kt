@@ -65,6 +65,7 @@ class MainActivity : FlutterActivity() {
     private val localSearch by lazy { SystemSearchBridge(this) }
     private var contentBridge: ContentBridge? = null
     private var mediaWorkspaceClient: PlaybackSessionClient? = null
+    private var mediaWorkspaceSessionId: String? = null
     private var mediaWorkspaceConnecting = false
     private var mediaWorkspaceGeneration = 0L
     private val mediaWorkspaceWaiters =
@@ -354,19 +355,19 @@ class MainActivity : FlutterActivity() {
     private fun ensureMediaWorkspaceClient(
         callback: ((Result<PlaybackSessionClient>) -> Unit)? = null,
     ) {
-        mediaWorkspaceClient?.let {
-            callback?.invoke(Result.success(it))
-            return
+        val activeSessionId = MediaPlaybackRuntime.currentState()?.sessionId
+        mediaWorkspaceClient?.let { existing ->
+            if (activeSessionId != null && mediaWorkspaceSessionId == activeSessionId) {
+                callback?.invoke(Result.success(existing))
+                return
+            }
+            // A service restarted; an old Controller is not a handle to the new session.
+            releaseMediaWorkspaceClient()
         }
         if (callback != null) mediaWorkspaceWaiters.add(callback)
         if (mediaWorkspaceConnecting) return
-        if (MediaPlaybackRuntime.currentWire() == null) {
-            val failure = Result.failure<PlaybackSessionClient>(
-                IllegalStateException("No active media session"),
-            )
-            val waiters = mediaWorkspaceWaiters.toList()
-            mediaWorkspaceWaiters.clear()
-            waiters.forEach { it(failure) }
+        if (activeSessionId == null || MediaPlaybackRuntime.currentWire() == null) {
+            releaseMediaWorkspaceClient()
             return
         }
         mediaWorkspaceConnecting = true
@@ -377,15 +378,23 @@ class MainActivity : FlutterActivity() {
                 return@connect
             }
             mediaWorkspaceConnecting = false
-            outcome.onSuccess { client ->
-                if (MediaPlaybackRuntime.currentWire() == null || isFinishing || isDestroyed) {
-                    client.close()
-                } else {
-                    mediaWorkspaceClient?.close()
-                    mediaWorkspaceClient = client
-                }
-            }
-            val delivered = mediaWorkspaceClient?.let { Result.success(it) } ?: outcome
+            val delivered = outcome.fold(
+                onSuccess = { client ->
+                    if (MediaPlaybackRuntime.currentState()?.sessionId != activeSessionId ||
+                        isFinishing || isDestroyed) {
+                        client.close()
+                        Result.failure<PlaybackSessionClient>(
+                            IllegalStateException("Media session changed during connect"),
+                        )
+                    } else {
+                        mediaWorkspaceClient?.close()
+                        mediaWorkspaceClient = client
+                        mediaWorkspaceSessionId = activeSessionId
+                        Result.success(client)
+                    }
+                },
+                onFailure = { Result.failure<PlaybackSessionClient>(it) },
+            )
             val waiters = mediaWorkspaceWaiters.toList()
             mediaWorkspaceWaiters.clear()
             waiters.forEach { it(delivered) }
@@ -436,10 +445,18 @@ class MainActivity : FlutterActivity() {
 
     private fun releaseMediaWorkspaceClient() {
         mediaWorkspaceGeneration += 1
+        val pending = mediaWorkspaceWaiters.toList()
         mediaWorkspaceWaiters.clear()
         mediaWorkspaceClient?.close()
         mediaWorkspaceClient = null
+        mediaWorkspaceSessionId = null
         mediaWorkspaceConnecting = false
+        // Complete outstanding MethodChannel requests instead of leaving Dart
+        // futures pending forever after a session closes or Flutter is disposed.
+        val closed = Result.failure<PlaybackSessionClient>(
+            IllegalStateException("Media session is no longer available"),
+        )
+        pending.forEach { it(closed) }
     }
 
     private fun listLaunchableApps(): List<Map<String, String>> {
