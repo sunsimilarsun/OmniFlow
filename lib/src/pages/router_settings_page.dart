@@ -11,6 +11,7 @@ import 'rule_manager_page.dart';
 import 'search_configuration_surface.dart';
 import '../services/search_ui_preferences.dart';
 import 'ai_chat_page.dart';
+import '../todos/todos_page.dart';
 import '../content/content_library_page.dart';
 import '../security/ai_credential_adapter.dart';
 
@@ -221,6 +222,17 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
             ),
             const Divider(height: 28),
             if (!widget.searchOnly) ...[
+            const _SectionHeader('待办与提醒'),
+            ListTile(
+              leading: const Icon(Icons.task_alt_outlined),
+              title: const Text('待办与提醒'),
+              subtitle: const Text('今天、逾期、清单、子任务、重复事项及本机提醒'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const TodosPage(),
+              )),
+            ),
+            const Divider(height: 28),
             const _SectionHeader('内容库'),
             ListTile(
               leading: const Icon(Icons.collections_bookmark_outlined),
