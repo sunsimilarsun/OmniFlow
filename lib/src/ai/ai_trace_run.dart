@@ -209,6 +209,8 @@ class AiTraceRun {
 abstract interface class AiTraceRunStore {
   Future<void> save(AiTraceRun run);
   Future<AiTraceRun?> read(String runId);
+  /// Explicitly requested history listing. Never called from Router/Home startup.
+  Future<List<AiTraceRun>> listForSource(String sourceItemId);
   Future<void> delete(String runId);
 }
 
@@ -244,6 +246,34 @@ class PreferencesAiTraceRunStore implements AiTraceRunStore {
     final raw = await _preferences.getString(_key(runId));
     if (raw == null) return null;
     return AiTraceRun.fromJson(jsonDecode(raw));
+  }
+
+  @override
+  Future<List<AiTraceRun>> listForSource(String sourceItemId) async {
+    if (sourceItemId.isEmpty || sourceItemId.length > 128) {
+      throw const FormatException('Invalid source item id');
+    }
+    // Enumerate this module's records only, and only on explicit history open.
+    // Do not silently delete corrupt entries; they may be recoverable later.
+    final keys = await _preferences.getKeys();
+    final runs = <AiTraceRun>[];
+    for (final key in keys) {
+      if (!key.startsWith(_prefix)) continue;
+      try {
+        final raw = await _preferences.getString(key);
+        if (raw == null) continue;
+        final run = AiTraceRun.fromJson(jsonDecode(raw));
+        if (run.sourceItemId == sourceItemId) runs.add(run);
+      } catch (_) {
+        // A damaged record cannot hide unrelated valid trace runs.
+        // The record remains intact for an explicit keyed recovery/delete.
+      }
+    }
+    runs.sort((a, b) {
+      final byTime = b.createdAt.compareTo(a.createdAt);
+      return byTime == 0 ? b.runId.compareTo(a.runId) : byTime;
+    });
+    return List<AiTraceRun>.unmodifiable(runs);
   }
 
   @override
