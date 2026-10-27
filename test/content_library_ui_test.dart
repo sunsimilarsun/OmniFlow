@@ -94,6 +94,81 @@ void main() {
     expect(calls, containsAllInOrder(['create', 'list', 'get', 'setFlags', 'delete']));
   });
 
+  testWidgets('index backfill is not shown as zero search results', (tester) async {
+    var calls = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'list') {
+        return envelope(call, {
+          'items': [], 'hasMore': false, 'nextCursor': null,
+          'snapshotStable': false,
+        });
+      }
+      expect(call.method, 'search');
+      calls++;
+      return envelope(call, {
+        'items': [],
+        'hasMore': true,
+        'nextCursor': 'i:$calls',
+        'snapshotStable': false,
+        'partial': true,
+        'indexStatus': 'building',
+      });
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: ContentLibraryPage(client: ContentClient(channel: channel))));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '正文特征词');
+    await tester.tap(find.byTooltip('搜索'));
+    await tester.pumpAndSettle();
+    expect(calls, greaterThanOrEqualTo(1));
+    expect(find.text('没有符合条件的内容'), findsNothing);
+    expect(find.text('继续建立索引'), findsOneWidget);
+  });
+
+  testWidgets('changed body relocates only a unique quoted hit', (tester) async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'get');
+      return envelope(call, {
+        'itemId': '33333333-3333-3333-3333-333333333333',
+        'revision': 2, 'kind': 'note', 'title': '标题',
+        'body': '新段落：关键原文词；这里仍然匹配。',
+        'bodyHash': 'new-hash', 'bodyState': 'user_authored',
+        'bodyCoverage': 'full', 'tags': <String>[],
+        'favorite': false, 'readAt': null,
+      });
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: ContentDetailPage(itemId: '33333333-3333-3333-3333-333333333333',
+        client: ContentClient(channel: channel),
+        anchor: {
+          'bodyHash': 'old-hash', 'start': 0, 'end': 5,
+          'quote': '关键原文词',
+        },
+      )));
+    await tester.pumpAndSettle();
+    expect(find.text('命中位置（按引用重新定位）'), findsOneWidget);
+    expect(find.textContaining('无法可靠'), findsNothing);
+  });
+
+  testWidgets('ambiguous stale quote is not highlighted', (tester) async {
+    messenger.setMockMethodCallHandler(channel, (call) async => envelope(call, {
+      'itemId': '44444444-4444-4444-4444-444444444444',
+      'revision': 2, 'kind': 'note', 'title': '标题',
+      'body': '匹配片段 前文 匹配片段',
+      'bodyHash': 'new-hash', 'bodyState': 'user_authored',
+      'bodyCoverage': 'full', 'tags': <String>[],
+      'favorite': false, 'readAt': null,
+    }));
+    await tester.pumpWidget(MaterialApp(
+      home: ContentDetailPage(itemId: '44444444-4444-4444-4444-444444444444',
+        client: ContentClient(channel: channel),
+        anchor: {'bodyHash': 'old-hash', 'quote': '匹配片段',
+                 'start': 0, 'end': 4},
+      )));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('无法可靠地在当前正文中重新定位'), findsOneWidget);
+  });
+
   testWidgets('revision conflicts preserve the edited title and body', (tester) async {
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'update') {
