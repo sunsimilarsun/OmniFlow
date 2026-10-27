@@ -62,6 +62,10 @@ class MainActivity : FlutterActivity() {
 
     private val localSearch by lazy { SystemSearchBridge(this) }
     private var contentBridge: ContentBridge? = null
+    private var mediaWorkspaceClient: PlaybackSessionClient? = null
+    private var mediaWorkspaceConnecting = false
+    private val mediaWorkspaceWaiters =
+        mutableListOf<(Result<PlaybackSessionClient>) -> Unit>()
 
     override fun onRequestPermissionsResult(requestCode: Int,
         permissions: Array<out String>, grantResults: IntArray) {
@@ -139,6 +143,60 @@ class MainActivity : FlutterActivity() {
                                 }
                             }
                         }, "omniflow-search-preferences").start()
+                    }
+                    "getMediaSessionSnapshot" -> {
+                        val snapshot = MediaPlaybackRuntime.currentWire()
+                        if (snapshot == null) {
+                            releaseMediaWorkspaceClient()
+                            result.success(null)
+                        } else {
+                            // Bind only after a real session exists. A no-session query is read-only.
+                            ensureMediaWorkspaceClient()
+                            result.success(snapshot)
+                        }
+                    }
+                    "mediaSessionCommand" -> {
+                        val snapshot = MediaPlaybackRuntime.currentWire()
+                        if (snapshot == null) {
+                            releaseMediaWorkspaceClient()
+                            result.error("NO_MEDIA_SESSION", "当前没有可控制的播放会话", null)
+                            return@setMethodCallHandler
+                        }
+                        val action = call.argument<String>("action").orEmpty()
+                        withMediaWorkspaceClient(result) { client ->
+                            when (action) {
+                                "play_pause" -> client.toggle()
+                                "pause" -> client.pause()
+                                "seek_by" -> {
+                                    val delta = call.argument<Number>("deltaMs")?.toLong()
+                                        ?: throw IllegalArgumentException("缺少 seek 偏移")
+                                    client.seek(delta.coerceIn(-10 * 60_000L, 10 * 60_000L))
+                                }
+                                "seek_to" -> {
+                                    val position = call.argument<Number>("positionMs")?.toLong()
+                                        ?: throw IllegalArgumentException("缺少 seek 位置")
+                                    client.seekTo(position.coerceAtLeast(0L))
+                                }
+                                "previous" -> client.stepQueue(-1)
+                                "next" -> client.stepQueue(1)
+                                else -> throw IllegalArgumentException("不支持的媒体操作")
+                            }
+                        }
+                    }
+                    "openMediaSession" -> {
+                        if (MediaPlaybackRuntime.currentWire() == null) {
+                            result.error("NO_MEDIA_SESSION", "原播放会话已经结束", null)
+                        } else {
+                            try {
+                                startActivity(Intent(this, MediaPlayerActivity::class.java).apply {
+                                    putExtra(MediaPlayerActivity.EXTRA_RESUME_SESSION, true)
+                                    addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                                })
+                                result.success(null)
+                            } catch (_: Exception) {
+                                result.error("MEDIA_RESUME_FAILED", "无法恢复播放界面", null)
+                            }
+                        }
                     }
                     "getRouterAutoKeyboard" -> result.success(
                         getSharedPreferences("omniflow_router_ui", MODE_PRIVATE)
@@ -284,7 +342,71 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         contentBridge?.close()
         contentBridge = null
+        releaseMediaWorkspaceClient()
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    private fun ensureMediaWorkspaceClient(
+        callback: ((Result<PlaybackSessionClient>) -> Unit)? = null,
+    ) {
+        mediaWorkspaceClient?.let {
+            callback?.invoke(Result.success(it))
+            return
+        }
+        if (callback != null) mediaWorkspaceWaiters.add(callback)
+        if (mediaWorkspaceConnecting) return
+        if (MediaPlaybackRuntime.currentWire() == null) {
+            val failure = Result.failure<PlaybackSessionClient>(
+                IllegalStateException("No active media session"),
+            )
+            val waiters = mediaWorkspaceWaiters.toList()
+            mediaWorkspaceWaiters.clear()
+            waiters.forEach { it(failure) }
+            return
+        }
+        mediaWorkspaceConnecting = true
+        PlaybackSessionClient.connect(applicationContext) { outcome ->
+            mediaWorkspaceConnecting = false
+            outcome.onSuccess { client ->
+                if (MediaPlaybackRuntime.currentWire() == null || isFinishing || isDestroyed) {
+                    client.close()
+                } else {
+                    mediaWorkspaceClient?.close()
+                    mediaWorkspaceClient = client
+                }
+            }
+            val delivered = mediaWorkspaceClient?.let { Result.success(it) } ?: outcome
+            val waiters = mediaWorkspaceWaiters.toList()
+            mediaWorkspaceWaiters.clear()
+            waiters.forEach { it(delivered) }
+        }
+    }
+
+    private fun withMediaWorkspaceClient(
+        result: MethodChannel.Result,
+        operation: (PlaybackSessionClient) -> Unit,
+    ) {
+        ensureMediaWorkspaceClient { outcome ->
+            outcome.onSuccess { client ->
+                try {
+                    operation(client)
+                    result.success(MediaPlaybackRuntime.currentWire())
+                } catch (_: IllegalArgumentException) {
+                    result.error("INVALID_MEDIA_COMMAND", "媒体操作参数无效", null)
+                } catch (_: Exception) {
+                    result.error("MEDIA_COMMAND_FAILED", "媒体操作未完成", null)
+                }
+            }.onFailure {
+                result.error("MEDIA_SESSION_UNAVAILABLE", "无法连接当前媒体会话", null)
+            }
+        }
+    }
+
+    private fun releaseMediaWorkspaceClient() {
+        mediaWorkspaceWaiters.clear()
+        mediaWorkspaceClient?.close()
+        mediaWorkspaceClient = null
+        mediaWorkspaceConnecting = false
     }
 
     private fun listLaunchableApps(): List<Map<String, String>> {
