@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 
+import '../info_sources/home_info_snapshot.dart';
+
 class AndroidAppInfo {
   const AndroidAppInfo(this.label, this.packageName);
   final String label;
@@ -63,6 +65,16 @@ class AndroidRouter {
     await _channel.invokeMethod<void>('updateHomeRss', {
       'titles': titles.take(2).toList(),
       'updated': updated.millisecondsSinceEpoch,
+    });
+  }
+
+  /// Publishes a bounded, display-only projection for native Home.
+  /// No URL, credential reference or raw API payload crosses this channel.
+  Future<void> updateHomeInfoCards(
+    List<HomeInfoCardSnapshot> cards,
+  ) async {
+    await _channel.invokeMethod<void>('updateHomeInfoCards', {
+      'cards': cards.take(maxHomeInfoCards).map((card) => card.toWire()).toList(),
     });
   }
 
