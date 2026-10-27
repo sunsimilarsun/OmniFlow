@@ -118,6 +118,23 @@ internal interface ContentDao {
         beforeTime: Long?, beforeId: Long?, take: Int
     ): List<ContentSummaryRow>
 
+    /** Only the 120 most recent visible notes are considered for phonetic title/tag
+     * suggestions. This is not a body scan and is deliberately not a full-corpus
+     * phonetic index. FTS4 remains authoritative for saved-text retrieval. */
+    @Query("""
+        SELECT c.item_id AS itemId, c.title AS title,
+            COALESCE((
+                SELECT GROUP_CONCAT(t.display_name, ' | ')
+                FROM content_tag AS ct INNER JOIN tag AS t ON ct.tag_id = t.tag_id
+                WHERE ct.item_id = c.item_id
+            ), '') AS tags
+        FROM content_item AS c
+        WHERE c.kind = 'note' AND c.deleted_at IS NULL AND c.archived_at IS NULL
+        ORDER BY c.updated_at DESC, c.local_id DESC
+        LIMIT :take
+    """)
+    fun memoTitleTagCandidates(take: Int): List<MemoTitleTagCandidate>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun upsertFts(row: ContentFtsEntity)
 
@@ -189,6 +206,7 @@ internal interface ContentDao {
         WHERE content_fts MATCH :matchArgument
           AND c.deleted_at IS NULL AND c.archived_at IS NULL
           AND (:kind IS NULL OR c.kind = :kind)
+          AND (:excludeKind IS NULL OR c.kind != :excludeKind)
           AND (:favoriteOnly = 0 OR c.favorite = 1)
           AND (:inboxOnly = 0 OR c.inbox_pending = 1)
           AND (:unreadOnly = 0 OR c.read_at IS NULL)
@@ -201,7 +219,7 @@ internal interface ContentDao {
     """)
     fun searchCandidates(
         matchArgument: String, tokenizerVersion: Int, kind: String?,
-        favoriteOnly: Boolean, unreadOnly: Boolean, inboxOnly: Boolean,
+        excludeKind: String?, favoriteOnly: Boolean, unreadOnly: Boolean, inboxOnly: Boolean,
         tagName: String?, take: Int, skip: Int
     ): List<ContentSearchCandidateRow>
 

@@ -134,6 +134,13 @@ internal data class ContentSearchCandidateRow(
     val inboxPending: Boolean
 )
 
+/** Bounded title/tag-only projection for optional memo phonetics; never carries a body. */
+internal data class MemoTitleTagCandidate(
+    val itemId: String,
+    val title: String,
+    val tags: String
+)
+
 /** Result of a committed write, in the SAME SQLite transaction as the mutation. */
 @Entity(tableName = "content_command_receipt")
 internal data class ContentCommandReceiptEntity(

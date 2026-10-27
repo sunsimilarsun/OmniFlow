@@ -546,6 +546,9 @@ internal class ContentRepository(private val database: ContentDatabase) {
         if (start < 0 || (!rebuilding && cursor != null && start.toString() != cursor))
             throw ContentRejected("INVALID_CURSOR")
         val kind = optionalString(args, "kind")?.let { enumKind(it).name.lowercase(Locale.ROOT) }
+        val excludeKind = optionalString(args, "excludeKind")
+            ?.let { enumKind(it).name.lowercase(Locale.ROOT) }
+        if (kind != null && excludeKind == kind) throw ContentRejected("INVALID_INPUT")
         val favorite = optionalBoolean(args, "favoriteOnly") ?: false
         val unread = optionalBoolean(args, "unreadOnly") ?: false
         val inboxOnly = optionalBoolean(args, "inboxOnly") ?: false
@@ -577,7 +580,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
         searchLoop@ while (scanned < budget) {
             val take = minOf(50, budget - scanned)
             val rows = dao.searchCandidates(
-                query.matchArgument, CjkTokenCodec.VERSION, kind, favorite, unread,
+                query.matchArgument, CjkTokenCodec.VERSION, kind, excludeKind, favorite, unread,
                 inboxOnly, tagName, take, offset
             )
             if (rows.isEmpty()) {
