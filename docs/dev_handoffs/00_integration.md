@@ -1,6 +1,6 @@
 # OmniFlow R2 集成总控接续记录
 
-更新时间：2026-10-27 13:12（UTC+08:00）
+更新时间：2026-10-27 13:16（UTC+08:00）
 仓库：sunsimilarsun/OmniFlow
 本轮采用 main HEAD：76fd7bce232cd368e1d223a244f20cdaa72783ac
 独立开发分支：integration/r2-acceptance-20261027
@@ -37,6 +37,7 @@ Draft PR：https://github.com/sunsimilarsun/OmniFlow/pull/73
 - 从 GitHub 核对 main、AGENTS.md、android-apk.yml、bootstrap.sh/.ps1、#71、历史构建报告、源 PR 和最新分支/PR。此前没有 docs/dev_handoffs 目录，也没有本任务开放的 Draft PR。
 - main 76fd7bc 的 docs/LOCAL_BUILD_20261027.md 记录 Windows Flutter 3.35.7/Dart 3.9.2、JDK 17 与 SDK 上的 Debug APK 构建成功；这是以前会话的仓库记录，不冒充本轮重跑。
 - GitHub Actions main run 40449698669（0503cb19）android job 122009267601：已完成失败；单独查询 job steps 得到 []。可断定无已执行步骤的证据，无法仅据此确定 Runner、账务或工作流策略中的哪一项导致。
+- 本 Draft PR #73 当前 HEAD 6611f49e 的 Actions run 40454137031：https://github.com/sunsimilarsun/OmniFlow/actions/runs/40454137031；android job 122023404505 为 failure，查询 steps 得到 []；读取 job logs 返回 BlobNotFound/404。此记录不是 Flutter/Gradle 编译结果，具体 Runner/配额/策略根因仍未知。
 - 本轮当前容器：Python 3.13.5 / Java 21，有 bash；没有 flutter、Gradle/Android SDK 或 Windows PowerShell。本地 git ls-remote 因 github.com 无法解析而失败，因此不能克隆全仓或运行它的真实全量测试。
 - 在隔离工作目录运行 python3 -m unittest discover -s tools -p 'test_r2_ci_evidence.py' -v：11 项通过，0 失败；python3 -m py_compile tools/r2_ci_evidence.py tools/test_r2_ci_evidence.py：通过。
 - 上述测试是与已推送工具源码内容一致的本地独立拷贝测试；不是完整工作树测试，也不等于 GitHub Actions 通过。
@@ -45,7 +46,7 @@ Draft PR：https://github.com/sunsimilarsun/OmniFlow/pull/73
 
 - 本轮未运行 python3 -m unittest discover -s tools -p 'test_*.py'（全仓不可用）；亦未运行 flutter analyze --no-fatal-infos、flutter test、Windows/Bash 完整 bootstrap、cd android && ./gradlew :app:testDebugUnitTest --no-daemon、flutter build apk --debug。
 - 此前 Windows 构建记录显示 Python 337 项中 6 失败、8 平台跳过；Room host patch 定向重测仍有 2 失败。Flutter 初跑有 14 失败，AI UI 等待未完成而中止。不是本轮测试数，不标绿。
-- CI 可能仍在 Runner 分配前失败；PR #73 的 Actions 结果必须单独核查。不以脚本输出冒充正式下载链接。
+- PR #73 已重现 Android job 无步骤、无可读 job log 的 CI 执行前阻塞；需从 GitHub 仓库 Actions 页面/账务/Runner 权限检查实际提示。不以脚本输出冒充正式下载链接。
 - 旧版内容保存/FTS、B07 外发、B08 脚本回退、B09 Intent 确认、B06 Home 快照、Media3 后台/锁屏、旧数据保留均尚待设备级覆盖测试。
 
 ## 共享文件及冲突
@@ -58,4 +59,4 @@ Draft PR：https://github.com/sunsimilarsun/OmniFlow/pull/73
 
     python -m unittest discover -s tools -p 'test_content_room_host.py' -v
 
-定位当前剩余两项 Room Host 补丁测试失败的具体断言/traceback，再在必要的脚本与测试中修根因并定向复测；随后运行完整 scripts/verify_p0_local.ps1 与 Android/Flutter 套件。所有结果必须真实记录，不能为消除失败而删除测试、重建用户数据库或覆盖并行分支。
+同时检查 PR #73 run 40454137031 的 Runner/账务/仓库策略提示，并定位当前剩余两项 Room Host 补丁测试失败的具体断言/traceback，再在必要的脚本与测试中修根因并定向复测；随后运行完整 scripts/verify_p0_local.ps1 与 Android/Flutter 套件。所有结果必须真实记录，不能为消除失败而删除测试、重建用户数据库或覆盖并行分支。

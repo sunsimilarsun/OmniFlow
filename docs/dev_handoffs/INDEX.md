@@ -1,6 +1,6 @@
 # OmniFlow R2 模块交接与集成索引
 
-更新：2026-10-27 13:12（UTC+08:00）
+更新：2026-10-27 13:16（UTC+08:00）
 维护者边界：只有 R2 集成总控修改本 INDEX；各功能模块只修改自己的交接文件。
 
 ## 当前事实基线
@@ -12,7 +12,7 @@
 
 | 模块 | 已集成的历史来源 | 已有源码/入口 | 自动测试/构建状态 | R2 待验收及潜在接线冲突 |
 | --- | --- | --- | --- | --- |
-| 00 总控/Android Host | #71；main 76fd7bc | 共有启动与 Host patcher 已在 main；独立 Draft PR #73 | Windows Debug APK 构建有历史记录，完整验收未过；PR #73 CI 状态需核对 | Room 1→2、双平台 bootstrap、总入口、CI 工件 |
+| 00 总控/Android Host | #71；main 76fd7bc | 共有启动与 Host patcher 已在 main；独立 Draft PR #73 | Windows Debug APK 构建有历史记录，完整验收未过；PR #73 run 40454137031 Android job 0 步失败，未进行编译 | Room 1→2、双平台 bootstrap、总入口、CI 工件 |
 | B05 内容库/采集/FTS | #60、#61、#63、#66、#70，经 #71 进入 main | 有 Room/分享/检索及 Reader 采集候选源码 | Python 部分守卫已运行；Room 迁移与 Android 真机未验证 | BrowserActivity、Room schema、ContentBridge、中文 FTS/回到段落 |
 | B06 信息中心/Home | #65，经 #71 进入 main | 有 Source/Metric/Home 快照候选源码 | 真机和真实 API 尚未验收 | MainActivity、HomeSnapshotStore、Flutter 导航 |
 | B07 AI API/来源追溯 | #69，经 #71 进入 main | 有聊天与来源引用候选源码 | 曾有定向 Flutter 测试；完整套件仍失败 | 与 B05 ContentLibrary / Flutter 根入口配合、隐私外发 |
