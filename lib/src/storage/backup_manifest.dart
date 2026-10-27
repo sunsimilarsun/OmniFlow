@@ -181,7 +181,7 @@ class ModuleBackupManifest {
       throw const FormatException('S03_UNKNOWN_MODULE');
     }
     final schema = _count(v['schemaVersion'], max: 999);
-    if (schema == 0) throw const FormatException('S03_INVALID_SCHEMA');
+    if (schema != 1) throw const FormatException('S03_UNSUPPORTED_MODULE_SCHEMA');
     final coverage = _string(v['coverage'], max: 16);
     if (!{'complete', 'partial', 'omitted'}.contains(coverage)) {
       throw const FormatException('S03_INVALID_COVERAGE');
