@@ -17,6 +17,9 @@ main_dir="$root/android/app/src/main"
 kotlin_dir="$main_dir/kotlin/dev/omniflow/omniflow"
 mkdir -p "$kotlin_dir" "$main_dir/res/xml" "$main_dir/res/values"
 cp "$root/native/android/MainActivity.kt" "$kotlin_dir/MainActivity.kt"
+for task_source in TodoStore.kt TodoReminders.kt TodoBridge.kt; do
+  cp "$root/native/android/$task_source" "$kotlin_dir/$task_source"
+done
 cp "$root/native/android/ActionBridge.kt" "$kotlin_dir/ActionBridge.kt"
 cp "$root/native/android/ActionRequestPolicy.kt" "$kotlin_dir/ActionRequestPolicy.kt"
 cp "$root/native/android/WorkspaceContract.kt" "$kotlin_dir/WorkspaceContract.kt"
@@ -29,6 +32,7 @@ cp "$root/native/android/BrowserGestureController.kt" "$kotlin_dir/BrowserGestur
 cp "$root/native/android/BrowserBookmarkStore.kt" "$kotlin_dir/BrowserBookmarkStore.kt"
 cp "$root/native/android/NativeRouteDispatch.kt" "$kotlin_dir/NativeRouteDispatch.kt"
 cp "$root/native/android/RouterEntryActivity.kt" "$kotlin_dir/RouterEntryActivity.kt"
+cp "$root/native/android/ContentShareActivity.kt" "$kotlin_dir/ContentShareActivity.kt"
 cp "$root/native/android/OmniHomeActivity.kt" "$kotlin_dir/OmniHomeActivity.kt"
 # Older build directories may still contain the removed external mail delegate.
 rm -f "$kotlin_dir/MailActions.kt"
@@ -103,6 +107,7 @@ cp "$root/native/android/test/MediaNetworkStatsTest.kt" "$test_dir/MediaNetworkS
 cp "$root/native/android/test/MediaRangeOverlapLedgerTest.kt" "$test_dir/MediaRangeOverlapLedgerTest.kt"
 cp "$root/native/android/test/MediaSavedReuseTest.kt" "$test_dir/MediaSavedReuseTest.kt"
 cp "$root/native/android/test/NativeLocalSearchInputTest.kt" "$test_dir/NativeLocalSearchInputTest.kt"
+cp "$root/native/android/test/NativeTodoSearchTest.kt" "$test_dir/NativeTodoSearchTest.kt"
 cp "$root/native/android/test/MediaSavedCandidateMatchTest.kt" "$test_dir/MediaSavedCandidateMatchTest.kt"
 cp "$root/native/android/test/MediaPendingSaveGuardTest.kt" "$test_dir/MediaPendingSaveGuardTest.kt"
 # The generated Flutter Android host does not track the test dependency in Git.
@@ -127,6 +132,9 @@ dependencies {
 }
 GRADLE
 fi
+cp "$root/native/android/NativeAppNameMatcher.kt" "$kotlin_dir/NativeAppNameMatcher.kt"
+cp "$root/native/android/NativeContentSuggestions.kt" "$kotlin_dir/NativeContentSuggestions.kt"
+cp "$root/native/android/NativeTodoSuggestions.kt" "$kotlin_dir/NativeTodoSuggestions.kt"
 cp "$root/native/android/NativeLocalSearch.kt" "$kotlin_dir/NativeLocalSearch.kt"
 cp "$root/native/android/SystemSearchBridge.kt" "$kotlin_dir/SystemSearchBridge.kt"
 cp "$root/native/android/OmniFlowAccessibilityService.kt" "$kotlin_dir/OmniFlowAccessibilityService.kt"
@@ -189,9 +197,13 @@ python3 "$root/scripts/retire_mail_host.py" "$root/android" --apply
 python3 "$root/scripts/patch_home_host.py" "$main_dir/AndroidManifest.xml" --apply
 python3 "$root/scripts/patch_player_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
 python3 "$root/scripts/patch_action_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
+python3 "$root/scripts/patch_todo_host.py" "$root/android/app/src/main/AndroidManifest.xml"
+python3 "$root/scripts/patch_content_share_host.py" "$main_dir/AndroidManifest.xml"
 # B05: recursive content sources/tests; no Room dependency or runtime initialization.
 python3 "$root/scripts/sync_content_sources.py" --project "$root" --apply
 # Apply version-locked Room/KAPT only after a generated Host exists.
 python3 "$root/scripts/patch_content_room_host.py" "$root/android" --apply
+# R3 SAF user-selected Documents tree; non-exported permission picker only.
+python3 "$root/scripts/patch_documents_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
 (cd "$root" && flutter pub get)
 echo 'OmniFlow P0：原生路由入口与按需 Flutter Host 已同步。'

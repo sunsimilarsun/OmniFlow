@@ -3,10 +3,16 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../actions/action_context_adapter.dart';
+import '../pages/action_hub_page.dart';
 import '../pages/ai_content_process_page.dart';
+import '../ai/ai_trace_privacy.dart';
+import '../excerpts/excerpts_page.dart';
 import '../security/ai_credential_adapter.dart';
 import 'content_client.dart';
 import 'content_editor_page.dart';
+import 'documents_workspace_page.dart';
+import 'markdown_preview_page.dart';
 import 'content_write.dart';
 
 /// The library is created only by an explicit workspace navigation.
@@ -92,6 +98,7 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
           tag: _filter == 'tag' ? _appliedTag : null,
           favoriteOnly: _filter == 'favorite',
           unreadOnly: _filter == 'unread',
+          inboxOnly: _filter == 'inbox',
         );
         if (!mounted || generation != _generation) return;
         if (page.hasMore && (page.nextCursor == null || page.nextCursor == _cursor)) {
@@ -120,6 +127,7 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
           tag: _filter == 'tag' ? _appliedTag : null,
           favoriteOnly: _filter == 'favorite',
           unreadOnly: _filter == 'unread',
+          inboxOnly: _filter == 'inbox',
         );
         if (!mounted || generation != _generation) return;
         if (page.hasMore && (page.nextCursor == null || page.nextCursor == _cursor)) {
@@ -146,6 +154,12 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
     _ => '读取失败（${error.runtimeType}）',
   };
 
+  Future<void> _showDocuments() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => DocumentsWorkspacePage(client: _client)));
+    if (mounted) _refresh();
+  }
+
   Future<void> _create() async {
     final result = await Navigator.of(context).push<ContentMutation>(
       MaterialPageRoute(builder: (_) => ContentEditorPage(client: _client)),
@@ -154,6 +168,18 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:
         Text(result.sourceDuplicate ? '已定位已有内容' : '内容已写入数据库')));
     _refresh();
+  }
+
+  Future<void> _openExcerptSource(BuildContext from, String itemId,
+      Map<String, Object?>? anchor) async {
+    await Navigator.of(from).push<void>(MaterialPageRoute(builder: (_) =>
+        ContentDetailPage(itemId: itemId, client: _client, anchor: anchor)));
+  }
+
+  Future<void> _showExcerpts() async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+        ContentExcerptsPage(client: _client, onOpenSource: _openExcerptSource)));
+    if (mounted) _refresh();
   }
 
   Future<void> _open(String itemId, {Map<String, Object?>? anchor}) async {
@@ -167,7 +193,8 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
   @override
   Widget build(BuildContext context) {
     final filters = <(String, String)>[
-      ('all', '全部'), ('unread', '稍后阅读'), ('favorite', '收藏'),
+      ('all', '全部'), ('inbox', '待整理'),
+      ('unread', '稍后阅读'), ('favorite', '收藏'),
       ('note', '笔记'), ('tag', '标签'),
     ];
     return Scaffold(
@@ -176,6 +203,10 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
         actions: [
           IconButton(tooltip: '刷新', icon: const Icon(Icons.refresh),
               onPressed: _refresh),
+          IconButton(tooltip: '我的摘录', icon: const Icon(Icons.bookmarks_outlined),
+              onPressed: _showExcerpts),
+          IconButton(tooltip: '用户文件', icon: const Icon(Icons.folder_open_outlined),
+              onPressed: _showDocuments),
           IconButton(tooltip: '新建内容', icon: const Icon(Icons.add),
               onPressed: _create),
         ],
@@ -307,7 +338,10 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
                           : [
                               (item['sourceLabel'] as String? ?? '').trim(),
                               item['bodyState'] == 'link_only' ? '仅链接' :
-                                  item['bodyCoverage'] == 'excerpt' ? '已保存摘录' : '已保存正文',
+                                  item['bodyState'] == 'unavailable' ? '正文提取失败' :
+                                  item['bodyCoverage'] == 'excerpt' ? '已保存摘录' :
+                                  item['bodyCoverage'] == 'full' ? '已保存正文' : '正文状态未知',
+                              if (item['inboxPending'] == true) '待整理',
                               if (unread) '未读',
                             ].where((part) => part.isNotEmpty).join(' · '),
                       maxLines: 3, overflow: TextOverflow.ellipsis,
@@ -328,10 +362,12 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
 }
 
 class ContentDetailPage extends StatefulWidget {
-  const ContentDetailPage({super.key, required this.itemId, required this.client, this.anchor});
+  const ContentDetailPage({super.key, required this.itemId, required this.client,
+      this.anchor, this.aiTracePrivacy});
   final String itemId;
   final ContentClient client;
   final Map<String, Object?>? anchor;
+  final AiTracePrivacyService? aiTracePrivacy;
   @override
   State<ContentDetailPage> createState() => _ContentDetailPageState();
 }
@@ -341,26 +377,31 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
   String? _error;
   bool _loading = true;
   bool _writing = false;
+  bool _openingAction = false;
+  int _sourceGeneration = 0;
   Future<void> Function()? _retryPending;
+  late final AiTracePrivacyService _aiTracePrivacy;
 
   @override
   void initState() {
     super.initState();
+    _aiTracePrivacy = widget.aiTracePrivacy ?? AiTracePrivacyService();
     unawaited(_load());
   }
 
   Future<void> _load() async {
     if (!mounted) return;
+    final generation = ++_sourceGeneration;
     setState(() { _loading = true; _error = null; });
     try {
       final result = await widget.client.get(widget.itemId);
-      if (!mounted) return;
+      if (!mounted || generation != _sourceGeneration) return;
       setState(() => _entry = result);
     } catch (error) {
-      if (mounted) setState(() =>
+      if (mounted && generation == _sourceGeneration) setState(() =>
           _error = error is PlatformException ? '读取失败（${error.code}）' : '读取详情失败');
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && generation == _sourceGeneration) setState(() => _loading = false);
     }
   }
 
@@ -368,7 +409,8 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
     String method,
     String idempotencyKey,
     Future<ContentMutation> Function() send,
-    {bool delete = false, bool resume = false}
+    {bool delete = false, bool resume = false,
+     Future<AiTracePrivacyReceipt> Function()? onDeleted}
   ) async {
     if (_writing) return;
     setState(() { _writing = true; _error = null; });
@@ -382,7 +424,24 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
       _retryPending = null;
       if (!mounted) return;
       if (delete && result.deleted) {
-        Navigator.pop(context);
+        try {
+          final cleared = await onDeleted?.call();
+          if (!mounted) return;
+          if (cleared != null) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+              '已清理 ${cleared.removedRuns} 条 AI 快照、'
+              '${cleared.removedConversations} 个关联对话；另存文稿保留。')));
+          }
+          Navigator.pop(context);
+        } catch (_) {
+          // B05 already committed. Preserve its original write key/arguments.
+          if (mounted) setState(() {
+            _retryPending = () => _mutate(method, idempotencyKey, send,
+                delete: delete, resume: true, onDeleted: onDeleted);
+            _error = '内容库已删除，但关联 AI 快照清理未完成。'
+                '请查询原回执并重试；不要将此状态视为彻底清除。';
+          });
+        }
         return;
       }
       await _load();
@@ -406,13 +465,25 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
     }
   }
 
-  Future<void> _flag({bool? read, bool? favorite}) async {
+  Future<void> _flag({bool? read, bool? favorite, bool? inboxPending}) async {
     final entry = _entry;
     if (entry == null || _writing || _retryPending != null) return;
     final key = ContentClient.newIdempotencyKey();
     await _mutate('setFlags', key, () => widget.client.setFlags(
       itemId: entry.itemId, expectedRevision: entry.revision,
       idempotencyKey: key, read: read, favorite: favorite,
+      inboxPending: inboxPending,
+    ));
+  }
+
+  Future<void> _archiveNote(bool archived) async {
+    final entry = _entry;
+    if (entry == null || entry.kind != 'note' || _writing ||
+        _retryPending != null) return;
+    final key = ContentClient.newIdempotencyKey();
+    await _mutate('setNoteArchived', key, () => widget.client.setNoteArchived(
+      itemId: entry.itemId, expectedRevision: entry.revision,
+      idempotencyKey: key, archived: archived,
     ));
   }
 
@@ -438,9 +509,82 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
     if (mounted) await _load();
   }
 
+  /// Re-read the current content before capturing. This does not send a
+  /// command or approve any operation; Action Hub still requires confirmation.
+  Future<void> _actOnContent() async {
+    final entry = _entry;
+    if (entry == null || _loading || _writing || _openingAction ||
+        _retryPending != null) return;
+    final generation = _sourceGeneration;
+    setState(() { _openingAction = true; _error = null; });
+    try {
+      final current = await widget.client.get(entry.itemId);
+      if (!mounted || generation != _sourceGeneration) return;
+      if (current.revision != entry.revision || current.body != entry.body ||
+          current.bodyState != entry.bodyState ||
+          current.bodyCoverage != entry.bodyCoverage ||
+          current.fields['originUrl'] != entry.fields['originUrl']) {
+        setState(() => _error = '内容在打开动作前已发生变化，请重新读取后再选择。');
+        return;
+      }
+      final snapshot = ActionContextAdapter.fromContentDetail(
+        itemId: current.itemId,
+        revision: current.revision,
+        navigationGeneration: generation,
+        body: current.body,
+        bodyState: current.bodyState,
+        bodyCoverage: current.bodyCoverage,
+        originUrl: current.fields['originUrl'] as String?,
+      );
+      if (!ActionContextAdapter.isCurrent(
+        snapshot, sourceId: widget.itemId,
+        navigationGeneration: _sourceGeneration,
+        sourceRevision: current.revision,
+      )) return;
+      if (!mounted) return;
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => ActionHubPage(initialContext: snapshot),
+      ));
+    } on FormatException catch (error) {
+      if (mounted) setState(() =>
+          _error = '无法使用这条内容作为上下文：' + error.message);
+    } on PlatformException catch (error) {
+      if (mounted) setState(() =>
+          _error = '复核内容失败（' + error.code + '），未打开动作');
+    } catch (_) {
+      if (mounted) setState(() => _error = '复核内容失败，未打开动作');
+    } finally {
+      if (mounted) setState(() => _openingAction = false);
+    }
+  }
+
   Future<void> _openTrace(String runId) async {
     await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
         AiTraceSnapshotPage(runId: runId, contentClient: widget.client)));
+  }
+
+  Future<void> _captureExcerpt() async {
+    final entry = _entry;
+    if (entry == null || entry.body.isEmpty || _writing || _retryPending != null) return;
+    final mutation = await Navigator.of(context).push<ContentMutation>(
+      MaterialPageRoute(builder: (_) =>
+          ExcerptCapturePage(client: widget.client, sourceItemId: entry.itemId)),
+    );
+    if (!mounted || mutation == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(mutation.sourceDuplicate
+          ? '相同原文选区已有摘录；未覆盖原批注'
+          : '摘录与引用关系已写入内容库'),
+    ));
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+        ExcerptDetailPage(
+          itemId: mutation.itemId, client: widget.client,
+          onOpenSource: (from, itemId, anchor) async {
+            await Navigator.of(from).push<void>(MaterialPageRoute(builder: (_) =>
+                ContentDetailPage(
+                  itemId: itemId, client: widget.client, anchor: anchor)));
+          },
+        )));
   }
 
   Future<void> _edit() async {
@@ -456,10 +600,24 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
   Future<void> _remove() async {
     final entry = _entry;
     if (entry == null || _writing || _retryPending != null) return;
+    AiTracePrivacyPreview preview;
+    try {
+      preview = await _aiTracePrivacy.inspect(entry.itemId);
+    } catch (_) {
+      if (mounted) setState(() =>
+          _error = '无法核对关联 AI 快照或对话，已取消删除，避免遗留正文副本。');
+      return;
+    }
+    if (!mounted) return;
     final confirmed = await showDialog<bool>(context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('删除这条内容？'),
-        content: const Text('将从内容库移除这条记录；不会删除网站、RSS 订阅或更改订阅已读状态。'),
+        content: Text('将从内容库移除这条记录，并清理本地 '
+            '${preview.runCount} 条 AI 输入快照与 '
+            '${preview.chatCount} 个关联 AI 对话（包括其后续消息）。'
+            '已另存的 AI 文稿不会删除（其中 ${preview.savedArtifactCount} 条有明确追溯关系）。'
+            '不会删除网站、RSS 订阅或更改订阅已读状态。'
+            '注意：内容库目前使用软删除，本操作不等于备份或数据库文件的物理擦除。'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext, false),
               child: const Text('取消')),
@@ -473,7 +631,8 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
     await _mutate('delete', key, () => widget.client.delete(
       itemId: entry.itemId, expectedRevision: entry.revision,
       idempotencyKey: key,
-    ), delete: true);
+    ), delete: true,
+       onDeleted: () => _aiTracePrivacy.purgeAfterConfirmedDelete(entry.itemId));
   }
 
   ({String before, String quote, String after, bool relocated})?
@@ -492,6 +651,9 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
         entry.body.substring(start, end) == quote) {
       offset = start;
     } else {
+      // Durable B10 excerpts may never guess a new location after any source
+      // change. B05 transient search anchors retain legacy unique relocation.
+      if (anchor['requireExactHash'] == true) return null;
       // Old hash or invalid offsets: relocate only an unambiguous exact quote.
       // Never highlight a guessed occurrence when the quote is duplicated.
       final first = entry.body.indexOf(quote);
@@ -553,6 +715,16 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
                     ]),
                     const SizedBox(height: 8),
                     Wrap(spacing: 8, runSpacing: 8, children: [
+                      if (entry.body.isNotEmpty ||
+                          entry.fields['originUrl'] is String)
+                        OutlinedButton.icon(
+                          key: const Key('content-context-action'),
+                          onPressed: _loading || _writing || _openingAction ||
+                                  _retryPending != null
+                              ? null : _actOnContent,
+                          icon: const Icon(Icons.touch_app_outlined),
+                          label: const Text('操作这段内容'),
+                        ),
                       if (traceRunId != null)
                         OutlinedButton.icon(
                           key: const Key('content-ai-trace'),
@@ -569,8 +741,32 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
                           label: const Text('用 AI 处理已保存正文'),
                         ),
                     ]),
+                    if (entry.body.isNotEmpty && entry.bodyState != 'link_only' &&
+                        entry.bodyState != 'unavailable')
+                      Align(alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          key: const Key('b10-excerpt-action'),
+                          onPressed: _writing || _retryPending != null
+                              ? null : _captureExcerpt,
+                          icon: const Icon(Icons.format_quote),
+                          label: const Text('摘录原文选区'),
+                        )),
                     const SizedBox(height: 8),
-                    Row(children: [
+                    Wrap(spacing: 12, runSpacing: 8, children: [
+                      FilterChip(
+                        key: const Key('content-inbox-flag'),
+                        label: const Text('待整理'),
+                        selected: entry.inboxPending,
+                        onSelected: _writing || _retryPending != null ? null :
+                            (value) => _flag(inboxPending: value),
+                      ),
+                      if (entry.kind == 'note')
+                        FilterChip(
+                          label: const Text('归档'),
+                          selected: entry.fields['archivedAt'] != null,
+                          onSelected: _writing || _retryPending != null ? null :
+                              _archiveNote,
+                        ),
                       FilterChip(
                         label: const Text('收藏'),
                         selected: entry.favorite,
@@ -617,8 +813,20 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
                             style: Theme.of(context).textTheme.bodySmall),
                       const Divider(height: 30),
                     ],
+                    if (entry.kind == 'note' && entry.bodyFormat == 'markdown')
+                      Align(alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          icon: const Icon(Icons.preview_outlined),
+                          label: const Text('预览 Markdown'),
+                          onPressed: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute(builder: (_) =>
+                              MarkdownPreviewPage(title: entry.title, source: entry.body)),
+                          ),
+                        )),
                     if (entry.bodyState == 'link_only')
                       const Text('仅保存了链接，没有离线正文。')
+                    else if (entry.bodyState == 'unavailable')
+                      const Text('正文提取失败，没有保存离线正文。')
                     else
                       SelectableText(entry.body),
                   ],

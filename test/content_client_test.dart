@@ -82,6 +82,54 @@ void main() {
     expect(page.nextCursor, '20');
   });
 
+  test('inbox filtering and organizing use the existing bridge, not read/favorite', () async {
+    final seen = <String, Map<String, Object?>>{};
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = Map<String, Object?>.from(call.arguments as Map);
+      seen[call.method] = args;
+      if (call.method == 'list') {
+        return echo(call, {'items': [], 'hasMore': false,
+          'nextCursor': null, 'snapshotStable': false});
+      }
+      if (call.method == 'search') {
+        return echo(call, {'items': [], 'hasMore': false,
+          'nextCursor': null, 'snapshotStable': false,
+          'partial': false, 'indexStatus': 'ready'});
+      }
+      if (call.method == 'setFlags') {
+        return echo(call, {'itemId': 'item', 'revision': 2, 'changed': true});
+      }
+      fail('Unexpected method ${call.method}');
+    });
+    final client = ContentClient(channel: channel);
+    await client.list(inboxOnly: true);
+    await client.search(query: '正文', inboxOnly: true);
+    await client.setFlags(itemId: 'item', expectedRevision: 1,
+      idempotencyKey: 'key-inbox-123456', inboxPending: false);
+    expect(seen['list']?['inboxOnly'], true);
+    expect(seen['search']?['inboxOnly'], true);
+    expect(seen['setFlags']?['inboxPending'], false);
+    expect(seen['setFlags']?.containsKey('read'), false);
+    expect(seen['setFlags']?.containsKey('favorite'), false);
+  });
+
+  test('body query is explicit and keeps title-only callers compatible', () async {
+    final seen = <Map>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      seen.add(Map.of(call.arguments as Map));
+      return echo(call, {'items': [], 'hasMore': false,
+        'nextCursor': null, 'snapshotStable': false});
+    });
+    final client = ContentClient(channel: channel);
+    await client.list(textQuery: '非对称韦达');
+    await client.list(titleQuery: '旧标题');
+    expect(seen[0]['textQuery'], '非对称韦达');
+    expect(seen[0].containsKey('titleQuery'), false);
+    expect(seen[1]['titleQuery'], '旧标题');
+    expect(seen[1].containsKey('textQuery'), false);
+    client.dispose();
+  });
+
   test('stale request ID is rejected', () async {
     messenger.setMockMethodCallHandler(channel, (call) async => {
       'protocolVersion': 1, 'requestId': 'old-reply', 'data': {'found': false},
@@ -109,6 +157,34 @@ void main() {
     client.dispose();
     completer.complete({'protocolVersion': 1, 'requestId': 'stale', 'data': {}});
     await expectLater(pending, throwsA(isA<ContentClientDisposed>()));
+  });
+
+  test('note archive is an explicit CAS write and archived list is note-only', () async {
+    final seen = <String, Map<String, Object?>>{};
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = Map<String, Object?>.from(call.arguments as Map);
+      seen[call.method] = args;
+      if (call.method == 'list') {
+        return echo(call, {'items': [], 'hasMore': false,
+          'nextCursor': null, 'snapshotStable': false});
+      }
+      if (call.method == 'setNoteArchived') {
+        return echo(call, {'itemId': 'id', 'revision': 9, 'changed': true});
+      }
+      fail('Unexpected method ${call.method}');
+    });
+    final client = ContentClient(channel: channel);
+    await client.list(kind: 'note', archivedOnly: true);
+    final result = await client.setNoteArchived(
+      itemId: 'id', expectedRevision: 8,
+      idempotencyKey: 'key-note-archive-0009', archived: true);
+    expect(result.revision, 9);
+    expect(seen['list']?['kind'], 'note');
+    expect(seen['list']?['archivedOnly'], true);
+    expect(seen['setNoteArchived']?['expectedRevision'], 8);
+    expect(seen['setNoteArchived']?['archived'], true);
+    expect(seen['setNoteArchived']?['idempotencyKey'], 'key-note-archive-0009');
+    expect(seen['setNoteArchived']?.containsKey('favorite'), false);
   });
 
   test('native revision errors keep machine-readable code', () async {

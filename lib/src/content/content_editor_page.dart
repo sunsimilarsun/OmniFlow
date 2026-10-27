@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import 'content_client.dart';
 import 'content_write.dart';
@@ -36,6 +37,8 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
   late final TextEditingController _url;
   late final TextEditingController _tags;
   late String _kind;
+  late String _bodyFormat;
+  bool _showMarkdownPreview = false;
   ContentEntry? _entry;
   bool _saving = false;
   bool _uncertain = false;
@@ -49,6 +52,7 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
     _entry = widget.entry;
     _kind = widget.entry?.kind ?? widget.captureKind ??
         (widget.suggestedUrl == null ? 'note' : 'web');
+    _bodyFormat = widget.entry?.bodyFormat == 'markdown' ? 'markdown' : 'plain';
     _title = TextEditingController(text: widget.entry?.title ?? widget.suggestedTitle ?? '');
     _body = TextEditingController(text: widget.entry?.body ?? '');
     _url = TextEditingController(text: widget.entry?.fields['originUrl'] as String? ??
@@ -70,6 +74,54 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
       widget.source == null;
   bool get _locked => _saving || _uncertain;
 
+  Future<void> _changeFormat(String next) async {
+    if (_locked || !_isNote || next == _bodyFormat) return;
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('更改备忘录格式？'),
+        content: Text(next == 'markdown'
+            ? '将把现有正文按 Markdown 解析。原始文本会逐字保留，不会自动改写。'
+            : '将按纯文本显示正文，所有 Markdown 标记会保留为普通字符。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('确认更改'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || agreed != true) return;
+    setState(() {
+      _bodyFormat = next;
+      _showMarkdownPreview = false;
+    });
+  }
+
+  void _insertMarkdown(String prefix, String suffix, String placeholder) {
+    if (_locked || !_isNote || _bodyFormat != 'markdown') return;
+    final text = _body.text;
+    final selection = _body.selection;
+    final selected = selection.isValid && selection.start >= 0 &&
+        selection.end >= selection.start && selection.end <= text.length;
+    final start = selected ? selection.start : text.length;
+    final end = selected ? selection.end : text.length;
+    final source = start == end ? placeholder : text.substring(start, end);
+    final replacement = '${prefix}${source}${suffix}';
+    _body.value = TextEditingValue(
+      text: text.replaceRange(start, end, replacement),
+      selection: TextSelection(
+        baseOffset: start + prefix.length,
+        extentOffset: start + prefix.length + source.length,
+      ),
+    );
+    setState(() {});
+  }
+
   Map<String, Object?> _draft() {
     final note = _isNote;
     final tags = _tags.text.split(RegExp(r'[,，\n]'))
@@ -85,6 +137,7 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
     final original = _entry;
     return <String, Object?>{
       'kind': _kind,
+      'bodyFormat': note ? _bodyFormat : 'plain',
       'title': _title.text.trim(),
       'body': note ? _body.text : (original?.body ?? ''),
       'bodyState': original?.bodyState ?? (note ? 'user_authored' : 'link_only'),
@@ -171,6 +224,8 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
       if (!mounted) return;
       setState(() {
         _entry = latest;
+        _bodyFormat = latest.bodyFormat == 'markdown' ? 'markdown' : 'plain';
+        _showMarkdownPreview = false;
         _title.text = latest.title;
         _body.text = latest.body;
         _url.text = latest.fields['originUrl'] as String? ?? '';
@@ -225,12 +280,89 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
           ],
           if (_isNote) ...[
             const SizedBox(height: 8),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'plain', label: Text('纯文本')),
+                ButtonSegment(value: 'markdown', label: Text('Markdown')),
+              ],
+              selected: {_bodyFormat},
+              onSelectionChanged: _locked ? null :
+                  (values) => _changeFormat(values.first),
+            ),
+            const SizedBox(height: 10),
             TextField(
               controller: _body, enabled: !_locked,
               maxLines: 12, minLines: 5,
-              decoration: const InputDecoration(labelText: '笔记正文',
-                  alignLabelWithHint: true, border: OutlineInputBorder()),
+              onChanged: (_) {
+                if (_showMarkdownPreview) setState(() {});
+              },
+              decoration: InputDecoration(
+                labelText: _bodyFormat == 'markdown'
+                    ? 'Markdown 源码' : '笔记正文',
+                alignLabelWithHint: true, border: const OutlineInputBorder(),
+              ),
             ),
+            if (_bodyFormat == 'markdown') ...[
+              const SizedBox(height: 9),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  ActionChip(
+                    avatar: const Icon(Icons.title, size: 18),
+                    label: const Text('标题'),
+                    onPressed: _locked ? null : () =>
+                        _insertMarkdown('# ', '', '标题'),
+                  ),
+                  const SizedBox(width: 6),
+                  ActionChip(
+                    avatar: const Icon(Icons.format_bold, size: 18),
+                    label: const Text('加粗'),
+                    onPressed: _locked ? null : () =>
+                        _insertMarkdown('**', '**', '文本'),
+                  ),
+                  const SizedBox(width: 6),
+                  ActionChip(
+                    avatar: const Icon(Icons.format_list_bulleted, size: 18),
+                    label: const Text('列表'),
+                    onPressed: _locked ? null : () =>
+                        _insertMarkdown('- ', '', '列表项'),
+                  ),
+                  const SizedBox(width: 6),
+                  ActionChip(
+                    avatar: const Icon(Icons.format_quote, size: 18),
+                    label: const Text('引用'),
+                    onPressed: _locked ? null : () =>
+                        _insertMarkdown('> ', '', '引用文本'),
+                  ),
+                  const SizedBox(width: 6),
+                  ActionChip(
+                    avatar: const Icon(Icons.code, size: 18),
+                    label: const Text('代码块'),
+                    onPressed: _locked ? null : () =>
+                        _insertMarkdown('```\n', '\n```', '代码'),
+                  ),
+                ]),
+              ),
+              const SizedBox(height: 6),
+              TextButton.icon(
+                onPressed: () => setState(() {
+                  _showMarkdownPreview = !_showMarkdownPreview;
+                }),
+                icon: Icon(_showMarkdownPreview
+                    ? Icons.visibility_off_outlined : Icons.preview_outlined),
+                label: Text(_showMarkdownPreview ? '隐藏预览' : '预览 Markdown'),
+              ),
+              if (_showMarkdownPreview)
+                Card(child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: MarkdownBody(
+                    data: _body.text,
+                    selectable: true,
+                    imageBuilder: (uri, title, alt) => Text('[图片：${alt ?? uri.toString()}，未自动加载]'),
+                    onTapLink: (label, href, title) {},
+                  ),
+                )),
+            ],
           ],
           const SizedBox(height: 14),
           TextField(
@@ -261,6 +393,8 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
                 _saving ? '正在写入…' : '保存到内容库'),
           ),
           const SizedBox(height: 8),
+          if (original == null) const Text('保存成功后将进入待整理；整理状态独立于已读和收藏。',
+              textAlign: TextAlign.center),
           Text('取消或返回不会新建记录。成功提示仅以数据库回执为准。',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall),

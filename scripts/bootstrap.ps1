@@ -49,6 +49,9 @@ $xml = Join-Path $main 'res/xml'
 $values = Join-Path $main 'res/values'
 foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
+foreach ($taskSource in @('TodoStore.kt', 'TodoReminders.kt', 'TodoBridge.kt')) {
+  Copy-Item (Join-Path $project ('native/android/' + $taskSource)) (Join-Path $kotlin $taskSource) -Force
+}
 Copy-Item (Join-Path $project 'native/android/ActionBridge.kt') (Join-Path $kotlin 'ActionBridge.kt') -Force
 Copy-Item (Join-Path $project 'native/android/ActionRequestPolicy.kt') (Join-Path $kotlin 'ActionRequestPolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/WorkspaceContract.kt') (Join-Path $kotlin 'WorkspaceContract.kt') -Force
@@ -61,6 +64,7 @@ Copy-Item (Join-Path $project 'native/android/BrowserGestureController.kt') (Joi
 Copy-Item (Join-Path $project 'native/android/BrowserBookmarkStore.kt') (Join-Path $kotlin 'BrowserBookmarkStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeRouteDispatch.kt') (Join-Path $kotlin 'NativeRouteDispatch.kt') -Force
 Copy-Item (Join-Path $project 'native/android/RouterEntryActivity.kt') (Join-Path $kotlin 'RouterEntryActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/ContentShareActivity.kt') (Join-Path $kotlin 'ContentShareActivity.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniHomeActivity.kt') (Join-Path $kotlin 'OmniHomeActivity.kt') -Force
 # Delete the retired delegate from older generated Android projects.
 Remove-Item (Join-Path $kotlin 'MailActions.kt') -Force -ErrorAction SilentlyContinue
@@ -135,6 +139,7 @@ Copy-Item (Join-Path $project 'native/android/test/MediaNetworkStatsTest.kt') (J
 Copy-Item (Join-Path $project 'native/android/test/MediaRangeOverlapLedgerTest.kt') (Join-Path $testDir 'MediaRangeOverlapLedgerTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaSavedReuseTest.kt') (Join-Path $testDir 'MediaSavedReuseTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/NativeLocalSearchInputTest.kt') (Join-Path $testDir 'NativeLocalSearchInputTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/NativeTodoSearchTest.kt') (Join-Path $testDir 'NativeTodoSearchTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaSavedCandidateMatchTest.kt') (Join-Path $testDir 'MediaSavedCandidateMatchTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaPendingSaveGuardTest.kt') (Join-Path $testDir 'MediaPendingSaveGuardTest.kt') -Force
 $gradleFile = Join-Path $android 'app/build.gradle.kts'
@@ -161,6 +166,9 @@ dependencies {
 }
 '@
 }
+Copy-Item (Join-Path $project 'native/android/NativeAppNameMatcher.kt') (Join-Path $kotlin 'NativeAppNameMatcher.kt') -Force
+Copy-Item (Join-Path $project 'native/android/NativeContentSuggestions.kt') (Join-Path $kotlin 'NativeContentSuggestions.kt') -Force
+Copy-Item (Join-Path $project 'native/android/NativeTodoSuggestions.kt') (Join-Path $kotlin 'NativeTodoSuggestions.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeLocalSearch.kt') (Join-Path $kotlin 'NativeLocalSearch.kt') -Force
 Copy-Item (Join-Path $project 'native/android/SystemSearchBridge.kt') (Join-Path $kotlin 'SystemSearchBridge.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniFlowAccessibilityService.kt') (Join-Path $kotlin 'OmniFlowAccessibilityService.kt') -Force
@@ -450,6 +458,22 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
   & py -3 $actionScript $manifest --apply
 } else { throw 'Action Hub Host 配置需要既有 Python 3。' }
 if ($LASTEXITCODE -ne 0) { throw 'B09 Action Hub Manifest 配置失败；请核对 MainActivity。' }
+# R3 Todo receiver: same idempotent post-process as Linux, no extra launcher.
+$todoHostScript = Join-Path $project 'scripts/patch_todo_host.py'
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  & python $todoHostScript $manifest
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+  & py -3 $todoHostScript $manifest
+} else { throw 'R3 Todo Host 需要既有 Python 3。' }
+if ($LASTEXITCODE -ne 0) { throw 'R3 Todo 通知 Manifest 配置失败。' }
+# Share target is additive; the original Router SEND entry stays untouched.
+$sharePatch = Join-Path $project 'scripts/patch_content_share_host.py'
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  & python $sharePatch $manifest
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+  & py -3 $sharePatch $manifest
+} else { throw '内容分享 Host 配置需要现有 Python 3。' }
+if ($LASTEXITCODE -ne 0) { throw '内容分享 Activity 的 Manifest 接线失败。' }
 # B05: one source mapping for both platforms; no Room runtime initialization.
 Sync-OmniContentSources -Apply
 # Same conservative Gradle patch on Windows and Bash; retain existing Kotlin/AGP versions.
@@ -460,6 +484,14 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
   & py -3 $contentRoomScript $android --apply
 } else { throw 'Content Room configuration requires existing Python 3.' }
 if ($LASTEXITCODE -ne 0) { throw 'B05 Room Gradle integration refused; review the Host configuration.' }
+# R3 SAF user file picker; same conservative manifest patch as Bash.
+$documentsScript = Join-Path $project 'scripts/patch_documents_host.py'
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  & python $documentsScript $manifest --apply
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+  & py -3 $documentsScript $manifest --apply
+} else { throw 'R3 Documents Picker registration requires Python 3.' }
+if ($LASTEXITCODE -ne 0) { throw 'R3 SAF manifest registration failed.' }
 
 Push-Location $project
 try {

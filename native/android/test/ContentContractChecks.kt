@@ -90,6 +90,20 @@ internal object ContentContractChecks {
         case("flags.read_does_not_clear_favorite") { val r=ContentContract.setFlags(row().copy(favorite=true),1,20,read=true);same(true,r.favorite);same(20L,r.readAt) }
         case("flags.repeated_read_keeps_timestamp") { val r=ContentContract.setFlags(row(),1,20,read=true);same(r,ContentContract.setFlags(r,2,30,read=true)) }
         case("flags.unread_independent") { val r=ContentContract.setFlags(row().copy(readAt=10,favorite=true),1,20,read=false);same(null,r.readAt);same(true,r.favorite) }
+        case("flags.inbox_is_independent") {
+            val changed=ContentContract.setFlags(row(),1,20,inboxPending=true)
+            same(true,changed.inboxPending);same(false,changed.favorite);same(null,changed.readAt)
+        }
+        case("flags.complete_inbox_preserves_read_and_favorite") {
+            val old=row().copy(readAt=15L,favorite=true,inboxPending=true)
+            val changed=ContentContract.setFlags(old,1,20,inboxPending=false)
+            same(false,changed.inboxPending);same(15L,changed.readAt);same(true,changed.favorite)
+            same(2L,changed.revision)
+        }
+        case("flags.unchanged_inbox_is_noop") {
+            val old=row().copy(inboxPending=true)
+            same(old,ContentContract.setFlags(old,1,20,inboxPending=true))
+        }
         case("flags.bad_record_rejected") { fail("INVALID_RECORD") { ContentContract.setFlags(row().copy(updatedAt=9),1,20) } }
         case("codec.han_index_and_query") { same(setOf("c4e2d","c6587","b4e2dz6587"),CjkTokenCodec.index("中文").split(' ').toSet());same("\"b4e2dz6587\"",CjkTokenCodec.query("中文").matchArgument) }
         case("codec.single_han") { same("\"c4e2d\"",CjkTokenCodec.query("中").matchArgument) }

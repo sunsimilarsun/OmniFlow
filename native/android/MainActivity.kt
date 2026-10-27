@@ -25,6 +25,7 @@ import com.google.common.util.concurrent.ListenableFuture
 class MainActivity : FlutterActivity() {
     companion object {
         const val EXTRA_DESTINATION = "dev.omniflow.workspace.destination"
+        const val EXTRA_CONTENT_ITEM_ID = "dev.omniflow.workspace.content_item_id"
     }
     // Flutter must use a translucent render surface for a transparent home.
     override fun getBackgroundMode(): FlutterActivityLaunchConfigs.BackgroundMode =
@@ -33,7 +34,8 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Store the launch before configureFlutterEngine can expose the channel.
         captureActionContext(intent)
-        workspaceLaunches.offer(workspaceDestinationFor(intent))
+        captureTodoTarget(intent)
+        workspaceLaunches.offer(workspaceDestinationFor(intent), contentItemIdFor(intent))
         // An Activity created with an opaque launch theme can remain opaque
         // even when Flutter's NormalTheme later becomes transparent.
         // Explicitly keep the decor transparent before attaching Flutter.
@@ -49,13 +51,16 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(newIntent)
         setIntent(newIntent)
         captureActionContext(newIntent)
-        workspaceLaunches.offer(workspaceDestinationFor(newIntent))
+        captureTodoTarget(newIntent)
+        workspaceLaunches.offer(workspaceDestinationFor(newIntent), contentItemIdFor(newIntent))
         flutterEngine?.let { engine ->
             MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
                 .invokeMethod(
                     when (workspaceDestinationFor(newIntent)) {
                         "info_hub" -> "openInfoHubFromNative"
                         "action_hub" -> "openActionHubFromNative"
+                         "content_detail" -> "openContentDetailFromNative"
+                        "todos" -> "openTodosFromNative"
                         "search_config" -> "openSearchConfigFromNative"
                         "mail" -> "openMailFromNative"
                         else -> "openSettingsFromNative"
@@ -65,8 +70,14 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private val localSearch by lazy { SystemSearchBridge(this) }
+    // A Flutter engine may detach and reattach in the same Activity. Do not
+    // retain a closed MethodChannel worker across engine configurations.
+    private var localSearchBridge: SystemSearchBridge? = null
+    private fun localSearch(): SystemSearchBridge =
+        localSearchBridge ?: SystemSearchBridge(this).also { localSearchBridge = it }
     private var contentBridge: ContentBridge? = null
+    private var todoBridge: TodoBridge? = null
+    private var todoLaunchTarget: String? = null
     private var actionBridge: ActionBridge? = null
     private var actionContextSeed: Map<String, Any?>? = null
     private var mediaWorkspaceClient: PlaybackSessionClient? = null
@@ -96,6 +107,10 @@ class MainActivity : FlutterActivity() {
         if (source?.action == Intent.ACTION_PROCESS_TEXT) "action_hub"
         else source?.getStringExtra(EXTRA_DESTINATION)
 
+    private fun contentItemIdFor(source: Intent?): String? =
+        if (workspaceDestinationFor(source) == WorkspaceDestination.CONTENT_DETAIL.wireValue)
+            source?.getStringExtra(EXTRA_CONTENT_ITEM_ID) else null
+
     @Synchronized
     internal fun takeActionContext(): Map<String, Any?>? {
         val value = actionContextSeed
@@ -103,13 +118,24 @@ class MainActivity : FlutterActivity() {
         return value
     }
 
+    @Synchronized
+    private fun captureTodoTarget(source: Intent?) {
+        todoLaunchTarget = if (source?.getStringExtra(EXTRA_DESTINATION) == "todos")
+            runCatching { TodoStore.validId(source.getStringExtra(TodoReminders.EXTRA_ITEM)) }.getOrNull()
+        else null
+    }
+
+    @Synchronized
+    internal fun takeTodoLaunchTarget(): String? = todoLaunchTarget.also { todoLaunchTarget = null }
+
     // Existing B09 seed contract remains explicit. No Router/clipboard read.
     internal fun takeActionCommand(): String? = null
 
     override fun onRequestPermissionsResult(requestCode: Int,
         permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        localSearch.onPermissionsResult(requestCode, permissions, grantResults)
+        localSearchBridge?.onPermissionsResult(requestCode, permissions, grantResults)
+        todoBridge?.onNotificationPermissionResult(requestCode)
     }
 
     private val workspaceLaunches = WorkspaceLaunchMailbox()
@@ -121,11 +147,13 @@ class MainActivity : FlutterActivity() {
         // Explicit Flutter workspace only: ContentDatabase is not opened here.
         contentBridge?.close()
         contentBridge = ContentBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        todoBridge?.close()
+        todoBridge = TodoBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         actionBridge?.close()
         actionBridge = ActionBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
-                if (localSearch.handle(call, result)) return@setMethodCallHandler
+                if (localSearch().handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
                     "getWorkspaceDestination" ->
                         result.success(workspaceDestinationFor(intent))
@@ -155,6 +183,15 @@ class MainActivity : FlutterActivity() {
                     } catch (_: IllegalArgumentException) {
                         result.error("INVALID_HOME_SNAPSHOT",
                             "Home 信息卡片快照格式无效", null)
+                    }
+                    "updateHomeFocusCards" -> try {
+                        val raw = call.arguments as? Map<*, *>
+                            ?: throw IllegalArgumentException("missing focus data")
+                        HomeSnapshotStore.updateFocusCards(this, raw)
+                        result.success(null)
+                    } catch (_: IllegalArgumentException) {
+                        result.error("INVALID_HOME_FOCUS",
+                            "待办、提醒和备忘快照格式无效；旧快照未被清除", null)
                     }
                     // Compatibility for an old workspace: never recreate mail data.
                     "updateHomeMail" -> result.error(
@@ -231,6 +268,20 @@ class MainActivity : FlutterActivity() {
                                         ?: throw IllegalArgumentException("缺少 seek 位置")
                                     client.seekTo(position.coerceAtLeast(0L))
                                     null
+                                }
+                                "seek_to_checked" -> {
+                                    val expectedSession = call.argument<String>("sessionId").orEmpty()
+                                    val expectedRef = call.argument<String>("mediaRef").orEmpty()
+                                    val expectedGeneration = call.argument<Number>("generation")?.toLong()
+                                        ?: throw IllegalArgumentException("缺少媒体代际")
+                                    val position = call.argument<Number>("positionMs")?.toLong()
+                                        ?: throw IllegalArgumentException("缺少 seek 位置")
+                                    if (expectedSession.isEmpty() || expectedSession.length > 96 ||
+                                        expectedRef.isEmpty() || expectedRef.length > 128 ||
+                                        expectedGeneration <= 0L || position < 0L) {
+                                        throw IllegalArgumentException("时间点操作身份无效")
+                                    }
+                                    client.seekToMatched(expectedSession, expectedRef, expectedGeneration, position)
                                 }
                                 "previous" -> client.stepQueue(-1)
                                 "next" -> client.stepQueue(1)
@@ -395,10 +446,14 @@ class MainActivity : FlutterActivity() {
 
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        localSearchBridge?.close()
+        localSearchBridge = null
         actionBridge?.close()
         actionBridge = null
         contentBridge?.close()
         contentBridge = null
+        todoBridge?.close()
+        todoBridge = null
         releaseMediaWorkspaceClient()
         super.cleanUpFlutterEngine(flutterEngine)
     }

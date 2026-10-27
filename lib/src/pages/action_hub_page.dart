@@ -13,9 +13,13 @@ import '../services/android_router.dart';
 /// Explicit user-triggered action workspace. No background planner or executor.
 class ActionHubPage extends StatefulWidget {
   const ActionHubPage({
-    super.key, this.initialCommand, this.coordinator, this.planner,
+    super.key, this.initialCommand, this.initialContext,
+    this.coordinator, this.planner,
   });
   final String? initialCommand;
+  /// In-app context is passed by the explicit source button, never via a
+  /// global pending native seed that could belong to another document.
+  final ActionContext? initialContext;
   final ActionCoordinator? coordinator;
   final ActionAiPlanner? planner;
   @override State<ActionHubPage> createState() => _ActionHubPageState();
@@ -54,9 +58,24 @@ class _ActionHubPageState extends State<ActionHubPage> {
     _planner = widget.planner ?? ActionAiPlanner();
     _hub.addListener(_update);
     _command.text = widget.initialCommand ?? '';
+    if (widget.initialContext != null) {
+      _context = widget.initialContext;
+      _contextSuggestions = const DeterministicContextActions()
+          .suggestions(_context!, clock: _hub.clock);
+      final meeting = _contextSuggestions
+          .where((item) => item.id == 'calendar' && item.draft != null)
+          .firstOrNull;
+      if (meeting != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _applyDraft(meeting.draft!, autoPrepare: false);
+        });
+      }
+    }
     unawaited(_hub.load());
     unawaited(_loadChoices());
-    if (widget.initialCommand == null) unawaited(_takeNativeSeed());
+    if (widget.initialContext == null && widget.initialCommand == null) {
+      unawaited(_takeNativeSeed());
+    }
   }
   void _update() { if (mounted) setState(() {}); }
   Future<void> _takeNativeSeed() async {
@@ -406,8 +425,12 @@ class _ActionHubPageState extends State<ActionHubPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('当前选区快捷动作',
-                style: Theme.of(this.context).textTheme.titleMedium),
+            Text(
+              context.sourceScope == 'content_library'
+                  ? '已保存内容快捷动作'
+                  : '当前选区快捷动作',
+              style: Theme.of(this.context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 4),
             Text(
               context.readOnly
@@ -417,6 +440,16 @@ class _ActionHubPageState extends State<ActionHubPage> {
             if (context.sourceScope != null)
               Text('来源范围：${context.sourceScope}',
                   style: Theme.of(this.context).textTheme.bodySmall),
+            if (context.contentRef != null)
+              Text(
+                '内容 ID：${context.contentRef} · 版本 ${context.sourceRevision ?? '未知'}',
+                style: Theme.of(this.context).textTheme.bodySmall,
+              ),
+            if (context.navigationGeneration != null)
+              Text(
+                '来源代际：${context.navigationGeneration}（静态快照，返回来源后需重新选择）',
+                style: Theme.of(this.context).textTheme.bodySmall,
+              ),
             const SizedBox(height: 8),
             Text(
               preview.length <= 240 ? preview : '${preview.substring(0, 240)}…',

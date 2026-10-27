@@ -17,10 +17,26 @@ internal data class HomeWidget(
     val userSerial: Long? = null,
     val heightDp: Int = 180,
 )
+/** Home-owned placement only; tasks and notes remain in their own stores. */
+internal enum class HomeCardKind(val wireValue: String) {
+    TODAY_TODO("today_todo"), NEXT_REMINDER("next_reminder"), PINNED_MEMO("pinned_memo");
+    companion object {
+        fun fromWire(value: String): HomeCardKind = values().firstOrNull { it.wireValue == value }
+            ?: throw HomeStateException("BAD_CARD_KIND")
+    }
+}
+internal data class HomeCard(
+    val id: String,
+    val kind: HomeCardKind,
+    val itemId: String? = null,
+    val widthUnits: Int = 2,
+    val heightDp: Int = 152,
+)
 internal data class HomePage(
     val id: String,
     val pins: List<HomePin> = emptyList(),
     val widgets: List<HomeWidget> = emptyList(),
+    val cards: List<HomeCard> = emptyList(),
 )
 internal data class HomeLayoutSnapshot(
     val schemaVersion: Int = 2,
@@ -40,6 +56,8 @@ internal object HomeLayoutPolicy {
     const val MAX_PAGES = 5
     const val MAX_PINS = 30
     const val MAX_WIDGETS = 3
+    const val MAX_CARDS = 6
+    private val uuidPattern = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     private val idPattern = Regex("[A-Za-z0-9_-]{1,80}")
     private val componentPattern = Regex("[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+")
     fun validId(id: String) = idPattern.matches(id)
@@ -47,7 +65,7 @@ internal object HomeLayoutPolicy {
     private fun demand(ok: Boolean, code: String) { if (!ok) throw HomeStateException(code) }
 
     fun validate(s: HomeLayoutSnapshot): HomeLayoutSnapshot {
-        demand(s.schemaVersion == 2, "UNSUPPORTED_SCHEMA")
+        demand(s.schemaVersion == 2 || s.schemaVersion == 3, "UNSUPPORTED_SCHEMA")
         demand(s.revision >= 0, "BAD_REVISION")
         demand(s.columns in 3..6, "BAD_COLUMNS")
         demand(s.pages.size in 1..MAX_PAGES, "BAD_PAGE_COUNT")
@@ -55,9 +73,12 @@ internal object HomeLayoutPolicy {
         demand(s.page(s.activePageId) != null, "BAD_ACTIVE_PAGE")
         val ids = mutableSetOf<String>()
         val widgetIds = mutableSetOf<Int>()
+        val cardSignatures = mutableSetOf<String>()
         s.pages.forEach { page ->
             demand(validId(page.id) && ids.add(page.id), "BAD_PAGE_ID")
-            demand(page.pins.size <= MAX_PINS && page.widgets.size <= MAX_WIDGETS, "PAGE_FULL")
+            demand(page.pins.size <= MAX_PINS && page.widgets.size <= MAX_WIDGETS &&
+                page.cards.size <= MAX_CARDS, "PAGE_FULL")
+            demand(s.schemaVersion == 3 || page.cards.isEmpty(), "BAD_CARD_SCHEMA")
             val pins = mutableSetOf<String>()
             page.pins.forEach { pin ->
                 demand(validId(pin.id) && ids.add(pin.id), "BAD_ITEM_ID")
@@ -72,6 +93,15 @@ internal object HomeLayoutPolicy {
                 demand(widget.provider == null || validComponent(widget.provider), "BAD_WIDGET_PROVIDER")
                 demand(widget.userSerial == null || widget.userSerial >= 0, "BAD_PROFILE")
                 demand(widget.heightDp in 80..1200, "BAD_WIDGET_HEIGHT")
+            }
+            page.cards.forEach { card ->
+                demand(validId(card.id) && ids.add(card.id), "BAD_ITEM_ID")
+                demand(card.widthUnits in 1..2 && card.heightDp in 112..400, "BAD_CARD_SIZE")
+                if (card.kind == HomeCardKind.PINNED_MEMO)
+                    demand(card.itemId != null && uuidPattern.matches(card.itemId), "BAD_CARD_TARGET")
+                else demand(card.itemId == null, "BAD_CARD_TARGET")
+                demand(cardSignatures.add("${card.kind.wireValue}|${card.itemId.orEmpty()}"),
+                    "DUPLICATE_CARD")
             }
         }
         demand(s.releaseWidgetIds.size <= 32 && s.releaseWidgetIds.all { it > 0 }, "BAD_RELEASE_QUEUE")
@@ -97,7 +127,7 @@ internal object HomeLayoutPolicy {
     fun removeLastPage(s: HomeLayoutSnapshot): HomeLayoutSnapshot {
         demand(s.pages.size > 1, "LAST_PAGE")
         val removed = s.pages.last()
-        demand(removed.pins.isEmpty() && removed.widgets.isEmpty(), "PAGE_NOT_EMPTY")
+        demand(removed.pins.isEmpty() && removed.widgets.isEmpty() && removed.cards.isEmpty(), "PAGE_NOT_EMPTY")
         val kept = s.pages.dropLast(1)
         return validate(s.copy(pages = kept,
             activePageId = if (s.activePageId == removed.id) kept.last().id else s.activePageId))
@@ -121,6 +151,41 @@ internal object HomeLayoutPolicy {
         }
         demand(s.page(target)!!.pins.none { it.component == item.component && it.userSerial == item.userSerial && it.shortcutId == item.shortcutId }, "DUPLICATE_PIN")
         return pin(unpin(s, itemId), target, item)
+    }
+    fun addCard(s: HomeLayoutSnapshot, pageId: String, card: HomeCard): HomeLayoutSnapshot {
+        val upgraded = if (s.schemaVersion == 2) s.copy(schemaVersion = 3) else s
+        demand(upgraded.pages.none { p -> p.cards.any {
+            it.kind == card.kind && it.itemId == card.itemId
+        } }, "DUPLICATE_CARD")
+        return updatePage(upgraded, pageId) { it.copy(cards = it.cards + card) }
+    }
+    fun removeCard(s: HomeLayoutSnapshot, cardId: String): HomeLayoutSnapshot =
+        validate(s.copy(pages = s.pages.map { p ->
+            p.copy(cards = p.cards.filterNot { it.id == cardId })
+        }))
+    fun resizeCard(s: HomeLayoutSnapshot, cardId: String, widthUnits: Int, heightDp: Int): HomeLayoutSnapshot {
+        demand(s.pages.any { p -> p.cards.any { it.id == cardId } }, "ITEM_MISSING")
+        return validate(s.copy(pages = s.pages.map { p -> p.copy(cards = p.cards.map { c ->
+            if (c.id == cardId) c.copy(widthUnits = widthUnits, heightDp = heightDp) else c
+        }) }))
+    }
+    fun moveCard(s: HomeLayoutSnapshot, cardId: String, target: String, delta: Int = 0): HomeLayoutSnapshot {
+        val source = s.pages.firstOrNull { p -> p.cards.any { it.id == cardId } }
+            ?: throw HomeStateException("ITEM_MISSING")
+        demand(s.page(target) != null, "PAGE_MISSING")
+        val card = source.cards.first { it.id == cardId }
+        if (source.id == target) return updatePage(s, target) { p ->
+            val from = p.cards.indexOf(card)
+            val to = (from + delta.coerceIn(-1, 1)).coerceIn(0, p.cards.lastIndex)
+            val cards = p.cards.toMutableList()
+            cards.removeAt(from); cards.add(to, card)
+            p.copy(cards = cards)
+        }
+        return validate(s.copy(pages = s.pages.map { p -> when (p.id) {
+            source.id -> p.copy(cards = p.cards.filterNot { it.id == cardId })
+            target -> p.copy(cards = p.cards + card)
+            else -> p
+        } }))
     }
     fun addWidget(s: HomeLayoutSnapshot, pageId: String, item: HomeWidget): HomeLayoutSnapshot {
         // Idempotent replay after a layout commit but before clearing the binding journal.

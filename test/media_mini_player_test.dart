@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omniflow/src/media/media_session_bridge.dart';
 import 'package:omniflow/src/widgets/media_mini_player.dart';
@@ -22,6 +23,11 @@ class _FakeMediaSessionGateway implements MediaSessionGateway {
     int? positionMs,
   }) async {
     commands.add(action);
+  }
+
+  @override
+  Future<void> seekToSnapshot(MediaSessionSnapshot expected, int positionMs) async {
+    commands.add('seek_to_checked');
   }
 
   @override
@@ -88,6 +94,30 @@ void main() {
     });
     expect(parsed?.mediaRef, 'r1');
     expect(parsed?.positionMs, 100);
+  });
+
+  test('matched seek forwards bounded identity, never the source URL', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = MethodChannel('omniflow-test-media-seek');
+    final calls = <MethodCall>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final gateway = AndroidMediaSessionGateway(channel: channel);
+    await gateway.seekToSnapshot(_snapshot(generation: 7), 31_000);
+    expect(calls.single.method, 'mediaSessionCommand');
+    expect(calls.single.arguments, <String, Object?>{
+      'action': 'seek_to_checked',
+      'sessionId': 'session-1',
+      'mediaRef': 'ref-1',
+      'generation': 7,
+      'positionMs': 31_000,
+    });
+    await expectLater(gateway.seekToSnapshot(_snapshot(), -1), throwsArgumentError);
+    expect(calls, hasLength(1));
   });
 
   testWidgets('no active session occupies no mini-player slot', (tester) async {

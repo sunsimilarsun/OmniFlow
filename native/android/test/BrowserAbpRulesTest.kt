@@ -224,12 +224,84 @@ class BrowserUserScriptsTest {
             script().copy(source = source), "https://example.org/read", emptySet()))
     }
 
+    @Test fun gmGrantSubsetIsExplicitAndFailClosed() {
+        fun withGrants(vararg grants: String): String = buildString {
+            append("// ==UserScript==\n// @name GM test\n// @match https://example.org/*\n")
+            grants.forEach { append("// @grant ").append(it).append('\n') }
+            append("// ==/UserScript==\nwindow.gmTest = true;")
+        }
+        val allowed = BrowserUserScriptRules.importSource(
+            withGrants("GM_addStyle", "GM_info"))
+        assertEquals(listOf("GM_addStyle", "GM_info"), allowed.grants)
+        assertTrue(allowed.compatibilityIssues.isEmpty())
+        assertTrue(BrowserUserScriptRules.compatibilityIssues(withGrants("none")).isEmpty())
+        assertTrue(BrowserUserScriptRules.compatibilityIssues(withGrants()).isEmpty())
+        assertTrue(BrowserUserScriptRules.compatibilityIssues(
+            withGrants("none", "GM_info")).any { it.contains("@grant none") })
+        for (unsupported in listOf("GM_getValue", "GM_xmlhttpRequest", "GM.addStyle", "")) {
+            val source = withGrants(unsupported)
+            assertTrue(BrowserUserScriptRules.compatibilityIssues(source).isNotEmpty())
+            assertFalse(BrowserUserScriptRules.applies(script().copy(source = source),
+                "https://example.org/article", emptySet()))
+        }
+    }
+
+    @Test fun gmApisAreLexicalAndOnlyInjectedOnGrant() {
+        fun wrapped(grant: String?): String {
+            val header = if (grant == null) "" else "// @grant " + grant + "\n"
+            val body = "// ==UserScript==\n// @match https://example.org/*\n" +
+                header + "// ==/UserScript==\nwindow.ran = true;"
+            return BrowserUserScriptInjection.wrap(script().copy(source = body), emptySet())
+        }
+        assertFalse(wrapped(null).contains("function GM_addStyle(css)"))
+        assertFalse(wrapped(null).contains("var GM_info ="))
+        assertFalse(wrapped("none").contains("function GM_addStyle(css)"))
+        assertFalse(wrapped("none").contains("var GM_info ="))
+        assertTrue(wrapped("GM_addStyle").contains("function GM_addStyle(css)"))
+        assertFalse(wrapped("GM_addStyle").contains("var GM_info ="))
+        assertTrue(wrapped("GM_info").contains("var GM_info = Object.freeze("))
+        assertFalse(wrapped("GM_info").contains("function GM_addStyle(css)"))
+        assertTrue(wrapped("GM_getValue").contains("error:unsupported @grant"))
+        val metadata = "// ==UserScript==\n// @grant GM_info\n// ==/UserScript==\n" +
+            "window.ran = true;"
+        val escaped = BrowserUserScriptInjection.wrap(script().copy(
+            name = "quoted \" name", version = "2.0", source = metadata), emptySet())
+        assertTrue(escaped.contains("quoted"))
+        assertTrue(escaped.contains("2.0"))
+        assertTrue(escaped.contains("scriptHandler: 'OmniFlow'"))
+        assertTrue(escaped.contains("window !== window.top"))
+        assertTrue(escaped.contains("https:"))
+    }
+
+    @Test fun exportingPreservesExplicitGmGrants() {
+        val source = """
+            // ==UserScript==
+            // @name Style Helper
+            // @match https://old.example.org/*
+            // @grant GM_addStyle
+            // @grant GM_info
+            // ==/UserScript==
+            GM_addStyle('body{outline:0}');
+        """.trimIndent()
+        val entry = script().copy(source = source)
+        val exported = BrowserUserScriptExport.source(entry)
+        val imported = BrowserUserScriptRules.importSource(exported)
+        assertEquals(listOf("GM_addStyle", "GM_info"), imported.grants)
+        assertTrue(imported.compatibilityIssues.isEmpty())
+        assertFalse(exported.contains("// @grant none"))
+        assertEquals(entry.matches, imported.matches)
+        assertTrue(exported.contains("GM_addStyle('body{outline:0}')"))
+    }
+
     @Test fun exactHostPathAndExcludeOverrideMatch() {
         val item = script(excludes = listOf("https://example.org/private/*"))
         assertTrue(BrowserUserScriptRules.applies(item, "https://example.org/read", emptySet()))
         assertFalse(BrowserUserScriptRules.applies(item, "https://example.org/private/card", emptySet()))
         assertFalse(BrowserUserScriptRules.applies(item, "https://evil-example.org/read", emptySet()))
         assertFalse(BrowserUserScriptRules.applies(item, "http://example.org/read", emptySet()))
+        assertFalse(BrowserUserScriptRules.applies(
+            item.copy(matches = listOf("*://example.org/*")),
+            "http://example.org/read", emptySet()))
         assertFalse(BrowserUserScriptRules.applies(item, "https://example.org/read",
             setOf("example.org")))
         assertFalse(BrowserUserScriptRules.applies(item.copy(enabled = false),
@@ -263,8 +335,10 @@ class BrowserUserScriptsTest {
     @Test fun onlyExactOriginsRegisterAtDocumentStart() {
         assertEquals(setOf("https://example.org"),
             BrowserUserScriptRules.documentStartOrigins(script()))
-        assertEquals(setOf("http://example.org", "https://example.org"),
+        assertEquals(setOf("https://example.org"),
             BrowserUserScriptRules.documentStartOrigins(script(matches = listOf("*://example.org/*"))))
+        assertEquals(emptySet<String>(),
+            BrowserUserScriptRules.documentStartOrigins(script(matches = listOf("http://example.org/*"))))
         assertEquals(emptySet<String>(),
             BrowserUserScriptRules.documentStartOrigins(script(matches = listOf("https://*.example.org/*"))))
         assertEquals(emptySet<String>(),

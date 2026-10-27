@@ -13,6 +13,57 @@ import '../ai/ai_trace_artifact_writer.dart';
 import '../ai/widgets/ai_model_settings_sheet.dart';
 import '../content/content_client.dart';
 import '../content/content_write.dart';
+import '../security/ai_credential_adapter.dart';
+import '../workflows/operation_checkpoint.dart';
+
+/// An AI plan is text, not an authorization to schedule or execute anything.
+/// The same review gate applies to live runs and history/recovery entrypoints.
+Future<bool> _reviewPlanningDraft(BuildContext context, AiTraceRun run) async {
+  final template = AiContentTemplate.values
+      .where((item) => item.id == run.templateId).firstOrNull;
+  if (template == null || !template.isPlanningDraft) return true;
+  return await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('核对 AI 草稿后另存'),
+      content: SizedBox(
+        width: 620,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('来源：${run.sourceTitle}'),
+              Text('类型：${template.label}'),
+              const SizedBox(height: 8),
+              const Text('确认后将另存为带 AI 来源标签的可编辑备忘录，'
+                  '不会创建待办、提醒、闹钟或日历事件。'
+                  '请先核对文本，再由你决定是否保存。'),
+              const SizedBox(height: 10),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 320),
+                child: SingleChildScrollView(
+                  child: SelectableText(run.output),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          key: const Key('ai-draft-confirm-save'),
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('确认另存草稿'),
+        ),
+      ],
+    ),
+  ) ?? false;
+}
 
 class AiContentProcessPage extends StatefulWidget {
   const AiContentProcessPage({
@@ -22,6 +73,7 @@ class AiContentProcessPage extends StatefulWidget {
     this.credentialStore,
     this.controller,
     this.runStore,
+    this.resumeFromRun,
   });
 
   final ContentEntry source;
@@ -29,6 +81,8 @@ class AiContentProcessPage extends StatefulWidget {
   final AiCredentialStore? credentialStore;
   final AiChatController? controller;
   final AiTraceRunStore? runStore;
+  /// An explicit retry retains the previous output but not its approval.
+  final AiTraceRun? resumeFromRun;
 
   @override
   State<AiContentProcessPage> createState() => _AiContentProcessPageState();
@@ -59,8 +113,12 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
     _ownsController = widget.controller == null;
     _controller = widget.controller ??
         AiChatController(credentialStore: widget.credentialStore);
-    _runStore = widget.runStore ?? PreferencesAiTraceRunStore();
+    _runStore = widget.runStore ?? CheckpointingAiTraceRunStore(
+      delegate: PreferencesAiTraceRunStore(),
+      checkpoints: OperationCheckpointStore(),
+    );
     _resetRangeForSource();
+    _prefillReviewedInput();
     unawaited(_controller.load());
   }
 
@@ -83,6 +141,21 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
     _rangeEnd.text = _source.body.length <= _maxSnapshotChars
         ? _source.body.length.toString()
         : '0';
+  }
+
+  /// Only a matching source/body/UTF-16 selection can prefill a new run.
+  /// A stale input always starts with a fresh user-selected range.
+  void _prefillReviewedInput() {
+    final previous = widget.resumeFromRun;
+    if (previous == null ||
+        AiResumePolicy.inspect(previous, _source) != AiResumeInputState.ready) {
+      return;
+    }
+    final template = AiContentTemplate.values
+        .where((item) => item.id == previous.templateId).firstOrNull;
+    if (template != null) _template = template;
+    _rangeStart.text = previous.rangeStart.toString();
+    _rangeEnd.text = previous.rangeEnd.toString();
   }
 
   String? get _sourceBodyHash => _source.fields['bodyHash'] as String?;
@@ -475,6 +548,10 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
         } else if (run?.status == AiTraceRunStatus.failed) {
           _error = _controller.error ?? '处理失败；可查看 AI 聊天历史与本地追溯记录。';
         }
+        if (_runStore is CheckpointingAiTraceRunStore &&
+            _runStore.checkpointWriteFailed) {
+          _error = 'B11 检查点索引保存失败；B07 原有追溯记录仍保留。';
+        }
       });
     }
   }
@@ -498,6 +575,7 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
     final run = _run;
     if (run == null || run.output.trim().isEmpty || _savingArtifact ||
         run.artifactItemId != null || (_artifactWriteUncertain && !recover)) return;
+    if (!await _reviewPlanningDraft(context, run) || !mounted) return;
     final incomplete = run.status != AiTraceRunStatus.complete;
     setState(() {
       _savingArtifact = true;
@@ -640,6 +718,14 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
             const Text('尚未收到文本。')
           else
             SelectableText(live),
+          if (run != null &&
+              (AiContentTemplate.values
+                  .where((item) => item.id == run.templateId)
+                  .firstOrNull?.isPlanningDraft ?? false))
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('AI 生成草稿 · 尚未创建任何系统待办、提醒或日历事项。'),
+            ),
           if (run != null && !_running) ...[
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: [
@@ -739,6 +825,10 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
                   if (value != null) setState(() => _template = value);
                 },
               ),
+              if (_template.isPlanningDraft) ...[
+                const SizedBox(height: 8),
+                const Text('只生成可核对的文字草稿，不会直接创建待办、提醒或日历事件。'),
+              ],
               if (_template == AiContentTemplate.translate) ...[
                 const SizedBox(height: 10),
                 TextField(
@@ -751,6 +841,21 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
                 ),
               ],
               const SizedBox(height: 10),
+              if (widget.resumeFromRun != null) ...[
+                ExpansionTile(
+                  key: const Key('ai-resume-previous-output'),
+                  title: const Text('上次处理的输入与部分结果仍保留'),
+                  subtitle: const Text('本次会新建运行；必须再次预览并确认外发'),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: SelectableText(widget.resumeFromRun!.output.isEmpty
+                          ? '上次没有已持久化的输出' : widget.resumeFromRun!.output),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
               _rangeEditor(context),
               const SizedBox(height: 10),
               if (_error != null)
@@ -780,11 +885,16 @@ class AiTraceSnapshotPage extends StatefulWidget {
     required this.runId,
     required this.contentClient,
     this.runStore,
+    this.checkpointStore,
+    this.resumeController,
   });
 
   final String runId;
   final ContentClient contentClient;
   final AiTraceRunStore? runStore;
+  final OperationCheckpointStore? checkpointStore;
+  /// Optional injected controller for widget tests; no implicit send.
+  final AiChatController? resumeController;
 
   @override
   State<AiTraceSnapshotPage> createState() => _AiTraceSnapshotPageState();
@@ -792,6 +902,7 @@ class AiTraceSnapshotPage extends StatefulWidget {
 
 class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
   late final AiTraceRunStore _store;
+  late final OperationCheckpointStore _checkpoints;
   AiTraceRun? _run;
   String? _error;
   String? _currentBodyHash;
@@ -799,11 +910,13 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
   bool _sourceVerificationUnavailable = false;
   bool _loading = true;
   bool _savingArtifact = false;
+  bool _resumeBusy = false;
 
   @override
   void initState() {
     super.initState();
     _store = widget.runStore ?? PreferencesAiTraceRunStore();
+    _checkpoints = widget.checkpointStore ?? OperationCheckpointStore();
     unawaited(_load());
   }
 
@@ -852,10 +965,61 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
     }
   }
 
+  /// Refetch B05 on every user click. Network resend remains behind the
+  /// existing B07 outbound preview and explicit confirmation.
+  Future<void> _manualResume() async {
+    final shown = _run;
+    if (shown == null || _resumeBusy || _savingArtifact ||
+        !(shown.status == AiTraceRunStatus.prepared ||
+          shown.status == AiTraceRunStatus.interrupted ||
+          shown.status == AiTraceRunStatus.failed)) return;
+    setState(() { _resumeBusy = true; _error = null; });
+    try {
+      final run = await _store.read(widget.runId);
+      if (run == null || !(run.status == AiTraceRunStatus.prepared ||
+          run.status == AiTraceRunStatus.interrupted ||
+          run.status == AiTraceRunStatus.failed)) {
+        if (mounted) setState(() => _error = '处理状态已经变化，请先刷新记录。');
+        return;
+      }
+      await _checkpoints.save(OperationCheckpoint.fromAiRun(run));
+      final current = await widget.contentClient.get(run.sourceItemId);
+      final inputState = AiResumePolicy.inspect(run, current);
+      if (!mounted) return;
+      if (inputState == AiResumeInputState.unavailable) {
+        setState(() => _error = '无法复核原文，请从内容库重新选择来源。');
+        return;
+      }
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => AiContentProcessPage(
+          source: current,
+          contentClient: widget.contentClient,
+          controller: widget.resumeController,
+          credentialStore: widget.resumeController == null
+              ? SecureAiCredentialAdapter() : null,
+          runStore: CheckpointingAiTraceRunStore(
+            delegate: _store, checkpoints: _checkpoints,
+          ),
+          resumeFromRun: inputState == AiResumeInputState.ready ? run : null,
+        ),
+      ));
+      if (mounted) await _load();
+    } on PlatformException catch (error) {
+      if (mounted) setState(() => _error =
+          '无法重新读取原文（' + error.code + '），不会重新发送。');
+    } catch (_) {
+      if (mounted) setState(() => _error =
+          '无法保存检查点或复核原文；没有重发任何请求。');
+    } finally {
+      if (mounted) setState(() => _resumeBusy = false);
+    }
+  }
+
   Future<void> _saveFromTrace() async {
     final run = _run;
     if (run == null || run.artifactItemId != null ||
         run.output.trim().isEmpty || _savingArtifact) return;
+    if (!await _reviewPlanningDraft(context, run) || !mounted) return;
     setState(() { _savingArtifact = true; _error = null; });
     try {
       final saved = await AiTraceArtifactWriter(
@@ -905,6 +1069,7 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
     if (approved != true || !mounted) return;
     try {
       await _store.delete(widget.runId);
+      await _checkpoints.delete(OperationCheckpoint.idForAiRun(widget.runId));
       if (mounted) Navigator.pop(context);
     } catch (_) {
       if (mounted) setState(() => _error = '删除本地追溯记录失败。');
@@ -978,8 +1143,29 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
                     Text('模型产物', style: Theme.of(context).textTheme.titleMedium),
                     const SizedBox(height: 6),
                     Text('状态：${run.status.name}${run.artifactIncomplete ? ' · 已另存为不完整产物' : ''}'),
+                    if (AiContentTemplate.values
+                        .where((item) => item.id == run.templateId)
+                        .firstOrNull?.isPlanningDraft ?? false)
+                      const Text('此结果仅为 AI 生成草稿；没有创建待办、提醒、闹钟或日历事件。'),
                     const SizedBox(height: 8),
                     SelectableText(run.output.isEmpty ? '没有保存到可展示的模型文本。' : run.output),
+                    if ((run.status == AiTraceRunStatus.prepared ||
+                         run.status == AiTraceRunStatus.interrupted ||
+                         run.status == AiTraceRunStatus.failed) &&
+                        !_sourceMissing) ...[
+                      const SizedBox(height: 12),
+                      FilledButton.tonalIcon(
+                        key: const Key('ai-resume-manual'),
+                        onPressed: _resumeBusy || _sourceVerificationUnavailable
+                            ? null : _manualResume,
+                        icon: const Icon(Icons.restart_alt),
+                        label: Text(_resumeBusy ? '正在复核原文' :
+                            run.isStaleForBodyHash(_currentBodyHash)
+                                ? '原文已变化 · 重新选择处理范围'
+                                : '继续处理 · 重新确认外发'),
+                      ),
+                      const Text('历史输入与部分产物不会被覆盖；继续会生成独立的新运行。'),
+                    ],
                     if (run.artifactItemId == null && run.output.trim().isNotEmpty) ...[
                       const SizedBox(height: 12),
                       if (run.status != AiTraceRunStatus.complete)

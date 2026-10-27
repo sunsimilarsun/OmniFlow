@@ -10,7 +10,9 @@ internal enum class WorkspaceDestination(val wireValue: String) {
     SETTINGS("settings"),
     SEARCH_CONFIG("search_config"),
     INFO_HUB("info_hub"),
+    TODOS("todos"),
     ACTION_HUB("action_hub"),
+    CONTENT_DETAIL("content_detail"),
     RETIRED_MAIL("mail"),
     UNSUPPORTED("unsupported");
 
@@ -19,7 +21,9 @@ internal enum class WorkspaceDestination(val wireValue: String) {
             null, "", "settings" -> SETTINGS // Existing MainActivity entry.
             "search_config" -> SEARCH_CONFIG
             "info_hub" -> INFO_HUB
+            "todos" -> TODOS
             "action_hub" -> ACTION_HUB
+            "content_detail" -> CONTENT_DETAIL
             "mail" -> RETIRED_MAIL // Notice only. Never revive authentication.
             else -> UNSUPPORTED // Do not turn arbitrary values into a route.
         }
@@ -29,12 +33,14 @@ internal enum class WorkspaceDestination(val wireValue: String) {
 internal data class WorkspaceLaunch(
     val requestId: String,
     val destination: WorkspaceDestination,
+    val contentItemId: String? = null,
 ) {
-    fun toWire(): Map<String, Any> = mapOf(
-        "schemaVersion" to 1,
-        "requestId" to requestId,
-        "destination" to destination.wireValue,
-    )
+    fun toWire(): Map<String, Any> = buildMap {
+        put("schemaVersion", 1)
+        put("requestId", requestId)
+        put("destination", destination.wireValue)
+        if (contentItemId != null) put("contentItemId", contentItemId)
+    }
 }
 
 /**
@@ -53,13 +59,21 @@ internal class WorkspaceLaunchMailbox(
 
     private var revision = 0L
     private var pending: WorkspaceLaunch? = null
+    private val uuid = Regex(
+        "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    )
 
     @Synchronized
-    fun offer(rawDestination: String?): WorkspaceLaunch {
+    fun offer(rawDestination: String?, contentItemId: String? = null): WorkspaceLaunch {
         check(revision < Long.MAX_VALUE) { "Workspace navigation sequence exhausted" }
         revision += 1
+        val dest = WorkspaceDestination.fromWire(rawDestination)
+        val verified = contentItemId?.takeIf { uuid.matches(it) }
+        val destination = if (dest == WorkspaceDestination.CONTENT_DETAIL && verified == null)
+            WorkspaceDestination.UNSUPPORTED else dest
         return WorkspaceLaunch(
-            "$sessionId:$revision", WorkspaceDestination.fromWire(rawDestination),
+            "$sessionId:$revision", destination,
+            if (destination == WorkspaceDestination.CONTENT_DETAIL) verified else null
         ).also { pending = it }
     }
 

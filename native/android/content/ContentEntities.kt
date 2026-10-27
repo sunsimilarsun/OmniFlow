@@ -33,6 +33,7 @@ internal data class ContentItemEntity(
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     @ColumnInfo(name = "read_at") val readAt: Long?,
     val favorite: Boolean,
+    @ColumnInfo(name = "inbox_pending", defaultValue = "0") val inboxPending: Boolean = false,
     @ColumnInfo(name = "archived_at") val archivedAt: Long?,
     @ColumnInfo(name = "deleted_at") val deletedAt: Long?
 )
@@ -129,7 +130,15 @@ internal data class ContentSearchCandidateRow(
     val revision: Long,
     val updatedAt: Long,
     val readAt: Long?,
-    val favorite: Boolean
+    val favorite: Boolean,
+    val inboxPending: Boolean
+)
+
+/** Bounded title/tag-only projection for optional memo phonetics; never carries a body. */
+internal data class MemoTitleTagCandidate(
+    val itemId: String,
+    val title: String,
+    val tags: String
 )
 
 /** Result of a committed write, in the SAME SQLite transaction as the mutation. */
@@ -154,5 +163,6 @@ internal data class ContentSummaryRow(
     val revision: Long,
     val updatedAt: Long,
     val readAt: Long?,
-    val favorite: Boolean
+    val favorite: Boolean,
+    val inboxPending: Boolean
 )

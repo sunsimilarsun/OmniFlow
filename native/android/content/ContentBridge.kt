@@ -19,6 +19,8 @@ internal class ContentBridge(
     messenger: BinaryMessenger
 ) {
     private val channel = MethodChannel(messenger, CHANNEL)
+    // Attached only to explicit Flutter workspace; no Router/Home startup work.
+    private val documentsBridge = DocumentsWorkspaceBridge(context, messenger)
     private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor { action ->
         Thread(action, "omniflow-content-db").apply { isDaemon = true }
@@ -55,7 +57,8 @@ internal class ContentBridge(
                 "protocolVersion" to VERSION, "schemaVersion" to ContentDatabase.SCHEMA_VERSION,
                 "database" to "room", "persistence" to "sqlite_file",
                 "searchScope" to "full_text",
-                "methods" to listOf("get", "list", "create", "update", "setFlags",
+                "searchScopes" to listOf("full_text", "title_only", "title_body_substring"),
+                "methods" to listOf("get", "list", "create", "update", "setFlags", "setNoteArchived",
                     "delete", "linkSource", "relate", "receipt", "search")
             )))
             return // Does not open the database or create a worker thread.
@@ -104,6 +107,7 @@ internal class ContentBridge(
     fun close() {
         closed = true
         channel.setMethodCallHandler(null)
+        documentsBridge.close()
         // In-flight writes may finish, with their receipts durable; do not interrupt them.
         executor.shutdown()
     }
@@ -115,7 +119,7 @@ internal class ContentBridge(
         const val VERSION = 1
         const val CHANNEL = "dev.omniflow/content.v1"
         private val METHODS = setOf(
-            "get", "list", "create", "update", "setFlags",
+            "get", "list", "create", "update", "setFlags", "setNoteArchived",
             "delete", "linkSource", "relate", "receipt", "search"
         )
     }

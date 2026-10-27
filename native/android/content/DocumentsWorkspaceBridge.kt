@@ -1,0 +1,93 @@
+package dev.omniflow.omniflow.content
+
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+
+/** Explicit Flutter workspace only; independent of Router/Home first frame. */
+internal class DocumentsWorkspaceBridge(
+    private val context: Context, messenger: BinaryMessenger
+) {
+    private val channel = MethodChannel(messenger, "dev.omniflow/documents.v1")
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor { command ->
+        Thread(command, "omniflow-documents-saf").apply { isDaemon = true }
+    }
+    @Volatile private var closed = false
+
+    init { channel.setMethodCallHandler(::handle) }
+
+    private fun handle(call: MethodCall, result: MethodChannel.Result) {
+        if (closed) {
+            result.error("BRIDGE_DETACHED", "文件工作区已关闭", null)
+            return
+        }
+        if (call.method == "chooseTree") {
+            try {
+                context.startActivity(Intent(context, DocumentsPickerActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                result.success(mapOf("state" to "picker_opened"))
+            } catch (_: Exception) {
+                result.error("PICKER_UNAVAILABLE", "无法打开系统目录选择器", null)
+            }
+            return
+        }
+        if (call.method !in setOf("status", "publishNote", "publishCopy", "inspectNote")) {
+            result.notImplemented()
+            return
+        }
+        val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+        try {
+            worker.execute {
+                val outcome = try {
+                    val workspace = DocumentsWorkspace(context)
+                    val output = when (call.method) {
+                        "status" -> workspace.status()
+                        "publishNote" -> workspace.publishNote(
+                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+                            (args["revision"] as? Number)?.toLong()
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["format"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["body"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
+                        )
+                        "publishCopy" -> workspace.publishCopy(
+                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["format"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["body"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
+                        )
+                        else -> workspace.inspectNote(
+                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"))
+                    }
+                    Pair(output, null)
+                } catch (e: DocumentsFailure) {
+                    Pair(null, e.code)
+                } catch (e: ContentRejected) {
+                    Pair(null, e.code)
+                } catch (_: SecurityException) {
+                    Pair(null, "PERMISSION_REVOKED")
+                } catch (_: Exception) {
+                    Pair(null, "PROVIDER_UNAVAILABLE")
+                }
+                main.post {
+                    if (!closed) {
+                        if (outcome.second == null) result.success(outcome.first)
+                        else result.error(outcome.second!!, "文件操作失败", null)
+                    }
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            result.error("BRIDGE_DETACHED", "文件工作区已关闭", null)
+        }
+    }
+    fun close() {
+        closed = true
+        channel.setMethodCallHandler(null)
+        worker.shutdown()
+    }
+}

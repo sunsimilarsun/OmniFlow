@@ -12,11 +12,15 @@ internal enum class OmniThemeMode(val wire: String) {
 
 internal data class SearchScopes(
     val apps: Boolean = true, val contacts: Boolean = true, val calendar: Boolean = true,
+    val content: Boolean = true, val memos: Boolean = true, val todos: Boolean = true,
 ) {
     fun allows(kind: String) = when (kind) {
         "app", "shortcut" -> apps
         "contact" -> contacts
         "calendar" -> calendar
+        "content" -> content
+        "memo" -> memos
+        "todo" -> todos
         else -> false
     }
 }
@@ -30,7 +34,8 @@ internal data class SearchUiPreferences(
     fun toWire(): Map<String, Any?> = mapOf(
         "schemaVersion" to 1, "theme" to theme.wire, "defaultRuleId" to defaultRuleId,
         "scopes" to mapOf("apps" to scopes.apps, "contacts" to scopes.contacts,
-            "calendar" to scopes.calendar), "sourceIcons" to sourceIcons.toMap(),
+            "calendar" to scopes.calendar, "content" to scopes.content,
+            "memos" to scopes.memos, "todos" to scopes.todos), "sourceIcons" to sourceIcons.toMap(),
     )
     companion object {
         val iconNames = setOf("app", "globe", "search", "compass", "bookmark", "chat", "grid", "rss", "zap")
@@ -44,11 +49,16 @@ internal data class SearchUiPreferences(
             require(rawId == null || rawId is String && rawId.isNotBlank() && rawId.length <= 200)
             val scopes = raw["scopes"] as? Map<*, *>
                 ?: throw IllegalArgumentException("搜索范围格式无效")
-            require(scopes.keys.all { it in setOf("apps", "contacts", "calendar") })
+            require(scopes.keys.all {
+                it in setOf("apps", "contacts", "calendar", "content", "memos", "todos")
+            })
             fun flag(k: String): Boolean {
                 val value = scopes[k]
                 require(value is Boolean) { "搜索范围必须为布尔值" }; return value
             }
+            // Old schema-v1 preferences lack these additive scopes. Preserve user data,
+            // and enable only the new sources whose backing providers are available.
+            fun newFlag(k: String): Boolean = if (scopes.containsKey(k)) flag(k) else true
             val icons = raw["sourceIcons"] as? Map<*, *>
                 ?: throw IllegalArgumentException("来源图标格式无效")
             require(icons.size <= 200)
@@ -58,7 +68,8 @@ internal data class SearchUiPreferences(
                 key to value
             }
             return SearchUiPreferences(theme, rawId as? String,
-                SearchScopes(flag("apps"), flag("contacts"), flag("calendar")), checked)
+                SearchScopes(flag("apps"), flag("contacts"), flag("calendar"),
+                    newFlag("content"), newFlag("memos"), if (scopes.containsKey("todos")) flag("todos") else true), checked)
         }
     }
 }

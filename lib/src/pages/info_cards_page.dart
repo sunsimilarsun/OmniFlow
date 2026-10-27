@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../info_sources/info_sources_page.dart';
+import '../info_sources/info_unified_cards_page.dart';
 import '../services/android_router.dart';
 import '../services/feed_reader_repository.dart';
 import '../services/info_cards_repository.dart';
@@ -610,6 +611,16 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     appBar: AppBar(
       title: const Text('信息面板'),
       actions: [
+        IconButton(
+          tooltip: '统一卡片清单与排序',
+          icon: const Icon(Icons.view_list_outlined),
+          onPressed: () async {
+            await Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => const InfoUnifiedCardsPage()),
+            );
+            if (mounted) await _load();
+          },
+        ),
         IconButton(
           tooltip: 'HTTPS API 数据源与卡片',
           icon: const Icon(Icons.api_outlined),

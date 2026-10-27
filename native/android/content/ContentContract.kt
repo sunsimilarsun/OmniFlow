@@ -22,18 +22,21 @@ internal data class ContentDraft(
     val coverage: BodyCoverage,
     val originUrl: String? = null,
     val sourceLabel: String = "",
-    val tags: List<String> = emptyList()
+    val tags: List<String> = emptyList(),
+    val bodyFormat: String = "plain"
 )
 internal data class ValidatedContent(
     val kind: ContentKind, val title: String, val body: String,
     val bodyState: BodyState, val coverage: BodyCoverage,
     val originUrl: String?, val canonicalOriginUrl: String?, val sourceLabel: String,
-    val tags: List<ContentTagName>, val bodyHash: String
+    val tags: List<ContentTagName>, val bodyHash: String,
+    val bodyFormat: String
 )
 internal data class ContentRecord(
     val itemId: String, val revision: Long, val createdAt: Long, val updatedAt: Long,
     val content: ValidatedContent, val readAt: Long? = null,
-    val favorite: Boolean = false, val archivedAt: Long? = null, val deletedAt: Long? = null
+    val favorite: Boolean = false, val inboxPending: Boolean = false,
+    val archivedAt: Long? = null, val deletedAt: Long? = null
 )
 
 internal object ContentContract {
@@ -111,6 +114,9 @@ internal object ContentContract {
     }
 
     fun validate(draft: ContentDraft): ValidatedContent {
+        if (draft.bodyFormat !in setOf("plain", "markdown") ||
+            (draft.bodyFormat == "markdown" && draft.kind != ContentKind.NOTE))
+            reject("UNSUPPORTED_BODY_FORMAT")
         val title = text(draft.title, 300, "TITLE_TOO_LARGE").trim()
         if (title.isEmpty()) reject("EMPTY_TITLE")
         if (draft.body.length > MAX_BODY_BYTES) reject("BODY_TOO_LARGE")
@@ -135,7 +141,8 @@ internal object ContentContract {
         if (draft.tags.size > MAX_TAGS) reject("TOO_MANY_TAGS")
         val tags = draft.tags.map(::tag).distinctBy { it.normalized }
         return ValidatedContent(draft.kind, title, draft.body, draft.bodyState, draft.coverage,
-            original, canonical, label, Collections.unmodifiableList(tags), sha256(draft.body))
+            original, canonical, label, Collections.unmodifiableList(tags), sha256(draft.body),
+            draft.bodyFormat)
     }
 
     fun create(itemId: String, draft: ContentDraft, now: Long): ContentRecord {
@@ -166,12 +173,15 @@ internal object ContentContract {
     }
 
     fun setFlags(current: ContentRecord, expectedRevision: Long, now: Long,
-                 read: Boolean? = null, favorite: Boolean? = null): ContentRecord {
+                 read: Boolean? = null, favorite: Boolean? = null,
+                 inboxPending: Boolean? = null): ContentRecord {
         checkEdit(current, expectedRevision, now)
         val clock = maxOf(now, current.updatedAt)
         val readAt = when (read) { true -> current.readAt ?: clock; false -> null; null -> current.readAt }
         val star = favorite ?: current.favorite
-        if (readAt == current.readAt && star == current.favorite) return current
-        return current.copy(revision = nextRevision(current), updatedAt = clock, readAt = readAt, favorite = star)
+        val pending = inboxPending ?: current.inboxPending
+        if (readAt == current.readAt && star == current.favorite && pending == current.inboxPending) return current
+        return current.copy(revision = nextRevision(current), updatedAt = clock,
+            readAt = readAt, favorite = star, inboxPending = pending)
     }
 }

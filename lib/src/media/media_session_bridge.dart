@@ -95,6 +95,8 @@ class MediaSessionSnapshot {
 abstract interface class MediaSessionGateway {
   Future<MediaSessionSnapshot?> read();
   Future<void> command(String action, {int? deltaMs, int? positionMs});
+  /// Explicit B10 timepoint jump; native service atomically checks the source.
+  Future<void> seekToSnapshot(MediaSessionSnapshot expected, int positionMs);
   Future<void> openFullPlayer();
 }
 
@@ -133,6 +135,23 @@ class AndroidMediaSessionGateway implements MediaSessionGateway {
     if (deltaMs != null) args['deltaMs'] = deltaMs;
     if (positionMs != null) args['positionMs'] = positionMs;
     await _channel.invokeMethod<Object?>('mediaSessionCommand', args);
+  }
+
+  @override
+  Future<void> seekToSnapshot(MediaSessionSnapshot expected, int positionMs) async {
+    if (!expected.seekable ||
+        expected.durationMs <= 0 ||
+        expected.generation <= 0 ||
+        positionMs < 0) {
+      throw ArgumentError('timepoint is not seekable or has an invalid position');
+    }
+    await _channel.invokeMethod<Object?>('mediaSessionCommand', <String, Object?>{
+      'action': 'seek_to_checked',
+      'sessionId': expected.sessionId,
+      'mediaRef': expected.mediaRef,
+      'generation': expected.generation,
+      'positionMs': positionMs,
+    });
   }
 
   @override

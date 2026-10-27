@@ -1,0 +1,295 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'content_client.dart';
+import 'documents_workspace_client.dart';
+
+/// Explicit grant -> select existing B05 note -> SAF Markdown/TXT write.
+class DocumentsWorkspacePage extends StatefulWidget {
+  const DocumentsWorkspacePage({super.key, required this.client,
+    this.documents = const DocumentsWorkspaceClient()});
+  final ContentClient client;
+  final DocumentsWorkspaceClient documents;
+
+  @override
+  State<DocumentsWorkspacePage> createState() => _DocumentsWorkspacePageState();
+}
+
+class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
+    with WidgetsBindingObserver {
+  Map<String, Object?> _status = const {'state': 'unconfigured'};
+  final List<Map<String, Object?>> _notes = [];
+  String? _nextCursor;
+  bool _hasMore = false, _busy = false, _loadingMore = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  Future<void> _refresh() async {
+    if (_busy) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final status = await widget.documents.status();
+      final page = await widget.client.list(kind: 'note', limit: 30);
+      if (!mounted) return;
+      setState(() {
+        _status = status;
+        _notes..clear()..addAll(page.items);
+        _nextCursor = page.nextCursor;
+        _hasMore = page.hasMore;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _more() async {
+    if (_loadingMore || !_hasMore || _nextCursor == null) return;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await widget.client.list(
+        kind: 'note', limit: 30, cursor: _nextCursor);
+      if (!mounted) return;
+      setState(() {
+        _notes.addAll(page.items);
+        _nextCursor = page.nextCursor;
+        _hasMore = page.hasMore;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  String _message(Object error) {
+    if (error is PlatformException) {
+      return switch (error.code) {
+        'UNCONFIGURED' => '尚未授权用户文件夹',
+        'PERMISSION_REVOKED' => '目录授权已撤销，请重新授权',
+        'READ_ONLY' => '目录不可写',
+        'WORKSPACE_MISSING' || 'FILE_MISSING' => '目录或文件被移动/删除，内容库未删除',
+        'EXTERNAL_EDIT_CONFLICT' => '外部文件内容已修改，拒绝自动覆盖',
+        'FILE_CONFLICT' => '同名文件已存在，拒绝覆盖',
+        'FORMAT_CHANGE_REQUIRED' => '格式已变化，不能靠重命名进行 .md/.txt 转换',
+        'STALE_REVISION' || 'REVISION_PAYLOAD_CONFLICT' =>
+          '数据库版本不一致，请刷新再操作',
+        'MIGRATION_REQUIRED' => '已有文件尚未迁移，不能直接更换存储位置',
+        'WRITE_UNCERTAIN' => '写入未确认，先检查文件管理器中的版本',
+        _ => '文件操作失败：' + error.code,
+      };
+    }
+    return '操作未完成：' + error.runtimeType.toString();
+  }
+
+  void _notice(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _choose() async {
+    try { await widget.documents.chooseTree(); }
+    catch (error) { _notice(_message(error)); }
+  }
+
+  Future<void> _publish(String itemId) async {
+    if (_busy) return;
+    setState(() { _busy = true; _error = null; });
+    ContentEntry? note;
+    try {
+      note = await widget.client.get(itemId);
+      if (note.kind != 'note') throw const FormatException('Expected note');
+      if (_status['state'] != 'available') {
+        _notice('请先授权可写目录');
+        return;
+      }
+      final saved = await widget.documents.publishNote(
+        itemId: note.itemId, revision: note.revision,
+        format: note.bodyFormat, body: note.body);
+      _notice('已保存：Notes/' + (saved['name'] as String? ?? ''));
+    } on PlatformException catch (error) {
+      if (note != null && error.code == 'EXTERNAL_EDIT_CONFLICT') {
+        await _reviewConflict(note);
+      } else if (note != null && const [
+        'FILE_CONFLICT', 'FORMAT_CHANGE_REQUIRED', 'FILE_MISSING'
+      ].contains(error.code)) {
+        await _offerCopy(note, _message(error));
+      } else {
+        _notice(_message(error));
+      }
+    } catch (error) {
+      _notice(_message(error));
+    } finally {
+      if (mounted) {
+        try { _status = await widget.documents.status(); } catch (_) {}
+        if (mounted) setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<void> _offerCopy(ContentEntry note, String reason) async {
+    if (!mounted) return;
+    final choice = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('文件存在冲突'),
+        content: Text(reason + '\n原笔记和文件均保留。可以另存副本，不修改原映射。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('保留原文件')),
+          TextButton(onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('另存副本')),
+        ],
+      ),
+    );
+    if (choice == true) await _copy(note);
+  }
+
+  Future<void> _copy(ContentEntry note) async {
+    try {
+      final saved = await widget.documents.publishCopy(
+        itemId: note.itemId, format: note.bodyFormat, body: note.body);
+      _notice('已另存：Notes/' + (saved['name'] as String? ?? ''));
+    } catch (error) { _notice(_message(error)); }
+  }
+
+  Future<void> _reviewConflict(ContentEntry note) async {
+    late final Map<String, Object?> actual;
+    try { actual = await widget.documents.inspectNote(note.itemId); }
+    catch (error) { _notice(_message(error)); return; }
+    if (!mounted) return;
+    final body = actual['text'] as String? ?? '';
+    final preview = body.length > 3200
+        ? body.substring(0, 3200) + '\n…（预览截断，导入仍使用全文）' : body;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('外部文件已更改'),
+        content: SizedBox(
+          width: 460,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('文件：' + (actual['name'] as String? ?? '') +
+                '\n与上次写入的哈希不一致，以下是外部正文预览：'),
+            const SizedBox(height: 12),
+            SizedBox(height: 190,
+              child: SingleChildScrollView(child: SelectableText(preview))),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, 'keep'),
+              child: const Text('两端不动')),
+          TextButton(onPressed: () => Navigator.pop(dialog, 'import'),
+              child: const Text('导入为新笔记')),
+          TextButton(onPressed: () => Navigator.pop(dialog, 'copy'),
+              child: const Text('另存数据库版')),
+        ],
+      ),
+    );
+    if (choice == 'copy') await _copy(note);
+    if (choice == 'import') {
+      if (body.trim().isEmpty) {
+        _notice('外部文件为空，不能导入为有效笔记'); return;
+      }
+      try {
+        final title = note.title.length > 250
+            ? note.title.substring(0, 250) : note.title;
+        final saved = await widget.client.create(
+          content: {
+            'kind': 'note', 'title': title + '（外部导入）',
+            'body': body, 'bodyFormat': actual['format'] ?? note.bodyFormat,
+            'bodyState': 'user_authored', 'bodyCoverage': 'full',
+            'tags': note.tags,
+          },
+          idempotencyKey: ContentClient.newIdempotencyKey(),
+        );
+        _notice('已导入为新笔记：' + saved.itemId);
+      } catch (error) {
+        _notice('导入未完成：' + _message(error) + '；外部文件未更改');
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = _status['state'] as String? ?? 'unconfigured';
+    final ready = state == 'available';
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('用户文件'),
+        actions: [
+          IconButton(tooltip: '刷新', icon: const Icon(Icons.refresh),
+              onPressed: _busy ? null : _refresh),
+        ],
+      ),
+      body: SafeArea(child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          const Text('文件管理器可见的 Markdown/TXT 是 B05 笔记的用户文件副本；'
+              '只有手动授权和导出才会写入。内部凭据、动作审批和 Room 数据库不在这里。'),
+          const SizedBox(height: 12),
+          ListTile(
+            leading: Icon(ready ? Icons.folder_open : Icons.folder_off_outlined),
+            title: Text(ready ? '已授权：' +
+                (_status['location'] as String? ?? 'OmniFlow/Notes')
+                : '当前状态：' + state),
+            subtitle: Text('已映射 ' + (_status['exportedCount'] ?? 0).toString() +
+                ' 条，待确认 ' + (_status['pendingCount'] ?? 0).toString() +
+                ' 条。默认建议在系统选择器中选择 Documents，实际以授权目录为准。'),
+          ),
+          FilledButton.icon(
+            onPressed: _busy ? null : _choose,
+            icon: const Icon(Icons.create_new_folder_outlined),
+            label: Text(ready ? '选择其他文件夹（已有文件需先迁移）' : '授权用户目录'),
+          ),
+          const SizedBox(height: 10),
+          const Text('将创建或复用 OmniFlow/Notes、Tasks、Exports、Attachments、'
+              'Backups；更换位置时不会自动移动或删除旧文件。'),
+          const SizedBox(height: 20),
+          Text('从内容库选择备忘录', style: Theme.of(context).textTheme.titleMedium),
+          if (_error != null) Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(_error!, style:
+                TextStyle(color: Theme.of(context).colorScheme.error)),
+          ),
+          if (_busy) const Center(child: CircularProgressIndicator()),
+          if (_notes.isEmpty && !_busy) const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('内容库没有笔记，请先创建 Markdown 或纯文本备忘录。')),
+          for (final note in _notes)
+            ListTile(
+              leading: const Icon(Icons.description_outlined),
+              title: Text(note['title'] as String? ?? '未命名'),
+              subtitle: const Text('文件导出不修改数据库'),
+              trailing: TextButton(
+                onPressed: !ready || _busy || note['itemId'] is! String
+                    ? null : () => _publish(note['itemId'] as String),
+                child: const Text('保存文件'),
+              ),
+            ),
+          if (_hasMore) TextButton(
+            onPressed: _busy || _loadingMore ? null : _more,
+            child: Text(_loadingMore ? '读取中…' : '加载更多'),
+          ),
+        ],
+      )),
+    );
+  }
+}

@@ -14,26 +14,34 @@ enum OmniThemePreference {
 
 class SearchUiPreferences {
   const SearchUiPreferences({this.theme = OmniThemePreference.auto, this.defaultRuleId,
-    this.apps = true, this.contacts = true, this.calendar = true, this.sourceIcons = const {}});
+    this.apps = true, this.contacts = true, this.calendar = true,
+    this.content = true, this.memos = true, this.todos = true,
+    this.sourceIcons = const {}});
   final OmniThemePreference theme;
   final String? defaultRuleId;
-  final bool apps, contacts, calendar;
+  final bool apps, contacts, calendar, content, memos, todos;
   final Map<String, String> sourceIcons;
   static const iconNames = {'app','globe','search','compass','bookmark','chat','grid','rss','zap'};
   SearchUiPreferences copyWith({OmniThemePreference? theme, String? defaultRuleId,
-    bool? apps, bool? contacts, bool? calendar, Map<String,String>? sourceIcons}) => SearchUiPreferences(
+    bool? apps, bool? contacts, bool? calendar,
+    bool? content, bool? memos, bool? todos,
+    Map<String,String>? sourceIcons}) => SearchUiPreferences(
     theme: theme ?? this.theme, defaultRuleId: defaultRuleId ?? this.defaultRuleId,
     apps: apps ?? this.apps, contacts: contacts ?? this.contacts, calendar: calendar ?? this.calendar,
+    content: content ?? this.content, memos: memos ?? this.memos, todos: todos ?? this.todos,
     sourceIcons: Map.unmodifiable(sourceIcons ?? this.sourceIcons));
   Map<String,Object?> toWire() => {'schemaVersion':1,'theme':theme.name,'defaultRuleId':defaultRuleId,
-    'scopes':{'apps':apps,'contacts':contacts,'calendar':calendar},'sourceIcons':sourceIcons};
+    'scopes':{'apps':apps,'contacts':contacts,'calendar':calendar,
+      'content':content,'memos':memos,'todos':todos},'sourceIcons':sourceIcons};
   factory SearchUiPreferences.fromWire(Object? value) {
     if (value is! Map || value['schemaVersion'] != 1) throw const FormatException('搜索外观版本无效');
     final theme = OmniThemePreference.values.where((x) => x.name == value['theme']).firstOrNull;
     final id = value['defaultRuleId'], scopes = value['scopes'], icons = value['sourceIcons'];
     if (theme == null || id != null && (id is! String || id.isEmpty || id.length > 200) ||
         scopes is! Map || icons is! Map || icons.length > 200 ||
-        ['apps','contacts','calendar'].any((key) => scopes[key] is! bool)) {
+        ['apps','contacts','calendar'].any((key) => scopes[key] is! bool) ||
+        ['content','memos','todos'].any((key) =>
+            scopes.containsKey(key) && scopes[key] is! bool)) {
       throw const FormatException('搜索外观字段无效');
     }
     final parsed = <String,String>{};
@@ -44,6 +52,8 @@ class SearchUiPreferences {
     }
     return SearchUiPreferences(theme: theme, defaultRuleId: id as String?, apps: scopes['apps'] as bool,
       contacts: scopes['contacts'] as bool, calendar: scopes['calendar'] as bool,
+      content: scopes['content'] as bool? ?? true, memos: scopes['memos'] as bool? ?? true,
+      todos: scopes['todos'] as bool? ?? true,
       sourceIcons: Map.unmodifiable(parsed));
   }
 }

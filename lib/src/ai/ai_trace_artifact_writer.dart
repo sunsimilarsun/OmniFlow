@@ -34,18 +34,22 @@ class AiTraceArtifactWriter {
       await runStore.save(run);
     }
     final key = run.artifactWriteKey!;
+    // Confirmed planning drafts become editable B05 notes. Keep the model
+    // provenance in tags/source relation and the original B07 run.
+    final planningDraft = template.isPlanningDraft;
     final incomplete = run.status != AiTraceRunStatus.complete;
     final label = 'AI · ${run.model}';
     final content = <String, Object?>{
-      'kind': 'ai_summary',
+      'kind': planningDraft ? 'note' : 'ai_summary',
       'title': template.artifactTitle(run.sourceTitle, incomplete: incomplete),
       'body': run.output,
-      'bodyState': 'generated',
+      'bodyState': planningDraft ? 'user_authored' : 'generated',
       // Full coverage refers to the current model output, not source coverage.
       'bodyCoverage': 'full',
       'sourceLabel': label.length <= 120 ? label : label.substring(0, 120),
       'tags': <String>[
         'ai',
+        if (template.isPlanningDraft) 'ai-draft',
         'ai-${run.templateId}',
         'ai-run-${run.runId}',
         if (incomplete) 'ai-incomplete',

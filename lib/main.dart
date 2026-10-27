@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'src/pages/router_settings_page.dart';
+import 'src/content/content_search_target_page.dart';
 import 'src/pages/info_cards_page.dart';
 import 'src/pages/action_hub_page.dart';
+import 'src/todos/todos_page.dart';
 import 'src/pages/retired_mail_page.dart';
 import 'src/services/legacy_mail_retirement.dart';
 import 'src/workspace/workspace_bridge.dart';
@@ -22,7 +24,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final bridge = WorkspaceBridge(_workspaceChannel);
   final destination = await bridge.bootstrap();
-  runApp(OmniFlowApp(initialDestination: destination, workspaceBridge: bridge));
+  runApp(OmniFlowApp(initialDestination: destination,
+      initialLaunch: bridge.initialLaunch, workspaceBridge: bridge));
   WidgetsBinding.instance.addPostFrameCallback((_) {
     unawaited(LegacyMailRetirement.instance.run());
   });
@@ -35,6 +38,7 @@ class OmniFlowApp extends StatefulWidget {
     this.initialRetiredMail = false,
     this.initialSearchConfig = false,
     this.initialDestination,
+    this.initialLaunch,
     this.workspaceBridge,
   });
   // Retained local test/embedding constructors, not extra search UI instances.
@@ -42,6 +46,7 @@ class OmniFlowApp extends StatefulWidget {
   final bool initialRetiredMail;
   final bool initialSearchConfig;
   final WorkspaceDestination? initialDestination;
+  final WorkspaceLaunch? initialLaunch;
   final WorkspaceBridge? workspaceBridge;
 
   @override
@@ -63,6 +68,7 @@ class _OmniFlowAppState extends State<OmniFlowApp>
       unawaited(_loadAppearance());
       unawaited(widget.workspaceBridge?.attach(
         navigate: _navigate,
+        navigateLaunch: _navigateLaunch,
         onFailure: _navigationFailure,
       ));
     });
@@ -116,6 +122,37 @@ class _OmniFlowAppState extends State<OmniFlowApp>
     return done.future;
   }
 
+  // Native mailbox carries the exact B05 UUID. Never replace this with a
+  // generic library landing page, ambiguous search or clipboard lookup.
+  Future<bool> _navigateLaunch(WorkspaceLaunch launch) {
+    if (launch.destination != WorkspaceDestination.contentDetail) {
+      return _navigate(launch.destination);
+    }
+    final id = launch.contentItemId;
+    if (id == null) return Future<bool>.value(false);
+    final done = Completer<bool>();
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      final navigator = _navigator.currentState;
+      if (!mounted || navigator == null) {
+        done.complete(false);
+        return;
+      }
+      try {
+        navigator.pushAndRemoveUntil<void>(
+          MaterialPageRoute<void>(builder: (_) => ContentSearchTargetPage(itemId: id)),
+          (route) => false,
+        );
+        binding.addPostFrameCallback((_) => done.complete(mounted));
+        binding.scheduleFrame();
+      } catch (_) {
+        done.complete(false);
+      }
+    });
+    binding.scheduleFrame();
+    return done.future;
+  }
+
   @override
   void dispose() {
     SearchAppearance.instance.removeListener(_onAppearanceChanged);
@@ -153,7 +190,11 @@ class _OmniFlowAppState extends State<OmniFlowApp>
         WorkspaceDestination.settings => const RouterSettingsPage(),
         WorkspaceDestination.searchConfig => const RouterSettingsPage(searchOnly: true),
         WorkspaceDestination.infoHub => const InfoCardsPage(),
+        WorkspaceDestination.todos => const TodosPage(),
         WorkspaceDestination.actionHub => const ActionHubPage(),
+        WorkspaceDestination.contentDetail => widget.initialLaunch?.contentItemId == null
+            ? const _UnsupportedWorkspacePage()
+            : ContentSearchTargetPage(itemId: widget.initialLaunch!.contentItemId!),
         WorkspaceDestination.retiredMail => const RetiredMailPage(),
         WorkspaceDestination.unsupported => const _UnsupportedWorkspacePage(),
       },
@@ -161,6 +202,7 @@ class _OmniFlowAppState extends State<OmniFlowApp>
         '/settings': (_) => const RouterSettingsPage(),
         '/search-config': (_) => const RouterSettingsPage(searchOnly: true),
         '/info': (_) => const InfoCardsPage(),
+        '/todos': (_) => const TodosPage(),
         '/actions': (_) => const ActionHubPage(),
         '/mail': (_) => const RetiredMailPage(),
         '/unsupported': (_) => const _UnsupportedWorkspacePage(),

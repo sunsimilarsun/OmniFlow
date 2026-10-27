@@ -14,6 +14,7 @@ class WorkspaceBridge {
   final MethodChannel channel;
   final WorkspaceLaunchTransport _transport;
   WorkspaceLaunch? _initial;
+  WorkspaceLaunch? get initialLaunch => _initial;
   WorkspaceLaunchPump? _pump;
   bool _mailboxSupported = true;
   bool _bootstrapFailed = false;
@@ -28,7 +29,9 @@ class WorkspaceBridge {
         'openSettingsFromNative' => WorkspaceDestination.settings,
         'openSearchConfigFromNative' => WorkspaceDestination.searchConfig,
         'openInfoHubFromNative' => WorkspaceDestination.infoHub,
+        'openTodosFromNative' => WorkspaceDestination.todos,
         'openActionHubFromNative' => WorkspaceDestination.actionHub,
+        'openContentDetailFromNative' => WorkspaceDestination.contentDetail,
         'openMailFromNative' => WorkspaceDestination.retiredMail,
         _ => null,
       };
@@ -63,6 +66,7 @@ class WorkspaceBridge {
   /// Must be invoked after the ONLY initial root has rendered its first frame.
   Future<void> attach({
     required Future<bool> Function(WorkspaceDestination) navigate,
+    Future<bool> Function(WorkspaceLaunch)? navigateLaunch,
     required void Function() onFailure,
   }) async {
     if (_disposed || _navigate != null) return;
@@ -72,7 +76,8 @@ class WorkspaceBridge {
     if (_mailboxSupported) {
       _legacyPending = null; // The native mailbox, not callbacks, is the truth.
       _pump = WorkspaceLaunchPump(
-        transport: _transport, navigate: navigate, onFailure: onFailure,
+        transport: _transport, navigate: navigate,
+        navigateLaunch: navigateLaunch, onFailure: onFailure,
       );
       await _pump!.start(_initial);
     } else {

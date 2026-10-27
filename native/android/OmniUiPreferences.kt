@@ -28,7 +28,9 @@ internal object OmniUiPreferences {
         val json = JSONObject().put("schemaVersion", 1).put("theme", value.theme.wire)
             .put("defaultRuleId", value.defaultRuleId ?: JSONObject.NULL)
             .put("scopes", JSONObject(mapOf("apps" to value.scopes.apps,
-                "contacts" to value.scopes.contacts, "calendar" to value.scopes.calendar)))
+                "contacts" to value.scopes.contacts, "calendar" to value.scopes.calendar,
+                "content" to value.scopes.content, "memos" to value.scopes.memos,
+                "todos" to value.scopes.todos)))
             .put("sourceIcons", JSONObject(value.sourceIcons))
         check(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
             .putString(KEY, json.toString()).commit()) { "搜索外观未保存" }

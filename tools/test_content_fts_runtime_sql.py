@@ -51,7 +51,8 @@ class ContentFtsSqlTests(unittest.TestCase):
                 source_label TEXT NOT NULL, body_state TEXT NOT NULL,
                 body_coverage TEXT NOT NULL, revision INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL, read_at INTEGER,
-                favorite INTEGER NOT NULL, deleted_at INTEGER, archived_at INTEGER
+                favorite INTEGER NOT NULL, deleted_at INTEGER, archived_at INTEGER,
+                inbox_pending INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE index_state(
                 item_id TEXT PRIMARY KEY, indexed_revision INTEGER NOT NULL,
@@ -67,7 +68,7 @@ class ContentFtsSqlTests(unittest.TestCase):
 
     def item(self, row: int, state: str = "indexed", revision: int = 1) -> None:
         self.db.execute(
-            "INSERT INTO content_item VALUES (?,?,'note','A','hash','','user_authored','full',?, ?,NULL,0,NULL,NULL)",
+            "INSERT INTO content_item VALUES (?,?,'note','A','hash','','user_authored','full',?, ?,NULL,0,NULL,NULL,0)",
             (row, str(row), revision, row),
         )
         self.db.execute(
@@ -79,13 +80,30 @@ class ContentFtsSqlTests(unittest.TestCase):
             (str(row), revision, state),
         )
 
-    def candidates(self, skip: int = 0, take: int = 20):
+    def candidates(self, skip: int = 0, take: int = 20, inbox_only: bool = False):
         return self.db.execute(production_sql_for("searchCandidates"), {
             "matchArgument": '"' + TOKEN + '"',
             "tokenizerVersion": 1, "kind": None,
-            "favoriteOnly": False, "unreadOnly": False, "tagName": None,
+            "favoriteOnly": False, "unreadOnly": False, "inboxOnly": inbox_only,
+            "tagName": None,
             "take": take, "skip": skip,
         }).fetchall()
+
+    def test_inbox_filter_uses_real_fts_and_list_dao_sql(self):
+        self.item(1)
+        self.item(2)
+        self.db.execute("UPDATE content_item SET inbox_pending=1 WHERE item_id='1'")
+        self.assertEqual([row[1] for row in self.candidates(inbox_only=True)], ["1"])
+        self.assertEqual(len(self.candidates(inbox_only=False)), 2)
+        params = {
+            "kind": None, "favoriteOnly": False, "unreadOnly": False,
+            "inboxOnly": True, "tagName": None, "titlePattern": None,
+            "beforeTime": None, "beforeId": None, "take": 10,
+        }
+        rows = self.db.execute(production_sql_for("page"), params).fetchall()
+        self.assertEqual([row[1] for row in rows], ["1"])
+        self.db.execute("UPDATE content_item SET inbox_pending=0 WHERE item_id='1'")
+        self.assertEqual(len(self.candidates(inbox_only=True)), 0)
 
     def test_fts4_migration_creates_expected_columns(self):
         columns = [entry[1] for entry in self.db.execute("PRAGMA table_info(content_fts)")]
