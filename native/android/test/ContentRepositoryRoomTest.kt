@@ -220,6 +220,40 @@ internal class ContentRepositoryRoomTest {
             mapOf("query" to "唯一正文关键词", "limit" to 10))["items"] as List<*>).size)
     }
 
+    @Test fun fullTextPagesDoNotDropUnconsumedHitsFromFiftyCandidateBatch() {
+        val created = mutableSetOf<String>()
+        repeat(73) { number ->
+            val source = "key-ftspage-" + number.toString().padStart(5, '0')
+            created.add(requestId(create("唯一正文关键词 " + number, source)))
+        }
+        val read = mutableListOf<String>()
+        var cursor: String? = null
+        var pages = 0
+        while (true) {
+            val args = mutableMapOf<String, Any?>(
+                "query" to "唯一正文关键词", "limit" to 20
+            )
+            if (cursor != null) args["cursor"] = cursor
+            val result = repo.execute("search", args)
+            val items = result["items"] as List<*>
+            assertTrue("page cannot exceed requested limit", items.size <= 20)
+            assertEquals(false, result["partial"])
+            for (item in items) {
+                read.add((item as Map<*, *>)["itemId"] as String)
+            }
+            pages++
+            assertTrue("cursor must advance, never loop indefinitely", pages <= 6)
+            if (result["hasMore"] != true) break
+            val next = result["nextCursor"] as? String
+            assertNotNull("a nonterminal page must have a cursor", next)
+            assertNotEquals(cursor, next)
+            cursor = next
+        }
+        assertTrue("more than one page must be traversed", pages >= 4)
+        assertEquals("every originally committed match must appear", created, read.toSet())
+        assertEquals("no duplicate or missing hit across page boundaries", 73, read.size)
+    }
+
     @Test fun rollbackAndForeignKeysAreRealSQLiteTransactions() {
         val id = UUID.randomUUID().toString()
         val time = System.currentTimeMillis()
