@@ -152,7 +152,11 @@ internal class ActionBridge(
                         } catch (_: SecurityException) {
                             result.error("SECURITY", "系统拒绝了目标交接", null)
                         } catch (_: Exception) {
-                            result.error("LAUNCH_FAILED", "无法完成系统动作交接", null)
+                            // One-shot reservation already committed. A generic
+                            // launch error cannot prove the external effect never
+                            // occurred; do not encourage another execution.
+                            result.error("LAUNCH_UNCERTAIN",
+                                "交接回执不确定；不会自动重试", null)
                         }
                     }
                 }
