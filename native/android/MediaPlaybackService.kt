@@ -7,6 +7,7 @@ import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.Player
@@ -133,13 +134,19 @@ class MediaPlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
+    private fun isAppController(controller: MediaSession.ControllerInfo): Boolean =
+        controller.packageName == packageName && controller.uid == Process.myUid()
+
     private inner class SessionCallback : MediaSession.Callback {
-        override fun onConnectAsync(
+        override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
-        ): ListenableFuture<MediaSession.ConnectionResult> {
-            val builder = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
-            if (controller.packageName == packageName) {
+        ): MediaSession.ConnectionResult {
+            if (!isAppController(controller) && !controller.isTrusted) {
+                return MediaSession.ConnectionResult.reject()
+            }
+            val builder = MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+            if (isAppController(controller)) {
                 val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                     .buildUpon()
                     .add(SessionCommand(ACTION_SELECT, Bundle.EMPTY))
@@ -150,7 +157,7 @@ class MediaPlaybackService : MediaSessionService() {
                     .build()
                 builder.setAvailableSessionCommands(commands)
             }
-            return Futures.immediateFuture(builder.build())
+            return builder.build()
         }
 
         override fun onCustomCommand(
@@ -159,8 +166,8 @@ class MediaPlaybackService : MediaSessionService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
-            if (controller.packageName != packageName) {
-                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+            if (!isAppController(controller)) {
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
             }
             val handled = when (customCommand.customAction) {
                 ACTION_SELECT -> selectFromArgs(args)
