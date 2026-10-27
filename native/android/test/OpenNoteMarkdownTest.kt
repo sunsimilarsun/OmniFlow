@@ -48,7 +48,7 @@ class OpenNoteMarkdownTest {
     @Test fun completeV2SnapshotRetainsMetadataAndBody() {
         val body = "# 计划\\n- [ ] 教学\\n"
         val result = OpenNoteMarkdown.renderV2(id, 4, "课程\\n安排", body, metadata())
-        assertEquals(true, result.contains("omni_schema: \\"note.v2\\""))
+        assertEquals(true, result.contains("omni_schema: \"note.v2\""))
         assertEquals(true, result.contains("archived_at_ms: 1900"))
         assertEquals(true, result.contains("favorite: true"))
         assertEquals(true, result.contains("source_links: ["))
