@@ -1,7 +1,5 @@
 package dev.omniflow.omniflow
 
-import java.time.Instant
-
 /**
  * Pure Kotlin executable contract cases. Add this file and
  * HomePortableLayout.kt to the native Host test sources during B10 bootstrap.
@@ -176,7 +174,7 @@ internal object HomePortableLayoutChecks {
             check(HomePortableLayoutCodec.shrink(layout, 1).pages.map { it.id } == listOf("p0"))
         }
         case("time_zone_day_not_saved_display_string") {
-            val at = Instant.parse("2026-10-27T00:30:00Z").toEpochMilli()
+            val at = 1793061000000L // 2026-10-27T00:30:00Z
             check(HomePortableLayoutCodec.calendarDay(at, "America/Los_Angeles") == "2026-10-26")
             check(HomePortableLayoutCodec.calendarDay(at, "Asia/Shanghai") == "2026-10-27")
         }
