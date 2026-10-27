@@ -109,7 +109,7 @@ class _MediaMiniPlayerState extends State<MediaMiniPlayer>
   @override
   Widget build(BuildContext context) {
     final state = _snapshot;
-    if (state == null) return const SizedBox.shrink();
+    if (state == null || !state.isAudio) return const SizedBox.shrink();
 
     final duration = state.durationMs;
     final hasDuration = duration > 0;
