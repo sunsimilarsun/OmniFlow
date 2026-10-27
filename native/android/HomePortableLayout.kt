@@ -161,6 +161,8 @@ internal object HomePortableLayoutCodec {
                     }
                     is HomePortableWidget -> {
                         widgets++
+                        // Legacy IDs like widget-41 are derived from AppWidgetId.
+                        demand(!Regex("widget-[0-9]+").matches(item.id), "DEVICE_WIDGET_ID")
                         demand(item.provider == null ||
                             HomeLayoutPolicy.validComponent(item.provider), "BAD_PROVIDER")
                         demand(item.heightDp in 80..1200, "BAD_WIDGET_HEIGHT")
