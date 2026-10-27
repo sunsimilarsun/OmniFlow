@@ -168,13 +168,27 @@ internal class ContentRepository(private val database: ContentDatabase) {
     private fun indexItem(itemId: String) {
         val row = requireItem(itemId)
         try {
-            val tokens = CjkTokenCodec.index(searchableFields(row).joinToString("\n"))
-            dao.upsertFts(ContentFtsEntity(row.localId, tokens))
+            val tagsAndSources = buildList {
+                add(row.sourceLabel)
+                row.originUrl?.let(::add)
+                addAll(dao.tags(row.itemId).map { it.displayName })
+                for (source in dao.sources(row.itemId)) {
+                    add(source.owner)
+                    add(source.sourceKey)
+                    source.originalUrl?.let(::add)
+                }
+            }.joinToString("\n")
+            dao.upsertFts(ContentFtsEntity(
+                row.localId,
+                CjkTokenCodec.index(row.title),
+                CjkTokenCodec.index(row.body),
+                CjkTokenCodec.index(tagsAndSources)
+            ))
             dao.upsertIndexState(ContentIndexStateEntity(
                 itemId = row.itemId,
                 indexedRevision = row.revision,
                 tokenizerVersion = CjkTokenCodec.VERSION,
-                state = "ready"
+                state = "indexed"
             ))
         } catch (_: ContentRejected) {
             // Index failure must not destroy or roll back the source content.
@@ -183,7 +197,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
                 itemId = row.itemId,
                 indexedRevision = row.revision,
                 tokenizerVersion = CjkTokenCodec.VERSION,
-                state = "error"
+                state = "failed"
             ))
         }
     }
@@ -193,10 +207,10 @@ internal class ContentRepository(private val database: ContentDatabase) {
         for (row in dao.activeItems()) {
             val state = dao.indexState(row.itemId)
             if (state == null || state.indexedRevision != row.revision ||
-                state.tokenizerVersion != CjkTokenCodec.VERSION || state.state != "ready") {
+                state.tokenizerVersion != CjkTokenCodec.VERSION || state.state != "indexed") {
                 indexItem(row.itemId)
             }
-            if (dao.indexState(row.itemId)?.state != "ready") degraded = true
+            if (dao.indexState(row.itemId)?.state != "indexed") degraded = true
         }
         return degraded
     }
