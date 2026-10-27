@@ -111,6 +111,15 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
         'MIGRATION_NOT_STAGED' => '还没有完成迁移候选登记',
         'ATTESTATION_REVISION_CONFLICT' => '同一修订存在不同的校验凭据，需人工检查',
         'ATTESTATION_CONFLICT' => '文件校验凭据被修改或损坏，不能自动认定为有效',
+        'ATTESTATION_REQUIRED' => '请先生成并核对 Markdown 文件的校验凭据',
+        'COMMIT_CHAIN_CONFLICT' => '候选版本链断裂或出现分叉，已停止自动选取版本',
+        'COMMIT_HISTORY_LIMIT' => '候选历史已达到单篇版本上限，请使用专门的历史归档流程',
+        'COMMIT_CANDIDATE_MISSING' => '已登记的候选版本文件不存在',
+        'COMMIT_CANDIDATE_CHANGED' => '候选版本文件哈希或正文已发生变化',
+        'COMMIT_REVISION_CONFLICT' => '新版本修订号没有向前推进，无法追加',
+        'COMMIT_MARKER_CONFLICT' => '已存在不同的版本提交标记，不允许覆盖',
+        'COMMIT_PENDING_CONFLICT' => '有未恢复且不一致的版本提交意图',
+        'COMMIT_CHANGED_DURING_WRITE' => '写入期间版本链发生变化，需人工核对',
         'MIGRATION_REQUIRED' => '已有文件尚未迁移，不能直接更换存储位置',
         'WRITE_UNCERTAIN' => '写入未确认，先检查文件管理器中的版本',
         _ => '文件操作失败：' + error.code,
@@ -355,9 +364,11 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
           title: Text('文件独立读取：$title'),
           content: SizedBox(width: 520, height: 410,
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(note['attested'] == true
-                  ? '文件及独立校验凭据一致；仍未切换主存储'
-                  : '已从文件读取内容；尚无独立校验凭据，也未切换主存储'),
+              Text(note['candidateHead'] == true
+                  ? '已按可携带版本链读取；仅为候选记录，Room 仍为主存储'
+                  : note['attested'] == true
+                      ? '文件及独立校验凭据一致；仍未切换主存储'
+                      : '已从文件读取内容；尚无校验凭据，也未切换主存储'),
               const SizedBox(height: 8),
               Text('版本 ${note['revision']} · 标签：$tags · 来源 $links · 关联 $relations'),
               const Divider(),
@@ -403,6 +414,61 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
         itemId, currentRevision: current.revision, currentBodyHash: hash);
       _notice('文件校验凭据已保存：' + (receipt['file'] as String? ?? '') +
           '；尚未切换 Markdown 主存储');
+    } catch (error) {
+      _notice(_message(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _commitCandidateHead(String itemId) async {
+    if (_busy) return;
+    final approved = await showDialog<bool>(context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('登记 Markdown 候选版本'),
+        content: const Text('仅在候选文件、校验凭据和当前 Room 版本完全一致时，'
+            '追加不可覆盖的 JSON 版本记录。出现同代冲突会停止。'
+            '这不会切换真正的笔记主存储，也不能代替备份。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('检查并登记')),
+        ],
+      ),
+    ) ?? false;
+    if (!approved || !mounted) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final current = await widget.client.get(itemId);
+      if (current.kind != 'note') throw const FormatException('Expected note');
+      final hash = current.fields['bodyHash'] as String?;
+      if (hash == null) throw const FormatException('Missing B05 hash');
+      final result = await widget.documents.commitNoteCandidate(
+        itemId, currentRevision: current.revision, currentBodyHash: hash);
+      _notice('已登记候选版本第 ${result['generation']} 代；'
+          'Room 仍为实际主存储，不会自动修改笔记');
+    } catch (error) {
+      _notice(_message(error));
+    } finally {
+      if (mounted) {
+        try { _status = await widget.documents.status(); } catch (_) {}
+        if (mounted) setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<void> _inspectCandidateHead(String itemId) async {
+    if (_busy) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      // Portable verification uses SAF only; no Room call is required.
+      final result = await widget.documents.inspectCandidateCommit(itemId);
+      final state = result['state'] as String? ?? 'unknown';
+      _notice(state == 'candidate_head_only'
+          ? '候选链第 ${result['generation']} 代、Room 来源修订 '
+              '${result['revision']}：文件完整。尚未切换主存储。'
+          : '未发现已登记的候选版本链；原 Room 笔记保持不变');
     } catch (error) {
       _notice(_message(error));
     } finally {
@@ -612,6 +678,8 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                   if (action == 'inspect') _inspectMigration(id);
                   if (action == 'preview') _previewPortable(id);
                   if (action == 'attest') _attestPortable(id);
+                  if (action == 'commit') _commitCandidateHead(id);
+                  if (action == 'history') _inspectCandidateHead(id);
                   if (action == 'recover') _recoverMigration(id);
                   if (action == 'export') _publish(id);
                 },
@@ -624,6 +692,10 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                       child: Text('从 Markdown 独立读取')),
                   PopupMenuItem(value: 'attest', enabled: ready,
                       child: const Text('生成校验凭据')),
+                  PopupMenuItem(value: 'commit', enabled: ready,
+                      child: const Text('登记候选版本链')),
+                  const PopupMenuItem(value: 'history',
+                      child: Text('核对候选版本链')),
                   PopupMenuItem(value: 'recover', enabled: ready,
                       child: const Text('恢复中断登记')),
                   PopupMenuItem(value: 'export', enabled: ready,
