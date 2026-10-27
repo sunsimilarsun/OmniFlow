@@ -48,9 +48,9 @@ class ActionAiPlanner {
       if (key == null || key.isEmpty) {
         throw const ActionInputException('尚未配置该模型来源的安全 API Key；确定性指令仍可使用');
       }
-    final text = StringBuffer();
-    var length = 0;
-    final now = _clock().toLocal();
+      final text = StringBuffer();
+      var length = 0;
+      final now = _clock().toLocal();
       await _api.complete(
         settings: settings, apiKey: key, cancelToken: token,
         messages: [
