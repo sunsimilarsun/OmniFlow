@@ -214,7 +214,7 @@ class DeterministicContextActions {
     if (match == null) return 60;
     final value = int.parse(match.group(1)!);
     final minutes = match.group(2) == '小时' ? value * 60 : value;
-    return minutes.clamp(1, 1440);
+    return minutes.clamp(1, 1440).toInt();
   }
 
   static String? _title(String text) {
