@@ -122,6 +122,11 @@ class DeterministicActionParser {
     throw const ActionInputException(
       '支持：打开应用、用来源搜索、设置时分闹钟、新建日程、复制文字和保存笔记');
   }
+  // Expose the same finite grammar to explicit-context detection so multiple
+  // conflicting times can be rejected instead of choosing the first match.
+  static Iterable<RegExpMatch> timeMatches(String value) =>
+      _time.allMatches(value);
+
   static (int, int) parseTime(String value) {
     final match = _time.firstMatch(value);
     if (match == null) {
