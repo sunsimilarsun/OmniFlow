@@ -58,7 +58,7 @@ internal object HomeSnapshotStore {
     data class Data(
         val rss: String,
         val lastUpdate: Long,
-        val infoCards: List<HomeInfoCardSummary>,
+        val infoCards: List<HomeInfoCardSummary> = emptyList(),
     )
 
     fun read(context: Context): Data {
