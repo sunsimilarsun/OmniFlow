@@ -5,7 +5,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.AlarmClock
@@ -56,6 +58,24 @@ internal class ActionBridge(
         if (closed) { result.error("BRIDGE_DETACHED", "动作工作区已关闭", null); return }
         when (call.method) {
             "takeCommand" -> result.success(activity.takeActionCommand())
+            "takeContext" -> result.success(activity.takeActionContext())
+            "listTargets" -> {
+                val actionId = (call.arguments as? Map<*, *>)?.get("actionId") as? String
+                if (actionId == null || !ActionRequestPolicy.allowedNativeAction(actionId)) {
+                    result.error("INVALID_INPUT", "动作目标类型无效", null)
+                    return
+                }
+                executor.execute {
+                    val targets = runCatching { listTargets(actionId) }
+                    main.post {
+                        if (!closed) targets.onSuccess { result.success(it) }.onFailure {
+                            val error = it as? Invalid
+                            result.error(error?.code ?: "TARGET_LIST_FAILED",
+                                error?.reason ?: "无法读取动作目标", null)
+                        }
+                    }
+                }
+            }
             "listApps" -> {
                 executor.execute {
                     val apps = runCatching { activity.listLaunchableApps() }
@@ -133,6 +153,46 @@ internal class ActionBridge(
         if (args.keys.toSet() != expected.toSet()) throw Invalid("动作参数字段不匹配")
     }
 
+    private fun exactWithOptional(
+        args: Map<*, *>, required: Set<String>, optional: Set<String>
+    ) {
+        val keys = args.keys.filterIsInstance<String>().toSet()
+        if (keys.size != args.keys.size || !keys.containsAll(required) ||
+            keys.any { it !in required && it !in optional }) {
+            throw Invalid("动作参数字段不匹配")
+        }
+    }
+
+    private fun query(intent: Intent): List<android.content.pm.ResolveInfo> =
+        if (Build.VERSION.SDK_INT >= 33) {
+            activity.packageManager.queryIntentActivities(
+                intent, PackageManager.ResolveInfoFlags.of(0L)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            activity.packageManager.queryIntentActivities(intent, 0)
+        }
+
+    private fun listTargets(id: String): List<Map<String, String>> {
+        val intent = when (id) {
+            "calendar_draft" -> Intent(Intent.ACTION_INSERT).apply {
+                data = CalendarContract.Events.CONTENT_URI
+            }
+            else -> throw Invalid("该动作没有可枚举的外部目标")
+        }
+        val unique = linkedMapOf<String, String>()
+        for (entry in query(intent)) {
+            val packageName = entry.activityInfo?.packageName ?: continue
+            if (packageName == activity.packageName) continue
+            val label = entry.loadLabel(activity.packageManager)?.toString()
+                ?.takeIf { it.isNotBlank() } ?: packageName
+            unique.putIfAbsent(packageName, label)
+        }
+        return unique.entries
+            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.value })
+            .map { mapOf("label" to it.value, "packageName" to it.key) }
+    }
+
     private fun prepare(id: String, a: Map<*, *>): Prepared = when (id) {
         "open_app" -> {
             exact(a, "packageName")
@@ -175,8 +235,18 @@ internal class ActionBridge(
             })
         }
         "calendar_draft" -> {
-            exact(a, "title", "startMillis", "endMillis")
+            exactWithOptional(
+                a,
+                setOf("title", "startMillis", "endMillis", "targetPackage"),
+                setOf("location")
+            )
             val title = string(a, "title", 160)
+            val targetPackage = string(a, "targetPackage", 180)
+            val location = (a["location"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            if (location != null && (location.length > 500 ||
+                    location.any { it.code < 32 && it != '\n' && it != '\t' })) {
+                throw Invalid("日程地点参数无效")
+            }
             val start = (a["startMillis"] as? Number)?.toLong()
                 ?: throw Invalid("日程开始时间缺失")
             val end = (a["endMillis"] as? Number)?.toLong()
@@ -185,12 +255,20 @@ internal class ActionBridge(
                 end - start > 86_400_000L) {
                 throw Invalid("日程时间无效或已过期")
             }
-            Prepared(id, intent = Intent(Intent.ACTION_INSERT).apply {
+            val intent = Intent(Intent.ACTION_INSERT).apply {
                 data = CalendarContract.Events.CONTENT_URI
+                setPackage(targetPackage)
                 putExtra(CalendarContract.Events.TITLE, title)
                 putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
                 putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end)
-            })
+                if (location != null) {
+                    putExtra(CalendarContract.Events.EVENT_LOCATION, location)
+                }
+            }
+            if (query(intent).none { it.activityInfo?.packageName == targetPackage }) {
+                throw Invalid("指定日历应用已不可用，不自动更换", "NO_TARGET")
+            }
+            Prepared(id, intent = intent)
         }
         "copy_text" -> {
             exact(a, "text")
