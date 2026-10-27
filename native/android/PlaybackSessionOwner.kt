@@ -40,6 +40,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         private set
     var onChanged: (() -> Unit)? = null
     val player: ExoPlayer = ExoPlayer.Builder(app).build().apply {
+        setHandleAudioBecomingNoisy(true)
         setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         setHandleAudioBecomingNoisy(true)
     }
