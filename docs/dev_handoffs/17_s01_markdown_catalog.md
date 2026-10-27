@@ -83,3 +83,31 @@ For these **new, separately created** notes, Markdown + portable primary version
 ### Next slice
 
 Implement safe adoption/migration of **existing** B05 note records into the new primary store with a migration audit (UUID, source revision, full-body hash, tags, archive, all source links), explicit conflict handling, recoverable state and file-backed derived search/index. Keep the dependency on S00 PR #92 and S01 Draft PR #93; do not modify main or clean old SQLite.
+
+
+## Batch B · B1：B05 NOTE 事务快照及审计 codec（2026-10-27）
+
+**来源与权威：**核对 main `ad958d2057d249be4ba738ac8f72ac4609b65bfb`、AGENTS、S00 Draft #92 HEAD `11847d45a1a4201cd6adee4d9385c1fbf640ba25`、S01 Draft #93 原 HEAD `424de40f8c669c5c9e4f885c0d1b7c85f6b6e346` 及 Batch B 前置 PR #95（`docs/batch_b/`）。分支继续为 `feature/s01-markdown-file-catalog-20261027`，PR #93 base 保持 S00 分支，未修改 main。Commit SHA 以本次 GitHub 新提交为准。
+
+### 本次代码（真正的 B1 只读产物，不是历史文件权威接线）
+
+- `native/android/content/S01LegacyNoteRoomSnapshot.kt`：只在调用方明确请求时，以 `ContentDatabase.runInTransaction` 和原生 SQLite 查询在**同一 Room 事务**读取全部 kind='note' 行（包括归档和软删除），并关联 tag/content_tag 的原 tagId/position、source_link 的原 owner/sourceKey/sourceRevision、content_relation 的入向/出向边及两端类型/删除时间。未使用 UI list/get 伪装事务全量一致性；没有数据库写入、SAF/Flutter/Router/Home 调用。
+- `native/android/content/S01LegacyNoteAudit.kt`：审计每条原 UUID、revision、原/重新计算的 body SHA-256、全量标签/来源/入出关系业务状态的顺序稳定 SHA-256。**incoming relation 可能在 NOTE revision 不变时由别的业务记录添加**，故后续 staging 必须重新采集并比较完整 sourceHash，而非只比 note revision/bodyHash。检查关系闭包、重复标签排序、缺失端点、损坏哈希、非法时间/Unicode、note.v2 上限；仅可返回 `legacy_authority / conflict / tombstoned`。
+- `native/android/content/S01LegacyNoteAuditManifest.kt`：可重复读取的严格规范化 JSON `omniflow.s01-legacy-note-audit.v1`，记录 source/eligible/staged/verified/activated/skipped/conflict/tombstone/relations 数量和逐记录 revision/bodyHash/sourceHash/错误码；**不包含笔记正文、标题、原 sourceKey/URL、凭据或 local_id**。未知或篡改字段/计数拒绝；manifest 不是文件权威提交或完整备份。
+- `native/android/test/S01LegacyNoteAuditTest.kt`、`S01LegacyNoteAuditManifestTest.kt` 和 `S01LegacyNoteRoomSnapshotTest.kt`：编写测试源码，覆盖归档/墓碑、原始来源身份、标签顺序、中文/CRLF/emoji、入向/出向关系、相同 revision 但关系变化、坏 hash/重复 tag、清除关联后的删除、只读不修改 Room、审计编码校验。未宣称这些测试已运行。
+
+### 安全边界与存在的物理限制
+
+- 当前只读 snapshot 在单一事务内一致，但事务**结束后并不能阻止旧 Room writer 再次修改**；此切片没有 writer freeze、旧库文件持久快照、恢复日志、SAF staging 或 Authority activation。任何新阶段都必须重新比对完整源指纹。
+- 查询防止无界占用：最多 2000 NOTE、64 MiB 正文、20000 source rows、64000 tag rows、40000 incident relations。超过阈值是整次失败 `SOURCE_*_LIMIT`，不静默丢弃、不声称全量成功；大库需要 B2 受控分块/磁盘临时快照方案。
+- `ContentRepository.delete` 当前对已 tombstone 项清理 `source_link`、`content_tag`、入向/出向 `content_relation`。此变更发生在本次审计之前；**现存数据库无法恢复已删除记录的历史来源/关系**，需要更早备份或其他事件日志，不能虚构归档属性或声称历史完全无损。
+- B05 原 schema 3 无 `category`/`pinned` 和跨 Todo 外键；保留当前能证明的数据，前端分类、置顶、Todo 绑定必须由 S01/B10 单独确认实际来源，不生成伪历史值。FILE_REF 仅为内容关系，附件字节未包含在审计 manifest。
+- B1 没有更改 `ContentRepository/ContentDao/ContentDatabase`、`DocumentsWorkspace`、`MainActivity`、正式 `NotesPage` 或构建脚本；新增 Android JVM 测试文件还未注册到受 B10 写锁保护的 `scripts/sync_content_sources.py`，需总控集中接线。
+- 严格 note.v2 的任意 YAML/重命名/外部编辑兼容与稳定 .md 人类可编辑物理主文件协议依赖 S00 P0，未在此切片实现。权限撤销、外部冲突、未知字段不自动覆盖旧来源。
+
+### 检查及迁移门禁
+
+- **实际执行**：依据取回的现有 Kotlin / Room API 编写新文件；本地 `kotlinc 1.9` 对 3 个生产 Kotlin 源在接口桩环境做语法诊断，exit 0（只证明桩环境 Kotlin 语法，不等于 Android/Room 正式编译）。GitHub 新提交文件需要回读确认。
+- **NOT RUN**：新 JUnit/Robolectric 源码、Flutter analyze/test、Gradle、真实 Room v1→v3 或数据迁移、APK、Android SAF Provider/真机、撤权/外部冲突验收。按用户要求待 S00–S09+B10 迁移代码齐备后集中执行。
+- G0 源事实：SOURCE_ONLY；G1 审计 codec/只读 adapter：SOURCE_ONLY（未运行）；G2 文件 staging：BLOCKED；G3 权威切换：BLOCKED；G4 统一 Notes/Router/Home UI：BLOCKED；G5 运行验收：NOT_RUN。
+- **下一轮第一步**：等 S00 公布可编辑稳定 Markdown head/Provider 冲突契约后，S01/B10 先注册新增测试源码并做真实 Room 快照回归，再基于刷新过的 snapshot + 完整 sourceHash 做非破坏性文件 staging/read-back 与关系/附件闭包核对。旧 Room 保留且一直是 legacy authority，绝不清空或 destructive migrate。
