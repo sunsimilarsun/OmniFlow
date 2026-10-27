@@ -148,6 +148,47 @@ internal class ContentRepositoryRoomTest {
         assertNull(item["readAt"])
     }
 
+    @Test fun inboxStateIsPersistentAndIndependentOfReadFavoriteAndSourceDedup() {
+        val first = create("待整理关键词", "key-inbox-00001", sourceKey = "inbox-guid-1")
+        val id = requestId(first)
+        assertEquals(true, repo.execute("get", mapOf("itemId" to id))["inboxPending"])
+        fun inboxItems(): List<*> = repo.execute("list", mapOf("inboxOnly" to true))["items"] as List<*>
+        assertEquals(1, inboxItems().size)
+        val favorite = repo.execute("setFlags", mapOf(
+            "itemId" to id, "expectedRevision" to 1L, "favorite" to true), "key-inbox-00002")
+        val read = repo.execute("setFlags", mapOf(
+            "itemId" to id, "expectedRevision" to revision(favorite), "read" to true),
+            "key-inbox-00003")
+        val organized = repo.execute("setFlags", mapOf(
+            "itemId" to id, "expectedRevision" to revision(read), "inboxPending" to false),
+            "key-inbox-00004")
+        assertEquals(0, inboxItems().size)
+        val item = repo.execute("get", mapOf("itemId" to id))
+        assertEquals(false, item["inboxPending"])
+        assertEquals(true, item["favorite"])
+        assertNotNull(item["readAt"])
+        val unchanged = repo.execute("setFlags", mapOf(
+            "itemId" to id, "expectedRevision" to revision(organized), "inboxPending" to false),
+            "key-inbox-00005")
+        assertEquals(false, unchanged["changed"])
+        assertEquals(revision(organized), revision(unchanged))
+        val duplicate = create("不应覆盖原文", "key-inbox-00006", sourceKey = "inbox-guid-1")
+        assertEquals(id, requestId(duplicate))
+        assertEquals(true, duplicate["sourceDuplicate"])
+        database.close()
+        database = ContentDatabase.open(context, filename)
+        repo = ContentRepository(database)
+        assertEquals(false, repo.execute("get", mapOf("itemId" to id))["inboxPending"])
+        assertEquals(0, inboxItems().size)
+        assertEquals(1, (repo.execute("list", mapOf("favoriteOnly" to true))["items"] as List<*>).size)
+        assertEquals(1, (repo.execute("list", mapOf("unreadOnly" to false))["items"] as List<*>).size)
+        assertEquals(0, (repo.execute("search", mapOf(
+            "query" to "待整理关键词", "inboxOnly" to true))["items"] as List<*>).size)
+        assertEquals(1, (repo.execute("search", mapOf(
+            "query" to "待整理关键词"))["items"] as List<*>).size)
+        error("INVALID_INPUT") { repo.execute("list", mapOf("inboxOnly" to "true")) }
+    }
+
     @Test fun relationAndSourceCanBeLinkedAndCleanedOnDelete() {
         val a = requestId(create("Origin", "key-link-00001"))
         val b = requestId(create("Derivative", "key-link-00002"))
@@ -348,7 +389,7 @@ internal class ContentRepositoryRoomTest {
         raw.close()
         database = ContentDatabase.open(context, filename)
         try {
-            database.contentDao().page(null, false, false, null, null, null, null, 1)
+            database.contentDao().page(null, false, false, false, null, null, null, null, 1)
             fail("unknown schema should be rejected")
         } catch (_: Exception) {
             assertTrue(file.exists())

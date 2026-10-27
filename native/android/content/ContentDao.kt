@@ -70,12 +70,13 @@ internal interface ContentDao {
 
     @Query("""
         UPDATE content_item SET read_at = :readAt, favorite = :favorite,
+            inbox_pending = :inboxPending,
         updated_at = :now, revision = :nextRevision
         WHERE item_id = :itemId AND revision = :expectedRevision AND deleted_at IS NULL
     """)
     fun changeFlags(
         itemId: String, expectedRevision: Long, nextRevision: Long,
-        readAt: Long?, favorite: Boolean, now: Long
+        readAt: Long?, favorite: Boolean, inboxPending: Boolean, now: Long
     ): Int
 
     @Query("""
@@ -95,11 +96,12 @@ internal interface ContentDao {
         SELECT local_id AS localId, item_id AS itemId, kind, title,
                source_label AS sourceLabel, body_state AS bodyState,
                body_coverage AS bodyCoverage, revision, updated_at AS updatedAt,
-               read_at AS readAt, favorite
+               read_at AS readAt, favorite, c.inbox_pending AS inboxPending
         FROM content_item AS c
         WHERE c.deleted_at IS NULL AND c.archived_at IS NULL
           AND (:kind IS NULL OR c.kind = :kind)
           AND (:favoriteOnly = 0 OR c.favorite = 1)
+          AND (:inboxOnly = 0 OR c.inbox_pending = 1)
           AND (:unreadOnly = 0 OR c.read_at IS NULL)
           AND (:tagName IS NULL OR EXISTS (
               SELECT 1 FROM content_tag AS ct INNER JOIN tag AS t ON ct.tag_id = t.tag_id
@@ -112,7 +114,7 @@ internal interface ContentDao {
     """)
     fun page(
         kind: String?, favoriteOnly: Boolean, unreadOnly: Boolean,
-        tagName: String?, titlePattern: String?,
+        inboxOnly: Boolean, tagName: String?, titlePattern: String?,
         beforeTime: Long?, beforeId: Long?, take: Int
     ): List<ContentSummaryRow>
 
@@ -176,7 +178,8 @@ internal interface ContentDao {
         SELECT c.local_id AS localId, c.item_id AS itemId, c.kind, c.title,
                c.body_hash AS bodyHash, c.source_label AS sourceLabel,
                c.body_state AS bodyState, c.body_coverage AS bodyCoverage,
-               c.revision, c.updated_at AS updatedAt, c.read_at AS readAt, c.favorite
+               c.revision, c.updated_at AS updatedAt, c.read_at AS readAt, c.favorite,
+                c.inbox_pending AS inboxPending
         FROM content_item AS c
         INNER JOIN content_fts ON content_fts.rowid = c.local_id
         INNER JOIN index_state AS s ON s.item_id = c.item_id
@@ -187,6 +190,7 @@ internal interface ContentDao {
           AND c.deleted_at IS NULL AND c.archived_at IS NULL
           AND (:kind IS NULL OR c.kind = :kind)
           AND (:favoriteOnly = 0 OR c.favorite = 1)
+          AND (:inboxOnly = 0 OR c.inbox_pending = 1)
           AND (:unreadOnly = 0 OR c.read_at IS NULL)
           AND (:tagName IS NULL OR EXISTS (
               SELECT 1 FROM content_tag AS ct INNER JOIN tag AS t ON ct.tag_id = t.tag_id
@@ -197,7 +201,7 @@ internal interface ContentDao {
     """)
     fun searchCandidates(
         matchArgument: String, tokenizerVersion: Int, kind: String?,
-        favoriteOnly: Boolean, unreadOnly: Boolean,
+        favoriteOnly: Boolean, unreadOnly: Boolean, inboxOnly: Boolean,
         tagName: String?, take: Int, skip: Int
     ): List<ContentSearchCandidateRow>
 

@@ -123,7 +123,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
         if (validated.bodyHash != row.bodyHash || row.bodyFormat != "plain")
             throw ContentRejected("DATABASE_INTEGRITY")
         return ContentRecord(row.itemId, row.revision, row.createdAt, row.updatedAt,
-            validated, row.readAt, row.favorite, row.archivedAt, row.deletedAt)
+            validated, row.readAt, row.favorite, row.inboxPending, row.archivedAt, row.deletedAt)
     }
 
     private fun requireItem(id: String): ContentItemEntity {
@@ -266,7 +266,8 @@ internal class ContentRepository(private val database: ContentDatabase) {
             originUrl = item.originUrl, sourceLabel = item.sourceLabel,
             revision = 1, bodyHash = item.bodyHash,
             createdAt = record.createdAt, updatedAt = record.updatedAt,
-            readAt = null, favorite = false, archivedAt = null, deletedAt = null
+            readAt = null, favorite = false, inboxPending = true,
+            archivedAt = null, deletedAt = null
         ))
         replaceTags(record.itemId, item.tags)
         if (input != null) insertSource(record.itemId, input, item.originUrl)
@@ -298,16 +299,18 @@ internal class ContentRepository(private val database: ContentDatabase) {
     private fun flags(args: Map<String, Any?>): Map<String, Any?> {
         val id = ContentContract.uuid(string(args, "itemId"))
         val expected = number(args, "expectedRevision")
-        if (!args.containsKey("read") && !args.containsKey("favorite")) bad()
+        if (!args.containsKey("read") && !args.containsKey("favorite") &&
+            !args.containsKey("inboxPending")) bad()
         val read = optionalBoolean(args, "read")
         val favorite = optionalBoolean(args, "favorite")
-        if (read == null && favorite == null) bad()
+        val inboxPending = optionalBoolean(args, "inboxPending")
+        if (read == null && favorite == null && inboxPending == null) bad()
         val record = rowToRecord(requireItem(id))
-        val changed = ContentContract.setFlags(record, expected, now(), read, favorite)
+        val changed = ContentContract.setFlags(record, expected, now(), read, favorite, inboxPending)
         if (changed.revision == record.revision)
             return mapOf("itemId" to id, "revision" to record.revision, "changed" to false)
         if (dao.changeFlags(id, expected, changed.revision, changed.readAt,
-                changed.favorite, changed.updatedAt) != 1) throw ContentRejected("REVISION_CONFLICT")
+                changed.favorite, changed.inboxPending, changed.updatedAt) != 1) throw ContentRejected("REVISION_CONFLICT")
         dao.carryIndexRevision(id, expected, changed.revision, CjkTokenCodec.VERSION)
         return mapOf("itemId" to id, "revision" to changed.revision, "changed" to true)
     }
@@ -375,7 +378,8 @@ internal class ContentRepository(private val database: ContentDatabase) {
             "bodyCoverage" to value.coverage.name.lowercase(Locale.ROOT),
             "originUrl" to value.originUrl, "sourceLabel" to value.sourceLabel,
             "tags" to value.tags.map { it.display }, "readAt" to record.readAt,
-            "favorite" to record.favorite, "archivedAt" to record.archivedAt,
+            "favorite" to record.favorite, "inboxPending" to record.inboxPending,
+            "archivedAt" to record.archivedAt,
             "sources" to dao.sources(record.itemId).map {
                 mapOf("owner" to it.owner, "sourceKey" to it.sourceKey,
                     "sourceRevision" to it.sourceRevision, "capturedAt" to it.capturedAt,
@@ -416,13 +420,14 @@ internal class ContentRepository(private val database: ContentDatabase) {
         val kind = optionalString(args, "kind")?.let { enumKind(it).name.lowercase(Locale.ROOT) }
         val favorite = optionalBoolean(args, "favoriteOnly") ?: false
         val unread = optionalBoolean(args, "unreadOnly") ?: false
+        val inboxOnly = optionalBoolean(args, "inboxOnly") ?: false
         val tagName = optionalString(args, "tag")?.let { ContentContract.tag(it).normalized }
         val keyword = optionalString(args, "titleQuery")?.trim()?.takeIf { it.isNotEmpty() }
         if (keyword != null && (keyword.length > 128 || keyword.any { it.isISOControl() })) bad()
         val pattern = keyword?.replace("\\", "\\\\")?.replace("%", "\\%")?.replace("_", "\\_")
             ?.let { "%" + it + "%" }
         val position = decodeCursor(optionalString(args, "cursor"))
-        val rows = dao.page(kind, favorite, unread, tagName, pattern,
+        val rows = dao.page(kind, favorite, unread, inboxOnly, tagName, pattern,
             position?.first, position?.second, limit + 1)
         val data = rows.take(limit)
         val hasMore = rows.size > limit
@@ -431,7 +436,8 @@ internal class ContentRepository(private val database: ContentDatabase) {
                 mapOf("itemId" to it.itemId, "kind" to it.kind, "title" to it.title,
                     "sourceLabel" to it.sourceLabel, "bodyState" to it.bodyState,
                     "bodyCoverage" to it.bodyCoverage, "revision" to it.revision,
-                    "updatedAt" to it.updatedAt, "readAt" to it.readAt, "favorite" to it.favorite)
+                    "updatedAt" to it.updatedAt, "readAt" to it.readAt, "favorite" to it.favorite,
+                    "inboxPending" to it.inboxPending)
             },
             "hasMore" to hasMore,
             "nextCursor" to (if (hasMore && data.isNotEmpty())
@@ -506,6 +512,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
             "sourceLabel" to row.sourceLabel, "bodyState" to row.bodyState,
             "bodyCoverage" to row.bodyCoverage, "revision" to row.revision,
             "updatedAt" to row.updatedAt, "readAt" to row.readAt, "favorite" to row.favorite,
+            "inboxPending" to row.inboxPending,
             "snippet" to snippet,
             "anchor" to if (bodyRange == null || quote == null) null else mapOf(
                 "bodyHash" to row.bodyHash,
@@ -541,6 +548,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
         val kind = optionalString(args, "kind")?.let { enumKind(it).name.lowercase(Locale.ROOT) }
         val favorite = optionalBoolean(args, "favoriteOnly") ?: false
         val unread = optionalBoolean(args, "unreadOnly") ?: false
+        val inboxOnly = optionalBoolean(args, "inboxOnly") ?: false
         val tagName = optionalString(args, "tag")?.let { ContentContract.tag(it).normalized }
         val index = ensureSearchIndex()
         if (index.pending) {
@@ -570,7 +578,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
             val take = minOf(50, budget - scanned)
             val rows = dao.searchCandidates(
                 query.matchArgument, CjkTokenCodec.VERSION, kind, favorite, unread,
-                tagName, take, offset
+                inboxOnly, tagName, take, offset
             )
             if (rows.isEmpty()) {
                 rawHasMore = false
