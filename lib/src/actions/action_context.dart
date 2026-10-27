@@ -94,11 +94,19 @@ class DeterministicContextActions {
       ));
     } else if (RegExp(r'会议|日程|活动').hasMatch(text) &&
         RegExp(r'时间|日期|今天|明天|后天').hasMatch(text)) {
-      result.add(const ContextActionSuggestion(
+      // A partial draft is a form, not a plan: no preview or dispatch until
+      // the user explicitly supplies every safety-critical parameter.
+      result.add(ContextActionSuggestion(
         id: 'calendar_review',
-        label: '日程参数需要核对',
-        detail: '日期、时间或时长不唯一或无效，请明确后再创建草稿',
-        enabled: false,
+        label: '手动核对日历草稿',
+        detail: '日期、时间、时区或时长存在歧义；请逐项填写，再选择日历 App',
+        draft: ActionDraft(ActionIds.calendar, {
+          'title': _title(text) ?? '会议',
+          'date': '',
+          'hour': null,
+          'minute': null,
+          'durationMinutes': '',
+        }),
       ));
     }
 
