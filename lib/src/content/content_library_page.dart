@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../pages/ai_content_process_page.dart';
+import '../security/ai_credential_adapter.dart';
 import 'content_client.dart';
 import 'content_editor_page.dart';
 import 'content_write.dart';
@@ -414,6 +416,33 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
     ));
   }
 
+  String? _traceRunId(ContentEntry entry) {
+    for (final tag in entry.tags) {
+      if (tag.startsWith('ai-run-') && tag.length > 'ai-run-'.length) {
+        return tag.substring('ai-run-'.length);
+      }
+    }
+    return null;
+  }
+
+  Future<void> _processWithAi() async {
+    final entry = _entry;
+    if (entry == null || entry.body.isEmpty || entry.bodyState == 'link_only' ||
+        entry.bodyState == 'unavailable' || _writing || _retryPending != null) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+        AiContentProcessPage(
+          source: entry,
+          contentClient: widget.client,
+          credentialStore: SecureAiCredentialAdapter(),
+        )));
+    if (mounted) await _load();
+  }
+
+  Future<void> _openTrace(String runId) async {
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
+        AiTraceSnapshotPage(runId: runId, contentClient: widget.client)));
+  }
+
   Future<void> _edit() async {
     final entry = _entry;
     if (entry == null || _writing || _retryPending != null) return;
@@ -487,6 +516,7 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
   Widget build(BuildContext context) {
     final entry = _entry;
     final hit = entry == null ? null : _resolveHit(entry);
+    final traceRunId = entry == null ? null : _traceRunId(entry);
     return Scaffold(
       appBar: AppBar(
         title: const Text('内容详情'),
@@ -521,6 +551,25 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
                     Wrap(spacing: 6, children: [
                       for (final tag in entry.tags) Chip(label: Text(tag)),
                     ]),
+                    const SizedBox(height: 8),
+                    Wrap(spacing: 8, runSpacing: 8, children: [
+                      if (traceRunId != null)
+                        OutlinedButton.icon(
+                          key: const Key('content-ai-trace'),
+                          onPressed: _writing ? null : () => _openTrace(traceRunId),
+                          icon: const Icon(Icons.link_outlined),
+                          label: const Text('查看 AI 输入引用'),
+                        )
+                      else if (entry.body.isNotEmpty && entry.bodyState != 'link_only' &&
+                          entry.bodyState != 'unavailable')
+                        FilledButton.tonalIcon(
+                          key: const Key('content-ai-process'),
+                          onPressed: _writing || _retryPending != null ? null : _processWithAi,
+                          icon: const Icon(Icons.auto_awesome_outlined),
+                          label: const Text('用 AI 处理已保存正文'),
+                        ),
+                    ]),
+                    const SizedBox(height: 8),
                     Row(children: [
                       FilterChip(
                         label: const Text('收藏'),
