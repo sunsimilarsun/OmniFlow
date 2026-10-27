@@ -33,6 +33,7 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Store the launch before configureFlutterEngine can expose the channel.
         captureActionContext(intent)
+        captureTodoTarget(intent)
         workspaceLaunches.offer(workspaceDestinationFor(intent))
         // An Activity created with an opaque launch theme can remain opaque
         // even when Flutter's NormalTheme later becomes transparent.
@@ -49,6 +50,7 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(newIntent)
         setIntent(newIntent)
         captureActionContext(newIntent)
+        captureTodoTarget(newIntent)
         workspaceLaunches.offer(workspaceDestinationFor(newIntent))
         flutterEngine?.let { engine ->
             MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
@@ -56,6 +58,7 @@ class MainActivity : FlutterActivity() {
                     when (workspaceDestinationFor(newIntent)) {
                         "info_hub" -> "openInfoHubFromNative"
                         "action_hub" -> "openActionHubFromNative"
+                        "todos" -> "openTodosFromNative"
                         "search_config" -> "openSearchConfigFromNative"
                         "mail" -> "openMailFromNative"
                         else -> "openSettingsFromNative"
@@ -67,6 +70,8 @@ class MainActivity : FlutterActivity() {
 
     private val localSearch by lazy { SystemSearchBridge(this) }
     private var contentBridge: ContentBridge? = null
+    private var todoBridge: TodoBridge? = null
+    private var todoLaunchTarget: String? = null
     private var actionBridge: ActionBridge? = null
     private var actionContextSeed: Map<String, Any?>? = null
     private var mediaWorkspaceClient: PlaybackSessionClient? = null
@@ -103,6 +108,16 @@ class MainActivity : FlutterActivity() {
         return value
     }
 
+    @Synchronized
+    private fun captureTodoTarget(source: Intent?) {
+        todoLaunchTarget = if (source?.getStringExtra(EXTRA_DESTINATION) == "todos")
+            runCatching { TodoStore.validId(source.getStringExtra(TodoReminders.EXTRA_ITEM)) }.getOrNull()
+        else null
+    }
+
+    @Synchronized
+    internal fun takeTodoLaunchTarget(): String? = todoLaunchTarget.also { todoLaunchTarget = null }
+
     // Existing B09 seed contract remains explicit. No Router/clipboard read.
     internal fun takeActionCommand(): String? = null
 
@@ -110,6 +125,7 @@ class MainActivity : FlutterActivity() {
         permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         localSearch.onPermissionsResult(requestCode, permissions, grantResults)
+        todoBridge?.onNotificationPermissionResult(requestCode)
     }
 
     private val workspaceLaunches = WorkspaceLaunchMailbox()
@@ -121,6 +137,8 @@ class MainActivity : FlutterActivity() {
         // Explicit Flutter workspace only: ContentDatabase is not opened here.
         contentBridge?.close()
         contentBridge = ContentBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        todoBridge?.close()
+        todoBridge = TodoBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         actionBridge?.close()
         actionBridge = ActionBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
@@ -413,6 +431,8 @@ class MainActivity : FlutterActivity() {
         actionBridge = null
         contentBridge?.close()
         contentBridge = null
+        todoBridge?.close()
+        todoBridge = null
         releaseMediaWorkspaceClient()
         super.cleanUpFlutterEngine(flutterEngine)
     }
