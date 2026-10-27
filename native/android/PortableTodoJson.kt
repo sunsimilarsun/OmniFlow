@@ -109,6 +109,7 @@ internal object PortableTodoJson {
     fun decode(raw: String): PortableTodoSnapshot {
         if (raw.toByteArray(StandardCharsets.UTF_8).size > MAX_BYTES)
             fail("FILE_TOO_LARGE")
+        PortableTodoJsonGuard.rejectDuplicateKeys(raw)
         try {
             val tokener = JSONTokener(raw)
             val root = obj(tokener.nextValue())

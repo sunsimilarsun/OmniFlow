@@ -135,6 +135,21 @@ internal class PortableTodoCodecTest {
         }
     }
 
+    @Test fun malformedRepeatedKeysAndEscapedNamesNeverSilentlyOverrideExistingData() {
+        val json = PortableTodoJson.encode(snapshot(task()))
+        rejects("DUPLICATE_JSON_KEY") {
+            PortableTodoJson.decode(json.replaceFirst(
+                "\"schemaVersion\"", "\"schemaVersion\": 1, \"schemaVersion\""))
+        }
+        rejects("ESCAPED_JSON_KEY") {
+            PortableTodoJson.decode(json.replaceFirst(
+                "\"schemaVersion\"", "\"schemaVer\\u0073ion\""))
+        }
+        rejects("TRAILING_JSON") {
+            PortableTodoJson.decode(json + "{}")
+        }
+    }
+
     @Test fun legacyMapperMatchesRealStoreWireButDoesNotInventOccurrenceIdsOrSortOrder() {
         val legacy = mapOf<String, Any?>(
             "id" to parentId, "title" to "读书", "detail" to "",
