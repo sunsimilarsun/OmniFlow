@@ -42,6 +42,8 @@ assert "safeHttpUrl" in sniffer and "observeRequest" in sniffer
 assert "new URL(raw, document.baseURI)" in sniffer
 assert "if (raw.length > MAX_URL_LENGTH" in sniffer
 assert "ExoPlayer.Builder(app).build()" in owner
+assert "setWakeMode(C.WAKE_MODE_LOCAL)" in owner
+assert "setHandleAudioBecomingNoisy(true)" in owner
 assert "ExoPlayer.Builder(" not in playback and "ExoPlayer.Builder(" not in service_source
 assert "panel.videoView.player = owner.player" in playback
 assert "PlaybackSessionOwner(applicationContext" in service_source
@@ -56,6 +58,9 @@ gradle = (android / "build.gradle.kts").read_text(encoding="utf-8")
 for artifact in ("media3-exoplayer", "media3-exoplayer-hls",
                  "media3-exoplayer-dash", "media3-ui", "media3-session"):
     assert "androidx.media3:" + artifact + ":1.9.4" in gradle, artifact
+permissions = {p.get(ns + "name") for p in manifest.findall("uses-permission")}
+assert "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" in permissions
+assert "android.permission.WAKE_LOCK" in permissions
 services = {s.get(ns + "name"): s for s in app.findall("service")}
 session_service = services[".MediaPlaybackService"]
 assert session_service.get(ns + "exported") == "false"
