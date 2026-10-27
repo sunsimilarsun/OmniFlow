@@ -1257,7 +1257,8 @@ class BrowserActivity : Activity() {
         if (userScripts.loadError != null) return
         val paused = userScripts.disabledHosts()
         for (script in userScripts.entries()) {
-            if (!script.enabled || script.runAt != "document-start") continue
+            if (!script.enabled || script.runAt != "document-start" ||
+                BrowserUserScriptRules.compatibilityIssues(script.source).isNotEmpty()) continue
             val origins = BrowserUserScriptRules.documentStartOrigins(script)
             val handler = BrowserUserScriptInjection.installStart(
                 browser, BrowserUserScriptInjection.wrap(script, paused), origins)
@@ -1518,9 +1519,13 @@ class BrowserActivity : Activity() {
         BrowserUserScriptRules.validate(candidate)?.let { blockers.add(it) }
         blockers.addAll(imported.compatibilityIssues)
         val warnings = mutableListOf<String>()
-        if (imported.runAt == "document-start" &&
-            !BrowserUserScriptInjection.supportsDocumentStart()) {
-            warnings.add("当前 WebView 不支持真正的 document-start；确认安装即接受延迟到页面完成阶段执行")
+        if (imported.runAt == "document-start") {
+            when {
+                !BrowserUserScriptInjection.supportsDocumentStart() ->
+                    warnings.add("当前 WebView 不支持真正的 document-start；确认安装即接受延迟到页面完成阶段执行")
+                BrowserUserScriptRules.documentStartOrigins(candidate).isEmpty() ->
+                    warnings.add("当前 @match 含通配主机，无法安全注册 document-start origin；确认安装即接受页面完成阶段执行")
+            }
         }
         if (!imported.noframes) {
             warnings.add("当前 S1 仅在顶层页面执行；iframe 不会运行此脚本")
@@ -1832,7 +1837,6 @@ class BrowserActivity : Activity() {
     }
 
     private fun showCurrentPageUserScripts(tab: Tab, documentUrl: String) {
-        val disabledHosts = userScripts.disabledHosts()
         val siteEnabled = userScripts.siteEnabled(documentUrl)
         val rows = userScripts.entries().map { script ->
             val imported = BrowserUserScriptRules.importSource(script.source)
