@@ -82,8 +82,9 @@ internal object OpenNoteMarkdown {
             }
             original?.let { ContentContract.requireUnicode(it) }
             sourceArray.put(JSONObject().put("owner", owner).put("sourceKey", key)
-                .put("sourceRevision", revisionValue)
-                .put("capturedAt", captured).put("originalUrl", original))
+                .put("sourceRevision", revisionValue ?: JSONObject.NULL)
+                .put("capturedAt", captured)
+                .put("originalUrl", original ?: JSONObject.NULL))
         }
         val relationArray = org.json.JSONArray()
         relations.forEach { raw ->
