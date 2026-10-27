@@ -5,6 +5,7 @@ class MediaSessionSnapshot {
     required this.sessionId,
     required this.generation,
     required this.mediaRef,
+    required this.isAudio,
     required this.title,
     required this.positionMs,
     required this.durationMs,
@@ -25,6 +26,7 @@ class MediaSessionSnapshot {
   final String sessionId;
   final int generation;
   final String mediaRef;
+  final bool isAudio;
   final String title;
   final int positionMs;
   final int durationMs;
@@ -70,6 +72,7 @@ class MediaSessionSnapshot {
       sessionId: sessionId,
       generation: generation.toInt(),
       mediaRef: mediaRef,
+      isAudio: boolean('isAudio'),
       title: text('title', '音频'),
       positionMs: integer('positionMs').clamp(0, 1 << 62).toInt(),
       durationMs: integer('durationMs', -1),
