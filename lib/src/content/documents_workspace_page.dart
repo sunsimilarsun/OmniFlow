@@ -108,6 +108,9 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
         'PORTABLE_REVISION_CONFLICT' => '同一修订存在多个文件版本，需要人工处理',
         'PORTABLE_SCHEMA_INCOMPLETE' => '当前最高修订只有旧版不完整候选，不能恢复全部元数据',
         'PORTABLE_IDENTITY_CONFLICT' => 'Markdown 内部身份与文件名不一致',
+        'MIGRATION_NOT_STAGED' => '还没有完成迁移候选登记',
+        'ATTESTATION_REVISION_CONFLICT' => '同一修订存在不同的校验凭据，需人工检查',
+        'ATTESTATION_CONFLICT' => '文件校验凭据被修改或损坏，不能自动认定为有效',
         'MIGRATION_REQUIRED' => '已有文件尚未迁移，不能直接更换存储位置',
         'WRITE_UNCERTAIN' => '写入未确认，先检查文件管理器中的版本',
         _ => '文件操作失败：' + error.code,
@@ -352,7 +355,9 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
           title: Text('文件独立读取：$title'),
           content: SizedBox(width: 520, height: 410,
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('文件内容可独立读取，但尚未切换主存储；不执行任何来源链接或动作。'),
+              Text(note['attested'] == true
+                  ? '文件及独立校验凭据一致；仍未切换主存储'
+                  : '已从文件读取内容；尚无独立校验凭据，也未切换主存储'),
               const SizedBox(height: 8),
               Text('版本 ${note['revision']} · 标签：$tags · 来源 $links · 关联 $relations'),
               const Divider(),
@@ -365,6 +370,39 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
           ],
         ),
       );
+    } catch (error) {
+      _notice(_message(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _attestPortable(String itemId) async {
+    if (_busy) return;
+    final consent = await showDialog<bool>(context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('生成可携带的文件校验凭据'),
+        content: const Text('将读取当前 Room 版本、完整 Markdown 与来源元数据，'
+            '在用户目录生成 JSON 校验凭据。仅确认候选完整，不会启用文件主存储。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('校验并生成')),
+        ],
+      ),
+    ) ?? false;
+    if (!consent || !mounted) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final current = await widget.client.get(itemId);
+      if (current.kind != 'note') throw const FormatException('Expected note');
+      final hash = current.fields['bodyHash'] as String?;
+      if (hash == null) throw const FormatException('Missing B05 hash');
+      final receipt = await widget.documents.attestNoteCandidate(
+        itemId, currentRevision: current.revision, currentBodyHash: hash);
+      _notice('文件校验凭据已保存：' + (receipt['file'] as String? ?? '') +
+          '；尚未切换 Markdown 主存储');
     } catch (error) {
       _notice(_message(error));
     } finally {
@@ -573,6 +611,7 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                   if (action == 'stage') _stage(id);
                   if (action == 'inspect') _inspectMigration(id);
                   if (action == 'preview') _previewPortable(id);
+                  if (action == 'attest') _attestPortable(id);
                   if (action == 'recover') _recoverMigration(id);
                   if (action == 'export') _publish(id);
                 },
@@ -583,6 +622,8 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                       child: Text('核对候选文件')),
                   const PopupMenuItem(value: 'preview',
                       child: Text('从 Markdown 独立读取')),
+                  PopupMenuItem(value: 'attest', enabled: ready,
+                      child: const Text('生成校验凭据')),
                   PopupMenuItem(value: 'recover', enabled: ready,
                       child: const Text('恢复中断登记')),
                   PopupMenuItem(value: 'export', enabled: ready,
