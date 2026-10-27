@@ -73,10 +73,9 @@ internal class ActionBridge(
                 val signature = args?.get("signature") as? String
                 val id = args?.get("actionId") as? String
                 val values = args?.get("arguments") as? Map<*, *>
-                if (planId == null || !Regex("a-[A-Za-z0-9_-]{24}").matches(planId) ||
-                    revision == null || revision < 1 ||
+                if (planId == null || !ActionRequestPolicy.validPlan(planId, revision) ||
                     signature.isNullOrEmpty() || signature.length > 80000 ||
-                    id !in setOf("open_app", "search", "alarm", "calendar_draft", "copy_text") ||
+                    !ActionRequestPolicy.allowedNativeAction(id) ||
                     values == null || values.keys.any { it !is String }) {
                     result.error("INVALID_INPUT", "动作信封不合法", null)
                     return
@@ -163,6 +162,11 @@ internal class ActionBridge(
             exact(a, "hour", "minute")
             val hour = int(a, "hour", 0, 23)
             val minute = int(a, "minute", 0, 59)
+            val now = java.util.Calendar.getInstance()
+            if (!ActionRequestPolicy.alarmTimeIsFutureToday(hour, minute,
+                    now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE))) {
+                throw Invalid("当前时区下该闹钟时间已过，不推测为明天")
+            }
             // Android API expresses only time of day, not a requested date.
             Prepared(id, intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
                 putExtra(AlarmClock.EXTRA_HOUR, hour)
