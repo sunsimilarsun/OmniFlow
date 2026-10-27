@@ -174,6 +174,34 @@ internal object MediaPortableManifest {
         }
     }
 
+    /**
+     * S03 may use these *metadata-only* counts for a partial backup report.
+     * No number here proves a SAF file was copied, read back, or authorized.
+     * A complete Media3 cache / DownloadIndex backup is never implied.
+     */
+    data class Coverage(
+        val playlistCount: Int,
+        val itemCount: Int,
+        val publicLinkCount: Int,
+        val workspaceFileRefCount: Int,
+        val missingSourceCount: Int,
+        val subtitleFileRefCount: Int,
+        val dataState: String = "reference_only"
+    )
+
+    fun coverage(library: Library): Coverage {
+        validate(library)
+        val all = library.playlists.flatMap { it.items }
+        return Coverage(
+            playlistCount = library.playlists.size,
+            itemCount = all.size,
+            publicLinkCount = all.count { it.source is Source.PublicUrl },
+            workspaceFileRefCount = all.count { it.source is Source.WorkspaceFile },
+            missingSourceCount = all.count { it.source == Source.Unavailable },
+            subtitleFileRefCount = all.sumOf { it.subtitles.size }
+        )
+    }
+
     fun encode(library: Library): String {
         validate(library)
         val json = JSONObject().put("schema", SCHEMA).put("playlists", JSONArray().also { playlists ->
