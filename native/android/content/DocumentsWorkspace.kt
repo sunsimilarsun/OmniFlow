@@ -560,11 +560,6 @@ internal class DocumentsWorkspace(private val context: Context) {
     }
 
 
-    companion object {
-        /** Serializes file-first new note writes within the Android process. */
-        private val primaryNoteLock = Any()
-    }
-
     /** Resolve the immutable file-primary head without Room or local prefs. */
     private fun primaryHead(
         scope: Scope, id: String, entries: List<Node>
@@ -966,6 +961,8 @@ internal class DocumentsWorkspace(private val context: Context) {
         // SAF bridge instances are short-lived; per-instance @Synchronized
         // cannot serialize commits across them. This only protects one process.
         private val candidateCommitLock = Any()
+        /** File-primary note creation serializes within one app process only. */
+        private val primaryNoteLock = Any()
     }
 
     /** Only SAF files are used to recover candidate commit-chain history. */
