@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omniflow/src/storage/backup_digest.dart';
+import 'package:omniflow/src/storage/backup_export_policy.dart';
 import 'package:omniflow/src/storage/backup_manifest.dart';
 import 'package:omniflow/src/storage/backup_zip_preflight.dart';
 
@@ -335,4 +336,75 @@ void main() {
     expect(r.issues.first.code, 'S03_INSUFFICIENT_SPACE');
     expect(r.canRestore, isFalse);
   });
+  test('export policy requires selected module, consent and verified snapshot', () {
+    final bytes = utf8.encode('{"body":"hello"}');
+    const selected = BackupExportSelection(
+        moduleIds: {'s01'}, userApprovedPlaintext: true);
+    const withoutConsent = BackupExportSelection(
+        moduleIds: {'s01'}, userApprovedPlaintext: false);
+    final unverified = selected.inspect(
+      moduleId: 's01', path: 'payload/s01/item.json',
+      bytes: bytes, verifiedSourceSnapshot: false,
+    );
+    expect(unverified.action, BackupCandidateAction.notReady);
+    expect(unverified.mayPackage, isFalse);
+    expect(selected.inspect(
+      moduleId: 's01', path: 'payload/s01/item.json',
+      bytes: bytes, verifiedSourceSnapshot: true,
+    ).action, BackupCandidateAction.eligible);
+    expect(withoutConsent.inspect(
+      moduleId: 's01', path: 'payload/s01/item.json',
+      bytes: bytes, verifiedSourceSnapshot: true,
+    ).reason, 'S03_EXPLICIT_CONSENT_REQUIRED');
+    expect(selected.inspect(
+      moduleId: 's02', path: 'payload/s02/item.json',
+      bytes: bytes, verifiedSourceSnapshot: true,
+    ).action, BackupCandidateAction.omitted);
+  });
+
+  test('escaped JSON secrets cannot evade field-name denylist', () async {
+    final bytes = utf8.encode(r'{"\u0061piKey":"hidden"}');
+    final file = {'path': 'payload/s01/item.json',
+      'byteLength': bytes.length, 'sha256': backupSha256(bytes)};
+    final m = _manifest([_module('s01', files: [file])]);
+    final r = await BackupZipPreflight.inspectBytes(
+        _archive(m, [_File('payload/s01/item.json', bytes)]));
+    expect(r.issues.first.code, 'S03_SENSITIVE_PAYLOAD');
+  });
+
+  test('binary or invalid JSON payloads are refused rather than included',
+      () async {
+    for (final bytes in [
+      [0xff, 0x00, 0x01], utf8.encode('{"broken":'),
+    ]) {
+      final file = {'path': 'payload/s01/item.json',
+        'byteLength': bytes.length, 'sha256': backupSha256(bytes)};
+      final m = _manifest([_module('s01', files: [file])]);
+      final r = await BackupZipPreflight.inspectBytes(
+          _archive(m, [_File('payload/s01/item.json', bytes)]));
+      expect(r.state, BackupPreflightState.rejected);
+    }
+  });
+
+  test('repeated dry-run is deterministic and cannot mutate business IDs',
+      () async {
+    final payload = utf8.encode('{"title":"note"}');
+    final file = {'path': 'payload/s01/item.json',
+      'byteLength': payload.length, 'sha256': backupSha256(payload)};
+    final archive = _archive(_manifest([
+      _module('s01', entityIds: ['stable-identity'], files: [file]),
+    ]), [_File('payload/s01/item.json', payload)]);
+    final ids = <String, Set<String>>{'s01': {'stable-identity'}};
+    final before = ids['s01']!.toSet();
+    final first = await BackupZipPreflight.inspectBytes(
+        archive, existingEntityIds: ids);
+    final second = await BackupZipPreflight.inspectBytes(
+        archive, existingEntityIds: ids);
+    expect(first.state, second.state);
+    expect(first.impacts.single.conflicts, second.impacts.single.conflicts);
+    expect(ids['s01'], before);
+    expect(first.canRestore, isFalse);
+    expect(second.canRestore, isFalse);
+  });
+
 }
