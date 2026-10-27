@@ -167,7 +167,11 @@ class TodoItem {
     final day = now.year.toString().padLeft(4, '0') + '-' +
         now.month.toString().padLeft(2, '0') + '-' +
         now.day.toString().padLeft(2, '0');
-    return dueDate!.compareTo(day) < 0;
+    if (dueDate!.compareTo(day) < 0) return true;
+    if (dueDate != day || dueTime == null) return false;
+    final clock = now.hour.toString().padLeft(2, '0') + ':' +
+        now.minute.toString().padLeft(2, '0');
+    return dueTime!.compareTo(clock) < 0;
   }
 
   Map<String, Object?> toDraft() => {
