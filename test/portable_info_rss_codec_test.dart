@@ -279,7 +279,7 @@ void main() {
       expect(first.id, startsWith('rss-'));
     });
 
-    test('duplicate URL, duplicate identity, DTD and signed feed rejected', () {
+    test('same endpoint can keep distinct source IDs, but duplicates are rejected', () {
       const a = PortableRssSubscription(
         id: 'a', title: 'A', endpoint: 'https://example.org/a',
       );
@@ -291,8 +291,10 @@ void main() {
       );
       expect(() => RssPortableOpmlCodec.encode([a, b]),
           throwsFormatException);
-      expect(() => RssPortableOpmlCodec.encode([a, c]),
-          throwsFormatException);
+      final sharedEndpoint = RssPortableOpmlCodec.decode(
+          RssPortableOpmlCodec.encode([a, c]));
+      expect(sharedEndpoint.map((entry) => entry.id), ['a', 'c']);
+      expect(sharedEndpoint.first.endpoint, sharedEndpoint.last.endpoint);
       expect(() => RssPortableOpmlCodec.decode(
           '<!DOCTYPE opml><opml><body/></opml>'),
           throwsFormatException);
@@ -320,6 +322,8 @@ void main() {
     test('new GUID/URL metadata roundtrips and detects duplicate GUID', () {
       final key = feedReadKey(
           const HotItem('文章', 'https://example.org/story'));
+      final key2 = feedReadKey(
+          const HotItem('第二篇', 'https://example.org/story-2'));
       final entry = PortableRssReadEntry(
         sourceId: 'feed-a',
         readKeys: [key],
@@ -335,10 +339,10 @@ void main() {
       expect(restored.entries.single.articles.single.guid, 'guid-123');
       expect(() => RssPortableReadState([
         PortableRssReadEntry(
-          sourceId: 'feed-a', readKeys: [key],
+          sourceId: 'feed-a', readKeys: [key, key2],
           articles: [
             PortableRssArticleIdentity(readKey: key, guid: 'dup'),
-            PortableRssArticleIdentity(readKey: key, guid: 'dup'),
+            PortableRssArticleIdentity(readKey: key2, guid: 'dup'),
           ],
         ),
       ]).encode(), throwsFormatException);
@@ -381,6 +385,11 @@ void main() {
       expect(() => RssPortableRules([
         const PortableRssKeywordRule(
           sourceId: 'feed', includeKeywords: ['数学', '数学'],
+        ),
+      ]).encode(), throwsFormatException);
+      expect(() => RssPortableRules([
+        const PortableRssKeywordRule(
+          sourceId: 'feed', includeKeywords: ['Bearer private-secret'],
         ),
       ]).encode(), throwsFormatException);
     });
