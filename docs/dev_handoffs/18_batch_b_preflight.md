@@ -40,3 +40,10 @@
 2. 并行启动 S01（续 #93）和 S02/S03-schema/S04/S05-R/S05-I/S06/S07/S08-H/S08-M/S09-status 的**独立新文件**开发，每个任务都先读本仓库任务文档和模块已存在代码，遵守锁表。
 3. B1 的新 commit 与 PR 出现之后，由 B10 唯一 owner 排序 B2 接线，不抢先跨文件集成；所有迁移代码完成后再最终集中测试。
 4. 本文不提前填写自身 commit SHA 或 Draft PR 号，以执行结束 GitHub 结果和正式报告为准；不声明未经验证的功能成功。
+
+## GitHub preflight PR and static consistency checkpoint
+
+- Created Draft PR **[#95](https://github.com/sunsimilarsun/OmniFlow/pull/95)** from `docs/batch-b-preflight-v0171-20261027` to `main`.
+- GitHub remote-read static inspection confirmed 8 committed preflight source files; the machine task manifest JSON parsed, contained 12 unique B1/B10 workstreams, retained S01 #93 as existing branch, and had no cyclic dependency among declared tasks. An initial check had 2 *checker-definition* mismatches (AI keyword wording and counting virtual S00 as a listed task), then corrected the checker; the corrected focused verification reported **6/6 consistent**. **No Kotlin/Flutter runtime test was executed.**
+- Current deliverable is documentation and scheduling only. No S02–S09 worktrees/feature branches or tests were started merely by creating this preparation PR.
+- Workstream prompts in the prior user-supplied v0.17.1 ZIP remain distinct task artifacts; the `START_TASKS.md` dispatch page provides stable GitHub-accessible conversation openers.
