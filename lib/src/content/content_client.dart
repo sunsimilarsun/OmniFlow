@@ -49,6 +49,14 @@ class ContentClient {
         if (titleQuery != null) 'titleQuery': titleQuery,
       }));
 
+  Future<ContentSearchPage> search({required String query, int limit = 30, String? cursor,
+      String? kind, String? tag, bool favoriteOnly = false, bool unreadOnly = false}) async =>
+      ContentSearchPage.fromWire(await _call('search', {
+        'query': query, 'limit': limit, if (cursor != null) 'cursor': cursor,
+        if (kind != null) 'kind': kind, if (tag != null) 'tag': tag,
+        'favoriteOnly': favoriteOnly, 'unreadOnly': unreadOnly,
+      }));
+
   Future<ContentMutation> create({required Map<String, Object?> content,
       required String idempotencyKey, Map<String, Object?>? source,
       List<Map<String, Object?>> relations = const []}) async =>
@@ -155,6 +163,30 @@ class ContentPage {
         cursor as String?, w['hasMore'] as bool, w['snapshotStable'] as bool);
   }
 }
+class ContentSearchPage {
+  const ContentSearchPage(this.items, this.nextCursor, this.hasMore,
+      this.snapshotStable, this.partial, this.indexStatus);
+  final List<Map<String, Object?>> items;
+  final String? nextCursor;
+  final bool hasMore, snapshotStable, partial;
+  final String indexStatus;
+  factory ContentSearchPage.fromWire(Map<String, Object?> w) {
+    final rows = w['items'], cursor = w['nextCursor'];
+    if (rows is! List || rows.any((r) => r is! Map) ||
+        (cursor != null && cursor is! String) ||
+        w['hasMore'] is! bool || w['snapshotStable'] is! bool ||
+        w['partial'] is! bool || w['indexStatus'] is! String) {
+      throw const ContentProtocolException();
+    }
+    return ContentSearchPage(
+      List<Map<String, Object?>>.unmodifiable(
+          rows.map((row) => Map<String, Object?>.from(row as Map))),
+      cursor as String?, w['hasMore'] as bool, w['snapshotStable'] as bool,
+      w['partial'] as bool, w['indexStatus'] as String,
+    );
+  }
+}
+
 class ContentReceipt {
   const ContentReceipt(this.found, this.method, this.result);
   final bool found;
