@@ -150,7 +150,8 @@ class InfoSource {
   void validate() {
     if (id.isEmpty || id.length > 90 || name.isEmpty || name.length > 80 ||
         version < 1 || version > 1000000 || metrics.length > 24 ||
-        authRef.length > 90) {
+        authRef.length > 90 ||
+        !const [0, 15, 30, 60].contains(refreshMinutes)) {
       throw const FormatException('数据源基本配置无效');
     }
     if (authRef.isNotEmpty &&
