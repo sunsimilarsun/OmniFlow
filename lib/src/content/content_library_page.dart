@@ -82,7 +82,7 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
         tag: _filter == 'tag' ? _appliedTag : null,
         favoriteOnly: _filter == 'favorite',
         unreadOnly: _filter == 'unread',
-        titleQuery: _appliedSearch.isEmpty ? null : _appliedSearch,
+        textQuery: _appliedSearch.isEmpty ? null : _appliedSearch,
       );
       if (!mounted || generation != _generation) return;
       if (page.hasMore && (page.nextCursor == null || page.nextCursor == _cursor)) {
@@ -150,7 +150,7 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
           child: TextField(
             controller: _search, maxLength: 128,
             decoration: InputDecoration(
-              labelText: '仅搜索标题（全文检索尚未接入）',
+              labelText: '搜索标题和正文（SQLite 子串匹配）',
               prefixIcon: const Icon(Icons.search),
               border: const OutlineInputBorder(),
               suffixIcon: IconButton(tooltip: '搜索', icon: const Icon(Icons.arrow_forward),
