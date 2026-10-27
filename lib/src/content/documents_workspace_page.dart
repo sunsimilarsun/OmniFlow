@@ -97,6 +97,8 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
           '数据库版本不一致，请刷新再操作',
         'SOURCE_BODY_CHANGED' => '源正文哈希与当前内容不一致，拒绝生成候选',
         'MIGRATION_PENDING_RECOVERY' => '前次迁移仍待恢复，请先核对候选文件',
+        'MIGRATION_SOURCE_STALE' => '源笔记已修改或无法核对，禁止恢复旧候选',
+        'MIGRATION_PENDING_CONFLICT' => '待恢复的候选文件内容已变化，拒绝自动认领',
         'MIGRATION_BASE_MISSING' => '先前候选文件不见了，旧数据库未变更',
         'MIGRATION_BASE_CONFLICT' => '先前候选已被外部修改，拒绝覆盖迁移记录',
         'INVALID_PROJECTION' => '本地迁移状态损坏，已停止写入；请保留原文件',
@@ -323,6 +325,44 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
     }
   }
 
+  Future<void> _recoverMigration(String itemId) async {
+    if (_busy) return;
+    final approve = await showDialog<bool>(context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('恢复中断的迁移记录'),
+        content: const Text('只会在当前 Room 修订与正文哈希一致、文件完整时补写候选映射；'
+            '不会改写 Markdown 或切换笔记主存储。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('核对并恢复')),
+        ],
+      ),
+    ) ?? false;
+    if (!approve || !mounted) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final source = await widget.client.get(itemId);
+      if (source.kind != 'note') throw const FormatException('Expected note');
+      final hash = source.fields['bodyHash'] as String?;
+      if (hash == null) throw const FormatException('Missing Room body hash');
+      final response = await widget.documents.recoverStagedNoteMigration(
+        itemId, currentRevision: source.revision, currentBodyHash: hash);
+      final state = response['state'];
+      _notice(state == 'candidate_only'
+          ? '已恢复候选文件映射；旧 Room 笔记仍是主存储'
+          : '恢复状态：$state；请核对文件');
+    } catch (error) {
+      _notice(_message(error));
+    } finally {
+      if (mounted) {
+        try { _status = await widget.documents.status(); } catch (_) {}
+        if (mounted) setState(() => _busy = false);
+      }
+    }
+  }
+
   Future<void> _offerCopy(ContentEntry note, String reason) async {
     if (!mounted) return;
     final choice = await showDialog<bool>(
@@ -485,6 +525,7 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                   final id = note['itemId'] as String;
                   if (action == 'stage') _stage(id);
                   if (action == 'inspect') _inspectMigration(id);
+                  if (action == 'recover') _recoverMigration(id);
                   if (action == 'export') _publish(id);
                 },
                 itemBuilder: (_) => [
@@ -492,6 +533,8 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                       child: const Text('生成迁移候选')),
                   const PopupMenuItem(value: 'inspect',
                       child: Text('核对候选文件')),
+                  PopupMenuItem(value: 'recover', enabled: ready,
+                      child: const Text('恢复中断登记')),
                   PopupMenuItem(value: 'export', enabled: ready,
                       child: const Text('另存 Markdown/TXT')),
                 ],
