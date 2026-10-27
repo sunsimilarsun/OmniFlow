@@ -193,7 +193,7 @@ class RouterEntryActivity : Activity() {
                 showError("仅支持用户主动分享的纯文字或 HTTP/HTTPS 链接。")
                 return
             }
-            val shared = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            val shared = incoming.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
             if (shared.isBlank()) {
                 showError("分享内容为空，没有创建内容记录。")
                 return
@@ -214,9 +214,10 @@ class RouterEntryActivity : Activity() {
     }
 
     private fun showSharedContentPreview(shared: String) {
-        val uri = runCatching { Uri.parse(shared) }.getOrNull()
+        val trimmed = shared.trim()
+        val uri = runCatching { Uri.parse(trimmed) }.getOrNull()
         val isWeb = uri?.scheme?.lowercase() in setOf("http", "https") &&
-            !uri?.host.isNullOrBlank() && shared.none { it == '\n' || it == '\r' }
+            !uri?.host.isNullOrBlank() && trimmed.none { it == '\n' || it == '\r' }
         val title = if (isWeb) {
             uri?.host?.take(300) ?: "分享链接"
         } else {
@@ -233,7 +234,7 @@ class RouterEntryActivity : Activity() {
                     put("content", if (isWeb) mapOf(
                         "kind" to "web", "title" to title, "body" to "",
                         "bodyState" to "link_only", "bodyCoverage" to "none",
-                        "originUrl" to shared, "sourceLabel" to "外部分享",
+                        "originUrl" to trimmed, "sourceLabel" to "外部分享",
                         "tags" to emptyList<String>()
                     ) else mapOf(
                         "kind" to "note", "title" to title, "body" to shared,
@@ -241,7 +242,7 @@ class RouterEntryActivity : Activity() {
                         "sourceLabel" to "外部分享", "tags" to emptyList<String>()
                     ))
                     if (isWeb) put("source",
-                        mapOf("owner" to "share", "sourceKey" to shared))
+                        mapOf("owner" to "share", "sourceKey" to trimmed))
                 }
                 Thread({
                     val outcome = runCatching {
