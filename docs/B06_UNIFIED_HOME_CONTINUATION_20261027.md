@@ -68,6 +68,10 @@ monitoring are untouched.
   queued persistence boundary, preventing a late request from writing
   snapshots after the source was edited/deleted. The earlier redundant
   repository read was removed.
+- Source refresh UI activity is keyed by the complete source generation
+  through `SourceRefreshBusyTracker`. Editing a source while an older request
+  is active no longer suppresses the new request or lets the old completion
+  clear the new loading state.
 - `InfoSourcesPage` discards results whose full source configuration no
   longer matches; Home publishing is serialized, deduplicated after a
   successful publish and canceled for obsolete pending generations.
@@ -83,6 +87,8 @@ monitoring are untouched.
 - Dart: previous-generation secret/account value never reaches Home projection;
   source invalidation JSON round-trip; authentication failure after source
   switch keeps values empty; deterministic queued-write race after editing.
+  The UI busy tracker also has a regression for overlapping old/new
+  generations and the obsolete completion path.
 - Kotlin Home contract: TTL boundary, manual refresh exemption, legacy
   payload without TTL and unsupported TTL rejection.
 - Existing Python integration guard checks TTL, source generation and
