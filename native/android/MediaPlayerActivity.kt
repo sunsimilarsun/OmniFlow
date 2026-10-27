@@ -288,16 +288,37 @@ class MediaPlayerActivity : Activity() {
                 if(reuse==MediaOfflineDownloads.ReuseMode.BUSY){activityError="该资源正在移除或重建，请稍后重试";render();return@post}
                 val offline=requestedOffline||requestedStrict||reuse!=MediaOfflineDownloads.ReuseMode.NONE
                 val strict=requestedStrict||reuse==MediaOfflineDownloads.ReuseMode.COMPLETED
-                activityError="";lastError="";retryRequest=null;current=item
-                if (playlist.none { it.id == item.id }) playlist = (playlist + item).take(MediaPlaylistStore.MAX_ITEMS)
-                if (item.isAudio()) {
-                    if (!audioQueue.select(item.id)) audioQueue.replace(playlist.filter { it.isAudio() }.map { it.id }, item.id)
-                } else {
-                    audioMini = false
-                }
-                panel.setItem(item);panel.setAudioMini(audioMini);updateAudioQueueUi()
-                downloads.watch(item.url)
-                owner.select(item,offline,strict,position,speed,wantsPlay,playlistToken)
+                activityError="";lastError=""
+                // A validated download index does not mean the media service has
+                // accepted the request. Only commit UI selection after its receipt.
+                val receipt = owner.select(item,offline,strict,position,speed,wantsPlay,playlistToken)
+                receipt.addListener(
+                    {
+                        if (isDestroyed || isFinishing || ticket != selectionGeneration) return@addListener
+                        val accepted = runCatching { receipt.get() }.getOrNull()
+                            ?.resultCode == SessionResult.RESULT_SUCCESS
+                        if (!accepted) {
+                            activityError = "媒体会话没有接受本次选源；未切换下载或播放器状态"
+                            render()
+                            return@addListener
+                        }
+                        retryRequest=null
+                        current=item
+                        if (playlist.none { it.id == item.id }) playlist =
+                            (playlist + item).take(MediaPlaylistStore.MAX_ITEMS)
+                        if (item.isAudio()) {
+                            if (!audioQueue.select(item.id)) audioQueue.replace(
+                                playlist.filter { it.isAudio() }.map { it.id }, item.id,
+                            )
+                        } else {
+                            audioMini=false
+                        }
+                        panel.setItem(item);panel.setAudioMini(audioMini);updateAudioQueueUi()
+                        downloads.watch(item.url)
+                        render()
+                    },
+                    java.util.concurrent.Executor { runnable -> main.post(runnable) },
+                )
             }
         }
     }
