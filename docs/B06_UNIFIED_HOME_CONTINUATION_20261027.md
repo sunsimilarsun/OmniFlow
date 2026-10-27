@@ -57,3 +57,45 @@ one visual card list across legacy/API cards, cross-type drag ordering, exact
 Home deep-link to a specific card/source, and coordinated final wiring with the
 B05 RSS/content-capture PR. M1 change-event history/thresholds and M2 scheduled
 monitoring are untouched.
+
+## Optimization pass (same Draft PR)
+
+- Source/account/metric version changes call `invalidateForVersion` to
+  replace prior extracted values and last-success time with an empty,
+  explicitly stale generation. A failed first refresh of the new generation
+  cannot inherit successful values from the previous generation.
+- `SourceRefreshController` rechecks the complete source signature at the
+  queued persistence boundary, preventing a late request from writing
+  snapshots after the source was edited/deleted. The earlier redundant
+  repository read was removed.
+- `InfoSourcesPage` discards results whose full source configuration no
+  longer matches; Home publishing is serialized, deduplicated after a
+  successful publish and canceled for obsolete pending generations.
+- Dart-to-native Home projections reject old `sourceVersion` snapshots.
+  The bounded protocol now also carries `refreshMinutes` (0/15/30/60);
+  prior persisted payloads without the field default to manual mode.
+- Native Home derives local TTL expiry from the last successful timestamp,
+  so reopening Home does not claim an old API value is fresh. The Router's
+  startup path, API transport and credentials are unchanged.
+
+### Regression coverage added
+
+- Dart: previous-generation secret/account value never reaches Home projection;
+  source invalidation JSON round-trip; authentication failure after source
+  switch keeps values empty; deterministic queued-write race after editing.
+- Kotlin Home contract: TTL boundary, manual refresh exemption, legacy
+  payload without TTL and unsupported TTL rejection.
+- Existing Python integration guard checks TTL, source generation and
+  publication queue entrypoints without a second test framework.
+
+### Verification boundary
+
+- On this execution host, Flutter/Dart and Android SDK are unavailable.
+- Local Kotlin  policy subset compiled with `kotlinc` and ran 9 focused
+  checks (value zero, 15-minute boundary, stale status, manual mode,
+  backward-compatible absence, invalid types/intervals, count and text
+  bounds). This validates the extracted pure Kotlin policy, **not** the
+  Android Host or UI.
+- Previous PR workflow attempts returned an Android job with zero executed
+  steps; source analysis, Flutter tests, Debug APK, same-signature update,
+  API and device Home behavior are **not** verified.
