@@ -20,6 +20,7 @@ import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import java.util.UUID
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -75,6 +76,7 @@ class MediaPlaybackService : MediaSessionService() {
     private var repeatGeneration = 0L
     private var destroyed = false
     private var queueSelectionGeneration = 0L
+    private val pendingQueueReceipts = LinkedHashSet<SettableFuture<SessionResult>>()
     private var sessionError = ""
     private var stopAtEndId: String? = null
     private var sleepDeadlineElapsed = 0L
@@ -126,7 +128,7 @@ class MediaPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         destroyed = true
         repeatGeneration += 1
-        queueSelectionGeneration += 1
+        invalidatePendingQueueCommands()
         main.removeCallbacksAndMessages(null)
         io.shutdownNow()
         // Release the session before its Player (Media3 service lifetime contract).
@@ -188,13 +190,17 @@ class MediaPlaybackService : MediaSessionService() {
             if (!isAppController(controller)) {
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_PERMISSION_DENIED))
             }
+            if (customCommand.customAction == ACTION_STEP_QUEUE) {
+                // Next/previous only succeed after the download-index decision
+                // and the actual service selection have completed.
+                return stepQueue(
+                    args.getInt(ARG_DIRECTION, 0),
+                    args.getBoolean(ARG_AUTOMATIC, false),
+                )
+            }
             val handled = when (customCommand.customAction) {
                 ACTION_SELECT -> selectFromArgs(args)
                 ACTION_ATTACH_PLAYLIST -> attachPlaylist(args.getString(ARG_PLAYLIST_TOKEN))
-                ACTION_STEP_QUEUE -> {
-                    stepQueue(args.getInt(ARG_DIRECTION, 0), args.getBoolean(ARG_AUTOMATIC, false))
-                    true
-                }
                 ACTION_CYCLE_REPEAT -> {
                     queue.cycleRepeat()
                     publish()
@@ -229,6 +235,7 @@ class MediaPlaybackService : MediaSessionService() {
         val strict = args.getBoolean(ARG_STRICT, false)
         val wantsPlay = args.getBoolean(ARG_WANTS_PLAY, true)
         val requestedToken = args.getString(ARG_PLAYLIST_TOKEN)
+        invalidatePendingQueueCommands()
         val previous = owner.selection
         // Explicit selection and queue ownership are one serialized session command.
         // A separate Activity-side ATTACH command could arrive before SELECT and be
@@ -291,78 +298,121 @@ class MediaPlaybackService : MediaSessionService() {
         return true
     }
 
-    private fun stepQueue(direction: Int, automatic: Boolean) {
+    private fun completedQueueResult(code: Int): ListenableFuture<SessionResult> =
+        Futures.immediateFuture(SessionResult(code))
+
+    private fun completeQueueResult(receipt: SettableFuture<SessionResult>, code: Int) {
+        pendingQueueReceipts.remove(receipt)
+        receipt.set(SessionResult(code))
+    }
+
+    private fun invalidatePendingQueueCommands() {
+        queueSelectionGeneration += 1
+        pendingQueueReceipts.toList().forEach {
+            completeQueueResult(it, SessionResult.RESULT_ERROR_BAD_VALUE)
+        }
+    }
+
+    private fun stepQueue(direction: Int, automatic: Boolean): ListenableFuture<SessionResult> {
         val selected = owner.selection
-        if (selected?.isAudio() != true || direction !in setOf(-1, 1)) return
+        if (selected?.isAudio() != true || direction !in setOf(-1, 1)) {
+            return completedQueueResult(SessionResult.RESULT_ERROR_BAD_VALUE)
+        }
         val targetId = queue.target(direction, automatic)
         if (targetId == null) {
-            if (automatic) owner.pause()
-            publish()
-            return
+            if (automatic) {
+                owner.pause()
+                publish()
+                return completedQueueResult(SessionResult.RESULT_SUCCESS)
+            }
+            return completedQueueResult(SessionResult.RESULT_ERROR_BAD_VALUE)
         }
         if (targetId == selected.id) {
             if (automatic && owner.snapshot().ended) owner.toggle()
             publish()
-            return
+            return completedQueueResult(SessionResult.RESULT_SUCCESS)
         }
-        val target = playlist.firstOrNull { it.id == targetId && it.isAudio() } ?: return
-        selectQueueTarget(target)
+        val target = playlist.firstOrNull { it.id == targetId && it.isAudio() }
+            ?: return completedQueueResult(SessionResult.RESULT_ERROR_BAD_VALUE)
+        return selectQueueTarget(target)
     }
 
-    private fun selectQueueTarget(target: MediaPlaylistStore.Item) {
-        val previousId = owner.selection?.id ?: return
-        val ticket = ++queueSelectionGeneration
+    private fun selectQueueTarget(target: MediaPlaylistStore.Item): ListenableFuture<SessionResult> {
+        val previousId = owner.selection?.id
+            ?: return completedQueueResult(SessionResult.RESULT_ERROR_BAD_VALUE)
+        // A new command supersedes an older in-flight index lookup. Both the
+        // service state and the waiting Flutter call receive this cancellation.
+        invalidatePendingQueueCommands()
+        val ticket = queueSelectionGeneration
+        val receipt = SettableFuture.create<SessionResult>()
+        pendingQueueReceipts.add(receipt)
         val source = try {
             MediaOfflineDownloads.listSource(this)
         } catch (_: Exception) {
             sessionError = "无法核对下一首的保存状态；已暂停且未偷偷回源"
             owner.pause()
             publish()
-            return
+            completeQueueResult(receipt, SessionResult.RESULT_ERROR_BAD_VALUE)
+            return receipt
         }
-        io.execute {
-            val state = runCatching {
-                source.activeDownloads.firstOrNull {
-                    it.request.id == MediaOfflineDownloads.stableId(target.url)
-                } ?: source.index.getDownload(MediaOfflineDownloads.stableId(target.url))
-            }
-            main.post {
-                if (destroyed || ticket != queueSelectionGeneration || owner.selection?.id != previousId) return@post
-                if (state.isFailure) {
-                    sessionError = "无法读取下一首保存状态；已暂停且未自动重试"
-                    owner.pause()
-                    publish()
-                    return@post
+        try {
+            io.execute {
+                val state = runCatching {
+                    source.activeDownloads.firstOrNull {
+                        it.request.id == MediaOfflineDownloads.stableId(target.url)
+                    } ?: source.index.getDownload(MediaOfflineDownloads.stableId(target.url))
                 }
-                val task = state.getOrNull()
-                val reuse = MediaOfflineDownloads.reuseModeForState(task?.state)
-                if (reuse == MediaOfflineDownloads.ReuseMode.BUSY) {
-                    sessionError = "下一首资源正在移除或重建；已暂停"
-                    owner.pause()
+                main.post {
+                    if (destroyed || ticket != queueSelectionGeneration ||
+                        owner.selection?.id != previousId) {
+                        completeQueueResult(receipt, SessionResult.RESULT_ERROR_BAD_VALUE)
+                        return@post
+                    }
+                    if (state.isFailure) {
+                        sessionError = "无法读取下一首保存状态；已暂停且未自动重试"
+                        owner.pause()
+                        publish()
+                        completeQueueResult(receipt, SessionResult.RESULT_ERROR_BAD_VALUE)
+                        return@post
+                    }
+                    val task = state.getOrNull()
+                    val reuse = MediaOfflineDownloads.reuseModeForState(task?.state)
+                    if (reuse == MediaOfflineDownloads.ReuseMode.BUSY) {
+                        sessionError = "下一首资源正在移除或重建；已暂停"
+                        owner.pause()
+                        publish()
+                        completeQueueResult(receipt, SessionResult.RESULT_ERROR_BAD_VALUE)
+                        return@post
+                    }
+                    val offline = reuse != MediaOfflineDownloads.ReuseMode.NONE
+                    val strict = reuse == MediaOfflineDownloads.ReuseMode.COMPLETED
+                    queue.select(target.id)
+                    stopAtEndId = stopAtEndId?.takeIf { it == target.id }
+                    advancePendingId = null
+                    sessionError = ""
+                    owner.select(
+                        target,
+                        offline = offline,
+                        cacheOnly = strict,
+                        positionMs = 0L,
+                        speed = owner.snapshot().speed,
+                    )
                     publish()
-                    return@post
+                    completeQueueResult(receipt, SessionResult.RESULT_SUCCESS)
                 }
-                val offline = reuse != MediaOfflineDownloads.ReuseMode.NONE
-                val strict = reuse == MediaOfflineDownloads.ReuseMode.COMPLETED
-                queue.select(target.id)
-                stopAtEndId = stopAtEndId?.takeIf { it == target.id }
-                advancePendingId = null
-                sessionError = ""
-                owner.select(
-                    target,
-                    offline = offline,
-                    cacheOnly = strict,
-                    positionMs = 0L,
-                    speed = owner.snapshot().speed,
-                )
-                publish()
             }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            sessionError = "媒体队列服务已经关闭；未切换资源"
+            owner.pause()
+            publish()
+            completeQueueResult(receipt, SessionResult.RESULT_ERROR_BAD_VALUE)
         }
+        return receipt
     }
 
     private fun stopPlaybackSession(): Boolean {
         repeatGeneration += 1
-        queueSelectionGeneration += 1
+        invalidatePendingQueueCommands()
         cancelSleepTimer()
         playlist = emptyList()
         playlistToken = null
