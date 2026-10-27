@@ -25,6 +25,13 @@ void main() {
         '11111111-2222-3333-4444-555555555555');
   });
 
+  test('card text is bounded and control characters are removed', () {
+    const projection = HomeTodoProjection(
+      status: HomeFocusStatus.ready,
+      incompleteCount: 1, upcoming: ['首行\n第二行\t']);
+    expect((projection.toWire()['upcoming'] as List).single, '首行 第二行');
+  });
+
   test('revoked memo projection does not disclose stale content', () {
     const memo = HomeMemoProjection(
       itemId: '11111111-2222-3333-4444-555555555555',

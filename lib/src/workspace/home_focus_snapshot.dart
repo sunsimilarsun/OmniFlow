@@ -13,8 +13,8 @@ enum HomeFocusStatus {
 }
 
 String _singleLine(String source, int maxUnits) {
-  final clean = source.replaceAll(RegExp(r'[\\x00-\\x1f\\x7f]+'), ' ')
-      .replaceAll(RegExp(r'\\s+'), ' ').trim();
+  final clean = source.replaceAll(RegExp(r'[\x00-\x1f\x7f]+'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ').trim();
   return clean.length > maxUnits ? clean.substring(0, maxUnits) : clean;
 }
 
@@ -83,13 +83,18 @@ class HomeFocusProjection {
   final HomeReminderProjection nextReminder;
   final List<HomeMemoProjection> memos;
 
-  Map<String, Object?> toWire() => {
-    'schemaVersion': 1,
-    'updatedAt': updatedAt.millisecondsSinceEpoch,
-    'todo': todo.toWire(),
-    'nextReminder': nextReminder.toWire(),
-    'memos': memos.take(12).map((memo) => memo.toWire()).toList(),
-  };
+  Map<String, Object?> toWire() {
+    if (memos.length > 12) {
+      throw StateError('Home supports at most 12 memo previews per projection');
+    }
+    return {
+      'schemaVersion': 1,
+      'updatedAt': updatedAt.millisecondsSinceEpoch,
+      'todo': todo.toWire(),
+      'nextReminder': nextReminder.toWire(),
+      'memos': memos.map((memo) => memo.toWire()).toList(),
+    };
+  }
 }
 
 class HomeFocusSnapshotPublisher {
