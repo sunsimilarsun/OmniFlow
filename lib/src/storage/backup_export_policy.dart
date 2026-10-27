@@ -116,7 +116,7 @@ class BackupEntryPrivacy {
       for (final e in value.entries) {
         if (e.key is! String ||
             blocked.contains((e.key as String)
-                .replaceAll(RegExp(r'[_\\s-]'), '').toLowerCase())) {
+                .replaceAll(RegExp(r'[_\s-]'), '').toLowerCase())) {
           throw const FormatException('S03_SENSITIVE_PAYLOAD');
         }
         _checkJsonFields(e.value, depth + 1);
