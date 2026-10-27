@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omniflow/src/media/portable_media_task.dart';
 
 void main() {
-  final id = 'a' * 64;
+  final id = List.filled(64, 'a').join();
 
   Map<String, Object?> wire({
     String state = 'active',
