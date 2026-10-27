@@ -49,6 +49,8 @@ $xml = Join-Path $main 'res/xml'
 $values = Join-Path $main 'res/values'
 foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/ActionBridge.kt') (Join-Path $kotlin 'ActionBridge.kt') -Force
+Copy-Item (Join-Path $project 'native/android/ActionRequestPolicy.kt') (Join-Path $kotlin 'ActionRequestPolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/WorkspaceContract.kt') (Join-Path $kotlin 'WorkspaceContract.kt') -Force
 Copy-Item (Join-Path $project 'native/android/SearchUiContract.kt') (Join-Path $kotlin 'SearchUiContract.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniUiPreferences.kt') (Join-Path $kotlin 'OmniUiPreferences.kt') -Force
@@ -111,6 +113,7 @@ New-Item -ItemType Directory -Force -Path $testDir | Out-Null
 Copy-Item (Join-Path $project 'native/android/test/BrowserAbpRulesTest.kt') (Join-Path $testDir 'BrowserAbpRulesTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractTest.kt') (Join-Path $testDir 'WorkspaceContractTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractChecks.kt') (Join-Path $testDir 'WorkspaceContractChecks.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/ActionRequestPolicyTest.kt') (Join-Path $testDir 'ActionRequestPolicyTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/SearchUiContractTest.kt') (Join-Path $testDir 'SearchUiContractTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/SearchUiContractChecks.kt') (Join-Path $testDir 'SearchUiContractChecks.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaSnifferTest.kt') (Join-Path $testDir 'MediaSnifferTest.kt') -Force
@@ -439,6 +442,14 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
   & py -3 $playerScript $manifest --apply
 } else { throw '播放器 Host 配置需要既有 Python 3。' }
 if ($LASTEXITCODE -ne 0) { throw 'B03 私有播放器声明检查失败；请核对 Manifest。' }
+# B09: PROCESS_TEXT entry + calendar target visibility; no Router initialization.
+$actionScript = Join-Path $project 'scripts/patch_action_host.py'
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  & python $actionScript $manifest --apply
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+  & py -3 $actionScript $manifest --apply
+} else { throw 'Action Hub Host 配置需要既有 Python 3。' }
+if ($LASTEXITCODE -ne 0) { throw 'B09 Action Hub Manifest 配置失败；请核对 MainActivity。' }
 # B05: one source mapping for both platforms; no Room runtime initialization.
 Sync-OmniContentSources -Apply
 # Same conservative Gradle patch on Windows and Bash; retain existing Kotlin/AGP versions.
