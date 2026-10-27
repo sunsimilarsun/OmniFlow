@@ -5,11 +5,15 @@ import 'package:omniflow/src/widgets/media_mini_player.dart';
 
 class _FakeMediaSessionGateway implements MediaSessionGateway {
   MediaSessionSnapshot? snapshot;
+  bool failReads = false;
   final commands = <String>[];
   bool opened = false;
 
   @override
-  Future<MediaSessionSnapshot?> read() async => snapshot;
+  Future<MediaSessionSnapshot?> read() async {
+    if (failReads) throw StateError('Native session unavailable');
+    return snapshot;
+  }
 
   @override
   Future<void> command(
@@ -128,6 +132,39 @@ void main() {
     await tester.pump();
     expect(find.text('测试视频'), findsNothing);
     expect(find.byIcon(Icons.pause), findsNothing);
+  });
+
+  testWidgets('mini recovers from transient errors without ghost playback', (tester) async {
+    final gateway = _FakeMediaSessionGateway()
+      ..snapshot = _snapshot(playing: true);
+    await tester.pumpWidget(MaterialApp(
+      home: MediaMiniPlayer(
+        gateway: gateway,
+        pollInterval: const Duration(milliseconds: 40),
+        idlePollInterval: const Duration(milliseconds: 40),
+      ),
+    ));
+    await tester.pump();
+    expect(find.text('测试音频'), findsOneWidget);
+
+    gateway.failReads = true;
+    for (var i = 0; i < 2; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump();
+    }
+    // Two failures still preserve the last actual snapshot.
+    expect(find.text('测试音频'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump();
+    expect(find.text('测试音频'), findsNothing);
+
+    gateway.failReads = false;
+    gateway.snapshot = _snapshot(generation: 2, playing: false);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump();
+    expect(find.text('测试音频'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('mini player uses real snapshot and routes controls', (tester) async {
