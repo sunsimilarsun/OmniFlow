@@ -68,7 +68,7 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         start = service.index("fun currentWire(): Map<String, Any?>?")
         end = service.index("@Synchronized\n    fun clear", start)
         wire = service[start:end]
-        for secret in ('"url"', '"referer"', '"userAgent"', ".url", ".referer", ".userAgent"):
+        for secret in ('"url"', '"referer"', '"userAgent"', ".url", ".referer", ".userAgent", ".title"):
             self.assertNotIn(secret, wire)
         for required in (
             '"sessionId"',
@@ -79,6 +79,15 @@ class MediaBackgroundSessionTests(unittest.TestCase):
             '"title"',
         ):
             self.assertIn(required, wire)
+
+    def test_public_display_title_never_echoes_http_url(self):
+        store = native("MediaPlaylistStore")
+        owner = native("PlaybackSessionOwner")
+        service = native("MediaPlaybackService")
+        self.assertIn("fun displayTitle(): String", store)
+        self.assertIn('scheme == "http" || scheme == "https"', store)
+        self.assertIn(".setTitle(item.displayTitle())", owner)
+        self.assertIn('"title" to item.displayTitle()', service)
 
     def test_background_queue_reuses_existing_download_identity(self):
         service = native("MediaPlaybackService")
