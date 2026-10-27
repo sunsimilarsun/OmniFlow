@@ -166,7 +166,7 @@ class DeterministicContextActions {
       return DateTime(now.year, now.month, now.day + offset);
     }
     final full = RegExp(
-      r'(?<!\d)(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})(?:日)?(?!\d)',
+      r'(?:^|[^\d])(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})(?:日)?(?:$|[^\d])',
     ).firstMatch(text);
     if (full != null) {
       return _safeDate(
@@ -175,7 +175,7 @@ class DeterministicContextActions {
         int.parse(full.group(3)!),
       );
     }
-    final short = RegExp(r'(?<!\d)(\d{1,2})月(\d{1,2})日?(?!\d)')
+    final short = RegExp(r'(?:^|[^\d])(\d{1,2})月(\d{1,2})日?(?:$|[^\d])')
         .firstMatch(text);
     if (short != null) {
       return _safeDate(
@@ -195,7 +195,7 @@ class DeterministicContextActions {
   }
 
   static (int, int)? _time(String text) {
-    final clock = RegExp(r'(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)')
+    final clock = RegExp(r'(?:^|[^\d])([01]?\d|2[0-3]):([0-5]\d)(?:$|[^\d])')
         .firstMatch(text);
     if (clock != null) {
       return (int.parse(clock.group(1)!), int.parse(clock.group(2)!));
