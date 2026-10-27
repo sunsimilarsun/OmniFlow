@@ -221,6 +221,8 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         self.assertIn("_failedReads >= 3", mini)
         self.assertIn("if (!_foreground) _timer?.cancel()", mini)
         self.assertIn("active ? widget.pollInterval : widget.idlePollInterval", mini)
+        self.assertIn("state.wantsPlay ? Icons.pause : Icons.play_arrow", mini)
+        self.assertIn("status + ' · ' + details", mini)
 
     def test_audio_mini_is_not_mistaken_for_video(self):
         service = native("MediaPlaybackService")
