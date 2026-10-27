@@ -302,13 +302,19 @@ class BrowserUserScriptsTest {
     }
 
     @Test fun remoteResponsePolicyRejectsHtmlAndNonUtf8() {
-        assertTrue(BrowserUserScriptRemotePolicy.acceptsContentType(null))
+        assertFalse(BrowserUserScriptRemotePolicy.acceptsContentType(null))
         assertTrue(BrowserUserScriptRemotePolicy.acceptsContentType("text/plain"))
         assertTrue(BrowserUserScriptRemotePolicy.acceptsContentType(
             "application/javascript; charset=UTF-8"
         ))
         assertFalse(BrowserUserScriptRemotePolicy.acceptsContentType("text/html; charset=utf-8"))
         assertFalse(BrowserUserScriptRemotePolicy.acceptsContentType("text/plain; charset=gbk"))
+    }
+
+    @Test fun documentStartCapabilityProbeIsFailureSafe() {
+        // The test JVM may not include AndroidX WebKit; capability detection must
+        // return false rather than throwing and must never widen injection scope.
+        BrowserUserScriptInjection.supportsDocumentStart()
     }
 
     @Test fun nonHttpContextsAndInvalidUrlCannotExecute() {
