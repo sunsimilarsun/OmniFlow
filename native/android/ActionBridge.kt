@@ -176,7 +176,10 @@ internal class ActionBridge(
     private fun listTargets(id: String): List<Map<String, String>> {
         val intent = when (id) {
             "calendar_draft" -> Intent(Intent.ACTION_INSERT).apply {
-                data = CalendarContract.Events.CONTENT_URI
+                setDataAndType(
+                    CalendarContract.Events.CONTENT_URI,
+                    "vnd.android.cursor.dir/event"
+                )
             }
             else -> throw Invalid("该动作没有可枚举的外部目标")
         }
@@ -285,7 +288,10 @@ internal class ActionBridge(
                 throw Invalid("日程时间无效或已过期")
             }
             val intent = Intent(Intent.ACTION_INSERT).apply {
-                data = CalendarContract.Events.CONTENT_URI
+                setDataAndType(
+                    CalendarContract.Events.CONTENT_URI,
+                    "vnd.android.cursor.dir/event"
+                )
                 setPackage(targetPackage)
                 putExtra(CalendarContract.Events.TITLE, title)
                 putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
