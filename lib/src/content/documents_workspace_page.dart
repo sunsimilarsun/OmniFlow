@@ -22,6 +22,9 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
   String? _nextCursor;
   bool _hasMore = false, _busy = false, _loadingMore = false;
   String? _error;
+  String? _batchCursor;
+  bool _batchArchived = false, _batchFinished = false;
+  int _batchVisited = 0, _batchStaged = 0, _batchFailures = 0;
 
   @override
   void initState() {
@@ -151,7 +154,39 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
     }
   }
 
-  /// Explicit migration staging; does not switch the source of truth.
+  /// The source is read afresh for every candidate; only allow note snapshots
+  /// with complete B05 metadata. No Room write or authoritative cutover.
+  Map<String, Object?> _migrationMetadata(ContentEntry note) {
+    final f = note.fields;
+    return <String, Object?>{
+      'kind': note.kind,
+      'bodyFormat': note.bodyFormat,
+      'createdAt': f['createdAt'],
+      'updatedAt': f['updatedAt'],
+      'archivedAt': f['archivedAt'],
+      'readAt': f['readAt'],
+      'favorite': note.favorite,
+      'inboxPending': note.inboxPending,
+      'sourceLabel': f['sourceLabel'] ?? '',
+      'originUrl': f['originUrl'],
+      'tags': note.tags,
+      'sources': f['sources'],
+      'relations': f['relations'],
+    };
+  }
+
+  Future<Map<String, Object?>> _stageSnapshot(String itemId) async {
+    final note = await widget.client.get(itemId);
+    if (note.kind != 'note') throw const FormatException('Expected B05 note');
+    return widget.documents.stageNoteMigration(
+      itemId: note.itemId, revision: note.revision,
+      title: note.title, body: note.body,
+      expectedBodyHash: note.fields['bodyHash'] as String?,
+      metadata: _migrationMetadata(note),
+    );
+  }
+
+  /// Explicit individual staging; the original Room content remains primary.
   Future<void> _stage(String itemId) async {
     if (_busy) return;
     setState(() { _busy = true; _error = null; });
@@ -160,38 +195,84 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
         _notice('请先授权可写目录');
         return;
       }
-      final note = await widget.client.get(itemId);
-      if (note.kind != 'note') throw const FormatException('Expected note');
-      // The v2 candidate carries all B05 user-visible note metadata and
-      // source relations; do not silently drop tags, archive or provenance.
-      final fields = note.fields;
-      final metadata = <String, Object?>{
-        'kind': note.kind,
-        'bodyFormat': note.bodyFormat,
-        'createdAt': fields['createdAt'],
-        'updatedAt': fields['updatedAt'],
-        'archivedAt': fields['archivedAt'],
-        'readAt': fields['readAt'],
-        'favorite': note.favorite,
-        'inboxPending': note.inboxPending,
-        'sourceLabel': fields['sourceLabel'] ?? '',
-        'originUrl': fields['originUrl'],
-        'tags': note.tags,
-        'sources': fields['sources'],
-        'relations': fields['relations'],
-      };
-      final result = await widget.documents.stageNoteMigration(
-        itemId: note.itemId, revision: note.revision,
-        title: note.title, body: note.body,
-        expectedBodyHash: fields['bodyHash'] as String?,
-        metadata: metadata);
-      _notice('已生成可核对 Markdown 快照：Notes/' +
-          (result['name'] as String? ?? '') +
-          '（包含来源、标签等元数据）；Room 尚未切换主存储');
+      final result = await _stageSnapshot(itemId);
+      _notice('已生成 Markdown 快照：Notes/' +
+          (result['name'] as String? ?? '') + '；Room 尚未切换主存储');
     } catch (error) {
       _notice(_message(error));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        try { _status = await widget.documents.status(); } catch (_) {}
+        if (mounted) setState(() => _busy = false);
+      }
+    }
+  }
+
+  /// Work on a bounded page, not an unbounded SAF scan or background job.
+  /// Archived notes are a separate second pass. Re-running is idempotent for
+  /// identical snapshots; failures are reported rather than silently skipped.
+  Future<void> _stageBatch() async {
+    if (_busy || _batchFinished) return;
+    if (_status['state'] != 'available') {
+      _notice('请先授权可写目录');
+      return;
+    }
+    if (_batchVisited == 0) {
+      final approved = await showDialog<bool>(context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('批量生成 Markdown 迁移候选'),
+          content: const Text('每次最多处理 20 条，会分别读取当前笔记并保存含来源关系的开放文件。'
+              '不会删除或切换旧数据库；文件可能包含私人标签和来源链接。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('继续')),
+          ],
+        ),
+      ) ?? false;
+      if (!approved || !mounted) return;
+    }
+    setState(() { _busy = true; _error = null; });
+    var successful = 0, failed = 0;
+    try {
+      final page = await widget.client.list(kind: 'note', limit: 20,
+          archivedOnly: _batchArchived, cursor: _batchCursor);
+      if (page.hasMore && (page.nextCursor == null ||
+          page.nextCursor == _batchCursor)) {
+        throw const FormatException('Invalid or stalled note migration cursor');
+      }
+      for (final entry in page.items) {
+        final id = entry['itemId'] as String?;
+        if (id == null) { failed++; continue; }
+        try {
+          await _stageSnapshot(id);
+          successful++;
+        } catch (_) {
+          failed++;
+        }
+      }
+      if (page.hasMore) {
+        _batchCursor = page.nextCursor;
+      } else if (!_batchArchived) {
+        _batchArchived = true;
+        _batchCursor = null;
+      } else {
+        _batchFinished = true;
+        _batchCursor = null;
+      }
+      _batchVisited += page.items.length;
+      _batchStaged += successful;
+      _batchFailures += failed;
+      _notice('本批成功 $successful、失败 $failed；累计候选 $_batchStaged、失败 $_batchFailures。'
+          + (_batchFinished ? '扫描结束；失败项需逐条检查' : '可继续下一批'));
+    } catch (error) {
+      _notice('批量迁移暂停：' + _message(error) + '；未清理任何 Room 数据');
+    } finally {
+      if (mounted) {
+        try { _status = await widget.documents.status(); } catch (_) {}
+        if (mounted) setState(() => _busy = false);
+      }
     }
   }
 
@@ -350,7 +431,9 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                 : '当前状态：' + state),
             subtitle: Text('已映射 ' + (_status['exportedCount'] ?? 0).toString() +
                 ' 条，待确认 ' + (_status['pendingCount'] ?? 0).toString() +
-                ' 条。默认建议在系统选择器中选择 Documents，实际以授权目录为准。'),
+                ' 条；迁移候选 ' + (_status['migrationCandidates'] ?? 0).toString() +
+                 ' 条，待恢复 ' + (_status['migrationPending'] ?? 0).toString() +
+                 ' 条。目录以实际授权为准。'),
           ),
           FilledButton.icon(
             onPressed: _busy ? null : _choose,
@@ -362,6 +445,14 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
               'Backups；更换位置时不会自动移动或删除旧文件。'),
           const SizedBox(height: 20),
           Text('从内容库选择备忘录', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _busy || !ready || _batchFinished ? null : _stageBatch,
+            icon: const Icon(Icons.playlist_add_check),
+            label: Text(_batchFinished
+                ? '候选扫描结束：$_batchStaged 成功，$_batchFailures 失败'
+                : '生成下一批候选（最多20条，含归档）'),
+          ),
           if (_error != null) Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(_error!, style:
