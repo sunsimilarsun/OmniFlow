@@ -2,6 +2,7 @@ package dev.omniflow.omniflow
 
 import java.net.URI
 import java.net.URLDecoder
+import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
@@ -166,7 +167,7 @@ internal object BrowserOpenDataBookmarks {
                 it.any(Char::isISOControl) }) return "INVALID_FOLDER"
         if (item.tags.size > 12 || item.tags.distinct().size != item.tags.size ||
             item.tags.any { it.isBlank() || it.length > 40 ||
-                it.contains('|') || it.any(Char::isISOControl) }) return "INVALID_TAGS"
+                it.any(Char::isISOControl) }) return "INVALID_TAGS"
         return null
     }
 
@@ -196,7 +197,9 @@ internal object BrowserOpenDataBookmarks {
                 .append("\" DATA-OMNIFLOW-ID=\"").append(escape(item.id))
                 .append("\" DATA-OMNIFLOW-ORDER=\"").append(item.order)
                 .append("\" DATA-OMNIFLOW-TAGS=\"")
-                .append(escape(item.tags.joinToString("|")))
+                .append(escape(item.tags.joinToString("|") {
+                    URLEncoder.encode(it, StandardCharsets.UTF_8.name())
+                }))
                 .append("\">").append(escape(item.title)).append("</A>\n")
             folders = item.folder
         }
@@ -276,7 +279,9 @@ internal object BrowserOpenDataBookmarks {
                             folder = folders.toList(),
                             order = order,
                             tags = attrs["data-omniflow-tags"]?.takeIf { it.isNotEmpty() }
-                                ?.split('|') ?: emptyList()
+                                ?.split('|')?.map {
+                                    URLDecoder.decode(it, StandardCharsets.UTF_8.name())
+                                } ?: emptyList()
                         )
                         val error = validate(bookmark)
                         if (error != null) issues.add(Issue(error, found.size + issues.size,
