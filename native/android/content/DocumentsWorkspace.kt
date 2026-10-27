@@ -332,8 +332,10 @@ internal class DocumentsWorkspace(private val context: Context) {
         val uri = DocumentsContract.createDocument(resolver,
             documentUri(tree, parent.id), "text/plain", name)
             ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
-        return node(tree, DocumentsContract.getDocumentId(uri))
+        val created = node(tree, DocumentsContract.getDocumentId(uri))
             ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+        if (created.name != name) throw DocumentsFailure("UNEXPECTED_FILE_NAME")
+        return created
     }
     private fun read(tree: Uri, id: String): ByteArray {
         val input = resolver.openInputStream(documentUri(tree, id))
