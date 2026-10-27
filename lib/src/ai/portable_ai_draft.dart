@@ -178,3 +178,10 @@ class PortableAiDraft {
 bool _validId(Object? value, int maxLength) =>
     value is String && value.length <= maxLength &&
     RegExp(r'^[A-Za-z0-9._:-]+$').hasMatch(value);
+
+class PortableAiDraftSourceRevoked implements Exception {
+  const PortableAiDraftSourceRevoked();
+
+  @override
+  String toString() => 'AI draft source revoked; cannot restore content';
+}
