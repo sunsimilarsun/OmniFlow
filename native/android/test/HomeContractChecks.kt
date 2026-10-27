@@ -12,6 +12,22 @@ internal object HomeContractChecks {
     private fun widget(id: Int = 41) = HomeWidget("widget-$id", id, "example.widget/.Provider", 0)
     private fun tx(phase: HomeWidgetPhase = HomeWidgetPhase.PLANNED) = HomeWidgetTransaction("binding-1", "p0",
         "example.widget/.Provider", 0, if (phase == HomeWidgetPhase.PLANNED) 0 else 41, 8000, 8001, phase)
+    private fun infoWire(
+        id: String = "card-1",
+        primary: String = "0",
+        status: String = "ready",
+        updatedAt: Long = 1L,
+        refreshMinutes: Int = 30,
+    ): Map<String, Any> = mapOf(
+        "cardId" to id,
+        "sourceId" to "source-1",
+        "title" to "额度",
+        "primary" to primary,
+        "secondary" to "测试来源",
+        "status" to status,
+        "updatedAt" to updatedAt,
+        "refreshMinutes" to refreshMinutes,
+    )
     fun runAll(): Int {
         count = 0
         case("fresh_has_three_pages") { check(HomeLegacyMigration.migrate(emptyMap<String, Any>(), 0).pages.size == 3) }
@@ -81,6 +97,43 @@ internal object HomeContractChecks {
         case("gesture_reverse_at_release_cancelled") { val p=HomeGesturePolicy();p.down(180f,200f,360f,HomeTouchRegion.BLANK_CONTENT,false);p.move(280f,200f);check(p.up(70f,200f)==HomeGesture.NONE) }
         case("gesture_nan_rejected") { val p=HomeGesturePolicy();p.down(Float.NaN,200f,360f,HomeTouchRegion.SEARCH_ZONE,false);check(p.up(180f,50f)==HomeGesture.NONE) }
         case("gesture_next_stream_not_time_suppressed") { val p=HomeGesturePolicy();p.down(180f,200f,360f,HomeTouchRegion.SEARCH_ZONE,false);check(p.up(180f,100f)==HomeGesture.SEARCH);p.down(180f,200f,360f,HomeTouchRegion.BLANK_CONTENT,false);check(p.up(290f,200f)==HomeGesture.PREVIOUS) }
+        case("info_snapshot_zero_is_real_data") {
+            val card = HomeInfoSnapshotPolicy.fromWire(listOf(infoWire(primary = "0 次"))).single()
+            check(card.primary == "0 次" && card.status == "ready")
+        }
+        case("info_snapshot_stale_preserves_success_time") {
+            val card = HomeInfoSnapshotPolicy.fromWire(listOf(infoWire(status = "stale", updatedAt = 42L))).single()
+            check(card.status == "stale" && card.updatedAt == 42L)
+        }
+        case("info_snapshot_card_count_is_bounded") {
+            reject { HomeInfoSnapshotPolicy.fromWire((0..HomeInfoSnapshotPolicy.MAX_CARDS).map {
+                infoWire(id = "card-$it")
+            }) }
+        }
+        case("info_snapshot_control_text_rejected") {
+            reject { HomeInfoSnapshotPolicy.fromWire(listOf(infoWire(primary = "bad\nvalue"))) }
+        }
+        case("info_snapshot_ttl_expires_without_network") {
+            val at = 1_000L
+            val card = HomeInfoSnapshotPolicy.fromWire(
+                listOf(infoWire(updatedAt = at, refreshMinutes = 15))).single()
+            check(!card.isStaleAt(at + 14L * 60_000))
+            check(card.isStaleAt(at + 15L * 60_000))
+        }
+        case("info_snapshot_manual_source_does_not_auto_expire") {
+            val card = HomeInfoSnapshotPolicy.fromWire(
+                listOf(infoWire(updatedAt = 1L, refreshMinutes = 0))).single()
+            check(!card.isStaleAt(90L * 24 * 3600 * 1000))
+        }
+        case("info_snapshot_legacy_missing_ttl_uses_manual_mode") {
+            val card = HomeInfoSnapshotPolicy.fromWire(
+                listOf(infoWire().minus("refreshMinutes"))).single()
+            check(card.refreshMinutes == 0)
+        }
+        case("info_snapshot_invalid_ttl_refused") {
+            reject { HomeInfoSnapshotPolicy.fromWire(
+                listOf(infoWire(refreshMinutes = 1))) }
+        }
         case("binding_allocates_only_planned") { check(HomeWidgetState.allocate(tx(),41).phase == HomeWidgetPhase.ALLOCATED);reject { HomeWidgetState.allocate(tx(HomeWidgetPhase.WAITING_BIND),42) } }
         case("binding_matching_result_accepted") { check(HomeWidgetState.accepts(tx(HomeWidgetPhase.WAITING_BIND),8000,41)) }
         case("binding_null_id_uses_journal") { check(HomeWidgetState.accepts(tx(HomeWidgetPhase.WAITING_CONFIGURE),8001,null)) }

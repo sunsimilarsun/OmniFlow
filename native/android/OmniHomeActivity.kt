@@ -73,7 +73,7 @@ class OmniHomeActivity : Activity() {
     private var appsLoading = true
     private var appError = ""
     private val iconCache = LruCache<String, Drawable>(64)
-    private var summary = HomeSnapshotStore.Data("", 0L)
+    private var summary = HomeSnapshotStore.Data("", 0L, emptyList())
     private lateinit var root: LinearLayout
     private var scroll: ScrollView? = null
     private var renderedPageId: String? = null
@@ -365,10 +365,38 @@ class OmniHomeActivity : Activity() {
                 }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(10) })
                 addView(u.card().apply {
                     minimumHeight = dp(132)
+                    val info = summary.infoCards.firstOrNull()
                     addView(u.row().apply { addView(u.icon("sliders", 16)); addView(u.text("信息卡片", 12f).apply { setPadding(dp(6),0,0,0) }) })
-                    addView(u.text("待接入", 20f).apply { setPadding(0, dp(9), 0, dp(6)) })
-                    addView(u.text("尚无通用桌面快照\n不展示示例额度", 12f, true))
-                    contentDescription = "信息卡片桌面快照尚未接入；打开现有信息中心"
+                    addView(u.text(info?.title ?: "暂无缓存", 20f).apply {
+                        setPadding(0, dp(9), 0, dp(6))
+                        maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                    })
+                    if (info == null) {
+                        addView(u.text("打开信息中心后按需刷新", 12f, true))
+                        contentDescription = "暂无信息卡片本地快照；打开信息中心"
+                    } else {
+                        val detail = listOf(info.primary, info.secondary)
+                            .filter { it.isNotBlank() }.joinToString(" · ")
+                        addView(u.text(detail.ifBlank { "暂无展示数据" }, 12f, true).apply {
+                            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+                        })
+                        // Evaluate expiry from the local timestamp even if
+                        // the information workspace has not been reopened.
+                        val freshness = when {
+                            info.isStaleAt(System.currentTimeMillis()) &&
+                                info.updatedAt > 0L ->
+                                "已过期 · 上次成功 " + android.text.format.DateFormat.format("MM-dd HH:mm", info.updatedAt)
+                            info.status == "ready" && info.updatedAt > 0L ->
+                                "本地快照 · " + android.text.format.DateFormat.format("MM-dd HH:mm", info.updatedAt)
+                            else -> "尚未成功同步"
+                        }
+                        addView(u.text(
+                            freshness + if (summary.infoCards.size > 1)
+                                " · 另有 ${summary.infoCards.size - 1} 张" else "",
+                            12f, true
+                        ))
+                        contentDescription = "信息卡片 ${info.title}，${info.primary}；打开信息中心"
+                    }
                     isFocusable = true; setOnClickListener { openInfoHub() }
                 }, LinearLayout.LayoutParams(0, -2, 1f))
             }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })

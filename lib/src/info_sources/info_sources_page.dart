@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../security/credential_store.dart';
 import '../services/android_router.dart';
+import 'home_info_snapshot.dart';
 import 'info_api_card_editor_page.dart';
 import 'info_hub_repository.dart';
 import 'info_models.dart';
@@ -25,8 +28,11 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
   );
   InfoHubData? _data;
   Map<String, InfoSourceSnapshot> _cache = {};
-  final Set<String> _refreshing = {};
+  final SourceRefreshBusyTracker _refreshing = SourceRefreshBusyTracker();
   String? _error;
+  Future<void> _homeWriteTail = Future<void>.value();
+  int _homeWriteGeneration = 0;
+  String? _lastHomePayload;
 
   List<InfoSource> get _sources => _data?.sources
       .where((s) => s.type == InfoSourceType.httpJson).toList() ?? [];
@@ -39,6 +45,12 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
     _load();
   }
 
+  @override
+  void dispose() {
+    ++_homeWriteGeneration;
+    super.dispose();
+  }
+
   Future<void> _load() async {
     try {
       final data = await _repository.load();
@@ -49,10 +61,11 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
       final reconciled = cache.map((id, snapshot) => MapEntry(
         id,
         versions[id] != null && snapshot.sourceVersion != versions[id]
-            ? snapshot.stale('configChanged') : snapshot,
+            ? snapshot.invalidateForVersion(versions[id]!) : snapshot,
       ));
       if (!mounted) return;
       setState(() { _data = data; _cache = reconciled; _error = null; });
+      await _publishHomeSnapshot();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _refreshExpired();
       });
@@ -77,18 +90,19 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
   }
 
   Future<void> _refresh(InfoSource source) async {
-    if (_refreshing.contains(source.id)) return;
-    setState(() => _refreshing.add(source.id));
+    if (!mounted || !_refreshing.begin(source)) return;
+    setState(() {});
     try {
       final snapshot = await _refresher.refresh(source);
+      final signature = jsonEncode(source.toJson());
       if (!mounted || !_sources.any((s) =>
-          s.id == source.id && s.version == source.version &&
-          s.url == source.url)) return;
+          s.id == source.id && jsonEncode(s.toJson()) == signature)) return;
       setState(() => _cache = {..._cache, source.id: snapshot});
+      await _publishHomeSnapshot();
     } catch (_) {
       if (mounted) _showMessage('刷新失败；显示缓存可能未持久化');
     } finally {
-      if (mounted) setState(() => _refreshing.remove(source.id));
+      if (mounted && _refreshing.finish(source)) setState(() {});
     }
   }
 
@@ -146,10 +160,13 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
         if (old != null && old.version != updated.version &&
             _cache[old.id] != null) {
           _cache = {
-            ..._cache, old.id: _cache[old.id]!.stale('configChanged'),
+            ..._cache,
+            old.id: _cache[old.id]!.invalidateForVersion(updated.version),
           };
         }
       });
+      await _publishHomeSnapshot();
+      if (!mounted) return;
       if (old != null && old.authRef.isNotEmpty &&
           old.authRef != updated.authRef &&
           !_sources.any((s) => s.authRef == old.authRef)) {
@@ -206,6 +223,8 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
       final current = await _repository.load();
       if (!mounted) return false;
       setState(() => _data = current);
+      await _publishHomeSnapshot();
+      if (!mounted) return false;
       return true;
     } catch (_) {
       if (mounted) _showMessage('无法保存信息中心配置，原有数据未修改');
@@ -250,6 +269,33 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
         cards: _cards.where((c) => c.id != card.id).toList(),
       );
     }
+  }
+
+  Future<void> _publishHomeSnapshot() {
+    final data = _data;
+    if (data == null) return Future<void>.value();
+    final cards = buildHomeInfoCardSnapshots(
+      sources: data.sources,
+      cards: data.cards,
+      snapshots: _cache,
+    );
+    final encoded = jsonEncode(cards.map((card) => card.toWire()).toList());
+    final generation = ++_homeWriteGeneration;
+    // Never allow an older platform write to finish after a newer one.
+    // Keep at most one in-flight call; superseded queued generations skip.
+    final write = _homeWriteTail.then((_) async {
+      if (!mounted || generation != _homeWriteGeneration ||
+          encoded == _lastHomePayload) return;
+      try {
+        await AndroidRouter().updateHomeInfoCards(cards);
+        _lastHomePayload = encoded;
+      } catch (_) {
+        // Home is an optional native projection; no fake success or changes
+        // to the source/card repository when the Host is unavailable.
+      }
+    });
+    _homeWriteTail = write.catchError((Object _) {});
+    return write;
   }
 
   void _showMessage(String message) {
@@ -376,7 +422,7 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
           Expanded(child: Text(card.title,
               style: Theme.of(context).textTheme.titleMedium)),
           IconButton(tooltip: '刷新共享数据源',
-              onPressed: _refreshing.contains(source.id)
+              onPressed: _refreshing.isBusy(source.id)
                   ? null : () => _refresh(source),
               icon: const Icon(Icons.refresh)),
           PopupMenuButton<String>(

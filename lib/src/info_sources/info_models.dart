@@ -150,7 +150,8 @@ class InfoSource {
   void validate() {
     if (id.isEmpty || id.length > 90 || name.isEmpty || name.length > 80 ||
         version < 1 || version > 1000000 || metrics.length > 24 ||
-        authRef.length > 90) {
+        authRef.length > 90 ||
+        !const [0, 15, 30, 60].contains(refreshMinutes)) {
       throw const FormatException('数据源基本配置无效');
     }
     if (authRef.isNotEmpty &&
@@ -392,5 +393,17 @@ class InfoSourceSnapshot {
         sourceId: sourceId, fetchedAt: fetchedAt, values: values,
         sourceVersion: sourceVersion,
         status: 'stale', errorCode: code, nextRetryAt: retryAt,
+      );
+
+  /// A new account, field mapping or source definition starts a new data
+  /// generation. Do not display old values (or last-success time) under it.
+  /// This does not delete the independently retained v1 recovery data.
+  InfoSourceSnapshot invalidateForVersion(int version) => InfoSourceSnapshot(
+        sourceId: sourceId,
+        sourceVersion: version,
+        fetchedAt: DateTime.fromMillisecondsSinceEpoch(0),
+        values: const <String, Object?>{},
+        status: 'stale',
+        errorCode: 'configChanged',
       );
 }

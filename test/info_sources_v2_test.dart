@@ -45,6 +45,24 @@ class MemoryCredentials implements CredentialStore {
   }
 }
 
+/// Deterministically pauses a queued snapshot write after the HTTP reply
+/// and before its last configuration-generation check.
+class PausedSnapshotRepository extends InfoHubRepository {
+  final entered = Completer<void>();
+  final release = Completer<void>();
+  bool pauseNextSnapshotRead = false;
+
+  @override
+  Future<Map<String, InfoSourceSnapshot>> loadSnapshots() async {
+    if (pauseNextSnapshotRead) {
+      pauseNextSnapshotRead = false;
+      entered.complete();
+      await release.future;
+    }
+    return super.loadSnapshots();
+  }
+}
+
 InfoSource sampleSource({
   String id = 'public-api',
   String url = 'https://api.example.org/v1/status',
@@ -128,6 +146,9 @@ void main() {
     expect(updated.sources.where((s) => s.type == InfoSourceType.httpJson).length, 1);
     expect(updated.cards.where((c) => c.kind == InfoCardView.legacy).length, 2);
     expect(updated.cards.where((c) => c.kind == InfoCardView.progress).length, 1);
+    expect(updated.cards.take(2).map((c) => c.legacyKind).toList(),
+        ['feed', 'quota']);
+    expect(updated.cards.last.id, 'card-1');
   });
 
   test('failed v2 parsing leaves original configuration intact', () async {
@@ -215,6 +236,8 @@ void main() {
     expect(() => sampleSource(method:'POST',
       jsonBody:'{"access_token":"secret"}').validate(), throwsFormatException);
     final source = sampleSource();
+    expect(() => source.copyWith(refreshMinutes: 7).validate(),
+        throwsFormatException);
     expect(() => source.copyWith(headers:{'Authorization':'bearer secret'})
         .validate(), throwsFormatException);
     expect(() => source.copyWith(headers:{'Cookie':'abc'})
@@ -430,6 +453,101 @@ void main() {
     expect(() => extractSourceMetrics(tokenText, {
       'data': {'message':'Bearer abcdefghijklmnop'},
     }), throwsFormatException);
+  });
+
+  test('new source version refresh is not blocked by older in-flight UI state', () {
+    final first = sampleSource();
+    final edited = first.copyWith(
+      url: 'https://api.example.org/next',
+      version: 2,
+    );
+    final tracker = SourceRefreshBusyTracker();
+    expect(tracker.begin(first), isTrue);
+    expect(tracker.begin(first), isFalse); // same version single-flight
+    expect(tracker.begin(edited), isTrue); // changed version can proceed
+    expect(tracker.finish(first), isFalse); // old completion must not clear new
+    expect(tracker.isBusy(edited.id), isTrue);
+    expect(tracker.finish(edited), isTrue);
+    expect(tracker.isBusy(edited.id), isFalse);
+  });
+
+  test('source generation invalidation does not reuse old account state', () async {
+    final old = InfoSourceSnapshot(
+      sourceId: 'public-api',
+      sourceVersion: 1,
+      fetchedAt: DateTime.utc(2026, 10, 26),
+      values: const {'remaining': 98, 'total': 100},
+    );
+    final invalidated = old.invalidateForVersion(2);
+    expect(invalidated.sourceVersion, 2);
+    expect(invalidated.values, isEmpty);
+    expect(invalidated.fetchedAt.millisecondsSinceEpoch, 0);
+    expect(invalidated.status, 'stale');
+    expect(invalidated.errorCode, 'configChanged');
+    final restored = InfoSourceSnapshot.fromJson(invalidated.toJson());
+    expect(restored.values, isEmpty);
+    expect(restored.sourceVersion, 2);
+
+    final repo = InfoHubRepository();
+    final first = sampleSource();
+    await repo.saveCustom(sources: [first], cards: [sampleCard(first.id)]);
+    await repo.saveSnapshots({first.id: old});
+    final replacement = first.copyWith(
+      url: 'https://api.example.org/v2/usage',
+      version: 2,
+    );
+    await repo.saveCustom(sources: [replacement], cards: [sampleCard(first.id)]);
+    final controller = SourceRefreshController(
+      repository: repo,
+      credentials: MemoryCredentials(),
+      client: RestrictedHttpClient(
+        lookup: (_) async => [InternetAddress('1.1.1.1')],
+        exchange: (_, __, ___, ____) async => const RestrictedReply(
+          statusCode: 401,
+          contentType: 'application/json',
+          body: '{}',
+        ),
+      ),
+    );
+    final failed = await controller.refresh(replacement);
+    expect(failed.status, 'stale');
+    expect(failed.sourceVersion, 2);
+    expect(failed.values, isEmpty);
+    expect(failed.fetchedAt.millisecondsSinceEpoch, 0);
+    final persisted = (await repo.loadSnapshots())[first.id]!;
+    expect(persisted.values, isEmpty);
+    expect(persisted.sourceVersion, 2);
+  });
+
+  test('superseded source cannot persist after queued snapshot read', () async {
+    final repo = PausedSnapshotRepository();
+    final first = sampleSource();
+    await repo.saveCustom(sources: [first], cards: [sampleCard(first.id)]);
+    final controller = SourceRefreshController(
+      repository: repo,
+      credentials: MemoryCredentials(),
+      client: RestrictedHttpClient(
+        lookup: (_) async => [InternetAddress('1.1.1.1')],
+        exchange: (_, __, ___, ____) async => const RestrictedReply(
+          statusCode: 200,
+          contentType: 'application/json',
+          body: '{"data":{"remaining":5,"total":10}}',
+        ),
+      ),
+    );
+    repo.pauseNextSnapshotRead = true;
+    final pending = controller.refresh(first);
+    await repo.entered.future.timeout(const Duration(seconds: 5));
+    await repo.saveCustom(
+      sources: [first.copyWith(
+        url: 'https://api.example.org/v2/usage',
+        version: 2,
+      )],
+      cards: [sampleCard(first.id)],
+    );
+    repo.release.complete();
+    await pending;
+    expect((await repo.loadSnapshots()).containsKey(first.id), isFalse);
   });
 
   test('rate limit retry metadata survives a snapshot round-trip', () async {

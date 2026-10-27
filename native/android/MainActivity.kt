@@ -99,6 +99,18 @@ class MainActivity : FlutterActivity() {
                             call.argument<Long>("updated") ?: 0L)
                         result.success(null)
                     }
+                    "updateHomeInfoCards" -> try {
+                        val raw = call.argument<List<Any?>>("cards") ?: emptyList()
+                        val cards = raw.map { item ->
+                            item as? Map<*, *> ?: throw IllegalArgumentException(
+                                "Home info card must be a map")
+                        }
+                        HomeSnapshotStore.updateInfoCards(this, cards)
+                        result.success(null)
+                    } catch (_: IllegalArgumentException) {
+                        result.error("INVALID_HOME_SNAPSHOT",
+                            "Home 信息卡片快照格式无效", null)
+                    }
                     // Compatibility for an old workspace: never recreate mail data.
                     "updateHomeMail" -> result.error(
                         "FEATURE_REMOVED", "独立邮箱功能已移除", null)
