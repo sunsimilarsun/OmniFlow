@@ -164,16 +164,17 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage> {
             width: 530,
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                TextField(controller: title,
+                TextField(controller: title, enabled: !saving,
                   decoration: const InputDecoration(labelText: '标题')),
                 const SizedBox(height: 8),
-                TextField(controller: body, minLines: 6, maxLines: 12,
+                TextField(controller: body, enabled: !saving,
+                  minLines: 6, maxLines: 12,
                   decoration: const InputDecoration(
                     labelText: 'Markdown 正文',
                     alignLabelWithHint: true,
                   )),
                 const SizedBox(height: 8),
-                TextField(controller: tags,
+                TextField(controller: tags, enabled: !saving,
                   decoration: const InputDecoration(
                     labelText: '标签（逗号分隔）')),
                 if (existing != null)
