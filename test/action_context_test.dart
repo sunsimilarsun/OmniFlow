@@ -95,6 +95,17 @@ void main() {
     }
   });
 
+  test('explicit nonlocal time zone requires clarification', () {
+    for (final zone in ['UTC', '北京时间', 'PDT', 'GMT+08:00']) {
+      final text = '会议通知\n时间：2030-10-28 15:30 $zone';
+      final draft = actions.meetingDraft(
+        ActionContext(selectedText: text),
+        clock: () => DateTime(2026, 10, 27),
+      );
+      expect(draft, isNull, reason: zone);
+    }
+  });
+
   test('malformed time does not silently fall back to another time', () {
     const context = ActionContext(
       selectedText: '会议通知\n日期：2026-10-28\n'
