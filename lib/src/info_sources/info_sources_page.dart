@@ -154,6 +154,7 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
         }
       });
       await _publishHomeSnapshot();
+      if (!mounted) return;
       if (old != null && old.authRef.isNotEmpty &&
           old.authRef != updated.authRef &&
           !_sources.any((s) => s.authRef == old.authRef)) {
@@ -211,6 +212,7 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
       if (!mounted) return false;
       setState(() => _data = current);
       await _publishHomeSnapshot();
+      if (!mounted) return false;
       return true;
     } catch (_) {
       if (mounted) _showMessage('无法保存信息中心配置，原有数据未修改');
