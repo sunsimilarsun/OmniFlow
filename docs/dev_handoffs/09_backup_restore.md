@@ -123,3 +123,5 @@ B1 的 formatVersion 与 domain schemaVersion 均只支持 1，其他版本拒�
 - B10 后集中运行 Dart format/analyze、flutter test 的 S03 恶意包测试、实际 SAF/空仓恢复与二次导入，记录 exit code/日志。构建与设备不能执行时必须继续标记 NOT RUN。
 
 本节不代表 S03 备份/恢复整体完成，不代表恢复成功或 G5 PASS。
+
+**S03 B1 代码审查入口**：Draft PR #103：https://github.com/sunsimilarsun/OmniFlow/pull/103 （base=main，base SHA=ad958d2057d249be4ba738ac8f72ac4609b65bfb，head 分支=feature/batch-b-s03-backup-preflight-20261027）。最终 HEAD SHA 请以 PR 当前值和本轮交付报告为准；该 PR 尚未合并，不能称为可用备份恢复。
