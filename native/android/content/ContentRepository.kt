@@ -4,6 +4,7 @@ import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
+import java.text.BreakIterator
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Callable
@@ -442,27 +443,44 @@ internal class ContentRepository(private val database: ContentDatabase) {
 
 
     private fun normalizedRange(value: String, fragment: String): Pair<Int, Int>? {
+        if (fragment.isEmpty()) return null
         val exact = value.indexOf(fragment, ignoreCase = true)
         if (exact >= 0) return exact to exact + fragment.length
-        val normalized = StringBuilder()
-        val starts = ArrayList<Int>()
-        var offset = 0
-        while (offset < value.length) {
-            val next = offset + Character.charCount(value.codePointAt(offset))
-            val part = CjkTokenCodec.normalize(value.substring(offset, next))
-            repeat(part.length) { starts.add(offset) }
-            normalized.append(part)
-            offset = next
-        }
-        starts.add(value.length)
+
+        // NFKC may expand a character, compose base+combining marks or affect
+        // supplementary code points. Never reuse normalized UTF-16 offsets on
+        // the original body. Walk original grapheme boundaries instead.
+        val normalized = CjkTokenCodec.normalize(value)
         val target = CjkTokenCodec.normalize(fragment)
-        val at = normalized.indexOf(target)
-        if (at < 0 || at + target.length >= starts.size) return null
-        val start = starts[at]
-        val end = starts[at + target.length]
-        if (end <= start) return null
-        return if (CjkTokenCodec.normalize(value.substring(start, end)).contains(target)) start to end
-        else null
+        val match = normalized.indexOf(target)
+        if (match < 0 || target.isEmpty()) return null
+        val limit = match + target.length
+        val iterator = BreakIterator.getCharacterInstance(Locale.ROOT)
+        iterator.setText(value)
+        var segmentStart = iterator.first()
+        var mappedUnits = 0
+        var originalStart = -1
+        var originalEnd = -1
+        while (true) {
+            val segmentEnd = iterator.next()
+            if (segmentEnd == BreakIterator.DONE) break
+            val part = CjkTokenCodec.normalize(value.substring(segmentStart, segmentEnd))
+            // Context-sensitive normalization or unexpected cluster boundaries:
+            // reject the anchor instead of guessing a span in the raw body.
+            if (!normalized.regionMatches(mappedUnits, part, 0, part.length)) return null
+            val nextUnits = mappedUnits + part.length
+            if (originalStart < 0 && nextUnits > match) originalStart = segmentStart
+            if (nextUnits >= limit) {
+                originalEnd = segmentEnd
+                break
+            }
+            mappedUnits = nextUnits
+            segmentStart = segmentEnd
+        }
+        if (originalStart < 0 || originalEnd <= originalStart) return null
+        return if (target in CjkTokenCodec.normalize(
+                value.substring(originalStart, originalEnd)))
+            originalStart to originalEnd else null
     }
 
     private fun hitPayload(row: ContentSearchCandidateRow, body: String, query: CjkTokenCodec.Query): Map<String, Any?> {
