@@ -31,6 +31,10 @@ class DocumentsWorkspaceClient {
     'itemId': itemId, 'revision': revision, 'title': title, 'body': body,
   });
 
+  /// Rechecks a previously staged file; never promotes it to primary storage.
+  Future<Map<String, Object?>> inspectNoteMigration(String id) =>
+      call('inspectNoteMigration', {'itemId': id});
+
   Future<Map<String, Object?>> inspectNote(String id) =>
       call('inspectNote', {'itemId': id});
 
