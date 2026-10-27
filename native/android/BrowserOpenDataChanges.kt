@@ -33,7 +33,7 @@ internal object BrowserOpenDataChanges {
 
     private val fullHash = Regex("[a-f0-9]{64}")
     private val logicalFile = Regex(
-        """Browser/(?:bookmarks.html|userscripts/[A-Za-z0-9_一-鿿.-]{1,100}.user.js|filters/(?:subscriptions.json|site-exceptions.json|user-rules.txt))"""
+        """Browser/(?:bookmarks\.html|userscripts/[A-Za-z0-9_\u4e00-\u9fff.-]{1,100}\.user\.js|filters/(?:config\.json|user-rules\.txt))"""
     )
 
     fun inspect(evidence: FileEvidence): Decision {
