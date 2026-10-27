@@ -159,14 +159,13 @@ class MediaPlaybackService : MediaSessionService() {
                     .build()
                 builder.setAvailableSessionCommands(commands)
             } else {
-                // Trusted system/media controllers can transport the current item,
-                // but cannot inject/replace media URLs or mutate the queue.
+                // GET_CURRENT_MEDIA_ITEM and GET_TIMELINE expose MediaItem.localConfiguration
+                // (including its signed URI). Trusted external media surfaces receive only
+                // safe metadata and controls for the *current* item, never its source URI.
                 builder.setAvailablePlayerCommands(
                     Player.Commands.Builder()
                         .add(Player.COMMAND_PLAY_PAUSE)
                         .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
-                        .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
-                        .add(Player.COMMAND_GET_TIMELINE)
                         .add(Player.COMMAND_GET_METADATA)
                         .add(Player.COMMAND_GET_AUDIO_ATTRIBUTES)
                         .add(Player.COMMAND_GET_VOLUME)
