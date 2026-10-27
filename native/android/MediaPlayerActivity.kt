@@ -568,7 +568,7 @@ class MediaPlayerActivity : Activity() {
     override fun onRetainNonConfigurationInstance():Any?=if(this::owner.isInitialized)Retained(owner,controlToken,normalOrientation) else null
     override fun onDestroy(){
         selectionGeneration++
-        controllerFuture?.cancel(true)
+        controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture=null
         io.shutdownNow();main.removeCallbacksAndMessages(null);sheet?.dismiss()
         if(this::downloads.isInitialized) downloads.close()
