@@ -125,6 +125,22 @@ class MediaPortableManifestTest {
         }
     }
 
+    @Test fun coverageNeverPromotesPrivateCachesToCompletedBackup() {
+        val library = MediaPortableManifest.Library(listOf(
+            MediaPortableManifest.Playlist("playlist_01", "Archive", listOf(
+                item("entry_0001", MediaPortableManifest.Source.WorkspaceFile(file)),
+                item("entry_0002", MediaPortableManifest.Source.Unavailable)
+            ))
+        ))
+        val report = MediaPortableManifest.coverage(library)
+        assertEquals(1, report.playlistCount)
+        assertEquals(2, report.itemCount)
+        assertEquals(1, report.workspaceFileRefCount)
+        assertEquals(1, report.missingSourceCount)
+        assertEquals(2, report.subtitleFileRefCount)
+        assertEquals("reference_only", report.dataState)
+    }
+
     @Test fun maliciousFileSegmentsInvalidHashesAndTimelineAreRejected() {
         rejected { MediaPortableManifest.validate(MediaPortableManifest.Library(listOf(
             MediaPortableManifest.Playlist("playlist_01", "Title", listOf(
