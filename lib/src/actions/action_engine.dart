@@ -153,6 +153,10 @@ class ActionExecutor {
       if (error.code == 'ALREADY_CONSUMED') {
         return const ActionOutcome(ActionStatus.unknown, '动作已提交过，不能再次执行');
       }
+      if (error.code == 'LAUNCH_UNCERTAIN') {
+        return const ActionOutcome(ActionStatus.unknown,
+            '外部交接结果未知；不会自动重试，请到指定应用检查');
+      }
       return ActionOutcome(ActionStatus.failed, switch (error.code) {
         'NO_HANDLER' || 'NO_TARGET' => '目标应用不可用，未自动更换目标',
         'STALE_PLAN' => '来源或目标配置已变化，请重新预览并确认',
