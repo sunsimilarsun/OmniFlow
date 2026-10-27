@@ -24,6 +24,8 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
   final _tag = TextEditingController();
   final List<Map<String, Object?>> _rows = [];
   String _filter = 'all';
+  String _appliedSearch = '';
+  String _appliedTag = '';
   String? _cursor;
   String? _error;
   bool _loading = false;
@@ -51,6 +53,10 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
     if (!mounted) return;
     ++_generation; // Discard pages belonging to the previous query/filter.
     setState(() {
+      // Pin the query for all cursor pages. Typing before Submit must not mix
+      // results from two different searches under one native cursor.
+      _appliedSearch = _search.text.trim();
+      _appliedTag = _tag.text.trim();
       _rows.clear();
       _cursor = null;
       _hasMore = true;
@@ -63,7 +69,7 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
   Future<void> _loadNext() async {
     if (_loading || !_hasMore) return;
     final generation = _generation;
-    if (_filter == 'tag' && _tag.text.trim().isEmpty) {
+    if (_filter == 'tag' && _appliedTag.isEmpty) {
       setState(() { _error = '请输入需要筛选的标签'; });
       return;
     }
@@ -73,10 +79,10 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
         limit: 30,
         cursor: _cursor,
         kind: _filter == 'note' ? 'note' : null,
-        tag: _filter == 'tag' ? _tag.text.trim() : null,
+        tag: _filter == 'tag' ? _appliedTag : null,
         favoriteOnly: _filter == 'favorite',
         unreadOnly: _filter == 'unread',
-        titleQuery: _search.text.trim().isEmpty ? null : _search.text.trim(),
+        titleQuery: _appliedSearch.isEmpty ? null : _appliedSearch,
       );
       if (!mounted || generation != _generation) return;
       if (page.hasMore && (page.nextCursor == null || page.nextCursor == _cursor)) {
