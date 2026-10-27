@@ -444,13 +444,24 @@ class _ActionHubPageState extends State<ActionHubPage> {
     );
   }
 
+  String _statusText(ActionStatus status) => switch (status) {
+    ActionStatus.pendingConfirmation => '等待确认',
+    ActionStatus.executing => '正在交接',
+    ActionStatus.launchedExternal => '已打开，等待你在目标应用继续',
+    ActionStatus.confirmed => '已由程序确认完成',
+    ActionStatus.userMarkedCompleted => '已由用户标记完成',
+    ActionStatus.cancelled => '已取消',
+    ActionStatus.failed => '失败',
+    ActionStatus.unknown => '结果未知',
+  };
+
   Widget _history() => ExpansionTile(
     title: Text('执行记录（${_hub.history.length}/50）'),
     children: [
       for (final record in _hub.history.take(20))
         ListTile(
           dense: true,
-          title: Text(record.actionId + ' · ' + record.status.name),
+          title: Text(record.actionId + ' · ' + _statusText(record.status)),
           subtitle: Text(record.timestamp.toLocal().toString().substring(0, 16)),
           trailing: record.status == ActionStatus.unknown &&
               record.receiptKey != null
@@ -531,7 +542,7 @@ class _ActionHubPageState extends State<ActionHubPage> {
         if (_hub.busy) const LinearProgressIndicator(),
         if (outcome != null) ...[
           const Divider(),
-          Text('结果：${outcome.status.name}',
+          Text('结果：${_statusText(outcome.status)}',
               style: Theme.of(context).textTheme.titleMedium),
           Text(outcome.message),
           if (outcome.status == ActionStatus.launchedExternal)
