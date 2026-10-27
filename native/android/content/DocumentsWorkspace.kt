@@ -177,6 +177,58 @@ internal class DocumentsWorkspace(private val context: Context) {
         return receipt(name, digest, revision, false)
     }
 
+    /**
+     * Stage a portable Markdown migration candidate without replacing Room or
+     * modifying any previously exported user document.
+     *
+     * The filename includes the original revision and the rendered file hash;
+     * a repeated request checks bytes instead of overwriting. This is NOT a
+     * source-of-truth cutover. An explicit migration verifier must promote it.
+     */
+    @Synchronized fun stageNoteMigration(
+        itemId: String, revision: Long, title: String, body: String
+    ): Map<String, Any?> {
+        val id = ContentContract.uuid(itemId)
+        ContentContract.requireUnicode(title)
+        ContentContract.requireUnicode(body)
+        val text = try { OpenNoteMarkdown.render(id, revision, title, body) }
+            catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_INPUT") }
+        val content = bytes(text)
+        val hash = sha(content)
+        val name = OpenNoteMarkdown.candidateName(id, revision, hash)
+        val scope = access(true)
+        // Never overwrite another file, even one with the same name.
+        val existing = child(scope.tree, scope.notes.id, name)
+        val file = existing ?: createFile(scope.tree, scope.notes, name)
+        if (existing == null) {
+            try {
+                resolver.openOutputStream(documentUri(scope.tree, file.id), "wt")?.use {
+                    it.write(content)
+                    it.flush()
+                } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) {
+                throw e
+            } catch (_: SecurityException) {
+                throw DocumentsFailure("PERMISSION_REVOKED")
+            } catch (_: Exception) {
+                throw DocumentsFailure("WRITE_UNCERTAIN")
+            }
+        }
+        if (sha(read(scope.tree, file.id)) != hash) {
+            throw DocumentsFailure(if (existing == null) "WRITE_UNCERTAIN" else "FILE_CONFLICT")
+        }
+        val record = JSONObject().put("tree", scope.tree.toString())
+            .put("workspaceId", scope.root.id).put("documentId", file.id)
+            .put("name", name).put("sha256", hash).put("revision", revision)
+            .put("state", "candidate_only")
+        if (!prefs.edit().putString("migration:$id", record.toString()).commit()) {
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        }
+        return mapOf("state" to "candidate_only", "name" to name,
+            "sha256" to hash, "revision" to revision,
+            "unchanged" to (existing != null))
+    }
+
     /** Non-destructive alternative to a collision or a format change. */
     @Synchronized fun publishCopy(
         itemId: String, format: String, body: String
