@@ -535,9 +535,8 @@ class RouterEntryActivity : Activity() {
             "disabled" -> if (!searchUi.scopes.content && !searchUi.scopes.memos)
                 localResultMessage("内容库与备忘录搜索已关闭。")
         }
-        if (searchUi.scopes.todos) {
-            // No todo repository in this base yet: never fabricate an entry.
-            localResultMessage("待办搜索来源尚未接入；未读取或生成待办结果。")
+        if (searchUi.scopes.todos && result.todoStatus == "unavailable") {
+            localResultMessage("待办数据库暂不可查询，请检查存储或稍后重试。")
         }
         addWebSearchCard()
         if (searchUi.scopes.contacts && !result.contactsGranted ||

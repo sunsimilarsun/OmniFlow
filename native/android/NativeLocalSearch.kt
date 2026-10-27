@@ -34,6 +34,7 @@ internal object NativeLocalSearch {
         val componentName: String? = null,
         val id: Long? = null,
         val contentId: String? = null,
+        val todoId: String? = null,
         val matchType: String? = null,
         val rank: Int = 100
     )
@@ -45,7 +46,8 @@ internal object NativeLocalSearch {
         val appsDiscovered: Int = 0,
         val appsEnabled: Boolean = true,
         val appDiscoveryStatus: String = "not_searched",
-        val contentIndexStatus: String = "disabled"
+        val contentIndexStatus: String = "disabled",
+        val todoStatus: String = "disabled"
     )
 
     /** Do not scan contacts, calendars or launcher apps for long text and URLs. */
@@ -197,6 +199,15 @@ internal object NativeLocalSearch {
                 contentId = hit.itemId, matchType = hit.matchType, rank = hit.rank))
         }
 
+        val todo = if (scopes.todos) NativeTodoSuggestions.search(
+            context, term, cancellation, ::reading, queryReading)
+            else NativeTodoSuggestions.Result(emptyList(), "disabled")
+        for (hit in todo.hits) {
+            cancellation?.throwIfCanceled()
+            result.add(Item("todo", hit.title, hit.subtitle, todoId = hit.id,
+                matchType = hit.matchType, rank = hit.rank))
+        }
+
         // One-character LIKE searches are expensive and rarely actionable.
         if (scopes.contacts && contactsGranted && term.length >= 2) {
             val columns = arrayOf(
@@ -255,7 +266,8 @@ internal object NativeLocalSearch {
         return Result(result, contactsGranted, calendarGranted,
             appsDiscovered = apps.size, appsEnabled = scopes.apps,
             appDiscoveryStatus = appsSnapshot.status,
-            contentIndexStatus = saved.indexStatus)
+            contentIndexStatus = saved.indexStatus,
+            todoStatus = todo.status)
     }
 
     fun open(activity: Activity, item: Item) {
@@ -273,6 +285,17 @@ internal object NativeLocalSearch {
                     launcher.startMainActivity(component, Process.myUserHandle(), null, null)
                     return
                 }
+            }
+            "todo" -> {
+                // The exact selected UUID is passed to the already existing
+                // TodoBridge takeLaunchTarget path, including cold/warm launches.
+                val id = TodoStore.validId(item.todoId)
+                activity.startActivity(Intent(activity, MainActivity::class.java).apply {
+                    putExtra(MainActivity.EXTRA_DESTINATION, WorkspaceDestination.TODOS.wireValue)
+                    putExtra(TodoReminders.EXTRA_ITEM, id)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                })
+                return
             }
             "content", "memo" -> {
                 val itemId = item.contentId?.let(ContentContract::uuid)

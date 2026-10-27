@@ -15,6 +15,11 @@ import java.util.UUID
 /** Separate private transactional task store; not B05 Room, ActionHub audit or external Documents. */
 internal class TodoRejected(val code: String) : IllegalArgumentException(code)
 
+/** Read-only, body-free title projection for the native Router's on-demand search. */
+internal data class TodoTitleCandidate(
+    val id: String, val title: String, val completed: Boolean, val dueDate: String?
+)
+
 internal class TodoStore private constructor(context: Context) :
     SQLiteOpenHelper(context.applicationContext, "omniflow_tasks.db", null, 1) {
     companion object {
@@ -148,6 +153,45 @@ internal class TodoStore private constructor(context: Context) :
         }
     @Synchronized fun getItem(id: String): Map<String, Any?> =
         row(readableDatabase, validId(id)) ?: fail("NOT_FOUND")
+    // Direct SQL title lookup remains source-backed over all tasks. Phonetic
+    // fallback below is only a bounded projection, never a scan of task details.
+    @Synchronized fun searchTitleCandidates(query: String, limit: Int): List<TodoTitleCandidate> {
+        val needle = string(query, "SEARCH", 80, false)
+        if (limit !in 1..40) fail("INVALID_LIMIT")
+        val pattern = "%" + needle.replace("\\", "\\\\")
+            .replace("%", "\\%").replace("_", "\\_") + "%"
+        return titleRows(
+            "WHERE title LIKE ? ESCAPE '\\' ORDER BY completed_at IS NOT NULL, updated_at DESC",
+            arrayOf(pattern, limit.toString())
+        )
+    }
+
+    /** Limited 160-row phonetic candidate pool: title, UUID and scheduling
+     * metadata ONLY; no details, attachments or third-party app data. */
+    @Synchronized fun recentTitleCandidates(limit: Int): List<TodoTitleCandidate> {
+        if (limit !in 1..160) fail("INVALID_LIMIT")
+        return titleRows(
+            "ORDER BY completed_at IS NOT NULL, updated_at DESC",
+            arrayOf(limit.toString())
+        )
+    }
+
+    private fun titleRows(clause: String, args: Array<String>): List<TodoTitleCandidate> {
+        val result = mutableListOf<TodoTitleCandidate>()
+        readableDatabase.rawQuery(
+            "SELECT id,title,completed_at,due_date FROM todo_items $clause LIMIT ?",
+            args
+        ).use { cursor ->
+            while (cursor.moveToNext()) result += TodoTitleCandidate(
+                id = cursor.getString(0),
+                title = cursor.getString(1),
+                completed = !cursor.isNull(2),
+                dueDate = if (cursor.isNull(3)) null else cursor.getString(3)
+            )
+        }
+        return result
+    }
+
     @Synchronized fun pendingIds(): List<String> =
         readableDatabase.rawQuery(
             "SELECT id FROM todo_items WHERE completed_at IS NULL AND remind_enabled=1",

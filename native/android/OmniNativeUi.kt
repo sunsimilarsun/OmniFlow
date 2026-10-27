@@ -85,6 +85,7 @@ internal class OmniGlyph(private val name: String, private val tint: Int): Drawa
                 for (angle in 0 until 360 step 45) { val t=canvas.save();canvas.rotate(angle.toFloat(),12f,12f);line(12f,1f,12f,4f);canvas.restoreToCount(t) }}
             "compass" -> {canvas.drawCircle(12f,12f,9f,pen);path(16f,8f,13f,13f,8f,16f,11f,11f,16f,8f)}
             "chat" -> {canvas.drawRoundRect(3f,3f,21f,18f,4f,4f,pen);path(6f,18f,3f,22f,11f,18f)}
+            "todo" -> {canvas.drawRoundRect(4f,4f,20f,20f,3f,3f,pen);path(7f,12f,10f,15f,17f,8f)}
             "bookmark", "article" -> path(5f,3f,19f,3f,19f,22f,12f,17f,5f,22f,5f,3f)
             "clock", "calendar" -> {canvas.drawCircle(12f,12f,9f,pen);path(12f,6f,12f,12f,16f,14f)}
             "user", "contact" -> {canvas.drawCircle(12f,7f,4f,pen);canvas.drawArc(4f,13f,20f,27f,180f,180f,false,pen)}

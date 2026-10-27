@@ -166,6 +166,7 @@ dependencies {
 }
 Copy-Item (Join-Path $project 'native/android/NativeAppNameMatcher.kt') (Join-Path $kotlin 'NativeAppNameMatcher.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeContentSuggestions.kt') (Join-Path $kotlin 'NativeContentSuggestions.kt') -Force
+Copy-Item (Join-Path $project 'native/android/NativeTodoSuggestions.kt') (Join-Path $kotlin 'NativeTodoSuggestions.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeLocalSearch.kt') (Join-Path $kotlin 'NativeLocalSearch.kt') -Force
 Copy-Item (Join-Path $project 'native/android/SystemSearchBridge.kt') (Join-Path $kotlin 'SystemSearchBridge.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniFlowAccessibilityService.kt') (Join-Path $kotlin 'OmniFlowAccessibilityService.kt') -Force

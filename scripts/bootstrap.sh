@@ -132,6 +132,7 @@ GRADLE
 fi
 cp "$root/native/android/NativeAppNameMatcher.kt" "$kotlin_dir/NativeAppNameMatcher.kt"
 cp "$root/native/android/NativeContentSuggestions.kt" "$kotlin_dir/NativeContentSuggestions.kt"
+cp "$root/native/android/NativeTodoSuggestions.kt" "$kotlin_dir/NativeTodoSuggestions.kt"
 cp "$root/native/android/NativeLocalSearch.kt" "$kotlin_dir/NativeLocalSearch.kt"
 cp "$root/native/android/SystemSearchBridge.kt" "$kotlin_dir/SystemSearchBridge.kt"
 cp "$root/native/android/OmniFlowAccessibilityService.kt" "$kotlin_dir/OmniFlowAccessibilityService.kt"
