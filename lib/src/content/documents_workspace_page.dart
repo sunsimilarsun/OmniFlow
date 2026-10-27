@@ -189,7 +189,8 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
             Text('文件：' + (actual['name'] as String? ?? '') +
                 '\n与上次写入的哈希不一致，以下是外部正文预览：'),
             const SizedBox(height: 12),
-            Flexible(child: SingleChildScrollView(child: SelectableText(preview))),
+            SizedBox(height: 190,
+              child: SingleChildScrollView(child: SelectableText(preview))),
           ]),
         ),
         actions: [
