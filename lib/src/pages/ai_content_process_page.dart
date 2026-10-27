@@ -9,6 +9,7 @@ import '../ai/ai_context.dart';
 import '../ai/ai_credentials.dart';
 import '../ai/ai_models.dart';
 import '../ai/ai_trace_run.dart';
+import '../ai/ai_trace_artifact_writer.dart';
 import '../ai/widgets/ai_model_settings_sheet.dart';
 import '../content/content_client.dart';
 import '../content/content_write.dart';
@@ -46,7 +47,6 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
   AiContentTemplate _template = AiContentTemplate.summary;
   AiTraceRun? _run;
   String? _error;
-  String? _artifactWriteKey;
   bool _running = false;
   bool _previewBusy = false;
   bool _savingArtifact = false;
@@ -402,7 +402,6 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
     setState(() {
       _running = true;
       _error = null;
-      _artifactWriteKey = null;
       _artifactWriteUncertain = false;
     });
     AiTraceRun? run;
@@ -494,73 +493,53 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
         orElse: () => AiContentTemplate.summary,
       );
 
+  Future<AiTraceRun?> _readPendingRun(String runId) async {
+    try {
+      return await _runStore.read(runId);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _saveArtifact({bool recover = false}) async {
     final run = _run;
     if (run == null || run.output.trim().isEmpty || _savingArtifact ||
         run.artifactItemId != null || (_artifactWriteUncertain && !recover)) return;
     final incomplete = run.status != AiTraceRunStatus.complete;
-    final template = _templateForRun(run);
-    final key = _artifactWriteKey ??= ContentClient.newIdempotencyKey();
-    final content = <String, Object?>{
-      'kind': 'ai_summary',
-      'title': template.artifactTitle(run.sourceTitle, incomplete: incomplete),
-      'body': run.output,
-      'bodyState': 'generated',
-      'bodyCoverage': 'full',
-      'sourceLabel': ('AI · ${run.model}').length <= 120
-          ? 'AI · ${run.model}'
-          : ('AI · ${run.model}').substring(0, 120),
-      'tags': <String>[
-        'ai',
-        'ai-${run.templateId}',
-        'ai-run-${run.runId}',
-        if (incomplete) 'ai-incomplete',
-      ],
-    };
-    final relations = <Map<String, Object?>>[
-      {'toItemId': run.sourceItemId, 'relationType': 'derived_from'},
-    ];
-    final send = () => widget.contentClient.create(
-      content: content,
-      relations: relations,
-      idempotencyKey: key,
-    );
     setState(() {
       _savingArtifact = true;
       _artifactWriteUncertain = false;
       _error = null;
     });
     try {
-      final writer = ContentWriteService(widget.contentClient);
-      final result = recover
-          ? await writer.recover(method: 'create', idempotencyKey: key, send: send)
-          : await writer.run(method: 'create', idempotencyKey: key, send: send);
-      final saved = run.copyWith(
-        artifactItemId: result.itemId,
-        artifactIncomplete: incomplete,
-      );
-      await _runStore.save(saved);
+      final saved = await AiTraceArtifactWriter(
+        contentClient: widget.contentClient,
+        runStore: _runStore,
+      ).save(run);
       if (!mounted) return;
-      setState(() {
-        _run = saved;
-        _artifactWriteUncertain = false;
-      });
+      setState(() { _run = saved; _artifactWriteUncertain = false; });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(incomplete
             ? '已另存不完整产物，并保留中断/失败标记。'
             : 'AI 产物已另存到内容库。'),
       ));
     } on ContentWriteUncertain {
+      final pending = await _readPendingRun(run.runId);
       if (mounted) setState(() {
+        _run = pending ?? run;
         _artifactWriteUncertain = true;
-        _error = '产物写入回执尚未确认；只能使用同一幂等键查询并重试。';
+        _error = '产物回执尚未确认；可用已持久化的原幂等键核对。';
       });
     } on PlatformException catch (error) {
       _setError('另存内容失败（${error.code}）。');
     } catch (_) {
+      final pending = await _readPendingRun(run.runId);
       if (mounted) setState(() {
-        _artifactWriteUncertain = true;
-        _error = '另存结果无法确认，请先查询同一幂等键的原回执。';
+        _run = pending ?? run;
+        _artifactWriteUncertain = pending?.artifactWriteKey != null;
+        _error = _artifactWriteUncertain
+            ? '另存状态尚未确认，请先查原回执；不要生成新键重复提交。'
+            : '本地准备或另存失败，未确认有任何远端写入。';
       });
     } finally {
       if (mounted) setState(() => _savingArtifact = false);
