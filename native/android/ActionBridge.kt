@@ -1,0 +1,243 @@
+package dev.omniflow.omniflow
+
+import android.app.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.AlarmClock
+import android.provider.CalendarContract
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
+import java.util.concurrent.Executors
+
+/**
+ * Explicit Flutter workspace only. No initialization in Router/Home.
+ * Validation and route-store I/O occur on a dedicated worker; startActivity
+ * and clipboard writes run on main. A handoff is never reported as completion.
+ */
+internal class ActionBridge(
+    private val activity: MainActivity,
+    messenger: BinaryMessenger
+) {
+    private val channel = MethodChannel(messenger, "dev.omniflow/actions.v1")
+    private val main = Handler(Looper.getMainLooper())
+    private val executor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "omniflow-action-prepare").apply { isDaemon = true }
+    }
+    @Volatile private var closed = false
+    private val preferences by lazy {
+        activity.getSharedPreferences("omniflow_action_once_v1", Context.MODE_PRIVATE)
+    }
+    private data class Prepared(
+        val kind: String, val intent: Intent? = null,
+        val route: NativeRouteStore.Resolved? = null,
+        val copied: String? = null
+    )
+    private class Invalid(val reason: String, val code: String = "INVALID_INPUT")
+        : IllegalArgumentException(reason)
+
+    init {
+        channel.setMethodCallHandler(::handle)
+    }
+
+    fun close() {
+        closed = true
+        channel.setMethodCallHandler(null)
+        executor.shutdown()
+    }
+
+    private fun handle(call: MethodCall, result: MethodChannel.Result) {
+        if (closed) { result.error("BRIDGE_DETACHED", "动作工作区已关闭", null); return }
+        when (call.method) {
+            "listApps" -> {
+                executor.execute {
+                    val apps = runCatching { activity.listLaunchableApps() }
+                    main.post {
+                        if (!closed) apps.onSuccess { result.success(it) }.onFailure {
+                            result.error("APP_LIST_FAILED", "无法获取已安装应用", null)
+                        }
+                    }
+                }
+            }
+            "dispatch" -> {
+                val args = call.arguments as? Map<*, *>
+                val planId = args?.get("planId") as? String
+                val revision = args?.get("revision") as? Int
+                val signature = args?.get("signature") as? String
+                val id = args?.get("actionId") as? String
+                val values = args?.get("arguments") as? Map<*, *>
+                if (planId == null || !Regex("a-[A-Za-z0-9_-]{24}").matches(planId) ||
+                    revision == null || revision < 1 ||
+                    signature.isNullOrEmpty() || signature.length > 80000 ||
+                    id !in setOf("open_app", "search", "alarm", "calendar_draft", "copy_text") ||
+                    values == null || values.keys.any { it !is String }) {
+                    result.error("INVALID_INPUT", "动作信封不合法", null)
+                    return
+                }
+                executor.execute {
+                    val prepared = runCatching { prepare(id!!, values) }
+                    main.post {
+                        if (closed) return@post
+                        prepared.onSuccess { action ->
+                            // Do not reserve or dispatch until the full action is verified.
+                            if (!reserve(planId, revision, signature)) {
+                                result.error("ALREADY_CONSUMED",
+                                    "该计划可能已经执行，禁止重复发送", null)
+                                return@onSuccess
+                            }
+                            try {
+                                val status = dispatch(action)
+                                result.success(mapOf("status" to status))
+                            } catch (_: ActivityNotFoundException) {
+                                result.error("NO_HANDLER", "设备没有可处理此动作的应用", null)
+                            } catch (_: SecurityException) {
+                                result.error("SECURITY", "系统拒绝了目标交接", null)
+                            } catch (_: Exception) {
+                                result.error("LAUNCH_FAILED", "无法完成系统动作交接", null)
+                            }
+                        }.onFailure { failure ->
+                            if (failure is Invalid) {
+                                result.error(failure.code, failure.reason, null)
+                            } else {
+                                result.error("INVALID_INPUT", "动作准备失败", null)
+                            }
+                        }
+                    }
+                }
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun string(args: Map<*, *>, key: String, max: Int): String {
+        val value = (args[key] as? String)?.trim()
+            ?: throw Invalid("缺少参数：" + key)
+        if (value.isEmpty() || value.length > max ||
+            value.any { it.code < 32 && it != '\n' && it != '\t' }) {
+            throw Invalid("参数不符合限制：" + key)
+        }
+        return value
+    }
+    private fun int(args: Map<*, *>, key: String, min: Int, max: Int): Int {
+        val value = args[key] as? Int ?: throw Invalid("缺少数字：" + key)
+        if (value !in min..max) throw Invalid("数值超出范围：" + key)
+        return value
+    }
+    private fun exact(args: Map<*, *>, vararg expected: String) {
+        if (args.keys.toSet() != expected.toSet()) throw Invalid("动作参数字段不匹配")
+    }
+
+    private fun prepare(id: String, a: Map<*, *>): Prepared = when (id) {
+        "open_app" -> {
+            exact(a, "packageName")
+            val packageName = string(a, "packageName", 180)
+            val apps = activity.listLaunchableApps()
+            if (apps.none { it["packageName"] == packageName }) {
+                throw Invalid("指定应用不可用，不自动更换", "NO_TARGET")
+            }
+            val intent = activity.packageManager.getLaunchIntentForPackage(packageName)
+                ?: throw Invalid("指定应用不可启动", "NO_TARGET")
+            Prepared(id, intent = intent)
+        }
+        "search" -> {
+            exact(a, "sourceId", "query")
+            val sourceId = string(a, "sourceId", 120)
+            val query = string(a, "query", 2000)
+            val rules = NativeRouteStore.loadCached(activity.applicationContext)
+            val rule = rules.singleOrNull { it.id == sourceId && it.enabled &&
+                it.actionType == "url" }
+                ?: throw Invalid("搜索来源不存在或不可用", "NO_TARGET")
+            // honorAlias=false binds exactly the selected configured rule.
+            val route = NativeRouteStore.resolve(query, rule, rules, false)
+            if (route.rule.id != sourceId) throw Invalid("搜索来源变化", "NO_TARGET")
+            Prepared(id, route = route)
+        }
+        "alarm" -> {
+            exact(a, "hour", "minute")
+            val hour = int(a, "hour", 0, 23)
+            val minute = int(a, "minute", 0, 59)
+            // Android API expresses only time of day, not a requested date.
+            Prepared(id, intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                putExtra(AlarmClock.EXTRA_HOUR, hour)
+                putExtra(AlarmClock.EXTRA_MINUTES, minute)
+                putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            })
+        }
+        "calendar_draft" -> {
+            exact(a, "title", "startMillis", "endMillis")
+            val title = string(a, "title", 160)
+            val start = (a["startMillis"] as? Number)?.toLong()
+                ?: throw Invalid("日程开始时间缺失")
+            val end = (a["endMillis"] as? Number)?.toLong()
+                ?: throw Invalid("日程结束时间缺失")
+            if (start <= System.currentTimeMillis() || end <= start ||
+                end - start > 86_400_000L) {
+                throw Invalid("日程时间无效或已过期")
+            }
+            Prepared(id, intent = Intent(Intent.ACTION_INSERT).apply {
+                data = CalendarContract.Events.CONTENT_URI
+                putExtra(CalendarContract.Events.TITLE, title)
+                putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
+                putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end)
+            })
+        }
+        "copy_text" -> {
+            exact(a, "text")
+            Prepared(id, copied = string(a, "text", 10000))
+        }
+        else -> throw Invalid("不允许的动作")
+    }
+
+    /** Synchronously reserve before any external effect; process death => unknown,
+     * not automatic replay. Bounded opaque IDs, no user contents in this store. */
+    @Synchronized
+    private fun reserve(id: String, revision: Int, signature: String): Boolean {
+        val token = id + ":" + revision
+        val current = try { JSONArray(preferences.getString("consumed", "[]")) }
+                      catch (_: Exception) { return false }
+        for (i in 0 until current.length()) if (current.optString(i) == token) return false
+        val next = JSONArray()
+        // Keep the newest 199 tokens plus this one. Never save the signature/text.
+        val start = (current.length() - 199).coerceAtLeast(0)
+        for (i in start until current.length()) next.put(current.optString(i))
+        next.put(token)
+        return preferences.edit().putString("consumed", next.toString()).commit()
+    }
+
+    private fun dispatch(prepared: Prepared): String {
+        when (prepared.kind) {
+            "copy_text" -> {
+                val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE)
+                    as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("OmniFlow", prepared.copied!!))
+                return "completed"
+            }
+            "search" -> {
+                NativeRouteDispatch.execute(activity, prepared.route!!) { url ->
+                    val normalized = BrowserUrlPolicy.normalize(url)
+                    if (normalized == null || normalized == BrowserUrlPolicy.BLANK) {
+                        throw Invalid("不支持的内置浏览器 URL")
+                    }
+                    activity.startActivity(Intent(activity, BrowserActivity::class.java).apply {
+                        action = Intent.ACTION_VIEW
+                        data = Uri.parse(normalized)
+                        putExtra(BrowserActivity.EXTRA_URL, normalized)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
+                            Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                    })
+                }
+                return "launched_external"
+            }
+            else -> {
+                activity.startActivity(prepared.intent!!)
+                return "launched_external"
+            }
+        }
+    }
+}
