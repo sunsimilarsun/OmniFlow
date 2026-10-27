@@ -332,7 +332,8 @@ class ActionRegistry {
           if (location != null) 'location': location,
         });
         final place = location == null ? '' : '，地点：$location';
-        preview = '打开 ${targetMatches.single.label} 日历草稿：'
+        preview = '打开 ${targetMatches.single.label}'
+            '（${targetMatches.single.packageName}）日历草稿：'
             '$date ${_timeText(hour, minute)}，$duration 分钟，$title$place';
       case ActionIds.copy:
       case ActionIds.save:
