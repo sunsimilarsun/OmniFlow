@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../actions/action_ai_planner.dart';
+import '../actions/action_context.dart';
 import '../actions/action_core.dart';
 import '../actions/action_engine.dart';
 import '../models/route_rule.dart';
@@ -32,9 +33,14 @@ class _ActionHubPageState extends State<ActionHubPage> {
   final _title = TextEditingController();
   final _date = TextEditingController();
   final _duration = TextEditingController();
+  final _location = TextEditingController();
+  final _calendarTarget = TextEditingController();
   final _body = TextEditingController();
   ActionDraft? _draft;
+  ActionContext? _context;
+  List<ContextActionSuggestion> _contextSuggestions = [];
   List<AndroidAppInfo> _apps = [];
+  List<AndroidAppInfo> _calendarApps = [];
   List<RouteRule> _rules = [];
   String? _viewError;
   bool _aiRunning = false;
@@ -54,24 +60,64 @@ class _ActionHubPageState extends State<ActionHubPage> {
   }
   void _update() { if (mounted) setState(() {}); }
   Future<void> _takeNativeSeed() async {
+    const channel = MethodChannel('dev.omniflow/actions.v1');
     try {
-      final text = await const MethodChannel('dev.omniflow/actions.v1')
-          .invokeMethod<String>('takeCommand');
+      final raw = await channel.invokeMethod<Object?>('takeContext');
+      if (!mounted) return;
+      if (raw != null) {
+        final context = ActionContext.fromNative(raw);
+        final suggestions = const DeterministicContextActions()
+            .suggestions(context, clock: _hub.clock);
+        setState(() {
+          _context = context;
+          _contextSuggestions = suggestions;
+          if (_command.text.isEmpty) _command.text = context.primaryText;
+        });
+        final meeting = suggestions
+            .where((item) => item.id == 'calendar' && item.draft != null)
+            .firstOrNull;
+        if (meeting != null) {
+          _applyDraft(meeting.draft!, autoPrepare: false);
+        }
+        return;
+      }
+    } on FormatException {
+      if (mounted) {
+        setState(() => _viewError =
+            '系统提供的选区上下文格式无效；没有读取剪贴板或其他屏幕内容');
+      }
+      return;
+    } catch (_) {
+      // Older Android host may not expose context; fall through to command seed.
+    }
+    try {
+      final text = await channel.invokeMethod<String>('takeCommand');
       if (mounted && text != null && text.isNotEmpty && _command.text.isEmpty) {
         setState(() => _command.text = text);
       }
     } catch (_) { /* Older Android host has no seed channel. */ }
   }
+
   Future<void> _loadChoices() async {
     try {
       final apps = await _hub.listApps();
       final rules = await _hub.listRules();
-      if (mounted) setState(() { _apps = apps; _rules = rules; });
+      final calendarApps = await _hub.listTargets(ActionIds.calendar);
+      if (mounted) {
+        setState(() {
+          _apps = apps;
+          _rules = rules;
+          _calendarApps = calendarApps;
+        });
+      }
     } catch (_) {
-      if (mounted) setState(() =>
-        _viewError = '无法读取应用或来源列表；确定性动作暂不可执行');
+      if (mounted) {
+        setState(() =>
+          _viewError = '无法读取应用、来源或动作能力；确定性动作暂不可执行');
+      }
     }
   }
+
   @override void dispose() {
     ++_requestGeneration;
     _planner.cancel();
@@ -80,11 +126,12 @@ class _ActionHubPageState extends State<ActionHubPage> {
     if (!_ownsPlanner) { /* Caller owns its planner; cancellation already requested. */ }
     _command.dispose(); _app.dispose(); _source.dispose(); _query.dispose();
     _hour.dispose(); _minute.dispose(); _title.dispose(); _date.dispose();
-    _duration.dispose(); _body.dispose();
+    _duration.dispose(); _location.dispose(); _calendarTarget.dispose();
+    _body.dispose();
     super.dispose();
   }
 
-  void _applyDraft(ActionDraft draft) {
+  void _applyDraft(ActionDraft draft, {bool autoPrepare = true}) {
     _hub.invalidatePlan();
     setState(() {
       _draft = draft;
@@ -97,10 +144,12 @@ class _ActionHubPageState extends State<ActionHubPage> {
       _title.text = (v['title'] ?? '').toString();
       _date.text = (v['date'] ?? '').toString();
       _duration.text = (v['durationMinutes'] ?? 60).toString();
+      _location.text = (v['location'] ?? '').toString();
+      _calendarTarget.text = (v['targetPackage'] ?? '').toString();
       _body.text = (v['text'] ?? '').toString();
       _viewError = null;
     });
-    unawaited(_prepare());
+    if (autoPrepare) unawaited(_prepare());
   }
   void _parse() {
     if (_hub.busy || _aiRunning) return;
@@ -134,6 +183,9 @@ class _ActionHubPageState extends State<ActionHubPage> {
           'title': _title.text.trim(), 'date': _date.text.trim(),
           'hour': _number(_hour), 'minute': _number(_minute),
           'durationMinutes': _number(_duration),
+          'targetPackage': _calendarTarget.text.trim(),
+          if (_location.text.trim().isNotEmpty)
+            'location': _location.text.trim(),
         });
       case ActionIds.copy:
       case ActionIds.save:
@@ -281,8 +333,25 @@ class _ActionHubPageState extends State<ActionHubPage> {
         _field('关键词', _query),
       ],
       if (id == ActionIds.calendar) ...[
+        _dropdown(
+          '选择实际日历应用',
+          _calendarTarget,
+          _calendarApps.map((item) => DropdownMenuItem(
+            value: item.packageName,
+            child: Text(
+              item.label + ' · ' + item.packageName,
+              overflow: TextOverflow.ellipsis,
+            ),
+          )).toList(),
+        ),
+        if (_calendarApps.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: Text('未发现可处理日历草稿的目标应用；当前动作不可执行。'),
+          ),
         _field('日程标题', _title),
         _field('日期 YYYY-MM-DD（设备当地日期）', _date),
+        _field('地点（可选）', _location),
       ],
       if (id == ActionIds.alarm || id == ActionIds.calendar) ...[
         Row(children: [
@@ -314,6 +383,65 @@ class _ActionHubPageState extends State<ActionHubPage> {
         icon: const Icon(Icons.preview_outlined), label: const Text('验证并生成预览'),
       ),
     ]);
+  }
+
+  Widget _contextPanel() {
+    final context = _context;
+    if (context == null) return const SizedBox.shrink();
+    final preview = context.primaryText;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('当前选区快捷动作',
+                style: Theme.of(this.context).textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              context.readOnly
+                  ? '只读选区 · 仅使用本次明确选中的内容'
+                  : '可编辑选区 · OmniFlow 本轮不会自动回写原应用',
+            ),
+            if (context.sourceScope != null)
+              Text('来源范围：${context.sourceScope}',
+                  style: Theme.of(this.context).textTheme.bodySmall),
+            const SizedBox(height: 8),
+            Text(
+              preview.length <= 240 ? preview : '${preview.substring(0, 240)}…',
+              maxLines: 5,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const Divider(),
+            for (final suggestion in _contextSuggestions)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(suggestion.label),
+                subtitle: Text(suggestion.detail),
+                trailing: suggestion.enabled
+                    ? TextButton(
+                        onPressed: _hub.busy || _aiRunning
+                            ? null
+                            : () {
+                                if (suggestion.ai) {
+                                  unawaited(_generateWithAi());
+                                } else if (suggestion.draft != null) {
+                                  _applyDraft(
+                                    suggestion.draft!,
+                                    autoPrepare:
+                                        suggestion.draft!.actionId != ActionIds.calendar,
+                                  );
+                                }
+                              },
+                        child: const Text('使用'),
+                      )
+                    : const Text('不可用'),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _history() => ExpansionTile(
@@ -348,6 +476,8 @@ class _ActionHubPageState extends State<ActionHubPage> {
       body: ListView(padding: const EdgeInsets.all(16), children: [
         const Text('单动作 · 本地验证 · 明确确认后才执行。普通 AI 聊天不会触发设备动作。'),
         const SizedBox(height: 12),
+        _contextPanel(),
+        if (_context != null) const SizedBox(height: 12),
         TextField(
           key: const Key('action-command'), controller: _command,
           maxLines: 3, minLines: 2,
@@ -404,6 +534,12 @@ class _ActionHubPageState extends State<ActionHubPage> {
           Text('结果：${outcome.status.name}',
               style: Theme.of(context).textTheme.titleMedium),
           Text(outcome.message),
+          if (outcome.status == ActionStatus.launchedExternal)
+            TextButton.icon(
+              onPressed: _hub.busy ? null : _hub.markLatestExternalCompleted,
+              icon: const Icon(Icons.task_alt),
+              label: const Text('我已在目标应用完成'),
+            ),
         ],
         const Divider(),
         _history(),
