@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * B05 database v1. Never initialized from Application, RouterEntry or Home.
+ * B05 content database. Never initialized from Application, RouterEntry or Home.
  * Deliberately no fallbackToDestructiveMigration: unknown schemas must survive failures.
  */
 @Database(
