@@ -117,6 +117,16 @@ internal object HomePortableLayoutChecks {
                     listOf(modified, layout.pages[1])))
             }
         }
+        case("imported_legacy_device_id_is_rejected") {
+            val first = layout.pages.first()
+            val modified = first.copy(items = first.items.map { item ->
+                if (item is HomePortableWidget) item.copy(id = "widget-41") else item
+            })
+            rejects("DEVICE_WIDGET_ID") {
+                HomePortableLayoutCodec.validate(layout.copy(pages =
+                    listOf(modified, layout.pages[1])))
+            }
+        }
         case("widget_without_provider_must_be_unsupported") {
             val first = layout.pages.first()
             val modified = first.copy(items = first.items.map { item ->
