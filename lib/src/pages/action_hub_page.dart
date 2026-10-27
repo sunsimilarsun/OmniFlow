@@ -247,14 +247,14 @@ class _ActionHubPageState extends State<ActionHubPage> {
     final instruction = _command.text.trim();
     if (instruction.isEmpty || _hub.busy || _aiRunning) return;
     final generation = ++_requestGeneration;
-    String service;
-    try { service = await _planner.serviceDescription(); }
-    catch (_) {
-      if (mounted) setState(() => _viewError = '无法读取现有 AI 模型设置');
-      return;
-    }
-    if (!mounted || generation != _requestGeneration ||
-        _command.text.trim() != instruction) return;
+    bool current() => mounted && generation == _requestGeneration &&
+        _command.text.trim() == instruction;
+    // Mark busy before reading model settings: concurrent taps must not open
+    // multiple consent dialogs or launch duplicate provider requests.
+    setState(() { _aiRunning = true; _viewError = null; });
+    try {
+      final service = await _planner.serviceDescription();
+      if (!current()) return;
     final consent = await showDialog<bool>(context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('向 AI 服务提交本次指令？'),
@@ -276,27 +276,21 @@ class _ActionHubPageState extends State<ActionHubPage> {
         ],
       ),
     );
-    if (consent != true || !mounted || generation != _requestGeneration ||
-        _command.text.trim() != instruction) return;
-    _hub.invalidatePlan();
-    setState(() { _aiRunning = true; _viewError = null; });
-    try {
+      if (consent != true || !current()) return;
+      _hub.invalidatePlan();
       final draft = await _planner.generate(instruction);
-      if (!mounted || generation != _requestGeneration) return;
+      if (!current()) return;
       setState(() => _aiRunning = false);
       _applyDraft(draft);
     } on ActionInputException catch (error) {
-      if (mounted && generation == _requestGeneration) {
-        setState(() => _viewError = error.message);
-      }
+      if (current()) setState(() => _viewError = error.message);
     } catch (_) {
-      if (mounted && generation == _requestGeneration) {
-        setState(() => _viewError = '模型生成失败、已停止或协议不兼容；没有执行任何动作');
+      if (current()) {
+        setState(() => _viewError =
+            '模型生成失败、已停止或协议不兼容；没有执行任何动作');
       }
     } finally {
-      if (mounted && generation == _requestGeneration) {
-        setState(() => _aiRunning = false);
-      }
+      if (current()) setState(() => _aiRunning = false);
     }
   }
 
