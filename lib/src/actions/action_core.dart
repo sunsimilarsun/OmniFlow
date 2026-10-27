@@ -184,7 +184,20 @@ class ActionRegistry {
   static const allowedDraftFields = <String, Set<String>>{
     ActionIds.openApp: {'appName'}, ActionIds.search: {'sourceName', 'query'},
     ActionIds.alarm: {'hour', 'minute'},
-    ActionIds.calendar: {'title', 'date', 'hour', 'minute', 'durationMinutes'},
+    ActionIds.calendar: {
+      'title', 'date', 'hour', 'minute', 'durationMinutes',
+      'location', 'targetPackage',
+    },
+    ActionIds.copy: {'text'}, ActionIds.save: {'text'},
+  };
+  // Model output cannot nominate arbitrary packages. Calendar target
+  // selection is resolved locally from actual ACTION_INSERT handlers.
+  static const allowedModelFields = <String, Set<String>>{
+    ActionIds.openApp: {'appName'}, ActionIds.search: {'sourceName', 'query'},
+    ActionIds.alarm: {'hour', 'minute'},
+    ActionIds.calendar: {
+      'title', 'date', 'hour', 'minute', 'durationMinutes', 'location',
+    },
     ActionIds.copy: {'text'}, ActionIds.save: {'text'},
   };
   static ActionDraft fromModelJson(String value) {
@@ -201,7 +214,7 @@ class ActionRegistry {
       throw const ActionInputException('模型草稿格式不支持');
     }
     final id = decoded['actionId'] as String;
-    final allowed = allowedDraftFields[id];
+    final allowed = allowedModelFields[id];
     if (allowed == null) throw const ActionInputException('模型请求了未授权动作');
     final args = Map<String, dynamic>.from(decoded['arguments'] as Map);
     if (args.keys.toSet().difference(allowed).isNotEmpty ||
@@ -213,6 +226,7 @@ class ActionRegistry {
 
   ActionPlan prepare(ActionDraft draft, {
     required List<AndroidAppInfo> apps, required List<RouteRule> rules,
+    List<AndroidAppInfo> calendarApps = const [],
     ActionClock? clock, String? planId, int revision = 1,
   }) {
     final fields = allowedDraftFields[draft.actionId];
@@ -262,12 +276,26 @@ class ActionRegistry {
       case ActionIds.calendar:
         final title = _str(draft, 'title', 160);
         final date = _str(draft, 'date', 10);
-        if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
+        if (!RegExp(r'^\\d{4}-\\d{2}-\\d{2}$').hasMatch(date)) {
           throw const ActionInputException('日期应为 YYYY-MM-DD', field: 'date');
         }
         final parts = date.split('-').map(int.parse).toList();
         final hour = _int(draft, 'hour', 0, 23), minute = _int(draft, 'minute', 0, 59);
         final duration = _int(draft, 'durationMinutes', 1, 1440);
+        final targetPackage = _str(draft, 'targetPackage', 180);
+        final targetMatches = calendarApps
+            .where((app) => app.packageName == targetPackage)
+            .toList();
+        if (targetMatches.length != 1) {
+          throw const ActionInputException(
+            '请选择当前确实支持日历草稿的目标应用',
+            field: 'targetPackage',
+          );
+        }
+        String? location;
+        if (draft.arguments['location'] != null) {
+          location = _str(draft, 'location', 500);
+        }
         final start = DateTime(parts[0], parts[1], parts[2], hour, minute);
         if (start.year != parts[0] || start.month != parts[1] ||
             start.day != parts[2] || start.hour != hour || start.minute != minute) {
@@ -276,9 +304,16 @@ class ActionRegistry {
         if (!start.isAfter(now)) {
           throw const ActionInputException('日程开始时间已经过去', field: 'date');
         }
-        result.addAll({'title': title, 'startMillis': start.millisecondsSinceEpoch,
-          'endMillis': start.add(Duration(minutes: duration)).millisecondsSinceEpoch});
-        preview = '打开日历草稿：$date ${_timeText(hour, minute)}，$duration 分钟，$title';
+        result.addAll({
+          'title': title,
+          'startMillis': start.millisecondsSinceEpoch,
+          'endMillis': start.add(Duration(minutes: duration)).millisecondsSinceEpoch,
+          'targetPackage': targetPackage,
+          if (location != null) 'location': location,
+        });
+        final place = location == null ? '' : '，地点：$location';
+        preview = '打开 ${targetMatches.single.label} 日历草稿：'
+            '$date ${_timeText(hour, minute)}，$duration 分钟，$title$place';
       case ActionIds.copy:
       case ActionIds.save:
         final body = _str(draft, 'text', draft.actionId == ActionIds.copy ? 10000 : 60000);
