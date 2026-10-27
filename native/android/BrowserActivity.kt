@@ -1697,7 +1697,12 @@ class BrowserActivity : Activity() {
             warnings.add("当前 S1 仅在顶层页面执行；iframe 不会运行此脚本")
         }
         if (imported.grants.isEmpty()) {
-            warnings.add("未声明 @grant 不代表沙箱隔离；脚本仍可读取和修改当前网页")
+            warnings.add("未声明 @grant：GM_addStyle / GM_info 不会注入；脚本仍能读写当前网页")
+        } else if (imported.grants.any { it == "GM_addStyle" || it == "GM_info" }) {
+            warnings.add("GM_addStyle / GM_info 仅作用于当前网页，不提供跨域请求或原生数据访问")
+        }
+        if (imported.matches.any { it.startsWith("http://", ignoreCase = true) }) {
+            warnings.add("出于安全限制，用户脚本只在 HTTPS 页面执行；HTTP @match 不生效")
         }
 
         val capability = when {

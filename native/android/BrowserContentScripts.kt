@@ -92,7 +92,7 @@ internal object BrowserContentScripts {
 
 /**
  * B08's deliberately narrow userscript format. This is not a Greasemonkey
- * interpreter: no @require, @connect, GM_* APIs or native JS interfaces.
+ * interpreter: no @require, @connect, privileged GM_* APIs or native JS interfaces.
  */
 internal object BrowserUserScriptRules {
     const val MAX_SOURCE_BYTES = 64 * 1024
@@ -100,6 +100,7 @@ internal object BrowserUserScriptRules {
     const val MAX_TOTAL_BYTES = 256 * 1024
     private val grammar = Regex("""^(\*|https|http)://(\*|\*\.[a-zA-Z0-9.-]+|[a-zA-Z0-9.-]+)(/.*)$""", RegexOption.IGNORE_CASE)
     private val special = "\\.[]{}()+-^$|?"
+    private val supportedGrants = setOf("GM_addStyle", "GM_info")
 
     data class Entry(
         val id: String = "",
@@ -164,8 +165,9 @@ internal object BrowserUserScriptRules {
                 "run-at" -> runAt = argument
                 "noframes" -> noframes = true
                 "grant" -> {
-                    grants.add(argument)
-                    if (!argument.equals("none", ignoreCase = true)) {
+                    val grant = if (argument.equals("none", ignoreCase = true)) "none" else argument
+                    grants.add(grant)
+                    if (grant != "none" && grant !in supportedGrants) {
                         issues.add("暂不支持 @grant " + argument.take(80))
                     }
                 }
@@ -174,6 +176,9 @@ internal object BrowserUserScriptRules {
                 "resource" -> issues.add("暂不支持 @resource 外部资源")
                 "connect" -> issues.add("暂不支持 @connect / 跨域 GM 请求")
             }
+        }
+        if ("none" in grants && grants.any { it != "none" }) {
+            issues.add("@grant none 不能与 GM 授权混用")
         }
         return Imported(
             name = name,
@@ -249,6 +254,7 @@ internal object BrowserUserScriptRules {
 
     fun applies(entry: Entry, url: String?, disabledHosts: Set<String>): Boolean {
         val host = hostOf(url) ?: return false
+        if (url?.startsWith("https://", ignoreCase = true) != true) return false
         if (!entry.enabled || host in disabledHosts || compatibilityIssues(entry.source).isNotEmpty()) return false
         val candidate = url ?: return false
         return entry.matches.any { compile(it)?.matches(candidate) == true } &&
@@ -262,9 +268,9 @@ internal object BrowserUserScriptRules {
             val parts = grammar.matchEntire(pattern) ?: continue
             val host = parts.groupValues[2].lowercase(java.util.Locale.ROOT)
             if (host.contains('*')) return emptySet() // wildcard-host fallback
-            val schemes = if (parts.groupValues[1] == "*") listOf("http", "https")
-                else listOf(parts.groupValues[1].lowercase(java.util.Locale.ROOT))
-            for (scheme in schemes) result.add(scheme + "://" + host)
+            // Runtime B08 execution is HTTPS-only, including early injection.
+            if (parts.groupValues[1].equals("http", ignoreCase = true)) continue
+            result.add("https://" + host)
         }
         return result
     }
@@ -319,7 +325,11 @@ internal object BrowserUserScriptExport {
             entry.excludes.forEach { add("// @exclude " + it) }
             add("// @run-at " + entry.runAt)
             if (metadata.noframes) add("// @noframes")
-            add("// @grant none")
+            // Keep explicitly permitted grants: exporting as @grant none would
+            // silently remove GM functionality from an otherwise valid script.
+            val grants = metadata.grants.distinct().filter { it != "none" }
+            if (grants.isEmpty()) add("// @grant none")
+            else grants.forEach { add("// @grant " + it) }
             add("// ==/UserScript==")
         }.joinToString("\n")
         return header + "\n" + body
@@ -423,13 +433,52 @@ internal object BrowserUserScriptInjection {
         }.orEmpty()
         val marker = org.json.JSONObject.quote(entry.id)
         val scriptLabel = org.json.JSONObject.quote(entry.name.take(80))
+        if (!entry.enabled) return "(function () { return 'skip'; })();"
+        val metadata = BrowserUserScriptRules.importSource(entry.source)
+        if (metadata.compatibilityIssues.isNotEmpty())
+            return "(function () { return 'error:unsupported @grant or metadata'; })();"
+
+        // Deliberately lexical, not window.GM_*. These APIs operate solely in
+        // the matched page's DOM; there is no JavascriptInterface or native DB.
+        val grantedApi = buildString {
+            if ("GM_addStyle" in metadata.grants) {
+                append("""
+                    function GM_addStyle(css) {
+                        var style = document.createElement('style');
+                        style.textContent = String(css);
+                        var root = document.head || document.documentElement;
+                        if (root) root.appendChild(style);
+                        else document.addEventListener('DOMContentLoaded', function () {
+                            var target = document.head || document.documentElement;
+                            if (target) target.appendChild(style);
+                        }, {once: true});
+                        return style;
+                    }
+                """.trimIndent()).append('\n')
+            }
+            if ("GM_info" in metadata.grants) {
+                val scriptInfo = org.json.JSONObject()
+                    .put("name", entry.name).put("version", entry.version)
+                    .put("namespace", metadata.namespace)
+                    .put("author", metadata.author)
+                    .put("description", metadata.description)
+                    .put("matches", org.json.JSONArray(entry.matches))
+                    .put("excludes", org.json.JSONArray(entry.excludes))
+                    .put("runAt", entry.runAt)
+                    .put("noframes", metadata.noframes)
+                    .put("grants", org.json.JSONArray(metadata.grants.distinct()))
+                append("var GM_info = Object.freeze({scriptHandler: 'OmniFlow', ")
+                append("script: Object.freeze(").append(scriptInfo.toString())
+                    .append(")});\n")
+            }
+        }
         val source = entry.source
         return """
             (function () {
                 try {
                     if (window !== window.top) return 'skip';
                     var url = String(window.location.href || '');
-                    if (!/^https?:\/\//i.test(url)) return 'skip';
+                    if (!/^https:\/\//i.test(url)) return 'skip';
                     $exactUrl
                     if (!($include) || ($exclude)) return 'skip';
                     if ($disabled.indexOf(String(window.location.hostname).toLowerCase()) !== -1) return 'skip';
@@ -443,6 +492,7 @@ internal object BrowserUserScriptInjection {
                     executed[$marker] = 'already';
                     try {
                         (function () {
+                        $grantedApi
                         $source
                         }).call(window);
                         return 'ok';
