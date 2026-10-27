@@ -122,7 +122,6 @@ internal data class ContentSearchCandidateRow(
     val itemId: String,
     val kind: String,
     val title: String,
-    val body: String,
     val bodyHash: String,
     val sourceLabel: String,
     val bodyState: String,
