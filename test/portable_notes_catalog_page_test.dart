@@ -27,14 +27,14 @@ void main() {
             {
               'itemId': id, 'title': '离线文件记录',
               'revision': 3, 'generation': 1,
-              'archived': false, 'tags': ['数学'],
+              'archived': false, 'tags': ['数学'], 'authority': 'none',
             },
           ],
           'total': 1, 'hasMore': false, 'nextCursor': null,
         },
         'previewPortableNote' => {
           'state': 'file_preview_unverified', 'authority': 'none',
-          'candidateHead': true, 'title': '离线文件记录',
+          'candidateHead': true, 'attested': true, 'title': '离线文件记录',
           'body': '# 来自文件的正文', 'revision': 3,
           'metadata': {'tags': ['数学']},
         },
@@ -63,7 +63,8 @@ void main() {
         return {
           'state': 'candidate_catalog_only', 'authority': 'none',
           'items': [
-            {'itemId': id, 'title': '原候选', 'revision': 1, 'generation': 1},
+            {'itemId': id, 'title': '原候选', 'revision': 1,
+              'generation': 1, 'authority': 'none'},
           ],
           'total': 2, 'hasMore': true, 'nextCursor': cursor,
         };
