@@ -11,11 +11,13 @@ class _Platform implements ActionPlatform {
   int calls = 0;
   ActionOutcome? result;
   bool permissionDenied = false;
+  bool uncertainHandoff = false;
   @override Future<List<AndroidAppInfo>> listApps() async =>
       [const AndroidAppInfo('时钟', 'test.clock')];
   @override Future<ActionOutcome> dispatch(ActionPlan plan) async {
     calls++;
     if (permissionDenied) throw PlatformException(code: 'SECURITY');
+    if (uncertainHandoff) throw PlatformException(code: 'LAUNCH_UNCERTAIN');
     return result ?? const ActionOutcome(ActionStatus.launchedExternal, '已交接');
   }
 }
@@ -112,6 +114,24 @@ void main() {
     await hub.executeApproved(ActionApproval.forPlan(hub.plan!));
     expect(hub.outcome!.status, ActionStatus.failed);
     expect(hub.outcome!.message, contains('权限'));
+    hub.dispose();
+  });
+
+  test('uncertain native handoff stays unknown and does not replay', () async {
+    final platform = _Platform()..uncertainHandoff = true;
+    final audit = _Audit();
+    final hub = ActionCoordinator(
+      executor: ActionExecutor(platform: platform),
+      store: audit, rules: _Rules(), clock: clock,
+    );
+    await hub.load();
+    await hub.proposeText('打开时钟');
+    final approved = ActionApproval.forPlan(hub.plan!);
+    expect(await hub.executeApproved(approved), isTrue);
+    expect(hub.outcome!.status, ActionStatus.unknown);
+    expect(audit.items.single.status, ActionStatus.unknown);
+    expect(await hub.executeApproved(approved), isFalse);
+    expect(platform.calls, 1);
     hub.dispose();
   });
 
