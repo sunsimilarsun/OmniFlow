@@ -249,7 +249,7 @@ void main() {
       '../evil.json', r'payload\s01\x.json',
       'payload/s01/../x.json', '/payload/x.json',
       'payload/s01/笔记.json',
-      'payload/s01/NaN.json',
+      'payload/s01/' + List.filled(241, 'a').join() + '.json',
     ]) {
       final r = await BackupZipPreflight.inspectBytes(
           _zip([_File(name, utf8.encode('safe'))]));
