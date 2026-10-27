@@ -106,7 +106,7 @@ class _SearchConfigurationSurfaceState extends State<SearchConfigurationSurface>
                 value:prefs.content,onChanged:_busy?null:(v)=>_save((p)=>p.copyWith(content:v))),
             SwitchListTile(title:const Text('备忘录'),subtitle:const Text('B05 笔记及有限标题、标签拼音候选'),
                 value:prefs.memos,onChanged:_busy?null:(v)=>_save((p)=>p.copyWith(memos:v))),
-            SwitchListTile(title:const Text('待办事项'),subtitle:const Text('功能仓库接入后启用搜索；当前不显示虚构记录'),
+            SwitchListTile(title:const Text('待办事项'),subtitle:const Text('按需检索本机待办标题；拼音只匹配有限候选'),
                 value:prefs.todos,onChanged:_busy?null:(v)=>_save((p)=>p.copyWith(todos:v))),
             ListTile(title:const Text('权限与系统交互'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>const SystemPermissionsPage()))),
           ])),

@@ -35,6 +35,11 @@ internal class NativeTodoSearchTest {
 
         // An exact UUID is always required to navigate to a selected task.
         assertEquals(id, TodoStore.validId(found.id))
+        val phonetic = NativeTodoSuggestions.search(context, "fuxijihua$token",
+            cancellation = null,
+            reading = { title -> if (title == task) "fu xi ji hua $token" else null })
+        assertTrue(phonetic.hits.any { it.id == id && it.matchType == "拼音全拼" })
+        assertEquals("ready", phonetic.status)
         assertTrue(SearchScopes().allows("todo"))
         assertFalse(SearchScopes(todos = false).allows("todo"))
     }
