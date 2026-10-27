@@ -27,9 +27,11 @@ class DocumentsWorkspaceClient {
   Future<Map<String, Object?>> stageNoteMigration({
     required String itemId, required int revision,
     required String title, required String body, String? expectedBodyHash,
+    Map<String, Object?>? metadata,
   }) => call('stageNoteMigration', {
     'itemId': itemId, 'revision': revision, 'title': title, 'body': body,
     if (expectedBodyHash != null) 'expectedBodyHash': expectedBodyHash,
+    if (metadata != null) 'metadata': metadata,
   });
 
   /// Rechecks a previously staged file; never promotes it to primary storage.
