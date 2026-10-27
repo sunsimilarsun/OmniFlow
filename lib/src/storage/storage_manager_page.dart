@@ -200,6 +200,7 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
     final audit = module.audit;
     final staleGrant = !status.accessible;
     final stage = module.visibleStage;
+    final countPrefix = staleGrant ? '上次回执（当前不可复核）· ' : '';
     final phase = staleGrant && stage != StorageMigrationStage.unchecked
         ? '当前无法复核（上次回执：' + _stageLabel(stage) + '）'
         : _stageLabel(stage);
@@ -222,7 +223,7 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
                 key: Key('module-stage-' + module.module)),
             _detail('旧侧权威回执：' + _authorityLabel(module.legacyAuthority) +
                 ' · 文件侧：' + _authorityLabel(module.fileAuthority)),
-            _detail('来源：' + _count(audit?.sourceRecordCount) +
+            _detail(countPrefix + '来源：' + _count(audit?.sourceRecordCount) +
                 ' · 可迁移：' + _count(audit?.eligibleCount) +
                 ' · 已暂存：' + _count(audit?.stagedCount)),
             _detail('已核验：' + _count(audit?.verifiedCount) +
@@ -281,7 +282,7 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
               title: Text(_actionLabel(action)),
               subtitle: Text(policy.explanation),
               trailing: OutlinedButton(
-                onPressed: policy.canExecute ? () {} : null,
+                onPressed: null,
                 child: const Text('未接线'),
               ),
             );

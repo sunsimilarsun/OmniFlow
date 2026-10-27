@@ -103,8 +103,8 @@ void main() {
         ),
       )),
     ));
-    await tester.scrollUntilVisible(find.text('恢复备份'), 220);
     expect(find.textContaining('损坏或预检拒绝'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('恢复备份'), 220);
     final tile = find.ancestor(
         of: find.text('恢复备份'), matching: find.byType(ListTile));
     final button = tester.widget<OutlinedButton>(
