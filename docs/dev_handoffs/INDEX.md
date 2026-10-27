@@ -1,0 +1,31 @@
+# OmniFlow R2 模块交接与集成索引
+
+更新：2026-10-27 13:12（UTC+08:00）
+维护者边界：只有 R2 集成总控修改本 INDEX；各功能模块只修改自己的交接文件。
+
+## 当前事实基线
+
+- main: 76fd7bce232cd368e1d223a244f20cdaa72783ac（在 PR #71 的 0503cb19 合并后新增本地构建修复）。
+- main 中已包含此前 R1 功能链的有效源代码；旧功能 PR 是历史来源，不应重新批量合并。
+- docs/LOCAL_BUILD_20261027.md 记录 Windows 本地 Debug APK 构建成功与定向测试，但全量 Python、Flutter、Room migration、真机与同签名升级仍未通过验收。
+- 已核查截至本轮开始没有开放 PR；其他任务启动新 R2 PR 时须重新核查，以下仅表示已知状态。
+
+| 模块 | 已集成的历史来源 | 已有源码/入口 | 自动测试/构建状态 | R2 待验收及潜在接线冲突 |
+| --- | --- | --- | --- | --- |
+| 00 总控/Android Host | #71；main 76fd7bc | 共有启动与 Host patcher 已在 main；独立 Draft PR #73 | Windows Debug APK 构建有历史记录，完整验收未过；PR #73 CI 状态需核对 | Room 1→2、双平台 bootstrap、总入口、CI 工件 |
+| B05 内容库/采集/FTS | #60、#61、#63、#66、#70，经 #71 进入 main | 有 Room/分享/检索及 Reader 采集候选源码 | Python 部分守卫已运行；Room 迁移与 Android 真机未验证 | BrowserActivity、Room schema、ContentBridge、中文 FTS/回到段落 |
+| B06 信息中心/Home | #65，经 #71 进入 main | 有 Source/Metric/Home 快照候选源码 | 真机和真实 API 尚未验收 | MainActivity、HomeSnapshotStore、Flutter 导航 |
+| B07 AI API/来源追溯 | #69，经 #71 进入 main | 有聊天与来源引用候选源码 | 曾有定向 Flutter 测试；完整套件仍失败 | 与 B05 ContentLibrary / Flutter 根入口配合、隐私外发 |
+| B08 浏览器用户脚本 | #62，经 #71 进入 main | 有导入、站点匹配、注入候选源码 | 旧本地记录 6 个 Python 定向测试通过；未真机 | BrowserActivity 与 B05 采集共存、document-start |
+| B09 系统动作 | #67，经 #71 进入 main | 有 ActionBridge/Action Hub 候选源码 | 旧本地记录 4 个 Host 与部分 Flutter 定向测试通过；未真机 | MainActivity、PROCESS_TEXT、目标确认、安全边界 |
+| MEDIA-A2 后台音频 | #68，经 #71 进入 main | 有 MediaSessionService/mini 候选源码 | 旧本地记录 21 个 Python 定向测试通过；未真机 | Media3/通知/Flutter mini 与 Home/Action 入口 |
+
+## 跨模块集成门槛
+
+1. 在包含最新依赖的树上运行 Python 全套、Flutter analyze/test、Kotlin/JVM、Room Robolectric、Bash 与 PowerShell Host bootstrap、Debug APK；如失败记录首个错误与实际日志。
+2. 检查 BrowserActivity B05+B08、MainActivity B06+B09+Media、Flutter 根导航/mini、Manifest patcher 的重复运行和双平台一致性。
+3. 真机进行内容持久化/中文 FTS、脚本隔离、动作确认、API 快照、后台音频与同签名覆盖安装；不删库、不清用户数据。
+4. 对新功能 PR 按依赖串行审查、合入前核对冲突。未经新的明确授权不得直接合并 main。
+
+当前 R2 总控 Draft PR：[ #73 ](https://github.com/sunsimilarsun/OmniFlow/pull/73)。
+交接详情：[00_integration.md](00_integration.md)。
