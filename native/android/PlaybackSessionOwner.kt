@@ -123,7 +123,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
                     .setUri(item.url)
                     .setMediaMetadata(
                         MediaMetadata.Builder()
-                            .setTitle(item.title.ifBlank { "OmniFlow 媒体" }.take(160))
+                            .setTitle(item.displayTitle())
                             .setArtist(item.originLabel().take(160))
                             .build(),
                     )
