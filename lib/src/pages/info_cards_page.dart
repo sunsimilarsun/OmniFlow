@@ -5,6 +5,9 @@ import '../info_sources/info_sources_page.dart';
 import '../services/android_router.dart';
 import '../services/feed_reader_repository.dart';
 import '../services/info_cards_repository.dart';
+import '../content/content_client.dart';
+import '../content/content_editor_page.dart';
+import '../content/content_library_page.dart';
 
 /// Optional workspace. Nothing here is initialized by the native Router.
 class InfoCardsPage extends StatefulWidget {
@@ -833,6 +836,48 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     );
   }
 
+  Future<void> _saveRssLink(InfoCardConfig card, HotItem item) async {
+    final url = item.url;
+    if (url == null || url.isEmpty) {
+      _message('这条 RSS 记录没有可保存的来源链接');
+      return;
+    }
+    // The existing feed snapshot has only title/URL/published, not an
+    // article body or reliable GUID. Never claim a full-content capture.
+    // The feed endpoint is part of the source identity to avoid collisions.
+    final sourceKey = '${card.endpoint}|$url';
+    if (sourceKey.length > 16000) {
+      _message('订阅源标识过长，无法保存此链接');
+      return;
+    }
+    final client = ContentClient();
+    try {
+      final result = await Navigator.of(context).push<ContentMutation>(
+        MaterialPageRoute(builder: (_) => ContentEditorPage(
+          client: client,
+          captureKind: 'rss',
+          suggestedTitle: item.title,
+          suggestedUrl: url,
+          sourceLabel: card.title,
+          source: {'owner': 'rss', 'sourceKey': sourceKey},
+        )),
+      );
+      if (!mounted || result == null) return;
+      if (result.sourceDuplicate) {
+        _message('文章已存在；不会覆盖原有正文或修改 RSS 已读状态');
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => ContentDetailPage(
+            client: client, itemId: result.itemId,
+          )),
+        );
+      } else {
+        _message('RSS 链接已写入内容库');
+      }
+    } finally {
+      client.dispose();
+    }
+  }
+
   Widget _hotlistBody(InfoCardConfig card, InfoCardSnapshot? snapshot) {
     final items = snapshot?.items ?? const <HotItem>[];
     final isFeed = card.kind == InfoCardKind.feed;
@@ -887,14 +932,22 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
               : Text(visible[i].published!, maxLines: 1,
                   overflow: TextOverflow.ellipsis),
           trailing: isFeed
-              ? IconButton(
-                  tooltip: read.contains(feedReadKey(visible[i]))
-                      ? '标记未读' : '标记已读',
-                  icon: Icon(read.contains(feedReadKey(visible[i]))
-                      ? Icons.mark_email_unread_outlined : Icons.done),
-                  onPressed: () => _setRead(card, visible[i],
-                      !read.contains(feedReadKey(visible[i]))),
-                )
+              ? Row(mainAxisSize: MainAxisSize.min, children: [
+                  IconButton(
+                    tooltip: '保存到内容库',
+                    icon: const Icon(Icons.bookmark_add_outlined),
+                    onPressed: visible[i].url == null ? null :
+                        () => _saveRssLink(card, visible[i]),
+                  ),
+                  IconButton(
+                    tooltip: read.contains(feedReadKey(visible[i]))
+                        ? '标记未读' : '标记已读',
+                    icon: Icon(read.contains(feedReadKey(visible[i]))
+                        ? Icons.mark_email_unread_outlined : Icons.done),
+                    onPressed: () => _setRead(card, visible[i],
+                        !read.contains(feedReadKey(visible[i]))),
+                  ),
+                ])
               : visible[i].url == null
                   ? null : const Icon(Icons.open_in_new, size: 16),
           onLongPress: isFeed && visible[i].url != null
