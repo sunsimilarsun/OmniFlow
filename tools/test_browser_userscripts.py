@@ -25,7 +25,7 @@ class UserScriptHostChecks(unittest.TestCase):
             self.assertNotIn("BrowserUserScriptStore", self.text(name))
             self.assertNotIn("BrowserUserScriptInjection", self.text(name))
 
-    def test_no_native_js_privileges_or_remote_installer(self):
+    def test_no_native_js_privileges_and_remote_installer_is_bounded(self):
         for source in ("BrowserActivity.kt", "BrowserContentScripts.kt",
                        "BrowserSitePreferences.kt"):
             data = self.text(source)
@@ -37,6 +37,18 @@ class UserScriptHostChecks(unittest.TestCase):
         self.assertIn("return 'skip';", rules)
         self.assertIn("window !== window.top", rules)
         self.assertIn("window.location.href", rules)
+        for token in ("BrowserUserScriptRemotePolicy", "MAX_REDIRECTS = 3",
+                      'scheme.equals("https"', 'endsWith(".user.js")',
+                      "acceptsContentType"):
+            self.assertIn(token, rules)
+
+        browser = self.text("BrowserActivity.kt")
+        for token in ("request.isForMainFrame", "request.hasGesture()",
+                      'request.method.equals("GET"', "requestRemoteUserScriptInstall",
+                      "instanceFollowRedirects = false", 'setRequestProperty("Cookie", "")',
+                      "Accept-Encoding", "userScriptFetchTask?.cancel(true)"):
+            self.assertIn(token, browser)
+        self.assertNotIn("CookieManager.getInstance().getCookie", browser)
 
     def test_persistence_is_bounded_atomic_and_failure_safe(self):
         store = self.text("BrowserSitePreferences.kt")
@@ -72,10 +84,13 @@ class UserScriptHostChecks(unittest.TestCase):
         cases = self.text("test/BrowserAbpRulesTest.kt")
         self.assertIn("class BrowserUserScriptsTest", cases)
         for name in ("metadataImportIsExplicitAndBounded",
+                     "unsupportedCapabilitiesAreVisibleAndCannotExecute",
                      "exactHostPathAndExcludeOverrideMatch",
                      "wildcardSubdomainsDoNotCrossSuffix",
                      "invalidOrOverbroadMetadataIsRejected",
                      "onlyExactOriginsRegisterAtDocumentStart",
+                     "remoteInstallPolicyRequiresExplicitHttpsUserScript",
+                     "remoteResponsePolicyRejectsHtmlAndNonUtf8",
                      "nonHttpContextsAndInvalidUrlCannotExecute"):
             self.assertIn(name, cases)
 
