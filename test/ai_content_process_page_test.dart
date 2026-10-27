@@ -171,10 +171,14 @@ void main() {
     expect(find.textContaining('cdefg'), findsOneWidget);
     expect(find.textContaining('请基于引用材料生成准确'), findsOneWidget);
     expect(find.textContaining('https://api.example.com'), findsOneWidget);
+    final outboundPreview = tester.widget<SelectableText>(find.descendant(
+      of: find.byType(AlertDialog), matching: find.byType(SelectableText),
+    )).data;
 
     await tester.tap(find.byKey(const Key('ai-trace-confirm-send')));
     await tester.pumpAndSettle();
     expect(api.calls, hasLength(1));
+    expect(api.calls.single.last.content, outboundPreview);
     expect(api.calls.single.last.content, contains('cdefg'));
     expect(find.text('可追溯摘要结果'), findsOneWidget);
     final run = traceStore.values.values.single;
@@ -386,4 +390,60 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     controller.dispose();
   });
+  testWidgets('unsaved output can be reopened and saved from its history reference',
+      (tester) async {
+    final store = _MemoryTraceStore();
+    final run = AiTraceRun(
+      runId: 'trace-reopen-test-1234567',
+      sourceItemId: '88888888-8888-8888-8888-888888888888',
+      sourceRevision: 1,
+      sourceBodyHash: 'unchanged',
+      sourceTitle: '原始笔记',
+      sourceKind: 'note',
+      snapshotText: '原文',
+      rangeStart: 0, rangeEnd: 2,
+      providerOrigin: 'https://api.example.com',
+      model: 'model-x',
+      templateId: 'summary', templateVersion: 'b07-p1-v1',
+      createdAt: DateTime.utc(2026, 10, 27),
+      status: AiTraceRunStatus.interrupted,
+      output: '断流前的部分结果',
+    );
+    await store.save(run);
+    Map? submitted;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'get') {
+        return envelope(call, {
+          'itemId': run.sourceItemId, 'revision': 1,
+          'kind': 'note', 'title': '原始笔记', 'body': '原文',
+          'bodyHash': 'unchanged',
+          'bodyState': 'user_authored', 'bodyCoverage': 'full',
+          'tags': <String>[],
+        });
+      }
+      if (call.method == 'create') {
+        submitted = (call.arguments as Map)['content'] as Map;
+        return envelope(call, {
+          'itemId': '99999999-9999-9999-9999-999999999999',
+          'revision': 1, 'created': true,
+        });
+      }
+      fail('Unexpected bridge method ${call.method}');
+    });
+    await tester.pumpWidget(MaterialApp(home: AiTraceSnapshotPage(
+      runId: run.runId,
+      contentClient: ContentClient(channel: channel),
+      runStore: store,
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('断流前的部分结果'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('ai-trace-restore-artifact')));
+    await tester.pumpAndSettle();
+    expect(submitted?['body'], '断流前的部分结果');
+    expect((submitted?['tags'] as List).contains('ai-incomplete'), isTrue);
+    expect((await store.read(run.runId))?.artifactItemId,
+      '99999999-9999-9999-9999-999999999999');
+    await tester.pumpWidget(const SizedBox());
+  });
+
 }
