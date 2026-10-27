@@ -483,20 +483,29 @@ internal class DocumentsWorkspace(private val context: Context) {
         val id = ContentContract.uuid(itemId)
         val scope = access(false)
         val directory = children(scope.tree, scope.notes.id)
+        val head = candidateHead(scope, id, directory)
         val revisions = directory.mapNotNull { file ->
             val parsed = OpenNoteMigrationPolicy.parseName(file.name)
             if (parsed?.id == id) parsed to file else null
         }
-        if (revisions.isEmpty()) return mapOf("state" to "not_found", "itemId" to id)
-        val highest = revisions.maxOf { it.first.revision }
-        val latest = revisions.filter { it.first.revision == highest }
+        if (revisions.isEmpty()) {
+            if (head != null) throw DocumentsFailure("COMMIT_CANDIDATE_MISSING")
+            return mapOf("state" to "not_found", "itemId" to id)
+        }
+        val highest = head?.entry?.sourceRevision ?: revisions.maxOf { it.first.revision }
+        val latest = if (head != null) {
+            revisions.filter { it.first.revision == highest &&
+                it.second.name == head.entry.candidateName }
+                .also { if (it.size != 1) throw DocumentsFailure("COMMIT_CANDIDATE_MISSING") }
+        } else revisions.filter { it.first.revision == highest }
         var snapshot: OpenNotePortableReader.Snapshot? = null
         var acceptedName: String? = null
         var acceptedSha256: String? = null
         for ((name, file) in latest) {
             val raw = read(scope.tree, file.id, maxPortableBytes)
             val digest = sha(raw)
-            if (!digest.startsWith(name.digestPrefix)) {
+            if (!digest.startsWith(name.digestPrefix) ||
+                (head != null && digest != head.entry.candidateSha256)) {
                 throw DocumentsFailure("PORTABLE_FILE_CHANGED")
             }
             val text = try {
@@ -547,6 +556,9 @@ internal class DocumentsWorkspace(private val context: Context) {
             "body" to note.body, "bodyFormat" to note.bodyFormat,
             "bodyHash" to note.bodyHash, "name" to candidateName,
             "metadata" to note.metadata, "attested" to attested,
+            "candidateHead" to (head != null),
+            "candidateGeneration" to head?.entry?.generation,
+            "candidateCommitSha256" to head?.sha256,
             "authority" to "none"
         )
     }
