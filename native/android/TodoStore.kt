@@ -163,7 +163,12 @@ internal class TodoStore private constructor(context: Context) :
         when (filter) {
             "pending" -> terms += "t.completed_at IS NULL"
             "today" -> { terms += "t.completed_at IS NULL AND t.due_date=?"; args += today }
-            "overdue" -> { terms += "t.completed_at IS NULL AND t.due_date<?"; args += today }
+            "overdue" -> {
+                terms += "t.completed_at IS NULL AND (t.due_date<? OR " +
+                    "(t.due_date=? AND t.due_time IS NOT NULL AND t.due_time<?))"
+                args += today; args += today
+                args += SimpleDateFormat("HH:mm", Locale.ROOT).format(System.currentTimeMillis())
+            }
             "completed" -> terms += "t.completed_at IS NOT NULL"
             "important" -> terms += "t.priority>=3 AND t.completed_at IS NULL"
             "all" -> Unit
