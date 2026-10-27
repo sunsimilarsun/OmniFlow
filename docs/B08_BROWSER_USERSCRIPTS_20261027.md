@@ -68,3 +68,16 @@
 兼容旧数据：没有提高 SharedPreferences schema 版本。旧记录继续读取；若其源码包含本轮判定为不兼容的能力，则停止后续注入并在本页状态中标注，不把整个旧存储判为损坏，也不清空用户脚本。
 
 本切片**尚未**实现：用户主动打开 HTTPS `.user.js` 安装链接、复制/导出、最近有效版本回退、SPA History API 重新匹配、iframe 执行、GM_addStyle/GM_info、脚本私有存储、受控远端更新。document-start 的设备支持边界与原 Draft 相同，仍须实机验证。
+
+
+### R1.1 · HTTPS `.user.js` 主动安装
+
+- 只拦截顶层页面、GET、带用户手势的 HTTPS `.user.js` 导航；普通 `.js` 子资源、iframe、无手势自动跳转不会触发安装。
+- 地址栏手工输入 HTTPS `.user.js` 也进入同一安装流程，不先让 WebView 渲染脚本源码。
+- 第一次确认只授权“获取并检查”；下载完成后仍进入 R1 安装预览，第二次确认才保存并启用。
+- 独立 HTTPS GET 不读取或转发 WebView Cookie / Authorization；关闭自动重定向，最多手工跟随 3 次 HTTPS 重定向，拒绝 userinfo、非 443 显式端口和 fragment。
+- 远程脚本限制 64 KiB；只接受明确的 JavaScript/text MIME 与 UTF-8（或未声明 charset），请求 `Accept-Encoding: identity`，不接受 HTML、GBK 或其他传输编码。
+- 新远程请求会取消上一条仍在进行的脚本下载；Activity 销毁时取消任务并关闭专用 worker。
+- 安装预览显式提示当前 WebView 的 document-start 能力；不支持时用户确认代表接受降级到页面完成阶段。当前 S1 仍只执行顶层页面，未声明 `@noframes` 时会显示有限兼容提示。
+
+CI 已新增 `test_browser_userscripts.py` 的独立步骤；若 GitHub Actions 在任何 step 创建前失败，仍按执行环境阻塞记录，不能把它算作测试通过或源码测试失败。
