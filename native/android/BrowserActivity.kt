@@ -113,6 +113,7 @@ class BrowserActivity : Activity() {
     private lateinit var userScripts: BrowserUserScriptStore
     private var userScriptManagerDialog: AlertDialog? = null
     private var userScriptFetchWorker: ExecutorService? = null
+    private var userScriptFetchTask: java.util.concurrent.Future<*>? = null
     private var userScriptFetchGeneration = 0L
     private lateinit var subscriptions: BrowserSubscriptionManager
     private var filterGeneration: Long = 0L
@@ -230,6 +231,8 @@ class BrowserActivity : Activity() {
         userScriptManagerDialog?.dismiss()
         userScriptManagerDialog = null
         userScriptFetchGeneration++
+        userScriptFetchTask?.cancel(true)
+        userScriptFetchTask = null
         userScriptFetchWorker?.shutdownNow()
         userScriptFetchWorker = null
         for (tab in tabs) {
@@ -1600,7 +1603,7 @@ class BrowserActivity : Activity() {
             .setMessage(
                 "将从 " + host.take(120) + " 获取并检查此 .user.js。\n\n" +
                     installUrl.take(1200) +
-                    "\n\n不会携带 WebView Cookie 或 Authorization；最多允许 " +
+                    "\n\n不会读取或转发 WebView Cookie / Authorization；最多允许 " +
                     BrowserUserScriptRemotePolicy.MAX_REDIRECTS + " 次 HTTPS 重定向。获取后仍需再次确认安装。"
             )
             .setNegativeButton("取消", null)
@@ -1609,14 +1612,16 @@ class BrowserActivity : Activity() {
     }
 
     private fun fetchRemoteUserScript(initialUrl: String) {
+        userScriptFetchTask?.cancel(true)
         val generation = ++userScriptFetchGeneration
         showMessage("正在获取用户脚本…")
-        userScriptNetworkWorker().execute {
+        userScriptFetchTask = userScriptNetworkWorker().submit {
             val outcome = runCatching { downloadRemoteUserScript(initialUrl) }
             runOnUiThread {
                 if (isFinishing || isDestroyed || generation != userScriptFetchGeneration) {
                     return@runOnUiThread
                 }
+                userScriptFetchTask = null
                 outcome.onSuccess { downloaded ->
                     val imported = BrowserUserScriptRules.importSource(downloaded.source)
                     val sourceLabel = buildString {
@@ -1628,7 +1633,9 @@ class BrowserActivity : Activity() {
                     }
                     showUserScriptInstallPreview(imported, sourceLabel)
                 }.onFailure { error ->
-                    showMessage("脚本获取失败：" + (error.message ?: "网络或格式不受支持").take(180))
+                    if (error !is InterruptedException) {
+                        showMessage("脚本获取失败：" + (error.message ?: "网络或格式不受支持").take(180))
+                    }
                 }
             }
         }
