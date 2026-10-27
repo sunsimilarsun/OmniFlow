@@ -8,6 +8,7 @@ import '../services/info_cards_repository.dart';
 import '../content/content_client.dart';
 import '../content/content_editor_page.dart';
 import '../content/content_library_page.dart';
+import '../content/content_capture_identity.dart';
 
 /// Optional workspace. Nothing here is initialized by the native Router.
 class InfoCardsPage extends StatefulWidget {
@@ -845,9 +846,11 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
     // The existing feed snapshot has only title/URL/published, not an
     // article body or reliable GUID. Never claim a full-content capture.
     // The feed endpoint is part of the source identity to avoid collisions.
-    final sourceKey = '${card.endpoint}|$url';
-    if (sourceKey.length > 16000) {
-      _message('订阅源标识过长，无法保存此链接');
+    late final String sourceKey;
+    try {
+      sourceKey = rssSourceKey(card.endpoint, url);
+    } on FormatException {
+      _message('订阅源身份或文章链接无效，无法保存');
       return;
     }
     final client = ContentClient();
