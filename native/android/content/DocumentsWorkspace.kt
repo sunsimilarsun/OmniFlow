@@ -464,6 +464,62 @@ internal class DocumentsWorkspace(private val context: Context) {
             "untrackedNames" to untracked.take(32).map { it.name })
     }
 
+    /**
+     * File-only recovery preview for a portable note.v2. This does not consult
+     * Room, local migration mappings or file write receipts, so it can be used
+     * to reconstruct a record even if the private index is lost. It NEVER
+     * marks an external candidate as authoritative.
+     *
+     * A name embeds only the first 12 SHA-256 hex digits; this is an integrity
+     * hint, not a signature or an authorization to execute referenced actions.
+     */
+    @Synchronized fun previewPortableNote(itemId: String): Map<String, Any?> {
+        val id = ContentContract.uuid(itemId)
+        val scope = access(false)
+        val revisions = children(scope.tree, scope.notes.id).mapNotNull { file ->
+            val parsed = OpenNoteMigrationPolicy.parseName(file.name)
+            if (parsed?.id == id) parsed to file else null
+        }
+        if (revisions.isEmpty()) return mapOf("state" to "not_found", "itemId" to id)
+        val highest = revisions.maxOf { it.first.revision }
+        val latest = revisions.filter { it.first.revision == highest }
+        var snapshot: OpenNotePortableReader.Snapshot? = null
+        var acceptedName: String? = null
+        for ((name, file) in latest) {
+            val raw = read(scope.tree, file.id, maxPortableBytes)
+            val digest = sha(raw)
+            if (!digest.startsWith(name.digestPrefix)) {
+                throw DocumentsFailure("PORTABLE_FILE_CHANGED")
+            }
+            val text = try {
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(raw)).toString()
+            } catch (_: Exception) { throw DocumentsFailure("INVALID_UTF8") }
+            // An old v1 snapshot contains incomplete metadata. It must never
+            // win over a complete v2 at the same source revision.
+            if (text.startsWith("---\\nomni_schema: note.v1\\n")) continue
+            val parsed = try { OpenNotePortableReader.parse(text) }
+                catch (_: Exception) { throw DocumentsFailure("INVALID_PORTABLE_NOTE") }
+            if (parsed.id != id || parsed.revision != name.revision) {
+                throw DocumentsFailure("PORTABLE_IDENTITY_CONFLICT")
+            }
+            if (snapshot != null) throw DocumentsFailure("PORTABLE_REVISION_CONFLICT")
+            snapshot = parsed
+            acceptedName = file.name
+        }
+        val note = snapshot ?: throw DocumentsFailure("PORTABLE_SCHEMA_INCOMPLETE")
+        return mapOf(
+            "state" to "file_preview_unverified", "itemId" to id,
+            "revision" to note.revision, "title" to note.title,
+            "body" to note.body, "bodyFormat" to note.bodyFormat,
+            "bodyHash" to note.bodyHash, "name" to (acceptedName ?: ""),
+            "metadata" to note.metadata,
+            "authority" to "none"
+        )
+    }
+
     /** Non-destructive alternative to a collision or a format change. */
     @Synchronized fun publishCopy(
         itemId: String, format: String, body: String
