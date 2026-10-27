@@ -173,7 +173,7 @@ internal interface ContentDao {
     ): Int
 
     @Query("""
-        SELECT c.local_id AS localId, c.item_id AS itemId, c.kind, c.title, c.body,
+        SELECT c.local_id AS localId, c.item_id AS itemId, c.kind, c.title,
                c.body_hash AS bodyHash, c.source_label AS sourceLabel,
                c.body_state AS bodyState, c.body_coverage AS bodyCoverage,
                c.revision, c.updated_at AS updatedAt, c.read_at AS readAt, c.favorite
