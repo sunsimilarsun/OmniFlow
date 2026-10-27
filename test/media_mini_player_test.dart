@@ -34,6 +34,7 @@ MediaSessionSnapshot _snapshot({
       sessionId: 'session-1',
       generation: generation,
       mediaRef: 'ref-1',
+      isAudio: true,
       title: '测试音频',
       positionMs: 15_000,
       durationMs: 60_000,
@@ -95,6 +96,38 @@ void main() {
     await tester.pump();
     expect(find.text('测试音频'), findsNothing);
     expect(find.byIcon(Icons.play_arrow), findsNothing);
+  });
+
+  testWidgets('video-only sessions do not show an audio mini player', (tester) async {
+    final gateway = _FakeMediaSessionGateway()
+      ..snapshot = MediaSessionSnapshot(
+        sessionId: 'video-session',
+        generation: 1,
+        mediaRef: 'video-ref',
+        isAudio: false,
+        title: '测试视频',
+        positionMs: 3000,
+        durationMs: 10000,
+        seekable: true,
+        playing: true,
+        wantsPlay: true,
+        buffering: false,
+        speed: 1,
+        message: '',
+        error: '',
+        queuePosition: -1,
+        queueCount: 0,
+        canPrevious: false,
+        canNext: false,
+        repeatMode: 'ORDER',
+      );
+    await tester.pumpWidget(MaterialApp(home: MediaMiniPlayer(
+      gateway: gateway,
+      pollInterval: const Duration(hours: 1),
+    )));
+    await tester.pump();
+    expect(find.text('测试视频'), findsNothing);
+    expect(find.byIcon(Icons.pause), findsNothing);
   });
 
   testWidgets('mini player uses real snapshot and routes controls', (tester) async {
