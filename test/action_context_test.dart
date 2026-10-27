@@ -61,7 +61,7 @@ void main() {
     }), throwsFormatException);
     expect(() => ActionContext.fromNative({
       'schemaVersion': 1,
-      'selectedText': 'x' * 60001,
+      'selectedText': List<String>.filled(60001, 'x').join(),
     }), throwsFormatException);
   });
 
