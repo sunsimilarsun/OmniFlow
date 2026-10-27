@@ -33,6 +33,11 @@ import android.widget.ScrollView
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import android.widget.TextView
+import android.widget.Toast
+import dev.omniflow.omniflow.content.ContentDatabase
+import dev.omniflow.omniflow.content.ContentRejected
+import dev.omniflow.omniflow.content.ContentRepository
+import java.util.UUID
 
 /**
  * The only LAUNCHER entry point. This Activity does not inherit FlutterActivity,
@@ -183,19 +188,81 @@ class RouterEntryActivity : Activity() {
 
     private fun receiveIntent(incoming: Intent?) {
         if (incoming == null) return
+        if (incoming.action == Intent.ACTION_SEND) {
+            if (incoming.type != "text/plain") {
+                showError("仅支持用户主动分享的纯文字或 HTTP/HTTPS 链接。")
+                return
+            }
+            val shared = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            if (shared.isBlank()) {
+                showError("分享内容为空，没有创建内容记录。")
+                return
+            }
+            showSharedContentPreview(shared)
+            return
+        }
         val value = when (incoming.action) {
             Intent.ACTION_VIEW -> incoming.dataString
-            Intent.ACTION_SEND -> incoming.getStringExtra(Intent.EXTRA_TEXT)
             Intent.ACTION_PROCESS_TEXT -> incoming.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
             else -> null
         }
         if (!value.isNullOrBlank()) {
             query.setText(value)
             query.setSelection(value.length)
-            // Links explicitly delegated by Android are routed after rules are loaded.
-            // Shares / selected text require a user action.
             launchRequested = if (incoming.action == Intent.ACTION_VIEW) value else null
         }
+    }
+
+    private fun showSharedContentPreview(shared: String) {
+        val uri = runCatching { Uri.parse(shared) }.getOrNull()
+        val isWeb = uri?.scheme?.lowercase() in setOf("http", "https") &&
+            !uri?.host.isNullOrBlank() && shared.none { it == '\n' || it == '\r' }
+        val title = if (isWeb) {
+            uri?.host?.take(300) ?: "分享链接"
+        } else {
+            shared.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(300)
+                ?.takeIf { it.isNotEmpty() } ?: "外部分享"
+        }
+        val preview = shared.take(4000) + if (shared.length > 4000) "\n\n……（预览已截断，保存时仍校验完整文字）" else ""
+        AlertDialog.Builder(this)
+            .setTitle("保存到内容库")
+            .setMessage(if (isWeb) "标题：$title\n链接：$preview" else "标题：$title\n\n$preview")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存") { _, _ ->
+                val payload = mapOf<String, Any?>(
+                    "content" to if (isWeb) mapOf(
+                        "kind" to "web", "title" to title, "body" to "",
+                        "bodyState" to "link_only", "bodyCoverage" to "none",
+                        "originUrl" to shared, "sourceLabel" to "外部分享",
+                        "tags" to emptyList<String>()
+                    ) else mapOf(
+                        "kind" to "note", "title" to title, "body" to shared,
+                        "bodyState" to "user_authored", "bodyCoverage" to "full",
+                        "sourceLabel" to "外部分享", "tags" to emptyList<String>()
+                    ),
+                    *if (isWeb) arrayOf(
+                        "source" to mapOf("owner" to "share", "sourceKey" to shared)
+                    ) else emptyArray()
+                )
+                Thread({
+                    val outcome = runCatching {
+                        ContentRepository(ContentDatabase.instance(applicationContext))
+                            .execute("create", payload, "share-" + UUID.randomUUID().toString())
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        outcome.onSuccess {
+                            Toast.makeText(this, if (it["sourceDuplicate"] == true)
+                                "该链接已在内容库中" else "已保存到内容库", Toast.LENGTH_SHORT).show()
+                            finish()
+                        }.onFailure { error ->
+                            val code = (error as? ContentRejected)?.code ?: "DATABASE_UNAVAILABLE"
+                            showError("保存失败（$code），未确认创建内容记录。")
+                        }
+                    }
+                }, "omniflow-share-save").start()
+            }
+            .show()
     }
 
     private fun reloadRules() {
