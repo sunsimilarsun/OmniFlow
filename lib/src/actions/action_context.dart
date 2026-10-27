@@ -8,6 +8,9 @@ class ActionContext {
     this.url,
     this.contentRef,
     this.sourceScope,
+    this.sourceId,
+    this.sourceRevision,
+    this.navigationGeneration,
     this.readOnly = true,
   });
 
@@ -15,6 +18,12 @@ class ActionContext {
   final String? url;
   final String? contentRef;
   final String? sourceScope;
+  /// Stable source identity, not a URI used as execution authority.
+  final String? sourceId;
+  /// Local record revision for content snapshots (not an action approval).
+  final int? sourceRevision;
+  /// Page/load generation used to reject stale selections at capture time.
+  final int? navigationGeneration;
   final bool readOnly;
 
   String get primaryText => (selectedText?.trim().isNotEmpty ?? false)
@@ -39,6 +48,22 @@ class ActionContext {
     final url = checked('url', 8000);
     final contentRef = checked('contentRef', 256);
     final sourceScope = checked('sourceScope', 120);
+    final sourceId = checked('sourceId', 256);
+    int? generation(String key, {bool positive = false}) {
+      final raw = value[key];
+      if (raw == null) return null;
+      if (raw is! int || raw < (positive ? 1 : 0) || raw > 0x7fffffff) {
+        throw FormatException('Invalid action context field: ' + key);
+      }
+      return raw;
+    }
+    final sourceRevision = generation('sourceRevision', positive: true);
+    final navigationGeneration = generation('navigationGeneration');
+    if ((sourceScope == 'browser_selection' ||
+         sourceScope == 'content_library') &&
+        (sourceId == null || navigationGeneration == null)) {
+      throw const FormatException('Missing explicit context source identity');
+    }
     final readOnly = value['readOnly'];
     if (readOnly != null && readOnly is! bool) {
       throw const FormatException('Invalid action context readOnly flag');
@@ -51,6 +76,9 @@ class ActionContext {
       url: url,
       contentRef: contentRef,
       sourceScope: sourceScope,
+      sourceId: sourceId,
+      sourceRevision: sourceRevision,
+      navigationGeneration: navigationGeneration,
       readOnly: readOnly as bool? ?? true,
     );
   }
@@ -139,7 +167,8 @@ class DeterministicContextActions {
         draft: ActionDraft(ActionIds.copy, {'text': text}),
       ));
     }
-    if (text.isNotEmpty && text.length <= 60000) {
+    if (context.sourceScope != 'content_library' &&
+        text.isNotEmpty && text.length <= 60000) {
       result.add(ContextActionSuggestion(
         id: 'save',
         label: '保存到内容库',
@@ -147,12 +176,17 @@ class DeterministicContextActions {
         draft: ActionDraft(ActionIds.save, {'text': text}),
       ));
     }
-    result.add(const ContextActionSuggestion(
-      id: 'ai',
-      label: 'AI 生成草稿',
-      detail: '仅在你再次确认后发送本次选区给已配置模型服务',
-      ai: true,
-    ));
+    // Saved content already lives in B05. Do not offer a second save or
+    // treat referenced material as an AI instruction. Its separate B07 page
+    // provides explicit content processing with its own consent.
+    if (context.sourceScope != 'content_library') {
+      result.add(const ContextActionSuggestion(
+        id: 'ai',
+        label: 'AI 生成草稿',
+        detail: '仅在你再次确认后发送本次选区给已配置模型服务',
+        ai: true,
+      ));
+    }
     return result.take(5).toList(growable: false);
   }
 
