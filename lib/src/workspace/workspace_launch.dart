@@ -4,6 +4,7 @@ enum WorkspaceDestination {
   settings('settings', '/settings'),
   searchConfig('search_config', '/search-config'),
   infoHub('info_hub', '/info'),
+  todos('todos', '/todos'),
   actionHub('action_hub', '/actions'),
   retiredMail('mail', '/mail'),
   unsupported('unsupported', '/unsupported');
@@ -16,6 +17,7 @@ enum WorkspaceDestination {
         null || '' || 'settings' => settings,
         'search_config' => searchConfig,
         'info_hub' => infoHub,
+        'todos' => todos,
         'action_hub' => actionHub,
         'mail' => retiredMail,
         _ => unsupported,
