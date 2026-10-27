@@ -21,9 +21,30 @@ internal object MediaPlaylistStore {
     private val memory = LinkedHashMap<String, Snapshot>()
     data class Item(val id: String, val url: String, val kind: String, val title: String,
                     val referer: String, val userAgent: String) {
+        /** A positive audio hint, not a guess from a temporarily empty video surface. */
+        fun isAudio(): Boolean {
+            val type = kind.uppercase(java.util.Locale.ROOT)
+            if (type == "AUDIO" || type.startsWith("AUDIO/") || type in setOf("MP3", "M4A", "AAC", "OGG", "FLAC", "WAV", "OPUS")) return true
+            if (type in setOf("HLS", "DASH", "VIDEO")) return false
+            val ext = runCatching { Uri.parse(url).lastPathSegment?.substringAfterLast('.', "")?.lowercase(java.util.Locale.ROOT) }.getOrNull()
+            return ext in setOf("mp3", "m4a", "aac", "ogg", "oga", "flac", "wav", "opus")
+        }
         fun headers(): Map<String, String> = MediaRequestContext.forCandidate(
             referer, url, mapOf("Referer" to referer), userAgent)
         fun originLabel(): String = runCatching { Uri.parse(url).host }.getOrNull().orEmpty()
+        fun displayTitle(): String {
+            val raw = title.trim().take(160)
+            val parsed = runCatching { Uri.parse(raw) }.getOrNull()
+            val scheme = parsed?.scheme?.lowercase(java.util.Locale.ROOT)
+            if (scheme == "http" || scheme == "https") {
+                return parsed?.host?.takeIf { it.isNotBlank() }?.take(160)
+                    ?: originLabel().takeIf { it.isNotBlank() }?.take(160)
+                    ?: "OmniFlow 媒体"
+            }
+            return raw.ifBlank {
+                originLabel().takeIf { it.isNotBlank() }?.take(160) ?: "OmniFlow 媒体"
+            }
+        }
         fun json() = JSONObject().put("id", id).put("url", url).put("kind", kind)
             .put("title", title).put("referer", referer).put("userAgent", userAgent)
     }

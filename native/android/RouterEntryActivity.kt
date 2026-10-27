@@ -33,6 +33,12 @@ import android.widget.ScrollView
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import android.widget.TextView
+import android.widget.Toast
+import dev.omniflow.omniflow.content.ContentDatabase
+import dev.omniflow.omniflow.content.ContentRejected
+import dev.omniflow.omniflow.content.ContentRepository
+import dev.omniflow.omniflow.content.ContentContract
+import java.util.UUID
 
 /**
  * The only LAUNCHER entry point. This Activity does not inherit FlutterActivity,
@@ -67,6 +73,10 @@ class RouterEntryActivity : Activity() {
     private var launchKeyboardRequested = false
     private var readyReported = false
     private var openingSearchConfiguration = false
+    private var shareGeneration = 0
+    private var activeShareKey: String? = null
+    private var activeShareDigest: String? = null
+    private var sharePreviewDialog: AlertDialog? = null
     private lateinit var floatingPanel: FloatingSearchPanel
     private var searchUi = OmniUiPreferences.peek()
     private var defaultSelectionLoaded = false
@@ -119,6 +129,8 @@ class RouterEntryActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activeShareKey = savedInstanceState?.getString("b05_share_key")
+        activeShareDigest = savedInstanceState?.getString("b05_share_digest")
         window.setBackgroundDrawableResource(android.R.color.transparent)
         window.setSoftInputMode(
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
@@ -137,7 +149,16 @@ class RouterEntryActivity : Activity() {
         // only after the window's first pre-draw traversal has completed.
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        activeShareKey?.let { outState.putString("b05_share_key", it) }
+        activeShareDigest?.let { outState.putString("b05_share_digest", it) }
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onDestroy() {
+        sharePreviewDialog?.dismiss()
+        sharePreviewDialog = null
+        shareGeneration++
         localSearchGeneration++
         localSearchTask?.let { localSearchHandler?.removeCallbacks(it) }
         localSearchCancellation?.cancel()
@@ -149,6 +170,12 @@ class RouterEntryActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // A new external delivery must not reuse the old capture's write key.
+        sharePreviewDialog?.dismiss()
+        sharePreviewDialog = null
+        shareGeneration++
+        activeShareKey = null
+        activeShareDigest = null
         setIntent(intent)
         selectedId = null
         defaultSelectionLoaded = false
@@ -183,19 +210,134 @@ class RouterEntryActivity : Activity() {
 
     private fun receiveIntent(incoming: Intent?) {
         if (incoming == null) return
+        if (incoming.action == Intent.ACTION_SEND) {
+            // Never read incoming content:// attachments or temporary Uri grants.
+            if (incoming.type != "text/plain" || incoming.hasExtra(Intent.EXTRA_STREAM) ||
+                (incoming.clipData?.let { clip ->
+                    (0 until clip.itemCount).any { clip.getItemAt(it).uri != null }
+                } == true)) {
+                showError("仅支持纯文本；不读取分享附带的文件或临时 URI。")
+                return
+            }
+            val shared = incoming.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+            if (shared.isBlank() || shared.toByteArray(Charsets.UTF_8).size > ContentContract.MAX_BODY_BYTES) {
+                showError("分享文字为空或超出 2 MB，未写入内容库。")
+                return
+            }
+            val digest = runCatching { ContentContract.sha256(shared) }.getOrNull()
+            if (digest == null) {
+                showError("分享内容存在无效字符，未写入内容库。")
+                return
+            }
+            if (activeShareDigest != digest || activeShareKey == null) {
+                activeShareDigest = digest
+                activeShareKey = "share-" + UUID.randomUUID().toString()
+            }
+            showSharedContentPreview(shared, activeShareKey!!, shareGeneration)
+            return
+        }
         val value = when (incoming.action) {
             Intent.ACTION_VIEW -> incoming.dataString
-            Intent.ACTION_SEND -> incoming.getStringExtra(Intent.EXTRA_TEXT)
             Intent.ACTION_PROCESS_TEXT -> incoming.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
             else -> null
         }
         if (!value.isNullOrBlank()) {
             query.setText(value)
             query.setSelection(value.length)
-            // Links explicitly delegated by Android are routed after rules are loaded.
-            // Shares / selected text require a user action.
             launchRequested = if (incoming.action == Intent.ACTION_VIEW) value else null
         }
+    }
+
+    private fun showSharedContentPreview(shared: String, key: String, generation: Int) {
+        val trimmed = shared.trim()
+        val uri = runCatching { Uri.parse(trimmed) }.getOrNull()
+        val isWeb = uri?.scheme?.lowercase() in setOf("http", "https") &&
+            !uri?.host.isNullOrBlank() && trimmed.none { it == '\n' || it == '\r' }
+        val title = if (isWeb) {
+            uri?.host?.take(300) ?: "分享链接"
+        } else {
+            shared.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(300)
+                ?.takeIf { it.isNotEmpty() } ?: "外部分享"
+        }
+        val preview = shared.take(4000) + if (shared.length > 4000) "\n\n……（预览已截断，保存时仍校验完整文字）" else ""
+        sharePreviewDialog?.dismiss()
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("保存到内容库")
+            .setMessage(if (isWeb) "标题：$title\n链接：$preview" else "标题：$title\n\n$preview")
+            .setNegativeButton("取消") { _, _ ->
+                activeShareKey = null
+                activeShareDigest = null
+                finish()
+            }
+            .setPositiveButton("保存") { _, _ ->
+                val payload = buildMap<String, Any?> {
+                    put("content", if (isWeb) mapOf(
+                        "kind" to "web", "title" to title, "body" to "",
+                        "bodyState" to "link_only", "bodyCoverage" to "none",
+                        "originUrl" to trimmed, "sourceLabel" to "外部分享",
+                        "tags" to emptyList<String>()
+                    ) else mapOf(
+                        "kind" to "note", "title" to title, "body" to shared,
+                        "bodyState" to "user_authored", "bodyCoverage" to "full",
+                        "sourceLabel" to "外部分享", "tags" to emptyList<String>()
+                    ))
+                    if (isWeb) put("source",
+                        mapOf("owner" to "share", "sourceKey" to trimmed))
+                }
+                saveSharedContent(payload, key, generation)
+            }
+            .create()
+        sharePreviewDialog = dialog
+        dialog.setOnCancelListener {
+            activeShareKey = null
+            activeShareDigest = null
+            finish()
+        }
+        dialog.setOnDismissListener {
+            if (sharePreviewDialog === dialog) sharePreviewDialog = null
+        }
+        dialog.show()
+    }
+
+    private fun saveSharedContent(payload: Map<String, Any?>, key: String, generation: Int) {
+        Thread({
+            val outcome = runCatching {
+                val repository = ContentRepository(ContentDatabase.instance(applicationContext))
+                val receipt = repository.execute("receipt", mapOf("idempotencyKey" to key))
+                if (receipt["found"] == true) {
+                    if (receipt["method"] != "create" || receipt["result"] !is Map<*, *>) {
+                        throw IllegalStateException("Invalid content receipt")
+                    }
+                    receipt["result"] as Map<*, *>
+                } else {
+                    repository.execute("create", payload, key)
+                }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || generation != shareGeneration) return@runOnUiThread
+                outcome.onSuccess {
+                    Toast.makeText(this, if (it["sourceDuplicate"] == true)
+                        "该链接已在内容库中" else "已保存到内容库", Toast.LENGTH_SHORT).show()
+                    activeShareKey = null
+                    activeShareDigest = null
+                    finish()
+                }.onFailure { error ->
+                    val definitive = error is ContentRejected &&
+                        error.code !in setOf("DATABASE_UNAVAILABLE")
+                    val code = (error as? ContentRejected)?.code ?: "DATABASE_UNAVAILABLE"
+                    AlertDialog.Builder(this)
+                        .setTitle(if (definitive) "保存失败" else "写入结果未确认")
+                        .setMessage("内容库返回：$code。原始分享文字未自动丢弃。")
+                        .setNegativeButton("返回", null)
+                        .apply {
+                            if (!definitive) setPositiveButton("核对回执并重试") { _, _ ->
+                                saveSharedContent(payload, key, generation)
+                            }
+                        }
+                        .show()
+                }
+            }
+        }, "omniflow-share-save").start()
     }
 
     private fun reloadRules() {
@@ -504,7 +646,7 @@ class RouterEntryActivity : Activity() {
                         if (!isFinishing && !isDestroyed) {
                             // Load the preference after first draw, not on the critical first-frame path.
                             wantsLaunchKeyboard = uiPrefs.getBoolean("auto_show_keyboard", true) &&
-                                launchRequested == null
+                                launchRequested == null && intent?.action != Intent.ACTION_SEND
                             if (wantsLaunchKeyboard) {
                                 query.requestFocus()
                                 window.setSoftInputMode(

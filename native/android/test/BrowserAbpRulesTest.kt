@@ -159,3 +159,228 @@ class BrowserAbpRulesTest {
         assertTrue(BrowserAbpRules.compile(oversize).fatalError != null)
     }
 }
+
+
+/** B08 userscript grammar and navigation policy tests live in an existing
+ * compiled Kotlin test source to avoid any shared Host bootstrap edits. */
+class BrowserUserScriptsTest {
+    private fun script(
+        matches: List<String> = listOf("https://example.org/*"),
+        excludes: List<String> = emptyList(),
+        runAt: String = "document-end",
+        enabled: Boolean = true
+    ) = BrowserUserScriptRules.Entry(
+        id = "test-id", name = "test-script", matches = matches,
+        excludes = excludes, runAt = runAt, source = "window.test = true;",
+        enabled = enabled
+    )
+
+    @Test fun metadataImportIsExplicitAndBounded() {
+        val source = """
+            // ==UserScript==
+            // @name Page Test
+            // @namespace https://example.org/scripts
+            // @author Tester
+            // @description Expand article cards
+            // @version 2.1
+            // @match https://example.org/*
+            // @exclude https://example.org/private/*
+            // @run-at document-idle
+            // @noframes
+            // @grant none
+            // ==/UserScript==
+            document.body.dataset.test = 'yes';
+        """.trimIndent()
+        val result = BrowserUserScriptRules.importSource(source)
+        assertEquals("Page Test", result.name)
+        assertEquals("https://example.org/scripts", result.namespace)
+        assertEquals("Tester", result.author)
+        assertEquals("Expand article cards", result.description)
+        assertEquals("2.1", result.version)
+        assertEquals(listOf("https://example.org/*"), result.matches)
+        assertEquals(listOf("https://example.org/private/*"), result.excludes)
+        assertEquals("document-idle", result.runAt)
+        assertEquals(listOf("none"), result.grants)
+        assertTrue(result.noframes)
+        assertTrue(result.compatibilityIssues.isEmpty())
+    }
+
+    @Test fun unsupportedCapabilitiesAreVisibleAndCannotExecute() {
+        val source = """
+            // ==UserScript==
+            // @name Privileged
+            // @match https://example.org/*
+            // @grant GM_getValue
+            // @require https://cdn.example.org/library.js
+            // @include https://example.org/*
+            // ==/UserScript==
+            window.test = true;
+        """.trimIndent()
+        val issues = BrowserUserScriptRules.compatibilityIssues(source)
+        assertTrue(issues.any { it.contains("@grant GM_getValue") })
+        assertTrue(issues.any { it.contains("@require") })
+        assertTrue(issues.any { it.contains("@include") })
+        assertFalse(BrowserUserScriptRules.applies(
+            script().copy(source = source), "https://example.org/read", emptySet()))
+    }
+
+    @Test fun exactHostPathAndExcludeOverrideMatch() {
+        val item = script(excludes = listOf("https://example.org/private/*"))
+        assertTrue(BrowserUserScriptRules.applies(item, "https://example.org/read", emptySet()))
+        assertFalse(BrowserUserScriptRules.applies(item, "https://example.org/private/card", emptySet()))
+        assertFalse(BrowserUserScriptRules.applies(item, "https://evil-example.org/read", emptySet()))
+        assertFalse(BrowserUserScriptRules.applies(item, "http://example.org/read", emptySet()))
+        assertFalse(BrowserUserScriptRules.applies(item, "https://example.org/read",
+            setOf("example.org")))
+        assertFalse(BrowserUserScriptRules.applies(item.copy(enabled = false),
+            "https://example.org/read", emptySet()))
+    }
+
+    @Test fun wildcardSubdomainsDoNotCrossSuffix() {
+        val pattern = BrowserUserScriptRules.compile("*://*.example.org/path*")!!
+        assertTrue(pattern.matches("https://example.org/path"))
+        assertTrue(pattern.matches("http://a.b.example.org/path?q=1"))
+        assertFalse(pattern.matches("https://fakeexample.org/path"))
+        assertFalse(pattern.matches("https://example.org.attacker.net/path"))
+        assertFalse(pattern.matches("file:///example.org/path"))
+    }
+
+    @Test fun invalidOrOverbroadMetadataIsRejected() {
+        for (pattern in listOf(
+            "<all_urls>", "file://example.org/*", "javascript://example.org/*",
+            "https://example.org", "https://example.org:8080/*",
+            "https://user:pass@example.org/*", "https://example..org/*",
+            "https://example.org/a\nb"
+        )) {
+            val item = script(matches = listOf(pattern))
+            assertTrue("must reject " + pattern, BrowserUserScriptRules.validate(item) != null)
+        }
+        assertTrue(BrowserUserScriptRules.validate(script(matches = emptyList())) != null)
+        assertTrue(BrowserUserScriptRules.validate(script(runAt = "document-body")) != null)
+        assertTrue(BrowserUserScriptRules.validate(script().copy(source = "x".repeat(65537))) != null)
+    }
+
+    @Test fun onlyExactOriginsRegisterAtDocumentStart() {
+        assertEquals(setOf("https://example.org"),
+            BrowserUserScriptRules.documentStartOrigins(script()))
+        assertEquals(setOf("http://example.org", "https://example.org"),
+            BrowserUserScriptRules.documentStartOrigins(script(matches = listOf("*://example.org/*"))))
+        assertEquals(emptySet<String>(),
+            BrowserUserScriptRules.documentStartOrigins(script(matches = listOf("https://*.example.org/*"))))
+        assertEquals(emptySet<String>(),
+            BrowserUserScriptRules.documentStartOrigins(script(matches = listOf("*://*/*"))))
+    }
+
+    @Test fun oneStepRevisionKeepsPreviousValidContentOnly() {
+        val first = script().copy(name = "Original", version = "1.0",
+            source = "document.body.dataset.original = 'yes';")
+        val updated = first.copy(name = "Updated", version = "2.0",
+            matches = listOf("https://example.org/article/*"),
+            source = "document.body.dataset.updated = 'yes';")
+        assertFalse(BrowserUserScriptRevisionPolicy.sameContent(first, updated))
+        assertEquals(first.copy(enabled = false),
+            BrowserUserScriptRevisionPolicy.beforeEdit(first, null, updated))
+        val backup = BrowserUserScriptRevisionPolicy.beforeEdit(first, null, updated)
+        assertEquals(backup,
+            BrowserUserScriptRevisionPolicy.beforeEdit(
+                updated, backup, updated.copy(enabled = false)))
+        val restored = BrowserUserScriptRevisionPolicy.restore(
+            updated.copy(enabled = false), first)
+        assertEquals(first.copy(enabled = false), restored)
+
+        val legacy = first.copy(source = """
+            // ==UserScript==
+            // @grant GM_getValue
+            // ==/UserScript==
+            window.x = true;
+        """.trimIndent())
+        assertFalse(BrowserUserScriptRevisionPolicy.isRecoverable(legacy))
+        assertEquals(backup,
+            BrowserUserScriptRevisionPolicy.beforeEdit(legacy, backup, updated))
+    }
+
+    @Test fun exportingPreservesEffectiveRulesAndIsRoundTrippable() {
+        val originalSource = """
+            // ==UserScript==
+            // @name Old Name
+            // @version 1.0
+            // @match https://old.example.org/*
+            // @run-at document-start
+            // ==/UserScript==
+            document.documentElement.dataset.demo = 'on';
+        """.trimIndent()
+        val entry = script().copy(name = "New Name", version = "2.0",
+            matches = listOf("https://example.org/article/*"),
+            excludes = listOf("https://example.org/article/private/*"),
+            runAt = "document-idle", source = originalSource)
+        val exported = BrowserUserScriptExport.source(entry)
+        val imported = BrowserUserScriptRules.importSource(exported)
+        assertEquals(entry.name, imported.name)
+        assertEquals(entry.version, imported.version)
+        assertEquals(entry.matches, imported.matches)
+        assertEquals(entry.excludes, imported.excludes)
+        assertEquals(entry.runAt, imported.runAt)
+        assertEquals(listOf("none"), imported.grants)
+        assertTrue(imported.compatibilityIssues.isEmpty())
+        assertFalse(exported.contains("@match https://old.example.org/*"))
+        assertEquals(1, Regex("// ==UserScript==").findAll(exported).count())
+        assertTrue(exported.contains("dataset.demo = 'on'"))
+        assertTrue(BrowserUserScriptExport.fileName("a/b:c").endsWith(".user.js"))
+        assertFalse(BrowserUserScriptExport.fileName("a/b:c").contains('/'))
+    }
+
+    @Test fun remoteInstallPolicyRequiresExplicitHttpsUserScript() {
+        assertEquals(
+            "https://example.org/tools/demo.user.js?version=2",
+            BrowserUserScriptRemotePolicy.installUrl(
+                "https://example.org/tools/demo.user.js?version=2"
+            )
+        )
+        for (url in listOf(
+            "http://example.org/demo.user.js",
+            "https://example.org/demo.js",
+            "https://user@example.org/demo.user.js",
+            "https://example.org:8443/demo.user.js",
+            "https://example.org/demo.user.js#fragment",
+            "file:///demo.user.js"
+        )) {
+            assertEquals("must reject " + url, null, BrowserUserScriptRemotePolicy.installUrl(url))
+        }
+        assertEquals(
+            "https://cdn.example.org/releases/demo.user.js",
+            BrowserUserScriptRemotePolicy.redirectUrl(
+                "https://example.org/demo.user.js",
+                "https://cdn.example.org/releases/demo.user.js"
+            )
+        )
+        assertEquals(null, BrowserUserScriptRemotePolicy.redirectUrl(
+            "https://example.org/demo.user.js", "http://example.org/demo.user.js"
+        ))
+        assertEquals(3, BrowserUserScriptRemotePolicy.MAX_REDIRECTS)
+    }
+
+    @Test fun remoteResponsePolicyRejectsHtmlAndNonUtf8() {
+        assertFalse(BrowserUserScriptRemotePolicy.acceptsContentType(null))
+        assertTrue(BrowserUserScriptRemotePolicy.acceptsContentType("text/plain"))
+        assertTrue(BrowserUserScriptRemotePolicy.acceptsContentType(
+            "application/javascript; charset=UTF-8"
+        ))
+        assertFalse(BrowserUserScriptRemotePolicy.acceptsContentType("text/html; charset=utf-8"))
+        assertFalse(BrowserUserScriptRemotePolicy.acceptsContentType("text/plain; charset=gbk"))
+    }
+
+    @Test fun documentStartCapabilityProbeIsFailureSafe() {
+        // The test JVM may not include AndroidX WebKit; capability detection must
+        // return false rather than throwing and must never widen injection scope.
+        BrowserUserScriptInjection.supportsDocumentStart()
+    }
+
+    @Test fun nonHttpContextsAndInvalidUrlCannotExecute() {
+        val item = script(matches = listOf("*://*/*"))
+        for (url in listOf("about:blank", "file:///tmp/secret", "data:text/html,abc",
+            "javascript:alert(1)", "https://user:pass@example.org/")) {
+            assertFalse(BrowserUserScriptRules.applies(item, url, emptySet()))
+        }
+        assertTrue(BrowserUserScriptRules.applies(item, "https://news.example.org/", emptySet()))
+    }
+}

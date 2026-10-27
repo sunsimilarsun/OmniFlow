@@ -10,6 +10,7 @@ internal enum class WorkspaceDestination(val wireValue: String) {
     SETTINGS("settings"),
     SEARCH_CONFIG("search_config"),
     INFO_HUB("info_hub"),
+    ACTION_HUB("action_hub"),
     RETIRED_MAIL("mail"),
     UNSUPPORTED("unsupported");
 
@@ -18,6 +19,7 @@ internal enum class WorkspaceDestination(val wireValue: String) {
             null, "", "settings" -> SETTINGS // Existing MainActivity entry.
             "search_config" -> SEARCH_CONFIG
             "info_hub" -> INFO_HUB
+            "action_hub" -> ACTION_HUB
             "mail" -> RETIRED_MAIL // Notice only. Never revive authentication.
             else -> UNSUPPORTED // Do not turn arbitrary values into a route.
         }

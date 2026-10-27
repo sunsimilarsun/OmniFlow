@@ -5,12 +5,14 @@ import 'package:flutter/services.dart';
 
 import 'src/pages/router_settings_page.dart';
 import 'src/pages/info_cards_page.dart';
+import 'src/pages/action_hub_page.dart';
 import 'src/pages/retired_mail_page.dart';
 import 'src/services/legacy_mail_retirement.dart';
 import 'src/workspace/workspace_bridge.dart';
 import 'src/workspace/workspace_launch.dart';
 import 'src/design/omniflow_theme.dart';
 import 'src/services/search_ui_preferences.dart';
+import 'src/widgets/media_mini_player.dart';
 
 // Kotlin Router remains the only search UI. Construct the Flutter host only
 // after an explicit workspace request. Retirement never runs on Router/Home.
@@ -138,11 +140,20 @@ class _OmniFlowAppState extends State<OmniFlowApp>
       theme: OmniFlowTheme.build(Brightness.light),
       darkTheme: OmniFlowTheme.build(Brightness.dark),
       themeMode: SearchAppearance.instance.value.theme.mode,
+      // Reserve an in-app slot; this is not an overlay and therefore never
+      // covers Dock/page content/IME. A no-session read stays lazy and empty.
+      builder: (context, child) => Column(
+        children: [
+          Expanded(child: child ?? const SizedBox.shrink()),
+          const MediaMiniPlayer(),
+        ],
+      ),
       // Only the requested root is built. No default named-route expansion.
       home: switch (destination) {
         WorkspaceDestination.settings => const RouterSettingsPage(),
         WorkspaceDestination.searchConfig => const RouterSettingsPage(searchOnly: true),
         WorkspaceDestination.infoHub => const InfoCardsPage(),
+        WorkspaceDestination.actionHub => const ActionHubPage(),
         WorkspaceDestination.retiredMail => const RetiredMailPage(),
         WorkspaceDestination.unsupported => const _UnsupportedWorkspacePage(),
       },
@@ -150,6 +161,7 @@ class _OmniFlowAppState extends State<OmniFlowApp>
         '/settings': (_) => const RouterSettingsPage(),
         '/search-config': (_) => const RouterSettingsPage(searchOnly: true),
         '/info': (_) => const InfoCardsPage(),
+        '/actions': (_) => const ActionHubPage(),
         '/mail': (_) => const RetiredMailPage(),
         '/unsupported': (_) => const _UnsupportedWorkspacePage(),
       },

@@ -9,8 +9,8 @@ import java.lang.ref.WeakReference
 class PlayerPipActionReceiver : BroadcastReceiver() {
     companion object {
         const val TOKEN = "omniflow.player.controlToken"
-        private val sessions = HashMap<String, WeakReference<PlaybackSessionOwner>>()
-        internal fun register(token: String, owner: PlaybackSessionOwner) { synchronized(sessions) { sessions.entries.removeAll { it.value.get()==null }; sessions[token]=WeakReference(owner) } }
+        private val sessions = HashMap<String, WeakReference<PlaybackSessionClient>>()
+        internal fun register(token: String, owner: PlaybackSessionClient) { synchronized(sessions) { sessions.entries.removeAll { it.value.get()==null }; sessions[token]=WeakReference(owner) } }
         internal fun unregister(token: String) { synchronized(sessions) { sessions.remove(token) } }
     }
     override fun onReceive(context: Context, intent: Intent) {

@@ -1,0 +1,209 @@
+package dev.omniflow.omniflow.content
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+
+@Dao
+internal interface ContentDao {
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    fun insertItem(item: ContentItemEntity): Long
+
+    @Query("SELECT * FROM content_item WHERE item_id = :itemId LIMIT 1")
+    fun item(itemId: String): ContentItemEntity?
+
+    @Query("SELECT * FROM source_link WHERE owner = :owner AND source_key = :sourceKey LIMIT 1")
+    fun source(owner: String, sourceKey: String): SourceLinkEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    fun insertSource(source: SourceLinkEntity)
+
+    @Query("SELECT * FROM source_link WHERE item_id = :itemId ORDER BY owner, source_key")
+    fun sources(itemId: String): List<SourceLinkEntity>
+
+    @Query("DELETE FROM source_link WHERE item_id = :itemId")
+    fun clearSources(itemId: String)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertTag(tag: TagEntity): Long
+
+    @Query("SELECT * FROM tag WHERE normalized_name = :name LIMIT 1")
+    fun tag(name: String): TagEntity?
+
+    @Query("""
+        SELECT t.* FROM tag AS t INNER JOIN content_tag AS ct ON ct.tag_id = t.tag_id
+        WHERE ct.item_id = :itemId ORDER BY ct.position ASC
+    """)
+    fun tags(itemId: String): List<TagEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    fun insertContentTag(tag: ContentTagEntity)
+
+    @Query("DELETE FROM content_tag WHERE item_id = :itemId")
+    fun clearTags(itemId: String)
+
+    @Query("SELECT * FROM content_relation WHERE from_item_id = :itemId ORDER BY relation_type, to_item_id")
+    fun outgoing(itemId: String): List<ContentRelationEntity>
+
+    @Query("SELECT * FROM content_relation WHERE from_item_id = :from AND to_item_id = :to AND relation_type = :type LIMIT 1")
+    fun relation(from: String, to: String, type: String): ContentRelationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    fun insertRelation(relation: ContentRelationEntity)
+
+    @Query("DELETE FROM content_relation WHERE from_item_id = :itemId OR to_item_id = :itemId")
+    fun clearRelations(itemId: String)
+
+    @Query("""
+        UPDATE content_item SET kind = :kind, title = :title, body = :body,
+        body_state = :bodyState, body_coverage = :coverage,
+        origin_url = :originUrl, source_label = :label, body_hash = :bodyHash,
+        updated_at = :now, revision = :nextRevision
+        WHERE item_id = :itemId AND revision = :expectedRevision AND deleted_at IS NULL
+    """)
+    fun replaceContent(
+        itemId: String, expectedRevision: Long, nextRevision: Long,
+        kind: String, title: String, body: String, bodyState: String,
+        coverage: String, originUrl: String?, label: String, bodyHash: String, now: Long
+    ): Int
+
+    @Query("""
+        UPDATE content_item SET read_at = :readAt, favorite = :favorite,
+        updated_at = :now, revision = :nextRevision
+        WHERE item_id = :itemId AND revision = :expectedRevision AND deleted_at IS NULL
+    """)
+    fun changeFlags(
+        itemId: String, expectedRevision: Long, nextRevision: Long,
+        readAt: Long?, favorite: Boolean, now: Long
+    ): Int
+
+    @Query("""
+        UPDATE content_item SET updated_at = :now, revision = :nextRevision
+        WHERE item_id = :itemId AND revision = :expectedRevision AND deleted_at IS NULL
+    """)
+    fun touch(itemId: String, expectedRevision: Long, nextRevision: Long, now: Long): Int
+
+    @Query("""
+        UPDATE content_item SET deleted_at = :now, updated_at = :now,
+        revision = :nextRevision
+        WHERE item_id = :itemId AND revision = :expectedRevision AND deleted_at IS NULL
+    """)
+    fun tombstone(itemId: String, expectedRevision: Long, nextRevision: Long, now: Long): Int
+
+    @Query("""
+        SELECT local_id AS localId, item_id AS itemId, kind, title,
+               source_label AS sourceLabel, body_state AS bodyState,
+               body_coverage AS bodyCoverage, revision, updated_at AS updatedAt,
+               read_at AS readAt, favorite
+        FROM content_item AS c
+        WHERE c.deleted_at IS NULL AND c.archived_at IS NULL
+          AND (:kind IS NULL OR c.kind = :kind)
+          AND (:favoriteOnly = 0 OR c.favorite = 1)
+          AND (:unreadOnly = 0 OR c.read_at IS NULL)
+          AND (:tagName IS NULL OR EXISTS (
+              SELECT 1 FROM content_tag AS ct INNER JOIN tag AS t ON ct.tag_id = t.tag_id
+              WHERE ct.item_id = c.item_id AND t.normalized_name = :tagName
+          ))
+          AND (:titlePattern IS NULL OR c.title LIKE :titlePattern ESCAPE '\')
+          AND (:beforeTime IS NULL OR c.updated_at < :beforeTime OR
+              (c.updated_at = :beforeTime AND c.local_id < :beforeId))
+        ORDER BY c.updated_at DESC, c.local_id DESC LIMIT :take
+    """)
+    fun page(
+        kind: String?, favoriteOnly: Boolean, unreadOnly: Boolean,
+        tagName: String?, titlePattern: String?,
+        beforeTime: Long?, beforeId: Long?, take: Int
+    ): List<ContentSummaryRow>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun upsertFts(row: ContentFtsEntity)
+
+    @Query("DELETE FROM content_fts WHERE rowid = :rowId")
+    fun deleteFts(rowId: Long)
+
+    @Query("SELECT * FROM index_state WHERE item_id = :itemId LIMIT 1")
+    fun indexState(itemId: String): ContentIndexStateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun upsertIndexState(state: ContentIndexStateEntity)
+
+    // Backfill is opt-in, lightweight and bounded: fetch IDs rather than materializing
+    // every stored body in a single search request.
+    @Query("""
+        SELECT c.item_id FROM content_item AS c
+        LEFT JOIN index_state AS s ON s.item_id = c.item_id
+        WHERE c.deleted_at IS NULL AND c.archived_at IS NULL
+          AND (s.item_id IS NULL OR s.indexed_revision != c.revision
+               OR s.tokenizer_version != :tokenizerVersion OR s.state = 'pending')
+        ORDER BY c.local_id ASC LIMIT :take
+    """)
+    fun pendingIndexItemIds(tokenizerVersion: Int, take: Int): List<String>
+
+    @Query("""
+        SELECT EXISTS (
+            SELECT 1 FROM content_item AS c
+            LEFT JOIN index_state AS s ON s.item_id = c.item_id
+            WHERE c.deleted_at IS NULL AND c.archived_at IS NULL
+              AND (s.item_id IS NULL OR s.indexed_revision != c.revision
+                   OR s.tokenizer_version != :tokenizerVersion OR s.state = 'pending')
+        )
+    """)
+    fun hasPendingIndex(tokenizerVersion: Int): Boolean
+
+    @Query("""
+        SELECT EXISTS (
+            SELECT 1 FROM index_state AS s
+            INNER JOIN content_item AS c ON c.item_id = s.item_id
+            WHERE c.deleted_at IS NULL AND c.archived_at IS NULL
+              AND s.indexed_revision = c.revision AND s.tokenizer_version = :tokenizerVersion
+              AND s.state = 'failed'
+        )
+    """)
+    fun hasFailedIndex(tokenizerVersion: Int): Boolean
+
+    // Read/favorite and graph relations do not change indexed text.
+    @Query("""
+        UPDATE index_state SET indexed_revision = :nextRevision
+        WHERE item_id = :itemId AND indexed_revision = :expectedRevision
+          AND tokenizer_version = :tokenizerVersion AND state = 'indexed'
+    """)
+    fun carryIndexRevision(
+        itemId: String, expectedRevision: Long, nextRevision: Long, tokenizerVersion: Int
+    ): Int
+
+    @Query("""
+        SELECT c.local_id AS localId, c.item_id AS itemId, c.kind, c.title,
+               c.body_hash AS bodyHash, c.source_label AS sourceLabel,
+               c.body_state AS bodyState, c.body_coverage AS bodyCoverage,
+               c.revision, c.updated_at AS updatedAt, c.read_at AS readAt, c.favorite
+        FROM content_item AS c
+        INNER JOIN content_fts ON content_fts.rowid = c.local_id
+        INNER JOIN index_state AS s ON s.item_id = c.item_id
+            AND s.indexed_revision = c.revision
+            AND s.tokenizer_version = :tokenizerVersion
+            AND s.state = 'indexed'
+        WHERE content_fts MATCH :matchArgument
+          AND c.deleted_at IS NULL AND c.archived_at IS NULL
+          AND (:kind IS NULL OR c.kind = :kind)
+          AND (:favoriteOnly = 0 OR c.favorite = 1)
+          AND (:unreadOnly = 0 OR c.read_at IS NULL)
+          AND (:tagName IS NULL OR EXISTS (
+              SELECT 1 FROM content_tag AS ct INNER JOIN tag AS t ON ct.tag_id = t.tag_id
+              WHERE ct.item_id = c.item_id AND t.normalized_name = :tagName
+          ))
+        ORDER BY c.updated_at DESC, c.local_id DESC
+        LIMIT :take OFFSET :skip
+    """)
+    fun searchCandidates(
+        matchArgument: String, tokenizerVersion: Int, kind: String?,
+        favoriteOnly: Boolean, unreadOnly: Boolean,
+        tagName: String?, take: Int, skip: Int
+    ): List<ContentSearchCandidateRow>
+
+    @Query("SELECT * FROM content_command_receipt WHERE idempotency_key = :key LIMIT 1")
+    fun receipt(key: String): ContentCommandReceiptEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    fun insertReceipt(receipt: ContentCommandReceiptEntity)
+}

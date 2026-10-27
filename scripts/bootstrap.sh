@@ -17,6 +17,8 @@ main_dir="$root/android/app/src/main"
 kotlin_dir="$main_dir/kotlin/dev/omniflow/omniflow"
 mkdir -p "$kotlin_dir" "$main_dir/res/xml" "$main_dir/res/values"
 cp "$root/native/android/MainActivity.kt" "$kotlin_dir/MainActivity.kt"
+cp "$root/native/android/ActionBridge.kt" "$kotlin_dir/ActionBridge.kt"
+cp "$root/native/android/ActionRequestPolicy.kt" "$kotlin_dir/ActionRequestPolicy.kt"
 cp "$root/native/android/WorkspaceContract.kt" "$kotlin_dir/WorkspaceContract.kt"
 cp "$root/native/android/SearchUiContract.kt" "$kotlin_dir/SearchUiContract.kt"
 cp "$root/native/android/OmniUiPreferences.kt" "$kotlin_dir/OmniUiPreferences.kt"
@@ -79,6 +81,7 @@ mkdir -p "$test_dir"
 cp "$root/native/android/test/BrowserAbpRulesTest.kt" "$test_dir/BrowserAbpRulesTest.kt"
 cp "$root/native/android/test/WorkspaceContractTest.kt" "$test_dir/WorkspaceContractTest.kt"
 cp "$root/native/android/test/WorkspaceContractChecks.kt" "$test_dir/WorkspaceContractChecks.kt"
+cp "$root/native/android/test/ActionRequestPolicyTest.kt" "$test_dir/ActionRequestPolicyTest.kt"
 cp "$root/native/android/test/SearchUiContractTest.kt" "$test_dir/SearchUiContractTest.kt"
 cp "$root/native/android/test/SearchUiContractChecks.kt" "$test_dir/SearchUiContractChecks.kt"
 cp "$root/native/android/test/MediaSnifferTest.kt" "$test_dir/MediaSnifferTest.kt"
@@ -185,7 +188,10 @@ python3 "$root/scripts/patch_android_manifest.py" "$main_dir/AndroidManifest.xml
 python3 "$root/scripts/retire_mail_host.py" "$root/android" --apply
 python3 "$root/scripts/patch_home_host.py" "$main_dir/AndroidManifest.xml" --apply
 python3 "$root/scripts/patch_player_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
+python3 "$root/scripts/patch_action_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
 # B05: recursive content sources/tests; no Room dependency or runtime initialization.
 python3 "$root/scripts/sync_content_sources.py" --project "$root" --apply
+# Apply version-locked Room/KAPT only after a generated Host exists.
+python3 "$root/scripts/patch_content_room_host.py" "$root/android" --apply
 (cd "$root" && flutter pub get)
 echo 'OmniFlow P0：原生路由入口与按需 Flutter Host 已同步。'

@@ -53,12 +53,24 @@ jobs:
         run: python3 -m unittest discover -s tools -p test_home_integration.py -v
       - name: Verify workspace handoff and Router configuration
         run: python3 -m unittest discover -s tools -p test_workspace_integration.py -v
+      - name: Verify B09 Action Host manifest patch and isolation
+        run: python3 -m unittest discover -s tools -p test_action_host.py -v
       - name: Verify RSS and retired workspace routing (SDK independent)
         run: python3 -m unittest discover -s tools -p test_communications_integration.py -v
       - name: Verify RSS Home integration and mailbox retirement
         run: python3 -m unittest discover -s tools -p test_info_center_integration.py -v
+      - name: Verify B05 Host patch, contracts and safety (SDK independent)
+        run: python3 -m unittest discover -s tools -p 'test_content_*.py' -v
+      - name: Verify MEDIA-A2 background session ownership
+        run: python3 -m unittest discover -s tools -p test_media_background_session.py -v
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
+      - name: Verify Content Host sources and Room configuration
+        run: |
+          python3 scripts/sync_content_sources.py --project . --check
+          python3 scripts/patch_content_room_host.py android --check
+          python3 tools/content_toolchain_report.py --project .
+          python3 scripts/patch_action_host.py android/app/src/main/AndroidManifest.xml --check
       - name: Verify minimal accessibility registration
         run: python3 tools/verify_accessibility.py
       - name: Verify transparent window and blur integration
@@ -95,6 +107,8 @@ jobs:
         run: python3 -m unittest discover -s tools -p test_browser_b2.py -v
       - name: Verify B2.1 subscription safety boundaries
         run: python3 -m unittest discover -s tools -p test_browser_b21.py -v
+      - name: Verify B08 userscript install, isolation and safety guards
+        run: python3 -m unittest discover -s tools -p test_browser_userscripts.py -v
       - name: Verify ABP parser on Kotlin JVM
         run: cd android && ./gradlew :app:testDebugUnitTest --no-daemon
       - name: Verify adb benchmark parser (no device required)

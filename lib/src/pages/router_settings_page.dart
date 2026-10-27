@@ -10,6 +10,9 @@ import '../widgets/mail_retirement_status.dart';
 import 'rule_manager_page.dart';
 import 'search_configuration_surface.dart';
 import '../services/search_ui_preferences.dart';
+import 'ai_chat_page.dart';
+import '../content/content_library_page.dart';
+import '../security/ai_credential_adapter.dart';
 
 /// Flutter is a settings/workspace host only. Android's native
 /// RouterEntryActivity is the sole search and routing UI.
@@ -218,6 +221,17 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
             ),
             const Divider(height: 28),
             if (!widget.searchOnly) ...[
+            const _SectionHeader('内容库'),
+            ListTile(
+              leading: const Icon(Icons.collections_bookmark_outlined),
+              title: const Text('我的内容库'),
+              subtitle: const Text('笔记、稍后阅读、收藏、标签与标题搜索'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const ContentLibraryPage(),
+              )),
+            ),
+            const Divider(height: 28),
             const _SectionHeader('RSS 与信息面板'),
             ListTile(
               leading: const Icon(Icons.rss_feed),
@@ -238,6 +252,19 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
               subtitle: const Text('独立网页工作空间 · 地址栏、标签与浏览历史'),
               trailing: const Icon(Icons.open_in_new),
               onTap: _openBrowser,
+            ),
+            const Divider(height: 28),
+            const _SectionHeader('AI 助手'),
+            ListTile(
+              leading: const Icon(Icons.smart_toy_outlined),
+              title: const Text('AI API 聊天'),
+              subtitle: const Text('自定义 Chat Completions API、流式回复与历史记录'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => AiChatPage(
+                  credentialStore: SecureAiCredentialAdapter(),
+                ),
+              )),
             ),
             const Divider(height: 28),
             const _SectionHeader('高级设置'),

@@ -17,6 +17,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
@@ -46,9 +47,14 @@ import android.widget.ArrayAdapter
 import android.widget.SeekBar
 import android.widget.Toast
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
+import java.util.UUID
+import dev.omniflow.omniflow.content.ContentDatabase
+import dev.omniflow.omniflow.content.ContentRepository
+import dev.omniflow.omniflow.content.ContentRejected
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -70,6 +76,10 @@ class BrowserActivity : Activity() {
         private const val MAX_TABS = 8
         private const val MEDIA_PLAYER_REQUEST = 5201
         private const val MEDIA_DOWNLOAD_NOTIFICATION_REQUEST = 5212
+        private const val PICK_USER_SCRIPT = 5214
+        private const val EXPORT_USER_SCRIPT = 5215
+        private const val STATE_PENDING_EXPORT_ID = "omniflow.b08.pendingExportId"
+        private const val STATE_PENDING_EXPORT_HASH = "omniflow.b08.pendingExportHash"
     }
 
     private data class Tab(
@@ -78,7 +88,10 @@ class BrowserActivity : Activity() {
         var browser: WebView? = null,
         var loadFailed: Boolean = false,
         val blockedCount: AtomicInteger = AtomicInteger(),
-        val sniffer: MediaSniffer = MediaSniffer()
+        val sniffer: MediaSniffer = MediaSniffer(),
+        var navigationGeneration: Long = 0L,
+        val userScriptHandlers: MutableList<Any> = mutableListOf(),
+        val userScriptResults: MutableMap<String, String> = linkedMapOf()
     )
 
     private val tabs = ArrayList<Tab>()
@@ -104,6 +117,13 @@ class BrowserActivity : Activity() {
     private val mediaUiQueued = java.util.concurrent.atomic.AtomicBoolean(false)
     private lateinit var history: BrowserHistoryStore
     private lateinit var sitePreferences: BrowserSitePreferences
+    private lateinit var userScripts: BrowserUserScriptStore
+    private var userScriptManagerDialog: AlertDialog? = null
+    private var pendingUserScriptExportId: String? = null
+    private var pendingUserScriptExportHash: String? = null
+    private var userScriptFetchWorker: ExecutorService? = null
+    private var userScriptFetchTask: java.util.concurrent.Future<*>? = null
+    private var userScriptFetchGeneration = 0L
     private lateinit var subscriptions: BrowserSubscriptionManager
     private var filterGeneration: Long = 0L
     private var mediaScanGeneration = 0
@@ -116,6 +136,9 @@ class BrowserActivity : Activity() {
     private var savedMediaWorker: ExecutorService? = null
     private var readerPanel: View? = null
     private var readerRequestId = 0
+    private var captureRequestId = 0
+    // Created only on an explicit Save action; never on browser/Router startup.
+    private var contentSaveWorker: ExecutorService? = null
     private var pendingExplicitReader = false
     private var readerFontSp = 18f
     private var fullScreenView: View? = null
@@ -130,6 +153,9 @@ class BrowserActivity : Activity() {
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         history = BrowserHistoryStore(this)
         sitePreferences = BrowserSitePreferences(this)
+        userScripts = BrowserUserScriptStore(this)
+        pendingUserScriptExportId = savedInstanceState?.getString(STATE_PENDING_EXPORT_ID)
+        pendingUserScriptExportHash = savedInstanceState?.getString(STATE_PENDING_EXPORT_HASH)
         subscriptions = BrowserSubscriptionManager.get(this)
         filterGeneration = subscriptions.snapshotGeneration()
         buildChrome()
@@ -162,6 +188,8 @@ class BrowserActivity : Activity() {
             ArrayList(tabs.map { it.browser?.url ?: it.url }))
         outState.putStringArrayList(STATE_TITLES, ArrayList(tabs.map { it.title }))
         outState.putInt(STATE_ACTIVE, active)
+        outState.putString(STATE_PENDING_EXPORT_ID, pendingUserScriptExportId)
+        outState.putString(STATE_PENDING_EXPORT_HASH, pendingUserScriptExportHash)
         super.onSaveInstanceState(outState)
     }
 
@@ -214,10 +242,21 @@ class BrowserActivity : Activity() {
         mediaProbeWorkers = null
         savedMediaWorker?.shutdownNow()
         savedMediaWorker = null
+        // Do not cancel a committed or in-flight user save when the UI closes.
+        contentSaveWorker?.shutdown()
+        contentSaveWorker = null
         dismissReader()
         leaveFullscreen()
+        userScriptManagerDialog?.dismiss()
+        userScriptManagerDialog = null
+        userScriptFetchGeneration++
+        userScriptFetchTask?.cancel(true)
+        userScriptFetchTask = null
+        userScriptFetchWorker?.shutdownNow()
+        userScriptFetchWorker = null
         for (tab in tabs) {
             tab.browser?.let { browser ->
+                clearDocumentStart(tab)
                 browser.stopLoading()
                 webContainer.removeView(browser)
                 browser.destroy()
@@ -508,6 +547,7 @@ class BrowserActivity : Activity() {
                 safeBrowsingEnabled = true
             }
         }
+        installDocumentStart(tab)
         val mediaUserAgent = browser.settings.userAgentString.orEmpty()
         browser.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
@@ -573,6 +613,12 @@ class BrowserActivity : Activity() {
                 view: WebView, request: WebResourceRequest
             ): Boolean {
                 val link = request.url.toString()
+                val installLink = BrowserUserScriptRemotePolicy.installUrl(link)
+                if (installLink != null && request.isForMainFrame &&
+                    request.method.equals("GET", ignoreCase = true) && request.hasGesture()) {
+                    if (tabs.getOrNull(active) === tab) requestRemoteUserScriptInstall(installLink)
+                    return true
+                }
                 if (BrowserUrlPolicy.isNetworkUrl(link)) return false
                 if (tabs.getOrNull(active) === tab) {
                     showMessage("此链接不属于 HTTP/HTTPS 网页，未自动调用外部应用。")
@@ -581,6 +627,8 @@ class BrowserActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                tab.navigationGeneration++
+                tab.userScriptResults.clear()
                 if (currentTab() === tab) dismissReader()
                 tab.blockedCount.set(0)
                 tab.sniffer.clear()
@@ -621,6 +669,7 @@ class BrowserActivity : Activity() {
                 }
                 tab.url = loadedUrl
                 tab.title = view.title ?: loadedUrl
+                runUserScripts(tab, view, loadedUrl)
                 if (!tab.loadFailed && BrowserUrlPolicy.isNetworkUrl(loadedUrl)) {
                     history.record(loadedUrl, tab.title)
                 }
@@ -703,6 +752,10 @@ class BrowserActivity : Activity() {
         inputMethod.hideSoftInputFromWindow(address.windowToken, 0)
         address.clearFocus()
         dismissReader()
+        BrowserUserScriptRemotePolicy.installUrl(normalized)?.let {
+            requestRemoteUserScriptInstall(it)
+            return
+        }
         currentTab()?.let { tab ->
             tab.url = normalized
             (tab.browser ?: run { createWebView(tab); tab.browser })?.loadUrl(normalized)
@@ -743,6 +796,7 @@ class BrowserActivity : Activity() {
         }
         val index = active
         tab.browser?.let { browser ->
+            clearDocumentStart(tab)
             browser.stopLoading()
             webContainer.removeView(browser)
             browser.destroy()
@@ -937,6 +991,19 @@ class BrowserActivity : Activity() {
     @Deprecated("Returning from explicit media playback to current browser workspace.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_USER_SCRIPT) {
+            if (resultCode == RESULT_OK) importUserScript(data?.data)
+            return
+        }
+        if (requestCode == EXPORT_USER_SCRIPT) {
+            val scriptId = pendingUserScriptExportId
+            val checksum = pendingUserScriptExportHash
+            pendingUserScriptExportId = null
+            pendingUserScriptExportHash = null
+            if (resultCode == RESULT_OK) finishUserScriptExport(data?.data, scriptId, checksum)
+            if (!isFinishing && !isDestroyed) showUserScriptManager()
+            return
+        }
         if (requestCode == MEDIA_PLAYER_REQUEST &&
             resultCode == MediaPlayerActivity.RESULT_TRY_OTHER) {
             lastMediaFailure = data?.getStringExtra(MediaPlayerActivity.EXTRA_MEDIA_ERROR)
@@ -1205,6 +1272,665 @@ class BrowserActivity : Activity() {
         }, MEDIA_PLAYER_REQUEST)
     }
 
+
+    /** Each WebView owns its own handlers; never share across tabs. */
+    private fun clearDocumentStart(tab: Tab) {
+        tab.userScriptHandlers.forEach(BrowserUserScriptInjection::uninstallStart)
+        tab.userScriptHandlers.clear()
+    }
+
+    private fun installDocumentStart(tab: Tab) {
+        val browser = tab.browser ?: return
+        clearDocumentStart(tab)
+        if (userScripts.loadError != null) return
+        val paused = userScripts.disabledHosts()
+        for (script in userScripts.entries()) {
+            if (!script.enabled || script.runAt != "document-start" ||
+                BrowserUserScriptRules.compatibilityIssues(script.source).isNotEmpty()) continue
+            val origins = BrowserUserScriptRules.documentStartOrigins(script)
+            val handler = BrowserUserScriptInjection.installStart(
+                browser, BrowserUserScriptInjection.wrap(script, paused), origins)
+            if (handler != null) tab.userScriptHandlers.add(handler)
+        }
+    }
+
+    /** Editing settings changes *future* loads; reloading drops old DOM effects. */
+    private fun userScriptsChanged() {
+        tabs.forEach(::installDocumentStart)
+        currentBrowser()?.let {
+            if (BrowserUrlPolicy.isNetworkUrl(it.url)) it.reload()
+        }
+    }
+
+    private fun runUserScripts(tab: Tab, view: WebView, loadedUrl: String) {
+        if (tab.loadFailed || !BrowserUrlPolicy.isNetworkUrl(loadedUrl)) return
+        if (tab.browser !== view || tab.url != loadedUrl || view.url != loadedUrl) return
+        val generation = tab.navigationGeneration
+        val scriptRevision = userScripts.revision
+        fun stillCurrentDocument(): Boolean =
+            !isFinishing && !isDestroyed && tab.browser === view &&
+                tab.navigationGeneration == generation &&
+                userScripts.revision == scriptRevision &&
+                tab.url == loadedUrl && view.url == loadedUrl
+
+        val paused = userScripts.disabledHosts()
+        for (script in userScripts.entries()) {
+            if (!BrowserUserScriptRules.applies(script, loadedUrl, paused)) continue
+            tab.userScriptResults[script.id] = "等待执行"
+            val inject = Runnable {
+                if (!stillCurrentDocument()) return@Runnable
+                // Neither a later navigation nor a different tab can consume this
+                // callback. The JS wrapper also checks its own document URL.
+                view.evaluateJavascript(
+                    BrowserUserScriptInjection.wrap(script, paused, loadedUrl)
+                ) { raw ->
+                    if (!stillCurrentDocument() || currentTab() !== tab) return@evaluateJavascript
+                    val value = try { JSONTokener(raw).nextValue()?.toString() }
+                        catch (_: Exception) { null }
+                    if (value == null || value == "null" || value.startsWith("error:")) {
+                        val detail = if (value == null || value == "null")
+                            "JavaScript 语法错误或执行未返回结果"
+                            else value.removePrefix("error:")
+                        tab.userScriptResults[script.id] = "错误：" + detail.take(180)
+                        showMessage("用户脚本「" + script.name.take(40) + "」执行失败：" + detail)
+                    } else {
+                        tab.userScriptResults[script.id] =
+                            if (value == "skip") "已跳过" else "已执行"
+                    }
+                }
+            }
+            if (script.runAt == "document-idle") view.postDelayed(inject, 350)
+            else inject.run() // document-start falls back here if unsupported.
+        }
+    }
+
+    private fun userScriptButton(label: String, action: () -> Unit): android.widget.Button =
+        android.widget.Button(this).apply {
+            text = label
+            textSize = 13f
+            isAllCaps = false
+            setOnClickListener { action() }
+        }
+
+    private fun userScriptField(
+        hintText: String, value: String, lines: Int = 1
+    ): EditText = EditText(this).apply {
+        hint = hintText
+        setText(value)
+        textSize = 13f
+        setSingleLine(lines == 1)
+        if (lines > 1) {
+            minLines = lines
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            gravity = Gravity.TOP
+        }
+    }
+
+    private fun showUserScriptManager() {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(12))
+        }
+        content.addView(TextView(this).apply {
+            text = "仅添加可信脚本。脚本可读取和更改匹配网站的页面内容；" +
+                "不支持 GM_*、@require、自动更新或跨域权限。新脚本默认关闭，需手动启用。" +
+                "document-start 不可用时在页面加载完成后执行。"
+            textSize = 12f
+            setPadding(dp(5), dp(5), dp(5), dp(12))
+        })
+        val actionRow = LinearLayout(this)
+        val listing = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun refresh() {
+            listing.removeAllViews()
+            userScripts.loadError?.let {
+                listing.addView(TextView(this).apply { text = it; textSize = 14f })
+                return
+            }
+            val entries = userScripts.entries()
+            if (entries.isEmpty()) listing.addView(TextView(this).apply {
+                text = "还没有脚本。可以粘贴 JavaScript，或导入含 UserScript 元数据的本地 .js 文件。"
+                textSize = 13f
+                setPadding(dp(4), dp(14), dp(4), dp(14))
+            })
+            for (script in entries) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(5), dp(8), dp(5), dp(10))
+                }
+                val toggle = android.widget.CheckBox(this).apply {
+                    text = script.name + " · v" + script.version +
+                        " · " + script.runAt
+                    textSize = 14f
+                    isChecked = script.enabled
+                    setOnCheckedChangeListener { _, checked ->
+                        val failure = userScripts.setEnabled(script.id, checked)
+                        if (failure != null) {
+                            showMessage(failure)
+                            Toast.makeText(this, failure, Toast.LENGTH_LONG).show()
+                        } else userScriptsChanged()
+                        refresh()
+                    }
+                }
+                row.addView(toggle)
+                row.addView(TextView(this).apply {
+                    text = script.matches.joinToString("，").take(220) +
+                        if (script.excludes.isNotEmpty()) "\n排除：" +
+                            script.excludes.joinToString("，").take(200) else ""
+                    textSize = 12f
+                    setPadding(dp(6), 0, dp(6), dp(5))
+                })
+                val actions = LinearLayout(this)
+                actions.addView(userScriptButton("编辑") {
+                    showUserScriptEditor(script) { refresh() }
+                }, LinearLayout.LayoutParams(0, dp(44), 1f))
+                actions.addView(userScriptButton("更多") {
+                    showUserScriptMore(script.id) { refresh() }
+                }, LinearLayout.LayoutParams(0, dp(44), 1f))
+                row.addView(actions)
+                listing.addView(row)
+            }
+        }
+        actionRow.addView(userScriptButton("新建脚本") {
+            showUserScriptEditor(null) { refresh() }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        actionRow.addView(userScriptButton("导入本地 .js") {
+            val choose = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            userScriptManagerDialog?.dismiss()
+            userScriptManagerDialog = null
+            startActivityForResult(choose, PICK_USER_SCRIPT)
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        content.addView(actionRow)
+        val scroll = ScrollView(this)
+        scroll.addView(listing)
+        content.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(340)))
+        refresh()
+        userScriptManagerDialog = AlertDialog.Builder(this).setTitle("用户脚本管理 · B08")
+            .setView(content).setPositiveButton("关闭", null).show().also { dialog ->
+                dialog.setOnDismissListener { if (userScriptManagerDialog === dialog) userScriptManagerDialog = null }
+            }
+    }
+
+    /** UI actions use script IDs, not stale copies of mutable library state. */
+    private fun showUserScriptMore(id: String, refresh: () -> Unit) {
+        val script = userScripts.entries().firstOrNull { it.id == id }
+            ?: run { showMessage("脚本已不存在"); return }
+        val hasPrevious = userScripts.previousVersion(id) != null
+        AlertDialog.Builder(this)
+            .setTitle(script.name.take(80))
+            .setItems(arrayOf("复制为新脚本（默认关闭）", "导出 .user.js",
+                if (hasPrevious) "回退到上一有效版本" else "回退（暂无备份）",
+                "删除脚本")) { _, action ->
+                when (action) {
+                    0 -> {
+                        val failure = userScripts.duplicate(id)
+                        if (failure != null) showMessage(failure)
+                        else {
+                            showMessage("已复制脚本；副本默认关闭")
+                            refresh()
+                        }
+                    }
+                    1 -> startUserScriptExport(id)
+                    2 -> {
+                        val previous = userScripts.previousVersion(id)
+                        if (previous == null) {
+                            showMessage("没有可回退的有效版本")
+                        } else {
+                            val currentRevision = userScripts.revision
+                            AlertDialog.Builder(this)
+                                .setTitle("确认回退脚本？")
+                                .setMessage(
+                                    "当前：「" + script.name.take(50) + "」v" + script.version +
+                                        "\n匹配：" + script.matches.joinToString("，").take(200) +
+                                        "\n排除：" + script.excludes.joinToString("，").take(160) +
+                                        "\n运行：" + script.runAt +
+                                        "\n\n回退至：「" + previous.name.take(50) + "」v" +
+                                        previous.version +
+                                        "\n匹配：" + previous.matches.joinToString("，").take(200) +
+                                        "\n排除：" + previous.excludes.joinToString("，").take(160) +
+                                        "\n运行：" + previous.runAt +
+                                        "\n源码：" + (if (script.source == previous.source)
+                                            "与当前相同" else "将恢复上次源码") +
+                                        "\n\n保持当前启停开关，并重新加载当前网页。" +
+                                        "回退版本经静态校验，但不保证实站运行成功；可再次切回。"
+                                )
+                                .setNegativeButton("取消", null)
+                                .setPositiveButton("确认回退") { _, _ ->
+                                    if (currentRevision != userScripts.revision) {
+                                        showMessage("脚本配置已变化，请重新打开回退预览")
+                                    } else {
+                                        val failure = userScripts.restorePrevious(id)
+                                        if (failure != null) showMessage(failure)
+                                        else {
+                                            userScriptsChanged()
+                                            showMessage("已恢复上一有效版本")
+                                            refresh()
+                                        }
+                                    }
+                                }.show()
+                        }
+                    }
+                    3 -> AlertDialog.Builder(this)
+                        .setTitle("删除用户脚本？")
+                        .setMessage("确定删除「" + script.name.take(80) +
+                            "」及其回退版本？此操作无法撤销。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("确认删除") { _, _ ->
+                            val failure = userScripts.delete(id)
+                            if (failure != null) showMessage(failure)
+                            else {
+                                userScriptsChanged()
+                                showMessage("脚本已删除")
+                            }
+                            refresh()
+                        }.show()
+                }
+            }.show()
+    }
+
+    private fun userScriptExportHash(source: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(source.toByteArray(Charsets.UTF_8))
+        return android.util.Base64.encodeToString(digest, android.util.Base64.NO_WRAP)
+    }
+
+    private fun startUserScriptExport(id: String) {
+        if (pendingUserScriptExportId != null) {
+            showMessage("已有脚本导出请求，请先完成或取消")
+            return
+        }
+        val script = userScripts.entries().firstOrNull { it.id == id }
+            ?: run { showMessage("脚本已不存在"); return }
+        val exported = BrowserUserScriptExport.source(script)
+        if (exported.toByteArray(Charsets.UTF_8).size > BrowserUserScriptRules.MAX_SOURCE_BYTES) {
+            showMessage("导出后的元数据使文件超过 64 KiB；请先缩短代码")
+            return
+        }
+        pendingUserScriptExportId = id
+        pendingUserScriptExportHash = userScriptExportHash(exported)
+        val choose = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TITLE, BrowserUserScriptExport.fileName(script.name))
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        try {
+            userScriptManagerDialog?.dismiss()
+            userScriptManagerDialog = null
+            startActivityForResult(choose, EXPORT_USER_SCRIPT)
+        } catch (error: Exception) {
+            pendingUserScriptExportId = null
+            pendingUserScriptExportHash = null
+            showMessage("无法打开文档保存器：" + (error.message ?: "目标不可用").take(100))
+            showUserScriptManager()
+        }
+    }
+
+    private fun finishUserScriptExport(uri: Uri?, id: String?, expectedHash: String?) {
+        if (uri == null || id.isNullOrBlank() || expectedHash.isNullOrBlank()) {
+            showMessage("导出未完成，请重新选择脚本")
+            return
+        }
+        if (uri.scheme != android.content.ContentResolver.SCHEME_CONTENT) {
+            showMessage("文件选择器未返回受支持的 content URI；拒绝直接写入文件路径")
+            return
+        }
+        val script = userScripts.entries().firstOrNull { it.id == id }
+        if (script == null) {
+            showMessage("脚本已删除；未写入导出文件")
+            return
+        }
+        val exported = BrowserUserScriptExport.source(script)
+        if (userScriptExportHash(exported) != expectedHash) {
+            showMessage("导出期间脚本已改变；未写入旧预览内容，请重新导出")
+            return
+        }
+        val outcome = runCatching {
+            val stream = contentResolver.openOutputStream(uri, "wt")
+                ?: error("文件无法写入")
+            stream.use {
+                it.write(exported.toByteArray(Charsets.UTF_8))
+                it.flush()
+            }
+        }
+        outcome.onSuccess { showMessage("脚本已导出到所选文档") }
+            .onFailure { error ->
+                showMessage("脚本导出失败；所选文档可能不完整：" +
+                    (error.message ?: "写入失败").take(100))
+            }
+    }
+
+    private fun showUserScriptEditor(
+        existing: BrowserUserScriptRules.Entry?,
+        imported: BrowserUserScriptRules.Imported? = null,
+        afterSaved: () -> Unit = {}
+    ) {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(14), dp(16))
+        }
+        val title = userScriptField("脚本名称", existing?.name ?: imported?.name ?: "新脚本")
+        val version = userScriptField("版本", existing?.version ?: imported?.version ?: "1.0")
+        val match = userScriptField("每行一条 @match；例如 https://example.org/*",
+            (existing?.matches ?: imported?.matches ?: emptyList()).joinToString("\n"), 3)
+        val exclude = userScriptField("可选，每行一条 @exclude",
+            (existing?.excludes ?: imported?.excludes ?: emptyList()).joinToString("\n"), 2)
+        val options = listOf("document-end", "document-idle", "document-start")
+        val runAt = Spinner(this)
+        runAt.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, options)
+        runAt.setSelection(options.indexOf(
+            existing?.runAt ?: imported?.runAt ?: "document-end").coerceAtLeast(0))
+        val source = userScriptField("JavaScript 源代码（不包含远程引用）",
+            existing?.source ?: imported?.source ?: "", 8)
+        for (field in listOf(title, version, match, exclude)) form.addView(field)
+        form.addView(TextView(this).apply { text = "@run-at"; textSize = 13f })
+        form.addView(runAt)
+        form.addView(source)
+        val scroll = ScrollView(this)
+        scroll.addView(form)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (existing == null) "添加本地脚本" else "编辑脚本")
+            .setView(scroll)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                fun patterns(value: CharSequence): List<String> = value.lineSequence()
+                    .map { it.trim() }.filter { it.isNotEmpty() }.toList()
+                val entry = BrowserUserScriptRules.Entry(
+                    id = existing?.id.orEmpty(),
+                    name = title.text.toString().trim(),
+                    version = version.text.toString().trim(),
+                    matches = patterns(match.text),
+                    excludes = patterns(exclude.text),
+                    runAt = options[runAt.selectedItemPosition.coerceIn(0, options.lastIndex)],
+                    source = source.text.toString(),
+                    enabled = existing?.enabled ?: false
+                )
+                val failure = userScripts.upsert(entry)
+                if (failure != null) {
+                    match.error = failure
+                    Toast.makeText(this, failure, Toast.LENGTH_LONG).show()
+                } else {
+                    userScriptsChanged()
+                    dialog.dismiss()
+                    afterSaved()
+                    showMessage("脚本已保存。" +
+                        if (existing == null) "新脚本默认关闭，请在管理页勾选启用。" else "")
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showUserScriptInstallPreview(
+        imported: BrowserUserScriptRules.Imported,
+        sourceLabel: String
+    ) {
+        val candidate = BrowserUserScriptRules.Entry(
+            name = imported.name,
+            version = imported.version,
+            matches = imported.matches,
+            excludes = imported.excludes,
+            runAt = imported.runAt,
+            source = imported.source,
+            enabled = true
+        )
+        val blockers = linkedSetOf<String>()
+        BrowserUserScriptRules.validate(candidate)?.let { blockers.add(it) }
+        blockers.addAll(imported.compatibilityIssues)
+        val warnings = mutableListOf<String>()
+        if (imported.runAt == "document-start") {
+            when {
+                !BrowserUserScriptInjection.supportsDocumentStart() ->
+                    warnings.add("当前 WebView 不支持真正的 document-start；确认安装即接受延迟到页面完成阶段执行")
+                BrowserUserScriptRules.documentStartOrigins(candidate).isEmpty() ->
+                    warnings.add("当前 @match 含通配主机，无法安全注册 document-start origin；确认安装即接受页面完成阶段执行")
+            }
+        }
+        if (!imported.noframes) {
+            warnings.add("当前 S1 仅在顶层页面执行；iframe 不会运行此脚本")
+        }
+        if (imported.grants.isEmpty()) {
+            warnings.add("未声明 @grant 不代表沙箱隔离；脚本仍可读取和修改当前网页")
+        }
+
+        val capability = when {
+            imported.grants.isEmpty() -> "普通页面脚本（未声明 @grant）"
+            imported.grants.all { it.equals("none", ignoreCase = true) } -> "@grant none"
+            else -> imported.grants.joinToString("，")
+        }
+        val summary = buildString {
+            append("来源：").append(sourceLabel).append('\n')
+            append("名称：").append(imported.name).append('\n')
+            if (imported.namespace.isNotBlank()) append("namespace：").append(imported.namespace).append('\n')
+            if (imported.author.isNotBlank()) append("作者：").append(imported.author).append('\n')
+            append("版本：").append(imported.version).append('\n')
+            if (imported.description.isNotBlank()) append("说明：").append(imported.description).append('\n')
+            append("时机：").append(imported.runAt).append('\n')
+            append("frame：").append(if (imported.noframes) "@noframes" else "当前版本仍只执行主页面").append('\n')
+            append("能力：").append(capability).append('\n')
+            append("站点：\n").append(imported.matches.joinToString("\n").ifBlank { "（未声明 @match）" })
+            if (imported.excludes.isNotEmpty()) {
+                append("\n排除：\n").append(imported.excludes.joinToString("\n"))
+            }
+            if (warnings.isNotEmpty()) {
+                append("\n\n有限兼容提示：\n- ").append(warnings.joinToString("\n- "))
+            }
+            if (blockers.isNotEmpty()) {
+                append("\n\n不兼容，不能安装：\n- ").append(blockers.joinToString("\n- "))
+            } else {
+                append("\n\n确认后将安装并启用；当前页面如匹配会重新加载后执行。")
+            }
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("确认安装用户脚本")
+            .setMessage(summary.take(4000))
+            .setNegativeButton("取消", null)
+            .setNeutralButton("编辑源码") { _, _ ->
+                showUserScriptEditor(null, imported) { showUserScriptManager() }
+            }
+            .setPositiveButton("安装并启用", null)
+            .create()
+        dialog.setOnShowListener {
+            val install = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            install.isEnabled = blockers.isEmpty()
+            install.setOnClickListener {
+                if (blockers.isNotEmpty()) return@setOnClickListener
+                val failure = userScripts.upsert(candidate)
+                if (failure != null) {
+                    showMessage(failure)
+                    Toast.makeText(this, failure, Toast.LENGTH_LONG).show()
+                } else {
+                    dialog.dismiss()
+                    userScriptsChanged()
+                    showMessage("脚本「" + candidate.name.take(60) + "」已安装并启用")
+                    showUserScriptManager()
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun userScriptFileName(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
+
+    private data class RemoteUserScriptDownload(
+        val originalUrl: String,
+        val finalUrl: String,
+        val source: String,
+        val redirects: Int
+    )
+
+    private fun userScriptNetworkWorker(): ExecutorService =
+        userScriptFetchWorker ?: Executors.newSingleThreadExecutor { job ->
+            Thread(job, "omniflow-userscript-fetch").apply { isDaemon = true }
+        }.also { userScriptFetchWorker = it }
+
+    private fun requestRemoteUserScriptInstall(rawUrl: String) {
+        val installUrl = BrowserUserScriptRemotePolicy.installUrl(rawUrl)
+        if (installUrl == null) {
+            showMessage("远程脚本只接受 HTTPS 的 .user.js 安装链接")
+            return
+        }
+        val host = runCatching { java.net.URI(installUrl).host }.getOrNull().orEmpty()
+        AlertDialog.Builder(this)
+            .setTitle("获取用户脚本？")
+            .setMessage(
+                "将从 " + host.take(120) + " 获取并检查此 .user.js。\n\n" +
+                    installUrl.take(1200) +
+                    "\n\n不会读取或转发 WebView Cookie / Authorization；最多允许 " +
+                    BrowserUserScriptRemotePolicy.MAX_REDIRECTS + " 次 HTTPS 重定向。获取后仍需再次确认安装。"
+            )
+            .setNegativeButton("取消", null)
+            .setPositiveButton("获取并检查") { _, _ -> fetchRemoteUserScript(installUrl) }
+            .show()
+    }
+
+    private fun fetchRemoteUserScript(initialUrl: String) {
+        userScriptFetchTask?.cancel(true)
+        val generation = ++userScriptFetchGeneration
+        showMessage("正在获取用户脚本…")
+        userScriptFetchTask = userScriptNetworkWorker().submit {
+            val outcome = runCatching { downloadRemoteUserScript(initialUrl) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || generation != userScriptFetchGeneration) {
+                    return@runOnUiThread
+                }
+                userScriptFetchTask = null
+                outcome.onSuccess { downloaded ->
+                    val imported = BrowserUserScriptRules.importSource(downloaded.source)
+                    val sourceLabel = buildString {
+                        append("HTTPS · ").append(downloaded.finalUrl)
+                        if (downloaded.redirects > 0) {
+                            append("\n原链接：").append(downloaded.originalUrl)
+                            append("\n重定向：").append(downloaded.redirects).append(" 次")
+                        }
+                    }
+                    showUserScriptInstallPreview(imported, sourceLabel)
+                }.onFailure { error ->
+                    if (error !is InterruptedException) {
+                        showMessage("脚本获取失败：" + (error.message ?: "网络或格式不受支持").take(180))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun downloadRemoteUserScript(initialUrl: String): RemoteUserScriptDownload {
+        val original = BrowserUserScriptRemotePolicy.installUrl(initialUrl)
+            ?: throw IllegalArgumentException("只接受 HTTPS .user.js 链接")
+        var current = original
+        var redirects = 0
+        while (true) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("已取消")
+            val connection = (java.net.URL(current).openConnection() as? javax.net.ssl.HttpsURLConnection)
+                ?: throw IllegalArgumentException("只允许 HTTPS")
+            try {
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = BrowserUserScriptRemotePolicy.CONNECT_TIMEOUT_MS
+                connection.readTimeout = BrowserUserScriptRemotePolicy.READ_TIMEOUT_MS
+                connection.requestMethod = "GET"
+                connection.useCaches = false
+                connection.setRequestProperty(
+                    "Accept",
+                    "text/javascript, application/javascript, text/plain;q=0.9"
+                )
+                connection.setRequestProperty("Accept-Encoding", "identity")
+                connection.setRequestProperty("Cookie", "")
+                connection.setRequestProperty("User-Agent", "OmniFlow-Userscript/1")
+                connection.connect()
+
+                val code = connection.responseCode
+                if (code in 300..399) {
+                    if (redirects >= BrowserUserScriptRemotePolicy.MAX_REDIRECTS)
+                        throw IllegalArgumentException("重定向次数超过限制")
+                    val next = BrowserUserScriptRemotePolicy.redirectUrl(
+                        current, connection.getHeaderField("Location")
+                    ) ?: throw IllegalArgumentException("重定向目标不是安全 HTTPS")
+                    current = next
+                    redirects++
+                    continue
+                }
+                if (code !in 200..299) throw IllegalArgumentException("服务器返回 HTTP " + code)
+                if (!BrowserUserScriptRemotePolicy.acceptsContentType(connection.contentType))
+                    throw IllegalArgumentException("脚本 Content-Type/字符集不受支持")
+                val contentEncoding = connection.contentEncoding
+                if (!contentEncoding.isNullOrBlank() &&
+                    !contentEncoding.equals("identity", ignoreCase = true)) {
+                    throw IllegalArgumentException("脚本传输编码不受支持")
+                }
+                val declaredLength = connection.getHeaderField("Content-Length")?.toLongOrNull()
+                if (declaredLength != null &&
+                    declaredLength > BrowserUserScriptRules.MAX_SOURCE_BYTES) {
+                    throw IllegalArgumentException("远程脚本超过 64 KiB")
+                }
+
+                val bytes = ByteArrayOutputStream()
+                connection.inputStream.use { input ->
+                    val buffer = ByteArray(4096)
+                    while (true) {
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException("已取消")
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (bytes.size() + count > BrowserUserScriptRules.MAX_SOURCE_BYTES)
+                            throw IllegalArgumentException("远程脚本超过 64 KiB")
+                        bytes.write(buffer, 0, count)
+                    }
+                }
+                val decoder = Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                val source = decoder.decode(
+                    java.nio.ByteBuffer.wrap(bytes.toByteArray())
+                ).toString()
+                return RemoteUserScriptDownload(original, current, source, redirects)
+            } finally {
+                connection.disconnect()
+            }
+        }
+    }
+
+    private fun importUserScript(uri: Uri?) {
+        if (uri == null) { showMessage("未选择脚本文件"); return }
+        try {
+            val fileName = (userScriptFileName(uri) ?: uri.lastPathSegment)
+                ?.take(160) ?: throw IllegalArgumentException("无法确认文件名；只接受 .js / .user.js")
+            if (!fileName.lowercase(java.util.Locale.ROOT).endsWith(".js"))
+                throw IllegalArgumentException("只接受 .js / .user.js 文件")
+            val stream = contentResolver.openInputStream(uri)
+                ?: throw IllegalArgumentException("无法读取文件")
+            val bytes = ByteArrayOutputStream()
+            stream.use { input ->
+                val buffer = ByteArray(4096)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (bytes.size() + count > BrowserUserScriptRules.MAX_SOURCE_BYTES)
+                        throw IllegalArgumentException("文件超过 64 KiB")
+                    bytes.write(buffer, 0, count)
+                }
+            }
+            val decoder = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            val raw = decoder.decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString()
+            val imported = BrowserUserScriptRules.importSource(raw)
+            showUserScriptInstallPreview(imported, "本地文件 · " + fileName)
+        } catch (error: Exception) {
+            showMessage("导入失败：" + (error.message ?: "格式不受支持").take(120))
+        }
+    }
+
     /** The single B2 toolbar entry: opt-out, counters and reader extraction. */
     private fun showCleanupMenu() {
         val tab = currentTab() ?: return
@@ -1221,6 +1947,17 @@ class BrowserActivity : Activity() {
             .isEnabled = false
         menu.menu.add(0, 5, 4, "管理 Adblock 订阅")
         menu.menu.add(0, 6, 5, "媒体下载管理")
+        menu.menu.add(0, 7, 6, "管理用户脚本")
+        val userScriptSite = BrowserUserScriptRules.hostOf(documentUrl)
+        menu.menu.add(0, 8, 7,
+            if (userScripts.siteEnabled(documentUrl)) "在此网站暂停用户脚本" else "在此网站启用用户脚本")
+            .isEnabled = userScriptSite != null
+        menu.menu.add(0, 10, 9, "保存网页到内容库")
+            .isEnabled = BrowserUrlPolicy.isNetworkUrl(documentUrl)
+        val pageScriptCount = userScripts.entries().count {
+            BrowserUserScriptRules.applies(it, documentUrl, userScripts.disabledHosts())
+        }
+        menu.menu.add(0, 9, 8, "本页脚本：匹配 " + pageScriptCount + " 个")
         if (readerPanel != null) {
             menu.menu.add(0, 4, 3, "退出阅读模式")
         }
@@ -1241,6 +1978,7 @@ class BrowserActivity : Activity() {
                     true
                 }
                 4 -> { dismissReader(); true }
+                10 -> { captureCurrentPage(); true }
                 5 -> {
                     startActivity(Intent(this, BrowserSubscriptionsActivity::class.java))
                     true
@@ -1249,10 +1987,181 @@ class BrowserActivity : Activity() {
                     startActivity(Intent(this, MediaDownloadsActivity::class.java))
                     true
                 }
+                7 -> { showUserScriptManager(); true }
+                8 -> {
+                    val nextEnabled = !userScripts.siteEnabled(documentUrl)
+                    val failure = userScripts.setSiteEnabled(documentUrl, nextEnabled)
+                    if (failure != null) showMessage(failure)
+                    else {
+                        userScriptsChanged()
+                        showMessage(if (nextEnabled) "此网站已启用用户脚本" else "此网站已暂停用户脚本")
+                    }
+                    true
+                }
+                9 -> { showCurrentPageUserScripts(tab, documentUrl); true }
                 else -> false
             }
         }
         menu.show()
+    }
+
+    /**
+     * B05 explicit capture: reuse the same Reader script, never a second DOM
+     * extractor. A callback is bound to its tab, WebView, URL and navigation
+     * generation; no request can be saved after a different document loads.
+     */
+    private fun captureCurrentPage() {
+        val tab = currentTab() ?: return
+        val browser = tab.browser ?: return
+        val url = browser.url ?: tab.url
+        if (!BrowserUrlPolicy.isNetworkUrl(url)) {
+            showMessage("当前页面不是可保存的 HTTP/HTTPS 网页")
+            return
+        }
+        val generation = tab.navigationGeneration
+        val request = ++captureRequestId
+        val title = tab.title.ifBlank { url }.take(240)
+        showMessage("正在准备采集预览…")
+        browser.evaluateJavascript(BrowserContentScripts.extractReaderText) { raw ->
+            if (isFinishing || isDestroyed || request != captureRequestId ||
+                currentTab() !== tab || tab.browser !== browser ||
+                tab.navigationGeneration != generation || browser.url != url) {
+                return@evaluateJavascript
+            }
+            // Extraction failure is not silently replaced with invented body.
+            val text = try {
+                val payload = JSONTokener(raw).nextValue() as? String
+                val json = JSONObject(payload ?: "")
+                if (json.optString("error").isNotBlank()) null else
+                    json.optString("text").take(100000).takeIf { it.length >= 40 }
+            } catch (_: Exception) { null }
+            val cleanedTitle = try {
+                val payload = JSONTokener(raw).nextValue() as? String
+                JSONObject(payload ?: "").optString("title").takeIf { it.isNotBlank() }
+                    ?.take(240) ?: title
+            } catch (_: Exception) { title }
+            showCapturePreview(cleanedTitle, url, text) {
+                currentTab() === tab && tab.browser === browser &&
+                    tab.navigationGeneration == generation && browser.url == url &&
+                    !isFinishing && !isDestroyed
+            }
+        }
+    }
+
+    private fun showCapturePreview(
+        title: String, url: String, extracted: String?, stillCurrent: () -> Boolean
+    ) {
+        val preview = if (extracted == null)
+            "Reader 未能提取有效正文，可手动确认仅保存来源链接。"
+        else extracted.take(350) + if (extracted.length > 350) "…" else ""
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(8))
+        }
+        val scroll = ScrollView(this).apply { addView(column) }
+        column.addView(TextView(this).apply {
+            text = "标题：" + title.take(130) + "\n来源：" + url.take(300) +
+                "\n\n预览：\n" + preview
+            setTextIsSelectable(true)
+        })
+        val choices = android.widget.RadioGroup(this)
+        val excerpt = android.widget.RadioButton(this).apply {
+            id = View.generateViewId()
+            text = "保存 Reader 提取的正文摘录"
+        }
+        val link = android.widget.RadioButton(this).apply {
+            id = View.generateViewId()
+            text = "仅保存链接"
+        }
+        if (extracted != null) choices.addView(excerpt)
+        choices.addView(link)
+        choices.check(if (extracted != null) excerpt.id else link.id)
+        column.addView(choices)
+        AlertDialog.Builder(this)
+            .setTitle("保存网页到内容库？")
+            .setView(scroll)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("确认保存") { _, _ ->
+                if (!stillCurrent()) {
+                    showMessage("页面已导航或标签已切换，请重新采集")
+                    return@setPositiveButton
+                }
+                val body = if (extracted != null &&
+                    choices.checkedRadioButtonId == excerpt.id) extracted else null
+                persistBrowserCapture(title, url, body)
+            }.show()
+    }
+
+    private fun persistBrowserCapture(title: String, url: String, body: String?) {
+        // ContentRepository is the only writer, just like Flutter ContentBridge.
+        // Source identity prevents re-saving this URL from overwriting user edits.
+        val args = mapOf<String, Any?>(
+            "content" to mapOf(
+                "kind" to "web", "title" to title,
+                "body" to (body ?: ""),
+                "bodyState" to if (body == null) "link_only" else "extracted",
+                "bodyCoverage" to if (body == null) "none" else "excerpt",
+                "originUrl" to url, "sourceLabel" to "浏览器 Reader",
+                "tags" to emptyList<String>()
+            ),
+            "source" to mapOf("owner" to "web", "sourceKey" to url)
+        )
+        val idempotencyKey = "browser." + UUID.randomUUID().toString()
+        val worker = contentSaveWorker ?: Executors.newSingleThreadExecutor { job ->
+            Thread(job, "omniflow-browser-content-save").apply { isDaemon = true }
+        }.also { contentSaveWorker = it }
+        try {
+            worker.execute {
+                val message = try {
+                    val result = ContentRepository(ContentDatabase.instance(applicationContext))
+                        .execute("create", args, idempotencyKey)
+                    if (result["sourceDuplicate"] == true)
+                        "此网页已在内容库，不会覆盖已有修改"
+                    else "网页已保存到内容库"
+                } catch (error: ContentRejected) {
+                    "内容保存失败（" + error.code + "）"
+                } catch (_: Exception) {
+                    "内容库写入失败；如重试仍会按相同来源定位已有记录"
+                }
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) showMessage(message)
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            showMessage("工作区正在关闭，未能启动保存")
+        }
+    }
+
+    private fun showCurrentPageUserScripts(tab: Tab, documentUrl: String) {
+        val siteEnabled = userScripts.siteEnabled(documentUrl)
+        val rows = userScripts.entries().map { script ->
+            val imported = BrowserUserScriptRules.importSource(script.source)
+            val issues = imported.compatibilityIssues
+            val wouldMatch = BrowserUserScriptRules.applies(
+                script.copy(enabled = true),
+                documentUrl,
+                emptySet()
+            )
+            val state = when {
+                issues.isNotEmpty() -> "不兼容：" + issues.first()
+                !script.enabled -> "已关闭"
+                !siteEnabled -> "被本站开关禁用"
+                !wouldMatch -> "不匹配当前页"
+                else -> tab.userScriptResults[script.id] ?: "匹配；等待页面执行"
+            }
+            script.name.take(80) + " · " + script.runAt + "\n" + state
+        }
+        val message = if (rows.isEmpty()) "当前没有已安装脚本"
+            else rows.joinToString("\n\n")
+        AlertDialog.Builder(this)
+            .setTitle("本页脚本")
+            .setMessage(message.take(5000))
+            .setNegativeButton("关闭", null)
+            .setPositiveButton(if (siteEnabled) "本站暂停" else "本站启用") { _, _ ->
+                val failure = userScripts.setSiteEnabled(documentUrl, !siteEnabled)
+                if (failure != null) showMessage(failure) else userScriptsChanged()
+            }
+            .show()
     }
 
     /**
