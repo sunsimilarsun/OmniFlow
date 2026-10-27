@@ -64,3 +64,35 @@ flutter build apk --debug
 ```
 
 设备验证重点：真实保存文章→外发预览→真实流式摘要/翻译→停止/部分结果→另存→从内容库产物回看输入快照；随后仅切收藏/已读验证不触发过期，再编辑正文验证 `bodyHash` 变化触发复核提示。
+
+
+## 第二轮可靠性优化（2026-10-27）
+
+- 预览期互斥锁：重复点击不会开启两套正文读取/确认/生成流程，模型设置与模板选择在待确认阶段锁定。
+- 预览展示**完整实际用户消息**（模板指令、引用包装、正文），不再只展示摘录；模板、目标语言、模型参数均先冻结，再传给 B07 原客户端。
+- 外发前复核 B05 正文 hash、选中片段、来源标题和模型配置；只读/收藏/标签变化不触发正文过期。
+- 预处理、持久化或生成阶段发生异常时，run 不继续假显示运行中；读回先前进程的 `running` run 会转换成 `interrupted`，保留已有文本。
+- `AiTraceRunStore.listForSource` 仅在用户主动打开「本篇处理记录」时检索本模块存储，不在 Router/Home 启动时扫描；能够找回未另存的历史结果并手动删除对应快照。损坏/无法核对的引用不再显示成“已验证”。
+- 统一 `AiTraceArtifactWriter`：先将 B05 幂等键写入 run，再调用 `ContentWriteService`；页面退出后从历史页重新打开时，如果已有幂等键就**先查询 receipt**，避免重复生成新键。B05 成功但 B07 最终状态写入失败时，也可继续使用原幂等键恢复。
+- 失败或停止产生的部分结果，仍仅在用户明确点击后允许另存，生成的 artifact 会标记为不完整。
+- 兼容上一版没有 `artifactWriteKey` 的 run JSON；不升级 Room schema 或 Flutter 依赖。
+
+### 本轮新增/扩展测试源码
+
+- `test/ai_content_process_page_test.dart`：完整用户消息与实际请求一致、预览锁、正文/标题变化时不外发、中断部分结果显式另存、原文 run 历史重新打开、历史页恢复产物。
+- `test/ai_trace_run_test.dart`：进程重启后的旧 `running` 状态恢复。
+- `test/ai_trace_artifact_writer_test.dart`：提交前持久化幂等身份、回执丢失后再打开优先查 receipt、部分产物标记。
+
+### 尚未覆盖/必须如实保留的门槛
+
+- 原始 B05 删除来源尚未提供统一跨模块级联事件；目前仅能在 B07 历史中显式删除单个输入快照。这不是“彻底删除”实现，不得自动将 B07 数据留存解释为用户同意。此处需要 B05 内容负责人定义统一删除语义和迁移/备份处理。
+- `SharedPreferencesAsync` 用于 run 追溯记录，依照当前 B07 聊天历史的应用私有存储方案；尚未完成专门的备份排除/保留策略，含私密正文时必须先解决彻底删除与备份恢复路径，不能宣称隐私验收通过。
+- 真实 HTTPS 授权请求、原生 Room 数据恢复、设备重启及同签名覆盖安装仍需在 Android 设备验收。
+- CI 工作流 `android-apk.yml` 在首次 PR #69 的 run `40440232269` 及其一次失败 job 重跑时均出现 `android` job 0 steps、执行前失败；无法以此判断 Flutter/Android 源码测试结果。后续提交触发的独立检查需以实际 step 记录为准。
+
+适用定向测试补充：
+
+```bash
+flutter test test/ai_trace_artifact_writer_test.dart
+flutter test test/ai_trace_run_test.dart test/ai_content_process_page_test.dart
+```
