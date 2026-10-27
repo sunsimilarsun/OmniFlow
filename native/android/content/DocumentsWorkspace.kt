@@ -19,6 +19,7 @@ internal class DocumentsFailure(val code: String) : RuntimeException(code)
  * No absolute paths, broad storage permissions, network or Router initialization.
  */
 internal class DocumentsWorkspace(private val context: Context) {
+    private val maxPortableBytes = 6 * 1024 * 1024
     private val resolver get() = context.contentResolver
     private val prefs by lazy {
         context.getSharedPreferences("omniflow_documents_workspace_v1", Context.MODE_PRIVATE)
@@ -239,7 +240,7 @@ internal class DocumentsWorkspace(private val context: Context) {
             if (metadata == null) OpenNoteMarkdown.render(id, revision, title, body)
             else OpenNoteMarkdown.renderV2(id, revision, title, body, metadata)
         } catch (_: Exception) { throw DocumentsFailure("INVALID_METADATA") }
-        val content = bytes(text)
+        val content = bytes(text, maxPortableBytes)
         val hash = sha(content)
         val name = OpenNoteMarkdown.candidateName(id, revision, hash)
         val scope = access(true)
@@ -274,7 +275,7 @@ internal class DocumentsWorkspace(private val context: Context) {
                 .singleOrNull { it.id == previous.optString("documentId") &&
                     it.name == previous.optString("name") }
                 ?: throw DocumentsFailure("MIGRATION_BASE_MISSING")
-            if (sha(read(scope.tree, prev.id)) != previous.optString("sha256")) {
+            if (sha(read(scope.tree, prev.id, maxPortableBytes)) != previous.optString("sha256")) {
                 throw DocumentsFailure("MIGRATION_BASE_CONFLICT")
             }
         }
@@ -319,7 +320,7 @@ internal class DocumentsWorkspace(private val context: Context) {
             }
         }
         // Do not adopt a same-name but different-content file after a crash.
-        if (sha(read(scope.tree, file.id)) != hash) {
+        if (sha(read(scope.tree, file.id, maxPortableBytes)) != hash) {
             throw DocumentsFailure(if (existing == null) "WRITE_UNCERTAIN" else "FILE_CONFLICT")
         }
         val record = JSONObject().put("tree", scope.tree.toString())
@@ -361,7 +362,7 @@ internal class DocumentsWorkspace(private val context: Context) {
                 .singleOrNull { it.id == record.optString("documentId") && it.name == name }
         }
         val state = if (match == null) "missing" else {
-            val actual = sha(read(scope.tree, match.id))
+            val actual = sha(read(scope.tree, match.id, maxPortableBytes))
             if (actual == expected) "verified" else "conflict"
         }
         val sourceState = try {
@@ -421,14 +422,14 @@ internal class DocumentsWorkspace(private val context: Context) {
                 it.id == previous.optString("documentId") &&
                     it.name == previous.optString("name")
             } ?: throw DocumentsFailure("MIGRATION_BASE_MISSING")
-            if (sha(read(scope.tree, oldFile.id)) != previous.optString("sha256")) {
+            if (sha(read(scope.tree, oldFile.id, maxPortableBytes)) != previous.optString("sha256")) {
                 throw DocumentsFailure("MIGRATION_BASE_CONFLICT")
             }
         }
         val name = pending.optString("name")
         val file = child(scope.tree, scope.notes.id, name)
             ?: return mapOf("state" to "pending_missing", "itemId" to id)
-        if (sha(read(scope.tree, file.id)) != pending.optString("sha256")) {
+        if (sha(read(scope.tree, file.id, maxPortableBytes)) != pending.optString("sha256")) {
             throw DocumentsFailure("MIGRATION_PENDING_CONFLICT")
         }
         val committed = JSONObject(pending.toString())
@@ -531,10 +532,10 @@ internal class DocumentsWorkspace(private val context: Context) {
         "plain" -> "txt"
         else -> throw DocumentsFailure("INVALID_FORMAT")
     }
-    private fun bytes(value: String): ByteArray {
+    private fun bytes(value: String, limit: Int = ContentContract.MAX_BODY_BYTES): ByteArray {
         ContentContract.requireUnicode(value)
         val result = value.toByteArray(Charsets.UTF_8)
-        if (result.size > 2 * 1024 * 1024 || value.any { it == '\u0000' }) {
+        if (result.size > limit || value.any { it == '\u0000' }) {
             throw DocumentsFailure("CONTENT_TOO_LARGE_OR_INVALID")
         }
         return result
@@ -632,7 +633,8 @@ internal class DocumentsWorkspace(private val context: Context) {
         if (created.name != name) throw DocumentsFailure("UNEXPECTED_FILE_NAME")
         return created
     }
-    private fun read(tree: Uri, id: String): ByteArray {
+    private fun read(tree: Uri, id: String,
+                     limit: Int = ContentContract.MAX_BODY_BYTES): ByteArray {
         val input = resolver.openInputStream(documentUri(tree, id))
             ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
         return input.use { stream ->
@@ -642,7 +644,7 @@ internal class DocumentsWorkspace(private val context: Context) {
                 val n = stream.read(buffer)
                 if (n < 0) break
                 if (n > 0) {
-                    if (output.size() + n > 2 * 1024 * 1024)
+                    if (output.size() + n > limit)
                         throw DocumentsFailure("CONTENT_TOO_LARGE_OR_INVALID")
                     output.write(buffer, 0, n)
                 }
