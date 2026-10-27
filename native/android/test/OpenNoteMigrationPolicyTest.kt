@@ -13,11 +13,11 @@ class OpenNoteMigrationPolicyTest {
 
     @Test fun previousCandidatesOnlyAdvanceInRevisionOrder() {
         val p = OpenNoteMigrationPolicy
-        assertEquals(p.Decision.NEW, p.decide(null, null, 1, a))
-        assertEquals(p.Decision.RETRY, p.decide(1, a, 1, a))
-        assertEquals(p.Decision.ADVANCE, p.decide(1, a, 2, b))
-        assertEquals(p.Decision.STALE_REVISION, p.decide(3, a, 2, b))
-        assertEquals(p.Decision.REVISION_CONFLICT, p.decide(1, a, 1, b))
+        assertEquals(OpenNoteMigrationPolicy.Decision.NEW, p.decide(null, null, 1, a))
+        assertEquals(OpenNoteMigrationPolicy.Decision.RETRY, p.decide(1, a, 1, a))
+        assertEquals(OpenNoteMigrationPolicy.Decision.ADVANCE, p.decide(1, a, 2, b))
+        assertEquals(OpenNoteMigrationPolicy.Decision.STALE_REVISION, p.decide(3, a, 2, b))
+        assertEquals(OpenNoteMigrationPolicy.Decision.REVISION_CONFLICT, p.decide(1, a, 1, b))
     }
 
     @Test fun malformedSavedStateIsNeverTreatedAsNew() {
@@ -39,9 +39,9 @@ class OpenNoteMigrationPolicyTest {
 
     @Test fun sourceChecksAreExplicitlyNotAuthority() {
         val p = OpenNoteMigrationPolicy
-        assertEquals(p.SourceCheck.CURRENT, p.source(2, a, 2, a))
-        assertEquals(p.SourceCheck.CHANGED, p.source(2, a, 3, a))
-        assertEquals(p.SourceCheck.CHANGED, p.source(2, a, 2, b))
-        assertEquals(p.SourceCheck.UNVERIFIED, p.source(2, null, 2, a))
+        assertEquals(OpenNoteMigrationPolicy.SourceCheck.CURRENT, p.source(2, a, 2, a))
+        assertEquals(OpenNoteMigrationPolicy.SourceCheck.CHANGED, p.source(2, a, 3, a))
+        assertEquals(OpenNoteMigrationPolicy.SourceCheck.CHANGED, p.source(2, a, 2, b))
+        assertEquals(OpenNoteMigrationPolicy.SourceCheck.UNVERIFIED, p.source(2, null, 2, a))
     }
 }
