@@ -1517,6 +1517,17 @@ class BrowserActivity : Activity() {
         val blockers = linkedSetOf<String>()
         BrowserUserScriptRules.validate(candidate)?.let { blockers.add(it) }
         blockers.addAll(imported.compatibilityIssues)
+        val warnings = mutableListOf<String>()
+        if (imported.runAt == "document-start" &&
+            !BrowserUserScriptInjection.supportsDocumentStart()) {
+            warnings.add("当前 WebView 不支持真正的 document-start；确认安装即接受延迟到页面完成阶段执行")
+        }
+        if (!imported.noframes) {
+            warnings.add("当前 S1 仅在顶层页面执行；iframe 不会运行此脚本")
+        }
+        if (imported.grants.isEmpty()) {
+            warnings.add("未声明 @grant 不代表沙箱隔离；脚本仍可读取和修改当前网页")
+        }
 
         val capability = when {
             imported.grants.isEmpty() -> "普通页面脚本（未声明 @grant）"
@@ -1536,6 +1547,9 @@ class BrowserActivity : Activity() {
             append("站点：\n").append(imported.matches.joinToString("\n").ifBlank { "（未声明 @match）" })
             if (imported.excludes.isNotEmpty()) {
                 append("\n排除：\n").append(imported.excludes.joinToString("\n"))
+            }
+            if (warnings.isNotEmpty()) {
+                append("\n\n有限兼容提示：\n- ").append(warnings.joinToString("\n- "))
             }
             if (blockers.isNotEmpty()) {
                 append("\n\n不兼容，不能安装：\n- ").append(blockers.joinToString("\n- "))
@@ -1718,7 +1732,8 @@ class BrowserActivity : Activity() {
     private fun importUserScript(uri: Uri?) {
         if (uri == null) { showMessage("未选择脚本文件"); return }
         try {
-            val fileName = userScriptFileName(uri)?.take(160) ?: "本地文件.js"
+            val fileName = (userScriptFileName(uri) ?: uri.lastPathSegment)
+                ?.take(160) ?: throw IllegalArgumentException("无法确认文件名；只接受 .js / .user.js")
             if (!fileName.lowercase(java.util.Locale.ROOT).endsWith(".js"))
                 throw IllegalArgumentException("只接受 .js / .user.js 文件")
             val stream = contentResolver.openInputStream(uri)
