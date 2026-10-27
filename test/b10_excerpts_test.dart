@@ -141,6 +141,7 @@ void main() {
     final anchor = ExcerptAnchor.capture(
         original, const TextSelection(baseOffset: 3, extentOffset: 7));
     Map<String, Object?>? openedAnchor;
+    var opened = false;
     messenger.setMockMethodCallHandler(channel, (call) async {
       final args = call.arguments as Map;
       if (call.method != 'get') fail('Unexpected ${call.method}');
@@ -156,12 +157,16 @@ void main() {
     });
     await tester.pumpWidget(MaterialApp(home: ExcerptDetailPage(
       itemId: noteId, client: ContentClient(channel: channel),
-      onOpenSource: (context, id, citation) async { openedAnchor = citation; },
+      onOpenSource: (context, id, citation) async {
+        opened = true;
+        openedAnchor = citation;
+      },
     )));
     await tester.pumpAndSettle();
     expect(find.textContaining('引用已过期'), findsOneWidget);
     await tester.tap(find.byKey(const Key('b10-open-source')));
     await tester.pumpAndSettle();
+    expect(opened, true);
     expect(openedAnchor, isNull);
   });
 
@@ -246,6 +251,7 @@ void main() {
     field.controller!.selection =
         const TextSelection(baseOffset: 1, extentOffset: 3);
     await tester.pump();
+    await tester.ensureVisible(find.byKey(const Key('b10-save-excerpt')));
     await tester.tap(find.byKey(const Key('b10-save-excerpt')));
     await tester.pumpAndSettle();
     expect(result?.created, true);
