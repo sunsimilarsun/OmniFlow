@@ -73,6 +73,9 @@ class BrowserActivity : Activity() {
         private const val MEDIA_PLAYER_REQUEST = 5201
         private const val MEDIA_DOWNLOAD_NOTIFICATION_REQUEST = 5212
         private const val PICK_USER_SCRIPT = 5214
+        private const val EXPORT_USER_SCRIPT = 5215
+        private const val STATE_PENDING_EXPORT_ID = "omniflow.b08.pendingExportId"
+        private const val STATE_PENDING_EXPORT_HASH = "omniflow.b08.pendingExportHash"
     }
 
     private data class Tab(
@@ -112,6 +115,8 @@ class BrowserActivity : Activity() {
     private lateinit var sitePreferences: BrowserSitePreferences
     private lateinit var userScripts: BrowserUserScriptStore
     private var userScriptManagerDialog: AlertDialog? = null
+    private var pendingUserScriptExportId: String? = null
+    private var pendingUserScriptExportHash: String? = null
     private var userScriptFetchWorker: ExecutorService? = null
     private var userScriptFetchTask: java.util.concurrent.Future<*>? = null
     private var userScriptFetchGeneration = 0L
@@ -142,6 +147,8 @@ class BrowserActivity : Activity() {
         history = BrowserHistoryStore(this)
         sitePreferences = BrowserSitePreferences(this)
         userScripts = BrowserUserScriptStore(this)
+        pendingUserScriptExportId = savedInstanceState?.getString(STATE_PENDING_EXPORT_ID)
+        pendingUserScriptExportHash = savedInstanceState?.getString(STATE_PENDING_EXPORT_HASH)
         subscriptions = BrowserSubscriptionManager.get(this)
         filterGeneration = subscriptions.snapshotGeneration()
         buildChrome()
@@ -174,6 +181,8 @@ class BrowserActivity : Activity() {
             ArrayList(tabs.map { it.browser?.url ?: it.url }))
         outState.putStringArrayList(STATE_TITLES, ArrayList(tabs.map { it.title }))
         outState.putInt(STATE_ACTIVE, active)
+        outState.putString(STATE_PENDING_EXPORT_ID, pendingUserScriptExportId)
+        outState.putString(STATE_PENDING_EXPORT_HASH, pendingUserScriptExportHash)
         super.onSaveInstanceState(outState)
     }
 
@@ -972,8 +981,17 @@ class BrowserActivity : Activity() {
     @Deprecated("Returning from explicit media playback to current browser workspace.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == PICK_USER_SCRIPT && resultCode == RESULT_OK) {
-            importUserScript(data?.data)
+        if (requestCode == PICK_USER_SCRIPT) {
+            if (resultCode == RESULT_OK) importUserScript(data?.data)
+            return
+        }
+        if (requestCode == EXPORT_USER_SCRIPT) {
+            val scriptId = pendingUserScriptExportId
+            val checksum = pendingUserScriptExportHash
+            pendingUserScriptExportId = null
+            pendingUserScriptExportHash = null
+            if (resultCode == RESULT_OK) finishUserScriptExport(data?.data, scriptId, checksum)
+            if (!isFinishing && !isDestroyed) showUserScriptManager()
             return
         }
         if (requestCode == MEDIA_PLAYER_REQUEST &&
@@ -1396,19 +1414,8 @@ class BrowserActivity : Activity() {
                 actions.addView(userScriptButton("编辑") {
                     showUserScriptEditor(script) { refresh() }
                 }, LinearLayout.LayoutParams(0, dp(44), 1f))
-                actions.addView(userScriptButton("删除") {
-                    AlertDialog.Builder(this)
-                        .setTitle("删除用户脚本？")
-                        .setMessage("确定删除「" + script.name.take(80) + "」？此操作无法撤销。")
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("确认删除") { _, _ ->
-                            val failure = userScripts.delete(script.id)
-                            if (failure != null) {
-                                showMessage(failure)
-                                Toast.makeText(this, failure, Toast.LENGTH_LONG).show()
-                            } else userScriptsChanged()
-                            refresh()
-                        }.show()
+                actions.addView(userScriptButton("更多") {
+                    showUserScriptMore(script.id) { refresh() }
                 }, LinearLayout.LayoutParams(0, dp(44), 1f))
                 row.addView(actions)
                 listing.addView(row)
@@ -1435,6 +1442,147 @@ class BrowserActivity : Activity() {
         userScriptManagerDialog = AlertDialog.Builder(this).setTitle("用户脚本管理 · B08")
             .setView(content).setPositiveButton("关闭", null).show().also { dialog ->
                 dialog.setOnDismissListener { if (userScriptManagerDialog === dialog) userScriptManagerDialog = null }
+            }
+    }
+
+    /** UI actions use script IDs, not stale copies of mutable library state. */
+    private fun showUserScriptMore(id: String, refresh: () -> Unit) {
+        val script = userScripts.entries().firstOrNull { it.id == id }
+            ?: run { showMessage("脚本已不存在"); return }
+        val hasPrevious = userScripts.previousVersion(id) != null
+        AlertDialog.Builder(this)
+            .setTitle(script.name.take(80))
+            .setItems(arrayOf("复制为新脚本（默认关闭）", "导出 .user.js",
+                if (hasPrevious) "回退到上一有效版本" else "回退（暂无备份）",
+                "删除脚本")) { _, action ->
+                when (action) {
+                    0 -> {
+                        val failure = userScripts.duplicate(id)
+                        if (failure != null) showMessage(failure)
+                        else {
+                            showMessage("已复制脚本；副本默认关闭")
+                            refresh()
+                        }
+                    }
+                    1 -> startUserScriptExport(id)
+                    2 -> {
+                        val previous = userScripts.previousVersion(id)
+                        if (previous == null) {
+                            showMessage("没有可回退的有效版本")
+                        } else {
+                            val currentRevision = userScripts.revision
+                            AlertDialog.Builder(this)
+                                .setTitle("确认回退脚本？")
+                                .setMessage(
+                                    "当前版本：「" + script.name.take(50) + "」v" +
+                                        script.version + "\n匹配：" +
+                                        script.matches.joinToString("，").take(360) +
+                                        "\n\n回退至：「" + previous.name.take(50) + "」v" +
+                                        previous.version + "\n匹配：" +
+                                        previous.matches.joinToString("，").take(360) +
+                                        "\n\n将恢复代码、匹配/排除范围和运行时机；" +
+                                        "保持当前启停开关，重新加载当前网页。" +
+                                        "仅保留一份上一有效版本，可再次切回。"
+                                )
+                                .setNegativeButton("取消", null)
+                                .setPositiveButton("确认回退") { _, _ ->
+                                    if (currentRevision != userScripts.revision) {
+                                        showMessage("脚本配置已变化，请重新打开回退预览")
+                                    } else {
+                                        val failure = userScripts.restorePrevious(id)
+                                        if (failure != null) showMessage(failure)
+                                        else {
+                                            userScriptsChanged()
+                                            showMessage("已恢复上一有效版本")
+                                            refresh()
+                                        }
+                                    }
+                                }.show()
+                        }
+                    }
+                    3 -> AlertDialog.Builder(this)
+                        .setTitle("删除用户脚本？")
+                        .setMessage("确定删除「" + script.name.take(80) +
+                            "」及其回退版本？此操作无法撤销。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("确认删除") { _, _ ->
+                            val failure = userScripts.delete(id)
+                            if (failure != null) showMessage(failure)
+                            else {
+                                userScriptsChanged()
+                                showMessage("脚本已删除")
+                            }
+                            refresh()
+                        }.show()
+                }
+            }.show()
+    }
+
+    private fun userScriptExportHash(source: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(source.toByteArray(Charsets.UTF_8))
+        return android.util.Base64.encodeToString(digest, android.util.Base64.NO_WRAP)
+    }
+
+    private fun startUserScriptExport(id: String) {
+        if (pendingUserScriptExportId != null) {
+            showMessage("已有脚本导出请求，请先完成或取消")
+            return
+        }
+        val script = userScripts.entries().firstOrNull { it.id == id }
+            ?: run { showMessage("脚本已不存在"); return }
+        val exported = BrowserUserScriptExport.source(script)
+        if (exported.toByteArray(Charsets.UTF_8).size > BrowserUserScriptRules.MAX_SOURCE_BYTES) {
+            showMessage("导出后的元数据使文件超过 64 KiB；请先缩短代码")
+            return
+        }
+        pendingUserScriptExportId = id
+        pendingUserScriptExportHash = userScriptExportHash(exported)
+        val choose = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TITLE, BrowserUserScriptExport.fileName(script.name))
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        try {
+            userScriptManagerDialog?.dismiss()
+            userScriptManagerDialog = null
+            startActivityForResult(choose, EXPORT_USER_SCRIPT)
+        } catch (error: Exception) {
+            pendingUserScriptExportId = null
+            pendingUserScriptExportHash = null
+            showMessage("无法打开文档保存器：" + (error.message ?: "目标不可用").take(100))
+            showUserScriptManager()
+        }
+    }
+
+    private fun finishUserScriptExport(uri: Uri?, id: String?, expectedHash: String?) {
+        if (uri == null || id.isNullOrBlank() || expectedHash.isNullOrBlank()) {
+            showMessage("导出未完成，请重新选择脚本")
+            return
+        }
+        val script = userScripts.entries().firstOrNull { it.id == id }
+        if (script == null) {
+            showMessage("脚本已删除；未写入导出文件")
+            return
+        }
+        val exported = BrowserUserScriptExport.source(script)
+        if (userScriptExportHash(exported) != expectedHash) {
+            showMessage("导出期间脚本已改变；未写入旧预览内容，请重新导出")
+            return
+        }
+        val outcome = runCatching {
+            val stream = contentResolver.openOutputStream(uri, "wt")
+                ?: error("文件无法写入")
+            stream.use {
+                it.write(exported.toByteArray(Charsets.UTF_8))
+                it.flush()
+            }
+        }
+        outcome.onSuccess { showMessage("脚本已导出到所选文档") }
+            .onFailure { error ->
+                showMessage("脚本导出失败；所选文档可能不完整：" +
+                    (error.message ?: "写入失败").take(100))
             }
     }
 
