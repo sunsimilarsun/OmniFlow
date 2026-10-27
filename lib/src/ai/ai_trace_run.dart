@@ -198,7 +198,10 @@ class AiTraceRun {
       templateId: templateId,
       templateVersion: templateVersion,
       createdAt: createdAt,
-      status: status,
+      // A previous process cannot have a live streaming request after restart.
+      // Preserve the partial output but never present it as still generating.
+      status: status == AiTraceRunStatus.running
+          ? AiTraceRunStatus.interrupted : status,
       output: output,
       artifactItemId: artifactItemId as String?,
       artifactIncomplete: artifactIncomplete,
