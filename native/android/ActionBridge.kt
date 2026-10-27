@@ -55,6 +55,7 @@ internal class ActionBridge(
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         if (closed) { result.error("BRIDGE_DETACHED", "动作工作区已关闭", null); return }
         when (call.method) {
+            "takeCommand" -> result.success(activity.takeActionCommand())
             "listApps" -> {
                 executor.execute {
                     val apps = runCatching { activity.listLaunchableApps() }
