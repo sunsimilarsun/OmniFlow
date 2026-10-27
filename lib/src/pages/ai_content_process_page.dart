@@ -549,7 +549,7 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
           _error = _controller.error ?? '处理失败；可查看 AI 聊天历史与本地追溯记录。';
         }
         if (_runStore is CheckpointingAiTraceRunStore &&
-            (_runStore as CheckpointingAiTraceRunStore).checkpointWriteFailed) {
+            _runStore.checkpointWriteFailed) {
           _error = 'B11 检查点索引保存失败；B07 原有追溯记录仍保留。';
         }
       });

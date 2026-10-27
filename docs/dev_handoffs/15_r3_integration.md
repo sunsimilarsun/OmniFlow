@@ -1,5 +1,7 @@
 # R3 v0.16 · 统一搜索、待办、备忘录与模块集成交接
 
+> 后续 Windows 执行补充：[R3 全分支汇合与本地构建记录](../R3_LOCAL_BUILD_20261027.md) 已记录实际 APK 编译、依赖锁定、Room schema 导出和定向回归。以下“未运行”指原交接轮次，不覆盖后续记录；未完成真机验收。
+
 日期：2026-10-27；分支：`integration/r3-functional-candidate-20261027`；[Draft PR #91](https://github.com/sunsimilarsun/OmniFlow/pull/91)。
 
 **严格状态：代码与待测用例源码已提交/推送；本次没有运行 Flutter/Dart、Kotlin、Gradle、Room、Python、APK、Android 设备测试。没有可用 APK 交付，也没有集成验收通过的结论。**

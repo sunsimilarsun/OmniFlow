@@ -1,5 +1,7 @@
 # OmniFlow R3 统一源码集成与集中验收候选
 
+> 后续执行补充：已完成全远端分支祖先核对、补入 R1 分享入口并在 Windows 本地编译 Debug APK。详见 [本地构建记录](R3_LOCAL_BUILD_20261027.md)。下文保留原源码集成轮次的验收边界；尚未进行手机安装和完整设备验收。
+
 2026-10-27 · [Draft PR #91](https://github.com/sunsimilarsun/OmniFlow/pull/91)
 
 ## 正式状态

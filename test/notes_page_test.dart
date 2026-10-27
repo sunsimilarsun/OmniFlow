@@ -59,6 +59,8 @@ void main() {
 
   testWidgets('format conversion is explicit and toolbar persists Markdown source',
       (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     Map<String, Object?>? saved;
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'create') {
@@ -88,7 +90,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('确认更改'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('加粗'));
+    await tester.tap(find.widgetWithText(ActionChip, '加粗'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('保存到内容库'));
     await tester.tap(find.text('保存到内容库'));
