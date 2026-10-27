@@ -23,7 +23,7 @@ class SecureAiCredentialAdapter implements AiCredentialStore {
     final raw = id.substring(_idPrefix.length);
     final uri = Uri.tryParse(raw);
     if (uri == null || uri.origin != raw ||
-        uri.hasQuery || uri.hasFragment || uri.hasUserInfo) {
+        uri.hasQuery || uri.hasFragment || uri.userInfo.isNotEmpty) {
       throw const FormatException('Invalid AI API origin');
     }
     // Shared vault intentionally limits secrets to standard HTTPS 443.
