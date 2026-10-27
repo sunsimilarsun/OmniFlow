@@ -64,7 +64,7 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
     if (_loading || !_hasMore) return;
     final generation = _generation;
     if (_filter == 'tag' && _tag.text.trim().isEmpty) {
-      setState(() { _hasMore = false; _error = '请输入需要筛选的标签'; });
+      setState(() { _error = '请输入需要筛选的标签'; });
       return;
     }
     setState(() { _loading = true; _error = null; });
@@ -284,14 +284,17 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
     String method,
     String idempotencyKey,
     Future<ContentMutation> Function() send,
-    {bool delete = false}
+    {bool delete = false, bool resume = false}
   ) async {
     if (_writing) return;
     setState(() { _writing = true; _error = null; });
     try {
-      final result = await ContentWriteService(widget.client).run(
-        method: method, idempotencyKey: idempotencyKey, send: send,
-      );
+      final writer = ContentWriteService(widget.client);
+      final result = resume
+          ? await writer.recover(
+              method: method, idempotencyKey: idempotencyKey, send: send)
+          : await writer.run(
+              method: method, idempotencyKey: idempotencyKey, send: send);
       _retryPending = null;
       if (!mounted) return;
       if (delete && result.deleted) {
@@ -303,7 +306,8 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
           const SnackBar(content: Text('更改已写入数据库')));
     } on ContentWriteUncertain {
       if (mounted) setState(() {
-        _retryPending = () => _mutate(method, idempotencyKey, send, delete: delete);
+        _retryPending = () => _mutate(method, idempotencyKey, send,
+            delete: delete, resume: true);
         _error = '写入回执未确认；可以使用同一幂等键核对和重试。';
       });
     } on PlatformException catch (error) {
