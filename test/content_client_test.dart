@@ -57,6 +57,24 @@ void main() {
     expect(page.snapshotStable, false);
   });
 
+
+  test('body query is explicit and keeps title-only callers compatible', () async {
+    final seen = <Map>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      seen.add(Map.of(call.arguments as Map));
+      return echo(call, {'items': [], 'hasMore': false,
+        'nextCursor': null, 'snapshotStable': false});
+    });
+    final client = ContentClient(channel: channel);
+    await client.list(textQuery: '非对称韦达');
+    await client.list(titleQuery: '旧标题');
+    expect(seen[0]['textQuery'], '非对称韦达');
+    expect(seen[0].containsKey('titleQuery'), false);
+    expect(seen[1]['titleQuery'], '旧标题');
+    expect(seen[1].containsKey('textQuery'), false);
+    client.dispose();
+  });
+
   test('stale request ID is rejected', () async {
     messenger.setMockMethodCallHandler(channel, (call) async => {
       'protocolVersion': 1, 'requestId': 'old-reply', 'data': {'found': false},
