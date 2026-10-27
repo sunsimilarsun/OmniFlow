@@ -30,6 +30,9 @@ void main() {
         'scanNoteMigrationCandidates' => {
           'state': 'scanned', 'untrackedCount': 1,
         },
+        'recoverStagedNoteMigration' => {
+          'state': 'candidate_only', 'recovered': true,
+        },
         _ => throw PlatformException(code: 'NO_SUCH_METHOD'),
       };
     });
@@ -96,6 +99,20 @@ void main() {
     final args = Map<String, Object?>.from(calls.first.arguments as Map);
     expect(args['currentRevision'], 4);
     expect(args['currentBodyHash'], List<String>.filled(64, 'a').join());
+  });
+
+  test('recovery transmits both current source identity constraints', () async {
+    const client = DocumentsWorkspaceClient();
+    final sha = List<String>.filled(64, 'b').join();
+    final result = await client.recoverStagedNoteMigration(
+      '00000000-0000-0000-0000-000000000001',
+      currentRevision: 7, currentBodyHash: sha,
+    );
+    expect(result['recovered'], isTrue);
+    expect(calls.single.method, 'recoverStagedNoteMigration');
+    final args = Map<String, Object?>.from(calls.single.arguments as Map);
+    expect(args['currentRevision'], 7);
+    expect(args['currentBodyHash'], sha);
   });
 
   test('native SAF failures propagate rather than becoming success', () async {
