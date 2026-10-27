@@ -94,3 +94,23 @@ This slice **does not promote files to authoritative storage**; it makes migrati
 - Room retains every source note and remains the active authority for create, edit, delete, search and references. Media/Router/Home remain untouched.
 - Next S00 prerequisite: provider capability gating, cross-instance serialization and a durable *active-head commit protocol* with recovery. Then S01 independently implements Markdown-authoritative CRUD, external-editor merge and index rebuild before any opt-in cutover. Keep existing old DB and full migration audit.
 
+
+
+## Slice 7: portable append-only candidate commit chain (2026-10-27)
+
+### Implemented / pushed (not runtime-validated)
+
+- New `native/android/content/OpenNoteCommitChain.kt` represents a portable, **candidate-only** version chain. Canonical JSON contains UUID, generation, prior full commit SHA-256, source revision, candidate filename and full file/body SHA-256. Immutable filenames derive from generation and commit digest. Strict decode/resolve rejects malformed filenames, noncanonical JSON, missing generations, broken parent digests, duplicate/forked generations and non-monotonic source revisions. History is bounded to 256 generations per note, with explicit failure rather than silent truncation.
+- `DocumentsWorkspace.commitNoteCandidate` is user-triggered, checks **current** B05 revision/body hash against the tracked `note.v2` candidate, re-reads and parses canonical Markdown, and requires a matching existing portable attestation. It writes `candidate_commit_pending:<UUID>` to private prefs **before** creating an immutable SAF commit marker. It never overwrites a preexisting differently hashed marker; read-back and chain rescan must identify this same unique tip. A repeat with matching current source and marker is idempotent and can clear an interrupted pending flag.
+- `DocumentsWorkspace.inspectCandidateCommit` reconstructs the chain directly from the user-authorized SAF tree without Room/private mapping and verifies the candidate body and metadata. `previewPortableNote` follows the linked candidate head **when one exists** rather than choosing any later uncommitted candidate. Both return `authority=none`.
+- New writes are serialized by an application-process-wide `candidateCommitLock`; there is **no** claim of cross-process, cloud-provider, or external-editor CAS. Tree switching is blocked when any `candidate_commit_pending:` journal exists. Current Workspace status exposes a separate pending commit count.
+- Existing Documents MethodChannel, Flutter client and UI offer explicit “登记候选版本链” and read-only “核对候选版本链”. The write path needs user confirmation and never switches the original B05 create/update/delete/search paths.
+- Added `native/android/test/OpenNoteCommitChainTest.kt` and Flutter channel test source; registered test in `scripts/sync_content_sources.py`.
+
+### Verification and critical remaining work
+
+- GitHub main/AGENTS/PR #92 HEAD were rechecked before changes. Branch source and test files committed to PR #92; **no Kotlin/JUnit, Flutter/Dart, Gradle, Room, APK or SAF device/provider tests were run**, honoring the requested final consolidated verification. Source re-read/structural consistency checks are NOT execution tests.
+- Immutable marker creation is recoverable when the provider completed the write but the local pending key was not cleared. A crash **during the file write** can leave a partial marker: the reader fails closed and manual provider-file repair is required; it does not delete user files or invent a head.
+- The candidate chain is **not the authoritative writable head**. It neither implements an atomic file-authoritative cutover nor handles external editors with optimistic cross-process concurrency; it is only verified staging history. A separate verified authority activation plan must close the permission, crash, fork and data-loss conditions before S01 switches CRUD.
+- Changing the same note under an old Room revision or changing migration metadata does not silently replace any committed history. Old Room remains authoritative and untouched. S02–S09 remain pending.
+- Next step: capability-sensitive authority activation strategy, cross-process serialization design, and a dedicated S01 branch for file-backed create/update/archive/delete and independently rebuildable file index (without relying on B05 Room).
