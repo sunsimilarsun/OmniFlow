@@ -128,6 +128,9 @@ void main() {
     expect(updated.sources.where((s) => s.type == InfoSourceType.httpJson).length, 1);
     expect(updated.cards.where((c) => c.kind == InfoCardView.legacy).length, 2);
     expect(updated.cards.where((c) => c.kind == InfoCardView.progress).length, 1);
+    expect(updated.cards.take(2).map((c) => c.legacyKind).toList(),
+        ['feed', 'quota']);
+    expect(updated.cards.last.id, 'card-1');
   });
 
   test('failed v2 parsing leaves original configuration intact', () async {
