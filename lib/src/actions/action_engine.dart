@@ -13,7 +13,7 @@ import 'action_core.dart';
 
 enum ActionStatus {
   pendingConfirmation, executing, launchedExternal, confirmed,
-  cancelled, failed, unknown,
+  userMarkedCompleted, cancelled, failed, unknown,
 }
 class ActionOutcome {
   const ActionOutcome(this.status, this.message, {this.receiptKey});
@@ -93,7 +93,12 @@ abstract interface class ActionPlatform {
   Future<List<AndroidAppInfo>> listApps();
   Future<ActionOutcome> dispatch(ActionPlan plan);
 }
-class ChannelActionPlatform implements ActionPlatform {
+
+abstract interface class ActionTargetPlatform {
+  Future<List<AndroidAppInfo>> listTargets(String actionId);
+}
+
+class ChannelActionPlatform implements ActionPlatform, ActionTargetPlatform {
   ChannelActionPlatform({MethodChannel? channel})
       : _channel = channel ?? const MethodChannel('dev.omniflow/actions.v1');
   final MethodChannel _channel;
@@ -102,6 +107,14 @@ class ChannelActionPlatform implements ActionPlatform {
     if (data == null) throw StateError('Android 未返回应用列表');
     return data.map((value) => AndroidAppInfo.fromMap(value as Map)).toList();
   }
+  @override Future<List<AndroidAppInfo>> listTargets(String actionId) async {
+    final data = await _channel.invokeMethod<List<dynamic>>(
+      'listTargets', {'actionId': actionId},
+    );
+    if (data == null) throw StateError('Android 未返回动作目标列表');
+    return data.map((value) => AndroidAppInfo.fromMap(value as Map)).toList();
+  }
+
   @override Future<ActionOutcome> dispatch(ActionPlan plan) async {
     final reply = await _channel.invokeMethod<Map<dynamic, dynamic>>(
       'dispatch', {
@@ -238,6 +251,13 @@ class ActionCoordinator extends ChangeNotifier {
   }
   Future<List<AndroidAppInfo>> listApps() => executor.platform.listApps();
   Future<List<RouteRule>> listRules() => rules.load();
+  Future<List<AndroidAppInfo>> listTargets(String actionId) {
+    final platform = executor.platform;
+    if (platform is! ActionTargetPlatform) {
+      return Future<List<AndroidAppInfo>>.value(const []);
+    }
+    return platform.listTargets(actionId);
+  }
 
   /// Invalidates any previously shown preview or approval, including
   /// model/network results still awaiting resolution.
@@ -263,9 +283,13 @@ class ActionCoordinator extends ChangeNotifier {
     try {
       final apps = await listApps();
       final sources = await listRules();
+      final targets = draft.actionId == ActionIds.calendar
+          ? await listTargets(ActionIds.calendar)
+          : const <AndroidAppInfo>[];
       if (version != _revision || _disposed) return;
       final prepared = registry.prepare(draft,
-        apps: apps, rules: sources, clock: clock, revision: version);
+        apps: apps, rules: sources, calendarApps: targets,
+        clock: clock, revision: version);
       plan = prepared;
     } on ActionInputException catch (e) {
       error = e.message;
@@ -344,6 +368,26 @@ class ActionCoordinator extends ChangeNotifier {
       await _saveRecord(record.copyWith(status: recovered.status));
     } catch (_) { error = '回执查询结果无法保存'; }
     _busy = false; _notify();
+  }
+
+  Future<void> markLatestExternalCompleted() async {
+    if (_busy || !_loaded) return;
+    final index = history.indexWhere(
+      (record) => record.status == ActionStatus.launchedExternal,
+    );
+    if (index < 0) return;
+    final record = history[index];
+    final changed = record.copyWith(status: ActionStatus.userMarkedCompleted);
+    try {
+      await _saveRecord(changed);
+      outcome = const ActionOutcome(
+        ActionStatus.userMarkedCompleted,
+        '已由用户标记完成；这不是目标应用返回的系统完成回执',
+      );
+    } catch (_) {
+      error = '用户标记未能写入执行记录；原状态保持不变';
+    }
+    _notify();
   }
 
   Future<void> clearHistory() async {
