@@ -19,6 +19,8 @@ import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.ListenableFuture
 
 class MainActivity : FlutterActivity() {
     companion object {
@@ -166,17 +168,19 @@ class MainActivity : FlutterActivity() {
                         val action = call.argument<String>("action").orEmpty()
                         withMediaWorkspaceClient(result) { client ->
                             when (action) {
-                                "play_pause" -> client.toggle()
-                                "pause" -> client.pause()
+                                "play_pause" -> { client.toggle(); null }
+                                "pause" -> { client.pause(); null }
                                 "seek_by" -> {
                                     val delta = call.argument<Number>("deltaMs")?.toLong()
                                         ?: throw IllegalArgumentException("缺少 seek 偏移")
                                     client.seek(delta.coerceIn(-10 * 60_000L, 10 * 60_000L))
+                                    null
                                 }
                                 "seek_to" -> {
                                     val position = call.argument<Number>("positionMs")?.toLong()
                                         ?: throw IllegalArgumentException("缺少 seek 位置")
                                     client.seekTo(position.coerceAtLeast(0L))
+                                    null
                                 }
                                 "previous" -> client.stepQueue(-1)
                                 "next" -> client.stepQueue(1)
@@ -390,13 +394,35 @@ class MainActivity : FlutterActivity() {
 
     private fun withMediaWorkspaceClient(
         result: MethodChannel.Result,
-        operation: (PlaybackSessionClient) -> Unit,
+        operation: (PlaybackSessionClient) -> ListenableFuture<SessionResult>?,
     ) {
         ensureMediaWorkspaceClient { outcome ->
             outcome.onSuccess { client ->
                 try {
-                    operation(client)
-                    result.success(MediaPlaybackRuntime.currentWire())
+                    val receipt = operation(client)
+                    if (receipt == null) {
+                        result.success(MediaPlaybackRuntime.currentWire())
+                    } else {
+                        receipt.addListener(
+                            {
+                                val command = runCatching { receipt.get() }
+                                command.onSuccess { sessionResult ->
+                                    if (sessionResult.resultCode == SessionResult.RESULT_SUCCESS) {
+                                        result.success(MediaPlaybackRuntime.currentWire())
+                                    } else {
+                                        result.error(
+                                            "MEDIA_COMMAND_REJECTED",
+                                            "媒体会话拒绝了该操作",
+                                            sessionResult.resultCode,
+                                        )
+                                    }
+                                }.onFailure {
+                                    result.error("MEDIA_COMMAND_FAILED", "媒体操作未完成", null)
+                                }
+                            },
+                            mainExecutor,
+                        )
+                    }
                 } catch (_: IllegalArgumentException) {
                     result.error("INVALID_MEDIA_COMMAND", "媒体操作参数无效", null)
                 } catch (_: Exception) {
