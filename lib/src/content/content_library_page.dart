@@ -472,12 +472,13 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
       offset = first;
       relocated = true;
     }
+    final afterStart = offset + quote.length;
+    final afterEnd = afterStart + 72 < entry.body.length
+        ? afterStart + 72 : entry.body.length;
     return (
       before: entry.body.substring(offset > 48 ? offset - 48 : 0, offset),
       quote: quote,
-      after: entry.body.substring(
-          offset + quote.length,
-          (offset + quote.length + 72).clamp(0, entry.body.length)),
+      after: entry.body.substring(afterStart, afterEnd),
       relocated: relocated,
     );
   }
