@@ -8,7 +8,10 @@
 - 此分支从 main 创建；不依赖未合并 S00 代码。后续 B2 仍受 S00 SAF writer freeze / S05-R 偏好端口约束。
 - 相关 Draft: S00 #92 (head 11847d45a1a4201cd6adee4d9385c1fbf640ba25)、S01 #93 (head 424de40f8c669c5c9e4f885c0d1b7c85f6b6e346)、UI #94 (head 463db9f9e3f6d1fbbe4bbb258a9d50ddd780feeb)、Batch B #95 (head a46894a83b364cd4255e5d08376c0ce1833efa88)；检查时均 Draft/未合并。
 - 已读 AGENTS.md 与 PR #95 docs/batch_b 全部前置契约（README、STORAGE_CONTRACT、MODULE_OWNERSHIP、UI_PARITY、MIGRATION_ACCEPTANCE、START_TASKS、task_manifest）。
-- 新提交以本 PR HEAD 为准；此文件本身的提交必须在 PR 中回读确认。历史基线不是自动通过证据。
+- S06 独立 Draft PR: https://github.com/sunsimilarsun/OmniFlow/pull/105 （base main，源码与测试均在独立功能分支）。
+- 首轮五个 Kotlin 源码/测试源码最后提交：98af8ce25afebed1c0231db3dbe8b9089f07bb73；首次交接提交：7f1bf5c4400daf92fbb953ae735e3d36b2f7beda；后续交接文档修订与最终实际 HEAD 以 PR #105 为准。
+- 真实静态核对：GitHub 回读 6 个目标文件、15/15 条源结构断言符合预期、18 条 JUnit @Test **仅源码**；没有运行 Android/Kotlin 测试。
+- 历史基线不是自动通过证据。
 
 ## 1. G0 — 源事实审计
 
