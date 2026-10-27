@@ -234,6 +234,42 @@ class BrowserOpenDataTest {
         )).canApply)
     }
 
+    @Test fun revokedPermissionIsNotDeletionAndExternalEditsCauseConflict() {
+        val store = BrowserOpenDataChanges
+        val hash = bookmarks.sha256("snapshot")
+        val original = BrowserOpenDataChanges.FileEvidence(
+            logicalPath = "Browser/bookmarks.html",
+            expectedSha256 = hash,
+            currentSha256 = hash,
+            grantValid = true,
+            exists = true
+        )
+        assertEquals(BrowserOpenDataChanges.State.VERIFIED,
+            store.inspect(original).state)
+        assertFalse(store.inspect(original).canWrite)
+        assertEquals(BrowserOpenDataChanges.State.CONFLICT,
+            store.inspect(original.copy(currentSha256 = bookmarks.sha256("edited"))).state)
+        assertEquals(BrowserOpenDataChanges.State.PERMISSION_LOST,
+            store.inspect(original.copy(grantValid = false)).state)
+        assertEquals(BrowserOpenDataChanges.State.MISSING,
+            store.inspect(original.copy(exists = false)).state)
+        assertEquals("UNSAFE_LOGICAL_PATH",
+            store.inspect(original.copy(logicalPath = "Browser/../private")).errorCode)
+    }
+
+    @Test fun deletePreflightReturnsOnlyNonDestructiveConfirmedTombstoneIntent() {
+        val hash = bookmarks.sha256("snapshot")
+        val evidence = BrowserOpenDataChanges.FileEvidence(
+            "Browser/bookmarks.html", hash, hash, true, true)
+        val pending = BrowserOpenDataChanges.proposeDelete("bookmark-1", evidence, false)
+        assertNull(pending.first)
+        assertFalse(pending.second.canWrite)
+        val confirmed = BrowserOpenDataChanges.proposeDelete("bookmark-1", evidence, true)
+        assertNotNull(confirmed.first)
+        assertFalse(confirmed.first!!.removeOriginalBytes)
+        assertEquals(BrowserOpenDataChanges.State.TOMBSTONED, confirmed.second.state)
+    }
+
     @Test fun filterRevisionAndUserRulesPreflightAreReadOnly() {
         val original = "! local rules\n||ads.example.org^\n"
         val audit = BrowserOpenDataFilters.inspectUserRules(original)
