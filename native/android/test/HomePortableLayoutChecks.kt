@@ -1,5 +1,7 @@
 package dev.omniflow.omniflow
 
+import java.time.Instant
+
 /**
  * Pure Kotlin executable contract cases. Add this file and
  * HomePortableLayout.kt to the native Host test sources during B10 bootstrap.
@@ -131,7 +133,7 @@ internal object HomePortableLayoutChecks {
                 if (item is HomePortableCard) item.copy(
                     source = HomePortableRef("b05", "web-url", "note")) else item
             })
-            rejects("BAD_SOURCE_ID") {
+            rejects("BAD_DEEP_LINK") {
                 HomePortableLayoutCodec.validate(layout.copy(pages =
                     listOf(modified, layout.pages[1])))
             }
