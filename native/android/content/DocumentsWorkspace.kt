@@ -670,7 +670,7 @@ internal class DocumentsWorkspace(private val context: Context) {
         tags: List<String>
     ): Map<String, Any?> = synchronized(primaryNoteLock) {
         val id = ContentContract.uuid(itemId)
-        require(createdAt >= 0) { "INVALID_TIME" }
+        if (createdAt < 0) throw DocumentsFailure("INVALID_TIME")
         if (tags.size > ContentContract.MAX_TAGS) throw DocumentsFailure("INVALID_TAGS")
         val validated = try {
             ContentContract.validate(ContentDraft(
@@ -761,7 +761,15 @@ internal class DocumentsWorkspace(private val context: Context) {
             throw DocumentsFailure("PRIMARY_MARKER_CONFLICT")
         }
         val verified = primaryHead(scope, id, children(scope.tree, scope.notes.id))
-        if (verified?.sha256 != OpenNotePrimaryChain.digest(commit)) {
+            ?: throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
+        if (verified.sha256 != OpenNotePrimaryChain.digest(commit)) {
+            throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
+        }
+        // Re-open current bytes after publishing the marker; an external
+        // writer racing our save must not turn a corrupt file into success.
+        val (finalHead, _) = primarySnapshot(
+            scope, id, children(scope.tree, scope.notes.id))
+        if (finalHead.sha256 != verified.sha256) {
             throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
         }
         if (!prefs.edit().putString("primary_note:$id", verified.sha256)
@@ -877,6 +885,11 @@ internal class DocumentsWorkspace(private val context: Context) {
         val verified = primaryHead(scope, id, children(scope.tree, scope.notes.id))
             ?: throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
         if (verified.sha256 != OpenNotePrimaryChain.digest(next)) {
+            throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
+        }
+        val (finalHead, _) = primarySnapshot(
+            scope, id, children(scope.tree, scope.notes.id))
+        if (finalHead.sha256 != verified.sha256) {
             throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
         }
         if (!prefs.edit().putString("primary_note:$id", verified.sha256)
