@@ -66,7 +66,7 @@ void main() {
     AiContentTemplate.actionItems,
     AiContentTemplate.scheduleDraft,
   ]) {
-    test('${template.id} saves only a tagged B05 draft with source relation',
+    test('${template.id} saves an editable B05 note with AI provenance',
         () async {
       final store = _MemoryTraceStore();
       final calls = <String>[];
@@ -75,7 +75,8 @@ void main() {
         expect(call.method, 'create');
         final args = call.arguments as Map;
         final content = args['content'] as Map;
-        expect(content['kind'], 'ai_summary');
+        expect(content['kind'], 'note');
+        expect(content['bodyState'], 'user_authored');
         expect(content['title'], startsWith(
           template == AiContentTemplate.actionItems ? '行动项草稿' : '日程草稿',
         ));

@@ -167,6 +167,8 @@ void main() {
     await tester.tap(find.byKey(const Key('ai-draft-confirm-save')));
     await tester.pumpAndSettle();
     expect(saves, 1);
+    expect(savedContent!['kind'], 'note');
+    expect(savedContent!['bodyState'], 'user_authored');
     expect((savedContent!['tags'] as List), contains('ai-draft'));
     expect(traceStore.data.values.single.artifactItemId, isNotNull);
 

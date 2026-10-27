@@ -36,8 +36,9 @@ Future<bool> _reviewPlanningDraft(BuildContext context, AiTraceRun run) async {
               Text('来源：${run.sourceTitle}'),
               Text('类型：${template.label}'),
               const SizedBox(height: 8),
-              const Text('本次仅另存内容库文稿，不会创建待办、提醒、闹钟或日历事件。'
-                  '请先核对文本，保存后仍可在内容库中编辑。'),
+              const Text('确认后将另存为带 AI 来源标签的可编辑备忘录，'
+                  '不会创建待办、提醒、闹钟或日历事件。'
+                  '请先核对文本，再由你决定是否保存。'),
               const SizedBox(height: 10),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 320),
