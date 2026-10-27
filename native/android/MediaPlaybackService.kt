@@ -632,8 +632,8 @@ internal class PlaybackSessionClient private constructor(
         speed: Float = 1f,
         wantsPlay: Boolean? = null,
         playlistToken: String? = null,
-    ) {
-        send(
+    ): ListenableFuture<SessionResult> {
+        return send(
             MediaPlaybackService.ACTION_SELECT,
             Bundle().apply {
                 putString(MediaPlaybackService.ARG_PLAYLIST_TOKEN, playlistToken)
