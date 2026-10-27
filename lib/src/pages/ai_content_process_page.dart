@@ -530,7 +530,11 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
         _error = '产物回执尚未确认；可用已持久化的原幂等键核对。';
       });
     } on PlatformException catch (error) {
-      _setError('另存内容失败（${error.code}）。');
+      final pending = await _readPendingRun(run.runId);
+      if (mounted) setState(() {
+        _run = pending ?? run;
+        _error = '另存内容失败（${error.code}）。原幂等键已保留供再次核对。';
+      });
     } catch (_) {
       final pending = await _readPendingRun(run.runId);
       if (mounted) setState(() {
@@ -872,7 +876,12 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
         _error = '另存回执尚未确认。再次点击将先查询原幂等回执。';
       });
     } on PlatformException catch (error) {
-      if (mounted) setState(() => _error = '另存失败（${error.code}）。');
+      AiTraceRun? pending;
+      try { pending = await _store.read(run.runId); } catch (_) {}
+      if (mounted) setState(() {
+        _run = pending ?? run;
+        _error = '另存失败（${error.code}）。原幂等键已保留。';
+      });
     } catch (_) {
       AiTraceRun? pending;
       try { pending = await _store.read(run.runId); } catch (_) {}
