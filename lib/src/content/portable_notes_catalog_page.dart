@@ -87,6 +87,12 @@ class _PortableNotesCatalogPageState extends State<PortableNotesCatalogPage> {
       });
     } catch (error) {
       if (mounted && !_disposed) setState(() {
+        // A changed directory or corrupt chain invalidates previously shown
+        // rows. Never keep presenting a partial stale catalog as complete.
+        _items.clear();
+        _nextCursor = null;
+        _more = true;
+        _total = 0;
         _error = _safeMessage(error);
         _busy = false;
       });
