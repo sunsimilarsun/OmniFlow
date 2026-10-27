@@ -152,6 +152,55 @@ internal class ContentRepository(private val database: ContentDatabase) {
             now(), input.revision, originUrl))
     }
 
+    private fun searchableFields(row: ContentItemEntity): List<String> = buildList {
+        add(row.title)
+        add(row.body)
+        add(row.sourceLabel)
+        row.originUrl?.let(::add)
+        addAll(dao.tags(row.itemId).map { it.displayName })
+        for (source in dao.sources(row.itemId)) {
+            add(source.owner)
+            add(source.sourceKey)
+            source.originalUrl?.let(::add)
+        }
+    }
+
+    private fun indexItem(itemId: String) {
+        val row = requireItem(itemId)
+        try {
+            val tokens = CjkTokenCodec.index(searchableFields(row).joinToString("\n"))
+            dao.upsertFts(ContentFtsEntity(row.localId, tokens))
+            dao.upsertIndexState(ContentIndexStateEntity(
+                itemId = row.itemId,
+                indexedRevision = row.revision,
+                tokenizerVersion = CjkTokenCodec.VERSION,
+                state = "ready"
+            ))
+        } catch (_: ContentRejected) {
+            // Index failure must not destroy or roll back the source content.
+            dao.deleteFts(row.localId)
+            dao.upsertIndexState(ContentIndexStateEntity(
+                itemId = row.itemId,
+                indexedRevision = row.revision,
+                tokenizerVersion = CjkTokenCodec.VERSION,
+                state = "error"
+            ))
+        }
+    }
+
+    private fun ensureSearchIndex(): Boolean {
+        var degraded = false
+        for (row in dao.activeItems()) {
+            val state = dao.indexState(row.itemId)
+            if (state == null || state.indexedRevision != row.revision ||
+                state.tokenizerVersion != CjkTokenCodec.VERSION || state.state != "ready") {
+                indexItem(row.itemId)
+            }
+            if (dao.indexState(row.itemId)?.state != "ready") degraded = true
+        }
+        return degraded
+    }
+
     private fun checkTargets(from: String, targets: List<RelationInput>) {
         for (relation in targets) {
             if (relation.to == from) bad()
@@ -190,6 +239,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
         for (relation in targets) {
             dao.insertRelation(ContentRelationEntity(record.itemId, relation.to, relation.type))
         }
+        indexItem(record.itemId)
         return mapOf("itemId" to id, "revision" to 1L,
             "created" to true, "sourceDuplicate" to false)
     }
@@ -209,6 +259,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
                 content.originUrl, content.sourceLabel, content.bodyHash, changed.updatedAt) != 1)
             throw ContentRejected("REVISION_CONFLICT")
         replaceTags(id, content.tags)
+        indexItem(id)
         return mapOf("itemId" to id, "revision" to changed.revision, "changed" to true)
     }
 
@@ -238,6 +289,11 @@ internal class ContentRepository(private val database: ContentDatabase) {
         if (dao.tombstone(id, expected, revision, clock) != 1)
             throw ContentRejected("REVISION_CONFLICT")
         // Tombstone preserves audit identity, but no active tag/source/edge linkage survives.
+        dao.deleteFts(old.localId)
+        dao.upsertIndexState(ContentIndexStateEntity(
+            itemId = id, indexedRevision = revision,
+            tokenizerVersion = CjkTokenCodec.VERSION, state = "deleted"
+        ))
         dao.clearSources(id)
         dao.clearTags(id)
         dao.clearRelations(id)
@@ -259,6 +315,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
         if (dao.touch(id, expected, revision, maxOf(now(), old.updatedAt)) != 1)
             throw ContentRejected("REVISION_CONFLICT")
         insertSource(id, input, old.originUrl)
+        indexItem(id)
         return mapOf("itemId" to id, "revision" to revision, "changed" to true)
     }
 
@@ -356,6 +413,121 @@ internal class ContentRepository(private val database: ContentDatabase) {
         )
     }
 
+
+    private fun normalizedRange(value: String, fragment: String): Pair<Int, Int>? {
+        val exact = value.indexOf(fragment, ignoreCase = true)
+        if (exact >= 0) return exact to exact + fragment.length
+        val normalized = StringBuilder()
+        val starts = ArrayList<Int>()
+        var offset = 0
+        while (offset < value.length) {
+            val next = offset + Character.charCount(value.codePointAt(offset))
+            val part = CjkTokenCodec.normalize(value.substring(offset, next))
+            repeat(part.length) { starts.add(offset) }
+            normalized.append(part)
+            offset = next
+        }
+        starts.add(value.length)
+        val target = CjkTokenCodec.normalize(fragment)
+        val at = normalized.indexOf(target)
+        if (at < 0 || at + target.length >= starts.size) return null
+        val start = starts[at]
+        val end = starts[at + target.length]
+        if (end <= start) return null
+        return if (CjkTokenCodec.normalize(value.substring(start, end)).contains(target)) start to end
+        else null
+    }
+
+    private fun hitPayload(row: ContentSearchCandidateRow, query: CjkTokenCodec.Query): Map<String, Any?> {
+        val bodyMatch = query.fragments.asSequence()
+            .mapNotNull { fragment -> normalizedRange(row.body, fragment)?.let { fragment to it } }
+            .firstOrNull()
+        val titleMatch = if (bodyMatch == null) query.fragments.asSequence()
+            .mapNotNull { fragment -> normalizedRange(row.title, fragment)?.let { fragment to it } }
+            .firstOrNull() else null
+        val bodyRange = bodyMatch?.second
+        val quote = if (bodyRange != null) row.body.substring(bodyRange.first, bodyRange.second) else null
+        val before = if (bodyRange != null)
+            row.body.substring(maxOf(0, bodyRange.first - 48), bodyRange.first) else ""
+        val after = if (bodyRange != null)
+            row.body.substring(bodyRange.second, minOf(row.body.length, bodyRange.second + 72)) else ""
+        val snippet = when {
+            quote != null -> before + quote + after
+            titleMatch != null -> row.title
+            else -> row.sourceLabel
+        }
+        return mapOf(
+            "itemId" to row.itemId, "kind" to row.kind, "title" to row.title,
+            "sourceLabel" to row.sourceLabel, "bodyState" to row.bodyState,
+            "bodyCoverage" to row.bodyCoverage, "revision" to row.revision,
+            "updatedAt" to row.updatedAt, "readAt" to row.readAt, "favorite" to row.favorite,
+            "snippet" to snippet,
+            "anchor" to if (bodyRange == null || quote == null) null else mapOf(
+                "bodyHash" to row.bodyHash,
+                "quote" to quote,
+                "start" to bodyRange.first,
+                "end" to bodyRange.second,
+                "unit" to "utf16",
+                "before" to before,
+                "after" to after
+            )
+        )
+    }
+
+    private fun search(args: Map<String, Any?>): Map<String, Any?> {
+        val raw = string(args, "query").trim()
+        val query = CjkTokenCodec.query(raw)
+        val limit = when (val value = args["limit"]) {
+            null -> 30
+            is Int -> value
+            else -> bad()
+        }
+        if (limit !in 1..50) bad()
+        val cursor = optionalString(args, "cursor")
+        val start = cursor?.toIntOrNull() ?: 0
+        if (start < 0 || (cursor != null && start.toString() != cursor)) throw ContentRejected("INVALID_CURSOR")
+        val kind = optionalString(args, "kind")?.let { enumKind(it).name.lowercase(Locale.ROOT) }
+        val favorite = optionalBoolean(args, "favoriteOnly") ?: false
+        val unread = optionalBoolean(args, "unreadOnly") ?: false
+        val tagName = optionalString(args, "tag")?.let { ContentContract.tag(it).normalized }
+        val degraded = ensureSearchIndex()
+        val verified = mutableListOf<Map<String, Any?>>()
+        var scanned = 0
+        var offset = start
+        var rawHasMore = false
+        val budget = 200
+        while (verified.size <= limit && scanned < budget) {
+            val take = minOf(50, budget - scanned)
+            val rows = dao.searchCandidates(query.matchArgument, kind, favorite, unread,
+                tagName, take, offset)
+            if (rows.isEmpty()) {
+                rawHasMore = false
+                break
+            }
+            scanned += rows.size
+            offset += rows.size
+            rawHasMore = rows.size == take
+            for (row in rows) {
+                if (CjkTokenCodec.verifies(query, searchableFields(requireItem(row.itemId)))) {
+                    verified.add(hitPayload(row, query))
+                    if (verified.size > limit) break
+                }
+            }
+            if (rows.size < take) break
+        }
+        val hasMore = verified.size > limit || rawHasMore
+        val partial = scanned >= budget && rawHasMore
+        return mapOf(
+            "items" to verified.take(limit),
+            "hasMore" to hasMore,
+            "nextCursor" to if (hasMore) offset.toString() else null,
+            "snapshotStable" to false,
+            "partial" to partial,
+            "searchScope" to "full_text",
+            "indexStatus" to if (degraded) "degraded" else "ready"
+        )
+    }
+
     private fun write(
         method: String, args: Map<String, Any?>, key: String?,
         action: () -> Map<String, Any?>
@@ -396,6 +568,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
             "relate" -> write(method, args, key) { relate(args) }
             "get" -> detail(args)
             "list" -> list(args)
+            "search" -> search(args)
             "receipt" -> receipt(args)
             else -> throw ContentRejected("UNKNOWN_METHOD")
         }
