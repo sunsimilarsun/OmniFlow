@@ -168,6 +168,27 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
     }
   }
 
+  Future<void> _inspectMigration(String itemId) async {
+    if (_busy) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final result = await widget.documents.inspectNoteMigration(itemId);
+      if (!mounted) return;
+      final state = result['state'] as String? ?? 'unknown';
+      _notice(switch (state) {
+        'verified' => '迁移候选文件与已记录哈希一致；数据库尚未切换主存储',
+        'conflict' => '候选文件已被修改，请保留两侧版本并人工处理',
+        'missing' => '迁移候选文件已移动或删除，旧数据库数据仍保留',
+        'not_staged' => '该笔记尚未生成迁移候选文件',
+        _ => '迁移候选状态：' + state,
+      });
+    } catch (error) {
+      _notice(_message(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _offerCopy(ContentEntry note, String reason) async {
     if (!mounted) return;
     final choice = await showDialog<bool>(
@@ -306,6 +327,11 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                   onPressed: !ready || _busy || note['itemId'] is! String
                       ? null : () => _stage(note['itemId'] as String),
                   child: const Text('生成迁移候选'),
+                ),
+                TextButton(
+                  onPressed: _busy || note['itemId'] is! String
+                      ? null : () => _inspectMigration(note['itemId'] as String),
+                  child: const Text('核对候选'),
                 ),
                 TextButton(
                   onPressed: !ready || _busy || note['itemId'] is! String
