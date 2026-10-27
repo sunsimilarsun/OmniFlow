@@ -53,6 +53,9 @@ class MediaBackgroundSessionTests(unittest.TestCase):
             "isAppController(controller)",
             "!controller.isTrusted",
             "MediaSession.ConnectionResult.reject()",
+            "setAvailablePlayerCommands(",
+            "Player.COMMAND_PLAY_PAUSE",
+            "Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM",
             "ACTION_SELECT",
             "ACTION_ATTACH_PLAYLIST",
             "ACTION_STOP_SESSION",
@@ -62,6 +65,17 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         self.assertNotIn("DownloadManager(", service)
         self.assertNotIn("onConnectAsync(", service)
         self.assertIn("override fun onConnect(", service)
+
+    def test_trusted_external_controller_cannot_replace_media(self):
+        service = native("MediaPlaybackService")
+        start = service.index("else {\n                // Trusted system/media controllers")
+        end = service.index("return builder.build()", start)
+        external = service[start:end]
+        self.assertIn("Player.COMMAND_PLAY_PAUSE", external)
+        self.assertIn("Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM", external)
+        self.assertNotIn("Player.COMMAND_SET_MEDIA_ITEM", external)
+        self.assertNotIn("Player.COMMAND_CHANGE_MEDIA_ITEMS", external)
+        self.assertNotIn("ACTION_SELECT", external)
 
     def test_public_projection_never_contains_source_url_or_headers(self):
         service = native("MediaPlaybackService")
