@@ -39,9 +39,11 @@ internal class DocumentsWorkspace(private val context: Context) {
         val pending = prefs.all.keys.count { it.startsWith("pending:") }
         val migration = prefs.all.keys.count { it.startsWith("migration:") }
         val migrationPending = prefs.all.keys.count { it.startsWith("migration_pending:") }
+        val commitPending = prefs.all.keys.count { it.startsWith("candidate_commit_pending:") }
         if (prefs.getString("treeUri", null) == null) {
             return mapOf("state" to "unconfigured", "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
-                "migrationPending" to migrationPending)
+                "migrationPending" to migrationPending,
+                "candidateCommitPending" to commitPending)
         }
         return try {
             val scope = access(false)
@@ -51,15 +53,18 @@ internal class DocumentsWorkspace(private val context: Context) {
             mapOf("state" to if (writable) "available" else "read_only",
                 "location" to (scope.root.name + "/Notes"),
                 "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
-                "migrationPending" to migrationPending)
+                "migrationPending" to migrationPending,
+                "candidateCommitPending" to commitPending)
         } catch (e: DocumentsFailure) {
             mapOf("state" to e.code.lowercase(Locale.ROOT),
                 "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
-                "migrationPending" to migrationPending)
+                "migrationPending" to migrationPending,
+                "candidateCommitPending" to commitPending)
         } catch (_: Exception) {
             mapOf("state" to "provider_unavailable",
                 "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
-                "migrationPending" to migrationPending)
+                "migrationPending" to migrationPending,
+                "candidateCommitPending" to commitPending)
         }
     }
 
@@ -73,7 +78,8 @@ internal class DocumentsWorkspace(private val context: Context) {
         val previous = prefs.getString("treeUri", null)
         if (previous != null && previous != tree.toString() &&
             prefs.all.keys.any { it.startsWith("note:") ||
-                it.startsWith("migration:") || it.startsWith("migration_pending:") }) {
+                it.startsWith("migration:") || it.startsWith("migration_pending:") ||
+                it.startsWith("candidate_commit_pending:") }) {
             throw DocumentsFailure("MIGRATION_REQUIRED")
         }
         try {
@@ -632,6 +638,192 @@ internal class DocumentsWorkspace(private val context: Context) {
             "file" to name, "revision" to parsed.revision,
             "fileSha256" to digest, "authority" to "none",
             "unchanged" to (old != null))
+    }
+
+
+    companion object {
+        // SAF bridge instances are short-lived; per-instance @Synchronized
+        // cannot serialize commits across them. This only protects one process.
+        private val candidateCommitLock = Any()
+    }
+
+    /** Only SAF files are used to recover candidate commit-chain history. */
+    private fun candidateHead(scope: Scope, id: String, directory: List<Node>): OpenNoteCommitChain.Head? {
+        val markers = directory.filter { OpenNoteCommitChain.isPossibleName(it.name, id) }
+        if (markers.size > OpenNoteCommitChain.MAX_COMMITS) throw DocumentsFailure("COMMIT_HISTORY_LIMIT")
+        if (markers.any { !OpenNoteCommitChain.matchesName(it.name, id) }) {
+            throw DocumentsFailure("COMMIT_CHAIN_CONFLICT")
+        }
+        val records = markers.map { file ->
+            val bytes = read(scope.tree, file.id, 4096)
+            val text = try {
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes)).toString()
+            } catch (_: Exception) { throw DocumentsFailure("COMMIT_CHAIN_CONFLICT") }
+            OpenNoteCommitChain.FileRecord(file.name, text)
+        }
+        return try { OpenNoteCommitChain.resolve(id, records) }
+            catch (_: IllegalArgumentException) { throw DocumentsFailure("COMMIT_CHAIN_CONFLICT") }
+    }
+
+    /**
+     * Append an immutable candidate head only after verifying the live B05
+     * source, canonical note.v2 bytes and portable attestation. This is NOT
+     * an authoritative read/write cutover. Forks fail closed on re-scan.
+     */
+    @Synchronized fun commitNoteCandidate(
+        itemId: String, currentRevision: Long, currentBodyHash: String
+    ): Map<String, Any?> = synchronized(candidateCommitLock) {
+        val id = ContentContract.uuid(itemId)
+        if (migrationProjection("migration_pending:", id) != null) {
+            throw DocumentsFailure("MIGRATION_PENDING_RECOVERY")
+        }
+        val mapping = migrationProjection("migration:", id)
+            ?: throw DocumentsFailure("MIGRATION_NOT_STAGED")
+        if (mapping.optString("schema", "note.v1") != "note.v2") {
+            throw DocumentsFailure("PORTABLE_SCHEMA_INCOMPLETE")
+        }
+        val source = try {
+            OpenNoteMigrationPolicy.source(mapping.optLong("revision"),
+                mapping.optString("sourceBodyHash").takeIf { it.isNotBlank() },
+                currentRevision, currentBodyHash)
+        } catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_INPUT") }
+        if (source != OpenNoteMigrationPolicy.SourceCheck.CURRENT) {
+            throw DocumentsFailure("MIGRATION_SOURCE_STALE")
+        }
+        val scope = access(true)
+        migrationScope(mapping, scope)
+        val directory = children(scope.tree, scope.notes.id)
+        val candidate = directory.singleOrNull {
+            it.id == mapping.optString("documentId") &&
+                it.name == mapping.optString("name")
+        } ?: throw DocumentsFailure("MIGRATION_BASE_MISSING")
+        val bytes = read(scope.tree, candidate.id, maxPortableBytes)
+        val digest = sha(bytes)
+        if (digest != mapping.optString("sha256")) throw DocumentsFailure("MIGRATION_BASE_CONFLICT")
+        val text = try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (_: Exception) { throw DocumentsFailure("INVALID_UTF8") }
+        val note = try { OpenNotePortableReader.parse(text) }
+            catch (_: Exception) { throw DocumentsFailure("INVALID_PORTABLE_NOTE") }
+        if (note.id != id || note.revision != currentRevision ||
+            note.bodyHash != currentBodyHash) throw DocumentsFailure("MIGRATION_SOURCE_STALE")
+        val proof = OpenNoteAttestation.Record(
+            id, note.revision, candidate.name, digest, note.bodyHash)
+        val proofName = OpenNoteAttestation.fileName(proof)
+        val proofPrefix = "note-$id-attest-r${note.revision}-"
+        if (directory.any { it.name.startsWith(proofPrefix) && it.name != proofName }) {
+            throw DocumentsFailure("ATTESTATION_REVISION_CONFLICT")
+        }
+        val marker = directory.singleOrNull { it.name == proofName }
+            ?: throw DocumentsFailure("ATTESTATION_REQUIRED")
+        val evidence = try {
+            OpenNoteAttestation.decode(
+                read(scope.tree, marker.id, 4096).toString(Charsets.UTF_8))
+        } catch (_: Exception) { throw DocumentsFailure("ATTESTATION_CONFLICT") }
+        if (evidence != proof) throw DocumentsFailure("ATTESTATION_CONFLICT")
+
+        val previous = candidateHead(scope, id, directory)
+        val pendingKey = "candidate_commit_pending:$id"
+        val pending = prefs.getString(pendingKey, null)
+        if (previous?.entry?.sourceRevision == note.revision) {
+            if (previous.entry.candidateSha256 != digest ||
+                previous.entry.bodySha256 != note.bodyHash ||
+                previous.entry.candidateName != candidate.name) {
+                throw DocumentsFailure("COMMIT_REVISION_CONFLICT")
+            }
+            if (pending != null && pending != OpenNoteCommitChain.encode(previous.entry)) {
+                throw DocumentsFailure("COMMIT_PENDING_CONFLICT")
+            }
+            if (pending != null && !prefs.edit().remove(pendingKey).commit()) {
+                throw DocumentsFailure("STATE_NOT_SAVED")
+            }
+            return@synchronized mapOf(
+                "state" to "candidate_head_only", "authority" to "none",
+                "generation" to previous.entry.generation,
+                "revision" to note.revision, "file" to previous.fileName,
+                "unchanged" to true)
+        }
+        val next = try {
+            OpenNoteCommitChain.next(id, previous, note.revision,
+                candidate.name, digest, note.bodyHash)
+        } catch (_: IllegalArgumentException) {
+            throw DocumentsFailure("COMMIT_REVISION_CONFLICT")
+        }
+        val serialized = OpenNoteCommitChain.encode(next)
+        val filename = OpenNoteCommitChain.fileName(next)
+        if (pending != null && pending != serialized) {
+            throw DocumentsFailure("COMMIT_PENDING_CONFLICT")
+        }
+        if (pending == null && !prefs.edit().putString(pendingKey, serialized).commit()) {
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        }
+        val old = child(scope.tree, scope.notes.id, filename)
+        val file = old ?: createFile(scope.tree, scope.notes, filename)
+        if (old == null) {
+            try {
+                resolver.openOutputStream(documentUri(scope.tree, file.id), "wt")?.use {
+                    it.write(serialized.toByteArray(Charsets.UTF_8))
+                    it.flush()
+                } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) { throw e }
+            catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+            catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        }
+        if (!read(scope.tree, file.id, 4096).contentEquals(serialized.toByteArray(Charsets.UTF_8))) {
+            throw DocumentsFailure("COMMIT_MARKER_CONFLICT")
+        }
+        // Re-scan verifies the new marker is the unique linked tip.
+        val head = candidateHead(scope, id, children(scope.tree, scope.notes.id))
+        if (head?.sha256 != OpenNoteCommitChain.sha256(next)) {
+            throw DocumentsFailure("COMMIT_CHANGED_DURING_WRITE")
+        }
+        if (!prefs.edit().remove(pendingKey).commit()) throw DocumentsFailure("STATE_NOT_SAVED")
+        return@synchronized mapOf(
+            "state" to "candidate_head_only", "authority" to "none",
+            "generation" to next.generation, "revision" to next.sourceRevision,
+            "file" to filename, "commitSha256" to head.sha256,
+            "unchanged" to (old != null))
+    }
+
+    /** Read the candidate chain entirely from SAF, not Room/private prefs. */
+    @Synchronized fun inspectCandidateCommit(itemId: String): Map<String, Any?> {
+        val id = ContentContract.uuid(itemId)
+        val scope = access(false)
+        val directory = children(scope.tree, scope.notes.id)
+        val head = candidateHead(scope, id, directory)
+            ?: return mapOf("state" to "no_candidate_head",
+                "itemId" to id, "authority" to "none")
+        val file = directory.singleOrNull { it.name == head.entry.candidateName }
+            ?: throw DocumentsFailure("COMMIT_CANDIDATE_MISSING")
+        val raw = read(scope.tree, file.id, maxPortableBytes)
+        if (sha(raw) != head.entry.candidateSha256) {
+            throw DocumentsFailure("COMMIT_CANDIDATE_CHANGED")
+        }
+        val note = try {
+            val text = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(raw)).toString()
+            OpenNotePortableReader.parse(text)
+        } catch (_: Exception) { throw DocumentsFailure("INVALID_PORTABLE_NOTE") }
+        if (note.id != id || note.revision != head.entry.sourceRevision ||
+            note.bodyHash != head.entry.bodySha256) {
+            throw DocumentsFailure("COMMIT_CANDIDATE_CHANGED")
+        }
+        return mapOf(
+            "state" to "candidate_head_only", "itemId" to id,
+            "generation" to head.entry.generation,
+            "revision" to head.entry.sourceRevision,
+            "file" to head.entry.candidateName,
+            "commitFile" to head.fileName,
+            "commitSha256" to head.sha256,
+            "authority" to "none")
     }
 
     /** Non-destructive alternative to a collision or a format change. */
