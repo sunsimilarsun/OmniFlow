@@ -213,7 +213,8 @@ internal class DocumentsWorkspace(private val context: Context) {
      */
     @Synchronized fun stageNoteMigration(
         itemId: String, revision: Long, title: String, body: String,
-        expectedBodyHash: String? = null
+        expectedBodyHash: String? = null,
+        metadata: Map<String, Any?>? = null
     ): Map<String, Any?> {
         val id = ContentContract.uuid(itemId)
         ContentContract.requireUnicode(title)
@@ -222,8 +223,11 @@ internal class DocumentsWorkspace(private val context: Context) {
         if (expectedBodyHash != null && expectedBodyHash != sourceBodyHash) {
             throw DocumentsFailure("SOURCE_BODY_CHANGED")
         }
-        val text = try { OpenNoteMarkdown.render(id, revision, title, body) }
-            catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_INPUT") }
+        val schema = if (metadata == null) "note.v1" else "note.v2"
+        val text = try {
+            if (metadata == null) OpenNoteMarkdown.render(id, revision, title, body)
+            else OpenNoteMarkdown.renderV2(id, revision, title, body, metadata)
+        } catch (_: Exception) { throw DocumentsFailure("INVALID_METADATA") }
         val content = bytes(text)
         val hash = sha(content)
         val name = OpenNoteMarkdown.candidateName(id, revision, hash)
@@ -241,8 +245,16 @@ internal class DocumentsWorkspace(private val context: Context) {
             when (verdict) {
                 OpenNoteMigrationPolicy.Decision.STALE_REVISION ->
                     throw DocumentsFailure("STALE_REVISION")
-                OpenNoteMigrationPolicy.Decision.REVISION_CONFLICT ->
-                    throw DocumentsFailure("REVISION_PAYLOAD_CONFLICT")
+                OpenNoteMigrationPolicy.Decision.REVISION_CONFLICT -> {
+                    // An explicit upgrade from the old incomplete v1 envelope
+                    // may create a new immutable v2 candidate at the same Room
+                    // revision; the v1 file is retained for manual review.
+                    if (previous.optString("schema", "note.v1") != "note.v1" ||
+                        schema != "note.v2" ||
+                        previous.optLong("revision") != revision) {
+                        throw DocumentsFailure("REVISION_PAYLOAD_CONFLICT")
+                    }
+                }
                 else -> Unit
             }
             // Never replace a previous mapping if its backing bytes were edited
@@ -261,6 +273,7 @@ internal class DocumentsWorkspace(private val context: Context) {
             if (pending.optString("name") != name ||
                 pending.optString("sha256") != hash ||
                 pending.optLong("revision") != revision ||
+                pending.optString("schema", "note.v1") != schema ||
                 (pending.optString("sourceBodyHash").isNotEmpty() &&
                     pending.optString("sourceBodyHash") != sourceBodyHash)) {
                 throw DocumentsFailure("MIGRATION_PENDING_RECOVERY")
@@ -272,7 +285,7 @@ internal class DocumentsWorkspace(private val context: Context) {
                 .put("workspaceId", scope.root.id)
                 .put("name", name).put("sha256", hash)
                 .put("revision", revision).put("sourceBodyHash", sourceBodyHash)
-                .put("state", "prepared")
+                .put("schema", schema).put("state", "prepared")
             if (!prefs.edit().putString("migration_pending:$id", prepared.toString()).commit()) {
                 throw DocumentsFailure("STATE_NOT_SAVED")
             }
@@ -301,14 +314,16 @@ internal class DocumentsWorkspace(private val context: Context) {
         val record = JSONObject().put("tree", scope.tree.toString())
             .put("workspaceId", scope.root.id).put("documentId", file.id)
             .put("name", name).put("sha256", hash).put("revision", revision)
-            .put("sourceBodyHash", sourceBodyHash).put("state", "candidate_only")
+            .put("sourceBodyHash", sourceBodyHash).put("schema", schema)
+            .put("state", "candidate_only")
         if (!prefs.edit().putString("migration:$id", record.toString())
                 .remove("migration_pending:$id").commit()) {
             throw DocumentsFailure("STATE_NOT_SAVED")
         }
         return mapOf("state" to "candidate_only", "name" to name,
             "sha256" to hash, "revision" to revision,
-            "sourceBodyHash" to sourceBodyHash, "unchanged" to (existing != null))
+            "sourceBodyHash" to sourceBodyHash, "schema" to schema,
+            "unchanged" to (existing != null))
     }
 
     /**
@@ -347,6 +362,7 @@ internal class DocumentsWorkspace(private val context: Context) {
         return mapOf("state" to (if (pending != null) "pending_$state" else state),
             "sourceState" to sourceState, "itemId" to id, "name" to name,
             "revision" to revision, "expectedSha256" to expected,
+            "schema" to record.optString("schema", "note.v1"),
             "pendingRecovery" to (pending != null))
     }
 
