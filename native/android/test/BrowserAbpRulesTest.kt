@@ -271,6 +271,64 @@ class BrowserUserScriptsTest {
             BrowserUserScriptRules.documentStartOrigins(script(matches = listOf("*://*/*"))))
     }
 
+    @Test fun oneStepRevisionKeepsPreviousValidContentOnly() {
+        val first = script().copy(name = "Original", version = "1.0",
+            source = "document.body.dataset.original = 'yes';")
+        val updated = first.copy(name = "Updated", version = "2.0",
+            matches = listOf("https://example.org/article/*"),
+            source = "document.body.dataset.updated = 'yes';")
+        assertFalse(BrowserUserScriptRevisionPolicy.sameContent(first, updated))
+        assertEquals(first.copy(enabled = false),
+            BrowserUserScriptRevisionPolicy.beforeEdit(first, null, updated))
+        val backup = BrowserUserScriptRevisionPolicy.beforeEdit(first, null, updated)
+        assertEquals(backup,
+            BrowserUserScriptRevisionPolicy.beforeEdit(
+                updated, backup, updated.copy(enabled = false)))
+        val restored = BrowserUserScriptRevisionPolicy.restore(
+            updated.copy(enabled = false), first)
+        assertEquals(first.copy(enabled = false), restored)
+
+        val legacy = first.copy(source = """
+            // ==UserScript==
+            // @grant GM_getValue
+            // ==/UserScript==
+            window.x = true;
+        """.trimIndent())
+        assertFalse(BrowserUserScriptRevisionPolicy.isRecoverable(legacy))
+        assertEquals(backup,
+            BrowserUserScriptRevisionPolicy.beforeEdit(legacy, backup, updated))
+    }
+
+    @Test fun exportingPreservesEffectiveRulesAndIsRoundTrippable() {
+        val originalSource = """
+            // ==UserScript==
+            // @name Old Name
+            // @version 1.0
+            // @match https://old.example.org/*
+            // @run-at document-start
+            // ==/UserScript==
+            document.documentElement.dataset.demo = 'on';
+        """.trimIndent()
+        val entry = script().copy(name = "New Name", version = "2.0",
+            matches = listOf("https://example.org/article/*"),
+            excludes = listOf("https://example.org/article/private/*"),
+            runAt = "document-idle", source = originalSource)
+        val exported = BrowserUserScriptExport.source(entry)
+        val imported = BrowserUserScriptRules.importSource(exported)
+        assertEquals(entry.name, imported.name)
+        assertEquals(entry.version, imported.version)
+        assertEquals(entry.matches, imported.matches)
+        assertEquals(entry.excludes, imported.excludes)
+        assertEquals(entry.runAt, imported.runAt)
+        assertEquals(listOf("none"), imported.grants)
+        assertTrue(imported.compatibilityIssues.isEmpty())
+        assertFalse(exported.contains("@match https://old.example.org/*"))
+        assertEquals(1, Regex("// ==UserScript==").findAll(exported).count())
+        assertTrue(exported.contains("dataset.demo = 'on'"))
+        assertTrue(BrowserUserScriptExport.fileName("a/b:c").endsWith(".user.js"))
+        assertFalse(BrowserUserScriptExport.fileName("a/b:c").contains('/'))
+    }
+
     @Test fun remoteInstallPolicyRequiresExplicitHttpsUserScript() {
         assertEquals(
             "https://example.org/tools/demo.user.js?version=2",
