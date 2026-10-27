@@ -114,3 +114,51 @@ This slice **does not promote files to authoritative storage**; it makes migrati
 - The candidate chain is **not the authoritative writable head**. It neither implements an atomic file-authoritative cutover nor handles external editors with optimistic cross-process concurrency; it is only verified staging history. A separate verified authority activation plan must close the permission, crash, fork and data-loss conditions before S01 switches CRUD.
 - Changing the same note under an old Room revision or changing migration metadata does not silently replace any committed history. Old Room remains authoritative and untouched. S02–S09 remain pending.
 - Next step: capability-sensitive authority activation strategy, cross-process serialization design, and a dedicated S01 branch for file-backed create/update/archive/delete and independently rebuildable file index (without relying on B05 Room).
+
+
+## Slice 8: fail-closed SAF Provider capability and safe legacy export (2026-10-27)
+
+### Baseline and dependency
+- Executed against main `ad958d2057d249be4ba738ac8f72ac4609b65bfb`; original S00 #92 HEAD `11847d45a1a4201cd6adee4d9385c1fbf640ba25`; S01 #93 HEAD `424de40f8c669c5c9e4f885c0d1b7c85f6b6e346` and base S00; Batch B contract PR #95 HEAD `a46894a83b364cd4255e5d08376c0ce1833efa88`.
+- Ownership: only S00 `DocumentsWorkspace.kt`, `DocumentsWorkspaceBridge.kt`, pure SAF policy, already registered JVM test source and this handoff. No main, S01, Room, UI, Router, or shared sync script edit.
+
+### Real code in this slice
+1. `OpenSafProviderPolicy.kt` is a pure Kotlin capability classifier. Persisted read/write, directory create and optional document write/rename/delete flags produce a read-only receipt. All Providers, even with write and rename flags, are explicitly `stableReplaceSupported=false`; `create_candidate` is NOT a claim of atomic file creation, durable fsync, or file-primary authority.
+2. `DocumentsWorkspace.inspectProviderCapabilities(itemId?)` reports real on-demand grant and Document.COLUMN_FLAGS without writing or creating directories. Optional legacy exported note uses its existing provider document ID and name; missing/moved mappings fail closed.
+3. `DocumentsWorkspaceBridge` exposes `inspectProviderCapabilities` on the existing dedicated SAF worker for subsequent S09 consumers; no Router/Home first-frame initialization.
+4. **Safety change:** `publishNote` legacy export no longer truncates an already mapped user document after an optimistic SHA check. It still allows a new unique stable-name export and identical re-read retry; external rename, stale revision and changed bytes fail closed. A genuine new revision returns `UNSAFE_REPLACE_UNSUPPORTED` (or `READ_ONLY`) **before any write to the existing file**. The pre-existing explicit `publishCopy` remains a non-destructive way to save changed content under a distinct name. Pending intents for refused new operations are no longer spuriously created.
+5. Extended registered `OpenFileRevisionPolicyTest.kt` with pure Provider flag/grant matrix test **source**; the existing Host sync configuration already includes this filename, while production Kotlin files are collected recursively.
+
+### Provider and operation matrix (code-based policy, not device validation)
+
+| Observation | Immutable create | Existing stable file replace |
+| --- | --- | --- |
+| Persisted read missing/revoked | `permission_lost` | `PERMISSION_REVOKED` |
+| Read grant only, no persisted write | `read_only` | `READ_ONLY` |
+| Write grant but no directory create flag | `unsupported` | not authorized; do not infer write safety |
+| Write grant + create flag, target file lacks write | `create_candidate` (actual create may fail) | `READ_ONLY` |
+| Write/create and all file write/rename/delete flags | `create_candidate` (actual create may fail) | `UNSAFE_REPLACE_UNSUPPORTED` |
+| External edit/rename/revision mismatch | no automatic adoption | `EXTERNAL_EDIT_CONFLICT` / `EXTERNAL_RENAME_CONFLICT` / `STALE_REVISION` |
+| Provider create/write/readback interrupted | leaves source and pending/orphan for explicit recovery | existing file never truncated by this method |
+
+### Batch B P0 decision record / state of closure
+- **P0-01 PARTIAL:** stable `Notes/note-UUID.md` is a user-facing legacy export, while S00/S01 immutable versions/markers are separate. No implemented protocol yet reconciles stable externally edited Markdown with canonical primary head. Do not promote it from an export to the authoritative file.
+- **P0-02 PARTIAL:** grant and capability readout plus hard refusal of unsafe stable replacement implemented. Standard SAF flags do **not** provide atomic rename/CAS. Provider-specific failures and tree-selection truth require device tests; unsupported providers remain blocked.
+- **P0-03 OPEN:** external edits must retain both user file and app draft, never auto-merge unknown frontmatter or overwrite on same-revision fork. No cross-process/provider lock or conditional atomic update exists.
+- **P0-04 OPEN:** immutable chains can be rescanned, but a general pending/partial/orphan/duplicate-head/permission-change recovery inventory and automatic orphan-safe paging are still missing. Do not auto-delete user files.
+- **P0-05 OPEN:** current grant eagerly creates five historic folders; full Notes/Articles/Excerpts/Tasks/Calendar/RSS/Browser/Config/AI/Media/Backups contract with lazy creates and grant switch recovery is not yet implemented.
+- **P0-06 PARTIAL:** one read-only capability receipt on existing MethodChannel, but no frozen domain-agnostic stage/commit/reconcile `WorkspaceFilePort` nor S09 status stream.
+- **P0-07 OPEN:** Notes directory 2000-entry and primary history 256-generation ceilings remain. Plan hash-bucketed immutable history under internal folders, manifest paging and archiving *without deleting versions*; implementation unstarted.
+- **P0-08 OPEN:** old B05 source remains authoritative; a legacy-authority writer freeze, full relation/source closure, G3 activation/rollback and search index invalidation remain unimplemented.
+
+### G0–G5 and safety assessment
+- G0: inspected relevant main/PR/AGENTS, current data and S01 dependency; **documented only**.
+- G1: pure Provider policy + receipt and tests **SOURCE ADDED**; Kotlin/JUnit execution **NOT RUN**.
+- G2: prior candidate staging/readback/commit code remains unmodified; no new provider-tested G2 claim.
+- G3: **BLOCKED** for legacy B05. New S01 standalone primary is a separate opt-in data family, not legacy migration.
+- G4: existing explicit Documents UI remains; S09/provider capability UI wiring pending.
+- G5: Flutter/JUnit/Gradle/APK/SAF device, process-kill and live migration: **NOT RUN**, deferred to consolidated acceptance.
+
+**Behavioral compatibility caveat:** Updating a previously exported legacy stable file is now rejected (previously best-effort truncate). This is an intentional data-loss prevention change; use `publishCopy` for a new version until an actually atomic protocol and user-facing conflict flow exist. No old B05 data, user files, version history, source IDs, source keys or relations are deleted. The prior unverified overwrite path was not sufficient evidence for file-primary activation.
+
+**Next S00 slice:** define and code a recoverable dual-file/safe-head protocol and stable frontmatter/external-edit conflict inventory with a provider-specific fail-closed gate. Then add lazily created logical folders and paginated history. S01 must reconcile its divergent `DocumentsWorkspace.kt` / bridge changes when it consumes updated S00; do not blindly overwrite S01 files.

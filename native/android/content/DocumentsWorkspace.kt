@@ -106,37 +106,34 @@ internal class DocumentsWorkspace(private val context: Context) {
         }
     }
 
-    /** On error, pending:itemId remains in private preferences for explicit retry. */
+    /**
+     * Explicit legacy Room-to-SAF export. New files are created only when
+     * absent; same-byte retries are read-only. Updating an existing file via
+     * openOutputStream("wt") is intentionally refused: SAF lacks portable CAS.
+     * Users can still use publishCopy for a distinct, non-destructive export.
+     */
     @Synchronized fun publishNote(
         itemId: String, revision: Long, format: String, body: String
     ): Map<String, Any?> {
         val id = ContentContract.uuid(itemId)
-        val ext = extension(format)
+        extension(format) // validate without trusting caller-provided suffixes
         val content = bytes(body)
         if (revision < 1) throw DocumentsFailure("INVALID_REVISION")
-        if (!prefs.edit().putLong("pending:$id", revision).commit()) {
-            throw DocumentsFailure("STATE_NOT_SAVED")
-        }
         val scope = access(true)
         val old = projection(id)
         val name = OpenFileRevisionPolicy.noteFilename(id, format)
         val digest = sha(content)
-        val file: Node
-        if (old == null) {
-            if (child(scope.tree, scope.notes.id, name) != null) {
-                throw DocumentsFailure("FILE_CONFLICT")
-            }
-            file = createFile(scope.tree, scope.notes, name)
-        } else {
+        if (old != null) {
             if (old.optString("tree") != scope.tree.toString() ||
                 old.optString("workspaceId") != scope.root.id) {
                 throw DocumentsFailure("MIGRATION_REQUIRED")
             }
-            file = children(scope.tree, scope.notes.id)
+            val file = children(scope.tree, scope.notes.id)
                 .singleOrNull { it.id == old.optString("documentId") }
                 ?: throw DocumentsFailure("FILE_MISSING")
-            // One shared policy for future file-authoritative adapters and the
-            // existing explicit export path. SAF write itself is still best-effort.
+            if (file.name != name || file.name != old.optString("name")) {
+                throw DocumentsFailure("EXTERNAL_RENAME_CONFLICT")
+            }
             val verdict = try {
                 OpenFileRevisionPolicy.decide(
                     existing = true,
@@ -153,18 +150,41 @@ internal class DocumentsWorkspace(private val context: Context) {
             }
             when (verdict) {
                 OpenFileRevisionPolicy.Verdict.UNCHANGED -> {
-                    prefs.edit().remove("pending:$id").commit()
+                    if (!prefs.edit().remove("pending:$id").commit()) {
+                        throw DocumentsFailure("STATE_NOT_SAVED")
+                    }
                     return receipt(name, digest, revision, true)
                 }
-                OpenFileRevisionPolicy.Verdict.WRITE_NEW_VERSION -> Unit
+                OpenFileRevisionPolicy.Verdict.WRITE_NEW_VERSION -> {
+                    // Not even FLAG_SUPPORTS_RENAME promises atomic replacement.
+                    // Reject before opening the existing document for writing.
+                    val policy = OpenSafProviderPolicy.Inspection(
+                        persistedRead = true,
+                        persistedWrite = true,
+                        directoryCanCreate = scope.notes.flags and
+                            DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE != 0,
+                        targetWritable = file.flags and
+                            DocumentsContract.Document.FLAG_SUPPORTS_WRITE != 0,
+                        targetRenameable = file.flags and
+                            DocumentsContract.Document.FLAG_SUPPORTS_RENAME != 0,
+                        targetDeletable = file.flags and
+                            DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0
+                    )
+                    throw DocumentsFailure(policy.stableReplacementError())
+                }
                 else -> throw DocumentsFailure(verdict.name)
             }
-            if (file.flags and DocumentsContract.Document.FLAG_SUPPORTS_WRITE == 0) {
-                throw DocumentsFailure("READ_ONLY")
-            }
         }
-        // SAF cannot provide atomic CAS across an external editor's concurrent writes.
-        // Preflight hash protects ordinary updates; verification catches many failures.
+
+        // Create-only branch: no previously mapped file and no same-name file.
+        // Persist intent after validation, before the first irreversible SAF IO.
+        if (child(scope.tree, scope.notes.id, name) != null) {
+            throw DocumentsFailure("FILE_CONFLICT")
+        }
+        if (!prefs.edit().putLong("pending:$id", revision).commit()) {
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        }
+        val file = createFile(scope.tree, scope.notes, name)
         try {
             resolver.openOutputStream(documentUri(scope.tree, file.id), "wt")?.use {
                 it.write(content)
@@ -189,6 +209,49 @@ internal class DocumentsWorkspace(private val context: Context) {
             throw DocumentsFailure("STATE_NOT_SAVED")
         }
         return receipt(name, digest, revision, false)
+    }
+
+    /**
+     * On-demand, read-only Provider/grant receipt. No directory is created and
+     * no document is modified. A target itemId inspects only its mapped export.
+     * FLAGS never imply atomic publication or file-primary activation.
+     */
+    @Synchronized fun inspectProviderCapabilities(itemId: String? = null): Map<String, Any?> {
+        val scope = access(false)
+        val grants = resolver.persistedUriPermissions.filter { it.uri == scope.tree }
+        val target = itemId?.let {
+            val id = ContentContract.uuid(it)
+            val mapping = projection(id) ?: throw DocumentsFailure("NOT_EXPORTED")
+            if (mapping.optString("tree") != scope.tree.toString() ||
+                mapping.optString("workspaceId") != scope.root.id) {
+                throw DocumentsFailure("MIGRATION_REQUIRED")
+            }
+            children(scope.tree, scope.notes.id).singleOrNull {
+                it.id == mapping.optString("documentId") &&
+                    it.name == mapping.optString("name")
+            } ?: throw DocumentsFailure("FILE_MISSING")
+        }
+        val policy = OpenSafProviderPolicy.Inspection(
+            persistedRead = grants.any { it.isReadPermission },
+            persistedWrite = grants.any { it.isWritePermission },
+            directoryCanCreate = scope.notes.flags and
+                DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE != 0,
+            targetWritable = target?.let {
+                it.flags and DocumentsContract.Document.FLAG_SUPPORTS_WRITE != 0
+            },
+            targetRenameable = target?.let {
+                it.flags and DocumentsContract.Document.FLAG_SUPPORTS_RENAME != 0
+            },
+            targetDeletable = target?.let {
+                it.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0
+            }
+        )
+        return policy.receipt() + mapOf(
+            "logicalDirectory" to "Notes",
+            "directoryFlags" to scope.notes.flags,
+            "targetName" to target?.name,
+            "targetFlags" to target?.flags
+        )
     }
 
     /** Minimal, validated file identity; the JSON record is not a grant of authority. */

@@ -54,4 +54,39 @@ class OpenFileRevisionPolicyTest {
             OpenFileRevisionPolicy.noteFilename("../../escape", "markdown")
         }
     }
+    @Test fun providerCapabilityMatrixIsConservative() {
+        val missing = OpenSafProviderPolicy.Inspection(false, false, false)
+        assertEquals("permission_lost", missing.immutableCreateState())
+        assertEquals("PERMISSION_REVOKED", missing.stableReplacementError())
+        val readOnly = OpenSafProviderPolicy.Inspection(true, false, true)
+        assertEquals("read_only", readOnly.immutableCreateState())
+        assertEquals("READ_ONLY", readOnly.stableReplacementError())
+        val cannotCreate = OpenSafProviderPolicy.Inspection(true, true, false)
+        assertEquals("unsupported", cannotCreate.immutableCreateState())
+        val canCreate = OpenSafProviderPolicy.Inspection(true, true, true)
+        assertEquals("create_candidate", canCreate.immutableCreateState())
+        assertEquals(false, canCreate.receipt()["stableReplaceSupported"])
+        assertEquals("none", canCreate.receipt()["authority"])
+    }
+
+    @Test fun documentWriteAndRenameFlagsNeverEnableUnsafeReplacement() {
+        val allFlags = OpenSafProviderPolicy.Inspection(
+            true, true, true, targetWritable = true,
+            targetRenameable = true, targetDeletable = true
+        )
+        assertEquals("UNSAFE_REPLACE_UNSUPPORTED", allFlags.stableReplacementError())
+        assertEquals(false, allFlags.receipt()["stableReplaceSupported"])
+        val noWrite = allFlags.copy(targetWritable = false)
+        assertEquals("READ_ONLY", noWrite.stableReplacementError())
+        val unknownFlags = allFlags.copy(targetWritable = null, targetRenameable = null)
+        assertEquals("UNSAFE_REPLACE_UNSUPPORTED", unknownFlags.stableReplacementError())
+    }
+
+    @Test fun creatingImmutableFilesDoesNotProveStablePrimaryAuthority() {
+        val policy = OpenSafProviderPolicy.Inspection(true, true, true)
+        assertEquals(true, policy.receipt()["immutableCreateCandidate"])
+        assertEquals(false, policy.receipt()["stableReplaceSupported"])
+        assertEquals("UNSAFE_REPLACE_UNSUPPORTED", policy.receipt()["stableReplaceError"])
+    }
+
 }

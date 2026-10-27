@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("status", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("status", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
             return
         }
@@ -49,6 +49,9 @@ internal class DocumentsWorkspaceBridge(
                     val workspace = DocumentsWorkspace(context)
                     val output = when (call.method) {
                         "status" -> workspace.status()
+                        "inspectProviderCapabilities" -> workspace.inspectProviderCapabilities(
+                            args["itemId"] as? String
+                        )
                         "publishNote" -> workspace.publishNote(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
                             (args["revision"] as? Number)?.toLong()
