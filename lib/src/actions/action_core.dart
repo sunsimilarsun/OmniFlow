@@ -329,6 +329,12 @@ class ActionRegistry {
         if (!start.isAfter(now)) {
           throw const ActionInputException('日程开始时间已经过去', field: 'date');
         }
+        if (_ambiguousLocalTime(start)) {
+          throw const ActionInputException(
+            '当地时区该时刻出现重复，无法安全确定日历开始时间，请手动核对',
+            field: 'hour',
+          );
+        }
         result.addAll({
           'title': title,
           'startMillis': start.millisecondsSinceEpoch,
@@ -337,9 +343,16 @@ class ActionRegistry {
           if (location != null) 'location': location,
         });
         final place = location == null ? '' : '，地点：$location';
+        final offset = start.timeZoneOffset.inMinutes;
+        final sign = offset < 0 ? '-' : '+';
+        final absolute = offset.abs();
+        final zone = '${start.timeZoneName} UTC$sign'
+            '${(absolute ~/ 60).toString().padLeft(2, '0')}:'
+            '${(absolute % 60).toString().padLeft(2, '0')}';
         preview = '打开 ${targetMatches.single.label}'
             '（${targetMatches.single.packageName}）日历草稿：'
-            '$date ${_timeText(hour, minute)}，$duration 分钟，$title$place';
+            '$date ${_timeText(hour, minute)}，$duration 分钟，$title$place'
+            '（时区：$zone；重复规则：未设置，待目标应用确认）';
       case ActionIds.copy:
       case ActionIds.save:
         final body = _str(draft, 'text', draft.actionId == ActionIds.copy ? 10000 : 60000);
@@ -385,6 +398,21 @@ class ActionRegistry {
     }
     return value;
   }
+  static bool _ambiguousLocalTime(DateTime value) {
+    // A clock rollback can map two distinct instants to identical wall time.
+    // A local DateTime constructor chooses one silently; reject that ambiguity.
+    for (final shift in <int>[-120, -90, -60, -30, 30, 60, 90, 120]) {
+      final other = value.add(Duration(minutes: shift));
+      if (other.year == value.year && other.month == value.month &&
+          other.day == value.day && other.hour == value.hour &&
+          other.minute == value.minute &&
+          other.timeZoneOffset != value.timeZoneOffset) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   static String _timeText(int hour, int minute) =>
       '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
 }
