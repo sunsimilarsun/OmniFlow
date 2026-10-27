@@ -33,6 +33,7 @@ class PortableRssSubscription {
     if (id.isEmpty || id.length > 120 || title.isEmpty ||
         title.length > 80 || folder.isEmpty || folder.length > 40 ||
         _control(id) || _control(title) || _control(folder) ||
+        _looksLikeSecret(title) || _looksLikeSecret(folder) ||
         !const [0, 15, 30, 60].contains(refreshMinutes)) {
       throw const FormatException('RSS 订阅属性无效');
     }
@@ -200,7 +201,8 @@ class PortableRssArticleIdentity {
       throw const FormatException('文章身份必须包含 GUID 或 URL');
     }
     if (guid != null &&
-        (guid!.isEmpty || guid!.length > 512 || _control(guid!))) {
+        (guid!.isEmpty || guid!.length > 512 || _control(guid!) ||
+            _looksLikeSecret(guid!))) {
       throw const FormatException('文章 GUID 无效');
     }
     if (url != null) _publicFeedUri(url!);
@@ -358,7 +360,8 @@ class PortableRssKeywordRule {
         throw const FormatException('RSS 关键词重复');
       }
       for (final word in group) {
-        if (word.trim().isEmpty || word.length > 80 || _control(word)) {
+        if (word.trim().isEmpty || word.length > 80 ||
+            _control(word) || _looksLikeSecret(word)) {
           throw const FormatException('RSS 关键词无效');
         }
       }
@@ -452,9 +455,83 @@ Uri _publicFeedUri(String raw) {
       RegExp(r'\.(local|internal|test|invalid|localhost)$',
           caseSensitive: false).hasMatch(uri.host) ||
       uri.pathSegments.any((segment) =>
-          RegExp(r'^[A-Za-z0-9_-]{48,}$').hasMatch(segment) ||
-          RegExp(r'(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{12,}')
-              .hasMatch(segment))) {
+          RegExp(r'^[A-Za-z0-9_-]{48,}
+    // Query strings and opaque signed paths are intentionally refused. Never
+    // strip them and falsely claim the resulting feed can be restored.
+    throw const FormatException('RSS URL 含不安全的地址或查询信息');
+  }
+  return uri;
+}
+
+bool _looksLikeSecret(String value) => RegExp(
+  r'(Bearer\\s+\\S{8,}|(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{12,})',
+  caseSensitive: false,
+).hasMatch(value);
+
+void _sourceId(String id) {
+  if (id.isEmpty || id.length > 120 || _control(id)) {
+    throw const FormatException('RSS 来源 ID 无效');
+  }
+}
+
+void _readKey(String key) {
+  if (!RegExp(r'^[0-9a-f]{16}$').hasMatch(key)) {
+    throw const FormatException('RSS 已读键无效');
+  }
+}
+
+bool _control(String text) =>
+    text.codeUnits.any((code) => code < 32 || code == 127);
+
+String _string(Object? raw, String label) {
+  if (raw is String) return raw;
+  throw FormatException('$label 不是字符串');
+}
+
+String? _optionalString(Object? raw, String label) =>
+    raw == null ? null : _string(raw, label);
+
+List<String> _strings(Object? raw, String label) {
+  if (raw is! List || raw.any((value) => value is! String)) {
+    throw FormatException('$label 必须是字符串列表');
+  }
+  return raw.cast<String>();
+}
+
+Map<String, dynamic> _decodeObject(String input, int maxBytes) {
+  if (utf8.encode(input).length > maxBytes) {
+    throw const FormatException('开放 RSS 配置文件过大');
+  }
+  Object? decoded;
+  try {
+    decoded = jsonDecode(input);
+  } on FormatException {
+    throw const FormatException('开放 RSS 配置不是有效 JSON');
+  }
+  if (decoded is! Map<String, dynamic>) {
+    throw const FormatException('开放 RSS 配置根节点无效');
+  }
+  return decoded;
+}
+
+List<Map<String, dynamic>> _maps(Object? raw, String label) {
+  if (raw is! List || raw.any((entry) => entry is! Map<String, dynamic>)) {
+    throw FormatException('$label 必须为对象列表');
+  }
+  return raw.cast<Map<String, dynamic>>();
+}
+
+void _onlyKeys(Map<String, dynamic> data, Set<String> allowed) {
+  for (final key in data.keys) {
+    if (!allowed.contains(key)) {
+      throw const FormatException('RSS 配置含未知或敏感字段');
+    }
+  }
+}
+).hasMatch(segment) ||
+          _looksLikeSecret(segment)) ||
+      RegExp(r'(^|[/_-])(token|api[-_]?key|credential|secret|signature|sig)([/_-]|$)',
+          caseSensitive: false).hasMatch(uri.path)) {
     // Query strings and opaque signed paths are intentionally refused. Never
     // strip them and falsely claim the resulting feed can be restored.
     throw const FormatException('RSS URL 含不安全的地址或查询信息');
