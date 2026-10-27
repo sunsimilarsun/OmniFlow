@@ -41,6 +41,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
     var onChanged: (() -> Unit)? = null
     val player: ExoPlayer = ExoPlayer.Builder(app).build().apply {
         setHandleAudioBecomingNoisy(true)
+        setWakeMode(C.WAKE_MODE_LOCAL)
         setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
     }
     private val listener = object : Player.Listener {
