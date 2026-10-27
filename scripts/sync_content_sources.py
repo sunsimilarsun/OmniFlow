@@ -20,7 +20,7 @@ from contextlib import contextmanager
 PACKAGE = "dev.omniflow.omniflow.content"
 MAIN = "app/src/main/kotlin/dev/omniflow/omniflow/content/"
 TEST = "app/src/test/kotlin/dev/omniflow/omniflow/content/"
-TEST_FILES = ("ContentContractChecks.kt", "ContentContractTest.kt", "ContentRepositoryRoomTest.kt", "ContentSharePayloadTest.kt", "OpenFileRevisionPolicyTest.kt", "OpenNoteMarkdownTest.kt", "OpenNoteMigrationPolicyTest.kt", "OpenNotePortableReaderTest.kt", "OpenNoteAttestationTest.kt", "OpenNoteCommitChainTest.kt", "OpenNoteCatalogPolicyTest.kt")
+TEST_FILES = ("ContentContractChecks.kt", "ContentContractTest.kt", "ContentRepositoryRoomTest.kt", "ContentSharePayloadTest.kt", "OpenFileRevisionPolicyTest.kt", "OpenNoteMarkdownTest.kt", "OpenNoteMigrationPolicyTest.kt", "OpenNotePortableReaderTest.kt", "OpenNoteAttestationTest.kt", "OpenNoteCommitChainTest.kt", "OpenNoteCatalogPolicyTest.kt", "OpenNotePrimaryChainTest.kt")
 LEDGER = ".omniflow/content-sources-v1.json"
 MAX_FILE = 2 * 1024 * 1024
 MAX_TOTAL = 16 * 1024 * 1024
