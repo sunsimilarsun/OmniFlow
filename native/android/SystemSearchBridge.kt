@@ -7,6 +7,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import android.provider.CalendarContract
 import android.provider.ContactsContract
 import io.flutter.plugin.common.MethodCall
@@ -19,21 +23,68 @@ import io.flutter.plugin.common.MethodChannel
 class SystemSearchBridge(private val activity: Activity) {
     private val requestCode = 3047
     private var pending: MethodChannel.Result? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor { command ->
+        Thread(command, "omniflow-legacy-local-search").apply { isDaemon = true }
+    }
+    @Volatile private var closed = false
+
+    fun close() {
+        closed = true
+        worker.shutdownNow()
+        pending?.error("HOST_CLOSED", "本机搜索工作区已关闭", null)
+        pending = null
+    }
 
     fun handle(call: MethodCall, result: MethodChannel.Result): Boolean {
         when (call.method) {
             "searchLocalContent" -> {
                 val query = (call.argument<String>("query") ?: "").trim().take(120)
+                if (closed) {
+                    result.error("HOST_CLOSED", "工作区已关闭", null)
+                    return true
+                }
                 if (query.isEmpty()) {
                     result.success(mapOf("items" to emptyList<Any>(),
                         "contactsGranted" to granted(Manifest.permission.READ_CONTACTS),
                         "calendarGranted" to granted(Manifest.permission.READ_CALENDAR)))
-                } else {
-                    try {
-                        result.success(search(query))
-                    } catch (e: Exception) {
-                        result.error("LOCAL_SEARCH_FAILED", e.message ?: "本机搜索失败", null)
+                    return true
+                }
+                // Compatibility MethodChannel is NOT a second search engine. Use
+                // the same native app matcher and user-enabled scopes as Router,
+                // keeping B05 content/detail routes owned by the Router surface.
+                try {
+                    worker.execute {
+                        val outcome = runCatching {
+                            val scopes = OmniUiPreferences.read(activity.applicationContext)
+                                .scopes.copy(content = false, memos = false, todos = false)
+                            val native = NativeLocalSearch.search(
+                                activity.applicationContext, query, scopes = scopes)
+                            mapOf("items" to native.items.mapNotNull { item ->
+                                if (item.kind !in setOf("app", "contact", "calendar"))
+                                    return@mapNotNull null
+                                buildMap<String, Any> {
+                                    put("kind", item.kind)
+                                    put("title", item.title)
+                                    put("subtitle", item.subtitle)
+                                    item.packageName?.let { put("packageName", it) }
+                                    item.id?.let { put("id", it) }
+                                }
+                            }, "contactsGranted" to native.contactsGranted,
+                                "calendarGranted" to native.calendarGranted,
+                                "appsDiscovered" to native.appsDiscovered,
+                                "appsEnabled" to native.appsEnabled,
+                                "appDiscoveryStatus" to native.appDiscoveryStatus)
+                        }
+                        main.post {
+                            if (closed || activity.isFinishing || activity.isDestroyed) return@post
+                            outcome.onSuccess { result.success(it) }
+                                .onFailure { result.error("LOCAL_SEARCH_FAILED",
+                                    "本机搜索暂不可用，请重试", null) }
+                        }
                     }
+                } catch (_: RejectedExecutionException) {
+                    result.error("HOST_CLOSED", "本机搜索工作区已关闭", null)
                 }
                 return true
             }
@@ -143,62 +194,4 @@ class SystemSearchBridge(private val activity: Activity) {
 
     private fun isLaunchable(pkg: String): Boolean = launchableApps().containsKey(pkg)
 
-    private fun search(term: String): Map<String, Any> {
-        val found = mutableListOf<Map<String, Any>>()
-        val lower = term.lowercase()
-        val apps = launchableApps().entries
-            .filter { it.value.lowercase().contains(lower) || it.key.lowercase().contains(lower) }
-            .sortedBy { it.value.lowercase() }.take(12)
-        for ((pkg, label) in apps) {
-            found.add(mapOf("kind" to "app", "title" to label,
-                "subtitle" to "应用", "packageName" to pkg))
-        }
-
-        val contactsAllowed = granted(Manifest.permission.READ_CONTACTS)
-        if (contactsAllowed) {
-            val columns = arrayOf(ContactsContract.Contacts._ID,
-                ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
-            val where = "${ContactsContract.Contacts.DISPLAY_NAME_PRIMARY} LIKE ?"
-            activity.contentResolver.query(ContactsContract.Contacts.CONTENT_URI,
-                columns, where, arrayOf("%$term%"),
-                "${ContactsContract.Contacts.DISPLAY_NAME_PRIMARY} ASC")?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(ContactsContract.Contacts._ID)
-                val nameCol = cursor.getColumnIndexOrThrow(
-                    ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
-                var count = 0
-                while (cursor.moveToNext() && count < 8) {
-                    val title = cursor.getString(nameCol) ?: continue
-                    found.add(mapOf("kind" to "contact", "title" to title,
-                        "subtitle" to "联系人", "id" to cursor.getLong(idCol)))
-                    count++
-                }
-            }
-        }
-
-        val calendarAllowed = granted(Manifest.permission.READ_CALENDAR)
-        if (calendarAllowed) {
-            val columns = arrayOf(CalendarContract.Events._ID,
-                CalendarContract.Events.TITLE, CalendarContract.Events.DTSTART)
-            val where = "${CalendarContract.Events.TITLE} LIKE ? AND " +
-                "${CalendarContract.Events.DELETED} = 0"
-            activity.contentResolver.query(CalendarContract.Events.CONTENT_URI,
-                columns, where, arrayOf("%$term%"),
-                "${CalendarContract.Events.DTSTART} DESC")?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(CalendarContract.Events._ID)
-                val titleCol = cursor.getColumnIndexOrThrow(CalendarContract.Events.TITLE)
-                val startCol = cursor.getColumnIndexOrThrow(CalendarContract.Events.DTSTART)
-                var count = 0
-                while (cursor.moveToNext() && count < 8) {
-                    val title = cursor.getString(titleCol) ?: continue
-                    found.add(mapOf("kind" to "calendar", "title" to title,
-                        "subtitle" to "日历事件", "id" to cursor.getLong(idCol),
-                        "startMillis" to cursor.getLong(startCol)))
-                    count++
-                }
-            }
-        }
-        return mapOf("items" to found,
-            "contactsGranted" to contactsAllowed,
-            "calendarGranted" to calendarAllowed)
-    }
 }

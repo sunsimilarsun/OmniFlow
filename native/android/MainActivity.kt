@@ -415,6 +415,7 @@ class MainActivity : FlutterActivity() {
 
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        localSearch.close()
         actionBridge?.close()
         actionBridge = null
         contentBridge?.close()
