@@ -113,7 +113,7 @@ internal object OpenNoteMarkdown {
         out.append("favorite: ").append(favorite).append('\n')
         out.append("inbox_pending: ").append(inbox).append('\n')
         out.append("source_label: ").append(JSONObject.quote(sourceLabel)).append('\n')
-        out.append("origin_url: ").append(origin?.let(JSONObject::quote) ?: "null").append('\n')
+        out.append("origin_url: ").append(origin?.let { JSONObject.quote(it) } ?: "null").append('\n')
         out.append("tags: ").append(org.json.JSONArray(tagValues)).append('\n')
         out.append("source_links: ").append(sourceArray).append('\n')
         out.append("relations: ").append(relationArray).append('\n')
