@@ -154,8 +154,8 @@ class MainActivity : FlutterActivity() {
                             releaseMediaWorkspaceClient()
                             result.success(null)
                         } else {
-                            // Bind only after a real session exists. A no-session query is read-only.
-                            ensureMediaWorkspaceClient()
+                            // Snapshot reads never bind or create a Controller. Connect
+                            // lazily only for an explicit playback/seek/queue action.
                             result.success(snapshot)
                         }
                     }
