@@ -61,6 +61,18 @@ class DocumentsWorkspaceClient {
     'currentBodyHash': currentBodyHash,
   });
 
+  /// Append an immutable candidate version marker, never activate file CRUD.
+  Future<Map<String, Object?>> commitNoteCandidate(String id, {
+    required int currentRevision, required String currentBodyHash,
+  }) => call('commitNoteCandidate', {
+    'itemId': id, 'currentRevision': currentRevision,
+    'currentBodyHash': currentBodyHash,
+  });
+
+  /// Resolve the portable candidate history from SAF, without Room/private index.
+  Future<Map<String, Object?>> inspectCandidateCommit(String id) =>
+      call('inspectCandidateCommit', {'itemId': id});
+
   /// Completes an interrupted mapping without writing file or Room contents.
   /// The native side requires an exact current B05 revision and body hash.
   Future<Map<String, Object?>> recoverStagedNoteMigration(String id, {
