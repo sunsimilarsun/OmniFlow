@@ -53,7 +53,7 @@ internal object OpenNotePortableReader {
 
         fun json(key: String): Any {
             val value = raw[key] ?: fail()
-            return try { JSONObject("{\\"value\\":" + value + "}").get("value") }
+            return try { JSONObject("{" + JSONObject.quote("value") + ":" + value + "}").get("value") }
             catch (_: Exception) { fail() }
         }
         fun str(key: String): String = json(key) as? String ?: fail()
