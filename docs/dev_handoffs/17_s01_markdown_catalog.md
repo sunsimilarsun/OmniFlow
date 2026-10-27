@@ -44,3 +44,42 @@ S02–S09 have not been implemented by this branch. Subsequent S01 changes shoul
 - All Android, Flutter, unit, integration, device, migration and APK tests remain deliberately unexecuted pending consolidated acceptance.
 - GitHub branch/PR state, commit SHA, changed-file list and final next-step are reported in the PR and the development conversation. This handoff deliberately does not self-reference its own SHA.
 - Next functional slice: a versioned file-authoritative note write interface guarded by provider capability, concurrency/fork policy, explicit activation and non-destructive migration audit. Do not alter existing B05 Room writes merely because candidate listing works.
+
+## Slice 2: new standalone Markdown-authoritative notes (2026-10-27)
+
+### Actual source changes
+
+- `native/android/content/OpenNotePrimaryChain.kt`: a separate versioned JSON **primary** commit format (`omniflow.note-primary-commit.v1`) for **new** standalone notes only. Each immutable commit records UUID, sequential revision, Markdown file name, full file/body SHA-256 and full parent commit SHA-256. File names encode revision/digest and are validated on reading. Any missing generation, duplicate/forked marker, noncanonical JSON or unexpected parent fails closed. 256 revisions/note is the current strict history ceiling; no destructive cleanup.
+- `DocumentsWorkspace.createPrimaryNote`: writes directly to the user's granted SAF `OmniFlow/Notes` folder. Validates the new title/body/tags with the existing B05 domain validator, but does **not** call B05 Room to write. Caller retains a stable UUID and `createdAt` across retries. A durable `primary_note_pending:<id>` request receipt precedes any SAF file creation; the canonical note.v2 `.md` is written to a *new* path and verified by byte read-back, followed by a new versioned primary JSON commit marker and a full file/chain re-read. Existing bytes are never truncated. A private `primary_note:<id>` pointer is used **only as an auxiliary status/permission-retention guard**; actual authoritative content and head derive entirely from user files. Successful identical creation retries are idempotent.
+- `DocumentsWorkspace.readPrimaryNote` and `listPrimaryNotes`: reconstruct current body/title/tags and source metadata from the latest complete primary commit and canonical Markdown **without a Room lookup**, including under private-index loss. Listings use the existing digest-bound pagination policy (`primary=true`, 10/page, 2000-directory-entry SAF enumeration ceiling); malformed primary-looking markers or damaged content fail the affected read/list operation.
+- `DocumentsWorkspace.updatePrimaryNote`: receives an exact expected revision **and full 64-character commit hash**; rejects stale writes, advances the immutable version chain, preserves all original metadata and updates title/body/tags/archive as a new Markdown revision. A stable caller-provided `updatedAt` enables idempotent retries of the same update after uncertain replies. No old file or Room row is overwritten.
+- `DocumentsWorkspaceBridge.kt` and `DocumentsWorkspaceClient`: provide the separate `createPrimaryNote/readPrimaryNote/listPrimaryNotes/updatePrimaryNote` interface on the existing on-demand SAF worker. Current Router/Home first frames do not initialize this code.
+- New `PrimaryMarkdownNotesPage`: isolated file-first editor and paginated browser for new Markdown notes, with create/edit/archive, visible failures, preserved in-dialog draft after error, and a separate explicit link from the Documents workspace. **It is intentionally NOT the legacy Notes/B05 UI**, which remains backed by Room until a non-destructive audited migration and cutover.
+- JUnit source `OpenNotePrimaryChainTest.kt`, extended `OpenNoteCatalogPolicyTest.kt`, Dart MethodChannel contract tests and new `test/primary_markdown_notes_page_test.dart` widget test source. Android Host test sync registers the new JUnit test.
+
+### File shape and authority boundary
+
+Each standalone file-first note uses:
+
+```text
+Documents/OmniFlow/Notes/
+  note-<uuid>-v1-<sha12>.md
+  note-<uuid>-primary-g1-<sha16>.json
+  note-<uuid>-v2-<sha12>.md
+  note-<uuid>-primary-g2-<sha16>.json
+```
+
+For these **new, separately created** notes, Markdown + portable primary version JSON are the authoritative data; App-private preferences are recoverable operation/status hints only. Legacy B05 notes are **not** automatically promoted and never share the new primary authoring flow. No mail/OAuth implementation.
+
+### Known restrictions / blocking work
+
+- **Not a complete S01 migration**. Legacy Room Notes remain authoritative, and the main Notes screen, unified Router/B05 search, Home focus cards and AI citations do not yet read the new file-first notes. S01 needs a real integration adapter, a safe per-record migration audit and read/write switching protocol, indexing/rebuild and external-editor merge before claiming full cutover.
+- Android DocumentsProvider offers no general atomic cross-editor CAS. The immutable file and marker protocol detects forks and corruptions and fails closed, but an interrupted write can leave an orphan/partial file requiring explicit recovery. The process lock is not a cross-process/provider lock, and unsupported Providers require a capability/acceptance policy.
+- `OpenNotePortableReader` currently supports only exact canonical emitted `note.v2`; arbitrary YAML, edits or renames from external editors are not yet imported/merged.
+- The file-first editor uses a UUID and timestamps stable for retries *while the editor remains alive*. Recovery after process death, listing orphan versions, selective rollback and per-provider durability testing remain unfinished. No code deletes a user's primary version files or old SQLite.
+- Updating is versioned and includes archive/unarchive. Actual hard delete, trash, cross-file relation graph, user-friendly title filenames, multi-device sync and imported attachment management remain outside this slice.
+- Full Kotlin/JUnit, Gradle, Flutter, APK, physical SAF provider and migration regression tests remain **NOT EXECUTED**, per the explicit user instruction to consolidate tests after S00–S09 migration code completion. Added test source and GitHub structural checks are not proof of runtime success.
+
+### Next slice
+
+Implement safe adoption/migration of **existing** B05 note records into the new primary store with a migration audit (UUID, source revision, full-body hash, tags, archive, all source links), explicit conflict handling, recoverable state and file-backed derived search/index. Keep the dependency on S00 PR #92 and S01 Draft PR #93; do not modify main or clean old SQLite.
