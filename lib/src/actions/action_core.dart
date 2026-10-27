@@ -265,6 +265,15 @@ class ActionRegistry {
           throw const ActionInputException('来源名称有歧义，请选择规则 ID', field: 'sourceName');
         }
         final source = matches.single;
+        if (source.alias.length > 120 ||
+            source.urlTemplate.length > 32768 ||
+            (source.packageName?.length ?? 0) > 180 ||
+            (source.targetClass?.length ?? 0) > 300) {
+          throw const ActionInputException(
+            '搜索来源配置超出 Action Hub 可安全绑定的范围',
+            field: 'sourceName',
+          );
+        }
         result.addAll({
           'sourceId': source.id,
           'query': query,
