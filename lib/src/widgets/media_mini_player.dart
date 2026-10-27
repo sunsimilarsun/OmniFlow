@@ -139,10 +139,14 @@ class _MediaMiniPlayerState extends State<MediaMiniPlayer>
     final speedText = state.speed.toStringAsFixed(
       state.speed == state.speed.roundToDouble() ? 0 : 2,
     );
+    final status = state.message.trim();
+    final details = speedText + '× · ' + position + ' / ' + total;
+    // Display actual service status: buffering and audio-focus suppression
+    // should not be mistaken for the user having paused the session.
     final subtitle = _commandError ??
         (state.error.isNotEmpty
             ? state.error
-            : speedText + '× · ' + position + ' / ' + total);
+            : status.isEmpty ? details : status + ' · ' + details);
 
     return Material(
       elevation: 8,
@@ -202,10 +206,10 @@ class _MediaMiniPlayerState extends State<MediaMiniPlayer>
                       icon: const Icon(Icons.skip_previous),
                     ),
                     IconButton(
-                      tooltip: state.playing ? '暂停' : '播放',
+                      tooltip: state.wantsPlay ? '暂停' : '播放',
                       onPressed: () => _command('play_pause'),
                       icon: Icon(
-                        state.playing ? Icons.pause : Icons.play_arrow,
+                        state.wantsPlay ? Icons.pause : Icons.play_arrow,
                       ),
                     ),
                     IconButton(
