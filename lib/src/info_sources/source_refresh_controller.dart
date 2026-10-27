@@ -85,13 +85,8 @@ class SourceRefreshController {
         Duration(seconds: seconds),
       ));
     }
-    // Re-read current configuration before saving. Discard late results of
-    // edit/delete; never overwrite snapshots belonging to another config.
-    final current = await repository.load();
-    final matching = current.sources.where((s) => s.id == source.id);
-    if (matching.isEmpty || jsonEncode(matching.first.toJson()) != signature) {
-      return outcome;
-    }
+    // Validate the generation inside the queued write, not before it.
+    // That is both closer to persistence and avoids a redundant config read.
     await _serialSave(outcome, signature);
     return outcome;
   }
