@@ -149,7 +149,9 @@ class _ActionHubPageState extends State<ActionHubPage> {
       _body.text = (v['text'] ?? '').toString();
       _viewError = null;
     });
-    if (autoPrepare) unawaited(_prepare());
+    final needsTarget = draft.actionId == ActionIds.calendar &&
+        _calendarTarget.text.trim().isEmpty;
+    if (autoPrepare && !needsTarget) unawaited(_prepare());
   }
   void _parse() {
     if (_hub.busy || _aiRunning) return;
@@ -246,7 +248,7 @@ class _ActionHubPageState extends State<ActionHubPage> {
           mainAxisSize: MainAxisSize.min, children: [
             Text('服务：$service'),
             const SizedBox(height: 12),
-            const Text('仅发送以下由你输入的指令及设备当前时间；不发送聊天历史、网页、RSS、日历或内容库正文。'),
+            const Text('仅发送以下由你明确提交的内容及设备当前时间；不发送聊天历史、其他网页、RSS、日历或内容库正文。'),
             const SizedBox(height: 12),
             SelectableText(instruction),
           ],
