@@ -455,6 +455,22 @@ void main() {
     }), throwsFormatException);
   });
 
+  test('new source version refresh is not blocked by older in-flight UI state', () {
+    final first = sampleSource();
+    final edited = first.copyWith(
+      url: 'https://api.example.org/next',
+      version: 2,
+    );
+    final tracker = SourceRefreshBusyTracker();
+    expect(tracker.begin(first), isTrue);
+    expect(tracker.begin(first), isFalse); // same version single-flight
+    expect(tracker.begin(edited), isTrue); // changed version can proceed
+    expect(tracker.finish(first), isFalse); // old completion must not clear new
+    expect(tracker.isBusy(edited.id), isTrue);
+    expect(tracker.finish(edited), isTrue);
+    expect(tracker.isBusy(edited.id), isFalse);
+  });
+
   test('source generation invalidation does not reuse old account state', () async {
     final old = InfoSourceSnapshot(
       sourceId: 'public-api',
