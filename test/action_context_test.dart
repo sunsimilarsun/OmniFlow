@@ -61,9 +61,17 @@ void main() {
     expect(actions.meetingDraft(timeAmbiguous), isNull);
     final suggestions = actions.suggestions(dateAmbiguous);
     expect(suggestions.first.id, 'calendar_review');
-    expect(suggestions.first.enabled, isFalse);
-    expect(suggestions.any((item) => item.draft?.actionId ==
-        ActionIds.calendar), isFalse);
+    expect(suggestions.first.enabled, isTrue);
+    expect(suggestions.first.draft!.actionId, ActionIds.calendar);
+    expect(suggestions.first.draft!.arguments['date'], isEmpty);
+    expect(suggestions.first.draft!.arguments['hour'], isNull);
+    expect(suggestions.first.draft!.arguments['durationMinutes'], isEmpty);
+    expect(() => ActionRegistry().prepare(
+      suggestions.first.draft!,
+      apps: const [], rules: const [],
+      calendarApps: const [],
+      clock: () => DateTime(2026, 10, 27),
+    ), throwsA(isA<ActionInputException>()));
   });
 
   test('repeated equivalent meeting date/time remains unambiguous', () {
