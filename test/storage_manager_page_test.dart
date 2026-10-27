@@ -23,6 +23,46 @@ void main() {
     expect(action.onPressed, isNull);
   });
 
+  testWidgets('unconfigured grant is not treated as an empty migrated vault',
+      (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: StorageManagerPage(
+      initialStatus: StorageStatus(grant: StorageGrantState.unconfigured),
+    )));
+    expect(find.textContaining('尚未授权文件夹'), findsOneWidget);
+    expect(find.textContaining('尚无模块状态回执'), findsOneWidget);
+    expect(find.textContaining('文件为主'), findsNothing);
+  });
+
+  testWidgets('failed refresh removes old counts instead of retaining success',
+      (tester) async {
+    var requests = 0;
+    Future<StorageStatus> read() async {
+      requests++;
+      if (requests > 1) {
+        throw PlatformException(code: 'PROVIDER_UNAVAILABLE');
+      }
+      return StorageStatus(
+        grant: StorageGrantState.available,
+        modules: [
+          ModuleStorageStatus(
+            module: 'notes', label: '笔记',
+            stage: StorageMigrationStage.legacyAuthority,
+            audit: MigrationAudit(sourceRecordCount: 5),
+          ),
+        ],
+      );
+    }
+    await tester.pumpWidget(MaterialApp(
+      home: StorageManagerPage(reader: read),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('来源：5'), findsOneWidget);
+    await tester.tap(find.byTooltip('刷新存储状态'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('来源：5'), findsNothing);
+    expect(find.textContaining('Provider 不可用'), findsOneWidget);
+  });
+
   testWidgets('read-only provider reports real restrictions and unknown counts',
       (tester) async {
     final snapshot = StorageStatus(
