@@ -33,6 +33,15 @@ void main() {
         'recoverStagedNoteMigration' => {
           'state': 'candidate_only', 'recovered': true,
         },
+        'previewPortableNote' => {
+          'state': 'file_preview_unverified', 'authority': 'none',
+          'title': '旧笔记', 'body': 'Markdown 内容', 'metadata': <String, Object?>{},
+          'attested': false,
+        },
+        'attestNoteCandidate' => {
+          'state': 'attested_candidate', 'authority': 'none',
+          'file': 'note-id-attest-r1-abcd.json',
+        },
         _ => throw PlatformException(code: 'NO_SUCH_METHOD'),
       };
     });
@@ -113,6 +122,30 @@ void main() {
     final args = Map<String, Object?>.from(calls.single.arguments as Map);
     expect(args['currentRevision'], 7);
     expect(args['currentBodyHash'], sha);
+  });
+
+  test('portable reader needs no private Room arguments or auto write', () async {
+    const client = DocumentsWorkspaceClient();
+    final id = '00000000-0000-0000-0000-000000000001';
+    final result = await client.previewPortableNote(id);
+    expect(result['title'], '旧笔记');
+    expect(result['authority'], 'none');
+    expect(calls.map((call) => call.method), ['previewPortableNote']);
+    expect((calls.single.arguments as Map)['itemId'], id);
+  });
+
+  test('attestation needs explicit current revision and body hash', () async {
+    const client = DocumentsWorkspaceClient();
+    final hash = List<String>.filled(64, 'b').join();
+    final result = await client.attestNoteCandidate(
+      '00000000-0000-0000-0000-000000000001',
+      currentRevision: 8, currentBodyHash: hash);
+    expect(result['state'], 'attested_candidate');
+    expect(result['authority'], 'none');
+    expect(calls.single.method, 'attestNoteCandidate');
+    final args = Map<String, Object?>.from(calls.single.arguments as Map);
+    expect(args['currentRevision'], 8);
+    expect(args['currentBodyHash'], hash);
   });
 
   test('native SAF failures propagate rather than becoming success', () async {
