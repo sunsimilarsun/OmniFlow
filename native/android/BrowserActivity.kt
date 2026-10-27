@@ -1483,8 +1483,8 @@ class BrowserActivity : Activity() {
                                         "\n匹配：" + previous.matches.joinToString("，").take(200) +
                                         "\n排除：" + previous.excludes.joinToString("，").take(160) +
                                         "\n运行：" + previous.runAt +
-                                        "\n源码：" + if (script.source == previous.source)
-                                            "与当前相同" else "将恢复上次源码" +
+                                        "\n源码：" + (if (script.source == previous.source)
+                                            "与当前相同" else "将恢复上次源码") +
                                         "\n\n保持当前启停开关，并重新加载当前网页。" +
                                         "回退版本经静态校验，但不保证实站运行成功；可再次切回。"
                                 )
