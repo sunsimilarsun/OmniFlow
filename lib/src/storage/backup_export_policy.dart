@@ -136,7 +136,7 @@ class BackupEntryPrivacy {
       r'authorization|cookie|password|appwidget[_-]?id|'
       r'downloadindex|secretkey|session[_-]?id|'
       r'action[_-]?approval|approved[_-]?action|'
-      r'access[_-]?key)\s*["' + "'" + r'=:]',
+      r'''access[_-]?key)\s*["'=:]''',
       caseSensitive: false,
     ).hasMatch(value) ||
         RegExp(
