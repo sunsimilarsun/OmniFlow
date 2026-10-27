@@ -107,7 +107,14 @@ internal class TodoStore private constructor(context: Context) :
     private fun string(value: Any?, name: String, max: Int, allowEmpty: Boolean = true): String {
         val s = value as? String ?: fail("INVALID_$name")
         if (s.length > max || !allowEmpty && s.trim().isEmpty() ||
-            s.any { it == '\u0000' || Character.isSurrogate(it) }) fail("INVALID_$name")
+            s.any { it == '\u0000' }) fail("INVALID_$name")
+        var index = 0
+        while (index < s.length) {
+            val ch = s[index++]
+            if (Character.isHighSurrogate(ch)) {
+                if (index >= s.length || !Character.isLowSurrogate(s[index++])) fail("INVALID_UNICODE")
+            } else if (Character.isLowSurrogate(ch)) fail("INVALID_UNICODE")
+        }
         return s.trim()
     }
     private fun idOrNull(value: Any?): String? = if (value == null || value == "") null else validId(value)
