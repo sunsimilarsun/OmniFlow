@@ -271,6 +271,46 @@ class BrowserUserScriptsTest {
             BrowserUserScriptRules.documentStartOrigins(script(matches = listOf("*://*/*"))))
     }
 
+    @Test fun remoteInstallPolicyRequiresExplicitHttpsUserScript() {
+        assertEquals(
+            "https://example.org/tools/demo.user.js?version=2",
+            BrowserUserScriptRemotePolicy.installUrl(
+                "https://example.org/tools/demo.user.js?version=2"
+            )
+        )
+        for (url in listOf(
+            "http://example.org/demo.user.js",
+            "https://example.org/demo.js",
+            "https://user@example.org/demo.user.js",
+            "https://example.org:8443/demo.user.js",
+            "https://example.org/demo.user.js#fragment",
+            "file:///demo.user.js"
+        )) {
+            assertEquals("must reject " + url, null, BrowserUserScriptRemotePolicy.installUrl(url))
+        }
+        assertEquals(
+            "https://cdn.example.org/releases/demo.user.js",
+            BrowserUserScriptRemotePolicy.redirectUrl(
+                "https://example.org/demo.user.js",
+                "https://cdn.example.org/releases/demo.user.js"
+            )
+        )
+        assertEquals(null, BrowserUserScriptRemotePolicy.redirectUrl(
+            "https://example.org/demo.user.js", "http://example.org/demo.user.js"
+        ))
+        assertEquals(3, BrowserUserScriptRemotePolicy.MAX_REDIRECTS)
+    }
+
+    @Test fun remoteResponsePolicyRejectsHtmlAndNonUtf8() {
+        assertTrue(BrowserUserScriptRemotePolicy.acceptsContentType(null))
+        assertTrue(BrowserUserScriptRemotePolicy.acceptsContentType("text/plain"))
+        assertTrue(BrowserUserScriptRemotePolicy.acceptsContentType(
+            "application/javascript; charset=UTF-8"
+        ))
+        assertFalse(BrowserUserScriptRemotePolicy.acceptsContentType("text/html; charset=utf-8"))
+        assertFalse(BrowserUserScriptRemotePolicy.acceptsContentType("text/plain; charset=gbk"))
+    }
+
     @Test fun nonHttpContextsAndInvalidUrlCannotExecute() {
         val item = script(matches = listOf("*://*/*"))
         for (url in listOf("about:blank", "file:///tmp/secret", "data:text/html,abc",
