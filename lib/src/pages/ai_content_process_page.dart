@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -47,6 +48,7 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
   String? _error;
   String? _artifactWriteKey;
   bool _running = false;
+  bool _previewBusy = false;
   bool _savingArtifact = false;
   bool _artifactWriteUncertain = false;
 
@@ -179,6 +181,8 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
     required String bodyHash,
     required String providerOrigin,
     required String model,
+    required AiContentTemplate template,
+    required String actualWireMessage,
   }) async {
     return await showDialog<bool>(
       context: context,
@@ -193,12 +197,12 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
               children: [
                 Text('目标服务：$providerOrigin'),
                 Text('模型：$model'),
-                Text('模板：${_template.label} · ${_template.version}'),
+                Text('模板：${template.label} · ${template.version}'),
                 Text('来源：${current.title}'),
                 Text('正文范围：$start–$end / ${current.body.length}（UTF-16 索引）'),
                 Text('正文 hash：$bodyHash'),
                 const SizedBox(height: 10),
-                const Text('以下内容会原样作为本次引用快照发送：'),
+                const Text('实际发送的用户消息（不含鉴权请求头）：'),
                 const SizedBox(height: 6),
                 Container(
                   constraints: const BoxConstraints(maxHeight: 320),
@@ -207,9 +211,12 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
                     border: Border.all(color: Theme.of(dialogContext).colorScheme.outlineVariant),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: SingleChildScrollView(child: SelectableText(snapshot)),
+                  child: SingleChildScrollView(child: SelectableText(actualWireMessage)),
                 ),
                 const SizedBox(height: 8),
+                const SizedBox(height: 8),
+                Text('本次正文快照为 $start–$end，共 ${snapshot.length} 个 UTF-16 代码单元。'),
+                const Text('新建独立 AI 会话，不自动附加既往聊天或其他资料。'),
                 const Text('引用材料只作为待处理文本，不授予工具或系统动作权限。'),
               ],
             ),
@@ -231,7 +238,17 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
   }
 
   Future<void> _previewAndRun() async {
-    if (_running || _savingArtifact) return;
+    if (_running || _savingArtifact || _previewBusy ||
+        _controller.sending || _controller.preparing || _controller.testing) return;
+    setState(() { _previewBusy = true; _error = null; });
+    try {
+      await _previewAndRunOnce();
+    } finally {
+      if (mounted) setState(() => _previewBusy = false);
+    }
+  }
+
+  Future<void> _previewAndRunOnce() async {
     if (!_controller.ready) {
       _setError(_controller.loadError ?? 'AI 配置尚未加载完成。');
       return;
@@ -244,6 +261,15 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
       _setError('模型配置无效，请先检查 API 地址与参数。');
       return;
     }
+    final template = _template;
+    final targetLanguage = _targetLanguage.text.trim();
+    if (template == AiContentTemplate.translate &&
+        (targetLanguage.isEmpty || targetLanguage.length > 40 ||
+         RegExp(r'[\r\n]').hasMatch(targetLanguage))) {
+      _setError('目标语言只能填写 1–40 个字符，不能包含换行。');
+      return;
+    }
+    final modelSettings = jsonEncode(_controller.settings.toJson());
     final range = _selectedRange();
     if (range == null) return;
 
@@ -257,6 +283,7 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
       _setError('发送前无法重新读取来源。');
       return;
     }
+    if (!mounted) return;
     final latestHash = latest.fields['bodyHash'] as String?;
     if (latestHash == null || latestHash.isEmpty) {
       _setError('来源缺少正文 hash，不能建立可追溯快照。');
@@ -284,6 +311,22 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
     final snapshot = latest.body.substring(range.start, range.end);
     final providerOrigin = _providerOrigin();
     final model = _controller.settings.model.trim();
+    if (jsonEncode(_controller.settings.toJson()) != modelSettings) {
+      _setError('模型配置已发生变化，请重新预览。');
+      return;
+    }
+    final selectedContext = AiChatContext(
+      kind: 'content_snapshot',
+      referenceId: 'content:${latest.itemId}:$latestHash:${range.start}-${range.end}',
+      title: latest.title,
+      excerpt: snapshot,
+    );
+    final prompt = '${template.instruction(targetLanguage: targetLanguage)}\n\n'
+        '本次只处理已明确选择并预览的引用快照。';
+    final wireMessage = AiChatMessage(
+      id: 'preview', role: AiRole.user, content: prompt,
+      contexts: [selectedContext],
+    ).wireContent;
     final approved = await _showOutboundPreview(
       current: latest,
       snapshot: snapshot,
@@ -292,6 +335,8 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
       bodyHash: latestHash,
       providerOrigin: providerOrigin,
       model: model,
+      template: template,
+      actualWireMessage: wireMessage,
     );
     if (!approved || !mounted) return;
 
@@ -309,6 +354,7 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
     }
     final beforeHash = beforeSend.fields['bodyHash'] as String?;
     if (beforeHash != latestHash ||
+        beforeSend.title != latest.title || beforeSend.kind != latest.kind ||
         range.end > beforeSend.body.length ||
         beforeSend.body.substring(range.start, range.end) != snapshot) {
       if (mounted) setState(() {
@@ -318,8 +364,10 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
       });
       return;
     }
-    if (_providerOrigin() != providerOrigin ||
-        _controller.settings.model.trim() != model) {
+    if (jsonEncode(_controller.settings.toJson()) != modelSettings ||
+        _providerOrigin() != providerOrigin ||
+        _controller.settings.model.trim() != model ||
+        !_controller.hasApiKey) {
       _setError('模型或服务地址在预览后发生变化，本次未发送；请重新预览。');
       return;
     }
@@ -331,6 +379,10 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
       bodyHash: latestHash,
       providerOrigin: providerOrigin,
       model: model,
+      frozenSettings: modelSettings,
+      template: template,
+      prompt: prompt,
+      selectedContext: selectedContext,
     );
   }
 
@@ -342,6 +394,10 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
     required String bodyHash,
     required String providerOrigin,
     required String model,
+    required String frozenSettings,
+    required AiContentTemplate template,
+    required String prompt,
+    required AiChatContext selectedContext,
   }) async {
     setState(() {
       _running = true;
@@ -349,78 +405,80 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
       _artifactWriteKey = null;
       _artifactWriteUncertain = false;
     });
-    await _controller.createConversation();
-    if (_controller.selectedConversation == null) {
-      _setError(_controller.error ?? '无法建立 AI 会话。');
-      if (mounted) setState(() => _running = false);
-      return;
-    }
-
-    final runId = PreferencesAiTraceRunStore.newRunId();
-    var run = AiTraceRun(
-      runId: runId,
-      sourceItemId: source.itemId,
-      sourceRevision: source.revision,
-      sourceBodyHash: bodyHash,
-      sourceTitle: source.title,
-      sourceKind: source.kind,
-      snapshotText: snapshot,
-      rangeStart: start,
-      rangeEnd: end,
-      providerOrigin: providerOrigin,
-      model: model,
-      templateId: _template.id,
-      templateVersion: _template.version,
-      createdAt: DateTime.now(),
-      status: AiTraceRunStatus.prepared,
-    );
+    AiTraceRun? run;
+    String? failure;
+    String? conversationId;
     try {
-      await _runStore.save(run);
-      run = run.copyWith(status: AiTraceRunStatus.running);
-      await _runStore.save(run);
-      if (mounted) setState(() => _run = run);
-    } catch (_) {
-      _setError('无法保存本地追溯快照，本次未外发。');
-      if (mounted) setState(() => _running = false);
-      return;
-    }
-
-    final context = AiChatContext(
-      kind: 'content_snapshot',
-      referenceId: 'content:${source.itemId}:$bodyHash:$start-$end',
-      title: source.title,
-      excerpt: snapshot,
-    );
-    final prompt = '${_template.instruction(targetLanguage: _targetLanguage.text)}\n\n'
-        '本次只处理已明确选择并预览的引用快照。';
-    await _controller.send(prompt, selectedContexts: [context]);
-
-    final conversation = _controller.selectedConversation;
-    AiChatMessage? response;
-    if (conversation != null && conversation.messages.isNotEmpty) {
-      final last = conversation.messages.last;
-      if (last.role == AiRole.assistant) response = last;
-    }
-    final status = switch (response?.state) {
-      AiMessageState.complete => AiTraceRunStatus.complete,
-      AiMessageState.interrupted => AiTraceRunStatus.interrupted,
-      AiMessageState.failed => AiTraceRunStatus.failed,
-      _ => AiTraceRunStatus.failed,
-    };
-    run = run.copyWith(status: status, output: response?.content ?? '');
-    try {
-      await _runStore.save(run);
-    } catch (_) {
-      _error = '模型请求已结束，但本地追溯状态保存失败；不要据此宣称已完整留痕。';
-    }
-    if (!mounted) return;
-    setState(() {
-      _run = run;
-      _running = false;
-      if (status == AiTraceRunStatus.failed && _error == null) {
-        _error = _controller.error ?? '生成失败；可返回 AI 聊天历史检查本次会话。';
+      final previousId = _controller.selectedConversation?.id;
+      await _controller.createConversation();
+      final newConversation = _controller.selectedConversation;
+      if (newConversation == null || newConversation.id == previousId ||
+          newConversation.messages.isNotEmpty) {
+        throw StateError('cannot allocate isolated conversation');
       }
-    });
+      conversationId = newConversation.id;
+      final runId = PreferencesAiTraceRunStore.newRunId();
+      run = AiTraceRun(
+        runId: runId,
+        sourceItemId: source.itemId,
+        sourceRevision: source.revision,
+        sourceBodyHash: bodyHash,
+        sourceTitle: source.title,
+        sourceKind: source.kind,
+        snapshotText: snapshot,
+        rangeStart: start,
+        rangeEnd: end,
+        providerOrigin: providerOrigin,
+        model: model,
+        templateId: template.id,
+        templateVersion: template.version,
+        createdAt: DateTime.now(),
+        status: AiTraceRunStatus.prepared,
+      );
+      await _runStore.save(run);
+      if (jsonEncode(_controller.settings.toJson()) != frozenSettings ||
+          !_controller.hasApiKey || !mounted) {
+        failure = '外发配置或页面状态在准备期间发生变化，本次未发送。';
+      } else {
+        run = run.copyWith(status: AiTraceRunStatus.running);
+        await _runStore.save(run);
+        if (mounted) setState(() => _run = run);
+        await _controller.send(prompt, selectedContexts: [selectedContext]);
+      }
+    } catch (_) {
+      failure ??= 'AI 处理流程发生异常，请核对本地追溯记录和聊天历史。';
+    } finally {
+      if (run != null) {
+        final conversation = _controller.selectedConversation;
+        AiChatMessage? response;
+        if (conversationId != null && conversation?.id == conversationId &&
+            conversation!.messages.isNotEmpty) {
+          final last = conversation.messages.last;
+          if (last.role == AiRole.assistant) response = last;
+        }
+        final status = switch (response?.state) {
+          AiMessageState.complete => AiTraceRunStatus.complete,
+          AiMessageState.interrupted => AiTraceRunStatus.interrupted,
+          AiMessageState.failed => AiTraceRunStatus.failed,
+          _ => mounted ? AiTraceRunStatus.failed : AiTraceRunStatus.interrupted,
+        };
+        run = run.copyWith(status: status, output: response?.content ?? '');
+        try {
+          await _runStore.save(run);
+        } catch (_) {
+          failure = '本地追溯状态保存失败；不能认定本次处理已完整留痕。';
+        }
+      }
+      if (mounted) setState(() {
+        _run = run;
+        _running = false;
+        if (failure != null) {
+          _error = failure;
+        } else if (run?.status == AiTraceRunStatus.failed) {
+          _error = _controller.error ?? '处理失败；可查看 AI 聊天历史与本地追溯记录。';
+        }
+      });
+    }
   }
 
   String _liveOutput() {
@@ -438,7 +496,8 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
 
   Future<void> _saveArtifact({bool recover = false}) async {
     final run = _run;
-    if (run == null || run.output.trim().isEmpty || _savingArtifact) return;
+    if (run == null || run.output.trim().isEmpty || _savingArtifact ||
+        run.artifactItemId != null || (_artifactWriteUncertain && !recover)) return;
     final incomplete = run.status != AiTraceRunStatus.complete;
     final template = _templateForRun(run);
     final key = _artifactWriteKey ??= ContentClient.newIdempotencyKey();
@@ -499,7 +558,10 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
     } on PlatformException catch (error) {
       _setError('另存内容失败（${error.code}）。');
     } catch (_) {
-      _setError('另存内容失败。');
+      if (mounted) setState(() {
+        _artifactWriteUncertain = true;
+        _error = '另存结果无法确认，请先查询同一幂等键的原回执。';
+      });
     } finally {
       if (mounted) setState(() => _savingArtifact = false);
     }
@@ -599,7 +661,8 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
                 icon: const Icon(Icons.link_outlined),
                 label: const Text('查看当次输入引用'),
               ),
-              if (run.output.isNotEmpty && run.artifactItemId == null)
+              if (run.output.isNotEmpty && run.artifactItemId == null &&
+                  !_artifactWriteUncertain)
                 FilledButton.icon(
                   key: const Key('ai-trace-save-artifact'),
                   onPressed: _savingArtifact ? null : () => _saveArtifact(),
@@ -660,7 +723,7 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
                     ),
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
-                    onPressed: _running ? null : _openSettings,
+                    onPressed: _running || _previewBusy ? null : _openSettings,
                     icon: const Icon(Icons.tune),
                     label: const Text('模型与 API 设置'),
                   ),
@@ -675,7 +738,7 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
                   for (final item in AiContentTemplate.values)
                     DropdownMenuItem(value: item, child: Text(item.label)),
                 ],
-                onChanged: _running ? null : (value) {
+                onChanged: _running || _previewBusy ? null : (value) {
                   if (value != null) setState(() => _template = value);
                 },
               ),
@@ -700,7 +763,7 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
                 ),
               FilledButton.icon(
                 key: const Key('ai-trace-preview'),
-                onPressed: _running || _savingArtifact ? null : _previewAndRun,
+                onPressed: _running || _savingArtifact || _previewBusy ? null : _previewAndRun,
                 icon: const Icon(Icons.visibility_outlined),
                 label: const Text('预览外发范围'),
               ),
