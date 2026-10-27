@@ -453,6 +453,17 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                 ? '候选扫描结束：$_batchStaged 成功，$_batchFailures 失败'
                 : '生成下一批候选（最多20条，含归档）'),
           ),
+          if (_batchFinished) TextButton(
+            onPressed: _busy ? null : () => setState(() {
+              _batchCursor = null;
+              _batchArchived = false;
+              _batchFinished = false;
+              _batchVisited = 0;
+              _batchStaged = 0;
+              _batchFailures = 0;
+            }),
+            child: const Text('重新扫描未归档与已归档笔记'),
+          ),
           if (_error != null) Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(_error!, style:
@@ -467,23 +478,24 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
               leading: const Icon(Icons.description_outlined),
               title: Text(note['title'] as String? ?? '未命名'),
               subtitle: const Text('文件导出不修改数据库'),
-              trailing: Wrap(mainAxisSize: MainAxisSize.min, children: [
-                TextButton(
-                  onPressed: !ready || _busy || note['itemId'] is! String
-                      ? null : () => _stage(note['itemId'] as String),
-                  child: const Text('生成迁移候选'),
-                ),
-                TextButton(
-                  onPressed: _busy || note['itemId'] is! String
-                      ? null : () => _inspectMigration(note['itemId'] as String),
-                  child: const Text('核对候选'),
-                ),
-                TextButton(
-                  onPressed: !ready || _busy || note['itemId'] is! String
-                      ? null : () => _publish(note['itemId'] as String),
-                  child: const Text('保存文件'),
-                ),
-              ]),
+              trailing: PopupMenuButton<String>(
+                tooltip: '备忘录文件操作',
+                enabled: !_busy && note['itemId'] is String,
+                onSelected: (action) {
+                  final id = note['itemId'] as String;
+                  if (action == 'stage') _stage(id);
+                  if (action == 'inspect') _inspectMigration(id);
+                  if (action == 'export') _publish(id);
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(value: 'stage', enabled: ready,
+                      child: const Text('生成迁移候选')),
+                  const PopupMenuItem(value: 'inspect',
+                      child: Text('核对候选文件')),
+                  PopupMenuItem(value: 'export', enabled: ready,
+                      child: const Text('另存 Markdown/TXT')),
+                ],
+              ),
             ),
           if (_hasMore) TextButton(
             onPressed: _busy || _loadingMore ? null : _more,
