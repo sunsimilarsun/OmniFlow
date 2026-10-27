@@ -158,11 +158,12 @@ void _validateSubscriptions(List<PortableRssSubscription> subscriptions) {
     throw const FormatException('RSS 订阅数量超过限制');
   }
   final ids = <String>{};
-  final endpoints = <String>{};
   for (final feed in subscriptions) {
     feed.validate();
-    if (!ids.add(feed.id) || !endpoints.add(feed.endpoint)) {
-      throw const FormatException('RSS 订阅 ID 或地址重复');
+    // Different source IDs may deliberately subscribe to the same URL in
+    // separate folders; their read-state must remain independent.
+    if (!ids.add(feed.id)) {
+      throw const FormatException('RSS 订阅 ID 重复');
     }
   }
 }
