@@ -45,6 +45,24 @@ class MemoryCredentials implements CredentialStore {
   }
 }
 
+/// Deterministically pauses a queued snapshot write after the HTTP reply
+/// and before its last configuration-generation check.
+class PausedSnapshotRepository extends InfoHubRepository {
+  final entered = Completer<void>();
+  final release = Completer<void>();
+  bool pauseNextSnapshotRead = false;
+
+  @override
+  Future<Map<String, InfoSourceSnapshot>> loadSnapshots() async {
+    if (pauseNextSnapshotRead) {
+      pauseNextSnapshotRead = false;
+      entered.complete();
+      await release.future;
+    }
+    return super.loadSnapshots();
+  }
+}
+
 InfoSource sampleSource({
   String id = 'public-api',
   String url = 'https://api.example.org/v1/status',
@@ -433,6 +451,85 @@ void main() {
     expect(() => extractSourceMetrics(tokenText, {
       'data': {'message':'Bearer abcdefghijklmnop'},
     }), throwsFormatException);
+  });
+
+  test('source generation invalidation does not reuse old account state', () async {
+    final old = InfoSourceSnapshot(
+      sourceId: 'public-api',
+      sourceVersion: 1,
+      fetchedAt: DateTime.utc(2026, 10, 26),
+      values: const {'remaining': 98, 'total': 100},
+    );
+    final invalidated = old.invalidateForVersion(2);
+    expect(invalidated.sourceVersion, 2);
+    expect(invalidated.values, isEmpty);
+    expect(invalidated.fetchedAt.millisecondsSinceEpoch, 0);
+    expect(invalidated.status, 'stale');
+    expect(invalidated.errorCode, 'configChanged');
+    final restored = InfoSourceSnapshot.fromJson(invalidated.toJson());
+    expect(restored.values, isEmpty);
+    expect(restored.sourceVersion, 2);
+
+    final repo = InfoHubRepository();
+    final first = sampleSource();
+    await repo.saveCustom(sources: [first], cards: [sampleCard(first.id)]);
+    await repo.saveSnapshots({first.id: old});
+    final replacement = first.copyWith(
+      url: 'https://api.example.org/v2/usage',
+      version: 2,
+    );
+    await repo.saveCustom(sources: [replacement], cards: [sampleCard(first.id)]);
+    final controller = SourceRefreshController(
+      repository: repo,
+      credentials: MemoryCredentials(),
+      client: RestrictedHttpClient(
+        lookup: (_) async => [InternetAddress('1.1.1.1')],
+        exchange: (_, __, ___, ____) async => const RestrictedReply(
+          statusCode: 401,
+          contentType: 'application/json',
+          body: '{}',
+        ),
+      ),
+    );
+    final failed = await controller.refresh(replacement);
+    expect(failed.status, 'stale');
+    expect(failed.sourceVersion, 2);
+    expect(failed.values, isEmpty);
+    expect(failed.fetchedAt.millisecondsSinceEpoch, 0);
+    final persisted = (await repo.loadSnapshots())[first.id]!;
+    expect(persisted.values, isEmpty);
+    expect(persisted.sourceVersion, 2);
+  });
+
+  test('superseded source cannot persist after queued snapshot read', () async {
+    final repo = PausedSnapshotRepository();
+    final first = sampleSource();
+    await repo.saveCustom(sources: [first], cards: [sampleCard(first.id)]);
+    final controller = SourceRefreshController(
+      repository: repo,
+      credentials: MemoryCredentials(),
+      client: RestrictedHttpClient(
+        lookup: (_) async => [InternetAddress('1.1.1.1')],
+        exchange: (_, __, ___, ____) async => const RestrictedReply(
+          statusCode: 200,
+          contentType: 'application/json',
+          body: '{"data":{"remaining":5,"total":10}}',
+        ),
+      ),
+    );
+    repo.pauseNextSnapshotRead = true;
+    final pending = controller.refresh(first);
+    await repo.entered.future.timeout(const Duration(seconds: 5));
+    await repo.saveCustom(
+      sources: [first.copyWith(
+        url: 'https://api.example.org/v2/usage',
+        version: 2,
+      )],
+      cards: [sampleCard(first.id)],
+    );
+    repo.release.complete();
+    await pending;
+    expect((await repo.loadSnapshots()).containsKey(first.id), isFalse);
   });
 
   test('rate limit retry metadata survives a snapshot round-trip', () async {
