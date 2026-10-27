@@ -47,14 +47,17 @@ class MediaBackgroundSessionTests(unittest.TestCase):
             "class MediaPlaybackService : MediaSessionService()",
             "MediaSession.Builder(this, owner.player)",
             "MediaController.Builder(app, token).buildAsync()",
-            "controller.packageName == packageName",
-            "controller.packageName != packageName",
+            "isAppController(controller)",
+            "!controller.isTrusted",
+            "MediaSession.ConnectionResult.reject()",
             "ACTION_SELECT",
             "ACTION_ATTACH_PLAYLIST",
         ):
             self.assertIn(token, service)
         self.assertNotIn("SimpleCache(", service)
         self.assertNotIn("DownloadManager(", service)
+        self.assertNotIn("onConnectAsync(", service)
+        self.assertIn("override fun onConnect(", service)
 
     def test_public_projection_never_contains_source_url_or_headers(self):
         service = native("MediaPlaybackService")
