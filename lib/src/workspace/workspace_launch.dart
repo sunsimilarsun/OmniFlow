@@ -5,6 +5,7 @@ enum WorkspaceDestination {
   searchConfig('search_config', '/search-config'),
   infoHub('info_hub', '/info'),
   actionHub('action_hub', '/actions'),
+  contentDetail('content_detail', '/content-detail'),
   retiredMail('mail', '/mail'),
   unsupported('unsupported', '/unsupported');
 
@@ -17,15 +18,17 @@ enum WorkspaceDestination {
         'search_config' => searchConfig,
         'info_hub' => infoHub,
         'action_hub' => actionHub,
+        'content_detail' => contentDetail,
         'mail' => retiredMail,
         _ => unsupported,
       };
 }
 
 class WorkspaceLaunch {
-  const WorkspaceLaunch({required this.requestId, required this.destination});
+  const WorkspaceLaunch({required this.requestId, required this.destination, this.contentItemId});
   final String requestId;
   final WorkspaceDestination destination;
+  final String? contentItemId;
 
   static WorkspaceLaunch parse(Object? raw) {
     if (raw is! Map || raw['schemaVersion'] != 1) {
@@ -38,9 +41,18 @@ class WorkspaceLaunch {
         destination is! String) {
       throw const FormatException('Invalid workspace envelope');
     }
+    final target = WorkspaceDestination.fromWire(destination);
+    final contentId = raw['contentItemId'];
+    final validContentId = contentId is String &&
+        RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+            .hasMatch(contentId);
+    if (target == WorkspaceDestination.contentDetail && !validContentId ||
+        target != WorkspaceDestination.contentDetail && contentId != null) {
+      throw const FormatException('Invalid content workspace reference');
+    }
     return WorkspaceLaunch(
-      requestId: id,
-      destination: WorkspaceDestination.fromWire(destination),
+      requestId: id, destination: target,
+      contentItemId: target == WorkspaceDestination.contentDetail ? contentId as String : null,
     );
   }
 }
@@ -58,11 +70,14 @@ class WorkspaceLaunchPump {
   WorkspaceLaunchPump({
     required WorkspaceLaunchTransport transport,
     required Future<bool> Function(WorkspaceDestination) navigate,
+    Future<bool> Function(WorkspaceLaunch)? navigateLaunch,
     required void Function() onFailure,
-  }) : _transport = transport, _navigate = navigate, _onFailure = onFailure;
+  }) : _transport = transport, _navigate = navigate,
+       _navigateLaunch = navigateLaunch, _onFailure = onFailure;
 
   final WorkspaceLaunchTransport _transport;
   final Future<bool> Function(WorkspaceDestination) _navigate;
+  final Future<bool> Function(WorkspaceLaunch)? _navigateLaunch;
   final void Function() _onFailure;
   Future<void>? _inFlight;
   String? _appliedId;
@@ -99,7 +114,10 @@ class WorkspaceLaunchPump {
         if (_disposed || launch == null) return;
         if (++attempts > 16) throw StateError('Workspace drain exceeded limit');
         if (_appliedId != launch.requestId) {
-          final applied = await _navigate(launch.destination);
+          final applied = _navigateLaunch != null
+              ? await _navigateLaunch(launch)
+              : launch.destination != WorkspaceDestination.contentDetail &&
+                  await _navigate(launch.destination);
           if (_disposed) return;
           if (!applied) throw StateError('Workspace navigator not ready');
           _appliedId = launch.requestId;
