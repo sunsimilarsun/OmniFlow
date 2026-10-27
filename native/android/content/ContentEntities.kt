@@ -3,6 +3,7 @@ package dev.omniflow.omniflow.content
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
+import androidx.room.Fts4
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
@@ -105,6 +106,29 @@ internal data class ContentIndexStateEntity(
     @ColumnInfo(name = "indexed_revision") val indexedRevision: Long,
     @ColumnInfo(name = "tokenizer_version") val tokenizerVersion: Int,
     val state: String
+)
+
+@Fts4
+@Entity(tableName = "content_fts")
+internal data class ContentFtsEntity(
+    @PrimaryKey @ColumnInfo(name = "rowid") val rowId: Long,
+    val tokens: String
+)
+
+internal data class ContentSearchCandidateRow(
+    val localId: Long,
+    val itemId: String,
+    val kind: String,
+    val title: String,
+    val body: String,
+    val bodyHash: String,
+    val sourceLabel: String,
+    val bodyState: String,
+    val bodyCoverage: String,
+    val revision: Long,
+    val updatedAt: Long,
+    val readAt: Long?,
+    val favorite: Boolean
 )
 
 /** Result of a committed write, in the SAME SQLite transaction as the mutation. */
