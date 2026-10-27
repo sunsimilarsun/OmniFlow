@@ -70,7 +70,14 @@ internal class DocumentsWorkspaceBridge(
                                 ?: throw DocumentsFailure("INVALID_INPUT"),
                             args["title"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
                             args["body"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["expectedBodyHash"] as? String
+                            args["expectedBodyHash"] as? String,
+                            (args["metadata"] as? Map<*, *>)?.let { input ->
+                                input.entries.associate { (key, value) ->
+                                    val name = key as? String
+                                        ?: throw DocumentsFailure("INVALID_METADATA")
+                                    name to value
+                                }
+                            }
                         )
                         "publishCopy" -> workspace.publishCopy(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
