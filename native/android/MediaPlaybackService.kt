@@ -7,7 +7,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.annotation.OptIn
-import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
@@ -19,6 +18,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.UUID
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 /**
@@ -47,6 +47,7 @@ class MediaPlaybackService : MediaSessionService() {
         const val ARG_STRICT = "strict"
         const val ARG_POSITION = "positionMs"
         const val ARG_SPEED = "speed"
+        const val ARG_WANTS_PLAY = "wantsPlay"
         const val ARG_PLAYLIST_TOKEN = "playlistToken"
         const val ARG_DIRECTION = "direction"
         const val ARG_AUTOMATIC = "automatic"
