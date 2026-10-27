@@ -94,8 +94,11 @@ CI 已新增 `test_browser_userscripts.py` 的独立步骤；若 GitHub Actions 
 
 数据约束：复用原有 SharedPreferences \`state_v1\`（schema=1），只增加可选的根字段 \`backups\`。旧配置缺少它时视为无备份；不迁移 Room，不另建数据库或事实源。当前所有源码与回退源码**合计**仍不超过 256 KiB；不足时拒绝本次保存，不会以丢弃历史掩盖容量问题。损坏配置仍禁止写入和清空。历史脚本若包含不兼容能力，不能替换一个可恢复版本。
 
-导出生命周期：只缓存待导出脚本的 ID 与文件内容 SHA-256；Activity 重建后可以校验，若选择文件期间脚本内容已变化或被删除则拒绝写入。写出使用 SAF URI，不读取敏感 Key，也不请求任意文件路径权限。系统提供者写入异常时明确提示目标文件**可能不完整**，不宣称成功。
+导出生命周期：只缓存待导出脚本的 ID 与文件内容 SHA-256；Activity 重建后可以校验，若选择文件期间脚本内容已变化或被删除则拒绝写入。写出仅接受 SAF 返回的 **content URI**，不读取敏感 Key，也不请求任意文件路径权限。系统提供者写入异常时明确提示目标文件**可能不完整**，不宣称成功。
 
 “有效版本”的范围仅为**静态规则校验和 B08 兼容性检查通过**，不是已经证实目标网站真实执行成功。运行时与真机检查继续留为 Draft 门禁。
 
 自动化检查代码新增：\`oneStepRevisionKeepsPreviousValidContentOnly\`、\`exportingPreservesEffectiveRulesAndIsRoundTrippable\`、Python guard 的存储及 SAF 接线断言。测试文件已提交，不代表在 Android/Flutter 环境实际通过。
+
+
+验证补充：会话容器仅提供 Kotlin/JVM 1.9 / JDK 21。用纯策略实现与简化的 UserScriptRules 桩做了 6 项独立烟测（复制/恢复的内容语义、启停保留、导出匹配同步、header 单一性、文件名净化），通过；该独立烟测**不是**项目原始源码的 JUnit 执行、Android Host 编译或真机运行。
