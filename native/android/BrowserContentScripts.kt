@@ -272,6 +272,60 @@ internal object BrowserUserScriptRules {
 
 
 /** Revision logic is pure so the same rules drive persistence and JUnit cases. */
+
+/**
+ * Export is a portable .user.js, not a second persisted format. Its metadata
+ * must describe the stored effective match/exclude/run-at settings, which may
+ * differ from the source header after an in-app edit.
+ */
+internal object BrowserUserScriptExport {
+    private fun oneLine(value: String): String =
+        value.replace('\r', ' ').replace('\n', ' ')
+            .filterNot { it.isISOControl() }.trim()
+
+    fun fileName(name: String): String {
+        val safe = oneLine(name).replace(Regex("""[^a-zA-Z0-9_\u4e00-\u9fff.-]"""), "_")
+            .trim('.', '_').take(64).ifBlank { "userscript" }
+        return safe + ".user.js"
+    }
+
+    fun source(entry: BrowserUserScriptRules.Entry): String {
+        // A legacy script with unsupported features may still be exported
+        // byte-for-byte for backup, but is not reclassified as compatible.
+        if (BrowserUserScriptRules.compatibilityIssues(entry.source).isNotEmpty())
+            return entry.source
+
+        val metadata = BrowserUserScriptRules.importSource(entry.source)
+        val lines = entry.source.replace("\r\n", "\n").replace('\r', '\n').lines()
+        val start = lines.indexOfFirst { it.trim() == "// ==UserScript==" }
+        val end = if (start >= 0) {
+            (start + 1 until minOf(lines.size, 150)).firstOrNull {
+                lines[it].trim() == "// ==/UserScript=="
+            } ?: -1
+        } else -1
+        val stripHeader = start in 0..19 && end > start && lines.take(start).all { it.isBlank() }
+        val body = if (stripHeader)
+            lines.drop(end + 1).joinToString("\n").trimStart('\n')
+        else entry.source
+
+        val header = buildList {
+            add("// ==UserScript==")
+            add("// @name " + oneLine(entry.name))
+            if (metadata.namespace.isNotBlank()) add("// @namespace " + oneLine(metadata.namespace))
+            add("// @version " + oneLine(entry.version))
+            if (metadata.author.isNotBlank()) add("// @author " + oneLine(metadata.author))
+            if (metadata.description.isNotBlank()) add("// @description " + oneLine(metadata.description))
+            entry.matches.forEach { add("// @match " + it) }
+            entry.excludes.forEach { add("// @exclude " + it) }
+            add("// @run-at " + entry.runAt)
+            if (metadata.noframes) add("// @noframes")
+            add("// @grant none")
+            add("// ==/UserScript==")
+        }.joinToString("\n")
+        return header + "\n" + body
+    }
+}
+
 internal object BrowserUserScriptRevisionPolicy {
     fun sameContent(a: BrowserUserScriptRules.Entry, b: BrowserUserScriptRules.Entry): Boolean =
         a.name == b.name && a.version == b.version &&
