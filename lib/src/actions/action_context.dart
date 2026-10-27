@@ -92,6 +92,14 @@ class DeterministicContextActions {
         detail: '核对日期、时间、地点并选择实际日历应用',
         draft: meeting,
       ));
+    } else if (RegExp(r'会议|日程|活动').hasMatch(text) &&
+        RegExp(r'时间|日期|今天|明天|后天').hasMatch(text)) {
+      result.add(const ContextActionSuggestion(
+        id: 'calendar_review',
+        label: '日程参数需要核对',
+        detail: '日期、时间或时长不唯一或无效，请明确后再创建草稿',
+        enabled: false,
+      ));
     }
 
     final uri = Uri.tryParse(text);
@@ -150,11 +158,19 @@ class DeterministicContextActions {
 
     final title = _title(text);
     if (title == null) return null;
-    final location = _capture(
-      RegExp(r'(?:^|\n)\s*(?:会议地点|地点|地址)\s*[:：]\s*([^\r\n]+)'),
-      text,
-    );
+    final placePattern =
+        RegExp(r'(?:^|\n)[ \t]*(?:会议地点|地点|地址)[ \t]*[:：][ \t]*([^\r\n]+)');
+    final places = placePattern.allMatches(text)
+        .map((m) => m.group(1)!.trim())
+        .where((place) => place.isNotEmpty)
+        .toSet();
+    // Two different explicit venues must not silently select the first one.
+    if (places.length > 1 || places.any((place) => place.length > 500)) {
+      return null;
+    }
+    final location = places.isEmpty ? null : places.single;
     final duration = _durationMinutes(text);
+    if (duration == null) return null;
     return ActionDraft(ActionIds.calendar, {
       'title': title,
       'date': _dateText(date),
@@ -165,32 +181,55 @@ class DeterministicContextActions {
     });
   }
 
+  static bool _bounded(String text, RegExpMatch match) {
+    bool isDigit(int index) => RegExp(r'\d').hasMatch(text[index]);
+    return (match.start == 0 || !isDigit(match.start - 1)) &&
+        (match.end == text.length || !isDigit(match.end));
+  }
+
   static DateTime? _date(String text, DateTime now) {
-    final relative = RegExp(r'今天|明天|后天').firstMatch(text)?.group(0);
-    if (relative != null) {
-      final offset = relative == '今天' ? 0 : relative == '明天' ? 1 : 2;
-      return DateTime(now.year, now.month, now.day + offset);
+    final found = <DateTime>[];
+    var invalid = false;
+    void add(DateTime? date) {
+      if (date == null) {
+        invalid = true;
+      } else {
+        found.add(date);
+      }
     }
-    final full = RegExp(
-      r'(?:^|[^\d])(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})(?:日)?(?:$|[^\d])',
-    ).firstMatch(text);
-    if (full != null) {
-      return _safeDate(
-        int.parse(full.group(1)!),
-        int.parse(full.group(2)!),
-        int.parse(full.group(3)!),
-      );
+
+    for (final match in RegExp(r'今天|明天|后天').allMatches(text)) {
+      final offset = switch (match.group(0)!) {
+        '今天' => 0, '明天' => 1, _ => 2,
+      };
+      add(DateTime(now.year, now.month, now.day + offset));
     }
-    final short = RegExp(r'(?:^|[^\d])(\d{1,2})月(\d{1,2})日?(?:$|[^\d])')
-        .firstMatch(text);
-    if (short != null) {
-      return _safeDate(
-        now.year,
-        int.parse(short.group(1)!),
-        int.parse(short.group(2)!),
-      );
+    for (final match in RegExp(
+      r'(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?',
+    ).allMatches(text)) {
+      if (_bounded(text, match)) {
+        add(_safeDate(
+          int.parse(match.group(1)!),
+          int.parse(match.group(2)!),
+          int.parse(match.group(3)!),
+        ));
+      }
     }
-    return null;
+    for (final match in RegExp(
+      r'(\d{1,2})月(\d{1,2})日?',
+    ).allMatches(text)) {
+      if (_bounded(text, match)) {
+        add(_safeDate(
+          now.year,
+          int.parse(match.group(1)!),
+          int.parse(match.group(2)!),
+        ));
+      }
+    }
+
+    if (invalid || found.isEmpty) return null;
+    final days = found.map(_dateText).toSet();
+    return days.length == 1 ? found.first : null;
   }
 
   static DateTime? _safeDate(int year, int month, int day) {
@@ -201,26 +240,43 @@ class DeterministicContextActions {
   }
 
   static (int, int)? _time(String text) {
-    final clock = RegExp(r'(?:^|[^\d])([01]?\d|2[0-3]):([0-5]\d)(?:$|[^\d])')
-        .firstMatch(text);
-    if (clock != null) {
-      return (int.parse(clock.group(1)!), int.parse(clock.group(2)!));
+    final found = <String, (int, int)>{};
+    void add(int hour, int minute) {
+      found['$hour:$minute'] = (hour, minute);
     }
-    try {
-      return DeterministicActionParser.parseTime(text);
-    } on ActionInputException {
-      return null;
+
+    for (final match in RegExp(
+      r'([01]?\d|2[0-3]):([0-5]\d)',
+    ).allMatches(text)) {
+      if (_bounded(text, match)) {
+        add(int.parse(match.group(1)!), int.parse(match.group(2)!));
+      }
     }
+    for (final match in DeterministicActionParser.timeMatches(text)) {
+      try {
+        final time = DeterministicActionParser.parseTime(match.group(0)!);
+        add(time.$1, time.$2);
+      } on ActionInputException {
+        return null;
+      }
+    }
+    return found.length == 1 ? found.values.single : null;
   }
 
-  static int _durationMinutes(String text) {
-    final match = RegExp(
+  static int? _durationMinutes(String text) {
+    final matches = RegExp(
       r'(?:时长|持续)\s*[:：]?\s*(\d{1,3})\s*(分钟|小时)',
-    ).firstMatch(text);
-    if (match == null) return 60;
-    final value = int.parse(match.group(1)!);
-    final minutes = match.group(2) == '小时' ? value * 60 : value;
-    return minutes.clamp(1, 1440).toInt();
+    ).allMatches(text);
+    final durations = <int>{};
+    for (final match in matches) {
+      final number = int.parse(match.group(1)!);
+      final minutes = match.group(2) == '小时' ? number * 60 : number;
+      // Clamping would silently change the user's stated duration.
+      if (minutes < 1 || minutes > 1440) return null;
+      durations.add(minutes);
+    }
+    return durations.isEmpty ? 60 : durations.length == 1
+        ? durations.single : null;
   }
 
   static String? _title(String text) {
