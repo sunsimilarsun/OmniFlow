@@ -161,6 +161,7 @@ internal class BrowserUserScriptStore(context: Context) {
         val id = item.id.ifBlank { java.util.UUID.randomUUID().toString() }
         val entry = item.copy(id = id)
         BrowserUserScriptRules.validate(entry)?.let { return it }
+        BrowserUserScriptRules.compatibilityIssues(entry.source).firstOrNull()?.let { return "脚本不兼容：" + it }
         val index = state.entries.indexOfFirst { it.id == id }
         val next = state.entries.toMutableList()
         if (index >= 0) next[index] = entry else next.add(entry)
