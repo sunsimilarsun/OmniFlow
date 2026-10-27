@@ -17,6 +17,7 @@ internal object HomeContractChecks {
         primary: String = "0",
         status: String = "ready",
         updatedAt: Long = 1L,
+        refreshMinutes: Int = 30,
     ): Map<String, Any> = mapOf(
         "cardId" to id,
         "sourceId" to "source-1",
@@ -25,6 +26,7 @@ internal object HomeContractChecks {
         "secondary" to "测试来源",
         "status" to status,
         "updatedAt" to updatedAt,
+        "refreshMinutes" to refreshMinutes,
     )
     fun runAll(): Int {
         count = 0
@@ -110,6 +112,27 @@ internal object HomeContractChecks {
         }
         case("info_snapshot_control_text_rejected") {
             reject { HomeInfoSnapshotPolicy.fromWire(listOf(infoWire(primary = "bad\nvalue"))) }
+        }
+        case("info_snapshot_ttl_expires_without_network") {
+            val at = 1_000L
+            val card = HomeInfoSnapshotPolicy.fromWire(
+                listOf(infoWire(updatedAt = at, refreshMinutes = 15))).single()
+            check(!card.isStaleAt(at + 14L * 60_000))
+            check(card.isStaleAt(at + 15L * 60_000))
+        }
+        case("info_snapshot_manual_source_does_not_auto_expire") {
+            val card = HomeInfoSnapshotPolicy.fromWire(
+                listOf(infoWire(updatedAt = 1L, refreshMinutes = 0))).single()
+            check(!card.isStaleAt(90L * 24 * 3600 * 1000))
+        }
+        case("info_snapshot_legacy_missing_ttl_uses_manual_mode") {
+            val card = HomeInfoSnapshotPolicy.fromWire(
+                listOf(infoWire().minus("refreshMinutes"))).single()
+            check(card.refreshMinutes == 0)
+        }
+        case("info_snapshot_invalid_ttl_refused") {
+            reject { HomeInfoSnapshotPolicy.fromWire(
+                listOf(infoWire(refreshMinutes = 1))) }
         }
         case("binding_allocates_only_planned") { check(HomeWidgetState.allocate(tx(),41).phase == HomeWidgetPhase.ALLOCATED);reject { HomeWidgetState.allocate(tx(HomeWidgetPhase.WAITING_BIND),42) } }
         case("binding_matching_result_accepted") { check(HomeWidgetState.accepts(tx(HomeWidgetPhase.WAITING_BIND),8000,41)) }
