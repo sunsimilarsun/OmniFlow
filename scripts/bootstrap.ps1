@@ -461,6 +461,14 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
   & py -3 $contentRoomScript $android --apply
 } else { throw 'Content Room configuration requires existing Python 3.' }
 if ($LASTEXITCODE -ne 0) { throw 'B05 Room Gradle integration refused; review the Host configuration.' }
+# R3 SAF user file picker; same conservative manifest patch as Bash.
+$documentsScript = Join-Path $project 'scripts/patch_documents_host.py'
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  & python $documentsScript $manifest --apply
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+  & py -3 $documentsScript $manifest --apply
+} else { throw 'R3 Documents Picker registration requires Python 3.' }
+if ($LASTEXITCODE -ne 0) { throw 'R3 SAF manifest registration failed.' }
 
 Push-Location $project
 try {
