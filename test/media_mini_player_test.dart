@@ -33,6 +33,9 @@ class _FakeMediaSessionGateway implements MediaSessionGateway {
 MediaSessionSnapshot _snapshot({
   int generation = 1,
   bool playing = false,
+  bool? wantsPlay,
+  bool buffering = false,
+  String message = '',
 }) =>
     MediaSessionSnapshot(
       sessionId: 'session-1',
@@ -44,10 +47,10 @@ MediaSessionSnapshot _snapshot({
       durationMs: 60_000,
       seekable: true,
       playing: playing,
-      wantsPlay: playing,
-      buffering: false,
+      wantsPlay: wantsPlay ?? playing,
+      buffering: buffering,
       speed: 1.25,
-      message: '',
+      message: message,
       error: '',
       queuePosition: 0,
       queueCount: 2,
@@ -132,6 +135,30 @@ void main() {
     await tester.pump();
     expect(find.text('测试视频'), findsNothing);
     expect(find.byIcon(Icons.pause), findsNothing);
+  });
+
+  testWidgets('buffering with play intent shows pause and service status', (tester) async {
+    final gateway = _FakeMediaSessionGateway()
+      ..snapshot = _snapshot(
+        playing: false,
+        wantsPlay: true,
+        buffering: true,
+        message: '正在缓冲…',
+      );
+    await tester.pumpWidget(MaterialApp(
+      home: MediaMiniPlayer(
+        gateway: gateway,
+        pollInterval: const Duration(hours: 1),
+      ),
+    ));
+    await tester.pump();
+    expect(find.textContaining('正在缓冲'), findsOneWidget);
+    expect(find.byIcon(Icons.pause), findsOneWidget);
+    expect(find.byIcon(Icons.play_arrow), findsNothing);
+    await tester.tap(find.byIcon(Icons.pause));
+    await tester.pump();
+    expect(gateway.commands, contains('play_pause'));
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('mini recovers from transient errors without ghost playback', (tester) async {
