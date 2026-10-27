@@ -14,6 +14,7 @@ class HomeInfoCardSnapshot {
     required this.secondary,
     required this.status,
     required this.updatedAt,
+    this.refreshMinutes = 0,
   });
 
   final String cardId;
@@ -23,6 +24,8 @@ class HomeInfoCardSnapshot {
   final String secondary;
   final String status;
   final DateTime updatedAt;
+  /// Source freshness TTL for native Home; zero means manual refresh.
+  final int refreshMinutes;
 
   Map<String, Object?> toWire() => <String, Object?>{
         'cardId': cardId,
@@ -32,6 +35,7 @@ class HomeInfoCardSnapshot {
         'secondary': secondary,
         'status': status,
         'updatedAt': updatedAt.millisecondsSinceEpoch,
+        'refreshMinutes': refreshMinutes,
       };
 }
 
@@ -52,7 +56,11 @@ List<HomeInfoCardSnapshot> buildHomeInfoCardSnapshots({
     if (card.kind == InfoCardView.legacy) continue;
     final source = byId[card.sourceId];
     if (source == null) continue;
-    final snapshot = snapshots[source.id];
+    final stored = snapshots[source.id];
+    // A cached value belonging to a prior source/account definition is not
+    // eligible for display, even if it was previously marked ready.
+    final snapshot = stored != null && stored.sourceVersion == source.version
+        ? stored : null;
     final values = snapshot?.values ?? const <String, Object?>{};
     final status = snapshot == null
         ? 'missing'
@@ -70,6 +78,7 @@ List<HomeInfoCardSnapshot> buildHomeInfoCardSnapshots({
       status: status,
       updatedAt: snapshot?.fetchedAt ??
           DateTime.fromMillisecondsSinceEpoch(0),
+      refreshMinutes: source.refreshMinutes,
     ));
   }
   return result;
