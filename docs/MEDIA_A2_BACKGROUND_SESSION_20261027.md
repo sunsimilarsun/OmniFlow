@@ -70,6 +70,10 @@
 
 **验证事实：** 已核对 GitHub 远端 HEAD 的优化调用链与结构断言；新增/扩充了 `tools/test_media_background_session.py` 和 `test/media_mini_player_test.dart`。这不等同于 Python unittest、Flutter widget、Kotlin/Gradle 或真机运行通过。CI 若仍在分配 Runner 前失败（0 steps），继续保持 Draft，不提供 APK 交付结论。
 
+- **状态展示补充：** mini 的图标依据用户 `wantsPlay` 意图而非瞬时 `playing`，缓冲/等待焦点时可立即按暂停；副标题显示 Service 的真实准备、缓冲、暂停与错误信息，避免「实际在等待却显示播放键」。
+- **真实队列超时与结果：** `ACTION_STEP_QUEUE` 返回的 `ListenableFuture` 由 `SettableFuture` 在服务完成下载索引核对与切换后结算；后台查询 8 秒超时则暂停并返回错误，不再把「已发起 IO」冒充「已经切换」。停止/服务销毁会取消待决队列请求并清理 deadline。
+- **本轮验证边界补充：** 从 PR #68 当前远端工作树读取 11 个 Kotlin/Dart 文件，完成括号和代码块定界的静态平衡检查；该检查不解析 Kotlin/Dart 类型，也不能替代 Flutter analyze/Gradle 编译。新增缓冲中暂停、连续三次读取错误恢复及视频会话不显示音频 mini 的 Widget 测试源码，仍待真实执行。
+
 **仍需优先真机验收：** 系统锁屏界面的元数据是否在限制 `GET_CURRENT_MEDIA_ITEM` 后正常显示；音频准备过程中暂停与拔耳机；连续切歌/停止服务/8 秒超时；同 URL 返回播放器不重开流；后台回到 Flutter mini；严格离线与旧下载独立性。
 
 ## 集成顺序
