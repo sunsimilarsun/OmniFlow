@@ -32,6 +32,7 @@ class ActionHostPatchTest(unittest.TestCase):
         self.assertTrue(ok, issues)
         self.assertIn("android.intent.action.PROCESS_TEXT", first)
         self.assertIn("android.intent.action.INSERT", first)
+        self.assertIn('android:mimeType="vnd.android.cursor.dir/event"', first)
         self.assertIn('android:mimeType="text/plain"', first)
         self.assertEqual(MODULE.apply_patch(first), first)
 
