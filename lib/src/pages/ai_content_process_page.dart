@@ -13,6 +13,7 @@ import '../ai/ai_trace_artifact_writer.dart';
 import '../ai/widgets/ai_model_settings_sheet.dart';
 import '../content/content_client.dart';
 import '../content/content_write.dart';
+import '../security/ai_credential_adapter.dart';
 import '../workflows/operation_checkpoint.dart';
 
 class AiContentProcessPage extends StatefulWidget {
@@ -932,6 +933,8 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
           source: current,
           contentClient: widget.contentClient,
           controller: widget.resumeController,
+          credentialStore: widget.resumeController == null
+              ? SecureAiCredentialAdapter() : null,
           runStore: CheckpointingAiTraceRunStore(
             delegate: _store, checkpoints: _checkpoints,
           ),
