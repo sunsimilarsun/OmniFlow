@@ -1407,7 +1407,7 @@ class BrowserActivity : Activity() {
                         val failure = userScripts.setEnabled(script.id, checked)
                         if (failure != null) {
                             showMessage(failure)
-                            Toast.makeText(this, failure, Toast.LENGTH_LONG).show()
+                            Toast.makeText(this@BrowserActivity, failure, Toast.LENGTH_LONG).show()
                         } else userScriptsChanged()
                         refresh()
                     }

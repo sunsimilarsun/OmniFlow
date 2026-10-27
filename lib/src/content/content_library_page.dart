@@ -266,7 +266,7 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
                               ])
                             : Text(_indexStatus == 'degraded'
                                 ? '已索引内容中没有命中；部分记录尚未成功索引'
-                                : '没有符合条件的内容')))
+                                : '没有符合条件的内容'))
             : ListView.builder(
                 itemCount: _rows.length + 1,
                 itemBuilder: (context, index) {
@@ -278,7 +278,7 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
                       );
                     }
                     if (!_hasMore) {
-                      return const Padding(padding: EdgeInsets.all(24),
+                      return Padding(padding: const EdgeInsets.all(24),
                           child: Center(child: Text(_indexStatus == 'degraded'
                               ? '已加载已索引范围内的结果，部分内容索引失败'
                               : '已加载全部结果')));

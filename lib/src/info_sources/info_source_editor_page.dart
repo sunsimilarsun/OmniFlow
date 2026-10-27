@@ -51,8 +51,8 @@ class _InfoSourceEditorPageState extends State<InfoSourceEditorPage> {
           m.otherPath, m.factor.toString(), m.itemTitlePath,
           m.itemUrlPath,
         ].join(' | ')).join('\n') ??
-        'remaining | 剩余额度 | number | $.data.remaining\n'
-        'total | 总额度 | number | $.data.total');
+        'remaining | 剩余额度 | number | \$.data.remaining\n'
+        'total | 总额度 | number | \$.data.total');
     _method = source?.method ?? 'GET';
     _auth = source?.authRef.isNotEmpty == true ? 'keep' : 'none';
     _refresh = source?.refreshMinutes ?? 30;

@@ -2,7 +2,7 @@
 
 Android 轻量交互与信息整理助手。原生 Router 连接用户指定 App，按需打开内置浏览器、媒体、RSS 和信息卡片；可选原生 Home 提供应用、Widgets 和本地摘要。
 
-> **2026-10-27 全功能源码合并（未验收的开发集成）**：已经汇合 B05 Room/分享/全文检索、B06 信息源与 Home 快照、B07 AI 聊天与来源追溯、B08 Via 风格用户脚本、B09 Action Hub、Media3 后台音频与迷你播放器等候选实现。**未完成 Flutter/Android 完整构建、Room 迁移与真机验收，不能视作可安装发布版或通过测试。** 详细合并关系、冲突和待验收门槛见 [全功能集成记录](docs/ALL_ACTIVE_FEATURES_MERGE_20261027.md)。
+> **2026-10-27 全功能开发集成**：已经汇合 B05 Room/分享/全文检索、B06 信息源与 Home 快照、B07 AI 聊天与来源追溯、B08 Via 风格用户脚本、B09 Action Hub、Media3 后台音频与迷你播放器等候选实现。**本地 Debug APK 已成功构建；全套自动测试、Room 迁移及真机验收尚未通过，仍为测试候选。** 详见 [本地构建记录](docs/LOCAL_BUILD_20261027.md)与[全功能集成记录](docs/ALL_ACTIVE_FEATURES_MERGE_20261027.md)。
 
 ## 历史 Batch02 开发快照（以下不是现阶段最终实现状态）
 

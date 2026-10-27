@@ -91,7 +91,7 @@ def inspect(host: Path) -> tuple[Path, bytes, bytes, dict]:
     raw = app.read_bytes()
     bom = b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b""
     try:
-        text = raw.decode("utf-8-sig")
+        text = raw.decode("utf-8-sig").replace("\r\n", "\n")
         settings_text = settings.read_text(encoding="utf-8-sig")
     except UnicodeError as exc:
         raise Refused("Gradle must be UTF-8") from exc

@@ -397,7 +397,7 @@ internal object BrowserUserScriptRemotePolicy {
         if (mime !in allowedMimeTypes) return false
         val charset = pieces.drop(1).firstOrNull {
             it.substringBefore('=').trim().equals("charset", ignoreCase = true)
-        }?.substringAfter('=', "").trim()?.trim('"', '\'')
+        }?.substringAfter('=', "")?.trim()?.trim('"', '\'')
         return charset.isNullOrBlank() ||
             charset.equals("utf-8", ignoreCase = true) ||
             charset.equals("utf8", ignoreCase = true)

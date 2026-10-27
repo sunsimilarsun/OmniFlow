@@ -486,12 +486,6 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
     return last.role == AiRole.assistant ? last.content : '';
   }
 
-  AiContentTemplate _templateForRun(AiTraceRun run) =>
-      AiContentTemplate.values.firstWhere(
-        (item) => item.id == run.templateId,
-        orElse: () => AiContentTemplate.summary,
-      );
-
   Future<AiTraceRun?> _readPendingRun(String runId) async {
     try {
       return await _runStore.read(runId);

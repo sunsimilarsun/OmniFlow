@@ -262,7 +262,7 @@ class ActionCoordinator extends ChangeNotifier {
     if (platform is! ActionTargetPlatform) {
       return Future<List<AndroidAppInfo>>.value(const []);
     }
-    return platform.listTargets(actionId);
+    return (platform as ActionTargetPlatform).listTargets(actionId);
   }
 
   /// Invalidates any previously shown preview or approval, including

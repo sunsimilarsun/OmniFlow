@@ -197,7 +197,7 @@ class RestrictedHttpClient {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 5)
       ..autoUncompress = true
-      ..findProxy = (_) => 'DIRECT'
+      ..findProxy = ((_) => 'DIRECT')
       ..connectionFactory = (connectUri, proxyHost, proxyPort) {
         if (proxyHost != null || proxyPort != null ||
             connectUri.scheme != 'https' ||

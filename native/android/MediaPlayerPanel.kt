@@ -432,7 +432,7 @@ internal class AudioPlayerSurface(
         content.addView(divider, LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(14) })
         content.addView(source.apply { setPadding(0, dp(19), 0, dp(10)) })
         content.addView(note.apply { setPadding(0, dp(4), 0, 0) })
-        scroller.addView(content, ScrollView.LayoutParams(-1, -2))
+        scroller.addView(content, FrameLayout.LayoutParams(-1, -2))
         full.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
         addView(full, LayoutParams(-1, -1))
 

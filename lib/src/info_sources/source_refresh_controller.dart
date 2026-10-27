@@ -99,7 +99,7 @@ class SourceRefreshController {
       // A prior snapshot from another configuration/account is NOT a
       // successful baseline for this generation, even on HTTP 401/429.
       final compatible = prior != null && prior.sourceVersion == source.version;
-      outcome = (compatible ? prior! : InfoSourceSnapshot(
+      outcome = (compatible ? prior : InfoSourceSnapshot(
         sourceId: source.id,
         sourceVersion: source.version,
         fetchedAt: DateTime.fromMillisecondsSinceEpoch(0),

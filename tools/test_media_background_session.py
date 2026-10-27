@@ -188,7 +188,7 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         start = owner.index("override fun onPlayWhenReadyChanged")
         end = owner.index("override fun onPlayerError", start)
         listener = owner[start:end]
-        self.assertIn("if (!syncingTransport) wantsPlay = playWhenReady", listener)
+        self.assertIn("if (!syncingTransport) this@PlaybackSessionOwner.wantsPlay = playWhenReady", listener)
         self.assertNotIn("!preparing", listener)
         self.assertIn("wantsPlay && !preparing && failure.isEmpty()", owner)
 

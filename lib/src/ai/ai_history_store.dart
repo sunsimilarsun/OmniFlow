@@ -13,10 +13,12 @@ abstract interface class AiHistoryStore {
 
 class PreferencesAiHistoryStore implements AiHistoryStore {
   PreferencesAiHistoryStore({SharedPreferencesAsync? preferences})
-      : _preferences = preferences ?? SharedPreferencesAsync();
+      : _providedPreferences = preferences;
 
   static const key = 'omniflow.ai.chat.history.v1';
-  final SharedPreferencesAsync _preferences;
+  final SharedPreferencesAsync? _providedPreferences;
+  late final SharedPreferencesAsync _preferences =
+      _providedPreferences ?? SharedPreferencesAsync();
 
   @override
   Future<AiChatData> load() async {
