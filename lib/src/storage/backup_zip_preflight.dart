@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'backup_digest.dart';
+import 'backup_export_policy.dart';
 import 'backup_manifest.dart';
 
 /// Pure, read-only archive inspection. It never opens SAF, writes a business
@@ -119,12 +120,6 @@ class BackupZipPreflight {
         if (entry.uncompressedSize != file.byteLength) {
           throw const FormatException('S03_DECLARED_LENGTH_MISMATCH');
         }
-        if (_forbiddenPath(file.path)) {
-          throw const FormatException('S03_PRIVATE_PATH');
-        }
-        if (!_portableExtension(file.path)) {
-          throw const FormatException('S03_UNSUPPORTED_PAYLOAD');
-        }
         final bytes = await _inflateEntry(archive, entry);
         expanded += bytes.length;
         if (expanded > maxTotalExpandedBytes) {
@@ -133,7 +128,7 @@ class BackupZipPreflight {
         if (backupSha256(bytes) != file.sha256) {
           throw const FormatException('S03_SHA256_MISMATCH');
         }
-        _inspectPrivacy(bytes);
+        BackupEntryPrivacy.validate(file.path.split('/')[1], file.path, bytes);
       }
       // Never equate the source's self-reported "complete" with trusted
       // provenance; closure is checked, but only a future domain receipt
@@ -410,74 +405,5 @@ class BackupZipPreflight {
     return (crc ^ 0xffffffff) & 0xffffffff;
   }
 
-  static bool _forbiddenPath(String path) {
-    return RegExp(
-      r'(?:^|[/_.-])(?:secret|credential|cookie|keystore|'
-      r'sharedpreferences|downloadindex|cache|appwidget|'
-      r'media3|token|private|approval|authorization)(?:[/_.-]|$)',
-      caseSensitive: false,
-    ).hasMatch(path);
-  }
 
-  static bool _portableExtension(String path) {
-    return RegExp(
-      r'\.(json|md|markdown|txt|opml|html|ics|xml|m3u|user\.js),
-    ).hasMatch(path);
-  }
-
-  static void _inspectPrivacy(Uint8List bytes) {
-    String value;
-    try {
-      value = utf8.decode(bytes, allowMalformed: false);
-    } on FormatException {
-      throw const FormatException('S03_NON_TEXT_PAYLOAD_UNSUPPORTED');
-    }
-    // Deliberately fail closed for suspected tokens even in freeform text.
-    // An owner's domain-level privacy audit is still required in B2.
-    if (RegExp(
-      r'(?:api[_-]?key|access[_-]?token|refresh[_-]?token|'
-      r'client[_-]?secret|credential[_-]?(?:ref|id)?|'
-      r'authorization|cookie|password|appwidget[_-]?id|'
-      r'downloadindex)\s*["' + "'" + r'=:]',
-      caseSensitive: false,
-    ).hasMatch(value) ||
-        RegExp(
-          r'(?:x-amz-signature|x-amz-credential|x-amz-security-token|'
-          r'x-goog-signature|[?&](?:token|sig|signature|expires|auth|key)=|'
-          r'\bbearer\s+[A-Za-z0-9._~+/=-]{8,})',
-          caseSensitive: false,
-        ).hasMatch(value)) {
-      throw const FormatException('S03_SENSITIVE_PAYLOAD');
-    }
-  }
-}
-,
-    ).hasMatch(path);
-  }
-
-  static void _inspectPrivacy(Uint8List bytes) {
-    String value;
-    try {
-      value = utf8.decode(bytes, allowMalformed: false);
-    } on FormatException {
-      throw const FormatException('S03_NON_TEXT_PAYLOAD_UNSUPPORTED');
-    }
-    // Deliberately fail closed for suspected tokens even in freeform text.
-    // An owner's domain-level privacy audit is still required in B2.
-    if (RegExp(
-      r'(?:api[_-]?key|access[_-]?token|refresh[_-]?token|'
-      r'client[_-]?secret|credential[_-]?(?:ref|id)?|'
-      r'authorization|cookie|password|appwidget[_-]?id|'
-      r'downloadindex)\s*["' + "'" + r'=:]',
-      caseSensitive: false,
-    ).hasMatch(value) ||
-        RegExp(
-          r'(?:x-amz-signature|x-amz-credential|x-amz-security-token|'
-          r'x-goog-signature|[?&](?:token|sig|signature|expires|auth|key)=|'
-          r'\bbearer\s+[A-Za-z0-9._~+/=-]{8,})',
-          caseSensitive: false,
-        ).hasMatch(value)) {
-      throw const FormatException('S03_SENSITIVE_PAYLOAD');
-    }
-  }
 }
