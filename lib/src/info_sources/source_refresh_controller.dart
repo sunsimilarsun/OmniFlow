@@ -6,6 +6,29 @@ import 'info_models.dart';
 import 'metric_extractor.dart';
 import 'restricted_http_client.dart';
 
+/// UI activity is tracked by the complete source generation, not just ID.
+/// A new edited source may start immediately while an old request is pending;
+/// the old request must not clear the new loading indicator on completion.
+class SourceRefreshBusyTracker {
+  final Map<String, String> _active = <String, String>{};
+
+  bool begin(InfoSource source) {
+    final signature = jsonEncode(source.toJson());
+    if (_active[source.id] == signature) return false;
+    _active[source.id] = signature;
+    return true;
+  }
+
+  bool finish(InfoSource source) {
+    final signature = jsonEncode(source.toJson());
+    if (_active[source.id] != signature) return false;
+    _active.remove(source.id);
+    return true;
+  }
+
+  bool isBusy(String sourceId) => _active.containsKey(sourceId);
+}
+
 class _PendingSource {
   const _PendingSource(this.signature, this.future);
   final String signature;
