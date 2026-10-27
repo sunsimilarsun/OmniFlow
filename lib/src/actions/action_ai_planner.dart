@@ -56,7 +56,7 @@ class ActionAiPlanner {
             '允许的 actionId：open_app(appName:string)、'
             'search(sourceName:string,query:string)、'
             'alarm(hour:int,minute:int)、'
-            'calendar_draft(title:string,date:YYYY-MM-DD,hour:int,minute:int,durationMinutes:int)、'
+            'calendar_draft(title:string,date:YYYY-MM-DD,hour:int,minute:int,durationMinutes:int,location?:string)、'
             'copy_text(text:string)、save_content(text:string)。'
             '不能提供 packageName、Activity、Intent、脚本或权限绕过。'
             '仅解析用户直接提出的要求。若有歧义，请留空字段以便本地询问。'),
