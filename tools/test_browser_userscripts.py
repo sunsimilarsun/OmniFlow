@@ -102,6 +102,7 @@ class UserScriptHostChecks(unittest.TestCase):
         for token in ("ACTION_CREATE_DOCUMENT", "EXPORT_USER_SCRIPT",
                       "pendingUserScriptExportId", "pendingUserScriptExportHash",
                       "openOutputStream(uri, \"wt\")", "userScriptExportHash(exported)",
+                      "ContentResolver.SCHEME_CONTENT",
                       "showUserScriptMore(", "userScripts.restorePrevious(",
                       "userScripts.duplicate(", "currentRevision != userScripts.revision"):
             self.assertIn(token, activity)
