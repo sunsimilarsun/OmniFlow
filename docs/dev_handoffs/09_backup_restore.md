@@ -65,3 +65,61 @@
 - **下一轮第一步（可执行）**：重新抓取 main 与 #75 HEAD；先在 Android/Flutter SDK 工作树把 PR #75 的 Room v1→v2→v3 迁移、自动生成 `3.json`、ContentClient 真实 get/list/search 验证通过，并与 B05 owner 确认包含归档、软删除和 `inbox_pending` 的 V1 快照契约。**然后**从独立的只读事务快照 DTO / 结构化编码器 + 正负例测试开始，实现 SAF 导出首个真实用户切片；恢复操作待下一轮独立实现和验证。
 
 本轮若仅提交此清单，**功能代码提交 SHA：无（前置条件不满足）**。本交接文件提交 SHA、Draft PR 号由本轮最终报告记录；不在本文自引用。
+
+
+---
+
+## 6. Batch B · S03 B1 安全预检交付（2026-10-27）
+
+**状态：SOURCE_ONLY / B1 manifest、敏感条目筛查与 ZIP dry-run 已有真实源码；完整备份、SAF 导出及业务恢复仍不可用。** 本节是 R2 历史状态之后的新阶段记录；此前“尚无功能源码”的描述不再代表最新分支。
+
+### 6.1 GitHub 现场与所有权
+
+- 本轮读到的 main SHA：ad958d2057d249be4ba738ac8f72ac4609b65bfb。独立分支：feature/batch-b-s03-backup-preflight-20261027（从该 main 分出）。
+- S00 Draft PR #92 HEAD 11847d45a1a4201cd6adee4d9385c1fbf640ba25；S01 Draft PR #93 HEAD 424de40f8c669c5c9e4f885c0d1b7c85f6b6e346；Batch B 前置文档 PR #95 HEAD a46894a83b364cd4255e5d08376c0ce1833efa88。PR #94 是 v0.17.1 离线 Demo 文档，不是 Android 代码。
+- 已读取 AGENTS.md、旧 S03 handoff、PR #95 中 docs/batch_b/README.md、STORAGE_CONTRACT.md、MODULE_OWNERSHIP.md、UI_PARITY_v0171.md、MIGRATION_ACCEPTANCE.md、START_TASKS.md、task_manifest.v1.json。
+- 按 owner 锁定，本轮仅修改 S03 的新独立文件、测试文件及本 handoff，未修改 S00 Workspace、B05 Room/ContentRepository、MainActivity/RouterEntryActivity、S09 UI、Gradle/pubspec 或他人的 Draft PR。
+- 最终 commit SHA、Draft PR URL 和 HEAD 在本轮报告中回读记录，不写不确定的自引用 commit。
+
+### 6.2 代码切片和行为
+
+| 实际文件 | 交付内容 |
+| --- | --- |
+| lib/src/storage/backup_digest.dart | 依赖无关的 SHA-256 完整性校验，不是签名 |
+| lib/src/storage/backup_manifest.dart | omniflow.backup v1 的 canonical JSON 严格解析、未知字段/版本拒绝、9 模块清单、完整/部分/遗漏计数、源修订/水位、回执 hash、来源 authority、跨模块稳定 ID/关系、文件 hash/字节数、依赖和隐私 flags |
+| lib/src/storage/backup_export_policy.dart | 显式选择模块及明文同意、拒绝未核验来源；便携文件白名单、敏感私有路径、结构化 JSON 字段/Unicode escape、签名 URL 和凭据黑名单 |
+| lib/src/storage/backup_zip_preflight.dart | 只读 ZIP EOCD/目录/本地头检查，路径穿越与大小写碰撞、ZIP 特殊文件、CRC/SHA、膨胀比/单文件/全包/可用容量预算、模块缺项/关系闭包、已知业务 ID 冲突预览；B1 不允许实际 restore |
+| test/backup_zip_preflight_test.dart | 22 项待执行源码：空包、部分模块、完整声明仍 notReady、raw Deflate、Zip Slip、重复名、未知版本、密文/JSON 伪装、hash/CRC、压缩炸弹、关系端点、容量不足、重复 dry-run 不变异数据等 |
+
+B1 的 formatVersion 与 domain schemaVersion 均只支持 1，其他版本拒绝；ZIP64、ZIP extra、非 ASCII 元数据路径、非 UTF-8 文本和二进制媒体暂不支持。限制：原始包最大 64 MiB，单条展开最大 8 MiB，总展开最大 96 MiB，膨胀比最大 100，manifest 最大 1 MiB，ZIP entry 最多 1024，每模块最多 10000 个 ID。这些是首轮 fail-closed 安全上限，不表示覆盖真实全量数据；B2 应按真实规模重新评估并设计流式方案。
+
+### 6.3 完整性、隐私与数据风险
+
+- B1 的模块 complete 只是**不受信任的声明**。即使所有模块均自称完整且 ZIP 校验无错，状态仍为 notReady；任意模块缺失/部分纳入必须附 partialReasons，返回 partial；损坏、隐私字段、依赖/关系未闭包返回 rejected。三种情况都不会显示“恢复成功”。
+- snapshotReceiptSha256 是将来核对领域 owner 回执的字段，不能由 ZIP 内自证来源真实性。用户选择导出范围和传入的 verifiedSourceSnapshot 布尔值只是候选门槛；当前缺真实 writer，不产生完成回执。
+- 预检只在调用者提供 existingEntityIds 时显示 createCandidates 与 conflicts，未知 live 数据则是 null；绝不凭 Room rowId、SAF documentId 或时间戳推断跨设备身份。冲突记录保留两边，本阶段不创建、覆盖、跳过写入或触发业务动作。
+- SHA-256+CRC 验证的是当前包中可见字节的一致性，**不是签名/加密/攻击者篡改证明**；攻击者能同时改 manifest 和负载则可重算。正则和结构化 JSON 隐私检查是保守护栏，不能证明任意自由文本不含敏感信息，也可能误拒包含密钥示例的合法笔记；B2 必须使用每领域严格源字段白名单和域级审核。
+- 旧 Room、SQLite、Preferences/用户文件仍是真实 authority（legacy_authority）；绝不清除旧库，绝不恢复 API Key/Cookie/凭据引用/批准、Media3 缓存/DownloadIndex、本机 Widget ID、带签名 URL。用户脚本只允许恢复后默认停用，不重放动作队列。
+- 真实恢复设计顺序：S00 显式授权与可信 staging → S01/S02 实体与来源 → S04 Todo → S05 Router/Info/RSS → S06 Browser（脚本停用）→ S07 AI（旧批准失效）→ S08 Home/Media → 关系闭包和派生索引重建 → S09 消费真实回执；失败保留 ZIP、旧数据与双方冲突文件，以便 dry-run/retry。
+
+### 6.4 验证证据与门禁
+
+| 检查 | 本轮真实状态 |
+| --- | --- |
+| G0 来源清单和 ownership | SOURCE_ONLY：GitHub 基线、合同和旧 handoff 已检查；无真机旧源全量审计 |
+| G1 B1 schema/ZIP | SOURCE_ONLY：5 个有效源码/测试文件已提交并回读，待 Dart 编译与执行 |
+| G2 SAF staging | BLOCKED：等待 S00 API freeze、领域快照和实际 SAF 测试 |
+| G3 authority 与旧写入冻结 | BLOCKED：未真正迁移，旧业务源继续权威 |
+| G4 用户可用备份/恢复 UI | NOT IMPLEMENTED / NOT RUN：没有伪成功页面 |
+| G5 全量 Flutter/Gradle/APK/设备验收 | NOT RUN：按用户要求等 B10 集成后一并执行 |
+| GitHub 静态源码核对 | 14/14 PASS（仅字符串/路径/守卫源码断言；**不等于** Dart analyze、单测或运行） |
+
+实际环境未发现 Flutter/Dart SDK，git HTTPS 域名解析失败；本轮用授权 GitHub Connector 直接创建/更新文件并回读。测试源码存在但所有 flutter test、Dart analyze、Gradle/JUnit、APK、SAF/跨设备验收均为 NOT RUN，不能沿用旧 R3 APK 证明新 S03 通过。
+
+### 6.5 未完成项和下一轮第一步
+
+- **首项**：S00 冻结真实文件 writer 与外部编辑/权限冲突语义，各 S01/S02/S04/S05/S06/S07/S08 领域输出可验证的一致性 snapshot receipt，包括 sourceCount、sourceRevision、关系端点、schema、隐私排除数。
+- 收到可信快照接口后，在受控集成分支实现真实 ZIP 打包、落盘后读回 hash、只追加恢复 staging、冲突策略和可重试 rollback；此前不接 S09 完成状态和共享入口。
+- B10 后集中运行 Dart format/analyze、flutter test 的 S03 恶意包测试、实际 SAF/空仓恢复与二次导入，记录 exit code/日志。构建与设备不能执行时必须继续标记 NOT RUN。
+
+本节不代表 S03 备份/恢复整体完成，不代表恢复成功或 G5 PASS。
