@@ -623,7 +623,9 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
             subtitle: Text('已映射 ' + (_status['exportedCount'] ?? 0).toString() +
                 ' 条，待确认 ' + (_status['pendingCount'] ?? 0).toString() +
                 ' 条；迁移候选 ' + (_status['migrationCandidates'] ?? 0).toString() +
-                 ' 条，待恢复 ' + (_status['migrationPending'] ?? 0).toString() +
+                 ' 条，迁移待恢复 ' + (_status['migrationPending'] ?? 0).toString() +
+                 ' 条，版本提交待恢复 ' +
+                 (_status['candidateCommitPending'] ?? 0).toString() +
                  ' 条。目录以实际授权为准。'),
           ),
           FilledButton.icon(
