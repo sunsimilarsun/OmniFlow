@@ -193,7 +193,8 @@ class InfoHubRepository {
     ));
   }
 
-  /// Stable v1 projection identity, including historic empty IDs.
+  /// Stable v1 projection identity for nonempty IDs. Historic empty IDs use
+  /// their existing index-based fallback, matching the original migration.
   static String legacyCardId(String rawId, int index) =>
       'legacy-card-' + _idHash(
         rawId.isEmpty ? 'index-' + index.toString() : rawId,

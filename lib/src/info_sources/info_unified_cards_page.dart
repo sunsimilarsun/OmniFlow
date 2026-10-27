@@ -78,12 +78,9 @@ class _InfoUnifiedCardsPageState extends State<InfoUnifiedCardsPage> {
       await _hubRepository.reorderCards(
         ordered.map((card) => card.id).toList(),
       );
-      if (!mounted) return;
-      setState(() => _hub = InfoHubData(
-            sources: hub.sources,
-            cards: ordered,
-            legacyFingerprint: hub.legacyFingerprint,
-          ));
+      // Reload the authoritative source/card generation after the write;
+      // another page may have edited labels or source versions in the meantime.
+      if (mounted) await _load();
     } catch (_) {
       if (mounted) {
         _message('排序未保存：卡片可能已经变化，请重新加载');

@@ -56,4 +56,38 @@ void main() {
         lessThan(tester.getTopLeft(find.text('便笺卡')).dy));
     expect((await InfoCardRepository().load()).single.note, '离线内容');
   });
+
+  testWidgets('edited API generation cannot display an older account value',
+      (tester) async {
+    final repo = InfoHubRepository();
+    const source = InfoSource(
+      id: 'account-api', name: '帐号余额', type: InfoSourceType.httpJson,
+      version: 2, url: 'https://example.org/account',
+      metrics: [
+        InfoMetric(id: 'balance', name: '额度', type: InfoMetricType.number,
+            path: r'$.balance'),
+      ],
+    );
+    await repo.saveCustom(sources: [source], cards: [
+      const InfoCardLink(
+        id: 'account-card', title: '帐号卡',
+        kind: InfoCardView.number, sourceId: 'account-api',
+        metricIds: ['balance'],
+      ),
+    ]);
+    await repo.saveSnapshots({
+      source.id: InfoSourceSnapshot(
+        sourceId: source.id, sourceVersion: 1,
+        fetchedAt: DateTime.utc(2026, 10, 26),
+        values: const {'balance': 987654},
+      ),
+    });
+    await tester.pumpWidget(
+      const MaterialApp(home: InfoUnifiedCardsPage()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('尚无当前配置的成功数据'), findsOneWidget);
+    expect(find.textContaining('987654'), findsNothing);
+  });
+
 }
