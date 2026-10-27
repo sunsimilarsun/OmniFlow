@@ -69,6 +69,8 @@ class MediaPlaybackService : MediaSessionService() {
     private var playlist: List<MediaPlaylistStore.Item> = emptyList()
     private var playlistToken: String? = null
     private var repeatGeneration = 0L
+    private var queueSelectionGeneration = 0L
+    private var sessionError = ""
     private var stopAtEndId: String? = null
     private var sleepDeadlineElapsed = 0L
     private var advancePendingId: String? = null
@@ -251,17 +253,58 @@ class MediaPlaybackService : MediaSessionService() {
             return
         }
         val target = playlist.firstOrNull { it.id == targetId && it.isAudio() } ?: return
-        queue.select(target.id)
-        stopAtEndId = stopAtEndId?.takeIf { it == target.id }
-        advancePendingId = null
-        owner.select(
-            target,
-            offline = false,
-            cacheOnly = false,
-            positionMs = 0L,
-            speed = owner.snapshot().speed,
-        )
-        publish()
+        selectQueueTarget(target)
+    }
+
+    private fun selectQueueTarget(target: MediaPlaylistStore.Item) {
+        val previousId = owner.selection?.id ?: return
+        val ticket = ++queueSelectionGeneration
+        val source = try {
+            MediaOfflineDownloads.listSource(this)
+        } catch (_: Exception) {
+            sessionError = "无法核对下一首的保存状态；已暂停且未偷偷回源"
+            owner.pause()
+            publish()
+            return
+        }
+        io.execute {
+            val state = runCatching {
+                source.activeDownloads.firstOrNull {
+                    it.request.id == MediaOfflineDownloads.stableId(target.url)
+                } ?: source.index.getDownload(MediaOfflineDownloads.stableId(target.url))
+            }
+            main.post {
+                if (ticket != queueSelectionGeneration || owner.selection?.id != previousId) return@post
+                if (state.isFailure) {
+                    sessionError = "无法读取下一首保存状态；已暂停且未自动重试"
+                    owner.pause()
+                    publish()
+                    return@post
+                }
+                val task = state.getOrNull()
+                val reuse = MediaOfflineDownloads.reuseModeForState(task?.state)
+                if (reuse == MediaOfflineDownloads.ReuseMode.BUSY) {
+                    sessionError = "下一首资源正在移除或重建；已暂停"
+                    owner.pause()
+                    publish()
+                    return@post
+                }
+                val offline = reuse != MediaOfflineDownloads.ReuseMode.NONE
+                val strict = reuse == MediaOfflineDownloads.ReuseMode.COMPLETED
+                queue.select(target.id)
+                stopAtEndId = stopAtEndId?.takeIf { it == target.id }
+                advancePendingId = null
+                sessionError = ""
+                owner.select(
+                    target,
+                    offline = offline,
+                    cacheOnly = strict,
+                    positionMs = 0L,
+                    speed = owner.snapshot().speed,
+                )
+                publish()
+            }
+        }
     }
 
     private fun configureSleep(args: Bundle): Boolean {
@@ -330,7 +373,12 @@ class MediaPlaybackService : MediaSessionService() {
     private fun publish() {
         if (!::owner.isInitialized) return
         val selected = owner.selection
-        val ui = owner.snapshot()
+        val rawUi = owner.snapshot()
+        val ui = if (sessionError.isBlank()) rawUi else rawUi.copy(
+            error = sessionError,
+            message = "操作未完成",
+            preparing = false,
+        )
         val audio = selected?.isAudio() == true
         MediaPlaybackRuntime.publish(
             sessionId = sessionId,
