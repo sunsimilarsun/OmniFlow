@@ -40,6 +40,7 @@ class MediaPlaybackService : MediaSessionService() {
         const val ACTION_STEP_QUEUE = "dev.omniflow.media.STEP_QUEUE"
         const val ACTION_CYCLE_REPEAT = "dev.omniflow.media.CYCLE_REPEAT"
         const val ACTION_SLEEP = "dev.omniflow.media.SLEEP"
+        const val ACTION_STOP_SESSION = "dev.omniflow.media.STOP_SESSION"
 
         const val ARG_URL = "url"
         const val ARG_KIND = "kind"
@@ -154,6 +155,7 @@ class MediaPlaybackService : MediaSessionService() {
                     .add(SessionCommand(ACTION_STEP_QUEUE, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_SLEEP, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_STOP_SESSION, Bundle.EMPTY))
                     .build()
                 builder.setAvailableSessionCommands(commands)
             }
@@ -182,6 +184,7 @@ class MediaPlaybackService : MediaSessionService() {
                     true
                 }
                 ACTION_SLEEP -> configureSleep(args)
+                ACTION_STOP_SESSION -> stopPlaybackSession()
                 else -> false
             }
             return Futures.immediateFuture(
@@ -325,6 +328,21 @@ class MediaPlaybackService : MediaSessionService() {
                 publish()
             }
         }
+    }
+
+    private fun stopPlaybackSession(): Boolean {
+        repeatGeneration += 1
+        queueSelectionGeneration += 1
+        cancelSleepTimer()
+        playlist = emptyList()
+        playlistToken = null
+        queue.replace(emptyList(), "")
+        stopAtEndId = null
+        advancePendingId = null
+        sessionError = ""
+        owner.stopSelection()
+        publish()
+        return true
     }
 
     private fun configureSleep(args: Bundle): Boolean {
@@ -639,6 +657,8 @@ internal class PlaybackSessionClient private constructor(
             putString(MediaPlaybackService.ARG_SLEEP_MODE, MediaPlaybackService.SLEEP_CANCEL)
         },
     )
+
+    fun stopSession() = send(MediaPlaybackService.ACTION_STOP_SESSION, Bundle.EMPTY)
 
     private fun send(action: String, args: Bundle) {
         controller.sendCustomCommand(SessionCommand(action, Bundle.EMPTY), args)
