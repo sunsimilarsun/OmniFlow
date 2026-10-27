@@ -12,6 +12,7 @@ import 'search_configuration_surface.dart';
 import '../services/search_ui_preferences.dart';
 import 'ai_chat_page.dart';
 import '../content/content_library_page.dart';
+import '../content/notes_page.dart';
 import '../security/ai_credential_adapter.dart';
 
 /// Flutter is a settings/workspace host only. Android's native
@@ -229,6 +230,15 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
                 builder: (_) => const ContentLibraryPage(),
+              )),
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_note_outlined),
+              title: const Text('备忘录'),
+              subtitle: const Text('纯文本/Markdown、全文搜索与归档'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const NotesPage(),
               )),
             ),
             const Divider(height: 28),
