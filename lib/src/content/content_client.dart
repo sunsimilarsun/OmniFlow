@@ -41,12 +41,13 @@ class ContentClient {
       ContentEntry.fromWire(await _call('get', {'itemId': itemId}));
 
   Future<ContentPage> list({int limit = 30, String? cursor, String? kind, String? tag,
-      bool favoriteOnly = false, bool unreadOnly = false, bool inboxOnly = false, String? titleQuery}) async =>
+      bool favoriteOnly = false, bool unreadOnly = false, bool inboxOnly = false,
+      bool archivedOnly = false, String? titleQuery}) async =>
       ContentPage.fromWire(await _call('list', {
         'limit': limit, if (cursor != null) 'cursor': cursor,
         if (kind != null) 'kind': kind, if (tag != null) 'tag': tag,
         'favoriteOnly': favoriteOnly, 'unreadOnly': unreadOnly,
-        'inboxOnly': inboxOnly,
+        'inboxOnly': inboxOnly, 'archivedOnly': archivedOnly,
         if (titleQuery != null) 'titleQuery': titleQuery,
       }));
 
@@ -80,6 +81,14 @@ class ContentClient {
         'itemId': itemId, 'expectedRevision': expectedRevision,
         if (read != null) 'read': read, if (favorite != null) 'favorite': favorite,
         if (inboxPending != null) 'inboxPending': inboxPending,
+      }, idempotencyKey: idempotencyKey));
+
+  Future<ContentMutation> setNoteArchived({required String itemId,
+      required int expectedRevision, required String idempotencyKey,
+      required bool archived}) async =>
+      ContentMutation.fromWire(await _call('setNoteArchived', {
+        'itemId': itemId, 'expectedRevision': expectedRevision,
+        'archived': archived,
       }, idempotencyKey: idempotencyKey));
 
   Future<ContentMutation> delete({required String itemId, required int expectedRevision,
