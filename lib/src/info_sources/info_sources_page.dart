@@ -153,6 +153,7 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
           };
         }
       });
+      await _publishHomeSnapshot();
       if (old != null && old.authRef.isNotEmpty &&
           old.authRef != updated.authRef &&
           !_sources.any((s) => s.authRef == old.authRef)) {
