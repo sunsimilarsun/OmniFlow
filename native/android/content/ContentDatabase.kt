@@ -35,7 +35,7 @@ internal abstract class ContentDatabase : RoomDatabase() {
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL(
-                    "CREATE VIRTUAL TABLE IF NOT EXISTS `content_fts` USING FTS4(`tokens` TEXT NOT NULL)"
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS `content_fts` USING FTS4(`title_terms`, `body_terms`, `source_terms`)"
                 )
                 // Existing v1 rows are rebuilt lazily on the first explicit search.
                 database.execSQL("DELETE FROM index_state")
