@@ -138,6 +138,7 @@ Copy-Item (Join-Path $project 'native/android/test/MediaNetworkStatsTest.kt') (J
 Copy-Item (Join-Path $project 'native/android/test/MediaRangeOverlapLedgerTest.kt') (Join-Path $testDir 'MediaRangeOverlapLedgerTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaSavedReuseTest.kt') (Join-Path $testDir 'MediaSavedReuseTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/NativeLocalSearchInputTest.kt') (Join-Path $testDir 'NativeLocalSearchInputTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/NativeTodoSearchTest.kt') (Join-Path $testDir 'NativeTodoSearchTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaSavedCandidateMatchTest.kt') (Join-Path $testDir 'MediaSavedCandidateMatchTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaPendingSaveGuardTest.kt') (Join-Path $testDir 'MediaPendingSaveGuardTest.kt') -Force
 $gradleFile = Join-Path $android 'app/build.gradle.kts'

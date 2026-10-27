@@ -70,7 +70,11 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private val localSearch by lazy { SystemSearchBridge(this) }
+    // A Flutter engine may detach and reattach in the same Activity. Do not
+    // retain a closed MethodChannel worker across engine configurations.
+    private var localSearchBridge: SystemSearchBridge? = null
+    private fun localSearch(): SystemSearchBridge =
+        localSearchBridge ?: SystemSearchBridge(this).also { localSearchBridge = it }
     private var contentBridge: ContentBridge? = null
     private var todoBridge: TodoBridge? = null
     private var todoLaunchTarget: String? = null
@@ -130,7 +134,7 @@ class MainActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(requestCode: Int,
         permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        localSearch.onPermissionsResult(requestCode, permissions, grantResults)
+        localSearchBridge?.onPermissionsResult(requestCode, permissions, grantResults)
         todoBridge?.onNotificationPermissionResult(requestCode)
     }
 
@@ -149,7 +153,7 @@ class MainActivity : FlutterActivity() {
         actionBridge = ActionBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
-                if (localSearch.handle(call, result)) return@setMethodCallHandler
+                if (localSearch().handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
                     "getWorkspaceDestination" ->
                         result.success(workspaceDestinationFor(intent))
@@ -442,7 +446,8 @@ class MainActivity : FlutterActivity() {
 
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
-        localSearch.close()
+        localSearchBridge?.close()
+        localSearchBridge = null
         actionBridge?.close()
         actionBridge = null
         contentBridge?.close()
