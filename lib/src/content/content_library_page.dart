@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../actions/action_context_adapter.dart';
+import '../pages/action_hub_page.dart';
 import '../pages/ai_content_process_page.dart';
 import '../security/ai_credential_adapter.dart';
 import 'content_client.dart';
@@ -341,6 +343,8 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
   String? _error;
   bool _loading = true;
   bool _writing = false;
+  bool _openingAction = false;
+  int _sourceGeneration = 0;
   Future<void> Function()? _retryPending;
 
   @override
@@ -351,16 +355,17 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
 
   Future<void> _load() async {
     if (!mounted) return;
+    final generation = ++_sourceGeneration;
     setState(() { _loading = true; _error = null; });
     try {
       final result = await widget.client.get(widget.itemId);
-      if (!mounted) return;
+      if (!mounted || generation != _sourceGeneration) return;
       setState(() => _entry = result);
     } catch (error) {
-      if (mounted) setState(() =>
+      if (mounted && generation == _sourceGeneration) setState(() =>
           _error = error is PlatformException ? '读取失败（${error.code}）' : '读取详情失败');
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && generation == _sourceGeneration) setState(() => _loading = false);
     }
   }
 
@@ -436,6 +441,55 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
           credentialStore: SecureAiCredentialAdapter(),
         )));
     if (mounted) await _load();
+  }
+
+  /// Re-read the current content before capturing. This does not send a
+  /// command or approve any operation; Action Hub still requires confirmation.
+  Future<void> _actOnContent() async {
+    final entry = _entry;
+    if (entry == null || _loading || _writing || _openingAction ||
+        _retryPending != null) return;
+    final generation = _sourceGeneration;
+    setState(() { _openingAction = true; _error = null; });
+    try {
+      final current = await widget.client.get(entry.itemId);
+      if (!mounted || generation != _sourceGeneration) return;
+      if (current.revision != entry.revision || current.body != entry.body ||
+          current.bodyState != entry.bodyState ||
+          current.bodyCoverage != entry.bodyCoverage ||
+          current.fields['originUrl'] != entry.fields['originUrl']) {
+        setState(() => _error = '内容在打开动作前已发生变化，请重新读取后再选择。');
+        return;
+      }
+      final snapshot = ActionContextAdapter.fromContentDetail(
+        itemId: current.itemId,
+        revision: current.revision,
+        navigationGeneration: generation,
+        body: current.body,
+        bodyState: current.bodyState,
+        bodyCoverage: current.bodyCoverage,
+        originUrl: current.fields['originUrl'] as String?,
+      );
+      if (!ActionContextAdapter.isCurrent(
+        snapshot, sourceId: widget.itemId,
+        navigationGeneration: _sourceGeneration,
+        sourceRevision: current.revision,
+      )) return;
+      if (!mounted) return;
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => ActionHubPage(initialContext: snapshot),
+      ));
+    } on FormatException catch (error) {
+      if (mounted) setState(() =>
+          _error = '无法使用这条内容作为上下文：' + error.message);
+    } on PlatformException catch (error) {
+      if (mounted) setState(() =>
+          _error = '复核内容失败（' + error.code + '），未打开动作');
+    } catch (_) {
+      if (mounted) setState(() => _error = '复核内容失败，未打开动作');
+    } finally {
+      if (mounted) setState(() => _openingAction = false);
+    }
   }
 
   Future<void> _openTrace(String runId) async {
@@ -553,6 +607,16 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
                     ]),
                     const SizedBox(height: 8),
                     Wrap(spacing: 8, runSpacing: 8, children: [
+                      if (entry.body.isNotEmpty ||
+                          entry.fields['originUrl'] is String)
+                        OutlinedButton.icon(
+                          key: const Key('content-context-action'),
+                          onPressed: _loading || _writing || _openingAction ||
+                                  _retryPending != null
+                              ? null : _actOnContent,
+                          icon: const Icon(Icons.touch_app_outlined),
+                          label: const Text('操作这段内容'),
+                        ),
                       if (traceRunId != null)
                         OutlinedButton.icon(
                           key: const Key('content-ai-trace'),
