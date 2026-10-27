@@ -105,7 +105,7 @@ internal class DocumentsWorkspace(private val context: Context) {
         }
         val scope = access(true)
         val old = projection(id)
-        val name = "note-$id.$ext"
+        val name = OpenFileRevisionPolicy.noteFilename(id, format)
         val digest = sha(content)
         val file: Node
         if (old == null) {
@@ -118,23 +118,32 @@ internal class DocumentsWorkspace(private val context: Context) {
                 old.optString("workspaceId") != scope.root.id) {
                 throw DocumentsFailure("MIGRATION_REQUIRED")
             }
-            if (old.optString("format") != format) {
-                throw DocumentsFailure("FORMAT_CHANGE_REQUIRED")
-            }
             file = children(scope.tree, scope.notes.id)
                 .singleOrNull { it.id == old.optString("documentId") }
                 ?: throw DocumentsFailure("FILE_MISSING")
-            if (sha(read(scope.tree, file.id)) != old.optString("hash")) {
-                throw DocumentsFailure("EXTERNAL_EDIT_CONFLICT")
+            // One shared policy for future file-authoritative adapters and the
+            // existing explicit export path. SAF write itself is still best-effort.
+            val verdict = try {
+                OpenFileRevisionPolicy.decide(
+                    existing = true,
+                    destinationOccupied = true,
+                    originalHash = old.optString("hash"),
+                    onDiskHash = sha(read(scope.tree, file.id)),
+                    proposedHash = digest,
+                    previousRevision = old.optLong("revision"),
+                    proposedRevision = revision,
+                    formatChanged = old.optString("format") != format
+                )
+            } catch (_: IllegalArgumentException) {
+                throw DocumentsFailure("FILE_PROJECTION_INVALID")
             }
-            val storedRevision = old.optLong("revision")
-            if (revision < storedRevision) throw DocumentsFailure("STALE_REVISION")
-            if (revision == storedRevision) {
-                if (digest != old.optString("hash")) {
-                    throw DocumentsFailure("REVISION_PAYLOAD_CONFLICT")
+            when (verdict) {
+                OpenFileRevisionPolicy.Verdict.UNCHANGED -> {
+                    prefs.edit().remove("pending:$id").commit()
+                    return receipt(name, digest, revision, true)
                 }
-                prefs.edit().remove("pending:$id").commit()
-                return receipt(name, digest, revision, true)
+                OpenFileRevisionPolicy.Verdict.WRITE_NEW_VERSION -> Unit
+                else -> throw DocumentsFailure(verdict.name)
             }
             if (file.flags and DocumentsContract.Document.FLAG_SUPPORTS_WRITE == 0) {
                 throw DocumentsFailure("READ_ONLY")
