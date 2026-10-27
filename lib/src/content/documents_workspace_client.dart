@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 
-/// SAF is a projection, not another content database.
+/// SAF migration candidates are not authoritative until a verified cutover.
 class DocumentsWorkspaceClient {
   const DocumentsWorkspaceClient({MethodChannel? channel})
       : _channel = channel ?? const MethodChannel('dev.omniflow/documents.v1');
@@ -26,14 +26,24 @@ class DocumentsWorkspaceClient {
   /// Creates a verified immutable .md candidate; does not switch the Room writer.
   Future<Map<String, Object?>> stageNoteMigration({
     required String itemId, required int revision,
-    required String title, required String body,
+    required String title, required String body, String? expectedBodyHash,
   }) => call('stageNoteMigration', {
     'itemId': itemId, 'revision': revision, 'title': title, 'body': body,
+    if (expectedBodyHash != null) 'expectedBodyHash': expectedBodyHash,
   });
 
   /// Rechecks a previously staged file; never promotes it to primary storage.
-  Future<Map<String, Object?>> inspectNoteMigration(String id) =>
-      call('inspectNoteMigration', {'itemId': id});
+  Future<Map<String, Object?>> inspectNoteMigration(String id, {
+      int? currentRevision, String? currentBodyHash}) =>
+      call('inspectNoteMigration', {
+        'itemId': id,
+        if (currentRevision != null) 'currentRevision': currentRevision,
+        if (currentBodyHash != null) 'currentBodyHash': currentBodyHash,
+      });
+
+  /// Filename-only bounded enumeration; no orphan is adopted or deleted.
+  Future<Map<String, Object?>> scanNoteMigrationCandidates(String id) =>
+      call('scanNoteMigrationCandidates', {'itemId': id});
 
   Future<Map<String, Object?>> inspectNote(String id) =>
       call('inspectNote', {'itemId': id});
