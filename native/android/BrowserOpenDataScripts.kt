@@ -155,7 +155,12 @@ internal object BrowserOpenDataScripts {
         val compatibility = BrowserUserScriptRules.compatibilityIssues(entry.source)
         if (BrowserUserScriptRules.validate(entry) != null || compatibility.isNotEmpty())
             return Export(null, null, null, "INCOMPATIBLE_B08_SCRIPT")
-        if (headerIssues(entry.source).isNotEmpty() || secretRisk(entry.source))
+        // B08's manual editor permits plain JS without any header. Its exporter
+        // adds a supported header; only a PRESENT but lossy header is blocked.
+        val originalHasHeader = entry.source.lineSequence().take(20)
+            .any { it.trim() == "// ==UserScript==" }
+        if (secretRisk(entry.source) ||
+            originalHasHeader && headerIssues(entry.source).isNotEmpty())
             return Export(null, null, null, "UNSAFE_OR_LOSSY_SOURCE")
         val source = BrowserUserScriptExport.source(entry)
         if (source.toByteArray(StandardCharsets.UTF_8).size >
