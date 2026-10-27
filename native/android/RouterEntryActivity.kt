@@ -76,6 +76,7 @@ class RouterEntryActivity : Activity() {
     private var shareGeneration = 0
     private var activeShareKey: String? = null
     private var activeShareDigest: String? = null
+    private var sharePreviewDialog: AlertDialog? = null
     private lateinit var floatingPanel: FloatingSearchPanel
     private var searchUi = OmniUiPreferences.peek()
     private var defaultSelectionLoaded = false
@@ -155,6 +156,8 @@ class RouterEntryActivity : Activity() {
     }
 
     override fun onDestroy() {
+        sharePreviewDialog?.dismiss()
+        sharePreviewDialog = null
         shareGeneration++
         localSearchGeneration++
         localSearchTask?.let { localSearchHandler?.removeCallbacks(it) }
@@ -168,6 +171,8 @@ class RouterEntryActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         // A new external delivery must not reuse the old capture's write key.
+        sharePreviewDialog?.dismiss()
+        sharePreviewDialog = null
         shareGeneration++
         activeShareKey = null
         activeShareDigest = null
@@ -255,7 +260,8 @@ class RouterEntryActivity : Activity() {
                 ?.takeIf { it.isNotEmpty() } ?: "外部分享"
         }
         val preview = shared.take(4000) + if (shared.length > 4000) "\n\n……（预览已截断，保存时仍校验完整文字）" else ""
-        AlertDialog.Builder(this)
+        sharePreviewDialog?.dismiss()
+        val dialog = AlertDialog.Builder(this)
             .setTitle("保存到内容库")
             .setMessage(if (isWeb) "标题：$title\n链接：$preview" else "标题：$title\n\n$preview")
             .setNegativeButton("取消", null)
@@ -276,7 +282,12 @@ class RouterEntryActivity : Activity() {
                 }
                 saveSharedContent(payload, key, generation)
             }
-            .show()
+            .create()
+        sharePreviewDialog = dialog
+        dialog.setOnDismissListener {
+            if (sharePreviewDialog === dialog) sharePreviewDialog = null
+        }
+        dialog.show()
     }
 
     private fun saveSharedContent(payload: Map<String, Any?>, key: String, generation: Int) {
