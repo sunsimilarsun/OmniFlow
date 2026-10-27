@@ -204,21 +204,25 @@ class DeterministicContextActions {
       };
       add(DateTime(now.year, now.month, now.day + offset));
     }
-    for (final match in RegExp(
+    final fullMatches = RegExp(
       r'(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?',
-    ).allMatches(text)) {
-      if (_bounded(text, match)) {
-        add(_safeDate(
-          int.parse(match.group(1)!),
-          int.parse(match.group(2)!),
-          int.parse(match.group(3)!),
-        ));
-      }
+    ).allMatches(text).where((m) => _bounded(text, m)).toList();
+    for (final match in fullMatches) {
+      add(_safeDate(
+        int.parse(match.group(1)!),
+        int.parse(match.group(2)!),
+        int.parse(match.group(3)!),
+      ));
     }
     for (final match in RegExp(
       r'(\d{1,2})月(\d{1,2})日?',
     ).allMatches(text)) {
-      if (_bounded(text, match)) {
+      // "2030年10月28日" has both full and short regex matches; do not
+      // reinterpret the short substring using the device's current year.
+      final withinFull = fullMatches.any(
+        (full) => match.start >= full.start && match.end <= full.end,
+      );
+      if (!withinFull && _bounded(text, match)) {
         add(_safeDate(
           now.year,
           int.parse(match.group(1)!),
@@ -245,12 +249,12 @@ class DeterministicContextActions {
       found['$hour:$minute'] = (hour, minute);
     }
 
-    for (final match in RegExp(
-      r'([01]?\d|2[0-3]):([0-5]\d)',
-    ).allMatches(text)) {
-      if (_bounded(text, match)) {
-        add(int.parse(match.group(1)!), int.parse(match.group(2)!));
-      }
+    for (final match in RegExp(r'(\d{1,2}):(\d{2})').allMatches(text)) {
+      if (!_bounded(text, match)) continue;
+      final hour = int.parse(match.group(1)!);
+      final minute = int.parse(match.group(2)!);
+      if (hour > 23 || minute > 59) return null;
+      add(hour, minute);
     }
     for (final match in DeterministicActionParser.timeMatches(text)) {
       try {
@@ -265,15 +269,20 @@ class DeterministicContextActions {
 
   static int? _durationMinutes(String text) {
     final matches = RegExp(
-      r'(?:时长|持续)\s*[:：]?\s*(\d{1,3})\s*(分钟|小时)',
+      r'(?:时长|持续)\s*[:：]?\s*(\d+)\s*(分钟|小时)',
     ).allMatches(text);
     final durations = <int>{};
     for (final match in matches) {
-      final number = int.parse(match.group(1)!);
+      final number = int.tryParse(match.group(1)!);
+      if (number == null) return null;
       final minutes = match.group(2) == '小时' ? number * 60 : number;
       // Clamping would silently change the user's stated duration.
       if (minutes < 1 || minutes > 1440) return null;
       durations.add(minutes);
+    }
+    if (durations.isEmpty && RegExp(r'时长\s*[:：]').hasMatch(text)) {
+      // An explicit but unparseable duration must not become "60 minutes".
+      return null;
     }
     return durations.isEmpty ? 60 : durations.length == 1
         ? durations.single : null;
