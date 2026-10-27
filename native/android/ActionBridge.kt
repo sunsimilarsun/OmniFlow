@@ -206,13 +206,42 @@ internal class ActionBridge(
             Prepared(id, intent = intent)
         }
         "search" -> {
-            exact(a, "sourceId", "query")
+            exact(
+                a,
+                "sourceId", "query", "sourceName", "sourceAlias",
+                "sourceUrlTemplate", "sourceMode", "sourceActionType",
+                "sourcePackageName", "sourceTargetClass"
+            )
             val sourceId = string(a, "sourceId", 120)
             val query = string(a, "query", 2000)
+            val expectedName = string(a, "sourceName", 120)
+            val expectedAlias = (a["sourceAlias"] as? String)
+                ?: throw Invalid("搜索来源别名参数缺失")
+            val expectedTemplate = (a["sourceUrlTemplate"] as? String)
+                ?: throw Invalid("搜索来源 URL 参数缺失")
+            val expectedMode = string(a, "sourceMode", 40)
+            val expectedType = string(a, "sourceActionType", 40)
+            val expectedPackage = (a["sourcePackageName"] as? String)
+                ?: throw Invalid("搜索来源目标包参数缺失")
+            val expectedClass = (a["sourceTargetClass"] as? String)
+                ?: throw Invalid("搜索来源 Activity 参数缺失")
+            if (expectedAlias.length > 120 || expectedTemplate.length > 32_768 ||
+                expectedPackage.length > 180 || expectedClass.length > 300) {
+                throw Invalid("搜索来源配置超出限制")
+            }
             val rules = NativeRouteStore.loadCached(activity.applicationContext)
             val rule = rules.singleOrNull { it.id == sourceId && it.enabled &&
                 it.actionType == "url" }
                 ?: throw Invalid("搜索来源不存在或不可用", "NO_TARGET")
+            if (rule.name != expectedName ||
+                rule.alias != expectedAlias ||
+                rule.urlTemplate != expectedTemplate ||
+                rule.mode != expectedMode ||
+                rule.actionType != expectedType ||
+                (rule.packageName ?: "") != expectedPackage ||
+                (rule.targetClass ?: "") != expectedClass) {
+                throw Invalid("搜索来源配置已变化，请重新预览确认", "STALE_PLAN")
+            }
             // honorAlias=false binds exactly the selected configured rule.
             val route = NativeRouteStore.resolve(query, rule, rules, false)
             if (route.rule.id != sourceId) throw Invalid("搜索来源变化", "NO_TARGET")
