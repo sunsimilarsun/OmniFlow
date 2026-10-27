@@ -90,6 +90,10 @@ class BackupZipPreflight {
         throw const FormatException('S03_ARCHIVE_TOO_LARGE');
       }
       final archive = _parseCentralDirectory(Uint8List.fromList(zip));
+      if (archive.entries.fold<int>(0,
+          (sum, e) => sum + e.uncompressedSize) > maxTotalExpandedBytes) {
+        throw const FormatException('S03_EXPANDED_ARCHIVE_TOO_LARGE');
+      }
       final byPath = {for (final e in archive.entries) e.path: e};
       final root = byPath[BackupFormat.manifestPath];
       if (root == null) {
@@ -263,6 +267,9 @@ class BackupZipPreflight {
       final commentLen = u16(cursor + 32);
       final localOffset = u32(cursor + 42);
       final last = cursor + 46 + nameLen + extraLen + commentLen;
+      if (extraLen != 0 || commentLen != 0) {
+        throw const FormatException('S03_UNSUPPORTED_ZIP_EXTRA');
+      }
       if (last > end || u16(cursor + 34) != 0 ||
           compressed == 0xffffffff || uncompressed == 0xffffffff ||
           localOffset == 0xffffffff) {
@@ -312,6 +319,9 @@ class BackupZipPreflight {
         throw const FormatException('S03_LOCAL_HEADER_CONFLICT');
       }
       final nameLen = u16(at + 26), extraLen = u16(at + 28);
+      if (extraLen != 0) {
+        throw const FormatException('S03_UNSUPPORTED_ZIP_EXTRA');
+      }
       final bodyStart = at + 30 + nameLen + extraLen;
       final bodyEnd = bodyStart + entry.compressedSize;
       if (bodyEnd > dirStart ||
@@ -402,9 +412,10 @@ class BackupZipPreflight {
 
   static bool _forbiddenPath(String path) {
     return RegExp(
-      r'(?i)(?:^|[/_.-])(?:secret|credential|cookie|keystore|'
+      r'(?:^|[/_.-])(?:secret|credential|cookie|keystore|'
       r'sharedpreferences|downloadindex|cache|appwidget|'
       r'media3|token|private|approval|authorization)(?:[/_.-]|$)',
+      caseSensitive: false,
     ).hasMatch(path);
   }
 
@@ -424,15 +435,17 @@ class BackupZipPreflight {
     // Deliberately fail closed for suspected tokens even in freeform text.
     // An owner's domain-level privacy audit is still required in B2.
     if (RegExp(
-      r'(?i)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|'
+      r'(?:api[_-]?key|access[_-]?token|refresh[_-]?token|'
       r'client[_-]?secret|credential[_-]?(?:ref|id)?|'
       r'authorization|cookie|password|appwidget[_-]?id|'
       r'downloadindex)\s*["' + "'" + r'=:]',
+      caseSensitive: false,
     ).hasMatch(value) ||
         RegExp(
-          r'(?i)(?:x-amz-signature|x-amz-credential|x-amz-security-token|'
+          r'(?:x-amz-signature|x-amz-credential|x-amz-security-token|'
           r'x-goog-signature|[?&](?:token|sig|signature|expires|auth|key)=|'
           r'\bbearer\s+[A-Za-z0-9._~+/=-]{8,})',
+          caseSensitive: false,
         ).hasMatch(value)) {
       throw const FormatException('S03_SENSITIVE_PAYLOAD');
     }
