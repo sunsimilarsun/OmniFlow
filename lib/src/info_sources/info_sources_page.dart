@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../security/credential_store.dart';
 import '../services/android_router.dart';
+import 'home_info_snapshot.dart';
 import 'info_api_card_editor_page.dart';
 import 'info_hub_repository.dart';
 import 'info_models.dart';
@@ -53,6 +54,7 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
       ));
       if (!mounted) return;
       setState(() { _data = data; _cache = reconciled; _error = null; });
+      await _publishHomeSnapshot();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _refreshExpired();
       });
@@ -85,6 +87,7 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
           s.id == source.id && s.version == source.version &&
           s.url == source.url)) return;
       setState(() => _cache = {..._cache, source.id: snapshot});
+      await _publishHomeSnapshot();
     } catch (_) {
       if (mounted) _showMessage('刷新失败；显示缓存可能未持久化');
     } finally {
@@ -206,6 +209,7 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
       final current = await _repository.load();
       if (!mounted) return false;
       setState(() => _data = current);
+      await _publishHomeSnapshot();
       return true;
     } catch (_) {
       if (mounted) _showMessage('无法保存信息中心配置，原有数据未修改');
@@ -249,6 +253,21 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
         sources: _sources,
         cards: _cards.where((c) => c.id != card.id).toList(),
       );
+    }
+  }
+
+  Future<void> _publishHomeSnapshot() async {
+    final data = _data;
+    if (data == null) return;
+    try {
+      await AndroidRouter().updateHomeInfoCards(buildHomeInfoCardSnapshots(
+        sources: data.sources,
+        cards: data.cards,
+        snapshots: _cache,
+      ));
+    } catch (_) {
+      // Home is an optional native projection. A failed publish must not
+      // block source/card persistence or refresh in the Info Hub itself.
     }
   }
 
