@@ -85,6 +85,19 @@ class PortableAiDraft {
     return markdown;
   }
 
+  /// Backup/import readers MUST check current source tombstones. A draft
+  /// referring to revoked user content is rejected, not silently revived.
+  static PortableAiDraft restoreFromMarkdown(
+    String markdown, {
+    required Set<String> revokedSourceKeys,
+  }) {
+    final draft = PortableAiDraft.fromMarkdown(markdown);
+    if (draft.referencesRevokedSources(revokedSourceKeys)) {
+      throw const PortableAiDraftSourceRevoked();
+    }
+    return draft;
+  }
+
   factory PortableAiDraft.fromMarkdown(String markdown) {
     if (utf8.encode(markdown).length > 128 * 1024 ||
         !markdown.startsWith(_prefix)) {
