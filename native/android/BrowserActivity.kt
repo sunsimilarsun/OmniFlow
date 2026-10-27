@@ -17,6 +17,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
@@ -82,7 +83,8 @@ class BrowserActivity : Activity() {
         val blockedCount: AtomicInteger = AtomicInteger(),
         val sniffer: MediaSniffer = MediaSniffer(),
         var navigationGeneration: Long = 0L,
-        val userScriptHandlers: MutableList<Any> = mutableListOf()
+        val userScriptHandlers: MutableList<Any> = mutableListOf(),
+        val userScriptResults: MutableMap<String, String> = linkedMapOf()
     )
 
     private val tabs = ArrayList<Tab>()
@@ -593,6 +595,7 @@ class BrowserActivity : Activity() {
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 tab.navigationGeneration++
+                tab.userScriptResults.clear()
                 if (currentTab() === tab) dismissReader()
                 tab.blockedCount.set(0)
                 tab.sniffer.clear()
@@ -1266,6 +1269,7 @@ class BrowserActivity : Activity() {
         val paused = userScripts.disabledHosts()
         for (script in userScripts.entries()) {
             if (!BrowserUserScriptRules.applies(script, loadedUrl, paused)) continue
+            tab.userScriptResults[script.id] = "等待执行"
             val inject = Runnable {
                 if (!stillCurrentDocument()) return@Runnable
                 // Neither a later navigation nor a different tab can consume this
@@ -1280,7 +1284,11 @@ class BrowserActivity : Activity() {
                         val detail = if (value == null || value == "null")
                             "JavaScript 语法错误或执行未返回结果"
                             else value.removePrefix("error:")
+                        tab.userScriptResults[script.id] = "错误：" + detail.take(180)
                         showMessage("用户脚本「" + script.name.take(40) + "」执行失败：" + detail)
+                    } else {
+                        tab.userScriptResults[script.id] =
+                            if (value == "skip") "已跳过" else "已执行"
                     }
                 }
             }
@@ -1475,9 +1483,90 @@ class BrowserActivity : Activity() {
         dialog.show()
     }
 
+    private fun showUserScriptInstallPreview(
+        imported: BrowserUserScriptRules.Imported,
+        sourceLabel: String
+    ) {
+        val candidate = BrowserUserScriptRules.Entry(
+            name = imported.name,
+            version = imported.version,
+            matches = imported.matches,
+            excludes = imported.excludes,
+            runAt = imported.runAt,
+            source = imported.source,
+            enabled = true
+        )
+        val blockers = linkedSetOf<String>()
+        BrowserUserScriptRules.validate(candidate)?.let { blockers.add(it) }
+        blockers.addAll(imported.compatibilityIssues)
+
+        val capability = when {
+            imported.grants.isEmpty() -> "普通页面脚本（未声明 @grant）"
+            imported.grants.all { it.equals("none", ignoreCase = true) } -> "@grant none"
+            else -> imported.grants.joinToString("，")
+        }
+        val summary = buildString {
+            append("来源：").append(sourceLabel).append('\n')
+            append("名称：").append(imported.name).append('\n')
+            if (imported.namespace.isNotBlank()) append("namespace：").append(imported.namespace).append('\n')
+            if (imported.author.isNotBlank()) append("作者：").append(imported.author).append('\n')
+            append("版本：").append(imported.version).append('\n')
+            if (imported.description.isNotBlank()) append("说明：").append(imported.description).append('\n')
+            append("时机：").append(imported.runAt).append('\n')
+            append("frame：").append(if (imported.noframes) "@noframes" else "当前版本仍只执行主页面").append('\n')
+            append("能力：").append(capability).append('\n')
+            append("站点：\n").append(imported.matches.joinToString("\n").ifBlank { "（未声明 @match）" })
+            if (imported.excludes.isNotEmpty()) {
+                append("\n排除：\n").append(imported.excludes.joinToString("\n"))
+            }
+            if (blockers.isNotEmpty()) {
+                append("\n\n不兼容，不能安装：\n- ").append(blockers.joinToString("\n- "))
+            } else {
+                append("\n\n确认后将安装并启用；当前页面如匹配会重新加载后执行。")
+            }
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("确认安装用户脚本")
+            .setMessage(summary.take(4000))
+            .setNegativeButton("取消", null)
+            .setNeutralButton("编辑源码") { _, _ ->
+                showUserScriptEditor(null, imported) { showUserScriptManager() }
+            }
+            .setPositiveButton("安装并启用", null)
+            .create()
+        dialog.setOnShowListener {
+            val install = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            install.isEnabled = blockers.isEmpty()
+            install.setOnClickListener {
+                if (blockers.isNotEmpty()) return@setOnClickListener
+                val failure = userScripts.upsert(candidate)
+                if (failure != null) {
+                    showMessage(failure)
+                    Toast.makeText(this, failure, Toast.LENGTH_LONG).show()
+                } else {
+                    dialog.dismiss()
+                    userScriptsChanged()
+                    showMessage("脚本「" + candidate.name.take(60) + "」已安装并启用")
+                    showUserScriptManager()
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun userScriptFileName(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
+
     private fun importUserScript(uri: Uri?) {
         if (uri == null) { showMessage("未选择脚本文件"); return }
         try {
+            val fileName = userScriptFileName(uri)?.take(160) ?: "本地文件.js"
+            if (!fileName.lowercase(java.util.Locale.ROOT).endsWith(".js"))
+                throw IllegalArgumentException("只接受 .js / .user.js 文件")
             val stream = contentResolver.openInputStream(uri)
                 ?: throw IllegalArgumentException("无法读取文件")
             val bytes = ByteArrayOutputStream()
@@ -1495,9 +1584,8 @@ class BrowserActivity : Activity() {
                 .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
                 .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
             val raw = decoder.decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString()
-            showUserScriptEditor(null, BrowserUserScriptRules.importSource(raw)) {
-                showUserScriptManager()
-            }
+            val imported = BrowserUserScriptRules.importSource(raw)
+            showUserScriptInstallPreview(imported, "本地文件 · " + fileName)
         } catch (error: Exception) {
             showMessage("导入失败：" + (error.message ?: "格式不受支持").take(120))
         }
@@ -1524,8 +1612,10 @@ class BrowserActivity : Activity() {
         menu.menu.add(0, 8, 7,
             if (userScripts.siteEnabled(documentUrl)) "在此网站暂停用户脚本" else "在此网站启用用户脚本")
             .isEnabled = userScriptSite != null
-        menu.menu.add(0, 9, 8, "用户脚本：已启用 " +
-            userScripts.entries().count { it.enabled } + " 个").isEnabled = false
+        val pageScriptCount = userScripts.entries().count {
+            BrowserUserScriptRules.applies(it, documentUrl, userScripts.disabledHosts())
+        }
+        menu.menu.add(0, 9, 8, "本页脚本：匹配 " + pageScriptCount + " 个")
         if (readerPanel != null) {
             menu.menu.add(0, 4, 3, "退出阅读模式")
         }
@@ -1565,10 +1655,44 @@ class BrowserActivity : Activity() {
                     }
                     true
                 }
+                9 -> { showCurrentPageUserScripts(tab, documentUrl); true }
                 else -> false
             }
         }
         menu.show()
+    }
+
+    private fun showCurrentPageUserScripts(tab: Tab, documentUrl: String) {
+        val disabledHosts = userScripts.disabledHosts()
+        val siteEnabled = userScripts.siteEnabled(documentUrl)
+        val rows = userScripts.entries().map { script ->
+            val imported = BrowserUserScriptRules.importSource(script.source)
+            val issues = imported.compatibilityIssues
+            val wouldMatch = BrowserUserScriptRules.applies(
+                script.copy(enabled = true),
+                documentUrl,
+                emptySet()
+            )
+            val state = when {
+                issues.isNotEmpty() -> "不兼容：" + issues.first()
+                !script.enabled -> "已关闭"
+                !siteEnabled -> "被本站开关禁用"
+                !wouldMatch -> "不匹配当前页"
+                else -> tab.userScriptResults[script.id] ?: "匹配；等待页面执行"
+            }
+            script.name.take(80) + " · " + script.runAt + "\n" + state
+        }
+        val message = if (rows.isEmpty()) "当前没有已安装脚本"
+            else rows.joinToString("\n\n")
+        AlertDialog.Builder(this)
+            .setTitle("本页脚本")
+            .setMessage(message.take(5000))
+            .setNegativeButton("关闭", null)
+            .setPositiveButton(if (siteEnabled) "本站暂停" else "本站启用") { _, _ ->
+                val failure = userScripts.setSiteEnabled(documentUrl, !siteEnabled)
+                if (failure != null) showMessage(failure) else userScriptsChanged()
+            }
+            .show()
     }
 
     /**
