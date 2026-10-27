@@ -145,6 +145,29 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
     }
   }
 
+  /// Explicit migration staging; does not switch the source of truth.
+  Future<void> _stage(String itemId) async {
+    if (_busy) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      if (_status['state'] != 'available') {
+        _notice('请先授权可写目录');
+        return;
+      }
+      final note = await widget.client.get(itemId);
+      if (note.kind != 'note') throw const FormatException('Expected note');
+      final result = await widget.documents.stageNoteMigration(
+        itemId: note.itemId, revision: note.revision,
+        title: note.title, body: note.body);
+      _notice('已创建待迁移 Markdown：Notes/' +
+          (result['name'] as String? ?? '') + '；原数据库仍为主存储');
+    } catch (error) {
+      _notice(_message(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _offerCopy(ContentEntry note, String reason) async {
     if (!mounted) return;
     final choice = await showDialog<bool>(
@@ -278,11 +301,18 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
               leading: const Icon(Icons.description_outlined),
               title: Text(note['title'] as String? ?? '未命名'),
               subtitle: const Text('文件导出不修改数据库'),
-              trailing: TextButton(
-                onPressed: !ready || _busy || note['itemId'] is! String
-                    ? null : () => _publish(note['itemId'] as String),
-                child: const Text('保存文件'),
-              ),
+              trailing: Wrap(mainAxisSize: MainAxisSize.min, children: [
+                TextButton(
+                  onPressed: !ready || _busy || note['itemId'] is! String
+                      ? null : () => _stage(note['itemId'] as String),
+                  child: const Text('生成迁移候选'),
+                ),
+                TextButton(
+                  onPressed: !ready || _busy || note['itemId'] is! String
+                      ? null : () => _publish(note['itemId'] as String),
+                  child: const Text('保存文件'),
+                ),
+              ]),
             ),
           if (_hasMore) TextButton(
             onPressed: _busy || _loadingMore ? null : _more,
