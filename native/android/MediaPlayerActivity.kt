@@ -36,6 +36,7 @@ class MediaPlayerActivity : Activity() {
         const val EXTRA_CACHE_ONLY = "omniflow.media.cacheOnly"
         const val EXTRA_MEDIA_ERROR = "omniflow.media.error"
         const val EXTRA_PLAYLIST_TOKEN = "omniflow.media.playlistToken"
+        const val EXTRA_RESUME_SESSION = "omniflow.media.resumeSession"
         const val RESULT_TRY_OTHER = Activity.RESULT_FIRST_USER
         private const val STATE_POSITION = "omniflow.media.position"
         private const val STATE_SPEED = "omniflow.media.speed"
