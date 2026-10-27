@@ -467,6 +467,17 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
     ));
   }
 
+  Future<void> _archiveNote(bool archived) async {
+    final entry = _entry;
+    if (entry == null || entry.kind != 'note' || _writing ||
+        _retryPending != null) return;
+    final key = ContentClient.newIdempotencyKey();
+    await _mutate('setNoteArchived', key, () => widget.client.setNoteArchived(
+      itemId: entry.itemId, expectedRevision: entry.revision,
+      idempotencyKey: key, archived: archived,
+    ));
+  }
+
   String? _traceRunId(ContentEntry entry) {
     for (final tag in entry.tags) {
       if (tag.startsWith('ai-run-') && tag.length > 'ai-run-'.length) {
@@ -740,6 +751,13 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
                         onSelected: _writing || _retryPending != null ? null :
                             (value) => _flag(inboxPending: value),
                       ),
+                      if (entry.kind == 'note')
+                        FilterChip(
+                          label: const Text('归档'),
+                          selected: entry.fields['archivedAt'] != null,
+                          onSelected: _writing || _retryPending != null ? null :
+                              _archiveNote,
+                        ),
                       FilterChip(
                         label: const Text('收藏'),
                         selected: entry.favorite,

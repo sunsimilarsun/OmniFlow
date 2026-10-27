@@ -55,7 +55,7 @@ internal class ContentBridge(
                 "protocolVersion" to VERSION, "schemaVersion" to ContentDatabase.SCHEMA_VERSION,
                 "database" to "room", "persistence" to "sqlite_file",
                 "searchScope" to "full_text",
-                "methods" to listOf("get", "list", "create", "update", "setFlags",
+                "methods" to listOf("get", "list", "create", "update", "setFlags", "setNoteArchived",
                     "delete", "linkSource", "relate", "receipt", "search")
             )))
             return // Does not open the database or create a worker thread.
@@ -115,7 +115,7 @@ internal class ContentBridge(
         const val VERSION = 1
         const val CHANNEL = "dev.omniflow/content.v1"
         private val METHODS = setOf(
-            "get", "list", "create", "update", "setFlags",
+            "get", "list", "create", "update", "setFlags", "setNoteArchived",
             "delete", "linkSource", "relate", "receipt", "search"
         )
     }

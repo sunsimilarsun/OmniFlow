@@ -406,6 +406,52 @@ internal class ContentRepositoryRoomTest {
         assertNull(database.contentDao().item(id))
     }
 
+    @Test fun noteArchiveUsesExistingRoomColumnWithCasReceiptsAndReopen() {
+        val id = requestId(create("归档测试", "key-note-archive-00001"))
+        val archivedArgs = mapOf<String, Any?>(
+            "itemId" to id, "expectedRevision" to 1L, "archived" to true)
+        val archive = repo.execute("setNoteArchived", archivedArgs, "key-note-archive-00002")
+        assertEquals(2L, revision(archive))
+        assertEquals(true, archive["changed"])
+        assertEquals(archive, repo.execute("setNoteArchived",
+            archivedArgs, "key-note-archive-00002")) // durable receipt
+        assertNotNull(repo.execute("get", mapOf("itemId" to id))["archivedAt"])
+        assertEquals(0, (repo.execute("list", mapOf("kind" to "note"))["items"] as List<*>).size)
+        val hidden = repo.execute("list", mapOf("kind" to "note", "archivedOnly" to true))
+        assertEquals(id, ((hidden["items"] as List<*>).single() as Map<*, *>)["itemId"])
+        error("REVISION_CONFLICT") {
+            repo.execute("setNoteArchived", archivedArgs, "key-note-archive-00003")
+        }
+        val meta = repo.execute("get", mapOf("itemId" to id))
+        assertEquals(false, meta["favorite"])
+        assertNull(meta["readAt"])
+        database.close()
+        database = ContentDatabase.open(context, filename)
+        repo = ContentRepository(database)
+        assertNotNull(repo.execute("get", mapOf("itemId" to id))["archivedAt"])
+        val reopened = repo.execute("setNoteArchived", mapOf(
+            "itemId" to id, "expectedRevision" to 2L, "archived" to false
+        ), "key-note-archive-00004")
+        assertEquals(3L, revision(reopened))
+        assertNull(repo.execute("get", mapOf("itemId" to id))["archivedAt"])
+        assertEquals(1, (repo.execute("list", mapOf("kind" to "note"))["items"] as List<*>).size)
+    }
+
+    @Test fun archiveRejectsOtherKindsWithoutTouchingContent() {
+        val other = repo.execute("create", mapOf("content" to mapOf(
+            "kind" to "web", "title" to "链接", "body" to "",
+            "bodyState" to "link_only", "bodyCoverage" to "none",
+            "originUrl" to "https://example.org/article"
+        )), "key-notnote-00001")
+        val id = requestId(other)
+        error("NOT_A_NOTE") {
+            repo.execute("setNoteArchived", mapOf(
+                "itemId" to id, "expectedRevision" to 1L, "archived" to true
+            ), "key-notnote-00002")
+        }
+        assertNull(repo.execute("get", mapOf("itemId" to id))["archivedAt"])
+    }
+
     @Test fun incompatibleUnknownSchemaDoesNotDeleteUserDatabase() {
         database.close()
         context.deleteDatabase(filename)
@@ -418,7 +464,7 @@ internal class ContentRepositoryRoomTest {
         raw.close()
         database = ContentDatabase.open(context, filename)
         try {
-            database.contentDao().page(null, false, false, false, null, null, null, null, 1)
+            database.contentDao().page(null, false, false, false, false, null, null, null, null, 1)
             fail("unknown schema should be rejected")
         } catch (_: Exception) {
             assertTrue(file.exists())

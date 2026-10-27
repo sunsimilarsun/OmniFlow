@@ -317,6 +317,24 @@ internal class ContentRepository(private val database: ContentDatabase) {
         return mapOf("itemId" to id, "revision" to changed.revision, "changed" to true)
     }
 
+    /** Notes-only archive flag, independent of read/favorite/inbox flags. */
+    private fun setNoteArchived(args: Map<String, Any?>): Map<String, Any?> {
+        val id = ContentContract.uuid(string(args, "itemId"))
+        val expected = number(args, "expectedRevision")
+        val archived = optionalBoolean(args, "archived") ?: bad()
+        val old = requireItem(id)
+        if (old.kind != "note") throw ContentRejected("NOT_A_NOTE")
+        requireRevision(old, expected)
+        if ((old.archivedAt != null) == archived)
+            return mapOf("itemId" to id, "revision" to expected, "changed" to false)
+        val changedRevision = next(expected)
+        val clock = maxOf(now(), old.updatedAt)
+        if (dao.changeNoteArchive(id, expected, changedRevision,
+                if (archived) clock else null, clock) != 1)
+            throw ContentRejected("REVISION_CONFLICT")
+        return mapOf("itemId" to id, "revision" to changedRevision, "changed" to true)
+    }
+
     private fun delete(args: Map<String, Any?>): Map<String, Any?> {
         val id = ContentContract.uuid(string(args, "itemId"))
         val expected = number(args, "expectedRevision")
@@ -424,13 +442,15 @@ internal class ContentRepository(private val database: ContentDatabase) {
         val favorite = optionalBoolean(args, "favoriteOnly") ?: false
         val unread = optionalBoolean(args, "unreadOnly") ?: false
         val inboxOnly = optionalBoolean(args, "inboxOnly") ?: false
+        val archivedOnly = optionalBoolean(args, "archivedOnly") ?: false
+        if (archivedOnly && kind != "note") bad()
         val tagName = optionalString(args, "tag")?.let { ContentContract.tag(it).normalized }
         val keyword = optionalString(args, "titleQuery")?.trim()?.takeIf { it.isNotEmpty() }
         if (keyword != null && (keyword.length > 128 || keyword.any { it.isISOControl() })) bad()
         val pattern = keyword?.replace("\\", "\\\\")?.replace("%", "\\%")?.replace("_", "\\_")
             ?.let { "%" + it + "%" }
         val position = decodeCursor(optionalString(args, "cursor"))
-        val rows = dao.page(kind, favorite, unread, inboxOnly, tagName, pattern,
+        val rows = dao.page(kind, favorite, unread, inboxOnly, archivedOnly, tagName, pattern,
             position?.first, position?.second, limit + 1)
         val data = rows.take(limit)
         val hasMore = rows.size > limit
@@ -655,6 +675,11 @@ internal class ContentRepository(private val database: ContentDatabase) {
         try {
             when (method) {
                 "create", "update", "linkSource" -> indexItem(itemId)
+                "setNoteArchived" -> {
+                    val row = dao.item(itemId) ?: return
+                    if (row.archivedAt == null) indexItem(itemId)
+                    else dao.deleteFts(row.localId)
+                }
                 "delete" -> {
                     val row = dao.item(itemId) ?: return
                     dao.deleteFts(row.localId)
@@ -686,6 +711,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
             "create" -> write(method, args, key) { create(args) }
             "update" -> write(method, args, key) { update(args) }
             "setFlags" -> write(method, args, key) { flags(args) }
+            "setNoteArchived" -> write(method, args, key) { setNoteArchived(args) }
             "delete" -> write(method, args, key) { delete(args) }
             "linkSource" -> write(method, args, key) { linkSource(args) }
             "relate" -> write(method, args, key) { relate(args) }
@@ -698,7 +724,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
 
     companion object {
         fun isWrite(method: String): Boolean =
-            method in setOf("create", "update", "setFlags", "delete", "linkSource", "relate")
+            method in setOf("create", "update", "setFlags", "setNoteArchived", "delete", "linkSource", "relate")
     }
 }
 

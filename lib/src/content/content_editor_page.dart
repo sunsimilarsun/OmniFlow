@@ -74,6 +74,54 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
       widget.source == null;
   bool get _locked => _saving || _uncertain;
 
+  Future<void> _changeFormat(String next) async {
+    if (_locked || !_isNote || next == _bodyFormat) return;
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('更改备忘录格式？'),
+        content: Text(next == 'markdown'
+            ? '将把现有正文按 Markdown 解析。原始文本会逐字保留，不会自动改写。'
+            : '将按纯文本显示正文，所有 Markdown 标记会保留为普通字符。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('确认更改'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || agreed != true) return;
+    setState(() {
+      _bodyFormat = next;
+      _showMarkdownPreview = false;
+    });
+  }
+
+  void _insertMarkdown(String prefix, String suffix, String placeholder) {
+    if (_locked || !_isNote || _bodyFormat != 'markdown') return;
+    final text = _body.text;
+    final selection = _body.selection;
+    final selected = selection.isValid && selection.start >= 0 &&
+        selection.end >= selection.start && selection.end <= text.length;
+    final start = selected ? selection.start : text.length;
+    final end = selected ? selection.end : text.length;
+    final source = start == end ? placeholder : text.substring(start, end);
+    final replacement = '${prefix}${source}${suffix}';
+    _body.value = TextEditingValue(
+      text: text.replaceRange(start, end, replacement),
+      selection: TextSelection(
+        baseOffset: start + prefix.length,
+        extentOffset: start + prefix.length + source.length,
+      ),
+    );
+    setState(() {});
+  }
+
   Map<String, Object?> _draft() {
     final note = _isNote;
     final tags = _tags.text.split(RegExp(r'[,，\n]'))
@@ -238,10 +286,8 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
                 ButtonSegment(value: 'markdown', label: Text('Markdown')),
               ],
               selected: {_bodyFormat},
-              onSelectionChanged: _locked ? null : (values) => setState(() {
-                _bodyFormat = values.first;
-                _showMarkdownPreview = false;
-              }),
+              onSelectionChanged: _locked ? null :
+                  (values) => _changeFormat(values.first),
             ),
             const SizedBox(height: 10),
             TextField(
@@ -258,6 +304,46 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
             ),
             if (_bodyFormat == 'markdown') ...[
               const SizedBox(height: 9),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  ActionChip(
+                    avatar: const Icon(Icons.title, size: 18),
+                    label: const Text('标题'),
+                    onPressed: _locked ? null : () =>
+                        _insertMarkdown('# ', '', '标题'),
+                  ),
+                  const SizedBox(width: 6),
+                  ActionChip(
+                    avatar: const Icon(Icons.format_bold, size: 18),
+                    label: const Text('加粗'),
+                    onPressed: _locked ? null : () =>
+                        _insertMarkdown('**', '**', '文本'),
+                  ),
+                  const SizedBox(width: 6),
+                  ActionChip(
+                    avatar: const Icon(Icons.format_list_bulleted, size: 18),
+                    label: const Text('列表'),
+                    onPressed: _locked ? null : () =>
+                        _insertMarkdown('- ', '', '列表项'),
+                  ),
+                  const SizedBox(width: 6),
+                  ActionChip(
+                    avatar: const Icon(Icons.format_quote, size: 18),
+                    label: const Text('引用'),
+                    onPressed: _locked ? null : () =>
+                        _insertMarkdown('> ', '', '引用文本'),
+                  ),
+                  const SizedBox(width: 6),
+                  ActionChip(
+                    avatar: const Icon(Icons.code, size: 18),
+                    label: const Text('代码块'),
+                    onPressed: _locked ? null : () =>
+                        _insertMarkdown('```\n', '\n```', '代码'),
+                  ),
+                ]),
+              ),
+              const SizedBox(height: 6),
               TextButton.icon(
                 onPressed: () => setState(() {
                   _showMarkdownPreview = !_showMarkdownPreview;
