@@ -23,6 +23,14 @@ class DocumentsWorkspaceClient {
     'itemId': itemId, 'revision': revision, 'format': format, 'body': body,
   });
 
+  /// Creates a verified immutable .md candidate; does not switch the Room writer.
+  Future<Map<String, Object?>> stageNoteMigration({
+    required String itemId, required int revision,
+    required String title, required String body,
+  }) => call('stageNoteMigration', {
+    'itemId': itemId, 'revision': revision, 'title': title, 'body': body,
+  });
+
   Future<Map<String, Object?>> inspectNote(String id) =>
       call('inspectNote', {'itemId': id});
 
