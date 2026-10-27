@@ -356,6 +356,35 @@ internal class ContentRepositoryRoomTest {
         assertEquals(2, anchor["end"])
     }
 
+    @Test fun indexedSearchRespectsIndependentMemoScopeAndNoBodyCandidateProjection() {
+        val note = create("本机搜索的备忘标题", "key-r3-memo-00001",
+            listOf("拼音标题", "复习任务"))
+        val memoId = requestId(note)
+        val web = repo.execute("create", mapOf("content" to mapOf(
+            "kind" to "web", "title" to "本机搜索网页",
+            "body" to "", "bodyState" to "link_only",
+            "bodyCoverage" to "none", "originUrl" to "https://example.com/r3"
+        )), "key-r3-web-00001")
+        val webId = requestId(web)
+
+        val noteOnly = repo.execute("search", mapOf(
+            "query" to "本机搜索", "kind" to "note"))
+        assertEquals(setOf(memoId), (noteOnly["items"] as List<*>)
+            .map { (it as Map<*, *>)["itemId"] }.toSet())
+        val contentOnly = repo.execute("search", mapOf(
+            "query" to "本机搜索", "excludeKind" to "note"))
+        assertEquals(setOf(webId), (contentOnly["items"] as List<*>)
+            .map { (it as Map<*, *>)["itemId"] }.toSet())
+        error("INVALID_INPUT") { repo.execute("search", mapOf(
+            "query" to "本机搜索", "kind" to "note", "excludeKind" to "note")) }
+        val projection = database.contentDao().memoTitleTagCandidates(120)
+        val found = projection.single { it.itemId == memoId }
+        assertEquals("本机搜索的备忘标题", found.title)
+        assertTrue(found.tags.contains("拼音标题"))
+        assertEquals(3, MemoTitleTagCandidate::class.java.declaredFields
+            .count { it.name in setOf("itemId", "title", "tags") })
+    }
+
     @Test fun rollbackAndForeignKeysAreRealSQLiteTransactions() {
         val id = UUID.randomUUID().toString()
         val time = System.currentTimeMillis()
