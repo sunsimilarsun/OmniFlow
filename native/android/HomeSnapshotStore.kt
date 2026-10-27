@@ -130,7 +130,8 @@ internal object HomeSnapshotStore {
                     "secondary" to item.optString("secondary", ""),
                     "status" to item.optString("status", ""),
                     "updatedAt" to item.optLong("updatedAt", -1L),
-                    "refreshMinutes" to item.optInt("refreshMinutes", 0),
+                    "refreshMinutes" to if (item.has("refreshMinutes"))
+                        item.opt("refreshMinutes") else 0,
                 )
             }
             HomeInfoSnapshotPolicy.fromWire(wire)
