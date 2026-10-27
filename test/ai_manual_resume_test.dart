@@ -149,6 +149,7 @@ void main() {
     expect(tester.widget<TextField>(
       find.byKey(const Key('ai-trace-range-end'))).controller?.text, '6');
 
+    await tester.ensureVisible(find.byKey(const Key('ai-resume-previous-output')));
     await tester.tap(find.byKey(const Key('ai-resume-previous-output')));
     await tester.pumpAndSettle();
     expect(find.text('旧生成中断前的部分结果'), findsOneWidget);
