@@ -51,7 +51,7 @@ class MainActivity : FlutterActivity() {
         flutterEngine?.let { engine ->
             MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
                 .invokeMethod(
-                    when (newIntent.getStringExtra(EXTRA_DESTINATION)) {
+                    when (workspaceDestinationFor(newIntent)) {
                         "info_hub" -> "openInfoHubFromNative"
                         "action_hub" -> "openActionHubFromNative"
                         "search_config" -> "openSearchConfigFromNative"
@@ -113,12 +113,14 @@ class MainActivity : FlutterActivity() {
         // Explicit Flutter workspace only: ContentDatabase is not opened here.
         contentBridge?.close()
         contentBridge = ContentBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        actionBridge?.close()
+        actionBridge = ActionBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 if (localSearch.handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
                     "getWorkspaceDestination" ->
-                        result.success(intent?.getStringExtra(EXTRA_DESTINATION))
+                        result.success(workspaceDestinationFor(intent))
                     "getWorkspaceLaunch" -> result.success(workspaceLaunches.peek()?.toWire())
                     "ackWorkspaceLaunch" -> {
                         val requestId = (call.arguments as? Map<*, *>)?.get("requestId") as? String
@@ -317,6 +319,8 @@ class MainActivity : FlutterActivity() {
 
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        actionBridge?.close()
+        actionBridge = null
         contentBridge?.close()
         contentBridge = null
         super.cleanUpFlutterEngine(flutterEngine)
