@@ -380,8 +380,11 @@ class OmniHomeActivity : Activity() {
                         addView(u.text(detail.ifBlank { "暂无展示数据" }, 12f, true).apply {
                             maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
                         })
+                        // Evaluate expiry from the local timestamp even if
+                        // the information workspace has not been reopened.
                         val freshness = when {
-                            info.status == "stale" && info.updatedAt > 0L ->
+                            info.isStaleAt(System.currentTimeMillis()) &&
+                                info.updatedAt > 0L ->
                                 "已过期 · 上次成功 " + android.text.format.DateFormat.format("MM-dd HH:mm", info.updatedAt)
                             info.status == "ready" && info.updatedAt > 0L ->
                                 "本地快照 · " + android.text.format.DateFormat.format("MM-dd HH:mm", info.updatedAt)
