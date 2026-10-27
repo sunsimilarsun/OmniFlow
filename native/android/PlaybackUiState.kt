@@ -73,6 +73,10 @@ internal data class PlayerUiSnapshot(
     val speed: Float = 1f, val message: String = "准备播放…", val error: String = "",
     val cacheLabel: String = "", val videoWidth: Int = 0, val videoHeight: Int = 0,
     val mediaTitle: String = "",
+    val queuePosition: Int = -1, val queueCount: Int = 0,
+    val canPrevious: Boolean = false, val canNext: Boolean = false,
+    val repeatMode: AudioRepeatMode = AudioRepeatMode.ORDER,
+    val sleepDeadlineElapsed: Long = 0L, val stopAtEnd: Boolean = false,
 )
 
 /** Queue decisions contain only resource IDs. They never infer cache equivalence or download identity. */
