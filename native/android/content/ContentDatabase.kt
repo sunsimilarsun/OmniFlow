@@ -22,7 +22,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ContentCommandReceiptEntity::class,
         ContentFtsEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 internal abstract class ContentDatabase : RoomDatabase() {
@@ -30,7 +30,7 @@ internal abstract class ContentDatabase : RoomDatabase() {
 
     companion object {
         const val NAME = "omniflow_content_v1.db"
-        const val SCHEMA_VERSION = 2
+        const val SCHEMA_VERSION = 3
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(database: SupportSQLiteDatabase) {
@@ -39,6 +39,14 @@ internal abstract class ContentDatabase : RoomDatabase() {
                 )
                 // Existing v1 rows are rebuilt lazily on the first explicit search.
                 database.execSQL("DELETE FROM index_state")
+            }
+        }
+        // Legacy saved records remain organized; new v3 captures enter inbox.
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "ALTER TABLE `content_item` ADD COLUMN `inbox_pending` INTEGER NOT NULL DEFAULT 0"
+                )
             }
         }
         @Volatile private var singleton: ContentDatabase? = null
@@ -52,7 +60,7 @@ internal abstract class ContentDatabase : RoomDatabase() {
         fun open(context: Context, name: String): ContentDatabase =
             Room.databaseBuilder(context.applicationContext, ContentDatabase::class.java, name)
                 .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

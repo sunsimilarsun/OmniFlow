@@ -33,7 +33,8 @@ internal data class ValidatedContent(
 internal data class ContentRecord(
     val itemId: String, val revision: Long, val createdAt: Long, val updatedAt: Long,
     val content: ValidatedContent, val readAt: Long? = null,
-    val favorite: Boolean = false, val archivedAt: Long? = null, val deletedAt: Long? = null
+    val favorite: Boolean = false, val inboxPending: Boolean = false,
+    val archivedAt: Long? = null, val deletedAt: Long? = null
 )
 
 internal object ContentContract {
@@ -166,12 +167,15 @@ internal object ContentContract {
     }
 
     fun setFlags(current: ContentRecord, expectedRevision: Long, now: Long,
-                 read: Boolean? = null, favorite: Boolean? = null): ContentRecord {
+                 read: Boolean? = null, favorite: Boolean? = null,
+                 inboxPending: Boolean? = null): ContentRecord {
         checkEdit(current, expectedRevision, now)
         val clock = maxOf(now, current.updatedAt)
         val readAt = when (read) { true -> current.readAt ?: clock; false -> null; null -> current.readAt }
         val star = favorite ?: current.favorite
-        if (readAt == current.readAt && star == current.favorite) return current
-        return current.copy(revision = nextRevision(current), updatedAt = clock, readAt = readAt, favorite = star)
+        val pending = inboxPending ?: current.inboxPending
+        if (readAt == current.readAt && star == current.favorite && pending == current.inboxPending) return current
+        return current.copy(revision = nextRevision(current), updatedAt = clock,
+            readAt = readAt, favorite = star, inboxPending = pending)
     }
 }

@@ -92,6 +92,7 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
           tag: _filter == 'tag' ? _appliedTag : null,
           favoriteOnly: _filter == 'favorite',
           unreadOnly: _filter == 'unread',
+          inboxOnly: _filter == 'inbox',
         );
         if (!mounted || generation != _generation) return;
         if (page.hasMore && (page.nextCursor == null || page.nextCursor == _cursor)) {
@@ -120,6 +121,7 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
           tag: _filter == 'tag' ? _appliedTag : null,
           favoriteOnly: _filter == 'favorite',
           unreadOnly: _filter == 'unread',
+          inboxOnly: _filter == 'inbox',
         );
         if (!mounted || generation != _generation) return;
         if (page.hasMore && (page.nextCursor == null || page.nextCursor == _cursor)) {
@@ -167,7 +169,8 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
   @override
   Widget build(BuildContext context) {
     final filters = <(String, String)>[
-      ('all', '全部'), ('unread', '稍后阅读'), ('favorite', '收藏'),
+      ('all', '全部'), ('inbox', '待整理'),
+      ('unread', '稍后阅读'), ('favorite', '收藏'),
       ('note', '笔记'), ('tag', '标签'),
     ];
     return Scaffold(
@@ -307,7 +310,10 @@ class _ContentLibraryPageState extends State<ContentLibraryPage> {
                           : [
                               (item['sourceLabel'] as String? ?? '').trim(),
                               item['bodyState'] == 'link_only' ? '仅链接' :
-                                  item['bodyCoverage'] == 'excerpt' ? '已保存摘录' : '已保存正文',
+                                  item['bodyState'] == 'unavailable' ? '正文提取失败' :
+                                  item['bodyCoverage'] == 'excerpt' ? '已保存摘录' :
+                                  item['bodyCoverage'] == 'full' ? '已保存正文' : '正文状态未知',
+                              if (item['inboxPending'] == true) '待整理',
                               if (unread) '未读',
                             ].where((part) => part.isNotEmpty).join(' · '),
                       maxLines: 3, overflow: TextOverflow.ellipsis,
@@ -406,13 +412,14 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
     }
   }
 
-  Future<void> _flag({bool? read, bool? favorite}) async {
+  Future<void> _flag({bool? read, bool? favorite, bool? inboxPending}) async {
     final entry = _entry;
     if (entry == null || _writing || _retryPending != null) return;
     final key = ContentClient.newIdempotencyKey();
     await _mutate('setFlags', key, () => widget.client.setFlags(
       itemId: entry.itemId, expectedRevision: entry.revision,
       idempotencyKey: key, read: read, favorite: favorite,
+      inboxPending: inboxPending,
     ));
   }
 
@@ -570,7 +577,14 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
                         ),
                     ]),
                     const SizedBox(height: 8),
-                    Row(children: [
+                    Wrap(spacing: 12, runSpacing: 8, children: [
+                      FilterChip(
+                        key: const Key('content-inbox-flag'),
+                        label: const Text('待整理'),
+                        selected: entry.inboxPending,
+                        onSelected: _writing || _retryPending != null ? null :
+                            (value) => _flag(inboxPending: value),
+                      ),
                       FilterChip(
                         label: const Text('收藏'),
                         selected: entry.favorite,
@@ -619,6 +633,8 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
                     ],
                     if (entry.bodyState == 'link_only')
                       const Text('仅保存了链接，没有离线正文。')
+                    else if (entry.bodyState == 'unavailable')
+                      const Text('正文提取失败，没有保存离线正文。')
                     else
                       SelectableText(entry.body),
                   ],

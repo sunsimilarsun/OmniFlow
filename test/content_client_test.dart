@@ -82,6 +82,37 @@ void main() {
     expect(page.nextCursor, '20');
   });
 
+  test('inbox filtering and organizing use the existing bridge, not read/favorite', () async {
+    final seen = <String, Map<String, Object?>>{};
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = Map<String, Object?>.from(call.arguments as Map);
+      seen[call.method] = args;
+      if (call.method == 'list') {
+        return echo(call, {'items': [], 'hasMore': false,
+          'nextCursor': null, 'snapshotStable': false});
+      }
+      if (call.method == 'search') {
+        return echo(call, {'items': [], 'hasMore': false,
+          'nextCursor': null, 'snapshotStable': false,
+          'partial': false, 'indexStatus': 'ready'});
+      }
+      if (call.method == 'setFlags') {
+        return echo(call, {'itemId': 'item', 'revision': 2, 'changed': true});
+      }
+      fail('Unexpected method ${call.method}');
+    });
+    final client = ContentClient(channel: channel);
+    await client.list(inboxOnly: true);
+    await client.search(query: '正文', inboxOnly: true);
+    await client.setFlags(itemId: 'item', expectedRevision: 1,
+      idempotencyKey: 'key-inbox-123456', inboxPending: false);
+    expect(seen['list']?['inboxOnly'], true);
+    expect(seen['search']?['inboxOnly'], true);
+    expect(seen['setFlags']?['inboxPending'], false);
+    expect(seen['setFlags']?.containsKey('read'), false);
+    expect(seen['setFlags']?.containsKey('favorite'), false);
+  });
+
   test('stale request ID is rejected', () async {
     messenger.setMockMethodCallHandler(channel, (call) async => {
       'protocolVersion': 1, 'requestId': 'old-reply', 'data': {'found': false},

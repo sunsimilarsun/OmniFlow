@@ -41,20 +41,22 @@ class ContentClient {
       ContentEntry.fromWire(await _call('get', {'itemId': itemId}));
 
   Future<ContentPage> list({int limit = 30, String? cursor, String? kind, String? tag,
-      bool favoriteOnly = false, bool unreadOnly = false, String? titleQuery}) async =>
+      bool favoriteOnly = false, bool unreadOnly = false, bool inboxOnly = false, String? titleQuery}) async =>
       ContentPage.fromWire(await _call('list', {
         'limit': limit, if (cursor != null) 'cursor': cursor,
         if (kind != null) 'kind': kind, if (tag != null) 'tag': tag,
         'favoriteOnly': favoriteOnly, 'unreadOnly': unreadOnly,
+        'inboxOnly': inboxOnly,
         if (titleQuery != null) 'titleQuery': titleQuery,
       }));
 
   Future<ContentSearchPage> search({required String query, int limit = 30, String? cursor,
-      String? kind, String? tag, bool favoriteOnly = false, bool unreadOnly = false}) async =>
+      String? kind, String? tag, bool favoriteOnly = false, bool unreadOnly = false, bool inboxOnly = false}) async =>
       ContentSearchPage.fromWire(await _call('search', {
         'query': query, 'limit': limit, if (cursor != null) 'cursor': cursor,
         if (kind != null) 'kind': kind, if (tag != null) 'tag': tag,
         'favoriteOnly': favoriteOnly, 'unreadOnly': unreadOnly,
+        'inboxOnly': inboxOnly,
       }));
 
   Future<ContentMutation> create({required Map<String, Object?> content,
@@ -72,10 +74,12 @@ class ContentClient {
       }, idempotencyKey: idempotencyKey));
 
   Future<ContentMutation> setFlags({required String itemId, required int expectedRevision,
-      required String idempotencyKey, bool? read, bool? favorite}) async =>
+      required String idempotencyKey, bool? read, bool? favorite,
+      bool? inboxPending}) async =>
       ContentMutation.fromWire(await _call('setFlags', {
         'itemId': itemId, 'expectedRevision': expectedRevision,
         if (read != null) 'read': read, if (favorite != null) 'favorite': favorite,
+        if (inboxPending != null) 'inboxPending': inboxPending,
       }, idempotencyKey: idempotencyKey));
 
   Future<ContentMutation> delete({required String itemId, required int expectedRevision,
@@ -137,6 +141,7 @@ class ContentEntry {
   final Map<String, Object?> fields;
   String get kind => fields['kind'] as String;
   bool get favorite => fields['favorite'] == true;
+  bool get inboxPending => fields['inboxPending'] == true;
   factory ContentEntry.fromWire(Map<String, Object?> w) {
     final tags = w['tags'];
     if (w['itemId'] is! String || w['revision'] is! int || w['title'] is! String ||
