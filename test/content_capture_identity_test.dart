@@ -18,7 +18,7 @@ void main() {
     expect(() => rssSourceKey('', 'https://n.example/1'), throwsFormatException);
     expect(() => rssSourceKey('https://f.example/feed\n', 'https://n.example/1'),
         throwsFormatException);
-    expect(() => rssSourceKey('https://f.example/feed', 'x' * 17000),
+    expect(() => rssSourceKey('https://f.example/feed', List.filled(17000, 'x').join()),
         throwsFormatException);
   });
 }
