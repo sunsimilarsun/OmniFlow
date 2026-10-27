@@ -73,6 +73,14 @@ class DocumentsWorkspaceClient {
   Future<Map<String, Object?>> inspectCandidateCommit(String id) =>
       call('inspectCandidateCommit', {'itemId': id});
 
+  /// Bounded file-only listing of verified candidate heads. Does not query B05
+  /// or activate Markdown as the Notes source of truth.
+  Future<Map<String, Object?>> listPortableNoteCatalog({
+    String? cursor, int limit = 10,
+  }) => call('listPortableNoteCatalog', {
+    'limit': limit, if (cursor != null) 'cursor': cursor,
+  });
+
   /// Completes an interrupted mapping without writing file or Room contents.
   /// The native side requires an exact current B05 revision and body hash.
   Future<Map<String, Object?>> recoverStagedNoteMigration(String id, {
