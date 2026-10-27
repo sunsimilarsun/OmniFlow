@@ -54,6 +54,7 @@ class MediaBackgroundSessionTests(unittest.TestCase):
             "MediaSession.ConnectionResult.reject()",
             "ACTION_SELECT",
             "ACTION_ATTACH_PLAYLIST",
+            "ACTION_STOP_SESSION",
         ):
             self.assertIn(token, service)
         self.assertNotIn("SimpleCache(", service)
@@ -92,6 +93,24 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         ):
             self.assertIn(token, block)
         self.assertNotIn("MediaOfflineDownloads.enqueue(", block)
+
+    def test_explicit_stop_clears_session_without_touching_downloads(self):
+        owner = native("PlaybackSessionOwner")
+        service = native("MediaPlaybackService")
+        activity = native("MediaPlayerActivity")
+        self.assertIn("fun stopSelection()", owner)
+        self.assertIn("player.clearMediaItems()", owner)
+        self.assertIn("ACTION_STOP_SESSION", service)
+        self.assertIn("owner.stopSelection()", service)
+        self.assertIn('"停止播放会话" to {owner.stopSession(); finish()}', activity)
+        stop = service[service.index("private fun stopPlaybackSession"):]
+        stop = stop[:stop.index("private fun configureSleep")]
+        for forbidden in (
+            "MediaOfflineDownloads.pause(",
+            "MediaOfflineDownloads.remove(",
+            "MediaOfflineDownloads.enqueue(",
+        ):
+            self.assertNotIn(forbidden, stop)
 
     def test_activity_leaves_audio_to_service_but_pauses_background_video(self):
         activity = native("MediaPlayerActivity")
