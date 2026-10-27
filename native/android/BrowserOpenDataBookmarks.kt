@@ -48,7 +48,7 @@ internal object BrowserOpenDataBookmarks {
         val sourceSha256: String,
         val fatalError: String? = null
     ) {
-        val canApply: Boolean get() = fatalError == null && issues.isEmpty()
+        val canApply: Boolean get() = fatalError == null && issues.isEmpty() && ready.isNotEmpty()
     }
 
     fun sha256(text: String): String = MessageDigest.getInstance("SHA-256")
