@@ -20,6 +20,16 @@ void main() {
         'inspectNote' => {
           'name': 'note-test.md', 'text': 'external edit', 'externallyChanged': true,
         },
+        'stageNoteMigration' => {
+          'state': 'candidate_only', 'schema': 'note.v2',
+          'name': 'note-id-migration-r4-hash.md',
+        },
+        'inspectNoteMigration' => {
+          'state': 'pending_verified', 'sourceState': 'current',
+        },
+        'scanNoteMigrationCandidates' => {
+          'state': 'scanned', 'untrackedCount': 1,
+        },
         _ => throw PlatformException(code: 'NO_SUCH_METHOD'),
       };
     });
@@ -51,6 +61,41 @@ void main() {
     final value = await client.inspectNote('00000000-0000-0000-0000-000000000001');
     expect(value['externallyChanged'], isTrue);
     expect(calls.map((c) => c.method), ['inspectNote']);
+  });
+
+  test('v2 candidate sends B05 metadata and body checksum without Room writes', () async {
+    const client = DocumentsWorkspaceClient();
+    final metadata = <String, Object?>{
+      'kind': 'note', 'bodyFormat': 'markdown', 'createdAt': 1,
+      'updatedAt': 2, 'favorite': false, 'inboxPending': true,
+      'tags': <String>['教学'], 'sources': const [], 'relations': const [],
+    };
+    final result = await client.stageNoteMigration(
+      itemId: '00000000-0000-0000-0000-000000000001',
+      revision: 4, title: '教学计划', body: '# 内容',
+      expectedBodyHash: 'a' * 64, metadata: metadata,
+    );
+    expect(result['state'], 'candidate_only');
+    expect(calls.map((x) => x.method), ['stageNoteMigration']);
+    final args = Map<String, Object?>.from(calls.single.arguments as Map);
+    expect(args['revision'], 4);
+    expect(args['expectedBodyHash'], 'a' * 64);
+    expect((args['metadata'] as Map)['tags'], ['教学']);
+  });
+
+  test('recovery inspection is read-only and passes live source revision', () async {
+    const client = DocumentsWorkspaceClient();
+    final id = '00000000-0000-0000-0000-000000000001';
+    final inspected = await client.inspectNoteMigration(id,
+      currentRevision: 4, currentBodyHash: 'a' * 64);
+    final scanned = await client.scanNoteMigrationCandidates(id);
+    expect(inspected['state'], 'pending_verified');
+    expect(scanned['untrackedCount'], 1);
+    expect(calls.map((x) => x.method),
+        ['inspectNoteMigration', 'scanNoteMigrationCandidates']);
+    final args = Map<String, Object?>.from(calls.first.arguments as Map);
+    expect(args['currentRevision'], 4);
+    expect(args['currentBodyHash'], 'a' * 64);
   });
 
   test('native SAF failures propagate rather than becoming success', () async {
