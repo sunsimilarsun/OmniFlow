@@ -119,6 +119,38 @@ void main() {
     expect(cleaned.encode(), isNot(contains('possibly copied secret')));
   });
 
+  test('backup restore requires applying durable source revocations', () {
+    final archive = PortableAiArchive(conversations: [
+      PortableAiConversation(
+        id: 'source-chat', title: 'sensitive', updatedAt: now,
+        messages: const [
+          PortableAiMessage(
+            id: 'm', role: AiRole.user, state: AiMessageState.complete,
+            text: 'private body', sources: [
+              PortableAiSourceRef(module: 'b05', nativeId: 'revoked'),
+            ],
+          ),
+        ],
+      ),
+    ]);
+    final restored = PortableAiArchive.decodeForRestore(
+      archive.encode(), revokedSourceKeys: {'b05:revoked'},
+    );
+    expect(restored.conversations, isEmpty);
+    expect(restored.encode(), isNot(contains('private body')));
+
+    final draft = PortableAiDraft(
+      requestId: 'revoked-draft', sourceScreen: 'router',
+      createdAt: now, rawInput: 'private excerpt',
+      sourceRefs: const [
+        PortableAiSourceRef(module: 'b05', nativeId: 'revoked'),
+      ],
+    );
+    expect(() => PortableAiDraft.restoreFromMarkdown(
+      draft.toMarkdown(), revokedSourceKeys: {'b05:revoked'},
+    ), throwsA(isA<PortableAiDraftSourceRevoked>()));
+  });
+
   test('legacy selected snapshots block cutover instead of silently losing excerpts', () {
     final legacy = AiChatData(
       activeConversationId: 'with-ref',
