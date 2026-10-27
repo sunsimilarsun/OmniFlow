@@ -214,6 +214,7 @@ class _ActionHubPageState extends State<ActionHubPage> {
     try {
       final draft = await _planner.generate(instruction);
       if (!mounted || generation != _requestGeneration) return;
+      setState(() => _aiRunning = false);
       _applyDraft(draft);
     } on ActionInputException catch (error) {
       if (mounted && generation == _requestGeneration) {
