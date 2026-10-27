@@ -68,6 +68,7 @@ class AiTraceRun {
     required this.status,
     this.output = '',
     this.artifactItemId,
+    this.artifactWriteKey,
     this.artifactIncomplete = false,
   });
 
@@ -88,6 +89,8 @@ class AiTraceRun {
   final AiTraceRunStatus status;
   final String output;
   final String? artifactItemId;
+  /// Nonsecret B05 idempotency key persisted BEFORE a write can be dispatched.
+  final String? artifactWriteKey;
   final bool artifactIncomplete;
 
   bool isStaleForBodyHash(String? currentBodyHash) =>
@@ -97,6 +100,7 @@ class AiTraceRun {
     AiTraceRunStatus? status,
     String? output,
     String? artifactItemId,
+    String? artifactWriteKey,
     bool? artifactIncomplete,
   }) => AiTraceRun(
     runId: runId,
@@ -116,6 +120,7 @@ class AiTraceRun {
     status: status ?? this.status,
     output: output ?? this.output,
     artifactItemId: artifactItemId ?? this.artifactItemId,
+    artifactWriteKey: artifactWriteKey ?? this.artifactWriteKey,
     artifactIncomplete: artifactIncomplete ?? this.artifactIncomplete,
   );
 
@@ -137,6 +142,7 @@ class AiTraceRun {
     'status': status.name,
     'output': output,
     'artifactItemId': artifactItemId,
+    'artifactWriteKey': artifactWriteKey,
     'artifactIncomplete': artifactIncomplete,
   };
 
@@ -159,6 +165,7 @@ class AiTraceRun {
     final statusRaw = json['status'];
     final output = json['output'];
     final artifactItemId = json['artifactItemId'];
+    final artifactWriteKey = json['artifactWriteKey'];
     final artifactIncomplete = json['artifactIncomplete'];
     final createdAt = createdAtRaw is String ? DateTime.tryParse(createdAtRaw) : null;
     final status = statusRaw is String
@@ -180,6 +187,10 @@ class AiTraceRun {
         createdAt == null || status == null ||
         output is! String || output.length > 120000 ||
         (artifactItemId != null && artifactItemId is! String) ||
+        (artifactWriteKey != null &&
+            (artifactWriteKey is! String || artifactWriteKey.length < 8 ||
+             artifactWriteKey.length > 128 ||
+             !RegExp(r'^[A-Za-z0-9][A-Za-z0-9._:-]*$').hasMatch(artifactWriteKey))) ||
         artifactIncomplete is! bool) {
       throw const FormatException('Invalid trace run fields');
     }
@@ -204,6 +215,7 @@ class AiTraceRun {
           ? AiTraceRunStatus.interrupted : status,
       output: output,
       artifactItemId: artifactItemId as String?,
+      artifactWriteKey: artifactWriteKey as String?,
       artifactIncomplete: artifactIncomplete,
     );
   }
