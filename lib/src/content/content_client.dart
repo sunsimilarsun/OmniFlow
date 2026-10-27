@@ -140,6 +140,7 @@ class ContentEntry {
   final List<String> tags;
   final Map<String, Object?> fields;
   String get kind => fields['kind'] as String;
+  String get bodyFormat => fields['bodyFormat'] as String? ?? 'plain';
   bool get favorite => fields['favorite'] == true;
   bool get inboxPending => fields['inboxPending'] == true;
   factory ContentEntry.fromWire(Map<String, Object?> w) {
