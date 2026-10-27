@@ -67,7 +67,7 @@
 
 兼容旧数据：没有提高 SharedPreferences schema 版本。旧记录继续读取；若其源码包含本轮判定为不兼容的能力，则停止后续注入并在本页状态中标注，不把整个旧存储判为损坏，也不清空用户脚本。
 
-本切片**尚未**实现：用户主动打开 HTTPS `.user.js` 安装链接、复制/导出、最近有效版本回退、SPA History API 重新匹配、iframe 执行、GM_addStyle/GM_info、脚本私有存储、受控远端更新。document-start 的设备支持边界与原 Draft 相同，仍须实机验证。
+R1 本地安装之后继续完成了下述 R1.1 HTTPS 安装链路。当前仍**尚未**实现：复制/导出、最近有效版本回退、SPA History API 重新匹配、iframe 执行、GM_addStyle/GM_info、脚本私有存储、受控远端更新。document-start 的设备支持边界仍须实机验证。
 
 
 ### R1.1 · HTTPS `.user.js` 主动安装
