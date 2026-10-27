@@ -106,13 +106,14 @@ internal interface ContentDao {
               WHERE ct.item_id = c.item_id AND t.normalized_name = :tagName
           ))
           AND (:titlePattern IS NULL OR c.title LIKE :titlePattern ESCAPE '\')
+          AND (:textPattern IS NULL OR c.title LIKE :textPattern ESCAPE '\' OR c.body LIKE :textPattern ESCAPE '\')
           AND (:beforeTime IS NULL OR c.updated_at < :beforeTime OR
               (c.updated_at = :beforeTime AND c.local_id < :beforeId))
         ORDER BY c.updated_at DESC, c.local_id DESC LIMIT :take
     """)
     fun page(
         kind: String?, favoriteOnly: Boolean, unreadOnly: Boolean,
-        tagName: String?, titlePattern: String?,
+        tagName: String?, titlePattern: String?, textPattern: String?,
         beforeTime: Long?, beforeId: Long?, take: Int
     ): List<ContentSummaryRow>
 
