@@ -264,7 +264,11 @@ class RouterEntryActivity : Activity() {
         val dialog = AlertDialog.Builder(this)
             .setTitle("保存到内容库")
             .setMessage(if (isWeb) "标题：$title\n链接：$preview" else "标题：$title\n\n$preview")
-            .setNegativeButton("取消", null)
+            .setNegativeButton("取消") { _, _ ->
+                activeShareKey = null
+                activeShareDigest = null
+                finish()
+            }
             .setPositiveButton("保存") { _, _ ->
                 val payload = buildMap<String, Any?> {
                     put("content", if (isWeb) mapOf(
@@ -284,6 +288,11 @@ class RouterEntryActivity : Activity() {
             }
             .create()
         sharePreviewDialog = dialog
+        dialog.setOnCancelListener {
+            activeShareKey = null
+            activeShareDigest = null
+            finish()
+        }
         dialog.setOnDismissListener {
             if (sharePreviewDialog === dialog) sharePreviewDialog = null
         }
