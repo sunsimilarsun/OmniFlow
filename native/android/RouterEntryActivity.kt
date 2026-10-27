@@ -492,6 +492,11 @@ class RouterEntryActivity : Activity() {
             })
         }
         if (visible.isEmpty()) floatingPanel.message("没有找到本机结果，可使用下方来源继续搜索。")
+        if (!result.appsEnabled) {
+            floatingPanel.message("应用搜索已关闭，可在搜索设置的搜索范围中启用。")
+        } else if (result.appsDiscovered == 0) {
+            floatingPanel.message("系统未返回可启动应用；请检查安装状态或系统应用可见性。")
+        }
         addWebSearchCard()
         if (searchUi.scopes.contacts && !result.contactsGranted ||
             searchUi.scopes.calendar && !result.calendarGranted) {
