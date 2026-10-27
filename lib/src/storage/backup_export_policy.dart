@@ -125,6 +125,9 @@ class BackupEntryPrivacy {
       for (final item in value) {
         _checkJsonFields(item, depth + 1);
       }
+    } else if (value is String) {
+      // Inspect decoded strings too: URL query and tokens may be JSON-escaped.
+      checkSensitiveText(value);
     }
   }
 
