@@ -25,6 +25,7 @@ import com.google.common.util.concurrent.ListenableFuture
 class MainActivity : FlutterActivity() {
     companion object {
         const val EXTRA_DESTINATION = "dev.omniflow.workspace.destination"
+        const val EXTRA_CONTENT_ITEM_ID = "dev.omniflow.workspace.content_item_id"
     }
     // Flutter must use a translucent render surface for a transparent home.
     override fun getBackgroundMode(): FlutterActivityLaunchConfigs.BackgroundMode =
@@ -33,7 +34,7 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Store the launch before configureFlutterEngine can expose the channel.
         captureActionContext(intent)
-        workspaceLaunches.offer(workspaceDestinationFor(intent))
+        workspaceLaunches.offer(workspaceDestinationFor(intent), contentItemIdFor(intent))
         // An Activity created with an opaque launch theme can remain opaque
         // even when Flutter's NormalTheme later becomes transparent.
         // Explicitly keep the decor transparent before attaching Flutter.
@@ -49,13 +50,14 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(newIntent)
         setIntent(newIntent)
         captureActionContext(newIntent)
-        workspaceLaunches.offer(workspaceDestinationFor(newIntent))
+        workspaceLaunches.offer(workspaceDestinationFor(newIntent), contentItemIdFor(newIntent))
         flutterEngine?.let { engine ->
             MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
                 .invokeMethod(
                     when (workspaceDestinationFor(newIntent)) {
                         "info_hub" -> "openInfoHubFromNative"
                         "action_hub" -> "openActionHubFromNative"
+                         "content_detail" -> "openContentDetailFromNative"
                         "search_config" -> "openSearchConfigFromNative"
                         "mail" -> "openMailFromNative"
                         else -> "openSettingsFromNative"
@@ -95,6 +97,10 @@ class MainActivity : FlutterActivity() {
     private fun workspaceDestinationFor(source: Intent?): String? =
         if (source?.action == Intent.ACTION_PROCESS_TEXT) "action_hub"
         else source?.getStringExtra(EXTRA_DESTINATION)
+
+    private fun contentItemIdFor(source: Intent?): String? =
+        if (workspaceDestinationFor(source) == WorkspaceDestination.CONTENT_DETAIL.wireValue)
+            source?.getStringExtra(EXTRA_CONTENT_ITEM_ID) else null
 
     @Synchronized
     internal fun takeActionContext(): Map<String, Any?>? {

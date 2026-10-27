@@ -461,6 +461,8 @@ class RouterEntryActivity : Activity() {
                 Thread(job, "omniflow-local-search").apply { isDaemon = true }
             }.also { localSearchExecutor = it }
             executor.execute {
+                if (cancellation.isCanceled || Thread.currentThread().isInterrupted)
+                    return@execute
                 val outcome = runCatching {
                     NativeLocalSearch.search(applicationContext, text, cancellation, searchUi.scopes)
                 }
@@ -484,18 +486,44 @@ class RouterEntryActivity : Activity() {
     private fun showLocalResults(result: NativeLocalSearch.Result) {
         floatingPanel.clearResults()
         val visible = result.items.filter { searchUi.scopes.allows(it.kind) }
-        visible.forEach { item ->
-            localResults.addView(floatingPanel.card(item.title, item.subtitle, item.kind) {
-                if (!searchUi.scopes.allows(item.kind)) return@card
-                try { NativeLocalSearch.open(this, item); finish() }
-                catch (_: Exception) { showError("无法打开此结果；没有改用其他目标。") }
-            })
+        val groups = listOf(
+            "app" to "安装应用", "memo" to "备忘录", "content" to "已保存内容",
+            "todo" to "待办事项", "contact" to "联系人", "calendar" to "日历"
+        )
+        for ((kind, heading) in groups) {
+            val found = visible.filter { it.kind == kind }
+                .sortedWith(compareBy<NativeLocalSearch.Item>({ it.rank }, { it.title }))
+            if (found.isEmpty()) continue
+            floatingPanel.message(heading)
+            found.forEach { item ->
+                localResults.addView(floatingPanel.card(item.title, item.subtitle,
+                    if (item.kind == "memo") "bookmark" else item.kind) {
+                    if (!searchUi.scopes.allows(item.kind)) return@card
+                    try { NativeLocalSearch.open(this, item); finish() }
+                    catch (_: Exception) { showError("无法打开所选结果；没有切换其他目标。") }
+                })
+            }
         }
-        if (visible.isEmpty()) floatingPanel.message("没有找到本机结果，可使用下方来源继续搜索。")
-        if (!result.appsEnabled) {
-            floatingPanel.message("应用搜索已关闭，可在搜索设置的搜索范围中启用。")
-        } else if (result.appsDiscovered == 0) {
-            floatingPanel.message("系统未返回可启动应用；请检查安装状态或系统应用可见性。")
+        if (visible.isEmpty()) floatingPanel.message("未找到匹配的本机结果，可使用下方来源搜索。")
+        when {
+            !result.appsEnabled -> floatingPanel.message("应用搜索已关闭，可在搜索范围中启用。")
+            result.appDiscoveryStatus == "permission_denied" ->
+                floatingPanel.message("Android 拒绝枚举启动器应用；请检查系统限制。")
+            result.appDiscoveryStatus == "query_failed" ->
+                floatingPanel.message("应用枚举接口不可用，未将失败当作无匹配。")
+            result.appsDiscovered == 0 ->
+                floatingPanel.message("系统未返回可枚举应用；可能是设备范围限制或没有可启动应用。")
+        }
+        when (result.contentIndexStatus) {
+            "building" -> floatingPanel.message("内容库全文索引正在构建，当前结果可能不完整。")
+            "degraded" -> floatingPanel.message("部分内容索引失败；结果可能不完整。")
+            "unavailable" -> floatingPanel.message("内容库暂不可检索，未将错误视作没有内容。")
+            "disabled" -> if (!searchUi.scopes.content && !searchUi.scopes.memos)
+                floatingPanel.message("内容库与备忘录搜索已关闭。")
+        }
+        if (searchUi.scopes.todos) {
+            // No todo repository in this base yet: never fabricate an entry.
+            floatingPanel.message("待办搜索来源尚未接入；未读取或生成待办结果。")
         }
         addWebSearchCard()
         if (searchUi.scopes.contacts && !result.contactsGranted ||

@@ -44,7 +44,7 @@ internal class FloatingSearchPanel(
         current.layoutParams=LinearLayout.LayoutParams(dp(44),dp(48))
         surface.addView(current)
         input.apply {
-            hint="搜索内容或输入指令";contentDescription="综合搜索：应用、联系人、日程"
+            hint="搜索内容或输入指令";contentDescription="综合搜索：应用、内容库、备忘录、联系人与日历"
             setSingleLine(true);textSize=15f;background=null
             setPadding(dp(6),0,dp(3),0);imeOptions=EditorInfo.IME_ACTION_SEARCH
         }

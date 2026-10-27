@@ -16,6 +16,7 @@ import android.os.CancellationSignal
 import android.os.SystemClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
+import dev.omniflow.omniflow.content.ContentContract
 
 /**
  * Local search for the one native Router UI.
@@ -31,7 +32,10 @@ internal object NativeLocalSearch {
         val subtitle: String,
         val packageName: String? = null,
         val componentName: String? = null,
-        val id: Long? = null
+        val id: Long? = null,
+        val contentId: String? = null,
+        val matchType: String? = null,
+        val rank: Int = 100
     )
 
     data class Result(
@@ -39,7 +43,9 @@ internal object NativeLocalSearch {
         val contactsGranted: Boolean,
         val calendarGranted: Boolean,
         val appsDiscovered: Int = 0,
-        val appsEnabled: Boolean = true
+        val appsEnabled: Boolean = true,
+        val appDiscoveryStatus: String = "not_searched",
+        val contentIndexStatus: String = "disabled"
     )
 
     /** Do not scan contacts, calendars or launcher apps for long text and URLs. */
@@ -58,7 +64,9 @@ internal object NativeLocalSearch {
         val packageName: String, val label: String, val componentName: String?,
         val reading: String?
     )
-    private data class LauncherSnapshot(val loadedAtMs: Long, val items: List<LauncherEntry>)
+    private data class LauncherSnapshot(
+        val loadedAtMs: Long, val items: List<LauncherEntry>, val status: String
+    )
     private const val LAUNCHER_TTL_MS = 60000L
     @Volatile private var launcherSnapshot: LauncherSnapshot? = null
 
@@ -84,27 +92,28 @@ internal object NativeLocalSearch {
         }.getOrNull()
     }
 
-    /** App discovery is on demand, capped by a 60s snapshot, and never needs QUERY_ALL_PACKAGES. */
-    private fun launcherApps(context: Context): List<LauncherEntry> {
+    /** Scoped same-profile discovery; never request QUERY_ALL_PACKAGES. */
+    private fun launcherApps(context: Context): LauncherSnapshot {
         val now = SystemClock.elapsedRealtime()
-        launcherSnapshot?.takeIf { now >= it.loadedAtMs && now - it.loadedAtMs < LAUNCHER_TTL_MS }
-            ?.let { return it.items }
+        launcherSnapshot?.takeIf {
+            now - it.loadedAtMs in 0 until LAUNCHER_TTL_MS
+        }?.let { return it }
         return synchronized(this) {
             launcherSnapshot?.takeIf {
                 now - it.loadedAtMs in 0 until LAUNCHER_TTL_MS
-            }?.let { return@synchronized it.items }
+            }?.let { return@synchronized it }
             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             val pm = context.packageManager
-            val matches = runCatching {
+            val primary = runCatching {
                 if (Build.VERSION.SDK_INT >= 33) {
                     pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
                 } else {
                     @Suppress("DEPRECATION")
                     pm.queryIntentActivities(intent, 0)
                 }
-            }.getOrDefault(emptyList())
+            }
             val entries = linkedMapOf<String, LauncherEntry>()
-            for (entry in matches) {
+            for (entry in primary.getOrDefault(emptyList())) {
                 val info = entry.activityInfo ?: continue
                 val pkg = info.packageName
                 if (pkg == context.packageName) continue
@@ -112,15 +121,15 @@ internal object NativeLocalSearch {
                 entries.putIfAbsent(pkg, LauncherEntry(pkg, label,
                     ComponentName(pkg, info.name).flattenToString(), reading(label)))
             }
-            // Some devices filter PackageManager launch queries even with the
-            // scoped manifest declaration. LauncherApps is a same-profile,
-            // system-supported secondary discovery path, not a package scan.
+            var fallbackFailure: Throwable? = null
             if (entries.isEmpty()) {
-                val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
                 val fallback = runCatching {
-                    launcher?.getActivityList(null, Process.myUserHandle()).orEmpty()
-                }.getOrDefault(emptyList())
-                for (entry in fallback) {
+                    val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE)
+                        as? LauncherApps ?: error("LauncherApps service unavailable")
+                    launcher.getActivityList(null, Process.myUserHandle())
+                }
+                fallbackFailure = fallback.exceptionOrNull()
+                for (entry in fallback.getOrDefault(emptyList())) {
                     val pkg = entry.componentName.packageName
                     if (pkg == context.packageName) continue
                     val label = entry.label?.toString()?.takeIf { it.isNotBlank() } ?: pkg
@@ -128,9 +137,15 @@ internal object NativeLocalSearch {
                         entry.componentName.flattenToString(), reading(label)))
                 }
             }
-            entries.values.toList().also {
-                launcherSnapshot = LauncherSnapshot(SystemClock.elapsedRealtime(), it)
+            val status = when {
+                entries.isNotEmpty() -> "available"
+                primary.exceptionOrNull() is SecurityException ||
+                    fallbackFailure is SecurityException -> "permission_denied"
+                primary.isFailure && fallbackFailure != null -> "query_failed"
+                else -> "empty"
             }
+            LauncherSnapshot(SystemClock.elapsedRealtime(), entries.values.toList(), status)
+                .also { launcherSnapshot = it }
         }
     }
 
@@ -146,8 +161,10 @@ internal object NativeLocalSearch {
         if (!shouldSearchLocal(term)) return Result(emptyList(), contactsGranted, calendarGranted, appsEnabled = scopes.apps)
 
         cancellation?.throwIfCanceled()
-        val result = ArrayList<Item>(28)
-        val apps = if (scopes.apps) launcherApps(context) else emptyList()
+        val result = ArrayList<Item>(36)
+        val appsSnapshot = if (scopes.apps) launcherApps(context)
+            else LauncherSnapshot(0L, emptyList(), "disabled")
+        val apps = appsSnapshot.items
         cancellation?.throwIfCanceled()
         val queryReading = reading(term)
         val ranked = apps.mapNotNull { app ->
@@ -157,9 +174,27 @@ internal object NativeLocalSearch {
         }.sortedWith(compareBy<Pair<Int, LauncherEntry>>(
             { it.first }, { it.second.label.lowercase() }, { it.second.packageName }
         )).take(12)
-        for ((_, app) in ranked) {
-            result.add(Item("app", app.label, "应用", packageName = app.packageName,
-                componentName = app.componentName))
+        for ((rank, app) in ranked) {
+            val match = when (rank) {
+                0 -> "名称精确"; 1 -> "名称前缀"; 2 -> "名称包含"
+                3 -> "包名精确"; 4 -> "全拼精确"; 5 -> "全拼前缀"
+                6 -> "拼音首字母"; 7 -> "首字母前缀"; 8 -> "拼音包含"
+                else -> "包名包含"
+            }
+            result.add(Item("app", app.label, "应用 · $match", packageName = app.packageName,
+                componentName = app.componentName, matchType = match, rank = rank))
+        }
+
+        // Read from B05's one Room/FTS4 index, never a copied content store.
+        val saved = NativeContentSuggestions.search(
+            context, term, scopes.content, scopes.memos, cancellation, ::reading)
+        for (hit in saved.hits) {
+            cancellation?.throwIfCanceled()
+            result.add(Item(hit.kind, hit.title,
+                (if (hit.kind == "memo") "备忘录" else "内容库") +
+                    " · " + hit.matchType +
+                    (if (hit.subtitle.isBlank()) "" else " · " + hit.subtitle),
+                contentId = hit.itemId, matchType = hit.matchType, rank = hit.rank))
         }
 
         // One-character LIKE searches are expensive and rarely actionable.
@@ -218,7 +253,9 @@ internal object NativeLocalSearch {
 
         cancellation?.throwIfCanceled()
         return Result(result, contactsGranted, calendarGranted,
-            appsDiscovered = apps.size, appsEnabled = scopes.apps)
+            appsDiscovered = apps.size, appsEnabled = scopes.apps,
+            appDiscoveryStatus = appsSnapshot.status,
+            contentIndexStatus = saved.indexStatus)
     }
 
     fun open(activity: Activity, item: Item) {
@@ -236,6 +273,17 @@ internal object NativeLocalSearch {
                     launcher.startMainActivity(component, Process.myUserHandle(), null, null)
                     return
                 }
+            }
+            "content", "memo" -> {
+                val itemId = item.contentId?.let(ContentContract::uuid)
+                    ?: throw IllegalArgumentException("内容引用不存在")
+                activity.startActivity(Intent(activity, MainActivity::class.java).apply {
+                    putExtra(MainActivity.EXTRA_DESTINATION,
+                        WorkspaceDestination.CONTENT_DETAIL.wireValue)
+                    putExtra(MainActivity.EXTRA_CONTENT_ITEM_ID, itemId)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                })
+                return
             }
             "contact" -> {
                 require(granted(activity, Manifest.permission.READ_CONTACTS)) {
