@@ -50,6 +50,10 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
+import java.util.UUID
+import dev.omniflow.omniflow.content.ContentDatabase
+import dev.omniflow.omniflow.content.ContentRepository
+import dev.omniflow.omniflow.content.ContentRejected
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -122,6 +126,9 @@ class BrowserActivity : Activity() {
     private var savedMediaWorker: ExecutorService? = null
     private var readerPanel: View? = null
     private var readerRequestId = 0
+    private var captureRequestId = 0
+    // Created only on an explicit Save action; never on browser/Router startup.
+    private var contentSaveWorker: ExecutorService? = null
     private var pendingExplicitReader = false
     private var readerFontSp = 18f
     private var fullScreenView: View? = null
@@ -221,6 +228,9 @@ class BrowserActivity : Activity() {
         mediaProbeWorkers = null
         savedMediaWorker?.shutdownNow()
         savedMediaWorker = null
+        // Do not cancel a committed or in-flight user save when the UI closes.
+        contentSaveWorker?.shutdown()
+        contentSaveWorker = null
         dismissReader()
         leaveFullscreen()
         userScriptManagerDialog?.dismiss()
@@ -1524,6 +1534,8 @@ class BrowserActivity : Activity() {
         menu.menu.add(0, 8, 7,
             if (userScripts.siteEnabled(documentUrl)) "在此网站暂停用户脚本" else "在此网站启用用户脚本")
             .isEnabled = userScriptSite != null
+        menu.menu.add(0, 10, 9, "保存网页到内容库")
+            .isEnabled = BrowserUrlPolicy.isNetworkUrl(documentUrl)
         menu.menu.add(0, 9, 8, "用户脚本：已启用 " +
             userScripts.entries().count { it.enabled } + " 个").isEnabled = false
         if (readerPanel != null) {
@@ -1546,6 +1558,7 @@ class BrowserActivity : Activity() {
                     true
                 }
                 4 -> { dismissReader(); true }
+                10 -> { captureCurrentPage(); true }
                 5 -> {
                     startActivity(Intent(this, BrowserSubscriptionsActivity::class.java))
                     true
@@ -1569,6 +1582,116 @@ class BrowserActivity : Activity() {
             }
         }
         menu.show()
+    }
+
+    /**
+     * B05 explicit capture: reuse the same Reader script, never a second DOM
+     * extractor. A callback is bound to its tab, WebView, URL and navigation
+     * generation; no request can be saved after a different document loads.
+     */
+    private fun captureCurrentPage() {
+        val tab = currentTab() ?: return
+        val browser = tab.browser ?: return
+        val url = browser.url ?: tab.url
+        if (!BrowserUrlPolicy.isNetworkUrl(url)) {
+            showMessage("当前页面不是可保存的 HTTP/HTTPS 网页")
+            return
+        }
+        val generation = tab.navigationGeneration
+        val request = ++captureRequestId
+        val title = tab.title.ifBlank { url }.take(240)
+        showMessage("正在准备采集预览…")
+        browser.evaluateJavascript(BrowserContentScripts.extractReaderText) { raw ->
+            if (isFinishing || isDestroyed || request != captureRequestId ||
+                currentTab() !== tab || tab.browser !== browser ||
+                tab.navigationGeneration != generation || browser.url != url) {
+                return@evaluateJavascript
+            }
+            // Extraction failure is not silently replaced with invented body.
+            val text = try {
+                val payload = JSONTokener(raw).nextValue() as? String
+                val json = JSONObject(payload ?: "")
+                if (json.optString("error").isNotBlank()) null else
+                    json.optString("text").take(100000).takeIf { it.length >= 40 }
+            } catch (_: Exception) { null }
+            val cleanedTitle = try {
+                val payload = JSONTokener(raw).nextValue() as? String
+                JSONObject(payload ?: "").optString("title").takeIf { it.isNotBlank() }
+                    ?.take(240) ?: title
+            } catch (_: Exception) { title }
+            showCapturePreview(cleanedTitle, url, text) {
+                currentTab() === tab && tab.browser === browser &&
+                    tab.navigationGeneration == generation && browser.url == url &&
+                    !isFinishing && !isDestroyed
+            }
+        }
+    }
+
+    private fun showCapturePreview(
+        title: String, url: String, extracted: String?, stillCurrent: () -> Boolean
+    ) {
+        val choices = if (extracted == null) arrayOf("仅保存链接")
+            else arrayOf("保存 Reader 提取的正文摘录", "仅保存链接")
+        var selected = 0
+        val preview = if (extracted == null)
+            "Reader 未能提取有效正文，可手动确认仅保存来源链接。"
+        else extracted.take(350) + if (extracted.length > 350) "…" else ""
+        AlertDialog.Builder(this)
+            .setTitle("保存网页到内容库？")
+            .setMessage("标题：" + title.take(130) + "\n来源：" +
+                url.take(300) + "\n\n预览：\n" + preview)
+            .setSingleChoiceItems(choices, 0) { _, selectedIndex ->
+                selected = selectedIndex
+            }
+            .setNegativeButton("取消", null)
+            .setPositiveButton("确认保存") { _, _ ->
+                if (!stillCurrent()) {
+                    showMessage("页面已导航或标签已切换，请重新采集")
+                    return@setPositiveButton
+                }
+                val body = if (extracted != null && selected == 0) extracted else null
+                persistBrowserCapture(title, url, body)
+            }.show()
+    }
+
+    private fun persistBrowserCapture(title: String, url: String, body: String?) {
+        // ContentRepository is the only writer, just like Flutter ContentBridge.
+        // Source identity prevents re-saving this URL from overwriting user edits.
+        val args = mapOf<String, Any?>(
+            "content" to mapOf(
+                "kind" to "web", "title" to title,
+                "body" to (body ?: ""),
+                "bodyState" to if (body == null) "link_only" else "extracted",
+                "bodyCoverage" to if (body == null) "none" else "excerpt",
+                "originUrl" to url, "sourceLabel" to "浏览器 Reader",
+                "tags" to emptyList<String>()
+            ),
+            "source" to mapOf("owner" to "web", "sourceKey" to url)
+        )
+        val idempotencyKey = "browser." + UUID.randomUUID().toString()
+        val worker = contentSaveWorker ?: Executors.newSingleThreadExecutor { job ->
+            Thread(job, "omniflow-browser-content-save").apply { isDaemon = true }
+        }.also { contentSaveWorker = it }
+        try {
+            worker.execute {
+                val message = try {
+                    val result = ContentRepository(ContentDatabase.instance(applicationContext))
+                        .execute("create", args, idempotencyKey)
+                    if (result["sourceDuplicate"] == true)
+                        "此网页已在内容库，不会覆盖已有修改"
+                    else "网页已保存到内容库"
+                } catch (error: ContentRejected) {
+                    "内容保存失败（" + error.code + "）"
+                } catch (_: Exception) {
+                    "内容库写入失败；如重试仍会按相同来源定位已有记录"
+                }
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) showMessage(message)
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            showMessage("工作区正在关闭，未能启动保存")
+        }
     }
 
     /**
