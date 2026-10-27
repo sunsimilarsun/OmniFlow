@@ -304,6 +304,46 @@ class _ContentEditorPageState extends State<ContentEditorPage> {
             ),
             if (_bodyFormat == 'markdown') ...[
               const SizedBox(height: 9),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  ActionChip(
+                    avatar: const Icon(Icons.title, size: 18),
+                    label: const Text('标题'),
+                    onPressed: _locked ? null : () =>
+                        _insertMarkdown('# ', '', '标题'),
+                  ),
+                  const SizedBox(width: 6),
+                  ActionChip(
+                    avatar: const Icon(Icons.format_bold, size: 18),
+                    label: const Text('加粗'),
+                    onPressed: _locked ? null : () =>
+                        _insertMarkdown('**', '**', '文本'),
+                  ),
+                  const SizedBox(width: 6),
+                  ActionChip(
+                    avatar: const Icon(Icons.format_list_bulleted, size: 18),
+                    label: const Text('列表'),
+                    onPressed: _locked ? null : () =>
+                        _insertMarkdown('- ', '', '列表项'),
+                  ),
+                  const SizedBox(width: 6),
+                  ActionChip(
+                    avatar: const Icon(Icons.format_quote, size: 18),
+                    label: const Text('引用'),
+                    onPressed: _locked ? null : () =>
+                        _insertMarkdown('> ', '', '引用文本'),
+                  ),
+                  const SizedBox(width: 6),
+                  ActionChip(
+                    avatar: const Icon(Icons.code, size: 18),
+                    label: const Text('代码块'),
+                    onPressed: _locked ? null : () =>
+                        _insertMarkdown('```\n', '\n```', '代码'),
+                  ),
+                ]),
+              ),
+              const SizedBox(height: 6),
               TextButton.icon(
                 onPressed: () => setState(() {
                   _showMarkdownPreview = !_showMarkdownPreview;
