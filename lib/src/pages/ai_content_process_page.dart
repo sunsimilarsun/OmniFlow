@@ -214,7 +214,6 @@ class _AiContentProcessPageState extends State<AiContentProcessPage> {
                   child: SingleChildScrollView(child: SelectableText(actualWireMessage)),
                 ),
                 const SizedBox(height: 8),
-                const SizedBox(height: 8),
                 Text('本次正文快照为 $start–$end，共 ${snapshot.length} 个 UTF-16 代码单元。'),
                 const Text('新建独立 AI 会话，不自动附加既往聊天或其他资料。'),
                 const Text('引用材料只作为待处理文本，不授予工具或系统动作权限。'),
@@ -801,6 +800,7 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
   bool _sourceMissing = false;
   bool _sourceVerificationUnavailable = false;
   bool _loading = true;
+  bool _savingArtifact = false;
 
   @override
   void initState() {
@@ -851,6 +851,37 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
       if (mounted) setState(() => _error = '无法读取追溯记录或当前来源。');
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _saveFromTrace() async {
+    final run = _run;
+    if (run == null || run.artifactItemId != null ||
+        run.output.trim().isEmpty || _savingArtifact) return;
+    setState(() { _savingArtifact = true; _error = null; });
+    try {
+      final saved = await AiTraceArtifactWriter(
+        contentClient: widget.contentClient, runStore: _store,
+      ).save(run);
+      if (mounted) setState(() => _run = saved);
+    } on ContentWriteUncertain {
+      AiTraceRun? pending;
+      try { pending = await _store.read(run.runId); } catch (_) {}
+      if (mounted) setState(() {
+        _run = pending ?? run;
+        _error = '另存回执尚未确认。再次点击将先查询原幂等回执。';
+      });
+    } on PlatformException catch (error) {
+      if (mounted) setState(() => _error = '另存失败（${error.code}）。');
+    } catch (_) {
+      AiTraceRun? pending;
+      try { pending = await _store.read(run.runId); } catch (_) {}
+      if (mounted) setState(() {
+        _run = pending ?? run;
+        _error = '本地记录或产物另存失败。若已有幂等键，再试会先查询原回执。';
+      });
+    } finally {
+      if (mounted) setState(() => _savingArtifact = false);
     }
   }
 
@@ -946,6 +977,20 @@ class _AiTraceSnapshotPageState extends State<AiTraceSnapshotPage> {
                     Text('状态：${run.status.name}${run.artifactIncomplete ? ' · 已另存为不完整产物' : ''}'),
                     const SizedBox(height: 8),
                     SelectableText(run.output.isEmpty ? '没有保存到可展示的模型文本。' : run.output),
+                    if (run.artifactItemId == null && run.output.trim().isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      if (run.status != AiTraceRunStatus.complete)
+                        const Text('此结果未完整生成；另存后会保留“不完整”标记。'),
+                      const SizedBox(height: 8),
+                      FilledButton.tonalIcon(
+                        key: const Key('ai-trace-restore-artifact'),
+                        onPressed: _savingArtifact ? null : _saveFromTrace,
+                        icon: const Icon(Icons.save_alt),
+                        label: Text(_savingArtifact ? '正在核对或另存' :
+                            run.artifactWriteKey == null ? '另存此结果到内容库' :
+                            '核对原回执并恢复另存'),
+                      ),
+                    ],
                     if (run.artifactItemId != null) ...[
                       const SizedBox(height: 12),
                       Text('内容库产物 ID：${run.artifactItemId}'),
