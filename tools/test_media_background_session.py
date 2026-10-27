@@ -142,6 +142,14 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         self.assertIn("panel.videoView.player = owner.player", activity)
         self.assertIn("EXTRA_RESUME_SESSION", activity)
 
+    def test_flutter_queue_commands_wait_for_session_receipt(self):
+        service = native("MediaPlaybackService")
+        host = native("MainActivity")
+        self.assertIn("fun stepQueue(direction: Int, automatic: Boolean = false): ListenableFuture<SessionResult>", service)
+        self.assertIn("operation: (PlaybackSessionClient) -> ListenableFuture<SessionResult>?", host)
+        self.assertIn("sessionResult.resultCode == SessionResult.RESULT_SUCCESS", host)
+        self.assertIn('"MEDIA_COMMAND_REJECTED"', host)
+
     def test_flutter_bridge_is_bounded_and_root_mini_is_not_overlay(self):
         bridge = read("lib/src/media/media_session_bridge.dart")
         mini = read("lib/src/widgets/media_mini_player.dart")
