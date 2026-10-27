@@ -183,6 +183,42 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         self.assertIn("pending.forEach { it(closed) }", host)
         self.assertIn("Result.failure<PlaybackSessionClient>", host)
 
+    def test_pause_during_prepare_is_not_overridden_by_old_wants_play(self):
+        owner = native("PlaybackSessionOwner")
+        start = owner.index("override fun onPlayWhenReadyChanged")
+        end = owner.index("override fun onPlayerError", start)
+        listener = owner[start:end]
+        self.assertIn("if (!syncingTransport) wantsPlay = playWhenReady", listener)
+        self.assertNotIn("!preparing", listener)
+        self.assertIn("wantsPlay && !preparing && failure.isEmpty()", owner)
+
+    def test_queue_receipt_waits_for_actual_media_selection(self):
+        service = native("MediaPlaybackService")
+        self.assertIn("SettableFuture.create<SessionResult>()", service)
+        self.assertIn("pendingQueueReceipts.add(receipt)", service)
+        self.assertIn("completeQueueResult(receipt, SessionResult.RESULT_SUCCESS)", service)
+        self.assertIn("invalidatePendingQueueCommands()", service)
+        command_start = service.index("if (customCommand.customAction == ACTION_STEP_QUEUE)")
+        command_end = service.index("val handled = when (customCommand.customAction)", command_start)
+        self.assertIn("return stepQueue(", service[command_start:command_end])
+        target = service[service.index("private fun selectQueueTarget"):service.index("private fun stopPlaybackSession")]
+        self.assertIn("MediaOfflineDownloads.reuseModeForState", target)
+        self.assertIn("completeQueueResult(receipt, SessionResult.RESULT_ERROR_BAD_VALUE)", target)
+
+    def test_destroyed_service_cannot_publish_stale_queue(self):
+        service = native("MediaPlaybackService")
+        self.assertIn("destroyed = true", service)
+        self.assertIn("if (destroyed || ticket != queueSelectionGeneration", service)
+        self.assertIn("if (destroyed || !::owner.isInitialized) return", service)
+        self.assertIn("invalidatePendingQueueCommands()", service)
+
+    def test_inactive_mini_uses_idle_poll_and_drops_stale_status(self):
+        mini = read("lib/src/widgets/media_mini_player.dart")
+        self.assertIn("idlePollInterval = const Duration(seconds: 5)", mini)
+        self.assertIn("_failedReads >= 3", mini)
+        self.assertIn("if (!_foreground) _timer?.cancel()", mini)
+        self.assertIn("active ? widget.pollInterval : widget.idlePollInterval", mini)
+
     def test_audio_mini_is_not_mistaken_for_video(self):
         service = native("MediaPlaybackService")
         bridge = read("lib/src/media/media_session_bridge.dart")
