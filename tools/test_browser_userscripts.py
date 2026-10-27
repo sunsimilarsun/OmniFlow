@@ -55,9 +55,18 @@ class UserScriptHostChecks(unittest.TestCase):
             self.assertIn(token, browser)
         self.assertIn("PICK_USER_SCRIPT", browser)
         self.assertIn("ACTION_OPEN_DOCUMENT", browser)
+        self.assertIn("showUserScriptInstallPreview", browser)
+        self.assertIn("安装并启用", browser)
+        self.assertIn('endsWith(".js")', browser)
+        self.assertIn("userScriptResults", browser)
+        self.assertIn("本页脚本", browser)
         self.assertIn("setSiteEnabled(", browser)
         self.assertIn("setEnabled(", browser)
         self.assertIn("确认删除", browser)
+        rules = self.text("BrowserContentScripts.kt")
+        self.assertIn("compatibilityIssues", rules)
+        self.assertIn("暂不支持 @require", rules)
+        self.assertIn("暂不支持 @grant", rules)
 
     def test_kotlin_semantics_tests_are_compiled_via_existing_source(self):
         cases = self.text("test/BrowserAbpRulesTest.kt")
