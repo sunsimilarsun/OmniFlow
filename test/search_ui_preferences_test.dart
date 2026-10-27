@@ -34,7 +34,7 @@ void main(){
      'scopes':<String,bool>{'apps':true,'contacts':false,'calendar':true},
      'sourceIcons':<String,String>{}};
    final loaded = SearchUiPreferences.fromWire(old);
-   expect(loaded.content,isTrue);expect(loaded.memos,isTrue);expect(loaded.todos,isTrue);
+   expect(loaded.content,isTrue);expect(loaded.memos,isTrue);expect(loaded.todos,isFalse);
    final edited = loaded.copyWith(content:false,memos:false,todos:false);
    final scopes = edited.toWire()['scopes'] as Map<String,Object?>;
    expect(scopes['content'],isFalse);expect(scopes['memos'],isFalse);

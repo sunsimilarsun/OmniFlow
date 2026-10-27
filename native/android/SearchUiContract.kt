@@ -12,7 +12,7 @@ internal enum class OmniThemeMode(val wire: String) {
 
 internal data class SearchScopes(
     val apps: Boolean = true, val contacts: Boolean = true, val calendar: Boolean = true,
-    val content: Boolean = true, val memos: Boolean = true, val todos: Boolean = true,
+    val content: Boolean = true, val memos: Boolean = true, val todos: Boolean = false,
 ) {
     fun allows(kind: String) = when (kind) {
         "app", "shortcut" -> apps
@@ -69,7 +69,7 @@ internal data class SearchUiPreferences(
             }
             return SearchUiPreferences(theme, rawId as? String,
                 SearchScopes(flag("apps"), flag("contacts"), flag("calendar"),
-                    newFlag("content"), newFlag("memos"), newFlag("todos")), checked)
+                    newFlag("content"), newFlag("memos"), if (scopes.containsKey("todos")) flag("todos") else false), checked)
         }
     }
 }

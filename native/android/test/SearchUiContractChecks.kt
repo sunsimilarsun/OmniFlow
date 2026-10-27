@@ -49,7 +49,7 @@ internal object SearchUiContractChecks {
                     "contacts" to false, "calendar" to true))
             }
             val upgraded = SearchUiPreferences.parse(legacy)
-            check(upgraded.scopes.content && upgraded.scopes.memos && upgraded.scopes.todos)
+            check(upgraded.scopes.content && upgraded.scopes.memos && !upgraded.scopes.todos)
             val invalid = map().apply {
                 put("scopes", mapOf("apps" to true, "contacts" to true,
                     "calendar" to true, "memos" to "on"))

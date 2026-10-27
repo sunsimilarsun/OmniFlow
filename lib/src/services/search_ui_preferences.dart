@@ -15,7 +15,7 @@ enum OmniThemePreference {
 class SearchUiPreferences {
   const SearchUiPreferences({this.theme = OmniThemePreference.auto, this.defaultRuleId,
     this.apps = true, this.contacts = true, this.calendar = true,
-    this.content = true, this.memos = true, this.todos = true,
+    this.content = true, this.memos = true, this.todos = false,
     this.sourceIcons = const {}});
   final OmniThemePreference theme;
   final String? defaultRuleId;
@@ -53,7 +53,7 @@ class SearchUiPreferences {
     return SearchUiPreferences(theme: theme, defaultRuleId: id as String?, apps: scopes['apps'] as bool,
       contacts: scopes['contacts'] as bool, calendar: scopes['calendar'] as bool,
       content: scopes['content'] as bool? ?? true, memos: scopes['memos'] as bool? ?? true,
-      todos: scopes['todos'] as bool? ?? true,
+      todos: scopes['todos'] as bool? ?? false,
       sourceIcons: Map.unmodifiable(parsed));
   }
 }

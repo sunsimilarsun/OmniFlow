@@ -28,7 +28,7 @@ class NativeLocalSearchInputTest {
         assertTrue(SearchScopes().apps)
         assertTrue(SearchScopes().content)
         assertTrue(SearchScopes().memos)
-        assertTrue(SearchScopes().todos)
+        assertFalse(SearchScopes().todos)
         assertFalse(SearchScopes(content = false, memos = false, todos = false).allows("memo"))
         assertFalse(SearchScopes(content = false, memos = false, todos = false).allows("content"))
         assertFalse(SearchScopes(content = false, memos = false, todos = false).allows("todo"))
