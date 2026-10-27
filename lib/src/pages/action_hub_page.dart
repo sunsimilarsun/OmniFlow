@@ -164,9 +164,22 @@ class _ActionHubPageState extends State<ActionHubPage> {
   }
 
   void _changed() {
-    // Edits make any earlier confirmation unusable immediately.
+    // Editing a structured parameter invalidates the displayed approval.
     _hub.invalidatePlan();
     if (mounted) setState(() {});
+  }
+
+  void _commandChanged(String _) {
+    // The command is the source of a local or AI draft. Never allow a model
+    // response for the old input to overwrite newly typed instructions.
+    ++_requestGeneration;
+    if (_aiRunning) _planner.cancel();
+    _hub.invalidatePlan();
+    setState(() {
+      _aiRunning = false;
+      _draft = null;
+      _viewError = null;
+    });
   }
   int? _number(TextEditingController controller) =>
       int.tryParse(controller.text.trim());
@@ -233,13 +246,15 @@ class _ActionHubPageState extends State<ActionHubPage> {
   Future<void> _generateWithAi() async {
     final instruction = _command.text.trim();
     if (instruction.isEmpty || _hub.busy || _aiRunning) return;
+    final generation = ++_requestGeneration;
     String service;
     try { service = await _planner.serviceDescription(); }
     catch (_) {
       if (mounted) setState(() => _viewError = '无法读取现有 AI 模型设置');
       return;
     }
-    if (!mounted) return;
+    if (!mounted || generation != _requestGeneration ||
+        _command.text.trim() != instruction) return;
     final consent = await showDialog<bool>(context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('向 AI 服务提交本次指令？'),
@@ -261,8 +276,8 @@ class _ActionHubPageState extends State<ActionHubPage> {
         ],
       ),
     );
-    if (consent != true || !mounted) return;
-    final generation = ++_requestGeneration;
+    if (consent != true || !mounted || generation != _requestGeneration ||
+        _command.text.trim() != instruction) return;
     _hub.invalidatePlan();
     setState(() { _aiRunning = true; _viewError = null; });
     try {
@@ -493,6 +508,7 @@ class _ActionHubPageState extends State<ActionHubPage> {
         if (_context != null) const SizedBox(height: 12),
         TextField(
           key: const Key('action-command'), controller: _command,
+          onChanged: _commandChanged,
           maxLines: 3, minLines: 2,
           decoration: const InputDecoration(
             labelText: '中文指令',
