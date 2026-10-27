@@ -25,7 +25,7 @@ class _TodosPageState extends State<TodosPage> with WidgetsBindingObserver {
   TodoStatus? _status;
   bool _loading = true, _busy = false, _partial = false;
   String? _error, _listId;
-  String _filter = 'pending', _query = '';
+  String _filter = 'pending', _query = '', _sort = 'priority';
   int _generation = 0;
 
   static const _filters = <String, String>{
@@ -103,6 +103,20 @@ class _TodosPageState extends State<TodosPage> with WidgetsBindingObserver {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
+  List<TodoItem> _sorted(List<TodoItem> input) {
+    final rows = List<TodoItem>.of(input);
+    if (_sort == 'priority') return rows; // Authoritative native due/priority ordering.
+    int compare(TodoItem a, TodoItem b) {
+      final completed = (a.completed ? 1 : 0).compareTo(b.completed ? 1 : 0);
+      if (completed != 0) return completed;
+      if (_sort == 'title') return a.title.compareTo(b.title);
+      final due = (a.dueDate ?? '9999-12-31').compareTo(b.dueDate ?? '9999-12-31');
+      return due != 0 ? due : (a.dueTime ?? '00:00').compareTo(b.dueTime ?? '00:00');
+    }
+    rows.sort(compare);
+    return rows;
+  }
+
   Future<void> _reload() async {
     final generation = ++_generation;
     if (mounted) setState(() { _loading = true; _error = null; });
@@ -115,7 +129,7 @@ class _TodosPageState extends State<TodosPage> with WidgetsBindingObserver {
       setState(() {
         _status = status;
         _lists = lists;
-        _items = visible.items;
+        _items = _sorted(visible.items);
         _all = all.items;
         _partial = visible.hasMore || all.hasMore;
         _selected.removeWhere((id) => !_items.any((item) => item.id == id));
@@ -318,6 +332,18 @@ class _TodosPageState extends State<TodosPage> with WidgetsBindingObserver {
               ],
               onChanged: (id) { setState(() => _listId = id); unawaited(_reload()); },
             )),
+            DropdownButton<String>(
+              value: _sort,
+              items: const [
+                DropdownMenuItem(value: 'priority', child: Text('优先级排序')),
+                DropdownMenuItem(value: 'due', child: Text('日期排序')),
+                DropdownMenuItem(value: 'title', child: Text('标题排序')),
+              ],
+              onChanged: (value) => setState(() {
+                _sort = value ?? 'priority';
+                _items = _sorted(_items);
+              }),
+            ),
             if (_listId != null && _listId != 'inbox')
               IconButton(icon: const Icon(Icons.delete_outline), tooltip: '删除清单',
                 onPressed: _deleteList),
