@@ -36,3 +36,11 @@ This is the **first user-visible, Room-independent file catalog**, not the file-
 S01 still needs a verified file-authoritative create/update/archive/delete implementation, metadata-preserving revision edits, external editor conflict resolution, full search/FTS derived-index rebuild, large vault paging, migration-wide audit and user-controlled per-note or all-note cutover. It must first rely on S00's yet-unfinished provider capability policy, cross-process concurrency strategy and durable authority activation protocol. Old B05 Room remains authoritative until those conditions are met. Neither this catalog nor an immutable candidate commit is a complete backup.
 
 S02–S09 have not been implemented by this branch. Subsequent S01 changes should stay in this isolated branch/PR, with the S00 dependency tracked explicitly and no direct writes to main.
+
+## Delivery checkpoint
+
+- Independent Draft PR: [#93](https://github.com/sunsimilarsun/OmniFlow/pull/93), base `feature/s00-open-file-core-20261027` (Draft PR #92).
+- Source re-fetched from S01 remote branch, and 23/23 source/bridge/static boundary assertions matched the intended implementation. **These are NOT runtime/compile tests**.
+- All Android, Flutter, unit, integration, device, migration and APK tests remain deliberately unexecuted pending consolidated acceptance.
+- GitHub branch/PR state, commit SHA, changed-file list and final next-step are reported in the PR and the development conversation. This handoff deliberately does not self-reference its own SHA.
+- Next functional slice: a versioned file-authoritative note write interface guarded by provider capability, concurrency/fork policy, explicit activation and non-destructive migration audit. Do not alter existing B05 Room writes merely because candidate listing works.
