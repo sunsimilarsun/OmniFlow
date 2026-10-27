@@ -112,7 +112,9 @@ internal data class ContentIndexStateEntity(
 @Entity(tableName = "content_fts")
 internal data class ContentFtsEntity(
     @PrimaryKey @ColumnInfo(name = "rowid") val rowId: Long,
-    val tokens: String
+    @ColumnInfo(name = "title_terms") val titleTerms: String,
+    @ColumnInfo(name = "body_terms") val bodyTerms: String,
+    @ColumnInfo(name = "source_terms") val sourceTerms: String
 )
 
 internal data class ContentSearchCandidateRow(
