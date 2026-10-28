@@ -135,7 +135,7 @@ internal object BrowserOpenDataFilters {
      * security-relevant enabled/URL/hash field. Full JSON syntax is validated
      * separately by JSONObject.
      */
-    private fun noDuplicateKeys(text: String): Boolean {
+    fun noDuplicateKeys(text: String): Boolean {
         data class Frame(val kind: Char, val keys: MutableSet<String> = HashSet())
         val frames = ArrayList<Frame>()
         var index = 0
