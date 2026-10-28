@@ -1373,14 +1373,10 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         return found
     }
 
-    private fun workspaceEnsureAnchor(
-        tree: Uri, segment: Node, target: WorkspaceFileLedger.Target,
-        parent: WorkspaceFileLedger.Head
+    /** Shared create-only anchor writer for generic and legacy note chains. */
+    private fun writeArchiveAnchor(
+        tree: Uri, segment: Node, expected: WorkspaceHistorySegments.Anchor
     ) {
-        val expected = try { WorkspaceHistorySegments.fromParent(target, parent) }
-            catch (_: IllegalArgumentException) {
-                throw DocumentsFailure("ARCHIVE_PARENT_CONFLICT")
-            }
         val name = WorkspaceHistorySegments.anchorName(expected)
         val before = children(tree, segment.id).filter {
             it.name.startsWith("anchor-")
@@ -1388,12 +1384,12 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (before.size > 1 || before.any { it.name != name })
             throw DocumentsFailure("ARCHIVE_ANCHOR_CONFLICT")
         val existing = before.singleOrNull()
+        val payload = WorkspaceHistorySegments.encode(expected)
+            .toByteArray(Charsets.UTF_8)
         if (existing == null) {
             val file = createFile(tree, segment, name)
             if (read(tree, file.id, 4096).isNotEmpty())
                 throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
-            val payload = WorkspaceHistorySegments.encode(expected)
-                .toByteArray(Charsets.UTF_8)
             try {
                 resolver.openOutputStream(documentUri(tree, file.id), "wt")?.use {
                     it.write(payload)
@@ -1403,15 +1399,31 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
             catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
         }
-        val anchors = children(tree, segment.id).filter {
+        val found = children(tree, segment.id).filter {
             it.name.startsWith("anchor-")
         }
+        if (found.size != 1 || found.single().name != name ||
+            !read(tree, found.single().id, 4096).contentEquals(payload)) {
+            throw DocumentsFailure("ARCHIVE_ANCHOR_CONFLICT")
+        }
+    }
+
+    private fun workspaceEnsureAnchor(
+        tree: Uri, segment: Node, target: WorkspaceFileLedger.Target,
+        parent: WorkspaceFileLedger.Head
+    ) {
+        val expected = try { WorkspaceHistorySegments.fromParent(target, parent) }
+            catch (_: IllegalArgumentException) {
+                throw DocumentsFailure("ARCHIVE_PARENT_CONFLICT")
+            }
+        writeArchiveAnchor(tree, segment, expected)
+        val anchor = child(tree, segment.id,
+            WorkspaceHistorySegments.anchorName(expected))
+            ?: throw DocumentsFailure("ARCHIVE_ANCHOR_CONFLICT")
         try {
             WorkspaceHistorySegments.verifyAnchor(target, parent, expected.segment,
-                anchors.map { file ->
-                    val body = read(tree, file.id, 4096).toString(Charsets.UTF_8)
-                    WorkspaceHistorySegments.AnchorFile(file.name, body)
-                })
+                listOf(WorkspaceHistorySegments.AnchorFile(anchor.name,
+                    read(tree, anchor.id, 4096).toString(Charsets.UTF_8))))
         } catch (_: IllegalArgumentException) {
             throw DocumentsFailure("ARCHIVE_ANCHOR_CONFLICT")
         }
