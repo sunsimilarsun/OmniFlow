@@ -300,6 +300,55 @@ void main() {
         utf8.encode('  ' + m.toCanonicalJson())), throwsFormatException);
   });
 
+  test('backup manifest encode/decode retains watermark, counts, IDs and '
+      'file SHA with canonical UTF-8', () {
+    final initial = _manifest([
+      _module('s01',entityIds:['永久-id'],coverage:'partial',
+        sourceCount:2,omittedCount:1),
+    ], reasons:['explicit_subset']);
+    final wire = initial.toCanonicalUtf8();
+    final decoded = BackupManifest.fromCanonicalUtf8(wire);
+    expect(decoded.toCanonicalUtf8(),wire);
+    expect(decoded.modules.single.moduleId,'s01');
+    expect(decoded.modules.single.entityIds.single,'永久-id');
+    expect(decoded.modules.single.sourceWatermark,'watermark:42');
+    expect(decoded.modules.single.sourceCount,2);
+    expect(decoded.modules.single.omittedCount,1);
+    expect(decoded.partialReasons,['explicit_subset']);
+  });
+
+  test('manifest rejects impossible date, malformed surrogate, unknown '
+      'dependency and duplicated module identities', () {
+    final badDate=jsonDecode(_manifest([]).toCanonicalJson())
+        as Map<String,dynamic>;
+    badDate['createdAt']='2026-02-31T00:00:00Z';
+    expect(() => BackupManifest.fromJson(badDate),throwsFormatException);
+    final brokenId=jsonDecode(_manifest([]).toCanonicalJson())
+        as Map<String,dynamic>;
+    brokenId['workspaceId']='broken\uD800';
+    expect(() => BackupManifest.fromJson(brokenId),throwsFormatException);
+    final wrongDependency=_module('s01',requires:['s999']);
+    expect(() => _manifest([wrongDependency]),throwsFormatException);
+    final duplicate = _module('s01',entityIds:['id','id']);
+    expect(() => _manifest([duplicate]),throwsFormatException);
+  });
+
+  test('ambiguous JSON keys or whitespace are never silently decoded', () async {
+    for (final text in [
+      '{"body":"first","body":"second"}',
+      '{ "body" : "value" }',
+    ]) {
+      final bytes=utf8.encode(text);
+      final file={'path':'payload/s01/entry.json',
+        'byteLength':bytes.length,'sha256':backupSha256(bytes)};
+      final m=_manifest([_module('s01',files:[file])]);
+      final r=await BackupZipPreflight.inspectBytes(
+          _archive(m,[_File('payload/s01/entry.json',bytes)]));
+      expect(r.state,BackupPreflightState.rejected);
+      expect(r.issues.first.code,'S03_NON_CANONICAL_JSON_PAYLOAD');
+    }
+  });
+
   test('unknown format version and schema are refused', () {
     final input = jsonDecode(_manifest([]).toCanonicalJson()) as Map<String, dynamic>;
     input['formatVersion'] = 2;
