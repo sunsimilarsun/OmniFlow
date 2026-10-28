@@ -54,3 +54,57 @@
 
 **验收优先顺序**：在 Flutter 3.35.7、Dart 3.9.2 与现有 lock 下先跑
 `flutter test test/ai_trace_privacy_test.dart test/action_context_entry_test.dart test/ai_content_process_page_test.dart test/ai_r3_draft_review_test.dart test/ai_chat_page_test.dart`；失败逐条保留堆栈，不能将其全部归入偏好 mock；随后跑 `flutter test` 全量对照原 25 项清单。
+
+## Windows 本地自动验证收口（后于上述源码交接）
+
+续接基线为`c9d8babbffbac05b5e0d53862b25d0d2a1f25756`；受测代码和测试树已提交为`0e049cbf59de028524cd03a77eeb3c22549ee8b6`（包含前一修复`f905979`），之后仅更新验证文档。本节记录实际执行，前文SOURCE_ONLY/NOT_RUN保留为当时交接快照。main与真实旧业务数据未修改；用户明确选择本轮先完成自动验证、真机验收稍后进行。
+
+### 实际修复及根因
+
+- Kotlin完整编译发现`BrowserChromePanel.kt`两处`"使用$name搜索"`将中文后缀并入变量标识符；改为`"使用${name}搜索"`，保留原来源ID与无障碍说明。
+- `OperationCheckpointStore`的静态写入队列在空闲时仍保留已完成Future及旧异步Zone，导致后续独立Widget上下文中的保存无法继续。新增连续两个Widget Zone的回归先复现1通过/1失败，再以空闲时按identity释放队尾修复；失败仍返回原调用者，后继写入保持顺序。新增首写失败后继成功回归，没有reset测试后门。
+- 修正AI/Action/Storage小屏测试中未重建启用状态、惰性控件未构建、焦点抢滚、未指定滚动容器、过宽弹窗Finder等夹具；修正异步偏好初始化、毫秒时间契约、不可变集合及Home批次时间。隐私测试将关联/独立会话的样本输出区分，并加强独立数据保留断言。
+- Windows Python默认GBK解码Node的UTF-8中文输出会令读取线程异常、`stdout=None`；JS测试进程显式UTF-8并有界超时。实际JavaScript及原正文断言仍执行，没有吞异常或跳过。
+- S09证据保全结果补充“未切换业务权威”，明确原件保留、冲突仍待人工审阅。
+- 真正执行Android测试后，修复DocumentsProvider夹具的旧query传输适配、调用Android JSON的JUnit类缺少Robolectric runner，以及Room夹具错误地在主线程运行。Provider测试使用局部resolver shadow转发真实Bundle入口，仍执行Provider校验和真实文件IO；Room测试在后台worker运行整个Before/test/After，不启用`allowMainThreadQueries`或默认返回值。
+
+### 本轮执行结果
+
+| 项目 | 本轮真实结果 |
+| --- | --- |
+| Flutter候选基线 | 641通过、22失败，80秒；与历史25项的测试总数不同 |
+| Flutter修复后全套 | **666项全部通过**，87秒；包括新增3项checkpoint回归，无新增skip |
+| Flutter analyze | 0 error、0 warning、62项info |
+| Python全套 | **362项：354通过、8平台/权限跳过，0失败/错误** |
+| 15个静态守卫 | 实际脚本全部通过 |
+| Android运行库 | 13与15真实jar均通过官方SHA-512及jar目录检查；标准Android资源测试保持开启 |
+| 原先阻塞的22项JVM回归 | **存储7项+Todo15项全部通过**，0失败/跳过/初始化错误；已执行生产API业务断言 |
+| 全套JVM | **387/387通过**，0失败/跳过/初始化错误，75秒；含31项真实Room数据层回归 |
+| Host最终同步 | 根包生产/测试162个文件逐一SHA-256一致；content递归同步检查通过 |
+| 最终源码Debug APK与签名 | **通过**，assembleDebug 49.9秒；APK v2签名校验通过，证书与旧R3构建一致 |
+| 真机/覆盖安装/实际Provider/断电与外部编辑 | **NOT_RUN，按用户明确要求稍后进行** |
+
+原始JVM尝试中的编译、夹具初始化失败单独保留；汇总按每轮真实新XML与开始时间过滤，不混入历史报告。Robolectric只固定官方校验的本地依赖解析，不关闭资源测试、降低Android检查或冒充手机验收。
+
+本地APK源提交`0e049cbf59de028524cd03a77eeb3c22549ee8b6`；包名`dev.omniflow.omniflow`、版本`0.3.0+9`、minSdk24/targetSdk36，含arm64-v8a/armeabi-v7a/x86_64；177,330,955字节，SHA-256为`a05385e8cc38047015e1045348f13b3c60b8f9f1e47357ca39c8c93a6fdf6621`。这份记录是本地编译与产物核验，不是已完成Actions下载交付或实机覆盖升级。
+
+### CI与交付边界
+
+[Actions #40626719536](https://github.com/sunsimilarsun/OmniFlow/actions/runs/40626719536)对应续接基线`c9d8bab`。GitHub API确认android步骤为空、工件0个；失败注释明确是近期账户付款失败或支出限额。它不能作为新源码编译失败或成功的证据。最终源码的CI/工件情况应重新按精确SHA核对，不以本地APK冒充Actions下载交付；工件成功上传后的既有保留期为3天。
+
+证据目录：`D:/Android/Builds/OmniFlow-b10-validation-20261028/`，含基线/最终全套日志、红测、完整JUnit XML、每轮命令与结果JSON、运行库官方校验、初始Actions元数据/注释/工件清单及最终构建记录。
+
+### 下一次真实设备验收
+
+本轮未执行安装、卸载、清数据或真实迁移。设备连接后，以同一受测SHA和同签名APK执行以下清单；涉及SAF撤权/外部编辑/迁移的场景使用专门测试工作区和样本，不以用户原始资料试错。
+
+| 场景 | 必须核对 |
+| --- | --- |
+| 覆盖升级 | 安装前核验现有包与签名；同签名覆盖后旧规则、内容、待办、订阅及下载保留，不卸载或清数据 |
+| Router/Browser | 中文IME、返回/旋转/字体缩放；同一来源标签偏好立即生效且图标可访问；指定App失败不自动换目标 |
+| Router→AI/B09 | 空输入、普通问题预填、已知/不完整指令审阅、手动发送/取消/双击；无API Key/网络错误时输入可找回，无自动动作或审批重放 |
+| 内容/Todo | 新增独立测试样本后重启、搜索、原ID跳转、归档/重复事项/提醒；实机通知和系统调度与业务状态分别核对 |
+| SAF/隐私恢复 | 测试树撤权、外部修改、部分文件/进程中断；保留双方证据，不误报权威切换；删除清理跨进程恢复仍是待完成边界 |
+| Media/Home | 后台音频/焦点/通知/离线不回网；Home真实RSS/API快照及跳转；未接通的Todo/Memo摘要、统一任务中心不标为完成 |
+
+本轮自动回归不表示全模块文件迁移、完整备份恢复、持久Router AI草稿/自动单次发送、Home事项producer或统一任务中心已完成。PR继续保持Draft，等待后续范围与实机验收。

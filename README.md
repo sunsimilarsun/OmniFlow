@@ -1,5 +1,7 @@
 # OmniFlow
 
+> **2026-10-28 B10 B2候选验证**：Router AI审阅/聊天预填与Router/Browser共享来源标签已接入候选；Flutter666项、Android/JUnit387项、Python354项（另8项跳过）及15静态守卫通过，本地Debug APK和签名核验通过。候选尚未合入main；Actions受账户限制，真机验收按用户安排稍后进行。当前状态见[B2验证记录](docs/B10_B2_INTEGRATION_AND_TESTING_20261028.md)与[路线图](docs/ROADMAP.md)。以下旧日期记录按其历史范围使用。
+
 Android 轻量交互与信息整理助手。原生 Router 连接用户指定 App，按需打开内置浏览器、媒体、RSS 和信息卡片；可选原生 Home 提供应用、Widgets 和本地摘要。
 
 > **2026-10-27 全功能开发集成**：已经汇合 B05 Room/分享/全文检索、B06 信息源与 Home 快照、B07 AI 聊天与来源追溯、B08 Via 风格用户脚本、B09 Action Hub、Media3 后台音频与迷你播放器等候选实现。**本地 Debug APK 已成功构建；全套自动测试、Room 迁移及真机验收尚未通过，仍为测试候选。** 详见 [本地构建记录](docs/LOCAL_BUILD_20261027.md)与[全功能集成记录](docs/ALL_ACTIVE_FEATURES_MERGE_20261027.md)。
