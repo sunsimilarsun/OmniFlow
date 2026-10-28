@@ -12,6 +12,8 @@ const portableRssRulesPath = 'RSS/rules.json';
 const _maxSubscriptions = 200;
 const _maxReadPerFeed = FeedReadRepository.maxPerFeed;
 
+enum PortableRssIdentityOrigin { stored, derivedFromUrl }
+
 class PortableRssSubscription {
   const PortableRssSubscription({
     required this.id,
@@ -20,6 +22,7 @@ class PortableRssSubscription {
     this.folder = '未分类',
     this.enabled = true,
     this.refreshMinutes = 30,
+    this.identityOrigin = PortableRssIdentityOrigin.stored,
   });
 
   final String id;
@@ -28,6 +31,9 @@ class PortableRssSubscription {
   final String folder;
   final bool enabled;
   final int refreshMinutes;
+  /// Without OmniFlow ID, external OPML has only a derived candidate ID.
+  /// B2 MUST NOT merge it with existing read-state without user review.
+  final PortableRssIdentityOrigin identityOrigin;
 
   void validate() {
     if (id.isEmpty || id.length > 120 || title.isEmpty ||
@@ -86,6 +92,7 @@ class RssPortableOpmlCodec {
                 'title': feed.title,
                 'xmlUrl': feed.endpoint,
                 'omniflowId': feed.id,
+                'omniflowIdentityOrigin': feed.identityOrigin.name,
                 'omniflowEnabled': feed.enabled ? 'true' : 'false',
                 'omniflowRefreshMinutes': feed.refreshMinutes.toString(),
               });
@@ -126,8 +133,24 @@ class RssPortableOpmlCodec {
         // Do not silently ignore malformed or duplicate entries as a normal
         // OPML importer might; this is a lossless migration candidate.
         final endpoint = _publicFeedUri(url.trim()).toString();
-        final id = node.getAttribute('omniflowId') ??
+        final importedId = node.getAttribute('omniflowId');
+        final id = importedId ??
             'rss-${feedReadKey(HotItem('', endpoint))}';
+        final origin = node.getAttribute('omniflowIdentityOrigin');
+        if (origin != null && !PortableRssIdentityOrigin.values.any(
+            (value) => value.name == origin)) {
+          throw const FormatException('OPML 来源身份字段无效');
+        }
+        if (importedId == null &&
+            origin == PortableRssIdentityOrigin.stored.name) {
+          throw const FormatException('OPML 声称原始身份但缺少 ID');
+        }
+        final identityOrigin = origin == null
+            ? (importedId == null
+                ? PortableRssIdentityOrigin.derivedFromUrl
+                : PortableRssIdentityOrigin.stored)
+            : PortableRssIdentityOrigin.values.firstWhere(
+                (value) => value.name == origin);
         final enabled = node.getAttribute('omniflowEnabled') ?? 'true';
         if (enabled != 'true' && enabled != 'false') {
           throw const FormatException('OPML 订阅启停值无效');
@@ -144,6 +167,7 @@ class RssPortableOpmlCodec {
           folder: folder,
           enabled: enabled == 'true',
           refreshMinutes: refreshMinutes,
+          identityOrigin: identityOrigin,
         ));
       }
     }
@@ -271,6 +295,34 @@ class RssPortableReadState {
   static const format = 'omniflow.rss-read-state.v1';
   static const maxBytes = 96 * 1024;
   final List<PortableRssReadEntry> entries;
+
+  /// Audits raw V1 storage before FeedReadRepository.load silently caps
+  /// source count, read count, non-hex keys and malformed entries.
+  /// Raw SharedPreferences source is never deleted or rewritten.
+  factory RssPortableReadState.fromRawLegacy(String raw) {
+    final parsed = _decodeObject(raw, maxBytes);
+    if (parsed.length > InfoCardRepository.maxCards) {
+      throw const FormatException('旧 RSS 已读来源数超过 12');
+    }
+    final entries = <PortableRssReadEntry>[];
+    for (final pair in parsed.entries) {
+      final keys = pair.value;
+      if (keys is! List || keys.length > _maxReadPerFeed ||
+          keys.any((value) => value is! String)) {
+        throw const FormatException('旧 RSS 已读标记格式或容量异常');
+      }
+      final strings = keys.cast<String>();
+      if (strings.toSet().length != strings.length) {
+        throw const FormatException('旧 RSS 已读标记重复，拒绝有损读取');
+      }
+      entries.add(PortableRssReadEntry(
+        sourceId: pair.key, readKeys: strings,
+      ));
+    }
+    final result = RssPortableReadState(entries);
+    result.validate();
+    return result;
+  }
 
   factory RssPortableReadState.fromLegacy(Map<String, Set<String>> data) {
     final value = RssPortableReadState([
