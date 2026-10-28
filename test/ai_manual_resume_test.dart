@@ -207,6 +207,8 @@ void main() {
     // Source is edited between snapshot read and the explicit Continue click.
     bodyHash = 'body-hash-v2';
     body = 'aBCDEfgh';
+    await tester.scrollUntilVisible(find.byKey(const Key('ai-resume-manual')),
+        200, scrollable: find.byType(Scrollable).first);
     await tester.tap(find.byKey(const Key('ai-resume-manual')));
     await tester.pumpAndSettle();
     expect(find.text('AI 处理已保存内容'), findsOneWidget);

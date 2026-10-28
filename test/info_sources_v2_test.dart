@@ -402,7 +402,10 @@ void main() {
     expect(stale.status, 'stale');
     expect(stale.values['remaining'], 3);
     expect(stale.errorCode, 'server');
-    expect((await repo.loadSnapshots())[source.id]!.fetchedAt,first.fetchedAt);
+    // The persisted snapshot contract stores epoch milliseconds, not the
+    // sub-millisecond clock precision of the original in-memory response.
+    expect((await repo.loadSnapshots())[source.id]!.fetchedAt.millisecondsSinceEpoch,
+        first.fetchedAt.millisecondsSinceEpoch);
   });
 
   test('old in-flight refresh cannot overwrite a changed source', () async {
@@ -560,7 +563,8 @@ void main() {
     expect(restored.status, 'stale');
     expect(restored.sourceVersion, 4);
     expect(restored.values['remain'], 5);
-    expect(restored.nextRetryAt, retry);
+    // Local/UTC presentation must preserve the same retry instant.
+    expect(restored.nextRetryAt!.isAtSameMomentAs(retry), isTrue);
     final response = const RestrictedReply(
       statusCode:429,contentType:'application/json',
       body:'{}',retryAfterSeconds:120);

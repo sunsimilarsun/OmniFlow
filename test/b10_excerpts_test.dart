@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:omniflow/src/content/content_client.dart';
 import 'package:omniflow/src/content/content_library_page.dart';
 import 'package:omniflow/src/excerpts/excerpt_anchor.dart';
@@ -10,6 +12,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel(ContentClient.channelName);
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  setUp(() {
+    final previous = SharedPreferencesAsyncPlatform.instance;
+    SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
+    addTearDown(() => SharedPreferencesAsyncPlatform.instance = previous);
+  });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   const sourceId = '11111111-1111-4111-8111-111111111111';
@@ -191,6 +198,11 @@ void main() {
       },
     )));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.textContaining('保存的命中位置已失效'), 180,
+      scrollable: find.descendant(
+        of: find.byType(ListView), matching: find.byType(Scrollable)).first,
+    );
     expect(find.textContaining('保存的命中位置已失效'), findsOneWidget);
   });
 

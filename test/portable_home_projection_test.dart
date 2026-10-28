@@ -201,7 +201,11 @@ void main() {
     final index = HomePortableProjectionIndex();
     index.replaceSource(
       module: 'b05', sourceGeneration: 1, updatedAtMs: 1,
-      complete: true, items: [ready(memo, 1, 'private')]);
+      complete: true, items: [HomePortableSummary(
+        source: memo, sourceGeneration: 1, updatedAtMs: 1,
+        status: HomePortableStatus.ready, title: 'private',
+        excerpt: '限长摘要', count: 2,
+      )]);
     // No TTL timer or 24-hour deletion heuristic in this reducer.
     expect(index.find(memo)?.status, HomePortableStatus.ready);
     index.invalidateItem(

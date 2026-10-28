@@ -82,6 +82,10 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('ai-compose')), '你好');
+    // Text changes schedule the rebuild which enables the send button.
+    await tester.pump();
+    expect(tester.widget<IconButton>(find.byKey(const Key('ai-send'))).onPressed,
+        isNotNull);
     await tester.tap(find.byKey(const Key('ai-send')));
     // Bounded fake-async pump: awaiting an uncompleted external Future without
     // pumping can deadlock the widget test until the global 10-minute timeout.

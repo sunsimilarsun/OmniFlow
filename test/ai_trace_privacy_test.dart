@@ -54,7 +54,8 @@ AiConversation conversation(String id, String source) => AiConversation(
           ],
         ),
         AiChatMessage(id: 'reply-$id', role: AiRole.assistant,
-            content: 'Possibly quotes private body'),
+            content: source == sourceId
+                ? 'Possibly quotes private body' : 'Independent source output'),
       ],
     );
 
@@ -113,6 +114,8 @@ void main() {
     final after = await history.load();
     expect(after.activeConversationId, isNull);
     expect(after.conversations.map((c) => c.id), ['unrelated']);
+    expect(after.conversations.single.messages.last.content,
+        'Independent source output');
     final persisted = await prefs.getString(PreferencesAiHistoryStore.key);
     expect(persisted, isNot(contains('Possibly quotes private body')));
 

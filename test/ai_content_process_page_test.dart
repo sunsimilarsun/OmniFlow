@@ -13,6 +13,16 @@ import 'package:omniflow/src/ai/ai_trace_run.dart';
 import 'package:omniflow/src/content/content_client.dart';
 import 'package:omniflow/src/pages/ai_content_process_page.dart';
 
+Future<void> _showPageControl(WidgetTester tester, Finder finder,
+    {bool above = false}) async {
+  FocusManager.instance.primaryFocus?.unfocus();
+  await tester.pump();
+  await tester.scrollUntilVisible(finder, above ? -200 : 200,
+      scrollable: find.byType(Scrollable).first);
+  await tester.pump();
+  expect(finder.hitTestable(), findsOneWidget);
+}
+
 class _MemoryHistory implements AiHistoryStore {
   AiChatData value = const AiChatData();
   @override
@@ -174,13 +184,15 @@ void main() {
 
     await tester.enterText(find.byKey(const Key('ai-trace-range-start')), '2');
     await tester.enterText(find.byKey(const Key('ai-trace-range-end')), '7');
+    await _showPageControl(tester, find.byKey(const Key('ai-trace-preview')));
     await tester.tap(find.byKey(const Key('ai-trace-preview')));
     await tester.pumpAndSettle();
     expect(find.text('确认外发范围'), findsOneWidget);
     expect(find.textContaining('2–7 / 10'), findsOneWidget);
     expect(find.textContaining('cdefg'), findsOneWidget);
     expect(find.textContaining('请基于引用材料生成准确'), findsOneWidget);
-    expect(find.textContaining('https://api.example.com'), findsOneWidget);
+    expect(find.descendant(of: find.byType(AlertDialog),
+        matching: find.textContaining('https://api.example.com')), findsOneWidget);
     final outboundPreview = tester.widget<SelectableText>(find.descendant(
       of: find.byType(AlertDialog), matching: find.byType(SelectableText),
     )).data;
@@ -196,6 +208,7 @@ void main() {
     expect(run.sourceBodyHash, 'hash-v1');
     expect(run.status, AiTraceRunStatus.complete);
 
+    await _showPageControl(tester, find.byKey(const Key('ai-trace-save-artifact')));
     await tester.tap(find.byKey(const Key('ai-trace-save-artifact')));
     await tester.pumpAndSettle();
     expect(createdContent?['kind'], 'ai_summary');
@@ -206,6 +219,7 @@ void main() {
     expect(traceStore.values.values.single.artifactItemId,
         '22222222-2222-2222-2222-222222222222');
 
+    await _showPageControl(tester, find.text('查看当次输入引用'));
     await tester.tap(find.text('查看当次输入引用'));
     await tester.pumpAndSettle();
     expect(find.text('当次输入快照（原文）'), findsOneWidget);
@@ -214,6 +228,8 @@ void main() {
 
     await tester.pageBack();
     await tester.pumpAndSettle();
+    await _showPageControl(tester,
+        find.byKey(const Key('ai-trace-open-history')), above: true);
     await tester.tap(find.byKey(const Key('ai-trace-open-history')));
     await tester.pumpAndSettle();
     expect(find.text('本篇 AI 处理记录'), findsOneWidget);
@@ -268,6 +284,7 @@ void main() {
       runStore: _MemoryTraceStore(),
     )));
     await tester.pumpAndSettle();
+    await _showPageControl(tester, find.byKey(const Key('ai-trace-preview')));
     await tester.tap(find.byKey(const Key('ai-trace-preview')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ai-trace-confirm-send')));
@@ -303,6 +320,7 @@ void main() {
       controller: controller, runStore: _MemoryTraceStore(),
     )));
     await tester.pumpAndSettle();
+    await _showPageControl(tester, find.byKey(const Key('ai-trace-preview')));
     await tester.tap(find.byKey(const Key('ai-trace-preview')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ai-trace-confirm-send')));
@@ -338,6 +356,7 @@ void main() {
       controller: controller, runStore: _MemoryTraceStore(),
     )));
     await tester.pumpAndSettle();
+    await _showPageControl(tester, find.byKey(const Key('ai-trace-preview')));
     await tester.tap(find.byKey(const Key('ai-trace-preview')));
     await tester.pump();
     expect(tester.widget<FilledButton>(
@@ -381,6 +400,7 @@ void main() {
       controller: controller, runStore: traceStore,
     )));
     await tester.pumpAndSettle();
+    await _showPageControl(tester, find.byKey(const Key('ai-trace-preview')));
     await tester.tap(find.byKey(const Key('ai-trace-preview')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ai-trace-confirm-send')));
@@ -393,11 +413,13 @@ void main() {
         reason: 'explicitly approved AI streaming call did not start');
     await tester.pump();
     expect(find.byKey(const Key('ai-trace-stop')), findsOneWidget);
+    await _showPageControl(tester, find.byKey(const Key('ai-trace-stop')));
     await tester.tap(find.byKey(const Key('ai-trace-stop')));
     api.release.complete();
     await tester.pumpAndSettle();
     expect(traceStore.values.values.single.status, AiTraceRunStatus.interrupted);
     expect(saved, isNull);
+    await _showPageControl(tester, find.byKey(const Key('ai-trace-save-artifact')));
     await tester.tap(find.byKey(const Key('ai-trace-save-artifact')));
     await tester.pumpAndSettle();
     expect(saved?['body'], '部分结果');
@@ -452,6 +474,7 @@ void main() {
     )));
     await tester.pumpAndSettle();
     expect(find.text('断流前的部分结果'), findsOneWidget);
+    await _showPageControl(tester, find.byKey(const Key('ai-trace-restore-artifact')));
     await tester.tap(find.byKey(const Key('ai-trace-restore-artifact')));
     await tester.pumpAndSettle();
     expect(submitted?['body'], '断流前的部分结果');

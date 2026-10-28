@@ -146,7 +146,7 @@ internal class BrowserChromePanel(
             val tile: View=if(showSourceLabels)TextView(context).apply{
                 text=name;textSize=13f;gravity=Gravity.CENTER;setTextColor(p.text)
                 setPadding(dp(14),dp(7),dp(14),dp(7));minimumHeight=dp(44)
-                contentDescription="使用$name搜索";isFocusable=true
+                contentDescription="使用${name}搜索";isFocusable=true
                 background=surface
                 setOnClickListener{selectedSource=id;onSubmit(input.text.toString(),id)}
             }else ImageView(context).apply{
@@ -154,7 +154,7 @@ internal class BrowserChromePanel(
                     ?.takeIf{it in SearchUiPreferences.iconNames && it!="app"} ?: "search"
                 setImageDrawable(OmniGlyph(glyph,p.accent))
                 setPadding(dp(11),dp(10),dp(11),dp(10))
-                contentDescription="使用$name搜索";isFocusable=true
+                contentDescription="使用${name}搜索";isFocusable=true
                 background=surface
                 setOnClickListener{selectedSource=id;onSubmit(input.text.toString(),id)}
             }

@@ -418,7 +418,7 @@ void main() {
     });
 
     test('V1 field changes invalidate stale V2 projection fingerprint', () {
-      final edited = _legacyCards();
+      final edited = List<InfoCardConfig>.of(_legacyCards());
       edited[1] = const InfoCardConfig(
         id: 'note-A', kind: InfoCardKind.note, title: '多行中文',
         note: '正文已经修改', manualRemaining: '100',

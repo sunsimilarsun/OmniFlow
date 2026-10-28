@@ -127,6 +127,7 @@ Future<_Case> _setup() async {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   test('S00 target is exact; never include user credentials or fallback', () async {
     final c = await _setup();
     expect(c.plan.target, {

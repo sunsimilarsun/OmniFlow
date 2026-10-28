@@ -1,10 +1,13 @@
 package dev.omniflow.omniflow.content
 
 import android.content.Context
+import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
+import android.net.Uri
+import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
@@ -18,6 +21,8 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.File
 
@@ -25,7 +30,8 @@ import java.io.File
  * DocumentsProvider. This verifies retry/control-flow integrity, not real
  * Android provider durability, process death or cross-process CAS. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33], manifest = Config.NONE)
+@Config(sdk = [33], manifest = Config.NONE,
+    shadows = [DocumentsWorkspaceRecoveryTest.FixtureContentResolver::class])
 internal class DocumentsWorkspaceRecoveryTest {
     @get:Rule val temporary = TemporaryFolder()
     private lateinit var context: Context
@@ -267,6 +273,26 @@ internal class DocumentsWorkspaceRecoveryTest {
             if (mode.contains('w')) outputOpens++
             return ParcelFileDescriptor.open(records.getValue(documentId).file!!,
                 ParcelFileDescriptor.parseMode(mode))
+        }
+    }
+
+    // Android transports legacy query arguments through the Bundle overload.
+    // Robolectric 4.14 calls the final, unsupported legacy DocumentsProvider
+    // overload directly. Restore only that transport adaptation in this test;
+    // the real DocumentsProvider still validates URIs and tree relationships.
+    @Implements(ContentResolver::class)
+    class FixtureContentResolver : ShadowContentResolver() {
+        @Implementation
+        override fun query(uri: Uri, projection: Array<out String>?,
+            selection: String?, selectionArgs: Array<out String>?,
+            sortOrder: String?): Cursor? {
+            val arguments = Bundle().apply {
+                putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
+                    selectionArgs?.map { it }?.toTypedArray())
+                putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, sortOrder)
+            }
+            return super.query(uri, projection, arguments, null)
         }
     }
 

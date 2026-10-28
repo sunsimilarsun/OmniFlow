@@ -104,8 +104,11 @@ void main() {
       StorageManagerRecoveryPage(
         target: target, port: StorageManagerRecoveryPort())));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.textContaining('共 257 代'), 180);
     expect(find.textContaining('共 257 代'), findsOneWidget);
+    await tester.scrollUntilVisible(find.textContaining('异常候选共 1 条'), -180);
     expect(find.textContaining('异常候选共 1 条'), findsOneWidget);
+    await tester.scrollUntilVisible(find.byKey(const Key('preserve-stable-conflict')), -180);
     expect(find.byKey(const Key('preserve-stable-conflict')), findsOneWidget);
     expect(calls.any((x) => x.method == 'workspacePreserveEvidence'), false);
   });
@@ -141,6 +144,8 @@ void main() {
     expect(args['expectedObservedSha256'], b);
     expect(args['confirmed'], true);
     expect(find.byKey(const Key('recovery-effect')), findsOneWidget);
+    expect(tester.widget<Text>(find.byKey(const Key('recovery-effect'))).data,
+        allOf(contains('未切换业务权威'), contains('冲突仍需人工审阅')));
     expect(find.textContaining('未切换'), findsWidgets);
   });
 

@@ -143,6 +143,7 @@ void main() {
         ),
       )),
     ));
+    await tester.scrollUntilVisible(find.textContaining('损坏或预检拒绝'), 180);
     expect(find.textContaining('损坏或预检拒绝'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('恢复备份'), 220);
     final tile = find.ancestor(

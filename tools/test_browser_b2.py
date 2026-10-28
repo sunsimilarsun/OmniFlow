@@ -31,7 +31,7 @@ const value = vm.runInNewContext({json.dumps(script, ensure_ascii=False)}, {{doc
 console.log(JSON.stringify({{value, injected: globalThis.injected || []}}));
 """
     result = subprocess.run(["node", "-e", source], capture_output=True,
-                            text=True, check=True)
+                            text=True, encoding="utf-8", check=True, timeout=10)
     return json.loads(result.stdout)
 
 
