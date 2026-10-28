@@ -122,6 +122,12 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
         'FRESH_BACKUP_HASH_MISMATCH' => '备份 SHA-256 与文件不一致，不能恢复',
         'FRESH_BACKUP_PENDING_CONFLICT' => '存在不同的未完成恢复，不能覆盖',
         'FRESH_BACKUP_ARCHIVE_TOO_LARGE' => '备份文件超过本模块大小上限',
+        'FRESH_BACKUP_EXTERNAL_PENDING' => '存在尚未合入的外部编辑，请先检查工作副本',
+        'PRIMARY_EXTERNAL_MISSING' => '尚无外部编辑工作副本，请先选择外部编辑器',
+        'PRIMARY_EXTERNAL_METADATA_CONFLICT' => '外部文件头信息有变动，仅支持正文改动；保留双方内容',
+        'PRIMARY_EXTERNAL_CHANGED' => '外部编辑在确认后又发生变化，请重新检查',
+        'PRIMARY_EXTERNAL_EDITOR_UNAVAILABLE' => '找不到可用的外部编辑器；工作副本已保留',
+        'PRIMARY_EXTERNAL_CHANGED_DURING_IMPORT' => '导入期间外部文件再次变化，请重新检查',
         'CONTENT_TOO_LARGE_OR_INVALID' => '内容超过限制或包含不允许的字符',
         _ => '文件操作失败：${error.code}',
       };
@@ -329,6 +335,118 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
   }
 
 
+
+  Future<void> _openExternalNote(String itemId) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final response = await widget.documents.openExternalPrimaryNote(itemId);
+      if (response['state'] != 'external_editor_opened') {
+        throw const FormatException('External editor was not opened');
+      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('已打开外部编辑器选择窗口。编辑完成后返回并检查外部修改；不会自动覆盖笔记。')));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_errorMessage(error))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _inspectExternalNote(String itemId) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    Map<String, Object?>? observed;
+    Map<String, Object?>? current;
+    try {
+      observed = await widget.documents.inspectExternalPrimaryNote(itemId);
+      current = await widget.documents.readPrimaryNote(itemId);
+      if (current['state'] != 'file_primary' || current['authority'] != 'file' ||
+          observed['itemId'] != itemId || current['itemId'] != itemId ||
+          observed['revision'] != current['revision'] ||
+          observed['commitSha256'] != current['commitSha256'] ||
+          observed['externalSha256'] is! String ||
+          observed['externalBody'] is! String ||
+          current['body'] is! String ||
+          observed['currentBody'] != current['body']) {
+        throw const FormatException('Stale external note comparison');
+      }
+      if (observed['state'] == 'external_in_sync') {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('外部工作副本与当前笔记正文一致，没有需要合入的修改。')));
+        return;
+      }
+      if (observed['state'] != 'external_body_changed') {
+        throw const FormatException('Unknown external edit state');
+      }
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_errorMessage(error))));
+      return;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (!mounted) return;
+    final comparison = observed!;
+    final note = current!;
+    final externalText = comparison['externalBody'] as String;
+    final internalText = note['body'] as String;
+    String preview(String content) =>
+        content.length <= 1300 ? content :
+            content.substring(0, 1300) + '…（预览截断，原文件未修改）';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('发现外部 Markdown 正文修改'),
+        content: SizedBox(width: 550, child: SingleChildScrollView(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('以下是正文预览。确认后会追加新的不可变 Markdown 版本，'
+                '原笔记和外部工作副本均保留；若版本或文件已变化，拒绝导入。'),
+            const SizedBox(height: 12),
+            const Text('当前应用正文', style: TextStyle(fontWeight: FontWeight.bold)),
+            SelectableText(preview(internalText)),
+            const SizedBox(height: 12),
+            const Text('外部编辑正文', style: TextStyle(fontWeight: FontWeight.bold)),
+            SelectableText(preview(externalText)),
+          ]),
+        )),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('保留双方，暂不导入')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('将外部正文追加为新版本')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final metadata = Map<String, Object?>.from(note['metadata'] as Map);
+      final priorTime = (metadata['updatedAt'] as int?) ?? 0;
+      final now = DateTime.now().toUtc().millisecondsSinceEpoch;
+      final written = await widget.documents.importExternalPrimaryNote(
+        itemId: itemId,
+        expectedRevision: comparison['revision'] as int,
+        expectedCommitSha256: comparison['commitSha256'] as String,
+        expectedExternalSha256: comparison['externalSha256'] as String,
+        updatedAt: now > priorTime ? now : priorTime + 1,
+      );
+      if (written['state'] != 'file_primary' || written['authority'] != 'file' ||
+          written['externalImported'] != true) {
+        throw const FormatException('External edit was not committed');
+      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('外部正文已追加为新版本；外部工作副本仍保留。')));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_errorMessage(error))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (mounted) await _load(reset: true);
+  }
+
   Future<void> _exportBackup() async {
     if (_busy) return;
     final confirmed = await showDialog<bool>(
@@ -463,13 +581,14 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('恢复校验完成：' +
             (result['noteCount']?.toString() ?? '0') + ' 条新版 Markdown 笔记。')));
-      if (mounted) await _load(reset: true);
+      // Refresh only after the pending state has been cleared.
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(_errorMessage(error))));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+    if (mounted) await _load(reset: true);
   }
 
   @override
@@ -588,7 +707,21 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
               '版本 ${row['revision']} · '
                   '${row['archived'] == true ? '已归档' : '未归档'}',
             ].join('\n'), maxLines: 3, overflow: TextOverflow.ellipsis),
-            trailing: const Icon(Icons.edit_outlined),
+            trailing: PopupMenuButton<String>(
+              tooltip: '笔记操作',
+              enabled: !_busy,
+              onSelected: (action) {
+                final id = row['itemId'] as String;
+                if (action == 'edit') _edit(itemId: id);
+                if (action == 'external') _openExternalNote(id);
+                if (action == 'review') _inspectExternalNote(id);
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'edit', child: Text('应用内编辑')),
+                PopupMenuItem(value: 'external', child: Text('用外部编辑器打开工作副本')),
+                PopupMenuItem(value: 'review', child: Text('检查并处理外部修改')),
+              ],
+            ),
             onTap: _busy ? null : () => _edit(itemId: row['itemId'] as String),
           ),
         if (_hasMore && !_needsGrant)
