@@ -1668,7 +1668,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     }
 
     /** Explicit byte-level audit of one archived segment; never mutates it. */
-    @Synchronized fun workspaceVerifyArchivedSegment(
+    @Synchronized override fun workspaceVerifyArchivedSegment(
         target: WorkspaceFileLedger.Target, segment: Long
     ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
         try { target.validate() }
