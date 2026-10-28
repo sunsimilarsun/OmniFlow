@@ -20,7 +20,7 @@ R3 原生清理分支 refactor/r3-remove-retired-room-sources-20261029 尚未整
 | native/android/test/BrowserSplitInstallChecks.kt | 40 项纯 JVM 正反例，涵盖本地/官方 HTTPS、错误源、版本、证书、身份、伪造、重复安装 |
 | native/android/test/BrowserSplitInstallPolicyTest.kt | Android JUnit 的同一组检查包装 |
 | tools/browser_split_release.py | 对真实 base 和 browser split 使用 aapt/apksigner 验证 Android 包名、签名、版本和 splitName；流式计算散列，外部工具执行后复核，两端一致才生成 JSON offer |
-| tools/test_browser_split_release.py | 6 项 Python 用例，用模拟 Android SDK 输出覆盖拒绝错误版本/签名/包名/损坏归档/恶意 URL 等 |
+| tools/test_browser_split_release.py | 8 项 Python 用例，用模拟 Android SDK 输出覆盖拒绝错误版本/签名/包名/损坏归档/恶意 URL 等 |
 | scripts/bootstrap.sh / scripts/bootstrap.ps1 | 将新 Kotlin 生产源与检查源加入生成的 Host，原有 Browser/Media 功能入口不变 |
 
 ### Offer JSON 字段
@@ -61,7 +61,7 @@ trustedNetworkIndex=false（此发行工具绝不声称外部索引已经可信�
 ## 5. 已执行测试与未执行测试
 
 - **PASS**：Kotlin 生产源码 SHA 与 GitHub blob 完全一致，本地 kotlinc 编译，40/40 纯 JVM 策略用例通过。
-- **PASS**：Python 发行工具 SHA 与 GitHub blob 完全一致，6/6 单元测试通过（Android SDK 命令结果为模拟）。
+- **PASS**：Python 发行工具 SHA 与 GitHub blob 完全一致，8/8 单元测试通过（Android SDK 命令结果为模拟）。
 - **NOT_RUN**：完整 Flutter/Android/Gradle/JUnit/Robolectric、真实签名 APK/系统安装、设备/Provider/覆盖升级、网络签名索引验证。
 
 **本轮交付是可运行的预检策略与真实签名发行工具，不是可直接下载安装的模块。**
