@@ -661,6 +661,117 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
     });
   });
 
+  bool _validDamage(Map<String, Object?> info, String name,
+      String expected, String observed) =>
+      info['protocolFormat'] == 'omniflow.external-snapshot-evidence.v1' &&
+      info['itemId'] == widget.itemId &&
+      info['snapshotName'] == name &&
+      info['expectedSha256'] == expected &&
+      info['observedSha256'] == observed &&
+      info['quarantineVerified'] is bool &&
+      info['reconstructedVerified'] is bool &&
+      info['canReconstructFromStable'] is bool &&
+      info['damagedByteLength'] is int &&
+      info['attemptCount'] is int &&
+      info['attempts'] is List &&
+      (info['attempts'] as List).length <= 64 &&
+      info['authorityActivated'] == false &&
+      info['originalsModified'] == false &&
+      info['providerCasGuaranteed'] == false &&
+      info['isolatedOnly'] == true;
+
+  bool _validEvidenceWrite(Map<String, Object?> report, String expected,
+      String observed, String kind) =>
+      report['protocolFormat'] == 'omniflow.external-snapshot-evidence.v1' &&
+      report['state'] == 'isolated_verified' &&
+      report['itemId'] == widget.itemId &&
+      report['expectedSha256'] == expected &&
+      report['observedSha256'] == observed &&
+      report['kind'] == kind &&
+      report['unchanged'] is bool &&
+      report['originalsModified'] == false &&
+      report['authorityActivated'] == false &&
+      report['providerCasGuaranteed'] == false &&
+      report['isolatedOnly'] == true;
+
+  Future<void> _inspectDamagedEvidence(Map<String, Object?> row) => _run(() async {
+    final name = row['name'], expected = row['expectedSha256'];
+    final observed = row['observedSha256'];
+    if (row['state'] != 'conflict' || name is! String ||
+        !_hash(expected) || !_hash(observed) ||
+        expected == observed ||
+        name != 'note-${widget.itemId}-external-$expected.md') {
+      throw const FormatException('Invalid damaged snapshot reference');
+    }
+    final inspect = await widget.documents.inspectExternalSnapshotRecovery(
+        widget.itemId, name);
+    if (!_validDamage(inspect, name, expected as String, observed as String)) {
+      throw const FormatException('Unverified damage observation');
+    }
+    if (mounted) setState(() {
+      _damageSnapshotName = name;
+      _damageInspection = inspect;
+    });
+  });
+
+  Future<void> _preserveDamage() async {
+    final info = _damageInspection;
+    final name = _damageSnapshotName;
+    if (info == null || name == null || info['quarantineVerified'] == true) return;
+    if (!await _confirm('隔离保全损坏快照？',
+        '将损坏快照的当前原始字节复制至 Notes/ExternalRecovery 独立目录，完整校验后再写证明。原损坏文件、数据库、已存历史均保留。')) return;
+    await _run(() async {
+      final observed = info['observedSha256'] as String;
+      final result = await widget.documents.preserveDamagedExternalSnapshot(
+          widget.itemId, name, expectedObservedSha256: observed,
+          confirmed: true);
+      if (!_validEvidenceWrite(result, info['expectedSha256'] as String,
+          observed, 'damaged')) {
+        throw const FormatException('Incomplete isolated copy receipt');
+      }
+      final inspected = await widget.documents.inspectExternalSnapshotRecovery(
+          widget.itemId, name);
+      if (!_validDamage(inspected, name, info['expectedSha256'] as String, observed) ||
+          inspected['quarantineVerified'] != true) {
+        throw const FormatException('Damaged evidence not independently verified');
+      }
+      if (mounted) setState(() {
+        _damageInspection = inspected;
+        _notice = '损坏快照的原始字节已另存并校验，原文件没有被修改。';
+      });
+    });
+  }
+
+  Future<void> _reconstructDamage() async {
+    final info = _damageInspection;
+    final name = _damageSnapshotName;
+    if (info == null || name == null ||
+        info['quarantineVerified'] != true ||
+        info['canReconstructFromStable'] != true ||
+        info['reconstructedVerified'] == true) return;
+    if (!await _confirm('从仍然完整的原文件生成隔离恢复副本？',
+        '仅当原稳定 Markdown 的当前字节与损坏快照预期 SHA 完全一致时，将另存一个恢复副本和证明。损坏快照不会被改写、替换或标记为业务权威。')) return;
+    await _run(() async {
+      final observed = info['observedSha256'] as String;
+      final result = await widget.documents.reconstructExternalSnapshotCopy(
+          widget.itemId, name, expectedObservedSha256: observed, confirmed: true);
+      if (!_validEvidenceWrite(result, info['expectedSha256'] as String,
+          info['expectedSha256'] as String, 'reconstructed')) {
+        throw const FormatException('Unverified reconstructed copy');
+      }
+      final inspected = await widget.documents.inspectExternalSnapshotRecovery(
+          widget.itemId, name);
+      if (!_validDamage(inspected, name, info['expectedSha256'] as String, observed) ||
+          inspected['reconstructedVerified'] != true) {
+        throw const FormatException('Reconstructed evidence readback failed');
+      }
+      if (mounted) setState(() {
+        _damageInspection = inspected;
+        _notice = '已建立独立恢复副本。原损坏文件仍保留，旧笔记存储权威没有切换。';
+      });
+    });
+  }
+
   Widget _evidencePanel() {
     final inv = _snapshotInventory;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
