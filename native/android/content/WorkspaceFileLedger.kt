@@ -205,4 +205,7 @@ internal interface WorkspaceFilePort {
     fun workspaceRetryOrphanStage(target: WorkspaceFileLedger.Target,
         segment: Int, artifactName: String, expectedSha256: String,
         userConfirmed: Boolean): Map<String, Any?>
+    fun workspaceRepairArchiveAnchor(target: WorkspaceFileLedger.Target,
+        segment: Int, expectedParentSha256: String,
+        userConfirmed: Boolean): Map<String, Any?>
 }
