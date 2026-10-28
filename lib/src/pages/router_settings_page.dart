@@ -12,7 +12,6 @@ import 'search_configuration_surface.dart';
 import '../services/search_ui_preferences.dart';
 import 'ai_chat_page.dart';
 import '../todos/todos_page.dart';
-import '../content/content_library_page.dart';
 import '../content/primary_markdown_notes_page.dart';
 import '../security/ai_credential_adapter.dart';
 
@@ -234,20 +233,11 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
               )),
             ),
             const Divider(height: 28),
-            const _SectionHeader('内容库'),
-            ListTile(
-              leading: const Icon(Icons.collections_bookmark_outlined),
-              title: const Text('我的内容库'),
-              subtitle: const Text('笔记、稍后阅读、收藏、标签与标题搜索'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => const ContentLibraryPage(),
-              )),
-            ),
+            const _SectionHeader('文件笔记'),
             ListTile(
               leading: const Icon(Icons.edit_note_outlined),
               title: const Text('备忘录'),
-              subtitle: const Text('新建 Markdown 文件笔记、正文搜索与归档'),
+              subtitle: const Text('只显示全新 Markdown 文件笔记；旧内容库已退出'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
                 builder: (_) => const PrimaryMarkdownNotesPage(),
