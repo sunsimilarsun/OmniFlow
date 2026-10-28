@@ -38,7 +38,7 @@ internal object WorkspaceFileLedger {
             require(module in moduleIds) { "INVALID_MODULE" }
             require(nativeId.length in 1..160 &&
                 nativeId.none { it.isISOControl() }) { "INVALID_NATIVE_ID" }
-            ContentContract.requireUnicode(nativeId)
+            CoreTextPolicy.requireUnicode(nativeId)
             require(sourceRevision > 0 && sha.matches(sourceHash)) { "INVALID_SOURCE" }
             require(schema.matches(formatVersion)) { "INVALID_FORMAT_VERSION" }
             val parts = logicalPath.split("/")
@@ -51,7 +51,7 @@ internal object WorkspaceFileLedger {
         }
         val idHash: String get() {
             validate()
-            return ContentContract.sha256(module + ":" + nativeId)
+            return CoreTextPolicy.sha256(module + ":" + nativeId)
         }
     }
     private fun safePart(part: String): Boolean =
@@ -102,7 +102,7 @@ internal object WorkspaceFileLedger {
             "\"contentSha256\":${JSONObject.quote(entry.contentSha256)}," +
             "\"parentCommitSha256\":${entry.parentCommitSha256?.let { JSONObject.quote(it) } ?: "null"}}"
     }
-    fun headSha256(entry: Entry) = ContentContract.sha256(encode(entry))
+    fun headSha256(entry: Entry) = CoreTextPolicy.sha256(encode(entry))
     fun headName(entry: Entry) =
         "head-g${entry.generation}-${headSha256(entry).take(20)}.json"
 
