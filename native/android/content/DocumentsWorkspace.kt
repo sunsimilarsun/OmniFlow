@@ -705,7 +705,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
 
     private fun writeExternalEvidence(scope: Scope, itemId: String,
         expected: String, observed: String, data: ByteArray,
-        kind: ExternalSnapshotHistoryPolicy.Kind): Map<String, Any?> {
+        kind: ExternalSnapshotHistoryPolicy.Kind,
+        forbiddenIds: Set<String>): Map<String, Any?> {
         val root = externalRecoveryFolder(scope, itemId, expected, true)
             ?: throw DocumentsFailure("SNAPSHOT_RECOVERY_FOLDER_MISSING")
         val old = externalEvidenceInventory(scope, itemId, expected,
@@ -728,12 +729,16 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val contentName = ExternalSnapshotHistoryPolicy.contentName(kind, observed)
         groupWriteNew(scope.tree, attempt, contentName, data,
             if (kind == ExternalSnapshotHistoryPolicy.Kind.DAMAGED)
-                "application/octet-stream" else "text/markdown")
+                "application/octet-stream" else "text/markdown",
+            forbiddenIds)
+        val saved = child(scope.tree, attempt.id, contentName)
+            ?: throw DocumentsFailure("SNAPSHOT_EVIDENCE_READBACK_FAILED")
         val proof = ExternalSnapshotHistoryPolicy.proof(
             ExternalSnapshotHistoryPolicy.Evidence(kind, itemId, expected,
                 observed, data.size)).toByteArray(Charsets.UTF_8)
         groupWriteNew(scope.tree, attempt,
-            ExternalSnapshotHistoryPolicy.receiptName(kind, observed), proof, "application/json")
+            ExternalSnapshotHistoryPolicy.receiptName(kind, observed), proof,
+            "application/json", forbiddenIds + saved.id)
         val verified = externalEvidenceInventory(scope, itemId, expected,
             if (kind == ExternalSnapshotHistoryPolicy.Kind.DAMAGED) observed else expected)
         val complete = if (kind == ExternalSnapshotHistoryPolicy.Kind.DAMAGED)
@@ -761,8 +766,15 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             val damaged = externalDamagedSnapshot(scope, id, snapshotName)
             if (damaged.actual != expectedObservedSha256)
                 throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_DRIFT")
+            val record = projection(id)
+            val stableId = record?.takeIf {
+                it.optString("tree") == scope.tree.toString() &&
+                it.optString("workspaceId") == scope.root.id
+            }?.optString("documentId")
+            val forbidden = setOfNotNull(damaged.file.id, stableId)
             val result = writeExternalEvidence(scope, id, damaged.expected,
-                damaged.actual, damaged.bytes, ExternalSnapshotHistoryPolicy.Kind.DAMAGED)
+                damaged.actual, damaged.bytes, ExternalSnapshotHistoryPolicy.Kind.DAMAGED,
+                forbidden)
             if (sha(read(scope.tree, damaged.file.id)) != damaged.actual)
                 throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_DRIFT")
             result
@@ -802,7 +814,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             if (sha(bytes) != damaged.expected)
                 throw DocumentsFailure("SNAPSHOT_RECONSTRUCTION_SOURCE_UNAVAILABLE")
             val result = writeExternalEvidence(scope, id, damaged.expected,
-                damaged.expected, bytes, ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED)
+                damaged.expected, bytes, ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED,
+                setOf(damaged.file.id, matches.single().id))
             if (sha(read(scope.tree, matches.single().id)) != damaged.expected ||
                 sha(read(scope.tree, damaged.file.id)) != damaged.actual)
                 throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_DRIFT")
@@ -2187,9 +2200,11 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     }
 
     private fun groupWriteNew(tree: Uri, parent: Node, name: String, content: ByteArray,
-        mime: String = "text/plain") {
+        mime: String = "text/plain", forbiddenIds: Set<String> = emptySet()) {
         if (child(tree, parent.id, name) != null) throw DocumentsFailure("GROUP_FILE_EXISTS_NO_OVERWRITE")
         val file = createFile(tree, parent, name, mime)
+        if (file.id in forbiddenIds)
+            throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
         if (read(tree, file.id, content.size + 1).isNotEmpty())
             throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
         try {
