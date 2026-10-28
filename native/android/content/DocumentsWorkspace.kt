@@ -1875,6 +1875,186 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "authorityState" to "staged")
     }
 
+    /**
+     * Read-only, paginated conflict/orphan inventory. No deletion/adoption.
+     * A corrupt history still exposes untrusted artifacts for preservation,
+     * but never offers an automatic observed-head replay.
+     */
+    @Synchronized override fun workspaceInspectRecovery(
+        target: WorkspaceFileLedger.Target, offset: Int
+    ): Map<String, Any?> {
+        try { target.validate() }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        if (offset !in 0..100000) throw DocumentsFailure("INVALID_CURSOR")
+        val (tree, root) = workspaceRoot(false)
+        val ledger = workspaceLedgerFolder(tree, root, target, false)
+            ?: return mapOf("state" to "none", "authority" to "none",
+                "entries" to emptyList<Any>(), "nextOffset" to null)
+        var conflict: String? = null
+        val history = try { workspaceHistoryInventory(tree, ledger, target) }
+            catch (e: DocumentsFailure) {
+                conflict = e.code
+                null
+            }
+        val stages = if (history != null) history.stages else {
+            (listOf(0 to ledger) + workspaceHistoryFolders(tree, ledger))
+                .flatMap { (index, dir) ->
+                    children(tree, dir.id)
+                        .filter { WorkspaceFileLedger.isStageFile(it.name) }
+                        .map { WorkspaceOrphanRecovery.Stage(index, it.name, it.id) }
+                }
+        }
+        val pending = prefs.contains(workspacePendingKey(target)) ||
+            prefs.contains(workspacePublishKey(target))
+        val page = stages.sortedWith(compareBy<WorkspaceOrphanRecovery.Stage> {
+            it.segment }.thenBy { it.name }).drop(offset).take(16)
+        val classifications = WorkspaceOrphanRecovery.classify(target,
+            page, history?.heads ?: emptyList(), pending)
+        return mapOf(
+            "state" to if (conflict != null) "conflict"
+                else if (pending) "pending_recovery"
+                else if (classifications.any {
+                    it.kind != WorkspaceOrphanRecovery.Kind.REFERENCED
+                }) "needs_review" else "observed",
+            "module" to target.module, "nativeId" to target.nativeId,
+            "logicalPath" to target.logicalPath,
+            "authority" to "none",
+            "errorCode" to conflict,
+            "entries" to classifications.map { entry ->
+                entry.wire() + mapOf("allowedActions" to if (conflict == null)
+                    entry.actions else listOf("inspect", "preserve_copy"))
+            },
+            "nextOffset" to if (offset + page.size < stages.size)
+                offset + page.size else null,
+            "observedCount" to stages.size,
+            "pendingRecovery" to pending,
+            "deletionAllowed" to false,
+            "autoAdoptAllowed" to false,
+            "sourceRevisionChecked" to false,
+            "providerCasGuaranteed" to false
+        )
+    }
+
+    /**
+     * Explicit user-confirmed byte-for-byte preservation of one candidate or
+     * externally edited stable file into a separate per-entity Recovery folder.
+     * The source is NEVER renamed, deleted, overwritten or auto-promoted.
+     */
+    @Synchronized override fun workspacePreserveOrphan(
+        target: WorkspaceFileLedger.Target, segment: Int, artifactName: String,
+        expectedSha256: String, userConfirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        try {
+            target.validate()
+            WorkspaceOrphanRecovery.validateCopyRequest(
+                artifactName, expectedSha256, userConfirmed)
+        } catch (e: IllegalArgumentException) {
+            throw DocumentsFailure(e.message ?: "INVALID_RECOVERY_REQUEST")
+        }
+        val (tree, root) = workspaceRoot(true)
+        val ledger = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
+        val selected: Node = if (segment == -1) {
+            if (artifactName != target.logicalPath.substringAfterLast("/"))
+                throw DocumentsFailure("INVALID_RECOVERY_TARGET")
+            val parent = workspaceStableParent(tree, root, target, false)
+                ?: throw DocumentsFailure("STABLE_MISSING")
+            child(tree, parent.id, artifactName)
+                ?: throw DocumentsFailure("STABLE_MISSING")
+        } else {
+            if (!WorkspaceFileLedger.isStageFile(artifactName) &&
+                !WorkspaceFileLedger.isPossibleMarker(artifactName) &&
+                !artifactName.startsWith("anchor-"))
+                throw DocumentsFailure("INVALID_RECOVERY_TARGET")
+            val folder = workspaceSegmentFolder(tree, ledger, target,
+                segment, false) ?: throw DocumentsFailure("RECOVERY_FILE_MISSING")
+            val candidates = children(tree, folder.id).filter {
+                it.name == artifactName
+            }
+            if (candidates.size != 1) throw DocumentsFailure(
+                if (candidates.isEmpty()) "RECOVERY_FILE_MISSING"
+                else "RECOVERY_FILE_AMBIGUOUS")
+            candidates.single()
+        }
+        val bytes = read(tree, selected.id, WorkspaceFileLedger.MAX_BYTES)
+        if (sha(bytes) != expectedSha256)
+            throw DocumentsFailure("RECOVERY_SOURCE_CHANGED")
+        val recovery = folder(tree, ledger, "Recovery", true)
+        val copyName = WorkspaceOrphanRecovery.preservedName(expectedSha256)
+        val existing = child(tree, recovery.id, copyName)
+        val saved = existing ?: createFile(tree, recovery, copyName)
+        if (existing == null) {
+            if (read(tree, saved.id, WorkspaceFileLedger.MAX_BYTES).isNotEmpty())
+                throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
+            try {
+                resolver.openOutputStream(documentUri(tree, saved.id), "wt")?.use {
+                    it.write(bytes)
+                    it.flush()
+                } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) { throw e }
+            catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+            catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        }
+        val rechecked = child(tree, recovery.id, copyName)
+            ?: throw DocumentsFailure("RECOVERY_COPY_MISSING")
+        if (rechecked.id != saved.id ||
+            sha(read(tree, saved.id, WorkspaceFileLedger.MAX_BYTES)) != expectedSha256 ||
+            sha(read(tree, selected.id, WorkspaceFileLedger.MAX_BYTES)) != expectedSha256) {
+            throw DocumentsFailure("RECOVERY_READBACK_MISMATCH")
+        }
+        return@synchronized WorkspaceOrphanRecovery.preservationReceipt(
+            target, expectedSha256, artifactName, existing != null) +
+            mapOf("copyName" to copyName, "candidateSegment" to segment,
+                "copyReadbackVerified" to true,
+                "originalChangedDuringCopy" to false)
+    }
+
+    /**
+     * Re-stage a specific orphan only if its full bytes and original source
+     * revision/hash are still the *caller's* current expected source. This
+     * never commits observed head and never establishes file authority.
+     */
+    @Synchronized override fun workspaceRetryOrphanStage(
+        target: WorkspaceFileLedger.Target, segment: Int,
+        artifactName: String, expectedSha256: String,
+        userConfirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        try {
+            target.validate()
+            WorkspaceOrphanRecovery.validateCopyRequest(
+                artifactName, expectedSha256, userConfirmed)
+        } catch (e: IllegalArgumentException) {
+            throw DocumentsFailure(e.message ?: "INVALID_RECOVERY_REQUEST")
+        }
+        if (segment < 0 || WorkspaceOrphanRecovery.stageRevision(artifactName)
+            != target.sourceRevision ||
+            WorkspaceOrphanRecovery.stageHash(artifactName) != expectedSha256)
+            throw DocumentsFailure("ORPHAN_SOURCE_NOT_CURRENT")
+        val (tree, root) = workspaceRoot(true)
+        val ledger = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
+        val head = workspaceHead(tree, ledger, target)
+        val expectedSegment = workspaceTargetSegment(target, head)
+        if (expectedSegment != segment)
+            throw DocumentsFailure("ORPHAN_NOT_CURRENT_SEGMENT")
+        val folder = workspaceSegmentFolder(tree, ledger, target, segment,
+            false) ?: throw DocumentsFailure("RECOVERY_FILE_MISSING")
+        val file = child(tree, folder.id, artifactName)
+            ?: throw DocumentsFailure("RECOVERY_FILE_MISSING")
+        val bytes = read(tree, file.id, WorkspaceFileLedger.MAX_BYTES)
+        if (sha(bytes) != expectedSha256)
+            throw DocumentsFailure("RECOVERY_SOURCE_CHANGED")
+        val staged = workspaceStageImmutable(target, bytes)
+        return@synchronized staged + mapOf(
+            "state" to "orphan_restaged",
+            "authorityState" to "staged",
+            "sourceRevisionChecked" to false,
+            "requiresSourceRecheckBeforeCommit" to true,
+            "originalPreserved" to true,
+            "authorityActivated" to false
+        )
+    }
+
     private fun projection(id: String): JSONObject? {
         val json = prefs.getString("note:$id", null) ?: return null
         return try { JSONObject(json) }
