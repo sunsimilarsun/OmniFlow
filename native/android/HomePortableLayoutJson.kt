@@ -18,7 +18,26 @@ import org.json.JSONObject
  * Never reads a Provider, permission, database or legacy Home store.
  */
 internal object HomePortableLayoutJson {
-    private fun quoted(value: String): String = JSONObject.quote(value)
+    /** Platform-independent string quoting for a stable cross-device hash. */
+    private fun quoted(value: String): String = buildString {
+        append('"')
+        value.forEach { char ->
+            when (char) {
+                '"' -> append("\\\"")
+                '\\' -> append("\\\\")
+                '\b' -> append("\\b")
+                '\u000c' -> append("\\f")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (char.code < 32) {
+                    append("\\u")
+                    append(char.code.toString(16).padStart(4, '0'))
+                } else append(char)
+            }
+        }
+        append('"')
+    }
 
     private fun canonical(value: Any?): String = when (value) {
         null -> "null"
