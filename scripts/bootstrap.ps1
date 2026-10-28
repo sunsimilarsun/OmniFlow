@@ -524,6 +524,17 @@ dependencies {
 }
 '@
 }
+# Preserve Android resources in standalone Robolectric tests after removing Room.
+$gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
+if (-not $gradleText.Contains('unitTests.isIncludeAndroidResources = true')) {
+  Add-Content -Path $gradleFile -Encoding UTF8 -Value @'
+android {
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+}
+'@
+}
 # R3 SAF user file picker; same conservative manifest patch as Bash.
 $documentsScript = Join-Path $project 'scripts/patch_documents_host.py'
 if (Get-Command python -ErrorAction SilentlyContinue) {
