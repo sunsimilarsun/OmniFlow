@@ -29,7 +29,8 @@ class ModuleState {
     if (id is! String || id.isEmpty || title is! String ||
         summary is! String || value['enabled'] is! bool ||
         value['installed'] is! bool || value['canDisable'] is! bool ||
-        !const {'built_in', 'not_installed'}.contains(value['delivery']) ||
+        (value['delivery'] != 'built_in' &&
+         value['delivery'] != 'not_installed') ||
         (value['installed'] == true) != (value['delivery'] == 'built_in')) {
       throw const FormatException('Invalid module descriptor from Android');
     }
