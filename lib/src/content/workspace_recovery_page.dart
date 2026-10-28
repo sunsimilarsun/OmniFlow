@@ -215,6 +215,10 @@ class _WorkspaceRecoveryPageState extends State<WorkspaceRecoveryPage> {
                 (_report!['archivedSegmentCount'] ?? 0).toString() +
                 ' 段，孤儿 stage：' +
                 (_report!['orphanStageCount'] ?? 0).toString()),
+            Text('可核验证据：' + (_report!['verifiedEvidenceCount'] ?? 0).toString() +
+                '，损坏凭据：' + (_report!['invalidEvidenceCount'] ?? 0).toString() +
+                '，无配对字节副本：' +
+                (_report!['unpairedEvidenceBytesCount'] ?? 0).toString()),
             if (_report!['lastAction'] != null)
               Text('最近操作：' + _report!['lastAction'].toString()),
             const SizedBox(height: 12),
@@ -251,9 +255,11 @@ class _WorkspaceRecoveryPageState extends State<WorkspaceRecoveryPage> {
                 ListTile(
                   title: Text('未引用 stage：' + raw['name'].toString()),
                   subtitle: Text('第' + raw['segment'].toString() +
-                      '段，SHA-256：' + raw['observedSha256'].toString()),
+                      '段，SHA-256：' + raw['observedSha256'].toString() +
+                      (raw['preserved'] == true ? '（副本校验通过）' : '（待保全）')),
                   trailing: TextButton(
-                    onPressed: _busy ? null : () => _operate(
+                    onPressed: _busy || raw['preserved'] == true
+                        ? null : () => _operate(
                       '保全孤儿 stage 的原始字节',
                       (t) => widget.documents.workspacePreserveEvidence(t,
                         sourceKind: 'orphan_stage',
