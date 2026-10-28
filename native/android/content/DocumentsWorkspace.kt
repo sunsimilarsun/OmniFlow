@@ -1598,7 +1598,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val page = try { WorkspaceFileEpochs.page(summaries, cursor, limit) }
             catch (_: IllegalArgumentException) { throw DocumentsFailure("ARCHIVE_CURSOR_INVALID") }
         return mapOf<String, Any?>(
-            "state" to "archive_inventory", "authorityState" to "staged",
+            "state" to if (chain.isEmpty()) "archive_empty" else "archive_inventory",
+            "authorityState" to if (chain.isEmpty()) "legacy_authority" else "staged",
             "authorityActivated" to false,
             "items" to page.items.map {
                 mapOf("epoch" to it.epoch,
