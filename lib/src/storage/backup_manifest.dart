@@ -40,8 +40,7 @@ String backupPath(String path) {
   return path;
 }
 
-/// Refuse unpaired UTF-16 surrogate code units before UTF-8 encoding:
-/// replacing damaged characters would violate byte-for-byte round-trip.
+/// Require exact UTF-16 input: silent replacement violates round-trip.
 void backupRequireValidUnicode(String value) {
   for (var i = 0; i < value.length; i++) {
     final unit = value.codeUnitAt(i);
@@ -343,38 +342,7 @@ class BackupManifest {
     final timestamp = DateTime.tryParse(created);
     if (timestamp == null || !RegExp(
       r'^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T'
-      r'(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?Z
-    final modules = _list(
-        v['modules'], ModuleBackupManifest.fromJson, BackupFormat.modules.length);
-    final reasons = _list(v['partialReasons'],
-        (x) => _string(x, max: 240), 32);
-    if (modules.map((m) => m.moduleId).toSet().length != modules.length ||
-        reasons.toSet().length != reasons.length) {
-      throw const FormatException('S03_DUPLICATE_MANIFEST_ITEM');
-    }
-    final expected = <String>{BackupFormat.manifestPath};
-    for (final module in modules) {
-      for (final file in module.files) {
-        if (!expected.add(file.path.toLowerCase())) {
-          throw const FormatException('S03_DUPLICATE_PAYLOAD');
-        }
-      }
-    }
-    final partial = modules.length != BackupFormat.modules.length ||
-        modules.any((m) => m.coverage != 'complete');
-    if (partial && reasons.isEmpty) {
-      throw const FormatException('S03_MISSING_PARTIAL_REASON');
-    }
-    if (!partial && reasons.isNotEmpty) {
-      throw const FormatException('S03_UNJUSTIFIED_PARTIAL_REASON');
-    }
-    return BackupManifest(
-      workspaceId: _string(v['workspaceId'], max: 256),
-      createdAt: created, modules: modules, partialReasons: reasons,
-    );
-  }
-}
-,
+      r'(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?Z$',
     ).hasMatch(created) ||
         timestamp.year.toString().padLeft(4, '0') != created.substring(0, 4) ||
         timestamp.month.toString().padLeft(2, '0') != created.substring(5, 7) ||
