@@ -525,6 +525,21 @@ void main() {
     expect(r.issues.first.code, 'S03_SENSITIVE_PAYLOAD');
   });
 
+  test('rejected malicious JSON never includes secrets or untrusted manifest '
+      'in status output', () async {
+    const privateText='SECRET-PASSWORD-DO-NOT-DISPLAY';
+    final payload=utf8.encode('{"body":"$privateText",');
+    final file={'path':'payload/s01/item.json',
+      'byteLength':payload.length,'sha256':backupSha256(payload)};
+    final manifest=_manifest([_module('s01',files:[file])]);
+    final report=await BackupZipPreflight.inspectBytes(
+        _archive(manifest,[_File('payload/s01/item.json',payload)]));
+    expect(report.state,BackupPreflightState.rejected);
+    expect(report.manifest,isNull);
+    expect(report.issues.first.details, isNot(contains(privateText)));
+    expect(report.canRestore,isFalse);
+  });
+
   test('binary or invalid JSON payloads are refused rather than included',
       () async {
     for (final bytes in [
