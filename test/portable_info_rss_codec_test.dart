@@ -182,6 +182,30 @@ void main() {
           .sources.single.connectionState, 'unbound');
     });
 
+    test('token-like IDs are not serialized in public Info/RSS manifests', () {
+      const sensitiveId = 'ghp_abcdefghijklmnopqrstuvwxyz123456';
+      final hub = InfoHubData(
+        legacyFingerprint: '',
+        sources: [
+          InfoSource(
+            id: sensitiveId, name: 'Public',
+            type: InfoSourceType.httpJson,
+            url: 'https://api.example.org/data',
+          ),
+        ],
+        cards: const [],
+      );
+      expect(() => PortableInfoConfig.fromRuntime(hub),
+          throwsFormatException);
+      expect(() => RssPortableOpmlCodec.encode(const [
+        PortableRssSubscription(id: sensitiveId, title: 'Feed',
+          endpoint: 'https://rss.example.org/feed'),
+      ]), throwsFormatException);
+      expect(() => RssPortableReadState.fromLegacy({
+        sensitiveId: <String>{},
+      }), throwsFormatException);
+    });
+
     test('source and card capacities are enforced separately 12 + 12', () {
       final sources = <InfoSource>[];
       final cards = <InfoCardLink>[];
