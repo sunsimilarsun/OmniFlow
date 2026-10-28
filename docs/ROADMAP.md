@@ -1,5 +1,8 @@
 # OmniFlow 全工程设计与实施路线 · B10 / 2026-10-28
 
+
+> **新的工程执行优先级：模块化与去兼容重构 R0 → R1。** 用户不要求任何旧业务数据迁移，旧 D1/D2 工作及历史路线不再约束重构。先完成[模块目录+Browser真实启停切片](MODULE_REFACTOR_R0_20261028.md)的全量验收，再删除无价值旧接口，逐模块开放启停。未接线模块不可停用；GitHub APK 尚不能动态下载安装。以下旧 B10 工作包仅为历史证据及待核对的现有功能清单，不再是本轮优先队列。
+
 **产品范围变更（2026-10-28）：旧笔记、Todo及全部历史业务数据一律不迁移，新的用户业务数据从空白工作区开始。** 本文中保留的旧B10审计、D1/D2迁移包和测试记录是历史事实，不再作为新版必做任务。当前唯一范围决议见[全新数据决议](batch_b/FRESH_DATA_DECISION_20261028.md)；新工作以F0–F4推进，旧数据无需迁移或兼容。当前APK及未合入Draft代码并不会因文档改变而自动切换存储权威。
 
 **F0旧数据入口/迁移退出（2026-10-28，独立Draft）：** 在PR #122新文件笔记基础上，已删除旧Room内容库入口、停止Router查B05、拒绝旧content_detail、隐藏Home旧收藏正文/阻断打开，同时由原生Content/Documents桥接拒绝旧B05业务RPC及Room→文件迁移RPC。Sharesheet/Router分享/Browser Reader/RSS链接保存改向新Markdown文件笔记，Todo关联只选新文件Note；原始旧库和用户文档未物理清除。见[F0退出交接](F0_LEGACY_DATA_ENTRY_RETIREMENT_20261028.md)。**尚未合B10/main；新增Flutter/Android回归未执行。** Todo/RSS/AI等原生旧业务权威将按F2/F3逐域取代，不可以把本切片称作全App数据切换完成。\n\n**核查基线：`integration/batch-b-b10-20261028`，`7018c90c62d3969cb0026c6b5e35f27f68308afc`。** PR #112 已合入 B10；main 仍为 `ad958d2`。后续 I1a/I2a/D1a 与 I1b/I2b/D1b首子切片候选位于 `codex/b10-first-functional-slices-20261028`，本页同步记录其实际范围；未验收的目标接口不表示已经实现，也不授权直接迁移真实旧数据。
