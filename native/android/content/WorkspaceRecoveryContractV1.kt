@@ -40,7 +40,7 @@ internal object WorkspaceRecoveryContractV1 {
     private val head = Regex("head-[A-Za-z0-9._-]{1,110}")
     private fun safeLeaf(value: String?) =
         value != null && !value.contains("..") && '/' !in value &&
-            '\\\\' !in value && !value.startsWith('.')
+            '\\' !in value && !value.startsWith('.')
 
     fun allowedSource(kind: SourceKind, fileName: String?): Boolean = when (kind) {
         SourceKind.STABLE_FILE -> fileName == null
