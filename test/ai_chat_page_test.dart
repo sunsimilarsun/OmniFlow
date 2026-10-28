@@ -83,8 +83,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('ai-compose')), '你好');
     await tester.tap(find.byKey(const Key('ai-send')));
-    await tester.pump();
-    await api.started.future;
+    // Bounded fake-async pump: awaiting an uncompleted external Future without
+    // pumping can deadlock the widget test until the global 10-minute timeout.
+    // If the request never starts, fail at the exact assertion instead.
+    for (var frame = 0; frame < 30 && !api.started.isCompleted; frame++) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    expect(api.started.isCompleted, isTrue, reason: 'streaming API was not entered');
     await tester.pump();
     expect(find.text('真实流片段'), findsOneWidget);
     expect(find.byKey(const Key('ai-stop')), findsOneWidget);
