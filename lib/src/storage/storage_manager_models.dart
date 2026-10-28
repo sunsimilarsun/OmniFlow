@@ -303,12 +303,20 @@ class ModuleStorageStatus {
           receipt.stage == StorageMigrationStage.conflict ||
           receipt.fileChangedExternally);
 
+  bool get hasUnverifiedLinks => receipts.any((receipt) =>
+      (receipt.relatedRecords.isNotEmpty && receipt.relationsVerified != true) ||
+      (receipt.attachmentReferences.isNotEmpty &&
+          receipt.attachmentsVerified != true));
+
   /// Fail closed: a reported filePrimary claim without full activation
   /// evidence is shown as partial, not a completed migration.
   StorageMigrationStage get visibleStage {
     if (hasConflict) return StorageMigrationStage.conflict;
+    if (snapshotStale == true && stage != StorageMigrationStage.unchecked) {
+      return StorageMigrationStage.partial;
+    }
     if (stage == StorageMigrationStage.filePrimary &&
-        (snapshotStale == true ||
+        (hasUnverifiedLinks ||
             audit?.hasActivationEvidence != true ||
             fileAuthority != StorageAuthority.file ||
             filesOpenable != true)) {
@@ -316,7 +324,7 @@ class ModuleStorageStatus {
     }
     if ((stage == StorageMigrationStage.verified ||
          stage == StorageMigrationStage.activationPending) &&
-        filesOpenable == false) {
+        (filesOpenable == false || hasUnverifiedLinks)) {
       return StorageMigrationStage.partial;
     }
     return stage;
