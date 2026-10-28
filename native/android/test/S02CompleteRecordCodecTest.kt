@@ -163,7 +163,7 @@ class S02CompleteRecordCodecTest {
         val legacy = S02OpenContentCodec.encode(content())
         expect("S02_DUPLICATE_JSON_KEY") {
             S02OpenContentCodec.decode(legacy.replace(
-                """"title":"阅读样例"""", """"title":"forged","title":"阅读样例""""))
+                "\"title\":\"阅读样例\"", "\"title\":\"forged\",\"title\":\"阅读样例\""))
         }
         expect("S02_INVALID_UTF8") {
             S02StrictJson.decodeUtf8(byteArrayOf(0xC3.toByte(), 0x28))
