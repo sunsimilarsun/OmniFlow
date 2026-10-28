@@ -2,6 +2,7 @@ package dev.omniflow.omniflow
 
 import android.content.Context
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
 
 /**
@@ -28,9 +29,16 @@ internal object ModuleBuildProfile {
     private fun load(context: Context): Set<String> {
         val bytes = try {
             context.assets.open(ASSET_NAME).use { stream ->
-                val raw = stream.readNBytes(MAX_BYTES + 1)
-                if (raw.size > MAX_BYTES) return emptySet()
-                raw
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(4096)
+                while (true) {
+                    val length = stream.read(buffer)
+                    if (length < 0) break
+                    if (length == 0) continue
+                    if (output.size() + length > MAX_BYTES) return emptySet()
+                    output.write(buffer, 0, length)
+                }
+                output.toByteArray()
             }
         } catch (_: FileNotFoundException) {
             // Existing B10/R4 APKs predate this asset; their optional features
