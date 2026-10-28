@@ -25,7 +25,7 @@ internal object TodoReminders {
     private const val PREFS = "omniflow_todo_preferences"
     private const val OPTED_IN = "reminders_opted_in"
     const val ACTION_FIRE = "dev.omniflow.todos.FIRE"
-    const val EXTRA_ITEM = "dev.omniflow.todos.ITEM_ID"
+    const val EXTRA_ITEM = WorkspaceIntentContracts.TODO_ITEM
     const val EXTRA_REVISION = "dev.omniflow.todos.REVISION"
     const val EXTRA_TRIGGER = "dev.omniflow.todos.TRIGGER"
     const val NOTIFICATION_REQUEST = 3907
