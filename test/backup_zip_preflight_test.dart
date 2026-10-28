@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omniflow/src/storage/backup_digest.dart';
 import 'package:omniflow/src/storage/backup_export_policy.dart';
+import 'package:omniflow/src/storage/backup_identity_ledger.dart';
 import 'package:omniflow/src/storage/backup_manifest.dart';
 import 'package:omniflow/src/storage/backup_zip_preflight.dart';
 
@@ -138,6 +139,99 @@ void main() {
         'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
     expect(backupSha256(utf8.encode('abc')),
         'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  });
+
+
+  test('identity ledger inside archive is canonical, hash-bound, and '
+      'creates a read-only per-record source/revision audit', () async {
+    final payload = utf8.encode('{"title":"中文","body":"数学笔记 😀"}');
+    final ledger = BackupIdentityLedger.fromJson({
+      'formatId': BackupIdentityFormat.id, 'formatVersion': 1,
+      'moduleId': 's01', 'sourceRevision':'revision:42',
+      'sourceWatermark':'watermark:42',
+      'entities':[{
+        'nativeId':'stable-note-id', 'kind':'NOTE',
+        'sourceRevision':'original-revision:99', 'state':'archived',
+        'payloadPath':'payload/s01/note.json',
+        'payloadSha256':backupSha256(payload),
+        'payloadByteLength':payload.length,
+        'sourceLinks':[{
+          'owner':'rss','sourceKey':'feed-identity:100',
+          'sourceRevision':'feed-r1','originalUrl':'https://example.org/a',
+          'capturedAt':'2026-10-28T00:00:00Z',
+        }],
+        'relations':[],
+        'attachmentPaths':[],
+      }],
+    });
+    final ledgerBytes = ledger.toCanonicalUtf8();
+    final files = [
+      {'path':'payload/s01/note.json',
+        'byteLength':payload.length,'sha256':backupSha256(payload)},
+      {'path':BackupIdentityFormat.pathFor('s01'),
+        'byteLength':ledgerBytes.length,'sha256':backupSha256(ledgerBytes)},
+    ];
+    final m = _manifest([
+      _module('s01',entityIds:['stable-note-id'],files:files),
+    ]);
+    final archive = _archive(m, [
+      _File('payload/s01/note.json',payload,deflated:true),
+      _File(BackupIdentityFormat.pathFor('s01'),ledgerBytes),
+    ]);
+    final r = await BackupZipPreflight.inspectBytes(archive);
+    expect(r.state, BackupPreflightState.partial);
+    expect(r.issues.map((e) => e.code),
+        isNot(contains('S03_IDENTITY_LEDGER_MISSING')));
+    expect(r.identityLedgers['s01']?.entities.single.nativeId,'stable-note-id');
+    expect(r.identityLedgers['s01']?.entities.single.sourceLinks.single.sourceKey,
+        'feed-identity:100');
+    expect(r.identityLedgers['s01']?.entities.single.state,'archived');
+    expect(r.canRestore, isFalse);
+  });
+
+  test('legacy archives lacking entity-to-payload map fail safe as partial',
+      () async {
+    final bytes=utf8.encode('{"body":"safe"}');
+    final m=_manifest([_module('s01',
+        entityIds:['old-note-id'],files:[{
+          'path':'payload/s01/note.json','byteLength':bytes.length,
+          'sha256':backupSha256(bytes),
+        }])]);
+    final report=await BackupZipPreflight.inspectBytes(
+        _archive(m,[_File('payload/s01/note.json',bytes)]));
+    expect(report.state,BackupPreflightState.partial);
+    expect(report.issues.map((e)=>e.code),
+        contains('S03_IDENTITY_LEDGER_MISSING'));
+    expect(report.identityLedgers,isEmpty);
+  });
+
+  test('forged entity-to-payload hash cannot become a verified snapshot',
+      () async {
+    final payload=utf8.encode('{"safe":"value"}');
+    final ledger=BackupIdentityLedger.fromJson({
+      'formatId':BackupIdentityFormat.id, 'formatVersion':1,
+      'moduleId':'s01','sourceRevision':'revision:42',
+      'sourceWatermark':'watermark:42',
+      'entities':[{
+        'nativeId':'stable','kind':'NOTE','sourceRevision':'r1',
+        'state':'active','payloadPath':'payload/s01/item.json',
+        'payloadSha256':_digest,'payloadByteLength':payload.length,
+        'sourceLinks':[],'relations':[],'attachmentPaths':[],
+      }],
+    });
+    final ledgerBytes=ledger.toCanonicalUtf8();
+    final m=_manifest([_module('s01',entityIds:['stable'],files:[
+      {'path':'payload/s01/item.json','byteLength':payload.length,
+        'sha256':backupSha256(payload)},
+      {'path':BackupIdentityFormat.pathFor('s01'),
+        'byteLength':ledgerBytes.length,'sha256':backupSha256(ledgerBytes)},
+    ])]);
+    final r=await BackupZipPreflight.inspectBytes(_archive(m,[
+      _File('payload/s01/item.json',payload),
+      _File(BackupIdentityFormat.pathFor('s01'),ledgerBytes),
+    ]));
+    expect(r.state,BackupPreflightState.rejected);
+    expect(r.issues.first.code,'S03_LEDGER_PAYLOAD_MISMATCH');
   });
 
   test('empty backup is partial, never a successful restore', () async {
