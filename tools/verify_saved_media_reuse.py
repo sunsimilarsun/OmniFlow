@@ -9,7 +9,7 @@ player=(src/"MediaPlayerActivity.kt").read_text(encoding="utf-8")
 owner=(src/"PlaybackSessionOwner.kt").read_text(encoding="utf-8")
 router=(src/"RouterEntryActivity.kt").read_text(encoding="utf-8")
 for token in (
-    "enum class ReuseMode", "ReuseMode.COMPLETED -> return AddResult.ALREADY_COMPLETE",
+    "enum class ReuseMode", "ReuseMode.COMPLETED -> {",
     "ReuseMode.IN_PROGRESS -> return AddResult.ALREADY_DOWNLOADING",
     "ReuseMode.PAUSED -> return AddResult.PAUSED",
     "ReuseMode.FAILED -> return AddResult.FAILED",
@@ -20,6 +20,14 @@ for token in (
     assert token in store,token
 before_enqueue=store[store.index("fun enqueue(context: Context, url: String"):store.index("fun retry(context: Context,")]
 assert before_enqueue.index("when (reuseMode(context, url))") < before_enqueue.index("DownloadService.sendAddDownload(")
+assert "completedCacheEvidence(context, completed)" in before_enqueue
+assert "MediaCompletedCachePolicy.Evidence.MISSING" in before_enqueue
+assert "return AddResult.ALREADY_COMPLETE" in before_enqueue
+assert before_enqueue.index("completedCacheEvidence(context, completed)") < before_enqueue.index("return AddResult.ALREADY_COMPLETE")
+assert "ContentMetadata.getContentLength" in store
+assert "source.isCached(url, 0L, length)" in store
+assert "MediaSourcePolicy.safeHttpUrl" in store
+assert "MediaRequestContext." not in store and "MediaSniffer." not in store
 assert before_enqueue.count("DownloadService.sendAddDownload(")==1
 assert "rememberHeaders(context, url, safeHeaders, kind)" in before_enqueue
 assert "pendingSaves.admit(id, SystemClock.elapsedRealtime())" in before_enqueue
