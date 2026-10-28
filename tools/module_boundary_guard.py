@@ -153,6 +153,18 @@ def _dart_target(source: str, uri: str) -> str | None:
     return None
 
 
+KOTLIN_TOP_LEVEL_DECL = re.compile(
+    r"(?m)^(?:(?:internal|public|private|protected|data|sealed|enum|"
+    r"annotation|value|open|abstract|final|expect|actual|inline|fun)\s+)*"
+    r"(?:class|object|interface|typealias)\s+([A-Z][A-Za-z0-9_]*)\b"
+)
+
+
+def kotlin_top_level_symbols(raw: str) -> set[str]:
+    code = KOTLIN_NONCODE.sub(lambda m: " " * len(m.group(0)), raw)
+    return set(KOTLIN_TOP_LEVEL_DECL.findall(code))
+
+
 def dependencies(root: Path, owners: dict[str, str]) -> list[dict]:
     """Static candidates, not proof of a runtime call or a build failure."""
     edges: dict[tuple[str, str], list[str]] = defaultdict(list)
@@ -160,10 +172,13 @@ def dependencies(root: Path, owners: dict[str, str]) -> list[dict]:
               if name.startswith("native/android/")}
     names: dict[str, tuple[str, str]] = {}
     for name, owner in native.items():
-        symbol = Path(name).stem
-        if symbol in names and names[symbol][1] != owner:
-            raise BoundaryError("Ambiguous Kotlin filename symbol: " + symbol)
-        names[symbol] = (name, owner)
+        raw = (root / name).read_text(encoding="utf-8")
+        # A Kotlin file can define multiple top-level classes. Filename-only
+        # indexing misses code that imports DocumentsFailure from another file.
+        for symbol in {Path(name).stem, *kotlin_top_level_symbols(raw)}:
+            if symbol in names and names[symbol][1] != owner:
+                raise BoundaryError("Ambiguous Kotlin top-level symbol: " + symbol)
+            names[symbol] = (name, owner)
     for path, owner in owners.items():
         code = (root / path).read_text(encoding="utf-8")
         if path.endswith(".kt"):
