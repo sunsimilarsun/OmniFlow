@@ -92,5 +92,13 @@ void main() {
     expect(args['kind'], 'stable');
     expect(args['confirmed'], true);
     expect(args['expectedObservedSha256'], sha);
+    // Modifying identity/hash after a successful inspection invalidates
+    // every previously offered action rather than using a stale snapshot.
+    await tester.enterText(fields.at(4), List<String>.filled(64, 'b').join());
+    await tester.pumpAndSettle();
+    expect(find.text('完整字节保全稳定文件'), findsNothing);
+    expect(find.text('已修改业务身份或来源版本，请重新核对文件。'),
+        findsOneWidget);
+    expect(events.length, 4);
   });
 }
