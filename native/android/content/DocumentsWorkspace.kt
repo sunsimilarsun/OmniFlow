@@ -1405,7 +1405,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 WorkspaceFileLedger.isStageFile(it.name)
             }
             if (markerNodes.size > WorkspaceHistoryArchive.SEGMENT_SIZE ||
-                stageNodes.size > WorkspaceHistoryArchive.SEGMENT_SIZE) {
+                stageNodes.size > WorkspaceHistoryArchive.MAX_STAGES_PER_SEGMENT) {
                 throw DocumentsFailure("ARCHIVE_SEGMENT_OVERFLOW")
             }
             if (stageNodes.any {
