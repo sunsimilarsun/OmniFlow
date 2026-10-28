@@ -34,10 +34,9 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import android.widget.TextView
 import android.widget.Toast
-import dev.omniflow.omniflow.content.ContentDatabase
-import dev.omniflow.omniflow.content.ContentRejected
-import dev.omniflow.omniflow.content.ContentRepository
 import dev.omniflow.omniflow.content.ContentContract
+import dev.omniflow.omniflow.content.DocumentsFailure
+import dev.omniflow.omniflow.content.FreshNoteCapture
 import java.util.UUID
 
 /**
@@ -77,6 +76,7 @@ class RouterEntryActivity : Activity() {
     private var shareGeneration = 0
     private var activeShareKey: String? = null
     private var activeShareDigest: String? = null
+    private var activeShareCreatedAt: Long = 0L
     private var sharePreviewDialog: AlertDialog? = null
     private lateinit var floatingPanel: FloatingSearchPanel
     private var searchUi = OmniUiPreferences.peek()
@@ -233,6 +233,7 @@ class RouterEntryActivity : Activity() {
             if (activeShareDigest != digest || activeShareKey == null) {
                 activeShareDigest = digest
                 activeShareKey = "share-" + UUID.randomUUID().toString()
+                activeShareCreatedAt = System.currentTimeMillis()
             }
             showSharedContentPreview(shared, activeShareKey!!, shareGeneration)
             return
@@ -263,7 +264,7 @@ class RouterEntryActivity : Activity() {
         val preview = shared.take(4000) + if (shared.length > 4000) "\n\n……（预览已截断，保存时仍校验完整文字）" else ""
         sharePreviewDialog?.dismiss()
         val dialog = AlertDialog.Builder(this)
-            .setTitle("保存到内容库")
+            .setTitle("另存为新文件笔记")
             .setMessage(if (isWeb) "标题：$title\n链接：$preview" else "标题：$title\n\n$preview")
             .setNegativeButton("取消") { _, _ ->
                 activeShareKey = null
@@ -271,21 +272,10 @@ class RouterEntryActivity : Activity() {
                 finish()
             }
             .setPositiveButton("保存") { _, _ ->
-                val payload = buildMap<String, Any?> {
-                    put("content", if (isWeb) mapOf(
-                        "kind" to "web", "title" to title, "body" to "",
-                        "bodyState" to "link_only", "bodyCoverage" to "none",
-                        "originUrl" to trimmed, "sourceLabel" to "外部分享",
-                        "tags" to emptyList<String>()
-                    ) else mapOf(
-                        "kind" to "note", "title" to title, "body" to shared,
-                        "bodyState" to "user_authored", "bodyCoverage" to "full",
-                        "sourceLabel" to "外部分享", "tags" to emptyList<String>()
-                    ))
-                    if (isWeb) put("source",
-                        mapOf("owner" to "share", "sourceKey" to trimmed))
-                }
-                saveSharedContent(payload, key, generation)
+                // Only user-confirmed text is captured. No legacy WEB/NOTE row.
+                // For a URL save the link as visible Markdown without fetching.
+                saveSharedContent(title, if (isWeb) trimmed else shared,
+                    isWeb, key, activeShareCreatedAt, generation)
             }
             .create()
         sharePreviewDialog = dialog
@@ -300,39 +290,34 @@ class RouterEntryActivity : Activity() {
         dialog.show()
     }
 
-    private fun saveSharedContent(payload: Map<String, Any?>, key: String, generation: Int) {
+    private fun saveSharedContent(title: String, rawText: String, webLink: Boolean,
+        key: String, createdAt: Long, generation: Int) {
         Thread({
             val outcome = runCatching {
-                val repository = ContentRepository(ContentDatabase.instance(applicationContext))
-                val receipt = repository.execute("receipt", mapOf("idempotencyKey" to key))
-                if (receipt["found"] == true) {
-                    if (receipt["method"] != "create" || receipt["result"] !is Map<*, *>) {
-                        throw IllegalStateException("Invalid content receipt")
-                    }
-                    receipt["result"] as Map<*, *>
-                } else {
-                    repository.execute("create", payload, key)
-                }
+                val noteId = key.removePrefix("share-")
+                val text = if (webLink) FreshNoteCapture.webBody(rawText, null)
+                    else rawText
+                FreshNoteCapture.save(applicationContext, noteId, createdAt, title, text)
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed || generation != shareGeneration) return@runOnUiThread
                 outcome.onSuccess {
-                    Toast.makeText(this, if (it["sourceDuplicate"] == true)
-                        "该链接已在内容库中" else "已保存到内容库", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "已保存至文件笔记", Toast.LENGTH_SHORT).show()
                     activeShareKey = null
                     activeShareDigest = null
                     finish()
                 }.onFailure { error ->
-                    val definitive = error is ContentRejected &&
-                        error.code !in setOf("DATABASE_UNAVAILABLE")
-                    val code = (error as? ContentRejected)?.code ?: "DATABASE_UNAVAILABLE"
+                    val code = (error as? DocumentsFailure)?.code ?: "PROVIDER_UNAVAILABLE"
+                    val uncertain = code in setOf("WRITE_UNCERTAIN", "STATE_NOT_SAVED",
+                        "PRIMARY_PENDING_CONFLICT")
                     AlertDialog.Builder(this)
-                        .setTitle(if (definitive) "保存失败" else "写入结果未确认")
-                        .setMessage("内容库返回：$code。原始分享文字未自动丢弃。")
+                        .setTitle(if (uncertain) "写入结果尚未确认" else "文件保存失败")
+                        .setMessage("文件工作区返回：$code。请在备忘录中检查授权和原始文件；" +
+                            "不会回退写入旧数据库。")
                         .setNegativeButton("返回", null)
                         .apply {
-                            if (!definitive) setPositiveButton("核对回执并重试") { _, _ ->
-                                saveSharedContent(payload, key, generation)
+                            if (uncertain) setPositiveButton("按相同身份复核") { _, _ ->
+                                saveSharedContent(title, rawText, webLink, key, createdAt, generation)
                             }
                         }
                         .show()
