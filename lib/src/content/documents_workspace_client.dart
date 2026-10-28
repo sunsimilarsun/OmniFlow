@@ -183,6 +183,19 @@ class DocumentsWorkspaceClient {
     'expectedSnapshotSha256': expectedSnapshotSha256,
   });
 
+  /// Native reconstructs merged content from verified sources and line choices.
+  /// No stable file or existing Room NOTE is modified by this call.
+  Future<Map<String, Object?>> composeReviewedExternalManualMerge(String itemId, {
+    required String snapshotName, required String expectedSnapshotSha256,
+    required String expectedReviewToken, required List<String> choices,
+    required bool confirmed,
+  }) => call('composeReviewedExternalManualMerge', {
+    'itemId': itemId, 'snapshotName': snapshotName,
+    'expectedSnapshotSha256': expectedSnapshotSha256,
+    'expectedReviewToken': expectedReviewToken,
+    'choices': choices, 'confirmed': confirmed,
+  });
+
   Future<Map<String, Object?>> openReviewedExternalNoteImport(String itemId, {
     required String snapshotName, required String expectedSnapshotSha256,
     required String expectedReviewToken, required bool confirmed,
