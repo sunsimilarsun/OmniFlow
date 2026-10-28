@@ -154,7 +154,9 @@ internal class HomeFocusPublisherTest {
         val initial = focus()
         assertEquals(listOf(id), initial.memos.map { it.itemId })
         assertEquals("", initial.memos.single().excerpt)
-        assertEquals(HomeFocusOpenTarget("content_detail", id), HomeFocusNativePublisher.resolveClick(
+        // Historical B05 snapshots may still exist in private cache, but
+        // no pinned memo can open a retired Room record in the new workspace.
+        assertNull(HomeFocusNativePublisher.resolveClick(
             app, card(HomeCardKind.PINNED_MEMO, id), initial, memoDatabase = database))
         command("update", mapOf("itemId" to id, "expectedRevision" to revision(id), "content" to content("已改名")))
         assertEquals("已改名", focus().memos.single().title)
