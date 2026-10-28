@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("workspacePrepareNextEpoch", "workspaceListArchive", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
             return
         }
@@ -48,6 +48,30 @@ internal class DocumentsWorkspaceBridge(
                 val outcome = try {
                     val workspace = DocumentsWorkspace(context)
                     val output = when (call.method) {
+                        "workspacePrepareNextEpoch" -> workspace.workspacePrepareNextEpoch(
+                            workspaceTarget(args),
+                            args["expectedHeadSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["confirmed"] == true)
+                        "workspaceListArchive" -> workspace.workspaceListArchive(
+                            workspaceTarget(args), args["cursor"] as? String,
+                            (args["limit"] as? Number)?.toInt() ?: 10)
+                        "workspaceInspectRecovery" -> workspace.workspaceInspectRecovery(
+                            workspaceTarget(args))
+                        "workspacePreserveEvidence" -> workspace.workspacePreserveEvidence(
+                            workspaceTarget(args),
+                            args["kind"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            (args["epoch"] as? Number)?.toInt(),
+                            args["sourceName"] as? String,
+                            args["expectedObservedSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["confirmed"] == true)
+                        "workspaceRestoreStable" -> workspace.workspaceRestoreStable(
+                            workspaceTarget(args),
+                            args["expectedHeadSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["confirmed"] == true)
                         "workspaceGrantStatus" -> workspace.workspaceGrantStatus()
                         "workspaceListSnapshot" -> workspace.workspaceListSnapshot(
                             workspaceTarget(args))
