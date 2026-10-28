@@ -263,6 +263,14 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
             _detail('来源快照水位：' + (audit?.sourceWatermark ?? '尚未检测')),
             _detail('文件可打开：' + _flag(module.filesOpenable) +
                 ' · 索引：' + _indexLabel(module.indexState)),
+            for (final receipt in module.receipts.take(2))
+              if (receipt.globalGeneration != null ||
+                  receipt.orphanFileCount != null)
+                _detail('记录 ' + receipt.nativeId +
+                    ' · 全局版本：' + _count(receipt.globalGeneration) +
+                    ' · 已归档 Epoch：' +
+                        _count(receipt.archivedEpochCount) +
+                    ' · 孤儿文件：' + _count(receipt.orphanFileCount)),
             _detail('G0–G5：' + MigrationGate.values.map((gate) =>
                 gate.name.toUpperCase() + ' ' +
                     _gateLabel(module.evidenceFor(gate))).join(' / ')),

@@ -166,7 +166,10 @@ class StorageManagerS00ObservationAdapter {
       } else if (error == 'STABLE_MISSING' ||
           error == 'WORKSPACE_MISSING' || error == 'STAGE_MISSING') {
         stage = StorageMigrationStage.missing;
-      } else if (error.contains('CONFLICT')) {
+      } else if (error.contains('CONFLICT') ||
+          error == 'UNTRACKED_STABLE_FILE' ||
+          error == 'ARCHIVE_GAP_OR_FORK' ||
+          error == 'ARCHIVE_ANCHOR_CONFLICT') {
         stage = StorageMigrationStage.conflict;
       } else if (stage != StorageMigrationStage.permissionLost) {
         stage = StorageMigrationStage.partial;
