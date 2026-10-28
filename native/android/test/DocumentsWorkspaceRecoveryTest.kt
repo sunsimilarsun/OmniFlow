@@ -487,6 +487,44 @@ internal class DocumentsWorkspaceRecoveryTest {
         assertEquals("初始正文", workspace.readPrimaryNote(id)["body"])
     }
 
+
+    @Test fun freshBackupCanRestoreIntoSeparatelyGrantedEmptyWorkspace() {
+        val id = "550e8400-e29b-41d4-a716-446655440207"
+        workspace.createPrimaryNote(id, 100L, "跨工作区", "原始文件保持不变", listOf("开放"))
+        val exported = workspace.exportFreshNotesBackup(true)
+        val backupName = exported["backupName"] as String
+        val oldBackups = requireNotNull(provider.childId("root", "Backups"))
+        val zipCopy = provider.bytes(requireNotNull(provider.childId(oldBackups, backupName)))
+        val oldNotes = requireNotNull(provider.childId("root", "Notes"))
+        val oldFresh = requireNotNull(provider.childId(oldNotes, "Fresh"))
+        val originalNames = provider.childNames(oldFresh).sorted()
+        val originalBytes = originalNames.associateWith {
+            provider.bytes(requireNotNull(provider.childId(oldFresh, it)))
+        }
+
+        val newSelected = provider.directory("root", "NewDocuments")
+        workspace.adoptTree(
+            DocumentsContract.buildTreeDocumentUri(AUTHORITY, newSelected),
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            allowFreshWorkspaceSwitch = true)
+        val newRoot = requireNotNull(provider.childId(newSelected, "OmniFlow"))
+        val newBackups = requireNotNull(provider.childId(newRoot, "Backups"))
+        provider.file(newBackups, backupName, zipCopy)
+        workspace = DocumentsWorkspace(context)
+        provider.resetCounters()
+        assertEquals(0, workspace.listPrimaryNotes(null, 10)["total"])
+        val restored = workspace.restoreFreshNotesBackup(
+            backupName, exported["archiveSha256"] as String, true)
+        assertEquals("fresh_backup_restored_verified", restored["state"])
+        assertEquals(true, restored["emptyTargetProven"])
+        assertEquals("原始文件保持不变", workspace.readPrimaryNote(id)["body"])
+        assertEquals(originalNames, provider.childNames(oldFresh).sorted())
+        for ((name, value) in originalBytes) {
+            assertArrayEquals(value, provider.bytes(
+                requireNotNull(provider.childId(oldFresh, name))))
+        }
+    }
+
     class FixtureProvider(private val storage: File) : DocumentsProvider() {
         private data class Record(val id: String, val parent: String?, val name: String,
                                   val mime: String, val file: File?)
