@@ -52,9 +52,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.UUID
-import dev.omniflow.omniflow.content.ContentDatabase
-import dev.omniflow.omniflow.content.ContentRepository
-import dev.omniflow.omniflow.content.ContentRejected
+import dev.omniflow.omniflow.content.DocumentsFailure
+import dev.omniflow.omniflow.content.FreshNoteCapture
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -2086,7 +2085,7 @@ class BrowserActivity : Activity() {
         choices.check(if (extracted != null) excerpt.id else link.id)
         column.addView(choices)
         AlertDialog.Builder(this)
-            .setTitle("保存网页到内容库？")
+            .setTitle("保存网页到文件笔记？")
             .setView(scroll)
             .setNegativeButton("取消", null)
             .setPositiveButton("确认保存") { _, _ ->
@@ -2101,35 +2100,24 @@ class BrowserActivity : Activity() {
     }
 
     private fun persistBrowserCapture(title: String, url: String, body: String?) {
-        // ContentRepository is the only writer, just like Flutter ContentBridge.
-        // Source identity prevents re-saving this URL from overwriting user edits.
-        val args = mapOf<String, Any?>(
-            "content" to mapOf(
-                "kind" to "web", "title" to title,
-                "body" to (body ?: ""),
-                "bodyState" to if (body == null) "link_only" else "extracted",
-                "bodyCoverage" to if (body == null) "none" else "excerpt",
-                "originUrl" to url, "sourceLabel" to "浏览器 Reader",
-                "tags" to emptyList<String>()
-            ),
-            "source" to mapOf("owner" to "web", "sourceKey" to url)
-        )
-        val idempotencyKey = "browser." + UUID.randomUUID().toString()
+        // Explicit Reader capture now creates an independent, file-primary NOTE.
+        // The visible Markdown records the URL and optionally Reader's excerpt.
+        // It is NOT a B05 WEB record and is never silently saved into old Room.
+        val itemId = UUID.randomUUID().toString()
+        val createdAt = System.currentTimeMillis()
         val worker = contentSaveWorker ?: Executors.newSingleThreadExecutor { job ->
             Thread(job, "omniflow-browser-content-save").apply { isDaemon = true }
         }.also { contentSaveWorker = it }
         try {
             worker.execute {
                 val message = try {
-                    val result = ContentRepository(ContentDatabase.instance(applicationContext))
-                        .execute("create", args, idempotencyKey)
-                    if (result["sourceDuplicate"] == true)
-                        "此网页已在内容库，不会覆盖已有修改"
-                    else "网页已保存到内容库"
-                } catch (error: ContentRejected) {
-                    "内容保存失败（" + error.code + "）"
+                    val markdown = FreshNoteCapture.webBody(url, body)
+                    FreshNoteCapture.save(applicationContext, itemId, createdAt, title, markdown)
+                    "网页链接/摘录已保存为新 Markdown 文件笔记"
+                } catch (error: DocumentsFailure) {
+                    "文件工作区返回 " + error.code + "；请在备忘录中核对授权及结果，未写入旧数据库"
                 } catch (_: Exception) {
-                    "内容库写入失败；如重试仍会按相同来源定位已有记录"
+                    "文件笔记保存未确认；请先核对文件，不要重复保存"
                 }
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) showMessage(message)
