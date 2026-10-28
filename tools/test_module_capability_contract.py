@@ -18,7 +18,7 @@ class ModuleCapabilityContractTest(unittest.TestCase):
         self.assertEqual(registry["capabilityProtocolVersion"], 1)
         native = (ROOT / "native/android/ModuleCatalog.kt").read_text(encoding="utf-8")
         entries = re.findall(
-            r'ModuleDefinition\\(\\s*(BROWSER|"[a-z]+"),.*?setOf\\(([^)]*)\\)',
+            r'ModuleDefinition\(\s*(BROWSER|"[a-z]+"),.*?setOf\(([^)]*)\)',
             native, re.S
         )
         actual = {}
@@ -30,7 +30,7 @@ class ModuleCapabilityContractTest(unittest.TestCase):
         self.assertEqual(actual, expected)
         core_code = (ROOT / "native/android/ModuleCapabilityProtocolV1.kt"
                      ).read_text(encoding="utf-8")
-        declared = re.search(r'val coreCapabilities: Set<String> = setOf\\((.*?)\\)', core_code, re.S)
+        declared = re.search(r'val coreCapabilities: Set<String> = setOf\((.*?)\)', core_code, re.S)
         self.assertIsNotNone(declared)
         self.assertEqual(set(re.findall(r'"([a-z][a-z0-9_.]*)"', declared.group(1))),
                          set(registry["core"]["capabilities"]))
