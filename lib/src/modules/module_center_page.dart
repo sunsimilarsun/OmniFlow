@@ -94,7 +94,10 @@ class _ModuleCenterPageState extends State<ModuleCenterPage> {
       });
     } catch (error) {
       if (!mounted) return;
-      setState(() => _error = error.toString());
+      setState(() {
+        _error = error.toString();
+        _modules = null; // Never show stale switches after an unreadable state.
+      });
     }
   }
 
