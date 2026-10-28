@@ -1366,11 +1366,19 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             if (historyRoot.mime != DocumentsContract.Document.MIME_TYPE_DIR)
                 throw DocumentsFailure("ARCHIVE_FOLDER_CONFLICT")
             var index = 2L
-            for (group in children(tree, historyRoot.id).sortedBy { it.name }) {
+            val groups = children(tree, historyRoot.id).sortedBy { it.name }
+            for ((groupOffset, group) in groups.withIndex()) {
                 if (group.mime != DocumentsContract.Document.MIME_TYPE_DIR)
                     throw DocumentsFailure("ARCHIVE_DIRECTORY_CONFLICT")
                 val parts = children(tree, group.id).sortedBy { it.name }
-                if (parts.isEmpty()) throw DocumentsFailure("ARCHIVE_ORPHAN_DIRECTORY")
+                if (parts.isEmpty()) {
+                    // Recovery of a crash between create(group) and
+                    // create(segment): retry uses the same deterministic name.
+                    if (groupOffset != groups.lastIndex ||
+                        group.name != WorkspaceHistoryArchive.groupName(index))
+                        throw DocumentsFailure("ARCHIVE_ORPHAN_DIRECTORY")
+                    continue
+                }
                 for (segment in parts) {
                     if (directories.size >= WorkspaceHistoryArchive.MAX_SEGMENTS_PER_SCAN)
                         throw DocumentsFailure("ARCHIVE_SCAN_LIMIT")
@@ -1772,11 +1780,12 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
         val history = workspaceHistory(tree, entity, target)
         val segment = history.last
-        if (history.latest?.sha256 != expectedHeadSha256)
+        val latest = history.latest ?: throw DocumentsFailure("HEAD_MISSING")
+        if (latest.sha256 != expectedHeadSha256)
             throw DocumentsFailure("STALE_HEAD")
         if (segment.seal != null) {
             return@synchronized WorkspaceFileLedger.receipt(target,
-                "staged", history.latest.entry.contentSha256, history.latest) +
+                "staged", latest.entry.contentSha256, latest) +
                 mapOf("state" to "archive_sealed", "unchanged" to true,
                     "sealedSegment" to segment.index,
                     "sealSha256" to segment.seal.sha256,
@@ -1816,11 +1825,11 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (!prefs.edit().remove(key).commit())
             throw DocumentsFailure("STATE_NOT_SAVED")
         return@synchronized WorkspaceFileLedger.receipt(target, "staged",
-            history.latest.entry.contentSha256, history.latest) +
+            latest.entry.contentSha256, latest) +
             mapOf("state" to "archive_sealed", "unchanged" to false,
                 "sealedSegment" to segment.index,
                 "sealSha256" to verified.last.seal.sha256,
-                "nextGeneration" to history.latest.entry.generation + 1L,
+                "nextGeneration" to latest.entry.generation + 1L,
                 "authority" to "none")
     }
 
@@ -1840,9 +1849,10 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 scanError = e.code
                 null
             }
+        val referenced = history?.referencedStages ?: emptySet()
         val orphanStages = history?.segments?.flatMap { segment ->
             segment.stages.filter {
-                it.name !in history.referencedStages
+                it.name !in referenced
             }.map { segment.index to it }
         } ?: emptyList()
         val detail = orphanStages.take(32).map { (segment, entry) ->
