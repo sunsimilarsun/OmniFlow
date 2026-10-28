@@ -39,6 +39,7 @@ class PortableRssSubscription {
     if (id.isEmpty || id.length > 120 || title.isEmpty ||
         title.length > 80 || folder.isEmpty || folder.length > 40 ||
         _control(id) || _control(title) || _control(folder) ||
+        _looksLikeSecret(id) ||
         _looksLikeSecret(title) || _looksLikeSecret(folder) ||
         !const [0, 15, 30, 60].contains(refreshMinutes)) {
       throw const FormatException('RSS 订阅属性无效');
@@ -535,7 +536,8 @@ bool _looksLikeSecret(String value) => RegExp(
 ).hasMatch(value);
 
 void _sourceId(String id) {
-  if (id.isEmpty || id.length > 120 || _control(id)) {
+  if (id.isEmpty || id.length > 120 || _control(id) ||
+      _looksLikeSecret(id)) {
     throw const FormatException('RSS 来源 ID 无效');
   }
 }
