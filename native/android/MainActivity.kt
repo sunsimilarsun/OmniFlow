@@ -336,6 +336,20 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     }
+                    "getModuleStates" -> try {
+                        result.success(ModulePreferences.list(this))
+                    } catch (_: Exception) {
+                        result.error("MODULE_STATE_UNAVAILABLE", "读取模块状态失败", null)
+                    }
+                    "setModuleEnabled" -> try {
+                        val id = call.argument<String>("id")
+                        val enabled = call.argument<Boolean>("enabled")
+                        result.success(ModulePreferences.setEnabled(this, id, enabled))
+                    } catch (error: IllegalArgumentException) {
+                        result.error("INVALID_MODULE", error.message ?: "模块状态无效", null)
+                    } catch (_: Exception) {
+                        result.error("MODULE_STATE_NOT_SAVED", "模块设置未保存；原状态保留", null)
+                    }
                     "getRouterAutoKeyboard" -> result.success(
                         getSharedPreferences("omniflow_router_ui", MODE_PRIVATE)
                             .getBoolean("auto_show_keyboard", true)
@@ -386,7 +400,9 @@ class MainActivity : FlutterActivity() {
                         result.error("HOME_PREVIEW_FAILED",
                             error.message ?: "无法预览桌面", null)
                     }
-                    "openRssReader" -> try {
+                    "openRssReader" -> if (!ModulePreferences.isEnabled(this, ModuleCatalog.BROWSER)) {
+                        result.error("MODULE_DISABLED", "内置浏览器已关闭，RSS 仍可显示摘要与链接", null)
+                    } else try {
                         val raw = call.argument<String>("url") ?: ""
                         val normalized = BrowserUrlPolicy.normalize(raw)
                         if (normalized == null || !normalized.startsWith("https://")) {
@@ -403,7 +419,9 @@ class MainActivity : FlutterActivity() {
                     } catch (_: Exception) {
                         result.error("READER_FAILED", "无法打开阅读模式", null)
                     }
-                    "openNativeBrowser" -> try {
+                    "openNativeBrowser" -> if (!ModulePreferences.isEnabled(this, ModuleCatalog.BROWSER)) {
+                        result.error("MODULE_DISABLED", "浏览器模块已关闭，请在模块中心启用", null)
+                    } else try {
                         // Explicit tap in Settings. This does not create WebView
                         // in Flutter or Router; BrowserActivity owns the workspace.
                         startActivity(Intent(this, BrowserActivity::class.java).apply {
