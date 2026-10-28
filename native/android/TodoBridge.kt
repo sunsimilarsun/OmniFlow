@@ -36,9 +36,6 @@ internal class TodoBridge(private val activity: MainActivity, messenger: BinaryM
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         if (closed) { result.error("BRIDGE_CLOSED", "待办工作区已关闭", null); return }
-        if (call.method == "takeLaunchTarget") {
-            result.success(activity.takeTodoLaunchTarget()); return
-        }
         if (call.method == "requestExactPermission") {
             try {
                 TodoReminders.openExactAlarmSettings(activity)
