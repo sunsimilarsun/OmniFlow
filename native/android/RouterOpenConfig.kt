@@ -51,8 +51,14 @@ internal data class RouterOpenRule(
             "password", "passwd", "credential", "session_id"
         )
         private fun fail(): Nothing = throw RouterOpenFailure(RouterOpenError.INVALID_RULE)
+        private val CREDENTIAL_VALUE = Regex(
+            """(sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{30,}|Bearer\s+[A-Za-z0-9._~-]{16,})""",
+            RegexOption.IGNORE_CASE
+        )
         private fun secretKey(value: String): Boolean {
-            val key = value.lowercase(Locale.ROOT).replace('-', '_')
+            val key = value.replace(Regex("([a-z0-9])([A-Z])")) {
+                it.groupValues[1] + "_" + it.groupValues[2]
+            }.lowercase(Locale.ROOT).replace('-', '_').replace('.', '_')
             return key in SECRET_KEYS || key.startsWith("x_amz_") ||
                 key.startsWith("x_goog_") || key.endsWith("_token") ||
                 key.endsWith("_secret") || key.endsWith("_signature")
@@ -75,9 +81,15 @@ internal data class RouterOpenRule(
             } catch (_: IllegalArgumentException) {
                 throw RouterOpenFailure(RouterOpenError.SENSITIVE_URL)
             }
+            val decodedUrl = try {
+                URLDecoder.decode(raw, "UTF-8")
+            } catch (_: IllegalArgumentException) {
+                fail()
+            }
             val queryParts = uri.rawQuery?.split('&') ?: emptyList()
             val fragmentParts = uri.rawFragment?.split('&') ?: emptyList()
-            if ((queryParts + fragmentParts).any { secretKey(decodedKey(it)) }) {
+            if (CREDENTIAL_VALUE.containsMatchIn(decodedUrl) ||
+                (queryParts + fragmentParts).any { secretKey(decodedKey(it)) }) {
                 throw RouterOpenFailure(RouterOpenError.SENSITIVE_URL)
             }
         }
