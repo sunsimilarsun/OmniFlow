@@ -23,7 +23,9 @@ internal data class S02SnapshotPage(
 internal data class S02CandidateFile(
     val logicalPath: String,
     val fullSha256: String,
-    val byteLength: Int
+    val byteLength: Int,
+    // Null for legacy v1 candidates. Only the complete v2 audit can supply this.
+    val fullSourceFingerprint: String? = null
 )
 
 /**
@@ -125,20 +127,36 @@ internal object S02SnapshotAudit {
         }
         // Cycles are retained intact. A graph cycle is reported, not "fixed" by
         // deleting one of its edges. B10 decides whether a cycle is acceptable.
-        val active = mutableSetOf<String>()
-        val complete = mutableSetOf<String>()
+        // Bounded-stack DFS: a long chain of article citations must not
+        // overflow the JVM stack while auditing a perfectly valid snapshot.
+        data class Frame(val id: String, val links: Iterator<String>)
+        val state = mutableMapOf<String, Int>() // 1=active, 2=complete
+        val stack = ArrayDeque<Frame>()
         var cycles = 0
-        fun visit(id: String) {
-            if (id in complete) return
-            if (!active.add(id)) { cycles++; return }
-            val node = unique[id]
-            node?.relations?.forEach { edge ->
-                if (edge.toItemId in unique) visit(edge.toItemId)
+        for (id in unique.keys) {
+            if (state[id] != null) continue
+            state[id] = 1
+            stack.addLast(Frame(id, unique[id]!!.relations.map { it.toItemId }
+                .filter { it in unique }.iterator()))
+            while (stack.isNotEmpty()) {
+                val frame = stack.last()
+                if (!frame.links.hasNext()) {
+                    state[frame.id] = 2
+                    stack.removeLast()
+                    continue
+                }
+                val child = frame.links.next()
+                when (state[child]) {
+                    1 -> cycles++
+                    2 -> Unit
+                    else -> {
+                        state[child] = 1
+                        stack.addLast(Frame(child, unique[child]!!.relations
+                            .map { it.toItemId }.filter { it in unique }.iterator()))
+                    }
+                }
             }
-            active.remove(id)
-            complete.add(id)
         }
-        unique.keys.forEach(::visit)
         return S02AuditReport(
             evidence.expectedEligibleCount,
             all.size,
