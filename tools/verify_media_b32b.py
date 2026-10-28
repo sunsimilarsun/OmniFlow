@@ -13,6 +13,7 @@ sniffer = (source / "MediaSniffer.kt").read_text(encoding="utf-8")
 policy = (source / "MediaProbePolicy.kt").read_text(encoding="utf-8")
 verifier = (source / "MediaProbeVerifier.kt").read_text(encoding="utf-8")
 player = (source / "MediaPlayerActivity.kt").read_text(encoding="utf-8")
+owner = (source / "PlaybackSessionOwner.kt").read_text(encoding="utf-8")
 for required in ("MediaProbePolicy.couldContainMedia", "observePotentialRequest(",
                  "confirmDeepProbe(", "runDeepProbe(", "MediaProbeVerifier()",
                  "Executors.newFixedThreadPool(2)", "onActivityResult",
@@ -45,8 +46,14 @@ assert re.search(r"when\s*\(which\)\s*\{\s*0\s*->\s*openMediaPlayer\(chosen,\s*t
 assert "MediaProbeVerifier" not in sniffer
 assert "fun observeProbeResult(" in sniffer
 assert "fun probeTargets()" in sniffer
-assert "HttpDataSource.InvalidResponseCodeException" in player
-assert 'text = "尝试其他资源"' in player
+# Playback error classification moved into the single Media3 session owner.
+assert "HttpDataSource.InvalidResponseCodeException" in owner
+assert "filterIsInstance<HttpDataSource.InvalidResponseCodeException>()" in owner
+# The alternative-source affordance is now an explicit playlist action.
+assert '"返回网页选择其他资源" to {' in player
+assert "setResult(RESULT_TRY_OTHER" in player
+assert "finish()" in player[player.index('"返回网页选择其他资源" to {'):
+                       player.index('"返回网页选择其他资源" to {') + 220]
 assert "RESULT_TRY_OTHER" in player
 gradle = (root / "android/app/build.gradle.kts").read_text(encoding="utf-8")
 assert 'com.squareup.okhttp3:okhttp:4.12.0' in gradle
