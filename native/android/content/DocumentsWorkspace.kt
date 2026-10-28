@@ -1954,7 +1954,11 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             (listOf(0 to ledger) + workspaceHistoryFolders(tree, ledger))
                 .flatMap { (index, dir) ->
                     children(tree, dir.id)
-                        .filter { WorkspaceFileLedger.isStageFile(it.name) }
+                        .filter {
+                            WorkspaceFileLedger.isStageFile(it.name) ||
+                                WorkspaceFileLedger.isPossibleMarker(it.name) ||
+                                it.name.startsWith("anchor-")
+                        }
                         .map { WorkspaceOrphanRecovery.Stage(index, it.name, it.id) }
                 }
         }
@@ -1964,6 +1968,14 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             it.segment }.thenBy { it.name }).drop(offset).take(16)
         val classifications = WorkspaceOrphanRecovery.classify(target,
             page, history?.heads ?: emptyList(), pending)
+        // Hash only the selected page's observed bytes. Filename hashes are
+        // untrusted until this read; partial files remain visible, not deleted.
+        val observed = page.associate { stage ->
+            val digest = try {
+                sha(read(tree, stage.documentId, WorkspaceFileLedger.MAX_BYTES))
+            } catch (_: Exception) { null }
+            (stage.segment to stage.name) to digest
+        }
         return mapOf(
             "state" to if (conflict != null) "conflict"
                 else if (pending) "pending_recovery"
@@ -1975,8 +1987,20 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "authority" to "none",
             "errorCode" to conflict,
             "entries" to classifications.map { entry ->
-                entry.wire() + mapOf("allowedActions" to if (conflict == null)
-                    entry.actions else listOf("inspect", "preserve_copy"))
+                val actual = observed[entry.segment to entry.name]
+                val same = actual != null &&
+                    actual == entry.expectedSha256
+                val allowed = when {
+                    actual == null -> listOf("inspect")
+                    conflict != null || !same ->
+                        listOf("inspect", "preserve_copy")
+                    else -> entry.actions
+                }
+                entry.wire() + mapOf(
+                    "observedSha256" to actual,
+                    "nameDigestMatchesBytes" to same,
+                    "allowedActions" to allowed
+                )
             },
             "nextOffset" to if (offset + page.size < stages.size)
                 offset + page.size else null,
