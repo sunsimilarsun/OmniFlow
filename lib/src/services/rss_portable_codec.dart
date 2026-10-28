@@ -60,7 +60,11 @@ class RssPortableOpmlCodec {
         throw const FormatException('旧 RSS 缺少稳定 ID，需保留原库人工核对');
       }
       result.add(PortableRssSubscription(
-        id: card.id, title: card.title, endpoint: card.endpoint,
+        id: card.id,
+        // OPML requires a display title. Full V1 source with an empty title
+        // remains preserved in Config/info-cards-legacy.json.
+        title: card.title.isEmpty ? Uri.parse(card.endpoint).host : card.title,
+        endpoint: card.endpoint,
         folder: card.folder.isEmpty ? '未分类' : card.folder,
         refreshMinutes: card.refreshMinutes,
       ));
