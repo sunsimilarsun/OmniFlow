@@ -1953,6 +1953,29 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 "reason" to "CONFLICTED_HEAD_SET",
                 "action" to "INSPECT_ONLY"))
         }
+        if (epoch == 1) {
+            val stableParent = workspaceStableParent(tree, root, target, false)
+            val stable = stableParent?.let {
+                child(tree, it.id, target.logicalPath.substringAfterLast("/"))
+            }
+            if (stable != null) {
+                val actual = runCatching {
+                    sha(read(tree, stable.id, WorkspaceFileLedger.MAX_BYTES))
+                }.getOrNull()
+                val tracked = runCatching {
+                    workspaceEpochView(tree, base, target).head
+                }.getOrNull()
+                if (actual != null && tracked?.entry?.contentSha256 != actual) {
+                    issues.add(mapOf(
+                        "kind" to "STABLE_FILE",
+                        "name" to target.logicalPath,
+                        "reason" to "EXTERNAL_EDIT_OR_UNTRACKED_STABLE",
+                        "action" to "PRESERVE_COPY",
+                        "observedSha256" to actual,
+                        "canPreserve" to true))
+                }
+            }
+        }
         val baseReported = issues.sortedWith(compareBy({ it["kind"] as? String ?: "" },
             { it["name"] as? String ?: "" }))
         val page = baseReported.drop(offset)
