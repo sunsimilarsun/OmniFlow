@@ -100,8 +100,12 @@ internal object RouterOpenConfigChecks {
         }
         scenario("credentials and signature in URL query rejected") {
             for (url in listOf("https://host/?api_key=PRIVATE",
+                "https://host/?authToken=PRIVATE",
+                "https://host/?api%5Fkey=PRIVATE",
                 "https://host/?X-Amz-Signature=SIGNED",
-                "https://host/#access_token=PRIVATE")) {
+                "https://host/#access_token=PRIVATE",
+                "https://host/path/sk-" + "A".repeat(25),
+                "https://host/path/github_pat_" + "A".repeat(25))) {
                 rejects(RouterOpenError.SENSITIVE_URL) {
                     RouterOpenConfig.fromLegacy(mapOf(
                         "schemaVersion" to 1,
@@ -133,6 +137,44 @@ internal object RouterOpenConfigChecks {
             check(RouterOpenConfig.fromLegacy(mapOf(
                 "schemaVersion" to 2, "rules" to listOf(activity)), current)
                 .rules.single().actionType == "activity")
+        }
+        scenario("Dart fixture mirror preserves URL activity and disabled source") {
+            val mirror = listOf(
+                rule + mapOf<String, Any?>(
+                    "id" to "zhihu", "name" to "知乎", "alias" to "zh",
+                    "urlTemplate" to "https://www.zhihu.com/search?type=content&q={query}",
+                    "mode" to "system", "iconKey" to "globe"
+                ),
+                rule + mapOf<String, Any?>(
+                    "id" to "wx_fts", "name" to "微信内搜索", "alias" to "wx",
+                    "urlTemplate" to "", "mode" to "specifiedApp",
+                    "actionType" to "activity", "packageName" to "com.tencent.mm",
+                    "targetClass" to "com.tencent.mm.plugin.fts.ui.FTSMainUI",
+                    "iconKey" to "app"
+                ),
+                rule + mapOf<String, Any?>(
+                    "id" to "bilibili_disabled", "name" to "哔哩哔哩（停用）",
+                    "alias" to "", "urlTemplate" to "bilibili://search?keyword={query}",
+                    "mode" to "specifiedApp", "actionType" to "url",
+                    "packageName" to "tv.danmaku.bili", "enabled" to false,
+                    "iconKey" to "search"
+                ),
+            )
+            val ui = current.copy(defaultRuleId = "wx_fts",
+                scopes = SearchScopes(contacts = false, todos = false),
+                sourceIcons = mapOf("wx_fts" to "app"))
+            val config = RouterOpenConfig.fromLegacy(
+                mapOf("schemaVersion" to 2, "rules" to mirror), ui)
+            val readBack = RouterOpenConfig.parse(config.toWire())
+            check(readBack == config)
+            check(config.rules.map { it.id } ==
+                listOf("zhihu", "wx_fts", "bilibili_disabled"))
+            check(config.rules[1].actionType == "activity")
+            check(config.rules[1].targetClass ==
+                "com.tencent.mm.plugin.fts.ui.FTSMainUI")
+            check(!config.rules[2].enabled)
+            check(!config.searchUi.showSourceLabels)
+            check(!config.searchUi.scopes.contacts && !config.searchUi.scopes.todos)
         }
         return passed
     }
