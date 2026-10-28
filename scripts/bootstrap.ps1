@@ -169,7 +169,7 @@ Copy-Item (Join-Path $project 'native/android/test/MediaSavedCandidateMatchTest.
 Copy-Item (Join-Path $project 'native/android/test/MediaPendingSaveGuardTest.kt') (Join-Path $testDir 'MediaPendingSaveGuardTest.kt') -Force
 $gradleFile = Join-Path $android 'app/build.gradle.kts'
 $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
-# R00: retired mail OAuth is not added to new hosts.
+# Fresh generated hosts never include mail OAuth configuration.
 if (-not $gradleText.Contains('testImplementation("junit:junit:4.13.2")')) {
   Add-Content -Path $gradleFile -Encoding UTF8 -Value @'
 dependencies {
@@ -449,16 +449,6 @@ if ($bootPermission.Count -eq 0) {
 [xml]$hostManifest = $hostManifest.OuterXml
 [System.IO.File]::WriteAllText($manifest, $hostManifest.OuterXml, [System.Text.UTF8Encoding]::new($false))
 
-# R00: use the same fail-closed cleanup for fresh and previously generated hosts.
-$retirementScript = Join-Path $project 'scripts/retire_mail_host.py'
-if (Get-Command python -ErrorAction SilentlyContinue) {
-  & python $retirementScript $android --apply
-} elseif (Get-Command py -ErrorAction SilentlyContinue) {
-  & py -3 $retirementScript $android --apply
-} else {
-  throw 'R00 旧 Host 清理需要现有 Python 3；未修改 OAuth 配置。'
-}
-if ($LASTEXITCODE -ne 0) { throw 'R00 邮箱 Host 清理失败，请核对已知回调配置。' }
 # B04: optional HOME / Widget capability declaration; never a permission grant.
 $homeScript = Join-Path $project 'scripts/patch_home_host.py'
 if (Get-Command python -ErrorAction SilentlyContinue) {
