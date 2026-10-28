@@ -129,3 +129,10 @@ S02 领域拒绝码（待 B10/S00 映射真实 Provider/桥接错误）：
 - G0 SOURCE_AUDITED；G1 SOURCE_ONLY（v1+v2 codec/审计/端口 DTO + 测试源码）; G2 BLOCKED；G3 BLOCKED；G4 NOT_RUN；G5 NOT_RUN。sourceCount 及合格实际源数**未知**；实物 staging=0、verified file=0、activated=0，原 Room 仍为 legacy_authority。
 - 剩余风险：任何历史已经删除的 B10 摘录在 B05 清除 source_link 后，可能无法从当前数据库识别原 NOTE subtype；不能猜测补造。原 HTML/PDF DOM 高亮、媒体时间点资料包、签名 URL 备份不在范围；附件 manifest 不代表附件字节已复制。sourceKey/网页正文可能包含其它未识别秘密，URL token 检测不是完备隐私脱敏，B2 必须有明确用户审阅/拒绝策略。
 - **下一轮第一步**：由 B05/S01/B10 owner 统一设计含所有 WEB/RSS/AI_SUMMARY 和 b10_excerpt NOTE 的 transactionally frozen、完整双向关系的单次数据库快照及稳定 full-source 水位/端点审计接口；S02 后续只接收该接口的已核实结果，再等待 S00 generic immutable stage/readVerified/commit protocol，串行集成。继续保持 PR #97 Draft；绝不以域 DTO/测试源码代替迁移权威证据。
+
+### 第二轮最终补充：源 schema 与物理路径约束
+
+- S02SnapshotEvidence 增加 sourceSchemaVersion=3（当前 B05 Room 真实版本；默认仅用于旧调用方兼容）。未知 B05 schema 返回 UNSUPPORTED_B05_SCHEMA/partial；S02StorageHandoff 拒绝该请求为 S02_SNAPSHOT_NOT_PROVEN。该约束不是 schema 4 的自动迁移器，未来 B05 schema 变化需要重新审计。
+- 附件候选路径在单文档及跨文档审计时均做 ASCII 路径大小写折叠冲突检查；不同文件仅大小写不同也不允许静默覆盖/合并，因为 Provider 可能不区分大小写。
+- S02CompleteRecordCodecTest 增补 sourceSchemaVersion=4 和大小写附件路径冲突断言。11 个新测试方法不变，只增加边界断言。
+- S02 完整来源范围并不包括所有旧数据库 NOTE。无 B10 source_link 的已删除 NOTE 不能安全分类；S01 旧 NOTE 快照与 B10 需要提供有证据的 source ownership 才能判断。
