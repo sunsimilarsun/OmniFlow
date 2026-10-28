@@ -14,6 +14,10 @@ StorageStatus richStatus() => StorageStatus(
   snapshotStale: false,
   partialReasons: const ['media 未完成迁移'],
   directory: 'Documents/OmniFlow',
+  folders: const [
+    WorkspaceFolderObservation(name: 'Notes', exists: true),
+    WorkspaceFolderObservation(name: 'Media', exists: false),
+  ],
   capabilities: const WorkspaceCapabilities(
     canRead: true, canWrite: true, canCreate: true, canRename: null,
     usedBytes: 2048, availableBytes: null,
@@ -73,6 +77,12 @@ StorageStatus richStatus() => StorageStatus(
           observedFileHash: hA, fileFormatVersion: 'note.v2',
           checkedAt: DateTime.utc(2026, 10, 28, 6, 12, 43),
           lastErrorCode: null,
+          headSha256: hB, headGeneration: 2,
+          headSourceRevision: '17', sourceRevisionChecked: false,
+          authorityActivated: false, providerCasGuaranteed: false,
+          pendingRecovery: false, stableFilePresent: true,
+          stagedFileCount: 2, headMarkerCount: 2,
+          observationTruncated: false, fileObservationMatchesHead: true,
         ),
       ],
       conflicts: [
@@ -113,6 +123,8 @@ void main() {
     expect(recovered.snapshotId, 'snapshot:17');
     expect(recovered.capabilities.canRename, isNull);
     expect(recovered.partialReasons.single, 'media 未完成迁移');
+    expect(recovered.folders.first.name, 'Notes');
+    expect(recovered.folders.last.exists, false);
     final module = recovered.modules.single;
     expect(module.audit!.sourceWatermark, 'room:transaction:43');
     expect(module.audit!.relationCount, 1);
@@ -129,6 +141,11 @@ void main() {
     expect(receipt.relatedRecords.single.contentHash, hB);
     expect(receipt.attachmentReferences.single.nativeId, 'attachment-id');
     expect(receipt.attachmentsVerified, isNull);
+    expect(receipt.headSha256, hB);
+    expect(receipt.headGeneration, 2);
+    expect(receipt.headSourceRevision, '17');
+    expect(receipt.stagedFileCount, 2);
+    expect(receipt.providerCasGuaranteed, false);
     expect(receipt.checkedAt, DateTime.utc(2026, 10, 28, 6, 12, 43));
     expect(module.conflicts.single.fileHash, hB);
   });
@@ -339,6 +356,23 @@ void main() {
       ]),
     ]);
     expect(() => codec.encode(invalid), throwsFormatException);
+  });
+
+  test('duplicate/unknown folder names and invalid existence fail closed',
+      () {
+    const v1 = StorageManagerReceiptCodec();
+    for (final mutation in [0, 1, 2]) {
+      final doc = decoded(v1.encode(richStatus()));
+      final folders = doc['folders'] as List<dynamic>;
+      if (mutation == 0) {
+        folders.add(folders.first);
+      } else if (mutation == 1) {
+        (folders.first as Map<String, dynamic>)['exists'] = 'true';
+      } else {
+        (folders.first as Map<String, dynamic>)['newField'] = 'bad';
+      }
+      expect(() => v1.decode(jsonEncode(doc)), throwsFormatException);
+    }
   });
 
   test('path traversal and cross-provider path tricks fail closed', () {
