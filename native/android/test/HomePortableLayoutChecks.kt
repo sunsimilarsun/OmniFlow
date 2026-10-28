@@ -430,6 +430,23 @@ internal object HomePortableLayoutChecks {
                 ))))
             rejects("DUPLICATE_ID") { HomePortableLayoutCodec.validate(base) }
         }
+
+        case("utf8_codec_roundtrip_preserves_cjk_labels") {
+            val encoded = HomePortableLayoutJson.encodeUtf8(layout)
+            val roundtrip = HomePortableLayoutJson.decodeUtf8(encoded)
+            check(roundtrip == layout)
+            check(String(encoded, Charsets.UTF_8) == HomePortableLayoutJson.encode(layout))
+        }
+        case("utf8_invalid_continuation_byte_is_rejected") {
+            rejects("BAD_UTF8") {
+                HomePortableLayoutJson.decodeUtf8(byteArrayOf(0x7b, 0xc3.toByte(), 0x28, 0x7d))
+            }
+        }
+        case("utf8_file_over_budget_fails_before_decode") {
+            rejects("LAYOUT_TOO_LARGE") {
+                HomePortableLayoutJson.decodeUtf8(ByteArray(HomePortableLayoutCodec.MAX_BYTES + 1))
+            }
+        }
         return completed
     }
 }
