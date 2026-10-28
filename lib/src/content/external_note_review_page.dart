@@ -569,6 +569,8 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
           _diffPanel('基准 → 外部文件的行差异', _review!['externalDiffFromBase']),
           const Text('行差异仅供人工审阅；不证明安全合并，也不更改任何原文件。'),
         ],
+        _yamlPanel(),
+        _manualMergePanel(),
         const Text('外部文件预览'), SelectableText(_review!['previewExternal'] as String? ?? ''),
         const SizedBox(height: 12),
         const Text('数据库原文预览'), SelectableText(_review!['previewRoom'] as String? ?? ''),
