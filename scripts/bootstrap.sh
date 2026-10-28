@@ -19,9 +19,13 @@ python3 "$root/scripts/sync_content_sources.py" --project "$root"
 main_dir="$root/android/app/src/main"
 kotlin_dir="$main_dir/kotlin/dev/omniflow/omniflow"
 mkdir -p "$kotlin_dir" "$main_dir/res/xml" "$main_dir/res/values"
+python3 "$root/tools/module_build_profile.py" --repo "$root" --profile full   --output "$main_dir/assets/omniflow/module_profile.json"
 cp "$root/native/android/MainActivity.kt" "$kotlin_dir/MainActivity.kt"
 cp "$root/native/android/ModuleCatalog.kt" "$kotlin_dir/ModuleCatalog.kt"
 cp "$root/native/android/ModulePreferences.kt" "$kotlin_dir/ModulePreferences.kt"
+for host_source in ModuleBuildProfile.kt WorkspaceFeatureBridge.kt WorkspaceFeatureHost.kt; do
+  cp "$root/native/android/$host_source" "$kotlin_dir/$host_source"
+done
 for core_port in FeatureEntryPoints.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
   cp "$root/native/android/$core_port" "$kotlin_dir/$core_port"
 done
@@ -65,6 +69,7 @@ cp "$root/native/android/MediaRequestContext.kt" "$kotlin_dir/MediaRequestContex
 cp "$root/native/android/MediaProbePolicy.kt" "$kotlin_dir/MediaProbePolicy.kt"
 cp "$root/native/android/MediaProbeVerifier.kt" "$kotlin_dir/MediaProbeVerifier.kt"
 cp "$root/native/android/MediaPlayerActivity.kt" "$kotlin_dir/MediaPlayerActivity.kt"
+cp "$root/native/android/MediaWorkspaceBridge.kt" "$kotlin_dir/MediaWorkspaceBridge.kt"
 cp "$root/native/android/PlaybackUiState.kt" "$kotlin_dir/PlaybackUiState.kt"
 cp "$root/native/android/PlaybackSessionOwner.kt" "$kotlin_dir/PlaybackSessionOwner.kt"
 cp "$root/native/android/MediaPlaylistStore.kt" "$kotlin_dir/MediaPlaylistStore.kt"
