@@ -1,5 +1,6 @@
 package dev.omniflow.omniflow
 
+import androidx.annotation.Keep
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.ListenableFuture
 import io.flutter.plugin.common.BinaryMessenger
