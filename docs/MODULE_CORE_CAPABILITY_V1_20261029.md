@@ -57,6 +57,8 @@
 
 当前 `BrowserSplitInstallPolicy` 与 `tools/browser_split_release.py` 已有安全预检源码，但还没有 Browser Split APK、`PackageInstaller` session 或用户操作 UI。**禁止**把这些预检或 `getModuleCapabilities` 的 `AVAILABLE` 等同于安装成功。
 
+Android 官方 `PackageInstaller.SessionParams.MODE_INHERIT_EXISTING` 支持在系统签名/版本等条件一致时向已安装应用增加 Split APK（[Android API](https://developer.android.com/reference/android/content/pm/PackageInstaller.SessionParams)）；但这不等于 Flutter 页面可以独立分发。Flutter 官方说明 Android deferred component 必须以完整 AAB 编译和提交，调试版把 deferred imports 当普通 imports，且不支持只上传一部分 Dart 更新（[Flutter deferred components](https://docs.flutter.dev/perf/deferred-components)）。因此 **“可安装 Kotlin/Android Split”与“可安装全新 Flutter 页面”须独立验收**，不得因前者成功便宣布后者成功。
+
 安装器下一步必须先使用真实匹配包名、versionCode、签名的 base+split 验证 `PackageInstaller.MODE_INHERIT_EXISTING`；确认非 Play 分发的 Flutter Dart 代码能力边界。如果无法可靠安装 Flutter UI，转向经签名验证的独立扩展 APK + 显式 IPC，禁止任意 DEX/SO 热加载。在 PackageManager 真实 splitNames、完成回执和必要重启确认前，模块中心不能展示动态安装成功。停用/安装/卸载不删除用户文件。
 
 Browser、Media、Notes 本轮无需改业务代码：按上述能力 ID、v1 主版本和明确错误码实现各自 Adapter；已有 Port 不要并行造第二套 Router/存储/播放器。涉及公共协议的变动回到 Core 总控分支集成。
