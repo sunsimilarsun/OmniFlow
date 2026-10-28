@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../content/content_client.dart';
-import '../content/content_editor_page.dart';
+import '../content/documents_workspace_client.dart';
+import '../content/primary_markdown_notes_page.dart';
 import 'todo_client.dart';
 
 /// The v0.16 daily task workspace. Loads native state only after explicit navigation.
@@ -235,24 +235,30 @@ class _TodosPageState extends State<TodosPage> with WidgetsBindingObserver {
   Future<void> _openLinked(TodoItem item) async {
     final id = item.linkedContentItemId;
     if (id == null) return;
-    final content = ContentClient();
     try {
-      final note = await content.get(id);
+      final note = await const DocumentsWorkspaceClient().readPrimaryNote(id);
+      if (note['state'] != 'file_primary' || note['authority'] != 'file' ||
+          note['itemId'] != id || note['title'] is! String ||
+          note['body'] is! String) {
+        throw const FormatException('Invalid file-note identity');
+      }
       if (!mounted) return;
+      final body = note['body'] as String;
       final open = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-        title: Text(note.title),
-        content: Text(note.body.length > 350 ? note.body.substring(0, 350) + '…' : note.body),
+        title: Text(note['title'] as String),
+        content: Text(body.length > 350 ? '${body.substring(0, 350)}…' : body),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('关闭')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('打开来源')),
+          FilledButton(onPressed: () => Navigator.pop(context, true),
+              child: const Text('打开文件备忘录')),
         ],
       )) ?? false;
       if (open && mounted) await Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (_) => ContentEditorPage(client: content, entry: note),
+        builder: (_) => const PrimaryMarkdownNotesPage(),
       ));
     } catch (_) {
-      _message('关联的内容库来源已不存在或无法读取；待办本身仍保留。');
-    } finally { content.dispose(); }
+      _message('旧备忘录关联不再读取；请选择新文件笔记重新关联，待办记录未改动。');
+    }
   }
 
   Future<void> _changeReminders(bool value) async {
@@ -547,40 +553,55 @@ class _TodoEditorSheetState extends State<TodoEditorSheet> {
   Future<void> _chooseNote() async {
     if (_loadingNote) return;
     setState(() => _loadingNote = true);
-    final content = ContentClient();
+    const documents = DocumentsWorkspaceClient();
     final search = TextEditingController();
     try {
-      var page = await content.list(kind: 'note', limit: 50);
+      Map<String, Object?> page = await documents.listPrimaryNotes(limit: 10);
+      if (page['authority'] != 'file' || page['items'] is! List) {
+        throw const FormatException('Invalid file note catalog');
+      }
       if (!mounted) return;
-      final chosen = await showDialog<Map<String, String>?>(context: context,
+      final chosen = await showDialog<Map<String, String>?>(
+        context: context,
         builder: (dialogContext) => StatefulBuilder(builder: (dialogContext, redraw) =>
           AlertDialog(
-            title: const Text('关联现有备忘录'),
+            title: const Text('关联新文件备忘录'),
             content: SizedBox(width: 360, height: 360, child: Column(children: [
               TextField(controller: search,
                 decoration: InputDecoration(
-                  hintText: '按标题查找', suffixIcon: IconButton(
+                  hintText: '按标题或正文中的原文字词查找',
+                  suffixIcon: IconButton(
                     onPressed: () async {
                       try {
-                        final result = await content.list(kind: 'note', limit: 50,
-                          titleQuery: search.text.trim());
+                        final query = search.text.trim();
+                        final result = query.isEmpty
+                            ? await documents.listPrimaryNotes(limit: 10)
+                            : await documents.searchPrimaryNotes(query: query, limit: 10);
+                        if (result['authority'] != 'file' || result['items'] is! List) {
+                          throw const FormatException('Invalid note search');
+                        }
                         if (dialogContext.mounted) redraw(() => page = result);
-                      } catch (_) { /* The existing result stays visible. */ }
+                      } catch (_) { /* Retain earlier verified results. */ }
                     },
                     icon: const Icon(Icons.search),
                   ),
                 ),
               ),
-              if (page.hasMore) const Text('只显示前50条，可输入标题缩小范围'),
+              if (page['hasMore'] == true)
+                const Text('仅显示已核验的前10项；可输入字词缩小范围'),
               Expanded(child: ListView(children: [
                 ListTile(title: const Text('解除关联'),
                   onTap: () => Navigator.pop(dialogContext, {'id': '', 'title': ''})),
-                for (final note in page.items)
-                  ListTile(title: Text((note['title'] as String?) ?? '无标题'),
-                    onTap: () => Navigator.pop(dialogContext, {
-                      'id': (note['itemId'] as String?) ?? '',
-                      'title': (note['title'] as String?) ?? '',
-                    })),
+                for (final raw in page['items'] as List)
+                  if (raw is Map &&
+                      raw['authority'] == 'file' &&
+                      raw['itemId'] is String &&
+                      raw['title'] is String)
+                    ListTile(title: Text(raw['title'] as String),
+                      onTap: () => Navigator.pop(dialogContext, {
+                        'id': raw['itemId'] as String,
+                        'title': raw['title'] as String,
+                      })),
               ])),
             ])),
             actions: [
@@ -596,9 +617,9 @@ class _TodoEditorSheetState extends State<TodoEditorSheet> {
       });
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('无法读取内容库：' + error.toString())));
+        SnackBar(content: Text('无法读取新文件备忘录：' + error.toString())));
     } finally {
-      search.dispose(); content.dispose();
+      search.dispose();
       if (mounted) setState(() => _loadingNote = false);
     }
   }
