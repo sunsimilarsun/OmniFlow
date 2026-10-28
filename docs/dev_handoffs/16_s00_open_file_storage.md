@@ -275,3 +275,79 @@ Concrete refusal errors include `INVALID_TARGET, INVALID_PARENT, READ_ONLY, PERM
 - G0 CHECKED; G1/G2 SOURCE_ONLY; G3 BLOCKED; G4 bridge SOURCE_ONLY; G5 NOT_RUN.
 - Crash/retry refinement: exact immutable blobs, heads and the stable file remain authoritative *evidence*; an app-private `workspace_seen:` hint is persisted after staging/commit strictly to prevent accidental switching of the selected tree once pending flags are cleared, never as a substitute for file headers. Users who lose local tree URI preferences must explicitly reselect the workspace and re-scan; no automatic authority reconstruction from an unrelated folder.
 - **Next first step**: provider-specific capability/operation matrix device execution after all modules are wired, plus a deterministic recovery UI for incomplete marker/orphan/prefs-loss; discuss the unavoidable UX tradeoff: a generic SAF Provider cannot offer *both* arbitrary external editing and guaranteed automatic atomic replacement. B2 must choose manual-apply/fail-closed semantics unless a specific trusted Provider implementation supplies proven CAS.
+
+
+## Slice 11: non-destructive multi-epoch archives, operational recovery and V1 adapter freeze (2026-10-28)
+
+**Execution baseline:** `main ad958d2057d249be4ba738ac8f72ac4609b65bfb`, prior S00 #92 HEAD `256a61feb27a12c46034a3d8dad30d9c5b767574`, S01 #93 `c5dafc719799d3a18d1adf5a091cf5a84fac5658` (older S00 base `11847d45...`). Reviewed `AGENTS.md`, Batch B `STORAGE_CONTRACT.md`, `MODULE_OWNERSHIP.md`, `MIGRATION_ACCEPTANCE.md` and current S00/S01 Kotlin. No direct main/S01 change, no Room migration/data deletion, no Host sync/script ownership change.
+
+### New S00 implementation committed to PR #92
+
+1. **`WorkspaceFileEpochs.kt` — non-destructive archive extension.** Existing epoch-1 `head-g1...` / `data-rN...` filenames and canonical V1 markers remain unchanged. After 256 head commits, an explicit confirmed `workspacePrepareNextEpoch` appends a new `epochs/e000002/anchor-<SHA20>.json` containing **full** prior head SHA, exact source revision/identity, and count=256. Later epochs use local g1–g256 and parent anchors. No old file moves/deletions/truncations, no attempt to erase or compact history. On-demand read verifies each previous epoch's strict head chain and unique anchor, rejecting gaps/forks/tampering. Global generation is `(epoch - 1)×256 + local`, bounded to 512 epochs/131,072 commits. `workspaceListArchive` pages epoch summaries at <=20 per response using snapshot-digest-bound cursors; a concurrently changed epoch invalidates the cursor. **Paging bounds the response, not the cost of traversing SAF history**.
+2. **Existing single SAF writer extended**: `workspaceStageImmutable` and `workspaceCommitObservedHead` now select the active epoch, preserve same-source-idempotent retries, compare prior cross-epoch head SHA, and continue with generation 257+ without rewriting a stable user-edited `.md`. `workspaceReadVerified` / `workspaceListSnapshot` reconstruct the epoch chain and cross-check latest stable byte SHA and linked immutable staged bytes. Provider-level CAS remains impossible on generic SAF, so receipts continue to say `authorityActivated=false`.
+3. **Interrupted archive recovery**: `workspace_archive_pending:` is persisted before a new epoch folder/anchor. Retry is allowed only when the previous complete chain, caller's expected full head SHA and persisted anchor text agree. A trailing truly empty epoch folder may be resumed; partial/malformed/foreign anchor remains `ARCHIVE_ANCHOR_PENDING/CONFLICT` and blocks further promotion. Repeating a complete empty-epoch preparation is idempotent and does not write another anchor.
+4. **`WorkspaceFileRecoveryPolicy.kt` and real recovery SAF operations**:
+   - `workspaceInspectRecovery` returns read-only, bounded anomaly/orphan preview with exact observed SHA, pending intent types/proofs, suggested actions and archive-resume previous head; routine committed files do not crowd out the 32-anomaly preview. Corrupt markers and unknown staged files are never implicitly adopted; preview truncation is explicit.
+   - `workspacePreserveEvidence` copies selected **stable or entity-artifact raw bytes**, with exact expected SHA and `confirmed=true`, into new `recovery/preserved-<FULLSHA>.blob`. Source bytes are reread afterward. Repeated identical copy verifies and reuses the existing evidence; a different/partial file is never truncated to repair it. Both original and copy remain.
+   - `workspaceRestoreStable` requires complete linked latest head/stage, exact expected head SHA and confirmation. It creates a *missing* user stable path once from immutable bytes; an existing/partial same-name file is never overwritten, even after crash. Explicit warning about an externally moved/deleted file remains the UI owner's responsibility.
+   - `workspaceDismissPending` can remove only exact SHA-confirmed obsolete **SharedPreferences stage/evidence hints**, with `confirmed=true`. This lets a later revision proceed while leaving the orphan/source/copy physically intact; it **does not declare conflict resolved, remove any SAF file or dismiss commit/archive/restore intents**.
+   - Tree switch guard extends to archive/evidence/restore pending and `workspace_seen:`; root identity/rename checks retained. Shared storage operation errors remain fail-closed.
+5. **`WorkspaceStorageContractV1.kt`** freezes **12 native `workspace*` method names**, six `Target` keys, receipt keys, `protocolVersion=1` /`protocolFormat=omniflow.workspace-port.v1`, and categorized `INPUT/PERMISSION/PROVIDER/CONFLICT/INTERRUPTED/INTEGRITY/LIMIT/UNAVAILABLE` errors. The bridge returns a normalized envelope and explicit error details; it categorizes all codes currently thrown by the shared port. Every result forbids `file_primary`/true `authorityActivated`, and no automatic error retries are declared.
+6. Full adapter specification: `docs/storage/S00_WORKSPACE_PORT_V1.md`. This is the new **source-level frozen contract**; do not edit the jointly-owned `docs/batch_b/` preflight files or pretend provider runtime certification. S09 owns the actual end-user conflict review UI; B10 owns common navigation/Host sync.
+
+### Example physical structure (after version 257)
+
+```text
+Documents/OmniFlow/Notes/note-<stable-id>.md
+Documents/OmniFlow/.omniflow/Records/b05/<idHash2>/<idHash64>/
+    data-r1-<fullhash>.blob / head-g1-<sha20>.json
+    ...
+    data-r256-<fullhash>.blob / head-g256-<sha20>.json
+    epochs/e000002/anchor-<sha20>.json
+    epochs/e000002/data-r257-<fullhash>.blob
+    epochs/e000002/head-g1-<sha20>.json
+    epochs/e000003/anchor-<sha20>.json
+    recovery/preserved-<fullhash>.blob
+```
+
+An old epoch is **logically archived in place**, not physically moved. A surviving hash-linked marker only proves evidence at read time; it is neither a signed commit nor atomic external edit CAS. Damaged historical bytes are preserved; the current read verifies the latest linked stage and every marker/anchor, **not full byte rehash of every historical blob on every request**. Complete backup must still independently verify all covered artifacts.
+
+### Evidence and tests / gates
+
+- Added five substantive JUnit **test-source** cases to already Host-registered `native/android/test/OpenFileRevisionPolicyTest.kt`: epochs 257/513 and global max, forged/duplicate/missing anchor, stale snapshot cursor, evidence path/hash refusal, and V1 envelope/authority false. Tests were **not executed**.
+- Actual static checks: re-read remote GitHub code and branch, check all new Kotlin packages and lexical delimiter balance, verify all 12 interface methods have corresponding native overrides and MethodChannel dispatch, verify no destructive SAF delete/move/rename calls in the new port and no success path advertises `file_primary`, compare all port failure codes with the V1 classification. These are not Kotlin compile or device tests.
+- `G0`: CHECKED; `G1`: SOURCE_ONLY; `G2`: SOURCE_ONLY / 256+ path written but not device-validated; `G3`: BLOCKED (legacy Room freeze, cross-process/provider CAS, domain closure/backup, source fallback/index invalidation not wired); `G4`: SOURCE_ONLY native bridge, S09/B10 end-user review UI NOT WIRED; `G5`: NOT_RUN. `Flutter analyze/test`, Kotlin/JUnit/Robolectric, Gradle/Room upgrade, APK, Android SAF Provider (AOSP, available third-party/cloud), process kill, Obsidian concurrent edits and live migration: **NOT RUN** pending consolidated final acceptance.
+
+### P0 decision status
+
+| P0 | Result this slice | Open risk |
+| --- | --- | --- |
+| P0-01 stable editable file vs immutable history | SOURCE_IMPLEMENTED via observed heads + supervised manual stable edit | Generic SAF cannot safely automatically replace an existing file during external editing |
+| P0-02 Provider capability/failure | SOURCE_IMPLEMENTED conservative fail-closed checks | Real Provider capability/rename/cache/durability acceptance NOT RUN |
+| P0-03 conflicting concurrent revisions | SOURCE_IMPLEMENTED preserved evidence, SHA compare, fork rejection | No cross-process CAS, external writer may race after final read |
+| P0-04 interrupted write/orphan/recovery | SOURCE_IMPLEMENTED inspect/copy/restore/retry/limited hint-dismiss, pending journals | UI not wired; partial/malicious anchor requires user manual review |
+| P0-05 directory switch/root protection | SOURCE_IMPLEMENTED named root, lazy modules and seen/pending guard | Private preference loss requires explicit regrant and full reinspection |
+| P0-06 unified storage port/error/status | **V1 SOURCE-FROZEN** for B2 adapter integration, 12 methods | Not runtime certified, cannot claim G3 without whole-project integration |
+| P0-07 256+ historical retention | SOURCE_IMPLEMENTED 512 linked epochs, in-place archive and digest-bound pages | O(history) on-demand reconstruction; no >131,072 version solution, no full historical blob audit |
+| P0-08 domain cutover/rollback | BLOCKED | Old B05 Room/Todo/private stores still authoritative; S01 old+new note chain must be three-way merged |
+
+### Conditional B2 integration handoff
+
+**S01–S09 may start adapter-only B2** in their OWN branches/worktrees using the S00 V1 six-key target, append-only stage/observation, error groups and explicit user confirmation. The owner must compare its source snapshot/revisions/relations, choose only allowlisted nonsecret fields, preserve original domain IDs and stop at `staged`. No duplicate SAF writer; no common Router/Home first-frame reads. Module-specific dependencies:
+
+| Owner | Permitted next adapter work | Forbidden before G3 |
+| --- | --- | --- |
+| S01 | Feed exact B05 snapshot/continuity codec into S00 stage with UUID, full source hash and metadata; audit both S01 primary-note legacy fork and stable user file | No shared Notes cutover or writer freeze without merge/recovery |
+| S02 | Stage article/excerpt content plus source anchors and relation closure | No missing-body or provenance-complete claim |
+| S03 | Read full module receipts, archive summaries and unresolved conflict counts for manifest | No complete ZIP/restore claim until every covered module agrees |
+| S04 | Stage Todo JSON, keep ICS as projection and original reminder semantics | No SQLite/Alarm authority change |
+| S05-R / S05-I | Router rules + sanitized RSS/Info config, each with its own codec/owner | No Router/Browser label duplication or credential export |
+| S06 | Stage bookmark/script/filter data; script restore remains disabled | No auto-execution or BrowserActivity takeover |
+| S07 | Redacted, consent-selected AI conversation/draft/workflow bytes | No credentials, stale approvals or action replay |
+| S08-H / S08-M | Layout and playlist descriptors, excluding Widget IDs/DownloadIndex/signed URLs | No private Media3/cache migration, Home first-frame SAF scan |
+| S09 | Read-only error and orphan/epoch status, explicit preview/confirm/copy/restore/dismiss controls using v1 | No fake `file_primary`, automatic repair or user-file deletion |
+| B10 | Sole serial shared-entrypoint/Host script integration; three-way merge S00 Workspace and S01 note CRUD | No main merge as functional completion before consolidated tests |
+
+**G3 activation remains blocked** across all modules: old writer must be frozen at a transaction boundary, full graph/attachments/source closure counted, real provider-safe file/revision workflow agreed, derived indexes rebuilt, S03 restore complete, user opt-in and independent restart recovery demonstrated, cross-provider conflicts tested. No Android/Flutter compile logs or physical SAF tests exist for this new slice; **do not mark tested or merged**. If the S00 contract changes again after source freeze, require a new explicit version and consumer review.
+
+**Next first action:** once B10 has coordinated independent S00/S01 code integration, add S09 owner UI for real recovery preview/confirmation and run the planned provider fault-injection + physical SAF acceptance *in the final consolidated test round*. Do not discard incomplete evidence to make the UI display success.
