@@ -771,12 +771,16 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             val damaged = externalDamagedSnapshot(scope, id, snapshotName)
             if (damaged.actual != expectedObservedSha256)
                 throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_DRIFT")
-            val record = projection(id)
-            val stableId = record?.takeIf {
-                it.optString("tree") == scope.tree.toString() &&
-                it.optString("workspaceId") == scope.root.id
-            }?.optString("documentId")
-            val forbidden = setOfNotNull(damaged.file.id, stableId)
+            // Corrupt private mapping must not prevent rescuing raw damaged
+            // bytes. Discover and protect the stable sibling by its known
+            // deterministic name, but NEVER adopt it for restoration here.
+            val siblings = children(scope.tree, scope.notes.id).filter {
+                it.name.equals(OpenFileRevisionPolicy.noteFilename(id, "markdown"),
+                    ignoreCase = true)
+            }
+            if (siblings.size > 1)
+                throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_AMBIGUOUS")
+            val forbidden = setOfNotNull(damaged.file.id, siblings.singleOrNull()?.id)
             val result = writeExternalEvidence(scope, id, damaged.expected,
                 damaged.actual, damaged.bytes, ExternalSnapshotHistoryPolicy.Kind.DAMAGED,
                 forbidden)
