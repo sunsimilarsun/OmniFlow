@@ -47,7 +47,7 @@ void main() {
     expect(WorkspaceDestination.fromWire('info_hub'), WorkspaceDestination.infoHub);
     expect(WorkspaceDestination.fromWire('action_hub'), WorkspaceDestination.actionHub);
     expect(WorkspaceDestination.fromWire('ai_handoff'), WorkspaceDestination.aiHandoff);
-    expect(WorkspaceDestination.fromWire('content_detail'), WorkspaceDestination.contentDetail);
+    expect(WorkspaceDestination.fromWire('content_detail'), WorkspaceDestination.unsupported);
     expect(WorkspaceDestination.fromWire('todos'), WorkspaceDestination.todos);
     expect(WorkspaceDestination.fromWire('mail'), WorkspaceDestination.retiredMail);
     expect(WorkspaceDestination.fromWire('file:///x'), WorkspaceDestination.unsupported);
@@ -69,23 +69,23 @@ void main() {
     }
   });
 
-  test('content detail carries exact UUID, never a title or ambient search', () {
+  test('old B05 content UUID is rejected, not routed to a stale Room row', () {
     const id = '123e4567-e89b-12d3-a456-426614174000';
-    final launch = WorkspaceLaunch.parse({
-      'schemaVersion': 1, 'requestId': 'content:1', 'destination': 'content_detail',
-      'contentItemId': id,
-    });
-    expect(launch.destination, WorkspaceDestination.contentDetail);
-    expect(launch.contentItemId, id);
     for (final raw in <Map<String, Object?>>[
-      {'schemaVersion': 1, 'requestId': 'content:1', 'destination': 'content_detail'},
-      {'schemaVersion': 1, 'requestId': 'content:1', 'destination': 'content_detail',
-       'contentItemId': '../arbitrary'},
-      {'schemaVersion': 1, 'requestId': 'content:1', 'destination': 'settings',
-       'contentItemId': id},
+      {'schemaVersion': 1, 'requestId': 'content:1',
+       'destination': 'content_detail', 'contentItemId': id},
+      {'schemaVersion': 1, 'requestId': 'content:1',
+       'destination': 'content_detail', 'contentItemId': '../arbitrary'},
+      {'schemaVersion': 1, 'requestId': 'content:1',
+       'destination': 'settings', 'contentItemId': id},
     ]) {
       expect(() => WorkspaceLaunch.parse(raw), throwsFormatException);
     }
+    final withoutId = WorkspaceLaunch.parse({
+      'schemaVersion': 1, 'requestId': 'content:2',
+      'destination': 'content_detail',
+    });
+    expect(withoutId.destination, WorkspaceDestination.unsupported);
   });
 
   test('AI mailbox accepts only explicit bounded text on its own route', () {
@@ -165,7 +165,7 @@ void main() {
     expect(WorkspaceBridge.destinationForCallback('openAiHandoffFromNative'),
         WorkspaceDestination.aiHandoff);
     expect(WorkspaceBridge.destinationForCallback('openContentDetailFromNative'),
-        WorkspaceDestination.contentDetail);
+        WorkspaceDestination.unsupported);
     expect(WorkspaceBridge.destinationForCallback('openTodosFromNative'),
         WorkspaceDestination.todos);
     expect(WorkspaceBridge.destinationForCallback('runShell'), isNull);
