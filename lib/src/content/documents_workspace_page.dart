@@ -695,6 +695,8 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                  ' 条，迁移待恢复 ' + (_status['migrationPending'] ?? 0).toString() +
                  ' 条，版本提交待恢复 ' +
                  (_status['candidateCommitPending'] ?? 0).toString() +
+                 ' 条，孤儿保全待恢复 ' +
+                 (_status['noteOrphanPreservePending'] ?? 0).toString() +
                  ' 条。目录以实际授权为准。'),
           ),
           FilledButton.icon(
