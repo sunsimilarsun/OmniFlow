@@ -70,12 +70,8 @@ object MediaOfflineDownloads {
      * Persist only already-sanitized UA and HTTPS Origin Referer for an explicit
      * user download. Header preferences omit Cookie/Authorization; Media3's\n     * DownloadIndex still necessarily stores the original signed media URL.
      */
-    private fun sanitizedHeaders(url: String, supplied: Map<String, String>): Map<String, String> {
-        val origin = supplied["Referer"].orEmpty()
-        return MediaRequestContext.forCandidate(
-            origin, url, mapOf("Referer" to origin), supplied["User-Agent"].orEmpty()
-        )
-    }
+    private fun sanitizedHeaders(url: String, supplied: Map<String, String>): Map<String, String> =
+        MediaSourcePolicy.safeHeaders(url, supplied)
 
     private fun headerPrefs(context: Context) =
         context.applicationContext.getSharedPreferences(HEADER_PREFS, Context.MODE_PRIVATE)
@@ -83,7 +79,7 @@ object MediaOfflineDownloads {
     @Synchronized
     fun rememberHeaders(context: Context, url: String,
                         headers: Map<String, String>, kind: String = "") {
-        val safe = MediaSniffer.safeHttpUrl(url) ?: error("Invalid media URL")
+        val safe = MediaSourcePolicy.safeHttpUrl(url) ?: error("Invalid media URL")
         val clean = sanitizedHeaders(safe, headers)
         val objectData = JSONObject()
         for ((key, value) in clean) objectData.put(key, value)
@@ -156,7 +152,7 @@ object MediaOfflineDownloads {
         val app = context.applicationContext
         val resolver = object : ResolvingDataSource.Resolver {
             override fun resolveDataSpec(dataSpec: DataSpec): DataSpec {
-                val safe = MediaSniffer.safeHttpUrl(dataSpec.uri.toString())
+                val safe = MediaSourcePolicy.safeHttpUrl(dataSpec.uri.toString())
                     ?: return dataSpec
                 val inherited = headersFor(app, safe)
                 return if (inherited.isEmpty()) dataSpec else
@@ -256,7 +252,7 @@ object MediaOfflineDownloads {
     }
 
     fun request(url: String, kind: String): DownloadRequest {
-        val safe = MediaSniffer.safeHttpUrl(url)
+        val safe = MediaSourcePolicy.safeHttpUrl(url)
             ?: throw IllegalArgumentException("Only public HTTP(S) media URLs can be saved")
         val builder = DownloadRequest.Builder(stableId(safe), Uri.parse(safe))
             .setData(kind.take(20).toByteArray(Charsets.UTF_8))
@@ -336,7 +332,7 @@ object MediaOfflineDownloads {
      * never from Router cold startup.
      */
     fun status(context: Context, url: String): Download? {
-        val safe = MediaSniffer.safeHttpUrl(url) ?: return null
+        val safe = MediaSourcePolicy.safeHttpUrl(url) ?: return null
         val id = stableId(safe)
         val active = getManager(context)
         return active.currentDownloads.firstOrNull { it.request.id == id }
@@ -357,7 +353,7 @@ object MediaOfflineDownloads {
     fun suggestCompletedByLocation(
         index: DownloadIndex, url: String, kind: String
     ): List<Download> {
-        val safe = MediaSniffer.safeHttpUrl(url) ?: return emptyList()
+        val safe = MediaSourcePolicy.safeHttpUrl(url) ?: return emptyList()
         // Do not use all(): that is a bounded *display* list. An older
         // completed download may be the correct candidate even after the
         // download library grows past the first 100 index entries.
@@ -371,7 +367,7 @@ object MediaOfflineDownloads {
                 val existingUrl = saved.request.uri.toString()
                 if (!MediaSavedCandidateMatch.sameLocationDifferentQuery(safe, existingUrl)) continue
                 val savedKind = saved.request.data.toString(Charsets.UTF_8)
-                    .ifBlank { MediaSniffer.detectKind(existingUrl).orEmpty() }
+                    .ifBlank { MediaSourcePolicy.detectKind(existingUrl).orEmpty() }
                 if (savedKind.equals(kind, ignoreCase = true)) recent.offer(saved)
             }
         }
