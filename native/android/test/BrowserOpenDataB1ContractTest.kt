@@ -142,7 +142,7 @@ class BrowserOpenDataB1ContractTest {
             filters.inspectUserRules("! token\n||ads.test^?access_token=abc")
                 .error)
         assertEquals("USER_RULES_TOO_LARGE",
-            filters.inspectUserRules("!".repeat(512 * 1024 + 1)).error)
+            filters.inspectUserRules("!".repeat(BrowserAbpRules.MAX_BYTES + 1)).error)
         assertEquals("LOCAL_RULES_NO_SUPPORTED_LINES",
             filters.inspectUserRules("! just a comment\n").error)
         assertNull(filters.inspectUserRules("||ads.example.org^\n").error)
