@@ -149,6 +149,21 @@ void main() {
       expect(result.cards.single.note, isEmpty);
     });
 
+    test('historic empty and missing V1 title/ID are not discarded', () {
+      final raw = jsonEncode([
+        {'kind': 'note', 'note': '真正的原始正文'},
+        {'id': 'blank-title', 'kind': 'note', 'title': ''},
+      ]);
+      final decoded = PortableLegacyInfoDocument.decode(
+          PortableLegacyInfoDocument.fromRawV1(raw).encode());
+      expect(decoded.cards.first.id, isEmpty);
+      expect(decoded.cards.first.title, isEmpty);
+      expect(decoded.cards.first.note, '真正的原始正文');
+      expect(decoded.cards.last.title, isEmpty);
+      expect(decoded.records.first.projectionCardId,
+          InfoHubRepository.legacyCardId('', 0));
+    });
+
     test('historical empty IDs retain distinct index fallback mappings', () {
       final cards = [
         const InfoCardConfig(id: '', kind: InfoCardKind.note,
