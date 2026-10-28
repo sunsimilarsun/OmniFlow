@@ -52,6 +52,7 @@ BackupVolumePartObservation observed(
   String? error,
   int sourceRevision = 11,
   String sourceHash = sourceSha,
+  String fileFormatVersion = BackupVolumeFormat.partFormatVersion,
   int? size,
   String? headHash = archiveSha,
 }) => BackupVolumePartObservation(
@@ -61,6 +62,7 @@ BackupVolumePartObservation observed(
   workspaceId: workspaceId,
   sourceRevision: sourceRevision,
   sourceHash: sourceHash,
+  fileFormatVersion: fileFormatVersion,
   byteLength: size ?? p.byteLength,
   destinationSha256: hash ?? p.sha256,
   headSha256: headHash,
@@ -163,6 +165,7 @@ void main() {
       observed(i, first, size: 14),
       observed(i, first, sourceRevision: 12),
       observed(i, first, sourceHash: archiveSha),
+      observed(i, first, fileFormatVersion: 'unrelated.format'),
       observed(i, first, state: 'staged'),
       observed(i, first, authority: 'file_primary'),
       observed(i, first, headHash: null),
