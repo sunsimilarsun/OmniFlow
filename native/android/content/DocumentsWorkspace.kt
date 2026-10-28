@@ -99,6 +99,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 it.startsWith("candidate_commit_pending:") ||
                 (!allowFreshWorkspaceSwitch && it.startsWith("primary_note:")) ||
                 it.startsWith("primary_note_pending:") ||
+                it == "fresh_notes_restore_pending" ||
                 it.startsWith("external_snapshot_pending:") ||
                 it.startsWith("workspace_pending:") ||
                 it.startsWith("workspace_publish_pending:") ||
