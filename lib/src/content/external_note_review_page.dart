@@ -490,8 +490,12 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
     final plan = _review?['manualMergePlan'];
     if (plan is! Map) return const SizedBox.shrink();
     if (plan['eligible'] != true) {
+      final hunk = _review?['manualHunkPlan'];
+      if (hunk is Map && hunk['eligible'] == true) {
+        return const Text('逐行对应不成立，请使用下方的整段人工选版。');
+      }
       return Padding(padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Text('人工逐行合并不可用：${plan['reason']}。可继续保全或独立导入；复杂增删行后续单独支持。'));
+        child: Text('人工逐行合并不可用：${plan['reason']}。可继续保全或独立导入。'));
     }
     final lines = plan['lines'] as List;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
