@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceAcknowledgePending", "workspaceSealHistory", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
             return
         }
@@ -53,6 +53,28 @@ internal class DocumentsWorkspaceBridge(
                             workspaceTarget(args))
                         "workspaceReconcile" -> workspace.workspaceReconcile(
                             workspaceTarget(args))
+                        "workspaceInspectRecovery" -> workspace.workspaceInspectRecovery(
+                            workspaceTarget(args))
+                        "workspacePreserveEvidence" -> workspace.workspacePreserveEvidence(
+                            workspaceTarget(args),
+                            args["sourceKind"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["sourceName"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedObservedSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedHeadSha256"] as? String,
+                            args["confirmed"] == true)
+                        "workspaceAcknowledgePending" -> workspace.workspaceAcknowledgePending(
+                            workspaceTarget(args),
+                            args["expectedHeadSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["confirmed"] == true)
+                        "workspaceSealHistory" -> workspace.workspaceSealHistory(
+                            workspaceTarget(args),
+                            args["expectedHeadSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["confirmed"] == true)
                         "workspaceReadVerified" -> workspace.workspaceReadVerified(
                             workspaceTarget(args))
                         "workspaceStageImmutable" -> workspace.workspaceStageImmutable(
