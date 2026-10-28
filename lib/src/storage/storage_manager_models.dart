@@ -95,6 +95,14 @@ class MigrationAudit {
         eligibleCount! > sourceRecordCount!) {
       throw ArgumentError('Eligible records exceed source records');
     }
+    if (stagedCount != null && verifiedCount != null &&
+        verifiedCount! > stagedCount!) {
+      throw ArgumentError('Verified records exceed staged records');
+    }
+    if (verifiedCount != null && activatedCount != null &&
+        activatedCount! > verifiedCount!) {
+      throw ArgumentError('Activated records exceed verified records');
+    }
   }
 
   final int? sourceRecordCount;
@@ -137,6 +145,26 @@ class MigrationAudit {
       failureReasons.isEmpty;
 }
 
+/// A portable identity *reference*, not another domain record codec.
+/// Existing IDs, kinds and revision strings remain unchanged across devices.
+class StorageRecordReference {
+  const StorageRecordReference({
+    required this.module,
+    required this.nativeId,
+    this.kind,
+    this.revision,
+    this.contentHash,
+    this.relationType,
+  });
+
+  final String module;
+  final String nativeId;
+  final String? kind;
+  final String? revision;
+  final String? contentHash;
+  final String? relationType;
+}
+
 /// Record-level evidence for a specific pre-existing domain identity.
 /// A checkedAt timestamp never decides a conflict or promotes authority.
 class MigrationReceipt {
@@ -146,6 +174,13 @@ class MigrationReceipt {
     required this.stage,
     this.sourceRevision,
     this.sourceHash,
+    this.sourceOwner,
+    this.sourceKey,
+    this.sourceSnapshotWatermark,
+    this.relatedRecords = const [],
+    this.attachmentReferences = const [],
+    this.relationsVerified,
+    this.attachmentsVerified,
     this.destinationLogicalPath,
     this.destinationHash,
     this.expectedFileHash,
@@ -160,6 +195,14 @@ class MigrationReceipt {
   final StorageMigrationStage stage;
   final String? sourceRevision;
   final String? sourceHash;
+  /// Source tuple is kept for in-process reconciliation, never UI display/ZIP.
+  final String? sourceOwner;
+  final String? sourceKey;
+  final String? sourceSnapshotWatermark;
+  final List<StorageRecordReference> relatedRecords;
+  final List<StorageRecordReference> attachmentReferences;
+  final bool? relationsVerified;
+  final bool? attachmentsVerified;
   final String? destinationLogicalPath;
   final String? destinationHash;
   final String? expectedFileHash;
@@ -229,6 +272,7 @@ class ModuleStorageStatus {
     this.fileAuthority = StorageAuthority.unchecked,
     this.audit,
     this.indexState = StorageIndexState.unchecked,
+    this.snapshotStale,
     this.filesOpenable,
     this.lastErrorCode,
     this.receipts = const [],
@@ -244,6 +288,7 @@ class ModuleStorageStatus {
   final StorageAuthority fileAuthority;
   final MigrationAudit? audit;
   final StorageIndexState indexState;
+  final bool? snapshotStale;
   final bool? filesOpenable;
   final String? lastErrorCode;
   final List<MigrationReceipt> receipts;
@@ -263,7 +308,8 @@ class ModuleStorageStatus {
   StorageMigrationStage get visibleStage {
     if (hasConflict) return StorageMigrationStage.conflict;
     if (stage == StorageMigrationStage.filePrimary &&
-        (audit?.hasActivationEvidence != true ||
+        (snapshotStale == true ||
+            audit?.hasActivationEvidence != true ||
             fileAuthority != StorageAuthority.file ||
             filesOpenable != true)) {
       return StorageMigrationStage.partial;
@@ -285,6 +331,10 @@ class ModuleStorageStatus {
 class StorageStatus {
   const StorageStatus({
     this.grant = StorageGrantState.unchecked,
+    this.workspaceId,
+    this.snapshotId,
+    this.snapshotStale,
+    this.partialReasons = const [],
     this.directory,
     this.capabilities = const WorkspaceCapabilities(),
     this.modules = const [],
@@ -295,6 +345,11 @@ class StorageStatus {
   });
 
   final StorageGrantState grant;
+  /// Workspace IDs are opaque SAF context, never replacement business IDs.
+  final String? workspaceId;
+  final String? snapshotId;
+  final bool? snapshotStale;
+  final List<String> partialReasons;
   final String? directory;
   final WorkspaceCapabilities capabilities;
   final List<ModuleStorageStatus> modules;
@@ -308,6 +363,8 @@ class StorageStatus {
       grant == StorageGrantState.readOnly;
 
   bool get hasPartialMigration =>
+      snapshotStale == true ||
+      partialReasons.isNotEmpty ||
       backupState == StorageBackupState.partial ||
       backupState == StorageBackupState.invalid ||
       modules.any((module) =>
