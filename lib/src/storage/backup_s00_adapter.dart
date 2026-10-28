@@ -118,10 +118,17 @@ class BackupS00StageAdapter {
     final path = request.logicalPath;
     final parts = path.split('/');
     final validPart = RegExp(r'^[A-Za-z0-9._-]{1,100}$');
+    final filename = parts.last;
+    final validFormatSuffix =
+        formatVersion == BackupS00PortShape.formatVersion
+            ? filename.toLowerCase().endsWith('.zip')
+            : formatVersion == 'omniflow.backup-part.v1'
+                ? RegExp(r'\\.v[0-9]{2}\\.part$').hasMatch(filename)
+                : filename.endsWith('.volumes.json');
     if (parts.length < 2 ||
         parts.length > BackupS00PortShape.maxPathParts ||
         parts.first != 'Backups' ||
-        !parts.last.toLowerCase().endsWith('.zip') ||
+        !validFormatSuffix ||
         parts.skip(1).any((v) =>
             !validPart.hasMatch(v) ||
             v.startsWith('.') || v.contains('..') || v.endsWith('.'))) {
