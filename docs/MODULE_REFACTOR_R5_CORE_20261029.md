@@ -1,3 +1,6 @@
+> **后续进展（2026-10-29）**：本文件是 R5 第一阶段记录；其中 Router→AI/Notes、Main→Home/Todo 的“尚未消除”指第一阶段时点。新分支已继续改造并将 Core 静态引用候选清零。请以 [R5 第二阶段代码与验收](MODULE_REFACTOR_R5_PORTS_20261029.md) 为准；仍未编译出 Core-only APK。
+
+
 # OmniFlow R5 · Core 运行时解耦与隔离构建候选（2026-10-29）
 
 > **状态：独立分支已有真实源码与定向测试，完整 Android/Flutter 编译未验收。Core-only APK 尚未生成。**
