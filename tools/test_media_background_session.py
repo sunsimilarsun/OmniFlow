@@ -46,7 +46,7 @@ class MediaBackgroundSessionTests(unittest.TestCase):
 
     def test_checked_timepoint_seek_is_atomic_and_selection_generation_is_stable(self):
         service = native("MediaPlaybackService")
-        host = native("MainActivity")
+        host = native("MediaWorkspaceBridge")
         bridge = read("lib/src/media/media_session_bridge.dart")
         policy = native("PlaybackUiState")
         self.assertIn("internal object MediaSeekPolicy", policy)
@@ -198,7 +198,7 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         self.assertNotIn("preparing = controller.playbackState", snapshot)
 
     def test_flutter_snapshot_does_not_connect_or_hang_waiting_commands(self):
-        host = native("MainActivity")
+        host = native("MediaWorkspaceBridge")
         start = host.index('"getMediaSessionSnapshot" ->')
         end = host.index('"mediaSessionCommand" ->', start)
         self.assertNotIn("ensureMediaWorkspaceClient(", host[start:end])
@@ -269,7 +269,7 @@ class MediaBackgroundSessionTests(unittest.TestCase):
 
     def test_flutter_queue_commands_wait_for_session_receipt(self):
         service = native("MediaPlaybackService")
-        host = native("MainActivity")
+        host = native("MediaWorkspaceBridge")
         self.assertIn("fun stepQueue(direction: Int, automatic: Boolean = false): ListenableFuture<SessionResult>", service)
         self.assertIn("operation: (PlaybackSessionClient) -> ListenableFuture<SessionResult>?", host)
         self.assertIn("sessionResult.resultCode == SessionResult.RESULT_SUCCESS", host)
@@ -283,7 +283,8 @@ class MediaBackgroundSessionTests(unittest.TestCase):
         self.assertNotIn("'url'", bridge)
         self.assertNotIn("'referer'", bridge)
         self.assertIn("Column(", main)
-        self.assertIn("const MediaMiniPlayer()", main)
+        self.assertIn("FullWorkspacePages.miniPlayer()", main)
+        self.assertIn("const MediaMiniPlayer()", read("lib/src/workspace/full_workspace_pages.dart"))
         self.assertNotIn("OverlayEntry", mini)
         self.assertNotIn("Stack(", mini)
 
