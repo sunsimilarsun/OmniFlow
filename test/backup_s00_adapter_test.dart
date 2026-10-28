@@ -79,7 +79,7 @@ void main() {
     expect(proposal(sourceHash:'bad').reason,'S03_S00_SOURCE_HASH_INVALID');
     expect(proposal(id:'bad\nid').reason,'S03_S00_ID_INVALID');
     expect(proposal(id:'bad\u0085id').reason,'S03_S00_ID_INVALID');
-    expect(proposal(id:'a' * 161).reason,'S03_S00_ID_INVALID');
+    expect(proposal(id:List.filled(161, 'a').join()).reason,'S03_S00_ID_INVALID');
   });
 
   test('source digest must not be silently replaced or normalized', () {
@@ -94,7 +94,7 @@ void main() {
       'Backups/.hidden.zip',
       'Backups/bad..name.zip',
       'Backups/a/b/c/d/too-deep.zip',
-      'Backups/' + ('x' * 101) + '.zip',
+      'Backups/' + (List.filled(101, 'x').join()) + '.zip',
       'Backups/bad name.zip',
       'Config/archive.zip',
       'Backups/archive.json',
