@@ -22,7 +22,8 @@ enum WorkspaceDestination {
     'todos' => todos,
     'action_hub' => actionHub,
     'ai_handoff' => aiHandoff,
-    'content_detail' => contentDetail,
+    // Legacy B05 content UUIDs are never routed into the fresh workspace.
+    'content_detail' => unsupported,
     'mail' => retiredMail,
     _ => unsupported,
   };
