@@ -77,7 +77,6 @@ class ModuleBoundaryGuardTest(unittest.TestCase):
                              for edge in result["sourceProfileBlockers"]))
 
     def test_full_shell_and_second_dart_entry_are_owned_without_false_cap(self):
-        self.owners_unused = None
         self.sources["lib/main.dart"] = "full_shell"
         self.sources["lib/main_core.dart"] = "core"
         self.contents["lib/main_core.dart"] = "void main() {}"
