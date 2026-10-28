@@ -337,7 +337,8 @@ internal object S02OpenContentCodec {
             if (!a.logicalPath.startsWith("Attachments/") || a.byteLength < 0 ||
                 !SAFE_ATTACHMENT.matches(a.logicalPath) ||
                 segments.any { it.isEmpty() || it == "." || it == ".." } ||
-                !paths.add(a.logicalPath) || a.mediaType.length !in 3..128 ||
+                !paths.add(a.logicalPath.lowercase(java.util.Locale.ROOT)) ||
+                a.mediaType.length !in 3..128 ||
                 a.mediaType.any { it.isISOControl() })
                 reject("S02_INVALID_ATTACHMENT")
         }
