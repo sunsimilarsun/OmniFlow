@@ -138,7 +138,7 @@ build_gradle="$root/android/app/build.gradle.kts"
 if ! grep -q 'testImplementation("junit:junit:4.13.2")' "$build_gradle"; then
   printf '\ndependencies {\n    testImplementation("junit:junit:4.13.2")\n}\n' >> "$build_gradle"
 fi
-# R00: retired mail OAuth is not added to new hosts.
+# Fresh generated hosts do not include mail OAuth or its old redirect.
 # Media3 is used only by an explicit PlayerActivity; no startup initialization.
 if ! grep -q 'media3-exoplayer:1.9.4' "$build_gradle"; then
   cat >> "$build_gradle" <<'GRADLE'
@@ -215,7 +215,6 @@ assert 'android:theme="@style/OmniFlowGlassLaunchTheme"' in raw, 'translucent Ac
 manifest.write_text(raw,encoding='utf-8')
 PYS
 python3 "$root/scripts/patch_android_manifest.py" "$main_dir/AndroidManifest.xml"
-python3 "$root/scripts/retire_mail_host.py" "$root/android" --apply
 python3 "$root/scripts/patch_home_host.py" "$main_dir/AndroidManifest.xml" --apply
 python3 "$root/scripts/patch_player_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
 python3 "$root/scripts/patch_action_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
