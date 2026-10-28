@@ -138,6 +138,32 @@ class ContentHostSyncTests(unittest.TestCase):
             self.apply()
         self.assertTrue(self.output("CjkTokenCodec.kt").exists())
 
+    def test_verified_retired_room_generated_source_is_removed(self):
+        obsolete = "ContentDatabase.kt"
+        source = self.source("native/android/content/" + obsolete, "class ContentDatabase")
+        self.apply()
+        target = self.output(obsolete)
+        self.assertTrue(target.is_file())
+        source.unlink()
+        before = sync.synchronize(self.root)
+        self.assertIn(sync.MAIN + obsolete, before["retired_paths"])
+        self.assertTrue(target.exists())  # Plan never mutates.
+        applied = self.apply()
+        self.assertIn(sync.MAIN + obsolete, applied["retired_paths"])
+        self.assertFalse(target.exists())
+        self.assertTrue(sync.synchronize(self.root)["in_sync"])
+
+    def test_modified_retired_generated_source_is_preserved(self):
+        obsolete = "ContentDatabase.kt"
+        source = self.source("native/android/content/" + obsolete, "class ContentDatabase")
+        self.apply()
+        target = self.output(obsolete)
+        target.write_text("local edit", encoding="utf-8")
+        source.unlink()
+        with self.assertRaises(sync.Refused):
+            self.apply()
+        self.assertEqual("local edit", target.read_text(encoding="utf-8"))
+
     def test_missing_owned_target_is_restored(self):
         self.apply()
         self.output().unlink()
