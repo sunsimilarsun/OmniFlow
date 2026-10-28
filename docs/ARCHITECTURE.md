@@ -1,5 +1,7 @@
 # OmniFlow 当前架构与目标设计 · B10
 
+> **R2 候选事实（尚未集成）**：`MainActivity → DocumentsWorkspaceBridge → SAF` 已取代 `MainActivity → ContentBridge/Room → SAF`；旧 Room 生产源码与构建插件退出，Home/Todo 用独立 SQLite，Media3 独立运行。残余纯迁移工具尚待清理。详见 [R2 交接](MODULE_REFACTOR_R2_ROOM_DECOUPLING_20261028.md)；本次不运行 GitHub Actions。
+
 > **R1 候选架构边界**：工作区只保留 `getWorkspaceLaunch`/`ackWorkspaceLaunch` 与无载荷 `workspaceLaunchUpdated`；不再兼容旧回调、独立邮箱与旧 B05 详情路由。Todo 的精确目标只走同一信箱。**旧 `ContentBridge` 仍承载 `DocumentsWorkspaceBridge`，未解除嵌套前不能直接删除。** 见 [R1 交接](MODULE_REFACTOR_R1_LEGACY_REMOVAL_20261028.md)。
 
 
