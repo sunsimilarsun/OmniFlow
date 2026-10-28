@@ -139,6 +139,49 @@ void main() {
           throwsFormatException);
     });
 
+    test('credential-like metric labels and signed URL paths are excluded', () {
+      final unsafe = InfoHubData(
+        legacyFingerprint: '',
+        sources: [
+          InfoSource(
+            id: 'x', name: 'Safe', type: InfoSourceType.httpJson,
+            url: 'https://api.example.org/usage',
+            metrics: const [
+              InfoMetric(id: 'm', name: 'Authorization: Bearer abcdefghijk',
+                type: InfoMetricType.number, path: r'$.value'),
+            ],
+          ),
+        ],
+        cards: const [
+          InfoCardLink(
+            id: 'c', title: 'Usage', kind: InfoCardView.number,
+            sourceId: 'x', metricIds: ['m'],
+          ),
+        ],
+      );
+      expect(() => PortableInfoConfig.fromRuntime(unsafe),
+          throwsFormatException);
+      final signed = InfoHubData(
+        legacyFingerprint: '',
+        sources: [
+          InfoSource(
+            id: 'x', name: 'Safe', type: InfoSourceType.httpJson,
+            url: 'https://api.example.org/token/long-secret',
+            metrics: const [
+              InfoMetric(id: 'm', name: 'Remaining',
+                type: InfoMetricType.number, path: r'$.value'),
+            ],
+          ),
+        ],
+        cards: unsafe.cards,
+      );
+      final candidate = PortableInfoConfig.fromRuntime(signed);
+      expect(candidate.sources.single.endpoint, isNull);
+      expect(candidate.sources.single.endpointDisposition, 'omitted');
+      expect(PortableInfoConfig.decode(candidate.encode())
+          .sources.single.connectionState, 'unbound');
+    });
+
     test('source and card capacities are enforced separately 12 + 12', () {
       final sources = <InfoSource>[];
       final cards = <InfoCardLink>[];
