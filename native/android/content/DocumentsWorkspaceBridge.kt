@@ -180,7 +180,6 @@ internal class DocumentsWorkspaceBridge(
         )
         try { return target.validate() }
         catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
-        catch (_: ContentRejected) { throw DocumentsFailure("INVALID_TARGET") }
     }
 
     fun close() {
