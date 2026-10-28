@@ -655,8 +655,11 @@ internal class ContentRepository(private val database: ContentDatabase) {
     private fun write(
         method: String, args: Map<String, Any?>, key: String?,
         action: () -> Map<String, Any?>
-    ): Map<String, Any?> {
+    ): Map<String, Any?> = synchronized(dev.omniflow.omniflow.HomeFocusNativePublisher.memoLock) {
         if (key == null || !commandKey.matches(key)) throw ContentRejected("INVALID_IDEMPOTENCY_KEY")
+        database.homeSnapshotContext?.let {
+            dev.omniflow.omniflow.HomeSnapshotStore.invalidateMemos(it)
+        }
         val digest = ContentContract.sha256(
             "content-v1\u0000" + method + "\u0000" + CanonicalContentJson.stringify(args))
         val response = database.runInTransaction(Callable {
@@ -667,6 +670,8 @@ internal class ContentRepository(private val database: ContentDatabase) {
                 return@Callable CanonicalContentJson.decodeObject(prior.responseJson)
             }
             val committed = action()
+            database.homeJournalInTransaction()
+            if (dao.advanceHomeGeneration() != 1) throw ContentRejected("REVISION_EXHAUSTED")
             dao.insertReceipt(ContentCommandReceiptEntity(
                 key, method, digest, CanonicalContentJson.stringify(committed), now()))
             committed
@@ -675,7 +680,7 @@ internal class ContentRepository(private val database: ContentDatabase) {
         // transaction commits, so an FTS failure can never roll back user content.
         refreshIndexAfterWrite(method, response)
         refreshHomeMemos()
-        return response
+        response
     }
 
     private fun refreshHomeMemos() {

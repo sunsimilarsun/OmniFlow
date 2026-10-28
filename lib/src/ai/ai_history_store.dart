@@ -27,8 +27,9 @@ class AiHistoryTransactions {
     final queue = _injectedQueues[store] ??= _HistoryQueue();
     return queue.run(() async {
       final current = await store.load();
-      final next = change(current);
-      if (identical(next, current)) return current;
+      final changed = change(current);
+      if (identical(changed, current)) return current;
+      final next = changed.protectRequestsFrom(current);
       AiChatData.fromJson(next.toJson()); // Validate before replacing old data.
       await store.save(next);
       return next;
@@ -103,10 +104,11 @@ class PreferencesAiHistoryStore implements AiHistoryStore {
       });
 
   Future<AiChatData> _write(AiChatData data) async {
-    AiChatData.fromJson(data.toJson());
+    final protected = data.protectRequestsFrom(await _readRaw());
+    AiChatData.fromJson(protected.toJson());
     final guard = AiSourcePurgeGuard(_preferences);
     final filtered = AiSourcePurgeGuard.withoutSources(
-      data,
+      protected,
       await guard.purgedIds(),
     );
     var encoded = jsonEncode(filtered.toJson());

@@ -2,14 +2,18 @@ package dev.omniflow.omniflow
 
 import android.app.Activity
 import android.app.Dialog
+import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
@@ -77,7 +81,21 @@ class OmniHomeActivity : Activity() {
     private var summary = HomeSnapshotStore.Data("", 0L, emptyList())
     private var focusOpening = false
     private val summaryListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-        main.post { if (foreground && initialized && alive()) reloadState() }
+        main.post {
+            if (foreground && initialized && alive()) {
+                val safe = HomeSnapshotStore.forDisplay(summary)
+                if (safe != summary) { summary = safe; render() }
+                reloadState()
+            }
+        }
+    }
+    @Volatile private var focusRecoveryGeneration = 0
+    private var timeReceiverRegistered = false
+    private val focusBoundary = HomeFocusBoundaryTimer(main) { refreshFocusAfterBoundary() }
+    private val focusTimeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            main.post { refreshFocusAfterBoundary() }
+        }
     }
     private lateinit var root: LinearLayout
     private var scroll: ScrollView? = null
@@ -113,7 +131,9 @@ class OmniHomeActivity : Activity() {
         root.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
                 root.viewTreeObserver.removeOnPreDrawListener(this)
-                root.post { if (!isFinishing && !isDestroyed) { initialized = true; reloadState(); loadApps() } }
+                root.post { if (!isFinishing && !isDestroyed) {
+                    initialized = true; reloadState(); loadApps(); recoverFocusAfterDraw()
+                } }
                 return true
             }
         })
@@ -164,17 +184,37 @@ class OmniHomeActivity : Activity() {
     override fun onStart() {
         super.onStart(); foreground = true
         HomeSnapshotStore.observe(applicationContext, summaryListener, true)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_CHANGED); addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_DATE_CHANGED)
+            if (Build.VERSION.SDK_INT >= 28) addAction(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED)
+        }
+        timeReceiverRegistered = runCatching {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(focusTimeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            else {
+                @Suppress("DEPRECATION") registerReceiver(focusTimeReceiver, filter)
+            }
+            true
+        }.getOrDefault(false)
         if (state?.pages?.any { it.widgets.isNotEmpty() } == true) startWidgetListening()
     }
     override fun onResume() {
         super.onResume()
+        HomeSnapshotStore.suspendVisibility()
+        summary = HomeSnapshotStore.forDisplay(summary)
         if (initialized) {
+            render()
             // Clock/zone/permission validity can change with identical prefs.
             reloadState(forceRender = true)
+            recoverFocusAfterDraw()
             if (SystemClock.elapsedRealtime() - lastRefreshAt > 30000L) loadApps()
         }
     }
     override fun onStop() {
+        focusRecoveryGeneration++
+        focusBoundary.cancel()
+        if (timeReceiverRegistered) runCatching { unregisterReceiver(focusTimeReceiver) }
+        timeReceiverRegistered = false
         HomeSnapshotStore.observe(applicationContext, summaryListener, false)
         foreground = false; rememberScroll()
         if (widgetListening) { runCatching { widgetHost.stopListening() }; widgetListening = false }
@@ -246,7 +286,7 @@ class OmniHomeActivity : Activity() {
                     state = fresh; dataFailure = ""
                     restoredPage = null
                 }.onFailure { error -> dataFailure = readableFailure(error) }
-                summary = snap.getOrDefault(summary)
+                summary = HomeSnapshotStore.forDisplay(snap.getOrDefault(summary))
                 journalFailure = pending.isFailure
                 pendingJournal = pending.getOrNull()
                 if (pendingJournal != null || state?.releaseWidgetIds?.isNotEmpty() == true) {
@@ -254,6 +294,7 @@ class OmniHomeActivity : Activity() {
                 } else widgetCoordinator?.attach(null)
                 if (forceRender || oldState != state || oldSummary != summary || oldPalette != palette || dataFailure.isNotBlank() ||
                     pendingJournal != null || !renderedReady()) render()
+                armFocusBoundary()
                 state?.takeIf { !journalFailure }?.let { current ->
                     if (current.pages.any { it.widgets.isNotEmpty() }) startWidgetListening()
                     widgetCoordinator?.reconcile(current)
@@ -265,6 +306,40 @@ class OmniHomeActivity : Activity() {
                 }
             }
         }
+    }
+
+    /** Post through the completed first draw; no DB/SAF work in the first frame. */
+    private fun recoverFocusAfterDraw() {
+        if (!initialized || !foreground || !alive()) return
+        val generation = ++focusRecoveryGeneration
+        root.postOnAnimation {
+            main.post {
+                if (!alive() || !foreground || generation != focusRecoveryGeneration) return@post
+                HomeIo.executor.execute {
+                    if (generation != focusRecoveryGeneration) return@execute
+                    HomeFocusNativePublisher.reconcileExisting(applicationContext)
+                    main.post {
+                        if (alive() && foreground && generation == focusRecoveryGeneration)
+                            reloadState(forceRender = true)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun armFocusBoundary() {
+        focusBoundary.cancel()
+        if (!initialized || !foreground || !alive()) return
+        focusBoundary.arm(summary.focus)
+    }
+
+    private fun refreshFocusAfterBoundary() {
+        if (!initialized || !foreground || !alive()) return
+        HomeSnapshotStore.suspendVisibility()
+        summary = HomeSnapshotStore.forDisplay(summary)
+        render()
+        recoverFocusAfterDraw()
+        armFocusBoundary()
     }
     private fun renderedReady() = root.tag == "loaded"
     private fun coordinator(): HomeWidgetCoordinator = widgetCoordinator ?: HomeWidgetCoordinator(this, layout,
@@ -541,8 +616,10 @@ class OmniHomeActivity : Activity() {
         val now = System.currentTimeMillis()
         val stale = focus != null && if (card.kind == HomeCardKind.PINNED_MEMO)
             focus.isMemoStaleAt(now) else focus.isTodoStaleAt(now)
-        if (focus == null || stale) {
+        val verified = if (card.kind == HomeCardKind.PINNED_MEMO) summary.memoVerified else summary.todoVerified
+        if (focus == null || !verified || stale) {
             addView(u.text(if (focus == null) "尚未同步内容，请先进入对应工作区"
+                else if (!verified) "摘要暂不可用，请进入对应工作区查看"
                 else "本地快照已过期，请进入对应工作区更新", 12f, true))
         } else when (card.kind) {
             HomeCardKind.TODAY_TODO -> {

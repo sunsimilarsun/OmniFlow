@@ -86,7 +86,7 @@ class S01LegacyNoteAuditTest {
 
     @Test fun snapshotRejectsUnsupportedSchemaAndDuplicateIdentity() {
         assertThrows(IllegalArgumentException::class.java) {
-            S01LegacyNoteAudit.audit(S01LegacyNoteAudit.Snapshot(4, 10, listOf(note()), 1))
+            S01LegacyNoteAudit.audit(S01LegacyNoteAudit.Snapshot(5, 10, listOf(note()), 1))
         }
         assertThrows(IllegalArgumentException::class.java) {
             S01LegacyNoteAudit.audit(S01LegacyNoteAudit.Snapshot(3, 10,

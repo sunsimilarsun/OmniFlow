@@ -9,6 +9,7 @@ import 'src/pages/info_cards_page.dart';
 import 'src/pages/action_hub_page.dart';
 import 'src/pages/ai_chat_page.dart';
 import 'src/ai/router_ai_entry.dart';
+import 'src/ai/router_ai_drafts_page.dart';
 import 'src/security/ai_credential_adapter.dart';
 import 'src/todos/todos_page.dart';
 import 'src/pages/retired_mail_page.dart';
@@ -166,14 +167,25 @@ class _OmniFlowAppState extends State<OmniFlowApp>
   }
 
   /// Reuse S07's bounded deterministic classifier, B09's human review and
-  /// B07's chat composer. This page is never an automatic send/dispatch.
+  /// B07's durable send gate. Only a fresh native Router permit allows an attempt.
+  void _openRouterDrafts() => _navigator.currentState?.push<void>(
+    MaterialPageRoute<void>(builder: (_) => const RouterAiDraftsPage()));
+
+  void _reviewRouterCommand(String input) => _navigator.currentState?.push<void>(
+    MaterialPageRoute<void>(builder: (_) => ActionHubPage(initialCommand: input)));
+
   Widget _routerAiPage(WorkspaceLaunch? launch) {
-    if (launch == null) return AiChatPage(credentialStore: SecureAiCredentialAdapter());
+    if (launch == null) return AiChatPage(credentialStore: SecureAiCredentialAdapter(),
+      onOpenRouterDrafts: _openRouterDrafts, onReviewRouterCommand: _reviewRouterCommand);
     try {
       final decision = RouterAiEntry.decide(launch);
       return switch (decision.mode) {
         RouterAiEntryMode.chat =>
           AiChatPage(initialComposerText: decision.rawInput,
+            routerRequestId: launch.aiRequestId,
+            autoSendRouterDraft: launch.aiAutoSendAllowed,
+            onOpenRouterDrafts: _openRouterDrafts,
+            onReviewRouterCommand: _reviewRouterCommand,
             credentialStore: SecureAiCredentialAdapter()),
         RouterAiEntryMode.actionReview ||
         RouterAiEntryMode.clarification =>

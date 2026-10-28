@@ -369,35 +369,112 @@ class AiChatData {
     this.settings = const AiModelSettings(),
     this.activeConversationId,
     this.conversations = const [],
+    this.retiredRequestIds = const [],
+    this.requestLedgerSealed = false,
   });
+
+  /// Opaque IDs only, never deleted message text. No eviction: once this fills,
+  /// further deletions seal admission of unknown requests instead of making an
+  /// old request eligible to send again. Deletion itself remains available.
+  static const retiredRequestCapacity = 65536;
 
   final AiModelSettings settings;
   final String? activeConversationId;
   final List<AiConversation> conversations;
+  final List<String> retiredRequestIds;
+  final bool requestLedgerSealed;
 
   AiChatData copyWith({
     AiModelSettings? settings,
     String? activeConversationId,
     bool clearActive = false,
     List<AiConversation>? conversations,
+    List<String>? retiredRequestIds,
+    bool? requestLedgerSealed,
   }) => AiChatData(
     settings: settings ?? this.settings,
     activeConversationId: clearActive
         ? null
         : (activeConversationId ?? this.activeConversationId),
     conversations: conversations ?? this.conversations,
+    retiredRequestIds: retiredRequestIds ?? this.retiredRequestIds,
+    requestLedgerSealed: requestLedgerSealed ?? this.requestLedgerSealed,
   );
 
+  bool isRetiredRequest(String requestId) =>
+      retiredRequestIds.contains(requestId);
+
+  bool canAdmitRequest(String requestId) =>
+      !isRetiredRequest(requestId) &&
+      (!requestLedgerSealed || receiptForRequest(requestId) != null);
+
+  /// Preserve retirement evidence across stale snapshots, privacy pruning and
+  /// all writers using the existing history authority. A sealed ledger also
+  /// rejects IDs absent from the previous active history, including overflow
+  /// IDs which could not fit in the explicit retirement list.
+  AiChatData protectRequestsFrom(AiChatData previous) {
+    final retired = <String>{
+      ...previous.retiredRequestIds,
+      ...retiredRequestIds,
+    };
+    final priorActive = <String>{
+      for (final c in previous.conversations)
+        for (final m in c.messages)
+          if (m.requestId != null) m.requestId!,
+    };
+    final proposedActive = <String>{
+      for (final c in conversations)
+        for (final m in c.messages)
+          if (m.requestId != null) m.requestId!,
+    };
+    retired.addAll(priorActive.difference(proposedActive));
+    var sealed =
+        previous.requestLedgerSealed ||
+        requestLedgerSealed ||
+        retired.length > retiredRequestCapacity;
+    final kept = conversations
+        .where(
+          (c) => !c.messages.any(
+            (m) =>
+                m.requestId != null &&
+                (retired.contains(m.requestId) ||
+                    (sealed && !priorActive.contains(m.requestId))),
+          ),
+        )
+        .toList();
+    final keptActive = <String>{
+      for (final c in kept)
+        for (final m in c.messages)
+          if (m.requestId != null) m.requestId!,
+    };
+    retired.addAll(priorActive.difference(keptActive));
+    sealed = sealed || retired.length > retiredRequestCapacity;
+    final active = kept.any((c) => c.id == activeConversationId)
+        ? activeConversationId
+        : null;
+    return copyWith(
+      conversations: kept,
+      activeConversationId: active,
+      clearActive: active == null,
+      retiredRequestIds: List.unmodifiable(
+        retired.take(retiredRequestCapacity),
+      ),
+      requestLedgerSealed: sealed,
+    );
+  }
+
   Map<String, Object?> toJson() => {
-    'schemaVersion': 2,
+    'schemaVersion': 3,
     'settings': settings.toJson(),
     'activeConversationId': activeConversationId,
     'conversations': conversations.map((c) => c.toJson()).toList(),
+    'retiredRequestIds': retiredRequestIds,
+    'requestLedgerSealed': requestLedgerSealed,
   };
 
   factory AiChatData.fromJson(Object? json) {
     if (json is! Map ||
-        !const [1, 2].contains(json['schemaVersion']) ||
+        !const [1, 2, 3].contains(json['schemaVersion']) ||
         json['conversations'] is! List) {
       throw const FormatException('Unsupported AI history schema');
     }
@@ -428,6 +505,19 @@ class AiChatData {
         }
       }
     }
+    final retired = json['retiredRequestIds'] ?? const [];
+    final sealed = json['requestLedgerSealed'] ?? false;
+    if (retired is! List ||
+        retired.length > retiredRequestCapacity ||
+        retired.any((id) => !_aiId(id, 128)) ||
+        retired.toSet().length != retired.length ||
+        sealed is! bool ||
+        (json['schemaVersion'] == 3 &&
+            (!json.containsKey('retiredRequestIds') ||
+                !json.containsKey('requestLedgerSealed'))) ||
+        retired.any(requestIds.contains)) {
+      throw const FormatException('Invalid AI request retirement ledger');
+    }
     final active = json['activeConversationId'];
     if (active != null && active is! String) {
       throw const FormatException('Invalid active conversation ID');
@@ -438,6 +528,8 @@ class AiChatData {
           ? active
           : null,
       conversations: conversations,
+      retiredRequestIds: List.unmodifiable(retired.cast<String>()),
+      requestLedgerSealed: sealed,
     );
   }
 

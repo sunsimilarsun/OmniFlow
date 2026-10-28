@@ -38,7 +38,7 @@ class S01LegacyNoteAuditManifestTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             S01LegacyNoteAuditManifest.decode(original.replace("\"schemaVersion\":3",
-                "\"schemaVersion\":4"))
+                "\"schemaVersion\":5"))
         }
         assertThrows(IllegalArgumentException::class.java) {
             S01LegacyNoteAuditManifest.decode(original.replace("\"module\":\"b05.note\"",

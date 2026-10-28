@@ -27,7 +27,7 @@ internal object S02SourceRecheckGate {
         freshAudit: S02AuditReport,
         freshPages: List<S02CompleteSnapshotPage>
     ): S02SourceRecheck {
-        if (freshAudit.partial || freshEvidence.sourceSchemaVersion != 3 ||
+        if (freshAudit.partial || freshEvidence.sourceSchemaVersion !in setOf(3, 4) ||
             !freshEvidence.transactionallyFrozen ||
             freshEvidence.expectedEligibleCount <= 0 ||
             freshAudit.sourceCount != freshEvidence.expectedEligibleCount ||

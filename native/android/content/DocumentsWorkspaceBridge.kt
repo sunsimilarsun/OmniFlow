@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("workspacePrepareNextEpoch", "workspaceListArchive", "workspaceReadHistoricalVersion", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "inspectNoteOrphan", "preserveNoteOrphan", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit", "createPrimaryNote", "readPrimaryNote", "listPrimaryNotes", "updatePrimaryNote", "listPortableNoteCatalog")) {
+        if (call.method !in setOf("groupPrepareFromNote", "groupPrepareNoteCandidate", "groupWriteNoteCandidate", "groupReadNoteCandidate", "groupInspectNoteCandidate", "groupExportNoteBackup", "groupRestoreNoteBackup", "groupReadRestoredNoteCandidate", "workspacePrepareNextEpoch", "workspaceListArchive", "workspaceReadHistoricalVersion", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "inspectNoteOrphan", "preserveNoteOrphan", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit", "createPrimaryNote", "readPrimaryNote", "listPrimaryNotes", "updatePrimaryNote", "listPortableNoteCatalog")) {
             result.notImplemented()
             return
         }
@@ -48,6 +48,28 @@ internal class DocumentsWorkspaceBridge(
                 val outcome = try {
                     val workspace = DocumentsWorkspace(context)
                     val output = when (call.method) {
+                        "groupPrepareFromNote" -> workspace.groupPrepareFromNote(groupString(args, "nativeId"))
+                        "groupPrepareNoteCandidate" -> workspace.groupPrepareNoteCandidate(
+                            groupBytes(args, "markdown"), groupBytes(args, "legacyMetadata"))
+                        "groupWriteNoteCandidate" -> workspace.groupWriteNoteCandidate(
+                            groupString(args, "manifestJson"), groupBytes(args, "markdown"),
+                            groupBytes(args, "legacyMetadata"), args["confirmed"] == true)
+                        "groupReadNoteCandidate" -> workspace.groupReadNoteCandidate(
+                            groupString(args, "nativeId"), groupString(args, "commitSha256"))
+                        "groupInspectNoteCandidate" -> workspace.groupInspectNoteCandidate(
+                            groupString(args, "nativeId"), groupString(args, "commitSha256"))
+                        "groupExportNoteBackup" -> workspace.groupExportNoteBackup(
+                            groupString(args, "nativeId"), groupString(args, "commitSha256"), args["confirmed"] == true)
+                        "groupRestoreNoteBackup" -> workspace.groupRestoreNoteBackup(
+                            groupBytes(args, "archive"), groupString(args, "expectedArchiveSha256"),
+                            when (val session = args["restoreSessionId"]) {
+                                null -> null
+                                is String -> session
+                                else -> throw DocumentsFailure("INVALID_INPUT")
+                            }, args["confirmed"] == true)
+                        "groupReadRestoredNoteCandidate" -> workspace.groupReadRestoredNoteCandidate(
+                            groupString(args, "restoreSessionId"), groupString(args, "nativeId"),
+                            groupString(args, "commitSha256"))
                         "workspacePrepareNextEpoch" -> workspace.workspacePrepareNextEpoch(
                             workspaceTarget(args),
                             args["expectedHeadSha256"] as? String
@@ -284,6 +306,11 @@ internal class DocumentsWorkspaceBridge(
         }
     }
     /** Validate opaque domain identity before entering any SAF operation. */
+    private fun groupString(args: Map<*, *>, key: String): String =
+        args[key] as? String ?: throw DocumentsFailure("INVALID_INPUT")
+    private fun groupBytes(args: Map<*, *>, key: String): ByteArray =
+        args[key] as? ByteArray ?: throw DocumentsFailure("INVALID_INPUT")
+
     private fun workspaceTarget(args: Map<*, *>): WorkspaceFileLedger.Target {
         val target = WorkspaceFileLedger.Target(
             args["module"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),

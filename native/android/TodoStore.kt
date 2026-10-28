@@ -21,8 +21,9 @@ internal data class TodoTitleCandidate(
 )
 
 internal class TodoStore private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "omniflow_tasks.db", null, 1) {
+    SQLiteOpenHelper(context.applicationContext, "omniflow_tasks.db", null, 2) {
     private val app = context.applicationContext
+    internal val homeProjectionInstanceId = UUID.randomUUID().toString()
     companion object {
         @Volatile private var instance: TodoStore? = null
         fun get(context: Context): TodoStore = instance ?: synchronized(this) {
@@ -104,11 +105,50 @@ internal class TodoStore private constructor(context: Context) :
         db.execSQL("CREATE INDEX todo_due_idx ON todo_items(completed_at, due_date, due_time)")
         db.execSQL("CREATE INDEX todo_list_idx ON todo_items(list_id, completed_at)")
         db.execSQL("CREATE INDEX todo_parent_idx ON todo_items(parent_id)")
+        createHomeJournal(db)
     }
     override fun onConfigure(db: SQLiteDatabase) { super.onConfigure(db); db.setForeignKeyConstraintsEnabled(true) }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Never silently drop data. Future migrations must be explicit and non-destructive.
-        throw IllegalStateException("Todo DB migration required: $oldVersion -> $newVersion")
+        if (oldVersion == 1 && newVersion == 2) createHomeJournal(db)
+        else throw IllegalStateException("Todo DB migration required: $oldVersion -> $newVersion")
+    }
+    private fun createHomeJournal(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE todo_home_projection_journal (
+            slot INTEGER NOT NULL PRIMARY KEY CHECK(slot=1), store_id TEXT NOT NULL,
+            generation INTEGER NOT NULL CHECK(generation>=0),
+            acknowledged_generation INTEGER NOT NULL CHECK(acknowledged_generation>=-1
+                AND acknowledged_generation<=generation))""")
+        db.execSQL("INSERT INTO todo_home_projection_journal VALUES (1,?,0,-1)",
+            arrayOf(UUID.randomUUID().toString()))
+    }
+
+    @Synchronized internal fun homeJournal(): HomeProjectionJournalState =
+        readableDatabase.rawQuery("SELECT store_id,generation,acknowledged_generation FROM todo_home_projection_journal WHERE slot=1", null).use {
+            check(it.moveToFirst()) { "Home journal missing" }
+            HomeProjectionJournalState(HomeProjectionStamp(it.getString(0), it.getLong(1)), it.getLong(2))
+        }
+
+    @Synchronized internal fun acknowledgeHome(stamp: HomeProjectionStamp): Boolean =
+        writableDatabase.compileStatement("""UPDATE todo_home_projection_journal
+            SET acknowledged_generation=? WHERE slot=1 AND store_id=? AND generation=?""").use {
+            it.bindLong(1, stamp.generation); it.bindString(2, stamp.storeId)
+            it.bindLong(3, stamp.generation); it.executeUpdateDelete() == 1
+        }
+
+    private fun <T> mutate(redact: Boolean = false, block: (SQLiteDatabase) -> T): T {
+        HomeSnapshotStore.invalidateTodos(app, redact)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val result = block(db)
+            val advanced = db.compileStatement("""UPDATE todo_home_projection_journal
+                SET generation=generation+1 WHERE slot=1 AND generation<9223372036854775807""").use {
+                it.executeUpdateDelete()
+            }
+            if (advanced != 1) throw TodoRejected("HOME_GENERATION_EXHAUSTED")
+            db.setTransactionSuccessful()
+            return result
+        } finally { db.endTransaction() }
     }
     private fun fail(code: String): Nothing = throw TodoRejected(code)
     private fun string(value: Any?, name: String, max: Int, allowEmpty: Boolean = true): String {
@@ -356,11 +396,8 @@ internal class TodoStore private constructor(context: Context) :
             put("remind_enabled", if (remind) 1 else 0)
         }
     }
-    private fun tx(block: (SQLiteDatabase) -> Map<String, Any?>): Map<String, Any?> {
-        val db = writableDatabase
-        db.beginTransaction()
-        val out = try { block(db).also { db.setTransactionSuccessful() } }
-        finally { db.endTransaction() }
+    private fun tx(redact: Boolean = false, block: (SQLiteDatabase) -> Map<String, Any?>): Map<String, Any?> {
+        val out = mutate(redact, block)
         // A failed/rolled-back transaction never publishes speculative state.
         runCatching { HomeFocusNativePublisher.publishTodos(app, this) }
         return out
@@ -422,7 +459,7 @@ internal class TodoStore private constructor(context: Context) :
         })
         return nextId
     }
-    @Synchronized fun complete(data: Map<String, Any?>): Map<String, Any?> = tx { db ->
+    @Synchronized fun complete(data: Map<String, Any?>): Map<String, Any?> = tx(redact = true) { db ->
         val next = completeOne(db, data)
         mapOf("item" to row(db, validId(data["id"]))!!, "nextId" to next)
     }
@@ -435,10 +472,10 @@ internal class TodoStore private constructor(context: Context) :
         db.delete("todo_items", "id=? AND revision=?",
             arrayOf(id, (current["revision"] as Long).toString()))
     }
-    @Synchronized fun delete(data: Map<String, Any?>): Map<String, Any?> = tx { db ->
+    @Synchronized fun delete(data: Map<String, Any?>): Map<String, Any?> = tx(redact = true) { db ->
         deleteOne(db, data); mapOf("deleted" to true)
     }
-    @Synchronized fun batch(data: Map<String, Any?>): Map<String, Any?> = tx { db ->
+    @Synchronized fun batch(data: Map<String, Any?>): Map<String, Any?> = tx(redact = true) { db ->
         val action = data["action"] as? String ?: fail("INVALID_ACTION")
         if (action !in setOf("complete", "delete")) fail("INVALID_ACTION")
         val items = data["items"] as? List<*> ?: fail("INVALID_ITEMS")
@@ -487,13 +524,14 @@ internal class TodoStore private constructor(context: Context) :
     }
     @Synchronized fun scheduleSnapshot(id: String): Map<String, Any?>? = row(readableDatabase, validId(id))
     @Synchronized fun scheduleMark(id: String, rev: Long, whenMs: Long?, state: String, snooze: Long? = null) {
-        val db = writableDatabase
-        if (!exists(db, id)) return
-        db.insertWithOnConflict("todo_schedule", null, ContentValues().apply {
-            put("item_id", id); put("item_revision", rev); put("trigger_at", whenMs)
-            put("snooze_until", snooze); put("state", state)
-            put("updated_at", System.currentTimeMillis())
-        }, SQLiteDatabase.CONFLICT_REPLACE)
+        if (!exists(readableDatabase, id)) return
+        mutate(redact = state !in setOf("scheduled_exact", "scheduled_inexact")) { db ->
+            check(db.insertWithOnConflict("todo_schedule", null, ContentValues().apply {
+                put("item_id", id); put("item_revision", rev); put("trigger_at", whenMs)
+                put("snooze_until", snooze); put("state", state)
+                put("updated_at", System.currentTimeMillis())
+            }, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
+        }
     }
     @Synchronized fun snooze(data: Map<String, Any?>): Map<String, Any?> {
         val id = validId(data["id"])
@@ -507,19 +545,14 @@ internal class TodoStore private constructor(context: Context) :
     }
     /** Atomically consume only the currently expected alarm generation; stale alarms are inert. */
     @Synchronized fun consumeAlarm(id: String, revision: Long, trigger: Long): Map<String, Any?>? {
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            val item = row(db, id)
-            if (item == null || item["completedAt"] != null || item["remind"] != true ||
-                item["revision"] != revision || item["scheduledFor"] != trigger ||
-                item["scheduleState"] !in setOf("scheduled_exact", "scheduled_inexact")) {
-                db.setTransactionSuccessful(); return null
-            }
+        val item = row(readableDatabase, id)
+        if (item == null || item["completedAt"] != null || item["remind"] != true ||
+            item["revision"] != revision || item["scheduledFor"] != trigger ||
+            item["scheduleState"] !in setOf("scheduled_exact", "scheduled_inexact")) return null
+        return mutate(redact = true) { db ->
             db.execSQL("UPDATE todo_schedule SET state='fired',updated_at=? WHERE item_id=?",
                 arrayOf(System.currentTimeMillis(), id))
-            db.setTransactionSuccessful()
-            return row(db, id)
-        } finally { db.endTransaction() }
+            row(db, id)
+        }
     }
 }

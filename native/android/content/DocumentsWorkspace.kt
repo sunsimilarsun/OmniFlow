@@ -104,7 +104,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 it.startsWith("workspace_seen:") ||
                 it.startsWith("workspace_archive_pending:") ||
                 it.startsWith("workspace_evidence_pending:") ||
-                it.startsWith("workspace_restore_pending:") }) {
+                it.startsWith("workspace_restore_pending:") ||
+                it.startsWith("group_pending:") || it.startsWith("group_seen:") ||
+                it.startsWith("group_restore_scope:") }) {
             throw DocumentsFailure("MIGRATION_REQUIRED")
         }
         try {
@@ -1360,6 +1362,308 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
 
 
     // --- Batch B shared SAF port (versioned observations, NOT authority cutover) ---
+
+    // D1b first slice. These methods share S00's grant, exact-folder, read and create-only IO.
+    // A candidate copy is not an observed-head update or business-authority activation.
+    private data class GroupScan(val payload: WorkspaceGroupCandidate.Payload?,
+        val attempt: String?, val incomplete: List<Map<String, Any?>>)
+
+    private fun <T> groupOperation(block: () -> T): T = try { block() }
+        catch (error: DocumentsFailure) { throw error }
+        catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+        catch (error: IllegalArgumentException) {
+            val code = error.message?.takeIf { Regex("[A-Z][A-Z0-9_]{1,80}").matches(it) }
+                ?: "GROUP_INVALID_INPUT"
+            throw DocumentsFailure(code)
+        }
+
+    private fun groupPrepared(payload: WorkspaceGroupCandidate.Payload) =
+        WorkspaceGroupCandidate.receipt(payload, "candidate_prepared") + mapOf(
+            "manifestJson" to WorkspaceGroupProtocol.encode(payload.manifest),
+            "markdown" to payload.markdown, "legacyMetadata" to payload.metadata,
+            "title" to payload.note.title, "bodyFormat" to payload.note.bodyFormat,
+            "preparedFrom" to "provided_bundle", "graphProofKind" to "decoded_pair_only")
+
+    fun groupPrepareNoteCandidate(markdown: ByteArray, legacyMetadata: ByteArray): Map<String, Any?> =
+        groupOperation { groupPrepared(WorkspaceGroupCandidate.prepare(markdown, legacyMetadata)) }
+
+    /** Explicit advanced action only; uses the existing bounded transactional read adapter. */
+    fun groupPrepareFromNote(nativeId: String, database: ContentDatabase? = null): Map<String, Any?> =
+        groupOperation {
+            val id = ContentContract.uuid(nativeId)
+            val snapshot = try {
+                S01LegacyNoteRoomSnapshot(database ?: ContentDatabase.instance(context)).capture()
+            } catch (error: S01LegacyNoteRoomSnapshot.Rejected) { throw DocumentsFailure(error.code) }
+            val note = snapshot.notes.singleOrNull { it.id == id }
+                ?: throw DocumentsFailure("GROUP_SOURCE_NOTE_MISSING")
+            val bundle = S01LegacyNoteContinuityCodec.encode(note)
+            groupPrepared(WorkspaceGroupCandidate.prepare(bundle.markdown.toByteArray(Charsets.UTF_8),
+                bundle.supplement.toByteArray(Charsets.UTF_8))) + mapOf(
+                "preparedFrom" to "room_transaction_snapshot", "sourceSnapshotCount" to snapshot.notes.size,
+                "sourceSnapshotCapturedAt" to snapshot.capturedAt,
+                "sourceSnapshotSchema" to snapshot.schemaVersion)
+        }
+
+    private fun groupFolder(tree: Uri, root: Node, parts: List<String>, create: Boolean): Node? {
+        var current = root
+        for (part in parts) {
+            val old = child(tree, current.id, part)
+            if (old == null && !create) return null
+            current = old ?: folder(tree, current, part, true)
+            if (current.name != part || current.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                throw DocumentsFailure("GROUP_FOLDER_CONFLICT")
+        }
+        return current
+    }
+
+    private fun groupParts(nativeId: String, commit: String): List<String> {
+        val id = ContentContract.uuid(nativeId)
+        require(id == nativeId) { "GROUP_INVALID_ENTITY" }
+        WorkspaceGroupProtocol.requireSha(commit)
+        val hash = ContentContract.sha256("b05:" + id)
+        return listOf(".omniflow", "Groups", "b05", hash.take(2), hash, commit)
+    }
+
+    private fun groupScan(tree: Uri, directory: Node, nativeId: String, commit: String): GroupScan {
+        val entries = children(tree, directory.id)
+        if (entries.size > 8) throw DocumentsFailure("GROUP_ATTEMPT_LIMIT")
+        if (entries.map { it.name.lowercase(Locale.ROOT) }.toSet().size != entries.size)
+            throw DocumentsFailure("GROUP_ATTEMPT_CONFLICT")
+        if (entries.any { !Regex("a-[0-9a-f-]{36}").matches(it.name) ||
+                it.mime != DocumentsContract.Document.MIME_TYPE_DIR })
+            throw DocumentsFailure("GROUP_ATTEMPT_CONFLICT")
+        val incomplete = mutableListOf<Map<String, Any?>>()
+        var selected: WorkspaceGroupCandidate.Payload? = null
+        var selectedAttempt: String? = null
+        for (attempt in entries.sortedBy { it.name }) {
+            val files = children(tree, attempt.id)
+            if (files.map { it.name }.toSet().size != files.size || files.any {
+                    it.name !in setOf("note.md", "legacy-metadata.json", "manifest.json") ||
+                        it.mime == DocumentsContract.Document.MIME_TYPE_DIR })
+                throw DocumentsFailure("GROUP_ATTEMPT_CONFLICT")
+            val manifest = files.singleOrNull { it.name == "manifest.json" }
+            val markdown = files.singleOrNull { it.name == "note.md" }
+            val metadata = files.singleOrNull { it.name == "legacy-metadata.json" }
+            if (manifest == null || markdown == null || metadata == null) {
+                incomplete += mapOf("attempt" to attempt.name, "errorCode" to "GROUP_MEMBER_MISSING")
+                continue
+            }
+            val payload = try {
+                WorkspaceGroupCandidate.validate(WorkspaceGroupCandidate.utf8(
+                    read(tree, manifest.id, WorkspaceGroupProtocol.MAX_MANIFEST_BYTES)),
+                    read(tree, markdown.id, maxPortableBytes), read(tree, metadata.id, 512 * 1024))
+            } catch (error: IllegalArgumentException) {
+                incomplete += mapOf("attempt" to attempt.name, "errorCode" to (error.message ?: "GROUP_INVALID_MEMBER"))
+                continue
+            }
+            if (payload.note.id != nativeId || payload.commitSha256 != commit)
+                throw DocumentsFailure("GROUP_CANDIDATE_CONFLICT")
+            selected = selected ?: payload
+            selectedAttempt = selectedAttempt ?: attempt.name
+        }
+        return GroupScan(selected, selectedAttempt, incomplete.toList())
+    }
+
+    private fun groupWriteNew(tree: Uri, parent: Node, name: String, content: ByteArray,
+        mime: String = "text/plain") {
+        if (child(tree, parent.id, name) != null) throw DocumentsFailure("GROUP_FILE_EXISTS_NO_OVERWRITE")
+        val file = createFile(tree, parent, name, mime)
+        if (read(tree, file.id, content.size + 1).isNotEmpty())
+            throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
+        try {
+            resolver.openOutputStream(documentUri(tree, file.id), "wt")?.use {
+                it.write(content); it.flush()
+            } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+        } catch (error: DocumentsFailure) { throw error }
+        catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+        catch (_: Exception) { throw DocumentsFailure("GROUP_WRITE_UNCERTAIN") }
+        val after = child(tree, parent.id, name) ?: throw DocumentsFailure("GROUP_MEMBER_MISSING")
+        if (after.id != file.id || !read(tree, file.id, content.size + 1).contentEquals(content))
+            throw DocumentsFailure("GROUP_READBACK_CHANGED")
+    }
+
+    private fun groupPublishInto(tree: Uri, directory: Node, payload: WorkspaceGroupCandidate.Payload): Pair<GroupScan, Boolean> {
+        val prior = groupScan(tree, directory, payload.note.id, payload.commitSha256)
+        if (prior.payload != null) return prior to true
+        if (children(tree, directory.id).size >= 8) throw DocumentsFailure("GROUP_ATTEMPT_LIMIT")
+        // A retry never truncates a partial file. It retains that attempt and uses a fresh empty directory.
+        val attempt = folder(tree, directory, "a-" + UUID.randomUUID().toString(), true)
+        if (children(tree, attempt.id).isNotEmpty()) throw DocumentsFailure("GROUP_ATTEMPT_NOT_EMPTY")
+        groupWriteNew(tree, attempt, "note.md", payload.markdown)
+        groupWriteNew(tree, attempt, "legacy-metadata.json", payload.metadata)
+        val markdown = child(tree, attempt.id, "note.md") ?: throw DocumentsFailure("GROUP_MEMBER_MISSING")
+        val metadata = child(tree, attempt.id, "legacy-metadata.json") ?: throw DocumentsFailure("GROUP_MEMBER_MISSING")
+        WorkspaceGroupCandidate.validate(WorkspaceGroupProtocol.encode(payload.manifest),
+            read(tree, markdown.id, maxPortableBytes), read(tree, metadata.id, 512 * 1024))
+        // This last file creates logical candidate visibility, not a portable physical transaction/CAS.
+        groupWriteNew(tree, attempt, "manifest.json", WorkspaceGroupProtocol.encode(payload.manifest).toByteArray(Charsets.UTF_8), "application/json")
+        val verified = groupScan(tree, directory, payload.note.id, payload.commitSha256)
+        if (verified.payload == null) throw DocumentsFailure("GROUP_CANDIDATE_INCOMPLETE")
+        return verified to false
+    }
+
+    private fun groupObservation(scan: GroupScan, state: String, unchanged: Boolean): Map<String, Any?> {
+        val payload = scan.payload ?: throw DocumentsFailure("GROUP_CANDIDATE_INCOMPLETE")
+        return WorkspaceGroupCandidate.receipt(payload, state) + mapOf(
+            "manifestJson" to WorkspaceGroupProtocol.encode(payload.manifest),
+            "markdown" to payload.markdown, "legacyMetadata" to payload.metadata,
+            "attempt" to scan.attempt, "incompleteAttempts" to scan.incomplete,
+            "incompleteAttemptCount" to scan.incomplete.size, "unchanged" to unchanged,
+            "pendingRecovery" to false, "d2RestoreProof" to false)
+    }
+
+    @Synchronized fun groupWriteNoteCandidate(manifestJson: String, markdown: ByteArray,
+        legacyMetadata: ByteArray, confirmed: Boolean): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        groupOperation {
+            if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+            val payload = WorkspaceGroupCandidate.validate(manifestJson, markdown, legacyMetadata)
+            val (tree, root) = workspaceRoot(true)
+            val key = "group_pending:copy:" + payload.commitSha256
+            val intent = tree.toString() + "|" + root.id + "|" + payload.commitSha256
+            val old = prefs.getString(key, null)
+            if (old != null && old != intent) throw DocumentsFailure("GROUP_PENDING_CONFLICT")
+            if (!prefs.edit().putString(key, intent).commit()) throw DocumentsFailure("STATE_NOT_SAVED")
+            val directory = groupFolder(tree, root, groupParts(payload.note.id, payload.commitSha256), true)!!
+            val (scan, unchanged) = groupPublishInto(tree, directory, payload)
+            if (!prefs.edit().remove(key).putBoolean("group_seen:" + payload.commitSha256, true).commit())
+                throw DocumentsFailure("STATE_NOT_SAVED")
+            groupObservation(scan, "candidate_published", unchanged)
+        }
+    }
+
+    @Synchronized fun groupReadNoteCandidate(nativeId: String, commitSha256: String): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        groupOperation {
+            val parts = groupParts(nativeId, commitSha256)
+            val (tree, root) = workspaceRoot(false)
+            val directory = groupFolder(tree, root, parts, false) ?: throw DocumentsFailure("GROUP_CANDIDATE_MISSING")
+            groupObservation(groupScan(tree, directory, nativeId, commitSha256), "candidate_read", true)
+        }
+    }
+
+    @Synchronized fun groupInspectNoteCandidate(nativeId: String, commitSha256: String): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        groupOperation {
+            val parts = groupParts(nativeId, commitSha256)
+            val (tree, root) = workspaceRoot(false)
+            val directory = groupFolder(tree, root, parts, false)
+            val scan = directory?.let { groupScan(tree, it, nativeId, commitSha256) }
+            mapOf("protocolFormat" to WorkspaceGroupCandidate.EXECUTOR_FORMAT,
+                "state" to if (scan?.payload != null) "candidate_available" else "candidate_incomplete_or_missing",
+                "nativeId" to nativeId, "candidateCommitSha256" to commitSha256,
+                "incompleteAttempts" to (scan?.incomplete ?: emptyList<Map<String, Any?>>()),
+                "authorityActivated" to false, "sourceFreshnessChecked" to false,
+                "providerCasGuaranteed" to false, "stableFilesChanged" to 0)
+        }
+    }
+
+    @Synchronized fun groupExportNoteBackup(nativeId: String, commitSha256: String,
+        confirmed: Boolean): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        groupOperation {
+            if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+            val parts = groupParts(nativeId, commitSha256)
+            val (tree, root) = workspaceRoot(true)
+            val directory = groupFolder(tree, root, parts, false) ?: throw DocumentsFailure("GROUP_CANDIDATE_MISSING")
+            val scan = groupScan(tree, directory, nativeId, commitSha256)
+            val payload = scan.payload ?: throw DocumentsFailure("GROUP_CANDIDATE_INCOMPLETE")
+            val archive = WorkspaceGroupArchive.encode(payload)
+            val digest = sha(archive)
+            val key = "group_pending:backup:" + digest
+            val intent = tree.toString() + "|" + root.id + "|" + digest
+            val pending = prefs.getString(key, null)
+            if (pending != null && pending != intent) throw DocumentsFailure("GROUP_PENDING_CONFLICT")
+            if (!prefs.edit().putString(key, intent).commit())
+                throw DocumentsFailure("STATE_NOT_SAVED")
+            val backups = groupFolder(tree, root, listOf("Backups"), true)!!
+            val prefix = "group-" + digest
+            val copies = children(tree, backups.id).filter { it.name.startsWith(prefix) }
+            if (copies.size > 8 || copies.any {
+                    !Regex("group-" + digest + "(?:-[0-9a-f]{8})?\\.zip").matches(it.name) ||
+                        it.mime == DocumentsContract.Document.MIME_TYPE_DIR })
+                throw DocumentsFailure("GROUP_BACKUP_CONFLICT")
+            val old = copies.firstOrNull { read(tree, it.id, WorkspaceGroupArchive.MAX_ARCHIVE_BYTES).contentEquals(archive) }
+            if (old == null && copies.size >= 8) throw DocumentsFailure("GROUP_BACKUP_ATTEMPT_LIMIT")
+            val name = old?.name ?: if (copies.isEmpty()) prefix + ".zip"
+                else prefix + "-" + UUID.randomUUID().toString().take(8) + ".zip"
+            if (old == null) groupWriteNew(tree, backups, name, archive, "application/zip")
+            val file = child(tree, backups.id, name) ?: throw DocumentsFailure("GROUP_BACKUP_MISSING")
+            val reread = read(tree, file.id, WorkspaceGroupArchive.MAX_ARCHIVE_BYTES)
+            if (!reread.contentEquals(archive)) throw DocumentsFailure("GROUP_BACKUP_CHANGED")
+            WorkspaceGroupArchive.decode(reread)
+            if (!prefs.edit().remove(key).putBoolean("group_seen:" + digest, true).commit())
+                throw DocumentsFailure("STATE_NOT_SAVED")
+            groupObservation(scan, "backup_exported", old != null) + mapOf(
+                "archiveFormat" to WorkspaceGroupArchive.FORMAT, "archive" to reread,
+                "archiveSha256" to digest, "archiveByteLength" to reread.size,
+                "backupName" to name, "backupReadbackVerified" to true,
+                "retainedOtherBackupCopyCount" to copies.count { it.name != old?.name })
+        }
+    }
+
+    private fun groupRestoreSession(archiveSha256: String, provided: String?): String {
+        WorkspaceGroupProtocol.requireSha(archiveSha256)
+        val expected = "r-" + archiveSha256
+        if (provided != null && provided != expected) throw DocumentsFailure("GROUP_RESTORE_SESSION_MISMATCH")
+        return expected
+    }
+
+    @Synchronized fun groupRestoreNoteBackup(archive: ByteArray, expectedArchiveSha256: String,
+        restoreSessionId: String?, confirmed: Boolean): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        groupOperation {
+            if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+            val session = groupRestoreSession(expectedArchiveSha256, restoreSessionId)
+            require(archive.size in 1..WorkspaceGroupArchive.MAX_ARCHIVE_BYTES) { "GROUP_ARCHIVE_SIZE_LIMIT" }
+            if (sha(archive) != expectedArchiveSha256) throw DocumentsFailure("GROUP_ARCHIVE_HASH_MISMATCH")
+            val payload = WorkspaceGroupArchive.decode(archive) // Complete preflight BEFORE any destination IO.
+            val (tree, root) = workspaceRoot(true)
+            val parts = listOf(".omniflow", "Restores", session)
+            val old = groupFolder(tree, root, parts, false)
+            val scopeKey = "group_restore_scope:" + session
+            val pendingKey = "group_pending:restore:" + session
+            val intent = tree.toString() + "|" + root.id + "|" + payload.commitSha256 + "|" + expectedArchiveSha256
+            val registered = prefs.getString(scopeKey, null)
+            if (registered != null && registered != intent) throw DocumentsFailure("GROUP_PENDING_CONFLICT")
+            val empty = old == null || children(tree, old.id).isEmpty()
+            if (!empty && registered == null) {
+                // After prefs loss, allow only an independently verifiable identical completed copy.
+                val scan = groupScan(tree, old!!, payload.note.id, payload.commitSha256)
+                if (scan.payload == null) throw DocumentsFailure("GROUP_RESTORE_SCOPE_NOT_EMPTY")
+                return@groupOperation groupObservation(scan, "candidate_restored", true) + mapOf(
+                    "restoreSessionId" to session, "archiveSha256" to expectedArchiveSha256,
+                    "isolated_empty_restore_scope" to true, "emptyScopeVerifiedBeforeWrite" to false)
+            }
+            if (!prefs.edit().putString(scopeKey, intent).putString(pendingKey, intent).commit())
+                throw DocumentsFailure("STATE_NOT_SAVED")
+            val destination = old ?: groupFolder(tree, root, parts, true)!!
+            val (scan, unchanged) = groupPublishInto(tree, destination, payload)
+            if (sha(WorkspaceGroupArchive.encode(scan.payload!!)) != expectedArchiveSha256)
+                throw DocumentsFailure("GROUP_RESTORE_ARCHIVE_MISMATCH")
+            if (!prefs.edit().remove(pendingKey).putBoolean("group_seen:" + session, true).commit())
+                throw DocumentsFailure("STATE_NOT_SAVED")
+            groupObservation(scan, "candidate_restored", unchanged) + mapOf(
+                "restoreSessionId" to session, "archiveSha256" to expectedArchiveSha256,
+                "isolated_empty_restore_scope" to true, "emptyScopeVerifiedBeforeWrite" to true)
+        }
+    }
+
+    @Synchronized fun groupReadRestoredNoteCandidate(restoreSessionId: String, nativeId: String,
+        commitSha256: String): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        groupOperation {
+            require(Regex("r-[0-9a-f]{64}").matches(restoreSessionId)) { "GROUP_INVALID_RESTORE_SESSION" }
+            groupParts(nativeId, commitSha256) // Validate opaque identity before locating the scope.
+            val (tree, root) = workspaceRoot(false)
+            val directory = groupFolder(tree, root, listOf(".omniflow", "Restores", restoreSessionId), false)
+                ?: throw DocumentsFailure("GROUP_RESTORE_MISSING")
+            val scan = groupScan(tree, directory, nativeId, commitSha256)
+            val payload = scan.payload ?: throw DocumentsFailure("GROUP_CANDIDATE_INCOMPLETE")
+            val digest = sha(WorkspaceGroupArchive.encode(payload))
+            if ("r-" + digest != restoreSessionId)
+                throw DocumentsFailure("GROUP_RESTORE_ARCHIVE_MISMATCH")
+            val expectedIntent = tree.toString() + "|" + root.id + "|" + commitSha256 + "|" + digest
+            groupObservation(scan, "restored_candidate_read", true) + mapOf(
+                "restoreSessionId" to restoreSessionId, "archiveSha256" to digest,
+                "isolated_empty_restore_scope" to true,
+                "emptyScopeVerifiedBeforeWrite" to (prefs.getString("group_restore_scope:" + restoreSessionId, null) == expectedIntent))
+        }
+    }
 
     private fun workspaceRoot(write: Boolean): Pair<Uri, Node> {
         val raw = prefs.getString("treeUri", null) ?: throw DocumentsFailure("UNCONFIGURED")
@@ -2779,7 +3083,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         return node(tree, DocumentsContract.getDocumentId(uri))
             ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
     }
-    private fun createFile(tree: Uri, parent: Node, name: String): Node {
+    private fun createFile(tree: Uri, parent: Node, name: String, mime: String = "text/plain"): Node {
         if (!Regex("[a-zA-Z0-9._-]{1,120}").matches(name) ||
             name.contains("..") || name.startsWith(".")) {
             throw DocumentsFailure("UNSAFE_NAME")
@@ -2787,7 +3091,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (parent.flags and DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE == 0)
             throw DocumentsFailure("READ_ONLY")
         val uri = DocumentsContract.createDocument(resolver,
-            documentUri(tree, parent.id), "text/plain", name)
+            documentUri(tree, parent.id), mime, name)
             ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
         val created = node(tree, DocumentsContract.getDocumentId(uri))
             ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")

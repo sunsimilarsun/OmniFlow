@@ -63,7 +63,7 @@ internal object S02SnapshotAudit {
         if (evidence.snapshotId.isBlank() || evidence.sourceWatermark.isBlank() ||
             evidence.expectedEligibleCount < 0 || !evidence.transactionallyFrozen)
             reasons += "SNAPSHOT_NOT_PROVEN"
-        if (evidence.sourceSchemaVersion != 3)
+        if (evidence.sourceSchemaVersion !in setOf(3, 4))
             reasons += "UNSUPPORTED_B05_SCHEMA"
         if (pages.isEmpty()) reasons += "MISSING_PAGES"
         val all = mutableListOf<S02OpenRecord>()

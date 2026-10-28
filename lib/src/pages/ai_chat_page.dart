@@ -6,6 +6,10 @@ import '../ai/ai_chat_controller.dart';
 import '../ai/ai_context.dart';
 import '../ai/ai_credentials.dart';
 import '../ai/ai_models.dart';
+import '../ai/native_router_chat_draft_store.dart';
+import '../ai/portable_ai_draft.dart';
+import '../ai/portable_router_ai_handoff.dart';
+import '../ai/router_chat_handoff_controller.dart';
 import '../ai/widgets/ai_model_settings_sheet.dart';
 
 /// Lazy Flutter workspace page. Importing it does not initialize a network
@@ -17,6 +21,11 @@ class AiChatPage extends StatefulWidget {
     this.credentialStore,
     this.selectedContexts = const [],
     this.initialComposerText,
+    this.routerRequestId,
+    this.autoSendRouterDraft = false,
+    this.routerDraftStore,
+    this.onOpenRouterDrafts,
+    this.onReviewRouterCommand,
   });
 
   /// Reuse the B06 credential vault through this injection point at integration.
@@ -30,6 +39,14 @@ class AiChatPage extends StatefulWidget {
   final List<AiChatContext> selectedContexts;
   /// Only pre-fills the editor; never sends without a fresh user tap.
   final String? initialComposerText;
+  /// Stable native business identity; NEVER the navigation mailbox request ID.
+  final String? routerRequestId;
+  /// Granted only by the native same-process explicit Router tap permit.
+  /// Recovery entrypoints always leave this false.
+  final bool autoSendRouterDraft;
+  final NativeRouterChatDraftStore? routerDraftStore;
+  final VoidCallback? onOpenRouterDrafts;
+  final ValueChanged<String>? onReviewRouterCommand;
 
   @override
   State<AiChatPage> createState() => _AiChatPageState();
@@ -43,6 +60,11 @@ class _AiChatPageState extends State<AiChatPage> {
   bool _contextsConsumed = false;
   String? _composerRequestId;
   String? _submittedText;
+  RouterChatHandoffController? _routerHandoff;
+  RouterChatHandoffResult? _routerResult;
+  String? _activeRouterRequestId;
+  bool _routerBusy = false;
+  int _editorRevision = 0;
 
   @override
   void initState() {
@@ -52,7 +74,119 @@ class _AiChatPageState extends State<AiChatPage> {
     _controller = widget.controller ??
         AiChatController(credentialStore: widget.credentialStore);
     _controller.addListener(_onChatChanged);
-    unawaited(_controller.load());
+    _activeRouterRequestId = widget.routerRequestId;
+    if (_activeRouterRequestId != null) {
+      _routerHandoff = RouterChatHandoffController(chat: _controller,
+        store: widget.routerDraftStore);
+    }
+    unawaited(_initialize());
+  }
+
+  Future<void> _initialize() async {
+    final revision = _editorRevision;
+    await _controller.load();
+    final id = _activeRouterRequestId;
+    final handoff = _routerHandoff;
+    if (!mounted || id == null || handoff == null) return;
+    setState(() => _routerBusy = true);
+    try {
+      final snapshot = await handoff.store.readSnapshot(id);
+      if (!mounted) return;
+      if (_editorRevision == revision && widget.initialComposerText == null &&
+          snapshot?.rawInput != null) {
+        _composer.text = snapshot!.rawInput!;
+      }
+      final original = _composer.text;
+      final result = await handoff.open(id,
+        sendIfPending: widget.autoSendRouterDraft,
+        expectedInput: original,
+        stillCurrent: () => mounted && _editorRevision == revision &&
+          _activeRouterRequestId == id);
+      _applyRouterResult(result, original, revision);
+    } catch (error) {
+      if (mounted) setState(() {
+        _routerResult = RouterChatHandoffResult(
+          RouterChatHandoffStatus.uncertain, NativeRouterChatDraftStore.describeFailure(error));
+      });
+    } finally {
+      if (mounted) setState(() => _routerBusy = false);
+    }
+  }
+
+  void _applyRouterResult(RouterChatHandoffResult result,
+      String original, int revision) {
+    if (!mounted) return;
+    setState(() {
+      _routerResult = result;
+      if (result.status == RouterChatHandoffStatus.complete) {
+        _activeRouterRequestId = null;
+        if (_editorRevision == revision && _composer.text == original) {
+          _composer.clear();
+        }
+      }
+    });
+  }
+
+  Future<void> _sendRouter(String original) async {
+    final handoff = _routerHandoff!;
+    final priorId = _activeRouterRequestId!;
+    final revision = _editorRevision;
+    setState(() => _routerBusy = true);
+    try {
+      var id = priorId;
+      final previous = await handoff.store.readSnapshot(id);
+      if (!mounted) return;
+      if (previous?.state != PortableAiDraftState.pending ||
+          previous?.rawInput != original) {
+        // A modified input is a new request. For an unchanged/missing uncertain
+        // draft, ask explicitly before creating an additional provider attempt.
+        if (previous == null || previous.rawInput == null ||
+            previous.rawInput == original) {
+          final accepted = await showDialog<bool>(context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('作为新请求发送？'),
+              content: const Text('先前请求可能已到达服务端。新请求可能重复处理或计费，旧请求不会自动重试。'),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+                FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('创建新请求')),
+              ],
+            ));
+          if (accepted != true || !mounted || _editorRevision != revision) return;
+        }
+        final created = await handoff.store.create(original,
+          supersedesRequestId: previous == null ? null : priorId);
+        id = created.requestId;
+        _activeRouterRequestId = id;
+      }
+      final classification = RouterAiHandoff.classify(requestId: id,
+        rawInput: original, sourceScreen: 'router', createdAt: DateTime.now().toUtc());
+      if (!classification.isOrdinaryChat) {
+        final draft = await handoff.store.read(id);
+        if (draft != null && draft.isPending) {
+          await handoff.store.write(draft.withState(PortableAiDraftState.blocked));
+        }
+        if (!mounted || _editorRevision != revision) return;
+        setState(() => _routerResult = const RouterChatHandoffResult(
+          RouterChatHandoffStatus.blocked, '指令需人工审阅，未发送到聊天服务。'));
+        widget.onReviewRouterCommand?.call(original);
+        return;
+      }
+      final result = await handoff.open(id, sendIfPending: true,
+        expectedInput: original,
+        stillCurrent: () => mounted && _editorRevision == revision &&
+          _activeRouterRequestId == id);
+      _applyRouterResult(result, original, revision);
+      if (mounted && result.status == RouterChatHandoffStatus.missingKey) {
+        await _openSettings(); // Saving a Key never implicitly sends the draft.
+      }
+    } catch (error) {
+      if (mounted) setState(() {
+        _routerResult = RouterChatHandoffResult(
+          RouterChatHandoffStatus.uncertain, NativeRouterChatDraftStore.describeFailure(error));
+      });
+    } finally {
+      if (mounted) setState(() => _routerBusy = false);
+    }
   }
 
   void _onChatChanged() {
@@ -94,8 +228,12 @@ class _AiChatPageState extends State<AiChatPage> {
         !_controller.ready ||
         _controller.sending ||
         _controller.preparing ||
-        _controller.testing)
+        _controller.testing || _routerBusy)
       return;
+    if (_activeRouterRequestId != null && _routerHandoff != null) {
+      await _sendRouter(original);
+      return;
+    }
     if (!_controller.hasApiKey) {
       unawaited(_openSettings());
       return;
@@ -366,6 +504,8 @@ class _AiChatPageState extends State<AiChatPage> {
       Expanded(child: _conversationBody(context)),
       if (_controller.storageError != null)
         _errorBanner(context, _controller.storageError!),
+      if (_routerResult != null)
+        _errorBanner(context, _routerResult!.message),
       if (_controller.error != null)
         _errorBanner(context, _controller.error!),
       if (_canRetry(selected))
@@ -387,7 +527,7 @@ class _AiChatPageState extends State<AiChatPage> {
             minLines: 1,
             maxLines: 5,
             maxLength: 16000,
-            onChanged: (_) => setState(() {}),
+            onChanged: (_) => setState(() { _editorRevision++; }),
             textInputAction: TextInputAction.send,
             onSubmitted: (_) => _send(),
             decoration: const InputDecoration(
@@ -408,7 +548,7 @@ class _AiChatPageState extends State<AiChatPage> {
               key: const Key('ai-send'),
               tooltip: '发送消息',
               onPressed: _composer.text.trim().isEmpty ||
-                  _controller.testing || _controller.preparing ? null : _send,
+                  _controller.testing || _controller.preparing || _routerBusy ? null : _send,
               icon: const Icon(Icons.send),
             ),
         ]),
@@ -426,6 +566,10 @@ class _AiChatPageState extends State<AiChatPage> {
           title: Text(_controller.selectedConversation?.title ?? 'AI 聊天',
               maxLines: 1, overflow: TextOverflow.ellipsis),
           actions: [
+            if (widget.onOpenRouterDrafts != null)
+              IconButton(key: const Key('ai-router-drafts'), tooltip: 'Router 草稿',
+                onPressed: widget.onOpenRouterDrafts,
+                icon: const Icon(Icons.drafts_outlined)),
             IconButton(
               tooltip: '新建会话',
               onPressed: !_controller.ready || _controller.preparing ? null :

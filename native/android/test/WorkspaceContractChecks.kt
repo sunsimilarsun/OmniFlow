@@ -76,6 +76,19 @@ internal object WorkspaceContractChecks {
             val next = latest.offer("ai_handoff", aiInput = "第二个")
             check(!latest.acknowledge(old.requestId) && latest.peek() == next)
         }
+        scenario("durable AI identity is separate from navigation and cannot cross routes") {
+            val id = "router-ai-123e4567-e89b-12d3-a456-426614174000"
+            val box = WorkspaceLaunchMailbox("draft")
+            val fresh = box.offer("ai_handoff", aiInput = "为什么天空是蓝的？", aiRequestId = id, aiAutoSendAllowed = true)
+            check(fresh.aiRequestId == id && fresh.aiAutoSendAllowed)
+            check(fresh.toWire()["aiAutoSendAllowed"] == true)
+            val restored = box.offer("ai_handoff", aiRequestId = id)
+            check(restored.requestId != fresh.requestId && !restored.aiAutoSendAllowed)
+            check(box.offer("settings", aiRequestId = id).destination == WorkspaceDestination.UNSUPPORTED)
+            check(box.offer("ai_handoff", aiRequestId = "../bad").destination == WorkspaceDestination.UNSUPPORTED)
+            check(box.offer("ai_handoff", aiAutoSendAllowed = true).destination == WorkspaceDestination.UNSUPPORTED)
+            check(box.offer("ai_handoff", aiRequestId = id, aiAutoSendAllowed = true).destination == WorkspaceDestination.UNSUPPORTED)
+        }
         scenario("mail is only a removal notice") {
             check(WorkspaceDestination.fromWire("mail") == WorkspaceDestination.RETIRED_MAIL)
         }

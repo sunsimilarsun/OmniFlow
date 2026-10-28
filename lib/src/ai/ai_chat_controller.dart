@@ -311,15 +311,15 @@ class AiChatController extends ChangeNotifier {
     }
   }
 
-  /// Within retained history, a repeated request ID only returns its existing
-  /// durable receipt. It never starts another HTTP attempt. Manual retry is a
-  /// separate, explicit action. Deleting/purging a conversation removes this
-  /// mapping: a missing receipt MUST NOT authorize automated Router replay.
-  /// I1b needs retired IDs or equivalent fail-closed recovery before auto-send.
+  /// A repeated request ID returns its retained receipt or is blocked by the
+  /// durable retirement ledger after deletion. Missing receipt alone NEVER
+  /// authorizes automatic replay; Router also requires its native send claim.
   Future<AiMessageReceipt?> send(
     String text, {
     String? requestId,
     List<AiChatContext> selectedContexts = const [],
+    bool newConversation = false,
+    bool preserveInputWhitespace = false,
   }) async {
     if (!_loaded || _disposed || _sending || _testing || _preparing)
       return null;
@@ -331,6 +331,8 @@ class AiChatController extends ChangeNotifier {
         text,
         requestId: requestId ?? newRequestId(),
         selectedContexts: selectedContexts,
+        newConversation: newConversation,
+        preserveInputWhitespace: preserveInputWhitespace,
       );
     } finally {
       _preparing = false;
@@ -342,9 +344,11 @@ class AiChatController extends ChangeNotifier {
     String text, {
     required String requestId,
     List<AiChatContext> selectedContexts = const [],
+    bool newConversation = false,
+    bool preserveInputWhitespace = false,
   }) async {
-    final content = text.trim();
-    if (content.isEmpty) return null;
+    final content = preserveInputWhitespace ? text : text.trim();
+    if (content.trim().isEmpty) return null;
     if (!_validRequestId(requestId)) {
       _error = '消息请求标识无效';
       _notify();
@@ -368,7 +372,9 @@ class AiChatController extends ChangeNotifier {
       return null;
     }
     final frozenSettings = settings;
-    final existingSelection = _data.activeConversationId;
+    final existingSelection = newConversation
+        ? null
+        : _data.activeConversationId;
     final conversationId = existingSelection ?? _newId();
     final attempt = AiSendAttempt(
       id: _newId(),
@@ -401,6 +407,13 @@ class AiChatController extends ChangeNotifier {
         return current.activeConversationId == prior.conversationId
             ? current
             : current.copyWith(activeConversationId: prior.conversationId);
+      }
+      if (!current.canAdmitRequest(requestId)) {
+        throw _ChatConflict(
+          current.isRetiredRequest(requestId)
+              ? '此请求对应的消息已删除；不会再次发送'
+              : '防重复请求记录已达容量上限；仍可删除或重试已有消息，未创建新请求',
+        );
       }
       _checkSettings(current, frozenSettings);
       final selected = current.conversations
@@ -499,6 +512,26 @@ class AiChatController extends ChangeNotifier {
     }
   }
 
+  /// False covers explicitly retired IDs and exhausted protection capacity.
+  /// This is advisory; send() rechecks atomically in the history transaction.
+  Future<bool> canAdmitRequest(String requestId) async {
+    if (!_validRequestId(requestId))
+      throw const FormatException('Invalid request ID');
+    return (await _historyStore.load()).canAdmitRequest(requestId);
+  }
+
+  /// Open an already saved message, including a receipt created by a different
+  /// controller. This never dispatches a request and cannot recreate deletion.
+  Future<AiMessageReceipt?> openRequest(String requestId) async {
+    if (!_loaded || _disposed || _preparing || _sending) return null;
+    final saved = await _commit((current) {
+      final receipt = current.receiptForRequest(requestId);
+      if (receipt == null) return current;
+      return current.copyWith(activeConversationId: receipt.conversationId);
+    }, keepSelection: false);
+    return saved?.receiptForRequest(requestId);
+  }
+
   Future<void> retryLast() async {
     if (!_loaded || _disposed || _sending || _testing || _preparing) return;
     _preparing = true;
@@ -558,6 +591,9 @@ class AiChatController extends ChangeNotifier {
       }
       if (user.attempts.length >= 128) {
         throw const _ChatConflict('本条消息的发送尝试已达上限');
+      }
+      if (user.requestId == null && current.requestLedgerSealed) {
+        throw const _ChatConflict('防重复记录容量已满；原消息保留，未创建新的发送身份');
       }
       messages[messages.length - 1] = user.copyWith(
         requestId: user.requestId ?? newRequestId(),

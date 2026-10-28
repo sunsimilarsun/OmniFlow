@@ -98,7 +98,7 @@ internal object PortableTodoLegacyAudit {
         val warnings = mutableListOf<String>()
         val counts = listOf(input.declaredListCount, input.declaredTaskCount,
             input.declaredScheduleCount)
-        if (input.dbVersion != 1) blockers += "UNSUPPORTED_LEGACY_DB_VERSION"
+        if (input.dbVersion !in setOf(1, 2)) blockers += "UNSUPPORTED_LEGACY_DB_VERSION"
         if (counts.any { it < 0 }) blockers += "INVALID_LEGACY_COUNTS"
         if (input.listRows.size != input.declaredListCount ||
             input.joinedTaskRows.size != input.declaredTaskCount ||

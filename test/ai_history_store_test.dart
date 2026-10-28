@@ -131,7 +131,7 @@ void main() {
   });
 
   test(
-    'schema v1 is read without rewriting and next mutation preserves it in v2',
+    'schema v1 is read without rewriting and next mutation preserves it in v3',
     () async {
       final preferences = SharedPreferencesAsync();
       final legacy = AiChatData(
@@ -168,7 +168,7 @@ void main() {
                 (await preferences.getString(PreferencesAiHistoryStore.key))!,
               )
               as Map;
-      expect(saved['schemaVersion'], 2);
+      expect(saved['schemaVersion'], 3);
       expect(
         (await repository.load()).conversations.single.messages.single.id,
         'old-message',
@@ -359,6 +359,162 @@ void main() {
       await failed;
       await successor;
       expect((await a.load()).settings.model, 'successor');
+    },
+  );
+
+  test(
+    'deleting a conversation retires identity without retaining private text',
+    () async {
+      final api = _HistoryApi();
+      final chat = AiChatController(
+        historyStore: PreferencesAiHistoryStore(),
+        api: api,
+      );
+      await chat.load();
+      await chat.saveSettings(const AiModelSettings(), newApiKey: 'key');
+      await chat.send('private deleted text', requestId: 'retire-on-delete');
+      final stale = chat.data;
+      await chat.deleteConversation(chat.selectedConversation!.id);
+      var stored = await PreferencesAiHistoryStore().load();
+      expect(stored.retiredRequestIds, contains('retire-on-delete'));
+      expect(stored.conversations, isEmpty);
+      // Even a whole-history writer cannot erase retirement and revive text.
+      await PreferencesAiHistoryStore().save(stale);
+      stored = await PreferencesAiHistoryStore().load();
+      expect(stored.conversations, isEmpty);
+      expect(stored.canAdmitRequest('retire-on-delete'), isFalse);
+      final restarted = AiChatController(
+        historyStore: PreferencesAiHistoryStore(),
+        api: api,
+      );
+      await restarted.load();
+      await restarted.saveSettings(const AiModelSettings(), newApiKey: 'key');
+      expect(
+        await restarted.send(
+          'private deleted text',
+          requestId: 'retire-on-delete',
+        ),
+        isNull,
+      );
+      expect(api.calls, 1);
+      expect(
+        (await SharedPreferencesAsync().getString(
+          PreferencesAiHistoryStore.key,
+        ))!,
+        isNot(contains('private deleted text')),
+      );
+      chat.dispose();
+      restarted.dispose();
+    },
+  );
+
+  test(
+    'source purge retires its request and stale snapshot cannot resurrect it',
+    () async {
+      const source = '11111111-1111-1111-1111-111111111111';
+      final api = _HistoryApi();
+      final chat = AiChatController(
+        historyStore: PreferencesAiHistoryStore(),
+        api: api,
+      );
+      await chat.load();
+      await chat.saveSettings(const AiModelSettings(), newApiKey: 'key');
+      await chat.send(
+        'source-linked text',
+        requestId: 'retire-on-purge',
+        selectedContexts: const [
+          AiChatContext(
+            kind: 'content_snapshot',
+            referenceId: 'content:$source:1',
+            title: 'private',
+            excerpt: 'deleted source body',
+          ),
+        ],
+      );
+      final stale = chat.data;
+      await AiTracePrivacyService().purgeAfterConfirmedDelete(source);
+      await PreferencesAiHistoryStore().save(stale);
+      expect(
+        (await PreferencesAiHistoryStore().load()).retiredRequestIds,
+        contains('retire-on-purge'),
+      );
+      expect(
+        await chat.send('source-linked text', requestId: 'retire-on-purge'),
+        isNull,
+      );
+      expect(api.calls, 1);
+      final raw = (await SharedPreferencesAsync().getString(
+        PreferencesAiHistoryStore.key,
+      ))!;
+      expect(raw, isNot(contains('deleted source body')));
+      expect(raw, isNot(contains('source-linked text')));
+      chat.dispose();
+    },
+  );
+
+  test(
+    'retirement capacity seals admission instead of evicting and deletion still works',
+    () {
+      final ids = List.generate(
+        AiChatData.retiredRequestCapacity,
+        (i) => 'retired-$i',
+      );
+      final before = AiChatData(
+        retiredRequestIds: ids,
+        conversations: [
+          AiConversation(
+            id: 'active',
+            title: 'private',
+            updatedAt: DateTime.utc(2026),
+            messages: const [
+              AiChatMessage(
+                id: 'user',
+                role: AiRole.user,
+                content: 'private overflow text',
+                requestId: 'overflow-id',
+              ),
+            ],
+          ),
+        ],
+      );
+      final deleted = before
+          .copyWith(conversations: [])
+          .protectRequestsFrom(before);
+      expect(deleted.conversations, isEmpty);
+      expect(deleted.retiredRequestIds, ids);
+      expect(deleted.requestLedgerSealed, isTrue);
+      expect(deleted.canAdmitRequest('overflow-id'), isFalse);
+      expect(deleted.canAdmitRequest('unknown-old-id'), isFalse);
+      final roundTrip = AiChatData.fromJson(deleted.toJson());
+      expect(roundTrip.requestLedgerSealed, isTrue);
+      expect(before.protectRequestsFrom(roundTrip).conversations, isEmpty);
+      expect(
+        jsonEncode(roundTrip.toJson()),
+        isNot(contains('private overflow text')),
+      );
+    },
+  );
+
+  test(
+    'malformed retirement ledger does not replace persisted history',
+    () async {
+      final raw = const AiChatData().toJson()
+        ..['retiredRequestIds'] = ['duplicated', 'duplicated'];
+      final encoded = jsonEncode(raw);
+      final preferences = SharedPreferencesAsync();
+      await preferences.setString(PreferencesAiHistoryStore.key, encoded);
+      await expectLater(
+        PreferencesAiHistoryStore().load(),
+        throwsFormatException,
+      );
+      await expectLater(
+        PreferencesAiHistoryStore().save(const AiChatData()),
+        throwsFormatException,
+      );
+      expect(
+        await preferences.getString(PreferencesAiHistoryStore.key),
+        encoded,
+      );
     },
   );
 }

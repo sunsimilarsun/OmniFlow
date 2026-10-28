@@ -619,17 +619,37 @@ class RouterEntryActivity : Activity() {
         launchRequested = null
         pendingSubmission = null
         pendingRuleId = null
-        try {
+        fun open(draftId: String?) {
+          if (isFinishing || isDestroyed) return
+          try {
             startActivity(Intent(this, MainActivity::class.java).apply {
                 putExtra(MainActivity.EXTRA_DESTINATION, WorkspaceDestination.AI_HANDOFF.wireValue)
                 if (original.isNotBlank()) putExtra(MainActivity.EXTRA_AI_INPUT, original)
+                if (draftId != null) putExtra(MainActivity.EXTRA_AI_REQUEST_ID, draftId)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             })
             finish()
         } catch (_: Exception) {
             openingAiWorkspace = false
             showError("无法打开 AI 工作区。没有执行指令或发送网络请求。")
+          }
         }
+        if (original.isBlank()) { open(null); return }
+        // Persist before leaving the editor. A crash after this commit leaves a
+        // recoverable draft; only this live explicit tap grants one send attempt.
+        val app = applicationContext
+        Thread({
+            val saved = runCatching { RouterAiDraftStore(app).create(original, grantAutomatic = true) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                saved.onSuccess { open(it.requestId) }.onFailure {
+                    openingAiWorkspace = false
+                    showError(if ((it as? RouterAiDraftFailure)?.code == "DRAFT_ACTIVE_LIMIT")
+                        "未处理草稿已满，请打开空白 AI 工作区整理草稿；本次原文未发送。"
+                        else "AI 草稿保存未确认完成；原文仍在此处，请先核对草稿后重试。")
+                }
+            }
+        }, "omniflow-router-draft-save").start()
     }
 
     private fun dp(value: Int): Int = (resources.displayMetrics.density * value + 0.5f).toInt()

@@ -118,7 +118,8 @@ internal object PortableTodoLegacySqliteCapture {
         try { db.beginTransactionNonExclusive() }
         catch (_: Exception) { fail("LEGACY_TRANSACTION_UNAVAILABLE") }
         try {
-            if (db.version != 1) fail("UNSUPPORTED_LEGACY_DB_VERSION")
+            if (db.version != 1 && (db.version != 2 || !knownV2Journal(db)))
+                fail("UNSUPPORTED_LEGACY_DB_VERSION")
             val nLists = count(db, "todo_lists", MAX_LISTS)
             val nTasks = count(db, "todo_items", MAX_TASKS)
             val nSchedules = count(db, "todo_schedule", MAX_TASKS)
@@ -169,7 +170,7 @@ internal object PortableTodoLegacySqliteCapture {
                 )
             }
             val snapshot = PortableTodoLegacyCapture(
-                dbVersion = 1,
+                dbVersion = db.version,
                 declaredListCount = nLists, declaredTaskCount = nTasks,
                 declaredScheduleCount = nSchedules,
                 listRows = listRows, joinedTaskRows = taskRows,
@@ -190,4 +191,16 @@ internal object PortableTodoLegacySqliteCapture {
             db.endTransaction()
         }
     }
+
+    /** v2 adds only a private projection journal; never export that runtime state. */
+    private fun knownV2Journal(db: SQLiteDatabase): Boolean = runCatching {
+        db.rawQuery("PRAGMA table_info(todo_home_projection_journal)", null).use { c ->
+            val columns = buildMap<String, String> {
+                while (c.moveToNext()) put(c.getString(c.getColumnIndexOrThrow("name")),
+                    c.getString(c.getColumnIndexOrThrow("type")))
+            }
+            columns == mapOf("slot" to "INTEGER", "store_id" to "TEXT",
+                "generation" to "INTEGER", "acknowledged_generation" to "INTEGER")
+        }
+    }.getOrDefault(false)
 }

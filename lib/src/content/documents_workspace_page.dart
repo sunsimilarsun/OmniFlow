@@ -6,6 +6,7 @@ import 'documents_workspace_client.dart';
 import 'workspace_recovery_page.dart';
 import 'primary_markdown_notes_page.dart';
 import 'portable_notes_catalog_page.dart';
+import 'workspace_group_page.dart';
 
 /// Explicit grant -> select existing B05 note -> SAF Markdown/TXT write.
 class DocumentsWorkspacePage extends StatefulWidget {
@@ -783,8 +784,12 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                   if (action == 'recover') _recoverMigration(id);
                   if (action == 'orphan') _reviewOrphanCandidates(id);
                   if (action == 'export') _publish(id);
+                  if (action == 'group') Navigator.of(context).push<void>(MaterialPageRoute<void>(
+                    builder: (_) => WorkspaceGroupPage(nativeId: id, title: note['title'] as String? ?? '未命名')));
                 },
                 itemBuilder: (_) => [
+                  PopupMenuItem(value: 'group', enabled: ready,
+                      child: const Text('成组副本与 ZIP 恢复试点')),
                   PopupMenuItem(value: 'stage', enabled: ready,
                       child: const Text('生成迁移候选')),
                   const PopupMenuItem(value: 'inspect',
