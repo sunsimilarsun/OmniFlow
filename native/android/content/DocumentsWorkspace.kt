@@ -692,7 +692,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     // this path. Review and open never re-export or update a stable document.
     private fun externalNoteReviewInternal(itemId: String, snapshotName: String,
         expectedSnapshotSha256: String, reviewToken: String?, includeBody: Boolean,
-        database: ContentDatabase?, mergeChoices: List<String>? = null): Map<String, Any?> {
+        database: ContentDatabase?, mergeChoices: List<String>? = null,
+        hunkChoices: List<String>? = null): Map<String, Any?> {
         val id = ContentContract.uuid(itemId)
         WorkspaceGroupProtocol.requireSha(expectedSnapshotSha256)
         val nameHash = OpenStableFileRecoveryPolicy.snapshotHash(id, snapshotName)
@@ -759,6 +760,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             ExternalNoteThreeWayDiff.between(baseText, review.body) else null
         val yamlReview = review.body?.let { ExternalNoteSafeFrontmatter.inspect(id, it) }
         val mergePlan = ExternalNoteManualMerge.plan(baseText, note.body, review.body)
+        val hunkPlan = ExternalNoteManualHunkMerge.plan(baseText, note.body, review.body)
         val sourceFingerprint = S01LegacyNoteAudit.sourceFingerprint(note)
         val token = ContentContract.sha256(
             "external-review-v1\u0000" + id + "\u0000" + snapshotName +
@@ -803,6 +805,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "externalDiffFromBase" to externalDelta?.let { ExternalNoteThreeWayDiff.wire(it) },
             "yamlReview" to yamlReview?.let { ExternalNoteSafeFrontmatter.wire(it) },
             "manualMergePlan" to ExternalNoteManualMerge.wire(mergePlan),
+            "manualHunkPlan" to ExternalNoteManualHunkMerge.wire(hunkPlan),
             "sourceFreshnessChecked" to false,
             "providerCasGuaranteed" to false,
             "authorityActivated" to false
@@ -815,6 +818,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             result["importBody"] = review.body!!
             result["idempotencyKey"] = "external-import:" + id + ":" + snapshotHash
         }
+        if (mergeChoices != null && hunkChoices != null)
+            throw DocumentsFailure("EXTERNAL_MERGE_AMBIGUOUS_MODE")
         if (mergeChoices != null) {
             if (!includeBody || reviewToken == null || !review.canImportNewCopy)
                 throw DocumentsFailure("EXTERNAL_MERGE_NOT_REVIEWED")
@@ -828,6 +833,22 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             result["mergeBody"] = merged
             result["mergeBodySha256"] = mergedHash
             result["mergeIdempotencyKey"] = "external-merge:" + id + ":" + mergedHash.take(32)
+            result["mergeCandidateOnly"] = true
+            result["authorityActivated"] = false
+        }
+        if (hunkChoices != null) {
+            if (!includeBody || reviewToken == null || !review.canImportNewCopy)
+                throw DocumentsFailure("EXTERNAL_HUNK_NOT_REVIEWED")
+            val merged = try {
+                ExternalNoteManualHunkMerge.apply(baseText ?: "", note.body,
+                    review.body ?: "", hunkChoices)
+            } catch (error: IllegalArgumentException) {
+                throw DocumentsFailure(error.message ?: "EXTERNAL_HUNK_INVALID")
+            }
+            val mergedHash = ContentContract.sha256(merged)
+            result["mergeBody"] = merged
+            result["mergeBodySha256"] = mergedHash
+            result["mergeIdempotencyKey"] = "external-hunk:" + id + ":" + mergedHash.take(32)
             result["mergeCandidateOnly"] = true
             result["authorityActivated"] = false
         }
@@ -871,6 +892,30 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             val result = externalNoteReviewInternal(itemId, snapshotName,
                 expectedSnapshotSha256, expectedReviewToken, true, database, choices)
             result + mapOf("mergeConfirmed" to confirmed, "canOverwriteOriginal" to false,
+                "providerCasGuaranteed" to false, "authorityActivated" to false)
+        }
+    }
+
+    /**
+     * Bounded, explicit insert/delete hunk choices. Identical to the previous
+     * line-by-line path in safety properties: fresh Room and SAF readback,
+     * exact review token, output only for a separate new NOTE identity.
+     * Preview and confirmed calls NEVER mutate the old NOTE or stable file.
+     */
+    @Synchronized fun composeReviewedExternalHunkMerge(
+        itemId: String, snapshotName: String, expectedSnapshotSha256: String,
+        expectedReviewToken: String, choices: List<String>, confirmed: Boolean,
+        database: ContentDatabase? = null
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        groupOperation {
+            if (choices.size > ExternalNoteManualHunkMerge.MAX_CHANGES)
+                throw DocumentsFailure("EXTERNAL_HUNK_CHOICE_COUNT")
+            WorkspaceGroupProtocol.requireSha(expectedReviewToken)
+            val output = externalNoteReviewInternal(itemId, snapshotName,
+                expectedSnapshotSha256, expectedReviewToken, true, database,
+                hunkChoices = choices)
+            output + mapOf("mergeConfirmed" to confirmed,
+                "canOverwriteOriginal" to false,
                 "providerCasGuaranteed" to false, "authorityActivated" to false)
         }
     }
