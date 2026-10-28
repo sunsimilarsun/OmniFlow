@@ -33,12 +33,14 @@ internal object BrowserOpenDataChanges {
 
     private val fullHash = Regex("[a-f0-9]{64}")
     private val logicalFile = Regex(
-        """Browser/(?:bookmarks\.html|userscripts/[A-Za-z0-9_\u4e00-\u9fff.-]{1,100}\.user\.js|filters/(?:config\.json|user-rules\.txt))"""
+        """Browser/(?:bookmarks\.html|userscripts/(?:index\.json|[a-f0-9]{64}\.user\.js|original/[a-f0-9]{64}\.js\.txt)|filters/(?:config\.json|local/[0-9a-fA-F-]{36}\.txt))"""
     )
 
+    fun validLogicalPath(path: String): Boolean =
+        !path.contains("..") && logicalFile.matches(path)
+
     fun inspect(evidence: FileEvidence): Decision {
-        if (!logicalFile.matches(evidence.logicalPath) ||
-            evidence.logicalPath.contains("..")) return Decision(
+        if (!validLogicalPath(evidence.logicalPath)) return Decision(
             State.CONFLICT, "UNSAFE_LOGICAL_PATH", false)
         if (!evidence.grantValid) return Decision(
             State.PERMISSION_LOST, "SAF_PERMISSION_LOST", false)
