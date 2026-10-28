@@ -403,7 +403,7 @@ class OmniHomeActivity : Activity() {
             toast("浏览器模块尚未安装")
             return
         }
-        try { startActivity(FeatureEntryPoints.browser(this)) }
+        try { startActivity(FeatureEntryPoints.browser(this, newDocument = false)) }
         catch (_: Exception) { toast("无法打开浏览器") }
     }
     private fun render() {
