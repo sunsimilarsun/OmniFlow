@@ -89,9 +89,12 @@ internal object BrowserSplitInstallPolicy {
                 uri.rawQuery == null && uri.rawFragment == null &&
                 uri.rawPath.startsWith("/sunsimilarsun/OmniFlow/releases/download/") &&
                 !uri.rawPath.contains("%") && !uri.rawPath.contains("//") &&
-                uri.path.split('/').drop(5).all {
-                    it.isNotEmpty() && it != "." && it != ".."
-                }
+                uri.rawPath.removePrefix("/sunsimilarsun/OmniFlow/releases/download/")
+                    .split('/').let { parts ->
+                        parts.size == 2 && parts.all {
+                            it.isNotEmpty() && it != "." && it != ".."
+                        }
+                    }
         } catch (_: IllegalArgumentException) {
             false
         }
