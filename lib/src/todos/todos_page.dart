@@ -38,7 +38,9 @@ class _TodosPageState extends State<TodosPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_reload());
-    unawaited(_consumeNotificationTarget());
+    if (widget.initialItemId != null) {
+      unawaited(_consumeNotificationTarget(widget.initialItemId!));
+    }
   }
 
   @override
@@ -55,10 +57,10 @@ class _TodosPageState extends State<TodosPage> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Future<void> _consumeNotificationTarget() async {
+  Future<void> _consumeNotificationTarget(String id) async {
     try {
-      final id = widget.initialItemId ?? await _client.takeLaunchTarget();
-      if (id == null) return;
+      // Exact Todo identity is delivered only by the workspace mailbox.
+      // Opening the general task list never consumes a second legacy channel.
       final item = await _client.get(id);
       if (!mounted) return;
       await WidgetsBinding.instance.endOfFrame;
