@@ -32,7 +32,7 @@ class WorkspaceBridge {
         'openTodosFromNative' => WorkspaceDestination.todos,
         'openActionHubFromNative' => WorkspaceDestination.actionHub,
         'openAiHandoffFromNative' => WorkspaceDestination.aiHandoff,
-        'openContentDetailFromNative' => WorkspaceDestination.contentDetail,
+        'openContentDetailFromNative' => WorkspaceDestination.unsupported,
         'openMailFromNative' => WorkspaceDestination.retiredMail,
         _ => null,
       };
