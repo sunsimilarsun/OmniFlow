@@ -19,6 +19,9 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
   Map<String, Object?>? _observation, _review;
   String? _error, _createdId, _notice;
   bool _busy = true;
+  bool _importSafeTitle = false, _importSafeTags = false;
+  final Map<int, String> _lineSelections = {};
+  Map<String, Object?>? _mergePreview;
 
   @override
   void initState() { super.initState(); _run(_observe); }
@@ -45,6 +48,11 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
         'EXTERNAL_BASE_PENDING_CONFLICT' => '已有其他基准保存意图，先处理待恢复内容。',
         'EXTERNAL_BASE_EMPTY' => '空白原文不作为三方对照基准。',
         'EXTERNAL_BASE_CHANGED' => '候选基准的字节发生变化，未接纳为可信证据。',
+        'EXTERNAL_MERGE_CHOICE_COUNT' => '每处变更行都必须选择版本。',
+        'EXTERNAL_MERGE_CHOICE_INVALID' => '只能选择基准、数据库或外部文件。',
+        'EXTERNAL_MERGE_NOT_REVIEWED' => '合并快照尚未完成审阅。',
+        'EXTERNAL_MERGE_LINE_INSERT_OR_DELETE' => '行数不一致，本轮不支持逐行合并；请保留双方。',
+        'EXTERNAL_MERGE_CONTENT_INVALID' => '合并正文无效或超出限制。',
         _ => '文件操作未完成（${error.code}）。',
       };
     }
@@ -79,6 +87,8 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
     r['authorityActivated'] == false && r['canOverwriteOriginal'] == false &&
     r['canAutoMerge'] == false &&
     _validBaselineReview(r) &&
+    _validYamlReview(r['yamlReview']) &&
+    _validManualPlan(r['manualMergePlan']) &&
     r['identityAndProtectedMetadataReadOnly'] == true &&
     r['externalContentHandling'] == 'raw_markdown_body';
 
@@ -105,6 +115,116 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
         (row['added'] as List).length <= 8 &&
         (row['removed'] as List).every((x) => x is String) &&
         (row['added'] as List).every((x) => x is String));
+  }
+
+  bool _validYamlReview(Object? input) {
+    if (input == null) return true;
+    if (input is! Map ||
+        !const {'none', 'safe', 'partial', 'unsupported'}.contains(input['state']) ||
+        input['rawTextPreserved'] != true ||
+        input['protectedFieldsApplied'] != false ||
+        input['identityConflict'] is! bool ||
+        input['canUseSafeFields'] is! bool ||
+        input['protectedKeys'] is! List ||
+        input['unknownKeys'] is! List ||
+        !(input['protectedKeys'] as List).every((x) => x is String) ||
+        !(input['unknownKeys'] as List).every((x) => x is String)) return false;
+    final title = input['safeTitle'], tags = input['safeTags'];
+    return (title == null || title is String && title.length <= 300) &&
+        (tags == null || tags is List && tags.length <= 32 &&
+            tags.every((x) => x is String && x.length <= 64)) &&
+        (input['identityConflict'] != true || input['canUseSafeFields'] == false);
+  }
+
+  bool _validManualPlan(Object? input) {
+    if (input == null) return true;
+    if (input is! Map ||
+        input['format'] != 'omniflow.external-manual-line-merge.v1' ||
+        input['eligible'] is! bool ||
+        input['reason'] is! String ||
+        input['canAutoMerge'] != false ||
+        input['requiresEverySelection'] != true ||
+        input['lines'] is! List) return false;
+    final lines = input['lines'] as List;
+    if (lines.length > 40) return false;
+    var previous = -1;
+    for (final raw in lines) {
+      if (raw is! Map ||
+          raw['index'] is! int ||
+          raw['lineNumber'] != (raw['index'] as int) + 1 ||
+          raw['baseline'] is! String ||
+          raw['room'] is! String ||
+          raw['external'] is! String ||
+          (raw['index'] as int) <= previous ||
+          (raw['index'] as int) >= 80) return false;
+      previous = raw['index'] as int;
+    }
+    return input['eligible'] == true ? lines.isNotEmpty : lines.isEmpty;
+  }
+
+  void _resetReviewSelections() {
+    _importSafeTitle = false;
+    _importSafeTags = false;
+    _lineSelections.clear();
+    _mergePreview = null;
+  }
+
+  Map<String, Object?> _copyFields(Map<String, Object?> verified) {
+    final yaml = verified['yamlReview'];
+    final earlier = _review?['yamlReview'];
+    final title = verified['suggestedTitle'];
+    if (title is! String) throw const FormatException('Missing suggested title');
+    if (!_importSafeTitle && !_importSafeTags) {
+      return {'title': title, 'tags': <String>[]};
+    }
+    if (yaml is! Map || earlier is! Map ||
+        jsonEncode(yaml) != jsonEncode(earlier) ||
+        yaml['canUseSafeFields'] != true || yaml['identityConflict'] == true) {
+      throw const FormatException('External YAML metadata changed or unsafe');
+    }
+    final safeTitle = yaml['safeTitle'], safeTags = yaml['safeTags'];
+    if (_importSafeTitle && (safeTitle is! String || safeTitle.isEmpty)) {
+      throw const FormatException('Unsafe external title');
+    }
+    if (_importSafeTags &&
+        (safeTags is! List || !safeTags.every((x) => x is String))) {
+      throw const FormatException('Unsafe external tags');
+    }
+    final newTitle = _importSafeTitle
+        ? (safeTitle as String).substring(0,
+            safeTitle.length > 275 ? 275 : safeTitle.length) + '（外部副本）'
+        : title;
+    return {
+      'title': newTitle,
+      'tags': _importSafeTags ? List<String>.from(safeTags as List) : <String>[],
+    };
+  }
+
+  String _metadataKey(String prefix, String hash, String title, List<String> tags) {
+    final digest = backupSha256(utf8.encode(jsonEncode({
+      'source': hash, 'title': title, 'tags': tags,
+    }))).substring(0, 32);
+    return '$prefix:${widget.itemId}:$digest';
+  }
+
+  Future<String> _createNewCopy(
+      String body, String title, List<String> tags, String key) async {
+    try {
+      final response = await widget.client.create(
+        content: {
+          'kind': 'note', 'title': title, 'body': body,
+          'bodyFormat': 'markdown', 'bodyState': 'user_authored',
+          'bodyCoverage': 'full', 'tags': tags,
+        },
+        idempotencyKey: key,
+      );
+      return response.itemId;
+    } catch (_) {
+      final receipt = await widget.client.receipt(key);
+      if (!receipt.found || receipt.method != 'create' ||
+          receipt.result?['itemId'] is! String) rethrow;
+      return receipt.result!['itemId'] as String;
+    }
   }
 
   Future<void> _saveBaseline() async {
@@ -135,7 +255,11 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
         r['sourceRevisionChecked'] != false) {
       throw const FormatException('Invalid export state');
     }
-    if (mounted) setState(() { _observation = r; _review = null; });
+    if (mounted) setState(() {
+      _observation = r;
+      _review = null;
+      _resetReviewSelections();
+    });
   }
 
   Future<void> _capture() async {
@@ -154,7 +278,10 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
       final r = await widget.documents.inspectExternalNoteImport(widget.itemId,
         snapshotName: name, expectedSnapshotSha256: hash);
       if (!_valid(r, name, hash)) throw const FormatException('Review mismatch');
-      if (mounted) setState(() => _review = r);
+      if (mounted) setState(() {
+        _review = r;
+        _resetReviewSelections();
+      });
     });
   }
   Future<void> _refresh() => _run(() async {
@@ -165,7 +292,10 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
     final r = await widget.documents.inspectExternalNoteImport(widget.itemId,
       snapshotName: name, expectedSnapshotSha256: hash);
     if (!_valid(r, name, hash)) throw const FormatException('Review mismatch');
-    if (mounted) setState(() => _review = r);
+    if (mounted) setState(() {
+      _review = r;
+      _resetReviewSelections();
+    });
   });
 
   Future<void> _importCopy() async {
