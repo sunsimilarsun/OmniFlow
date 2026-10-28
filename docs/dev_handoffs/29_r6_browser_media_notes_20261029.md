@@ -36,8 +36,9 @@
 - 外部 MX Player/VLC 使用 R4 的 ExternalMediaRoutePolicy / ExternalMediaLauncher，始终要求显式确认。
   外部下载仅用 ACTION_SEND 分享原始 URL，提示 query 可能包含签名，**不发送** Cookie/Authorization、
   私有缓存、Referer 或 User-Agent，绝不把 chooser 成功当作下载完成。
-- 现有 MediaDownloadsActivity 的下载管理入口暂时经**同包显式组件字符串**打开（只是兼容桥，
-  不是已冻结的 Core 媒体库能力 ABI）；必须在 Core media.library 能力交付后替换。
+- 不再引用 MediaDownloadsActivity 的实现类或其字符串类名。当前 Core 仅有 mediaResume，
+  因此“查看下载管理”先明确提示限制，用户可打开**已有 Media 播放会话**，再自行进入 Media 的下载界面；
+  无会话时不能列出下载库。待 Core 实现 media.library 后替换，不能将此过渡入口称为完整下载库。
 - 对“同路径不同签名”的旧资源列表，原 Browser 使用 MediaOfflineDownloads.suggestCompletedByLocation。
   此实现已移出 Browser；暂由 Media 下载管理手动查找，**自动展示可能的旧版本尚未恢复**。
   旧版本绝不能仅凭路径相同自动复用。需要 Media-owned 的 media.savedCandidates 能力。
