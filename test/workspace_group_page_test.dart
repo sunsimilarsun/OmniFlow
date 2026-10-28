@@ -10,6 +10,8 @@ void main() {
   const channel = MethodChannel('test/group-io');
   const id = '123e4567-e89b-12d3-a456-426614174000';
   final commit = 'a' * 64;
+  final updatedCommit = 'b' * 64;
+  var updateActive = false;
   final archive = Uint8List.fromList([1, 2, 3]);
   final hash = backupSha256(archive);
   final calls = <String>[];
@@ -17,9 +19,13 @@ void main() {
   var activated = false;
   Map<String, Object?> receipt() => {
     'protocolFormat': 'omniflow.workspace-group-executor.v1',
-    'scope': 'single-note-gen1-candidate-copy',
+    'scope': updateActive
+        ? 'single-note-versioned-update-candidate'
+        : 'single-note-gen1-candidate-copy',
+    'generation': updateActive ? 2 : 1,
     'nativeId': id,
-    'candidateCommitSha256': commit,
+    'candidateCommitSha256': updateActive ? updatedCommit : commit,
+    'parentCommitSha256': updateActive ? commit : null,
     'memberCount': 2,
     'domainPairDecoded': true,
     'authorityActivated': activated,
@@ -44,10 +50,12 @@ void main() {
     calls.clear();
     badBackup = false;
     activated = false;
+    updateActive = false;
     SharedPreferences.setMockInitialValues({});
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call.method);
+          if (call.method == 'groupPrepareNoteUpdateFromNote') updateActive = true;
           return receipt();
         });
   });
@@ -136,4 +144,26 @@ void main() {
       throwsFormatException,
     );
   });
+  testWidgets('committed gen1 copy can produce and reopen generation 2', (tester) async {
+    await open(tester);
+    await publish(tester);
+    await tap(tester, '1. 读取当前笔记');
+    expect(calls.last, 'groupPrepareNoteUpdateFromNote');
+    await tap(tester, '2. 发布更新候选');
+    await tap(tester, '确认');
+    expect(calls.sublist(calls.length - 2),
+        ['groupWriteNoteCandidate', 'groupReadNoteCandidate']);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    calls.clear();
+    await open(tester);
+    expect(calls, ['groupReadNoteCandidate']);
+  });
+  test('generation 2 receipt must have a matching scope and generation', () async {
+    updateActive = true;
+    final result = await const WorkspaceGroupClient(channel: channel)
+        .call('groupReadNoteCandidate', {}, id, commit: updatedCommit);
+    expect(result['generation'], 2);
+  });
+
 }

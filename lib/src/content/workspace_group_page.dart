@@ -20,8 +20,15 @@ class WorkspaceGroupClient {
     final raw = await channel.invokeMethod<Object?>(method, args);
     if (raw is! Map) throw const FormatException('Missing group receipt');
     final result = Map<String, Object?>.from(raw);
+    final generation = result['generation'];
+    final scope = result['scope'];
+    final scopeMatches =
+        (scope == 'single-note-gen1-candidate-copy' && generation == 1) ||
+        (scope == 'single-note-versioned-update-candidate' &&
+            generation is int &&
+            generation >= 2);
     if (result['protocolFormat'] != 'omniflow.workspace-group-executor.v1' ||
-        result['scope'] != 'single-note-gen1-candidate-copy' ||
+        !scopeMatches ||
         result['nativeId'] != nativeId ||
         result['memberCount'] != 2 ||
         result['domainPairDecoded'] != true ||
@@ -62,7 +69,7 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
   static const _locatorKey = 'omniflow_group_copy_locators_v1';
   Map<String, Object?>? _prepared, _backup;
   String? _commit, _session, _notice, _error;
-  bool _busy = true, _published = false, _restored = false;
+  bool _busy = true, _published = false, _restored = false, _preparedIsUpdate = false;
   @override
   void initState() {
     super.initState();
@@ -87,6 +94,14 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
               '摘录需要连同来源关系恢复，暂不支持此操作。',
             PlatformException(code: 'GROUP_CANDIDATE_MISSING') =>
               '未找到完整候选副本；可以重新读取原笔记后核对。',
+            PlatformException(code: 'GROUP_NO_SOURCE_CHANGE') =>
+              '源笔记与最新候选内容一致，无需新建版本。',
+            PlatformException(code: 'GROUP_PARENT_NOT_LATEST') =>
+              '已有更新版本，请核对完整候选历史后再创建下一版。',
+            PlatformException(code: 'GROUP_HISTORY_INCOMPLETE') =>
+              '发现未完成的其他候选写入，需先处理，不会覆盖文件。',
+            PlatformException(code: 'GROUP_SOURCE_CHANGED') =>
+              '确认前源笔记已变化，未写入；请重新读取并确认。',
             PlatformException(code: 'PERMISSION_REVOKED') =>
               '目录授权已失效，请返回文件工作区重新授权。',
             _ =>
@@ -169,34 +184,44 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
       true;
 
   Future<void> _prepare() => _run(() async {
-    final prepared = await widget.client.call('groupPrepareFromNote', {
-      'nativeId': widget.nativeId,
-    }, widget.nativeId);
+    final update = _published && _commit != null;
+    final prepared = await widget.client.call(
+      update ? 'groupPrepareNoteUpdateFromNote' : 'groupPrepareFromNote',
+      {
+        'nativeId': widget.nativeId,
+        if (update) 'parentCommitSha256': _commit,
+      },
+      widget.nativeId,
+    );
     if (prepared['manifestJson'] is! String ||
         prepared['markdown'] is! Uint8List ||
         prepared['legacyMetadata'] is! Uint8List ||
-        prepared['preparedFrom'] != 'room_transaction_snapshot') {
+        prepared['preparedFrom'] != 'room_transaction_snapshot' ||
+        (update && prepared['parentCommitSha256'] != _commit)) {
       throw const FormatException('Incomplete source bundle');
     }
+    // Keep the previously verified locator until the new candidate is published.
+    // A prepared (or interrupted) update is not an active file version.
     _prepared = prepared;
-    _commit = prepared['candidateCommitSha256'] as String;
+    _preparedIsUpdate = update;
     _session = null;
     _backup = null;
-    _published = false;
     _restored = false;
-    await _saveLocator();
-    _notice = '已读取笔记正文和元数据，尚未写入文件。请确认后创建候选副本。';
+    _notice = update
+        ? '已读取当前源笔记，准备了下一代候选；尚未写入。请确认后发布新副本。'
+        : '已读取笔记正文和元数据，尚未写入文件。请确认后创建候选副本。';
   });
   Future<void> _publish() async {
     if (!await _confirm(
       '创建笔记候选副本？',
-      '在已授权目录写入正文、元数据和校验清单。复制的是刚才读取的版本；后续编辑不会自动同步。二进制附件不在此备份内。',
+      '在已授权目录追加正文、元数据和校验清单，保留已有版本。若源数据或候选链已变化，将拒绝不安全的更新；不自动同步外部编辑。二进制附件不在此备份内。',
     ))
       return;
     if (!mounted) return;
     await _run(() async {
       final source = _prepared!;
-      await widget.client.call(
+      final candidateCommit = source['candidateCommitSha256'] as String;
+      final published = await widget.client.call(
         'groupWriteNoteCandidate',
         {
           'manifestJson': source['manifestJson'],
@@ -205,9 +230,15 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
           'confirmed': true,
         },
         widget.nativeId,
-        commit: _commit,
+        commit: candidateCommit,
       );
+      _commit = candidateCommit;
       await _readCandidate();
+      await _saveLocator();
+      _prepared = null;
+      if (_preparedIsUpdate && published['sourceObservationStable'] != true) {
+        _notice = '文件候选已核验，但未证明原数据库在写入期间始终不变。请检查最新内容。';
+      }
     });
   }
 
@@ -302,7 +333,7 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
         Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 12),
         const Text(
-          '试点范围：一条无实体关系的普通笔记，包含正文及原 ID、标签、来源、归档和时间字段。暂不复制二进制附件，不同步后续编辑。内容库仍使用原数据库。',
+          '试点范围：一条无实体关系的普通笔记，支持手动读取当前数据库版本并追加候选历史。不会覆盖稳定 Markdown，也不自动同步外部编辑；暂不包含二进制附件，内容库仍使用原数据库。',
         ),
         const SizedBox(height: 16),
         if (_busy) const LinearProgressIndicator(),
@@ -322,7 +353,7 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
         ),
         OutlinedButton(
           onPressed: _busy || _prepared == null ? null : _publish,
-          child: const Text('2. 创建候选副本'),
+          child: Text(_preparedIsUpdate ? '2. 发布更新候选' : '2. 创建候选副本'),
         ),
         OutlinedButton(
           onPressed: _busy || !_published ? null : _export,
