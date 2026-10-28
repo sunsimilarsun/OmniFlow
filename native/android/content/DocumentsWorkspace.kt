@@ -1716,6 +1716,20 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             throw DocumentsFailure("EPOCH_LIMIT")
         if (head.sha256 != expectedHeadSha256)
             throw DocumentsFailure("STALE_HEAD")
+        if (state.activeEpoch > 1 &&
+            head.entry.generation ==
+                (state.activeEpoch - 1L) * WorkspaceHistoryEpoch.SEGMENT_SIZE &&
+            workspaceMarkerRecords(tree, state.activeDirectory).isEmpty()) {
+            // A fully valid anchor to an empty epoch was already written.
+            // Repeating the identical user-confirmed rollover is read-only.
+            return@synchronized WorkspaceFileLedger.receipt(target, "staged",
+                head.entry.contentSha256, head) + mapOf(
+                    "state" to "epoch_archived", "unchanged" to true,
+                    "sealedEpoch" to (state.activeEpoch - 1),
+                    "activeEpoch" to state.activeEpoch,
+                    "immutableOriginalsRetained" to true,
+                    "authorityActivated" to false)
+        }
         if (head.entry.generation !=
             state.activeEpoch.toLong() * WorkspaceHistoryEpoch.SEGMENT_SIZE)
             throw DocumentsFailure("EPOCH_NOT_FULL")
