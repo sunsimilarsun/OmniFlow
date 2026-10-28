@@ -40,10 +40,14 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val migration = prefs.all.keys.count { it.startsWith("migration:") }
         val migrationPending = prefs.all.keys.count { it.startsWith("migration_pending:") }
         val commitPending = prefs.all.keys.count { it.startsWith("candidate_commit_pending:") }
+        val orphanPreservePending = prefs.all.keys.count {
+            it.startsWith("note_orphan_preserve_pending:")
+        }
         if (prefs.getString("treeUri", null) == null) {
             return mapOf("state" to "unconfigured", "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
                 "migrationPending" to migrationPending,
-                "candidateCommitPending" to commitPending)
+                "candidateCommitPending" to commitPending,
+                "noteOrphanPreservePending" to orphanPreservePending)
         }
         return try {
             val scope = access(false)
@@ -54,17 +58,20 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 "location" to (scope.root.name + "/Notes"),
                 "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
                 "migrationPending" to migrationPending,
-                "candidateCommitPending" to commitPending)
+                "candidateCommitPending" to commitPending,
+                "noteOrphanPreservePending" to orphanPreservePending)
         } catch (e: DocumentsFailure) {
             mapOf("state" to e.code.lowercase(Locale.ROOT),
                 "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
                 "migrationPending" to migrationPending,
-                "candidateCommitPending" to commitPending)
+                "candidateCommitPending" to commitPending,
+                "noteOrphanPreservePending" to orphanPreservePending)
         } catch (_: Exception) {
             mapOf("state" to "provider_unavailable",
                 "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
                 "migrationPending" to migrationPending,
-                "candidateCommitPending" to commitPending)
+                "candidateCommitPending" to commitPending,
+                "noteOrphanPreservePending" to orphanPreservePending)
         }
     }
 
