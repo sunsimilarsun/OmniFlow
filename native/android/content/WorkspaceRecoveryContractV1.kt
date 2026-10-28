@@ -33,13 +33,19 @@ internal object WorkspaceRecoveryContractV1 {
     }
 
     private val digest = Regex("[a-f0-9]{64}")
-    private val stage = Regex("data-r[1-9][0-9]*-[a-f0-9]{64}\\.blob")
-    private val head = Regex("head-g[1-9][0-9]*-[a-f0-9]{20}\\.json")
+    // Corrupt/partial provider-created data/head filenames are precisely the
+    // evidence the user must be able to preserve. Constrain only to safe
+    // relative leaf names here; actual content and inventory SHA are checked.
+    private val stage = Regex("data-[A-Za-z0-9._-]{1,110}")
+    private val head = Regex("head-[A-Za-z0-9._-]{1,110}")
+    private fun safeLeaf(value: String?) =
+        value != null && !value.contains("..") && '/' !in value &&
+            '\\\\' !in value && !value.startsWith('.')
 
     fun allowedSource(kind: SourceKind, fileName: String?): Boolean = when (kind) {
         SourceKind.STABLE_FILE -> fileName == null
-        SourceKind.STAGE_BLOB -> fileName != null && stage.matches(fileName)
-        SourceKind.HEAD_MARKER -> fileName != null && head.matches(fileName)
+        SourceKind.STAGE_BLOB -> safeLeaf(fileName) && stage.matches(fileName!!)
+        SourceKind.HEAD_MARKER -> safeLeaf(fileName) && head.matches(fileName!!)
     }
     fun validExpectedSha(value: String) = digest.matches(value)
 
