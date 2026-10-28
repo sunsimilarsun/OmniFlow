@@ -934,7 +934,14 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                     scope, id, damaged.expected, damaged.file.id
                 ) ?: throw DocumentsFailure("SNAPSHOT_REPLICA_UNAVAILABLE")
                 bytes = replica.bytes
-                excluded = replica.ids + damaged.file.id
+                val stableSiblings = children(scope.tree, scope.notes.id).filter {
+                    it.name.equals(OpenFileRevisionPolicy.noteFilename(id, "markdown"),
+                        ignoreCase = true)
+                }
+                if (stableSiblings.size > 1)
+                    throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_AMBIGUOUS")
+                excluded = replica.ids + damaged.file.id +
+                    setOfNotNull(stableSiblings.singleOrNull()?.id)
             } else {
                 val record = projection(id) ?: throw DocumentsFailure("NOT_EXPORTED")
                 if (record.optString("tree") != scope.tree.toString() ||
@@ -961,7 +968,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             val sourceUnchanged = if (sourceKind == "replica") {
                 val reread = verifiedExternalSnapshotReplica(
                     scope, id, damaged.expected, damaged.file.id)
-                reread != null && reread.ids == (excluded - damaged.file.id) &&
+                reread != null && reread.ids.all { it in excluded } &&
                     reread.bytes.contentEquals(bytes)
             } else {
                 val stableId = (excluded - damaged.file.id).single()
