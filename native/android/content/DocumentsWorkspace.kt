@@ -1668,6 +1668,111 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     }
 
     /**
+     * Explicit, non-destructive 256-head epoch rollover.
+     * Every original stage and head stays in its old folder; seals/anchors
+     * are new, create-only SAF documents. A failed half-rollover is retryable
+     * after inspection, but is NEVER interpreted as successful cutover.
+     */
+    @Synchronized fun workspaceArchiveHistory(
+        target: WorkspaceFileLedger.Target,
+        expectedHeadSha256: String, confirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        try { target.validate() } catch (_: Exception) {
+            throw DocumentsFailure("INVALID_TARGET")
+        }
+        if (!Regex("[a-f0-9]{64}").matches(expectedHeadSha256))
+            throw DocumentsFailure("INVALID_PARENT")
+        val (tree, root) = workspaceRoot(true)
+        val rootDirectory = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("HISTORY_MISSING")
+        val state = workspaceEpochView(tree, rootDirectory, target)
+        val head = state.head ?: throw DocumentsFailure("HISTORY_MISSING")
+        if (state.activeEpoch >= WorkspaceHistoryEpoch.MAX_EPOCHS)
+            throw DocumentsFailure("EPOCH_LIMIT")
+        if (head.sha256 != expectedHeadSha256)
+            throw DocumentsFailure("STALE_HEAD")
+        if (head.entry.generation !=
+            state.activeEpoch.toLong() * WorkspaceHistoryEpoch.SEGMENT_SIZE)
+            throw DocumentsFailure("EPOCH_NOT_FULL")
+        if (prefs.contains(workspacePendingKey(target)) ||
+            prefs.contains(workspacePublishKey(target)))
+            throw DocumentsFailure("PENDING_RECOVERY")
+        val parent = workspaceStableParent(tree, root, target, false)
+            ?: throw DocumentsFailure("STABLE_MISSING")
+        val stable = child(tree, parent.id,
+            target.logicalPath.substringAfterLast("/"))
+            ?: throw DocumentsFailure("STABLE_MISSING")
+        if (sha(read(tree, stable.id, WorkspaceFileLedger.MAX_BYTES)) !=
+            head.entry.contentSha256) throw DocumentsFailure("STABLE_CHANGED_CONFLICT")
+
+        val old = state.activeDirectory
+        val records = workspaceMarkerRecords(tree, old)
+        val all = children(tree, old.id)
+        val stages = all.filter { WorkspaceFileLedger.isStageFile(it.name) }
+        val names = stages.map { it.name }
+        val seal = try {
+            WorkspaceHistoryEpoch.makeSeal(
+                target, state.activeEpoch, records, names, state.previousSealSha256)
+        } catch (_: Exception) { throw DocumentsFailure("EPOCH_ORPHAN_OR_CONFLICT") }
+        // Validate EVERY historical body BEFORE sealing. The filename hash
+        // alone is not evidence that an external editor left bytes unchanged.
+        for (item in stages) {
+            val expected = Regex("data-r[1-9][0-9]*-([a-f0-9]{64})\\.blob")
+                .matchEntire(item.name)?.groupValues?.get(1)
+                ?: throw DocumentsFailure("STAGE_NAME_CONFLICT")
+            if (sha(read(tree, item.id, WorkspaceFileLedger.MAX_BYTES)) != expected)
+                throw DocumentsFailure("ARCHIVE_STAGE_CHANGED")
+        }
+        val sealBytes = WorkspaceHistoryEpoch.encode(seal).toByteArray(Charsets.UTF_8)
+        fun createImmutable(parentNode: Node, name: String, bytes: ByteArray) {
+            val oldFile = child(tree, parentNode.id, name)
+            val candidate = oldFile ?: createFile(tree, parentNode, name)
+            if (oldFile == null) {
+                if (read(tree, candidate.id, 4096).isNotEmpty())
+                    throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
+                try {
+                    resolver.openOutputStream(documentUri(tree, candidate.id), "wt")
+                        ?.use { it.write(bytes); it.flush() }
+                        ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+                } catch (_: SecurityException) {
+                    throw DocumentsFailure("PERMISSION_REVOKED")
+                } catch (_: Exception) {
+                    throw DocumentsFailure("WRITE_UNCERTAIN")
+                }
+            }
+            if (!read(tree, candidate.id, 4096).contentEquals(bytes))
+                throw DocumentsFailure("ARCHIVE_RECORD_CONFLICT")
+        }
+
+        createImmutable(old, WorkspaceHistoryEpoch.SEAL_NAME, sealBytes)
+        val epochs = folder(tree, rootDirectory, WorkspaceHistoryEpoch.EPOCHS_FOLDER, true)
+        val next = folder(tree, epochs,
+            WorkspaceHistoryEpoch.folderName(state.activeEpoch + 1), true)
+        val anchorRecord = WorkspaceHistoryEpoch.encode(
+            WorkspaceHistoryEpoch.anchor(target, seal)).toByteArray(Charsets.UTF_8)
+        createImmutable(next, WorkspaceHistoryEpoch.ANCHOR_NAME, anchorRecord)
+        val rechecked = workspaceEpochView(tree, rootDirectory, target)
+        if (rechecked.activeEpoch != state.activeEpoch + 1 ||
+            rechecked.head?.sha256 != head.sha256)
+            throw DocumentsFailure("EPOCH_ROLLOVER_CONFLICT")
+        if (sha(read(tree, stable.id, WorkspaceFileLedger.MAX_BYTES)) !=
+            head.entry.contentSha256)
+            throw DocumentsFailure("STABLE_CHANGED_DURING_ARCHIVE")
+        if (!prefs.edit().putBoolean(workspaceSeenKey(target), true).commit())
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        return@synchronized WorkspaceFileLedger.receipt(target, "staged",
+            head.entry.contentSha256, head) + mapOf(
+                "state" to "epoch_archived", "sealedEpoch" to state.activeEpoch,
+                "activeEpoch" to rechecked.activeEpoch,
+                "immutableOriginalsRetained" to true,
+                "sealedHeadSha256" to head.sha256,
+                "archiveSealSha256" to WorkspaceHistoryEpoch.sealHash(seal),
+                "providerCasGuaranteed" to false,
+                "authorityActivated" to false)
+    }
+
+    /**
      * Recovery status always comes from SAF artifacts, NOT the private pending
      * map. Never select highest mtime or silently skip malformed head files.
      */
