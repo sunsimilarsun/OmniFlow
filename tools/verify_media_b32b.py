@@ -17,7 +17,7 @@ owner = (source / "PlaybackSessionOwner.kt").read_text(encoding="utf-8")
 for required in ("MediaProbePolicy.couldContainMedia", "observePotentialRequest(",
                  "confirmDeepProbe(", "runDeepProbe(", "MediaProbeVerifier()",
                  "Executors.newFixedThreadPool(2)", "onActivityResult",
-                 "MediaPlayerActivity.RESULT_TRY_OTHER"):
+                 "resultCode == Activity.RESULT_FIRST_USER"):
     assert required in browser, required
 for required in ("MAX_PROBES_PER_SCAN = 12", "MAX_PENDING_REQUESTS = 80",
                  "MAX_RESPONSE_BYTES = 2048", "isPublicAddress",
@@ -36,7 +36,7 @@ for required in ("proxy(Proxy.NO_PROXY)", ".dns(object : Dns",
 # Android AlertDialog setMessage() suppresses setItems(), hiding every media
 # resource even when the title reports nonzero candidates.
 start = browser.index("private fun showMediaList(")
-end = browser.index("private fun confirmDeepProbe(", start)
+end = browser.index("private fun confirmExternalMediaPlayer(", start)
 media_list = browser[start:end]
 assert ".setCustomTitle(mediaHeader)" in media_list
 assert ".setItems(labels)" in media_list
