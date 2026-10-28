@@ -529,12 +529,10 @@ class RouterEntryActivity : Activity() {
             result.appsDiscovered == 0 ->
                 localResultMessage("系统未返回可枚举应用；可能是设备范围限制或没有可启动应用。")
         }
-        when (result.contentIndexStatus) {
-            "building" -> localResultMessage("内容库全文索引正在构建，当前结果可能不完整。")
-            "degraded" -> localResultMessage("部分内容索引失败；结果可能不完整。")
-            "unavailable" -> localResultMessage("内容库暂不可检索，未将错误视作没有内容。")
-            "disabled" -> if (!searchUi.scopes.content && !searchUi.scopes.memos)
-                localResultMessage("内容库与备忘录搜索已关闭。")
+        // Old B05/Room search has been retired. Do not claim a successful
+        // empty lookup or resurrect a legacy source using saved scope flags.
+        if (searchUi.scopes.content || searchUi.scopes.memos) {
+            localResultMessage("文件笔记请在“备忘录”页面搜索；旧内容库不再检索。")
         }
         if (searchUi.scopes.todos && result.todoStatus == "unavailable") {
             localResultMessage("待办数据库暂不可查询，请检查存储或稍后重试。")
