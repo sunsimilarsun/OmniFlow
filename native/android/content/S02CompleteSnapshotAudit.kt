@@ -55,7 +55,7 @@ internal object S02CompleteSnapshotAudit {
                     }
                     for (attachment in record.content.attachments) {
                         val previous = attachmentsByPath.putIfAbsent(
-                            attachment.logicalPath, attachment)
+                            attachment.logicalPath.lowercase(java.util.Locale.ROOT), attachment)
                         if (previous != null && previous != attachment)
                             errors += "S02_ATTACHMENT_PATH_CONFLICT"
                     }
