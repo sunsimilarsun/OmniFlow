@@ -280,7 +280,7 @@ void main() {
     final result = await BackupVolumeInspector.inspect(
       indexBytes: plan.index.toCanonicalUtf8(),
       volumeBytesByLogicalPath: _volumeData(plan.index, validZip),
-      trustedSourceSnapshotReceiptSha256: 'b' * 64,
+      trustedSourceSnapshotReceiptSha256: List.filled(64, 'b').join(),
     );
     expect(result.state, BackupVolumeInspectionState.rejected);
     expect(result.code, 'S03_SNAPSHOT_RECEIPT_MISMATCH');
