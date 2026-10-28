@@ -1840,22 +1840,29 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      */
     @Synchronized override fun workspaceListSnapshot(
         target: WorkspaceFileLedger.Target
-    ): Map<String, Any?> {
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
         try { target.validate() }
         catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
         val (tree, root) = workspaceRoot(false)
-        val directory = workspaceLedgerFolder(tree, root, target, false)
-        val files = if (directory == null) emptyList() else children(tree, directory.id)
+        val base = workspaceLedgerFolder(tree, root, target, false)
+        val cursor = if (base != null) archiveCursor(tree, root, target, false) else null
+        val directory = cursor?.active
+        val files = directory?.let { children(tree, it.id) } ?: emptyList()
         val stageNames = files.filter { WorkspaceFileLedger.isStageFile(it.name) }
             .map { it.name }.sorted()
         val markerNames = files.filter { WorkspaceFileLedger.isPossibleMarker(it.name) }
             .map { it.name }.sorted()
         val pending = prefs.contains(workspacePendingKey(target)) ||
-            prefs.contains(workspacePublishKey(target))
-        var head: WorkspaceFileLedger.Head? = null
+            prefs.contains(workspacePublishKey(target)) ||
+            prefs.contains(archiveKey(target))
+        var activeHead: WorkspaceFileLedger.Head? = null
         var code: String? = null
-        try { head = workspaceHead(tree, directory, target) }
+        try { activeHead = workspaceHead(tree, directory, target) }
         catch (e: DocumentsFailure) { code = e.code }
+        val archivedHead = cursor?.sealed?.lastHead
+        val head = activeHead ?: archivedHead
+        val headSegment = if (activeHead != null) cursor?.segment
+            else cursor?.sealed?.seal?.segment
         if (code == null && stageNames.size > WorkspaceFileLedger.MAX_VERSIONS)
             code = "HISTORY_LIMIT"
         if (code == null && stageNames.any {
@@ -1867,21 +1874,26 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 head.entry.formatVersion != target.formatVersion)) {
             code = "SOURCE_IDENTITY_CONFLICT"
         }
-        var stableHash: String? = null
         val parent = workspaceStableParent(tree, root, target, false)
         val stable = parent?.let {
             child(tree, it.id, target.logicalPath.substringAfterLast("/"))
         }
-        if (stable != null) stableHash = sha(read(tree, stable.id,
-            WorkspaceFileLedger.MAX_BYTES))
+        val stableHash = stable?.let { sha(read(tree, it.id, WorkspaceFileLedger.MAX_BYTES)) }
         if (code == null && head != null) {
             if (stableHash == null) code = "STABLE_MISSING"
             else if (head.entry.contentSha256 != stableHash)
                 code = "STABLE_CHANGED_CONFLICT"
             else {
                 try {
-                    val dir = directory ?: throw DocumentsFailure("STAGE_MISSING")
-                    workspaceStageBytes(tree, dir, target, head.entry.contentSha256)
+                    val ledger = base ?: throw DocumentsFailure("STAGE_MISSING")
+                    val segment = headSegment ?: throw DocumentsFailure("ARCHIVE_CHAIN_CONFLICT")
+                    val dir = archiveSegment(tree, ledger, segment, false)
+                        ?: throw DocumentsFailure("STAGE_MISSING")
+                    val headTarget = target.copy(
+                        sourceRevision = head.entry.sourceRevision,
+                        sourceHash = head.entry.sourceHash,
+                        formatVersion = head.entry.formatVersion)
+                    workspaceStageBytes(tree, dir, headTarget, head.entry.contentSha256)
                 } catch (e: DocumentsFailure) { code = e.code }
             }
         } else if (code == null && stable != null) {
@@ -1894,15 +1906,27 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             stageNames.isNotEmpty() -> "staged"
             else -> "legacy_authority"
         }
-        return WorkspaceFileLedger.receipt(target, state,
+        return@synchronized WorkspaceFileLedger.receipt(target, state,
             stableHash ?: head?.entry?.contentSha256, head, code) +
             mapOf("stableFilePresent" to (stable != null),
                 "stableObservedSha256" to stableHash,
                 "pendingRecovery" to pending,
-                "stageCount" to stageNames.size, "headCount" to markerNames.size,
+                "stageCount" to (stageNames.size +
+                    (cursor?.sealed?.seal?.segment ?: 0L) *
+                        WorkspaceFileLedger.MAX_VERSIONS),
+                "headCount" to (markerNames.size +
+                    (cursor?.sealed?.seal?.segment ?: 0L) *
+                        WorkspaceFileLedger.MAX_VERSIONS),
                 "stageNames" to stageNames.take(32),
                 "headNames" to markerNames.take(32),
                 "truncated" to (stageNames.size > 32 || markerNames.size > 32),
+                "archiveSegment" to (cursor?.segment ?: 1L),
+                "headSegment" to headSegment,
+                "sealedSegments" to (cursor?.sealed?.seal?.segment ?: 0L),
+                "globalGeneration" to (if (head == null || headSegment == null) null
+                    else (headSegment - 1) *
+                        WorkspaceFileLedger.MAX_VERSIONS + head.entry.generation),
+                "lastSealSha256" to cursor?.sealed?.sha256,
                 "headCurrentSourceRevision" to head?.entry?.sourceRevision,
                 "fileObservationMatchesHead" to (head != null &&
                     stableHash == head.entry.contentSha256 && code == null))
@@ -1944,7 +1968,11 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             ?: throw DocumentsFailure("STABLE_MISSING")
         val bytes = read(tree, stable.id, WorkspaceFileLedger.MAX_BYTES)
         if (sha(bytes) != hash) throw DocumentsFailure("STABLE_CHANGED_DURING_READ")
-        val dir = workspaceLedgerFolder(tree, root, target, false)
+        val base = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("STAGE_MISSING")
+        val segment = (report["headSegment"] as? Number)?.toLong()
+            ?: throw DocumentsFailure("ARCHIVE_CHAIN_CONFLICT")
+        val dir = archiveSegment(tree, base, segment, false)
             ?: throw DocumentsFailure("STAGE_MISSING")
         if (!workspaceStageBytes(tree, dir, target, hash).contentEquals(bytes))
             throw DocumentsFailure("STAGE_CHANGED")
