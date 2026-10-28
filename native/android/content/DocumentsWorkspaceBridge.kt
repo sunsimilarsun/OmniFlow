@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
             return
         }
@@ -48,6 +48,23 @@ internal class DocumentsWorkspaceBridge(
                 val outcome = try {
                     val workspace = DocumentsWorkspace(context)
                     val output = when (call.method) {
+                        "workspaceGrantStatus" -> workspace.workspaceGrantStatus()
+                        "workspaceListSnapshot" -> workspace.workspaceListSnapshot(
+                            workspaceTarget(args))
+                        "workspaceReconcile" -> workspace.workspaceReconcile(
+                            workspaceTarget(args))
+                        "workspaceReadVerified" -> workspace.workspaceReadVerified(
+                            workspaceTarget(args))
+                        "workspaceStageImmutable" -> workspace.workspaceStageImmutable(
+                            workspaceTarget(args),
+                            args["content"] as? ByteArray
+                                ?: throw DocumentsFailure("INVALID_INPUT"))
+                        "workspaceCommitObservedHead" -> workspace.workspaceCommitObservedHead(
+                            workspaceTarget(args),
+                            args["contentSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedParentSha256"] as? String,
+                            args["confirmed"] == true)
                         "status" -> workspace.status()
                         "inspectStableExportRecovery" -> workspace.inspectStableExportRecovery(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
@@ -150,6 +167,22 @@ internal class DocumentsWorkspaceBridge(
             result.error("BRIDGE_DETACHED", "文件工作区已关闭", null)
         }
     }
+    /** Validate opaque domain identity before entering any SAF operation. */
+    private fun workspaceTarget(args: Map<*, *>): WorkspaceFileLedger.Target {
+        val target = WorkspaceFileLedger.Target(
+            args["module"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+            args["nativeId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+            args["logicalPath"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+            (args["sourceRevision"] as? Number)?.toLong()
+                ?: throw DocumentsFailure("INVALID_INPUT"),
+            args["sourceHash"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+            args["formatVersion"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
+        )
+        try { return target.validate() }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        catch (_: ContentRejected) { throw DocumentsFailure("INVALID_TARGET") }
+    }
+
     fun close() {
         closed = true
         channel.setMethodCallHandler(null)
