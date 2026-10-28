@@ -7,25 +7,53 @@ import android.os.Looper
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
-/** Explicit Flutter workspace only; independent of Router/Home first frame. */
+/**
+ * Sole channel for NEW file-primary Notes and S00 SAF operations.
+ * Created by MainActivity only when an explicit Flutter workspace is opened.
+ * An ordinary settings / AI / Todo launch does not instantiate DocumentsWorkspace,
+ * launch an IO worker, inspect SAF, or open the retired B05 Room database.
+ */
 internal class DocumentsWorkspaceBridge(
     private val context: Context, messenger: BinaryMessenger
 ) {
     private val channel = MethodChannel(messenger, "dev.omniflow/documents.v1")
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor { command ->
-        Thread(command, "omniflow-documents-saf").apply { isDaemon = true }
-    }
+    private var worker: ExecutorService? = null
     @Volatile private var closed = false
 
+    private val available = setOf(
+        "chooseTree",
+        "workspacePrepareNextEpoch", "workspaceListArchive", "workspaceReadHistoricalVersion",
+        "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable",
+        "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot",
+        "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified",
+        "workspaceReconcile", "status", "inspectProviderCapabilities",
+        "createPrimaryNote", "readPrimaryNote", "listPrimaryNotes", "searchPrimaryNotes",
+        "updatePrimaryNote"
+    )
+
     init { channel.setMethodCallHandler(::handle) }
+
+    @Synchronized
+    private fun ioWorker(): ExecutorService {
+        if (closed) throw RejectedExecutionException("BRIDGE_DETACHED")
+        return worker ?: Executors.newSingleThreadExecutor { command ->
+            Thread(command, "omniflow-documents-saf").apply { isDaemon = true }
+        }.also { worker = it }
+    }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         if (closed) {
             result.error("BRIDGE_DETACHED", "文件工作区已关闭", null)
+            return
+        }
+        if (call.method !in available) {
+            // No migration/candidate/legacy restore method can enter the SAF worker.
+            result.error("FEATURE_REMOVED", "该历史文件业务接口已移除", null)
             return
         }
         if (call.method == "chooseTree") {
@@ -38,46 +66,12 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        // F0 new-data boundary: stale Flutter views cannot call old Room ->
-        // Markdown export, migration, candidate replay or legacy backups.
-        // Keep S00 workspace operations and fresh file-primary Notes methods.
-        if (LegacyDataBoundary.retiredDocumentMethod(call.method)) {
-            result.error("LEGACY_MIGRATION_RETIRED",
-                "旧业务迁移已下线；仅保留全新文件数据", null)
-            return
-        }
-        if (call.method !in setOf("groupPrepareFromNote", "groupPrepareNoteCandidate", "groupWriteNoteCandidate", "groupReadNoteCandidate", "groupInspectNoteCandidate", "groupExportNoteBackup", "groupRestoreNoteBackup", "groupReadRestoredNoteCandidate", "workspacePrepareNextEpoch", "workspaceListArchive", "workspaceReadHistoricalVersion", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "inspectNoteOrphan", "preserveNoteOrphan", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit", "createPrimaryNote", "readPrimaryNote", "listPrimaryNotes", "searchPrimaryNotes", "updatePrimaryNote", "listPortableNoteCatalog")) {
-            result.notImplemented()
-            return
-        }
         val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
         try {
-            worker.execute {
+            ioWorker().execute {
                 val outcome = try {
                     val workspace = DocumentsWorkspace(context)
                     val output = when (call.method) {
-                        "groupPrepareFromNote" -> workspace.groupPrepareFromNote(groupString(args, "nativeId"))
-                        "groupPrepareNoteCandidate" -> workspace.groupPrepareNoteCandidate(
-                            groupBytes(args, "markdown"), groupBytes(args, "legacyMetadata"))
-                        "groupWriteNoteCandidate" -> workspace.groupWriteNoteCandidate(
-                            groupString(args, "manifestJson"), groupBytes(args, "markdown"),
-                            groupBytes(args, "legacyMetadata"), args["confirmed"] == true)
-                        "groupReadNoteCandidate" -> workspace.groupReadNoteCandidate(
-                            groupString(args, "nativeId"), groupString(args, "commitSha256"))
-                        "groupInspectNoteCandidate" -> workspace.groupInspectNoteCandidate(
-                            groupString(args, "nativeId"), groupString(args, "commitSha256"))
-                        "groupExportNoteBackup" -> workspace.groupExportNoteBackup(
-                            groupString(args, "nativeId"), groupString(args, "commitSha256"), args["confirmed"] == true)
-                        "groupRestoreNoteBackup" -> workspace.groupRestoreNoteBackup(
-                            groupBytes(args, "archive"), groupString(args, "expectedArchiveSha256"),
-                            when (val session = args["restoreSessionId"]) {
-                                null -> null
-                                is String -> session
-                                else -> throw DocumentsFailure("INVALID_INPUT")
-                            }, args["confirmed"] == true)
-                        "groupReadRestoredNoteCandidate" -> workspace.groupReadRestoredNoteCandidate(
-                            groupString(args, "restoreSessionId"), groupString(args, "nativeId"),
-                            groupString(args, "commitSha256"))
                         "workspacePrepareNextEpoch" -> workspace.workspacePrepareNextEpoch(
                             workspaceTarget(args),
                             args["expectedHeadSha256"] as? String
@@ -133,68 +127,8 @@ internal class DocumentsWorkspaceBridge(
                             args["expectedParentSha256"] as? String,
                             args["confirmed"] == true)
                         "status" -> workspace.status()
-                        "inspectStableExportRecovery" -> workspace.inspectStableExportRecovery(
-                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
-                        )
-                        "inspectExternalNoteSnapshots" -> workspace.inspectExternalNoteSnapshots(
-                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
-                        )
-                        "captureExternalNoteSnapshot" -> workspace.captureExternalNoteSnapshot(
-                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["expectedObservedSha256"] as? String
-                                ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["confirmed"] == true
-                        )
                         "inspectProviderCapabilities" -> workspace.inspectProviderCapabilities(
                             args["itemId"] as? String
-                        )
-                        "publishNote" -> workspace.publishNote(
-                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
-                            (args["revision"] as? Number)?.toLong()
-                                ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["format"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["body"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
-                        )
-                        "inspectNoteMigration" -> workspace.inspectNoteMigration(
-                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
-                            (args["currentRevision"] as? Number)?.toLong(),
-                            args["currentBodyHash"] as? String
-                        )
-                        "scanNoteMigrationCandidates" -> workspace.scanNoteMigrationCandidates(
-                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
-                        )
-                        "inspectNoteOrphan" -> workspace.inspectNoteOrphan(
-                            args["itemId"] as? String
-                                ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["candidateName"] as? String
-                                ?: throw DocumentsFailure("INVALID_INPUT"))
-                        "preserveNoteOrphan" -> workspace.preserveNoteOrphan(
-                            args["itemId"] as? String
-                                ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["candidateName"] as? String
-                                ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["expectedObservedSha256"] as? String
-                                ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["confirmed"] == true)
-                        "previewPortableNote" -> workspace.previewPortableNote(
-                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
-                        )
-                        "attestNoteCandidate" -> workspace.attestNoteCandidate(
-                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
-                            (args["currentRevision"] as? Number)?.toLong()
-                                ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["currentBodyHash"] as? String
-                                ?: throw DocumentsFailure("INVALID_INPUT")
-                        )
-                        "commitNoteCandidate" -> workspace.commitNoteCandidate(
-                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
-                            (args["currentRevision"] as? Number)?.toLong()
-                                ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["currentBodyHash"] as? String
-                                ?: throw DocumentsFailure("INVALID_INPUT")
-                        )
-                        "inspectCandidateCommit" -> workspace.inspectCandidateCommit(
-                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
                         )
                         "createPrimaryNote" -> workspace.createPrimaryNote(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
@@ -253,47 +187,7 @@ internal class DocumentsWorkspaceBridge(
                                 else -> throw DocumentsFailure("INVALID_INPUT")
                             }
                         )
-                        "listPortableNoteCatalog" -> workspace.listPortableNoteCatalog(
-                            when (val cursor = args["cursor"]) {
-                                null -> null
-                                is String -> cursor
-                                else -> throw DocumentsFailure("INVALID_INPUT")
-                            },
-                            when (val limit = args["limit"]) {
-                                null -> 10
-                                is Int -> limit
-                                else -> throw DocumentsFailure("INVALID_INPUT")
-                            }
-                        )
-                        "recoverStagedNoteMigration" -> workspace.recoverStagedNoteMigration(
-                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
-                            (args["currentRevision"] as? Number)?.toLong()
-                                ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["currentBodyHash"] as? String
-                                ?: throw DocumentsFailure("INVALID_INPUT")
-                        )
-                        "stageNoteMigration" -> workspace.stageNoteMigration(
-                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
-                            (args["revision"] as? Number)?.toLong()
-                                ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["title"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["body"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["expectedBodyHash"] as? String,
-                            (args["metadata"] as? Map<*, *>)?.let { input ->
-                                input.entries.associate { (key, value) ->
-                                    val name = key as? String
-                                        ?: throw DocumentsFailure("INVALID_METADATA")
-                                    name to value
-                                }
-                            }
-                        )
-                        "publishCopy" -> workspace.publishCopy(
-                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["format"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
-                            args["body"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
-                        )
-                        else -> workspace.inspectNote(
-                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"))
+                        else -> throw DocumentsFailure("FEATURE_REMOVED")
                     }
                     Pair(
                         if (call.method.startsWith("workspace"))
@@ -326,11 +220,9 @@ internal class DocumentsWorkspaceBridge(
             result.error("BRIDGE_DETACHED", "文件工作区已关闭", null)
         }
     }
-    /** Validate opaque domain identity before entering any SAF operation. */
+
     private fun groupString(args: Map<*, *>, key: String): String =
         args[key] as? String ?: throw DocumentsFailure("INVALID_INPUT")
-    private fun groupBytes(args: Map<*, *>, key: String): ByteArray =
-        args[key] as? ByteArray ?: throw DocumentsFailure("INVALID_INPUT")
 
     private fun workspaceTarget(args: Map<*, *>): WorkspaceFileLedger.Target {
         val target = WorkspaceFileLedger.Target(
@@ -346,9 +238,11 @@ internal class DocumentsWorkspaceBridge(
         catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
     }
 
+    @Synchronized
     fun close() {
         closed = true
         channel.setMethodCallHandler(null)
-        worker.shutdown()
+        worker?.shutdown()
+        worker = null
     }
 }
