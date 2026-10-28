@@ -2258,7 +2258,10 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (!workspaceHeadStageBytes(tree, dir, head).contentEquals(bytes))
             throw DocumentsFailure("STAGE_CHANGED")
         return report + mapOf("content" to bytes, "state" to "observed_bytes",
-            "authorityState" to "staged")
+            "authorityState" to "staged", "readBackVerified" to true,
+            // Reopening one descriptor is not process-restart proof.
+            "independentlyReopened" to false, "writerFrozen" to false,
+            "authorityActivated" to false)
     }
 
     private fun projection(id: String): JSONObject? {
