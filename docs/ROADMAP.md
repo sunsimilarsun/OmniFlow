@@ -1,6 +1,6 @@
 # OmniFlow 全工程设计与实施路线 · B10 / 2026-10-28
 
-**核查基线：`integration/batch-b-b10-20261028`，`7018c90c62d3969cb0026c6b5e35f27f68308afc`。** PR #112 已合入 B10；main 仍为 `ad958d2`。后续 I1a/I2a/D1a 与 I1b/I2b/D1b首子切片候选位于 `codex/b10-first-functional-slices-20261028`，本页同步记录其实际范围；未验收的目标接口不表示已经实现，也不授权直接迁移真实旧数据。
+**当前 B10 集成基线：`62f0dd1265c19d3543b972706eea4e1480468060`。** PR #112 和 #113 已合入 `integration/batch-b-b10-20261028`，main 仍为 `ad958d2`。#113 的 I1b/I2b/单 NOTE gen1 已有本地 Flutter714、Android462、Python354+8跳过、守卫15通过记录，但云端 Actions 未启动。D1b generation 2+ 仅位于独立分支 `codex/b10-d1b-generation-updates-20261028`，代码及未验收边界见 [D1b generation 更新交接](B10_D1B_GENERATION_UPDATES_20261028.md)。未验证候选不得用作旧数据切源或设备验收证明。
 
 本文是**当前范围、功能状态、优先级与工作包的唯一执行入口**；[ARCHITECTURE.md](ARCHITECTURE.md)描述当前架构及目标契约；[v0.17.1产品说明](product/OMNIFLOW_PRODUCT_AND_UI_DEMO_V0.17.1.md)保留产品方向和原型意图。[Batch B约束](batch_b/STORAGE_CONTRACT.md)、[文件归属](batch_b/MODULE_OWNERSHIP.md)和[迁移验收](batch_b/MIGRATION_ACCEPTANCE.md)继续约束数据与协作。较早日期的规划、handoff、测试报告只证明其对应提交；不再从旧 main 或旧 PR #92/#93 重启一轮重复开发。
 
@@ -245,8 +245,8 @@ I1先在**当前聊天权威存储**实现持久契约，便可与D1并行；不
 
 ## 10. 下一轮可直接开始的顺序
 
-1. **整批集成门禁**：先以 PR #113 的当前候选完成自动回归和B10集成审阅；真实设备、覆盖升级和SAF Provider验收继续按用户安排集中进行。Room4/Todo2不能直接由旧schema APK降级打开，回退应使用兼容数据库版本的修复构建。
-2. **D1b后续切片**：在现有候选副本上完成日常gen2更新、父提交/并发源复核、可重入成组发布，收敛现有v1/primary写入路径。不能把单NOTE ZIP的隔离目录恢复当作空工作区或D2迁移证明。
+1. **B10 集成门禁**：PR #113 已审核并合入 B10（`62f0dd1`）；D1b generation 更新独立候选须完成 Android/Flutter 全量回归后才能再合入。真实设备、覆盖升级及 SAF Provider 验收按原计划集中进行。Room4/Todo2不能由旧schema APK直接降级打开，回退使用兼容schema修复构建。
+2. **D1b generation 2+ 候选**：已有独立分支实现候选父链校验、原 Room 前后观察、成组 manifest-last 更新、崩溃候选保留与高级页面入口；**尚未执行完整 Android/Flutter 回归和真实Provider验收**，不具跨进程CAS或文件权威。下一步先验证此分支，再解决256上限、v1/primary写入路径收敛及安全的稳定Markdown更新。单NOTE ZIP隔离目录恢复仍不是空工作区或D2迁移证明。
 3. **D1c并行准备**：实现外部Markdown编辑的显式导入、身份/元数据保护、两侧冲突保留与普通用户可理解的状态；依据真实Provider能力确定写入策略。
 4. **I1/I2集中验收**：检验真实API断网/杀进程/回执恢复、通知撤权/时间变化/旧DB升级。Home首帧不打开业务DB；首帧后只对已存在DB有界核验，未核验摘要保持遮蔽。
 5. **D2仍为独立后续工作**：D1b/c完成且有Provider/完整备份恢复证据后，再实施一条旧NOTE的逐实体权威切换、冻结旧写入和统一Notes入口。其后按M3/M4逐领域扩展。
