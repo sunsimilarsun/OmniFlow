@@ -774,32 +774,81 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
 
   Widget _evidencePanel() {
     final inv = _snapshotInventory;
+    final damaged = _damageInspection;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const SizedBox(height: 12),
       OutlinedButton(
-        onPressed: _busy ? null : _inspectSnapshotEvidence,
+        onPressed: _busy ? null : () => _inspectSnapshotEvidence(),
         child: const Text('检查已保全的外部快照与中断记录'),
       ),
       if (inv != null) ...[
-        Text('保全状态：${inv['state']}；现存证据数：${inv['snapshotCount']}'),
+        Text('历史状态：${inv['state']}；全部记录：$_historyTotal，已按页核对：${_historyRows.length}'),
+        const Text('列表按内容哈希排序，每页最多读取16份；未加载的历史不代表已验证。不会清理或覆盖旧版本。'),
         if (inv['pendingRecovery'] == true)
-          const Text('检测到中断保存记录。文件与原数据库均未自动恢复或清理；请核对证据，再操作。'),
-        if (inv['truncated'] == true)
-          const Text('快照数量超出单次核对上限，请先人工审查保存目录。'),
-        if (inv['snapshots'] is List)
-          for (final raw in inv['snapshots'] as List)
-            if (raw is Map) ListTile(
-              title: Text(raw['name'] as String),
-              subtitle: Text('校验状态：${raw['state']}'),
-              trailing: TextButton(
-                onPressed: _busy || raw['state'] != 'verified_snapshot' ||
-                    raw['name'] is! String ||
-                    !(raw['name'] as String).endsWith('.md') ||
-                    raw['expectedSha256'] != raw['observedSha256']
-                    ? null : () => _reviewExistingEvidence(raw),
-                child: const Text('核对并审阅'),
-              ),
+          const Text('存在未完成的旧快照保存意图。保留原始文件和失败记录；不会自动恢复或清除。'),
+        if (_historyRows.isEmpty)
+          const Text('目前未找到已登记的原始快照。'),
+        for (final row in _historyRows)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(row['name'] as String,
+                maxLines: 2, overflow: TextOverflow.ellipsis),
+            subtitle: Text('文件校验状态：${row['state']}'),
+            trailing: TextButton(
+              onPressed: _busy ? null :
+                row['state'] == 'verified_snapshot' &&
+                    (row['name'] as String).endsWith('.md') &&
+                    row['expectedSha256'] == row['observedSha256']
+                    ? () => _reviewExistingEvidence(row)
+                    : row['state'] == 'conflict' &&
+                        (row['name'] as String).endsWith('.md') &&
+                        _hash(row['expectedSha256']) &&
+                        _hash(row['observedSha256'])
+                        ? () => _inspectDamagedEvidence(row)
+                        : null,
+              child: Text(row['state'] == 'conflict'
+                  ? '隔离处理' : '核对并审阅'),
             ),
+          ),
+        if (inv['hasMore'] == true)
+          OutlinedButton(
+            onPressed: _busy || _historyNextCursor == null
+                ? null : () => _inspectSnapshotEvidence(nextPage: true),
+            child: const Text('继续读取下一页历史（最多16份）'),
+          ),
+        const Text('每页按实际文件回读校验；目录成员变化会使分页游标失效，须从第一页重新读取。'),
+      ],
+      if (damaged != null && _damageSnapshotName != null) ...[
+        const Divider(),
+        Text('损坏快照隔离处理',
+            style: Theme.of(context).textTheme.titleMedium),
+        Text('文件：$_damageSnapshotName',
+            maxLines: 3, overflow: TextOverflow.ellipsis),
+        Text('预期 SHA：${damaged['expectedSha256']}'),
+        Text('损坏文件当前 SHA：${damaged['observedSha256']}'),
+        Text('已保全损坏字节：${damaged['quarantineVerified'] == true ? '是' : '否'}；'
+            '隔离恢复副本：${damaged['reconstructedVerified'] == true ? '已核验' : '尚未形成'}；'
+            '历次尝试数：${damaged['attemptCount']}'),
+        const Text('隔离目录：Notes/ExternalRecovery/<笔记ID>/<预期SHA>/。原快照仍保持损坏状态，所有尝试均不删除。'),
+        if (damaged['attempts'] is List)
+          for (final trial in (damaged['attempts'] as List).take(5))
+            if (trial is Map)
+              Text('尝试 ${trial['attempt']}：${trial['kind']} · ${trial['state']}'),
+        OutlinedButton(
+          onPressed: _busy || damaged['quarantineVerified'] == true
+              ? null : _preserveDamage,
+          child: const Text('1. 隔离保全损坏原字节'),
+        ),
+        FilledButton(
+          onPressed: _busy || damaged['quarantineVerified'] != true ||
+              damaged['canReconstructFromStable'] != true ||
+              damaged['reconstructedVerified'] == true
+              ? null : _reconstructDamage,
+          child: const Text('2. 从完整稳定文件另建隔离恢复副本'),
+        ),
+        if (damaged['canReconstructFromStable'] != true)
+          const Text('无法从当前稳定文件证明预期完整字节。损坏证据可以保全，但不能凭哈希凭空恢复丢失的正文。'),
+        const Text('隔离副本不会自动写回原 Markdown，不会导入 Room，也不构成恢复整个工作区的证明。'),
       ],
     ]);
   }
