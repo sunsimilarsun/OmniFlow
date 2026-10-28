@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("workspaceGrantStatus", "workspaceHistoryPage", "workspaceInspectOrphans", "workspacePreserveEvidence", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("workspacePortContract", "workspaceGrantStatus", "workspaceHistoryPage", "workspaceInspectOrphans", "workspacePreserveEvidence", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
             return
         }
@@ -48,6 +48,7 @@ internal class DocumentsWorkspaceBridge(
                 val outcome = try {
                     val workspace = DocumentsWorkspace(context)
                     val output = when (call.method) {
+                        "workspacePortContract" -> workspace.workspacePortContract()
                         "workspaceGrantStatus" -> workspace.workspaceGrantStatus()
                         "workspaceHistoryPage" -> workspace.workspaceHistoryPage(
                             workspaceTarget(args),

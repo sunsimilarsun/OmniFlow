@@ -1245,6 +1245,26 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         return tree to root
     }
 
+    /** Negotiated v1 candidate contract; a handshake, NOT file-primary
+     * activation or Provider atomic-write guarantee. No tree traversal. */
+    fun workspacePortContract(): Map<String, Any?> = mapOf(
+        "contractId" to "omniflow.workspace-recovery-port",
+        "contractVersion" to 1,
+        "authorityProtocol" to "observed_head_only",
+        "providerCasGuaranteed" to false,
+        "historyWindow" to WorkspaceHistorySegments.WINDOW,
+        "maxArchiveWindows" to WorkspaceHistorySegments.MAX_SEGMENTS,
+        "orphanPageLimit" to WorkspaceRecoveryPolicy.MAX_PAGE,
+        "historyPageLimit" to 32,
+        "recoveryModes" to listOf(
+            "orphan_stage", "stable_conflict", "committed_history"
+        ),
+        "mutatingRecovery" to "append_verified_copy_only",
+        "statusCompleteness" to "single_record_observation",
+        "requiresExplicitConfirmation" to true,
+        "legacyAuthorityPreserved" to true
+    )
+
     @Synchronized override fun workspaceGrantStatus(): Map<String, Any?> {
         val (tree, root) = workspaceRoot(false)
         val grant = resolver.persistedUriPermissions.first {

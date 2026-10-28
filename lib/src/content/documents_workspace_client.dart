@@ -45,6 +45,9 @@ class DocumentsWorkspaceClient {
   Future<Map<String, Object?>> status() => call('status');
 
   /// Only the explicit user-opened Documents workspace calls these methods.
+  Future<Map<String, Object?>> workspacePortContract() =>
+      call('workspacePortContract');
+
   Future<Map<String, Object?>> workspaceGrantStatus() =>
       call('workspaceGrantStatus');
 
