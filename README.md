@@ -1,3 +1,5 @@
+> **R6 Core 总控能力协议 v1（2026-10-29，独立分支）**：从已实际本地编译 Core-only 的 `codex/r5-build-review-20261029` 派生；补齐 Native/JSON 21 项能力一致性、按签名内置状态和协议版本发现能力的 Router RPC，以及统一请求/回执结构。纯 Kotlin 定向 85 项、GitHub 跨文件静态核对 7 项通过。**新增 R6 代码尚未重跑 Flutter/Android 编译与设备验收，且未实现动态下载安装。** 见 [R6 Core 协议交接](docs/MODULE_CORE_CAPABILITY_V1_20261029.md)。未触发 GitHub Actions。
+
 > **R5 本地编译验证（2026-10-29，独立测试候选）**：基于 `b4b4d78` 完成实际 Core-only APK 编译及完整版原生编译；Flutter **669/669**、Android/JUnit **427/427**、Python **340 通过/12 平台跳过**、静态守卫 **15/15**。修复 Windows Core 构建脚本、基础依赖与 Manifest 配置、遗留测试接线。Core 的 76 份源码与工作区一致，实际 DEX 未混入可选业务模块、Media3、Room、OkHttp。**尚未真机验收，Split 模块安装仍未实现；没有触发 Actions 或合入 main/B10。** 安装包与完整校验记录见 [R5 第二阶段交接](docs/MODULE_REFACTOR_R5_PORTS_20261029.md)。
 
 > **历史 R5 第一阶段（2026-10-29）**：四个业务 MethodChannel 改成 Core 轻量 handler + 首次调用才创建的 Notes/Todo/AI/Actions 桥；Media3 会话从 MainActivity 移至 MediaWorkspaceBridge；Flutter 新增 main_core.dart 与独立 full UI 组合层。该阶段的 Core 直接依赖阻塞和“尚无 APK”结论已由上方后续验证补充；原始过程见 [R5 开发交接](docs/MODULE_REFACTOR_R5_CORE_20261029.md)。
