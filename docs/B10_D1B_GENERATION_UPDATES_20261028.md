@@ -59,3 +59,11 @@
 **新测试情况：**对 GitHub 实际 `WorkspaceGroupHistory.kt` blob `04548977660299d972a3650b5e7f3f1bd5e2ae66` 做本地 Git hash 对照一致，并在隔离、协议同形桩中用 `kotlinc-jvm 1.9.0` 编译执行了 10 项测试，10/10 PASS。此执行只验证该历史规则文件的 Kotlin 源码与同形桩行为，**不验证生产 Protocol、Android/Room、MethodChannel、Dart Widget 或真机**。其余全量门禁仍 NOT_RUN；不把 PR #113 的旧版全量通过计为当前 PR #114 通过。
 
 **下一步门槛仍未改变：**先在具有 Flutter/Android SDK 的受控环境重新运行同 SHA 全量回归，特别是新增 Widget 三组恢复用例与 gen2/gen3 Room/Provider 注入测试；之后才评审合入 B10。D1c 外部 Markdown 字节保全及显式冲突导入仍为独立后续切片，不能用 pending locator 冒充外部编辑恢复。
+
+### 首代恢复与未决候选保护（续）
+
+- 补齐**首次 gen1** 成组副本没有已确认父SHA的情况：允许 locator `commit=null, pendingCommit=<64hex>`，只有真实回读完整后才写入已确认 `commit`；不完整则保留未决SHA，且不会伪造父版本。提交 `5578522`，对应两个新 Widget 测试源码。
+- 当已有待恢复候选 A 时，如果重新准备出的候选 B 不同，拒绝将 pending 指针替换为 B，避免私有发现线索被覆盖。提交 `48d548d`，新增对应拒绝测试源码 `af6029d`。
+- 正确区分prefs保存失败与文件不完整的错误，提交 `27283d5`；与初次 `bae48e6` 一起修复“成功的 manifest 已发布但 active locator 未提交”崩溃窗口。
+- 以上新增的 Flutter 用例都是**测试源码，未运行**；本次没有 Flutter SDK，不声明构建成功。任何未完成的真实候选文件都不删除；私有 locator 只辅助发现。外部来源归一化/三方合并仍属 D1c，不在本轮模拟。
+- 最新新 SHA `af6029d021f6d7b19381b8933688873628e7af9d` 的 Actions [#40661784619](https://github.com/sunsimilarsun/OmniFlow/actions/runs/40661784619) 已查询：Android Job 0 steps/failure、Profile skipped，未执行编译。不可将其标注为测试失败的源码缺陷，也不得当作 CI 通过。
