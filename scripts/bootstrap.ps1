@@ -42,6 +42,14 @@ function Sync-OmniContentSources {
   if ($LASTEXITCODE -ne 0) { throw 'Content source sync refused; inspect conflicts before continuing.' }
 }
 Sync-OmniContentSources
+# Audit all feature source owners before constructing the generated Android Host.
+$boundaryGuard = Join-Path $project 'tools/module_boundary_guard.py'
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  & python $boundaryGuard --root $project
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+  & py -3 $boundaryGuard --root $project
+} else { throw 'Module ownership guard requires Python 3.' }
+if ($LASTEXITCODE -ne 0) { throw 'Module source boundary audit refused.' }
 
 $main = Join-Path $android 'app/src/main'
 $kotlin = Join-Path $main 'kotlin/dev/omniflow/omniflow'
@@ -49,7 +57,7 @@ $xml = Join-Path $main 'res/xml'
 $values = Join-Path $main 'res/values'
 foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
-foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'BrowserSplitInstallPolicy.kt')) {
+foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'BrowserSplitInstallPolicy.kt', 'FeatureEntryPoints.kt', 'ExternalMediaRoutePolicy.kt', 'ExternalMediaLauncher.kt')) {
   Copy-Item (Join-Path $project ('native/android/' + $moduleSource)) (Join-Path $kotlin $moduleSource) -Force
 }
 foreach ($taskSource in @('TodoStore.kt', 'TodoReminders.kt', 'TodoBridge.kt')) {
@@ -136,6 +144,9 @@ foreach ($moduleTest in @('ModuleCatalogChecks.kt', 'ModuleCatalogTest.kt')) {
   Copy-Item (Join-Path $project ('native/android/test/' + $moduleTest)) (Join-Path $testDir $moduleTest) -Force
 }
 Copy-Item (Join-Path $project 'native/android/test/ModulePreferencesTest.kt') (Join-Path $testDir 'ModulePreferencesTest.kt') -Force
+foreach ($coreTest in @('ExternalMediaRouteChecks.kt', 'ExternalMediaRoutePolicyTest.kt')) {
+  Copy-Item (Join-Path $project ('native/android/test/' + $coreTest)) (Join-Path $testDir $coreTest) -Force
+}
 foreach ($splitTest in @('BrowserSplitInstallChecks.kt', 'BrowserSplitInstallPolicyTest.kt')) {
   Copy-Item (Join-Path $project ('native/android/test/' + $splitTest)) (Join-Path $testDir $splitTest) -Force
 }
