@@ -197,4 +197,12 @@ internal interface WorkspaceFilePort {
         userConfirmed: Boolean): Map<String, Any?>
     fun workspaceReadVerified(target: WorkspaceFileLedger.Target): Map<String, Any?>
     fun workspaceReconcile(target: WorkspaceFileLedger.Target): Map<String, Any?>
+    fun workspaceInspectRecovery(target: WorkspaceFileLedger.Target,
+        offset: Int): Map<String, Any?>
+    fun workspacePreserveOrphan(target: WorkspaceFileLedger.Target,
+        segment: Int, artifactName: String, expectedSha256: String,
+        userConfirmed: Boolean): Map<String, Any?>
+    fun workspaceRetryOrphanStage(target: WorkspaceFileLedger.Target,
+        segment: Int, artifactName: String, expectedSha256: String,
+        userConfirmed: Boolean): Map<String, Any?>
 }
