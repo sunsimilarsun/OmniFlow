@@ -10,10 +10,10 @@ if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) {
 $python = Get-Command python -ErrorAction SilentlyContinue
 $pyLauncher = Get-Command py -ErrorAction SilentlyContinue
 if (-not $python -and -not $pyLauncher) { throw 'Python 3 is required' }
-$args = @((Join-Path $root 'tools/stage_core_profile.py'),
+$profileArgs = @((Join-Path $root 'tools/stage_core_profile.py'),
           '--root', $root, '--output', $Output)
-if ($python) { & python @args }
-else { & py -3 @args }
+if ($python) { & python @profileArgs }
+else { & py -3 @profileArgs }
 if ($LASTEXITCODE -ne 0) { throw 'Core-only stage preflight refused' }
 Push-Location $Output
 try {
