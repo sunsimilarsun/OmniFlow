@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "rules": [
+    {
+      "id": "legacy_search",
+      "name": "旧版中文来源",
+      "alias": "ls",
+      "urlTemplate": "https://example.org/?q={query}",
+      "mode": "system",
+      "iconKey": "search"
+    },
+    {
+      "id": "legacy_disabled",
+      "name": "已关闭的入口",
+      "alias": "",
+      "urlTemplate": "",
+      "mode": "specifiedApp",
+      "actionType": "activity",
+      "packageName": "org.example.app",
+      "targetClass": "org.example.app.MainActivity",
+      "enabled": false
+    }
+  ]
+}
