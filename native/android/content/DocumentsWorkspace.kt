@@ -83,6 +83,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 it.startsWith("external_snapshot_pending:") ||
                 it.startsWith("workspace_pending:") ||
                 it.startsWith("workspace_publish_pending:") ||
+                it.startsWith("workspace_archive_pending:") ||
+                it.startsWith("workspace_recovery_pending:") ||
                 it.startsWith("workspace_seen:") }) {
             throw DocumentsFailure("MIGRATION_REQUIRED")
         }
@@ -1787,6 +1789,14 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (latest.sha256 != expectedHeadSha256)
             throw DocumentsFailure("STALE_HEAD")
         if (segment.seal != null) {
+            val intentKey = workspaceArchivePendingKey(target)
+            val pending = prefs.getString(intentKey, null)
+            if (pending != null &&
+                pending != WorkspaceHistoryArchive.encode(segment.seal.data)) {
+                throw DocumentsFailure("ARCHIVE_PENDING_CONFLICT")
+            }
+            if (pending != null && !prefs.edit().remove(intentKey).commit())
+                throw DocumentsFailure("STATE_NOT_SAVED")
             return@synchronized WorkspaceFileLedger.receipt(target,
                 "staged", latest.entry.contentSha256, latest) +
                 mapOf("state" to "archive_sealed", "unchanged" to true,
@@ -2115,7 +2125,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val state = when (e.code) {
             "PERMISSION_REVOKED", "UNCONFIGURED", "READ_ONLY" -> "permission_lost"
             "WORKSPACE_MISSING" -> "missing"
-            "DIRECTORY_TOO_LARGE", "HISTORY_LIMIT" -> "partial"
+            "DIRECTORY_TOO_LARGE", "HISTORY_LIMIT", "ARCHIVE_SCAN_LIMIT",
+            "ARCHIVE_REQUIRED", "ARCHIVE_SEGMENT_OVERFLOW" -> "partial"
             else -> "conflict"
         }
         WorkspaceFileLedger.receipt(target, state, null, null, e.code)
