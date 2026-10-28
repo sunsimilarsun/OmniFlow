@@ -12,9 +12,12 @@ class BackupB2Requirements {
     's01', 's02', 's04', 's05r', 's05i',
     's06', 's07', 's08h', 's08m',
   ];
+  // Actual S00 WorkspaceFilePort Kotlin signatures as observed in #92.
+  // PR is still Draft and not a frozen/public Flutter MethodChannel API.
   static const workspaceOperations = <String>[
-    'grantStatus', 'readVerified', 'stageImmutable',
-    'commitHead', 'reconcileOrReportConflict',
+    'workspaceGrantStatus', 'workspaceListSnapshot',
+    'workspaceStageImmutable', 'workspaceCommitObservedHead',
+    'workspaceReadVerified', 'workspaceReconcile',
   ];
   static const domainOperations = <String>[
     'snapshotInSingleReadTransaction', 'sourceRevisionHash',
@@ -30,6 +33,8 @@ class BackupB2Requirements {
     'S03_OLD_WRITER_ACTIVE', 'S03_RESTORE_INTERRUPTED',
     'S03_IDENTITY_LEDGER_MISSING', 'S03_RECORD_CONFLICT',
     'S03_SCHEMA_UNSUPPORTED', 'S03_RELATION_NOT_CLOSED',
+    'S03_S00_BLOB_TOO_LARGE', 'S03_STAGING_LENGTH_MISMATCH',
+    'S03_STAGING_HASH_MISMATCH', 'S03_S00_UNMAPPED_ERROR',
   ];
 }
 
