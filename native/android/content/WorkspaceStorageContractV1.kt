@@ -27,6 +27,7 @@ internal object WorkspaceStorageContractV1 {
         "workspaceStageImmutable", "workspaceCommitObservedHead",
         "workspaceReadVerified", "workspaceReconcile",
         "workspacePrepareNextEpoch", "workspaceListArchive",
+        "workspaceReadHistoricalVersion",
         "workspaceInspectRecovery", "workspacePreserveEvidence",
         "workspaceRestoreStable", "workspaceDismissPending"
     )
@@ -90,6 +91,9 @@ internal object WorkspaceStorageContractV1 {
         "HISTORY_LIMIT" to ErrorGroup.LIMIT,
         "DIRECTORY_TOO_LARGE" to ErrorGroup.LIMIT,
         "CONTENT_TOO_LARGE_OR_INVALID" to ErrorGroup.LIMIT,
+        "HISTORY_MISSING" to ErrorGroup.UNAVAILABLE,
+        "HISTORY_CHANGED" to ErrorGroup.INTEGRITY,
+        "INVALID_GLOBAL_GENERATION" to ErrorGroup.INPUT,
         "ARCHIVE_CURSOR_INVALID" to ErrorGroup.INPUT,
         "ARCHIVE_DIRECTORY_CONFLICT" to ErrorGroup.CONFLICT,
         "ARCHIVE_EPOCH_MISSING" to ErrorGroup.UNAVAILABLE,
