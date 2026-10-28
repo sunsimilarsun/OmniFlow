@@ -1,4 +1,5 @@
 import 'backup_manifest.dart';
+import 'backup_digest.dart';
 import 'backup_storage_contract.dart';
 
 /// Source-checked against S00 WorkspaceFileLedger / WorkspaceFilePort in
@@ -136,6 +137,25 @@ class BackupS00StageAdapter {
       expectedByteLength: request.expectedByteLength,
       expectedParentHeadSha256: request.expectedWorkspaceHeadSha256,
     );
+  }
+
+  /// Independent byte evidence for the future S00 ByteArray argument.
+  /// This does not decode ZIP or stage anything, and cannot grant authority.
+  static String inspectExactBytes(
+      BackupS00StageProposal proposal, List<int> actualBytes) {
+    if (proposal.state != BackupS00StageState.candidate) {
+      return proposal.reason;
+    }
+    if (actualBytes.length > BackupS00PortShape.maxStageBytes) {
+      return 'S03_S00_BLOB_TOO_LARGE';
+    }
+    if (actualBytes.length != proposal.expectedByteLength) {
+      return 'S03_STAGING_LENGTH_MISMATCH';
+    }
+    if (backupSha256(actualBytes) != proposal.expectedPayloadSha256) {
+      return 'S03_STAGING_HASH_MISMATCH';
+    }
+    return 'S03_S00_BYTES_MATCH_CANDIDATE';
   }
 
   /// Conservative mapping for failures returned by the S00 native layer.
