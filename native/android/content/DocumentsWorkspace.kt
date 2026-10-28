@@ -626,6 +626,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                     throw DocumentsFailure("EXTERNAL_BASE_ROOM_CHANGED")
                 }
                 val sourceFingerprint = S01LegacyNoteAudit.sourceFingerprint(note)
+                if (actual.isEmpty()) throw DocumentsFailure("EXTERNAL_BASE_EMPTY")
                 val proof = ExternalNoteBaselinePolicy.Proof(id, note.revision,
                     expectedExportSha256, actual.size, sourceFingerprint)
                 val proofBytes = ExternalNoteBaselinePolicy.encode(proof).toByteArray(Charsets.UTF_8)
@@ -748,12 +749,22 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val review = ExternalNoteImportPolicy.inspect(id, record.optString("hash"),
             expectedSnapshotSha256, snapshotBytes, stableHash,
             note.body, note.revision, record.optLong("revision"))
+        val baseline = externalBaselineEvidence(scope, id,
+            record.optLong("revision"), record.optString("hash"),
+            stableCandidates.single().id, files)
+        val baseText = baseline?.let { WorkspaceGroupCandidate.utf8(it.first) }
+        val roomDelta = if (baseText != null)
+            ExternalNoteThreeWayDiff.between(baseText, note.body) else null
+        val externalDelta = if (baseText != null && review.body != null)
+            ExternalNoteThreeWayDiff.between(baseText, review.body) else null
         val sourceFingerprint = S01LegacyNoteAudit.sourceFingerprint(note)
         val token = ContentContract.sha256(
             "external-review-v1\u0000" + id + "\u0000" + snapshotName +
                 "\u0000" + record.optString("documentId") + "\u0000" +
                 record.optString("hash") + "\u0000" + expectedSnapshotSha256 +
-                "\u0000" + sourceFingerprint + "\u0000" + note.revision
+                "\u0000" + sourceFingerprint + "\u0000" + note.revision +
+                "\u0000" + (baseline?.second?.sourceFingerprintSha256 ?: "no_baseline") +
+                "\u0000" + (baseline?.second?.bodySha256 ?: "no_baseline")
         )
         if (reviewToken != null && reviewToken != token)
             throw DocumentsFailure("EXTERNAL_REVIEW_STALE")
@@ -782,7 +793,12 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "identityAndProtectedMetadataReadOnly" to true,
             "canOverwriteOriginal" to false,
             "canAutoMerge" to false,
-            "threeWayBaseContentAvailable" to false,
+            "threeWayBaseContentAvailable" to (baseText != null),
+            "baselineEvidenceVerified" to (baseline != null),
+            "basePreview" to baseText?.take(1200),
+            "baseBodySha256" to baseline?.second?.bodySha256,
+            "roomDiffFromBase" to roomDelta?.let(ExternalNoteThreeWayDiff::wire),
+            "externalDiffFromBase" to externalDelta?.let(ExternalNoteThreeWayDiff::wire),
             "sourceFreshnessChecked" to false,
             "providerCasGuaranteed" to false,
             "authorityActivated" to false
