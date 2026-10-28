@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("groupPrepareFromNote", "groupPrepareNoteUpdateFromNote", "groupPrepareNoteCandidate", "groupWriteNoteCandidate", "groupReadNoteCandidate", "groupInspectNoteCandidate", "groupExportNoteBackup", "groupRestoreNoteBackup", "groupReadRestoredNoteCandidate", "workspacePrepareNextEpoch", "workspaceListArchive", "workspaceReadHistoricalVersion", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "inspectNoteOrphan", "preserveNoteOrphan", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit", "createPrimaryNote", "readPrimaryNote", "listPrimaryNotes", "updatePrimaryNote", "listPortableNoteCatalog")) {
+        if (call.method !in setOf("groupPrepareFromNote", "groupPrepareNoteUpdateFromNote", "groupPrepareNoteCandidate", "groupWriteNoteCandidate", "groupReadNoteCandidate", "groupInspectNoteCandidate", "groupExportNoteBackup", "groupRestoreNoteBackup", "groupReadRestoredNoteCandidate", "workspacePrepareNextEpoch", "workspaceListArchive", "workspaceReadHistoricalVersion", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectExternalNoteImport", "openReviewedExternalNoteImport", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "inspectNoteOrphan", "preserveNoteOrphan", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit", "createPrimaryNote", "readPrimaryNote", "listPrimaryNotes", "updatePrimaryNote", "listPortableNoteCatalog")) {
             result.notImplemented()
             return
         }
@@ -133,6 +133,14 @@ internal class DocumentsWorkspaceBridge(
                         "inspectExternalNoteSnapshots" -> workspace.inspectExternalNoteSnapshots(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
                         )
+                        "inspectExternalNoteImport" -> workspace.inspectExternalNoteImport(
+                            groupString(args, "itemId"), groupString(args, "snapshotName"),
+                            groupString(args, "expectedSnapshotSha256"))
+                        "openReviewedExternalNoteImport" -> workspace.openReviewedExternalNoteImport(
+                            groupString(args, "itemId"), groupString(args, "snapshotName"),
+                            groupString(args, "expectedSnapshotSha256"),
+                            groupString(args, "expectedReviewToken"),
+                            args["confirmed"] == true)
                         "captureExternalNoteSnapshot" -> workspace.captureExternalNoteSnapshot(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
                             args["expectedObservedSha256"] as? String

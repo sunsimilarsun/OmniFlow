@@ -541,6 +541,130 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         )
     }
 
+    // --- D1c supervised Markdown import: non-destructive review of raw snapshots. ---
+    //
+    // The existing captureExternalNoteSnapshot() is the ONLY raw-byte writer in
+    // this path. Review and open never re-export or update a stable document.
+    private fun externalNoteReviewInternal(itemId: String, snapshotName: String,
+        expectedSnapshotSha256: String, reviewToken: String?, includeBody: Boolean,
+        database: ContentDatabase?): Map<String, Any?> {
+        val id = ContentContract.uuid(itemId)
+        WorkspaceGroupProtocol.requireSha(expectedSnapshotSha256)
+        val nameHash = OpenStableFileRecoveryPolicy.snapshotHash(id, snapshotName)
+        if (nameHash != expectedSnapshotSha256 || !snapshotName.endsWith(".md"))
+            throw DocumentsFailure("EXTERNAL_SNAPSHOT_IDENTITY_MISMATCH")
+        val scope = access(false)
+        val record = projection(id) ?: throw DocumentsFailure("NOT_EXPORTED")
+        if (record.optString("tree") != scope.tree.toString() ||
+                record.optString("workspaceId") != scope.root.id)
+            throw DocumentsFailure("MIGRATION_REQUIRED")
+        if (record.optString("format") != "markdown")
+            throw DocumentsFailure("EXTERNAL_MARKDOWN_ONLY")
+        val files = children(scope.tree, scope.notes.id)
+        val stableCandidates = files.filter { it.id == record.optString("documentId") &&
+            it.name == record.optString("name") }
+        if (stableCandidates.size != 1 ||
+                files.count { it.name.equals(record.optString("name"), ignoreCase = true) } != 1)
+            throw DocumentsFailure("EXTERNAL_FILE_MOVED")
+        val snapshots = files.filter { it.name.equals(snapshotName, ignoreCase = true) }
+        if (snapshots.size != 1 || snapshots.single().name != snapshotName ||
+                snapshots.single().mime == DocumentsContract.Document.MIME_TYPE_DIR)
+            throw DocumentsFailure("EXTERNAL_SNAPSHOT_MISSING_OR_AMBIGUOUS")
+        val snapshotBytes = read(scope.tree, snapshots.single().id)
+        val snapshotHash = sha(snapshotBytes)
+        if (snapshotHash != expectedSnapshotSha256)
+            throw DocumentsFailure("EXTERNAL_SNAPSHOT_CHANGED")
+        val stableHash = sha(read(scope.tree, stableCandidates.single().id))
+        if (stableHash != expectedSnapshotSha256)
+            throw DocumentsFailure("EXTERNAL_SOURCE_DRIFT")
+        // This is a fresh domain-owned transaction snapshot, not merely a UI
+        // revision supplied by a caller. It does not freeze future Room writers.
+        val db = database ?: run {
+            if (!context.getDatabasePath(ContentDatabase.NAME).isFile)
+                throw DocumentsFailure("EXTERNAL_SOURCE_UNAVAILABLE")
+            ContentDatabase.instance(context)
+        }
+        val source = try { S01LegacyNoteRoomSnapshot(db).capture() }
+            catch (error: S01LegacyNoteRoomSnapshot.Rejected) {
+                throw DocumentsFailure(error.code)
+            }
+        val note = source.notes.singleOrNull { it.id == id }
+            ?: throw DocumentsFailure("EXTERNAL_SOURCE_UNAVAILABLE")
+        if (note.deletedAt != null) throw DocumentsFailure("EXTERNAL_SOURCE_DELETED")
+        val review = ExternalNoteImportPolicy.inspect(id, record.optString("hash"),
+            expectedSnapshotSha256, snapshotBytes, stableHash,
+            note.body, note.revision, record.optLong("revision"))
+        val sourceFingerprint = S01LegacyNoteAudit.sourceFingerprint(note)
+        val token = ContentContract.sha256(
+            "external-review-v1\u0000" + id + "\u0000" + snapshotName +
+                "\u0000" + record.optString("documentId") + "\u0000" +
+                record.optString("hash") + "\u0000" + expectedSnapshotSha256 +
+                "\u0000" + sourceFingerprint + "\u0000" + note.revision
+        )
+        if (reviewToken != null && reviewToken != token)
+            throw DocumentsFailure("EXTERNAL_REVIEW_STALE")
+        val title = note.title.take(270) + "（外部副本）"
+        val result = mutableMapOf<String, Any?>(
+            "protocolFormat" to ExternalNoteImportPolicy.FORMAT,
+            "state" to review.state.name.lowercase(Locale.ROOT),
+            "itemId" to id, "snapshotName" to snapshotName,
+            "snapshotSha256" to snapshotHash,
+            "baseSha256" to record.optString("hash"),
+            "currentRoomBodySha256" to review.currentBodySha256,
+            "currentRoomRevision" to note.revision,
+            "exportedRevision" to record.optLong("revision"),
+            "roomChanged" to review.roomChanged,
+            "externalChanged" to review.externalChanged,
+            "bothChanged" to (review.roomChanged && review.externalChanged),
+            "canImportNewCopy" to review.canImportNewCopy,
+            "needsReview" to review.needsReview,
+            "reviewToken" to token,
+            "suggestedTitle" to title,
+            "bodyFormat" to "markdown",
+            "previewExternal" to (review.body?.take(2400) ?: "不可解析的原始字节，已保全"),
+            "previewRoom" to note.body.take(1200),
+            "rawBytesPreserved" to true,
+            "externalContentHandling" to "raw_markdown_body",
+            "identityAndProtectedMetadataReadOnly" to true,
+            "canOverwriteOriginal" to false,
+            "canAutoMerge" to false,
+            "threeWayBaseContentAvailable" to false,
+            "sourceFreshnessChecked" to false,
+            "providerCasGuaranteed" to false,
+            "authorityActivated" to false
+        )
+        if (includeBody) {
+            if (!review.canImportNewCopy)
+                throw DocumentsFailure("EXTERNAL_COPY_NOT_ALLOWED")
+            // A second observed read binds exact bytes to the same user-reviewed
+            // token; caller must create an independent new B05 identity.
+            result["importBody"] = review.body!!
+            result["idempotencyKey"] = "external-import:" + id + ":" + snapshotHash
+        }
+        return result
+    }
+
+    @Synchronized fun inspectExternalNoteImport(itemId: String, snapshotName: String,
+        expectedSnapshotSha256: String, database: ContentDatabase? = null):
+        Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        groupOperation {
+            externalNoteReviewInternal(itemId, snapshotName, expectedSnapshotSha256,
+                null, false, database)
+        }
+    }
+
+    @Synchronized fun openReviewedExternalNoteImport(itemId: String, snapshotName: String,
+        expectedSnapshotSha256: String, expectedReviewToken: String,
+        confirmed: Boolean, database: ContentDatabase? = null):
+        Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        groupOperation {
+            if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+            WorkspaceGroupProtocol.requireSha(expectedReviewToken)
+            externalNoteReviewInternal(itemId, snapshotName, expectedSnapshotSha256,
+                expectedReviewToken, true, database)
+        }
+    }
+
     /** Minimal, validated file identity; the JSON record is not a grant of authority. */
     private fun migrationProjection(key: String, id: String): JSONObject? {
         val raw = prefs.getString(key + id, null) ?: return null
