@@ -38,7 +38,10 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile",
+            "workspaceArchiveHistory", "workspaceInspectRecovery",
+            "workspacePreserveRecoveryEvidence",
+            "workspaceAcknowledgeResolvedPending", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
             return
         }
@@ -49,6 +52,35 @@ internal class DocumentsWorkspaceBridge(
                     val workspace = DocumentsWorkspace(context)
                     val output = when (call.method) {
                         "workspaceGrantStatus" -> workspace.workspaceGrantStatus()
+                        "workspaceArchiveHistory" -> workspace.workspaceArchiveHistory(
+                            workspaceTarget(args),
+                            args["expectedHeadSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["confirmed"] == true)
+                        "workspaceInspectRecovery" -> workspace.workspaceInspectRecovery(
+                            workspaceTarget(args),
+                            (args["epoch"] as? Number)?.toInt()
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            (args["offset"] as? Number)?.toInt() ?: 0)
+                        "workspacePreserveRecoveryEvidence" ->
+                            workspace.workspacePreserveRecoveryEvidence(
+                                workspaceTarget(args),
+                                (args["epoch"] as? Number)?.toInt()
+                                    ?: throw DocumentsFailure("INVALID_INPUT"),
+                                args["sourceKind"] as? String
+                                    ?: throw DocumentsFailure("INVALID_INPUT"),
+                                args["sourceName"] as? String,
+                                args["expectedInventorySha256"] as? String
+                                    ?: throw DocumentsFailure("INVALID_INPUT"),
+                                args["expectedSourceSha256"] as? String
+                                    ?: throw DocumentsFailure("INVALID_INPUT"),
+                                args["confirmed"] == true)
+                        "workspaceAcknowledgeResolvedPending" ->
+                            workspace.workspaceAcknowledgeResolvedPending(
+                                workspaceTarget(args),
+                                args["expectedHeadSha256"] as? String
+                                    ?: throw DocumentsFailure("INVALID_INPUT"),
+                                args["confirmed"] == true)
                         "workspaceListSnapshot" -> workspace.workspaceListSnapshot(
                             workspaceTarget(args))
                         "workspaceReconcile" -> workspace.workspaceReconcile(
