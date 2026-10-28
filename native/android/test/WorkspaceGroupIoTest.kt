@@ -1001,4 +1001,151 @@ internal class WorkspaceGroupIoTest {
             provider.bytes(requireNotNull(provider.childId(notes, stable))))
     }
 
+
+    @Test fun intactExternalSnapshotReplicaCanRecoverAfterLiveStableFileChanges() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val id = createOwnedRoomNote(ContentRepository(db))
+        val original = "原始数据库正文"
+        workspace.publishNote(id, 1L, "markdown", original)
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val stableName = "note-" + id + ".md"
+        val external = "外部版本一\n含额外变化".toByteArray(Charsets.UTF_8)
+        provider.replaceBytes(notes, stableName, external)
+        val expected = WorkspaceGroupProtocol.bytesSha256(external)
+        assertEquals(false, expected == ContentContract.sha256(original))
+        val snapshotName = workspace.captureExternalNoteSnapshot(
+            id, expected, true)["snapshotName"] as String
+        provider.resetCounters()
+        val replica = workspace.preserveVerifiedExternalSnapshotReplica(
+            id, snapshotName, expected, true)
+        assertEquals("replica", replica["kind"])
+        assertEquals("isolated_verified", replica["state"])
+        assertEquals(true, replica["sourceReadbackVerified"])
+        assertEquals(false, replica["authorityActivated"])
+        assertEquals(false, replica["originalsModified"])
+        assertEquals(true, replica["replicaVerified"])
+        assertEquals(2, provider.writeNames.size)
+        val folder = requireNotNull(provider.childId(notes, "ExternalRecovery"))
+        val entity = requireNotNull(provider.childId(folder, id))
+        val version = requireNotNull(provider.childId(entity, expected))
+        val attemptName = provider.childNames(version).single()
+        val attempt = requireNotNull(provider.childId(version, attemptName))
+        val replicaName = ExternalSnapshotHistoryPolicy.contentName(
+            ExternalSnapshotHistoryPolicy.Kind.REPLICA, expected)
+        assertArrayEquals(external,
+            provider.bytes(requireNotNull(provider.childId(attempt, replicaName))))
+        provider.resetCounters()
+        assertEquals(true, workspace.preserveVerifiedExternalSnapshotReplica(
+            id, snapshotName, expected, true)["unchanged"])
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+
+        val damaged = byteArrayOf()
+        provider.replaceBytes(notes, snapshotName, damaged)
+        val observed = WorkspaceGroupProtocol.bytesSha256(damaged)
+        provider.replaceBytes(notes, stableName, "外部版本二，已不同".toByteArray(Charsets.UTF_8))
+        val before = workspace.inspectExternalSnapshotRecovery(id, snapshotName)
+        assertEquals(true, before["replicaVerified"])
+        assertEquals(false, before["canReconstructFromStable"])
+        assertEquals(false, before["canReconstructFromReplica"])
+        workspace.preserveDamagedExternalSnapshot(id, snapshotName, observed, true)
+        workspace = DocumentsWorkspace(context)
+        val ready = workspace.inspectExternalSnapshotRecovery(id, snapshotName)
+        assertEquals(true, ready["quarantineVerified"])
+        assertEquals(true, ready["replicaVerified"])
+        assertEquals(true, ready["canReconstructFromReplica"])
+        assertEquals(false, ready["canReconstructFromStable"])
+        provider.resetCounters()
+        val recovered = workspace.reconstructExternalSnapshotCopy(
+            id, snapshotName, observed, true, "replica")
+        assertEquals("reconstructed", recovered["kind"])
+        assertEquals("replica", recovered["sourceKind"])
+        assertEquals(true, recovered["sourceReadbackVerified"])
+        assertEquals(false, recovered["originalsModified"])
+        val done = workspace.inspectExternalSnapshotRecovery(id, snapshotName)
+        assertEquals(true, done["reconstructedVerified"])
+        assertArrayEquals(damaged,
+            provider.bytes(requireNotNull(provider.childId(notes, snapshotName))))
+        assertArrayEquals("外部版本二，已不同".toByteArray(Charsets.UTF_8),
+            provider.bytes(requireNotNull(provider.childId(notes, stableName))))
+        assertEquals(original,
+            S01LegacyNoteRoomSnapshot(db).capture().notes.single { it.id == id }.body)
+        provider.resetCounters()
+        assertEquals(true, workspace.reconstructExternalSnapshotCopy(
+            id, snapshotName, observed, true, "replica")["unchanged"])
+        assertEquals(0, provider.creates)
+        assertEquals(0, provider.outputOpens)
+    }
+
+    @Test fun replicaMissingOrIncorrectNeverPermitsReconstructionFromOldExportBaseline() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val id = createOwnedRoomNote(ContentRepository(db))
+        val original = "版本一正文"
+        workspace.publishNote(id, 1L, "markdown", original)
+        workspace.captureExternalNoteBaseline(id, ContentContract.sha256(original), true, db)
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val stableName = "note-" + id + ".md"
+        val external = "外部新版本".toByteArray(Charsets.UTF_8)
+        provider.replaceBytes(notes, stableName, external)
+        val hash = WorkspaceGroupProtocol.bytesSha256(external)
+        val snapshotName = workspace.captureExternalNoteSnapshot(
+            id, hash, true)["snapshotName"] as String
+        assertEquals(false, hash == ContentContract.sha256(original))
+        provider.replaceBytes(notes, snapshotName, "bad".toByteArray(Charsets.UTF_8))
+        val observed = WorkspaceGroupProtocol.bytesSha256("bad".toByteArray(Charsets.UTF_8))
+        workspace.preserveDamagedExternalSnapshot(id, snapshotName, observed, true)
+        provider.replaceBytes(notes, stableName, "后续编辑".toByteArray(Charsets.UTF_8))
+        val inspected = workspace.inspectExternalSnapshotRecovery(id, snapshotName)
+        assertEquals(false, inspected["canReconstructFromStable"])
+        assertEquals(false, inspected["canReconstructFromReplica"])
+        fail("SNAPSHOT_REPLICA_UNAVAILABLE") {
+            workspace.reconstructExternalSnapshotCopy(id, snapshotName, observed, true, "replica")
+        }
+        fail("SNAPSHOT_RECONSTRUCTION_SOURCE_INVALID") {
+            workspace.reconstructExternalSnapshotCopy(id, snapshotName, observed, true, "baseline")
+        }
+        assertEquals(false, workspace.inspectExternalSnapshotRecovery(id, snapshotName)
+            ["reconstructedVerified"])
+    }
+
+    @Test fun interruptedReplicaProofIsRetainedAndRetryCreatesFreshIsolatedAttempt() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val id = createOwnedRoomNote(ContentRepository(db))
+        workspace.publishNote(id, 1L, "markdown", "版本一正文")
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val source = "外部正文完整版本".toByteArray(Charsets.UTF_8)
+        provider.replaceBytes(notes, "note-" + id + ".md", source)
+        val hash = WorkspaceGroupProtocol.bytesSha256(source)
+        val snapshot = workspace.captureExternalNoteSnapshot(id, hash, true)
+            ["snapshotName"] as String
+        provider.failWriteName = ExternalSnapshotHistoryPolicy.receiptName(
+            ExternalSnapshotHistoryPolicy.Kind.REPLICA, hash)
+        fail("GROUP_WRITE_UNCERTAIN") {
+            workspace.preserveVerifiedExternalSnapshotReplica(id, snapshot, hash, true)
+        }
+        val root = requireNotNull(provider.childId(notes, "ExternalRecovery"))
+        val entity = requireNotNull(provider.childId(root, id))
+        val version = requireNotNull(provider.childId(entity, hash))
+        assertEquals(1, provider.childNames(version).size)
+        val failedName = provider.childNames(version).single()
+        val failedId = requireNotNull(provider.childId(version, failedName))
+        val partialProof = provider.bytes(requireNotNull(provider.childId(failedId,
+            ExternalSnapshotHistoryPolicy.receiptName(
+                ExternalSnapshotHistoryPolicy.Kind.REPLICA, hash))))
+        workspace = DocumentsWorkspace(context)
+        provider.resetCounters()
+        val next = workspace.preserveVerifiedExternalSnapshotReplica(id, snapshot, hash, true)
+        assertEquals("isolated_verified", next["state"])
+        assertEquals(false, next["unchanged"])
+        assertEquals(2, provider.childNames(version).size)
+        assertArrayEquals(partialProof, provider.bytes(requireNotNull(provider.childId(failedId,
+            ExternalSnapshotHistoryPolicy.receiptName(
+                ExternalSnapshotHistoryPolicy.Kind.REPLICA, hash)))))
+        provider.resetCounters()
+        assertEquals(true, workspace.preserveVerifiedExternalSnapshotReplica(
+            id, snapshot, hash, true)["unchanged"])
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+    }
+
 }
