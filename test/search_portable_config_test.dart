@@ -34,6 +34,13 @@ void main() {
     expect(SearchUiPreferences.fromWire(changed.toWire()).showSourceLabels, isTrue);
     final invalid = prefs.toWire()..['showSourceLabels'] = 'off';
     expect(() => SearchUiPreferences.fromWire(invalid), throwsFormatException);
+    final unknown = prefs.toWire()..['cookie'] = 'should reject';
+    expect(() => SearchUiPreferences.fromWire(unknown), throwsFormatException);
+    final scope = prefs.toWire();
+    scope['scopes'] = {
+      ...(scope['scopes'] as Map<String, Object?>), 'unknownScope': true,
+    };
+    expect(() => SearchUiPreferences.fromWire(scope), throwsFormatException);
   });
 
   test('portable JSON roundtrip preserves disabled rules, order, IDs', () {
@@ -130,20 +137,22 @@ void main() {
   });
 
   test('AI handoff is explicit input only, never a pre-approved action', () {
-    final request = RouterAiHandoff(
+    final request = RouterAiLaunchRequest(
       requestId: 'router:launch-1',
-      input: '圆锥曲线的焦点弦是什么？',
+      rawInput: '圆锥曲线的焦点弦是什么？',
       sourceRuleId: 'bing',
     );
-    final read = RouterAiHandoff.fromWire(request.toWire());
+    final read = RouterAiLaunchRequest.fromWire(request.toWire());
     expect(read.requestId, request.requestId);
-    expect(read.input, request.input);
+    expect(read.rawInput, request.rawInput);
     expect(read.sourceRuleId, 'bing');
+    expect(read.toWire()['format'], RouterAiLaunchRequest.format);
+    expect(read.toWire()['sourceScreen'], 'router');
     expect(read.toWire().containsKey('classification'), isFalse);
-    expect(() => RouterAiHandoff.fromWire({
+    expect(() => RouterAiLaunchRequest.fromWire({
       ...request.toWire(), 'approved': true,
     }), throwsFormatException);
-    expect(() => RouterAiHandoff(requestId: 'bad id', input: 'x'),
+    expect(() => RouterAiLaunchRequest(requestId: 'bad id', rawInput: 'x'),
       throwsFormatException);
   });
 }
