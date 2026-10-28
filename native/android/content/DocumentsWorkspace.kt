@@ -1678,7 +1678,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * are new, create-only SAF documents. A failed half-rollover is retryable
      * after inspection, but is NEVER interpreted as successful cutover.
      */
-    @Synchronized fun workspaceArchiveHistory(
+    @Synchronized override fun workspaceArchiveHistory(
         target: WorkspaceFileLedger.Target,
         expectedHeadSha256: String, confirmed: Boolean
     ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
@@ -1909,9 +1909,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         return node
     }
 
-    @Synchronized fun workspaceInspectRecovery(
-        target: WorkspaceFileLedger.Target, epoch: Int = 1,
-        offset: Int = 0
+    @Synchronized override fun workspaceInspectRecovery(
+        target: WorkspaceFileLedger.Target, epoch: Int,
+        offset: Int
     ): Map<String, Any?> {
         try { target.validate() } catch (_: Exception) {
             throw DocumentsFailure("INVALID_TARGET")
@@ -2008,7 +2008,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * adopts the selected source. The expected SAF inventory AND content
      * digest are rechecked, including after the new copy is created.
      */
-    @Synchronized fun workspacePreserveRecoveryEvidence(
+    @Synchronized override fun workspacePreserveRecoveryEvidence(
         target: WorkspaceFileLedger.Target, epoch: Int,
         sourceKind: String, sourceName: String?,
         expectedInventorySha256: String, expectedSourceSha256: String,
@@ -2101,7 +2101,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * Clears ONLY a private interrupted intent whose exact observed HEAD,
      * SOURCE, STAGE and stable file agree. Never changes SAF or old DB bytes.
      */
-    @Synchronized fun workspaceAcknowledgeResolvedPending(
+    @Synchronized override fun workspaceAcknowledgeResolvedPending(
         target: WorkspaceFileLedger.Target,
         expectedHeadSha256: String, confirmed: Boolean
     ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
