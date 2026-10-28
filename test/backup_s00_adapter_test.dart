@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omniflow/src/storage/backup_digest.dart';
 import 'package:omniflow/src/storage/backup_s00_adapter.dart';
 import 'package:omniflow/src/storage/backup_storage_contract.dart';
 
@@ -120,6 +121,20 @@ void main() {
         'S03_SOURCE_CHANGED');
     expect(BackupS00StageAdapter.normalizeErrorCode('PASSWORD=private'),
         'S03_S00_UNMAPPED_ERROR');
+  });
+
+  test('stage candidate validates exact immutable bytes before B2 handoff', () {
+    final bytes=[1,2,3,4,5];
+    final p=proposal(req:request(
+      bytes:bytes.length,contentHash:backupSha256(bytes)));
+    expect(p.state,BackupS00StageState.candidate);
+    expect(BackupS00StageAdapter.inspectExactBytes(p,bytes),
+        'S03_S00_BYTES_MATCH_CANDIDATE');
+    expect(BackupS00StageAdapter.inspectExactBytes(p,[1,2,3]),
+        'S03_STAGING_LENGTH_MISMATCH');
+    expect(BackupS00StageAdapter.inspectExactBytes(p,[1,2,3,4,6]),
+        'S03_STAGING_HASH_MISMATCH');
+    expect(p.canWrite,isFalse);
   });
 
   test('cannot accidentally suggest observed-head activation or script replay',
