@@ -1737,22 +1737,19 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         try { target.validate() }
         catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
         val (tree, root) = workspaceRoot(false)
-        val directory = workspaceLedgerFolder(tree, root, target, false)
-        val files = if (directory == null) emptyList() else children(tree, directory.id)
-        val stageNames = files.filter { WorkspaceFileLedger.isStageFile(it.name) }
-            .map { it.name }.sorted()
-        val markerNames = files.filter { WorkspaceFileLedger.isPossibleMarker(it.name) }
-            .map { it.name }.sorted()
+        val ledger = workspaceLedgerFolder(tree, root, target, false)
+        var code: String? = null
+        val history = try { workspaceHistoryInventory(tree, ledger, target) }
+            catch (e: DocumentsFailure) {
+                code = e.code
+                null
+            }
+        val head = history?.head
+        val stages = history?.stages ?: emptyList()
         val pending = prefs.contains(workspacePendingKey(target)) ||
             prefs.contains(workspacePublishKey(target))
-        var head: WorkspaceFileLedger.Head? = null
-        var code: String? = null
-        try { head = workspaceHead(tree, directory, target) }
-        catch (e: DocumentsFailure) { code = e.code }
-        if (code == null && stageNames.size > WorkspaceFileLedger.MAX_VERSIONS)
-            code = "HISTORY_LIMIT"
-        if (code == null && stageNames.any {
-            !Regex("data-r[1-9][0-9]*-[0-9a-f]{64}\\.blob").matches(it)
+        if (code == null && stages.any {
+            WorkspaceOrphanRecovery.stageHash(it.name) == null
         }) code = "STAGE_NAME_CONFLICT"
         if (code == null && head != null &&
             head.entry.sourceRevision == target.sourceRevision &&
@@ -1760,31 +1757,49 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 head.entry.formatVersion != target.formatVersion)) {
             code = "SOURCE_IDENTITY_CONFLICT"
         }
-        var stableHash: String? = null
+
         val parent = workspaceStableParent(tree, root, target, false)
         val stable = parent?.let {
             child(tree, it.id, target.logicalPath.substringAfterLast("/"))
         }
-        if (stable != null) stableHash = sha(read(tree, stable.id,
-            WorkspaceFileLedger.MAX_BYTES))
+        val stableHash = stable?.let {
+            sha(read(tree, it.id, WorkspaceFileLedger.MAX_BYTES))
+        }
         if (code == null && head != null) {
             if (stableHash == null) code = "STABLE_MISSING"
             else if (head.entry.contentSha256 != stableHash)
                 code = "STABLE_CHANGED_CONFLICT"
             else {
                 try {
-                    val dir = directory ?: throw DocumentsFailure("STAGE_MISSING")
-                    workspaceStageBytes(tree, dir, target, head.entry.contentSha256)
+                    val actualTarget = target.copy(
+                        sourceRevision = head.entry.sourceRevision,
+                        sourceHash = head.entry.sourceHash,
+                        formatVersion = head.entry.formatVersion
+                    )
+                    val index = WorkspaceHistorySegments.segment(
+                        head.entry.generation)
+                    val dir = ledger?.let { workspaceSegmentFolder(
+                        tree, it, target, index, false) }
+                        ?: throw DocumentsFailure("STAGE_MISSING")
+                    workspaceStageBytes(tree, dir, actualTarget,
+                        head.entry.contentSha256)
                 } catch (e: DocumentsFailure) { code = e.code }
             }
         } else if (code == null && stable != null) {
             code = "UNTRACKED_STABLE_FILE"
         }
+
+        val sample = if (history == null) emptyList()
+            else WorkspaceOrphanRecovery.classify(target,
+                stages.take(32), history.heads, pending)
+        val orphanSample = sample.filter {
+            it.kind != WorkspaceOrphanRecovery.Kind.REFERENCED
+        }
         val state = when {
             code != null -> "conflict"
             pending -> "partial"
             head != null -> "staged"
-            stageNames.isNotEmpty() -> "staged"
+            stages.isNotEmpty() -> "staged"
             else -> "legacy_authority"
         }
         return WorkspaceFileLedger.receipt(target, state,
@@ -1792,13 +1807,23 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             mapOf("stableFilePresent" to (stable != null),
                 "stableObservedSha256" to stableHash,
                 "pendingRecovery" to pending,
-                "stageCount" to stageNames.size, "headCount" to markerNames.size,
-                "stageNames" to stageNames.take(32),
-                "headNames" to markerNames.take(32),
-                "truncated" to (stageNames.size > 32 || markerNames.size > 32),
+                "stageCount" to stages.size,
+                "headCount" to (history?.markerCount ?: 0),
+                "archiveSegments" to (history?.segmentCount ?: 0),
+                "archiveMode" to if ((history?.segmentCount ?: 0) > 0)
+                    "append_only_anchored" else "legacy_flat",
+                "stageNames" to stages.take(32).map { it.name },
+                "headNames" to (history?.heads ?: emptyList()).takeLast(32)
+                    .map { it.fileName },
+                "orphanPreview" to orphanSample.take(16).map { it.wire() },
+                "orphanCountAtLeast" to orphanSample.size,
+                "truncated" to (stages.size > 32 ||
+                    (history?.markerCount ?: 0) > 32),
                 "headCurrentSourceRevision" to head?.entry?.sourceRevision,
                 "fileObservationMatchesHead" to (head != null &&
-                    stableHash == head.entry.contentSha256 && code == null))
+                    stableHash == head.entry.contentSha256 && code == null),
+                "authorityState" to state,
+                "authorityActivated" to false)
     }
 
     @Synchronized override fun workspaceReconcile(
