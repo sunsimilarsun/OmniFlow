@@ -171,8 +171,8 @@ class DeterministicContextActions {
         text.isNotEmpty && text.length <= 60000) {
       result.add(ContextActionSuggestion(
         id: 'save',
-        label: '保存到内容库',
-        detail: '使用现有 B05 ContentBridge，不建立第二份存储',
+        label: '保存到 Markdown 笔记',
+        detail: '写入用户授权的 Notes/Fresh 文件夹，需确认后执行',
         draft: ActionDraft(ActionIds.save, {'text': text}),
       ));
     }

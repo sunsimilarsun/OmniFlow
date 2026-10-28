@@ -1,3 +1,5 @@
+> **R3a 已退出 UI 清理（2026-10-28，独立分支，未验收）**：删除不可达的 B05 旧内容 UI；Action Hub 保存改接新的 Notes/Fresh Markdown，核对原文件回执。尚未运行 Flutter/Android 全量测试。见 [R3a 交接](docs/MODULE_REFACTOR_R3A_PRUNE_20261028.md)。
+
 # OmniFlow
 
 > **R2 文件优先去 Room（2026-10-28，独立分支、未验收）**：新 Notes/S00 SAF 工作区已直接接入 MainActivity，删除旧 ContentBridge/Room DAO/Database/Repository 与旧快照代码；Gradle 不再注入 Room/KAPT，Home 仍保留 Todo SQLite。见 [R2 代码与验证](docs/MODULE_REFACTOR_R2_ROOM_DECOUPLING_20261028.md)。**未经用户批准不触发 GitHub Actions，也不创建自动触发 Actions 的 PR。**

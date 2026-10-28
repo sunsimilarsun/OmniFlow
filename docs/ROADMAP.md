@@ -1,5 +1,7 @@
 # OmniFlow 全工程设计与实施路线 · B10 / 2026-10-28
 
+> **R3a 新代码候选**：清理旧 B05 UI 与已注销的 Flutter 迁移 RPC，Action Hub 直接保存新 Markdown 笔记并按同一文件身份查回执。未完成构建/设备验收，见 [R3a 交接](MODULE_REFACTOR_R3A_PRUNE_20261028.md)。
+
 > **R2 最新执行切片**：已将 DocumentsWorkspaceBridge 从旧 Room ContentBridge 直接拆出，删除 Room 专属生产类及 Gradle/KAPT 注入，原生 Home 不再读取旧 Room memo；保留 Todo SQLite、Media3、文件 Notes/S00。仍须完整 Flutter/Android/SAF 验收。R2 分支无 PR、无 Actions；见 [R2 交接](MODULE_REFACTOR_R2_ROOM_DECOUPLING_20261028.md)。下一阶段清理未使用的纯 S01/S02 迁移工具和旧 ContentClient UI，不能破坏新的文件笔记闭环。
 
 > **R1 已提交源码候选（独立 Draft）**：删除旧邮箱入口及清理工具，移除旧 `content_detail` 业务身份和第二 Todo launch 通道，统一为 `WorkspaceLaunchMailbox` + `workspaceLaunchUpdated`。见 [R1 交接](MODULE_REFACTOR_R1_LEGACY_REMOVAL_20261028.md)。下一切片先独立接线 `DocumentsWorkspaceBridge`，再删其旧 `ContentBridge` 外壳；真机/Flutter/Gradle 尚未验收，不合并。

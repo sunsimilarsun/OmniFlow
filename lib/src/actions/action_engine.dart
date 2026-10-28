@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../content/content_client.dart';
+import '../content/documents_workspace_client.dart';
 import '../models/route_rule.dart';
 import '../services/android_router.dart';
 import '../services/route_repository.dart';
@@ -59,7 +59,7 @@ class ActionAuditRecord {
   }
 }
 
-/// Records ONLY action ID, opaque plan ID, status and optional content receipt.
+/// Records ONLY action ID, opaque plan ID, status and optional file-note ID.
 /// Never persists copied text, queries, URLs, private notes, secrets or plans.
 abstract interface class ActionAuditStore {
   Future<List<ActionAuditRecord>> load();
@@ -136,17 +136,42 @@ class ChannelActionPlatform implements ActionPlatform, ActionTargetPlatform {
   }
 }
 class ActionExecutor {
-  ActionExecutor({ActionPlatform? platform, ContentClient? content})
+  ActionExecutor({ActionPlatform? platform, DocumentsWorkspaceClient? documents})
       : platform = platform ?? ChannelActionPlatform(),
-        content = content ?? ContentClient();
-  final ActionPlatform platform;
-  final ContentClient content;
+        documents = documents ?? const DocumentsWorkspaceClient();
 
-  Future<ActionOutcome> execute(ActionPlan plan) async {
+  final ActionPlatform platform;
+  final DocumentsWorkspaceClient documents;
+
+  /// The plan contains 144 secure-random bits. Derive one stable v4 UUID for
+  /// this approved save, so a lost reply can only be queried, never reissued
+  /// with a different identity. Audit stores no note content or URL.
+  static String? receiptKeyForPlan(String planId) {
+    if (!planId.startsWith('a-')) return null;
+    try {
+      final random = base64Url.decode(base64Url.normalize(planId.substring(2)));
+      if (random.length != 18) return null;
+      final bytes = random.take(16).toList();
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+      final id = '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+          '${hex.substring(12, 16)}-${hex.substring(16, 20)}-'
+          '${hex.substring(20)}';
+      return 'file-note:$id';
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<ActionOutcome> execute(ActionPlan plan, {int? createdAt}) async {
     if (!ActionIds.all.contains(plan.actionId)) {
       return const ActionOutcome(ActionStatus.failed, '动作不在白名单中');
     }
-    if (plan.actionId == ActionIds.save) return _saveContent(plan);
+    if (plan.actionId == ActionIds.save) {
+      return _saveFileNote(
+        plan, createdAt: createdAt ?? DateTime.now().toUtc().millisecondsSinceEpoch);
+    }
     try {
       return await platform.dispatch(plan);
     } on PlatformException catch (error) {
@@ -173,49 +198,92 @@ class ActionExecutor {
     }
   }
 
-  Future<ActionOutcome> _saveContent(ActionPlan plan) async {
-    final key = 'action-' + plan.planId;
+  Future<ActionOutcome> _saveFileNote(ActionPlan plan, {
+    required int createdAt,
+  }) async {
     final args = plan.arguments;
     final kind = args['kind'];
-    final title = args['title'], text = args['text'];
-    if ((kind != 'note' && kind != 'web') ||
-        title is! String || text is! String || text.isEmpty) {
-      return const ActionOutcome(ActionStatus.failed, '内容参数无效');
+    final title = args['title'], body = args['text'];
+    final key = receiptKeyForPlan(plan.planId);
+    if (key == null || createdAt < 0 ||
+        (kind != 'note' && kind != 'web') ||
+        title is! String || title.trim().isEmpty ||
+        body is! String || body.trim().isEmpty) {
+      return const ActionOutcome(ActionStatus.failed, '文件笔记参数无效');
     }
+    final id = key.substring('file-note:'.length);
     try {
-      final mutation = await content.create(
-        content: {
-          'kind': kind, 'title': title,
-          'bodyState': kind == 'web' ? 'link_only' : 'user_authored',
-          'bodyCoverage': kind == 'web' ? 'none' : 'full',
-          'body': kind == 'web' ? '' : text,
-          if (kind == 'web') 'originUrl': text,
-        },
-        idempotencyKey: key,
+      final receipt = await documents.createPrimaryNote(
+        itemId: id,
+        createdAt: createdAt,
+        title: title,
+        // Preserve the URL as literal text; never claim it is extracted HTML.
+        body: body,
+        tags: kind == 'web' ? const ['saved-link'] : const [],
       );
+      if (receipt['state'] != 'file_primary' ||
+          receipt['authority'] != 'file' ||
+          receipt['itemId'] != id || receipt['revision'] != 1 ||
+          (receipt['commitSha256'] is! String ||
+              (receipt['commitSha256'] as String).isEmpty)) {
+        return ActionOutcome(ActionStatus.unknown,
+            '文件写入返回不可验证的回执；不会自动重复写入',
+            receiptKey: key);
+      }
       return ActionOutcome(ActionStatus.confirmed,
-        '已保存到内容库（ID：' + mutation.itemId + '）', receiptKey: key);
+          '已保存为 Markdown 笔记（ID：$id）', receiptKey: key);
+    } on PlatformException catch (error) {
+      if (error.code == 'UNCONFIGURED') {
+        return const ActionOutcome(ActionStatus.failed,
+            '请先在备忘录中授权用户文件夹，再重新创建保存计划');
+      }
+      if (const {'INVALID_INPUT', 'INVALID_TITLE', 'INVALID_BODY', 'INVALID_TAGS'}
+          .contains(error.code)) {
+        return ActionOutcome(ActionStatus.failed,
+            '文件笔记数据无效（${error.code}）', receiptKey: key);
+      }
+      // An interrupted Provider response may follow a durable commit.
+      return recoverFileNoteReceipt(key);
+    } on MissingPluginException {
+      return const ActionOutcome(ActionStatus.failed,
+          '当前 Android Host 未接入文件笔记工作区');
     } catch (_) {
-      // A timeout may occur AFTER a successful SQLite commit. Query receipt
-      // first; do not repeat a write with a new idempotency key.
-      return recoverContentReceipt(key);
+      return recoverFileNoteReceipt(key);
     }
   }
 
-  Future<ActionOutcome> recoverContentReceipt(String key) async {
+  Future<ActionOutcome> recoverFileNoteReceipt(String key) async {
+    final match = RegExp(
+      r'^file-note:([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$',
+    ).firstMatch(key);
+    if (match == null) {
+      return const ActionOutcome(ActionStatus.unknown,
+          '旧内容库回执不再使用；没有执行新的文件写入');
+    }
+    final id = match.group(1)!;
     try {
-      final receipt = await content.receipt(key);
-      if (receipt.found && receipt.method == 'create' &&
-          receipt.result?['itemId'] is String) {
+      // Native verifies the SAF head, marker and Markdown bytes.
+      final note = await documents.readPrimaryNote(id);
+      if (note['state'] == 'file_primary' &&
+          note['authority'] == 'file' &&
+          note['itemId'] == id &&
+          note['revision'] is int &&
+          (note['revision'] as int) >= 1 &&
+          note['commitSha256'] is String &&
+          (note['commitSha256'] as String).isNotEmpty) {
         return ActionOutcome(ActionStatus.confirmed,
-          '内容库已确认原写入：' + (receipt.result!['itemId'] as String),
-          receiptKey: key);
+            '已核验原 Markdown 笔记：$id', receiptKey: key);
       }
-    } catch (_) { /* Still unresolved; never send another create request. */ }
+    } catch (_) {
+      // Revoked permission and interrupted writes are unknown, never success.
+    }
     return ActionOutcome(ActionStatus.unknown,
-        '写入回执尚未确认；可手动查询原幂等键，不自动重试', receiptKey: key);
+        '文件写入结果尚不确定；请检查工作区，不会自动重试',
+        receiptKey: key);
   }
-  void dispose() => content.dispose();
+
+  // Android workspace owns the channel; there is no per-executor resource.
+  void dispose() {}
 }
 
 /// A single plan can be consumed once. Approval binds ID + revision + values.
@@ -318,7 +386,7 @@ class ActionCoordinator extends ChangeNotifier {
     error = null;
     _notify();
     final key = captured.actionId == ActionIds.save
-        ? 'action-' + captured.planId : null;
+        ? ActionExecutor.receiptKeyForPlan(captured.planId) : null;
     final record = ActionAuditRecord(planId: captured.planId,
       actionId: captured.actionId, status: ActionStatus.executing,
       timestamp: clock().toUtc(), receiptKey: key);
@@ -332,7 +400,8 @@ class ActionCoordinator extends ChangeNotifier {
       return false;
     }
     ActionOutcome result;
-    try { result = await executor.execute(captured); }
+    try { result = await executor.execute(captured,
+        createdAt: record.timestamp.millisecondsSinceEpoch); }
     catch (_) {
       result = const ActionOutcome(ActionStatus.unknown,
           '执行结果未知，不会自动重试');
@@ -368,7 +437,7 @@ class ActionCoordinator extends ChangeNotifier {
     if (!_loaded || _busy || record.actionId != ActionIds.save ||
         record.receiptKey == null || record.status != ActionStatus.unknown) return;
     _busy = true; _notify();
-    final recovered = await executor.recoverContentReceipt(record.receiptKey!);
+    final recovered = await executor.recoverFileNoteReceipt(record.receiptKey!);
     outcome = recovered;
     try {
       await _saveRecord(record.copyWith(status: recovered.status));

@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omniflow/src/actions/action_core.dart';
 import 'package:omniflow/src/actions/action_engine.dart';
-import 'package:omniflow/src/content/content_client.dart';
+import 'package:omniflow/src/content/documents_workspace_client.dart';
 import 'package:omniflow/src/models/route_rule.dart';
 import 'package:omniflow/src/services/android_router.dart';
 import 'package:omniflow/src/services/route_repository.dart';
@@ -135,39 +135,157 @@ void main() {
     hub.dispose();
   });
 
-  test('content save checks original receipt after lost reply; no re-create', () async {
-    const channel = MethodChannel(ContentClient.channelName);
-    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    var creates = 0;
-    String? key;
+  test('file save verifies the same identity after a lost reply', () async {
+    const channel = MethodChannel('dev.omniflow/documents.v1');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var writes = 0, reads = 0;
+    Map<dynamic, dynamic>? attempted;
     messenger.setMockMethodCallHandler(channel, (call) async {
       final args = call.arguments as Map;
-      if (call.method == 'create') {
-        creates++;
-        key = args['idempotencyKey'] as String;
-        throw PlatformException(code: 'TIMEOUT');
+      if (call.method == 'createPrimaryNote') {
+        writes++;
+        attempted = args;
+        throw PlatformException(code: 'WRITE_UNCERTAIN');
       }
-      expect(call.method, 'receipt');
-      expect(args['idempotencyKey'], key);
+      expect(call.method, 'readPrimaryNote');
+      reads++;
+      expect(args['itemId'], attempted!['itemId']);
       return {
-        'protocolVersion': 1, 'requestId': args['requestId'],
-        'data': {
-          'found': true, 'method': 'create',
-          'result': {'itemId': 'persisted-uuid', 'revision': 1, 'created': true},
-        },
+        'state': 'file_primary', 'authority': 'file',
+        'itemId': attempted!['itemId'], 'revision': 1,
+        'commitSha256': 'verified-head-sha',
       };
     });
     final plan = ActionRegistry().prepare(
       const DeterministicActionParser().parse('把报告内容保存为笔记'),
       apps: const [], rules: const [], clock: clock);
-    final executor = ActionExecutor(
-      platform: _Platform(), content: ContentClient(channel: channel));
-    final status = await executor.execute(plan);
+    final executor = ActionExecutor(platform: _Platform(),
+        documents: const DocumentsWorkspaceClient(channel: channel));
+    final status = await executor.execute(plan, createdAt: 1793180000000);
+    final id = attempted!['itemId'] as String;
+    expect(RegExp(
+      r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+    ).hasMatch(id), isTrue);
+    expect(attempted!['createdAt'], 1793180000000);
+    expect(attempted!['title'], '报告内容');
+    expect(attempted!['body'], '报告内容');
+    expect(attempted!['tags'], isEmpty);
     expect(status.status, ActionStatus.confirmed);
-    expect(status.message, contains('persisted-uuid'));
-    expect(key, 'action-' + plan.planId);
-    expect(creates, 1);
+    expect(status.receiptKey, 'file-note:$id');
+    expect((await executor.recoverFileNoteReceipt(status.receiptKey!)).status,
+        ActionStatus.confirmed);
+    expect(writes, 1);
+    expect(reads, 2);
     executor.dispose();
-    messenger.setMockMethodCallHandler(channel, null);
   });
+
+  test('missing file grant is an explicit failure, not an old Room fallback', () async {
+    const channel = MethodChannel('dev.omniflow/documents.v1');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var writes = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      writes++;
+      expect(call.method, 'createPrimaryNote');
+      throw PlatformException(code: 'UNCONFIGURED');
+    });
+    final plan = ActionRegistry().prepare(
+      const DeterministicActionParser().parse('把报告内容保存为笔记'),
+      apps: const [], rules: const [], clock: clock);
+    final status = await ActionExecutor(
+      documents: const DocumentsWorkspaceClient(channel: channel),
+    ).execute(plan);
+    expect(status.status, ActionStatus.failed);
+    expect(status.message, contains('授权'));
+    expect(writes, 1);
+  });
+
+  test('uncertain file save never automatically retries', () async {
+    const channel = MethodChannel('dev.omniflow/documents.v1');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var writes = 0, reads = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'createPrimaryNote') {
+        writes++;
+        throw PlatformException(code: 'WRITE_UNCERTAIN');
+      }
+      expect(call.method, 'readPrimaryNote');
+      reads++;
+      throw PlatformException(code: 'PRIMARY_NOTE_MISSING');
+    });
+    final plan = ActionRegistry().prepare(
+      const DeterministicActionParser().parse('把报告内容保存为笔记'),
+      apps: const [], rules: const [], clock: clock);
+    final executor = ActionExecutor(
+      documents: const DocumentsWorkspaceClient(channel: channel));
+    final status = await executor.execute(plan);
+    expect(status.status, ActionStatus.unknown);
+    expect(status.receiptKey, startsWith('file-note:'));
+    expect((await executor.recoverFileNoteReceipt(status.receiptKey!)).status,
+        ActionStatus.unknown);
+    expect(writes, 1);
+    expect(reads, 2);
+  });
+
+  test('web link save writes literal Markdown link, not a B05 WEB row', () async {
+    const channel = MethodChannel('dev.omniflow/documents.v1');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var writes = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'createPrimaryNote');
+      final args = call.arguments as Map;
+      writes++;
+      expect(args['title'], 'example.com');
+      expect(args['body'], 'https://example.com/a');
+      expect(args['tags'], ['saved-link']);
+      return {
+        'state': 'file_primary', 'authority': 'file',
+        'itemId': args['itemId'], 'revision': 1,
+        'commitSha256': 'sha-value',
+      };
+    });
+    final plan = ActionRegistry().prepare(
+      const DeterministicActionParser().parse(
+          '把https://example.com/a保存为笔记'),
+      apps: const [], rules: const [], clock: clock);
+    final status = await ActionExecutor(
+        documents: const DocumentsWorkspaceClient(channel: channel))
+        .execute(plan);
+    expect(status.status, ActionStatus.confirmed);
+    expect(status.receiptKey, startsWith('file-note:'));
+    expect(writes, 1);
+  });
+
+  test('empty provider SHA cannot be reported as confirmed', () async {
+    const channel = MethodChannel('dev.omniflow/documents.v1');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'createPrimaryNote');
+      final args = call.arguments as Map;
+      return {
+        'state': 'file_primary', 'authority': 'file',
+        'itemId': args['itemId'], 'revision': 1,
+        'commitSha256': '',
+      };
+    });
+    final plan = ActionRegistry().prepare(
+      const DeterministicActionParser().parse('把报告内容保存为笔记'),
+      apps: const [], rules: const [], clock: clock);
+    final status = await ActionExecutor(
+        documents: const DocumentsWorkspaceClient(channel: channel))
+        .execute(plan);
+    expect(status.status, ActionStatus.unknown);
+    expect(status.receiptKey, startsWith('file-note:'));
+  });
+
+
 }

@@ -372,7 +372,7 @@ class ActionRegistry {
             'title': link ? uri.host : (body.length <= 40 ? body : body.substring(0, 40)),
             'text': body,
           });
-          preview = link ? '保存网页链接：${uri.host}' : '保存笔记（${body.length} 字）';
+          preview = link ? '保存网页链接到 Markdown 笔记：${uri.host}' : '保存 Markdown 笔记（${body.length} 字）';
         }
       default:
         throw const ActionInputException('动作不在白名单中');

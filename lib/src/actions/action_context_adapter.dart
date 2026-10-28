@@ -30,41 +30,6 @@ class ActionContextAdapter {
     return value;
   }
 
-  /// The detail page has already loaded and visibly displayed this revision.
-  /// Never silently truncate a long body, turn link-only into fake text,
-  /// or infer that an excerpt is the full article.
-  static ActionContext fromContentDetail({
-    required String itemId,
-    required int revision,
-    required int navigationGeneration,
-    required String body,
-    required String bodyState,
-    required String bodyCoverage,
-    String? originUrl,
-  }) {
-    _identity(itemId, navigationGeneration, revision: revision);
-    final bodyAllowed = bodyState != 'link_only' &&
-        bodyState != 'unavailable' && bodyCoverage != 'none';
-    final text = bodyAllowed ? body.trim() : '';
-    if (text.length > maxSelectedText || text.contains('\u0000')) {
-      throw const FormatException('Content exceeds context text limit; no truncation');
-    }
-    final url = _webUrl(originUrl);
-    if (text.isEmpty && url == null) {
-      throw const FormatException('No usable text or HTTPS/HTTP URL in this record');
-    }
-    return ActionContext(
-      selectedText: text.isEmpty ? null : text,
-      url: url,
-      contentRef: itemId,
-      sourceId: itemId,
-      sourceRevision: revision,
-      navigationGeneration: navigationGeneration,
-      sourceScope: 'content_library',
-      readOnly: true,
-    );
-  }
-
   /// Contract for a later native Browser entry. Only explicit selection/URL
   /// snapshots may reach Action Hub, and navigation generations never mix.
   static ActionContext fromBrowserSelection({
