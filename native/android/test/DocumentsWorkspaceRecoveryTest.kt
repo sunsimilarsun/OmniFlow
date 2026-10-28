@@ -284,7 +284,8 @@ internal class DocumentsWorkspaceRecoveryTest {
     @Test fun externallyModifiedPrimaryMarkdownFailsFileSearchClosedWithoutRoomFallback() {
         val id = "550e8400-e29b-41d4-a716-446655440011"
         workspace.createPrimaryNote(id, 100L, "文件来源", "原始正文", emptyList())
-        val dir = requireNotNull(provider.childId("root", "Notes"))
+        val originalNotes = requireNotNull(provider.childId("root", "Notes"))
+        val dir = requireNotNull(provider.childId(originalNotes, "Fresh"))
         val raw = provider.childNames(dir).single {
             it.startsWith("note-$id-v1-") && it.endsWith(".md")
         }
