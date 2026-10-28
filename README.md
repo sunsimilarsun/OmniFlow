@@ -1,5 +1,7 @@
 # OmniFlow
 
+**数据存储范围已调整（2026-10-28）**：用户明确放弃全部旧版笔记及其他旧业务记录，后续仅为**全新创建的数据**实现文件优先存储、搜索和备份恢复。取消旧 Room/SQLite 业务数据迁移、旧 ID/关系兼容和 D2 旧 NOTE 试点。现有 B10 APK 仍按当前源码使用旧仓库，代码未因本声明自动完成切换；详见[全新数据决议](docs/batch_b/FRESH_DATA_DECISION_20261028.md)。
+
 Android 本地优先的信息与交互助手：原生快速搜索连接指定App、浏览器与媒体；按需工作区提供内容、笔记、待办、信息卡、AI和动作审阅；可选Home展示应用、Widget及轻量摘要。
 
 ## 当前工程入口
@@ -11,25 +13,26 @@ Android 本地优先的信息与交互助手：原生快速搜索连接指定App
 - [产品与v0.17.1交互说明](docs/product/OMNIFLOW_PRODUCT_AND_UI_DEMO_V0.17.1.md)：HTML原型意图；原型不等于Android实现。
 - [B10自动验证记录](docs/B10_B2_INTEGRATION_AND_TESTING_20261028.md)：对应提交的真实测试证据。
 - [Batch B协作入口](docs/batch_b/README.md)：数据约束、文件owner和历史前置记录。
+- [全新数据决议](docs/batch_b/FRESH_DATA_DECISION_20261028.md)：取消一切旧业务数据迁移；新 Notes/Todo/RSS等从空白数据集直接文件优先。
 
 ## 已有能力与主要缺口
 
 | 范围 | 当前能力 | 重点缺口 |
 | --- | --- | --- |
 | Router / Browser | 唯一原生搜索、指定App、中文/拼音、本机与B05/Todo搜索、共享来源标签；多标签/Reader/采集/脚本/过滤 | 新文件Notes搜索、入口一致性、站点与设备兼容 |
-| 内容 / Notes / Todo | Room内容与Markdown笔记、摘录/来源/标签/FTS；SQLite待办、重复/子任务/提醒 | 统一Notes文件权威、完整迁移恢复、文件JSON/ICS业务接线 |
+| 内容 / Notes / Todo | Room内容与Markdown笔记、摘录/来源/标签/FTS；SQLite待办、重复/子任务/提醒 | 新建Notes直接文件权威、新记录备份恢复、文件JSON/ICS业务接线 |
 | RSS / Info / Home | RSS/API真实业务、Home信息卡与可选桌面/Widgets | Todo/提醒/Memo真实producer与精确跳转、统一Info入口 |
 | AI / 动作 | 真实聊天/SSE、外发审阅、保存追溯、有限动作确认；Router已分流并预填 | Router凭据注入、可靠消息回执/持久草稿、单次发送与全入口隐私清理 |
 | Media | Media3后台播放/PiP/持久下载/暂停恢复/离线复用 | 真机后台/离线验收、持久媒体库、系统任务聚合 |
 | 用户文件 / 备份 | SAF、候选/历史/保全、独立文件笔记；备份预检与状态组件 | 成组日常写入、外部编辑协议、真实备份恢复、Storage Manager总入口 |
 
-旧业务数据仍由现有Room/SQLite/配置仓库管理，不能因为出现.md文件或codec就视为全工程已经迁移。当前计划优先可靠AI入口、真实Home、一条完整可恢复的旧笔记，随后逐领域扩展。
+当前B10已有旧业务数据仍由原Room/SQLite/配置仓库管理，不能因为出现.md或codec就视为文件主链已实现。新路线**完全舍弃旧记录的迁移和兼容**：优先建立新建Markdown笔记的统一入口、独立读写与搜索、可恢复备份；再按新记录扩展Todo、RSS等领域。不会在安装升级时无提示物理删除设备上的旧数据。
 
 ## 验证与APK
 
 已有受测源 `0e049cb` 的Flutter **666/666**、Android/JUnit **387/387**、Python **354通过/8平台权限跳过**、静态守卫 **15/15**；Analyze **0 error、0 warning、62 info**。合并树与候选一致；`7018c90`本地重新构建及同证书签名校验通过。本轮规划审计没有重跑全套，亦发现了现有测试未覆盖的入口/持久回执问题，见路线图。
 
-[下载B10本地构建测试预发布](https://github.com/sunsimilarsun/OmniFlow/releases/tag/omniflow-b10-debug-20261028-7018c90)。Actions [#40631869438](https://github.com/sunsimilarsun/OmniFlow/actions/runs/40631869438)受账户付款/限额阻塞，零步骤、零工件；Release附件不代表CI通过。真机、覆盖升级、真实SAF与旧数据迁移仍待验收。
+[下载B10本地构建测试预发布](https://github.com/sunsimilarsun/OmniFlow/releases/tag/omniflow-b10-debug-20261028-7018c90)。Actions [#40631869438](https://github.com/sunsimilarsun/OmniFlow/actions/runs/40631869438)受账户付款/限额阻塞，零步骤、零工件；Release附件不代表CI通过。真机、覆盖升级和真实SAF仍待验收；**旧数据迁移已取消，不列为新版本门禁**。
 
 工具链沿用Flutter **3.35.7** / Dart **3.9.2**、JDK17及既有Android SDK；`pubspec.lock`已经跟踪。先验证实际PATH版本，使用项目既有bootstrap；编辑 `native/android/` 与脚本，不能仅改生成 `android/`。
 
@@ -52,7 +55,7 @@ APK交付默认遵循[AGENTS.md](AGENTS.md)：对应SHA的Actions构建并成功
 
 ## 文档和范围
 
-- [存储与身份约束](docs/batch_b/STORAGE_CONTRACT.md)、[迁移验收](docs/batch_b/MIGRATION_ACCEPTANCE.md)、[公共文件归属](docs/batch_b/MODULE_OWNERSHIP.md)。
+- [新数据范围](docs/batch_b/FRESH_DATA_DECISION_20261028.md)、[存储与身份约束](docs/batch_b/STORAGE_CONTRACT.md)、[新数据验收](docs/batch_b/MIGRATION_ACCEPTANCE.md)、[公共文件归属](docs/batch_b/MODULE_OWNERSHIP.md)。
 - [媒体规格](docs/OMNIFLOW_MEDIA_DELIVERY_SPEC_20261022.md)、[信息源设计](docs/INFO_SOURCES_CODEX_DESIGN_20261026.md)、[凭据约束](lib/src/security/CREDENTIAL_STORE_CONTRACT.md)。
 - [历史B10审计](docs/B10_SYSTEM_AUDIT_20261028.md)、[历史R3构建](docs/R3_LOCAL_BUILD_20261027.md)、[邮箱退出边界](docs/R00_MAIL_RETIREMENT_20261026.md)。
 
