@@ -46,14 +46,15 @@ internal object FeatureEntryPoints {
         }
     }
 
-    fun browser(context: Context, url: String? = null, reader: Boolean = false): Intent =
+    fun browser(context: Context, url: String? = null, reader: Boolean = false,
+                newDocument: Boolean = true): Intent =
         Intent(Intent.ACTION_VIEW).setClassName(context.packageName, BROWSER_ACTIVITY).apply {
             url?.let {
                 data = android.net.Uri.parse(it)
                 putExtra(BROWSER_URL, it)
             }
             if (reader) putExtra(BROWSER_READER, true)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+            if (newDocument) addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
         }
 
     fun mediaResume(context: Context): Intent =
