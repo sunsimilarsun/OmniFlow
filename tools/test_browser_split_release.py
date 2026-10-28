@@ -62,6 +62,25 @@ class DistributionTest(TestCase):
             with self.assertRaises(m.Refused):
                 m.create_offer(self.base, self.split)
 
+    def test_wrong_package_refused(self):
+        def bad(args):
+            value = self.mock_tool(args)
+            return value.replace("dev.omniflow.omniflow", "example.other") if args[-1] == str(self.split) else value
+        with mock.patch.object(m, 'run_tool', bad):
+            with self.assertRaises(m.Refused):
+                m.create_offer(self.base, self.split)
+
+    def test_changed_during_external_verification_refused(self):
+        def changing(args):
+            result = self.mock_tool(args)
+            if args[1] == 'verify' and args[-1] == str(self.split):
+                with zipfile.ZipFile(self.split, 'a') as archive:
+                    archive.writestr('changed.bin', b'changed')
+            return result
+        with mock.patch.object(m, 'run_tool', changing):
+            with self.assertRaises(m.Refused):
+                m.create_offer(self.base, self.split)
+
     def test_corrupt_archive_refused(self):
         self.split.write_bytes(b'garbage')
         with self.assertRaises(m.Refused):
