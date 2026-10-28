@@ -3,19 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'src/pages/router_settings_page.dart';
-import 'src/pages/info_cards_page.dart';
-import 'src/pages/action_hub_page.dart';
-import 'src/pages/ai_chat_page.dart';
-import 'src/ai/router_ai_entry.dart';
-import 'src/ai/router_ai_drafts_page.dart';
-import 'src/security/ai_credential_adapter.dart';
-import 'src/todos/todos_page.dart';
+import 'src/workspace/full_workspace_pages.dart';
 import 'src/workspace/workspace_bridge.dart';
 import 'src/workspace/workspace_launch.dart';
 import 'src/design/omniflow_theme.dart';
 import 'src/services/search_ui_preferences.dart';
-import 'src/widgets/media_mini_player.dart';
 
 // Kotlin Router remains the only search UI. Construct the Flutter host only
 // after an explicit workspace request. No legacy cleanup runs on startup.
@@ -136,9 +128,11 @@ class _OmniFlowAppState extends State<OmniFlowApp>
       try {
         navigator.pushAndRemoveUntil<void>(
           MaterialPageRoute<void>(builder: (_) =>
-            launch.destination == WorkspaceDestination.todos
-              ? TodosPage(initialItemId: launch.todoItemId)
-              : _routerAiPage(launch)),
+            FullWorkspacePages.withLaunch(
+              launch,
+              onOpenRouterDrafts: _openRouterDrafts,
+              onReviewRouterCommand: _reviewRouterCommand,
+            )),
           (route) => false,
         );
         binding.addPostFrameCallback((_) => done.complete(mounted));
@@ -151,35 +145,18 @@ class _OmniFlowAppState extends State<OmniFlowApp>
     return done.future;
   }
 
-  /// Reuse S07's bounded deterministic classifier, B09's human review and
-  /// B07's durable send gate. Only a fresh native Router permit allows an attempt.
+  // Full-package module constructors live outside the Core Flutter shell.
   void _openRouterDrafts() => _navigator.currentState?.push<void>(
-    MaterialPageRoute<void>(builder: (_) => const RouterAiDraftsPage()));
+    MaterialPageRoute<void>(builder: (_) => FullWorkspacePages.routerDrafts()));
 
   void _reviewRouterCommand(String input) => _navigator.currentState?.push<void>(
-    MaterialPageRoute<void>(builder: (_) => ActionHubPage(initialCommand: input)));
+    MaterialPageRoute<void>(builder: (_) => FullWorkspacePages.reviewRouterCommand(input)));
 
-  Widget _routerAiPage(WorkspaceLaunch? launch) {
-    if (launch == null) return AiChatPage(credentialStore: SecureAiCredentialAdapter(),
-      onOpenRouterDrafts: _openRouterDrafts, onReviewRouterCommand: _reviewRouterCommand);
-    try {
-      final decision = RouterAiEntry.decide(launch);
-      return switch (decision.mode) {
-        RouterAiEntryMode.chat =>
-          AiChatPage(initialComposerText: decision.rawInput,
-            routerRequestId: launch.aiRequestId,
-            autoSendRouterDraft: launch.aiAutoSendAllowed,
-            onOpenRouterDrafts: _openRouterDrafts,
-            onReviewRouterCommand: _reviewRouterCommand,
-            credentialStore: SecureAiCredentialAdapter()),
-        RouterAiEntryMode.actionReview ||
-        RouterAiEntryMode.clarification =>
-          ActionHubPage(initialCommand: decision.rawInput),
-      };
-    } on FormatException {
-      return const _UnsupportedWorkspacePage();
-    }
-  }
+  Widget _routerAiPage(WorkspaceLaunch? launch) => FullWorkspacePages.aiPage(
+    launch,
+    onOpenRouterDrafts: _openRouterDrafts,
+    onReviewRouterCommand: _reviewRouterCommand,
+  );
 
   @override
   void dispose() {
@@ -209,54 +186,46 @@ class _OmniFlowAppState extends State<OmniFlowApp>
       builder: (context, child) => Column(
         children: [
           Expanded(child: child ?? const SizedBox.shrink()),
-          const MediaMiniPlayer(),
+          FullWorkspacePages.miniPlayer(),
         ],
       ),
       // Only the requested root is built. No default named-route expansion.
-      home: switch (destination) {
-        WorkspaceDestination.settings => const RouterSettingsPage(),
-        WorkspaceDestination.searchConfig => const RouterSettingsPage(searchOnly: true),
-        WorkspaceDestination.infoHub => const InfoCardsPage(),
-        WorkspaceDestination.todos => TodosPage(initialItemId: widget.initialLaunch?.todoItemId),
-        WorkspaceDestination.actionHub => const ActionHubPage(),
-        WorkspaceDestination.aiHandoff => _routerAiPage(widget.initialLaunch),
-        WorkspaceDestination.unsupported => const _UnsupportedWorkspacePage(),
-      },
+      home: FullWorkspacePages.destination(
+        destination,
+        launch: widget.initialLaunch,
+        onOpenRouterDrafts: _openRouterDrafts,
+        onReviewRouterCommand: _reviewRouterCommand,
+      ),
       routes: {
-        '/settings': (_) => const RouterSettingsPage(),
-        '/search-config': (_) => const RouterSettingsPage(searchOnly: true),
-        '/info': (_) => const InfoCardsPage(),
-        '/todos': (_) => const TodosPage(),
-        '/actions': (_) => const ActionHubPage(),
+        '/settings': (_) => FullWorkspacePages.destination(
+          WorkspaceDestination.settings,
+          onOpenRouterDrafts: _openRouterDrafts,
+          onReviewRouterCommand: _reviewRouterCommand,
+        ),
+        '/search-config': (_) => FullWorkspacePages.destination(
+          WorkspaceDestination.searchConfig,
+          onOpenRouterDrafts: _openRouterDrafts,
+          onReviewRouterCommand: _reviewRouterCommand,
+        ),
+        '/info': (_) => FullWorkspacePages.destination(
+          WorkspaceDestination.infoHub,
+          onOpenRouterDrafts: _openRouterDrafts,
+          onReviewRouterCommand: _reviewRouterCommand,
+        ),
+        '/todos': (_) => FullWorkspacePages.destination(
+          WorkspaceDestination.todos,
+          onOpenRouterDrafts: _openRouterDrafts,
+          onReviewRouterCommand: _reviewRouterCommand,
+        ),
+        '/actions': (_) => FullWorkspacePages.destination(
+          WorkspaceDestination.actionHub,
+          onOpenRouterDrafts: _openRouterDrafts,
+          onReviewRouterCommand: _reviewRouterCommand,
+        ),
         '/ai-handoff': (_) => _routerAiPage(null),
-        '/unsupported': (_) => const _UnsupportedWorkspacePage(),
+        '/unsupported': (_) => const UnsupportedWorkspacePage(),
       },
     );
   }
 }
 
-class _UnsupportedWorkspacePage extends StatelessWidget {
-  const _UnsupportedWorkspacePage();
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('入口不可用')),
-    body: Center(child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const Text('当前版本无法打开此工作区。没有自动改用其他应用或修改配置。'),
-        const SizedBox(height: 16),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pushNamedAndRemoveUntil(
-            '/settings', (route) => false,
-          ),
-          child: const Text('打开设置'),
-        ),
-        TextButton(
-          onPressed: () => SystemNavigator.pop(),
-          child: const Text('返回'),
-        ),
-      ]),
-    )),
-  );
-}
