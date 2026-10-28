@@ -636,4 +636,74 @@ void main() {
     expect(calls, isNot(contains('docs:openReviewedExternalNoteImport')));
   });
 
+
+  testWidgets('twenty-one snapshots paginate without dropping historical rows',
+      (tester) async {
+    historyCount = 21;
+    await open(tester);
+    await tap(tester, '检查已保全的外部快照与中断记录');
+    expect(find.textContaining('全部记录：21'), findsOneWidget);
+    expect(find.textContaining('已按页核对：16'), findsOneWidget);
+    expect(contentCreate, isNull);
+    await tap(tester, '继续读取下一页历史（最多16份）');
+    expect(calls.where((x) => x == 'docs:inspectExternalNoteSnapshots').length, 2);
+    expect(find.textContaining('已按页核对：21'), findsOneWidget);
+    expect(find.text('继续读取下一页历史（最多16份）'), findsNothing);
+    expect(calls, isNot(contains('docs:preserveDamagedExternalSnapshot')));
+  });
+
+  testWidgets('history fingerprint change refuses appending stale page',
+      (tester) async {
+    historyCount = 21;
+    await open(tester);
+    await tap(tester, '检查已保全的外部快照与中断记录');
+    historyDigestChanged = true;
+    await tap(tester, '继续读取下一页历史（最多16份）');
+    expect(find.textContaining('操作未完成'), findsOneWidget);
+    expect(find.textContaining('已按页核对：16'), findsOneWidget);
+    expect(contentCreate, isNull);
+    await tap(tester, '检查已保全的外部快照与中断记录');
+    expect(find.textContaining('已按页核对：16'), findsOneWidget);
+  });
+
+  testWidgets('damaged snapshot quarantine then isolated reconstruction are explicit',
+      (tester) async {
+    evidenceCorrupted = true;
+    await open(tester);
+    await tap(tester, '检查已保全的外部快照与中断记录');
+    await tap(tester, '隔离处理');
+    expect(find.textContaining('已保全损坏字节：否'), findsOneWidget);
+    expect(contentCreate, isNull);
+    await tap(tester, '1. 隔离保全损坏原字节');
+    await tap(tester, '确认');
+    expect(quarantineSaved, isTrue);
+    expect(calls, contains('docs:preserveDamagedExternalSnapshot'));
+    expect(find.textContaining('已保全损坏字节：是'), findsOneWidget);
+    await tap(tester, '2. 从完整稳定文件另建隔离恢复副本');
+    await tap(tester, '确认');
+    expect(reconstructionSaved, isTrue);
+    expect(calls, contains('docs:reconstructExternalSnapshotCopy'));
+    expect(find.textContaining('隔离恢复副本：已核验'), findsOneWidget);
+    expect(contentCreate, isNull);
+    expect(calls, isNot(contains('content:update')));
+    expect(calls, isNot(contains('docs:captureExternalNoteSnapshot')));
+  });
+
+  testWidgets('quarantine remains usable when original bytes cannot be reconstructed',
+      (tester) async {
+    evidenceCorrupted = true;
+    currentStableReconstructible = false;
+    await open(tester);
+    await tap(tester, '检查已保全的外部快照与中断记录');
+    await tap(tester, '隔离处理');
+    await tap(tester, '1. 隔离保全损坏原字节');
+    await tap(tester, '确认');
+    expect(find.textContaining('无法从当前稳定文件证明预期完整字节'), findsOneWidget);
+    final restore = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, '2. 从完整稳定文件另建隔离恢复副本'));
+    expect(restore.onPressed, isNull);
+    expect(reconstructionSaved, isFalse);
+    expect(contentCreate, isNull);
+  });
+
 }
