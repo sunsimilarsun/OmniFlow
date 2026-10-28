@@ -117,7 +117,8 @@ internal object OpenNoteCommitChain {
     ): Entry {
         require(uuid.matches(id)) { "INVALID_ID" }
         require(previous == null || previous.entry.itemId == id) { "WRONG_COMMIT_OWNER" }
-        require(previous == null || previous.entry.generation < MAX_COMMITS) {
+        require(previous == null ||
+            previous.entry.generation < WorkspaceHistorySegments.MAX_GENERATION) {
             "COMMIT_HISTORY_LIMIT"
         }
         require(sourceRevision > (previous?.entry?.sourceRevision ?: 0L)) {
@@ -128,4 +129,29 @@ internal object OpenNoteCommitChain {
         validate(record)
         return record
     }
+    /** The original 1..256 flat chain stays untouched. Validate each later
+     *  256-entry archive against the prior head's full SHA-256. */
+    fun resolveOverflow(
+        id: String, index: Int, previous: Head?,
+        files: List<FileRecord>
+    ): Head? {
+        require(uuid.matches(id) &&
+            index in 1..WorkspaceHistorySegments.MAX_SEGMENTS &&
+            previous?.entry?.generation ==
+                WorkspaceHistorySegments.previousGeneration(index) &&
+            files.size <= MAX_COMMITS) { "COMMIT_ARCHIVE_PARENT_CONFLICT" }
+        var parent = previous
+        for (next in files.map(::decode).sortedBy { it.entry.generation }) {
+            require(next.entry.itemId == id &&
+                next.entry.generation == (parent?.entry?.generation ?: 0L) + 1L &&
+                next.entry.parentCommitSha256 == parent?.sha256 &&
+                next.entry.sourceRevision >
+                    (parent?.entry?.sourceRevision ?: 0L)) {
+                "COMMIT_ARCHIVE_CHAIN_CONFLICT"
+            }
+            parent = next
+        }
+        return parent
+    }
+
 }
