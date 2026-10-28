@@ -66,6 +66,26 @@ class ModuleBoundaryGuardTest(unittest.TestCase):
                        for e in result["directReferenceCandidates"]])
         self.assertFalse(result["splitApkBuilt"])
 
+    def test_reflection_string_is_not_a_compile_dependency(self):
+        self.contents["native/android/MainActivity.kt"] = (
+            'class MainActivity { val name = "BrowserActivity"; '
+            '/* MediaPlayerActivity is optional */ }')
+        self.write()
+        catalog, owners = guard.load(self.root)
+        result = guard.report(self.root, catalog, owners, {"core"})
+        self.assertFalse(any(edge["to"] in ("browser", "media")
+                             for edge in result["sourceProfileBlockers"]))
+
+    def test_full_shell_and_second_dart_entry_are_owned_without_false_cap(self):
+        self.owners_unused = None
+        self.sources["lib/main.dart"] = "full_shell"
+        self.sources["lib/main_core.dart"] = "core"
+        self.contents["lib/main_core.dart"] = "void main() {}"
+        self.write()
+        _, owners = guard.load(self.root)
+        self.assertEqual(owners["lib/main.dart"], "full_shell")
+        self.assertEqual(owners["lib/main_core.dart"], "core")
+
     def test_unowned_production_source_is_refused(self):
         path = self.root / "native/android/Unowned.kt"
         path.write_text("class Unowned", encoding="utf-8")
