@@ -94,7 +94,6 @@ void main() {
           final id = (call.arguments as Map)['id'] as String;
           fetched.add(id);
           return {'id': id, 'title': id == first ? '第一件事项' : '第二件事项'};
-        case 'takeLaunchTarget': throw StateError('Exact envelope must not consume a different mailbox');
       }
       throw StateError('Unexpected mutation: ${call.method}');
     });
