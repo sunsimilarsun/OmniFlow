@@ -20,6 +20,7 @@ internal data class ModuleDefinition(
         "title" to title,
         "summary" to summary,
         "capabilities" to capabilities.sorted(),
+        "capabilityApiVersion" to ModuleCapabilityProtocolV1.VERSION,
         "installed" to installed,
         "delivery" to if (installed) "built_in" else "not_installed",
         "canDisable" to canDisable,
@@ -32,17 +33,17 @@ internal object ModuleCatalog {
 
     val modules: List<ModuleDefinition> = listOf(
         ModuleDefinition(BROWSER, "浏览器", "网页浏览、正文阅读和网页脚本",
-            setOf("web.open", "web.reader"), canDisable = true),
-        ModuleDefinition("media", "媒体", "播放器与离线下载", setOf("media.play")),
+            setOf("web.open", "web.reader", "media.sniff"), canDisable = true),
+        ModuleDefinition("media", "媒体", "播放器与离线下载", setOf("media.play", "media.download", "media.library")),
         ModuleDefinition("rss", "RSS 与信息卡片", "订阅、阅读与信息卡片",
             setOf("feeds.read", "cards.view")),
         ModuleDefinition("notes", "文件笔记", "Markdown 笔记与文件检索",
-            setOf("notes.edit")),
+            setOf("notes.edit", "notes.search")),
         ModuleDefinition("todo", "待办提醒", "任务清单与本机提醒",
-            setOf("tasks.manage")),
-        ModuleDefinition("ai", "AI", "API 对话与受控动作", setOf("ai.chat")),
+            setOf("tasks.manage", "tasks.remind")),
+        ModuleDefinition("ai", "AI", "API 对话与受控动作", setOf("ai.chat", "ai.process")),
         ModuleDefinition("home", "桌面", "启动器、Widgets 与主页卡片",
-            setOf("home.launch")),
+            setOf("home.launch", "widgets.host")),
         ModuleDefinition("actions", "动作中心", "可审阅的确定性动作",
             setOf("actions.review"))
     )
