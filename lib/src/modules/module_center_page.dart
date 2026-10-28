@@ -112,9 +112,12 @@ class _ModuleCenterPageState extends State<ModuleCenterPage> {
         _error = null;
       });
     } catch (error) {
+      // SharedPreferences.commit may fail after an in-memory change. Always
+      // reload the authoritative state rather than claiming a rollback.
+      if (mounted) await _reload();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('模块状态未更改：$error'),
+        content: Text('无法确认模块保存结果，已尝试重新读取：$error'),
       ));
     } finally {
       if (mounted) setState(() => _saving = false);
