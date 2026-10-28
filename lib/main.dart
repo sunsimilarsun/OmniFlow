@@ -7,6 +7,8 @@ import 'src/pages/router_settings_page.dart';
 import 'src/content/content_search_target_page.dart';
 import 'src/pages/info_cards_page.dart';
 import 'src/pages/action_hub_page.dart';
+import 'src/pages/ai_chat_page.dart';
+import 'src/ai/router_ai_entry.dart';
 import 'src/todos/todos_page.dart';
 import 'src/pages/retired_mail_page.dart';
 import 'src/services/legacy_mail_retirement.dart';
@@ -122,14 +124,17 @@ class _OmniFlowAppState extends State<OmniFlowApp>
     return done.future;
   }
 
-  // Native mailbox carries the exact B05 UUID. Never replace this with a
-  // generic library landing page, ambiguous search or clipboard lookup.
+  // Native mailbox carries the exact B05 ID or explicit Router AI draft.
+  // Neither path inspects clipboard nor executes an action on navigation.
   Future<bool> _navigateLaunch(WorkspaceLaunch launch) {
-    if (launch.destination != WorkspaceDestination.contentDetail) {
+    if (launch.destination != WorkspaceDestination.contentDetail &&
+        launch.destination != WorkspaceDestination.aiHandoff) {
       return _navigate(launch.destination);
     }
     final id = launch.contentItemId;
-    if (id == null) return Future<bool>.value(false);
+    if (launch.destination == WorkspaceDestination.contentDetail && id == null) {
+      return Future<bool>.value(false);
+    }
     final done = Completer<bool>();
     final binding = WidgetsBinding.instance;
     binding.addPostFrameCallback((_) {
@@ -140,7 +145,10 @@ class _OmniFlowAppState extends State<OmniFlowApp>
       }
       try {
         navigator.pushAndRemoveUntil<void>(
-          MaterialPageRoute<void>(builder: (_) => ContentSearchTargetPage(itemId: id)),
+          MaterialPageRoute<void>(builder: (_) =>
+            launch.destination == WorkspaceDestination.contentDetail
+              ? ContentSearchTargetPage(itemId: id!)
+              : _routerAiPage(launch)),
           (route) => false,
         );
         binding.addPostFrameCallback((_) => done.complete(mounted));
@@ -151,6 +159,24 @@ class _OmniFlowAppState extends State<OmniFlowApp>
     });
     binding.scheduleFrame();
     return done.future;
+  }
+
+  /// Reuse S07's bounded deterministic classifier, B09's human review and
+  /// B07's chat composer. This page is never an automatic send/dispatch.
+  Widget _routerAiPage(WorkspaceLaunch? launch) {
+    if (launch == null) return const AiChatPage();
+    try {
+      final decision = RouterAiEntry.decide(launch);
+      return switch (decision.mode) {
+        RouterAiEntryMode.chat =>
+          AiChatPage(initialComposerText: decision.rawInput),
+        RouterAiEntryMode.actionReview ||
+        RouterAiEntryMode.clarification =>
+          ActionHubPage(initialCommand: decision.rawInput),
+      };
+    } on FormatException {
+      return const _UnsupportedWorkspacePage();
+    }
   }
 
   @override
@@ -192,6 +218,7 @@ class _OmniFlowAppState extends State<OmniFlowApp>
         WorkspaceDestination.infoHub => const InfoCardsPage(),
         WorkspaceDestination.todos => const TodosPage(),
         WorkspaceDestination.actionHub => const ActionHubPage(),
+        WorkspaceDestination.aiHandoff => _routerAiPage(widget.initialLaunch),
         WorkspaceDestination.contentDetail => widget.initialLaunch?.contentItemId == null
             ? const _UnsupportedWorkspacePage()
             : ContentSearchTargetPage(itemId: widget.initialLaunch!.contentItemId!),
@@ -204,6 +231,7 @@ class _OmniFlowAppState extends State<OmniFlowApp>
         '/info': (_) => const InfoCardsPage(),
         '/todos': (_) => const TodosPage(),
         '/actions': (_) => const ActionHubPage(),
+        '/ai-handoff': (_) => const AiChatPage(),
         '/mail': (_) => const RetiredMailPage(),
         '/unsupported': (_) => const _UnsupportedWorkspacePage(),
       },
