@@ -204,8 +204,12 @@ internal object HomePortableLayoutCodec {
                                 item.source.kind == "source", "BAD_CARD_SOURCE")
                         demand(item.widthUnits in 1..2 && item.heightDp in 112..400,
                             "BAD_CARD_SIZE")
-                        demand(signatures.add(item.cardKind + "|" +
-                            item.source.module + "|" + item.source.nativeId), "DUPLICATE_CARD")
+                        // Info has cardId != sourceId: one source can own
+                        // several separately configured metric cards.
+                        val uniqueCard = if (item.cardKind == "info_source")
+                            item.cardKind + "|" + item.id
+                        else item.cardKind + "|" + item.source.module + "|" + item.source.nativeId
+                        demand(signatures.add(uniqueCard), "DUPLICATE_CARD")
                     }
                 }
             }
