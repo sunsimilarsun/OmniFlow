@@ -7,8 +7,8 @@ void main() {
   const channel = MethodChannel('dev.omniflow/documents.v1');
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final calls = <MethodCall>[];
-  final a = 'a' * 64;
-  final b = 'b' * 64;
+  final a = List<String>.filled(64, 'a').join();
+  final b = List<String>.filled(64, 'b').join();
   final target = WorkspaceRecoveryTarget(
     module: 'b05',
     nativeId: '550e8400-e29b-41d4-a716-446655440000',
