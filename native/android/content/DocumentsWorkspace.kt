@@ -2024,6 +2024,175 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
 
 
     /**
+     * Read-only, bounded operational recovery plan: inspect the actual entity
+     * files, report exact SHA/filename mismatches and list *possible* orphan
+     * artifacts. Neither a newer mtime nor a matching truncated hash grants
+     * authority. All mutating actions require a fresh explicit confirmation.
+     */
+    @Synchronized fun workspaceInspectRecovery(
+        target: WorkspaceFileLedger.Target
+    ): Map<String, Any?> {
+        try { target.validate() }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        val receipt = workspaceReconcile(target)
+        val preliminary = receipt["authorityState"] as? String ?: "conflict"
+        if (preliminary == "permission_lost" || preliminary == "missing") {
+            return receipt + mapOf(
+                "state" to preliminary,
+                "actions" to WorkspaceFileRecoveryPolicy.actions(
+                    true, false, false, false, false, false),
+                "candidates" to emptyList<Any>(),
+                "needsUserConfirmation" to true
+            )
+        }
+        val (tree, root) = workspaceRoot(false)
+        val ledger = workspaceLedgerFolder(tree, root, target, false)
+        val stableParent = workspaceStableParent(tree, root, target, false)
+        val stable = stableParent?.let {
+            child(tree, it.id, target.logicalPath.substringAfterLast("/"))
+        }
+        val stableHash = if (stable == null) null
+            else sha(read(tree, stable.id, WorkspaceFileLedger.MAX_BYTES))
+        val pendingKinds = listOfNotNull(
+            "stage".takeIf { prefs.contains(workspacePendingKey(target)) },
+            "commit".takeIf { prefs.contains(workspacePublishKey(target)) },
+            "archive".takeIf {
+                prefs.contains("workspace_archive_pending:${target.module}:${target.idHash}")
+            },
+            "evidence".takeIf { prefs.contains(workspaceRecoveryKey(target)) },
+            "restore".takeIf { prefs.contains(workspaceRestoreKey(target)) }
+        )
+        val directories = mutableListOf<Pair<Int, Node>>()
+        if (ledger != null) {
+            directories.add(1 to ledger)
+            val container = child(tree, ledger.id, "epochs")
+            if (container != null) {
+                if (container.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                    throw DocumentsFailure("ARCHIVE_DIRECTORY_CONFLICT")
+                val found = children(tree, container.id)
+                if (found.size >= WorkspaceFileEpochs.MAX_EPOCHS)
+                    throw DocumentsFailure("ARCHIVE_LIMIT")
+                found.forEach { dir ->
+                    val number = WorkspaceFileEpochs.parseEpochDir(dir.name)
+                        ?: throw DocumentsFailure("ARCHIVE_DIRECTORY_CONFLICT")
+                    if (dir.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                        throw DocumentsFailure("ARCHIVE_DIRECTORY_CONFLICT")
+                    directories.add(number to dir)
+                }
+            }
+        }
+        val candidates = mutableListOf<Map<String, Any?>>()
+        var candidateCount = 0
+        var malformedCount = 0
+        var orphanCount = 0
+        for ((epoch, folder) in directories.sortedBy { it.first }) {
+            val files = children(tree, folder.id)
+            val recorded = mutableSetOf<String>()
+            var recordTrustworthy = true
+            for (node in files.filter {
+                WorkspaceFileLedger.isPossibleMarker(it.name)
+            }) {
+                try {
+                    val raw = read(tree, node.id, 4096)
+                    val content = Charsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(raw)).toString()
+                    recorded.add(WorkspaceFileLedger.decode(
+                        WorkspaceFileLedger.FileRecord(node.name, content)
+                    ).entry.stageName)
+                } catch (_: Exception) { recordTrustworthy = false }
+            }
+            for (file in files.filter {
+                WorkspaceFileLedger.isStageFile(it.name) ||
+                    WorkspaceFileLedger.isPossibleMarker(it.name) ||
+                    WorkspaceFileEpochs.isPossibleAnchor(it.name)
+            }) {
+                candidateCount++
+                if (candidateCount > WorkspaceFileRecoveryPolicy.MAX_PREVIEW_ITEMS) continue
+                val raw = try { read(tree, file.id, WorkspaceFileLedger.MAX_BYTES) }
+                    catch (e: DocumentsFailure) {
+                        malformedCount++
+                        candidates.add(mapOf("epoch" to epoch, "name" to file.name,
+                            "state" to "unreadable", "errorCode" to e.code))
+                        continue
+                    }
+                val observed = sha(raw)
+                val stage = WorkspaceFileEpochs.parseStageName(file.name)
+                val status = when {
+                    WorkspaceFileLedger.isStageFile(file.name) && stage == null ->
+                        "invalid_stage_name"
+                    stage != null && stage.sha256 != observed -> "damaged_or_partial"
+                    stage != null && !recordTrustworthy -> "possibly_unlinked"
+                    stage != null && file.name !in recorded -> "orphan_unlinked"
+                    stage != null -> "referenced_stage"
+                    WorkspaceFileLedger.isPossibleMarker(file.name) &&
+                        !recordTrustworthy -> "untrusted_marker"
+                    WorkspaceFileEpochs.isPossibleAnchor(file.name) ->
+                        "archive_anchor_inspect"
+                    else -> "committed_marker"
+                }
+                if (status in setOf("invalid_stage_name", "damaged_or_partial",
+                        "untrusted_marker")) malformedCount++
+                if (status == "orphan_unlinked" || status == "possibly_unlinked")
+                    orphanCount++
+                candidates.add(mapOf<String, Any?>(
+                    "epoch" to epoch, "name" to file.name,
+                    "observedSha256" to observed,
+                    "expectedSha256" to stage?.sha256,
+                    "state" to status,
+                    "sourceRevision" to stage?.revision,
+                    "preservationAllowed" to true
+                ))
+            }
+        }
+        val latest = if (ledger == null) null else try {
+            workspaceLatestHead(workspaceEpochChain(tree, ledger, target))
+        } catch (_: DocumentsFailure) { null }
+        val current = latest?.head
+        val missingRestoreReady = if (stable == null && latest != null &&
+            current != null) try {
+            val stageTarget = target.copy(
+                sourceRevision = current.entry.sourceRevision,
+                sourceHash = current.entry.sourceHash,
+                formatVersion = current.entry.formatVersion)
+            workspaceStageBytes(
+                tree, latest.directory, stageTarget, current.entry.contentSha256)
+            true
+        } catch (_: DocumentsFailure) { false } else false
+        val actions = WorkspaceFileRecoveryPolicy.actions(
+            permissionLost = false,
+            hasStable = stable != null,
+            hasUnresolvedEvidence = (orphanCount > 0 || malformedCount > 0 ||
+                receipt["lastErrorCode"] != null),
+            recoverableMissingStable = WorkspaceFileRecoveryPolicy.canOfferRestore(
+                stable != null, current?.sha256, missingRestoreReady,
+                receipt["lastErrorCode"]?.toString()?.startsWith("ARCHIVE") == true),
+            canArchive = current?.entry?.generation ==
+                WorkspaceFileLedger.MAX_VERSIONS.toLong() &&
+                directories.size < WorkspaceFileEpochs.MAX_EPOCHS &&
+                pendingKinds.isEmpty(),
+            hasPending = pendingKinds.isNotEmpty()
+        )
+        return receipt + mapOf<String, Any?>(
+            "state" to if (receipt["lastErrorCode"] != null)
+                receipt["authorityState"] else "recovery_inspection",
+            "stableObservedSha256" to stableHash,
+            "stableFilePresent" to (stable != null),
+            "candidates" to candidates,
+            "candidateCount" to candidateCount,
+            "orphanPreviewCount" to orphanCount,
+            "malformedPreviewCount" to malformedCount,
+            "truncated" to (candidateCount > WorkspaceFileRecoveryPolicy.MAX_PREVIEW_ITEMS),
+            "pendingKinds" to pendingKinds,
+            "actions" to actions,
+            "needsUserConfirmation" to true,
+            "automaticAdoption" to false,
+            "deletedFileCount" to 0
+        )
+    }
+
+    /**
      * Exact user-confirmed evidence preservation. The source may be a stable
      * editable file or an orphan/partial artifact in one named epoch. Copies
      * raw bytes into another *new* document; never repairs, adopts, deletes or
