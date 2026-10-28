@@ -487,13 +487,4 @@ internal object HomeSnapshotStore {
         }
     }
 
-    /** Run on the explicit Flutter workspace's cleanup worker, never Home/Router
-     * first frame. Preserve rss, lastUpdate and unknown keys; commit is checked.
-     * The old shared timestamp cannot safely be attributed to RSS or mail.
-     */
-    fun retireLegacyMail(context: Context): Boolean {
-        val p = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
-        val committed = p.edit().remove("Gmail").remove("Outlook").commit()
-        return committed && !p.contains("Gmail") && !p.contains("Outlook")
-    }
 }
