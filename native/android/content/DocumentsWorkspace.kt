@@ -601,13 +601,13 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
 
     private data class ExternalEvidenceInventory(
         val records: List<Map<String, Any?>>, val damagedVerified: Boolean,
-        val reconstructedVerified: Boolean
+        val reconstructedVerified: Boolean, val replicaVerified: Boolean
     )
 
     private fun externalEvidenceInventory(scope: Scope, itemId: String,
         expected: String, observed: String): ExternalEvidenceInventory {
         val root = externalRecoveryFolder(scope, itemId, expected, false)
-            ?: return ExternalEvidenceInventory(emptyList(), false, false)
+            ?: return ExternalEvidenceInventory(emptyList(), false, false, false)
         val attempts = children(scope.tree, root.id)
         if (attempts.size > 64) throw DocumentsFailure("SNAPSHOT_EVIDENCE_ATTEMPT_LIMIT")
         if (attempts.map { it.name.lowercase(Locale.ROOT) }.toSet().size != attempts.size ||
@@ -616,6 +616,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             throw DocumentsFailure("SNAPSHOT_EVIDENCE_ATTEMPT_CONFLICT")
         var damagedVerified = false
         var reconstructedVerified = false
+        var replicaVerified = false
         val rows = attempts.sortedBy { it.name }.map { attempt ->
             val parts = children(scope.tree, attempt.id)
             if (parts.size > 4 ||
@@ -625,7 +626,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             }
             val relevant = listOf(
                 ExternalSnapshotHistoryPolicy.Kind.DAMAGED to observed,
-                ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED to expected
+                ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED to expected,
+                ExternalSnapshotHistoryPolicy.Kind.REPLICA to expected
             )
             var state = "unrelated_or_incomplete"
             var kindLabel = "unknown"
@@ -647,9 +649,11 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                             "verified" else "conflict"
                     }
                     if (state == "verified") {
-                        if (kind == ExternalSnapshotHistoryPolicy.Kind.DAMAGED)
-                            damagedVerified = true
-                        else reconstructedVerified = true
+                        when (kind) {
+                            ExternalSnapshotHistoryPolicy.Kind.DAMAGED -> damagedVerified = true
+                            ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED -> reconstructedVerified = true
+                            ExternalSnapshotHistoryPolicy.Kind.REPLICA -> replicaVerified = true
+                        }
                     }
                     break
                 }
@@ -657,7 +661,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             mapOf<String, Any?>("attempt" to attempt.name,
                 "kind" to kindLabel, "state" to state)
         }
-        return ExternalEvidenceInventory(rows, damagedVerified, reconstructedVerified)
+        return ExternalEvidenceInventory(rows, damagedVerified, reconstructedVerified,
+            replicaVerified)
     }
 
     /** Read-only inspection: a corrupt historical member can be quarantined
@@ -699,7 +704,15 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 "damagedByteLength" to observed.bytes.size,
                 "quarantineVerified" to evidence.damagedVerified,
                 "reconstructedVerified" to evidence.reconstructedVerified,
+                "replicaVerified" to evidence.replicaVerified,
                 "canReconstructFromStable" to canReconstruct,
+                "canReconstructFromReplica" to
+                    (evidence.damagedVerified && evidence.replicaVerified),
+                "availableReconstructionSources" to listOfNotNull(
+                    if (canReconstruct) "stable" else null,
+                    if (evidence.damagedVerified && evidence.replicaVerified)
+                        "replica" else null
+                ),
                 "attemptCount" to evidence.records.size,
                 "attempts" to evidence.records,
                 "originalsModified" to false, "authorityActivated" to false,
@@ -717,7 +730,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val old = externalEvidenceInventory(scope, itemId, expected,
             if (kind == ExternalSnapshotHistoryPolicy.Kind.DAMAGED) observed else expected)
         if ((kind == ExternalSnapshotHistoryPolicy.Kind.DAMAGED && old.damagedVerified) ||
-            (kind == ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED && old.reconstructedVerified))
+            (kind == ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED && old.reconstructedVerified) ||
+            (kind == ExternalSnapshotHistoryPolicy.Kind.REPLICA && old.replicaVerified))
             return mapOf("unchanged" to true, "state" to "isolated_verified",
                 "protocolFormat" to ExternalSnapshotHistoryPolicy.EVIDENCE_FORMAT,
                 "authorityActivated" to false, "originalsModified" to false,
@@ -746,8 +760,11 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "application/json", forbiddenIds + saved.id)
         val verified = externalEvidenceInventory(scope, itemId, expected,
             if (kind == ExternalSnapshotHistoryPolicy.Kind.DAMAGED) observed else expected)
-        val complete = if (kind == ExternalSnapshotHistoryPolicy.Kind.DAMAGED)
-            verified.damagedVerified else verified.reconstructedVerified
+        val complete = when (kind) {
+            ExternalSnapshotHistoryPolicy.Kind.DAMAGED -> verified.damagedVerified
+            ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED -> verified.reconstructedVerified
+            ExternalSnapshotHistoryPolicy.Kind.REPLICA -> verified.replicaVerified
+        }
         if (!complete) throw DocumentsFailure("SNAPSHOT_EVIDENCE_READBACK_FAILED")
         return mapOf("state" to "isolated_verified", "kind" to kind.name.lowercase(Locale.ROOT),
             "protocolFormat" to ExternalSnapshotHistoryPolicy.EVIDENCE_FORMAT,
