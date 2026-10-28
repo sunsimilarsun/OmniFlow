@@ -82,7 +82,7 @@ internal object ExternalNoteSafeFrontmatter {
         } catch (_: Exception) { null }
     }
 
-    private fun tags(raw: String): List<String>? {
+    private fun parseTags(raw: String): List<String>? {
         if (!raw.startsWith("[") || !raw.endsWith("]")) return null
         val values = mutableListOf<String>()
         var at = 1
@@ -151,7 +151,7 @@ internal object ExternalNoteSafeFrontmatter {
                     }
                 }
                 "tags" -> {
-                    tags = tags(value)
+                    tags = parseTags(value)
                     if (tags == null || tags.size != tags.distinct().size) {
                         return Review(State.UNSUPPORTED, null, null,
                             protectedKeys, unknown, identityConflict)
