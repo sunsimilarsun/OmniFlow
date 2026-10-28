@@ -401,6 +401,33 @@ void main() {
     }
   });
 
+  test('encrypted ZIP entries and symlink masquerading as payload are '
+      'rejected before content decoding', () async {
+    final archive=_archive(_manifest([]),[]);
+    final base=Uint8List.fromList(archive);
+    final end=base.length-22;
+    final central=ByteData.sublistView(base).getUint32(end+16,Endian.little);
+    final encrypted=Uint8List.fromList(base);
+    encrypted[central+8] |= 0x01;
+    final e=await BackupZipPreflight.inspectBytes(encrypted);
+    expect(e.issues.first.code,'S03_UNSUPPORTED_ZIP_FEATURE');
+
+    final symlink=Uint8List.fromList(base);
+    // Central header external POSIX file mode sits in the upper 16 bits.
+    ByteData.sublistView(symlink).setUint32(
+        central+38,0xa0000000,Endian.little);
+    final s=await BackupZipPreflight.inspectBytes(symlink);
+    expect(s.issues.first.code,'S03_ZIP_SPECIAL_FILE');
+  });
+
+  test('mismatched central/local ZIP headers are rejected', () async {
+    final archive=Uint8List.fromList(_archive(_manifest([]),[]));
+    // First local file name begins after the 30-byte local header.
+    archive[30] ^= 0x01;
+    final r=await BackupZipPreflight.inspectBytes(archive);
+    expect(r.issues.first.code,'S03_LOCAL_HEADER_CONFLICT');
+  });
+
   test('huge claimed size and implausible expansion ratio rejected', () async {
     final r = await BackupZipPreflight.inspectBytes(
         _zip([_File('manifest.json', [1, 2, 3],
