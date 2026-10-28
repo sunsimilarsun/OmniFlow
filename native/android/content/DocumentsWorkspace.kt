@@ -1542,8 +1542,14 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val digest = sha(content)
         val name = WorkspaceFileLedger.stageName(target, digest)
         val (tree, root) = workspaceRoot(true)
-        val directory = workspaceLedgerFolder(tree, root, target, true)
+        val ledger = workspaceLedgerFolder(tree, root, target, true)
             ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
+        val oldHead = workspaceHead(tree, ledger, target)
+        val segmentIndex = workspaceTargetSegment(target, oldHead)
+        val directory = workspaceSegmentFolder(tree, ledger, target,
+            segmentIndex, false) ?: workspaceSegmentFolder(tree, ledger,
+                target, segmentIndex, true, oldHead)
+            ?: throw DocumentsFailure("ARCHIVE_SEGMENT_MISSING")
         val inventory = children(tree, directory.id)
         val existing = inventory.filter {
             it.name.startsWith("data-r${target.sourceRevision}-")
