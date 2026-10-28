@@ -199,6 +199,8 @@ internal interface WorkspaceFilePort {
     fun workspaceReconcile(target: WorkspaceFileLedger.Target): Map<String, Any?>
     fun workspaceArchiveHistory(target: WorkspaceFileLedger.Target,
         expectedHeadSha256: String, confirmed: Boolean): Map<String, Any?>
+    fun workspaceAuditSealedEpoch(target: WorkspaceFileLedger.Target,
+        epoch: Int): Map<String, Any?>
     fun workspaceInspectRecovery(target: WorkspaceFileLedger.Target,
         epoch: Int, offset: Int): Map<String, Any?>
     fun workspacePreserveRecoveryEvidence(target: WorkspaceFileLedger.Target,
