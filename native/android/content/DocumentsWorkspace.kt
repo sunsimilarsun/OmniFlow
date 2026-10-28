@@ -576,6 +576,10 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (snapshots.size != 1 || snapshots.single().name != snapshotName ||
                 snapshots.single().mime == DocumentsContract.Document.MIME_TYPE_DIR)
             throw DocumentsFailure("EXTERNAL_SNAPSHOT_MISSING_OR_AMBIGUOUS")
+        // A hostile/nonconforming Provider must not alias the immutable copy
+        // back to the writable stable document under a different display name.
+        if (snapshots.single().id == stableCandidates.single().id)
+            throw DocumentsFailure("EXTERNAL_SNAPSHOT_ALIAS")
         val snapshotBytes = read(scope.tree, snapshots.single().id)
         val snapshotHash = sha(snapshotBytes)
         if (snapshotHash != expectedSnapshotSha256)
