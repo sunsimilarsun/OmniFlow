@@ -100,6 +100,8 @@
 
 ## 7. 2026-10-28 · B1 续轮交付与 S00 接口需求（覆盖上文旧轮次的测试数量）
 
+**本轮代码最终回读基线（写入本交接之前）**：7054943abb3d75c151a799771bca2812847c205a；包含本次 canonical JSON 最终修订。交接文档更新将形成后续新提交，最终精确分支 HEAD 以 PR #100 和 GitHub ref 回读为准。
+
 **基线**：本轮开始 main = ad958d2057d249be4ba738ac8f72ac4609b65bfb；PR #100 原 HEAD = f13553eecf1799081e08aecf475e9027caba9e1c；仍使用 feature/batch-b-s08h-home-layout-20261027，PR base=main，仍为 Draft。同期核对 S00 #92 最新 HEAD 1a673d93d9ead43de9cbfed732804cebe72c2a65、S01 #93 0d8d7fc63d6d889cbc9ac3648bc22668f6d0f6ae、S04 #104、S05I #102、Batch B docs PR #95 与 AGENTS.md。
 
 ### 本轮实际修改
