@@ -33,6 +33,10 @@ List<InfoCardConfig> _legacyCards() => const [
   ),
 ];
 
+String _legacySourceId(InfoCardConfig card, int index) =>
+    InfoHubRepository.legacyCardId(card.id, index)
+        .replaceFirst('legacy-card-', 'legacy-src-');
+
 InfoHubData _hub() {
   final cards = _legacyCards();
   return InfoHubData(
@@ -48,7 +52,7 @@ InfoHubData _hub() {
       ),
       for (var i = 0; i < cards.length; i++)
         InfoSource(
-          id: 'legacy-$i', name: cards[i].title,
+          id: _legacySourceId(cards[i], i), name: cards[i].title,
           type: InfoSourceType.legacy,
           url: cards[i].endpoint,
         ),
@@ -62,7 +66,8 @@ InfoHubData _hub() {
         InfoCardLink(
           id: InfoHubRepository.legacyCardId(cards[i].id, i),
           title: cards[i].title, kind: InfoCardView.legacy,
-          sourceId: 'legacy-$i', legacyKind: cards[i].kind.name,
+          sourceId: _legacySourceId(cards[i], i),
+          legacyKind: cards[i].kind.name,
         ),
     ],
   )..validate();
