@@ -12,9 +12,21 @@ import java.util.Locale
  */
 internal object BrowserOpenDataScripts {
     const val FOLDER = "Browser/userscripts"
-    private val idPattern = Regex(
-        """[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"""
-    )
+    // Legacy B08 requires only a nonblank ID, NOT a UUID. Never re-key it.
+    fun nativeIdValid(id: String): Boolean =
+        id.isNotBlank() && id.length <= 160 && id.none { it.isISOControl() }
+
+    /** Full SHA-256 ID path avoids title/sanitized-filename collisions. */
+    fun portablePath(nativeId: String): String? =
+        if (nativeIdValid(nativeId))
+            "$FOLDER/" + BrowserOpenDataBookmarks.sha256(nativeId) + ".user.js"
+        else null
+
+    /** Used only if B08's effective-header export rewrites the original source. */
+    fun originalSourcePath(nativeId: String): String? =
+        if (nativeIdValid(nativeId))
+            "$FOLDER/original/" + BrowserOpenDataBookmarks.sha256(nativeId) + ".js.txt"
+        else null
     private val markerPattern = Regex("""^\s*//\s*@([A-Za-z][A-Za-z0-9-]*)(?:\s+(.*))?$""")
     private val supportedMetadata = setOf(
         "name", "namespace", "version", "description", "author",
@@ -47,7 +59,11 @@ internal object BrowserOpenDataScripts {
         val filename: String?,
         val source: String?,
         val sha256: String?,
-        val blockedReason: String?
+        val blockedReason: String?,
+        /** Raw B08 source is required in a separate sidecar when transformed. */
+        val originalSource: String? = null,
+        val originalSourceSha256: String? = null,
+        val sourceWasRewritten: Boolean = false
     )
 
     /** Untrusted file content: fail closed when it could contain a literal credential. */
@@ -73,9 +89,10 @@ internal object BrowserOpenDataScripts {
         }
     }
 
-    private fun normalizedIdentity(source: String): Pair<String, String> {
-        val meta = BrowserUserScriptRules.importSource(source)
-        return meta.namespace.trim() to meta.name.trim()
+    private fun normalizedIdentity(entry: BrowserUserScriptRules.Entry): Pair<String, String> {
+        val meta = BrowserUserScriptRules.importSource(entry.source)
+        // B08 name is an effective stored field; header may be stale or missing.
+        return meta.namespace.trim() to entry.name.trim()
     }
 
     /**
@@ -93,8 +110,11 @@ internal object BrowserOpenDataScripts {
         val notices = mutableListOf<String>()
         if (source.toByteArray(StandardCharsets.UTF_8).size >
             BrowserUserScriptRules.MAX_SOURCE_BYTES) errors.add("SOURCE_TOO_LARGE")
-        if (portableId != null && !idPattern.matches(portableId))
+        if (portableId != null && !nativeIdValid(portableId))
             errors.add("INVALID_PORTABLE_ID")
+        if (source.startsWith("﻿")) errors.add("UTF8_BOM_UNSUPPORTED_BY_B08")
+        if (existing.map { it.id }.distinct().size != existing.size)
+            errors.add("CORRUPT_EXISTING_SCRIPT_IDS")
         errors.addAll(headerIssues(source))
         if (secretRisk(source)) errors.add("POSSIBLE_EMBEDDED_CREDENTIAL")
         if (errors.isNotEmpty()) {
@@ -124,9 +144,20 @@ internal object BrowserOpenDataScripts {
 
         val sameId = portableId?.let { id -> existing.firstOrNull { it.id == id } }
         val matchingName = existing.firstOrNull {
-            normalizedIdentity(it.source) == (imported.namespace.trim() to imported.name.trim())
+            normalizedIdentity(it) == (imported.namespace.trim() to imported.name.trim())
         }
         val collision = sameId ?: matchingName
+        if (collision == null) {
+            if (existing.size >= BrowserUserScriptRules.MAX_SCRIPTS)
+                return Review(ReviewState.BLOCKED, hash, null, imported.grants,
+                    "TOP_FRAME_ONLY", notices, listOf("B08_SCRIPT_LIMIT"))
+            val bytes = existing.sumOf { it.source.toByteArray(StandardCharsets.UTF_8).size.toLong() } +
+                source.toByteArray(StandardCharsets.UTF_8).size.toLong()
+            if (bytes > BrowserUserScriptRules.MAX_TOTAL_BYTES)
+                return Review(ReviewState.BLOCKED, hash, null, imported.grants,
+                    "TOP_FRAME_ONLY", notices, listOf("B08_SOURCE_BYTES_LIMIT"))
+            notices.add("B08_PREVIOUS_VERSION_BACKUP_CAPACITY_REQUIRES_STORE_CHECK")
+        }
         if (collision != null) {
             val effectiveSame = collision.name == candidate.name &&
                 collision.version == candidate.version &&
@@ -178,7 +209,10 @@ internal object BrowserOpenDataScripts {
             BrowserUserScriptExport.fileName(entry.name),
             source,
             BrowserOpenDataBookmarks.sha256(source),
-            null
+            null,
+            originalSource = if (source == entry.source) null else entry.source,
+            originalSourceSha256 = BrowserOpenDataBookmarks.sha256(entry.source),
+            sourceWasRewritten = source != entry.source
         )
     }
 
@@ -195,7 +229,7 @@ internal object BrowserOpenDataScripts {
 internal object BrowserOpenDataOwnership {
     val portable = setOf(
         "Browser/bookmarks.html", "Browser/userscripts/*.user.js",
-        "Browser/filters/config.json", "Browser/filters/user-rules.txt"
+        "Browser/filters/config.json", "Browser/filters/local/*.txt"
     )
     val notPortable = setOf(
         "WebView cookies", "WebView sessions", "history session state",
