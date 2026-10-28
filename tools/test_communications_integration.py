@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SDK-independent contract for RSS and the retired-mail compatibility entry."""
+"""SDK-independent RSS contract without a retired mail business layer."""
 import unittest
 from pathlib import Path
 
@@ -19,12 +19,11 @@ class CommunicationsIntegrationTests(unittest.TestCase):
         home = source("native/android/OmniHomeActivity.kt")
         main = source("native/android/MainActivity.kt")
         settings = source("lib/src/pages/router_settings_page.dart")
-        retired = source("lib/src/pages/retired_mail_page.dart")
         self.assertNotIn("openMailHub", home)
         self.assertNotIn('button("邮件")', home)
         self.assertNotIn("MailAccountsPage", settings)
-        self.assertIn("功能已移除", retired)
-        self.assertIn("FEATURE_REMOVED", main)
+        self.assertFalse((ROOT / "lib/src/pages/retired_mail_page.dart").exists())
+        self.assertNotIn('retireLegacyMailSnapshot', main)
         self.assertNotIn("MailActions.", home)
         self.assertNotIn("MailActions.", main)
         self.assertNotIn("composeEmail(", source("lib/src/services/android_router.dart"))
@@ -42,12 +41,12 @@ class CommunicationsIntegrationTests(unittest.TestCase):
         self.assertIn("onClick = ::openInfoHub", home)
         self.assertIn("RSS 订阅本地快照，打开信息中心", home)
         self.assertIn('putExtra(MainActivity.EXTRA_DESTINATION, "info_hub")', home)
-        self.assertIn('"getWorkspaceDestination"', main)
-        self.assertIn('"openInfoHubFromNative"', main)
-        self.assertIn("'getWorkspaceDestination'", source("lib/src/workspace/workspace_bridge.dart"))
+        self.assertIn('"getWorkspaceLaunch"', main)
+        self.assertIn('"ackWorkspaceLaunch"', main)
+        self.assertIn('"workspaceLaunchUpdated"', main)
+        self.assertNotIn("getWorkspaceDestination", main)
         self.assertNotIn("initialRoute: initialMail ? '/mail'", flutter)
         self.assertIn("initialInfoHub", flutter)
-        self.assertIn("initialRetiredMail", flutter)
         self.assertIn("home: switch (destination)", flutter)
         self.assertIn("'/settings': (_) => const RouterSettingsPage()", flutter)
         self.assertIn("navigator.pushNamedAndRemoveUntil<void>(destination.route", flutter)
@@ -91,7 +90,7 @@ class CommunicationsIntegrationTests(unittest.TestCase):
         linux = source("scripts/bootstrap.sh")
         powershell = source("scripts/bootstrap.ps1")
         for script in (linux, powershell):
-            self.assertIn("MailActions.kt", script)
+            self.assertNotIn("retire_mail_host.py", script)
             self.assertNotIn('cp "$root/native/android/MailActions.kt"', script)
             self.assertNotIn("Copy-Item (Join-Path $project 'native/android/MailActions.kt')", script)
             self.assertIn("OmniHomeActivity.kt", script)
