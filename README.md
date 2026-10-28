@@ -1,79 +1,59 @@
 # OmniFlow
 
-> **2026-10-28 B10 B2候选验证**：Router AI审阅/聊天预填与Router/Browser共享来源标签已接入候选；Flutter666项、Android/JUnit387项、Python354项（另8项跳过）及15静态守卫通过，本地Debug APK和签名核验通过。候选尚未合入main；Actions受账户限制，真机验收按用户安排稍后进行。当前状态见[B2验证记录](docs/B10_B2_INTEGRATION_AND_TESTING_20261028.md)与[路线图](docs/ROADMAP.md)。以下旧日期记录按其历史范围使用。
+Android 本地优先的信息与交互助手：原生快速搜索连接指定App、浏览器与媒体；按需工作区提供内容、笔记、待办、信息卡、AI和动作审阅；可选Home展示应用、Widget及轻量摘要。
 
-Android 轻量交互与信息整理助手。原生 Router 连接用户指定 App，按需打开内置浏览器、媒体、RSS 和信息卡片；可选原生 Home 提供应用、Widgets 和本地摘要。
+## 当前工程入口
 
-> **2026-10-27 全功能开发集成**：已经汇合 B05 Room/分享/全文检索、B06 信息源与 Home 快照、B07 AI 聊天与来源追溯、B08 Via 风格用户脚本、B09 Action Hub、Media3 后台音频与迷你播放器等候选实现。**本地 Debug APK 已成功构建；全套自动测试、Room 迁移及真机验收尚未通过，仍为测试候选。** 详见 [本地构建记录](docs/LOCAL_BUILD_20261027.md)与[全功能集成记录](docs/ALL_ACTIVE_FEATURES_MERGE_20261027.md)。
+**B10基线：`7018c90c62d3969cb0026c6b5e35f27f68308afc`，2026-10-28。** [PR #112](https://github.com/sunsimilarsun/OmniFlow/pull/112)已合入 `integration/batch-b-b10-20261028`，尚未合入main。
 
-## 历史 Batch02 开发快照（以下不是现阶段最终实现状态）
+- [全工程功能盘点与实施路线](docs/ROADMAP.md)：已实现、部分接线、待开发、工作包、依赖与验收；后续开发从此开始。
+- [当前架构与目标契约](docs/ARCHITECTURE.md)：领域权威、开放文件、AI回执、投影、备份与模块边界。
+- [产品与v0.17.1交互说明](docs/product/OMNIFLOW_PRODUCT_AND_UI_DEMO_V0.17.1.md)：HTML原型意图；原型不等于Android实现。
+- [B10自动验证记录](docs/B10_B2_INTEGRATION_AND_TESTING_20261028.md)：对应提交的真实测试证据。
+- [Batch B协作入口](docs/batch_b/README.md)：数据约束、文件owner和历史前置记录。
 
-> **Batch02 累积源码候选，2026-10-26（v0.12 搜索／浏览器切片）。** 当前产品范围取消独立邮箱。不提供 Gmail/Outlook 授权、读取、撰写或发送，也不转用外部邮箱 App 代替该业务。新代码的 Flutter/Android 构建、真实安全存储和覆盖升级仍需在既有本地环境执行；历史验收不能作为本候选的新证据。详见 [R00 说明](docs/R00_MAIL_RETIREMENT_20261026.md)与[本批入口契约](docs/BATCH01_ROUTER_WORKSPACE_20261026.md)。
+## 已有能力与主要缺口
 
-## 保留的功能
+| 范围 | 当前能力 | 重点缺口 |
+| --- | --- | --- |
+| Router / Browser | 唯一原生搜索、指定App、中文/拼音、本机与B05/Todo搜索、共享来源标签；多标签/Reader/采集/脚本/过滤 | 新文件Notes搜索、入口一致性、站点与设备兼容 |
+| 内容 / Notes / Todo | Room内容与Markdown笔记、摘录/来源/标签/FTS；SQLite待办、重复/子任务/提醒 | 统一Notes文件权威、完整迁移恢复、文件JSON/ICS业务接线 |
+| RSS / Info / Home | RSS/API真实业务、Home信息卡与可选桌面/Widgets | Todo/提醒/Memo真实producer与精确跳转、统一Info入口 |
+| AI / 动作 | 真实聊天/SSE、外发审阅、保存追溯、有限动作确认；Router已分流并预填 | Router凭据注入、可靠消息回执/持久草稿、单次发送与全入口隐私清理 |
+| Media | Media3后台播放/PiP/持久下载/暂停恢复/离线复用 | 真机后台/离线验收、持久媒体库、系统任务聚合 |
+| 用户文件 / 备份 | SAF、候选/历史/保全、独立文件笔记；备份预检与状态组件 | 成组日常写入、外部编辑协议、真实备份恢复、Storage Manager总入口 |
 
-| 模块 | 实现范围与边界 |
-| --- | --- |
-| Router | 唯一 Kotlin 搜索入口；规则、指定目标路由、本机查询、分享/选中文字、来源栏和按需 IME；失败不自动换 App |
-| Browser | WebView 多标签、历史、HTML5 全屏、网页下载、Adblock 订阅和正文提取；底栏／搜索覆盖层／菜单与手势已写候选；未完成原生构建与视觉验收 |
-| Media | 嗅探、Media3、HLS、持久下载、离线缓存、暂停/恢复/重试、精确 URL 复用、签名变化人工确认、空间保护及统计；R00 不改缓存身份 |
-| RSS / 信息卡片 | RSS/Atom、文件夹、已读、过滤、OPML、Browser Reader、公开 HTTPS 卡片、安全请求和有界缓存；v1 配置不变 |
-| Home | 可选 HOME、多页面、网格、应用抽屉与第三方 Widget；首页只读取本地 RSS 摘要，不主动进行网络同步 |
-| 后续 | 收集箱、检索、备份、信息源 2.0、AI；真实 Codex 自动额度仍为研究，不显示虚构数据 |
+旧业务数据仍由现有Room/SQLite/配置仓库管理，不能因为出现.md文件或codec就视为全工程已经迁移。当前计划优先可靠AI入口、真实Home、一条完整可恢复的旧笔记，随后逐领域扩展。
 
-## v0.12 对齐进度
+## 验证与APK
 
-本批以 `OmniFlow_UI_Demo_v0.12_Floating_Search.html` 为最新交互基准，取代旧 v0.8 与 Batch01 相冲突的描述。左侧来源图标用于临时切换来源；设置在横向悬浮栏末端；搜索结果采用独立卡片并支持点空白关闭。
+已有受测源 `0e049cb` 的Flutter **666/666**、Android/JUnit **387/387**、Python **354通过/8平台权限跳过**、静态守卫 **15/15**；Analyze **0 error、0 warning、62 info**。合并树与候选一致；`7018c90`本地重新构建及同证书签名校验通过。本轮规划审计没有重跑全套，亦发现了现有测试未覆盖的入口/持久回执问题，见路线图。
 
-候选新增原生搜索面板、来源偏好／范围开关、共享外观、浏览器底部操作层、覆盖式搜索和12项菜单、手势设置、真实媒体候选提示及浏览器收藏。复用现有规则、WebView、媒体和RSS，不把HTML原型打包成App。
+[下载B10本地构建测试预发布](https://github.com/sunsimilarsun/OmniFlow/releases/tag/omniflow-b10-debug-20261028-7018c90)。Actions [#40631869438](https://github.com/sunsimilarsun/OmniFlow/actions/runs/40631869438)受账户付款/限额阻塞，零步骤、零工件；Release附件不代表CI通过。真机、覆盖升级、真实SAF与旧数据迁移仍待验收。
 
-**不是全部 Demo 功能完成。** Player 五按钮新版、Home 新布局、内容库、信息中心2.0、AI、任务聚合和插件安装仍有未实现项；不得把样例数据接入称为真实功能。完整差异见 [本批说明](docs/BATCH02_V012_ALIGNMENT_20261026.md) 与 [功能对照](docs/DEMO_V012_FEATURE_PARITY.md)。
-
-历史工作区暂存请求／回执及去邮箱兼容继续保留。实际 Flutter/Android 编译、旧数据覆盖升级、IME与视觉比较仍待本地集中执行。
-
-## 邮箱退出的兼容边界
-
-- 正常入口、业务页面、服务、专属依赖和 OAuth 回调配置退出。
-- 已持久化的 `/mail` 和旧 workspace intent 只显示功能移除提示。
-- 工作区首帧后定向删除已确认的两个 Outlook 本地凭据键及 Home 的 Gmail/Outlook 未读字段。清理失败可在设置重试；不重置整个安全存储，不清 RSS、规则、下载索引或缓存。
-- 不登录邮箱，不自动撤销远端授权，不删除系统 Google 账户或猜测 SDK 私有文件。清理与旧备份恢复仍需真机核验。
-
-## 验证与构建
-
-继续使用既有 Flutter 3.35.7 / Dart 3.9.2、JDK 17 和 Android SDK；不要覆盖另一套 Flutter。Android Host 仍按既有 bootstrap 管理，不能只改生成的 android/ 文件。
+工具链沿用Flutter **3.35.7** / Dart **3.9.2**、JDK17及既有Android SDK；`pubspec.lock`已经跟踪。先验证实际PATH版本，使用项目既有bootstrap；编辑 `native/android/` 与脚本，不能仅改生成 `android/`。
 
 ```powershell
+flutter --version
 flutter pub get
 powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1
 flutter analyze --no-fatal-infos
 flutter test
 python -m unittest discover -s tools -p 'test_*.py' -v
-# 按既有流程运行所有适用 tools/verify_*.py 和 static_check.py
 Push-Location android
 .\gradlew.bat :app:testDebugUnitTest --no-daemon
 Pop-Location
 flutter build apk --debug
 ```
 
-Linux/macOS 对应 `bash scripts/bootstrap.sh` 和 `./gradlew`。R00 新增的两个 Python 守卫为 `test_retire_mail_host.py`（真实脚本行为测试）和 `test_mail_retirement_contract.py`（源码契约）。Flutter 清理状态测试为 `test/legacy_mail_retirement_test.dart`。
+以上是验证命令，不是已执行声明；Python/Flutter须指向已配置的真实运行时。另运行本次变更所需守卫和Host同步检查。Linux/macOS使用 `bash scripts/bootstrap.sh` 和 `./gradlew`。
 
-`pubspec.lock` 在所审计基线中未被跟踪。不要手工假造解析结果；在实际本地环境运行 `flutter pub get`，审查锁文件和最终依赖，确认无邮箱 SDK。不执行无关依赖升级。
+APK交付默认遵循[AGENTS.md](AGENTS.md)：对应SHA的Actions构建并成功上传工件，确认下载链接及3天保留期；受阻时准确报告，不能把本地路径当作下载交付。
 
-## 交付和数据安全
+## 文档和范围
 
-保留包名、签名及全部非邮箱数据。未获准本轮设备验证时，只交付自动检查/构建候选，不借用旧升级记录。禁止卸载、清数据、回退整合提交或强推。
+- [存储与身份约束](docs/batch_b/STORAGE_CONTRACT.md)、[迁移验收](docs/batch_b/MIGRATION_ACCEPTANCE.md)、[公共文件归属](docs/batch_b/MODULE_OWNERSHIP.md)。
+- [媒体规格](docs/OMNIFLOW_MEDIA_DELIVERY_SPEC_20261022.md)、[信息源设计](docs/INFO_SOURCES_CODEX_DESIGN_20261026.md)、[凭据约束](lib/src/security/CREDENTIAL_STORE_CONTRACT.md)。
+- [历史B10审计](docs/B10_SYSTEM_AUDIT_20261028.md)、[历史R3构建](docs/R3_LOCAL_BUILD_20261027.md)、[邮箱退出边界](docs/R00_MAIL_RETIREMENT_20261026.md)。
 
-成功构建后 Actions 自动上传 APK/SHA-256、保留 3 天的政策不变。历史 Runner 零步骤失败属于账户付款/支出限制记录；未实际恢复并确认工件存在，就不能宣称云端交付。
-
-历史自动检查与设备记录完整保留：[最终验收](docs/FINAL_ACCEPTANCE_20261026.md)、[分支审计](docs/FINAL_BRANCH_AUDIT_20261026.md)。这些记录的 93/74/66/15 计数不是新候选的实测结果。
-
-## 文档
-
-- [当前路线](docs/ROADMAP.md)
-- [Batch01 工作区与 Router](docs/BATCH01_ROUTER_WORKSPACE_20261026.md)
-- [R00 退出清单和验证边界](docs/R00_MAIL_RETIREMENT_20261026.md)
-- [信息卡片 2.0 设计](docs/INFO_SOURCES_CODEX_DESIGN_20261026.md)
-- [媒体规格](docs/OMNIFLOW_MEDIA_DELIVERY_SPEC_20261022.md)
-- [APK 交付政策](docs/ACTIONS_STORAGE_POLICY_20261022.md)
-
-旧邮箱 OAuth/发送文档与历史验收保持原样，仅供溯源，不属于当前功能或待办。
+邮箱OAuth/读取/撰写/发送已退出产品范围；旧mail入口仅保留移除提示和定向凭据清理。旧PRD/API、2026-10-22总体设计和批次handoff作为历史材料保留，执行状态和排期以当前路线与实际源码为准。

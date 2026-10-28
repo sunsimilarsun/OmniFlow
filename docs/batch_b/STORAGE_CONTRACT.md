@@ -1,5 +1,9 @@
 # Batch B · Storage / Identity / Migration Contract
 
+> **2026-10-28适用说明**：当前代码基线是B10 `7018c90`；下方A节的main/PR状态为旧快照，当前实现以[架构](../ARCHITECTURE.md)和[功能盘点](../ROADMAP.md)为准。业务身份、保留原数据、唯一writer、无模拟成功等约束继续有效。S00 v1已有实际接口，但多artifact日常写入和旧库切换尚未冻结；新协议不得悄改v1。
+>
+> D1新增必答项：普通NOTE与b10_excerpt NOTE唯一owner；业务row revision、完整源指纹/图水位、文件generation分离；Markdown+补充metadata成组发布；普通外部编辑的原字节保留与归一化；Provider无通用CAS时拒绝静默覆盖；每个声明迁移范围的实际备份恢复必须前置。这里是设计/实现门禁，不能因为已写文档就认定通过。单条NOTE试点只能证明该条范围，不能称全模块完成。
+
 **契约等级：V0 PRE-FREEZE**。以下**业务语义和安全红线可执行**，标为 `P0 decision` 的物理 SAF 实现细节由 S00 #92 唯一 owner 结案后方能冻结。此文不声明 `WorkspaceFilePort` 等新接口已在仓库实现。
 
 ## A. 已确认的源码事实

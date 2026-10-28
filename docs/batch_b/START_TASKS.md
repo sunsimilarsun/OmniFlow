@@ -1,3 +1,22 @@
+# Batch B · 当前工作包启动方式
+
+2026-10-28，核查基线B10 `7018c90`。这些模板用于后续已获授权的实施，不表示本次规划已派发代码任务。当前范围/验收以[ROADMAP](../ROADMAP.md)为唯一任务入口。
+
+## 公共前缀
+
+> 开始前读取AGENTS.md、共享规则与OmniFlow当前记忆，fetch并核对最新B10及本包依赖，记录base SHA。读取ROADMAP、ARCHITECTURE、本领域源代码、文件归属与相关存储/迁移/UI契约。按本工作包复用现有引擎，仅在独立codex/分支实现，目标为B10；公共入口、Host和共享依赖由B10串行集成。不要沿用下方历史main/PR基线。提交功能、失败恢复、定向测试及handoff；报告实际执行和未运行项。设备验收后置不代表可以跳过自动行为测试，源码/codec不等于authority已切换。规划本身不触发真实旧数据迁移。
+
+| 工作流 | 首个切片 | 必须先读取的真实能力 | 交接给B10的内容 |
+| --- | --- | --- | --- |
+| 交互：B07/S07 | I1a凭据一致性与可靠消息回执，再I1b | main.dart、AiChatController、AiChatPage、CredentialStore、S07 gate、B09确认/执行 | 固定请求/消息ID与持久回执、错误/未知语义、最小入口接线补丁、落盘失败/重复handoff回归 |
+| Home：S08-H/S04/B05 | I2a真实producer/原ID深链，再I2b | TodoStore/Reminders、ContentRepository、HomeSnapshotStore、HomeFocusSnapshotPublisher、Info已有producer | 真实增删改与失效、快照版本/有界数据、精确目标、进程恢复对账 |
+| 文件：S00/S01/S02/S03/S09 | D1a协议定案，再D1b/c、D2 | 三种文件链、完整源快照、NOTE/摘录交叉、S03预检、S09状态组件 | 三版本/唯一owner/Provider边界、成组逻辑发布、最小真实备份恢复、故障矩阵和激活门禁 |
+
+一次只领取本流可独立验收的切片；需要共管变更时提交目标方法/契约与最小patch，由实际owner串行处理。不得另建Room、TodoStore、Media3、SAF或AI执行引擎。
+
+<details>
+<summary>2026-10-27各B1任务模板（历史材料，不直接执行）</summary>
+
 # Batch B · 各对话即时启动提示词（B1）
 
 使用方式：复制下面**公共前缀 + 对应任务补充**到一个新的开发对话；若已持有用户提供的完整 `OmniFlow_v0.17.1_批次B修订提示词.zip`，以其中的完整任务说明为范围基础，但优先遵守 GitHub 中较新的文件归属和 authority gate。**这些提示词只允许 B1 独立切片**，不授权提前激活 S00 未冻结的文件权威接口。
@@ -65,3 +84,5 @@
 4. commit+push、Draft PR、实际已运行核查和 `NOT_RUN`，不承诺下一轮背景任务。
 
 如任务真实依赖尚未可用，先交可独立实现的编解码器/预检或错误状态，不写 Mock 成功链路，不改 shared owner 文件；这属于有效 B1 前置开发，但**不能标记 B2 通过**。
+
+</details>
