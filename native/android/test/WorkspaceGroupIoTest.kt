@@ -1005,7 +1005,7 @@ internal class WorkspaceGroupIoTest {
     @Test fun intactExternalSnapshotReplicaCanRecoverAfterLiveStableFileChanges() {
         val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
         val id = createOwnedRoomNote(ContentRepository(db))
-        val original = "原始数据库正文"
+        val original = "版本一正文"
         workspace.publishNote(id, 1L, "markdown", original)
         val notes = requireNotNull(provider.childId("root", "Notes"))
         val stableName = "note-" + id + ".md"
