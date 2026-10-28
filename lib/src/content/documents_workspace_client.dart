@@ -73,6 +73,51 @@ class DocumentsWorkspaceClient {
   Future<Map<String, Object?>> inspectCandidateCommit(String id) =>
       call('inspectCandidateCommit', {'itemId': id});
 
+  /// Bounded file-only listing of verified candidate heads. Does not query B05
+  /// or activate Markdown as the Notes source of truth.
+  Future<Map<String, Object?>> listPortableNoteCatalog({
+    String? cursor, int limit = 10,
+  }) => call('listPortableNoteCatalog', {
+    'limit': limit, if (cursor != null) 'cursor': cursor,
+  });
+
+  /// New notes write directly to user-owned Markdown and immutable version
+  /// markers. Reuse itemId and createdAt if retrying after an uncertain result.
+  Future<Map<String, Object?>> createPrimaryNote({
+    required String itemId, required int createdAt,
+    required String title, required String body,
+    required List<String> tags,
+  }) => call('createPrimaryNote', {
+    'itemId': itemId, 'createdAt': createdAt,
+    'title': title, 'body': body, 'tags': tags,
+  });
+
+  /// Read an active file-primary note using only the granted SAF folder.
+  Future<Map<String, Object?>> readPrimaryNote(String itemId) =>
+      call('readPrimaryNote', {'itemId': itemId});
+
+  Future<Map<String, Object?>> listPrimaryNotes({
+    String? cursor, int limit = 10,
+  }) => call('listPrimaryNotes', {
+    'limit': limit, if (cursor != null) 'cursor': cursor,
+  });
+
+  /// Optimistic file-first version append; no Room mutation.
+  Future<Map<String, Object?>> updatePrimaryNote({
+    required String itemId, required int expectedRevision,
+    required String expectedCommitSha256, required int updatedAt,
+    required String title, required String body, required List<String> tags,
+    bool? archived,
+  }) => call('updatePrimaryNote', {
+    'itemId': itemId,
+    'expectedRevision': expectedRevision,
+    'expectedCommitSha256': expectedCommitSha256,
+    'updatedAt': updatedAt, 'title': title, 'body': body, 'tags': tags,
+    if (archived != null) 'archived': archived,
+  });
+
+
+
   /// Completes an interrupted mapping without writing file or Room contents.
   /// The native side requires an exact current B05 revision and body hash.
   Future<Map<String, Object?>> recoverStagedNoteMigration(String id, {

@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("workspacePrepareNextEpoch", "workspaceListArchive", "workspaceReadHistoricalVersion", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("workspacePrepareNextEpoch", "workspaceListArchive", "workspaceReadHistoricalVersion", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit", "createPrimaryNote", "readPrimaryNote", "listPrimaryNotes", "updatePrimaryNote", "listPortableNoteCatalog")) {
             result.notImplemented()
             return
         }
@@ -152,6 +152,62 @@ internal class DocumentsWorkspaceBridge(
                         )
                         "inspectCandidateCommit" -> workspace.inspectCandidateCommit(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
+                        )
+                        "createPrimaryNote" -> workspace.createPrimaryNote(
+                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+                            (args["createdAt"] as? Number)?.toLong()
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["title"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["body"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+                            (args["tags"] as? List<*>)?.map {
+                                it as? String ?: throw DocumentsFailure("INVALID_TAGS")
+                            } ?: throw DocumentsFailure("INVALID_TAGS")
+                        )
+                        "readPrimaryNote" -> workspace.readPrimaryNote(
+                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
+                        )
+                        "listPrimaryNotes" -> workspace.listPrimaryNotes(
+                            when (val cursor = args["cursor"]) {
+                                null -> null
+                                is String -> cursor
+                                else -> throw DocumentsFailure("INVALID_INPUT")
+                            },
+                            when (val limit = args["limit"]) {
+                                null -> 10
+                                is Int -> limit
+                                else -> throw DocumentsFailure("INVALID_INPUT")
+                            }
+                        )
+                        "updatePrimaryNote" -> workspace.updatePrimaryNote(
+                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+                            (args["expectedRevision"] as? Number)?.toLong()
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedCommitSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            (args["updatedAt"] as? Number)?.toLong()
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["title"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["body"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+                            (args["tags"] as? List<*>)?.map {
+                                it as? String ?: throw DocumentsFailure("INVALID_TAGS")
+                            } ?: throw DocumentsFailure("INVALID_TAGS"),
+                            when (val archived = args["archived"]) {
+                                null -> null
+                                is Boolean -> archived
+                                else -> throw DocumentsFailure("INVALID_INPUT")
+                            }
+                        )
+                        "listPortableNoteCatalog" -> workspace.listPortableNoteCatalog(
+                            when (val cursor = args["cursor"]) {
+                                null -> null
+                                is String -> cursor
+                                else -> throw DocumentsFailure("INVALID_INPUT")
+                            },
+                            when (val limit = args["limit"]) {
+                                null -> 10
+                                is Int -> limit
+                                else -> throw DocumentsFailure("INVALID_INPUT")
+                            }
                         )
                         "recoverStagedNoteMigration" -> workspace.recoverStagedNoteMigration(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),

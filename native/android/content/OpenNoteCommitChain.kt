@@ -31,8 +31,12 @@ internal object OpenNoteCommitChain {
     data class FileRecord(val name: String, val body: String)
     data class Head(val entry: Entry, val sha256: String, val fileName: String)
 
+    /** Extract canonical note identity only from a valid commit marker filename. */
+    fun noteIdFromFileName(name: String): String? =
+        filename.matchEntire(name)?.groupValues?.get(1)
+
     fun matchesName(name: String, expectedItemId: String): Boolean =
-        filename.matchEntire(name)?.groupValues?.get(1) == expectedItemId
+        noteIdFromFileName(name) == expectedItemId
 
     fun isPossibleName(name: String, expectedItemId: String): Boolean =
         name.startsWith("note-$expectedItemId-commit-")

@@ -3,6 +3,9 @@ import 'package:flutter/services.dart';
 
 import 'content_client.dart';
 import 'documents_workspace_client.dart';
+import 'workspace_recovery_page.dart';
+import 'primary_markdown_notes_page.dart';
+import 'portable_notes_catalog_page.dart';
 
 /// Explicit grant -> select existing B05 note -> SAF Markdown/TXT write.
 class DocumentsWorkspacePage extends StatefulWidget {
@@ -636,6 +639,30 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
           const SizedBox(height: 10),
           const Text('将创建或复用 OmniFlow/Notes、Tasks、Exports、Attachments、'
               'Backups；更换位置时不会自动移动或删除旧文件。'),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) =>
+                PortableNotesCatalogPage(documents: widget.documents))),
+            icon: const Icon(Icons.folder_open),
+            label: const Text('从 Markdown 文件独立浏览（只读）'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _busy || !ready ? null : () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) =>
+                PrimaryMarkdownNotesPage(documents: widget.documents))),
+            icon: const Icon(Icons.edit_note),
+            label: const Text('新建和编辑文件优先笔记（独立工作区）'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const WorkspaceRecoveryPage())),
+            icon: const Icon(Icons.build_circle_outlined),
+            label: const Text('高级：冲突证据、孤儿文件与历史恢复'),
+          ),
+          const Text('恢复候选文件不代表文件主存储已切换。'),
           const SizedBox(height: 20),
           Text('从内容库选择备忘录', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),

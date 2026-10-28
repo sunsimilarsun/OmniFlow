@@ -20,6 +20,8 @@ internal class DocumentsFailure(val code: String) : RuntimeException(code)
  */
 internal class DocumentsWorkspace(private val context: Context) : WorkspaceFilePort {
     private val maxPortableBytes = 6 * 1024 * 1024
+    // Existing S01 note-primary writer is serialized independently from legacy B05.
+    private val primaryNoteLock = Any()
     private val resolver get() = context.contentResolver
     private val prefs by lazy {
         context.getSharedPreferences("omniflow_documents_workspace_v1", Context.MODE_PRIVATE)
@@ -40,10 +42,13 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val migration = prefs.all.keys.count { it.startsWith("migration:") }
         val migrationPending = prefs.all.keys.count { it.startsWith("migration_pending:") }
         val commitPending = prefs.all.keys.count { it.startsWith("candidate_commit_pending:") }
+        val primaryCount = prefs.all.keys.count { it.startsWith("primary_note:") }
+        val primaryPending = prefs.all.keys.count { it.startsWith("primary_note_pending:") }
         if (prefs.getString("treeUri", null) == null) {
             return mapOf("state" to "unconfigured", "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
                 "migrationPending" to migrationPending,
-                "candidateCommitPending" to commitPending)
+                "candidateCommitPending" to commitPending,
+                "primaryNotes" to primaryCount, "primaryPending" to primaryPending)
         }
         return try {
             val scope = access(false)
@@ -54,17 +59,20 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 "location" to (scope.root.name + "/Notes"),
                 "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
                 "migrationPending" to migrationPending,
-                "candidateCommitPending" to commitPending)
+                "candidateCommitPending" to commitPending,
+                "primaryNotes" to primaryCount, "primaryPending" to primaryPending)
         } catch (e: DocumentsFailure) {
             mapOf("state" to e.code.lowercase(Locale.ROOT),
                 "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
                 "migrationPending" to migrationPending,
-                "candidateCommitPending" to commitPending)
+                "candidateCommitPending" to commitPending,
+                "primaryNotes" to primaryCount, "primaryPending" to primaryPending)
         } catch (_: Exception) {
             mapOf("state" to "provider_unavailable",
                 "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
                 "migrationPending" to migrationPending,
-                "candidateCommitPending" to commitPending)
+                "candidateCommitPending" to commitPending,
+                "primaryNotes" to primaryCount, "primaryPending" to primaryPending)
         }
     }
 
@@ -80,6 +88,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             prefs.all.keys.any { it.startsWith("note:") ||
                 it.startsWith("migration:") || it.startsWith("migration_pending:") ||
                 it.startsWith("candidate_commit_pending:") ||
+                it.startsWith("primary_note:") ||
+                it.startsWith("primary_note_pending:") ||
                 it.startsWith("external_snapshot_pending:") ||
                 it.startsWith("workspace_pending:") ||
                 it.startsWith("workspace_publish_pending:") ||
@@ -2669,5 +2679,446 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             }
             output.toByteArray()
         }
+    }
+
+    // S01 file-first standalone note APIs, reconciled onto the latest S00 WorkspaceFilePort.
+    @Synchronized fun listPortableNoteCatalog(
+        cursor: String?, limit: Int
+    ): Map<String, Any?> {
+        val scope = access(false)
+        val directory = children(scope.tree, scope.notes.id)
+        val page = try {
+            OpenNoteCatalogPolicy.page(directory.map { it.name }, cursor, limit)
+        } catch (error: IllegalArgumentException) {
+            throw DocumentsFailure(
+                if (error.message == "CATALOG_CHANGED") "CATALOG_CHANGED"
+                else "CATALOG_INVALID"
+            )
+        }
+        val entries = page.ids.map { id ->
+            val head = candidateHead(scope, id, directory)
+                ?: throw DocumentsFailure("COMMIT_CHAIN_CONFLICT")
+            val source = directory.singleOrNull {
+                it.name == head.entry.candidateName
+            } ?: throw DocumentsFailure("COMMIT_CANDIDATE_MISSING")
+            val bytes = read(scope.tree, source.id, maxPortableBytes)
+            val fullHash = sha(bytes)
+            if (fullHash != head.entry.candidateSha256) {
+                throw DocumentsFailure("COMMIT_CANDIDATE_CHANGED")
+            }
+            val text = try {
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes)).toString()
+            } catch (_: Exception) { throw DocumentsFailure("INVALID_UTF8") }
+            val note = try { OpenNotePortableReader.parse(text) }
+                catch (_: Exception) { throw DocumentsFailure("INVALID_PORTABLE_NOTE") }
+            if (note.id != id ||
+                note.revision != head.entry.sourceRevision ||
+                note.bodyHash != head.entry.bodySha256) {
+                throw DocumentsFailure("COMMIT_CANDIDATE_CHANGED")
+            }
+            // A candidate commit can only be listed as verified when its
+            // exact portable attestation is present and readable.
+            val attestation = OpenNoteAttestation.Record(
+                id, note.revision, source.name, fullHash, note.bodyHash)
+            val expected = OpenNoteAttestation.fileName(attestation)
+            val prefix = "note-$id-attest-r${note.revision}-"
+            val proofs = directory.filter { it.name.startsWith(prefix) }
+            if (proofs.size != 1 || proofs.single().name != expected) {
+                throw DocumentsFailure("ATTESTATION_REQUIRED")
+            }
+            val proof = try {
+                OpenNoteAttestation.decode(
+                    read(scope.tree, proofs.single().id, 4096).toString(Charsets.UTF_8))
+            } catch (_: Exception) { throw DocumentsFailure("ATTESTATION_CONFLICT") }
+            if (proof != attestation) throw DocumentsFailure("ATTESTATION_CONFLICT")
+            mapOf<String, Any?>(
+                "itemId" to id,
+                "title" to note.title,
+                "revision" to note.revision,
+                "bodyFormat" to note.bodyFormat,
+                "updatedAt" to note.metadata["updatedAt"],
+                "archived" to (note.metadata["archivedAt"] != null),
+                "tags" to note.metadata["tags"],
+                "generation" to head.entry.generation,
+                "authority" to "none"
+            )
+        }
+        return mapOf(
+            "state" to "candidate_catalog_only",
+            "items" to entries, "total" to page.total,
+            "hasMore" to (page.nextCursor != null),
+            "nextCursor" to page.nextCursor,
+            "snapshotDigest" to page.snapshotDigest,
+            "authority" to "none"
+        )
+    }
+
+
+    /** Resolve the immutable file-primary head without Room or local prefs. */
+    private fun primaryHead(
+        scope: Scope, id: String, entries: List<Node>
+    ): OpenNotePrimaryChain.Head? {
+        val matching = entries.filter { OpenNotePrimaryChain.isMarkerLike(it.name, id) }
+        if (matching.size > OpenNotePrimaryChain.MAX_REVISIONS ||
+            matching.any { OpenNotePrimaryChain.noteIdFromMarker(it.name) != id }) {
+            throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
+        }
+        val records = matching.map { file ->
+            val raw = read(scope.tree, file.id, 4096)
+            val text = try {
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(raw)).toString()
+            } catch (_: Exception) { throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT") }
+            OpenNotePrimaryChain.File(file.name, text)
+        }
+        return try { OpenNotePrimaryChain.resolve(id, records) }
+            catch (_: IllegalArgumentException) { throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT") }
+    }
+
+    /** Full validation before presenting a file as an active primary note. */
+    private fun primarySnapshot(
+        scope: Scope, id: String, directory: List<Node>
+    ): Pair<OpenNotePrimaryChain.Head, OpenNotePortableReader.Snapshot> {
+        val head = primaryHead(scope, id, directory)
+            ?: throw DocumentsFailure("PRIMARY_NOTE_MISSING")
+        val source = directory.singleOrNull { it.name == head.record.markdownName }
+            ?: throw DocumentsFailure("PRIMARY_FILE_MISSING")
+        val raw = read(scope.tree, source.id, maxPortableBytes)
+        if (sha(raw) != head.record.markdownSha256) {
+            throw DocumentsFailure("PRIMARY_FILE_CONFLICT")
+        }
+        val text = try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(raw)).toString()
+        } catch (_: Exception) { throw DocumentsFailure("INVALID_UTF8") }
+        val parsed = try { OpenNotePortableReader.parse(text) }
+            catch (_: Exception) { throw DocumentsFailure("INVALID_PORTABLE_NOTE") }
+        if (parsed.id != id || parsed.revision != head.record.noteRevision ||
+            parsed.bodyHash != head.record.bodySha256) {
+            throw DocumentsFailure("PRIMARY_FILE_CONFLICT")
+        }
+        return head to parsed
+    }
+
+    /** Recover a file-first note from Documents/OmniFlow/Notes without Room. */
+    @Synchronized fun readPrimaryNote(itemId: String): Map<String, Any?> {
+        val id = ContentContract.uuid(itemId)
+        val scope = access(false)
+        val (head, note) = primarySnapshot(scope, id, children(scope.tree, scope.notes.id))
+        return mapOf<String, Any?>(
+            "state" to "file_primary", "authority" to "file",
+            "itemId" to id, "revision" to note.revision,
+            "commitSha256" to head.sha256, "title" to note.title,
+            "body" to note.body, "bodyFormat" to note.bodyFormat,
+            "metadata" to note.metadata
+        )
+    }
+
+    /**
+     * Bounded, on-demand primary file catalog, separate from legacy B05 Room
+     * and the candidate-only migration catalog. No background SAF traversal.
+     */
+    @Synchronized fun listPrimaryNotes(cursor: String?, limit: Int): Map<String, Any?> {
+        val scope = access(false)
+        val directory = children(scope.tree, scope.notes.id)
+        val page = try {
+            OpenNoteCatalogPolicy.page(directory.map { it.name }, cursor, limit, primary = true)
+        } catch (e: IllegalArgumentException) {
+            throw DocumentsFailure(if (e.message == "CATALOG_CHANGED") "CATALOG_CHANGED"
+                else "CATALOG_INVALID")
+        }
+        val summaries = page.ids.map { id ->
+            val (head, note) = primarySnapshot(scope, id, directory)
+            mapOf<String, Any?>(
+                "itemId" to id, "title" to note.title, "revision" to note.revision,
+                "commitSha256" to head.sha256,
+                "updatedAt" to note.metadata["updatedAt"],
+                "archived" to (note.metadata["archivedAt"] != null),
+                "tags" to note.metadata["tags"], "authority" to "file"
+            )
+        }
+        return mapOf<String, Any?>(
+            "state" to "file_primary_catalog", "authority" to "file",
+            "items" to summaries, "total" to page.total,
+            "hasMore" to (page.nextCursor != null),
+            "nextCursor" to page.nextCursor,
+            "snapshotDigest" to page.snapshotDigest
+        )
+    }
+
+    /**
+     * Create a brand-new file-authoritative Markdown note. The caller MUST
+     * retain itemId and createdAt for retries, including after UI timeout.
+     * Old B05 records remain untouched and are never silently adopted.
+     *
+     * Publication: pending intent -> immutable Markdown -> SHA/read-back ->
+     * immutable primary commit marker -> chain rescan -> local receipt. A
+     * partial file is never overwritten. All stages fail closed.
+     */
+    @Synchronized fun createPrimaryNote(
+        itemId: String, createdAt: Long, title: String, body: String,
+        tags: List<String>
+    ): Map<String, Any?> = synchronized(primaryNoteLock) {
+        val id = ContentContract.uuid(itemId)
+        if (createdAt < 0) throw DocumentsFailure("INVALID_TIME")
+        if (tags.size > ContentContract.MAX_TAGS) throw DocumentsFailure("INVALID_TAGS")
+        val validated = try {
+            ContentContract.validate(ContentDraft(
+                kind = ContentKind.NOTE, title = title, body = body,
+                bodyState = BodyState.USER_AUTHORED,
+                coverage = BodyCoverage.FULL, tags = tags,
+                bodyFormat = "markdown"
+            ))
+        } catch (e: ContentRejected) { throw DocumentsFailure(e.code) }
+        val metadata = mapOf<String, Any?>(
+            "kind" to "note", "bodyFormat" to "markdown",
+            "createdAt" to createdAt, "updatedAt" to createdAt,
+            "archivedAt" to null, "readAt" to null,
+            "favorite" to false, "inboxPending" to false,
+            "sourceLabel" to "", "originUrl" to null,
+            "tags" to validated.tags.map { it.display },
+            "sources" to emptyList<Any>(), "relations" to emptyList<Any>()
+        )
+        val markdown = OpenNoteMarkdown.renderV2(
+            id, 1L, validated.title, validated.body, metadata)
+        val payload = bytes(markdown, maxPortableBytes)
+        val digest = sha(payload)
+        val commit = OpenNotePrimaryChain.next(id, null, digest, validated.bodyHash)
+        val serialized = OpenNotePrimaryChain.encode(commit)
+        val scope = access(true)
+        val directory = children(scope.tree, scope.notes.id)
+        val pendingKey = "primary_note_pending:$id"
+        val existingIntent = prefs.getString(pendingKey, null)
+        if (existingIntent != null && existingIntent != serialized) {
+            throw DocumentsFailure("PRIMARY_PENDING_CONFLICT")
+        }
+        val existingHead = primaryHead(scope, id, directory)
+        if (existingHead != null) {
+            if (existingHead.record.generation != 1L ||
+                existingHead.record.markdownSha256 != digest ||
+                existingHead.record.bodySha256 != validated.bodyHash) {
+                throw DocumentsFailure("PRIMARY_NOTE_ALREADY_EXISTS")
+            }
+            // The existing source must still be an intact, canonical file.
+            primarySnapshot(scope, id, directory)
+            if (!prefs.edit().putString("primary_note:$id", existingHead.sha256)
+                    .remove(pendingKey).commit()) {
+                throw DocumentsFailure("STATE_NOT_SAVED")
+            }
+            return@synchronized mapOf<String, Any?>(
+                "state" to "file_primary", "authority" to "file",
+                "itemId" to id, "revision" to 1L,
+                "commitSha256" to existingHead.sha256, "unchanged" to true)
+        }
+        // Do not adopt a legacy B05 note or a foreign orphan with same identity.
+        if (directory.any {
+            it.name.startsWith("note-$id-") &&
+                it.name != commit.markdownName && it.name != OpenNotePrimaryChain.markerName(commit)
+        }) throw DocumentsFailure("PRIMARY_ID_COLLISION")
+        if (existingIntent == null &&
+            !prefs.edit().putString(pendingKey, serialized).commit()) {
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        }
+        val old = child(scope.tree, scope.notes.id, commit.markdownName)
+        val source = old ?: createFile(scope.tree, scope.notes, commit.markdownName)
+        if (old == null) {
+            try {
+                resolver.openOutputStream(documentUri(scope.tree, source.id), "wt")?.use {
+                    it.write(payload)
+                    it.flush()
+                } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) { throw e }
+            catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+            catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        }
+        if (!read(scope.tree, source.id, maxPortableBytes).contentEquals(payload)) {
+            throw DocumentsFailure("PRIMARY_FILE_CONFLICT")
+        }
+        val marker = child(scope.tree, scope.notes.id, OpenNotePrimaryChain.markerName(commit))
+        val markerNode = marker ?: createFile(
+            scope.tree, scope.notes, OpenNotePrimaryChain.markerName(commit))
+        if (marker == null) {
+            try {
+                resolver.openOutputStream(documentUri(scope.tree, markerNode.id), "wt")?.use {
+                    it.write(serialized.toByteArray(Charsets.UTF_8))
+                    it.flush()
+                } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) { throw e }
+            catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+            catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        }
+        if (read(scope.tree, markerNode.id, 4096).toString(Charsets.UTF_8) != serialized) {
+            throw DocumentsFailure("PRIMARY_MARKER_CONFLICT")
+        }
+        val verified = primaryHead(scope, id, children(scope.tree, scope.notes.id))
+            ?: throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
+        if (verified.sha256 != OpenNotePrimaryChain.digest(commit)) {
+            throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
+        }
+        // Re-open current bytes after publishing the marker; an external
+        // writer racing our save must not turn a corrupt file into success.
+        val (finalHead, _) = primarySnapshot(
+            scope, id, children(scope.tree, scope.notes.id))
+        if (finalHead.sha256 != verified.sha256) {
+            throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
+        }
+        if (!prefs.edit().putString("primary_note:$id", verified.sha256)
+                .remove(pendingKey).commit()) {
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        }
+        return@synchronized mapOf<String, Any?>(
+            "state" to "file_primary", "authority" to "file",
+            "itemId" to id, "revision" to 1L,
+            "commitSha256" to verified.sha256, "unchanged" to (old != null))
+    }
+
+
+    /**
+     * Update/archive an existing file-primary note, never an old B05 record.
+     * Expected full commit SHA protects against stale UI saves, while immutable
+     * per-revision filenames prevent overwriting externally edited Markdown.
+     */
+    @Synchronized fun updatePrimaryNote(
+        itemId: String, expectedRevision: Long, expectedCommitSha256: String,
+        updatedAt: Long, title: String, body: String, tags: List<String>,
+        archived: Boolean?
+    ): Map<String, Any?> = synchronized(primaryNoteLock) {
+        val id = ContentContract.uuid(itemId)
+        if (tags.size > ContentContract.MAX_TAGS) throw DocumentsFailure("INVALID_TAGS")
+        val validated = try {
+            ContentContract.validate(ContentDraft(
+                kind = ContentKind.NOTE, title = title, body = body,
+                bodyState = BodyState.USER_AUTHORED,
+                coverage = BodyCoverage.FULL, tags = tags,
+                bodyFormat = "markdown"
+            ))
+        } catch (e: ContentRejected) { throw DocumentsFailure(e.code) }
+        val scope = access(true)
+        val directory = children(scope.tree, scope.notes.id)
+        val (head, note) = primarySnapshot(scope, id, directory)
+        val desiredTags = validated.tags.map { it.display }
+        // Repeating the exact request after an uncertain commit is safe: the
+        // new head must directly reference the caller's old full commit SHA.
+        if (head.record.noteRevision == expectedRevision + 1 &&
+            head.record.parentSha256 == expectedCommitSha256 &&
+            note.metadata["updatedAt"] == updatedAt &&
+            note.title == validated.title && note.body == validated.body &&
+            (note.metadata["tags"] as? List<*>) == desiredTags &&
+            (archived == null ||
+                (note.metadata["archivedAt"] != null) == archived)) {
+            val pendingKey = "primary_note_pending:$id"
+            val pending = prefs.getString(pendingKey, null)
+            if (pending != null && pending != OpenNotePrimaryChain.encode(head.record)) {
+                throw DocumentsFailure("PRIMARY_PENDING_CONFLICT")
+            }
+            if (!prefs.edit().putString("primary_note:$id", head.sha256)
+                    .remove(pendingKey).commit()) {
+                throw DocumentsFailure("STATE_NOT_SAVED")
+            }
+            return@synchronized mapOf<String, Any?>(
+                "state" to "file_primary", "authority" to "file",
+                "itemId" to id, "revision" to head.record.noteRevision,
+                "commitSha256" to head.sha256, "unchanged" to true)
+        }
+        if (expectedRevision != head.record.noteRevision ||
+            expectedCommitSha256 != head.sha256) {
+            throw DocumentsFailure("PRIMARY_REVISION_CONFLICT")
+        }
+        val oldTime = note.metadata["updatedAt"] as? Long
+            ?: throw DocumentsFailure("INVALID_PORTABLE_NOTE")
+        if (updatedAt <= oldTime) throw DocumentsFailure("INVALID_UPDATED_TIME")
+        val nowArchived = note.metadata["archivedAt"] != null
+        val nextArchived = archived ?: nowArchived
+        if (note.title == validated.title &&
+            note.body == validated.body &&
+            (note.metadata["tags"] as? List<*>) == desiredTags &&
+            nextArchived == nowArchived) {
+            return@synchronized mapOf<String, Any?>(
+                "state" to "file_primary", "authority" to "file",
+                "itemId" to id, "revision" to head.record.noteRevision,
+                "commitSha256" to head.sha256, "unchanged" to true)
+        }
+        val metadata = note.metadata.toMutableMap()
+        metadata["updatedAt"] = updatedAt
+        metadata["tags"] = desiredTags
+        if (archived != null) {
+            metadata["archivedAt"] = if (archived) updatedAt else null
+        }
+        val markdown = try {
+            OpenNoteMarkdown.renderV2(id, expectedRevision + 1,
+                validated.title, validated.body, metadata)
+        } catch (_: Exception) { throw DocumentsFailure("INVALID_METADATA") }
+        val bytes = bytes(markdown, maxPortableBytes)
+        val digest = sha(bytes)
+        val next = try {
+            OpenNotePrimaryChain.next(id, head, digest, validated.bodyHash)
+        } catch (_: IllegalArgumentException) {
+            throw DocumentsFailure("PRIMARY_HISTORY_LIMIT")
+        }
+        val serialized = OpenNotePrimaryChain.encode(next)
+        val pendingKey = "primary_note_pending:$id"
+        val pending = prefs.getString(pendingKey, null)
+        if (pending != null && pending != serialized) {
+            throw DocumentsFailure("PRIMARY_PENDING_CONFLICT")
+        }
+        if (pending == null && !prefs.edit().putString(pendingKey, serialized).commit()) {
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        }
+        val old = child(scope.tree, scope.notes.id, next.markdownName)
+        val file = old ?: createFile(scope.tree, scope.notes, next.markdownName)
+        if (old == null) {
+            try {
+                resolver.openOutputStream(documentUri(scope.tree, file.id), "wt")?.use {
+                    it.write(bytes)
+                    it.flush()
+                } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) { throw e }
+            catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+            catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        }
+        if (!read(scope.tree, file.id, maxPortableBytes).contentEquals(bytes)) {
+            throw DocumentsFailure("PRIMARY_FILE_CONFLICT")
+        }
+        val name = OpenNotePrimaryChain.markerName(next)
+        val existingMarker = child(scope.tree, scope.notes.id, name)
+        val marker = existingMarker ?: createFile(scope.tree, scope.notes, name)
+        if (existingMarker == null) {
+            try {
+                resolver.openOutputStream(documentUri(scope.tree, marker.id), "wt")?.use {
+                    it.write(serialized.toByteArray(Charsets.UTF_8))
+                    it.flush()
+                } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) { throw e }
+            catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+            catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        }
+        if (read(scope.tree, marker.id, 4096).toString(Charsets.UTF_8) != serialized) {
+            throw DocumentsFailure("PRIMARY_MARKER_CONFLICT")
+        }
+        val verified = primaryHead(scope, id, children(scope.tree, scope.notes.id))
+            ?: throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
+        if (verified.sha256 != OpenNotePrimaryChain.digest(next)) {
+            throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
+        }
+        val (finalHead, _) = primarySnapshot(
+            scope, id, children(scope.tree, scope.notes.id))
+        if (finalHead.sha256 != verified.sha256) {
+            throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
+        }
+        if (!prefs.edit().putString("primary_note:$id", verified.sha256)
+                .remove(pendingKey).commit()) {
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        }
+        return@synchronized mapOf<String, Any?>(
+            "state" to "file_primary", "authority" to "file",
+            "itemId" to id, "revision" to verified.record.noteRevision,
+            "commitSha256" to verified.sha256, "unchanged" to (old != null))
     }
 }
