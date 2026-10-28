@@ -60,7 +60,7 @@ internal object S02CompleteRecordCodec {
 
     private fun fail(code: String): Nothing = throw S02Rejected(code)
     private fun JSONObject.fields(expected: Set<String>) {
-        if (length() != expected.size || !expected.all(::has))
+        if (length() != expected.size || !expected.all { has(it) })
             fail("S02_V2_INVALID_FIELDS")
     }
     private fun JSONObject.strictString(name: String): String =
@@ -69,7 +69,7 @@ internal object S02CompleteRecordCodec {
         val x = get(name)
         return when (x) {
             is Int -> x
-            is Long -> if (x in Int.MIN_VALUE..Int.MAX_VALUE) x.toInt()
+            is Long -> if (x >= Int.MIN_VALUE.toLong() && x <= Int.MAX_VALUE.toLong()) x.toInt()
                        else fail("S02_V2_FIELD_TYPE")
             else -> fail("S02_V2_FIELD_TYPE")
         }
@@ -177,7 +177,7 @@ internal object S02CompleteRecordCodec {
 
     fun encode(value: S02CompleteRecord): String {
         val record = validate(value)
-        return JSONObject()
+        val output = JSONObject()
             .put("format", FORMAT)
             .put("schemaVersion", SCHEMA_VERSION)
             .put("record", JSONObject(S02OpenContentCodec.encode(record.content)))
@@ -189,6 +189,9 @@ internal object S02CompleteRecordCodec {
             })
             .put("sourceFingerprint", record.sourceFingerprint)
             .toString()
+        if (output.toByteArray(Charsets.UTF_8).size > ContentContract.MAX_BODY_BYTES * 2L)
+            fail("S02_FILE_TOO_LARGE")
+        return output
     }
 
     private fun decodeV2(obj: JSONObject): S02CompleteRecord {
