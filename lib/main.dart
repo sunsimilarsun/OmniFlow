@@ -11,8 +11,6 @@ import 'src/ai/router_ai_entry.dart';
 import 'src/ai/router_ai_drafts_page.dart';
 import 'src/security/ai_credential_adapter.dart';
 import 'src/todos/todos_page.dart';
-import 'src/pages/retired_mail_page.dart';
-import 'src/services/legacy_mail_retirement.dart';
 import 'src/workspace/workspace_bridge.dart';
 import 'src/workspace/workspace_launch.dart';
 import 'src/design/omniflow_theme.dart';
@@ -20,7 +18,7 @@ import 'src/services/search_ui_preferences.dart';
 import 'src/widgets/media_mini_player.dart';
 
 // Kotlin Router remains the only search UI. Construct the Flutter host only
-// after an explicit workspace request. Retirement never runs on Router/Home.
+// after an explicit workspace request. No legacy cleanup runs on startup.
 const MethodChannel _workspaceChannel = MethodChannel('dev.omniflow/router');
 
 Future<void> main() async {
@@ -29,16 +27,12 @@ Future<void> main() async {
   final destination = await bridge.bootstrap();
   runApp(OmniFlowApp(initialDestination: destination,
       initialLaunch: bridge.initialLaunch, workspaceBridge: bridge));
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    unawaited(LegacyMailRetirement.instance.run());
-  });
 }
 
 class OmniFlowApp extends StatefulWidget {
   const OmniFlowApp({
     super.key,
     this.initialInfoHub = false,
-    this.initialRetiredMail = false,
     this.initialSearchConfig = false,
     this.initialDestination,
     this.initialLaunch,
@@ -46,7 +40,6 @@ class OmniFlowApp extends StatefulWidget {
   });
   // Retained local test/embedding constructors, not extra search UI instances.
   final bool initialInfoHub;
-  final bool initialRetiredMail;
   final bool initialSearchConfig;
   final WorkspaceDestination? initialDestination;
   final WorkspaceLaunch? initialLaunch;
@@ -125,12 +118,9 @@ class _OmniFlowAppState extends State<OmniFlowApp>
     return done.future;
   }
 
-  // All B05 detail IDs have been retired; never resolve old Room records.
-  // Todo and AI handoff retain their existing explicit navigation contracts.
+  // Only Todo and AI require an exact launch envelope; all other modules
+  // use ordinary typed destination navigation, not retired Room identities.
   Future<bool> _navigateLaunch(WorkspaceLaunch launch) {
-    if (launch.destination == WorkspaceDestination.contentDetail) {
-      return _navigate(WorkspaceDestination.unsupported);
-    }
     if (launch.destination != WorkspaceDestination.todos &&
         launch.destination != WorkspaceDestination.aiHandoff) {
       return _navigate(launch.destination);
@@ -202,8 +192,7 @@ class _OmniFlowAppState extends State<OmniFlowApp>
   @override
   Widget build(BuildContext context) {
     final destination = widget.initialDestination ??
-        (widget.initialRetiredMail ? WorkspaceDestination.retiredMail :
-         widget.initialSearchConfig ? WorkspaceDestination.searchConfig :
+        (widget.initialSearchConfig ? WorkspaceDestination.searchConfig :
          widget.initialInfoHub ? WorkspaceDestination.infoHub :
          WorkspaceDestination.settings);
     return MaterialApp(
@@ -231,8 +220,6 @@ class _OmniFlowAppState extends State<OmniFlowApp>
         WorkspaceDestination.todos => TodosPage(initialItemId: widget.initialLaunch?.todoItemId),
         WorkspaceDestination.actionHub => const ActionHubPage(),
         WorkspaceDestination.aiHandoff => _routerAiPage(widget.initialLaunch),
-        WorkspaceDestination.contentDetail => const _UnsupportedWorkspacePage(),
-        WorkspaceDestination.retiredMail => const RetiredMailPage(),
         WorkspaceDestination.unsupported => const _UnsupportedWorkspacePage(),
       },
       routes: {
@@ -242,7 +229,6 @@ class _OmniFlowAppState extends State<OmniFlowApp>
         '/todos': (_) => const TodosPage(),
         '/actions': (_) => const ActionHubPage(),
         '/ai-handoff': (_) => _routerAiPage(null),
-        '/mail': (_) => const RetiredMailPage(),
         '/unsupported': (_) => const _UnsupportedWorkspacePage(),
       },
     );
