@@ -415,7 +415,9 @@ class OpenFileRevisionPolicyTest {
             WorkspaceStorageContractV1.envelope(
                 mapOf("authorityActivated" to true))
         }
-        assertEquals(12, WorkspaceStorageContractV1.methods.size)
+        assertEquals(13, WorkspaceStorageContractV1.methods.size)
+        assertEquals(true, WorkspaceStorageContractV1.methods.contains(
+            "workspaceReadHistoricalVersion"))
         assertEquals(true, WorkspaceStorageContractV1.targetKeys.containsAll(
             listOf("module", "nativeId", "sourceRevision", "sourceHash",
                 "logicalPath", "formatVersion")))
