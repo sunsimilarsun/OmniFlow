@@ -90,10 +90,10 @@ internal object HomeFocusNativePublisher {
         val todos = app.getDatabasePath("omniflow_tasks.db").isFile && runCatching {
             publishTodos(app); true
         }.getOrDefault(false)
-        val memos = app.getDatabasePath(ContentDatabase.NAME).isFile && runCatching {
-            publishMemos(app, ContentDatabase.instance(app)); true
-        }.getOrDefault(false)
-        return HomeFocusRecoveryResult(todos, memos)
+        // F0: do not reopen B05 for pinned memo summaries on Home resume.
+        // Prior memo snapshots remain bytes in private prefs but lose visibility.
+        HomeSnapshotStore.invalidateMemos(app)
+        return HomeFocusRecoveryResult(todos, false)
     }
 
     fun reminderAvailable(context: Context, focus: HomeFocusSummary, now: Long): Boolean =
@@ -126,15 +126,8 @@ internal object HomeFocusNativePublisher {
                     !TodoStore.get(context).homeReminderIsCurrent(id, focus.nextReminder.dueAt)) return null
                 HomeFocusOpenTarget("todos", id)
             }
-            HomeCardKind.PINNED_MEMO -> {
-                if (focus.isMemoStaleAt(now)) return null
-                val id = card.itemId ?: return null
-                if (focus.memos.none { it.itemId == id && it.status == "ready" }) return null
-                val row = (memoDatabase ?: ContentDatabase.instance(context)).contentDao().item(id) ?: return null
-                if (row.kind != "note" || !row.favorite || row.deletedAt != null ||
-                    row.archivedAt != null) return null
-                HomeFocusOpenTarget("content_detail", id)
-            }
+            // Legacy Room memo IDs are not valid Fresh file-note identities.
+            HomeCardKind.PINNED_MEMO -> null
         }
     }
 }
