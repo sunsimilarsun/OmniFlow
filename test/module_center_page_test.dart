@@ -29,6 +29,13 @@ class FakeModuleControl extends ModuleControl {
 void main() {
   test('rejects malformed native descriptors', () {
     expect(() => ModuleState.fromWire({'id': 'browser'}), throwsFormatException);
+    final state = ModuleState.fromWire({
+      'id': 'browser', 'title': '浏览器', 'summary': '网页',
+      'enabled': false, 'installed': true, 'canDisable': true,
+      'delivery': 'built_in',
+    });
+    expect(state.enabled, isFalse);
+    expect(state.canDisable, isTrue);
   });
 
   testWidgets('only wired module can toggle; rejected write leaves state',
