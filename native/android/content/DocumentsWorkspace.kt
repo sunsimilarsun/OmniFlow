@@ -417,10 +417,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             }) {
             throw DocumentsFailure("SNAPSHOT_NAME_CONFLICT")
         }
-        if (priorSnapshots.size >= 16 &&
-            priorSnapshots.none { it.name == name }) {
-            throw DocumentsFailure("SNAPSHOT_HISTORY_LIMIT")
-        }
+        // Do not silently prune or overwrite any historical snapshot.
+        // The provider-wide 2,000-entry directory budget still applies; reads
+        // are paged and the original SHA-named files remain discoverable.
         val pendingKey = "external_snapshot_pending:$id"
         val intent = JSONObject()
             .put("tree", scope.tree.toString())
@@ -490,33 +489,40 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * not identify a trusted migration revision or authorize file-primary.
      * Scans at most 16 snapshot payloads on explicit invocation.
      */
-    @Synchronized fun inspectExternalNoteSnapshots(itemId: String): Map<String, Any?> {
+    @Synchronized fun inspectExternalNoteSnapshots(
+        itemId: String, cursor: String? = null,
+        limit: Int = ExternalSnapshotHistoryPolicy.MAX_PAGE_SIZE
+    ): Map<String, Any?> {
         val id = ContentContract.uuid(itemId)
         val scope = access(false)
         val directory = children(scope.tree, scope.notes.id)
         val prefix = OpenStableFileRecoveryPolicy.snapshotPrefix(id)
         val found = directory.filter { it.name.startsWith(prefix) }
-            .sortedBy { it.name }
-        val pendingRaw = prefs.getString("external_snapshot_pending:$id", null)
-        if (found.size > 16) {
-            return mapOf("state" to "partial", "authority" to "none",
-                "itemId" to id, "snapshotCount" to found.size,
-                "pendingRecovery" to (pendingRaw != null), "truncated" to true)
+        // The cursor is invalidated by any inserted/removed/renamed historic
+        // file. It never authorizes a snapshot read or grants business identity.
+        val page = try {
+            ExternalSnapshotHistoryPolicy.page(id, found.map { it.name }, cursor, limit)
+        } catch (error: IllegalArgumentException) {
+            throw DocumentsFailure(error.message ?: "SNAPSHOT_HISTORY_INVALID")
         }
-        val mismatchedName = found.any {
-            OpenStableFileRecoveryPolicy.snapshotHash(id, it.name) == null
-        }
-        val duplicate = found.map { it.name.lowercase(Locale.ROOT) }.toSet().size != found.size
-        val entries = if (mismatchedName || duplicate) emptyList<Map<String, Any?>>()
-            else found.map { file ->
-                val expected = OpenStableFileRecoveryPolicy.snapshotHash(id, file.name)
-                    ?: throw DocumentsFailure("SNAPSHOT_NAME_CONFLICT")
+        val byName = found.associateBy { it.name }
+        val entries = page.names.map { name ->
+            val expected = OpenStableFileRecoveryPolicy.snapshotHash(id, name)
+            if (expected == null) {
+                mapOf<String, Any?>("name" to name, "expectedSha256" to "",
+                    "observedSha256" to "", "state" to "invalid_name")
+            } else {
+                val file = byName[name] ?: throw DocumentsFailure("SNAPSHOT_HISTORY_CHANGED")
+                if (file.mime == DocumentsContract.Document.MIME_TYPE_DIR)
+                    throw DocumentsFailure("SNAPSHOT_FILE_CONFLICT")
                 val actual = sha(read(scope.tree, file.id))
-                mapOf<String, Any?>("name" to file.name,
+                mapOf<String, Any?>("name" to name,
                     "expectedSha256" to expected, "observedSha256" to actual,
                     "state" to if (actual == expected) "verified_snapshot"
                         else "conflict")
             }
+        }
+        val pendingRaw = prefs.getString("external_snapshot_pending:$id", null)
         val pendingName = if (pendingRaw == null) null else try {
             JSONObject(pendingRaw).getString("snapshotName")
         } catch (_: Exception) { "" }
@@ -525,23 +531,33 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 OpenStableFileRecoveryPolicy.snapshotHash(id, pendingName) == null)
         val pendingMissing = pendingName != null && !corruptPending &&
             found.none { it.name == pendingName }
-        val invalid = mismatchedName || duplicate || corruptPending ||
-            entries.any { it["state"] == "conflict" }
+        val invalidNames = found.any {
+            OpenStableFileRecoveryPolicy.snapshotHash(id, it.name) == null
+        }
+        val invalid = invalidNames || corruptPending || entries.any {
+            it["state"] == "conflict" || it["state"] == "invalid_name"
+        }
         val state = when {
             invalid -> "conflict"
             pendingMissing -> "pending_missing"
             pendingRaw != null -> "pending_recovery"
             found.isEmpty() -> "no_snapshots"
+            page.hasMore || cursor != null -> "paged_evidence"
             else -> "snapshots_only"
         }
         return mapOf<String, Any?>(
+            "protocolFormat" to ExternalSnapshotHistoryPolicy.FORMAT,
             "state" to state, "itemId" to id, "authority" to "none",
-            "snapshotCount" to found.size, "truncated" to false,
+            "snapshotCount" to page.total, "truncated" to false,
             "pendingRecovery" to (pendingRaw != null),
+            "pendingSnapshotName" to pendingName,
+            "verificationScope" to "selected_page_only",
+            "allHistoryVerified" to false,
+            "hasMore" to page.hasMore, "nextCursor" to page.nextCursor,
+            "historyDigest" to page.digest, "pageEntryCount" to entries.size,
             "snapshots" to entries
         )
     }
-
 
     // --- D1c pre-edit baseline evidence. The proof is written LAST; it is
     // compared with the original legacy export mapping, never a file head. ---
