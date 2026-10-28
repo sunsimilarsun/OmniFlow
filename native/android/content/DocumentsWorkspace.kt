@@ -1203,8 +1203,13 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (pending == null && !prefs.edit().putString(pendingKey, serialized).commit()) {
             throw DocumentsFailure("STATE_NOT_SAVED")
         }
-        val old = child(scope.tree, scope.notes.id, filename)
-        val file = old ?: createFile(scope.tree, scope.notes, filename)
+        val segmentIndex = WorkspaceHistorySegments.segment(next.generation)
+        val markerDir = if (segmentIndex == 0) scope.notes
+            else noteArchiveSegment(scope, id, segmentIndex, false)
+                ?: noteArchiveSegment(scope, id, segmentIndex, true, previous)
+                ?: throw DocumentsFailure("COMMIT_ARCHIVE_SEGMENT_MISSING")
+        val old = child(scope.tree, markerDir.id, filename)
+        val file = old ?: createFile(scope.tree, markerDir, filename)
         if (old == null) {
             try {
                 resolver.openOutputStream(documentUri(scope.tree, file.id), "wt")?.use {
