@@ -328,6 +328,183 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
     });
   }
 
+  List<String>? _currentChoices() {
+    final plan = _review?['manualMergePlan'];
+    if (plan is! Map || plan['eligible'] != true || plan['lines'] is! List) return null;
+    final lines = plan['lines'] as List;
+    if (lines.isEmpty || lines.length != _lineSelections.length) return null;
+    final choices = <String>[];
+    for (final raw in lines) {
+      if (raw is! Map || raw['index'] is! int) return null;
+      final chosen = _lineSelections[raw['index'] as int];
+      if (!const {'BASE', 'ROOM', 'EXTERNAL'}.contains(chosen)) return null;
+      choices.add(chosen!);
+    }
+    return choices;
+  }
+
+  bool _validMergedResponse(Map<String, Object?> result, String name,
+      String hash, String token, bool confirmed) {
+    if (!_valid(result, name, hash) ||
+        result['reviewToken'] != token ||
+        result['mergeConfirmed'] != confirmed ||
+        result['mergeCandidateOnly'] != true ||
+        result['mergeBody'] is! String ||
+        !_hash(result['mergeBodySha256']) ||
+        result['mergeIdempotencyKey'] is! String) return false;
+    final body = result['mergeBody'] as String;
+    return body.trim().isNotEmpty &&
+        utf8.encode(body).length <= 2 * 1024 * 1024 &&
+        backupSha256(utf8.encode(body)) == result['mergeBodySha256'];
+  }
+
+  Future<void> _previewManualMerge() => _run(() async {
+    final review = _review;
+    final choices = _currentChoices();
+    if (review == null || choices == null) {
+      throw const FormatException('Choose every changed line first');
+    }
+    final name = review['snapshotName'] as String;
+    final hash = review['snapshotSha256'] as String;
+    final token = review['reviewToken'] as String;
+    final candidate = await widget.documents.composeReviewedExternalManualMerge(
+      widget.itemId, snapshotName: name, expectedSnapshotSha256: hash,
+      expectedReviewToken: token, choices: choices, confirmed: false);
+    if (!_validMergedResponse(candidate, name, hash, token, false)) {
+      throw const FormatException('Invalid manual merge preview');
+    }
+    if (mounted) setState(() => _mergePreview = candidate);
+  });
+
+  Future<void> _saveManualMerge() async {
+    final review = _review;
+    final preview = _mergePreview;
+    final choices = _currentChoices();
+    if (review == null || preview == null || choices == null) return;
+    if (!await _confirm('另存为一条独立的合并草稿？',
+        '再次核验原文、基准和数据库后，以所选行生成一条全新的 Markdown 笔记。原笔记和外部文件均不会改写。')) return;
+    await _run(() async {
+      final name = review['snapshotName'] as String;
+      final hash = review['snapshotSha256'] as String;
+      final token = review['reviewToken'] as String;
+      final confirmed = await widget.documents.composeReviewedExternalManualMerge(
+        widget.itemId, snapshotName: name, expectedSnapshotSha256: hash,
+        expectedReviewToken: token, choices: choices, confirmed: true);
+      if (!_validMergedResponse(confirmed, name, hash, token, true) ||
+          confirmed['mergeBody'] != preview['mergeBody'] ||
+          confirmed['mergeBodySha256'] != preview['mergeBodySha256'] ||
+          confirmed['mergeIdempotencyKey'] != preview['mergeIdempotencyKey']) {
+        throw const FormatException('Conflict changed after preview');
+      }
+      final fields = _copyFields(confirmed);
+      var title = fields['title'] as String;
+      const oldSuffix = '（外部副本）';
+      if (title.endsWith(oldSuffix)) {
+        title = title.substring(0, title.length - oldSuffix.length) + '（合并草稿）';
+      }
+      final tags = fields['tags'] as List<String>;
+      final digest = confirmed['mergeBodySha256'] as String;
+      final key = (_importSafeTitle || _importSafeTags)
+          ? _metadataKey('external-merge-opt', digest, title, tags)
+          : confirmed['mergeIdempotencyKey'] as String;
+      final created = await _createNewCopy(confirmed['mergeBody'] as String, title, tags, key);
+      if (mounted) setState(() => _createdId = created);
+    });
+  }
+
+  Widget _yamlPanel() {
+    final yaml = _review?['yamlReview'];
+    if (yaml is! Map) return const Text('当前内容没有可安全读取的外部 YAML 字段。');
+    final supported = yaml['canUseSafeFields'] == true && yaml['identityConflict'] == false;
+    final safeTitle = yaml['safeTitle'];
+    final safeTags = yaml['safeTags'];
+    final blocked = yaml['protectedKeys'] is List ? yaml['protectedKeys'] as List : const [];
+    final unknown = yaml['unknownKeys'] is List ? yaml['unknownKeys'] as List : const [];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 10),
+      Text('外部 YAML：${yaml['state']}',
+          style: Theme.of(context).textTheme.titleSmall),
+      if (blocked.isNotEmpty)
+        Text('身份/来源等保护字段不导入：${blocked.join(', ')}'),
+      if (unknown.isNotEmpty)
+        Text('未知字段仍按原始正文保留：${unknown.join(', ')}'),
+      if (yaml['identityConflict'] == true)
+        const Text('检测到与原笔记不一致的外部 ID；禁止使用其元数据。'),
+      if (supported && safeTitle is String)
+        CheckboxListTile(
+          title: Text('新笔记采用外部标题：$safeTitle'),
+          value: _importSafeTitle,
+          onChanged: _busy || _createdId != null ? null :
+              (checked) => setState(() { _importSafeTitle = checked == true; }),
+        ),
+      if (supported && safeTags is List)
+        CheckboxListTile(
+          title: Text('新笔记采用外部标签：${safeTags.join(', ')}'),
+          value: _importSafeTags,
+          onChanged: _busy || _createdId != null ? null :
+              (checked) => setState(() { _importSafeTags = checked == true; }),
+        ),
+      const Text('即使选择标题/标签，外部原文依然完整保存在新笔记正文中；不会采用外部 ID、关系或权限。'),
+    ]);
+  }
+
+  Widget _manualMergePanel() {
+    final plan = _review?['manualMergePlan'];
+    if (plan is! Map) return const SizedBox.shrink();
+    if (plan['eligible'] != true) {
+      return Padding(padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Text('人工逐行合并不可用：${plan['reason']}。可继续保全或独立导入；复杂增删行后续单独支持。'));
+    }
+    final lines = plan['lines'] as List;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 12),
+      Text('逐行人工合并（${lines.length} 处变更）',
+          style: Theme.of(context).textTheme.titleMedium),
+      const Text('选择每处变化要保留的版本；必须全部选择。行数不同、过长或无可信基准时禁用，不做自动合并。'),
+      for (final raw in lines) if (raw is Map) ...[
+        const SizedBox(height: 8),
+        Text('第${raw['lineNumber']}行',
+            style: Theme.of(context).textTheme.titleSmall),
+        SelectableText('基准：${raw['baseline']}\n数据库：${raw['room']}\n外部：${raw['external']}'),
+        SegmentedButton<String>(
+          segments: const [
+            ButtonSegment(value: 'BASE', label: Text('基准')),
+            ButtonSegment(value: 'ROOM', label: Text('数据库')),
+            ButtonSegment(value: 'EXTERNAL', label: Text('外部')),
+          ],
+          emptySelectionAllowed: true,
+          selected: _lineSelections[raw['index'] as int] == null
+              ? <String>{} : <String>{_lineSelections[raw['index'] as int]!},
+          onSelectionChanged: _busy || _createdId != null ? null : (values) {
+            setState(() {
+              final index = raw['index'] as int;
+              if (values.isEmpty) _lineSelections.remove(index);
+              else _lineSelections[index] = values.single;
+              _mergePreview = null;
+            });
+          },
+        ),
+      ],
+      const SizedBox(height: 12),
+      OutlinedButton(
+        onPressed: _busy || _createdId != null ||
+            _review?['canImportNewCopy'] != true || _currentChoices() == null
+            ? null : _previewManualMerge,
+        child: const Text('预览人工合并草稿'),
+      ),
+      if (_mergePreview != null) ...[
+        const Text('合并草稿预览（仅当前确认的行选择）'),
+        SelectableText((_mergePreview!['mergeBody'] as String).length > 2500
+            ? (_mergePreview!['mergeBody'] as String).substring(0, 2500) + '\n…（仅预览截断）'
+            : _mergePreview!['mergeBody'] as String),
+        FilledButton(
+          onPressed: _busy || _createdId != null ? null : _saveManualMerge,
+          child: const Text('另存独立合并草稿'),
+        ),
+      ],
+    ]);
+  }
+
   String get _status => switch (_review?['state']) {
     'external_only_changed' => '外部文件变化，数据库基准正文未改变。',
     'both_changed' => _review?['threeWayBaseContentAvailable'] == true
