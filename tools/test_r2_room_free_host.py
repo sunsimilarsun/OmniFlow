@@ -60,6 +60,7 @@ class RoomFreeHostGuard(unittest.TestCase):
             self.assertNotIn('NativeContentSuggestions.kt" "$kotlin_dir/NativeContentSuggestions.kt"', text)
             self.assertIn("retire_content_room_host.py", text)
             self.assertIn("org.robolectric:robolectric:4.14.1", text)
+            self.assertIn("unitTests.isIncludeAndroidResources = true", text)
         sync = src("scripts/sync_content_sources.py")
         self.assertIn("RETIRED_GENERATED", sync)
         self.assertIn("retire_owned_file", sync)
