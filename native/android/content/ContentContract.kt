@@ -1,11 +1,9 @@
 package dev.omniflow.omniflow.content
 
 import java.net.URI
-import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.Collections
 import java.util.Locale
-import java.util.UUID
 
 /** Pure B05 domain rules. No database, network, Android context or startup I/O. */
 internal class ContentRejected(val code: String) : IllegalArgumentException(code)
@@ -43,18 +41,12 @@ internal object ContentContract {
     const val MAX_BODY_BYTES = 2 * 1024 * 1024
     const val MAX_URL_BYTES = 8192
     const val MAX_TAGS = 32
-    private val uuidPattern = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
     private val ownerPattern = Regex("[a-z][a-z0-9_]{0,31}")
     private fun reject(code: String): Nothing = throw ContentRejected(code)
 
     fun requireUnicode(value: String) {
-        var i = 0
-        while (i < value.length) {
-            val c = value[i++]
-            if (Character.isHighSurrogate(c)) {
-                if (i >= value.length || !Character.isLowSurrogate(value[i++])) reject("INVALID_UNICODE")
-            } else if (Character.isLowSurrogate(c)) reject("INVALID_UNICODE")
-        }
+        try { CoreTextPolicy.requireUnicode(value) }
+        catch (_: IllegalArgumentException) { reject("INVALID_UNICODE") }
     }
 
     private fun text(value: String, maxCodePoints: Int, code: String, multiline: Boolean = false): String {
@@ -65,16 +57,13 @@ internal object ContentContract {
         return value
     }
 
-    fun uuid(value: String): String {
-        if (!uuidPattern.matches(value)) reject("INVALID_ITEM_ID")
-        return UUID.fromString(value).toString()
-    }
+    fun uuid(value: String): String =
+        try { CoreTextPolicy.uuid(value) }
+        catch (_: IllegalArgumentException) { reject("INVALID_ITEM_ID") }
 
-    fun sha256(value: String): String {
-        requireUnicode(value)
-        return MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
-    }
+    fun sha256(value: String): String =
+        try { CoreTextPolicy.sha256(value) }
+        catch (_: IllegalArgumentException) { reject("INVALID_UNICODE") }
 
     /** Syntactic identity only; NOT an SSRF-safe HTTP transport validator. */
     fun canonicalUrl(raw: String): String {
