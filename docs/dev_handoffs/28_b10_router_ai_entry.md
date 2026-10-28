@@ -17,6 +17,7 @@
 5. 回归源码包含 Native mailbox 18 个场景、Dart typed envelope、latest-only ACK、纯分类路由、聊天不自动发送。
 
 ## 实际检查与边界
+- 测试夹具修正：`test/workspace_launch_test.dart` 的超长字符串用 `List.filled(16001, 'x').join()` 构造，移除了 Dart 不支持的字符串乘法表达式。源码补交 `caae06cf12796c10e19d7cf05b0ec5ffe242b32d`；**未运行 Dart 测试**。
 - 从 GitHub 回读的生产 `WorkspaceContract.kt` SHA `4d20877f1bc17ad308ad5e57b83f28436826b101` 与 `WorkspaceContractChecks.kt` SHA `042a541e6d9e97ef2bdc286fec98061e8225b58a` 完全匹配本地逐字节副本（`git hash-object`）。
 - 用本机 Kotlin 1.9/JDK 21 **实际编译、运行这两个 SDK-independent 源文件**，18/18 检查通过。这不是 Android Gradle、Kotlin Android tests 或真机验收。
 - GitHub 13 个源码文件回读、13/13 定向接线存在性检查通过（**静态核查**）。
