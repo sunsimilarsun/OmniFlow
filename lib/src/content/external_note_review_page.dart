@@ -543,6 +543,95 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
     ]);
   }
 
+  /// Inventory is intentionally read-only and does not use prefs as authority.
+  /// This cannot silently resume an interrupted write, adopt an orphan or
+  /// change the original Room NOTE.
+  Future<void> _inspectSnapshotEvidence() => _run(() async {
+    final inventory = await widget.documents.inspectExternalNoteSnapshots(widget.itemId);
+    if (inventory['itemId'] != widget.itemId ||
+        inventory['authority'] != 'none' ||
+        inventory['state'] is! String ||
+        inventory['snapshotCount'] is! int ||
+        inventory['truncated'] is! bool ||
+        inventory['pendingRecovery'] is! bool) {
+      throw const FormatException('Untrusted external snapshot inventory');
+    }
+    final entries = inventory['snapshots'];
+    if (inventory['truncated'] == false) {
+      if (entries is! List || entries.length > 16) {
+        throw const FormatException('Invalid snapshot inventory entries');
+      }
+      final names = <String>{};
+      for (final row in entries) {
+        if (row is! Map || row['name'] is! String ||
+            row['expectedSha256'] is! String ||
+            row['observedSha256'] is! String ||
+            row['state'] is! String ||
+            !names.add(row['name'] as String)) {
+          throw const FormatException('Invalid snapshot inventory row');
+        }
+      }
+    }
+    if (mounted) setState(() => _snapshotInventory = inventory);
+  });
+
+  Future<void> _reviewExistingEvidence(Map<dynamic, dynamic> row) => _run(() async {
+    final name = row['name'];
+    final sha = row['observedSha256'];
+    if (row['state'] != 'verified_snapshot' || name is! String ||
+        sha is! String || !_hash(sha) ||
+        row['expectedSha256'] != sha ||
+        !name.startsWith('note-${widget.itemId}-external-') ||
+        name != 'note-${widget.itemId}-external-$sha.md') {
+      throw const FormatException('Incomplete or unauthorised snapshot');
+    }
+    // The earlier saved bytes can be reviewed only when the live stable file
+    // still has that exact hash. An unrelated external edit yields a visible
+    // source-drift error; no automatic write/restore is attempted.
+    final result = await widget.documents.inspectExternalNoteImport(widget.itemId,
+        snapshotName: name, expectedSnapshotSha256: sha);
+    if (!_valid(result, name, sha)) {
+      throw const FormatException('Snapshot source review mismatch');
+    }
+    if (mounted) setState(() {
+      _review = result;
+      _resetReviewSelections();
+      _notice = '已从已保全的文件回读候选；原笔记和稳定 Markdown 未修改。';
+    });
+  });
+
+  Widget _evidencePanel() {
+    final inv = _snapshotInventory;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 12),
+      OutlinedButton(
+        onPressed: _busy ? null : _inspectSnapshotEvidence,
+        child: const Text('检查已保全的外部快照与中断记录'),
+      ),
+      if (inv != null) ...[
+        Text('保全状态：${inv['state']}；现存证据数：${inv['snapshotCount']}'),
+        if (inv['pendingRecovery'] == true)
+          const Text('检测到中断保存记录。文件与原数据库均未自动恢复或清理；请核对证据，再操作。'),
+        if (inv['truncated'] == true)
+          const Text('快照数量超出单次核对上限，请先人工审查保存目录。'),
+        if (inv['snapshots'] is List)
+          for (final raw in inv['snapshots'] as List)
+            if (raw is Map) ListTile(
+              title: Text(raw['name'] as String),
+              subtitle: Text('校验状态：${raw['state']}'),
+              trailing: TextButton(
+                onPressed: _busy || raw['state'] != 'verified_snapshot' ||
+                    raw['name'] is! String ||
+                    !(raw['name'] as String).endsWith('.md') ||
+                    raw['expectedSha256'] != raw['observedSha256']
+                    ? null : () => _reviewExistingEvidence(raw),
+                child: const Text('核对并审阅'),
+              ),
+            ),
+      ],
+    ]);
+  }
+
   List<String>? _currentHunkChoices() {
     // Prefer the older per-line review when all three versions have equal
     // structure. A hunk choice is only offered for unsupported line changes.
@@ -756,6 +845,7 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
           _createdId != null ? null : _importCopy,
           child: const Text('2. 导入为全新笔记副本')),
       ],
+      _evidencePanel(),
       if (_createdId != null) Text('新笔记已创建：$_createdId；原笔记未修改。'),
       TextButton(onPressed: _busy ? null : _refresh, child: const Text('重新核验')),
     ]),
