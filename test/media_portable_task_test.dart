@@ -111,4 +111,40 @@ void main() {
       wire(state: 'failed', failure: 'token=private'),
     ), isNull);
   });
+  test('strict versioning and inconsistent media task snapshots fail closed', () {
+    expect(PortableMediaTask.fromWire({
+      ...wire(),
+      'schema': 'omniflow.media.task.v2',
+    }), isNull);
+    expect(PortableMediaTask.fromWire({
+      ...wire(),
+      'type': 'todo',
+    }), isNull);
+    expect(PortableMediaTask.fromWire({
+      ...wire(),
+      'state': 'started',
+    }), isNull);
+    expect(PortableMediaTask.fromWire({
+      ...wire(),
+      'allowedActions': <String>['pause', 'pause'],
+    }), isNull);
+    expect(PortableMediaTask.fromWire({
+      ...wire(),
+      'progress': {
+        'bytesDownloaded': -1,
+        'totalBytes': 100,
+        'percent': 50.0,
+      },
+    }), isNull);
+    expect(PortableMediaTask.fromWire(wire(total: 0)), isNull);
+    expect(PortableMediaTask.fromWire(wire(percent: double.nan)), isNull);
+    expect(PortableMediaTask.fromWire(wire(percent: double.infinity)), isNull);
+    expect(PortableMediaTask.fromWire(
+      wire(state: 'queued', stop: 2),
+    ), isNull);
+    expect(PortableMediaTask.fromWire(
+      wire(state: 'active', failure: 'media3_failure_2'),
+    ), isNull);
+  });
+
 }
