@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:omniflow/src/ai/ai_api_client.dart';
 import 'package:omniflow/src/ai/ai_chat_controller.dart';
 import 'package:omniflow/src/ai/ai_history_store.dart';
@@ -60,6 +62,14 @@ void main() {
   const channel = MethodChannel(ContentClient.channelName);
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  setUp(() {
+    // AiTraceSnapshotPage initializes the B11 async checkpoint store even
+    // when its trace-run repository is injected for widget testing.
+    final previous = SharedPreferencesAsyncPlatform.instance;
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    addTearDown(() => SharedPreferencesAsyncPlatform.instance = previous);
+  });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   Map<String, Object?> envelope(MethodCall call, Map<String, Object?> value) =>
