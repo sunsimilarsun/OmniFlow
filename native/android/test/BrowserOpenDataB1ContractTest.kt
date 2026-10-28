@@ -50,11 +50,12 @@ class BrowserOpenDataB1ContractTest {
         val examined = filters.previewBundle(text, paths)
         assertTrue(examined.canApply)
         assertEquals(config, examined.config)
-        assertEquals(3, examined.config!!.subscriptions.size)
+        val restored = examined.config ?: error("not decoded")
+        assertEquals(3, restored.subscriptions.size)
         assertTrue(examined.localPaths.containsAll(paths.keys))
         assertEquals(first, paths[filters.localFilePath(localA)])
         assertEquals(second, paths[filters.localFilePath(localB)])
-        assertEquals(text, filters.encode(examined.config))
+        assertEquals(text, filters.encode(restored))
     }
 
     @Test fun localContentMutationAndPartialOrExtraFilesAlwaysBlock() {
@@ -190,8 +191,10 @@ class BrowserOpenDataB1ContractTest {
         val second = index.prepare(storedScript(id = "legacy.2", name = "Same"))
         assertNull(first.error)
         assertNull(second.error)
-        assertNotEquals(first.record!!.portablePath, second.record!!.portablePath)
-        val both = index.encode(listOf(first.record, second.record))
+        val a = first.record ?: error("no first")
+        val b = second.record ?: error("no second")
+        assertNotEquals(a.portablePath, b.portablePath)
+        val both = index.encode(listOf(a, b))
         val files = first.files + second.files
         val decoded = index.inspect(both, files)
         assertTrue(decoded.canOfferReview)
@@ -369,9 +372,10 @@ class BrowserOpenDataB1ContractTest {
         assertNotNull(plan.candidateFiles[BrowserOpenDataScriptIndex.PATH])
         assertNotNull(plan.candidateFiles[BrowserOpenDataFilters.CONFIG])
         assertEquals(rawLocal, plan.candidateFiles[filters.localFilePath(localA)])
-        assertEquals(6, BrowserOpenDataStorageContract.requests(plan.plan!!).size)
-        assertTrue(plan.plan.authority ==
-            BrowserOpenDataStorageContract.Authority.LEGACY_AUTHORITY)
+        val ready = plan.plan ?: error("no migration plan")
+        assertEquals(6, BrowserOpenDataStorageContract.requests(ready).size)
+        assertEquals(BrowserOpenDataStorageContract.Authority.LEGACY_AUTHORITY,
+            ready.authority)
     }
 
     @Test fun missingRulesAndUnconfirmedSnapshotRefuseAnyStageableBatch() {
