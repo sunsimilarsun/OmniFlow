@@ -14,7 +14,22 @@ class DocumentsWorkspaceClient {
   }
 
   Future<Map<String, Object?>> status() => call('status');
-  Future<void> chooseTree() async { await call('chooseTree'); }
+  Future<void> chooseTree({bool freshSwitch = false}) async {
+    await call('chooseTree', {'freshSwitch': freshSwitch});
+  }
+
+  Future<Map<String, Object?>> exportFreshNotesBackup() =>
+      call('exportFreshNotesBackup', {'confirmed': true});
+
+  Future<Map<String, Object?>> listFreshNotesBackups() =>
+      call('listFreshNotesBackups');
+
+  Future<Map<String, Object?>> restoreFreshNotesBackup({
+    required String backupName, required String archiveSha256,
+  }) => call('restoreFreshNotesBackup', {
+    'backupName': backupName, 'archiveSha256': archiveSha256,
+    'confirmed': true,
+  });
 
   /// New notes write directly to user-owned Markdown and immutable version
   /// markers. Reuse itemId and createdAt if retrying after an uncertain result.
