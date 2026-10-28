@@ -106,3 +106,23 @@ internal object MediaSourcePolicy {
             (if (uri.port == -1 || uri.port == 443) "" else ":" + uri.port) + "/"
     }
 }
+
+
+/**
+ * A completed DownloadIndex row is necessary but not sufficient evidence of a
+ * complete direct media file. HLS/DASH manifests require end-to-end offline
+ * verification and never become VERIFIED from one cache span.
+ */
+internal object MediaCompletedCachePolicy {
+    enum class Evidence { VERIFIED, MISSING, UNKNOWN }
+
+    fun classify(kind: String, expectedBytes: Long, fullyCached: Boolean): Evidence {
+        val direct = kind.uppercase(Locale.ROOT) in setOf(
+            "VIDEO", "AUDIO", "MP4", "M4V", "WEBM",
+            "MP3", "M4A", "AAC", "OGG", "OGA", "WAV", "OPUS", "FLAC"
+        )
+        if (!direct || expectedBytes < 0L) return Evidence.UNKNOWN
+        if (expectedBytes == 0L) return Evidence.MISSING
+        return if (fullyCached) Evidence.VERIFIED else Evidence.MISSING
+    }
+}
