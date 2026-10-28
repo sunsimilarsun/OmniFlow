@@ -13,8 +13,6 @@ internal enum class WorkspaceDestination(val wireValue: String) {
     TODOS("todos"),
     ACTION_HUB("action_hub"),
     AI_HANDOFF("ai_handoff"),
-    CONTENT_DETAIL("content_detail"),
-    RETIRED_MAIL("mail"),
     UNSUPPORTED("unsupported");
 
     companion object {
@@ -25,9 +23,7 @@ internal enum class WorkspaceDestination(val wireValue: String) {
             "todos" -> TODOS
             "action_hub" -> ACTION_HUB
             "ai_handoff" -> AI_HANDOFF
-            // An old B05 UUID cannot be used to open a discarded legacy record.
-            "content_detail" -> UNSUPPORTED
-            "mail" -> RETIRED_MAIL // Notice only. Never revive authentication.
+            // Retired domains are unknown routes, not modules or tombstone UI.
             else -> UNSUPPORTED // Do not turn arbitrary values into a route.
         }
     }
@@ -36,7 +32,6 @@ internal enum class WorkspaceDestination(val wireValue: String) {
 internal data class WorkspaceLaunch(
     val requestId: String,
     val destination: WorkspaceDestination,
-    val contentItemId: String? = null,
     val aiInput: String? = null,
     val todoItemId: String? = null,
     val aiRequestId: String? = null,
@@ -46,7 +41,6 @@ internal data class WorkspaceLaunch(
         put("schemaVersion", 1)
         put("requestId", requestId)
         put("destination", destination.wireValue)
-        if (contentItemId != null) put("contentItemId", contentItemId)
         if (aiInput != null) put("aiInput", aiInput)
         if (todoItemId != null) put("todoItemId", todoItemId)
         if (aiRequestId != null) {
@@ -77,13 +71,12 @@ internal class WorkspaceLaunchMailbox(
     )
 
     @Synchronized
-    fun offer(rawDestination: String?, contentItemId: String? = null,
-              aiInput: String? = null, todoItemId: String? = null,
+    fun offer(rawDestination: String?, aiInput: String? = null,
+              todoItemId: String? = null,
               aiRequestId: String? = null, aiAutoSendAllowed: Boolean = false): WorkspaceLaunch {
         check(revision < Long.MAX_VALUE) { "Workspace navigation sequence exhausted" }
         revision += 1
         val dest = WorkspaceDestination.fromWire(rawDestination)
-        val verified = contentItemId?.takeIf { uuid.matches(it) }
         val verifiedTodo = todoItemId?.takeIf { uuid.matches(it) }
         // Only an explicitly requested AI workspace may carry text. It is never
         // a command, network instruction, approval, or source of ambient input.
@@ -98,19 +91,17 @@ internal class WorkspaceLaunchMailbox(
                 WorkspaceDestination.UNSUPPORTED
             todoItemId != null && (dest != WorkspaceDestination.TODOS || verifiedTodo == null) ->
                 WorkspaceDestination.UNSUPPORTED
-            dest == WorkspaceDestination.CONTENT_DETAIL && verified == null ->
-                WorkspaceDestination.UNSUPPORTED
             aiInput != null && (dest != WorkspaceDestination.AI_HANDOFF ||
                 validatedText == null) -> WorkspaceDestination.UNSUPPORTED
             else -> dest
         }
         return WorkspaceLaunch(
-            "$sessionId:$revision", destination,
-            if (destination == WorkspaceDestination.CONTENT_DETAIL) verified else null,
-            if (destination == WorkspaceDestination.AI_HANDOFF) validatedText else null,
-            if (destination == WorkspaceDestination.TODOS) verifiedTodo else null,
-            if (destination == WorkspaceDestination.AI_HANDOFF) aiRequestId else null,
-            destination == WorkspaceDestination.AI_HANDOFF && aiAutoSendAllowed
+            requestId = "$sessionId:$revision",
+            destination = destination,
+            aiInput = if (destination == WorkspaceDestination.AI_HANDOFF) validatedText else null,
+            todoItemId = if (destination == WorkspaceDestination.TODOS) verifiedTodo else null,
+            aiRequestId = if (destination == WorkspaceDestination.AI_HANDOFF) aiRequestId else null,
+            aiAutoSendAllowed = destination == WorkspaceDestination.AI_HANDOFF && aiAutoSendAllowed
         ).also { pending = it }
     }
 
