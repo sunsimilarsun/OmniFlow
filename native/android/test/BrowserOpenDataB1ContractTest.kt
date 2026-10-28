@@ -7,11 +7,16 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * B1 follow-up regression SOURCE. No JVM/Android execution is claimed.
  * Registration into generated Host tests is B10's protected bootstrap work.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 class BrowserOpenDataB1ContractTest {
     private val bookmarks = BrowserOpenDataBookmarks
     private val filters = BrowserOpenDataFilters

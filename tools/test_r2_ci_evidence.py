@@ -91,8 +91,8 @@ class AuditTests(unittest.TestCase):
                    "--artifacts", str(apath), "--expected-sha", SHA]
             for encoding in ("utf-16", "utf-8-sig"):
                 with self.subTest(encoding=encoding):
-                    jpath.write_text(json.dumps(jobs()), encoding=encoding)
-                    apath.write_text(json.dumps(artifacts()), encoding=encoding)
+                    jpath.write_bytes(json.dumps(jobs()).encode(encoding))
+                    apath.write_bytes(json.dumps(artifacts()).encode(encoding))
                     result = subprocess.run(cmd, capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertTrue(json.loads(result.stdout)["ci_artifact_verified"])

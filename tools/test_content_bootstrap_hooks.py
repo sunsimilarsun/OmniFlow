@@ -14,7 +14,9 @@ class BootstrapHooksTests(unittest.TestCase):
         text = (ROOT / 'scripts/bootstrap.sh').read_text(encoding='utf-8')
         self.assertLess(text.index('sync_content_sources.py'), text.index('cp "$root/native/android/MainActivity.kt"'))
     def test_bash_apply_before_pub_get(self):
-        text = (ROOT / 'scripts/bootstrap.sh').read_text(encoding='utf-8')
+        text = '\n'.join(line for line in
+                         (ROOT / 'scripts/bootstrap.sh').read_text(encoding='utf-8').splitlines()
+                         if not line.lstrip().startswith('#'))
         self.assertEqual(text.count('sync_content_sources.py'), 2)
         self.assertLess(text.index('sync_content_sources.py" --project "$root" --apply'), text.index('(cd "$root" && flutter pub get)'))
     def test_powershell_preserves_bom_and_has_guard(self):

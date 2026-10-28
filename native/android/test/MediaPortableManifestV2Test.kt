@@ -3,7 +3,12 @@ package dev.omniflow.omniflow
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 class MediaPortableManifestV2Test {
     private val mediaId = "a".repeat(64)
     private val bodyHash = "b".repeat(64)

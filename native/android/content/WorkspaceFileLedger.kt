@@ -128,8 +128,10 @@ internal object WorkspaceFileLedger {
     }
 
     /** Reject duplicate generation, fork, absent parent, stale source. */
-    fun resolve(target: Target, files: List<FileRecord>): Head? {
+    fun resolve(target: Target, files: List<FileRecord>,
+                sourceRevisionFloor: Long = 0L): Head? {
         target.validate()
+        require(sourceRevisionFloor >= 0L) { "INVALID_SOURCE_REVISION_FLOOR" }
         require(files.size <= MAX_VERSIONS) { "HISTORY_LIMIT" }
         var previous: Head? = null
         for (head in files.map(::decode).sortedBy { it.entry.generation }) {
@@ -138,7 +140,7 @@ internal object WorkspaceFileLedger {
                 r.logicalPath == target.logicalPath &&
                 r.generation == (previous?.entry?.generation ?: 0L) + 1L &&
                 r.parentCommitSha256 == previous?.sha256 &&
-                (previous == null || r.sourceRevision > previous.entry.sourceRevision)) {
+                r.sourceRevision > (previous?.entry?.sourceRevision ?: sourceRevisionFloor)) {
                 "HEAD_CHAIN_CONFLICT"
             }
             previous = head

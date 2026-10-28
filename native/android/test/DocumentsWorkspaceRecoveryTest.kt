@@ -1,0 +1,274 @@
+package dev.omniflow.omniflow.content
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ProviderInfo
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
+import android.provider.DocumentsProvider
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
+import java.io.File
+
+/** Runs the production workspace APIs against an isolated file-backed test
+ * DocumentsProvider. This verifies retry/control-flow integrity, not real
+ * Android provider durability, process death or cross-process CAS. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
+internal class DocumentsWorkspaceRecoveryTest {
+    @get:Rule val temporary = TemporaryFolder()
+    private lateinit var context: Context
+    private lateinit var provider: FixtureProvider
+    private lateinit var workspace: DocumentsWorkspace
+    private val body = "retained markdown bytes\n"
+    private val digest = ContentContract.sha256(body)
+    private val target = WorkspaceFileLedger.Target(
+        "notes", "550e8400-e29b-41d4-a716-446655440000",
+        "Notes/note-550e8400-e29b-41d4-a716-446655440000.md",
+        1L, "a".repeat(64), "note.v2")
+    private val restoreKey get() =
+        "workspace_restore_pending:${target.module}:${target.idHash}"
+    private val prefs get() = context.getSharedPreferences(
+        "omniflow_documents_workspace_v1", Context.MODE_PRIVATE)
+
+    @Before fun prepare() {
+        context = ApplicationProvider.getApplicationContext()
+        prefs.edit().clear().commit()
+        provider = FixtureProvider(temporary.root)
+        provider.attachInfo(context, ProviderInfo().apply {
+            authority = AUTHORITY
+            exported = true
+            grantUriPermissions = true
+            readPermission = "android.permission.MANAGE_DOCUMENTS"
+            writePermission = "android.permission.MANAGE_DOCUMENTS"
+        })
+        ShadowContentResolver.registerProviderInternal(AUTHORITY, provider)
+        workspace = DocumentsWorkspace(context)
+        workspace.adoptTree(
+            DocumentsContract.buildTreeDocumentUri(AUTHORITY, "root"),
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        provider.resetCounters()
+    }
+
+    private fun ledger(): String {
+        var parent = "root"
+        for (name in listOf(".omniflow", "Records", target.module,
+                target.idHash.take(2), target.idHash)) {
+            parent = provider.directory(parent, name)
+        }
+        return parent
+    }
+
+    private fun append(directory: String, source: WorkspaceFileLedger.Target,
+                       parent: WorkspaceFileLedger.Head?): WorkspaceFileLedger.Head {
+        val entry = WorkspaceFileLedger.next(source, parent, digest)
+        provider.file(directory, entry.stageName, body.toByteArray())
+        provider.file(directory, WorkspaceFileLedger.headName(entry),
+            WorkspaceFileLedger.encode(entry).toByteArray())
+        return WorkspaceFileLedger.Head(entry, WorkspaceFileLedger.headSha256(entry),
+            WorkspaceFileLedger.headName(entry))
+    }
+
+    private fun stable(content: String = body): String = provider.file(
+        provider.directory("root", "Notes"), target.logicalPath.substringAfterLast("/"),
+        content.toByteArray())
+
+    private fun fail(code: String, block: () -> Unit) {
+        val failure = try { block(); null } catch (e: DocumentsFailure) { e }
+        assertEquals(code, failure?.code)
+    }
+
+    @Test fun completedRestorePendingCanFinishReadOnlyAfterWorkspaceRecreation() {
+        val head = append(ledger(), target, null)
+        val originalId = stable()
+        // Exact durable state after stable readback, before clearing the intent.
+        assertTrue(prefs.edit().putString(restoreKey, head.sha256 + "|" + digest).commit())
+        workspace = DocumentsWorkspace(context)
+        provider.resetCounters()
+
+        val receipt = workspace.workspaceRestoreStable(target, head.sha256, true)
+
+        assertEquals("stable_restored_observation", receipt["state"])
+        assertEquals(true, receipt["unchanged"])
+        assertFalse(prefs.contains(restoreKey))
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+        assertArrayEquals(body.toByteArray(), provider.bytes(originalId))
+        assertArrayEquals(body.toByteArray(), workspace.workspaceReadVerified(target)["content"] as ByteArray)
+    }
+
+    @Test fun pendingRestoreNeverOverwritesExternalDifferentBytes() {
+        val head = append(ledger(), target, null)
+        val originalId = stable("external editor wins\n")
+        assertTrue(prefs.edit().putString(restoreKey, head.sha256 + "|" + digest).commit())
+        provider.resetCounters()
+
+        fail("RESTORE_UNCERTAIN") { workspace.workspaceRestoreStable(target, head.sha256, true) }
+
+        assertTrue(prefs.contains(restoreKey))
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+        assertArrayEquals("external editor wins\n".toByteArray(), provider.bytes(originalId))
+    }
+
+    @Test fun matchingExistingFileWithoutRestoreIntentIsNotAdopted() {
+        val head = append(ledger(), target, null)
+        val originalId = stable()
+        provider.resetCounters()
+
+        fail("STABLE_EXISTS_NO_OVERWRITE") {
+            workspace.workspaceRestoreStable(target, head.sha256, true)
+        }
+
+        assertFalse(prefs.contains(restoreKey))
+        assertEquals(0, provider.outputOpens)
+        assertArrayEquals(body.toByteArray(), provider.bytes(originalId))
+    }
+
+    @Test fun missingStableStillUsesCreateOnlyRestore() {
+        val head = append(ledger(), target, null)
+        provider.resetCounters()
+
+        val receipt = workspace.workspaceRestoreStable(target, head.sha256, true)
+
+        assertEquals(false, receipt["unchanged"])
+        assertEquals(1, provider.creates)
+        assertEquals(1, provider.outputOpens)
+        assertFalse(prefs.contains(restoreKey))
+        assertArrayEquals(body.toByteArray(), workspace.workspaceReadVerified(target)["content"] as ByteArray)
+    }
+
+    @Test fun corruptedReferencedStageRemainsAvailableForEvidencePreservation() {
+        val directory = ledger()
+        val head = append(directory, target, null)
+        stable()
+        provider.replaceBytes(directory, head.entry.stageName, "damaged bytes".toByteArray())
+        provider.resetCounters()
+
+        val inspection = workspace.workspaceInspectRecovery(target)
+
+        assertEquals("STAGE_CHANGED", inspection["lastErrorCode"])
+        val candidates = inspection["candidates"] as List<*>
+        val damaged = candidates.filterIsInstance<Map<*, *>>().single {
+            it["name"] == head.entry.stageName
+        }
+        assertEquals("damaged_or_partial", damaged["state"])
+        assertEquals(true, damaged["preservationAllowed"])
+        assertEquals(ContentContract.sha256("damaged bytes"), damaged["observedSha256"])
+        assertEquals(0, provider.outputOpens)
+    }
+
+    private fun secondEpoch(firstSourceRevision: Long): WorkspaceFileLedger.Target {
+        val directory = ledger()
+        var head: WorkspaceFileLedger.Head? = null
+        for (revision in 1L..256L) head = append(directory, target.copy(sourceRevision = revision), head)
+        val epochs = provider.directory(directory, "epochs")
+        val second = provider.directory(epochs, WorkspaceFileEpochs.epochDir(2))
+        val anchor = WorkspaceFileEpochs.fromPrevious(target.copy(sourceRevision = 256L), 2, head!!)
+        provider.file(second, WorkspaceFileEpochs.anchorName(anchor),
+            WorkspaceFileEpochs.encode(anchor).toByteArray())
+        val first = append(second, target.copy(sourceRevision = firstSourceRevision), null)
+        append(second, target.copy(sourceRevision = 258L), first)
+        stable()
+        provider.resetCounters()
+        return target.copy(sourceRevision = 258L)
+    }
+
+    @Test fun laterHighRevisionDoesNotHideFirstRevisionRollbackAcrossEpochs() {
+        val latest = secondEpoch(1L)
+
+        fail("HEAD_CHAIN_CONFLICT") { workspace.workspaceListSnapshot(latest) }
+        assertEquals("conflict", workspace.workspaceReconcile(latest)["authorityState"])
+        assertEquals(0, provider.outputOpens)
+    }
+
+    @Test fun nextEpochCanStartStrictlyAfterArchivedRevision() {
+        val latest = secondEpoch(257L)
+
+        val snapshot = workspace.workspaceListSnapshot(latest)
+
+        assertEquals("staged", snapshot["authorityState"])
+        assertEquals(258L, snapshot["globalGeneration"])
+        assertEquals(0, provider.outputOpens)
+        assertArrayEquals(body.toByteArray(), workspace.workspaceReadVerified(latest)["content"] as ByteArray)
+    }
+
+    class FixtureProvider(private val storage: File) : DocumentsProvider() {
+        private data class Record(val id: String, val parent: String?, val name: String,
+                                  val mime: String, val file: File?)
+        private val records = linkedMapOf("root" to Record(
+            "root", null, "OmniFlow", DocumentsContract.Document.MIME_TYPE_DIR, null))
+        var outputOpens = 0
+            private set
+        var creates = 0
+            private set
+        fun resetCounters() { outputOpens = 0; creates = 0 }
+        fun bytes(id: String): ByteArray = records.getValue(id).file!!.readBytes()
+        fun replaceBytes(parent: String, name: String, content: ByteArray) {
+            records.values.single { it.parent == parent && it.name == name }.file!!.writeBytes(content)
+        }
+        fun directory(parent: String, name: String): String =
+            records.values.singleOrNull { it.parent == parent && it.name == name }?.id
+                ?: add(parent, name, DocumentsContract.Document.MIME_TYPE_DIR, null)
+        fun file(parent: String, name: String, content: ByteArray): String =
+            add(parent, name, "text/plain", content)
+        private fun add(parent: String, name: String, mime: String, bytes: ByteArray?): String {
+            val id = "document-${records.size}"
+            val file = if (mime == DocumentsContract.Document.MIME_TYPE_DIR) null
+                else File(storage, id).also { it.writeBytes(bytes ?: byteArrayOf()) }
+            records[id] = Record(id, parent, name, mime, file)
+            return id
+        }
+        override fun onCreate() = true
+        override fun createDocument(parentDocumentId: String, mimeType: String,
+                                    displayName: String): String {
+            creates++
+            return add(parentDocumentId, displayName, mimeType, null)
+        }
+        override fun queryRoots(projection: Array<out String>?): Cursor =
+            MatrixCursor(projection ?: arrayOf(DocumentsContract.Root.COLUMN_ROOT_ID))
+        override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor =
+            cursor(projection, listOfNotNull(records[documentId]))
+        override fun queryChildDocuments(parentDocumentId: String,
+            projection: Array<out String>?, sortOrder: String?): Cursor =
+            cursor(projection, records.values.filter { it.parent == parentDocumentId })
+        override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean = true
+        private fun cursor(projection: Array<out String>?, rows: List<Record>): Cursor {
+            val columns = projection ?: arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_FLAGS)
+            return MatrixCursor(columns).apply {
+                for (record in rows) addRow(columns.map { column -> when (column) {
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID -> record.id
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME -> record.name
+                    DocumentsContract.Document.COLUMN_MIME_TYPE -> record.mime
+                    DocumentsContract.Document.COLUMN_FLAGS ->
+                        DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE or
+                            DocumentsContract.Document.FLAG_SUPPORTS_WRITE
+                    else -> null
+                } }.toTypedArray())
+            }
+        }
+        override fun openDocument(documentId: String, mode: String,
+                                  signal: CancellationSignal?): ParcelFileDescriptor {
+            if (mode.contains('w')) outputOpens++
+            return ParcelFileDescriptor.open(records.getValue(documentId).file!!,
+                ParcelFileDescriptor.parseMode(mode))
+        }
+    }
+
+    companion object { private const val AUTHORITY = "dev.omniflow.test.recovery" }
+}

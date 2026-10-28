@@ -60,6 +60,7 @@ void main() {
       )),
     )));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('创建保全证据副本'));
     await tester.tap(find.byTooltip('创建保全证据副本'));
     await tester.pumpAndSettle();
     expect(actions.length, 1);

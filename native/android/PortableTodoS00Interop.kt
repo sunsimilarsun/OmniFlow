@@ -137,15 +137,37 @@ internal object PortableTodoS00Interop {
             digest != request.contentSha256 ||
             !blob.contentEquals(request.content))
             return PortableTodoS00Review("S00_CONTENT_CHANGED")
-        val generation = (receipt["generation"] as? Number)?.toLong()
+        fun integer(value: Any?): Long? = when (value) {
+            is Long -> value
+            is Int -> value.toLong()
+            else -> null
+        }
+        val generation = integer(receipt["generation"])
         val commitSha = receipt["headSha256"] as? String
-        if (generation == null || generation < 1 ||
+        if (generation == null || generation !in 1L..256L ||
             commitSha == null || !sha.matches(commitSha))
             return PortableTodoS00Review("S00_HEAD_MISSING")
+        // S00 starts local generation 1 again after sealing each 256-entry
+        // epoch. Older v1 receipts omit epoch metadata and describe epoch 1;
+        // newer receipts must supply a consistent epoch/global pair.
+        val epoch: Long
+        val globalGeneration: Long
+        if (receipt["headEpoch"] == null && receipt["globalGeneration"] == null) {
+            epoch = 1L
+            globalGeneration = generation
+        } else {
+            epoch = integer(receipt["headEpoch"])
+                ?: return PortableTodoS00Review("S00_HEAD_MISSING")
+            globalGeneration = integer(receipt["globalGeneration"])
+                ?: return PortableTodoS00Review("S00_HEAD_MISSING")
+            if (epoch !in 1L..512L ||
+                globalGeneration != (epoch - 1L) * 256L + generation)
+                return PortableTodoS00Review("S00_HEAD_MISSING")
+        }
         val expected = request.expectedParentCommitSha256
-        if (expected == null && generation != 1L)
+        if (expected == null && globalGeneration != 1L)
             return PortableTodoS00Review("S00_UNEXPECTED_GENERATION")
-        if (expected != null && generation <= 1L)
+        if (expected != null && globalGeneration <= 1L)
             return PortableTodoS00Review("S00_PARENT_COMMIT_MISMATCH")
         val decoded = try {
             PortableTodoJson.decodeUtf8(blob)

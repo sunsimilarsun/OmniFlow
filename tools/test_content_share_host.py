@@ -67,7 +67,8 @@ class ContentShareHostTests(unittest.TestCase):
     def test_missing_application_is_rejected_without_rewriting_file(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "AndroidManifest.xml"
-            path.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android"/>')
+            path.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android"/>',
+                            encoding="utf-8")
             before = path.read_bytes()
             self.assertEqual(self.patch(path).returncode, 2)
             self.assertEqual(path.read_bytes(), before)

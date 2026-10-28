@@ -134,6 +134,15 @@ Uint8List _archive(BackupManifest manifest, List<_File> files,
 ]);
 
 void main() {
+  test('malformed UTF-8 ZIP names are rejected before payload access', () async {
+    final archive = _archive(_manifest([]), [
+      const _File('invalid.json', [], rawName: [0xff, 0xfe]),
+    ]);
+    final report = await BackupZipPreflight.inspectBytes(archive);
+    expect(report.state, BackupPreflightState.rejected);
+    expect(report.canRestore, isFalse);
+  });
+
   test('SHA-256 known vectors verify local checksum implementation', () {
     expect(backupSha256(utf8.encode('')),
         'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');

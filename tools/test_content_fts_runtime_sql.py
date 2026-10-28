@@ -47,7 +47,8 @@ class ContentFtsSqlTests(unittest.TestCase):
         self.db.executescript("""
             CREATE TABLE content_item(
                 local_id INTEGER PRIMARY KEY, item_id TEXT NOT NULL UNIQUE,
-                kind TEXT NOT NULL, title TEXT NOT NULL, body_hash TEXT NOT NULL,
+                kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+                body_hash TEXT NOT NULL,
                 source_label TEXT NOT NULL, body_state TEXT NOT NULL,
                 body_coverage TEXT NOT NULL, revision INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL, read_at INTEGER,
@@ -68,7 +69,7 @@ class ContentFtsSqlTests(unittest.TestCase):
 
     def item(self, row: int, state: str = "indexed", revision: int = 1) -> None:
         self.db.execute(
-            "INSERT INTO content_item VALUES (?,?,'note','A','hash','','user_authored','full',?, ?,NULL,0,NULL,NULL,0)",
+            "INSERT INTO content_item VALUES (?,?,'note','A','alpha','hash','','user_authored','full',?, ?,NULL,0,NULL,NULL,0)",
             (row, str(row), revision, row),
         )
         self.db.execute(
@@ -80,10 +81,11 @@ class ContentFtsSqlTests(unittest.TestCase):
             (str(row), revision, state),
         )
 
-    def candidates(self, skip: int = 0, take: int = 20, inbox_only: bool = False):
+    def candidates(self, skip: int = 0, take: int = 20, inbox_only: bool = False,
+                   exclude_kind: str | None = None):
         return self.db.execute(production_sql_for("searchCandidates"), {
             "matchArgument": '"' + TOKEN + '"',
-            "tokenizerVersion": 1, "kind": None,
+            "tokenizerVersion": 1, "kind": None, "excludeKind": exclude_kind,
             "favoriteOnly": False, "unreadOnly": False, "inboxOnly": inbox_only,
             "tagName": None,
             "take": take, "skip": skip,
@@ -97,7 +99,8 @@ class ContentFtsSqlTests(unittest.TestCase):
         self.assertEqual(len(self.candidates(inbox_only=False)), 2)
         params = {
             "kind": None, "favoriteOnly": False, "unreadOnly": False,
-            "inboxOnly": True, "tagName": None, "titlePattern": None,
+            "inboxOnly": True, "archivedOnly": False,
+            "tagName": None, "titlePattern": None, "textPattern": None,
             "beforeTime": None, "beforeId": None, "take": 10,
         }
         rows = self.db.execute(production_sql_for("page"), params).fetchall()
@@ -110,6 +113,14 @@ class ContentFtsSqlTests(unittest.TestCase):
         self.assertEqual(columns, ["title_terms", "body_terms", "source_terms"])
         self.item(1)
         self.assertEqual(len(self.candidates()), 1)
+
+    def test_search_can_exclude_notes_without_hiding_other_content(self):
+        self.item(1)
+        self.item(2)
+        self.db.execute("UPDATE content_item SET kind='web' WHERE item_id='2'")
+        self.assertEqual({row[1] for row in self.candidates()}, {"1", "2"})
+        self.assertEqual([row[1] for row in self.candidates(exclude_kind="note")], ["2"])
+        self.assertEqual([row[1] for row in self.candidates(exclude_kind="web")], ["1"])
 
     def test_actual_search_dao_excludes_stale_failed_and_deleted_rows(self):
         for row in range(1, 74):

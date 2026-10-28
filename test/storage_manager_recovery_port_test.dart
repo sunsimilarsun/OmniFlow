@@ -63,7 +63,7 @@ Map<String, Object?> archive() => wrapped({
   'noDelete': true, 'snapshotDigest': b,
   'totalSegments': 2, 'totalCommittedVersions': 257,
   'nextCursor': null,
-  'items': [
+  'items': <Map<String, Object?>>[
     {'epoch': 1, 'committedVersions': 256, 'headSha256': c,
       'archived': true, 'stagedFiles': 256, 'orphanFiles': 0},
     {'epoch': 2, 'committedVersions': 1, 'headSha256': a,
@@ -200,7 +200,8 @@ void main() {
       expectedObservedSha256: c, userConfirmed: true,
     );
     expect(result.state, 'evidence_preserved');
-    expect(result.description, contains('未'));
+    expect(result.description, contains('原文件、旧库和历史保留'));
+    expect(result.description, contains('冲突仍需人工审阅'));
     expect(calls.map((e) => e.method),
         ['workspaceInspectRecovery', 'workspacePreserveEvidence']);
     final args = Map<String, Object?>.from(calls.last.arguments as Map);

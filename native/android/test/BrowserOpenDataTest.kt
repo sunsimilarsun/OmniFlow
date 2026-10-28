@@ -6,11 +6,16 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * B1 regression SOURCE. This test file is not evidence of executed JUnit.
  * S06 Host registration is owned by B10's shared bootstrap update.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 class BrowserOpenDataTest {
     private val bookmarks = BrowserOpenDataBookmarks
     private val scripts = BrowserOpenDataScripts

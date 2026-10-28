@@ -48,6 +48,7 @@ void main() {
     await tester.tap(find.text('离线文件记录'));
     await tester.pumpAndSettle();
     expect(find.text('# 来自文件的正文'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(calls, ['listPortableNoteCatalog', 'previewPortableNote']);
   });
 

@@ -321,6 +321,39 @@ void main() {
   });
 
   group('S05I RSS portable files', () {
+    for (final separateFolders in [false, true]) {
+      test('OPML round trips 200 feeds with ' +
+          (separateFolders ? '200 folders' : 'one folder'), () {
+        final input = List.generate(200, (index) => PortableRssSubscription(
+          id: 'feed-' + index.toString(),
+          title: 'Feed ' + index.toString(),
+          endpoint: 'https://example.org/feed/' + index.toString(),
+          folder: separateFolders ? 'Folder ' + index.toString() : 'All',
+        ));
+        final xml = RssPortableOpmlCodec.encode(input);
+        final decoded = RssPortableOpmlCodec.decode(xml);
+        expect(decoded.map((feed) => feed.id), input.map((feed) => feed.id));
+        expect(decoded.map((feed) => feed.folder),
+            input.map((feed) => feed.folder));
+        expect(parseOpmlFeeds(xml), hasLength(200));
+      });
+    }
+
+    test('OPML retains separate feed and outline limits', () {
+      final feeds = List.generate(201, (index) =>
+          '<outline title="Feed" xmlUrl="https://example.org/' +
+              index.toString() + '"/>').join();
+      final tooManyFeeds = '<opml><body>' + feeds + '</body></opml>';
+      expect(() => RssPortableOpmlCodec.decode(tooManyFeeds),
+          throwsFormatException);
+      expect(() => parseOpmlFeeds(tooManyFeeds), throwsFormatException);
+      final folders = List.filled(401, '<outline text="Empty"/>').join();
+      final tooManyOutlines = '<opml><body>' + folders + '</body></opml>';
+      expect(() => RssPortableOpmlCodec.decode(tooManyOutlines),
+          throwsFormatException);
+      expect(() => parseOpmlFeeds(tooManyOutlines), throwsFormatException);
+    });
+
     test('OPML preserves original subscription ID, folder and refresh', () {
       final input = RssPortableOpmlCodec.fromLegacyCards(const [
         InfoCardConfig(

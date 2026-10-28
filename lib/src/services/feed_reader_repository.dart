@@ -108,15 +108,21 @@ List<OpmlFeed> parseOpmlFeeds(String raw) {
   final seen = <String>{};
   final feeds = <OpmlFeed>[];
   var count = 0;
+  var feedCount = 0;
   void visit(XmlElement parent, String folder, int depth) {
     if (depth > 12) throw const FormatException('OPML 文件夹嵌套过深');
     for (final node in parent.childElements) {
       if (node.name.local != 'outline') continue;
       count++;
-      if (count > 200) throw const FormatException('OPML 包含过多条目');
+      // Exported OPML also contains folder outlines. Keep their bounded
+      // budget separate so 200 feeds in 200 folders can be read back.
+      if (count > 400) throw const FormatException('OPML 包含过多条目');
       final title = (node.getAttribute('title') ??
           node.getAttribute('text') ?? '').trim();
       final url = node.getAttribute('xmlUrl')?.trim();
+      if (url != null && ++feedCount > 200) {
+        throw const FormatException('OPML 包含过多订阅');
+      }
       if (url != null && _validOpmlEndpoint(url)) {
         final normalized = Uri.parse(url).toString();
         if (!seen.add(normalized)) continue;

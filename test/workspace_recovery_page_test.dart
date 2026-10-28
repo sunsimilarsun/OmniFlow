@@ -67,12 +67,14 @@ void main() {
     await tester.enterText(fields.at(3), '1');
     await tester.enterText(fields.at(4), sha);
     await tester.enterText(fields.at(5), 'note.v2');
-    await tester.ensureVisible(find.text('检查历史、孤儿、待恢复意图'));
+    await tester.scrollUntilVisible(find.text('检查历史、孤儿、待恢复意图'),
+        250, scrollable: find.byType(Scrollable).first);
     await tester.tap(find.text('检查历史、孤儿、待恢复意图'));
     await tester.pumpAndSettle();
     expect(events.map((e) => e.method),
         ['workspaceInspectRecovery', 'workspaceListArchive']);
-    await tester.ensureVisible(find.text('完整字节保全稳定文件'));
+    await tester.scrollUntilVisible(find.text('完整字节保全稳定文件'),
+        250, scrollable: find.byType(Scrollable).first);
     await tester.tap(find.text('完整字节保全稳定文件'));
     await tester.pumpAndSettle();
     expect(find.text('取消'), findsOneWidget);
@@ -94,9 +96,16 @@ void main() {
     expect(args['expectedObservedSha256'], sha);
     // Modifying identity/hash after a successful inspection invalidates
     // every previously offered action rather than using a stale snapshot.
-    await tester.enterText(fields.at(4), List<String>.filled(64, 'b').join());
+    final hashField = find.byWidgetPredicate((widget) => widget is TextField &&
+        widget.decoration?.labelText == '源 SHA-256，64位小写');
+    await tester.scrollUntilVisible(hashField, -250,
+        scrollable: find.byType(Scrollable).first);
+    await tester.enterText(hashField, List<String>.filled(64, 'b').join());
     await tester.pumpAndSettle();
     expect(find.text('完整字节保全稳定文件'), findsNothing);
+    await tester.scrollUntilVisible(
+        find.text('已修改业务身份或来源版本，请重新核对文件。'), 250,
+        scrollable: find.byType(Scrollable).first);
     expect(find.text('已修改业务身份或来源版本，请重新核对文件。'),
         findsOneWidget);
     expect(events.length, 4);

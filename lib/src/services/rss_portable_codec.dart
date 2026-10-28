@@ -125,7 +125,7 @@ class RssPortableOpmlCodec {
       if (depth > 12) throw const FormatException('OPML 文件夹过深');
       for (final node in parent.childElements) {
         if (node.name.local != 'outline') continue;
-        if (++outlines > _maxSubscriptions) {
+        if (++outlines > _maxSubscriptions * 2) {
           throw const FormatException('OPML 条目超过上限');
         }
         final url = node.getAttribute('xmlUrl');
@@ -134,6 +134,9 @@ class RssPortableOpmlCodec {
         if (url == null) {
           visit(node, title.isEmpty ? folder : title, depth + 1);
           continue;
+        }
+        if (result.length == _maxSubscriptions) {
+          throw const FormatException('RSS 订阅数量超过限制');
         }
         // Do not silently ignore malformed or duplicate entries as a normal
         // OPML importer might; this is a lossless migration candidate.

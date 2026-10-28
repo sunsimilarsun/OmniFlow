@@ -52,7 +52,8 @@ class RoomHostPatchTests(unittest.TestCase):
         self.assertEqual(text.count("androidx.room:room-runtime:2.6.1"), 1)
         self.assertIn('id("kotlin-kapt")', text)
         self.assertIn('room.schemaLocation', text)
-        self.assertIn('includeAndroidResources', text)
+        self.assertIn('unitTests.isIncludeAndroidResources = true', text)
+        self.assertNotRegex(text, r'id\("kotlin-kapt"\)\s+version')
         self.assertEqual(room.apply(self.host)["changed"], False)
         self.assertEqual(self.app.read_text(encoding="utf-8"), text)
 
@@ -61,12 +62,25 @@ class RoomHostPatchTests(unittest.TestCase):
         self.assertEqual((self.host / "settings.gradle.kts").read_text(encoding="utf-8"), SETTINGS)
         self.assertIn('compileSdk = flutter.compileSdkVersion', self.app.read_text(encoding="utf-8"))
 
-    def test_unknown_prior_kapt_refuses_without_changes(self):
-        self.app.write_text(APP + '\ndependencies { kapt("custom:processor:1.0") }\n', encoding="utf-8")
+    def test_unowned_kapt_plugin_refuses_without_changes(self):
+        self.app.write_text(APP.replace('id("kotlin-android")',
+                            'id("kotlin-android")\n    id("kotlin-kapt") version "2.2.20"'),
+                            encoding="utf-8")
         old = self.app.read_bytes()
         with self.assertRaises(room.Refused):
             room.apply(self.host)
         self.assertEqual(old, self.app.read_bytes())
+
+    def test_existing_unrelated_processor_dependency_is_preserved(self):
+        dependency = 'dependencies { kapt("custom:processor:1.0") }'
+        self.app.write_text(APP + '\n' + dependency + '\n', encoding="utf-8")
+        room.apply(self.host)
+        text = self.app.read_text(encoding="utf-8")
+        self.assertEqual(text.count(dependency), 1)
+        self.assertEqual(text.count('id("kotlin-kapt")'), 1)
+        self.assertNotRegex(text, r'id\("kotlin-kapt"\)\s+version')
+        self.assertFalse(room.apply(self.host)["changed"])
+        self.assertEqual(self.app.read_text(encoding="utf-8"), text)
 
     def test_modified_managed_block_refuses_without_overwrite(self):
         room.apply(self.host)

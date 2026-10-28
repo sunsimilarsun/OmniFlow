@@ -450,7 +450,7 @@ class _ContentDetailPageState extends State<ContentDetailPage> {
     } on ContentWriteUncertain {
       if (mounted) setState(() {
         _retryPending = () => _mutate(method, idempotencyKey, send,
-            delete: delete, resume: true);
+            delete: delete, resume: true, onDeleted: onDeleted);
         _error = '写入回执未确认；可以使用同一幂等键核对和重试。';
       });
     } on PlatformException catch (error) {

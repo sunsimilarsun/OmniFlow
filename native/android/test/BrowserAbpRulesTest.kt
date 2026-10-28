@@ -4,6 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 class BrowserAbpRulesTest {
     private fun parsed(vararg rules: String): BrowserAbpRules.Compiled {
@@ -163,6 +166,8 @@ class BrowserAbpRulesTest {
 
 /** B08 userscript grammar and navigation policy tests live in an existing
  * compiled Kotlin test source to avoid any shared Host bootstrap edits. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 class BrowserUserScriptsTest {
     private fun script(
         matches: List<String> = listOf("https://example.org/*"),

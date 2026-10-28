@@ -1444,7 +1444,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     }
 
     private fun workspaceHead(
-        tree: Uri, directory: Node?, target: WorkspaceFileLedger.Target
+        tree: Uri, directory: Node?, target: WorkspaceFileLedger.Target,
+        sourceRevisionFloor: Long = 0L
     ): WorkspaceFileLedger.Head? {
         if (directory == null) return null
         val all = children(tree, directory.id)
@@ -1461,7 +1462,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             } catch (_: Exception) { throw DocumentsFailure("HEAD_CHAIN_CONFLICT") }
             WorkspaceFileLedger.FileRecord(file.name, text)
         }
-        return try { WorkspaceFileLedger.resolve(target, records) }
+        return try { WorkspaceFileLedger.resolve(target, records, sourceRevisionFloor) }
             catch (_: IllegalArgumentException) { throw DocumentsFailure("HEAD_CHAIN_CONFLICT") }
     }
 
@@ -1525,7 +1526,10 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 throw DocumentsFailure(if (records.isEmpty()) "ARCHIVE_ANCHOR_PENDING"
                     else "ARCHIVE_ANCHOR_CONFLICT")
             }
-            val head = workspaceHead(tree, node, target)
+            // The FIRST head of the new epoch must advance the archived source,
+            // not just its final head. A later high revision cannot repair a
+            // rollback hidden in an otherwise internally monotonic segment.
+            val head = workspaceHead(tree, node, target, validated.previousSourceRevision)
             if (head != null && head.entry.sourceRevision <=
                 validated.previousSourceRevision) {
                 throw DocumentsFailure("ARCHIVE_SOURCE_ROLLBACK")
@@ -2352,8 +2356,10 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                     reportedError != "HEAD_CHAIN_CONFLICT") continue
                 if (archivedAnchor && reportedError?.startsWith("ARCHIVE") != true)
                     continue
+                val damagedCurrentStage = reportedError == "STAGE_CHANGED" &&
+                    stageCandidate?.revision == receipt["headCurrentSourceRevision"]
                 if (stageCandidate != null && recordTrustworthy &&
-                    file.name in recorded) continue
+                    file.name in recorded && !damagedCurrentStage) continue
                 candidateCount++
                 if (candidateCount > WorkspaceFileRecoveryPolicy.MAX_PREVIEW_ITEMS) continue
                 val raw = try { read(tree, file.id, WorkspaceFileLedger.MAX_BYTES) }
@@ -2622,34 +2628,40 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val savedBytes = workspaceStageBytes(
             tree, latest.directory, version, head.entry.contentSha256
         )
-        val existingParent = workspaceStableParent(tree, root, target, false)
-        val fileName = target.logicalPath.substringAfterLast("/")
-        if (existingParent != null &&
-            child(tree, existingParent.id, fileName) != null)
-            throw DocumentsFailure("STABLE_EXISTS_NO_OVERWRITE")
         val pendingKey = workspaceRestoreKey(target)
         val intent = head.sha256 + "|" + head.entry.contentSha256
         val previous = prefs.getString(pendingKey, null)
         if (previous != null && previous != intent)
             throw DocumentsFailure("RESTORE_PENDING_CONFLICT")
+        val existingParent = workspaceStableParent(tree, root, target, false)
+        val fileName = target.logicalPath.substringAfterLast("/")
+        val existing = existingParent?.let { child(tree, it.id, fileName) }
+        // A crash after a successful write/readback can leave the exact restore
+        // intent behind. Complete that retry by READ ONLY verification; never
+        // adopt an unrelated existing document or open it for writing.
+        if (existing != null && previous == null)
+            throw DocumentsFailure("STABLE_EXISTS_NO_OVERWRITE")
         if (previous == null &&
             !prefs.edit().putString(pendingKey, intent).commit())
             throw DocumentsFailure("STATE_NOT_SAVED")
         val parent = workspaceStableParent(tree, root, target, true)
             ?: throw DocumentsFailure("STABLE_DIRECTORY_MISSING")
-        if (child(tree, parent.id, fileName) != null)
-            throw DocumentsFailure("STABLE_EXISTS_NO_OVERWRITE")
-        val created = createFile(tree, parent, fileName)
-        if (read(tree, created.id, WorkspaceFileLedger.MAX_BYTES).isNotEmpty())
-            throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
-        try {
-            resolver.openOutputStream(documentUri(tree, created.id), "wt")?.use {
-                it.write(savedBytes)
-                it.flush()
-            } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
-        } catch (e: DocumentsFailure) { throw e }
-        catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
-        catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        val created = existing ?: run {
+            if (child(tree, parent.id, fileName) != null)
+                throw DocumentsFailure("STABLE_EXISTS_NO_OVERWRITE")
+            val fresh = createFile(tree, parent, fileName)
+            if (read(tree, fresh.id, WorkspaceFileLedger.MAX_BYTES).isNotEmpty())
+                throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
+            try {
+                resolver.openOutputStream(documentUri(tree, fresh.id), "wt")?.use {
+                    it.write(savedBytes)
+                    it.flush()
+                } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) { throw e }
+            catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+            catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+            fresh
+        }
         val reread = child(tree, parent.id, fileName)
             ?: throw DocumentsFailure("STABLE_MISSING")
         if (reread.id != created.id ||
@@ -2666,7 +2678,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "authorityActivated" to false, "headSha256" to head.sha256,
             "contentSha256" to head.entry.contentSha256,
             "destinationLogicalPath" to target.logicalPath,
-            "originalHistoryRetained" to true, "deletedSources" to 0
+            "originalHistoryRetained" to true, "deletedSources" to 0,
+            "unchanged" to (existing != null)
         )
     }
 

@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:omniflow/src/ai/ai_context.dart';
 import 'package:omniflow/src/ai/ai_history_store.dart';
 import 'package:omniflow/src/ai/ai_models.dart';
+import 'package:omniflow/src/ai/ai_source_purge_guard.dart';
 import 'package:omniflow/src/ai/ai_trace_run.dart';
 import 'package:omniflow/src/content/content_client.dart';
 import 'package:omniflow/src/content/content_library_page.dart';
@@ -87,7 +90,11 @@ void main() {
   const channel = MethodChannel(ContentClient.channelName);
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() {
+    final previous = SharedPreferencesAsyncPlatform.instance;
+    SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
+    addTearDown(() => SharedPreferencesAsyncPlatform.instance = previous);
+  });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   testWidgets('cancel keeps all data; confirmed B05 deletion purges B07 copies',
@@ -188,6 +195,65 @@ void main() {
     await tester.pumpAndSettle();
     expect(deletes, 1);
     expect(await PreferencesAiTraceRunStore().read(sample().runId), isNull);
+    expect((await PreferencesAiHistoryStore().load()).conversations, isEmpty);
+  });
+
+  testWidgets('uncertain delete receipt retry still purges linked AI copies',
+      (tester) async {
+    await seed();
+    final prefs = SharedPreferencesAsync();
+    var deletes = 0;
+    var receiptQueries = 0;
+    String? originalKey;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'get') {
+        return envelope(call, {
+          'itemId': source, 'revision': 1, 'title': 'Original',
+          'kind': 'note', 'body': 'private body', 'bodyHash': 'hash-v1',
+          'bodyState': 'user_authored', 'bodyCoverage': 'full',
+          'tags': <String>[], 'favorite': false,
+        });
+      }
+      if (call.method == 'delete') {
+        deletes++;
+        originalKey = (call.arguments as Map)['idempotencyKey'] as String;
+        // Native deletion committed, but its response was lost on detach.
+        throw PlatformException(code: 'BRIDGE_DETACHED');
+      }
+      if (call.method == 'receipt') {
+        receiptQueries++;
+        expect((call.arguments as Map)['idempotencyKey'], originalKey);
+        if (receiptQueries == 1) {
+          // Initial automatic receipt lookup also fails; the UI must retain
+          // the original write AND its post-delete privacy callback for retry.
+          throw PlatformException(code: 'BRIDGE_DETACHED');
+        }
+        return envelope(call, {
+          'found': true, 'method': 'delete',
+          'result': {'itemId': source, 'revision': 2, 'deleted': true},
+        });
+      }
+      fail('Unexpected ${call.method}');
+    });
+
+    await openDetail(tester, ContentClient(channel: channel));
+    await tester.tap(find.byTooltip('删除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除').last);
+    await tester.pumpAndSettle();
+    expect(deletes, 1);
+    expect(receiptQueries, 1);
+    expect(await PreferencesAiTraceRunStore().read(sample().runId), isNotNull);
+    expect(await AiSourcePurgeGuard(prefs).isPurged(source), false);
+
+    await tester.tap(find.text('查询上次回执并重试'));
+    await tester.pumpAndSettle();
+
+    expect(deletes, 1);
+    expect(receiptQueries, 2);
+    expect(await AiSourcePurgeGuard(prefs).isPurged(source), true);
+    expect(await prefs.getString(
+        '${PreferencesAiTraceRunStore.runKeyPrefix}${sample().runId}'), isNull);
     expect((await PreferencesAiHistoryStore().load()).conversations, isEmpty);
   });
 }

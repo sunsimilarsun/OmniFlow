@@ -126,6 +126,9 @@ class _PortableNotesCatalogPageState extends State<PortableNotesCatalogPage> {
       final tags = (metadata['tags'] as List?)?.join('、') ?? '';
       final title = item['title'] as String? ?? '未命名';
       final body = item['body'] as String? ?? '';
+      // The read is complete. Do not leave an indeterminate progress animation
+      // running behind a preview which remains open until the user closes it.
+      setState(() => _busy = false);
       await showDialog<void>(
         context: context,
         builder: (dialog) => AlertDialog(

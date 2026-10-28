@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import '../services/info_cards_repository.dart';
 import '../services/rss_portable_codec.dart';
 import 'info_hub_repository.dart';
 import 'info_models.dart';

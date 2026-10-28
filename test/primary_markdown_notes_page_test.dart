@@ -81,4 +81,25 @@ void main() {
     expect(find.text('冲突草稿'), findsOneWidget);
     expect(find.text('保存到 Markdown'), findsOneWidget);
   });
+
+  testWidgets('cancelling the editor keeps controllers alive through dismissal',
+      (tester) async {
+    messenger.setMockMethodCallHandler(channel, (call) async => {
+      'state': 'file_primary_catalog', 'authority': 'file',
+      'items': <Map<String, Object?>>[],
+      'total': 0, 'hasMore': false, 'nextCursor': null,
+    });
+    await tester.pumpWidget(const MaterialApp(home: PrimaryMarkdownNotesPage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新建文件笔记'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), '未保存草稿');
+    await tester.tap(find.text('取消'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.takeException(), isNull);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

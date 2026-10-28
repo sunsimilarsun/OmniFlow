@@ -154,7 +154,7 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage> {
     bool archived = metadata['archivedAt'] != null;
     bool saving = false;
     String? errorMessage;
-    final accepted = await showDialog<bool>(
+    final editorRoute = DialogRoute<bool>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
@@ -234,6 +234,10 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage> {
         ),
       ),
     );
+    final accepted = await Navigator.of(context, rootNavigator: true).push(editorRoute);
+    // The pop result arrives before the reverse transition removes the dialog.
+    // Its TextFields must keep their controllers until the route is disposed.
+    await editorRoute.completed;
     title.dispose();
     body.dispose();
     tags.dispose();

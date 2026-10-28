@@ -25,6 +25,7 @@ TEST_FILES = (
     "ContentContractTest.kt",
     "ContentRepositoryRoomTest.kt",
     "ContentSharePayloadTest.kt",
+    "DocumentsWorkspaceRecoveryTest.kt",
     "OpenFileRevisionPolicyTest.kt",
     "OpenNoteMarkdownTest.kt",
     "OpenNoteMigrationPolicyTest.kt",

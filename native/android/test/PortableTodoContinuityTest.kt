@@ -313,6 +313,46 @@ internal class PortableTodoContinuityTest {
                 base + ("headSha256" to "123")).code)
     }
 
+    @Test fun s00EpochRolloverUsesGlobalGenerationForParentContinuity() {
+        val parent = PortableTodoRules.sha256Utf8("epoch-1-terminal-head")
+        val packet = PortableTodoS00Interop.prepare(snapshot(), 257L, parent, 256L)
+        val receipt = mapOf<String, Any?>(
+            "protocolVersion" to 1, "protocolFormat" to "omniflow.workspace-port.v1",
+            "module" to "todo", "nativeId" to "tasks",
+            "destinationLogicalPath" to "Tasks/tasks.json",
+            "sourceRevision" to 257L, "sourceHash" to sourceA,
+            "fileFormatVersion" to "tasks-json-v1",
+            "destinationHash" to packet.contentSha256,
+            "generation" to 1L, "headEpoch" to 2,
+            "globalGeneration" to 257L, "headSha256" to fileB,
+            "sourceRevisionChecked" to false, "authorityActivated" to false,
+            "providerCasGuaranteed" to false, "authorityState" to "staged",
+            "lastErrorCode" to null, "content" to packet.content
+        )
+        val observed = PortableTodoS00Interop.reviewObserved(packet, receipt)
+        assertEquals("S00_STAGED_BYTES_MATCH", observed.code)
+        assertTrue(observed.verifiedStagedBytes)
+        assertFalse(observed.authorityActivated)
+        assertEquals(1L, observed.generation)
+        assertEquals("S00_HEAD_MISSING", PortableTodoS00Interop.reviewObserved(
+            packet, receipt + ("globalGeneration" to 1L)).code)
+        assertEquals("S00_HEAD_MISSING", PortableTodoS00Interop.reviewObserved(
+            packet, receipt + ("headEpoch" to null)).code)
+        assertEquals("S00_HEAD_MISSING", PortableTodoS00Interop.reviewObserved(
+            packet, receipt + ("generation" to 257L)).code)
+        assertEquals("S00_HEAD_MISSING", PortableTodoS00Interop.reviewObserved(
+            packet, receipt + ("generation" to 1.5)).code)
+        assertEquals("S00_STAGED_BYTES_MATCH", PortableTodoS00Interop.reviewObserved(
+            packet, receipt + mapOf("headEpoch" to 512,
+                "generation" to 256L, "globalGeneration" to 131072L)).code)
+        assertEquals("S00_PARENT_COMMIT_MISMATCH", PortableTodoS00Interop.reviewObserved(
+            packet, receipt + mapOf("headEpoch" to 1,
+                "generation" to 1L, "globalGeneration" to 1L)).code)
+        val initial = PortableTodoS00Interop.prepare(snapshot(), 257L, null)
+        assertEquals("S00_UNEXPECTED_GENERATION", PortableTodoS00Interop.reviewObserved(
+            initial, receipt).code)
+    }
+
     @Test fun largeTodoFileIsRejectedBeforeS00SixMibStage() {
         val big = "单元训练".repeat(1450) // 5,800 UTF-8 characters
         val rows = (0 until 400).map { index ->

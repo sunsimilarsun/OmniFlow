@@ -2,7 +2,12 @@ package dev.omniflow.omniflow
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 class MediaPortablePreflightTest {
     private val mediaId = "a".repeat(64)
     private val sourceSha = "b".repeat(64)
