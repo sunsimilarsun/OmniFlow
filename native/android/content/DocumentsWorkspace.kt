@@ -3194,6 +3194,20 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     }
 
 
+    /**
+     * Fresh-data boundary: old migrated/test records in Notes/ remain unchanged
+     * and unlisted. Only notes created under Notes/Fresh/ are file authority.
+     * The subdirectory is created lazily on the first user write.
+     */
+    private fun freshNoteFolder(scope: Scope, create: Boolean): Node? {
+        val existing = child(scope.tree, scope.notes.id, "Fresh")
+        if (existing == null && !create) return null
+        return existing?.also {
+            if (it.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                throw DocumentsFailure("FRESH_NOTES_FOLDER_CONFLICT")
+        } ?: folder(scope.tree, scope.notes, "Fresh", true)
+    }
+
     /** Resolve the immutable file-primary head without Room or local prefs. */
     private fun primaryHead(
         scope: Scope, id: String, entries: List<Node>
@@ -3248,7 +3262,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     @Synchronized fun readPrimaryNote(itemId: String): Map<String, Any?> {
         val id = ContentContract.uuid(itemId)
         val scope = access(false)
-        val (head, note) = primarySnapshot(scope, id, children(scope.tree, scope.notes.id))
+        val fresh = freshNoteFolder(scope, false)
+            ?: throw DocumentsFailure("PRIMARY_NOTE_MISSING")
+        val (head, note) = primarySnapshot(scope, id, children(scope.tree, fresh.id))
         return mapOf<String, Any?>(
             "state" to "file_primary", "authority" to "file",
             "itemId" to id, "revision" to note.revision,
@@ -3264,7 +3280,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      */
     @Synchronized fun listPrimaryNotes(cursor: String?, limit: Int): Map<String, Any?> {
         val scope = access(false)
-        val directory = children(scope.tree, scope.notes.id)
+        val fresh = freshNoteFolder(scope, false)
+        val directory = if (fresh == null) emptyList<Node>()
+            else children(scope.tree, fresh.id)
         val page = try {
             OpenNoteCatalogPolicy.page(directory.map { it.name }, cursor, limit, primary = true)
         } catch (e: IllegalArgumentException) {
@@ -3305,7 +3323,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 throw DocumentsFailure("PRIMARY_SEARCH_QUERY_INVALID")
             }
         val scope = access(false)
-        val directory = children(scope.tree, scope.notes.id)
+        val fresh = freshNoteFolder(scope, false)
+        val directory = if (fresh == null) emptyList<Node>()
+            else children(scope.tree, fresh.id)
         val page = try {
             OpenNoteCatalogPolicy.page(directory.map { it.name }, cursor,
                 limit, primary = true)
@@ -3383,7 +3403,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val commit = OpenNotePrimaryChain.next(id, null, digest, validated.bodyHash)
         val serialized = OpenNotePrimaryChain.encode(commit)
         val scope = access(true)
-        val directory = children(scope.tree, scope.notes.id)
+        val fresh = freshNoteFolder(scope, true)
+            ?: throw DocumentsFailure("FRESH_NOTES_FOLDER_MISSING")
+        val directory = children(scope.tree, fresh.id)
         val pendingKey = "primary_note_pending:$id"
         val existingIntent = prefs.getString(pendingKey, null)
         if (existingIntent != null && existingIntent != serialized) {
@@ -3416,8 +3438,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             !prefs.edit().putString(pendingKey, serialized).commit()) {
             throw DocumentsFailure("STATE_NOT_SAVED")
         }
-        val old = child(scope.tree, scope.notes.id, commit.markdownName)
-        val source = old ?: createFile(scope.tree, scope.notes, commit.markdownName)
+        val old = child(scope.tree, fresh.id, commit.markdownName)
+        val source = old ?: createFile(scope.tree, fresh, commit.markdownName)
         if (old == null) {
             try {
                 resolver.openOutputStream(documentUri(scope.tree, source.id), "wt")?.use {
@@ -3431,9 +3453,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (!read(scope.tree, source.id, maxPortableBytes).contentEquals(payload)) {
             throw DocumentsFailure("PRIMARY_FILE_CONFLICT")
         }
-        val marker = child(scope.tree, scope.notes.id, OpenNotePrimaryChain.markerName(commit))
+        val marker = child(scope.tree, fresh.id, OpenNotePrimaryChain.markerName(commit))
         val markerNode = marker ?: createFile(
-            scope.tree, scope.notes, OpenNotePrimaryChain.markerName(commit))
+            scope.tree, fresh, OpenNotePrimaryChain.markerName(commit))
         if (marker == null) {
             try {
                 resolver.openOutputStream(documentUri(scope.tree, markerNode.id), "wt")?.use {
@@ -3447,7 +3469,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (read(scope.tree, markerNode.id, 4096).toString(Charsets.UTF_8) != serialized) {
             throw DocumentsFailure("PRIMARY_MARKER_CONFLICT")
         }
-        val verified = primaryHead(scope, id, children(scope.tree, scope.notes.id))
+        val verified = primaryHead(scope, id, children(scope.tree, fresh.id))
             ?: throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
         if (verified.sha256 != OpenNotePrimaryChain.digest(commit)) {
             throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
@@ -3455,7 +3477,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         // Re-open current bytes after publishing the marker; an external
         // writer racing our save must not turn a corrupt file into success.
         val (finalHead, _) = primarySnapshot(
-            scope, id, children(scope.tree, scope.notes.id))
+            scope, id, children(scope.tree, fresh.id))
         if (finalHead.sha256 != verified.sha256) {
             throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
         }
@@ -3491,7 +3513,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             ))
         } catch (e: ContentRejected) { throw DocumentsFailure(e.code) }
         val scope = access(true)
-        val directory = children(scope.tree, scope.notes.id)
+        val fresh = freshNoteFolder(scope, true)
+            ?: throw DocumentsFailure("FRESH_NOTES_FOLDER_MISSING")
+        val directory = children(scope.tree, fresh.id)
         val (head, note) = primarySnapshot(scope, id, directory)
         val desiredTags = validated.tags.map { it.display }
         // Repeating the exact request after an uncertain commit is safe: the
@@ -3561,8 +3585,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (pending == null && !prefs.edit().putString(pendingKey, serialized).commit()) {
             throw DocumentsFailure("STATE_NOT_SAVED")
         }
-        val old = child(scope.tree, scope.notes.id, next.markdownName)
-        val file = old ?: createFile(scope.tree, scope.notes, next.markdownName)
+        val old = child(scope.tree, fresh.id, next.markdownName)
+        val file = old ?: createFile(scope.tree, fresh, next.markdownName)
         if (old == null) {
             try {
                 resolver.openOutputStream(documentUri(scope.tree, file.id), "wt")?.use {
@@ -3577,8 +3601,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             throw DocumentsFailure("PRIMARY_FILE_CONFLICT")
         }
         val name = OpenNotePrimaryChain.markerName(next)
-        val existingMarker = child(scope.tree, scope.notes.id, name)
-        val marker = existingMarker ?: createFile(scope.tree, scope.notes, name)
+        val existingMarker = child(scope.tree, fresh.id, name)
+        val marker = existingMarker ?: createFile(scope.tree, fresh, name)
         if (existingMarker == null) {
             try {
                 resolver.openOutputStream(documentUri(scope.tree, marker.id), "wt")?.use {
@@ -3592,13 +3616,13 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (read(scope.tree, marker.id, 4096).toString(Charsets.UTF_8) != serialized) {
             throw DocumentsFailure("PRIMARY_MARKER_CONFLICT")
         }
-        val verified = primaryHead(scope, id, children(scope.tree, scope.notes.id))
+        val verified = primaryHead(scope, id, children(scope.tree, fresh.id))
             ?: throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
         if (verified.sha256 != OpenNotePrimaryChain.digest(next)) {
             throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
         }
         val (finalHead, _) = primarySnapshot(
-            scope, id, children(scope.tree, scope.notes.id))
+            scope, id, children(scope.tree, fresh.id))
         if (finalHead.sha256 != verified.sha256) {
             throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
         }
