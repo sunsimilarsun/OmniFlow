@@ -19,6 +19,19 @@ class BackupB2Requirements {
     'workspaceStageImmutable', 'workspaceCommitObservedHead',
     'workspaceReadVerified', 'workspaceReconcile',
   ];
+  // Newly available S00 Draft recovery/evidence surface (still not
+  // frozen or connected to a S03 Flutter API). B2 must use this shared owner
+  // instead of adding an alternative per-backup recovery journal.
+  static const workspaceRecoveryOperations = <String>[
+    'workspacePrepareNextEpoch',
+    'workspaceListArchive',
+    'workspaceReadHistoricalVersion',
+    'workspaceInspectRecovery',
+    'workspacePreserveEvidence',
+    'workspaceRestoreStable',
+    'workspaceDismissPending',
+  ];
+
   static const domainOperations = <String>[
     'snapshotInSingleReadTransaction', 'sourceRevisionHash',
     'validateSchema', 'dryRunConflicts', 'stageRestore',
