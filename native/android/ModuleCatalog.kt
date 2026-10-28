@@ -15,13 +15,13 @@ internal data class ModuleDefinition(
     val capabilities: Set<String>,
     val canDisable: Boolean = false
 ) {
-    fun toWire(enabled: Boolean): Map<String, Any> = mapOf(
+    fun toWire(enabled: Boolean, installed: Boolean = true): Map<String, Any> = mapOf(
         "id" to id,
         "title" to title,
         "summary" to summary,
         "capabilities" to capabilities.sorted(),
-        "installed" to true,
-        "delivery" to "built_in",
+        "installed" to installed,
+        "delivery" to if (installed) "built_in" else "not_installed",
         "canDisable" to canDisable,
         "enabled" to enabled
     )
