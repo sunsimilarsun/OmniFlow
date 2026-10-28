@@ -161,7 +161,8 @@ class ContentShareActivity : Activity() {
             if (result["state"] != "file_primary" || result["authority"] != "file" ||
                 result["itemId"] != itemId() ||
                 result["title"] != candidate.title || result["body"] != body(candidate) ||
-                (result["metadata"] as? Map<*, *>)?.get("createdAt") != shareCreatedAt) {
+                ((result["metadata"] as? Map<*, *>)?.get("createdAt") as? Number)
+                    ?.toLong() != shareCreatedAt) {
                 throw DocumentsFailure("PRIMARY_CAPTURE_RECEIPT_CONFLICT")
             }
             result
