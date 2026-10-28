@@ -623,4 +623,80 @@ class OpenFileRevisionPolicyTest {
             ExternalNoteManualMerge.plan(null, "room", "external").reason)
     }
 
+
+    @Test fun boundedManualHunksHandleInsertionsAndDeletionsWithExplicitWholeRegionChoices() {
+        val base = "HEAD\nA\nMIDDLE\nC\nTAIL"
+        val room = "HEAD\nroom-extra\nA\nMIDDLE\nC\nTAIL"
+        val external = "HEAD\nA\nMIDDLE\nTAIL"
+        val plan = ExternalNoteManualHunkMerge.plan(base, room, external)
+        assertEquals(true, plan.eligible)
+        assertEquals(2, plan.hunks.size)
+        assertEquals(4, plan.commonAnchors)
+        assertEquals(listOf("room-extra"), plan.hunks[0].room)
+        assertEquals(emptyList<String>(), plan.hunks[0].base)
+        assertEquals(listOf("C"), plan.hunks[1].base)
+        assertEquals(emptyList<String>(), plan.hunks[1].external)
+        assertEquals("HEAD\nroom-extra\nA\nMIDDLE\nTAIL",
+            ExternalNoteManualHunkMerge.apply(base, room, external,
+                listOf("ROOM", "EXTERNAL")))
+        assertEquals(base, ExternalNoteManualHunkMerge.apply(base, room, external,
+            listOf("BASE", "BASE")))
+        val wire = ExternalNoteManualHunkMerge.wire(plan)
+        assertEquals(false, wire["canAutoMerge"])
+        assertEquals(false, wire["canOverwriteOriginal"])
+        assertEquals(true, wire["requiresEverySelection"])
+        assertEquals("omniflow.external-manual-hunk-merge.v1", wire["format"])
+    }
+
+    @Test fun hunkMergeNeverDropsDuplicateOrMovedLinesThroughGuessedAnchors() {
+        val base = "repeat\nSTART\nrepeat\nEND"
+        val room = "repeat\nSTART\ninsert\nrepeat\nEND"
+        val external = "repeat\nSTART\nEND"
+        val plan = ExternalNoteManualHunkMerge.plan(base, room, external)
+        assertEquals(true, plan.eligible)
+        assertEquals(2, plan.commonAnchors)
+        assertEquals("repeat\nSTART\ninsert\nrepeat\nEND",
+            ExternalNoteManualHunkMerge.apply(base, room, external,
+                List(plan.hunks.size) { "ROOM" }))
+        assertEquals("repeat\nSTART\nEND",
+            ExternalNoteManualHunkMerge.apply(base, room, external,
+                List(plan.hunks.size) { "EXTERNAL" }))
+    }
+
+    @Test fun hunkChoicesAreCompleteAndRejectUnsafeOverlongOrAmbiguousEdits() {
+        val base = "A\nB\nC"
+        val room = "A\nextra\nB\nC"
+        val external = "A\nC"
+        assertEquals("EXTERNAL_HUNK_CHOICE_COUNT",
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalNoteManualHunkMerge.apply(base, room, external, emptyList())
+            }.message)
+        assertEquals("EXTERNAL_HUNK_CHOICE_INVALID",
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalNoteManualHunkMerge.apply(base, room, external, listOf("AUTO", "BASE"))
+            }.message)
+        assertEquals("NO_TRUSTED_BASE",
+            ExternalNoteManualHunkMerge.plan(null, room, external).reason)
+        assertEquals("HUNK_TOO_LARGE",
+            ExternalNoteManualHunkMerge.plan("original\n".repeat(46),
+                "room\n".repeat(46), "external\n".repeat(46)).reason)
+        assertEquals("TOO_MANY_LINES",
+            ExternalNoteManualHunkMerge.plan("original\n".repeat(165),
+                "room\n".repeat(165), "external\n".repeat(165)).reason)
+        assertEquals("UNCHANGED",
+            ExternalNoteManualHunkMerge.plan(base, base, base).reason)
+    }
+
+    @Test fun hunkComposerPreservesTrailingNewlinesAndCrLfWithoutNormalizing() {
+        val base = "H\r\nA\r\nT\r\n"
+        val room = "H\r\nA\r\ninsert\r\nT\r\n"
+        val external = "H\r\nT\r\n"
+        val plan = ExternalNoteManualHunkMerge.plan(base, room, external)
+        assertEquals(true, plan.eligible)
+        assertEquals(room, ExternalNoteManualHunkMerge.apply(base, room, external,
+            List(plan.hunks.size) { "ROOM" }))
+        assertEquals(external, ExternalNoteManualHunkMerge.apply(base, room, external,
+            List(plan.hunks.size) { "EXTERNAL" }))
+    }
+
 }
