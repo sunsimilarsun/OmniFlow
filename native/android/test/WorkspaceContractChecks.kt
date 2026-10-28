@@ -23,18 +23,13 @@ internal object WorkspaceContractChecks {
         scenario("Action Hub uses dedicated workspace destination") {
             check(WorkspaceDestination.fromWire("action_hub") == WorkspaceDestination.ACTION_HUB)
         }
-        scenario("content exact item destination requires UUID and serializes identity") {
+        scenario("retired B05 content detail never reaches an old Room identity") {
             val id = "123e4567-e89b-12d3-a456-426614174000"
-            val launch = WorkspaceLaunchMailbox("content").offer("content_detail", id)
-            check(launch.destination == WorkspaceDestination.CONTENT_DETAIL)
-            check(launch.toWire()["contentItemId"] == id)
-            check(launch.toWire().keys == setOf("schemaVersion", "requestId",
-                "destination", "contentItemId"))
-            val bad = WorkspaceLaunchMailbox("bad").offer("content_detail", "../item")
-            check(bad.destination == WorkspaceDestination.UNSUPPORTED)
-            check("contentItemId" !in bad.toWire())
-            check(WorkspaceLaunchMailbox("empty").offer("content_detail")
-                .destination == WorkspaceDestination.UNSUPPORTED)
+            for (raw in listOf(id, "../item", null)) {
+                val launch = WorkspaceLaunchMailbox("content").offer("content_detail", raw)
+                check(launch.destination == WorkspaceDestination.UNSUPPORTED)
+                check("contentItemId" !in launch.toWire())
+            }
             check(WorkspaceLaunchMailbox("ignore").offer("info_hub", id).contentItemId == null)
         }
         scenario("AI handoff carries only bounded original user text") {
