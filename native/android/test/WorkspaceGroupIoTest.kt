@@ -516,4 +516,106 @@ internal class WorkspaceGroupIoTest {
         assertArrayEquals(raw, provider.bytes(requireNotNull(provider.childId(notes, name))))
     }
 
+
+    @Test fun baselineProofLastWriteSurvivesRestartAndShowsIndependentThreeWayDiff() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val repo = ContentRepository(db)
+        val id = createOwnedRoomNote(repo)
+        val original = "版本一正文"
+        val bodyHash = ContentContract.sha256(original)
+        workspace.publishNote(id, 1L, "markdown", original)
+        provider.resetCounters()
+        val saved = workspace.captureExternalNoteBaseline(id, bodyHash, true, db)
+        assertEquals("baseline_saved", saved["state"])
+        assertEquals(true, saved["baselineEvidenceVerified"])
+        assertEquals(false, saved["authorityActivated"])
+        val baseName = ExternalNoteBaselinePolicy.baseName(id, bodyHash)
+        val proofName = ExternalNoteBaselinePolicy.proofName(id, bodyHash)
+        assertEquals(listOf(baseName, proofName), provider.writeNames)
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val originalBase = provider.bytes(requireNotNull(provider.childId(notes, baseName)))
+        assertArrayEquals(original.toByteArray(Charsets.UTF_8), originalBase)
+        val proofBytes = provider.bytes(requireNotNull(provider.childId(notes, proofName)))
+        ExternalNoteBaselinePolicy.verify(id, 1L, bodyHash, originalBase,
+            proofBytes.toString(Charsets.UTF_8))
+        workspace = DocumentsWorkspace(context)
+        provider.resetCounters()
+        assertEquals(true, workspace.captureExternalNoteBaseline(id, bodyHash, true, db)["unchanged"])
+        assertEquals(0, provider.creates)
+        assertEquals(0, provider.outputOpens)
+
+        editOwnedRoomNote(repo, id, 1L, "数据库后续版本")
+        val external = "外部版本二\r\n不改原文身份"
+        provider.replaceBytes(notes, "note-" + id + ".md", external.toByteArray(Charsets.UTF_8))
+        val externalHash = ContentContract.sha256(external)
+        val copy = workspace.captureExternalNoteSnapshot(id, externalHash, true)
+        provider.resetCounters()
+        val review = workspace.inspectExternalNoteImport(
+            id, copy["snapshotName"] as String, externalHash, db)
+        assertEquals(true, review["threeWayBaseContentAvailable"])
+        assertEquals(true, review["baselineEvidenceVerified"])
+        assertEquals(original, review["basePreview"])
+        assertEquals(true, (review["roomDiffFromBase"] as Map<*, *>)["complete"])
+        assertEquals(true, (review["externalDiffFromBase"] as Map<*, *>)["complete"])
+        assertEquals("both_changed", review["state"])
+        assertEquals(false, review["canAutoMerge"])
+        assertEquals(false, review["authorityActivated"])
+        assertEquals(0, provider.creates)
+        assertEquals(0, provider.outputOpens)
+        assertArrayEquals(originalBase, provider.bytes(requireNotNull(provider.childId(notes, baseName))))
+    }
+
+    @Test fun baselineCannotBeForgedAfterExternalOrRoomChange() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val repo = ContentRepository(db)
+        val id = createOwnedRoomNote(repo)
+        val original = "版本一正文"
+        val hash = ContentContract.sha256(original)
+        workspace.publishNote(id, 1L, "markdown", original)
+        editOwnedRoomNote(repo, id, 1L, "原数据库已改")
+        provider.resetCounters()
+        fail("EXTERNAL_BASE_ROOM_CHANGED") {
+            workspace.captureExternalNoteBaseline(id, hash, true, db)
+        }
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        provider.replaceBytes(notes, "note-" + id + ".md", "外部改动".toByteArray())
+        fail("EXTERNAL_BASE_REQUIRES_UNCHANGED_EXPORT") {
+            workspace.captureExternalNoteBaseline(id, hash, true, db)
+        }
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+    }
+
+    @Test fun incompleteBaselineProofIsRetainedAndNeverTrustedOrOverwritten() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val id = createOwnedRoomNote(ContentRepository(db))
+        val original = "版本一正文"
+        val hash = ContentContract.sha256(original)
+        workspace.publishNote(id, 1L, "markdown", original)
+        val baseName = ExternalNoteBaselinePolicy.baseName(id, hash)
+        val proofName = ExternalNoteBaselinePolicy.proofName(id, hash)
+        provider.resetCounters()
+        provider.failWriteName = proofName
+        fail("GROUP_WRITE_UNCERTAIN") {
+            workspace.captureExternalNoteBaseline(id, hash, true, db)
+        }
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        assertArrayEquals(original.toByteArray(),
+            provider.bytes(requireNotNull(provider.childId(notes, baseName))))
+        val partial = provider.bytes(requireNotNull(provider.childId(notes, proofName)))
+        assertTrue(partial.isEmpty())
+        workspace = DocumentsWorkspace(context)
+        provider.resetCounters()
+        fail("EXTERNAL_BASE_EVIDENCE_MISMATCH") {
+            workspace.captureExternalNoteBaseline(id, hash, true, db)
+        }
+        assertArrayEquals(partial,
+            provider.bytes(requireNotNull(provider.childId(notes, proofName))))
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+    }
+
 }
