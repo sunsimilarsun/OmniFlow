@@ -90,6 +90,40 @@ class BrowserOpenDataB1ContractTest {
         assertTrue(runCatching { filters.encode(incomplete.config!!) }.isFailure)
     }
 
+    @Test fun singleLocalV1CanUpgradeOnlyWithVerifiedOriginalTxt() {
+        val old = """{"schema":1,"subscriptions":[{"id":"10203040-1020-4020-8020-102030405060",
+            "title":"Local","url":null,"enabled":true}],
+            "filteringDisabledHosts":[],"scriptsDisabledHosts":[]}"""
+        val text = "||ads.example.org^\n"
+        val absent = filters.preview(old)
+        assertFalse(absent.canApply)
+        val recovered = filters.previewBundle(old,
+            mapOf(BrowserOpenDataFilters.USER_RULES to text))
+        assertTrue(recovered.canApply)
+        assertEquals(1, recovered.decodedVersion)
+        assertEquals(filters.localFilePath(localA),
+            recovered.remappedLegacyLocalFiles[BrowserOpenDataFilters.USER_RULES])
+        val upgraded = recovered.config ?: error("missing recovered config")
+        assertEquals(bookmarks.sha256(text),
+            upgraded.subscriptions.single().localRuleSha256)
+        val v2 = filters.encode(upgraded)
+        assertTrue(filters.previewBundle(v2,
+            mapOf(filters.localFilePath(localA)!! to text)).canApply)
+    }
+
+    @Test fun twoLocalRecordsInOldV1CannotShareOneAmbiguousTxt() {
+        val old = """{"schema":1,"subscriptions":[
+            {"id":"10203040-1020-4020-8020-102030405060",
+             "title":"One","url":null,"enabled":true},
+            {"id":"10303040-1020-4020-8020-103030405060",
+             "title":"Two","url":null,"enabled":true}],
+            "filteringDisabledHosts":[],"scriptsDisabledHosts":[]}"""
+        val bad = filters.previewBundle(old,
+            mapOf(BrowserOpenDataFilters.USER_RULES to "||ads.example.org^\n"))
+        assertFalse(bad.canApply)
+        assertTrue(bad.errors.contains("V1_MULTI_LOCAL_AMBIGUOUS"))
+    }
+
     @Test fun invalidV2LocalRuleWithoutHashCannotBeSerializedOrApplied() {
         val config = BrowserOpenDataFilters.Config(
             listOf(BrowserOpenDataFilters.Subscription(localA, "Local", null, true)),
