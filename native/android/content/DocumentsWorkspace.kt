@@ -1615,10 +1615,13 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             !Regex("[0-9a-f]{64}").matches(expectedParentSha256))
             throw DocumentsFailure("INVALID_PARENT")
         val (tree, root) = workspaceRoot(true)
-        val directory = workspaceLedgerFolder(tree, root, target, false)
+        val ledger = workspaceLedgerFolder(tree, root, target, false)
             ?: throw DocumentsFailure("STAGE_MISSING")
+        val before = workspaceHead(tree, ledger, target)
+        val segmentIndex = workspaceTargetSegment(target, before)
+        val directory = workspaceSegmentFolder(tree, ledger, target,
+            segmentIndex, false) ?: throw DocumentsFailure("STAGE_MISSING")
         val data = workspaceStageBytes(tree, directory, target, contentSha256)
-        val before = workspaceHead(tree, directory, target)
         val stageIntent = listOf(target.module, target.idHash, target.logicalPath,
             target.sourceRevision.toString(), target.sourceHash,
             target.formatVersion, contentSha256).joinToString("|")
