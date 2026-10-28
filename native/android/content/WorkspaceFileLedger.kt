@@ -8,6 +8,7 @@ import org.json.JSONObject
  * preserve history. SAF provides no portable atomic rename, O_EXCL, CAS/fsync.
  */
 internal object WorkspaceFileLedger {
+    const val CONTRACT_VERSION = "s00.workspace-file-port.v1"
     const val MAX_BYTES = 6 * 1024 * 1024
     /** Historical per-segment limit, not a lifetime record limit. */
     const val MAX_VERSIONS = 256
@@ -167,6 +168,7 @@ internal object WorkspaceFileLedger {
         head: Head?, errorCode: String? = null): Map<String, Any?> {
         target.validate()
         return mapOf(
+            "portVersion" to CONTRACT_VERSION,
             "module" to target.module, "nativeId" to target.nativeId,
             "sourceRevision" to target.sourceRevision,
             "sourceHash" to target.sourceHash,
