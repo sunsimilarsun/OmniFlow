@@ -242,7 +242,13 @@ class RouterS00Receipt {
     } else {
       throw const RouterS00Failure(RouterS00Error.receiptNotStaged);
     }
-    if (raw['pendingRecovery'] != pending ||
+    final epoch = raw['epoch'];
+    if (epoch is! int || epoch < 1 ||
+        (state == 'staged' &&
+            raw['stageName'] !=
+                'data-r' + plan.source.revision.toString() + '-' +
+                    plan.source.sha256 + '.blob') ||
+        raw['pendingRecovery'] != pending ||
         (state == 'already_committed' &&
             (head == null || generation == null))) {
       throw const RouterS00Failure(RouterS00Error.receiptNotStaged);
