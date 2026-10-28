@@ -53,3 +53,11 @@
 - 对“文件名本身损坏、文件已丢失且隔离证据不可定位、文件尺寸超过上限、目录超过2000项、同一证据超过64个失败 attempt”继续明确拒绝。下一阶段可以另设计跨目录发现、分页分卷和安全重新认领，但不允许本轮靠猜测恢复身份。
 - 真实 Provider 可能为云端/虚拟文档，不保证原子写入、fsync、CAS 或多文件事务；所有新文件均原样保留/逐成员回读，遇到不可信引用直接失败。
 - 下一步在 Flutter3.35.7 / Dart3.9.2 / JDK17 / Android SDK 测试环境检出本 Draft **准确 head SHA**，运行上述定向和全量回归，完成 APK 同签名、真机不同 DocumentsProvider/权限撤销/中断/覆盖升级。通过后按 PR #114→#115→#116→#117→#118→本PR 依赖顺序审阅合入 B10；旧数据权威切换 D2 仍 BLOCKED。
+
+## 7. 开发审查补充：私有映射损坏与 Provider 文档 ID
+
+- 在新隔离文件 create-only 前，原写入器现在可接收 forbiddenIds；写入前拒绝将新文件别名映射到原 stable、损坏源或同次 attempt 已写成员的 document ID。对于物理创建阶段本身可能产生的外部 Provider 副作用仍无法提供跨进程 CAS 保证。
+- **保全坏字节**不依赖可解析的私有 `note:<UUID>` export mapping：只要原 SHA 命名快照文件由 SAF 实际回读并确认已损坏，即可明确确认隔离；原 stable sibling 的现有文件 ID 通过确定性名称识别并列入禁止重用集合。映射损坏、原 stable 失效时，`inspectExternalSnapshotRecovery` 会将“能否重建”标为 false，而不是阻挡用户先保全损坏字节。
+- **重建完整副本**仍然严格要求可验证的原 export mapping 和实际 stable 文件，且现存字节 SHA 与预期一致；若私有映射损坏则 fail closed。本轮没有用快照名称或 SHA 猜测缺失的业务身份。
+- 已补充 `WorkspaceGroupIoTest.quarantiningDamagedRawBytesWorksEvenWhenPrivateExportMappingIsCorrupt` 原生 Room/SAF 故障回归**源码**，并更新恢复尝试多余成员时拒绝将其验证为完整证明的规则。
+- 上述 Android/Flutter 源码测试仍 NOT_RUN；纯 Kotlin exact-blob 隔离验证仍只涵盖 `ExternalSnapshotHistoryPolicy.kt` 的 4511/4511 断言，不应扩展解释为 Android/Provider 编译通过。
