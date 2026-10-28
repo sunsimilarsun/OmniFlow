@@ -56,8 +56,16 @@ $kotlin = Join-Path $main 'kotlin/dev/omniflow/omniflow'
 $xml = Join-Path $main 'res/xml'
 $values = Join-Path $main 'res/values'
 foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
+$profileScript = Join-Path $project 'tools/module_build_profile.py'
+$profileOutput = Join-Path $main 'assets/omniflow/module_profile.json'
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  & python $profileScript --repo $project --profile full --output $profileOutput
+} elseif (Get-Command py -ErrorAction SilentlyContinue) {
+  & py -3 $profileScript --repo $project --profile full --output $profileOutput
+} else { throw 'Module build profiles require Python 3.' }
+if ($LASTEXITCODE -ne 0) { throw 'Full module profile generation refused.' }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
-foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'BrowserSplitInstallPolicy.kt', 'FeatureEntryPoints.kt', 'ExternalMediaRoutePolicy.kt', 'ExternalMediaLauncher.kt')) {
+foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'ModuleBuildProfile.kt', 'WorkspaceFeatureBridge.kt', 'WorkspaceFeatureHost.kt', 'BrowserSplitInstallPolicy.kt', 'FeatureEntryPoints.kt', 'ExternalMediaRoutePolicy.kt', 'ExternalMediaLauncher.kt')) {
   Copy-Item (Join-Path $project ('native/android/' + $moduleSource)) (Join-Path $kotlin $moduleSource) -Force
 }
 foreach ($taskSource in @('TodoStore.kt', 'TodoReminders.kt', 'TodoBridge.kt')) {
@@ -100,6 +108,7 @@ Copy-Item (Join-Path $project 'native/android/MediaRequestContext.kt') (Join-Pat
 Copy-Item (Join-Path $project 'native/android/MediaProbePolicy.kt') (Join-Path $kotlin 'MediaProbePolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaProbeVerifier.kt') (Join-Path $kotlin 'MediaProbeVerifier.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaPlayerActivity.kt') (Join-Path $kotlin 'MediaPlayerActivity.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaWorkspaceBridge.kt') (Join-Path $kotlin 'MediaWorkspaceBridge.kt') -Force
 Copy-Item (Join-Path $project 'native/android/PlaybackUiState.kt') (Join-Path $kotlin 'PlaybackUiState.kt') -Force
 Copy-Item (Join-Path $project 'native/android/PlaybackSessionOwner.kt') (Join-Path $kotlin 'PlaybackSessionOwner.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaPlaylistStore.kt') (Join-Path $kotlin 'MediaPlaylistStore.kt') -Force
