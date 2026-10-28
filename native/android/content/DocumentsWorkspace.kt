@@ -1388,23 +1388,6 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     fun groupPrepareNoteCandidate(markdown: ByteArray, legacyMetadata: ByteArray): Map<String, Any?> =
         groupOperation { groupPrepared(WorkspaceGroupCandidate.prepare(markdown, legacyMetadata)) }
 
-    /** Explicit advanced action only; uses the existing bounded transactional read adapter. */
-    fun groupPrepareFromNote(nativeId: String, database: ContentDatabase? = null): Map<String, Any?> =
-        groupOperation {
-            val id = ContentContract.uuid(nativeId)
-            val snapshot = try {
-                S01LegacyNoteRoomSnapshot(database ?: ContentDatabase.instance(context)).capture()
-            } catch (error: S01LegacyNoteRoomSnapshot.Rejected) { throw DocumentsFailure(error.code) }
-            val note = snapshot.notes.singleOrNull { it.id == id }
-                ?: throw DocumentsFailure("GROUP_SOURCE_NOTE_MISSING")
-            val bundle = S01LegacyNoteContinuityCodec.encode(note)
-            groupPrepared(WorkspaceGroupCandidate.prepare(bundle.markdown.toByteArray(Charsets.UTF_8),
-                bundle.supplement.toByteArray(Charsets.UTF_8))) + mapOf(
-                "preparedFrom" to "room_transaction_snapshot", "sourceSnapshotCount" to snapshot.notes.size,
-                "sourceSnapshotCapturedAt" to snapshot.capturedAt,
-                "sourceSnapshotSchema" to snapshot.schemaVersion)
-        }
-
     private fun groupFolder(tree: Uri, root: Node, parts: List<String>, create: Boolean): Node? {
         var current = root
         for (part in parts) {
