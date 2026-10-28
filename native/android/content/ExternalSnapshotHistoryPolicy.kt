@@ -83,7 +83,7 @@ internal object ExternalSnapshotHistoryPolicy {
 
     fun proof(e: Evidence): String {
         folderParts(e.itemId, e.expectedSha256)
-        require(sha.matches(e.observedSha256) && e.bytes > 0 &&
+        require(sha.matches(e.observedSha256) && e.bytes >= 0 &&
             e.bytes <= ContentContract.MAX_BODY_BYTES) { "SNAPSHOT_EVIDENCE_PROOF" }
         require(e.kind != Kind.DAMAGED || e.observedSha256 != e.expectedSha256) {
             "SNAPSHOT_EVIDENCE_NOT_DAMAGED"
