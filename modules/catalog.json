@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "description": "Source ownership and contract for extensible optional OmniFlow modules. Current APK still bundles features; entries are not installable.",
+  "core": {
+    "id": "core",
+    "capabilities": [
+      "router.open",
+      "module.catalog",
+      "storage.saf",
+      "system.external_media_open"
+    ]
+  },
+  "modules": [
+    {
+      "id": "browser",
+      "title": "浏览器",
+      "capabilities": [
+        "web.open",
+        "web.reader",
+        "media.sniff"
+      ],
+      "optional": [
+        "media",
+        "notes"
+      ],
+      "androidActivity": "dev.omniflow.omniflow.BrowserActivity",
+      "required": [
+        "core"
+      ],
+      "delivery": "built_in",
+      "splitState": "not_built"
+    },
+    {
+      "id": "media",
+      "title": "媒体",
+      "capabilities": [
+        "media.play",
+        "media.download",
+        "media.library"
+      ],
+      "optional": [
+        "browser"
+      ],
+      "androidActivity": "dev.omniflow.omniflow.MediaPlayerActivity",
+      "required": [
+        "core"
+      ],
+      "delivery": "built_in",
+      "splitState": "not_built"
+    },
+    {
+      "id": "rss",
+      "title": "RSS / 信息卡",
+      "capabilities": [
+        "feeds.read",
+        "cards.view"
+      ],
+      "optional": [
+        "browser",
+        "notes"
+      ],
+      "required": [
+        "core"
+      ],
+      "delivery": "built_in",
+      "splitState": "not_built"
+    },
+    {
+      "id": "notes",
+      "title": "文件笔记",
+      "capabilities": [
+        "notes.edit",
+        "notes.search"
+      ],
+      "optional": [
+        "ai",
+        "todo"
+      ],
+      "required": [
+        "core"
+      ],
+      "delivery": "built_in",
+      "splitState": "not_built"
+    },
+    {
+      "id": "todo",
+      "title": "待办提醒",
+      "capabilities": [
+        "tasks.manage",
+        "tasks.remind"
+      ],
+      "optional": [
+        "notes"
+      ],
+      "required": [
+        "core"
+      ],
+      "delivery": "built_in",
+      "splitState": "not_built"
+    },
+    {
+      "id": "ai",
+      "title": "AI",
+      "capabilities": [
+        "ai.chat",
+        "ai.process"
+      ],
+      "optional": [
+        "notes",
+        "todo",
+        "actions"
+      ],
+      "required": [
+        "core"
+      ],
+      "delivery": "built_in",
+      "splitState": "not_built"
+    },
+    {
+      "id": "home",
+      "title": "桌面",
+      "capabilities": [
+        "home.launch",
+        "widgets.host"
+      ],
+      "optional": [
+        "rss",
+        "notes",
+        "todo",
+        "media",
+        "browser"
+      ],
+      "androidActivity": "dev.omniflow.omniflow.OmniHomeActivity",
+      "required": [
+        "core"
+      ],
+      "delivery": "built_in",
+      "splitState": "not_built"
+    },
+    {
+      "id": "actions",
+      "title": "动作中心",
+      "capabilities": [
+        "actions.review"
+      ],
+      "optional": [
+        "notes",
+        "todo",
+        "browser",
+        "ai"
+      ],
+      "required": [
+        "core"
+      ],
+      "delivery": "built_in",
+      "splitState": "not_built"
+    }
+  ]
+}
