@@ -1310,27 +1310,97 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         return current
     }
 
+    /** The old root is immutable segment 1. Later windows are append-only
+     * siblings under Archive; no old marker or staged byte is ever moved. */
+    private fun workspaceArchiveWindows(
+        tree: Uri, directory: Node?
+    ): List<Pair<Int, Node>> {
+        if (directory == null) return emptyList()
+        val archive = child(tree, directory.id, WorkspaceHistorySegments.ARCHIVE_FOLDER)
+            ?: return listOf(1 to directory)
+        if (archive.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+            throw DocumentsFailure("ARCHIVE_FOLDER_CONFLICT")
+        val entries = children(tree, archive.id)
+        if (entries.any { it.mime != DocumentsContract.Document.MIME_TYPE_DIR })
+            throw DocumentsFailure("ARCHIVE_UNKNOWN_ENTRY")
+        val numbers = try {
+            WorkspaceHistorySegments.validateLayout(entries.map { it.name })
+        } catch (_: IllegalArgumentException) {
+            throw DocumentsFailure("ARCHIVE_LAYOUT_CONFLICT")
+        }
+        return listOf(1 to directory) + numbers.map { number ->
+            number to entries.single { it.name == WorkspaceHistorySegments.name(number) }
+        }
+    }
+
+    private fun workspaceWindow(
+        tree: Uri, directory: Node, generation: Long, create: Boolean
+    ): Node? {
+        val index = try { WorkspaceHistorySegments.index(generation) }
+            catch (_: IllegalArgumentException) {
+                throw DocumentsFailure("ARCHIVE_CAPACITY_LIMIT")
+            }
+        if (index == 1) return directory
+        val archiveName = WorkspaceHistorySegments.ARCHIVE_FOLDER
+        val oldArchive = child(tree, directory.id, archiveName)
+        if (oldArchive == null && !create) return null
+        val archive = oldArchive ?: folder(tree, directory, archiveName, true)
+        if (archive.mime != DocumentsContract.Document.MIME_TYPE_DIR ||
+            archive.name != archiveName) throw DocumentsFailure("ARCHIVE_FOLDER_CONFLICT")
+        val name = WorkspaceHistorySegments.name(index)
+        val oldSegment = child(tree, archive.id, name)
+        if (oldSegment == null && !create) return null
+        val segment = oldSegment ?: folder(tree, archive, name, true)
+        if (segment.mime != DocumentsContract.Document.MIME_TYPE_DIR ||
+            segment.name != name) throw DocumentsFailure("ARCHIVE_FOLDER_CONFLICT")
+        return segment
+    }
+
+    /** Resolve every generation from generation 1, not from latest mtime or
+     * private preferences. A missing/forked parent stops the entire operation. */
+    private fun workspaceResolvedHeads(
+        tree: Uri, directory: Node?, target: WorkspaceFileLedger.Target
+    ): List<WorkspaceFileLedger.Head> {
+        val windows = workspaceArchiveWindows(tree, directory)
+        val result = mutableListOf<WorkspaceFileLedger.Head>()
+        var previous: WorkspaceFileLedger.Head? = null
+        for ((position, pair) in windows.withIndex()) {
+            val (number, folder) = pair
+            val files = children(tree, folder.id)
+                .filter { WorkspaceFileLedger.isPossibleMarker(it.name) }
+            if (files.size > WorkspaceHistorySegments.WINDOW)
+                throw DocumentsFailure("ARCHIVE_WINDOW_OVERFLOW")
+            val records = files.map { marker ->
+                val raw = read(tree, marker.id, 4096)
+                val body = try {
+                    Charsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(raw)).toString()
+                } catch (_: Exception) {
+                    throw DocumentsFailure("HEAD_CHAIN_CONFLICT")
+                }
+                WorkspaceFileLedger.FileRecord(marker.name, body)
+            }
+            val resolved = try {
+                WorkspaceHistorySegments.resolve(target, previous, number, records)
+            } catch (_: IllegalArgumentException) {
+                throw DocumentsFailure("ARCHIVE_HEAD_CHAIN_CONFLICT")
+            }
+            if (position < windows.lastIndex &&
+                resolved?.entry?.generation != WorkspaceHistorySegments.range(number).last)
+                throw DocumentsFailure("ARCHIVE_SEGMENT_NOT_COMPLETE")
+            result.addAll(records.map { WorkspaceFileLedger.decode(it) }
+                .sortedBy { it.entry.generation })
+            previous = resolved
+        }
+        return result
+    }
+
     private fun workspaceHead(
         tree: Uri, directory: Node?, target: WorkspaceFileLedger.Target
-    ): WorkspaceFileLedger.Head? {
-        if (directory == null) return null
-        val all = children(tree, directory.id)
-        val markers = all.filter { WorkspaceFileLedger.isPossibleMarker(it.name) }
-        if (markers.size > WorkspaceFileLedger.MAX_VERSIONS)
-            throw DocumentsFailure("HISTORY_LIMIT")
-        val records = markers.map { file ->
-            val raw = read(tree, file.id, 4096)
-            val text = try {
-                Charsets.UTF_8.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(raw)).toString()
-            } catch (_: Exception) { throw DocumentsFailure("HEAD_CHAIN_CONFLICT") }
-            WorkspaceFileLedger.FileRecord(file.name, text)
-        }
-        return try { WorkspaceFileLedger.resolve(target, records) }
-            catch (_: IllegalArgumentException) { throw DocumentsFailure("HEAD_CHAIN_CONFLICT") }
-    }
+    ): WorkspaceFileLedger.Head? =
+        workspaceResolvedHeads(tree, directory, target).lastOrNull()
 
     private fun workspaceStageBytes(
         tree: Uri, directory: Node, target: WorkspaceFileLedger.Target, hash: String
@@ -1368,8 +1438,20 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val digest = sha(content)
         val name = WorkspaceFileLedger.stageName(target, digest)
         val (tree, root) = workspaceRoot(true)
-        val directory = workspaceLedgerFolder(tree, root, target, true)
+        val ledgerRoot = workspaceLedgerFolder(tree, root, target, true)
             ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
+        val before = workspaceHead(tree, ledgerRoot, target)
+        if (before != null && target.sourceRevision < before.entry.sourceRevision)
+            throw DocumentsFailure("STALE_HEAD")
+        if (before != null && target.sourceRevision == before.entry.sourceRevision &&
+            (target.sourceHash != before.entry.sourceHash ||
+                target.formatVersion != before.entry.formatVersion))
+            throw DocumentsFailure("SOURCE_IDENTITY_CONFLICT")
+        val generation = if (before != null &&
+            target.sourceRevision == before.entry.sourceRevision)
+            before.entry.generation else (before?.entry?.generation ?: 0L) + 1L
+        val directory = workspaceWindow(tree, ledgerRoot, generation, true)
+            ?: throw DocumentsFailure("ARCHIVE_FOLDER_CONFLICT")
         val inventory = children(tree, directory.id)
         val existing = inventory.filter {
             it.name.startsWith("data-r${target.sourceRevision}-")
@@ -1435,10 +1517,15 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             !Regex("[0-9a-f]{64}").matches(expectedParentSha256))
             throw DocumentsFailure("INVALID_PARENT")
         val (tree, root) = workspaceRoot(true)
-        val directory = workspaceLedgerFolder(tree, root, target, false)
+        val ledgerRoot = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("STAGE_MISSING")
+        val before = workspaceHead(tree, ledgerRoot, target)
+        val generation = if (before != null &&
+            before.entry.sourceRevision == target.sourceRevision)
+            before.entry.generation else (before?.entry?.generation ?: 0L) + 1L
+        val directory = workspaceWindow(tree, ledgerRoot, generation, false)
             ?: throw DocumentsFailure("STAGE_MISSING")
         val data = workspaceStageBytes(tree, directory, target, contentSha256)
-        val before = workspaceHead(tree, directory, target)
         val stageIntent = listOf(target.module, target.idHash, target.logicalPath,
             target.sourceRevision.toString(), target.sourceHash,
             target.formatVersion, contentSha256).joinToString("|")
@@ -1528,7 +1615,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (!read(tree, marker.id, 4096)
             .contentEquals(serialized.toByteArray(Charsets.UTF_8)))
             throw DocumentsFailure("HEAD_MARKER_CONFLICT")
-        val confirmedHead = workspaceHead(tree, directory, target)
+        val confirmedHead = workspaceHead(tree, ledgerRoot, target)
             ?: throw DocumentsFailure("HEAD_MISSING")
         if (confirmedHead.sha256 != WorkspaceFileLedger.headSha256(next))
             throw DocumentsFailure("HEAD_CHAIN_CONFLICT")
@@ -1555,10 +1642,11 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
         val (tree, root) = workspaceRoot(false)
         val directory = workspaceLedgerFolder(tree, root, target, false)
-        val files = if (directory == null) emptyList() else children(tree, directory.id)
-        val stageNames = files.filter { WorkspaceFileLedger.isStageFile(it.name) }
+        val windows = workspaceArchiveWindows(tree, directory)
+        val windowFiles = windows.flatMap { (_, node) -> children(tree, node.id) }
+        val stageNames = windowFiles.filter { WorkspaceFileLedger.isStageFile(it.name) }
             .map { it.name }.sorted()
-        val markerNames = files.filter { WorkspaceFileLedger.isPossibleMarker(it.name) }
+        val markerNames = windowFiles.filter { WorkspaceFileLedger.isPossibleMarker(it.name) }
             .map { it.name }.sorted()
         val pending = prefs.contains(workspacePendingKey(target)) ||
             prefs.contains(workspacePublishKey(target))
@@ -1590,7 +1678,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 code = "STABLE_CHANGED_CONFLICT"
             else {
                 try {
-                    val dir = directory ?: throw DocumentsFailure("STAGE_MISSING")
+                    val rootDir = directory ?: throw DocumentsFailure("STAGE_MISSING")
+                    val dir = workspaceWindow(tree, rootDir, head.entry.generation, false)
+                        ?: throw DocumentsFailure("STAGE_MISSING")
                     workspaceStageBytes(tree, dir, target, head.entry.contentSha256)
                 } catch (e: DocumentsFailure) { code = e.code }
             }
@@ -1614,6 +1704,10 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 "headNames" to markerNames.take(32),
                 "truncated" to (stageNames.size > 32 || markerNames.size > 32),
                 "headCurrentSourceRevision" to head?.entry?.sourceRevision,
+                "archiveWindowCount" to windows.size,
+                "archivedVersionCount" to markerNames.size.coerceAtLeast(0)
+                    .let { (it - WorkspaceHistorySegments.WINDOW).coerceAtLeast(0) },
+                "historyTipGeneration" to head?.entry?.generation,
                 "fileObservationMatchesHead" to (head != null &&
                     stableHash == head.entry.contentSha256 && code == null))
     }
@@ -1654,7 +1748,11 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             ?: throw DocumentsFailure("STABLE_MISSING")
         val bytes = read(tree, stable.id, WorkspaceFileLedger.MAX_BYTES)
         if (sha(bytes) != hash) throw DocumentsFailure("STABLE_CHANGED_DURING_READ")
-        val dir = workspaceLedgerFolder(tree, root, target, false)
+        val rootDir = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("STAGE_MISSING")
+        val headGeneration = (report["generation"] as? Number)?.toLong()
+            ?: throw DocumentsFailure("HEAD_MISSING")
+        val dir = workspaceWindow(tree, rootDir, headGeneration, false)
             ?: throw DocumentsFailure("STAGE_MISSING")
         if (!workspaceStageBytes(tree, dir, target, hash).contentEquals(bytes))
             throw DocumentsFailure("STAGE_CHANGED")
