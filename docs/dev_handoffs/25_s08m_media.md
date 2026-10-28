@@ -73,3 +73,56 @@
 5. **最终集中测试**：按 Batch B `MIGRATION_ACCEPTANCE.md` G5 用真实 Android Provider、Flutter/Gradle/APK、后台/HLS/签名 URL 和升级实验记录结果；未运行不得宣称验收。
 
 **本轮第一剩余动作：**在 S00 文件契约明确之后，为 S08M 新建不覆盖旧资源的 SAF staging adapter，提供基于真实文件 checksum 的导出/失败回执；若 S00 尚未冻结，优先协调 B10 两套 Host 源文件复制映射，不能本模块抢改构建脚本。
+
+
+---
+
+## 8. 2026-10-28 · B1 接续：v2 编解码、损坏输入防护与 S00 接口前检
+
+**事实基线：**最新 `main` 仍为 `ad958d2057d249be4ba738ac8f72ac4609b65bfb`；原 S08M Draft PR #96 的本轮起始 HEAD 为 `9686b33a44eac4fe8eeb9f68f42ea0c7975ccc87`。已重新读取 `AGENTS.md`、`docs/batch_b/README.md`、`STORAGE_CONTRACT.md`、`MODULE_OWNERSHIP.md`、`task_manifest.v1.json`、`MIGRATION_ACCEPTANCE.md` 和本交接。S00 Draft PR #92 已推进到 `1a673d93d9ead43de9cbfed732804cebe72c2a65`，但开放文件 Authority/Provider 并发接口仍非冻结契约。S03 PR #103 已负责备份清单，S09 PR #99 已负责状态/回执展示；本模块不再实现一套备份或存储状态机。
+
+### B1 本轮有效源码变化
+
+| S08M 自有文件 | 完成的源码能力（均待运行验证） |
+| --- | --- |
+| `native/android/MediaPortableManifest.kt` | 当前**写出** `omniflow.media.playlists.v2`，可读取旧 B1 `omniflow.media.playlists.v1`；v1→v2 保留 playlist/item 原 ID、顺序、media source、duration、chapters/subtitles/anchors/note ref；历史缺失 revision/hash 为 null，绝不杜撰。v2 新增 playlist revision/sourceHash，跨模块来源 `{module,nativeId,kind?,revision?,contentHash?}`。未知 schema/字段拒绝 |
+| `native/android/MediaPortableJsonGuard.kt` | Android org.json 解析**前**严格检查重复对象 key（含 unicode 转义后的别名）、截断语法、嵌套深度与恶意数字，防止后键覆盖身份和 hash |
+| `native/android/MediaPortablePreflight.kt` | 纯函数 `plan(payload, SourceAudit, ProviderAudit, explicitUserConsent)`，拒绝来源修订变化/快照不完整、授权撤销、只读/不支持 Provider、目标未知/同名不同哈希；只生成候选和失败回执，不写 SAF |
+| `native/android/test/MediaPortableManifestV2Test.kt` | v1 兼容/v2 无损 roundtrip、大整数、非法 UTF-8、孤立代理项、未知版本、来源修订缺配对 |
+| `native/android/test/MediaPortableJsonGuardTest.kt` | 顶层/深层重复键、转义别名、截断、多余 JSON、异常数字/深度 |
+| `native/android/test/MediaPortablePreflightTest.kt` | 用户授权、来源过时、数据数量不闭合、同 hash 待回读、不同 hash 冲突、恶意签名 URL 无内容回显 |
+| `native/android/test/MediaPortableManifestTest.kt` | 复用真实 URL→Media3 ID、全局 entry ID 不冲突、同路径大小写/哈希/字节长度冲突、非法字幕扩展名、零长文件 |
+| `test/media_portable_task_test.dart` | 错误状态/版本字段、多余 Cookie/签名地址、非法进度与伪造操作的反例 |
+
+原有 `MediaTaskProjection.kt` 与 `lib/src/media/portable_media_task.dart` 继续复用，不新建下载 Task 库。播放会话 stop 与下载 pause/resume/retry 彼此独立，不能由任务列表声明“已完成操作”。现有 `MediaOfflineDownloads.kt`、`DownloadTaskProjection.kt`、`MediaPlaylistStore.kt`、Media3 服务均未修改。
+
+**新格式：** `Media/playlists.json` 对应 `schema=omniflow.media.playlists.v2`；每条播放列表为 `{id,title,revision?,sourceHash?,items[]}`；条目字段仍为 `{id,sourceRef,mediaKind,title,durationMs?,source,chapters[],subtitles[],anchors[]}`。`source` 仅为 `unavailable`、经人工批准/保守 HTTPS 筛查的 `public_url`，或 `workspace_file` + `{path,sha256,lengthBytes}`。字幕文件只允许 `Media/Subtitles/`，用户自行授权媒体只允许 `Media/Files/`。**这些文件引用并非读取过的 SAF 文件，也非媒体已经被包含在备份中的证明。**敏感 URL/query/Cookie/Header、Media3 chunks、DownloadIndex 依然不得导出。
+
+**无损与冲突边界：**legacy v1 没有源 revision/hash 的元数据，升级仍为 null，不能据此取得 `file_primary`。同一真实媒体 source ID 可用**不同条目 ID**重复放入列表并保留顺序；同一条目 ID 跨列表重复或多个文件引用指向大小写同名但哈希/长度不一致的路径，则**拒绝为冲突**。既有恶意/不兼容文件保持原样，不删除、不静默去重或改名。整数解析不经 Double 四舍五入；坏 UTF-8/BOM/重复字段不能降级“猜测可恢复”。
+
+### B2 依赖 S00 的 Storage API（目标接口，**非目前已接线接口**）
+
+| 步骤 | S00 owner 需提供 | S08M 传入或消费 | 必须明确的错误/回执 |
+| --- | --- | --- | --- |
+| 1. 授权检查 | `grantStatus / capabilities` | 用户当次 SAF tree、`Media/` 子目录可读写/创建/rename 能力 | `PERMISSION_LOST / READ_ONLY / UNSUPPORTED / UNCHECKED`；旧授权不得复用为新 tree |
+| 2. Head 检查 | `inspectHead / readVerified` | `Media/playlists.json`、预期旧 head hash/revision、最多 512 KiB | `ABSENT / PRESENT(sha256)/ UNCHECKED`，必须区分外部编辑与 Provider 不支持并发 |
+| 3. 安全候选 staging | `stageImmutable` | **完整 v2 UTF-8 bytes**、sha256、业务 `nativeId`、可信 source snapshot revision/hash、幂等 key、用户显式确认 | 真正 byte length + hash readback；错误不覆盖既有文件或旧缓存 |
+| 4. 提交并恢复 | `commitHead / reconcileOrReportConflict` | 旧 head/generation + 候选 hash + 最新 source revision/hash | crash recovery、幂等/重启可独立读、外部编辑冲突保留两边 |
+| 5. 用户文件 | `readAuthorizedFile / verifyReadBack` | 被选择的 `Media/Files/`、`Media/Subtitles/` 相对路径、长度/完整 hash/显式授权 | 缺文件、撤权、readback 失败均为 `partial/conflict`，绝不把 Media3 缓存当用户资源 |
+| 6. 状态下游 | `StorageStatus / MigrationReceipt` | `module=media`、`nativeId`、`sourceRevision`、`sourceHash`、`destinationLogicalPath`、`destinationHash`、`fileFormatVersion=v2` | 真实 `authorityState`、`checkedAt`、`lastErrorCode`；B10 映射为 S03 `moduleId=s08m` 与 S09 已有 DTO |
+
+`MediaPortablePreflight.Plan` 中 `canRequestS00Stage=true` **仅**代表可把候选交给 S00；从不意味着已落盘或可主读。B1 `receipt.authorityState` 恒为 `legacy_authority`、`checkedAt=null`，即便目标已存在且 hash 相等，也仅返回 `S08M_SAME_HEAD_NEEDS_READBACK`，不自行声明 `verified`。
+
+**B1 返回码：** `S08M_READY_FOR_S00`（仅候选）、`S08M_INVALID_MANIFEST`、`S08M_SOURCE_UNVERIFIED`、`S08M_SOURCE_STALE`、`S08M_SOURCE_INCOMPLETE`、`S08M_CONSENT_REQUIRED`、`S08M_GRANT_UNCHECKED`、`S08M_PERMISSION_LOST`、`S08M_READ_ONLY`、`S08M_UNSUPPORTED_PROVIDER`、`S08M_HEAD_UNCHECKED`、`S08M_DESTINATION_CONFLICT`、`S08M_SAME_HEAD_NEEDS_READBACK`。S00 实际回执代码和 Domain map 由 B10 集成时明确对接，不另写通用 Storage Engine。
+
+### 已执行 / NOT RUN / 风险
+
+- **已执行：**GitHub source、PR、Batch B 合同及 S03/S09 数据模型核对；本轮源码从 GitHub 远端回读；Kotlin/Dart 分隔符静态配对、字段/边界与限制路径静态核对。一次静态审查发现的 HTTPS host 条件括号错误已提交修复。这些**不是**编译/测试执行证据。
+- **NOT RUN：**Kotlin/JUnit、Flutter/Dart analyze/test、Android Gradle、Room/主分支 Android Host bootstrap、APK、实际 SAF provider 权限/读回、用户二进制媒体导出、MP4/HLS 后台/离线/断网/进程恢复、备份与恢复实测。按用户约定 S00–S09 与 B10 代码完成后统一验收。
+- **当前 G0：SOURCE_REVIEWED；G1：SOURCE_ONLY；G2/G3：BLOCKED；G4：NOT_WIRED；G5：NOT_RUN。**权威仍为旧 Media3/临时播放快照，并无 `staged/verified/file_primary` 物理文件证据。
+- **风险 A：**主线 `MediaPlaylistStore` 是一小时短期临时播放选择，不支持可靠的永久用户库全量 source revision/一致性快照。`SourceAudit` 的 source revision/hash/count/relationClosed 必须来自以后 B2 真实一致性来源，不能从 UI 页数或 token 伪造。
+- **风险 B：**只允许保守公开 URL 启发式，不能形式化证明不存在自定义签名路径、受限 DRM 或非法共享；需要用户明确授权/版权审查。导出缓存块和 signed URI 永久排除。
+- **风险 C：**旧 v1 若存在全库重复逻辑 entry ID / 冲突大小写 path / 零长度伪文件，本版会 fail-closed；只保留旧字节与冲突，不静默修改。来源节点 `b05` note 与 Backup `s08m` 的关系映射需 S03/B10 处理。
+- **风险 D：**现有 `scripts/bootstrap.sh`、`scripts/bootstrap.ps1` 采用显式 Kotlin 生产/单测源码复制；B10 需为本轮新增 `MediaPortableJsonGuard.kt`、`MediaPortablePreflight.kt` 及三份新 JUnit 文件补入复制表，并保留上一轮 `MediaPortableManifest.kt`、`MediaTaskProjection.kt` 和两份测试复制需求。Host JVM `org.json` 是否有可运行实现须经构建 owner 验证，缺失时由其协调测试依赖；本模块不修改受保护构建文件。
+
+**下一轮第一步：**B10 在自己的集成分支补齐 Bash/PowerShell Host 精确映射；同时 S00 owner 明确 Media SAF staged-file/readback/commit 接口。若 S00 仍未冻结，S08M 可继续做不访问 SAF 的媒体文件白名单与跨模块引用闭包测试；不可擅自接线 MainActivity/Media3 或宣称迁移完成。
