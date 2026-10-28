@@ -9,6 +9,7 @@ import org.json.JSONObject
  */
 internal object WorkspaceFileLedger {
     const val MAX_BYTES = 6 * 1024 * 1024
+    /** Historical per-segment limit, not a lifetime record limit. */
     const val MAX_VERSIONS = 256
     private const val FORMAT = "omniflow.workspace-observed-head.v1"
     private val sha = Regex("[0-9a-f]{64}")
@@ -80,7 +81,7 @@ internal object WorkspaceFileLedger {
     private fun validate(entry: Entry) {
         val target = Target(entry.module, entry.nativeId, entry.logicalPath,
             entry.sourceRevision, entry.sourceHash, entry.formatVersion).validate()
-        require(entry.generation in 1L..MAX_VERSIONS.toLong() &&
+        require(entry.generation > 0L &&
             sha.matches(entry.contentSha256) &&
             entry.stageName == stageName(target, entry.contentSha256) &&
             (if (entry.generation == 1L) entry.parentCommitSha256 == null
@@ -128,10 +129,11 @@ internal object WorkspaceFileLedger {
     }
 
     /** Reject duplicate generation, fork, absent parent, stale source. */
-    fun resolve(target: Target, files: List<FileRecord>): Head? {
+    fun resolve(target: Target, files: List<FileRecord>,
+        previousHead: Head? = null): Head? {
         target.validate()
         require(files.size <= MAX_VERSIONS) { "HISTORY_LIMIT" }
-        var previous: Head? = null
+        var previous: Head? = previousHead
         for (head in files.map(::decode).sortedBy { it.entry.generation }) {
             val r = head.entry
             require(r.module == target.module && r.nativeId == target.nativeId &&
@@ -154,7 +156,7 @@ internal object WorkspaceFileLedger {
             parent.entry.logicalPath == target.logicalPath &&
             target.sourceRevision > parent.entry.sourceRevision)) { "STALE_HEAD" }
         val generation = (parent?.entry?.generation ?: 0L) + 1L
-        require(generation <= MAX_VERSIONS) { "HISTORY_LIMIT" }
+        require(generation > 0L && generation < Long.MAX_VALUE - 1L) { "HISTORY_EXHAUSTED" }
         return Entry(target.module, target.nativeId, target.logicalPath,
             target.formatVersion, generation, target.sourceRevision,
             target.sourceHash, stageName(target, digest), digest, parent?.sha256)
