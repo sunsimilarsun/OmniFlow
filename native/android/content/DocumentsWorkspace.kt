@@ -82,7 +82,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 it.startsWith("candidate_commit_pending:") ||
                 it.startsWith("external_snapshot_pending:") ||
                 it.startsWith("workspace_pending:") ||
-                it.startsWith("workspace_publish_pending:") }) {
+                it.startsWith("workspace_publish_pending:") ||
+                it.startsWith("workspace_seen:") }) {
             throw DocumentsFailure("MIGRATION_REQUIRED")
         }
         try {
@@ -1347,6 +1348,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     private fun workspacePublishKey(target: WorkspaceFileLedger.Target) =
         "workspace_publish_pending:${target.module}:${target.idHash}"
 
+    private fun workspaceSeenKey(target: WorkspaceFileLedger.Target) =
+        "workspace_seen:${target.module}:${target.idHash}"
+
     /** Single shared writer: stage new immutable bytes, never truncate older data. */
     @Synchronized override fun workspaceStageImmutable(
         target: WorkspaceFileLedger.Target, content: ByteArray
@@ -1398,6 +1402,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 WorkspaceFileLedger.MAX_BYTES)) != digest) {
             throw DocumentsFailure("STAGE_CHANGED")
         }
+        if (!prefs.edit().putBoolean(workspaceSeenKey(target), true).commit())
+            throw DocumentsFailure("STATE_NOT_SAVED")
         return@synchronized WorkspaceFileLedger.receipt(target, "staged", digest, null) +
             mapOf("state" to "staged", "stageName" to name,
                 "unchanged" to (old != null), "pendingRecovery" to true)
@@ -1447,7 +1453,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 throw DocumentsFailure("STABLE_CHANGED_CONFLICT")
             if (workspaceStageBytes(tree, directory, target, contentSha256)
                 .contentEquals(data).not()) throw DocumentsFailure("STAGE_CHANGED")
-            if (!prefs.edit().remove(workspacePendingKey(target))
+            if (!prefs.edit().putBoolean(workspaceSeenKey(target), true)
+                    .remove(workspacePendingKey(target))
                     .remove(workspacePublishKey(target)).commit())
                 throw DocumentsFailure("STATE_NOT_SAVED")
             return@synchronized WorkspaceFileLedger.receipt(target, "staged",
@@ -1523,7 +1530,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             throw DocumentsFailure("STABLE_CHANGED_DURING_COMMIT")
         if (sha(workspaceStageBytes(tree, directory, target, contentSha256))
             != contentSha256) throw DocumentsFailure("STAGE_CHANGED")
-        if (!prefs.edit().remove(workspacePendingKey(target))
+        if (!prefs.edit().putBoolean(workspaceSeenKey(target), true)
+                .remove(workspacePendingKey(target))
                 .remove(pendingKey).commit()) throw DocumentsFailure("STATE_NOT_SAVED")
         return@synchronized WorkspaceFileLedger.receipt(target, "staged",
             contentSha256, confirmedHead) + mapOf(
