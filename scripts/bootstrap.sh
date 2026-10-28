@@ -80,8 +80,18 @@ cp "$root/native/android/BrowserContentScripts.kt" "$kotlin_dir/BrowserContentSc
 cp "$root/native/android/BrowserAbpRules.kt" "$kotlin_dir/BrowserAbpRules.kt"
 cp "$root/native/android/BrowserSubscriptionManager.kt" "$kotlin_dir/BrowserSubscriptionManager.kt"
 cp "$root/native/android/BrowserSubscriptionsActivity.kt" "$kotlin_dir/BrowserSubscriptionsActivity.kt"
+# Batch B: exact root-package production source map (files remain non-authoritative).
+for batch_b_source in BrowserOpenDataBatchPreflight.kt BrowserOpenDataBookmarks.kt BrowserOpenDataChanges.kt BrowserOpenDataFilters.kt BrowserOpenDataScriptIndex.kt BrowserOpenDataScripts.kt BrowserOpenDataStorageContract.kt HomePortableLayout.kt HomePortableLayoutJson.kt HomePortableStoragePlan.kt MediaPortableJsonGuard.kt MediaPortableManifest.kt MediaPortablePreflight.kt MediaTaskProjection.kt PortableTodoCalendar.kt PortableTodoJson.kt PortableTodoJsonGuard.kt PortableTodoLegacyAudit.kt PortableTodoLegacySqliteCapture.kt PortableTodoModel.kt PortableTodoReconcile.kt PortableTodoRestorePlan.kt PortableTodoS00Interop.kt PortableTodoStorageHandshake.kt RouterOpenConfig.kt; do
+  cp "$root/native/android/$batch_b_source" "$kotlin_dir/$batch_b_source"
+done
+
 test_dir="$root/android/app/src/test/kotlin/dev/omniflow/omniflow"
 mkdir -p "$test_dir"
+# Batch B: exact root-package test source map; content tests use sync_content_sources.py.
+for batch_b_test in BrowserOpenDataB1ContractTest.kt BrowserOpenDataTest.kt HomePortableLayoutChecks.kt HomePortableLayoutTest.kt MediaPortableJsonGuardTest.kt MediaPortableManifestTest.kt MediaPortableManifestV2Test.kt MediaPortablePreflightTest.kt MediaTaskProjectionTest.kt PortableTodoCodecTest.kt PortableTodoCompatibilityTest.kt PortableTodoContinuityTest.kt PortableTodoLegacySqliteCaptureTest.kt RouterOpenConfigChecks.kt RouterOpenConfigTest.kt; do
+  cp "$root/native/android/test/$batch_b_test" "$test_dir/$batch_b_test"
+done
+
 cp "$root/native/android/test/BrowserAbpRulesTest.kt" "$test_dir/BrowserAbpRulesTest.kt"
 cp "$root/native/android/test/WorkspaceContractTest.kt" "$test_dir/WorkspaceContractTest.kt"
 cp "$root/native/android/test/WorkspaceContractChecks.kt" "$test_dir/WorkspaceContractChecks.kt"

@@ -112,8 +112,18 @@ Copy-Item (Join-Path $project 'native/android/BrowserContentScripts.kt') (Join-P
 Copy-Item (Join-Path $project 'native/android/BrowserAbpRules.kt') (Join-Path $kotlin 'BrowserAbpRules.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserSubscriptionManager.kt') (Join-Path $kotlin 'BrowserSubscriptionManager.kt') -Force
 Copy-Item (Join-Path $project 'native/android/BrowserSubscriptionsActivity.kt') (Join-Path $kotlin 'BrowserSubscriptionsActivity.kt') -Force
+# Batch B root-package Kotlin production sources.
+foreach ($batchBSource in @('BrowserOpenDataBatchPreflight.kt', 'BrowserOpenDataBookmarks.kt', 'BrowserOpenDataChanges.kt', 'BrowserOpenDataFilters.kt', 'BrowserOpenDataScriptIndex.kt', 'BrowserOpenDataScripts.kt', 'BrowserOpenDataStorageContract.kt', 'HomePortableLayout.kt', 'HomePortableLayoutJson.kt', 'HomePortableStoragePlan.kt', 'MediaPortableJsonGuard.kt', 'MediaPortableManifest.kt', 'MediaPortablePreflight.kt', 'MediaTaskProjection.kt', 'PortableTodoCalendar.kt', 'PortableTodoJson.kt', 'PortableTodoJsonGuard.kt', 'PortableTodoLegacyAudit.kt', 'PortableTodoLegacySqliteCapture.kt', 'PortableTodoModel.kt', 'PortableTodoReconcile.kt', 'PortableTodoRestorePlan.kt', 'PortableTodoS00Interop.kt', 'PortableTodoStorageHandshake.kt', 'RouterOpenConfig.kt')) {
+  Copy-Item (Join-Path $project ('native/android/' + $batchBSource)) (Join-Path $kotlin $batchBSource) -Force
+}
+
 $testDir = Join-Path $android 'app/src/test/kotlin/dev/omniflow/omniflow'
 New-Item -ItemType Directory -Force -Path $testDir | Out-Null
+# Batch B root-package tests. B05 content tests are installed by the dedicated sync.
+foreach ($batchBTest in @('BrowserOpenDataB1ContractTest.kt', 'BrowserOpenDataTest.kt', 'HomePortableLayoutChecks.kt', 'HomePortableLayoutTest.kt', 'MediaPortableJsonGuardTest.kt', 'MediaPortableManifestTest.kt', 'MediaPortableManifestV2Test.kt', 'MediaPortablePreflightTest.kt', 'MediaTaskProjectionTest.kt', 'PortableTodoCodecTest.kt', 'PortableTodoCompatibilityTest.kt', 'PortableTodoContinuityTest.kt', 'PortableTodoLegacySqliteCaptureTest.kt', 'RouterOpenConfigChecks.kt', 'RouterOpenConfigTest.kt')) {
+  Copy-Item (Join-Path $project ('native/android/test/' + $batchBTest)) (Join-Path $testDir $batchBTest) -Force
+}
+
 Copy-Item (Join-Path $project 'native/android/test/BrowserAbpRulesTest.kt') (Join-Path $testDir 'BrowserAbpRulesTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractTest.kt') (Join-Path $testDir 'WorkspaceContractTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractChecks.kt') (Join-Path $testDir 'WorkspaceContractChecks.kt') -Force
