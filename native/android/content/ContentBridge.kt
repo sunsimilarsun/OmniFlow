@@ -55,15 +55,23 @@ internal class ContentBridge(
         if (call.method == "capabilities") {
             result.success(envelope(requestId, mapOf(
                 "protocolVersion" to VERSION, "schemaVersion" to ContentDatabase.SCHEMA_VERSION,
-                "database" to "room", "persistence" to "sqlite_file",
-                "searchScope" to "full_text",
-                "searchScopes" to listOf("full_text", "title_only", "title_body_substring"),
-                "methods" to listOf("get", "list", "create", "update", "setFlags", "setNoteArchived",
-                    "delete", "linkSource", "relate", "receipt", "search")
+                "database" to "retired", "persistence" to "none",
+                "searchScope" to "retired",
+                "searchScopes" to emptyList<String>(),
+                "legacyDataRetired" to true,
+                "methods" to emptyList<String>()
             )))
             return // Does not open the database or create a worker thread.
         }
         val method = call.method
+        // The old B05/Room channel must not remain a backdoor to discarded
+        // records, even through stale Flutter widgets or external callbacks.
+        if (LegacyDataBoundary.retiredContentMethod(method)) {
+            result.error("LEGACY_DATA_RETIRED",
+                "旧业务内容入口已退出；请使用全新文件笔记",
+                mapOf("requestId" to requestId))
+            return
+        }
         if (method !in METHODS) {
             result.notImplemented()
             return
