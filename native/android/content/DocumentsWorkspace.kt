@@ -1246,9 +1246,13 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val names = children(tree, root.id).filter {
             it.mime == DocumentsContract.Document.MIME_TYPE_DIR
         }.map { it.name }.toSet()
+        val canCreate = root.flags and
+            DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE != 0
         return mapOf(
-            "state" to if (grant.isWritePermission) "available" else "read_only",
+            "state" to if (!grant.isWritePermission) "read_only"
+                else if (canCreate) "available" else "unsupported",
             "authority" to "none", "workspaceId" to root.id,
+            "directoryCanCreate" to canCreate,
             "logicalRoots" to WorkspaceFileLedger.logicalRoots.map { name ->
                 mapOf("name" to name, "exists" to (name in names))
             },
@@ -1418,10 +1422,16 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             ?: throw DocumentsFailure("STAGE_MISSING")
         val data = workspaceStageBytes(tree, directory, target, contentSha256)
         val before = workspaceHead(tree, directory, target)
+        val stageIntent = listOf(target.module, target.idHash, target.logicalPath,
+            target.sourceRevision.toString(), target.sourceHash,
+            target.formatVersion, contentSha256).joinToString("|")
+        val pendingStage = prefs.getString(workspacePendingKey(target), null)
+        if (pendingStage != null && pendingStage != stageIntent)
+            throw DocumentsFailure("PENDING_RECOVERY")
         val existingStableParent = workspaceStableParent(tree, root, target, false)
         val leaf = target.logicalPath.substringAfterLast("/")
         val initialStable = existingStableParent?.let { child(tree, it.id, leaf) }
-        if (before?.entry?.sourceRevision == target.sourceRevision) {
+        if (before != null && before.entry.sourceRevision == target.sourceRevision) {
             if (before.entry.sourceHash != target.sourceHash ||
                 before.entry.contentSha256 != contentSha256 ||
                 before.entry.formatVersion != target.formatVersion ||
@@ -1537,6 +1547,17 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         var code: String? = null
         try { head = workspaceHead(tree, directory, target) }
         catch (e: DocumentsFailure) { code = e.code }
+        if (code == null && stageNames.size > WorkspaceFileLedger.MAX_VERSIONS)
+            code = "HISTORY_LIMIT"
+        if (code == null && stageNames.any {
+            !Regex("data-r[1-9][0-9]*-[0-9a-f]{64}\\.blob").matches(it)
+        }) code = "STAGE_NAME_CONFLICT"
+        if (code == null && head != null &&
+            head.entry.sourceRevision == target.sourceRevision &&
+            (head.entry.sourceHash != target.sourceHash ||
+                head.entry.formatVersion != target.formatVersion)) {
+            code = "SOURCE_IDENTITY_CONFLICT"
+        }
         var stableHash: String? = null
         val parent = workspaceStableParent(tree, root, target, false)
         val stable = parent?.let {
@@ -1580,7 +1601,20 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
 
     @Synchronized override fun workspaceReconcile(
         target: WorkspaceFileLedger.Target
-    ): Map<String, Any?> = workspaceListSnapshot(target)
+    ): Map<String, Any?> = try {
+        workspaceListSnapshot(target)
+    } catch (e: DocumentsFailure) {
+        val state = when (e.code) {
+            "PERMISSION_REVOKED", "UNCONFIGURED", "READ_ONLY" -> "permission_lost"
+            "WORKSPACE_MISSING" -> "missing"
+            "DIRECTORY_TOO_LARGE", "HISTORY_LIMIT" -> "partial"
+            else -> "conflict"
+        }
+        WorkspaceFileLedger.receipt(target, state, null, null, e.code)
+    } catch (_: SecurityException) {
+        WorkspaceFileLedger.receipt(target, "permission_lost", null, null,
+            "PERMISSION_REVOKED")
+    }
 
     /** Verified stable+staged bytes only; no claim of full business authority. */
     @Synchronized override fun workspaceReadVerified(
@@ -1589,7 +1623,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val report = workspaceListSnapshot(target)
         val hash = report["destinationHash"] as? String
         if (report["lastErrorCode"] != null || hash == null ||
-            report["headSha256"] == null ||
+            report["headSha256"] == null || report["pendingRecovery"] == true ||
             report["headCurrentSourceRevision"] != target.sourceRevision ||
             report["fileObservationMatchesHead"] != true) {
             throw DocumentsFailure("UNVERIFIED_OR_CONFLICTED")
