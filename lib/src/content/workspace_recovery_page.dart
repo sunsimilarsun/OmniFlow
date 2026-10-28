@@ -130,6 +130,11 @@ class _WorkspaceRecoveryPageState extends State<WorkspaceRecoveryPage> {
     ), state: '已尝试保存证据，请重新核对文件');
   }
 
+  Future<void> auditEpoch() async {
+    await perform(() => widget.documents.workspaceAuditSealedEpoch(
+        target(), epoch: epoch));
+  }
+
   Future<void> sealEpoch() async {
     final hash = snapshot?['headSha256'] as String?;
     if (hash == null) return;
@@ -179,6 +184,8 @@ class _WorkspaceRecoveryPageState extends State<WorkspaceRecoveryPage> {
                 child: const Text('核对当前 Head')),
             OutlinedButton(onPressed: busy ? null : () => readIssues(),
                 child: const Text('检查孤儿/冲突')),
+            OutlinedButton(onPressed: busy ? null : auditEpoch,
+                child: const Text('逐文件复核已封存历史段')),
             OutlinedButton(onPressed: busy || snapshot == null ? null : sealEpoch,
                 child: const Text('封存满 256 代历史')),
             OutlinedButton(
