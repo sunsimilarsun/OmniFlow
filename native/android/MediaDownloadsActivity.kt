@@ -256,7 +256,7 @@ class MediaDownloadsActivity : Activity() {
             val url = item.request.uri.toString()
             val safe = MediaSourcePolicy.safeHttpUrl(url) ?: return@forEach
             val status = when (item.state) {
-                Download.STATE_COMPLETED -> "已下载"
+                Download.STATE_COMPLETED -> "下载完成记录 · 离线播放时核验"
                 Download.STATE_DOWNLOADING -> "正在下载"
                 Download.STATE_STOPPED ->
                     MediaStoragePolicy.label(item.stopReason)
