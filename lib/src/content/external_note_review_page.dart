@@ -17,7 +17,7 @@ class ExternalNoteReviewPage extends StatefulWidget {
 }
 class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
   Map<String, Object?>? _observation, _review;
-  String? _error, _createdId;
+  String? _error, _createdId, _notice;
   bool _busy = true;
 
   @override
@@ -37,6 +37,14 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
         'SOURCE_CHANGED_DURING_SNAPSHOT' => '复制期间外部文件再次变化；已保留可恢复的证据。',
         'NOT_EXPORTED' => '此笔记尚未导出为 Markdown 文件。',
         'EXTERNAL_MARKDOWN_ONLY' => '本入口目前仅处理已导出的 Markdown 文件。',
+        'EXTERNAL_BASE_REQUIRES_UNCHANGED_EXPORT' => '外部文件已变化，不能事后伪造历史基准。',
+        'EXTERNAL_BASE_ROOM_CHANGED' => '数据库和原导出不一致，不能保存可核验基准。',
+        'EXTERNAL_BASE_SOURCE_DRIFT' => '保存基准期间原文件或数据库又变化，原始证据已保留。',
+        'EXTERNAL_BASE_INCOMPLETE_OR_AMBIGUOUS' => '基准文件或校验清单不完整/重名，禁止冒充可信基准。',
+        'EXTERNAL_BASE_EVIDENCE_MISMATCH' => '基准文件与校验证据不一致，请保留并人工核查。',
+        'EXTERNAL_BASE_PENDING_CONFLICT' => '已有其他基准保存意图，先处理待恢复内容。',
+        'EXTERNAL_BASE_EMPTY' => '空白原文不作为三方对照基准。',
+        'EXTERNAL_BASE_CHANGED' => '候选基准的字节发生变化，未接纳为可信证据。',
         _ => '文件操作未完成（${error.code}）。',
       };
     }
@@ -69,9 +77,57 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
     r['rawBytesPreserved'] == true &&
     r['sourceFreshnessChecked'] == false && r['providerCasGuaranteed'] == false &&
     r['authorityActivated'] == false && r['canOverwriteOriginal'] == false &&
-    r['canAutoMerge'] == false && r['threeWayBaseContentAvailable'] == false &&
+    r['canAutoMerge'] == false &&
+    _validBaselineReview(r) &&
     r['identityAndProtectedMetadataReadOnly'] == true &&
     r['externalContentHandling'] == 'raw_markdown_body';
+
+  bool _validBaselineReview(Map<String, Object?> r) {
+    final exists = r['threeWayBaseContentAvailable'];
+    if (exists is! bool) return false;
+    if (!exists) return r['baselineEvidenceVerified'] == false;
+    return r['baselineEvidenceVerified'] == true &&
+        _hash(r['baseBodySha256']) &&
+        r['basePreview'] is String &&
+        _validDiff(r['roomDiffFromBase']) &&
+        (r['externalDiffFromBase'] == null ||
+            _validDiff(r['externalDiffFromBase']));
+  }
+
+  bool _validDiff(Object? object) {
+    if (object is! Map || object['complete'] is! bool ||
+        object['hunks'] is! List) return false;
+    final hunks = object['hunks'] as List;
+    return hunks.length <= 24 && hunks.every((row) => row is Map &&
+        row['baseStartLine'] is int && (row['baseStartLine'] as int) >= 1 &&
+        row['removed'] is List && row['added'] is List &&
+        (row['removed'] as List).length <= 8 &&
+        (row['added'] as List).length <= 8 &&
+        (row['removed'] as List).every((x) => x is String) &&
+        (row['added'] as List).every((x) => x is String));
+  }
+
+  Future<void> _saveBaseline() async {
+    final hash = _observation?['expectedSha256'];
+    if (_observation?['state'] != 'matching_export' || !_hash(hash)) return;
+    if (!await _confirm('在外部编辑前保存对照基准？',
+      '原始导出文件与数据库当前内容一致时，创建字节相同的独立基准文件和校验清单。只供以后比对，不修改原笔记、外部文件或存储权威。')) return;
+    await _run(() async {
+      final result = await widget.documents.captureExternalNoteBaseline(
+        widget.itemId, expectedExportSha256: hash as String, confirmed: true);
+      if (result['protocolFormat'] != 'omniflow.external-baseline.v1' ||
+          result['state'] != 'baseline_saved' ||
+          result['itemId'] != widget.itemId ||
+          result['baseSha256'] != hash ||
+          result['baselineEvidenceVerified'] != true ||
+          result['authorityActivated'] != false ||
+          result['providerCasGuaranteed'] != false) {
+        throw const FormatException('Unverified baseline receipt');
+      }
+      if (mounted) setState(() =>
+          _notice = '基准正文与校验清单已保存。随后可用外部编辑器修改原文件。');
+    });
+  }
 
   Future<void> _observe() async {
     final r = await widget.documents.inspectStableExportRecovery(widget.itemId);
@@ -154,13 +210,36 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
 
   String get _status => switch (_review?['state']) {
     'external_only_changed' => '外部文件变化，数据库基准正文未改变。',
-    'both_changed' => '两侧都变化；缺少可信基准全文，不能自动三方合并。',
+    'both_changed' => _review?['threeWayBaseContentAvailable'] == true
+        ? '两侧都变化：可核对三方正文差异，但仍需人工决定，不自动合并。'
+        : '两侧都变化；缺少可信基准全文，不能自动三方合并。',
     'same_content_as_room' => '数据库与外部文件正文一致。',
     'raw_only' => '已保全原始字节；文本不适合直接导入。',
     'room_only_changed' => '只有数据库变化。',
     'unchanged' => '没有新的外部正文。',
     _ => '先保全原始文件，再比较并审阅。',
   };
+
+  Widget _diffPanel(String title, Object? raw) {
+    if (raw is! Map) return Text('$title：没有可显示的基准差异。');
+    final complete = raw['complete'] == true;
+    final hunks = raw['hunks'] is List ? raw['hunks'] as List : const [];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 10),
+      Text(title, style: Theme.of(context).textTheme.titleSmall),
+      Text(complete ? '已比较当前范围的全部行' :
+          '文本过长、变更较多或预览已截断；不能据此判断没有其他差异'),
+      for (final entry in hunks)
+        if (entry is Map) Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: SelectableText(
+            '基准第${entry['baseStartLine']}行附近\n'
+            '− ${(entry['removed'] as List).join('\n− ')}\n'
+            '+ ${(entry['added'] as List).join('\n+ ')}',
+          ),
+        ),
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -172,14 +251,27 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
       if (_busy) const LinearProgressIndicator(),
       if (_error != null) Text(_error!, style:
         TextStyle(color: Theme.of(context).colorScheme.error)),
+      if (_notice != null) Text(_notice!),
       const SizedBox(height: 12),
       Text(_status),
       if (_observation?['state'] != null) Text('文件状态：${_observation!['state']}'),
+      if (_review == null && _observation?['state'] == 'matching_export')
+        OutlinedButton(
+          onPressed: _busy ? null : _saveBaseline,
+          child: const Text('外部编辑前：保存三方对照基准'),
+        ),
       if (_review == null) FilledButton(
         onPressed: _busy || _observation?['state'] != 'external_edit_conflict'
           ? null : _capture, child: const Text('1. 保全原文并审阅')),
       if (_review != null) ...[
         const SizedBox(height: 14),
+        if (_review!['threeWayBaseContentAvailable'] == true) ...[
+          const Text('已核验的上次导出基准正文（预览）'),
+          SelectableText(_review!['basePreview'] as String? ?? ''),
+          _diffPanel('基准 → 当前数据库的行差异', _review!['roomDiffFromBase']),
+          _diffPanel('基准 → 外部文件的行差异', _review!['externalDiffFromBase']),
+          const Text('行差异仅供人工审阅；不证明安全合并，也不更改任何原文件。'),
+        ],
         const Text('外部文件预览'), SelectableText(_review!['previewExternal'] as String? ?? ''),
         const SizedBox(height: 12),
         const Text('数据库原文预览'), SelectableText(_review!['previewRoom'] as String? ?? ''),
