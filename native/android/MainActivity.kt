@@ -35,7 +35,6 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Store the launch before configureFlutterEngine can expose the channel.
         captureActionContext(intent)
-        captureTodoTarget(intent)
         captureWorkspaceLaunch(intent)
         // An Activity created with an opaque launch theme can remain opaque
         // even when Flutter's NormalTheme later becomes transparent.
@@ -52,7 +51,6 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(newIntent)
         setIntent(newIntent)
         captureActionContext(newIntent)
-        captureTodoTarget(newIntent)
         captureWorkspaceLaunch(newIntent)
         // A single wake notification; the bounded mailbox is authoritative.
         // No route names or user text are sent in the callback.
@@ -69,7 +67,6 @@ class MainActivity : FlutterActivity() {
         localSearchBridge ?: SystemSearchBridge(this).also { localSearchBridge = it }
     private var contentBridge: ContentBridge? = null
     private var todoBridge: TodoBridge? = null
-    private var todoLaunchTarget: String? = null
     private var actionBridge: ActionBridge? = null
     private var routerAiDraftBridge: RouterAiDraftBridge? = null
     private var actionContextSeed: Map<String, Any?>? = null
@@ -130,16 +127,6 @@ class MainActivity : FlutterActivity() {
         return value
     }
 
-    @Synchronized
-    private fun captureTodoTarget(source: Intent?) {
-        todoLaunchTarget = if (source?.getStringExtra(EXTRA_DESTINATION) == "todos")
-            runCatching { TodoStore.validId(source.getStringExtra(TodoReminders.EXTRA_ITEM)) }.getOrNull()
-        else null
-    }
-
-    @Synchronized
-    internal fun takeTodoLaunchTarget(): String? = todoLaunchTarget.also { todoLaunchTarget = null }
-
     // Existing B09 seed contract remains explicit. No Router/clipboard read.
     internal fun takeActionCommand(): String? = null
 
@@ -169,8 +156,6 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 if (localSearch().handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
-                    "getWorkspaceDestination" ->
-                        result.success(workspaceDestinationFor(intent))
                     "getWorkspaceLaunch" -> result.success(workspaceLaunches.peek()?.toWire())
                     "ackWorkspaceLaunch" -> {
                         val requestId = (call.arguments as? Map<*, *>)?.get("requestId") as? String
@@ -178,9 +163,6 @@ class MainActivity : FlutterActivity() {
                             result.error("INVALID_INPUT", "工作区请求编号无效", null)
                         } else {
                             val acknowledged = workspaceLaunches.acknowledge(requestId)
-                            // The new envelope owns the exact target. Drop the legacy
-                            // take-once copy only when ACK consumed this request.
-                            if (acknowledged) todoLaunchTarget = null
                             result.success(acknowledged)
                         }
                     }
