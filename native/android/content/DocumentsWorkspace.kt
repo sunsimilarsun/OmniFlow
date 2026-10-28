@@ -2141,6 +2141,18 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                     WorkspaceFileLedger.isPossibleMarker(it.name) ||
                     WorkspaceFileEpochs.isPossibleAnchor(it.name)
             }) {
+                val stageCandidate = WorkspaceFileEpochs.parseStageName(file.name)
+                val reportedError = receipt["lastErrorCode"] as? String
+                val regularMarker = WorkspaceFileLedger.isPossibleMarker(file.name)
+                val archivedAnchor = WorkspaceFileEpochs.isPossibleAnchor(file.name)
+                // Return a bounded *anomaly* list, not the first 32 routine
+                // committed files in an epoch with 512 normal artifacts.
+                if (regularMarker && recordTrustworthy &&
+                    reportedError != "HEAD_CHAIN_CONFLICT") continue
+                if (archivedAnchor && reportedError?.startsWith("ARCHIVE") != true)
+                    continue
+                if (stageCandidate != null && recordTrustworthy &&
+                    file.name in recorded) continue
                 candidateCount++
                 if (candidateCount > WorkspaceFileRecoveryPolicy.MAX_PREVIEW_ITEMS) continue
                 val raw = try { read(tree, file.id, WorkspaceFileLedger.MAX_BYTES) }
