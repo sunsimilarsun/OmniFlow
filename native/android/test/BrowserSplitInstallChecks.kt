@@ -64,6 +64,10 @@ internal object BrowserSplitInstallChecks {
         expect(BrowserSplitInstallPolicy.Code.INVALID_SOURCE,
             o = network.copy(downloadUrl = "https://github.com/sunsimilarsun/Other/releases/download/v1/a.apk"))
         expect(BrowserSplitInstallPolicy.Code.INVALID_SOURCE,
+            o = network.copy(downloadUrl = "https://github.com/sunsimilarsun/OmniFlow/releases/download/v1"))
+        expect(BrowserSplitInstallPolicy.Code.INVALID_SOURCE,
+            o = network.copy(downloadUrl = "https://github.com/sunsimilarsun/OmniFlow/releases/download/v1/"))
+        expect(BrowserSplitInstallPolicy.Code.INVALID_SOURCE,
             o = network.copy(downloadUrl = official + "?token=abc"))
         expect(BrowserSplitInstallPolicy.Code.INVALID_SOURCE,
             o = network.copy(downloadUrl = official + "#fragment"))
