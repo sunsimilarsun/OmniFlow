@@ -143,18 +143,12 @@ class MediaPortablePreflightTest {
         assertFalse(invalid.receipt.lastErrorCode.orEmpty().contains("tampered"))
 
         val rawUrl = "https://cdn.example.org/media/a.m3u8?token=verysecret"
-        val exposed = manifest.copy(playlists = listOf(
-            manifest.playlists.single().copy(items = listOf(
-                manifest.playlists.single().items.single().copy(
-                    source = MediaPortableManifest.Source.PublicUrl(rawUrl))
-            ))
-        ))
         // A *malformed on-disk* document cannot be constructed using encode(),
         // which already refuses unsafe links. Simulate a corrupted remote edit.
         val safe = MediaPortableManifest.encode(manifest)
         val tampered = safe.replace(
-            """"type":"unavailable"""",
-            """"type":"public_url","url":"$rawUrl""""
+            "\\"type\\":\\"unavailable\\"",
+            "\\"type\\":\\"public_url\\",\\"url\\":\\"$rawUrl\\""
         )
         val rejected = plan(payload = tampered.toByteArray(Charsets.UTF_8))
         assertEquals(MediaPortablePreflight.Code.INVALID_MANIFEST, rejected.code)
