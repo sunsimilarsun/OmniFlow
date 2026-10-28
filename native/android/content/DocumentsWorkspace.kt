@@ -1867,74 +1867,93 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * Recovery status always comes from SAF artifacts, NOT the private pending
      * map. Never select highest mtime or silently skip malformed head files.
      */
+    /**
+     * On-demand cross-epoch inventory. Every epoch anchor and parent-linked
+     * head is independently reconstructed from SAF; a broken archived segment
+     * is never skipped. Orphan data is preserved and explicitly reported.
+     */
     @Synchronized override fun workspaceListSnapshot(
         target: WorkspaceFileLedger.Target
     ): Map<String, Any?> {
         try { target.validate() }
         catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
         val (tree, root) = workspaceRoot(false)
-        val directory = workspaceLedgerFolder(tree, root, target, false)
-        val files = if (directory == null) emptyList() else children(tree, directory.id)
-        val stageNames = files.filter { WorkspaceFileLedger.isStageFile(it.name) }
+        val ledger = workspaceLedgerFolder(tree, root, target, false)
+        val chain = if (ledger == null) emptyList()
+            else workspaceEpochChain(tree, ledger, target)
+        val latest = workspaceLatestHead(chain)
+        val head = latest?.head
+        val summary = workspaceEpochSummaries(tree, chain)
+        val active = chain.lastOrNull()
+        val files = if (active == null) emptyList() else
+            children(tree, active.directory.id)
+        val stages = files.filter { WorkspaceFileLedger.isStageFile(it.name) }
             .map { it.name }.sorted()
-        val markerNames = files.filter { WorkspaceFileLedger.isPossibleMarker(it.name) }
+        val markers = files.filter { WorkspaceFileLedger.isPossibleMarker(it.name) }
             .map { it.name }.sorted()
+        val orphanCount = summary.sumOf { it.orphanFiles }
         val pending = prefs.contains(workspacePendingKey(target)) ||
-            prefs.contains(workspacePublishKey(target))
-        var head: WorkspaceFileLedger.Head? = null
-        var code: String? = null
-        try { head = workspaceHead(tree, directory, target) }
-        catch (e: DocumentsFailure) { code = e.code }
-        if (code == null && stageNames.size > WorkspaceFileLedger.MAX_VERSIONS)
-            code = "HISTORY_LIMIT"
-        if (code == null && stageNames.any {
-            !Regex("data-r[1-9][0-9]*-[0-9a-f]{64}\\.blob").matches(it)
-        }) code = "STAGE_NAME_CONFLICT"
-        if (code == null && head != null &&
-            head.entry.sourceRevision == target.sourceRevision &&
+            prefs.contains(workspacePublishKey(target)) ||
+            prefs.contains("workspace_archive_pending:${target.module}:${target.idHash}")
+        var issue: String? = null
+        if (orphanCount > 0) issue = "ORPHAN_FILES"
+        if (head != null && head.entry.sourceRevision == target.sourceRevision &&
             (head.entry.sourceHash != target.sourceHash ||
                 head.entry.formatVersion != target.formatVersion)) {
-            code = "SOURCE_IDENTITY_CONFLICT"
+            issue = "SOURCE_IDENTITY_CONFLICT"
         }
-        var stableHash: String? = null
         val parent = workspaceStableParent(tree, root, target, false)
         val stable = parent?.let {
             child(tree, it.id, target.logicalPath.substringAfterLast("/"))
         }
-        if (stable != null) stableHash = sha(read(tree, stable.id,
-            WorkspaceFileLedger.MAX_BYTES))
-        if (code == null && head != null) {
-            if (stableHash == null) code = "STABLE_MISSING"
+        val stableHash = if (stable == null) null
+            else sha(read(tree, stable.id, WorkspaceFileLedger.MAX_BYTES))
+        if (head != null) {
+            if (stableHash == null) issue = "STABLE_MISSING"
             else if (head.entry.contentSha256 != stableHash)
-                code = "STABLE_CHANGED_CONFLICT"
-            else {
+                issue = "STABLE_CHANGED_CONFLICT"
+            else if (issue == null) {
                 try {
-                    val dir = directory ?: throw DocumentsFailure("STAGE_MISSING")
-                    workspaceStageBytes(tree, dir, target, head.entry.contentSha256)
-                } catch (e: DocumentsFailure) { code = e.code }
+                    val epoch = latest ?: throw DocumentsFailure("HEAD_MISSING")
+                    workspaceStageBytes(tree, epoch.directory, target.copy(
+                        sourceRevision = head.entry.sourceRevision,
+                        sourceHash = head.entry.sourceHash,
+                        formatVersion = head.entry.formatVersion
+                    ), head.entry.contentSha256)
+                } catch (e: DocumentsFailure) { issue = e.code }
             }
-        } else if (code == null && stable != null) {
-            code = "UNTRACKED_STABLE_FILE"
-        }
+        } else if (stable != null) issue = "UNTRACKED_STABLE_FILE"
         val state = when {
-            code != null -> "conflict"
-            pending -> "partial"
+            issue != null && issue != "ORPHAN_FILES" -> "conflict"
+            issue != null || pending -> "partial"
             head != null -> "staged"
-            stageNames.isNotEmpty() -> "staged"
+            summary.any { it.stagedFiles > 0 } -> "staged"
             else -> "legacy_authority"
         }
         return WorkspaceFileLedger.receipt(target, state,
-            stableHash ?: head?.entry?.contentSha256, head, code) +
-            mapOf("stableFilePresent" to (stable != null),
+            stableHash ?: head?.entry?.contentSha256, head, issue) +
+            mapOf(
+                "state" to state, "stableFilePresent" to (stable != null),
                 "stableObservedSha256" to stableHash,
-                "pendingRecovery" to pending,
-                "stageCount" to stageNames.size, "headCount" to markerNames.size,
-                "stageNames" to stageNames.take(32),
-                "headNames" to markerNames.take(32),
-                "truncated" to (stageNames.size > 32 || markerNames.size > 32),
+                "pendingRecovery" to pending, "orphanCount" to orphanCount,
+                "stageCount" to summary.sumOf { it.stagedFiles },
+                "headCount" to summary.sumOf { it.committedVersions },
+                "stageNames" to stages.take(32), "headNames" to markers.take(32),
+                "truncated" to (stages.size > 32 || markers.size > 32),
+                "epochCount" to chain.size,
+                "activeEpoch" to active?.number,
+                "archivedEpochCount" to chain.count { it.number < (active?.number ?: 1) },
+                "headEpoch" to latest?.number,
+                "globalGeneration" to if (head == null || latest == null) null
+                    else WorkspaceFileEpochs.globalGeneration(
+                        latest.number, head.entry.generation),
                 "headCurrentSourceRevision" to head?.entry?.sourceRevision,
-                "fileObservationMatchesHead" to (head != null &&
-                    stableHash == head.entry.contentSha256 && code == null))
+                "fileObservationMatchesHead" to (
+                    head != null && stableHash == head.entry.contentSha256 &&
+                        issue == null),
+                "authorityActivated" to false,
+                "historyArchivedInPlace" to true
+            )
     }
 
     @Synchronized override fun workspaceReconcile(
@@ -1945,7 +1964,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val state = when (e.code) {
             "PERMISSION_REVOKED", "UNCONFIGURED", "READ_ONLY" -> "permission_lost"
             "WORKSPACE_MISSING" -> "missing"
-            "DIRECTORY_TOO_LARGE", "HISTORY_LIMIT" -> "partial"
+            "DIRECTORY_TOO_LARGE", "HISTORY_LIMIT", "ARCHIVE_LIMIT",
+            "ARCHIVE_ANCHOR_PENDING", "ARCHIVE_PENDING_RECOVERY",
+            "ORPHAN_FILES" -> "partial"
             else -> "conflict"
         }
         WorkspaceFileLedger.receipt(target, state, null, null, e.code)
@@ -1973,10 +1994,17 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             ?: throw DocumentsFailure("STABLE_MISSING")
         val bytes = read(tree, stable.id, WorkspaceFileLedger.MAX_BYTES)
         if (sha(bytes) != hash) throw DocumentsFailure("STABLE_CHANGED_DURING_READ")
-        val dir = workspaceLedgerFolder(tree, root, target, false)
+        val ledger = workspaceLedgerFolder(tree, root, target, false)
             ?: throw DocumentsFailure("STAGE_MISSING")
-        if (!workspaceStageBytes(tree, dir, target, hash).contentEquals(bytes))
-            throw DocumentsFailure("STAGE_CHANGED")
+        val chain = workspaceEpochChain(tree, ledger, target)
+        val current = workspaceLatestHead(chain)
+            ?: throw DocumentsFailure("HEAD_MISSING")
+        val committed = current.head ?: throw DocumentsFailure("HEAD_MISSING")
+        if (committed.sha256 != report["headSha256"] ||
+            committed.entry.contentSha256 != hash)
+            throw DocumentsFailure("HEAD_CHANGED_DURING_READ")
+        if (!workspaceStageBytes(tree, current.directory, target, hash)
+            .contentEquals(bytes)) throw DocumentsFailure("STAGE_CHANGED")
         return report + mapOf("content" to bytes, "state" to "observed_bytes",
             "authorityState" to "staged")
     }
