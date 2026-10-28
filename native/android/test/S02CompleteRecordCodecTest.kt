@@ -294,6 +294,33 @@ class S02CompleteRecordCodecTest {
         assertFalse(knownExternal.partial)
     }
 
+    @Test fun conflictingCrossRecordTagIdsAndAttachmentPathsAreFlaggedPartial() {
+        val first = complete(incoming = emptyList())
+        val secondContent = content(item(id2), emptyList())
+        val sameTagIdentity = S02CompleteRecordCodec.seal(
+            secondContent, tags(), emptyList())
+        val page = S02CompleteSnapshotPage(
+            "same-room-tx", "stable-full-source-watermark", 0, true,
+            listOf(first, sameTagIdentity)
+        )
+        assertFalse(S02CompleteSnapshotAudit.inspect(
+            evidence(2), listOf(page)).partial)
+        val tagCollision = S02CompleteRecordCodec.seal(
+            secondContent, listOf(
+                tags()[0].copy(tagId = foreign), tags()[1]), emptyList())
+        val conflict = S02CompleteSnapshotAudit.inspect(evidence(2),
+            listOf(page.copy(records = listOf(first, tagCollision))))
+        assertTrue(conflict.reasons.contains("S02_TAG_NORMALIZED_CONFLICT"))
+        val differentAttachment = secondContent.copy(attachments = listOf(
+            S02Attachment("Attachments/screenshot/one.png",
+                ContentContract.sha256("different"), 9, "image/png")))
+        val other = S02CompleteRecordCodec.seal(
+            differentAttachment, tags(), emptyList())
+        val collision = S02CompleteSnapshotAudit.inspect(evidence(2),
+            listOf(page.copy(records = listOf(first, other))))
+        assertTrue(collision.reasons.contains("S02_ATTACHMENT_PATH_CONFLICT"))
+    }
+
     @Test fun preserveReadFlagsCoverageAndSourceAfterArchivedOrLinkOnly() {
         val original = item().copy(archivedAt = 50)
         val complete = complete(content(original))
