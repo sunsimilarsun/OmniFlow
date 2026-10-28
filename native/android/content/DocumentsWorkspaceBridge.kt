@@ -2,8 +2,10 @@ package dev.omniflow.omniflow.content
 
 import androidx.annotation.Keep
 import dev.omniflow.omniflow.WorkspaceFeatureBridge
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import io.flutter.plugin.common.BinaryMessenger
@@ -39,7 +41,8 @@ internal class DocumentsWorkspaceBridge(
         "workspaceReconcile", "status", "inspectProviderCapabilities",
         "createPrimaryNote", "readPrimaryNote", "listPrimaryNotes", "searchPrimaryNotes",
         "updatePrimaryNote", "exportFreshNotesBackup", "listFreshNotesBackups",
-        "restoreFreshNotesBackup"
+        "restoreFreshNotesBackup", "openExternalPrimaryNote",
+        "inspectExternalPrimaryNote", "importExternalPrimaryNote"
     )
 
     init { if (autoRegister) channel.setMethodCallHandler(::handle) }
@@ -145,6 +148,21 @@ internal class DocumentsWorkspaceBridge(
                             args["archiveSha256"] as? String
                                 ?: throw DocumentsFailure("INVALID_INPUT"),
                             args["confirmed"] == true)
+                        "openExternalPrimaryNote" -> workspace.openExternalPrimaryNote(
+                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"))
+                        "inspectExternalPrimaryNote" -> workspace.inspectExternalPrimaryNote(
+                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"))
+                        "importExternalPrimaryNote" -> workspace.importExternalPrimaryNote(
+                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+                            (args["expectedRevision"] as? Number)?.toLong()
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedCommitSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedExternalSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            (args["updatedAt"] as? Number)?.toLong()
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["confirmed"] == true)
                         "status" -> workspace.status()
                         "inspectProviderCapabilities" -> workspace.inspectProviderCapabilities(
                             args["itemId"] as? String
@@ -225,7 +243,33 @@ internal class DocumentsWorkspaceBridge(
                 }
                 main.post {
                     if (!closed) {
-                        if (outcome.second == null) result.success(outcome.first)
+                        if (outcome.second == null &&
+                            call.method == "openExternalPrimaryNote") {
+                            try {
+                                val data = outcome.first as? Map<*, *>
+                                    ?: throw DocumentsFailure("PRIMARY_EXTERNAL_BAD_RECEIPT")
+                                val target = Uri.parse(data["contentUri"] as? String
+                                    ?: throw DocumentsFailure("PRIMARY_EXTERNAL_BAD_RECEIPT"))
+                                if (target.scheme != "content")
+                                    throw DocumentsFailure("PRIMARY_EXTERNAL_BAD_RECEIPT")
+                                val edit = Intent(Intent.ACTION_EDIT).apply {
+                                    setDataAndType(target, "text/markdown")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                                    clipData = ClipData.newRawUri("Markdown", target)
+                                }
+                                val chooser = Intent.createChooser(edit, "使用外部 Markdown 编辑器")
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                                context.startActivity(chooser)
+                                result.success(mapOf("state" to "external_editor_opened",
+                                    "fileName" to data["fileName"]))
+                            } catch (_: Exception) {
+                                result.error("PRIMARY_EXTERNAL_EDITOR_UNAVAILABLE",
+                                    "无法打开外部 Markdown 编辑器；工作副本保留", null)
+                            }
+                        } else if (outcome.second == null) result.success(outcome.first)
                         else result.error(
                             outcome.second!!, "文件操作失败",
                             if (call.method.startsWith("workspace"))
