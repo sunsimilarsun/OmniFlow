@@ -1310,6 +1310,124 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         return current
     }
 
+    /** On-demand archive chain; old directory and every old blob remain untouched. */
+    private data class ArchiveCursor(
+        val root: Node, val active: Node?, val segment: Long,
+        val sealed: WorkspaceHistoryArchive.SealHead?,
+    )
+    private fun archiveKey(target: WorkspaceFileLedger.Target) =
+        "workspace_archive_pending:" + target.module + ":" + target.idHash
+
+    private fun historyRoot(tree: Uri, base: Node, create: Boolean): Node? {
+        val old = child(tree, base.id, "History")
+        if (old == null && !create) return null
+        return if (old != null) {
+            if (old.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                throw DocumentsFailure("ARCHIVE_DIRECTORY_CONFLICT")
+            old
+        } else folder(tree, base, "History", true)
+    }
+
+    private fun archiveBatch(
+        tree: Uri, base: Node, segment: Long, create: Boolean
+    ): Node? {
+        val root = historyRoot(tree, base, create) ?: return null
+        val name = WorkspaceHistoryArchive.bucket(segment)
+        val old = child(tree, root.id, name)
+        if (old == null && !create) return null
+        return if (old != null) {
+            if (old.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                throw DocumentsFailure("ARCHIVE_DIRECTORY_CONFLICT")
+            old
+        } else folder(tree, root, name, true)
+    }
+
+    private fun archiveSegment(
+        tree: Uri, base: Node, segment: Long, create: Boolean
+    ): Node? {
+        if (segment == 1L) return base
+        val parent = archiveBatch(tree, base, segment, create) ?: return null
+        val name = WorkspaceHistoryArchive.page(segment)
+        val old = child(tree, parent.id, name)
+        if (old == null && !create) return null
+        return if (old != null) {
+            if (old.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                throw DocumentsFailure("ARCHIVE_DIRECTORY_CONFLICT")
+            old
+        } else folder(tree, parent, name, true)
+    }
+
+    private fun archiveSeals(
+        tree: Uri, base: Node, target: WorkspaceFileLedger.Target
+    ): List<WorkspaceHistoryArchive.FileRecord> {
+        val history = historyRoot(tree, base, false) ?: return emptyList()
+        val batches = children(tree, history.id)
+        if (batches.any { !Regex("b[0-9]{8}").matches(it.name) ||
+                it.mime != DocumentsContract.Document.MIME_TYPE_DIR })
+            throw DocumentsFailure("ARCHIVE_DIRECTORY_CONFLICT")
+        val records = mutableListOf<WorkspaceHistoryArchive.FileRecord>()
+        for (batch in batches) {
+            val files = children(tree, batch.id)
+            for (entry in files) {
+                if (entry.name.startsWith("seal-")) {
+                    val bytes = read(tree, entry.id, 8192)
+                    val text = try {
+                        Charsets.UTF_8.newDecoder()
+                            .onMalformedInput(CodingErrorAction.REPORT)
+                            .onUnmappableCharacter(CodingErrorAction.REPORT)
+                            .decode(ByteBuffer.wrap(bytes)).toString()
+                    } catch (_: Exception) { throw DocumentsFailure("ARCHIVE_SEAL_CONFLICT") }
+                    val record = WorkspaceHistoryArchive.FileRecord(entry.name, text)
+                    val parsed = try { WorkspaceHistoryArchive.decode(record) }
+                        catch (_: Exception) { throw DocumentsFailure("ARCHIVE_SEAL_CONFLICT") }
+                    if (WorkspaceHistoryArchive.bucket(parsed.seal.segment) != batch.name)
+                        throw DocumentsFailure("ARCHIVE_LOCATION_CONFLICT")
+                    records += record
+                } else if (entry.name.startsWith("p")) {
+                    if (!Regex("p[0-9]{8}").matches(entry.name) ||
+                        entry.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                        throw DocumentsFailure("ARCHIVE_DIRECTORY_CONFLICT")
+                } else throw DocumentsFailure("ARCHIVE_DIRECTORY_CONFLICT")
+            }
+        }
+        return records
+    }
+
+    private fun archiveCursor(
+        tree: Uri, root: Node, target: WorkspaceFileLedger.Target,
+        create: Boolean
+    ): ArchiveCursor {
+        val base = workspaceLedgerFolder(tree, root, target, create)
+            ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
+        val seals = archiveSeals(tree, base, target)
+        val last = try { WorkspaceHistoryArchive.resolve(target, seals) }
+            catch (_: Exception) { throw DocumentsFailure("ARCHIVE_CHAIN_CONFLICT") }
+        val segment = WorkspaceHistoryArchive.nextSegment(last)
+        // An unexpected future page without its parent seal is recoverable
+        // evidence, not permission to silently skip a broken chain.
+        val history = historyRoot(tree, base, false)
+        if (history != null) {
+            for (batch in children(tree, history.id)) {
+                for (entry in children(tree, batch.id)) {
+                    if (entry.name.matches(Regex("p[0-9]{8}"))) {
+                        val index = entry.name.drop(1).toLongOrNull()
+                            ?: throw DocumentsFailure("ARCHIVE_LOCATION_CONFLICT")
+                        if (index > segment || index < 2 ||
+                            WorkspaceHistoryArchive.bucket(index) != batch.name)
+                            throw DocumentsFailure("UNSEALED_ARCHIVE_PAGE")
+                    }
+                }
+            }
+        }
+        return ArchiveCursor(base, archiveSegment(tree, base, segment, create),
+            segment, last)
+    }
+
+    private fun activeStageFolder(
+        tree: Uri, root: Node, target: WorkspaceFileLedger.Target,
+        create: Boolean
+    ): ArchiveCursor = archiveCursor(tree, root, target, create)
+
     private fun workspaceHead(
         tree: Uri, directory: Node?, target: WorkspaceFileLedger.Target
     ): WorkspaceFileLedger.Head? {
