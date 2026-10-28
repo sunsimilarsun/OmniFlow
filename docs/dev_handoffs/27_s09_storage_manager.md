@@ -123,3 +123,52 @@
 | G3 | BLOCKED：没有全量业务 Authority 切换与旧 writer freeze |
 | G4 | SOURCE_ONLY：UI 页面和 DTO 存在，但尚无 B10 设置入口与真实总状态 Port |
 | G5 | NOT RUN：保留 Draft，统一运行验收之后再定级 |
+
+
+---
+
+## 7. B2 冲突恢复、孤儿证据与超过 256 代归档 UI 接线（2026-10-28）
+
+**状态：SOURCE-WIRED-CANDIDATE，不是 G4/G5 验收通过，也不是 G3 文件权威。**
+
+### 7.1 去重后唯一 S00 事实来源
+
+本轮重新核对 main（ad958d2057d249be4ba738ac8f72ac4609b65bfb）、AGENTS.md、Batch B #95、S00 #92、S01 #93、S03 #103 及 S09 #99。S00 #92 的 docs/storage/S00_WORKSPACE_PORT_V1.md 和 WorkspaceStorageContractV1.kt 已源代码级冻结 v1（protocolVersion=1，protocolFormat=omniflow.workspace-port.v1）。S00 原位保留 epoch 1 的前 256 代，后续在 epochs/e000002 等目录通过不可变 anchor 连接前一 epoch 的完整 SHA。最多 512 epoch，每段 256 代，**共 131072 代**；不足一整段或缺锚点不能偷偷跳过，超过容量拒绝而不删旧历史。系统无通用跨 Provider CAS，源代码冻结不等于设备验收。
+
+本轮先建立过独立 S00 #107 临时 64-window 候选，随后发现 #92 已有更完整、不同格式的同范围实现。**#107 已关闭且未合入**，其代码不能进入正式集成；所有 S09 适配均已从临时 #107 方法迁回 #92 真正的 frozen v1。未强制修改 main、S00 #92、S01 #93、S03 #103。
+
+### 7.2 S09 实际提交文件
+
+| S09 owned 文件 | 新增行为 |
+| --- | --- |
+| lib/src/storage/storage_manager_recovery_port.dart | 使用原 DocumentsWorkspaceClient，严格解析 S00 workspaceGrantStatus、workspaceInspectRecovery、workspaceListArchive、workspacePreserveEvidence、workspaceRestoreStable、workspacePrepareNextEpoch、workspaceDismissPending 真实回执。v1 envelope、Authority=false、ProviderCas=false、哈希、旧/新状态、epoch 和游标都需验证；无第二套 SAF writer/MethodChannel。 |
+| lib/src/storage/storage_manager_recovery_page.dart | 明示二级页面：来源/冲突 SHA 预览、孤儿证据清单（32 条封顶并提示截断）、历史 epoch 汇总（20 条/页）、用户确认的独立证据副本、只对不存在的稳定文件从已校验链 create-only 恢复、无删除的下一归档 epoch 准备、stage/evidence 过期 pending hint 清理。任何操作先读回最新状态并弹窗确认；取消无写入，失败清除旧可操作结果。 |
+| lib/src/storage/storage_manager_page.dart | 只有 B10 注入 RecoveryTarget/RecoveryPort 才开放显式二级页，普通 ZIP、批量回退与其他危险按钮仍禁用。原生 Router/Home 首帧没有 SAF 扫描。 |
+| lib/src/storage/storage_manager_models.dart、storage_manager_codec.dart、storage_manager_s00_adapter.dart | 补齐 headEpoch、globalGeneration、epochCount、archivedEpochCount、orphanFileCount、historyArchivedInPlace，严格区分单 epoch 的本地 generation 1..256 与全局 generation 1..131072，untracked stable 视为冲突而非已迁移。 |
+| test/storage_manager_recovery_port_test.dart、test/storage_manager_recovery_page_test.dart | 新增 15 个端口与 6 个 Widget 待执行测试源码。涵盖 v1 兼容、257/512 epoch、131072 代、异常/重名、路径和 SHA、过期游标、用户取消、授权失效、假成功、无覆盖恢复、仅 stage/evidence 可清理、页面销毁后迟到回执。累计 S09 约 74 个待运行测试案例（前轮 53 + 本轮 21）。 |
+
+### 7.3 冻结的 B2 方法、输入及安全回执
+
+唯一传输通道 dev.omniflow/documents.v1。每项业务由 owner 提供 **module, nativeId, logicalPath, sourceRevision, sourceHash, formatVersion** 六个 Target 字段；不使用 Room rowId/SAF documentId、当前时间或 UI 分页生成跨设备身份。
+
+- workspaceInspectRecovery(Target)：每记录状态、lastErrorCode、stableObservedSha256、最多32个 anomalies/candidates（epoch、name、observedSha256、expectedSha256、state、preservationAllowed）、candidateCount、truncated、pendingProofs、actions。预览截断≠其余已处理。
+- workspaceListArchive(Target,cursor?,limit<=20)：items 中的 epoch/committedVersions/headSha256/archived/stagedFiles/orphanFiles，含 snapshotDigest、nextCursor、totalSegments、totalCommittedVersions、noDelete=true。
+- workspacePreserveEvidence(Target,kind=stable|entity_artifact,epoch?,sourceName?,expectedObservedSha256,confirmed=true)：S00 在读回源 SHA 后保全至 recovery/preserved-<sha>.blob；成功只显示 evidence_preserved、copySha256、deletedSources=0、resolvedConflict=false，不能写业务恢复成功。
+- workspaceRestoreStable(Target,expectedHeadSha256,confirmed=true)：仅在稳定文件原先不存在且所有旧 head/stage 回读符合 SHA 时 create-only；已存在（包含部分文件）拒绝覆盖。回执 stable_restored_observation、originalHistoryRetained=true、deletedSources=0。
+- workspacePrepareNextEpoch(Target,expectedHeadSha256,confirmed=true)：要求上一 epoch 满256，确认后只追加链接父 SHA 的新 anchor；回执 archive_prepared、archivedFilesRemoved=0。
+- workspaceDismissPending(Target,kind=stage|evidence,expectedPendingSha256,confirmed=true)：仅清除私有待办提示，droppedUserFiles=0、originalArtifactsRetained=true、stillRequiresManualReview=true；不可 dismiss commit/archive/restore 意图。
+- workspaceReadHistoricalVersion 已由 S00 提供逐版本字节回读，S09 本轮只显示 epoch 元信息；具体历史正文比对/领域导入仍待 S01/S02 codecs。
+- 所有 S00 工作区成功回执附 protocolVersion=1、protocolFormat=omniflow.workspace-port.v1、authorityActivated=false、providerCasGuaranteed=false；错误 detail 包括 errorGroup、retryAutomatically=false、preserveOriginalFiles=true。权限、冲突、损坏、部分写入和未知错误均 fail closed，禁止自动补写或重试。
+
+### 7.4 各模块实际依赖与 G0–G5
+
+S01–S08 各领域必须产出稳定原业务身份/来源 owner+sourceKey/revision/hash、关系附件闭包、完整一致性 source watermark 及 migrated/staged/verified/activated/partial 计数；S09 单记录观测不能推断全库完成。S03 #103 的 ZIP manifest complete 只是未受信任的声明，需要实际 verified 领域快照和恢复证据。B10 独占共享 Settings 接线、选定真实 Target、状态刷新以及 S00 #92 与 S01 #93 重叠 Android 源码的三方合并。
+
+- G0：SOURCE_ONLY（最新代码、分支与契约已核对）。
+- G1：SOURCE_ONLY（S09 adapter、严格回执和测试源码已提交）。
+- G2：S00 的文件暂存/归档源码候选，设备和 Provider 真实性 NOT RUN。
+- G3：BLOCKED，旧业务持久层尚未统一冻结或切换 Authority。
+- G4：SOURCE-WIRED-CANDIDATE；独立二级 UI 与 S00 v1 数据/操作适配写好，但未由 B10 进入正式 Settings，也无运行验证。
+- G5：NOT RUN：Dart format/analyze、Flutter widget/unit test、Kotlin/JUnit、Gradle、APK、旧 Room 数据升级、Android 真机/多 SAF Provider/断电/撤权/外部编辑并发均尚未执行。
+
+旧数据库、旧历史、现有用户文件、签名媒体链接/凭据均未被修改或导出。SAF 无跨进程原子 CAS，设备竞态仍需 G5；证据副本写中断可能留下半文件，禁止自动删；超过32异常必须保留人工排查路径。下一步首先由 B10 串行集成 S00 v1 + S09 #99 + S01 #93，确保一个真实 domain 提供准确 Target 和状态回执，再按既定安排集中运行实际构建/设备验收。若 S00 v1 的语义改变，必须另起显式协议版本，不能悄悄破坏消费者。

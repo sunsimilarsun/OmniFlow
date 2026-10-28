@@ -285,10 +285,10 @@ void main() {
 
   test('fresh confirmation can prepare next archive anchor without deleting',
       () async {
-    final inspect = (await const StorageManagerRecoveryPort()
-        .inspect(target)).inspection;
     overrides['workspaceInspectRecovery'] = inspection()
       ..['actions'] = ['prepare_next_epoch'];
+    final inspect = (await const StorageManagerRecoveryPort()
+        .inspect(target)).inspection;
     final action = await const StorageManagerRecoveryPort().prepareNextEpoch(
       target, inspect, userConfirmed: true,
     );
