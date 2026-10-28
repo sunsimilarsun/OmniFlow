@@ -45,7 +45,11 @@ class BackupExportSelection {
     try {
       BackupEntryPrivacy.validate(moduleId, path, bytes);
     } on FormatException catch (e) {
-      return BackupCandidateReview(BackupCandidateAction.refused, e.message);
+      return BackupCandidateReview(
+        BackupCandidateAction.refused,
+        RegExp(r'^S03_[A-Z0-9_]+$').hasMatch(e.message)
+            ? e.message : 'S03_EXPORT_REJECTED',
+      );
     }
     if (!verifiedSourceSnapshot) {
       return const BackupCandidateReview(
