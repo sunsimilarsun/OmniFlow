@@ -183,6 +183,25 @@ class DocumentsWorkspaceClient {
     'expectedSnapshotSha256': expectedSnapshotSha256,
   });
 
+  /// Explicit user selections for bounded insert/delete hunks. Native checks
+  /// the same immutable snapshot/Room review token again before returning a
+  /// *new-copy-only* Markdown candidate; it never overwrites the source.
+  Future<Map<String, Object?>> composeReviewedExternalHunkMerge(String itemId, {
+    required String snapshotName, required String expectedSnapshotSha256,
+    required String expectedReviewToken, required List<String> choices,
+    required bool confirmed,
+  }) => call('composeReviewedExternalHunkMerge', {
+    'itemId': itemId, 'snapshotName': snapshotName,
+    'expectedSnapshotSha256': expectedSnapshotSha256,
+    'expectedReviewToken': expectedReviewToken,
+    'choices': choices, 'confirmed': confirmed,
+  });
+
+  /// Read-only, bounded inventory of previously saved raw external snapshots.
+  /// A verified snapshot is not proof of current live stable-file equality.
+  Future<Map<String, Object?>> inspectExternalNoteSnapshots(String itemId) =>
+      call('inspectExternalNoteSnapshots', {'itemId': itemId});
+
   /// Native reconstructs merged content from verified sources and line choices.
   /// No stable file or existing Room NOTE is modified by this call.
   Future<Map<String, Object?>> composeReviewedExternalManualMerge(String itemId, {
