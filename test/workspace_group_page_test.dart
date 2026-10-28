@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:omniflow/src/storage/backup_digest.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,15 +18,17 @@ void main() {
   final calls = <String>[];
   var badBackup = false;
   var activated = false;
-  Map<String, Object?> receipt() => {
+  var failNextUpdateWrite = false;
+  var missingUpdatedCandidate = false;
+  Map<String, Object?> receipt({bool versionTwo = false}) => {
     'protocolFormat': 'omniflow.workspace-group-executor.v1',
-    'scope': updateActive
+    'scope': versionTwo
         ? 'single-note-versioned-update-candidate'
         : 'single-note-gen1-candidate-copy',
-    'generation': updateActive ? 2 : 1,
+    'generation': versionTwo ? 2 : 1,
     'nativeId': id,
-    'candidateCommitSha256': updateActive ? updatedCommit : commit,
-    'parentCommitSha256': updateActive ? commit : null,
+    'candidateCommitSha256': versionTwo ? updatedCommit : commit,
+    'parentCommitSha256': versionTwo ? commit : null,
     'memberCount': 2,
     'domainPairDecoded': true,
     'authorityActivated': activated,
@@ -51,12 +54,28 @@ void main() {
     badBackup = false;
     activated = false;
     updateActive = false;
+    failNextUpdateWrite = false;
+    missingUpdatedCandidate = false;
     SharedPreferences.setMockInitialValues({});
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call.method);
           if (call.method == 'groupPrepareNoteUpdateFromNote') updateActive = true;
-          return receipt();
+          final args = call.arguments is Map ? call.arguments as Map : {};
+          final versionTwo = call.method == 'groupPrepareNoteUpdateFromNote' ||
+              (call.method == 'groupWriteNoteCandidate' && updateActive) ||
+              (call.method == 'groupReadNoteCandidate' &&
+                  args['commitSha256'] == updatedCommit);
+          if (call.method == 'groupWriteNoteCandidate' &&
+              updateActive && failNextUpdateWrite) {
+            failNextUpdateWrite = false;
+            throw PlatformException(code: 'GROUP_WRITE_UNCERTAIN');
+          }
+          if (call.method == 'groupReadNoteCandidate' &&
+              args['commitSha256'] == updatedCommit && missingUpdatedCandidate) {
+            throw PlatformException(code: 'GROUP_CANDIDATE_MISSING');
+          }
+          return receipt(versionTwo: versionTwo);
         });
   });
   tearDown(
@@ -162,8 +181,53 @@ void main() {
   test('generation 2 receipt must have a matching scope and generation', () async {
     updateActive = true;
     final result = await const WorkspaceGroupClient(channel: channel)
-        .call('groupReadNoteCandidate', {}, id, commit: updatedCommit);
+        .call('groupReadNoteCandidate', {'commitSha256': updatedCommit}, id, commit: updatedCommit);
     expect(result['generation'], 2);
+  });
+
+
+  testWidgets('unknown write keeps parent locator and pending hash; restart checks completed file', (tester) async {
+    await open(tester);
+    await publish(tester);
+    await tap(tester, '1. 读取当前笔记');
+    failNextUpdateWrite = true; // Provider might have published before losing its ACK.
+    await tap(tester, '2. 发布更新候选');
+    await tap(tester, '确认');
+    final prefs = await SharedPreferences.getInstance();
+    const indexKey = 'omniflow_group_copy_locators_v1';
+    var index = jsonDecode(prefs.getString(indexKey)!) as Map;
+    expect((index[id] as Map)['commit'], commit);
+    expect((index[id] as Map)['pendingCommit'], updatedCommit);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    calls.clear();
+    await open(tester);
+    expect(calls, ['groupReadNoteCandidate', 'groupReadNoteCandidate']);
+    index = jsonDecode((await SharedPreferences.getInstance()).getString(indexKey)!) as Map;
+    expect((index[id] as Map)['commit'], updatedCommit);
+    expect((index[id] as Map).containsKey('pendingCommit'), isFalse);
+    expect(find.textContaining('已重新核验上次中断'), findsOneWidget);
+  });
+
+  testWidgets('incomplete candidate is never promoted or automatically rewritten on restart', (tester) async {
+    await open(tester);
+    await publish(tester);
+    await tap(tester, '1. 读取当前笔记');
+    failNextUpdateWrite = true;
+    await tap(tester, '2. 发布更新候选');
+    await tap(tester, '确认');
+    missingUpdatedCandidate = true;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    calls.clear();
+    await open(tester);
+    expect(calls, ['groupReadNoteCandidate', 'groupReadNoteCandidate']);
+    expect(calls, isNot(contains('groupWriteNoteCandidate')));
+    final prefs = await SharedPreferences.getInstance();
+    final index = jsonDecode(prefs.getString('omniflow_group_copy_locators_v1')!) as Map;
+    expect((index[id] as Map)['commit'], commit);
+    expect((index[id] as Map)['pendingCommit'], updatedCommit);
+    expect(find.textContaining('存在待恢复的候选副本'), findsOneWidget);
   });
 
 }

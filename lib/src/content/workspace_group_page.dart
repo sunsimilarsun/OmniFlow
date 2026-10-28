@@ -68,7 +68,7 @@ class WorkspaceGroupPage extends StatefulWidget {
 class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
   static const _locatorKey = 'omniflow_group_copy_locators_v1';
   Map<String, Object?>? _prepared, _backup;
-  String? _commit, _session, _notice, _error;
+  String? _commit, _pendingCommit, _session, _notice, _error;
   bool _busy = true, _published = false, _restored = false, _preparedIsUpdate = false;
   @override
   void initState() {
@@ -133,6 +133,8 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
     if (values.length >= 64) values.remove(values.keys.first);
     values[widget.nativeId] = {
       'commit': _commit,
+      // A pending hash is a crash recovery hint, NEVER a verified active version.
+      if (_pendingCommit != null) 'pendingCommit': _pendingCommit,
       if (_session != null) 'session': _session,
     };
     if (!await prefs.setString(_locatorKey, jsonEncode(values)))
@@ -145,6 +147,8 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
     if (value == null) return;
     if (value is! Map ||
         !WorkspaceGroupClient._hash(value['commit']) ||
+        (value['pendingCommit'] != null &&
+            !WorkspaceGroupClient._hash(value['pendingCommit'])) ||
         value['session'] != null &&
             (value['session'] is! String ||
                 !RegExp(
@@ -153,8 +157,27 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
       throw const FormatException('Invalid candidate locator');
     }
     _commit = value['commit'] as String;
+    _pendingCommit = value['pendingCommit'] as String?;
     _session = value['session'] as String?;
-    await _readCandidate();
+    await _readCandidate(); // The last confirmed version is still the initial choice.
+    final pending = _pendingCommit;
+    if (pending != null) {
+      try {
+        // No automatic write/retry. Promote only a full, independently read
+        // manifest+pair that matches the durable pending candidate hash.
+        await _readCandidate(verifyCommit: pending);
+        _commit = pending;
+        _pendingCommit = null;
+        _session = null;
+        _published = true;
+        await _saveLocator();
+        _notice = '已重新核验上次中断的完整候选版本，旧版本仍保留。';
+      } on Exception {
+        // Incomplete/permission-lost/corrupt attempts remain preserved. Do not
+        // advance the locator, silently discard the hint or retry SAF writes.
+        _notice = '发现尚未确认的候选写入；旧版本仍可用，原始文件与待恢复记录已保留。';
+      }
+    }
     if (_session != null) await _readRestore();
   }
 
@@ -221,6 +244,10 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
     await _run(() async {
       final source = _prepared!;
       final candidateCommit = source['candidateCommitSha256'] as String;
+      // Persist the *intent* before any SAF mutation. A crash after manifest
+      // publication but before locator commit can then be verified on restart.
+      _pendingCommit = candidateCommit;
+      await _saveLocator();
       final published = await widget.client.call(
         'groupWriteNoteCandidate',
         {
@@ -232,8 +259,10 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
         widget.nativeId,
         commit: candidateCommit,
       );
+      await _readCandidate(verifyCommit: candidateCommit);
       _commit = candidateCommit;
-      await _readCandidate();
+      _pendingCommit = null;
+      _published = true;
       await _saveLocator();
       _prepared = null;
       if (_preparedIsUpdate && published['sourceObservationStable'] != true) {
@@ -242,15 +271,17 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
     });
   }
 
-  Future<void> _readCandidate() async {
-    _published = false;
+  Future<void> _readCandidate({String? verifyCommit}) async {
+    final target = verifyCommit ?? _commit;
+    if (target == null) throw const FormatException('Missing candidate hash');
+    if (verifyCommit == null) _published = false;
     await widget.client.call(
       'groupReadNoteCandidate',
-      _reference,
+      {'nativeId': widget.nativeId, 'commitSha256': target},
       widget.nativeId,
-      commit: _commit,
+      commit: target,
     );
-    _published = true;
+    if (verifyCommit == null) _published = true;
     _notice = '候选副本的两个成员已从目录回读核验。';
   }
 
@@ -356,13 +387,15 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
           child: Text(_preparedIsUpdate ? '2. 发布更新候选' : '2. 创建候选副本'),
         ),
         OutlinedButton(
-          onPressed: _busy || !_published ? null : _export,
+          onPressed: _busy || !_published || _prepared != null || _pendingCommit != null ? null : _export,
           child: const Text('3. 保存 ZIP 备份'),
         ),
         OutlinedButton(
           onPressed: _busy || _backup == null ? null : _restore,
           child: const Text('4. 恢复到独立目录'),
         ),
+        if (_pendingCommit != null)
+          const Text('存在待恢复的候选副本；将只核验文件，不自动覆盖旧版本。'),
         if (_commit != null)
           TextButton(
             onPressed: _busy ? null : () => _run(_readCandidate),
