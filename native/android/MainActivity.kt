@@ -25,7 +25,6 @@ import com.google.common.util.concurrent.ListenableFuture
 class MainActivity : FlutterActivity() {
     companion object {
         const val EXTRA_DESTINATION = "dev.omniflow.workspace.destination"
-        const val EXTRA_CONTENT_ITEM_ID = "dev.omniflow.workspace.content_item_id"
         const val EXTRA_AI_INPUT = "dev.omniflow.workspace.ai_input"
         const val EXTRA_AI_REQUEST_ID = "dev.omniflow.workspace.ai_request_id"
     }
@@ -55,21 +54,11 @@ class MainActivity : FlutterActivity() {
         captureActionContext(newIntent)
         captureTodoTarget(newIntent)
         captureWorkspaceLaunch(newIntent)
+        // A single wake notification; the bounded mailbox is authoritative.
+        // No route names or user text are sent in the callback.
         flutterEngine?.let { engine ->
             MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
-                .invokeMethod(
-                    when (workspaceDestinationFor(newIntent)) {
-                        "info_hub" -> "openInfoHubFromNative"
-                        "action_hub" -> "openActionHubFromNative"
-                        "ai_handoff" -> "openAiHandoffFromNative"
-                         "content_detail" -> "openContentDetailFromNative"
-                        "todos" -> "openTodosFromNative"
-                        "search_config" -> "openSearchConfigFromNative"
-                        "mail" -> "openMailFromNative"
-                        else -> "openSettingsFromNative"
-                    },
-                    null
-                )
+                .invokeMethod("workspaceLaunchUpdated", null)
         }
     }
 
@@ -111,10 +100,6 @@ class MainActivity : FlutterActivity() {
         if (source?.action == Intent.ACTION_PROCESS_TEXT) "action_hub"
         else source?.getStringExtra(EXTRA_DESTINATION)
 
-    private fun contentItemIdFor(source: Intent?): String? =
-        if (workspaceDestinationFor(source) == WorkspaceDestination.CONTENT_DETAIL.wireValue)
-            source?.getStringExtra(EXTRA_CONTENT_ITEM_ID) else null
-
     private fun aiInputFor(source: Intent?): String? =
         if (workspaceDestinationFor(source) == WorkspaceDestination.AI_HANDOFF.wireValue)
             source?.getStringExtra(EXTRA_AI_INPUT) else null
@@ -129,8 +114,9 @@ class MainActivity : FlutterActivity() {
         val fresh = requestId != null && runCatching {
             RouterAiDraftStore(applicationContext).takeFreshAutomaticPermit(requestId, input)
         }.getOrDefault(false)
-        workspaceLaunches.offer(destination, contentItemIdFor(source), input,
-            todoItemIdFor(source), requestId, fresh)
+        workspaceLaunches.offer(destination, aiInput = input,
+            todoItemId = todoItemIdFor(source), aiRequestId = requestId,
+            aiAutoSendAllowed = fresh)
     }
 
     private fun todoItemIdFor(source: Intent?): String? =
@@ -224,18 +210,6 @@ class MainActivity : FlutterActivity() {
                     } catch (_: IllegalArgumentException) {
                         result.error("INVALID_HOME_FOCUS",
                             "待办、提醒和备忘快照格式无效；旧快照未被清除", null)
-                    }
-                    // Compatibility for an old workspace: never recreate mail data.
-                    "updateHomeMail" -> result.error(
-                        "FEATURE_REMOVED", "独立邮箱功能已移除", null)
-                    "retireLegacyMailSnapshot" -> {
-                        val appContext = applicationContext
-                        Thread({
-                            val ok = try {
-                                HomeSnapshotStore.retireLegacyMail(appContext)
-                            } catch (_: Exception) { false }
-                            Handler(Looper.getMainLooper()).post { result.success(ok) }
-                        }, "omniflow-mail-retirement").start()
                     }
                     "getSearchUiPreferences", "setSearchUiPreferences" -> {
                         val write = call.method == "setSearchUiPreferences"
