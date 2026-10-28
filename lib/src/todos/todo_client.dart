@@ -42,11 +42,6 @@ class TodoClient {
   Future<TodoStatus> requestExact() async =>
       TodoStatus.fromWire(_map(await _invoke<Object>('requestExactPermission')));
 
-  Future<String?> takeLaunchTarget() async {
-    if (_closed) return null;
-    return _channel.invokeMethod<String>('takeLaunchTarget');
-  }
-
   Future<List<TodoListModel>> lists() async {
     final rows = await _invoke<List<Object?>>('lists');
     return rows.map((raw) => TodoListModel.fromWire(_map(raw))).toList();
