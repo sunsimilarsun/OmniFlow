@@ -1,0 +1,223 @@
+package dev.omniflow.omniflow.content
+
+import org.junit.Assert.*
+import org.junit.Test
+
+/** B1 test SOURCE only; B10 build owner registers it in the Android Host.
+ * Receipts here are synthetic contract fixtures, never real SAF observations. */
+internal class S02WorkspacePortWireTest {
+    private val id = "550e8400-e29b-41d4-a716-446655440000"
+    private val otherId = "550e8400-e29b-41d4-a716-446655440001"
+
+    private fun reject(code: String, work: () -> Any?) {
+        try { work(); fail("Expected $code") }
+        catch (e: S02Rejected) { assertEquals(code, e.code) }
+    }
+
+    private fun request(): S02StorageStageRequest {
+        val source = ContentContract.create(id, ContentDraft(
+            ContentKind.WEB, "中文网页", "保存的全文😀\n第二行",
+            BodyState.EXTRACTED, BodyCoverage.FULL, "https://example.org/article"
+        ), 100L)
+        val open = S02OpenContentCodec.fromB05(source, emptyList(), emptyList())
+        val complete = S02CompleteRecordCodec.seal(open, emptyList(), emptyList())
+        val watermark = ContentContract.sha256("complete transaction snapshot")
+        val evidence = S02SnapshotEvidence("snapshot-1", watermark, 1, true, 3)
+        val audit = S02CompleteSnapshotAudit.inspect(evidence, listOf(
+            S02CompleteSnapshotPage("snapshot-1", watermark, 0, true, listOf(complete))
+        ))
+        assertFalse(audit.partial)
+        return S02StorageHandoff.stageRequest(complete, evidence, audit)
+    }
+
+    private fun baseReceipt(req: S02StorageStageRequest): Map<String, Any?> = mapOf(
+        "protocolVersion" to 1,
+        "protocolFormat" to "omniflow.workspace-port.v1",
+        "module" to "b05",
+        "nativeId" to req.nativeId,
+        "sourceRevision" to req.sourceRevision,
+        "sourceHash" to req.sourceHash,
+        "destinationLogicalPath" to req.destinationLogicalPath,
+        "destinationHash" to req.expectedFileSha256,
+        "fileFormatVersion" to "omniflow.s02.content.v2",
+        "checkedAt" to 200L,
+        "authorityState" to "staged",
+        "lastErrorCode" to null,
+        "authorityActivated" to false,
+        "sourceRevisionChecked" to false,
+        "providerCasGuaranteed" to false,
+        "headSha256" to null,
+        "generation" to null
+    )
+
+    private fun stageReceipt(req: S02StorageStageRequest): Map<String, Any?> =
+        baseReceipt(req) + mapOf(
+            "state" to "staged", "pendingRecovery" to true,
+            "stageName" to ("data-r" + req.sourceRevision + "-" +
+                req.expectedFileSha256 + ".blob")
+        )
+
+    private fun readReceipt(req: S02StorageStageRequest): Map<String, Any?> =
+        baseReceipt(req) + mapOf(
+            "state" to "observed_bytes",
+            "pendingRecovery" to false,
+            "fileObservationMatchesHead" to true,
+            "headCurrentSourceRevision" to req.sourceRevision,
+            "headSha256" to ContentContract.sha256("head"),
+            "generation" to 1L,
+            "content" to req.payloadUtf8.toByteArray(Charsets.UTF_8)
+        )
+
+    @Test fun s00TargetHasExactModuleAndSixFields() {
+        val r = request()
+        assertEquals("b05", r.module)
+        val target = S02WorkspacePortWire.target(r)
+        assertEquals(setOf("module", "nativeId", "logicalPath",
+            "sourceRevision", "sourceHash", "formatVersion"), target.keys)
+        assertEquals("b05", target["module"])
+        assertEquals("Articles/$id.json", target["logicalPath"])
+        assertEquals("omniflow.s02.content.v2", target["formatVersion"])
+        val call = S02WorkspacePortWire.stageCall(r)
+        assertEquals("dev.omniflow/documents.v1", call.channel)
+        assertEquals("workspaceStageImmutable", call.method)
+        assertEquals(target, call.arguments.filterKeys { it != "content" })
+        assertTrue((call.arguments["content"] as ByteArray)
+            .contentEquals(r.payloadUtf8.toByteArray(Charsets.UTF_8)))
+    }
+
+    @Test fun s00ReadAndReconcileHaveNoUnexpectedWriteArgs() {
+        val r = request()
+        val calls = listOf(
+            S02WorkspacePortWire.listCall(r),
+            S02WorkspacePortWire.readCall(r),
+            S02WorkspacePortWire.reconcileCall(r))
+        assertEquals(listOf("workspaceListSnapshot", "workspaceReadVerified",
+            "workspaceReconcile"), calls.map { it.method })
+        assertTrue(calls.all { it.channel == S02WorkspacePortWire.CHANNEL &&
+            it.arguments == S02WorkspacePortWire.target(r) })
+    }
+
+    @Test fun stagedReceiptIsPendingRatherThanCommitted() {
+        val r = request()
+        val stage = S02WorkspacePortWire.inspectStageReceipt(r, stageReceipt(r))
+        assertEquals(r.expectedFileSha256, stage.destinationSha256)
+        assertTrue(stage.pendingRecovery)
+        assertFalse(stage.authorityActivated)
+        reject("S02_S00_STAGE_NOT_OBSERVED") {
+            S02WorkspacePortWire.inspectStageReceipt(r,
+                stageReceipt(r) + mapOf("pendingRecovery" to false))
+        }
+    }
+
+    @Test fun observedHeadRoundTripStillHasNoFilePrimaryAuthority() {
+        val r = request()
+        val observed = S02WorkspacePortWire.inspectObservedRead(r, readReceipt(r))
+        assertEquals(id, observed.record.content.itemId)
+        assertEquals(r.sourceHash, observed.record.sourceFingerprint)
+        assertEquals("staged", observed.authorityState)
+        assertEquals(1L, observed.generation)
+        assertFalse(observed.authorityActivated)
+        assertFalse(observed.sourceRevisionChecked)
+        assertFalse(observed.providerCasGuaranteed)
+    }
+
+    @Test fun fabricatedAuthorityAndFutureProtocolFailClosed() {
+        val r = request()
+        for (state in listOf("file_primary", "verified", "legacy_authority")) {
+            reject("S02_S00_AUTHORITY_UNSUPPORTED") {
+                S02WorkspacePortWire.inspectObservedRead(r,
+                    readReceipt(r) + mapOf("authorityState" to state))
+            }
+        }
+        for (field in listOf("authorityActivated", "sourceRevisionChecked",
+            "providerCasGuaranteed")) {
+            reject("S02_S00_AUTHORITY_UNSUPPORTED") {
+                S02WorkspacePortWire.inspectObservedRead(r,
+                    readReceipt(r) + mapOf(field to true))
+            }
+        }
+        reject("S02_S00_RECEIPT_IDENTITY") {
+            S02WorkspacePortWire.inspectObservedRead(r,
+                readReceipt(r) + mapOf("protocolVersion" to 2))
+        }
+    }
+
+    @Test fun wrongModuleUuidPathRevisionOrVersionFailsReceiptIdentity() {
+        val r = request()
+        for ((key, wrong) in listOf(
+            "module" to "s02",
+            "nativeId" to otherId,
+            "sourceRevision" to 999L,
+            "sourceHash" to ContentContract.sha256("tampered"),
+            "destinationLogicalPath" to "Articles/renamed.json",
+            "fileFormatVersion" to "omniflow.s02.content.v3")) {
+            reject("S02_S00_RECEIPT_IDENTITY") {
+                S02WorkspacePortWire.inspectObservedRead(r,
+                    readReceipt(r) + mapOf(key to wrong))
+            }
+        }
+    }
+
+    @Test fun revokedGrantConflictsOrIncompleteHeadCannotPass() {
+        val r = request()
+        reject("S02_PERMISSION_LOST") {
+            S02WorkspacePortWire.inspectObservedRead(r,
+                readReceipt(r) + mapOf("authorityState" to "permission_lost",
+                    "lastErrorCode" to "PERMISSION_REVOKED"))
+        }
+        reject("S02_STORAGE_CONFLICT") {
+            S02WorkspacePortWire.inspectObservedRead(r,
+                readReceipt(r) + mapOf("authorityState" to "conflict"))
+        }
+        for ((key, wrong) in listOf(
+            "pendingRecovery" to true,
+            "fileObservationMatchesHead" to false,
+            "headCurrentSourceRevision" to 2L,
+            "headSha256" to "bad",
+            "generation" to 0L
+        )) {
+            reject("S02_S00_READBACK_UNVERIFIED") {
+                S02WorkspacePortWire.inspectObservedRead(r,
+                    readReceipt(r) + mapOf(key to wrong))
+            }
+        }
+    }
+
+    @Test fun changedReadbackBytesFailHashAndMissingBytesFailSafe() {
+        val r = request()
+        reject("S02_S00_READBACK_MISSING") {
+            S02WorkspacePortWire.inspectObservedRead(r,
+                readReceipt(r) + mapOf("content" to "not binary"))
+        }
+        reject("S02_S00_READBACK_HASH") {
+            S02WorkspacePortWire.inspectObservedRead(r,
+                readReceipt(r) + mapOf("content" to byteArrayOf(1, 2, 3)))
+        }
+        reject("S02_S00_READBACK_UNVERIFIED") {
+            S02WorkspacePortWire.inspectObservedRead(r,
+                readReceipt(r) + mapOf("destinationHash" to
+                    ContentContract.sha256("incorrect")))
+        }
+    }
+
+    @Test fun manuallyChangedTargetAndPayloadRejectedBeforeStage() {
+        val r = request()
+        val unsafe = listOf(
+            r.copy(module = "s02"),
+            r.copy(kind = "note"),
+            r.copy(destinationLogicalPath = "Notes/$id.json"),
+            r.copy(destinationLogicalPath = "Articles/../$id.json"),
+            r.copy(fileFormatVersion = 99),
+            r.copy(sourceSnapshotWatermark = "unverified")
+        )
+        unsafe.forEach { bad ->
+            reject("S02_S00_TARGET_INCOMPATIBLE") {
+                S02WorkspacePortWire.stageCall(bad)
+            }
+        }
+        reject("S02_S00_PAYLOAD_MISMATCH") {
+            S02WorkspacePortWire.stageCall(r.copy(
+                payloadUtf8 = r.payloadUtf8.replace("中文网页", "更改标题")))
+        }
+    }
+}
