@@ -1,3 +1,32 @@
+
+/// Existing S00 workspace identity. No local storage or secondary SAF service.
+class WorkspaceFileTarget {
+  const WorkspaceFileTarget({
+    required this.module,
+    required this.nativeId,
+    required this.logicalPath,
+    required this.sourceRevision,
+    required this.sourceHash,
+    required this.formatVersion,
+  });
+
+  final String module;
+  final String nativeId;
+  final String logicalPath;
+  final int sourceRevision;
+  final String sourceHash;
+  final String formatVersion;
+
+  Map<String, Object?> toArguments() => {
+    'module': module,
+    'nativeId': nativeId,
+    'logicalPath': logicalPath,
+    'sourceRevision': sourceRevision,
+    'sourceHash': sourceHash,
+    'formatVersion': formatVersion,
+  };
+}
+
 import 'package:flutter/services.dart';
 
 /// SAF migration candidates are not authoritative until a verified cutover.
@@ -14,6 +43,54 @@ class DocumentsWorkspaceClient {
   }
 
   Future<Map<String, Object?>> status() => call('status');
+
+  /// Only the explicit user-opened Documents workspace calls these methods.
+  Future<Map<String, Object?>> workspaceGrantStatus() =>
+      call('workspaceGrantStatus');
+
+  Future<Map<String, Object?>> workspaceHistoryPage(
+      WorkspaceFileTarget target, {
+      int afterGeneration = 0, int limit = 32, String? expectedHeadSha256}) =>
+      call('workspaceHistoryPage', {
+        ...target.toArguments(),
+        'afterGeneration': afterGeneration,
+        'limit': limit,
+        if (expectedHeadSha256 != null)
+          'expectedHeadSha256': expectedHeadSha256,
+      });
+
+  Future<Map<String, Object?>> workspaceInspectOrphans(
+      WorkspaceFileTarget target, {
+      int offset = 0, int limit = 20, String? expectedInventoryId}) =>
+      call('workspaceInspectOrphans', {
+        ...target.toArguments(),
+        'offset': offset,
+        'limit': limit,
+        if (expectedInventoryId != null)
+          'expectedInventoryId': expectedInventoryId,
+      });
+
+  /// PRESERVE ONLY: creates an independent verified evidence copy. Never
+  /// imports, deletes, overwrites stable files or activates authority.
+  Future<Map<String, Object?>> workspacePreserveEvidence(
+      WorkspaceFileTarget target, {
+      required String kind,
+      required String expectedSha256,
+      required bool confirmed,
+      int? segment, String? filename,
+      String? expectedHeadSha256, String? expectedInventoryId}) =>
+      call('workspacePreserveEvidence', {
+        ...target.toArguments(),
+        'kind': kind, 'expectedSha256': expectedSha256,
+        'confirmed': confirmed,
+        if (segment != null) 'segment': segment,
+        if (filename != null) 'filename': filename,
+        if (expectedHeadSha256 != null)
+          'expectedHeadSha256': expectedHeadSha256,
+        if (expectedInventoryId != null)
+          'expectedInventoryId': expectedInventoryId,
+      });
+
   Future<void> chooseTree() async { await call('chooseTree'); }
 
   Future<Map<String, Object?>> publishNote({

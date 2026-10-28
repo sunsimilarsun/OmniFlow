@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("workspaceGrantStatus", "workspaceHistoryPage", "workspaceInspectOrphans", "workspacePreserveEvidence", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
             return
         }
@@ -49,6 +49,27 @@ internal class DocumentsWorkspaceBridge(
                     val workspace = DocumentsWorkspace(context)
                     val output = when (call.method) {
                         "workspaceGrantStatus" -> workspace.workspaceGrantStatus()
+                        "workspaceHistoryPage" -> workspace.workspaceHistoryPage(
+                            workspaceTarget(args),
+                            (args["afterGeneration"] as? Number)?.toLong() ?: 0L,
+                            (args["limit"] as? Number)?.toInt() ?: 32,
+                            args["expectedHeadSha256"] as? String)
+                        "workspaceInspectOrphans" -> workspace.workspaceInspectOrphans(
+                            workspaceTarget(args),
+                            (args["offset"] as? Number)?.toInt() ?: 0,
+                            (args["limit"] as? Number)?.toInt() ?: 20,
+                            args["expectedInventoryId"] as? String)
+                        "workspacePreserveEvidence" -> workspace.workspacePreserveEvidence(
+                            workspaceTarget(args),
+                            args["kind"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            (args["segment"] as? Number)?.toInt(),
+                            args["filename"] as? String,
+                            args["expectedSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedHeadSha256"] as? String,
+                            args["expectedInventoryId"] as? String,
+                            args["confirmed"] == true)
                         "workspaceListSnapshot" -> workspace.workspaceListSnapshot(
                             workspaceTarget(args))
                         "workspaceReconcile" -> workspace.workspaceReconcile(
