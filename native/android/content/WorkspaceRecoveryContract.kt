@@ -31,3 +31,24 @@ internal object WorkspaceRecoveryContract {
         "legacyAuthorityPreserved" to true
     )
 }
+
+
+/** Kotlin-level v1 contract. Domain owners may depend on this typed seam;
+ * only DocumentsWorkspace performs SAF I/O or evidence-copy mutations. */
+internal interface WorkspaceRecoveryPort {
+    fun workspacePortContract(): Map<String, Any?>
+    fun workspaceHistoryPage(
+        target: WorkspaceFileLedger.Target,
+        afterGeneration: Long, limit: Int, expectedHeadSha256: String?
+    ): Map<String, Any?>
+    fun workspaceInspectOrphans(
+        target: WorkspaceFileLedger.Target,
+        offset: Int, limit: Int, expectedInventoryId: String?
+    ): Map<String, Any?>
+    fun workspacePreserveEvidence(
+        target: WorkspaceFileLedger.Target,
+        kind: String, segment: Int?, filename: String?,
+        expectedSha256: String, expectedHeadSha256: String?,
+        expectedInventoryId: String?, userConfirmed: Boolean
+    ): Map<String, Any?>
+}

@@ -18,7 +18,7 @@ internal class DocumentsFailure(val code: String) : RuntimeException(code)
  * SAF files are an opt-in projection of B05 Room notes, never another note DB.
  * No absolute paths, broad storage permissions, network or Router initialization.
  */
-internal class DocumentsWorkspace(private val context: Context) : WorkspaceFilePort {
+internal class DocumentsWorkspace(private val context: Context) : WorkspaceFilePort, WorkspaceRecoveryPort {
     private val maxPortableBytes = 6 * 1024 * 1024
     private val resolver get() = context.contentResolver
     private val prefs by lazy {
@@ -1246,7 +1246,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     }
 
     /** Pure, negotiated v1 shape; do not claim file-primary here. */
-    fun workspacePortContract(): Map<String, Any?> =
+    override fun workspacePortContract(): Map<String, Any?> =
         WorkspaceRecoveryContract.receipt()
 
     @Synchronized override fun workspaceGrantStatus(): Map<String, Any?> {
@@ -1724,7 +1724,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
 
     /** Explicit, stable-head-bound paging through archived immutable markers.
      * Content remains on SAF and is never returned or automatically restored. */
-    @Synchronized fun workspaceHistoryPage(
+    @Synchronized override fun workspaceHistoryPage(
         target: WorkspaceFileLedger.Target,
         afterGeneration: Long, limit: Int, expectedHeadSha256: String?
     ): Map<String, Any?> {
@@ -1795,7 +1795,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     /** Bounded read-only inventory: metadata and hashes only, no raw private
      * content in the Flutter result. Cursor is bound to current filenames+tip
      * and the selected candidate is rechecked again before any recovery copy. */
-    @Synchronized fun workspaceInspectOrphans(
+    @Synchronized override fun workspaceInspectOrphans(
         target: WorkspaceFileLedger.Target,
         offset: Int, limit: Int, expectedInventoryId: String?
     ): Map<String, Any?> {
@@ -1881,7 +1881,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * A failed after-copy recheck leaves the original and the preserved copy
      * intact, and reports RECOVERY_SOURCE_CHANGED for manual inspection.
      */
-    @Synchronized fun workspacePreserveEvidence(
+    @Synchronized override fun workspacePreserveEvidence(
         target: WorkspaceFileLedger.Target,
         kind: String, segment: Int?, filename: String?,
         expectedSha256: String, expectedHeadSha256: String?,
