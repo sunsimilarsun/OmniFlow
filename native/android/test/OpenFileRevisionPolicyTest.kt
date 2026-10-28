@@ -158,4 +158,107 @@ class OpenFileRevisionPolicyTest {
         }
     }
 
+
+    @Test fun workspacePathsAreModuleScopedAndTraversalProof() {
+        val source = "a".repeat(64)
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        fun target(path: String) = WorkspaceFileLedger.Target(
+            "b05", id, path, 7L, source, "note.v2"
+        )
+        val good = target("Notes/note-$id.md")
+        assertEquals(good, good.validate())
+        assertEquals(64, good.idHash.length)
+        assertThrows(IllegalArgumentException::class.java) {
+            target("Notes/../escape.md").validate()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            target("Config/router.json").validate()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            target("Notes/note.txt").validate()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            target("Notes/.internal.md").validate()
+        }
+    }
+
+    @Test fun workspaceObservedHeadIsCanonicalAndPortable() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val target = WorkspaceFileLedger.Target(
+            "b05", id, "Notes/note-$id.md", 7L, a, "note.v2"
+        )
+        val first = WorkspaceFileLedger.next(target, null, a)
+        val raw = WorkspaceFileLedger.encode(first)
+        val file = WorkspaceFileLedger.FileRecord(
+            WorkspaceFileLedger.headName(first), raw
+        )
+        val head = WorkspaceFileLedger.decode(file)
+        assertEquals(first, head.entry)
+        assertEquals(head, WorkspaceFileLedger.resolve(target, listOf(file)))
+        assertEquals("staged", WorkspaceFileLedger.receipt(target, "staged",
+            a, head)["authorityState"])
+        assertEquals(false, WorkspaceFileLedger.receipt(target, "staged",
+            a, head)["authorityActivated"])
+        val updated = target.copy(sourceRevision = 8L, sourceHash = b)
+        val second = WorkspaceFileLedger.next(updated, head, b)
+        assertEquals(2L, second.generation)
+        assertEquals(head.sha256, second.parentCommitSha256)
+        assertEquals(2L, WorkspaceFileLedger.resolve(target, listOf(
+            file, WorkspaceFileLedger.FileRecord(
+                WorkspaceFileLedger.headName(second),
+                WorkspaceFileLedger.encode(second))))!!.entry.generation)
+    }
+
+    @Test fun workspaceRejectsMalformedHeadsForksAndStaleRevisions() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val target = WorkspaceFileLedger.Target(
+            "b05", id, "Notes/note-$id.md", 3L, a, "note.v2"
+        )
+        val first = WorkspaceFileLedger.next(target, null, a)
+        val file = WorkspaceFileLedger.FileRecord(
+            WorkspaceFileLedger.headName(first), WorkspaceFileLedger.encode(first)
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileLedger.resolve(target, listOf(file, file))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileLedger.decode(file.copy(name = "head-g1-forged.json"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileLedger.decode(file.copy(body = file.body + " "))
+        }
+        val head = WorkspaceFileLedger.decode(file)
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileLedger.next(target, head, b)
+        }
+        val nextTarget = target.copy(sourceRevision = 4L, sourceHash = b)
+        val second = WorkspaceFileLedger.next(nextTarget, head, b)
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileLedger.resolve(target, listOf(
+                WorkspaceFileLedger.FileRecord(
+                    WorkspaceFileLedger.headName(second),
+                    WorkspaceFileLedger.encode(second)
+                )
+            ))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileLedger.resolve(target, listOf(
+                file, file.copy(name = "head-g9-" + "a".repeat(20) + ".json")
+            ))
+        }
+    }
+
+    @Test fun workspaceDirectoryAndIdentityContractCoversBatchB() {
+        assertEquals(true, WorkspaceFileLedger.logicalRoots.containsAll(
+            listOf("Notes", "Articles", "Excerpts", "Tasks", "Calendar",
+                "RSS", "Browser", "Config", "AI", "Media", "Backups")))
+        assertEquals(true, WorkspaceFileLedger.moduleIds.contains("b05"))
+        assertEquals(true, WorkspaceFileLedger.moduleIds.contains("todo"))
+        assertEquals(true, WorkspaceFileLedger.moduleIds.contains("browser"))
+        assertEquals(true, WorkspaceFileLedger.moduleIds.contains("ai"))
+        val id = WorkspaceFileLedger.Target("browser", "site:example.com",
+            "Browser/userscripts/example.user.js", 1L, a, "userjs.v1")
+        assertEquals(id, id.validate())
+    }
+
 }
