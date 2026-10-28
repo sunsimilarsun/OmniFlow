@@ -47,8 +47,10 @@ void main() {
     expect(find.text('尚无文件优先笔记'), findsOneWidget);
     await tester.tap(find.text('新建文件笔记'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(0), '文件优先测试');
-    await tester.enterText(find.byType(TextField).at(1), '# Markdown');
+    await tester.enterText(find.descendant(
+        of: find.byType(AlertDialog), matching: find.byType(TextField)).at(0), '文件优先测试');
+    await tester.enterText(find.descendant(
+        of: find.byType(AlertDialog), matching: find.byType(TextField)).at(1), '# Markdown');
     await tester.tap(find.text('保存到 Markdown'));
     await tester.pumpAndSettle();
     expect(savedId, matches(RegExp(
@@ -73,8 +75,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('新建文件笔记'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(0), '冲突草稿');
-    await tester.enterText(find.byType(TextField).at(1), '需要保留的正文');
+    await tester.enterText(find.descendant(
+        of: find.byType(AlertDialog), matching: find.byType(TextField)).at(0), '冲突草稿');
+    await tester.enterText(find.descendant(
+        of: find.byType(AlertDialog), matching: find.byType(TextField)).at(1), '需要保留的正文');
     await tester.tap(find.text('保存到 Markdown'));
     await tester.pumpAndSettle();
     expect(find.textContaining('版本链已损坏或出现分叉'), findsOneWidget);
@@ -93,13 +97,128 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('新建文件笔记'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(0), '未保存草稿');
+    await tester.enterText(find.descendant(
+        of: find.byType(AlertDialog), matching: find.byType(TextField)).at(0), '未保存草稿');
     await tester.tap(find.text('取消'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     expect(tester.takeException(), isNull);
     await tester.pumpAndSettle();
-    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(TextField), findsOneWidget); // Page search remains.
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('file search continues after an empty matching page and never reads Room',
+      (tester) async {
+    final calls = <String>[];
+    final pages = <String?>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      final args = Map<String, Object?>.from(call.arguments as Map);
+      if (call.method == 'listPrimaryNotes') {
+        return <String, Object?>{
+          'state': 'file_primary_catalog', 'authority': 'file',
+          'items': <Map<String, Object?>>[], 'total': 11,
+          'hasMore': true, 'nextCursor': 'listing-cursor',
+        };
+      }
+      if (call.method == 'searchPrimaryNotes') {
+        expect(args['query'], '函数');
+        expect(args['limit'], 10);
+        pages.add(args['cursor'] as String?);
+        final first = pages.length == 1;
+        return <String, Object?>{
+          'state': 'file_primary_search_page', 'authority': 'file',
+          'matchMode': 'literal_unicode',
+          'items': first ? <Map<String, Object?>>[] :
+              <Map<String, Object?>>[
+                {'itemId': '550e8400-e29b-41d4-a716-446655440012',
+                  'title': '函数知识笔记', 'revision': 1,
+                  'commitSha256': 'a' * 64, 'authority': 'file',
+                  'snippet': '函数单调性与导数', 'archived': false,
+                }
+              ],
+          'hasMore': first, 'nextCursor': first ? 'search-cursor' : null,
+          'totalCandidates': 11, 'scannedThisPage': first ? 10 : 1,
+          'complete': !first, 'sourceFreshnessChecked': true,
+        };
+      }
+      fail('Unexpected Documents method: ${call.method}');
+    });
+    await tester.pumpWidget(const MaterialApp(home: PrimaryMarkdownNotesPage()));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '函数');
+    await tester.tap(find.byTooltip('搜索新文件笔记'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('已检查 10 / 11'), findsOneWidget);
+    expect(find.textContaining('当前批次没有匹配项'), findsOneWidget);
+    expect(find.textContaining('结果尚未完整'), findsOneWidget);
+    await tester.tap(find.text('继续搜索下一批文件（最多10条）'));
+    await tester.pumpAndSettle();
+    expect(find.text('函数知识笔记'), findsOneWidget);
+    expect(find.textContaining('已检查 11 / 11'), findsOneWidget);
+    expect(pages, [null, 'search-cursor']);
+    expect(calls, ['listPrimaryNotes', 'searchPrimaryNotes', 'searchPrimaryNotes']);
+  });
+
+  testWidgets('fresh Notes asks for explicit SAF grant without showing old Room',
+      (tester) async {
+    var granted = false;
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'listPrimaryNotes') {
+        if (!granted) throw PlatformException(code: 'UNCONFIGURED');
+        return <String, Object?>{
+          'state': 'file_primary_catalog', 'authority': 'file',
+          'items': <Map<String, Object?>>[], 'total': 0,
+          'hasMore': false, 'nextCursor': null,
+        };
+      }
+      if (call.method == 'chooseTree') {
+        return <String, Object?>{'state': 'picker_opened'};
+      }
+      fail('Unexpected method ${call.method}');
+    });
+    await tester.pumpWidget(const MaterialApp(home: PrimaryMarkdownNotesPage()));
+    await tester.pumpAndSettle();
+    expect(find.text('需要文件工作区授权'), findsOneWidget);
+    expect(find.text('选择文件夹'), findsOneWidget);
+    expect(tester.widget<FloatingActionButton>(
+      find.byType(FloatingActionButton)).onPressed, isNull);
+    await tester.tap(find.text('选择文件夹'));
+    await tester.pumpAndSettle();
+    expect(calls, ['listPrimaryNotes', 'chooseTree']);
+    granted = true;
+    await tester.tap(find.byTooltip('重新扫描文件'));
+    await tester.pumpAndSettle();
+    expect(find.text('需要文件工作区授权'), findsNothing);
+    expect(find.text('尚无文件优先笔记'), findsOneWidget);
+    expect(calls.last, 'listPrimaryNotes');
+  });
+
+  testWidgets('failed file search never falls back to Room notes',
+      (tester) async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'listPrimaryNotes') {
+        return <String, Object?>{
+          'state': 'file_primary_catalog', 'authority': 'file',
+          'items': <Map<String, Object?>>[], 'total': 0,
+          'hasMore': false, 'nextCursor': null,
+        };
+      }
+      throw PlatformException(code: 'PRIMARY_FILE_CONFLICT');
+    });
+    await tester.pumpWidget(const MaterialApp(home: PrimaryMarkdownNotesPage()));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '历史旧库');
+    await tester.tap(find.byTooltip('搜索新文件笔记'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Markdown 文件被外部修改'), findsOneWidget);
+    expect(calls, ['listPrimaryNotes', 'searchPrimaryNotes']);
+  });
+
 }
