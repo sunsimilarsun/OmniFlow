@@ -57,4 +57,47 @@ class OpenNotePrimaryChainTest {
                 OpenNotePrimaryChain.encode(first)))
         }
     }
+
+    @Test fun primarySearchIsLiteralUnicodeAndNeverGuessesPinyin() {
+        val terms = PrimaryNoteSearchPolicy.terms("  数学   函数  ")
+        assertEquals(listOf("数学", "函数"), terms)
+        assertEquals(true, PrimaryNoteSearchPolicy.matches(
+            "数学复习", "# 函数单调性\n含导数", listOf("重点"), terms))
+        assertEquals(true, PrimaryNoteSearchPolicy.matches(
+            "中文笔记", "正文", listOf("KaTeX"), PrimaryNoteSearchPolicy.terms("KATEX")))
+        assertEquals(false, PrimaryNoteSearchPolicy.matches(
+            "数学复习", "函数", listOf("复习"), PrimaryNoteSearchPolicy.terms("shu xue")))
+        assertEquals(false, PrimaryNoteSearchPolicy.matches(
+            "无关", "函数", listOf("数学"), PrimaryNoteSearchPolicy.terms("数学 几何")))
+        val snippet = PrimaryNoteSearchPolicy.snippet(
+            "第一行\n函数单调性\t第二行", PrimaryNoteSearchPolicy.terms("单调性"))
+        assertEquals(true, snippet.contains("函数单调性"))
+        assertEquals(false, snippet.contains('\n'))
+        assertEquals(false, snippet.contains('\t'))
+    }
+
+    @Test fun primarySearchRejectsInvalidOrUnboundedQueries() {
+        for (text in listOf("", "  ", "a\nb", "x\u0000y", "a".repeat(129),
+                List(13) { "term$it" }.joinToString(" "))) {
+            assertEquals("PRIMARY_SEARCH_QUERY_INVALID",
+                assertThrows(IllegalArgumentException::class.java) {
+                    PrimaryNoteSearchPolicy.terms(text)
+                }.message)
+        }
+        val astral = "\uD83D\uDCDA".repeat(128)
+        assertEquals(1, PrimaryNoteSearchPolicy.terms(astral).size)
+        assertThrows(IllegalArgumentException::class.java) {
+            PrimaryNoteSearchPolicy.terms(astral + "\uD83D\uDCDA")
+        }
+    }
+
+    @Test fun searchSnippetsAreBoundedAndDoNotLeakFullFileBody() {
+        val body = "p".repeat(400) + "关键词" + "s".repeat(400)
+        val output = PrimaryNoteSearchPolicy.snippet(body,
+            PrimaryNoteSearchPolicy.terms("关键词"))
+        assertEquals(true, output.contains("关键词"))
+        assertEquals(true, output.length <= PrimaryNoteSearchPolicy.MAX_SNIPPET_CHARS)
+        assertEquals("", PrimaryNoteSearchPolicy.snippet("", listOf("a")))
+    }
+
 }
