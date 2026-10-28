@@ -223,14 +223,19 @@ class DocumentsWorkspaceClient {
         'expectedObservedSha256': expectedObservedSha256, 'confirmed': confirmed,
       });
 
-  /// Only when source bytes match the expected hash and damaged evidence is
-  /// quarantined; creates an isolated copy without touching the corrupt file.
+  /// Only after original bad bytes are quarantined. Select "stable" for the
+  /// currently mapped Markdown (default for older callers), or "baseline"
+  /// for the proof-last original export copy. Either source is independently
+  /// read back; both only produce an isolated new document, never a repair of
+  /// the damaged filename or an old Room NOTE authority change.
   Future<Map<String, Object?>> reconstructExternalSnapshotCopy(
       String itemId, String snapshotName, {
         required String expectedObservedSha256, required bool confirmed,
+        String sourceKind = 'stable',
       }) => call('reconstructExternalSnapshotCopy', {
         'itemId': itemId, 'snapshotName': snapshotName,
-        'expectedObservedSha256': expectedObservedSha256, 'confirmed': confirmed,
+        'expectedObservedSha256': expectedObservedSha256,
+        'confirmed': confirmed, 'sourceKind': sourceKind,
       });
 
   /// Native reconstructs merged content from verified sources and line choices.
