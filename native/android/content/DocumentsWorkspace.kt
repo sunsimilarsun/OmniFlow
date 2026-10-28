@@ -1603,14 +1603,13 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             ?: throw DocumentsFailure("STAGE_MISSING")
         val history = workspaceHistory(tree, entity, target)
         val before = history.latest
-        val directory = if (before?.entry?.sourceRevision == target.sourceRevision) {
+        val directory = (if (before?.entry?.sourceRevision == target.sourceRevision) {
             history.segments.lastOrNull {
                 it.heads.any { h -> h.sha256 == before.sha256 }
             }?.directory
-        } else workspaceActiveFolder(tree, entity, history, false)
+        } else workspaceActiveFolder(tree, entity, history, false))
             ?: throw DocumentsFailure("STAGE_MISSING")
-        val data = workspaceStageBytes(tree, directory
-            ?: throw DocumentsFailure("STAGE_MISSING"), target, contentSha256)
+        val data = workspaceStageBytes(tree, directory, target, contentSha256)
         val stageIntent = listOf(target.module, target.idHash, target.logicalPath,
             target.sourceRevision.toString(), target.sourceHash,
             target.formatVersion, contentSha256).joinToString("|")
