@@ -357,7 +357,15 @@ class MainActivity : FlutterActivity() {
                             error.message ?: "无法预览桌面", null)
                     }
                     "openRssReader" -> if (!ModulePreferences.isEnabled(this, ModuleCatalog.BROWSER)) {
-                        result.error("MODULE_DISABLED", "内置浏览器已关闭，RSS 仍可显示摘要与链接", null)
+                        val raw = call.argument<String>("url").orEmpty()
+                        val normalized = BrowserUrlPolicy.normalize(raw)
+                        if (normalized == null || !normalized.startsWith("https://")) {
+                            result.error("INVALID_URL", "阅读模式仅支持 HTTPS 文章", null)
+                        } else {
+                            // User approves and chooses a third-party app; not automatic routing.
+                            ExternalAppHandoff.offerWebOpen(this, normalized)
+                            result.success(null) // Chooser offered; external Reader is not guaranteed.
+                        }
                     } else try {
                         val raw = call.argument<String>("url") ?: ""
                         val normalized = BrowserUrlPolicy.normalize(raw)

@@ -935,7 +935,8 @@ class BrowserActivity : Activity() {
                 AlertDialog.Builder(this)
                     .setTitle(chosen.kind + " · " + (Uri.parse(chosen.url).host ?: "媒体"))
                     .setItems(arrayOf("独立播放", "保存并播放",
-                        "复制资源链接", "查找旧签名的已存版本", "查看已保存媒体")) { _, which ->
+                        "复制资源链接", "查找旧签名的已存版本", "查看已保存媒体",
+                        "使用第三方播放器", "分享给其他下载 App")) { _, which ->
                         when (which) {
                             0 -> openMediaPlayer(chosen, tab.title)
                             1 -> confirmMediaSave(chosen, tab.title)
@@ -946,6 +947,8 @@ class BrowserActivity : Activity() {
                             }
                             3 -> showLikelySavedMatches(chosen)
                             4 -> startActivity(Intent(this, MediaDownloadsActivity::class.java))
+                            5 -> ExternalAppHandoff.offerMediaPlayback(this, chosen.url, chosen.kind)
+                            6 -> ExternalAppHandoff.offerMediaLink(this, chosen.url)
                         }
                     }
                     .setNegativeButton("取消", null)

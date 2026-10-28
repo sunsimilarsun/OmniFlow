@@ -162,7 +162,7 @@ class _ModuleCenterPageState extends State<ModuleCenterPage> {
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 20, vertical: 16),
           child: Text('浏览器关闭后，新的内置浏览器入口会明确报错；已打开的浏览器'
-              '在重新进入前台时退出。RSS 基础阅读与指定第三方 App 路由不受影响。'
+              '在重新进入前台时退出。RSS 文章可显式选择外部浏览器，但不保证阅读模式；指定第三方 App 路由不自动替换。'
               '其他模块逐个完成入口和后台任务审计后，再开放开关。'),
         ),
       ],
