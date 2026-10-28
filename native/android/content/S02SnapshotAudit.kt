@@ -9,7 +9,9 @@ internal data class S02SnapshotEvidence(
     val snapshotId: String,
     val sourceWatermark: String,
     val expectedEligibleCount: Int,
-    val transactionallyFrozen: Boolean
+    val transactionallyFrozen: Boolean,
+    // Current B05 Room schema; fail closed on unknown future changes.
+    val sourceSchemaVersion: Int = 3
 )
 
 internal data class S02SnapshotPage(
@@ -61,6 +63,8 @@ internal object S02SnapshotAudit {
         if (evidence.snapshotId.isBlank() || evidence.sourceWatermark.isBlank() ||
             evidence.expectedEligibleCount < 0 || !evidence.transactionallyFrozen)
             reasons += "SNAPSHOT_NOT_PROVEN"
+        if (evidence.sourceSchemaVersion != 3)
+            reasons += "UNSUPPORTED_B05_SCHEMA"
         if (pages.isEmpty()) reasons += "MISSING_PAGES"
         val all = mutableListOf<S02OpenRecord>()
         for ((index, page) in pages.withIndex()) {
