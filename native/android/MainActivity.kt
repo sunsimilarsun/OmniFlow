@@ -96,7 +96,8 @@ class MainActivity : FlutterActivity() {
         // An Intent cannot confer send permission. Only the process-local,
         // single-use permit created by the Router tap can do that.
         val fresh = requestId != null && runCatching {
-            RouterAiDraftStore(applicationContext).takeFreshAutomaticPermit(requestId, input)
+            OptionalFeaturePorts.ai(applicationContext)
+                .consumeFreshPermit(applicationContext, requestId, input)
         }.getOrDefault(false)
         workspaceLaunches.offer(destination, aiInput = input,
             todoItemId = todoItemIdFor(source), aiRequestId = requestId,
@@ -105,7 +106,7 @@ class MainActivity : FlutterActivity() {
 
     private fun todoItemIdFor(source: Intent?): String? =
         if (workspaceDestinationFor(source) == WorkspaceDestination.TODOS.wireValue)
-            source?.getStringExtra(TodoReminders.EXTRA_ITEM) else null
+            source?.getStringExtra(WorkspaceIntentContracts.TODO_ITEM) else null
 
     @Synchronized
     internal fun takeActionContext(): Map<String, Any?>? {
@@ -146,11 +147,15 @@ class MainActivity : FlutterActivity() {
                             result.success(acknowledged)
                         }
                     }
-                    "updateHomeRss" -> {
-                        HomeSnapshotStore.updateRss(this,
+                    "updateHomeRss" -> try {
+                        // Home is an optional display-only mirror; RSS owns its
+                        // source state even if Home is not installed.
+                        OptionalFeaturePorts.homeOrNull(this)?.updateRss(this,
                             call.argument<List<String>>("titles") ?: emptyList(),
                             call.argument<Long>("updated") ?: 0L)
                         result.success(null)
+                    } catch (error: ModulePortFailure) {
+                        result.error(error.code, "Home 模块无法接收 RSS 摘要", null)
                     }
                     "updateHomeInfoCards" -> try {
                         val raw = call.argument<List<Any?>>("cards") ?: emptyList()
@@ -158,8 +163,10 @@ class MainActivity : FlutterActivity() {
                             item as? Map<*, *> ?: throw IllegalArgumentException(
                                 "Home info card must be a map")
                         }
-                        HomeSnapshotStore.updateInfoCards(this, cards)
+                        OptionalFeaturePorts.homeOrNull(this)?.updateInfoCards(this, cards)
                         result.success(null)
+                    } catch (error: ModulePortFailure) {
+                        result.error(error.code, "Home 模块不可用；原有信息源不受影响", null)
                     } catch (_: IllegalArgumentException) {
                         result.error("INVALID_HOME_SNAPSHOT",
                             "Home 信息卡片快照格式无效", null)
@@ -167,8 +174,10 @@ class MainActivity : FlutterActivity() {
                     "updateHomeFocusCards" -> try {
                         val raw = call.arguments as? Map<*, *>
                             ?: throw IllegalArgumentException("missing focus data")
-                        HomeSnapshotStore.updateFocusCards(this, raw)
+                        OptionalFeaturePorts.homeOrNull(this)?.updateFocusCards(this, raw)
                         result.success(null)
+                    } catch (error: ModulePortFailure) {
+                        result.error(error.code, "Home 模块不可用；原有待办不受影响", null)
                     } catch (_: IllegalArgumentException) {
                         result.error("INVALID_HOME_FOCUS",
                             "待办、提醒和备忘快照格式无效；旧快照未被清除", null)
