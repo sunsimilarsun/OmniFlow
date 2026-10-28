@@ -645,4 +645,85 @@ internal class WorkspaceGroupIoTest {
                 ExternalNoteBaselinePolicy.baseName(id, hash)))))
     }
 
+
+    @Test fun manualMergeRecomputesExactSelectedLineFromRealRoomAndVerifiedSafFiles() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val repo = ContentRepository(db)
+        val id = createOwnedRoomNote(repo)
+        val original = "版本一正文"
+        val baseHash = ContentContract.sha256(original)
+        workspace.publishNote(id, 1L, "markdown", original)
+        workspace.captureExternalNoteBaseline(id, baseHash, true, db)
+        editOwnedRoomNote(repo, id, 1L, "数据库改动")
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val external = "外部编辑正文"
+        provider.replaceBytes(notes, "note-" + id + ".md", external.toByteArray(Charsets.UTF_8))
+        val hash = ContentContract.sha256(external)
+        val saved = workspace.captureExternalNoteSnapshot(id, hash, true)
+        val name = saved["snapshotName"] as String
+        val review = workspace.inspectExternalNoteImport(id, name, hash, db)
+        assertEquals("both_changed", review["state"])
+        val plan = review["manualMergePlan"] as Map<*, *>
+        assertEquals(true, plan["eligible"])
+        val rows = plan["lines"] as List<*>
+        assertEquals(1, rows.size)
+        val line = rows.single() as Map<*, *>
+        assertEquals(1, line["lineNumber"])
+        assertEquals(original, line["baseline"])
+        assertEquals(external, line["external"])
+        provider.resetCounters()
+        val unconfirmed = workspace.composeReviewedExternalManualMerge(
+            id, name, hash, review["reviewToken"] as String, listOf("EXTERNAL"), false, db)
+        assertEquals(false, unconfirmed["mergeConfirmed"])
+        assertEquals(external, unconfirmed["mergeBody"])
+        val approved = workspace.composeReviewedExternalManualMerge(
+            id, name, hash, review["reviewToken"] as String, listOf("ROOM"), true, db)
+        assertEquals(true, approved["mergeConfirmed"])
+        assertEquals("数据库改动 - 新正文", approved["mergeBody"])
+        assertEquals(ContentContract.sha256("数据库改动 - 新正文"), approved["mergeBodySha256"])
+        assertEquals(false, approved["authorityActivated"])
+        assertEquals(false, approved["canOverwriteOriginal"])
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+        fail("EXTERNAL_MERGE_CHOICE_COUNT") {
+            workspace.composeReviewedExternalManualMerge(
+                id, name, hash, review["reviewToken"] as String, emptyList(), true, db)
+        }
+        editOwnedRoomNote(repo, id, 2L, "数据库再次变化")
+        fail("EXTERNAL_REVIEW_STALE") {
+            workspace.composeReviewedExternalManualMerge(
+                id, name, hash, review["reviewToken"] as String, listOf("ROOM"), true, db)
+        }
+        assertArrayEquals(external.toByteArray(Charsets.UTF_8),
+            provider.bytes(requireNotNull(provider.childId(notes, "note-" + id + ".md"))))
+    }
+
+    @Test fun externalYamlPreviewNeverTrustsForeignIdOrSourceLinksAsBusinessMetadata() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val id = createOwnedRoomNote(ContentRepository(db))
+        workspace.publishNote(id, 1L, "markdown", "版本一正文")
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val external = "---\ntitle: \"外部标题\"\ntags: [\"数学\", \"新标签\"]\n" +
+            "id: \"550e8400-e29b-41d4-a716-446655440001\"\n" +
+            "source_links: [{\"owner\":\"untrusted\"}]\n---\n正文"
+        provider.replaceBytes(notes, "note-" + id + ".md", external.toByteArray())
+        val hash = ContentContract.sha256(external)
+        val snapshot = workspace.captureExternalNoteSnapshot(id, hash, true)
+        val observed = workspace.inspectExternalNoteImport(
+            id, snapshot["snapshotName"] as String, hash, db)
+        val yaml = observed["yamlReview"] as Map<*, *>
+        assertEquals("partial", yaml["state"])
+        assertEquals("外部标题", yaml["safeTitle"])
+        assertEquals(listOf("数学", "新标签"), yaml["safeTags"])
+        assertEquals(true, yaml["identityConflict"])
+        assertEquals(false, yaml["canUseSafeFields"])
+        assertEquals(false, yaml["protectedFieldsApplied"])
+        assertEquals(false, observed["canAutoMerge"])
+        val opened = workspace.openReviewedExternalNoteImport(
+            id, snapshot["snapshotName"] as String, hash,
+            observed["reviewToken"] as String, true, db)
+        assertEquals(external, opened["importBody"])
+        assertEquals(true, (opened["yamlReview"] as Map<*, *>)["rawTextPreserved"])
+    }
+
 }
