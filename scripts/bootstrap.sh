@@ -26,7 +26,7 @@ cp "$root/native/android/ModulePreferences.kt" "$kotlin_dir/ModulePreferences.kt
 for host_source in ModuleBuildProfile.kt WorkspaceFeatureBridge.kt WorkspaceFeatureHost.kt; do
   cp "$root/native/android/$host_source" "$kotlin_dir/$host_source"
 done
-for core_port in FeatureEntryPoints.kt OptionalFeaturePorts.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
+for core_port in FeatureEntryPoints.kt OptionalFeaturePorts.kt ModuleCapabilityProtocolV1.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
   cp "$root/native/android/$core_port" "$kotlin_dir/$core_port"
 done
 cp "$root/native/android/BrowserSplitInstallPolicy.kt" "$kotlin_dir/BrowserSplitInstallPolicy.kt"
@@ -116,7 +116,7 @@ cp "$root/native/android/test/ModuleCatalogChecks.kt" "$test_dir/ModuleCatalogCh
 cp "$root/native/android/test/ModuleCatalogTest.kt" "$test_dir/ModuleCatalogTest.kt"
 cp "$root/native/android/test/ModulePreferencesTest.kt" "$test_dir/ModulePreferencesTest.kt"
 cp "$root/native/android/test/ModuleBuildProfileTest.kt" "$test_dir/ModuleBuildProfileTest.kt"
-for port_test in CoreTextPolicyChecks.kt CoreTextPolicyTest.kt OptionalFeaturePortsTest.kt; do
+for port_test in CoreTextPolicyChecks.kt CoreTextPolicyTest.kt OptionalFeaturePortsTest.kt ModuleCapabilityProtocolChecks.kt ModuleCapabilityProtocolTest.kt; do
   cp "$root/native/android/test/$port_test" "$test_dir/$port_test"
 done
 cp "$root/native/android/test/WorkspaceFeatureContractsTest.kt" "$test_dir/WorkspaceFeatureContractsTest.kt"
