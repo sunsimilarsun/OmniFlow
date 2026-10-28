@@ -1,5 +1,6 @@
 package dev.omniflow.omniflow.content
 
+import dev.omniflow.omniflow.WorkspaceFeatureBridge
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
@@ -18,8 +19,10 @@ import java.util.concurrent.RejectedExecutionException
  * launch an IO worker, inspect SAF, or open the retired B05 Room database.
  */
 internal class DocumentsWorkspaceBridge(
-    private val context: Context, messenger: BinaryMessenger
-) {
+    private val context: Context,
+    messenger: BinaryMessenger,
+    private val autoRegister: Boolean = true
+) : WorkspaceFeatureBridge {
     private val channel = MethodChannel(messenger, "dev.omniflow/documents.v1")
     private val main = Handler(Looper.getMainLooper())
     private var worker: ExecutorService? = null
@@ -36,7 +39,9 @@ internal class DocumentsWorkspaceBridge(
         "updatePrimaryNote"
     )
 
-    init { channel.setMethodCallHandler(::handle) }
+    init { if (autoRegister) channel.setMethodCallHandler(::handle) }
+
+    override fun dispatch(call: MethodCall, result: MethodChannel.Result) = handle(call, result)
 
     @Synchronized
     private fun ioWorker(): ExecutorService {
@@ -239,9 +244,9 @@ internal class DocumentsWorkspaceBridge(
     }
 
     @Synchronized
-    fun close() {
+    override fun close() {
         closed = true
-        channel.setMethodCallHandler(null)
+        if (autoRegister) channel.setMethodCallHandler(null)
         worker?.shutdown()
         worker = null
     }
