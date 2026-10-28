@@ -499,4 +499,43 @@ class OpenFileRevisionPolicyTest {
         }
     }
 
+
+    @Test fun baselineProofIsCanonicalAndBindsExactBytesAndOriginalRevision() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val raw = "基准第一行\r\nsecond\n".toByteArray(Charsets.UTF_8)
+        val hash = WorkspaceGroupProtocol.bytesSha256(raw)
+        val proof = ExternalNoteBaselinePolicy.Proof(id, 2L, hash, raw.size, "c".repeat(64))
+        val encoded = ExternalNoteBaselinePolicy.encode(proof)
+        assertEquals(proof, ExternalNoteBaselinePolicy.decode(encoded))
+        assertEquals(proof, ExternalNoteBaselinePolicy.verify(id, 2, hash, raw, encoded))
+        assertEquals("note-$id-base-$hash.md", ExternalNoteBaselinePolicy.baseName(id, hash))
+        assertEquals("note-$id-base-$hash.json", ExternalNoteBaselinePolicy.proofName(id, hash))
+        assertThrows(IllegalArgumentException::class.java) {
+            ExternalNoteBaselinePolicy.verify(id, 3, hash, raw, encoded)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ExternalNoteBaselinePolicy.verify(id, 2, hash, raw + byteArrayOf(0), encoded)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ExternalNoteBaselinePolicy.decode(encoded.replace("\"exportedRevision\":2,", "\"exportedRevision\":02,"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ExternalNoteBaselinePolicy.decode(encoded.replace("\"byteLength\":", "\"extra\":0,\"byteLength\":"))
+        }
+    }
+
+    @Test fun humanDiffCanShowInsertionsAndDeletionsWithoutFalseMergeApproval() {
+        val base = "A\nB\nC"
+        val room = "A\nRoom\nB\nC"
+        val external = "A\nC"
+        val roomChanges = ExternalNoteThreeWayDiff.between(base, room)
+        val externalChanges = ExternalNoteThreeWayDiff.between(base, external)
+        assertEquals(true, roomChanges.complete)
+        assertEquals(true, externalChanges.complete)
+        assertEquals(listOf("Room"), roomChanges.hunks.single().added)
+        assertEquals(listOf("B"), externalChanges.hunks.single().removed)
+        assertEquals(false, ExternalNoteThreeWayDiff.between("x\n".repeat(120),
+            "y\n".repeat(120)).complete)
+    }
+
 }
