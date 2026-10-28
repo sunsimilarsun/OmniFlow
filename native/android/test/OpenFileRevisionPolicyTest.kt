@@ -538,4 +538,87 @@ class OpenFileRevisionPolicyTest {
             "y\n".repeat(120)).complete)
     }
 
+
+    @Test fun safeYamlFrontmatterOnlyAcceptsExplicitFieldsAndPreservesProtectedMetadata() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val raw = "---\ntitle: \"新标题\"\ntags: [\"数学\", \"重点\"]\n" +
+            "body_format: \"markdown\"\nsource_links: [{\"owner\":\"untrusted\"}]\n" +
+            "unknown_field: \"keep exactly\"\n---\n正文\n"
+        val parsed = ExternalNoteSafeFrontmatter.inspect(id, raw)
+        assertEquals(ExternalNoteSafeFrontmatter.State.PARTIAL, parsed.state)
+        assertEquals("新标题", parsed.title)
+        assertEquals(listOf("数学", "重点"), parsed.tags)
+        assertEquals(listOf("source_links"), parsed.protectedKeys)
+        assertEquals(listOf("unknown_field"), parsed.unknownKeys)
+        assertEquals(true, parsed.canUseSafeFields)
+        assertEquals(false, parsed.sourceOrRelationTrusted)
+        assertEquals(true, parsed.rawTextPreserved)
+        val other = ExternalNoteSafeFrontmatter.inspect(id,
+            "---\nid: \"550e8400-e29b-41d4-a716-446655440001\"\ntitle: \"恶意标题\"\n---\n正文")
+        assertEquals(true, other.identityConflict)
+        assertEquals(false, other.canUseSafeFields)
+        assertEquals(listOf("id"), other.protectedKeys)
+    }
+
+    @Test fun yamlDuplicatesMalformedListsAndComplexYamlDoNotBecomeTrustedFields() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val invalid = listOf(
+            "---\ntitle: \"甲\"\ntitle: \"乙\"\n---\n正文",
+            "---\ntags: [\"正确\", {\"evil\":true}]\n---\n正文",
+            "---\ntitle: | \n  unexpected\n---\n正文",
+            "---\ntitle: \"\\uD800\"\n---\n正文",
+            "---\nbody_format: \"plain\"\n---\n正文",
+            "---\ntags: [\"ok\",]\n---\n正文"
+        )
+        invalid.forEach { text ->
+            val review = ExternalNoteSafeFrontmatter.inspect(id, text)
+            assertEquals(ExternalNoteSafeFrontmatter.State.UNSUPPORTED, review.state)
+            assertEquals(false, review.canUseSafeFields)
+        }
+        assertEquals(ExternalNoteSafeFrontmatter.State.NONE,
+            ExternalNoteSafeFrontmatter.inspect(id, "# plain markdown").state)
+    }
+
+    @Test fun manualLineChoicesAreExactAndNeverAuthorizeAutomaticMerge() {
+        val base = "标题\n一行\n二行\n结尾"
+        val room = "标题\nRoom改动\n二行\n结尾"
+        val external = "标题\n一行\n外部改动\n结尾"
+        val plan = ExternalNoteManualMerge.plan(base, room, external)
+        assertEquals(true, plan.eligible)
+        assertEquals(listOf(1, 2), plan.lines.map { it.index })
+        assertEquals(false, ExternalNoteManualMerge.wire(plan)["canAutoMerge"])
+        assertEquals("标题\nRoom改动\n外部改动\n结尾",
+            ExternalNoteManualMerge.apply(base, room, external,
+                listOf("ROOM", "EXTERNAL")))
+        assertEquals("标题\n一行\n二行\n结尾",
+            ExternalNoteManualMerge.apply(base, room, external,
+                listOf("BASE", "BASE")))
+        assertEquals("EXTERNAL_MERGE_CHOICE_COUNT",
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalNoteManualMerge.apply(base, room, external, listOf("ROOM"))
+            }.message)
+        assertEquals("EXTERNAL_MERGE_CHOICE_INVALID",
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalNoteManualMerge.apply(base, room, external,
+                    listOf("ROOM", "AUTO"))
+            }.message)
+    }
+
+    @Test fun structuralOrTooLargeChangesFailClosedWithoutDroppingLines() {
+        val base = "A\nB\nC"
+        val room = "A\nB\nC"
+        val external = "A\ninserted\nB\nC"
+        assertEquals("LINE_INSERT_OR_DELETE",
+            ExternalNoteManualMerge.plan(base, room, external).reason)
+        assertEquals(false, ExternalNoteManualMerge.plan(base, room, external).eligible)
+        assertThrows(IllegalArgumentException::class.java) {
+            ExternalNoteManualMerge.apply(base, room, external, listOf("EXTERNAL"))
+        }
+        assertEquals("TOO_MANY_LINES",
+            ExternalNoteManualMerge.plan("a\n".repeat(81),
+                "b\n".repeat(81), "c\n".repeat(81)).reason)
+        assertEquals("NO_TRUSTED_BASE",
+            ExternalNoteManualMerge.plan(null, "room", "external").reason)
+    }
+
 }
