@@ -223,14 +223,27 @@ class DocumentsWorkspaceClient {
         'expectedObservedSha256': expectedObservedSha256, 'confirmed': confirmed,
       });
 
-  /// Only when source bytes match the expected hash and damaged evidence is
-  /// quarantined; creates an isolated copy without touching the corrupt file.
+  /// User-approved proof-last redundant copy of a currently intact, SHA
+  /// verified external Markdown snapshot. The original is never written.
+  Future<Map<String, Object?>> preserveVerifiedExternalSnapshotReplica(
+      String itemId, String snapshotName, {
+        required String expectedSha256, required bool confirmed,
+      }) => call('preserveVerifiedExternalSnapshotReplica', {
+        'itemId': itemId, 'snapshotName': snapshotName,
+        'expectedSha256': expectedSha256, 'confirmed': confirmed,
+      });
+
+  /// An isolated reconstruction requires prior corrupt-byte quarantine.
+  /// "stable" reads the current mapped stable file (legacy default); "replica"
+  /// uses a separately preserved and verified SAME-SHA external snapshot copy.
   Future<Map<String, Object?>> reconstructExternalSnapshotCopy(
       String itemId, String snapshotName, {
         required String expectedObservedSha256, required bool confirmed,
+        String sourceKind = 'stable',
       }) => call('reconstructExternalSnapshotCopy', {
         'itemId': itemId, 'snapshotName': snapshotName,
-        'expectedObservedSha256': expectedObservedSha256, 'confirmed': confirmed,
+        'expectedObservedSha256': expectedObservedSha256,
+        'confirmed': confirmed, 'sourceKind': sourceKind,
       });
 
   /// Native reconstructs merged content from verified sources and line choices.
