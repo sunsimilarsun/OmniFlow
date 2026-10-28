@@ -156,12 +156,7 @@ internal class DocumentsWorkspaceBridge(
                         "reconstructExternalSnapshotCopy" -> workspace.reconstructExternalSnapshotCopy(
                             groupString(args, "itemId"), groupString(args, "snapshotName"),
                             groupString(args, "expectedObservedSha256"),
-                            args["confirmed"] == true,
-                            when (val source = args["sourceKind"]) {
-                                null -> "stable"
-                                is String -> source
-                                else -> throw DocumentsFailure("INVALID_INPUT")
-                            })
+                            args["confirmed"] == true)
                         "inspectExternalNoteImport" -> workspace.inspectExternalNoteImport(
                             groupString(args, "itemId"), groupString(args, "snapshotName"),
                             groupString(args, "expectedSnapshotSha256"))
