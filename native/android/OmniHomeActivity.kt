@@ -396,6 +396,9 @@ class OmniHomeActivity : Activity() {
         catch (_: Exception) { toast("无法打开设置") }
     }
     private fun openBrowser() {
+        if (!ModulePreferences.isEnabled(this, ModuleCatalog.BROWSER)) {
+            toast("浏览器模块已关闭，请在模块中心启用"); return
+        }
         try { startActivity(Intent(this, BrowserActivity::class.java)) }
         catch (_: Exception) { toast("无法打开浏览器") }
     }
