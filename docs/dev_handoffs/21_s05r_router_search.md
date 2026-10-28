@@ -125,3 +125,51 @@ B10 还须负责 RouterOpenConfig.kt 及其两份 native test 文件同步到 ge
 ### 下一轮第一步
 
 继续检查 S00 的 source revision/conditional staging 端口是否支持 Router 两旧源的一致性证明；先在 S05R 独立 adapter 上完善显式用户 staging 参数核对/迁移收据，而不修改 RouterEntryActivity、BrowserActivity、NativeRouteStore、bootstrap 或 S00 writer。由 B10 串行接线 S07 AI 点击分类与 S06 icon-only Browser 消费，并在 Batch B 完成后统一运行工程测试。
+
+
+---
+
+## Slice 3 · S00 v1 文件端口 staging 预检与回执审核（2026-10-28）
+
+**本节信息比上文旧的 P0 状态更新：S00 已提供 B2 adapter v1 接口源码，但 G3 文件权威仍没有批准。** 本轮开始 main 仍为 ad958d2057d249be4ba738ac8f72ac4609b65bfb，S05R PR #98 HEAD 为 e5167c40560bad1e7efd8f646b0eb47d5939aaef。S00 PR #92 新 HEAD 为 2a52194cf56548bbc4468d7af1f9c42b0e0674c4。所有操作继续 S05R 自有分支，不改 main 与其他 PR。
+
+### 真实 S00 端口事实
+
+- S00 代码已有 WorkspaceStorageContractV1，protocolFormat=omniflow.workspace-port.v1、protocolVersion=1、MethodChannel=dev.omniflow/documents.v1。DocumentsWorkspaceBridge 处理 workspaceStageImmutable 和 workspaceReadVerified。唯一 SAF 写入者仍是 S00；B10 负责最终 UI/Host 接线。
+- WorkspaceFileLedger.Target 严格需要 6 个字段：module、nativeId、logicalPath、sourceRevision、sourceHash、formatVersion。Router 支持 Config 目录；S00 单次 bytes 上限 6 MiB，而 S05R 可移植 JSON 上限 512 KiB，应遵守更严格者。
+- Stage 结果必须是 authorityState=staged、sourceRevisionChecked=false、authorityActivated=false、providerCasGuaranteed=false。首次 stage 可能有 state=staged、pendingRecovery=true、stageName、epoch；已提交历史的幂等重复可能是 state=already_committed、pendingRecovery=false。S00 workspaceReadVerified 返回 state=observed_bytes 和 ByteArray content，仍不证明业务权威。
+- S00 headSha256 是观测标记 SHA，不是 destinationHash 的内容 SHA；generation 是本 epoch 内的 head 世代。没有经过显式用户审阅和 S00 head 提交，不允许自动使用 readVerified 结果为文件权威。
+
+### 本轮已提交代码
+
+1. lib/src/services/search_portable_s00.dart：新增 RouterStagePlan.prepare，对 RouterLegacyCapture 原始候选再次校验，要求 userConfirmed=true、audited 的正整数 sourceRevision（必须适配 Android Long）、由可信注入函数 RouterSha256 返回的完整 64 个小写十六进制字符 SHA-256，并核对 SHA 与候选 UTF-8 字节一致。512 KiB 上限、完整旧规则数及 disabled 数、JSON 规范化解析均经过纯源码契约检查；没有用时间戳或 Dart 非密码学 hash 伪造 sourceRevision 或 SHA。
+2. 提供固定 S00 参数：module=router、nativeId=search-rules、logicalPath=Config/search-rules.json、formatVersion=router.search-rules.v1、sourceRevision、sourceHash；仅 workspaceStageImmutable 另加 Uint8List content。不加入审批令牌、用户机密、fallback chain。
+3. 新增注入式 RouterS00StagePort 与 NativeRouterS00StagePort：仅在用户显式触发时调用已有 S00 dev.omniflow/documents.v1 的 workspaceStageImmutable / workspaceReadVerified；创建对象不执行 UI 初始 IO，不新增原生 handler、SAF writer、Room/Preferences 数据源。
+4. RouterS00StageAdapter.stageExplicit：先 recheckBeforeStage 确认两份旧源仍与用户审阅候选一致，再调用 S00 stage，严格核对回执，随后再次 recheck。stage 后发生旧源变化或读取失败，将状态限制为 sourceChangedAfterStage/sourceReadFailedAfterStage，保留可能存在的不可变 stage 文件及 legacy 源；没有自动覆盖、重试、提交头或迁移激活。
+5. RouterS00Receipt.inspectStage/inspectObservedBytes：核对协议版本、6 个目标字段、S00 64 位字符 SHA 指纹、epoch、stageName、head/generation、checkedAt 和三项假权威 flag 禁令。observedBytes 回读必须包含精确一致的 Uint8List 字节，仍仅供审阅，不宣称 G3。
+6. 捕捉 PlatformException：只保留符合大写错误码格式的安全 code，RouterS00Failure.toString 不展示包含 URL/令牌等内容的原始 message；permission_lost、conflict、partial 不被视为 stage 成功。
+
+### 本轮测试源码、静态审查、风险
+
+- 新增 test/search_portable_s00_test.dart：13 个单测场景源码，覆盖 target/bytes 形状、显式用户确认、可信 sourceRevision、错误 digest、S00 动作前后 legacy source 漂移、伪造 receipt、file_primary/CAS 假回执、部分/冲突/撤权、幂等 stage、独立回读验证、Provider 失败消息脱敏及 MethodChannel 按需调用。
+- 测试使用固定注入 digest 作为 mock，只测试协议约束和失败分支，**不表示 SHA-256 运算真实通过**；未来 B10 须接原生真实 digest 并运行正式向量。
+- 已回读 GitHub 上的源码与 v1 S00 实际契约做字段/路径/方法静态对照。静态审查曾发现一处脚本文本替换引起 Dart 类尾部重复，已补交修正并再次核对：适配器/方法分别唯一、pre/post stage 各一次旧源 recheck、禁止自动 commit、错误码脱敏、完整类结束 9/9 项符合。这些不是 Dart analyze 或 JUnit 测试执行日志。
+- 旧 Router DataStore 与原生 OmniUiPreferences 是两个不同持久源，无法仅凭双次一致读取保证事务一致。用户确认后由 B10 串行写屏障/可信持久 sourceRevision authority 是实际 staging 的前提。RouterStageSource 的 audited 标志由调用者填写不能替代真正版本证明；若条件未满足，不应启用 staging UI。没有任何真实 sourceRevision/sourceHash/readback 值可在交接中捏造。
+- S00 仍使用受限 Provider 操作，不能自动保证多进程 CAS 或持久稳定人类可编辑文件与内部历史同一原子提交。遇到 STAGE_REVISION_CONFLICT、WRITE_UNCERTAIN、PERMISSION_REVOKED、UNTRACKED_STABLE_FILE、HEAD_PENDING_CONFLICT，应保留旧数据和 staging 证据，交 S09 展示真实状态，禁止自动二次发送或不经审查恢复。
+
+### G0–G5 更新
+
+| 门禁 | 当前状态 |
+| --- | --- |
+| G0 旧源核对 | SOURCE_ONLY；两份 legacy 数据库字段和 S00 contract 已对照，无共同事务性源快照 |
+| G1 codec/适配器 | SOURCE_ONLY；纯 Dart/原生偏好/JSON/staging 端口/测试源码已提交，未编译 |
+| G2 真 SAF | ADAPTER_SOURCE_ONLY；已具备唯一 S00 客户端调用源码，未执行 grant、真实 stage/readback/Provider 故障恢复 |
+| G3 权威 | BLOCKED；旧 writer 冻结、单调修订权威、稳定文件/关系/索引、回滚没有验收 |
+| G4 Router/Browser/AI UI | BLOCKED；B10 独占 RouterEntryActivity/BrowserActivity 和共享导航与 S07 分类接线 |
+| G5 集中测试 | NOT_RUN；Flutter analyze/test、Gradle/Kotlin/JUnit、APK、真实 SAF/旧配置升级/设备输入法全部未执行 |
+
+### 下一轮第一步与 B10 变更请求
+
+- 让 B10/旧源 owner 设计 Router 两个持久源的一致快照写屏障、可重放的持久单调 sourceRevision Long，给 RouterStagePlan 注入真实 SHA-256 服务。源码中的 userConfirmed/durableRevisionAudited 布尔输入是接口要求，不是运行时认证证据。
+- B10 在已有 Flutter host 确认 S00 channel 已注册后，才从真实用户显式操作调用 RouterS00StageAdapter.stageExplicit。成功 stage 或 observedBytes 后仍保留 legacy 写权威，S00 的 observed-head commit 要额外用户明确审阅。
+- 下一轮 S05R 可独立完善 S00 历史 head 的增量/idempotent preflight，拒绝旧 revision 重试与同代不同内容；不越界修改 S00 Provider 或 B10 构建脚本。
