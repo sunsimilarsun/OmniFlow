@@ -94,6 +94,12 @@ internal object SearchSelectionPolicy {
 
 /** Coordinates are all dp, except in native Insets adapter (converted there).
  * The host is already resized by IME: do not add keyboard height a second time. */
+/** Visual geometry only: source selection and accessibility stay independent. */
+internal object SourceDockPresentation {
+    fun showTopName(showLabels:Boolean, screenWidthDp:Int):Boolean =
+        showLabels && screenWidthDp>=400
+    fun dockHeightDp(showLabels:Boolean):Int = if(showLabels)79 else 65
+}
 internal object SearchLayoutPolicy {
     const val BAR_HEIGHT_DP = 60
     const val BAR_RADIUS_DP = 20
