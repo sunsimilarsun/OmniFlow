@@ -333,20 +333,56 @@ void main() {
     expect(() => _manifest([duplicate]),throwsFormatException);
   });
 
-  test('ambiguous JSON keys or whitespace are never silently decoded', () async {
+  test('duplicate JSON keys, including Unicode-alias keys, fail closed',
+      () async {
     for (final text in [
       '{"body":"first","body":"second"}',
+      r'{"\u0062ody":"first","body":"second"}',
+      '{"list":[{"id":1,"id":2}]}',
+    ]) {
+      final bytes = utf8.encode(text);
+      final file = {'path':'payload/s01/entry.json',
+        'byteLength': bytes.length, 'sha256':backupSha256(bytes)};
+      final m = _manifest([_module('s01',files:[file])]);
+      final report = await BackupZipPreflight.inspectBytes(
+          _archive(m,[_File('payload/s01/entry.json',bytes)]));
+      expect(report.state,BackupPreflightState.rejected, reason:text);
+      expect(report.issues.first.code,'S03_DUPLICATE_JSON_KEY');
+    }
+  });
+
+  test('domain JSON preserves whitespace, key ordering and escapes without '
+      'discarding original payload bytes', () async {
+    for (final text in [
       '{ "body" : "value" }',
+      '{\n  "z": 2,\n  "a": "甲😀"\n}',
+      r'{"body":"\u4e2d\u6587"}',
     ]) {
       final bytes=utf8.encode(text);
       final file={'path':'payload/s01/entry.json',
         'byteLength':bytes.length,'sha256':backupSha256(bytes)};
-      final m=_manifest([_module('s01',files:[file])]);
-      final r=await BackupZipPreflight.inspectBytes(
-          _archive(m,[_File('payload/s01/entry.json',bytes)]));
-      expect(r.state,BackupPreflightState.rejected);
-      expect(r.issues.first.code,'S03_NON_CANONICAL_JSON_PAYLOAD');
+      final manifest=_manifest([_module('s01',files:[file])]);
+      final report=await BackupZipPreflight.inspectBytes(
+          _archive(manifest,[_File('payload/s01/entry.json',bytes)]));
+      expect(report.state,BackupPreflightState.partial, reason:text);
+      expect(report.issues.map((e) => e.code),
+          contains('S03_IDENTITY_LEDGER_MISSING'));
+      expect(report.manifest!.modules.single.files.single.byteLength,bytes.length);
+      expect(report.manifest!.modules.single.files.single.sha256,
+          backupSha256(bytes));
+      expect(report.canRestore,isFalse);
     }
+  });
+
+  test('whitespace-obfuscated sensitive JSON field names are detected', () async {
+    final bytes=utf8.encode('{"api key":"forbidden"}');
+    final file={'path':'payload/s01/entry.json',
+      'byteLength':bytes.length,'sha256':backupSha256(bytes)};
+    final m=_manifest([_module('s01',files:[file])]);
+    final report=await BackupZipPreflight.inspectBytes(
+        _archive(m,[_File('payload/s01/entry.json',bytes)]));
+    expect(report.state,BackupPreflightState.rejected);
+    expect(report.issues.first.code,'S03_SENSITIVE_PAYLOAD');
   });
 
   test('unknown format version and schema are refused', () {
