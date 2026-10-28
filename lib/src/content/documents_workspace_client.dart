@@ -1,5 +1,27 @@
 import 'package:flutter/services.dart';
 
+/// Immutable cross-module identity. S00 does not invent a Room/SAF local ID.
+class WorkspaceFileTarget {
+  const WorkspaceFileTarget({
+    required this.module, required this.nativeId,
+    required this.logicalPath, required this.sourceRevision,
+    required this.sourceHash, required this.formatVersion,
+  });
+
+  final String module;
+  final String nativeId;
+  final String logicalPath;
+  final int sourceRevision;
+  final String sourceHash;
+  final String formatVersion;
+
+  Map<String, Object?> get arguments => {
+    'module': module, 'nativeId': nativeId, 'logicalPath': logicalPath,
+    'sourceRevision': sourceRevision, 'sourceHash': sourceHash,
+    'formatVersion': formatVersion,
+  };
+}
+
 /// SAF migration candidates are not authoritative until a verified cutover.
 class DocumentsWorkspaceClient {
   const DocumentsWorkspaceClient({MethodChannel? channel})
@@ -12,6 +34,54 @@ class DocumentsWorkspaceClient {
     if (raw is! Map) throw const FormatException('Documents protocol error');
     return Map<String, Object?>.from(raw);
   }
+
+  /// Read-only classification of staging, head, conflicts, orphans and seals.
+  Future<Map<String, Object?>> workspaceInspectRecovery(
+      WorkspaceFileTarget target) =>
+      call('workspaceInspectRecovery', target.arguments);
+
+  Future<Map<String, Object?>> workspaceListSnapshot(
+      WorkspaceFileTarget target) =>
+      call('workspaceListSnapshot', target.arguments);
+
+  Future<Map<String, Object?>> workspaceReconcile(
+      WorkspaceFileTarget target) =>
+      call('workspaceReconcile', target.arguments);
+
+  /// SHA-bound raw-byte evidence copy. Original source is never removed.
+  Future<Map<String, Object?>> workspacePreserveEvidence(
+    WorkspaceFileTarget target, {
+    required String sourceKind, required String sourceName,
+    required String expectedObservedSha256,
+    String? expectedHeadSha256, required bool confirmed,
+  }) => call('workspacePreserveEvidence', {
+    ...target.arguments,
+    'sourceKind': sourceKind, 'sourceName': sourceName,
+    'expectedObservedSha256': expectedObservedSha256,
+    if (expectedHeadSha256 != null) 'expectedHeadSha256': expectedHeadSha256,
+    'confirmed': confirmed,
+  });
+
+  /// Read-back checked; cannot clear mismatching or uncommitted intents.
+  Future<Map<String, Object?>> workspaceAcknowledgePending(
+    WorkspaceFileTarget target, {
+    required String expectedHeadSha256, required bool confirmed,
+  }) => call('workspaceAcknowledgePending', {
+    ...target.arguments, 'expectedHeadSha256': expectedHeadSha256,
+    'confirmed': confirmed,
+  });
+
+  /// Append-only seal after a complete 256-generation archive segment.
+  Future<Map<String, Object?>> workspaceSealHistory(
+    WorkspaceFileTarget target, {
+    required String expectedHeadSha256, required bool confirmed,
+  }) => call('workspaceSealHistory', {
+    ...target.arguments, 'expectedHeadSha256': expectedHeadSha256,
+    'confirmed': confirmed,
+  });
+
+  Future<Map<String, Object?>> workspaceGrantStatus() =>
+      call('workspaceGrantStatus');
 
   Future<Map<String, Object?>> status() => call('status');
   Future<void> chooseTree() async { await call('chooseTree'); }
