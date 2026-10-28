@@ -186,3 +186,49 @@ S03 独立回执 DTO 为 omniflow.s03-storage-receipt v1，字段包括：format
 3. 最终集中测试务必包含 B1 新旧 ZIP、带身份 ledger roundtrip、64 MiB 原包/96 MiB 展开边界、错误码/隐私脱敏、B05 全量 UUID/sourceKey 关系以及 SAF Provider 撤权。超过安全上限的大 vault 需要单独做流式策略，不静默跳过并宣称 complete。
 
 本轮**未合并 main，未完成真实 S03 备份恢复，也未执行 66 项测试**。最终提交 SHA 以本轮 GitHub PR #103 回读结果为准，不在文档内写自引用 SHA。
+
+
+---
+
+## 8. Batch B · S03 B1 补强与 S00 实际端口适配（2026-10-28）
+
+本节接续 Draft PR #103 原分支 feature/batch-b-s03-backup-preflight-20261027，不重新建立模块、不修改 main 或其他开发对话分支。开始时重新核对 main ad958d2057d249be4ba738ac8f72ac4609b65bfb、AGENTS.md、PR #103 起始 HEAD 30e183e2279b1d8aade194d6c3ebc1511ae6c3b8、S00 #92、S01 #93、Batch B #95，以及本模块原 handoff/ownership/storage/acceptance 规则。S00 PR #92 检查时 HEAD 为 256a61feb27a12c46034a3d8dad30d9c5b767574。旧版第 7 节记录的“66 项待运行测试”现由本节新数量覆盖。
+
+### 8.1 本轮实际新增与修复
+
+| 文件 | 变化和安全语义 |
+| --- | --- |
+| lib/src/storage/backup_json_ambiguity.dart（新增） | 业务 JSON 安全扫描器：在 jsonDecode 前限定对象嵌套及总 key 数，对同对象重复键和 Unicode escape 等价键明确拒绝。保留原始合法 JSON 字节、缩进、字段次序、Unicode 转义，不通过先解码再重新编码来“修复”旧内容 |
+| lib/src/storage/backup_export_policy.dart（修改） | 业务 JSON 不再强制 canonical（只对 S03 自身 manifest/ledger/receipt 要求 canonical）；扫描解码后的敏感键/带签名 URL；修复带空格敏感键名的归一化；异常返回仅允许 S03_ 错误码，其余统一 S03_EXPORT_REJECTED，避免暴露原文 |
+| lib/src/storage/backup_s00_adapter.dart（新增） | 对照实际 S00 WorkspaceFileLedger.Target 与 WorkspaceFilePort 定义的纯数据适配方案：module=backup、nativeId、logicalPath、sourceRevision 正整数、sourceHash、formatVersion。源 hash 必须与调用方汇总快照 receipt hash 一致；额外要求源证据已核验。单个 Stage blob 只能 <=6 MiB，超过明确 S03_S00_BLOB_TOO_LARGE，禁止自动截断/伪分包 |
+| lib/src/storage/backup_s00_adapter.dart（继续） | stage candidate 上可核对实际待写入字节长度/完整 SHA-256；提供 S00 典型错误的隐私安全映射。即使候选参数一致，B1 的 canWrite/canActivateAuthority 均恒为 false；不自行申请 SAF、不提交 head、不切换旧写入来源 |
+| lib/src/storage/backup_manifest.dart（修改） | user.js 大小写别名也强制恢复默认禁用；继续采用严格 canonical 元数据与模块版本拒绝 |
+| lib/src/storage/backup_zip_preflight.dart（修改） | ZIP Unix external attributes 如非普通文件/无类型，全部视为 special file 拒绝，不只拦截 symlink 和目录 |
+| lib/src/storage/backup_restore_review.dart（修改） | 将后续应调用的 S00 方法名更正为实际源码方法：workspaceGrantStatus / workspaceListSnapshot / workspaceStageImmutable / workspaceCommitObservedHead / workspaceReadVerified / workspaceReconcile；新增 S03 适配器容量与字节校验错误码 |
+| test/backup_json_ambiguity_test.dart（新增） | 非 canonical 但合法 JSON 字节保留、跨对象重复键许可、同对象重复键和 Unicode alias 拒绝、深层嵌套、防秘密字段逃逸、文件超限等 |
+| test/backup_s00_adapter_test.dart（新增） | S00 真实参数字段、6 MiB 临界值与超限、sourceRevision/hash、非法原生 ID、路径深度/文件名、权限和不确定写入错误映射、实际 byte hash/长度与 B1 不触发操作 |
+| test/backup_zip_preflight_test.dart / test/backup_restore_review_test.dart（修改） | 原重复 JSON/规范化测试改为无损兼容预期；加入特殊 ZIP 类型、脚本后缀大小写及 S00 实际函数名约束 |
+
+旧 backup_digest.dart、identity-ledger、原业务 snapshot 及 ZIP 预检逻辑均复用；没有另写 ZIP/SAF 引擎或数据库。到本节为止，S03 共 9 个独立 Dart 功能源码文件、6 个 Dart 测试文件。测试定义 **85 项**（33 + 11 + 14 + 10 + 8 + 9），均为待运行 SOURCE ONLY，不是 85/85 测试通过。
+
+### 8.2 S00 实际能力核对及与 S03 的差距
+
+从 S00 PR #92 当前 native/android/content/WorkspaceFileLedger.kt 与 DocumentsWorkspace.kt 确认如下源码事实（尚未做真实设备验收）：
+
+- WorkspaceFilePort 目前是 Kotlin internal 接口；具有 workspaceGrantStatus、workspaceListSnapshot、workspaceStageImmutable(target, ByteArray)、workspaceCommitObservedHead(target, contentSha256, expectedParentSha256, userConfirmed)、workspaceReadVerified、workspaceReconcile。S03 不把方法直接视为已经公开稳定的 Flutter API，调用方需要 B10/S00 接线。
+- WorkspaceFileLedger.Target 的精确字段是 module、nativeId、logicalPath、sourceRevision (Long>0)、sourceHash (64 hex)、formatVersion；backup 作为合法 module 对应 Backups 根目录，逻辑路径 2–4 层且叶子满足特定 safePart 正则。
+- 单个不可变 blob 最大 6 MiB，而 S03 ZIP 的独立 B1 preflight 最大 64 MiB。这是**真实阻塞的容量差**：小于等于 6 MiB 只是参数/大小候选；大于 6 MiB 的 ZIP 当前不能直接使用 S00 stageImmutable。不得将 archive 64 MiB preflight 上限误当作 SAF writer 已支持的大小，不做自动截断或未经验证的分包。
+- S00 的 observed-head 提交需要 userConfirmed=true，非首版需要外部编辑器对稳定文件手动应用新内容并重新核对字节；Stage/Observed Head/Verified Read 均不是 generic file_primary cutover。当前 S00 没有提供自动解决所有 Provider CAS、外部编辑、旧 writer freeze 与 G5 的保证。
+- 适配策略明确区分 sourceRevision(Long) 与 S03 JSON 中的 sourceRevision/watermark(String)：B2 必须由领域 owner 给出稳定、单调、可重试的聚合版本，不允许猜测时间戳或截断 hash 代替。S00 sourceHash 必须来自经过验真的多模块快照聚合 receipt；S03 manifest 中自带哈希不能认证来源。原 S03 stage DTO 字段 expectedWorkspaceHeadSha256 只是旧候选字段，B2 不得当作 S00 workspace 根 hash，提交时实际需可信的 expectedParentSha256。
+
+### 8.3 B1 状态、B2 依赖与后续工作
+
+- B1 schema/ledger/ZIP/privacy/恢复 diff/S00 shape adapter：SOURCE_ONLY。新 JSON 扫描器只用于避免 JSON key 歧义与秘密泄露，不能代替 S01–S08 的实际领域 schema 解释和真实全量 snapshot；S03 也没有通用恢复 writer。
+- G0：SOURCE_ONLY，GitHub 真实源码已核对。G1：SOURCE_ONLY，独立代码与测试源码已新增。G2：BLOCKED，S00 文件 API 仍在 Draft 且 archive 大小可能超过 6 MiB；暂无来自 S01–S08 的全量快照可信回执。G3：BLOCKED，缺少旧 writer freeze、跨模块关系审计、索引重建与多 Provider 数据回退门禁。G4：NOT IMPLEMENTED（没有假恢复成功 UI）。G5：NOT RUN。
+- 针对 S03 独立 15 个源码/测试文件执行了 GitHub 回读和轻量字符串/括号结构核对，15/15 无可见词法失衡（不是 Dart 编译/Analyzer）。前序接入器补丁发生一次内容重复，已从原始提交重新生成并核对修复；不得将早期坏的中间 commit 作为验收基线。
+- Flutter/Dart format/analyze、85 项 Flutter 测试、Kotlin/JUnit、Gradle、APK、真实 ZIP->SAF->读回、同签名升级、设备 SAF/provider/权限中断和跨设备往返均 NOT RUN；遵从全部模块/总控代码完成后统一运行的决策。
+- 未触碰 AGENTS.md 指定的构建交付流程，没有请求 APK，也没有生成/交付 APK；没有修改 main、S00 Workspace、Room/ContentRepository、MainActivity、RouterEntryActivity、共享脚本或其他 owner 分支；旧 Room/SQLite/Prefs、用户文件、原 ZIP、迁移历史和冲突双方保持不动。
+- 未来 B2 首项：与 S00 对齐是否为完整备份提供 **可重试多分片/流式 archive 或单一非 WorkspaceFilePort 的授权 Backups writer**，确定 atomicity/readback/hash/manifest 组包策略；仍需 S01–S08 的可信全量 snapshot+稳定 ID/来源/关系+隐私白名单。完成接口契约后实现实际 ZIP 生成→SAF 写入→逐文件/整包读回 hash→部分包/冲突回退，再接恢复计划与 S09 真实回执。
+- 待合并前务必使用真实 Dart analyzer 和 Flutter tests 检查新 scanner、Unicode 键别名、ZIP reader、S00 adapter 接线；本节结构核对不能代替编译验收。
+
+本节最新 GitHub commit SHA 以本轮最后 PR #103 回读值为准；PR 保持 Draft，绝不据此宣布完整备份或恢复已可用。
