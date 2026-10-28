@@ -14,10 +14,10 @@ class _Mailbox implements WorkspaceLaunchTransport {
   void Function()? afterAck;
 
   WorkspaceLaunch offer(WorkspaceDestination target,
-      {String? contentItemId, String? aiInput}) =>
+      {String? todoItemId, String? aiInput}) =>
       pending = WorkspaceLaunch(
       requestId: 'fixture:${++revision}', destination: target,
-      contentItemId: contentItemId, aiInput: aiInput);
+      todoItemId: todoItemId, aiInput: aiInput);
 
   @override
   Future<WorkspaceLaunch?> readPending() async {
@@ -49,7 +49,7 @@ void main() {
     expect(WorkspaceDestination.fromWire('ai_handoff'), WorkspaceDestination.aiHandoff);
     expect(WorkspaceDestination.fromWire('content_detail'), WorkspaceDestination.unsupported);
     expect(WorkspaceDestination.fromWire('todos'), WorkspaceDestination.todos);
-    expect(WorkspaceDestination.fromWire('mail'), WorkspaceDestination.retiredMail);
+    expect(WorkspaceDestination.fromWire('mail'), WorkspaceDestination.unsupported);
     expect(WorkspaceDestination.fromWire('file:///x'), WorkspaceDestination.unsupported);
   });
 
@@ -141,9 +141,9 @@ void main() {
     expect(transport.pending, isNull);
   });
 
-  test('latest content item is delivered atomically to workspace navigator', () async {
+  test('latest Todo identity is delivered atomically to workspace navigator', () async {
     const id = '123e4567-e89b-12d3-a456-426614174000';
-    final transport = _Mailbox()..offer(WorkspaceDestination.contentDetail, contentItemId:id);
+    final transport = _Mailbox()..offer(WorkspaceDestination.todos, todoItemId: id);
     final delivered = <WorkspaceLaunch>[];
     final pump = WorkspaceLaunchPump(
       transport: transport, navigate: (_) async => false,
@@ -151,24 +151,14 @@ void main() {
       onFailure: () => fail('navigation must not fail'),
     );
     await pump.start(null);
-    expect(delivered.single.contentItemId, id);
+    expect(delivered.single.todoItemId, id);
     expect(transport.pending, isNull);
   });
 
-  test('all native notifications have bounded destination mappings', () {
-    expect(WorkspaceBridge.destinationForCallback('openSearchConfigFromNative'),
-        WorkspaceDestination.searchConfig);
-    expect(WorkspaceBridge.destinationForCallback('openMailFromNative'),
-        WorkspaceDestination.retiredMail);
-    expect(WorkspaceBridge.destinationForCallback('openActionHubFromNative'),
-        WorkspaceDestination.actionHub);
-    expect(WorkspaceBridge.destinationForCallback('openAiHandoffFromNative'),
-        WorkspaceDestination.aiHandoff);
-    expect(WorkspaceBridge.destinationForCallback('openContentDetailFromNative'),
-        WorkspaceDestination.unsupported);
-    expect(WorkspaceBridge.destinationForCallback('openTodosFromNative'),
-        WorkspaceDestination.todos);
-    expect(WorkspaceBridge.destinationForCallback('runShell'), isNull);
+  test('only one native wake notification is supported', () {
+    expect(WorkspaceBridge.wakeMethod, 'workspaceLaunchUpdated');
+    expect(WorkspaceDestination.fromWire('mail'), WorkspaceDestination.unsupported);
+    expect(WorkspaceDestination.fromWire('content_detail'), WorkspaceDestination.unsupported);
   });
 
   test('rendered initial root is ACKed without navigation replay', () async {
