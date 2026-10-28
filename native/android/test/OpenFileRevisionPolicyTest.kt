@@ -261,4 +261,108 @@ class OpenFileRevisionPolicyTest {
         assertEquals(id, id.validate())
     }
 
+
+    @Test fun historySegment257Preserves256ParentsAndSeals() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val base = WorkspaceFileLedger.Target("b05", id,
+            "Notes/note-" + id + ".md", 1L, a, "note.v2")
+        var parent: WorkspaceFileLedger.Head? = null
+        val heads = mutableListOf<WorkspaceFileLedger.Head>()
+        for (revision in 1L..256L) {
+            val target = base.copy(sourceRevision = revision)
+            val next = WorkspaceFileLedger.next(target, parent, a)
+            val file = WorkspaceFileLedger.FileRecord(
+                WorkspaceFileLedger.headName(next),
+                WorkspaceFileLedger.encode(next))
+            parent = WorkspaceFileLedger.decode(file)
+            heads.add(parent)
+        }
+        val last = parent ?: throw AssertionError("missing predecessor")
+        assertEquals(256L, last.entry.generation)
+        val seal = WorkspaceHistoryArchive.make(base, 1L, heads, null)
+        val record = WorkspaceHistoryArchive.FileRecord(
+            WorkspaceHistoryArchive.sealName(seal),
+            WorkspaceHistoryArchive.encode(seal))
+        val checked = WorkspaceHistoryArchive.verify(base, 1L,
+            heads, null, record)
+        assertEquals(last.sha256, checked.data.lastCommitSha256)
+        assertEquals(1L, WorkspaceHistoryArchive.segmentFor(256))
+        assertEquals(2L, WorkspaceHistoryArchive.segmentFor(257))
+        assertEquals("g-00000001", WorkspaceHistoryArchive.groupName(2))
+        assertEquals("s-0000000002", WorkspaceHistoryArchive.segmentName(2))
+        val version257 = base.copy(sourceRevision = 257L, sourceHash = b)
+        val successor = WorkspaceFileLedger.next(version257, last, b)
+        val segment2 = WorkspaceFileLedger.FileRecord(
+            WorkspaceFileLedger.headName(successor),
+            WorkspaceFileLedger.encode(successor))
+        assertEquals(last.sha256, successor.parentCommitSha256)
+        assertEquals(257L, WorkspaceFileLedger.resolve(base,
+            listOf(segment2), last)!!.entry.generation)
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileLedger.resolve(base, listOf(segment2))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileLedger.resolve(base, listOf(segment2, segment2), last)
+        }
+    }
+
+    @Test fun sealedHistoryRejectsTamperingAndUnsealedSegments() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val base = WorkspaceFileLedger.Target("b05", id,
+            "Notes/note-" + id + ".md", 1L, a, "note.v2")
+        val heads = mutableListOf<WorkspaceFileLedger.Head>()
+        var parent: WorkspaceFileLedger.Head? = null
+        for (revision in 1L..256L) {
+            val next = WorkspaceFileLedger.next(base.copy(
+                sourceRevision = revision), parent, b)
+            val file = WorkspaceFileLedger.FileRecord(
+                WorkspaceFileLedger.headName(next), WorkspaceFileLedger.encode(next))
+            parent = WorkspaceFileLedger.decode(file)
+            heads.add(parent)
+        }
+        val seal = WorkspaceHistoryArchive.make(base, 1L, heads, null)
+        val valid = WorkspaceHistoryArchive.FileRecord(
+            WorkspaceHistoryArchive.sealName(seal),
+            WorkspaceHistoryArchive.encode(seal))
+        val modified = valid.copy(body = valid.body.replaceFirst(
+            seal.firstCommitSha256, a))
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistoryArchive.decode(modified)
+        }
+        val wrongName = valid.copy(name = "seal-s1-g256-" + "0".repeat(20) + ".json")
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistoryArchive.decode(wrongName)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistoryArchive.make(base, 1, heads.dropLast(1), null)
+        }
+    }
+
+    @Test fun recoveryEvidenceIsCanonicalAndBoundToOriginalHash() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val target = WorkspaceFileLedger.Target("b05", id,
+            "Notes/note-" + id + ".md", 1L, a, "note.v2")
+        val entry = WorkspaceRecoveryEvidence.Entry(
+            target.idHash, "orphan_stage", "data-r1-" + b + ".blob",
+            b, null)
+        val text = WorkspaceRecoveryEvidence.encode(entry)
+        val fileName = WorkspaceRecoveryEvidence.name(entry)
+        assertEquals(entry, WorkspaceRecoveryEvidence.decode(fileName, text))
+        assertEquals(64, entry.observedSha256.length)
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceRecoveryEvidence.decode(fileName, text + " ")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceRecoveryEvidence.decode("evidence-fake.json", text)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceRecoveryEvidence.encode(entry.copy(
+                originalFileName = "../secrets.txt"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceRecoveryEvidence.encode(entry.copy(
+                sourceKind = "auto_delete"))
+        }
+    }
+
 }
