@@ -740,6 +740,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             val baseline = try {
                 verifiedExternalBaselineSource(scope, id, observed)
             } catch (_: DocumentsFailure) { null }
+              catch (_: IllegalArgumentException) { null }
             val baselineReady = baseline != null && evidence.damagedVerified
 
             mapOf<String, Any?>(
