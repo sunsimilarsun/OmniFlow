@@ -90,7 +90,23 @@ internal object WorkspaceStorageContractV1 {
         "HISTORY_LIMIT" to ErrorGroup.LIMIT,
         "DIRECTORY_TOO_LARGE" to ErrorGroup.LIMIT,
         "CONTENT_TOO_LARGE_OR_INVALID" to ErrorGroup.LIMIT,
-        "ARCHIVE_CURSOR_INVALID" to ErrorGroup.INPUT
+        "ARCHIVE_CURSOR_INVALID" to ErrorGroup.INPUT,
+        "ARCHIVE_DIRECTORY_CONFLICT" to ErrorGroup.CONFLICT,
+        "ARCHIVE_EPOCH_MISSING" to ErrorGroup.UNAVAILABLE,
+        "ARCHIVE_PENDING_CONFLICT" to ErrorGroup.INTERRUPTED,
+        "ARCHIVE_SOURCE_CHANGED" to ErrorGroup.CONFLICT,
+        "HEAD_CHANGED_DURING_READ" to ErrorGroup.INTEGRITY,
+        "INVALID_TREE" to ErrorGroup.INPUT,
+        "LEDGER_FOLDER_CONFLICT" to ErrorGroup.CONFLICT,
+        "LEDGER_UNAVAILABLE" to ErrorGroup.UNAVAILABLE,
+        "RESTORE_HEAD_CHANGED" to ErrorGroup.CONFLICT,
+        "SOURCE_CHANGED_DURING_PRESERVATION" to ErrorGroup.CONFLICT,
+        "STABLE_CHANGED_DURING_COMMIT" to ErrorGroup.CONFLICT,
+        "STABLE_CHANGED_DURING_READ" to ErrorGroup.CONFLICT,
+        "STABLE_DIRECTORY_CONFLICT" to ErrorGroup.CONFLICT,
+        "STABLE_DIRECTORY_MISSING" to ErrorGroup.UNAVAILABLE,
+        "STATE_NOT_SAVED" to ErrorGroup.INTERRUPTED,
+        "WORKSPACE_MISSING" to ErrorGroup.UNAVAILABLE
     )
 
     /** The generic port can never return a G3 file-primary success. */
