@@ -80,7 +80,7 @@ internal object WorkspaceFileLedger {
     private fun validate(entry: Entry) {
         val target = Target(entry.module, entry.nativeId, entry.logicalPath,
             entry.sourceRevision, entry.sourceHash, entry.formatVersion).validate()
-        require(entry.generation in 1L..MAX_VERSIONS.toLong() &&
+        require(entry.generation in 1L..WorkspaceHistorySegments.MAX_GENERATIONS.toLong() &&
             sha.matches(entry.contentSha256) &&
             entry.stageName == stageName(target, entry.contentSha256) &&
             (if (entry.generation == 1L) entry.parentCommitSha256 == null
@@ -127,24 +127,9 @@ internal object WorkspaceFileLedger {
         return Head(r, headSha256(r), file.name)
     }
 
-    /** Reject duplicate generation, fork, absent parent, stale source. */
-    fun resolve(target: Target, files: List<FileRecord>): Head? {
-        target.validate()
-        require(files.size <= MAX_VERSIONS) { "HISTORY_LIMIT" }
-        var previous: Head? = null
-        for (head in files.map(::decode).sortedBy { it.entry.generation }) {
-            val r = head.entry
-            require(r.module == target.module && r.nativeId == target.nativeId &&
-                r.logicalPath == target.logicalPath &&
-                r.generation == (previous?.entry?.generation ?: 0L) + 1L &&
-                r.parentCommitSha256 == previous?.sha256 &&
-                (previous == null || r.sourceRevision > previous.entry.sourceRevision)) {
-                "HEAD_CHAIN_CONFLICT"
-            }
-            previous = head
-        }
-        return previous
-    }
+    /** Legacy root window resolver; later windows use WorkspaceHistorySegments. */
+    fun resolve(target: Target, files: List<FileRecord>): Head? =
+        WorkspaceHistorySegments.resolve(target, null, 1, files)
 
     fun next(target: Target, parent: Head?, digest: String): Entry {
         target.validate()
@@ -154,7 +139,7 @@ internal object WorkspaceFileLedger {
             parent.entry.logicalPath == target.logicalPath &&
             target.sourceRevision > parent.entry.sourceRevision)) { "STALE_HEAD" }
         val generation = (parent?.entry?.generation ?: 0L) + 1L
-        require(generation <= MAX_VERSIONS) { "HISTORY_LIMIT" }
+        require(generation <= WorkspaceHistorySegments.MAX_GENERATIONS) { "ARCHIVE_CAPACITY_LIMIT" }
         return Entry(target.module, target.nativeId, target.logicalPath,
             target.formatVersion, generation, target.sourceRevision,
             target.sourceHash, stageName(target, digest), digest, parent?.sha256)
