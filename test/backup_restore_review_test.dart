@@ -266,6 +266,12 @@ void main() {
     expect(BackupB2Requirements.workspaceOperations, contains('workspaceCommitObservedHead'));
     expect(BackupB2Requirements.errorCodes, contains('S03_S00_BLOB_TOO_LARGE'));
     expect(BackupB2Requirements.domainOperations, contains('stageRestore'));
+    expect(BackupB2Requirements.workspaceRecoveryOperations,
+        contains('workspaceInspectRecovery'));
+    expect(BackupB2Requirements.workspaceRecoveryOperations,
+        contains('workspacePreserveEvidence'));
+    expect(BackupB2Requirements.workspaceRecoveryOperations,
+        contains('workspaceRestoreStable'));
     expect(BackupB2Requirements.restoreOrder.first, 's01');
     expect(BackupB2Requirements.restoreOrder.last, 's08m');
     expect(BackupB2Requirements.errorCodes, contains('S03_PERMISSION_REVOKED'));
