@@ -34,9 +34,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import android.widget.TextView
 import android.widget.Toast
-import dev.omniflow.omniflow.content.ContentContract
-import dev.omniflow.omniflow.content.DocumentsFailure
-import dev.omniflow.omniflow.content.FreshNoteCapture
+import dev.omniflow.omniflow.content.CoreTextPolicy
 import java.util.UUID
 
 /**
@@ -221,11 +219,11 @@ class RouterEntryActivity : Activity() {
                 return
             }
             val shared = incoming.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-            if (shared.isBlank() || shared.toByteArray(Charsets.UTF_8).size > ContentContract.MAX_BODY_BYTES) {
+            if (shared.isBlank() || shared.toByteArray(Charsets.UTF_8).size > CoreTextPolicy.MAX_SHARE_BYTES) {
                 showError("分享文字为空或超出 2 MB，未写入内容库。")
                 return
             }
-            val digest = runCatching { ContentContract.sha256(shared) }.getOrNull()
+            val digest = runCatching { CoreTextPolicy.sha256(shared) }.getOrNull()
             if (digest == null) {
                 showError("分享内容存在无效字符，未写入内容库。")
                 return
@@ -295,9 +293,9 @@ class RouterEntryActivity : Activity() {
         Thread({
             val outcome = runCatching {
                 val noteId = key.removePrefix("share-")
-                val text = if (webLink) FreshNoteCapture.webBody(rawText, null)
-                    else rawText
-                FreshNoteCapture.save(applicationContext, noteId, createdAt, title, text)
+                OptionalFeaturePorts.notes(applicationContext).saveUserConfirmed(
+                    applicationContext, noteId, createdAt, title, rawText, webLink
+                )
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed || generation != shareGeneration) return@runOnUiThread
@@ -307,13 +305,15 @@ class RouterEntryActivity : Activity() {
                     activeShareDigest = null
                     finish()
                 }.onFailure { error ->
-                    val code = (error as? DocumentsFailure)?.code ?: "PROVIDER_UNAVAILABLE"
+                    val code = (error as? ModulePortFailure)?.code ?: "PROVIDER_UNAVAILABLE"
                     val uncertain = code in setOf("WRITE_UNCERTAIN", "STATE_NOT_SAVED",
                         "PRIMARY_PENDING_CONFLICT")
                     AlertDialog.Builder(this)
                         .setTitle(if (uncertain) "写入结果尚未确认" else "文件保存失败")
-                        .setMessage("文件工作区返回：$code。请在备忘录中检查授权和原始文件；" +
-                            "不会回退写入旧数据库。")
+                        .setMessage(if (code == "MODULE_NOT_INSTALLED" || code == "MODULE_DISABLED")
+                            "Notes 模块未安装或已停用，原始分享内容仍保留；请在模块中心检查。"
+                            else "文件工作区返回：$code。请在备忘录中检查授权和原始文件；" +
+                                "不会回退写入旧数据库。")
                         .setNegativeButton("返回", null)
                         .apply {
                             if (uncertain) setPositiveButton("按相同身份复核") { _, _ ->
@@ -598,6 +598,10 @@ class RouterEntryActivity : Activity() {
             showError("AI 输入过长或包含无效字符；原输入未发送。")
             return
         }
+        if (!ModulePreferences.isEnabled(this, "ai")) {
+            showError("AI 模块尚未安装或已停用；输入内容没有被发送。")
+            return
+        }
         openingAiWorkspace = true
         launchRequested = null
         pendingSubmission = null
@@ -622,12 +626,12 @@ class RouterEntryActivity : Activity() {
         // recoverable draft; only this live explicit tap grants one send attempt.
         val app = applicationContext
         Thread({
-            val saved = runCatching { RouterAiDraftStore(app).create(original, grantAutomatic = true) }
+            val saved = runCatching { OptionalFeaturePorts.ai(app).createApprovedDraft(app, original) }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                saved.onSuccess { open(it.requestId) }.onFailure {
+                saved.onSuccess { open(it) }.onFailure {
                     openingAiWorkspace = false
-                    showError(if ((it as? RouterAiDraftFailure)?.code == "DRAFT_ACTIVE_LIMIT")
+                    showError(if ((it as? ModulePortFailure)?.code == "DRAFT_ACTIVE_LIMIT")
                         "未处理草稿已满，请打开空白 AI 工作区整理草稿；本次原文未发送。"
                         else "AI 草稿保存未确认完成；原文仍在此处，请先核对草稿后重试。")
                 }
