@@ -618,4 +618,31 @@ internal class WorkspaceGroupIoTest {
         assertEquals(0, provider.creates)
     }
 
+
+    @Test fun corruptedOriginalBaselineCannotBePresentedAsTrustedThreeWayDiff() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val id = createOwnedRoomNote(ContentRepository(db))
+        val original = "版本一正文"
+        val hash = ContentContract.sha256(original)
+        workspace.publishNote(id, 1L, "markdown", original)
+        workspace.captureExternalNoteBaseline(id, hash, true, db)
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        provider.replaceBytes(notes, ExternalNoteBaselinePolicy.proofName(id, hash),
+            "untrusted receipt".toByteArray(Charsets.UTF_8))
+        val external = "外部已修改"
+        val extHash = ContentContract.sha256(external)
+        provider.replaceBytes(notes, "note-" + id + ".md", external.toByteArray(Charsets.UTF_8))
+        val snapshot = workspace.captureExternalNoteSnapshot(id, extHash, true)
+        provider.resetCounters()
+        fail("EXTERNAL_BASE_EVIDENCE_MISMATCH") {
+            workspace.inspectExternalNoteImport(id,
+                snapshot["snapshotName"] as String, extHash, db)
+        }
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+        assertArrayEquals(original.toByteArray(Charsets.UTF_8),
+            provider.bytes(requireNotNull(provider.childId(notes,
+                ExternalNoteBaselinePolicy.baseName(id, hash)))))
+    }
+
 }
