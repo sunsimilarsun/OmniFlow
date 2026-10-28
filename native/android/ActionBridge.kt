@@ -385,13 +385,10 @@ internal class ActionBridge(
                     if (normalized == null || normalized == BrowserUrlPolicy.BLANK) {
                         throw Invalid("不支持的内置浏览器 URL")
                     }
-                    activity.startActivity(Intent(activity, BrowserActivity::class.java).apply {
-                        action = Intent.ACTION_VIEW
-                        data = Uri.parse(normalized)
-                        putExtra(BrowserActivity.EXTRA_URL, normalized)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
-                            Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-                    })
+                    if (!FeatureEntryPoints.isAvailable(activity, FeatureEntryPoints.BROWSER)) {
+                        throw Invalid("浏览器模块尚未安装", "MODULE_NOT_INSTALLED")
+                    }
+                    activity.startActivity(FeatureEntryPoints.browser(activity, normalized))
                 }
                 return "launched_external"
             }
