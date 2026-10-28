@@ -1,5 +1,7 @@
 # OmniFlow 全工程设计与实施路线 · B10 / 2026-10-28
 
+> **R1 已提交源码候选（独立 Draft）**：删除旧邮箱入口及清理工具，移除旧 `content_detail` 业务身份和第二 Todo launch 通道，统一为 `WorkspaceLaunchMailbox` + `workspaceLaunchUpdated`。见 [R1 交接](MODULE_REFACTOR_R1_LEGACY_REMOVAL_20261028.md)。下一切片先独立接线 `DocumentsWorkspaceBridge`，再删其旧 `ContentBridge` 外壳；真机/Flutter/Gradle 尚未验收，不合并。
+
 
 > **新的工程执行优先级：模块化与去兼容重构 R0 → R1。** 用户不要求任何旧业务数据迁移，旧 D1/D2 工作及历史路线不再约束重构。先完成[模块目录+Browser真实启停切片](MODULE_REFACTOR_R0_20261028.md)的全量验收，再删除无价值旧接口，逐模块开放启停。未接线模块不可停用；GitHub APK 尚不能动态下载安装。以下旧 B10 工作包仅为历史证据及待核对的现有功能清单，不再是本轮优先队列。
 
