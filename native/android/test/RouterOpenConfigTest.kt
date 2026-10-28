@@ -4,6 +4,6 @@ import org.junit.Test
 
 class RouterOpenConfigTest {
     @Test fun portableContractScenarios() {
-        check(RouterOpenConfigChecks.runAll() == 11)
+        check(RouterOpenConfigChecks.runAll() == 12)
     }
 }
