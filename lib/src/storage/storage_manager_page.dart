@@ -40,15 +40,23 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
   @override
   void didUpdateWidget(covariant StorageManagerPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.reader == null && widget.initialStatus != oldWidget.initialStatus) {
+    if (widget.reader != oldWidget.reader) {
+      // The old provider may be pending: invalidate its reply before refresh.
+      ++_requestId;
+      _loading = false;
+      _failure = null;
+      _status = widget.initialStatus ?? const StorageStatus();
+      if (widget.reader != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _refresh();
+        });
+      }
+    } else if (widget.reader == null &&
+        widget.initialStatus != oldWidget.initialStatus) {
       ++_requestId;
       _status = widget.initialStatus ?? const StorageStatus();
       _failure = null;
       _loading = false;
-    } else if (widget.reader != null && widget.reader != oldWidget.reader) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _refresh();
-      });
     }
   }
 
@@ -199,11 +207,14 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
   Widget _moduleCard(StorageStatus status, ModuleStorageStatus module) {
     final audit = module.audit;
     final staleGrant = !status.accessible;
+    final stale = status.snapshotStale == true || module.snapshotStale == true;
     final stage = module.visibleStage;
-    final countPrefix = staleGrant ? '上次回执（当前不可复核）· ' : '';
+    final countPrefix = staleGrant || stale ? '上次回执（当前不可复核）· ' : '';
     final phase = staleGrant && stage != StorageMigrationStage.unchecked
         ? '当前无法复核（上次回执：' + _stageLabel(stage) + '）'
-        : _stageLabel(stage);
+        : stale && stage != StorageMigrationStage.unchecked
+            ? '快照已过期（上次回执：' + _stageLabel(stage) + '）'
+            : _stageLabel(stage);
 
     final reason = <String>[
       if (module.lastErrorCode != null) module.lastErrorCode!,
@@ -323,9 +334,17 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
           ),
           if (status.hasPartialMigration) const Padding(
             padding: EdgeInsets.only(top: 8),
-            child: Text('存在部分迁移/冲突/损坏回执；保留旧库和用户文件，禁止自动覆盖。',
+            child: Text('存在部分迁移/冲突/损坏或过期回执；保留旧库和用户文件，禁止自动覆盖。',
                 key: Key('storage-partial-warning')),
           ),
+          if (status.snapshotStale == true)
+            const Text('当前快照已过期，所有数量仅供查看历史，不作为迁移完成依据。',
+                key: Key('storage-snapshot-stale')),
+          for (final reason in status.partialReasons.take(3))
+            Text('未完成原因：' + reason),
+          if (status.partialReasons.length > 3)
+            Text('另有 ' + (status.partialReasons.length - 3).toString() +
+                ' 项原因未展开'),
           _heading('工作区授权与容量'),
           _workspaceCard(status),
           _heading('模块迁移回执'),
