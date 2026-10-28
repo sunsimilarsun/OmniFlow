@@ -143,6 +143,7 @@ class BackupVolumePartObservation {
     required this.workspaceId,
     required this.sourceRevision,
     required this.sourceHash,
+    required this.fileFormatVersion,
     required this.byteLength,
     required this.destinationSha256,
     required this.headSha256,
@@ -155,6 +156,7 @@ class BackupVolumePartObservation {
   final String workspaceId;
   final int sourceRevision;
   final String sourceHash;
+  final String fileFormatVersion;
   final int byteLength;
   final String destinationSha256;
   final String? headSha256;
@@ -174,6 +176,7 @@ class BackupVolumePartObservation {
         workspaceId == expectedWorkspaceId &&
         sourceRevision == expectedSourceRevision &&
         sourceHash == expectedSourceHash &&
+        fileFormatVersion == BackupVolumeFormat.partFormatVersion &&
         byteLength == part.byteLength &&
         destinationSha256 == part.sha256 &&
         headSha256 != null &&
