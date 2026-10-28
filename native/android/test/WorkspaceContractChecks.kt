@@ -23,14 +23,16 @@ internal object WorkspaceContractChecks {
         scenario("Action Hub uses dedicated workspace destination") {
             check(WorkspaceDestination.fromWire("action_hub") == WorkspaceDestination.ACTION_HUB)
         }
-        scenario("retired B05 content detail never reaches an old Room identity") {
-            val id = "123e4567-e89b-12d3-a456-426614174000"
-            for (raw in listOf(id, "../item", null)) {
-                val launch = WorkspaceLaunchMailbox("content").offer("content_detail", raw)
+        scenario("retired data domains have no addressable route or identity slot") {
+            for (raw in listOf("content_detail", "mail")) {
+                check(WorkspaceDestination.fromWire(raw) == WorkspaceDestination.UNSUPPORTED)
+                val launch = WorkspaceLaunchMailbox("retired").offer(raw)
                 check(launch.destination == WorkspaceDestination.UNSUPPORTED)
                 check("contentItemId" !in launch.toWire())
             }
-            check(WorkspaceLaunchMailbox("ignore").offer("info_hub", id).contentItemId == null)
+            check(WorkspaceLaunchMailbox("ignore")
+                .offer("info_hub", aiInput = "123e4567-e89b-12d3-a456-426614174000")
+                .destination == WorkspaceDestination.UNSUPPORTED)
         }
         scenario("AI handoff carries only bounded original user text") {
             val box = WorkspaceLaunchMailbox("ai")
@@ -84,8 +86,9 @@ internal object WorkspaceContractChecks {
             check(box.offer("ai_handoff", aiAutoSendAllowed = true).destination == WorkspaceDestination.UNSUPPORTED)
             check(box.offer("ai_handoff", aiRequestId = id, aiAutoSendAllowed = true).destination == WorkspaceDestination.UNSUPPORTED)
         }
-        scenario("mail is only a removal notice") {
-            check(WorkspaceDestination.fromWire("mail") == WorkspaceDestination.RETIRED_MAIL)
+        scenario("no legacy alias can revive a removed domain") {
+            check(WorkspaceDestination.fromWire("mail") == WorkspaceDestination.UNSUPPORTED)
+            check(WorkspaceDestination.fromWire("content_detail") == WorkspaceDestination.UNSUPPORTED)
         }
         scenario("unknown route rejected") {
             for (value in listOf("../info", "/settings", "https://example.org", "MAIL", "ai")) {
