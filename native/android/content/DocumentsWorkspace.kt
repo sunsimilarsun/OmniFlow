@@ -1662,6 +1662,258 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "authorityState" to "staged")
     }
 
+    /**
+     * User-opened Recovery Center only. No initial-app/Router/Home traversal.
+     * A corrupt head remains a conflict; no orphan is silently adopted.
+     */
+    private fun workspaceReferencedStages(
+        tree: Uri, directory: Node
+    ): Set<String> {
+        val markers = children(tree, directory.id).filter {
+            WorkspaceFileLedger.isPossibleMarker(it.name)
+        }
+        return try {
+            markers.map { entry ->
+                val raw = read(tree, entry.id, 4096)
+                val source = Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(raw)).toString()
+                WorkspaceFileLedger.decode(WorkspaceFileLedger.FileRecord(entry.name, source))
+                    .entry.stageName
+            }.toSet()
+        } catch (_: Exception) {
+            throw DocumentsFailure("HEAD_CHAIN_CONFLICT")
+        }
+    }
+
+    @Synchronized fun workspaceOrphanInventory(
+        target: WorkspaceFileLedger.Target, offset: Int
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        try { target.validate() }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        val (tree, root) = workspaceRoot(false)
+        val dir = workspaceLedgerFolder(tree, root, target, false)
+        val all = if (dir == null) emptyList() else children(tree, dir.id)
+        val stages = all.filter { WorkspaceFileLedger.isStageFile(it.name) }
+            .map { it.name }
+        val (page, next) = try { WorkspaceRecoveryPolicy.page(stages, offset) }
+            catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_CURSOR") }
+        var conflict: String? = null
+        var linked = emptySet<String>()
+        if (dir != null) {
+            try {
+                workspaceHead(tree, dir, target)
+                linked = workspaceReferencedStages(tree, dir)
+            } catch (e: DocumentsFailure) { conflict = e.code }
+        }
+        val reviewNames = all.filter { it.name.startsWith("review-") }.map { it.name }
+        if (conflict == null && reviewNames.any { name ->
+                val n = all.singleOrNull { it.name == name } ?: return@any true
+                try {
+                    WorkspaceRecoveryPolicy.decode(WorkspaceRecoveryPolicy.ReviewFile(name,
+                        Charsets.UTF_8.newDecoder()
+                            .onMalformedInput(CodingErrorAction.REPORT)
+                            .onUnmappableCharacter(CodingErrorAction.REPORT)
+                            .decode(ByteBuffer.wrap(read(tree, n.id, 4096))).toString()
+                    ))
+                    false
+                } catch (_: Exception) { true }
+            }) conflict = "REVIEW_EVIDENCE_CONFLICT"
+        return@synchronized mapOf(
+            "module" to target.module, "nativeId" to target.nativeId,
+            "logicalPath" to target.logicalPath,
+            "state" to if (conflict == null) "review_available" else "conflict",
+            "errorCode" to conflict, "authorityState" to "legacy_authority",
+            "totalStageCount" to stages.size,
+            "linkedStageCount" to linked.size,
+            "nextOffset" to next, "offset" to offset,
+            "stages" to page.map { name ->
+                mapOf("name" to name,
+                    "state" to if (conflict != null) "blocked_conflict"
+                        else if (name in linked) "linked" else "requires_inspection",
+                    "actions" to if (conflict != null || name in linked)
+                        listOf("inspect") else listOf("inspect", "preserve", "retry_if_matching"))
+            },
+            "reviewEvidenceCount" to reviewNames.size, "truncated" to (next != null))
+    }
+
+    @Synchronized fun workspaceInspectOrphan(
+        target: WorkspaceFileLedger.Target, stageName: String
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        try { target.validate() }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        if (!stageName.startsWith("data-") || stageName.length > 120)
+            throw DocumentsFailure("INVALID_STAGE_NAME")
+        val (tree, root) = workspaceRoot(false)
+        val dir = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("STAGE_MISSING")
+        val file = children(tree, dir.id).singleOrNull { it.name == stageName }
+            ?: throw DocumentsFailure("STAGE_MISSING")
+        val hash = sha(read(tree, file.id, WorkspaceFileLedger.MAX_BYTES))
+        val conflicted = try {
+            workspaceHead(tree, dir, target); false
+        } catch (_: DocumentsFailure) { true }
+        val references = if (conflicted) emptySet() else workspaceReferencedStages(tree, dir)
+        val pending = prefs.contains(workspacePendingKey(target))
+        val observation = WorkspaceRecoveryPolicy.classify(target, stageName, hash,
+            references, pending, conflicted)
+        val snapshot = workspaceReconcile(target)
+        return@synchronized mapOf(
+            "state" to observation.kind.name.lowercase(Locale.ROOT),
+            "authorityState" to "legacy_authority",
+            "stageName" to stageName, "observedSha256" to hash,
+            "expectedSha256" to observation.expectedHash,
+            "headSha256" to snapshot["headSha256"],
+            "stableObservedSha256" to snapshot["stableObservedSha256"],
+            "actions" to observation.actions.map { it.name.lowercase(Locale.ROOT) },
+            "sourceRevision" to target.sourceRevision,
+            "sourceRevisionChecked" to false,
+            "providerCasGuaranteed" to false)
+    }
+
+    /**
+     * Explicit conflict action. RETRY_STAGE only re-verifies a candidate and
+     * re-establishes its pending intent; PRESERVE_EVIDENCE copies raw bytes to
+     * a new hash-named file and appends a review receipt. Neither updates the
+     * stable file, advances the head, adopts an orphan, or removes user data.
+     */
+    @Synchronized fun workspaceReviewOrphan(
+        target: WorkspaceFileLedger.Target, stageName: String,
+        expectedSha256: String, expectedHeadSha256: String?,
+        expectedStableSha256: String?, decision: String, confirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        try { target.validate() }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        if (!Regex("[0-9a-f]{64}").matches(expectedSha256) ||
+            (expectedHeadSha256 != null &&
+                !Regex("[0-9a-f]{64}").matches(expectedHeadSha256)) ||
+            (expectedStableSha256 != null &&
+                !Regex("[0-9a-f]{64}").matches(expectedStableSha256)))
+            throw DocumentsFailure("INVALID_EXPECTED_HASH")
+        val (tree, root) = workspaceRoot(true)
+        val dir = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("STAGE_MISSING")
+        val file = children(tree, dir.id).singleOrNull { it.name == stageName }
+            ?: throw DocumentsFailure("STAGE_MISSING")
+        val original = read(tree, file.id, WorkspaceFileLedger.MAX_BYTES)
+        val currentSha = sha(original)
+        if (currentSha != expectedSha256) throw DocumentsFailure("ORPHAN_CHANGED")
+        val snapshot = workspaceReconcile(target)
+        if (snapshot["headSha256"] != expectedHeadSha256 ||
+            snapshot["stableObservedSha256"] != expectedStableSha256)
+            throw DocumentsFailure("RECOVERY_SNAPSHOT_CHANGED")
+        val conflicted = snapshot["lastErrorCode"] != null &&
+            snapshot["lastErrorCode"] != "STABLE_MISSING" &&
+            snapshot["lastErrorCode"] != "UNTRACKED_STABLE_FILE"
+        val references = try { workspaceReferencedStages(tree, dir) }
+            catch (_: DocumentsFailure) { emptySet<String>() }
+        val candidate = WorkspaceRecoveryPolicy.classify(target, stageName, currentSha,
+            references, prefs.contains(workspacePendingKey(target)), conflicted)
+        when (decision) {
+            "retry_stage" -> {
+                if (WorkspaceRecoveryPolicy.Action.RETRY_STAGE !in candidate.actions)
+                    throw DocumentsFailure("RETRY_NOT_ALLOWED")
+                // Existing method rereads the exact stage with the original id+revision.
+                val result = workspaceStageImmutable(target, original)
+                return@synchronized result + mapOf(
+                    "recoveryAction" to "retry_stage", "authorityState" to "staged")
+            }
+            "preserve_evidence" -> {
+                val review = try {
+                    WorkspaceRecoveryPolicy.review(target, candidate,
+                        expectedHeadSha256, expectedStableSha256, true)
+                } catch (_: IllegalArgumentException) {
+                    throw DocumentsFailure("REVIEW_NOT_ALLOWED")
+                }
+                val copyName = "orphan-copy-" + currentSha + ".blob"
+                val key = "workspace_orphan_pending:" + target.module + ":" +
+                    target.idHash + ":" + currentSha
+                val intent = listOf(stageName, currentSha, copyName).joinToString("|")
+                val pending = prefs.getString(key, null)
+                if (pending != null && pending != intent)
+                    throw DocumentsFailure("ORPHAN_PENDING_CONFLICT")
+                if (pending == null && !prefs.edit().putString(key, intent).commit())
+                    throw DocumentsFailure("STATE_NOT_SAVED")
+                val oldCopy = child(tree, dir.id, copyName)
+                val copy = oldCopy ?: createFile(tree, dir, copyName)
+                if (oldCopy == null) {
+                    if (read(tree, copy.id, WorkspaceFileLedger.MAX_BYTES).isNotEmpty())
+                        throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
+                    try {
+                        resolver.openOutputStream(documentUri(tree, copy.id), "wt")?.use {
+                            it.write(original); it.flush()
+                        } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+                    } catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+                }
+                if (sha(read(tree, copy.id, WorkspaceFileLedger.MAX_BYTES)) != currentSha ||
+                    sha(read(tree, file.id, WorkspaceFileLedger.MAX_BYTES)) != currentSha)
+                    throw DocumentsFailure("ORPHAN_COPY_CONFLICT")
+                val body = WorkspaceRecoveryPolicy.encode(review)
+                val receiptName = WorkspaceRecoveryPolicy.name(review)
+                val oldMarker = child(tree, dir.id, receiptName)
+                val mark = oldMarker ?: createFile(tree, dir, receiptName)
+                if (oldMarker == null) {
+                    if (read(tree, mark.id, 4096).isNotEmpty())
+                        throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
+                    resolver.openOutputStream(documentUri(tree, mark.id), "wt")?.use {
+                        it.write(body.toByteArray(Charsets.UTF_8)); it.flush()
+                    } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+                }
+                if (!read(tree, mark.id, 4096)
+                    .contentEquals(body.toByteArray(Charsets.UTF_8)))
+                    throw DocumentsFailure("REVIEW_EVIDENCE_CONFLICT")
+                if (!prefs.edit().remove(key).commit()) throw DocumentsFailure("STATE_NOT_SAVED")
+                return@synchronized mapOf(
+                    "state" to "preserved_for_review", "authorityState" to "legacy_authority",
+                    "stageName" to stageName, "evidenceName" to copyName,
+                    "reviewName" to receiptName, "sha256" to currentSha,
+                    "headAdvanced" to false, "filePrimary" to false,
+                    "providerCasGuaranteed" to false)
+            }
+            else -> throw DocumentsFailure("UNSUPPORTED_RECOVERY_ACTION")
+        }
+    }
+
+    /**
+     * Replays an *exact* durable publication intent after user confirmation.
+     * Existing S00 commit logic verifies stable, staged and marker hashes,
+     * and refuses a changed source, changed head or external edit.
+     */
+    @Synchronized fun workspaceResumePendingHead(
+        target: WorkspaceFileLedger.Target, expectedContentSha256: String,
+        expectedParentSha256: String?, confirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        val pending = prefs.getString(workspacePublishKey(target), null)
+            ?: throw DocumentsFailure("NO_PENDING_HEAD")
+        val encoded = try {
+            val obj = JSONObject(pending)
+            val observed = WorkspaceFileLedger.Entry(
+                obj.getString("module"), obj.getString("nativeId"),
+                obj.getString("logicalPath"), obj.getString("formatVersion"),
+                obj.getLong("generation"), obj.getLong("sourceRevision"),
+                obj.getString("sourceHash"), obj.getString("stageName"),
+                obj.getString("contentSha256"),
+                if (obj.isNull("parentCommitSha256")) null
+                    else obj.getString("parentCommitSha256"))
+            WorkspaceFileLedger.encode(observed)
+        } catch (_: Exception) { throw DocumentsFailure("PENDING_CORRUPT") }
+        if (pending != encoded || !pending.contains(expectedContentSha256) ||
+            expectedContentSha256 !in listOf(
+                try { JSONObject(encoded).getString("contentSha256") }
+                catch (_: Exception) { "" }) ||
+            (try { JSONObject(encoded).optString("parentCommitSha256").takeIf {
+                it.isNotEmpty() && it != "null"
+            } } catch (_: Exception) { null }) != expectedParentSha256)
+            throw DocumentsFailure("PENDING_INTENT_MISMATCH")
+        val result = workspaceCommitObservedHead(target,
+            expectedContentSha256, expectedParentSha256, true)
+        return@synchronized result + mapOf("recoveryAction" to "resume_pending_head",
+            "authorityState" to "staged")
+    }
+
     private fun projection(id: String): JSONObject? {
         val json = prefs.getString("note:$id", null) ?: return null
         return try { JSONObject(json) }
