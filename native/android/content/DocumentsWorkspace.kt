@@ -560,6 +560,12 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             throw DocumentsFailure("MIGRATION_REQUIRED")
         if (record.optString("format") != "markdown")
             throw DocumentsFailure("EXTERNAL_MARKDOWN_ONLY")
+        if (record.optString("name") != OpenFileRevisionPolicy.noteFilename(id, "markdown") ||
+                record.optLong("revision") < 1 ||
+                !Regex("[0-9a-f]{64}").matches(record.optString("hash")) ||
+                record.optString("documentId").isBlank()) {
+            throw DocumentsFailure("INVALID_PROJECTION")
+        }
         val files = children(scope.tree, scope.notes.id)
         val stableCandidates = files.filter { it.id == record.optString("documentId") &&
             it.name == record.optString("name") }
