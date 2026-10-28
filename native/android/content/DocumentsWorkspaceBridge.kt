@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "workspaceOrphanInventory", "workspaceInspectOrphan", "workspaceReviewOrphan", "workspaceResumePendingHead", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "workspaceOrphanInventory", "workspaceInspectOrphan", "workspaceReviewOrphan", "workspaceResumePendingHead", "workspaceArchiveInventory", "workspaceSealHistorySegment", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
             return
         }
@@ -78,6 +78,13 @@ internal class DocumentsWorkspaceBridge(
                             args["expectedContentSha256"] as? String
                                 ?: throw DocumentsFailure("INVALID_INPUT"),
                             args["expectedParentSha256"] as? String,
+                            args["confirmed"] == true)
+                        "workspaceArchiveInventory" -> workspace.workspaceArchiveInventory(
+                            workspaceTarget(args))
+                        "workspaceSealHistorySegment" -> workspace.workspaceSealHistorySegment(
+                            workspaceTarget(args),
+                            args["expectedHeadSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
                             args["confirmed"] == true)
                         "workspaceStageImmutable" -> workspace.workspaceStageImmutable(
                             workspaceTarget(args),
