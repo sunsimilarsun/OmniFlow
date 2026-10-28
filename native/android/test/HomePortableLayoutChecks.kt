@@ -61,7 +61,7 @@ internal object HomePortableLayoutChecks {
             check(pin.id == "pin-one")
         }
         case("pending_release_warning_without_export") {
-            check(candidate.warnings == listOf("DEVICE_RELEASE_QUEUE_PENDING"))
+            check(candidate.warnings == listOf("DEVICE_RELEASE_QUEUE_PENDING", "PROVISIONAL_WIDGET_IDS"))
             check(candidate.needsRebind.size == 2)
         }
         case("memo_target_precise_business_uuid") {
@@ -177,6 +177,237 @@ internal object HomePortableLayoutChecks {
             val at = 1793061000000L // 2026-10-27T00:30:00Z
             check(HomePortableLayoutCodec.calendarDay(at, "America/Los_Angeles") == "2026-10-26")
             check(HomePortableLayoutCodec.calendarDay(at, "Asia/Shanghai") == "2026-10-27")
+        }
+
+        case("json_canonical_roundtrip_and_full_sha") {
+            val raw = HomePortableLayoutJson.encode(layout)
+            val decoded = HomePortableLayoutJson.decode(raw)
+            check(decoded == layout)
+            check(HomePortableLayoutJson.encode(decoded) == raw)
+            check(Regex("[0-9a-f]{64}").matches(HomePortableLayoutJson.sha256(decoded)))
+        }
+        case("json_unknown_schema_fail_closed") {
+            val raw = HomePortableLayoutJson.encode(layout)
+            rejects("UNSUPPORTED_SCHEMA") {
+                HomePortableLayoutJson.decode(raw.replace("\"schemaVersion\":1", "\"schemaVersion\":5"))
+            }
+        }
+        case("json_duplicate_top_level_key_rejected") {
+            val raw = HomePortableLayoutJson.encode(layout)
+            rejects("DUPLICATE_JSON_KEY") {
+                HomePortableLayoutJson.decode(raw.replaceFirst("{", "{\"columns\":5,"))
+            }
+        }
+        case("json_duplicate_key_with_unicode_escape_rejected") {
+            val raw = HomePortableLayoutJson.encode(layout)
+            rejects("DUPLICATE_JSON_KEY") {
+                HomePortableLayoutJson.decode(raw.replaceFirst("{", "{\"col\\u0075mns\":5,"))
+            }
+        }
+        case("json_nested_duplicate_key_rejected") {
+            val raw = HomePortableLayoutJson.encode(layout)
+            rejects("DUPLICATE_JSON_KEY") {
+                HomePortableLayoutJson.decode(raw.replace(
+                    "\"nativeId\":", "\"nativeId\":\"x\",\"nativeId\":"))
+            }
+        }
+        case("json_truncated_document_rejected") {
+            val raw = HomePortableLayoutJson.encode(layout)
+            rejects("BAD_JSON") { HomePortableLayoutJson.decode(raw.dropLast(4)) }
+        }
+        case("json_size_limit_includes_multibyte_utf8") {
+            rejects("LAYOUT_TOO_LARGE") {
+                HomePortableLayoutJson.decode("中".repeat(25000))
+            }
+        }
+        case("json_root_unknown_system_id_rejected") {
+            val raw = HomePortableLayoutJson.encode(layout)
+            rejects("UNKNOWN_OR_MISSING_FIELDS") {
+                HomePortableLayoutJson.decode(raw.dropLast(1) + ",\"widgetId\":44}")
+            }
+        }
+        case("json_wrong_type_and_null_refused") {
+            val raw = HomePortableLayoutJson.encode(layout)
+            rejects("BAD_BOOLEAN") {
+                HomePortableLayoutJson.decode(raw.replace("\"showClock\":false", "\"showClock\":null"))
+            }
+        }
+        case("json_rejects_invalid_unicode_surrogate") {
+            val first = layout.pages.first()
+            val modified = first.copy(items = first.items.map { item ->
+                if (item is HomePortableApp) item.copy(label = "\uD800") else item
+            })
+            rejects("BAD_UNICODE") {
+                HomePortableLayoutJson.encode(layout.copy(pages =
+                    listOf(modified, layout.pages[1])))
+            }
+        }
+        case("widget_provisional_id_is_warned") {
+            check("PROVISIONAL_WIDGET_IDS" in candidate.warnings)
+        }
+        case("stable_widget_mapping_survives_cross_page_move") {
+            val mapped = HomePortableLayoutCodec.fromNative(native(),
+                mapOf(41 to "logical-widget-aaaa"))
+            val w1 = mapped.layout.pages.flatMap { it.items }
+                .filterIsInstance<HomePortableWidget>().single()
+            check(w1.id == "logical-widget-aaaa")
+            check("PROVISIONAL_WIDGET_IDS" !in mapped.warnings)
+            val original = native()
+            val widget = original.pages[0].widgets.single()
+            val moved = original.copy(pages = listOf(
+                original.pages[0].copy(widgets = emptyList()),
+                original.pages[1].copy(widgets = listOf(widget))))
+            val w2 = HomePortableLayoutCodec.fromNative(moved,
+                mapOf(41 to "logical-widget-aaaa")).layout.pages.flatMap { it.items }
+                .filterIsInstance<HomePortableWidget>().single()
+            check(w1.id == w2.id)
+        }
+        case("widget_mapping_orphan_refused") {
+            rejects("ORPHAN_WIDGET_MAPPING") {
+                HomePortableLayoutCodec.fromNative(native(), mapOf(99 to "orphan"))
+            }
+        }
+        case("widget_mapping_must_not_encode_os_id") {
+            rejects("DEVICE_WIDGET_ID") {
+                HomePortableLayoutCodec.fromNative(native(), mapOf(41 to "widget-41"))
+            }
+        }
+        case("storage_staging_blocked_until_stable_widget_ids") {
+            val legacy = HomePortableLayoutCodec.fromNative(
+                native().copy(releaseWidgetIds = emptyList()))
+            val obs = HomePortableHeadObservation("ws-example", "granted", null, null, 12L)
+            val plan = HomePortableStoragePlan.prepare(legacy, obs)
+            check(plan.disposition == "blocked" && plan.errorCode == "NEEDS_WIDGET_ID_MAPPING")
+        }
+        case("storage_staging_blocked_while_release_pending") {
+            val mapped = HomePortableLayoutCodec.fromNative(
+                native(), mapOf(41 to "logical-widget-aaaa"))
+            val plan = HomePortableStoragePlan.prepare(mapped,
+                HomePortableHeadObservation("ws-example", "granted", null, null, 12L))
+            check(plan.disposition == "blocked" && plan.errorCode == "DEVICE_RELEASE_QUEUE_PENDING")
+        }
+        case("storage_ready_request_carries_full_content_hash") {
+            val mapped = HomePortableLayoutCodec.fromNative(
+                native().copy(releaseWidgetIds = emptyList()),
+                mapOf(41 to "logical-widget-aaaa"))
+            val plan = HomePortableStoragePlan.prepare(mapped,
+                HomePortableHeadObservation("ws-example", "granted", null, null, 12L))
+            check(plan.disposition == "ready_to_stage")
+            check(plan.errorCode == null && plan.module == "home")
+            check(plan.logicalPath == "Config/home-layout.json")
+            check(plan.contentSha256 == HomePortableLayoutJson.sha256(mapped.layout))
+            check(plan.utf8ByteCount == plan.canonicalJson.toByteArray(Charsets.UTF_8).size)
+            check(HomePortableLayoutJson.decode(plan.canonicalJson) == mapped.layout)
+            check(!plan.canonicalJson.contains("widget-41"))
+            check(!plan.toString().contains("资料"))
+        }
+        case("storage_conflicting_external_file_is_not_overwritten") {
+            val mapped = HomePortableLayoutCodec.fromNative(
+                native().copy(releaseWidgetIds = emptyList()),
+                mapOf(41 to "logical-widget-aaaa"))
+            val oldHash = "a".repeat(64)
+            val currentHash = "b".repeat(64)
+            val plan = HomePortableStoragePlan.prepare(mapped,
+                HomePortableHeadObservation("ws-example", "granted", currentHash, oldHash, 12L))
+            check(plan.disposition == "conflict" && plan.errorCode == "EXTERNAL_EDIT_CONFLICT")
+        }
+        case("storage_untracked_file_is_conflict") {
+            val mapped = HomePortableLayoutCodec.fromNative(
+                native().copy(releaseWidgetIds = emptyList()),
+                mapOf(41 to "logical-widget-aaaa"))
+            val plan = HomePortableStoragePlan.prepare(mapped,
+                HomePortableHeadObservation("ws-example", "granted", "c".repeat(64), null, 12L))
+            check(plan.disposition == "conflict" && plan.errorCode == "UNTRACKED_EXISTING_FILE")
+        }
+        case("storage_mismatched_legacy_revision_is_conflict") {
+            val mapped = HomePortableLayoutCodec.fromNative(
+                native().copy(releaseWidgetIds = emptyList()),
+                mapOf(41 to "logical-widget-aaaa"))
+            val plan = HomePortableStoragePlan.prepare(mapped,
+                HomePortableHeadObservation("ws-example", "granted", null, null, 13L))
+            check(plan.disposition == "conflict" && plan.errorCode == "SOURCE_REVISION_CONFLICT")
+        }
+        case("storage_permission_revocation_does_not_stage") {
+            val mapped = HomePortableLayoutCodec.fromNative(
+                native().copy(releaseWidgetIds = emptyList()),
+                mapOf(41 to "logical-widget-aaaa"))
+            val plan = HomePortableStoragePlan.prepare(mapped,
+                HomePortableHeadObservation("ws-example", "permission_lost", null, null, 12L))
+            check(plan.disposition == "blocked" && plan.errorCode == "PERMISSION_LOST")
+        }
+        case("storage_invalid_observed_digest_is_rejected") {
+            val mapped = HomePortableLayoutCodec.fromNative(
+                native().copy(releaseWidgetIds = emptyList()),
+                mapOf(41 to "logical-widget-aaaa"))
+            rejects("BAD_HASH") {
+                HomePortableStoragePlan.prepare(mapped,
+                    HomePortableHeadObservation("ws-example", "granted", "not-a-hash", null, 12L))
+            }
+        }
+        case("storage_receipt_verification_keeps_legacy_authority") {
+            val mapped = HomePortableLayoutCodec.fromNative(
+                native().copy(releaseWidgetIds = emptyList()),
+                mapOf(41 to "logical-widget-aaaa"))
+            val request = HomePortableStoragePlan.prepare(mapped,
+                HomePortableHeadObservation("ws-example", "granted", null, null, 12L))
+            val receipt = HomePortableStageReceipt("ws-example", "home",
+                "Config/home-layout.json", 12L, "verified", request.contentSha256,
+                request.contentSha256, request.utf8ByteCount)
+            val audit = HomePortableStoragePlan.audit(request, receipt)
+            check(audit.state == "verified" && audit.acceptedSha256 == request.contentSha256)
+            check(audit.authorityState == "legacy_authority")
+        }
+        case("storage_receipt_wrong_workspace_is_rejected") {
+            val mapped = HomePortableLayoutCodec.fromNative(
+                native().copy(releaseWidgetIds = emptyList()),
+                mapOf(41 to "logical-widget-aaaa"))
+            val request = HomePortableStoragePlan.prepare(mapped,
+                HomePortableHeadObservation("ws-example", "granted", null, null, 12L))
+            rejects("RECEIPT_IDENTITY_MISMATCH") {
+                HomePortableStoragePlan.audit(request,
+                    HomePortableStageReceipt("another-workspace", "home",
+                        request.logicalPath, 12L, "verified",
+                        request.contentSha256, request.contentSha256,
+                        request.utf8ByteCount))
+            }
+        }
+        case("storage_stage_is_not_qualified_as_verified") {
+            val mapped = HomePortableLayoutCodec.fromNative(
+                native().copy(releaseWidgetIds = emptyList()),
+                mapOf(41 to "logical-widget-aaaa"))
+            val request = HomePortableStoragePlan.prepare(mapped,
+                HomePortableHeadObservation("ws-example", "granted", null, null, 12L))
+            val audit = HomePortableStoragePlan.audit(request,
+                HomePortableStageReceipt("ws-example", "home",
+                    request.logicalPath, 12L, "staged", request.contentSha256,
+                    null, null))
+            check(audit.state == "staged" && audit.acceptedSha256 == null)
+        }
+        case("storage_readback_mismatch_reports_conflict") {
+            val mapped = HomePortableLayoutCodec.fromNative(
+                native().copy(releaseWidgetIds = emptyList()),
+                mapOf(41 to "logical-widget-aaaa"))
+            val request = HomePortableStoragePlan.prepare(mapped,
+                HomePortableHeadObservation("ws-example", "granted", null, null, 12L))
+            val audit = HomePortableStoragePlan.audit(request,
+                HomePortableStageReceipt("ws-example", "home",
+                    request.logicalPath, 12L, "verified", request.contentSha256,
+                    "d".repeat(64), request.utf8ByteCount))
+            check(audit.state == "conflict" && audit.errorCode == "READ_BACK_MISMATCH")
+        }
+        case("storage_cannot_accept_file_primary_from_candidate_receipt") {
+            val mapped = HomePortableLayoutCodec.fromNative(
+                native().copy(releaseWidgetIds = emptyList()),
+                mapOf(41 to "logical-widget-aaaa"))
+            val request = HomePortableStoragePlan.prepare(mapped,
+                HomePortableHeadObservation("ws-example", "granted", null, null, 12L))
+            rejects("UNSUPPORTED_RECEIPT_STATE") {
+                HomePortableStoragePlan.audit(request,
+                    HomePortableStageReceipt("ws-example", "home",
+                        request.logicalPath, 12L, "file_primary",
+                        request.contentSha256, request.contentSha256,
+                        request.utf8ByteCount))
+            }
         }
         return completed
     }
