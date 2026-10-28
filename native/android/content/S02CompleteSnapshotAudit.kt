@@ -34,12 +34,31 @@ internal object S02CompleteSnapshotAudit {
         val errors = base.reasons.toMutableSet()
         val complete = linkedMapOf<String, S02CompleteRecord>()
         val proposed = mutableListOf<S02CandidateFile>()
+        val tagsById = mutableMapOf<String, Pair<String, String>>()
+        val tagIdsByNormalized = mutableMapOf<String, String>()
+        val attachmentsByPath = mutableMapOf<String, S02Attachment>()
         for (page in pages) {
             for (record in page.records) {
                 try {
                     S02CompleteRecordCodec.validate(record)
                     if (complete.putIfAbsent(record.content.itemId, record) != null)
                         errors += "DUPLICATE_COMPLETE_RECORD"
+                    for (tag in record.tagBindings) {
+                        val identity = tag.displayName to tag.normalizedName
+                        val previous = tagsById.putIfAbsent(tag.tagId, identity)
+                        if (previous != null && previous != identity)
+                            errors += "S02_TAG_ID_CONFLICT"
+                        val previousId = tagIdsByNormalized.putIfAbsent(
+                            tag.normalizedName, tag.tagId)
+                        if (previousId != null && previousId != tag.tagId)
+                            errors += "S02_TAG_NORMALIZED_CONFLICT"
+                    }
+                    for (attachment in record.content.attachments) {
+                        val previous = attachmentsByPath.putIfAbsent(
+                            attachment.logicalPath, attachment)
+                        if (previous != null && previous != attachment)
+                            errors += "S02_ATTACHMENT_PATH_CONFLICT"
+                    }
                     val json = S02CompleteRecordCodec.encode(record)
                     proposed += S02CandidateFile(record.content.proposedPath(),
                         ContentContract.sha256(json),
