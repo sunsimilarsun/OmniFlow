@@ -276,3 +276,8 @@ S03 独立回执 DTO 为 omniflow.s03-storage-receipt v1，字段包括：format
 - **下一轮首项**：S00/B10 确定完整备份最终形态：优先评估受控流式单 ZIP；若明确采用分卷，则冻结多卷 staged/readVerified/回执/取消/恢复策略和用户主动选择流程，并使用本轮 B1 的卷格式与先卷后索引校验；之后接可信模块 snapshot 与真正的回退。继续保留所有旧数据，直至统一 G5 运行验收。
 
 本轮最终 commit SHA/PR 状态以最后实际 GitHub 回读为准，不把独立 B1 预检宣称为恢复已经可用。
+
+
+### 9.5 S00 并行更新的最后复核
+
+在本轮 PR 更新后重新核对 S00 Draft #92 最新 HEAD a2e65c1ea0c767f9ec05be2d9fb7e0811f948705：WorkspaceFileLedger.MAX_BYTES 仍为 6 MiB，WorkspaceFileLedger.Target 六字段与原 stage/read/observed-head 入口保持兼容。S00 另增加 workspacePrepareNextEpoch、workspaceListArchive、workspaceReadHistoricalVersion、workspaceInspectRecovery、workspacePreserveEvidence、workspaceRestoreStable、workspaceDismissPending 等共享恢复/证据 API。S03 在 backup_restore_review.dart 中记录这些未来 B2 依赖及测试源码，没有复制 S00 的恢复 journal、头链或取消机制。此 API 仍为 Draft、尚未执行 G5；B10 合流必须重新核对最后版本。分卷 B1 也不能因为这些新方法存在就宣称跨分卷原子事务或 file_primary。
