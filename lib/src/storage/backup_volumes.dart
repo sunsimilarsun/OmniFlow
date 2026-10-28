@@ -262,12 +262,22 @@ class BackupVolumePlanner {
     if (archiveBytes.length > BackupVolumeFormat.archiveByteLimit) {
       throw const FormatException('S03_ARCHIVE_TOO_LARGE');
     }
-    final inspection = await BackupZipPreflight.inspectBytes(
-      archiveBytes, availableFreeBytes: availableFreeBytes,
-    );
+    final inspection = await BackupZipPreflight.inspectBytes(archiveBytes);
     if (inspection.state == BackupPreflightState.rejected ||
         inspection.manifest == null) {
       throw const FormatException('S03_VOLUME_INVALID_ZIP');
+    }
+    // S00 currently retains independent stage AND user-visible stable files.
+    // Budget both sets of segments, index/markers, and recovery headroom.
+    // It is not proof that a SAF Provider reserves disk space.
+    final stagingBudget = archiveBytes.length * 2 +
+        BackupVolumeFormat.maxSegments * 4096 + 4 * 1024 * 1024;
+    final requiredBudget =
+        stagingBudget > inspection.requiredFreeBytes
+            ? stagingBudget : inspection.requiredFreeBytes;
+    if (availableFreeBytes != null &&
+        (availableFreeBytes < 0 || availableFreeBytes < requiredBudget)) {
+      throw const FormatException('S03_VOLUME_INSUFFICIENT_SPACE');
     }
     return plan(archiveBytes,
         sourceSnapshotReceiptSha256: sourceSnapshotReceiptSha256,
