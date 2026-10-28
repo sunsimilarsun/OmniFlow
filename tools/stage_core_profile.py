@@ -150,10 +150,12 @@ def stage(root: Path, destination: Path, *, flutter: str = "flutter") -> dict:
             " cross-module reference groups; fix before staging a build")
     if destination.exists() or destination.is_symlink():
         raise CoreStageRejected("Core stage output already exists; no overwrite")
-    if destination.resolve() == root.resolve() or root.resolve() in destination.parents:
-        # Stage inside repository/build is allowed; never overwrite an existing
-        # directory and never treat source root as a temporary directory.
-        pass
+    resolved = destination.resolve()
+    build_root = root.resolve() / "build"
+    if root.resolve() in resolved.parents and not (
+        resolved == build_root or build_root in resolved.parents
+    ):
+        raise CoreStageRejected("Core build output must be under build/ or outside the source checkout")
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix=".omniflow-core-", dir=destination.parent))
     try:
