@@ -27,8 +27,9 @@ service_source = (src / "MediaPlaybackService.kt").read_text(encoding="utf-8")
 owner = (src / "PlaybackSessionOwner.kt").read_text(encoding="utf-8")
 for required in ("showMediaCandidates()", "MediaSniffer.DOM_SCAN_JS",
                  "tab.sniffer.observeRequest", "tab.sniffer.observeDom",
-                 "mediaScanGeneration", "MediaPlayerActivity::class.java"):
+                 "mediaScanGeneration", "FeatureEntryPoints.MEDIA_PLAYER_ACTIVITY"):
     assert required in browser, required
+assert "MediaPlayerActivity::class.java" not in browser
 assert "MediaRequestContext.forCandidate" in browser
 assert "candidate.safeHeaders" in browser
 assert "rankedSnapshot()" in browser
