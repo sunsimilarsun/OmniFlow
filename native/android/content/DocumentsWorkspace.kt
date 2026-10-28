@@ -1517,6 +1517,38 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             throw DocumentsFailure("INVALID_EXPECTED_HASH")
         val (tree, root) = workspaceRoot(true)
         val cursor = archiveCursor(tree, root, target, false)
+        // Retry after a crash between verified seal append and pending-key clear.
+        val lastSeal = cursor.sealed
+        if (lastSeal != null && lastSeal.lastHead.sha256 == expectedHeadSha256 &&
+            lastSeal.lastHead.entry.sourceRevision == target.sourceRevision &&
+            lastSeal.lastHead.entry.sourceHash == target.sourceHash &&
+            lastSeal.lastHead.entry.formatVersion == target.formatVersion) {
+            val key = archiveKey(target)
+            val expectedIntent = listOf(lastSeal.seal.segment.toString(),
+                lastSeal.fileName, lastSeal.sha256).joinToString("|")
+            val previousIntent = prefs.getString(key, null)
+            if (previousIntent != null && previousIntent != expectedIntent)
+                throw DocumentsFailure("ARCHIVE_PENDING_CONFLICT")
+            val stableParent = workspaceStableParent(tree, root, target, false)
+                ?: throw DocumentsFailure("STABLE_MISSING")
+            val stableFile = child(tree, stableParent.id,
+                target.logicalPath.substringAfterLast("/"))
+                ?: throw DocumentsFailure("STABLE_MISSING")
+            if (sha(read(tree, stableFile.id, WorkspaceFileLedger.MAX_BYTES)) !=
+                lastSeal.lastHead.entry.contentSha256)
+                throw DocumentsFailure("STABLE_CHANGED_CONFLICT")
+            if (previousIntent != null && !prefs.edit().remove(key).commit())
+                throw DocumentsFailure("STATE_NOT_SAVED")
+            return@synchronized mapOf(
+                "state" to if (previousIntent == null) "already_archived"
+                    else "archive_pending_recovered",
+                "authorityState" to "legacy_authority",
+                "segment" to lastSeal.seal.segment,
+                "sealSha256" to lastSeal.sha256,
+                "lastHeadSha256" to lastSeal.lastHead.sha256,
+                "oldFilesPreserved" to true, "deletedFileCount" to 0,
+                "providerCasGuaranteed" to false, "filePrimary" to false)
+        }
         val dir = cursor.active ?: throw DocumentsFailure("ARCHIVE_SEGMENT_MISSING")
         if (prefs.contains(workspacePendingKey(target)) ||
             prefs.contains(workspacePublishKey(target)) ||
