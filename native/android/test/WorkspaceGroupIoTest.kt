@@ -395,4 +395,103 @@ internal class WorkspaceGroupIoTest {
         }
     }
 
+
+    @Test fun externalMarkdownRawSnapshotReviewAndExplicitCopyOpenLeaveRoomAndStableUntouched() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val repo = ContentRepository(db)
+        val id = createOwnedRoomNote(repo)
+        val current = S01LegacyNoteRoomSnapshot(db).capture().notes.single { it.id == id }
+        workspace.publishNote(id, current.revision, "markdown", current.body)
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val stableName = "note-" + id + ".md"
+        val raw = "外部修改\r\n---\ncustom_field: 保留\n".toByteArray(Charsets.UTF_8)
+        provider.replaceBytes(notes, stableName, raw)
+        val hash = WorkspaceGroupProtocol.bytesSha256(raw)
+        val found = workspace.inspectStableExportRecovery(id)
+        assertEquals("external_edit_conflict", found["state"])
+        assertEquals(hash, found["observedSha256"])
+        val capture = workspace.captureExternalNoteSnapshot(id, hash, true)
+        assertEquals("snapshot_only", capture["state"])
+        val name = capture["snapshotName"] as String
+        assertArrayEquals(raw, provider.bytes(requireNotNull(provider.childId(notes, name))))
+        provider.resetCounters()
+        val review = workspace.inspectExternalNoteImport(id, name, hash, db)
+        assertEquals("external_only_changed", review["state"])
+        assertEquals(true, review["canImportNewCopy"])
+        assertEquals(false, review["canAutoMerge"])
+        assertEquals(false, review["authorityActivated"])
+        assertEquals(false, review["threeWayBaseContentAvailable"])
+        val verified = workspace.openReviewedExternalNoteImport(
+            id, name, hash, review["reviewToken"] as String, true, db)
+        assertEquals(raw.toString(Charsets.UTF_8), verified["importBody"])
+        assertEquals("external-import:" + id + ":" + hash, verified["idempotencyKey"])
+        assertArrayEquals(raw, provider.bytes(requireNotNull(provider.childId(notes,
+            stableName))))
+        assertEquals(current.body, S01LegacyNoteRoomSnapshot(db).capture().notes.single {
+            it.id == id
+        }.body)
+        assertEquals(0, provider.creates)
+        assertEquals(0, provider.outputOpens)
+    }
+
+    @Test fun externalSnapshotReviewRejectsRoomChangeOrNewExternalWriteBeforeConfirmedOpen() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val repo = ContentRepository(db)
+        val id = createOwnedRoomNote(repo)
+        workspace.publishNote(id, 1L, "markdown", "版本一正文")
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val stable = "note-" + id + ".md"
+        val raw = "新外部文本".toByteArray(Charsets.UTF_8)
+        val hash = WorkspaceGroupProtocol.bytesSha256(raw)
+        provider.replaceBytes(notes, stable, raw)
+        val snapshot = workspace.captureExternalNoteSnapshot(id, hash, true)
+        val name = snapshot["snapshotName"] as String
+        val reviewed = workspace.inspectExternalNoteImport(id, name, hash, db)
+        editOwnedRoomNote(repo, id, 1L, "数据库也已更新")
+        val after = workspace.inspectExternalNoteImport(id, name, hash, db)
+        assertEquals("both_changed", after["state"])
+        assertEquals(true, after["roomChanged"])
+        assertEquals(true, after["externalChanged"])
+        fail("EXTERNAL_REVIEW_STALE") {
+            workspace.openReviewedExternalNoteImport(id, name, hash,
+                reviewed["reviewToken"] as String, true, db)
+        }
+        provider.replaceBytes(notes, stable, "第三次外部写入".toByteArray(Charsets.UTF_8))
+        fail("EXTERNAL_SOURCE_DRIFT") {
+            workspace.inspectExternalNoteImport(id, name, hash, db)
+        }
+        assertArrayEquals(raw, provider.bytes(requireNotNull(provider.childId(notes, name))))
+    }
+
+    @Test fun externalSnapshotsWithChangedHashOrMalformedUtf8CannotImportButRemainRetained() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val repo = ContentRepository(db)
+        val id = createOwnedRoomNote(repo)
+        workspace.publishNote(id, 1L, "markdown", "版本一正文")
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val stable = "note-" + id + ".md"
+        val invalid = byteArrayOf(0xc3.toByte(), 0x28)
+        val hash = WorkspaceGroupProtocol.bytesSha256(invalid)
+        provider.replaceBytes(notes, stable, invalid)
+        val snapshot = workspace.captureExternalNoteSnapshot(id, hash, true)
+        val name = snapshot["snapshotName"] as String
+        val review = workspace.inspectExternalNoteImport(id, name, hash, db)
+        assertEquals("raw_only", review["state"])
+        assertEquals(false, review["canImportNewCopy"])
+        fail("EXTERNAL_COPY_NOT_ALLOWED") {
+            workspace.openReviewedExternalNoteImport(id, name, hash,
+                review["reviewToken"] as String, true, db)
+        }
+        val rawSnapshotId = requireNotNull(provider.childId(notes, name))
+        assertArrayEquals(invalid, provider.bytes(rawSnapshotId))
+        provider.replaceBytes(notes, name, "tampered".toByteArray(Charsets.UTF_8))
+        fail("EXTERNAL_SNAPSHOT_CHANGED") {
+            workspace.inspectExternalNoteImport(id, name, hash, db)
+        }
+        assertEquals(0, (repo.execute("list", mapOf("kind" to "note", "limit" to 5))
+            ["items"] as List<*>).filterIsInstance<Map<*, *>>().count {
+                (it["title"] as? String)?.contains("外部副本") == true
+            })
+    }
+
 }
