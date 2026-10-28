@@ -338,4 +338,30 @@ internal class S02WorkspacePortWireTest {
             req, readReceipt(req)).record)
     }
 
+    @Test fun consumesNativeS00ErrorGroupWithoutInventingRetryOrDeletingFiles() {
+        val detail: Map<String, Any?> = mapOf(
+            "protocolVersion" to 1,
+            "protocolFormat" to "omniflow.workspace-port.v1",
+            "errorGroup" to "permission",
+            "retryAutomatically" to false,
+            "preserveOriginalFiles" to true
+        )
+        val failure = S02WorkspacePortWire.bridgeFailure("PERMISSION_REVOKED", detail)
+        assertEquals("PERMISSION_REVOKED", failure.code)
+        assertEquals("permission", failure.group)
+        assertFalse(failure.retryAutomatically)
+        assertTrue(failure.preserveOriginalFiles)
+        val absent = S02WorkspacePortWire.bridgeFailure("PROVIDER_UNAVAILABLE", null)
+        assertEquals("unknown", absent.group)
+        assertFalse(absent.retryAutomatically)
+        reject("S02_S00_ERROR_INVALID") {
+            S02WorkspacePortWire.bridgeFailure("PERMISSION_REVOKED",
+                detail + mapOf("retryAutomatically" to true))
+        }
+        reject("S02_S00_ERROR_INVALID") {
+            S02WorkspacePortWire.bridgeFailure("PERMISSION_REVOKED",
+                detail + mapOf("protocolVersion" to 2))
+        }
+    }
+
 }
