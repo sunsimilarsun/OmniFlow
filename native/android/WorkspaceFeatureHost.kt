@@ -68,6 +68,9 @@ internal class WorkspaceFeatureHost(
         } catch (_: ReflectiveOperationException) {
             result.error("MODULE_INIT_FAILED", "模块注册失败，未执行请求", null)
             return
+        } catch (_: IllegalStateException) {
+            result.error("FEATURE_HOST_DETACHED", "工作区已关闭，未执行请求", null)
+            return
         } catch (_: SecurityException) {
             result.error("MODULE_INIT_FAILED", "模块注册被系统拒绝", null)
             return
