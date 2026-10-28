@@ -21,6 +21,12 @@ internal object WorkspaceFileRecoveryPolicy {
         MANUAL_REVIEW
     }
 
+    /** Only these local hints may be dismissed without file mutation. */
+    fun dismissiblePendingKind(raw: String): String {
+        require(raw == "stage" || raw == "evidence") { "PENDING_KIND_BLOCKED" }
+        return raw
+    }
+
     fun kind(raw: String): Kind = when (raw) {
         "stable" -> Kind.STABLE
         "entity_artifact" -> Kind.ENTITY_ARTIFACT
