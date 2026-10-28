@@ -219,10 +219,10 @@ class BackupZipPreflight {
       return BackupPreflightReport(
         state: BackupPreflightState.rejected,
         issues: [BackupPreflightIssue(
-          e.message, e.source?.toString() ?? 'Archive rejected without writes.',
+          e.message, 'Archive rejected without revealing file contents.',
         )],
         expandedBytes: expanded, requiredFreeBytes: requiredFree,
-        impacts: const [], manifest: manifest,
+        impacts: const [], manifest: null,
       );
     } catch (_) {
       // Never expose raw byte contents, credentials, paths or exception dumps.
@@ -231,7 +231,7 @@ class BackupZipPreflight {
         issues: const [BackupPreflightIssue('S03_ZIP_DECODE_FAILED',
             'Archive could not be validated without writes.')],
         expandedBytes: expanded, requiredFreeBytes: requiredFree,
-        impacts: const [], manifest: manifest,
+        impacts: const [], manifest: null,
       );
     }
   }
