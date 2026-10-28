@@ -1,16 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'storage_manager_models.dart';
 import 'storage_manager_recovery_port.dart';
 
-/// Explicit, bounded secondary route. Never initialized on Router/Home first
-/// frame. All filesystem actions still flow through S00's existing SAF port.
+/// Explicit second-level user navigation only, using S00 v1. No first-frame
+/// SAF scan and no independent storage engine. All mutations need confirmation.
 class StorageManagerRecoveryPage extends StatefulWidget {
   const StorageManagerRecoveryPage({
     super.key, required this.target, required this.port,
   });
-
   final StorageRecoveryTarget target;
   final StorageManagerRecoveryPort port;
 
@@ -19,14 +17,13 @@ class StorageManagerRecoveryPage extends StatefulWidget {
       _StorageManagerRecoveryPageState();
 }
 
-class _StorageManagerRecoveryPageState extends State<StorageManagerRecoveryPage> {
+class _StorageManagerRecoveryPageState
+    extends State<StorageManagerRecoveryPage> {
   StorageRecoveryOverview? _overview;
-  List<StorageOrphanCandidate> _orphans = const [];
-  List<StorageHistoryVersion> _history = const [];
-  int? _nextOrphans, _nextHistory;
-  int _generation = 0;
+  List<StorageArchiveEpoch> _epochs = const [];
+  String? _nextCursor, _error, _lastEffect;
   bool _busy = false;
-  String? _error, _preserved;
+  int _sequence = 0;
 
   @override
   void initState() {
@@ -40,13 +37,13 @@ class _StorageManagerRecoveryPageState extends State<StorageManagerRecoveryPage>
   void didUpdateWidget(covariant StorageManagerRecoveryPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.target != oldWidget.target || widget.port != oldWidget.port) {
-      ++_generation;
+      ++_sequence;
       _busy = false;
-      _error = null;
-      _preserved = null;
       _overview = null;
-      _orphans = const [];
-      _history = const [];
+      _epochs = const [];
+      _nextCursor = null;
+      _error = null;
+      _lastEffect = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _refresh();
       });
@@ -55,191 +52,143 @@ class _StorageManagerRecoveryPageState extends State<StorageManagerRecoveryPage>
 
   @override
   void dispose() {
-    ++_generation;
+    ++_sequence;
     super.dispose();
   }
 
-  String _errorCode(Object exception) {
-    if (exception is PlatformException) return exception.code;
-    if (exception is FormatException) {
-      return exception.message;
-    }
-    return 'RECOVERY_STATUS_UNAVAILABLE';
+  String _failure(Object e) =>
+      e is PlatformException ? e.code :
+      e is FormatException ? e.message : 'S09_STATUS_UNAVAILABLE';
+
+  void _discardOldState() {
+    _overview = null;
+    _epochs = const [];
+    _nextCursor = null;
   }
 
   Future<void> _refresh() async {
     if (_busy) return;
-    final request = ++_generation;
+    final request = ++_sequence;
     setState(() {
       _busy = true;
       _error = null;
-      // Old values are not silently kept as current while the grant is read.
-      _overview = null;
-      _orphans = const [];
-      _history = const [];
-      _nextOrphans = null;
-      _nextHistory = null;
+      _discardOldState();
     });
     try {
       final value = await widget.port.inspect(widget.target);
-      if (!mounted || request != _generation) return;
+      if (!mounted || request != _sequence) return;
       setState(() {
         _overview = value;
-        _orphans = value.orphans.items;
-        _history = value.history.items;
-        _nextOrphans = value.orphans.nextOffset;
-        _nextHistory = value.history.nextGeneration;
+        _epochs = value.archive.items;
+        _nextCursor = value.archive.nextCursor;
         _busy = false;
       });
     } catch (error) {
-      if (!mounted || request != _generation) return;
+      if (!mounted || request != _sequence) return;
       setState(() {
-        _error = _errorCode(error);
+        _error = _failure(error);
         _busy = false;
       });
     }
   }
 
-  Future<void> _moreOrphans() async {
-    final old = _overview;
-    final offset = _nextOrphans;
-    if (_busy || old == null || offset == null) return;
-    final request = ++_generation;
+  Future<void> _moreArchive() async {
+    final overview = _overview;
+    final next = _nextCursor;
+    if (_busy || overview == null || next == null) return;
+    final request = ++_sequence;
     setState(() => _busy = true);
     try {
-      final page = await widget.port.inspectOrphans(widget.target,
-        offset: offset, expectedInventoryId: old.orphans.inventoryId);
-      if (!mounted || request != _generation) return;
-      if (page.inventoryId != old.orphans.inventoryId ||
-          page.headSha256 != old.orphans.headSha256) {
-        throw const FormatException('S09_RECOVERY_INVENTORY_CHANGED');
+      final more = await widget.port.inspectArchive(widget.target,
+          cursor: next);
+      if (!mounted || request != _sequence) return;
+      if (more.snapshotDigest != overview.archive.snapshotDigest ||
+          more.totalCommittedVersions !=
+              overview.archive.totalCommittedVersions ||
+          (more.items.isNotEmpty &&
+              _epochs.isNotEmpty &&
+              more.items.first.epoch <= _epochs.last.epoch)) {
+        throw const FormatException('S09_ARCHIVE_PAGINATION_CHANGED');
       }
       setState(() {
-        _orphans = List.unmodifiable([..._orphans, ...page.items]);
-        _nextOrphans = page.nextOffset;
+        _epochs = List<StorageArchiveEpoch>.unmodifiable(
+            [..._epochs, ...more.items]);
+        _nextCursor = more.nextCursor;
         _busy = false;
       });
     } catch (error) {
-      if (!mounted || request != _generation) return;
+      if (!mounted || request != _sequence) return;
       setState(() {
-        _error = _errorCode(error);
-        _overview = null; // Prevent action on stale inventory.
+        _discardOldState(); // old candidates are no longer actionable
+        _error = _failure(error);
         _busy = false;
       });
     }
   }
 
-  Future<void> _moreHistory() async {
-    final old = _overview;
-    final next = _nextHistory;
-    if (_busy || old == null || next == null) return;
-    final request = ++_generation;
-    setState(() => _busy = true);
-    try {
-      final page = await widget.port.inspectHistory(widget.target,
-        afterGeneration: next,
-        expectedHeadSha256: old.history.headSha256);
-      if (!mounted || request != _generation) return;
-      if (page.headSha256 != old.history.headSha256) {
-        throw const FormatException('S09_ARCHIVE_CHANGED');
-      }
-      setState(() {
-        _history = List.unmodifiable([..._history, ...page.items]);
-        _nextHistory = page.nextGeneration;
-        _busy = false;
-      });
-    } catch (error) {
-      if (!mounted || request != _generation) return;
-      setState(() {
-        _error = _errorCode(error);
-        _overview = null;
-        _busy = false;
-      });
-    }
-  }
-
-  Future<void> _preserve(String kind, String expectedSha256, {
-    int? segment, String? filename, String? inventoryId,
+  Future<void> _confirmAndExecute({
+    required String title,
+    required String details,
+    required Future<StorageRecoveryEffect> Function(
+        StorageRecoveryOverview observed) execute,
   }) async {
-    final snapshot = _overview;
-    if (_busy || snapshot == null) return;
-    final confirmed = await showDialog<bool>(
+    final observed = _overview;
+    if (_busy || observed == null) return;
+    final approved = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('确认保全独立副本'),
-        content: SingleChildScrollView(child: Text(
-          '记录：' + widget.target.module + ' / ' + widget.target.nativeId +
-          '\n来源：' + kind +
-          '\n文件：' + (filename ?? widget.target.logicalPath) +
-          '\n观察 SHA-256：' + expectedSha256 +
-          '\n操作仅新建可核验副本，保留原文件、冲突双方、旧数据库和全部历史。'
-          '不会完成业务恢复，也不会启用文件权威。',
-        )),
+      builder: (dialog) => AlertDialog(
+        title: Text(title),
+        content: SingleChildScrollView(
+          child: Text(details +
+            '\n\n本次操作不会清除旧数据库、原始文件、版本历史或用户草稿。'
+            '需要 S00 重新核对来源哈希和历史后才能执行；'
+            '操作后仍不会启用文件主存储。'),
+        ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('确认另存副本'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('确认执行')),
         ],
       ),
     );
-    if (confirmed != true || !mounted || _overview != snapshot) return;
-    final request = ++_generation;
+    if (approved != true || !mounted ||
+        _overview != observed || _busy) return;
+    final request = ++_sequence;
     setState(() {
       _busy = true;
       _error = null;
-      _overview = null; // Stale candidates are no longer actionable.
-      _orphans = const [];
-      _history = const [];
-      _nextOrphans = null;
-      _nextHistory = null;
+      _lastEffect = null;
+      _discardOldState(); // never reuse stale candidate after action
     });
     try {
-      final result = await widget.port.preserve(widget.target,
-        kind: kind, expectedSha256: expectedSha256,
-        expectedHeadSha256: snapshot.orphans.headSha256,
-        expectedInventoryId: inventoryId,
-        userConfirmed: true, segment: segment, filename: filename);
-      if (!mounted || request != _generation) return;
+      final effect = await execute(observed);
+      if (!mounted || request != _sequence) return;
       setState(() {
-        _preserved = result.path;
+        _lastEffect = effect.description;
         _busy = false;
       });
       await _refresh();
     } catch (error) {
-      if (!mounted || request != _generation) return;
+      if (!mounted || request != _sequence) return;
       setState(() {
-        _error = _errorCode(error);
+        _error = _failure(error);
         _busy = false;
       });
     }
   }
 
-  bool get _canPreserveStable {
-    final r = _overview?.receipt;
-    return r?.stage == StorageMigrationStage.conflict &&
-        r?.observedFileHash != null &&
-        const {
-          'STABLE_CHANGED_CONFLICT', 'UNTRACKED_STABLE_FILE',
-          'STABLE_CHANGED_DURING_READ', 'STABLE_CHANGED_DURING_COMMIT'
-        }.contains(r?.lastErrorCode);
-  }
-
-  Widget _section(String label) => Padding(
-    padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
-    child: Text(label, style: Theme.of(context).textTheme.titleMedium),
+  Widget _section(String title) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 14, 4, 7),
+    child: Text(title, style: Theme.of(context).textTheme.titleMedium),
   );
 
   @override
   Widget build(BuildContext context) {
-    final current = _overview;
+    final overview = _overview;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('冲突恢复与历史保全'),
+        title: const Text('冲突恢复与历史归档'),
         actions: [
           IconButton(
             tooltip: '重新核对存储',
@@ -249,94 +198,168 @@ class _StorageManagerRecoveryPageState extends State<StorageManagerRecoveryPage>
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
         children: [
-          const Text('只允许确认后另存独立副本。旧库、原文件、历史提交及外部编辑不会被删除或覆盖；'
-              '保全副本不是迁移完成或文件权威切换。'),
+          const Text('S00 v1 · 仅提供不可变历史、孤儿证据保全、'
+              '缺失文件新建与私有待处理提示清理。'
+              '不会自动选定冲突版本、覆盖已有文件或激活文件权威。'),
           if (_busy) const LinearProgressIndicator(),
           if (_error != null)
-            Text('读取或保全失败：' + _error!,
-                key: const Key('recovery-error'),
-                style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          if (_preserved != null)
-            Text('已核验保全副本：' + _preserved! +
-                '。仍需由业务模块人工选择导入，未切换权威。',
-                key: const Key('recovery-copy-confirmed')),
-          if (current == null)
-            const ListTile(
-              title: Text('无可用的实时恢复清单'),
-              subtitle: Text('未连接、权限失效或协议不兼容时禁止恢复操作。'),
-            ),
-          if (current != null) ...[
-            _section('工作区与冲突'),
+            Text('读取或恢复未完成：' + _error!,
+              key: const Key('recovery-error'),
+              style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          if (_lastEffect != null)
+            Text(_lastEffect!, key: const Key('recovery-effect')),
+          if (overview == null) const ListTile(
+            title: Text('无可验证的当前恢复清单'),
+            subtitle: Text('权限失效、协议不兼容或数据损坏时禁止操作；旧数据仍保留。'),
+          ),
+          if (overview != null) ...[
+            _section('当前来源与双侧状态'),
             ListTile(
               title: Text(widget.target.module + ' / ' +
                   widget.target.nativeId),
               subtitle: Text(
-                '授权：' + current.workspace.grant.name +
-                ' · 观测阶段：' + current.receipt.stage.name +
-                '\n旧来源版本：' + (current.receipt.sourceRevision ?? '未知') +
-                '\n目标文件：' + widget.target.logicalPath +
-                '\n当前观测 SHA：' +
-                    (current.receipt.observedFileHash ?? '尚未检测') +
+                '授权：' + overview.workspace.grant.name +
+                ' · 阶段：' + overview.inspection.receipt.stage.name +
+                '\n原来源修订：' +
+                    (overview.inspection.receipt.sourceRevision ?? '未知') +
+                '\n目标：' + widget.target.logicalPath +
+                '\n文件 SHA：' +
+                    (overview.inspection.stableObservedSha256 ?? '未读取') +
                 '\nHead SHA：' +
-                    (current.receipt.headSha256 ?? '尚未建立') +
-                '\n错误：' + (current.receipt.lastErrorCode ?? '无')),
+                    (overview.inspection.receipt.headSha256 ?? '无') +
+                '\n错误：' +
+                    (overview.inspection.receipt.lastErrorCode ?? '无')),
             ),
-            if (_canPreserveStable)
+            if (overview.inspection.canPreserveStable)
               OutlinedButton.icon(
                 key: const Key('preserve-stable-conflict'),
-                onPressed: _busy ? null : () => _preserve(
-                  'stable_conflict', current.receipt.observedFileHash!),
                 icon: const Icon(Icons.copy_outlined),
-                label: const Text('保全外部修改文件'),
-              ),
-            _section('孤儿文件'),
-            Text('已清点 ' + current.orphans.total.toString() +
-                ' 项；仅当候选字节哈希匹配时允许另存'),
-            for (final item in _orphans)
-              ListTile(
-                key: ValueKey('orphan-' + item.segment.toString() + '-' +
-                    item.filename),
-                title: Text(item.filename),
-                subtitle: Text('归档段：' + item.segment.toString() +
-                    ' · ' + item.state +
-                    '\n文件 SHA：' + (item.observedSha256 ?? '无法读取')),
-                trailing: OutlinedButton(
-                  onPressed: _busy || !item.canPreserveCopy ||
-                      item.observedSha256 == null ? null : () => _preserve(
-                    'orphan_stage', item.observedSha256!,
-                    segment: item.segment, filename: item.filename,
-                    inventoryId: current.orphans.inventoryId),
-                  child: const Text('保全副本'),
+                label: const Text('保全外部修改版本'),
+                onPressed: _busy ? null : () => _confirmAndExecute(
+                  title: '保全外部编辑',
+                  details: '来源：' + widget.target.logicalPath +
+                      '\n实际 SHA-256：' +
+                      overview.inspection.stableObservedSha256!,
+                  execute: (observed) => widget.port.preserve(
+                    widget.target, observed.inspection,
+                    kind: 'stable',
+                    expectedObservedSha256:
+                        observed.inspection.stableObservedSha256,
+                    userConfirmed: true,
+                  ),
                 ),
               ),
-            if (_nextOrphans != null)
-              TextButton(
-                onPressed: _busy ? null : _moreOrphans,
-                child: const Text('继续清点孤儿文件'),
-              ),
-            _section('非破坏性历史归档'),
-            Text('保留 ' + current.history.total.toString() +
-                ' 代；每段最多 256 代，所有父提交哈希必须连续'),
-            for (final version in _history)
+            _section('冲突和孤儿证据'),
+            Text('异常候选共 ' +
+                overview.inspection.candidateCount.toString() +
+                ' 条；显示最多 32 条，未发现不能当作不存在。'),
+            for (final candidate in overview.inspection.candidates)
               ListTile(
-                key: ValueKey('history-' + version.generation.toString()),
-                title: Text('版本 ' + version.generation.toString() +
-                    ' · 段 ' + version.segment.toString()),
-                subtitle: Text('来源修订：' + version.sourceRevision.toString() +
-                    '\nSHA：' + version.contentSha256),
+                key: ValueKey('candidate-' +
+                    candidate.epoch.toString() + '-' + candidate.name),
+                title: Text(candidate.name),
+                subtitle: Text(
+                  'epoch ' + candidate.epoch.toString() +
+                  ' · ' + candidate.state +
+                  '\n实际 SHA：' +
+                      (candidate.observedSha256 ?? '不可验证') +
+                  (candidate.errorCode == null ? '' :
+                   '\n错误：' + candidate.errorCode!)),
                 trailing: OutlinedButton(
-                  onPressed: _busy ? null : () => _preserve(
-                    'committed_history', version.contentSha256,
-                    segment: version.segment, filename: version.stageName),
-                  child: const Text('保全此版本'),
+                  onPressed: _busy || !candidate.canPreserve ? null :
+                      () => _confirmAndExecute(
+                    title: '保全孤儿或异常文件',
+                    details: '文件：' + candidate.name +
+                        '\nepoch：' + candidate.epoch.toString() +
+                        '\n完整 SHA：' + candidate.observedSha256!,
+                    execute: (observed) => widget.port.preserve(
+                      widget.target, observed.inspection,
+                      kind: 'entity_artifact', epoch: candidate.epoch,
+                      sourceName: candidate.name,
+                      expectedObservedSha256: candidate.observedSha256,
+                      userConfirmed: true,
+                    ),
+                  ),
+                  child: const Text('另存副本'),
                 ),
               ),
-            if (_nextHistory != null)
+            if (overview.inspection.truncated)
+              const Text('预览已达到 32 条上限；其余异常需进一步人工排查，'
+                  '不能自动忽略或清理。',
+                  key: Key('recovery-preview-truncated')),
+            _section('原位非破坏性历史归档'),
+            Text('共 ' +
+                overview.archive.totalCommittedVersions.toString() +
+                ' 代，' + overview.archive.totalSegments.toString() +
+                ' 个 epoch（每个最多 256 代；上限 512 个 epoch）。'),
+            for (final item in _epochs)
+              ListTile(
+                key: ValueKey('epoch-' + item.epoch.toString()),
+                title: Text('Epoch ' + item.epoch.toString() +
+                    ' · ' + item.committedVersions.toString() + ' 代'),
+                subtitle: Text(
+                  (item.archived ? '原位封存，未删除' : '当前或待继续写入') +
+                  '\nhead SHA：' + (item.headSha256 ?? '无') +
+                  ' · 孤儿 ' + item.orphanFiles.toString() + ' 项'),
+              ),
+            if (_nextCursor != null)
               TextButton(
-                onPressed: _busy ? null : _moreHistory,
-                child: const Text('加载更多历史版本'),
+                onPressed: _busy ? null : _moreArchive,
+                child: const Text('查看后续归档 Epoch'),
+              ),
+            if (overview.inspection.actions.contains('prepare_next_epoch') ||
+                overview.inspection.archiveResumeHeadSha256 != null)
+              OutlinedButton(
+                key: const Key('prepare-next-epoch'),
+                onPressed: _busy ? null : () => _confirmAndExecute(
+                  title: '确认新建历史归档锚点',
+                  details: '只追加下一个 epoch 锚点，原来的 256 代标记'
+                      '与字节全部原位保留。',
+                  execute: (observed) => widget.port.prepareNextEpoch(
+                    widget.target, observed.inspection,
+                    userConfirmed: true,
+                  ),
+                ),
+                child: const Text('准备下一归档 Epoch'),
+              ),
+            if (overview.inspection.actions.contains('restore_missing_stable'))
+              OutlinedButton(
+                key: const Key('restore-missing-stable'),
+                onPressed: _busy ? null : () => _confirmAndExecute(
+                  title: '新建缺失的稳定文件',
+                  details: '仅在确实不存在同名目标、历史 head 和 stage '
+                      '完全核验后新建；已存在或部分创建的文件必须拒绝覆盖。',
+                  execute: (observed) => widget.port.restoreMissingStable(
+                    widget.target, observed.inspection,
+                    userConfirmed: true,
+                  ),
+                ),
+                child: const Text('恢复缺失文件（不覆盖）'),
+              ),
+            _section('待处理恢复提示'),
+            for (final pending in overview.inspection.pendingProofs)
+              ListTile(
+                key: ValueKey('pending-' + pending.kind),
+                title: Text(pending.kind),
+                subtitle: Text('校验 SHA：' +
+                    (pending.pendingSha256 ?? '不可验证') +
+                    '。清除提示不代表孤儿文件已删除或冲突已解决。'),
+                trailing: OutlinedButton(
+                  onPressed: _busy || !pending.canDismiss ? null :
+                      () => _confirmAndExecute(
+                    title: '只清除旧私有待处理提示',
+                    details: '提示：' + pending.kind +
+                        '\n精确校验：' + pending.pendingSha256! +
+                        '\n不会删除任何用户文件。',
+                    execute: (observed) => widget.port.dismissPending(
+                      widget.target, observed.inspection, pending,
+                      userConfirmed: true,
+                    ),
+                  ),
+                  child: const Text('清除提示'),
+                ),
               ),
           ],
         ],

@@ -236,8 +236,11 @@ class StorageRecoveryInspection {
   bool get canPreserveStable =>
       actions.contains('preserve_evidence') &&
       stableObservedSha256 != null &&
-      receipt.stage != StorageMigrationStage.permissionLost &&
-      receipt.stage != StorageMigrationStage.missing;
+      receipt.stage == StorageMigrationStage.conflict &&
+      const {
+        'STABLE_CHANGED_CONFLICT', 'UNTRACKED_STABLE_FILE',
+        'STABLE_CHANGED_DURING_READ', 'STABLE_CHANGED_DURING_COMMIT',
+      }.contains(receipt.lastErrorCode);
 }
 
 class StorageArchiveEpoch {
