@@ -18,7 +18,11 @@ assert not (root/'lib/src/pages/searchevo_import_page.dart').exists(), (
  'Retired SearchEvo import UI must not return to the application')
 workspace=(root/'lib/main.dart').read_text(encoding="utf-8")
 assert 'HomePage(' not in workspace and 'home_page.dart' not in workspace
-assert "home: initialMail" in workspace and "initialRoute: '/'" in workspace
+# Single lazy workspace root, with only the retired-mail notice remaining.
+assert "home: switch (destination)" in workspace and "initialRoute: '/'" in workspace
+assert "WorkspaceDestination.retiredMail => const RetiredMailPage()" in workspace
+assert "LegacyMailRetirement.instance.run()" in workspace
+assert "MailLoginPage" not in workspace and "MailInboxPage" not in workspace
 flutter=(root/'lib/src/services/android_router.dart').read_text(encoding="utf-8")
 kotlin=(root/'native/android/MainActivity.kt').read_text(encoding="utf-8")
 assert 'dev.omniflow/router' in flutter and 'dev.omniflow/router' in kotlin
