@@ -85,6 +85,12 @@ class PortableLegacyInfoDocument {
     } on FormatException {
       throw const FormatException('旧信息卡片 JSON 已损坏');
     }
+    // V1 preferences are authored by jsonEncode in InfoCardRepository.save.
+    // A noncanonical/duplicate-key input could already have lost content in
+    // jsonDecode, so reject it instead of quietly producing fewer fields.
+    if (jsonEncode(decoded) != raw.trim()) {
+      throw const FormatException('旧信息卡片原始 JSON 无法无损读取');
+    }
     if (decoded is! List ||
         decoded.length > InfoCardRepository.maxCards) {
       throw const FormatException('旧信息卡片根结构或数量异常');
