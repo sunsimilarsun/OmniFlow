@@ -6,7 +6,6 @@ import '../services/android_router.dart';
 import '../services/route_repository.dart';
 import 'system_permissions_page.dart';
 import 'info_cards_page.dart';
-import '../widgets/mail_retirement_status.dart';
 import 'rule_manager_page.dart';
 import 'search_configuration_surface.dart';
 import '../services/search_ui_preferences.dart';
@@ -290,7 +289,6 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
             ),
             const Divider(height: 28),
             const _SectionHeader('高级设置'),
-            const MailRetirementStatus(),
             ListTile(
               leading: const Icon(Icons.admin_panel_settings_outlined),
               title: const Text('权限与系统交互'),
