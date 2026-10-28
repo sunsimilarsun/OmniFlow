@@ -176,32 +176,36 @@ class _WorkspaceRecoveryPageState extends State<WorkspaceRecoveryPage> {
         children: [
           const Text('高级维护：输入须来自业务模块的真实身份/版本/哈希。'
               '原 Room、用户稳定文件及孤儿文件均不自动清理。'),
-          for (final pair in <(TextEditingController, String)>[
-            (_module, '模块 ID'),
-            (_id, '原业务稳定 ID'),
-            (_path, '开放文件相对路径'),
-            (_revision, '来源版本'),
-            (_hash, '源 SHA-256，64位小写'),
-            (_format, '格式版本'),
-          ]) Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: TextField(
-              controller: pair.$1, enabled: !_busy,
-              onChanged: (_) {
-                if (_target != null || _report != null) {
-                  setState(() {
-                    _target = null;
-                    _report = null;
-                    _epochs = [];
-                    _cursor = null;
-                    _archiveError = null;
-                    _error = '已修改业务身份或来源版本，请重新核对文件。';
-                  });
-                }
-              },
-              decoration: InputDecoration(labelText: pair.$2,
-                  border: const OutlineInputBorder()),
-            ),
+          Column(
+            children: [
+              for (final pair in <(TextEditingController, String)>[
+                (_module, '模块 ID'),
+                (_id, '原业务稳定 ID'),
+                (_path, '开放文件相对路径'),
+                (_revision, '来源版本'),
+                (_hash, '源 SHA-256，64位小写'),
+                (_format, '格式版本'),
+              ]) Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: TextField(
+                  controller: pair.$1, enabled: !_busy,
+                  onChanged: (_) {
+                    if (_target != null || _report != null) {
+                      setState(() {
+                        _target = null;
+                        _report = null;
+                        _epochs = [];
+                        _cursor = null;
+                        _archiveError = null;
+                        _error = '已修改业务身份或来源版本，请重新核对文件。';
+                      });
+                    }
+                  },
+                  decoration: InputDecoration(labelText: pair.$2,
+                      border: const OutlineInputBorder()),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           FilledButton.icon(
