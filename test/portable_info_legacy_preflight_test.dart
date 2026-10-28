@@ -58,6 +58,7 @@ InfoHubData _hub() {
           id: _legacySourceId(cards[i], i), name: cards[i].title,
           type: InfoSourceType.legacy,
           url: cards[i].endpoint,
+          refreshMinutes: cards[i].refreshMinutes,
         ),
     ],
     cards: [
