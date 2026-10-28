@@ -202,6 +202,7 @@ class MigrationReceipt {
     this.lastErrorCode,
     this.headSha256,
     this.headGeneration,
+    this.headSourceRevision,
     this.sourceRevisionChecked,
     this.authorityActivated,
     this.providerCasGuaranteed,
@@ -236,6 +237,7 @@ class MigrationReceipt {
   /// S00 observed marker metadata: none of these are an Authority grant.
   final String? headSha256;
   final int? headGeneration;
+  final String? headSourceRevision;
   final bool? sourceRevisionChecked;
   final bool? authorityActivated;
   final bool? providerCasGuaranteed;
