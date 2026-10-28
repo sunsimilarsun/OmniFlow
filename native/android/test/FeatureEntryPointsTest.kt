@@ -19,6 +19,15 @@ class FeatureEntryPointsTest {
         assertTrue(launch.getBooleanExtra(FeatureEntryPoints.BROWSER_READER, false))
     }
 
+    @Test fun homeCanLaunchBrowserWithoutCreatingAnotherDocument() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val launch = FeatureEntryPoints.browser(context, newDocument = false)
+        assertEquals(FeatureEntryPoints.BROWSER_ACTIVITY, launch.component?.className)
+        assertEquals(0, launch.flags and
+            (android.content.Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
+             android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK))
+    }
+
     @Test fun stableHomeAndMediaIntents() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val media = FeatureEntryPoints.mediaResume(context)
