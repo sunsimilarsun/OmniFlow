@@ -801,6 +801,9 @@ class RouterEntryActivity : Activity() {
     }
 
     private fun openNativeBrowser(url: String) {
+        if (!ModulePreferences.isEnabled(this, ModuleCatalog.BROWSER)) {
+            throw IllegalStateException("内置浏览器已关闭，请在设置的模块中心启用")
+        }
         val normalized = BrowserUrlPolicy.normalize(url)
         if (normalized == null || normalized == BrowserUrlPolicy.BLANK) {
             throw IllegalArgumentException("内置浏览器仅支持 HTTP/HTTPS 网页链接")
