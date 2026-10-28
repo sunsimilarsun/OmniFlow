@@ -170,7 +170,12 @@ internal class DocumentsWorkspaceBridge(
                         else -> workspace.inspectNote(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"))
                     }
-                    Pair(output, null)
+                    Pair(
+                        if (call.method.startsWith("workspace"))
+                            WorkspaceStorageContractV1.envelope(output)
+                        else output,
+                        null
+                    )
                 } catch (e: DocumentsFailure) {
                     Pair(null, e.code)
                 } catch (e: ContentRejected) {
@@ -183,7 +188,12 @@ internal class DocumentsWorkspaceBridge(
                 main.post {
                     if (!closed) {
                         if (outcome.second == null) result.success(outcome.first)
-                        else result.error(outcome.second!!, "文件操作失败", null)
+                        else result.error(
+                            outcome.second!!, "文件操作失败",
+                            if (call.method.startsWith("workspace"))
+                                WorkspaceStorageContractV1.errorDetail(outcome.second!!)
+                            else null
+                        )
                     }
                 }
             }
