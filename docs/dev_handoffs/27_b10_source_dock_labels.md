@@ -12,6 +12,7 @@
 4. 复用现有偏好 schema（可选字段缺失默认 true）；增加 Kotlin/Flutter 往返、非法类型、保存失败、展示尺寸的测试源码。
 
 ## 验证
+- **SDK-independent Kotlin 已实际执行**：直接从本分支下载 `native/android/SearchUiContract.kt` 与 `native/android/test/SearchUiContractChecks.kt` 的精确内容，本地 `git hash-object` 分别为 `b805b896762562266608b09a5308fc9c18481a7e`、`f1330c491b641714c5a1a6e8554ffa1e9ba29093`，与 GitHub blob SHA 完全一致。Kotlin 1.9/JDK21 编译运行 `SearchUiContractChecks.runAll()`，**32/32 PASS**；包括新增开关兼容和布局尺寸检查。这不是 Android 视图、Gradle/JUnit 或 Flutter 运行测试。
 - GitHub 改后 9 文件 SHA 回读，11/11 结构与关键接线条件匹配。这是**静态检查，不是 Flutter/JUnit/Android 测试通过**。
 - 当前环境无法进行 Android SDK/Flutter Gradle 构建；未运行 Dart 测试、JUnit/设备测试。B10 既有全套 25 Flutter 失败未因此改变。
 - 待 B10 在真实开发环境执行：`flutter test test/search_ui_preferences_test.dart`、`./gradlew :app:testDebugUnitTest --tests '*SearchUiContractTest*'`、`flutter analyze`、本地 APK 与两种 UI 真机（IME/返回/旋转/TalkBack）检查。
