@@ -31,6 +31,7 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
   String _query = '';
   int _scanned = 0;
   bool _needsGrant = false;
+  bool _awaitingPicker = false;
   bool _busy = false;
   bool _hasMore = true;
   String? _cursor, _error;
@@ -47,7 +48,9 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // The system file picker can revoke/regrant a tree asynchronously.
     // Only refresh on explicit workspace entry/resume, not Router startup.
-    if (state == AppLifecycleState.resumed && _needsGrant && !_busy) {
+    if (state == AppLifecycleState.resumed &&
+        (_needsGrant || _awaitingPicker) && !_busy) {
+      _awaitingPicker = false;
       _load(reset: true);
     }
   }
@@ -65,13 +68,15 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
     _load(reset: true);
   }
 
-  Future<void> _chooseFolder() async {
+  Future<void> _chooseFolder({bool freshSwitch = false}) async {
     if (_busy) return;
     try {
-      await widget.documents.chooseTree();
+      _awaitingPicker = true;
+      await widget.documents.chooseTree(freshSwitch: freshSwitch);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('请选择用户工作区；返回后会重新读取文件笔记。')));
     } catch (error) {
+      _awaitingPicker = false;
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(_errorMessage(error))));
     }
@@ -108,6 +113,15 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
         'PRIMARY_SEARCH_QUERY_INVALID' => '搜索词不能为空、过长或包含控制字符',
         'INVALID_UPDATED_TIME' => '版本时间无效，请重新打开编辑器',
         'WRITE_UNCERTAIN' => '保存结果不确定；请核对文件，不要更换身份重试',
+        'FRESH_BACKUP_POSSIBLE_CREDENTIAL' => '笔记包含疑似凭据字段，禁止打包到普通备份',
+        'FRESH_BACKUP_ORPHAN_FILE' => '存在未纳入有效版本链的文件，已停止完整备份',
+        'FRESH_BACKUP_MARKDOWN_CHANGED' => '发现外部修改的 Markdown，备份已停止，请保留双方版本',
+        'FRESH_BACKUP_CHAIN_CONFLICT' => '笔记历史版本链异常，备份或恢复已停止',
+        'FRESH_BACKUP_REFERENCES_UNSUPPORTED' => '存在尚不能完整打包的引用，已拒绝不完整备份',
+        'FRESH_BACKUP_TARGET_NOT_EMPTY' => '目标 Notes/Fresh 不为空或恢复文件不同；原文件未被覆盖',
+        'FRESH_BACKUP_HASH_MISMATCH' => '备份 SHA-256 与文件不一致，不能恢复',
+        'FRESH_BACKUP_PENDING_CONFLICT' => '存在不同的未完成恢复，不能覆盖',
+        'FRESH_BACKUP_ARCHIVE_TOO_LARGE' => '备份文件超过本模块大小上限',
         'CONTENT_TOO_LARGE_OR_INVALID' => '内容超过限制或包含不允许的字符',
         _ => '文件操作失败：${error.code}',
       };
@@ -314,11 +328,169 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
     if (accepted == true && mounted) await _load(reset: true);
   }
 
+
+  Future<void> _exportBackup() async {
+    if (_busy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('导出新版 Markdown 笔记'),
+        content: const Text('只备份 Notes/Fresh 中完整校验的笔记与版本文件。'
+            'ZIP 将保存到当前工作区 Backups 目录；疑似凭据或不完整数据会阻止导出。'
+            '当前不支持附件打包。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('确认导出')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final result = await widget.documents.exportFreshNotesBackup();
+      if (result['state'] != 'fresh_backup_exported' ||
+          result['readBackVerified'] != true ||
+          result['backupName'] is! String) {
+        throw const FormatException('Backup readback was not verified');
+      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('已回读验证：' + (result['backupName'] as String) +
+          '。请保留 ZIP；恢复到新工作区前，需复制到新工作区 Backups 文件夹。'),
+        duration: const Duration(seconds: 8),
+      ));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_errorMessage(error))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _switchWorkspace() async {
+    if (_busy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('切换文件工作区'),
+        content: const Text('旧工作区中的笔记不会被删除。请先导出并复制 ZIP 备份。'
+            '存在其他模块数据或任何未完成写入时将拒绝切换。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('选择新工作区')),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) await _chooseFolder(freshSwitch: true);
+  }
+
+  Future<void> _restoreBackup() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    List<Map<String, Object?>> rows;
+    try {
+      final response = await widget.documents.listFreshNotesBackups();
+      if (response['state'] != 'fresh_backup_catalog' || response['items'] is! List) {
+        throw const FormatException('Invalid backup inventory');
+      }
+      rows = (response['items'] as List)
+          .map((e) => Map<String, Object?>.from(e as Map)).toList();
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_errorMessage(error))));
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
+    if (mounted) setState(() => _busy = false);
+    if (!mounted) return;
+    final selected = await showDialog<Map<String, Object?>>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('选择当前工作区备份'),
+        content: SizedBox(width: 550, child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Text('恢复仅允许写入空的 Notes/Fresh。请将旧工作区导出的 ZIP '
+                '复制到新工作区的 Backups 文件夹后在此选择。'),
+            if (rows.isEmpty) const Text('Backups 中尚无新版笔记备份。'),
+            for (final row in rows)
+              ListTile(
+                title: Text((row['backupName'] as String?) ?? '未知备份'),
+                subtitle: Text(row['state'] == 'verified'
+                    ? '已验证 · ' + (row['noteCount']?.toString() ?? '0') + ' 条笔记'
+                    : '无效：' + (row['errorCode']?.toString() ?? 'unknown')),
+                enabled: row['state'] == 'verified',
+                onTap: row['state'] == 'verified'
+                    ? () => Navigator.pop(dialogContext, row) : null,
+              ),
+          ],
+        )),
+        actions: [TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('取消'),
+        )],
+      ),
+    );
+    if (selected == null || !mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('确认恢复到空工作区'),
+        content: const Text('执行前会验证 ZIP 内容、完整版本链和 SHA-256。'
+            '目标非空、权限撤销或已有冲突文件时不会覆盖。'
+            '中断后请使用相同 ZIP 原样重试。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('确认恢复')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final result = await widget.documents.restoreFreshNotesBackup(
+        backupName: selected['backupName'] as String,
+        archiveSha256: selected['archiveSha256'] as String);
+      if (result['state'] != 'fresh_backup_restored_verified' ||
+          result['authority'] != 'file' || result['readBackVerified'] != true) {
+        throw const FormatException('Notes restore was not verified');
+      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('恢复校验完成：' +
+            (result['noteCount']?.toString() ?? '0') + ' 条新版 Markdown 笔记。')));
+      if (mounted) await _load(reset: true);
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_errorMessage(error))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: const Text('备忘录 · Markdown'),
       actions: [
+        PopupMenuButton<String>(
+          tooltip: '笔记备份与工作区',
+          onSelected: (value) {
+            if (value == 'export') _exportBackup();
+            if (value == 'restore') _restoreBackup();
+            if (value == 'switch') _switchWorkspace();
+          },
+          enabled: !_busy,
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'export', child: Text('导出并验证 ZIP 备份')),
+            PopupMenuItem(value: 'restore', child: Text('从 ZIP 恢复到空工作区')),
+            PopupMenuItem(value: 'switch', child: Text('切换文件工作区')),
+          ],
+        ),
         IconButton(
           tooltip: '重新扫描文件',
           icon: const Icon(Icons.refresh),
