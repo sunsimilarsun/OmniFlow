@@ -1906,7 +1906,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     }
 
     /** Full explicit SAF re-audit of one completed sealed epoch. No writes. */
-    @Synchronized fun workspaceAuditSealedEpoch(
+    @Synchronized override fun workspaceAuditSealedEpoch(
         target: WorkspaceFileLedger.Target, epoch: Int
     ): Map<String, Any?> {
         try { target.validate() } catch (_: Exception) {
