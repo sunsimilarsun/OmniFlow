@@ -307,7 +307,7 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('Markdown 文件笔记'),
+      title: const Text('备忘录 · Markdown'),
       actions: [
         IconButton(
           tooltip: '重新扫描文件',
@@ -317,39 +317,93 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
       ],
     ),
     floatingActionButton: FloatingActionButton.extended(
-      onPressed: _busy ? null : () => _edit(),
+      onPressed: _busy || _needsGrant ? null : () => _edit(),
       icon: const Icon(Icons.add),
       label: const Text('新建文件笔记'),
     ),
     body: SafeArea(child: ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
       children: [
-        const Text('这是独立的文件优先笔记区。新建、编辑、归档直接写入 '
-            'Documents/OmniFlow/Notes 中的 Markdown 和版本 JSON。'
-            '旧 B05 笔记仍在 Room，尚未接入统一搜索与迁移切换。'),
+        const Text('备忘录从全新文件创建；旧 Room 笔记不会在这里显示。'
+            '文件、版本和标签保存在您授权的 OmniFlow 工作区。'),
         const SizedBox(height: 12),
-        Text('文件笔记：已读取 ${_rows.length} / $_total'),
+        if (_needsGrant)
+          Card(child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('需要文件工作区授权'),
+                const SizedBox(height: 6),
+                const Text('请选择 Documents 中的 OmniFlow 文件夹，'
+                    '或其他您信任的可写文件夹。选择器返回后可重新扫描。'),
+                const SizedBox(height: 10),
+                FilledButton.icon(
+                  onPressed: _busy ? null : _chooseFolder,
+                  icon: const Icon(Icons.folder_open_outlined),
+                  label: const Text('选择文件夹'),
+                ),
+              ],
+            ),
+          )),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _search,
+          enabled: !_busy && !_needsGrant,
+          maxLength: 128,
+          onSubmitted: (_) => _searchNow(),
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+            labelText: '在新文件笔记中搜索标题、正文和标签',
+            border: const OutlineInputBorder(),
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: IconButton(
+              tooltip: '搜索新文件笔记',
+              onPressed: _busy || _needsGrant ? null : _searchNow,
+              icon: const Icon(Icons.arrow_forward),
+            ),
+          ),
+        ),
+        if (_query.isNotEmpty) ...[
+          Text('正在按原文字词查找“$_query”'
+              '（不包含旧 Room；拼音检索尚未接入）。'),
+          const SizedBox(height: 4),
+          Text('已检查 $_scanned / $_total 条新文件笔记，'
+              '找到 ${_rows.length} 条。'
+              '${_hasMore ? '结果尚未完整。' : '本次文件查询已完成。'}'),
+        ] else
+          Text('文件笔记：已读取 ${_rows.length} / $_total'),
         if (_busy) const LinearProgressIndicator(),
         if (_error != null)
           Padding(padding: const EdgeInsets.symmetric(vertical: 12),
             child: Text(_error!, style: TextStyle(
               color: Theme.of(context).colorScheme.error))),
-        if (_rows.isEmpty && !_busy && _error == null)
-          const ListTile(title: Text('尚无文件优先笔记')),
+        if (_rows.isEmpty && !_busy && _error == null && !_needsGrant)
+          ListTile(title: Text(
+              _query.isEmpty ? '尚无文件优先笔记'
+                  : _hasMore ? '当前批次没有匹配项，可以继续查找'
+                  : '未找到匹配的新文件笔记')),
         for (final row in _rows)
           ListTile(
             key: ValueKey(row['itemId']),
             leading: const Icon(Icons.description_outlined),
             title: Text(row['title'] as String),
-            subtitle: Text('版本 ${row['revision']} · '
-              '${row['archived'] == true ? '已归档' : '未归档'}'),
+            subtitle: Text([
+              if (_query.isNotEmpty &&
+                  row['snippet'] is String &&
+                  (row['snippet'] as String).trim().isNotEmpty)
+                row['snippet'] as String,
+              '版本 ${row['revision']} · '
+                  '${row['archived'] == true ? '已归档' : '未归档'}',
+            ].join('\n'), maxLines: 3, overflow: TextOverflow.ellipsis),
             trailing: const Icon(Icons.edit_outlined),
             onTap: _busy ? null : () => _edit(itemId: row['itemId'] as String),
           ),
-        if (_hasMore)
+        if (_hasMore && !_needsGrant)
           TextButton(
             onPressed: _busy ? null : () => _load(),
-            child: const Text('加载更多文件笔记'),
+            child: Text(_query.isEmpty
+                ? '加载更多文件笔记'
+                : '继续搜索下一批文件（最多10条）'),
           ),
       ],
     )),
