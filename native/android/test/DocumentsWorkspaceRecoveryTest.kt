@@ -210,6 +210,93 @@ internal class DocumentsWorkspaceRecoveryTest {
         assertArrayEquals(body.toByteArray(), workspace.workspaceReadVerified(latest)["content"] as ByteArray)
     }
 
+    @Test fun brandNewFileNotesSearchUtf8BodyAndTagsWithoutRoom() {
+        val id = "550e8400-e29b-41d4-a716-446655440011"
+        val another = "550e8400-e29b-41d4-a716-446655440012"
+        val saved = workspace.createPrimaryNote(
+            id, 100L, "数学备忘录", "函数的单调性与导数", listOf("复习", "重点"))
+        assertEquals("file_primary", saved["state"])
+        workspace.createPrimaryNote(
+            another, 101L, "购物清单", "Milk and Bread", listOf("生活"))
+        provider.resetCounters()
+
+        val result = workspace.searchPrimaryNotes("单调性", null, 10)
+        assertEquals("file_primary_search_page", result["state"])
+        assertEquals("file", result["authority"])
+        assertEquals("literal_unicode", result["matchMode"])
+        assertEquals(true, result["complete"])
+        assertEquals(2, result["scannedThisPage"])
+        assertEquals(2, result["totalCandidates"])
+        assertEquals(false, result["hasMore"])
+        val items = result["items"] as List<*>
+        assertEquals(1, items.size)
+        val found = items.single() as Map<*, *>
+        assertEquals(id, found["itemId"])
+        assertEquals("数学备忘录", found["title"])
+        assertTrue((found["snippet"] as String).contains("单调性"))
+        assertEquals(true, result["sourceFreshnessChecked"])
+
+        val tags = workspace.searchPrimaryNotes("重点", null, 10)
+        assertEquals(listOf(id), (tags["items"] as List<*>)
+            .map { (it as Map<*, *>)["itemId"] })
+        val latin = workspace.searchPrimaryNotes("MILK", null, 10)
+        assertEquals(listOf(another), (latin["items"] as List<*>)
+            .map { (it as Map<*, *>)["itemId"] })
+        val mixed = workspace.searchPrimaryNotes("数学 单调性", null, 10)
+        assertEquals(listOf(id), (mixed["items"] as List<*>)
+            .map { (it as Map<*, *>)["itemId"] })
+        assertEquals(0, provider.creates)
+        assertEquals(0, provider.outputOpens)
+    }
+
+    @Test fun fileNoteSearchCanPageAcrossEmptyMatchesWithoutFalseCompletion() {
+        val last = "550e8400-e29b-41d4-a716-00000000000b"
+        for (i in 1..11) {
+            val id = "550e8400-e29b-41d4-a716-" +
+                i.toString(16).padStart(12, '0')
+            val body = if (i == 11) "唯一 needle 正文" else "无匹配正文"
+            workspace.createPrimaryNote(id, i.toLong(), "新笔记 $i", body, emptyList())
+        }
+        provider.resetCounters()
+        val first = workspace.searchPrimaryNotes("needle", null, 10)
+        assertEquals(emptyList<Any>(), first["items"])
+        assertEquals(10, first["scannedThisPage"])
+        assertEquals(true, first["hasMore"])
+        assertEquals(false, first["complete"])
+        val next = first["nextCursor"] as String
+        val second = workspace.searchPrimaryNotes("needle", next, 10)
+        assertEquals(1, second["scannedThisPage"])
+        assertEquals(false, second["hasMore"])
+        assertEquals(true, second["complete"])
+        assertEquals(last, ((second["items"] as List<*>).single() as Map<*, *>)["itemId"])
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+        fail("PRIMARY_SEARCH_QUERY_INVALID") { workspace.searchPrimaryNotes("", null, 10) }
+        fail("PRIMARY_SEARCH_QUERY_INVALID") { workspace.searchPrimaryNotes("a\nb", null, 10) }
+        fail("CATALOG_INVALID") { workspace.searchPrimaryNotes("needle", null, 11) }
+        val fresh = workspace.createPrimaryNote(
+            "550e8400-e29b-41d4-a716-00000000000c", 12L,
+            "新插入的笔记", "正文", emptyList())
+        assertEquals("file", fresh["authority"])
+        fail("CATALOG_CHANGED") { workspace.searchPrimaryNotes("needle", next, 10) }
+    }
+
+    @Test fun externallyModifiedPrimaryMarkdownFailsFileSearchClosedWithoutRoomFallback() {
+        val id = "550e8400-e29b-41d4-a716-446655440011"
+        workspace.createPrimaryNote(id, 100L, "文件来源", "原始正文", emptyList())
+        val dir = requireNotNull(provider.childId("root", "Notes"))
+        val raw = provider.childNames(dir).single {
+            it.startsWith("note-$id-v1-") && it.endsWith(".md")
+        }
+        provider.replaceBytes(dir, raw, "被外部直接覆盖".toByteArray(Charsets.UTF_8))
+        provider.resetCounters()
+        fail("PRIMARY_FILE_CONFLICT") { workspace.searchPrimaryNotes("来源", null, 10) }
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+        assertArrayEquals("被外部直接覆盖".toByteArray(Charsets.UTF_8),
+            provider.bytes(requireNotNull(provider.childId(dir, raw))))
+    }
+
     class FixtureProvider(private val storage: File) : DocumentsProvider() {
         private data class Record(val id: String, val parent: String?, val name: String,
                                   val mime: String, val file: File?)
