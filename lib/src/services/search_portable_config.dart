@@ -104,15 +104,20 @@ abstract final class SearchPortableConfigCodec {
         throw const RouterPortableException(RouterPortableErrorCode.invalidRule);
       }
       String decodedUrl;
+      Iterable<String> queryKeys;
+      Iterable<String> fragmentKeys;
       try {
-        decodedUrl = Uri.decodeComponent(rule.urlTemplate);
+        // Query decoding also normalizes + to space as in native URLDecoder.
+        decodedUrl = Uri.decodeQueryComponent(rule.urlTemplate);
+        queryKeys = uri.queryParametersAll.keys;
+        fragmentKeys = Uri.splitQueryString(uri.fragment).keys;
       } on FormatException {
         throw const RouterPortableException(RouterPortableErrorCode.invalidRule);
       }
       // Catch credential-like values even in a path or a nonstandard key.
       if (_credentialValue.hasMatch(decodedUrl) ||
-          uri.queryParametersAll.keys.any(_sensitiveKey) ||
-          Uri.splitQueryString(uri.fragment).keys.any(_sensitiveKey)) {
+          queryKeys.any(_sensitiveKey) ||
+          fragmentKeys.any(_sensitiveKey)) {
         // No values are logged or silently redacted: export is rejected.
         throw const RouterPortableException(RouterPortableErrorCode.sensitiveUrl);
       }
