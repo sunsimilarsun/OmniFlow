@@ -119,8 +119,8 @@ void main() {
       if (call.method == 'listPrimaryNotes') {
         return <String, Object?>{
           'state': 'file_primary_catalog', 'authority': 'file',
-          'items': <Map<String, Object?>>[], 'total': 11,
-          'hasMore': true, 'nextCursor': 'listing-cursor',
+          'items': <Map<String, Object?>>[], 'total': 0,
+          'hasMore': false, 'nextCursor': null,
         };
       }
       if (call.method == 'searchPrimaryNotes') {
