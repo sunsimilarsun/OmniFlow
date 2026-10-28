@@ -92,7 +92,7 @@ class _RecoveryPanelState extends State<WorkspaceRecoveryPanelV1> {
 
   Future<void> preserve(Map entry) async {
     final name = entry['name'];
-    final hash = entry['expectedSha256'];
+    final hash = entry['observedSha256'];
     final segment = entry['segment'];
     if (name is! String || hash is! String || segment is! int) return;
     final yes = await confirm('保全孤儿文件',
@@ -163,17 +163,20 @@ class _RecoveryPanelState extends State<WorkspaceRecoveryPanelV1> {
               title: Text(item['name']?.toString() ?? '无效候选'),
               subtitle: Text('分段：' + item['segment'].toString() +
                   ' · ' + item['state'].toString() +
-                  '\nSHA-256：' + (item['expectedSha256']?.toString() ?? '未知')),
+                  '\nSHA-256：' + (item['observedSha256']?.toString() ?? '不可读取')),
               isThreeLine: true,
               trailing: Wrap(spacing: 4, children: [
                 IconButton(
                   tooltip: '保全副本',
                   icon: const Icon(Icons.file_copy_outlined),
-                  onPressed: busy || item['expectedSha256'] == null
+                  onPressed: busy || item['observedSha256'] == null ||
+                      (item['allowedActions'] as List?)
+                          ?.contains('preserve_copy') != true
                       ? null : () => preserve(item),
                 ),
                 if (widget.verifyCurrentSource != null &&
-                    item['expectedSha256'] != null &&
+                    item['observedSha256'] != null &&
+                    item['nameDigestMatchesBytes'] == true &&
                     (item['allowedActions'] as List?)
                         ?.contains('review_new_stage') == true)
                   IconButton(
