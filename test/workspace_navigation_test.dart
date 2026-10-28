@@ -10,13 +10,13 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 
 import 'package:omniflow/main.dart';
 import 'package:omniflow/src/pages/info_cards_page.dart';
-import 'package:omniflow/src/pages/retired_mail_page.dart';
 import 'package:omniflow/src/pages/router_settings_page.dart';
 import 'package:omniflow/src/pages/ai_chat_page.dart';
 import 'package:omniflow/src/security/ai_credential_adapter.dart';
 import 'package:omniflow/src/ai/ai_credentials.dart';
 import 'package:omniflow/src/ai/ai_models.dart';
 import 'package:omniflow/src/workspace/workspace_bridge.dart';
+import 'package:omniflow/src/workspace/workspace_launch.dart';
 
 void main() {
   const channel = MethodChannel('dev.omniflow/router');
@@ -46,7 +46,6 @@ void main() {
       }
       if (call.method == 'getSearchUiPreferences') return {'schemaVersion':1,'theme':'auto','defaultRuleId':null,'scopes':{'apps':true,'contacts':true,'calendar':true},'sourceIcons':<String,String>{}};
       if (call.method == 'getRouterAutoKeyboard') return true;
-      if (call.method == 'getWorkspaceDestination') return 'settings';
       return null;
     });
   });
@@ -130,7 +129,6 @@ void main() {
     expect(roots.length, 1);
     expect(roots.single.searchOnly, isTrue);
     expect(find.byType(InfoCardsPage, skipOffstage: false), findsNothing);
-    expect(find.byType(RetiredMailPage, skipOffstage: false), findsNothing);
     expect(acknowledged, ['widget:1']);
     expect(pending, isNull);
   });
@@ -165,14 +163,16 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('retired mail request remains a notice without hidden configuration', (tester) async {
+  testWidgets('removed mail request has no UI or stale mailbox data', (tester) async {
     offer('mail');
     final bridge = WorkspaceBridge(channel);
     final initial = await bridge.bootstrap();
+    expect(initial, WorkspaceDestination.unsupported);
     await tester.pumpWidget(OmniFlowApp(initialDestination: initial, workspaceBridge: bridge));
     await tester.pumpAndSettle();
-    expect(find.byType(RetiredMailPage), findsOneWidget);
+    expect(find.text('入口不可用'), findsOneWidget);
     expect(find.byType(RouterSettingsPage, skipOffstage: false), findsNothing);
+    expect(find.byType(InfoCardsPage, skipOffstage: false), findsNothing);
     expect(pending, isNull);
   });
 
