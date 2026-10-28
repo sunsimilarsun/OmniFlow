@@ -1,5 +1,8 @@
 # OmniFlow
 
+
+> **模块化重构 R0（2026-10-28，独立 Draft）**：引入原生模块目录、持久开关及 Flutter「模块中心」，第一批只有 Browser 完整接入禁用守卫；AI/RSS/Notes/Todo/Media/Home/Actions 暂不允许假停用。尚无动态下载安装、全量 Android/Flutter 编译或 APK。参见 [R0 交付与验证](docs/MODULE_REFACTOR_R0_20261028.md)。
+
 **数据存储范围已调整（2026-10-28）**：用户明确放弃全部旧版笔记及其他旧业务记录，后续仅为**全新创建的数据**实现文件优先存储、搜索和备份恢复。取消旧 Room/SQLite 业务数据迁移、旧 ID/关系兼容和 D2 旧 NOTE 试点。现有 B10 APK 仍按当前源码使用旧仓库，代码未因本声明自动完成切换；详见[全新数据决议](docs/batch_b/FRESH_DATA_DECISION_20261028.md)。
 
 Android 本地优先的信息与交互助手：原生快速搜索连接指定App、浏览器与媒体；按需工作区提供内容、笔记、待办、信息卡、AI和动作审阅；可选Home展示应用、Widget及轻量摘要。
