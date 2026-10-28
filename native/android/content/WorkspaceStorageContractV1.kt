@@ -69,6 +69,7 @@ internal object WorkspaceStorageContractV1 {
         "ARCHIVE_ANCHOR_PENDING" to ErrorGroup.INTERRUPTED,
         "ARCHIVE_PENDING_RECOVERY" to ErrorGroup.INTERRUPTED,
         "PENDING_RECOVERY" to ErrorGroup.INTERRUPTED,
+        "RECOVERY_PENDING" to ErrorGroup.INTERRUPTED,
         "HEAD_PENDING_CONFLICT" to ErrorGroup.INTERRUPTED,
         "EVIDENCE_PENDING_CONFLICT" to ErrorGroup.INTERRUPTED,
         "RESTORE_PENDING_CONFLICT" to ErrorGroup.INTERRUPTED,
