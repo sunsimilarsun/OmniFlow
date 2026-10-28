@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "workspaceInspectRecovery", "workspacePreserveOrphan", "workspaceRetryOrphanStage", "workspaceRepairArchiveAnchor", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "workspaceInspectRecovery", "workspacePreserveOrphan", "workspaceRetryOrphanStage", "workspaceRepairArchiveAnchor", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "inspectNoteOrphan", "preserveNoteOrphan", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
             return
         }
@@ -127,6 +127,19 @@ internal class DocumentsWorkspaceBridge(
                         "scanNoteMigrationCandidates" -> workspace.scanNoteMigrationCandidates(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
                         )
+                        "inspectNoteOrphan" -> workspace.inspectNoteOrphan(
+                            args["itemId"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["candidateName"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"))
+                        "preserveNoteOrphan" -> workspace.preserveNoteOrphan(
+                            args["itemId"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["candidateName"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["confirmed"] == true)
                         "previewPortableNote" -> workspace.previewPortableNote(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
                         )
