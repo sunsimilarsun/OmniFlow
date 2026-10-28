@@ -636,7 +636,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 val proof = parts.singleOrNull { it.name == proofName }
                 if (data != null || proof != null) {
                     kindLabel = kind.name.lowercase(Locale.ROOT)
-                    state = if (data == null || proof == null) "incomplete" else {
+                    state = if (data == null || proof == null) "incomplete"
+                        else if (parts.size != 2) "conflict" else {
                         val raw = read(scope.tree, data.id)
                         val encoded = ExternalSnapshotHistoryPolicy.proof(
                             ExternalSnapshotHistoryPolicy.Evidence(kind, itemId,
