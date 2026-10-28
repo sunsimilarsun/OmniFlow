@@ -187,17 +187,9 @@ internal object NativeLocalSearch {
                 componentName = app.componentName, matchType = match, rank = rank))
         }
 
-        // Read from B05's one Room/FTS4 index, never a copied content store.
-        val saved = NativeContentSuggestions.search(
-            context, term, scopes.content, scopes.memos, cancellation, ::reading)
-        for (hit in saved.hits) {
-            cancellation?.throwIfCanceled()
-            result.add(Item(hit.kind, hit.title,
-                (if (hit.kind == "memo") "备忘录" else "内容库") +
-                    " · " + hit.matchType +
-                    (if (hit.subtitle.isBlank()) "" else " · " + hit.subtitle),
-                contentId = hit.itemId, matchType = hit.matchType, rank = hit.rank))
-        }
+        // F0 new-data boundary: never open old B05 Room/FTS when Router searches.
+        // File Notes are searched on demand in Notes/Fresh, NOT on Router first frame.
+        val savedIndexStatus = "disabled"
 
         val todo = if (scopes.todos) NativeTodoSuggestions.search(
             context, term, cancellation, ::reading, queryReading)
@@ -266,7 +258,7 @@ internal object NativeLocalSearch {
         return Result(result, contactsGranted, calendarGranted,
             appsDiscovered = apps.size, appsEnabled = scopes.apps,
             appDiscoveryStatus = appsSnapshot.status,
-            contentIndexStatus = saved.indexStatus,
+            contentIndexStatus = savedIndexStatus,
             todoStatus = todo.status)
     }
 
@@ -297,17 +289,8 @@ internal object NativeLocalSearch {
                 })
                 return
             }
-            "content", "memo" -> {
-                val itemId = item.contentId?.let(ContentContract::uuid)
-                    ?: throw IllegalArgumentException("内容引用不存在")
-                activity.startActivity(Intent(activity, MainActivity::class.java).apply {
-                    putExtra(MainActivity.EXTRA_DESTINATION,
-                        WorkspaceDestination.CONTENT_DETAIL.wireValue)
-                    putExtra(MainActivity.EXTRA_CONTENT_ITEM_ID, itemId)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                })
-                return
-            }
+            "content", "memo" -> throw IllegalArgumentException(
+                "旧内容库入口已退出；请从文件笔记列表选择新笔记")
             "contact" -> {
                 require(granted(activity, Manifest.permission.READ_CONTACTS)) {
                     "尚未获得联系人访问权限"
