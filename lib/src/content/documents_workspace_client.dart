@@ -197,10 +197,41 @@ class DocumentsWorkspaceClient {
     'choices': choices, 'confirmed': confirmed,
   });
 
-  /// Read-only, bounded inventory of previously saved raw external snapshots.
-  /// A verified snapshot is not proof of current live stable-file equality.
-  Future<Map<String, Object?>> inspectExternalNoteSnapshots(String itemId) =>
-      call('inspectExternalNoteSnapshots', {'itemId': itemId});
+  /// Bounded, read-only history page. Cursor is tied to the complete
+  /// discovered filename inventory and invalidates on changes.
+  Future<Map<String, Object?>> inspectExternalNoteSnapshots(String itemId, {
+    String? cursor, int limit = 16,
+  }) => call('inspectExternalNoteSnapshots', {
+    'itemId': itemId, 'limit': limit,
+    if (cursor != null) 'cursor': cursor,
+  });
+
+  /// Assess a corrupt hash-named snapshot, its immutable isolated evidence,
+  /// and whether the mapped stable .md still contains reconstructible bytes.
+  Future<Map<String, Object?>> inspectExternalSnapshotRecovery(
+      String itemId, String snapshotName) =>
+      call('inspectExternalSnapshotRecovery', {
+        'itemId': itemId, 'snapshotName': snapshotName,
+      });
+
+  /// User-confirmed, create-only corrupt-byte quarantine, not file repair.
+  Future<Map<String, Object?>> preserveDamagedExternalSnapshot(
+      String itemId, String snapshotName, {
+        required String expectedObservedSha256, required bool confirmed,
+      }) => call('preserveDamagedExternalSnapshot', {
+        'itemId': itemId, 'snapshotName': snapshotName,
+        'expectedObservedSha256': expectedObservedSha256, 'confirmed': confirmed,
+      });
+
+  /// Only when source bytes match the expected hash and damaged evidence is
+  /// quarantined; creates an isolated copy without touching the corrupt file.
+  Future<Map<String, Object?>> reconstructExternalSnapshotCopy(
+      String itemId, String snapshotName, {
+        required String expectedObservedSha256, required bool confirmed,
+      }) => call('reconstructExternalSnapshotCopy', {
+        'itemId': itemId, 'snapshotName': snapshotName,
+        'expectedObservedSha256': expectedObservedSha256, 'confirmed': confirmed,
+      });
 
   /// Native reconstructs merged content from verified sources and line choices.
   /// No stable file or existing Room NOTE is modified by this call.
