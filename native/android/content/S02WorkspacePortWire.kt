@@ -36,6 +36,14 @@ internal data class S02WorkspaceObservedFile(
     val providerCasGuaranteed: Boolean = false
 )
 
+/** A commit marker observed by S00 is STILL a staged artifact, never G3. */
+internal data class S02WorkspaceHeadMarker(
+    val headSha256: String,
+    val generation: Long,
+    val checkedAt: Long,
+    val authorityActivated: Boolean = false
+)
+
 internal object S02WorkspacePortWire {
     const val CHANNEL = "dev.omniflow/documents.v1"
     const val PROTOCOL_VERSION = 1
@@ -118,6 +126,33 @@ internal object S02WorkspacePortWire {
     fun reconcileCall(request: S02StorageStageRequest): S02WorkspacePortCall =
         S02WorkspacePortCall(CHANNEL, "workspaceReconcile", target(request))
 
+    /**
+     * S00 observed-head publication is explicit/confirmed; it does not freeze
+     * B05 or grant G3 authority. The caller must recapture and recheck the
+     * entire B05 source BEFORE creating this request.
+     */
+    fun observedCommitCall(
+        request: S02StorageStageRequest,
+        recheck: S02SourceRecheck,
+        expectedParentSha256: String?,
+        userConfirmed: Boolean
+    ): S02WorkspacePortCall {
+        if (!userConfirmed) reject("S02_S00_CONFIRMATION_REQUIRED")
+        if (!recheck.sourceMatchedAtCapture || recheck.authorityActivated ||
+            recheck.sourceId != request.nativeId ||
+            recheck.sourceRevision != request.sourceRevision ||
+            recheck.sourceHash != request.sourceHash ||
+            recheck.snapshotWatermark != request.sourceSnapshotWatermark)
+            reject("S02_SOURCE_CHANGED")
+        if (expectedParentSha256 != null && !SHA.matches(expectedParentSha256))
+            reject("S02_S00_INVALID_PARENT")
+        return S02WorkspacePortCall(CHANNEL, "workspaceCommitObservedHead",
+            target(request) + mapOf(
+                "contentSha256" to request.expectedFileSha256,
+                "expectedParentSha256" to expectedParentSha256,
+                "confirmed" to true))
+    }
+
     private fun mapString(source: Map<String, Any?>, name: String): String =
         source[name] as? String ?: reject("S02_S00_RECEIPT_INVALID")
 
@@ -186,6 +221,24 @@ internal object S02WorkspacePortWire {
             reject("S02_S00_STAGE_NOT_OBSERVED")
         return S02WorkspaceStageObservation(
             request.expectedFileSha256, pendingRecovery = true, checkedAt = checkedAt)
+    }
+
+    /** The observed-head marker itself has NO user-content readback bytes.
+     * A subsequent workspaceReadVerified + source recapture remains mandatory.
+     */
+    fun inspectCommitReceipt(
+        request: S02StorageStageRequest,
+        receipt: Map<String, Any?>
+    ): S02WorkspaceHeadMarker {
+        val checkedAt = coreReceipt(request, receipt)
+        if (mapString(receipt, "state") != "observed_head" ||
+            mapString(receipt, "destinationHash") != request.expectedFileSha256)
+            reject("S02_S00_COMMIT_NOT_OBSERVED")
+        val hash = mapString(receipt, "headSha256")
+        val generation = mapNumber(receipt, "generation")
+        if (!SHA.matches(hash) || generation < 1L)
+            reject("S02_S00_COMMIT_NOT_OBSERVED")
+        return S02WorkspaceHeadMarker(hash, generation, checkedAt)
     }
 
     /**
