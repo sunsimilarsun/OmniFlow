@@ -934,8 +934,9 @@ class BrowserActivity : Activity() {
                 val chosen = found[index]
                 AlertDialog.Builder(this)
                     .setTitle(chosen.kind + " · " + (Uri.parse(chosen.url).host ?: "媒体"))
-                    .setItems(arrayOf("独立播放", "保存并播放",
-                        "复制资源链接", "查找旧签名的已存版本", "查看已保存媒体")) { _, which ->
+                    .setItems(arrayOf("OmniFlow 内部播放", "保存并播放",
+                        "复制资源链接", "查找旧签名的已存版本", "查看已保存媒体",
+                        "使用第三方播放器（MX Player / VLC 等）")) { _, which ->
                         when (which) {
                             0 -> openMediaPlayer(chosen, tab.title)
                             1 -> confirmMediaSave(chosen, tab.title)
@@ -946,6 +947,7 @@ class BrowserActivity : Activity() {
                             }
                             3 -> showLikelySavedMatches(chosen)
                             4 -> startActivity(Intent(this, MediaDownloadsActivity::class.java))
+                            5 -> confirmExternalMediaPlayer(chosen)
                         }
                     }
                     .setNegativeButton("取消", null)
@@ -954,6 +956,33 @@ class BrowserActivity : Activity() {
             .setNeutralButton("深度识别") { _, _ -> confirmDeepProbe(tab) }
             .setNegativeButton("关闭", null)
             .show()
+    }
+
+    /** Browser discovers URLs; Core owns the optional third-party handoff. */
+    private fun confirmExternalMediaPlayer(candidate: MediaSniffer.Candidate) {
+        val request = ExternalMediaRoutePolicy.prepare(candidate.url, candidate.kind)
+        if (request == null) {
+            showMessage("此资源不是可交给第三方播放器的 HTTP/HTTPS 链接")
+            return
+        }
+        val note = if (request.hasQuery)
+            "该媒体链接含有查询参数，可能包含临时签名或访问令牌。"
+        else "媒体链接可能包含可访问该资源的地址信息。"
+        AlertDialog.Builder(this)
+            .setTitle("使用第三方播放器？")
+            .setMessage("将当前媒体链接交给用户选择的其他应用（域名：" +
+                request.host.take(120) + "）。" + note +
+                "不会发送 Cookie、Authorization、Referer 或 User-Agent；" +
+                "需要网页登录凭据的资源可能播放失败。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("选择播放器") { _, _ ->
+                when (ExternalMediaLauncher.launch(this, request.url, candidate.kind)) {
+                    ExternalMediaLauncher.Result.STARTED_CHOOSER -> Unit
+                    ExternalMediaLauncher.Result.NO_HANDLER -> showMessage("未找到可处理此资源的播放器")
+                    ExternalMediaLauncher.Result.INVALID_URL -> showMessage("媒体链接已失效或不支持")
+                    ExternalMediaLauncher.Result.BLOCKED -> showMessage("Android 拒绝打开第三方播放器")
+                }
+            }.show()
     }
 
     /** User consent required before every bounded set of external HEAD/Range GET calls. */
