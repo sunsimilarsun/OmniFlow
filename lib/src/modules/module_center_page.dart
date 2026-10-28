@@ -1,0 +1,165 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+/// The Android host is the single authority for native module flags.
+/// No Dart preference shadow and no dynamic code downloading.
+class ModuleState {
+  const ModuleState({
+    required this.id,
+    required this.title,
+    required this.summary,
+    required this.enabled,
+    required this.installed,
+    required this.canDisable,
+    required this.delivery,
+  });
+
+  final String id;
+  final String title;
+  final String summary;
+  final bool enabled;
+  final bool installed;
+  final bool canDisable;
+  final String delivery;
+
+  factory ModuleState.fromWire(Map<dynamic, dynamic> value) {
+    final id = value['id'];
+    final title = value['title'];
+    final summary = value['summary'];
+    if (id is! String || id.isEmpty || title is! String ||
+        summary is! String || value['enabled'] is! bool ||
+        value['installed'] is! bool || value['canDisable'] is! bool ||
+        value['delivery'] != 'built_in') {
+      throw const FormatException('Invalid module descriptor from Android');
+    }
+    return ModuleState(
+      id: id,
+      title: title,
+      summary: summary,
+      enabled: value['enabled'] as bool,
+      installed: value['installed'] as bool,
+      canDisable: value['canDisable'] as bool,
+      delivery: value['delivery'] as String,
+    );
+  }
+}
+
+class ModuleControl {
+  const ModuleControl();
+  static const _channel = MethodChannel('dev.omniflow/router');
+
+  Future<List<ModuleState>> load() async {
+    final result = await _channel.invokeMethod<List<dynamic>>('getModuleStates');
+    if (result == null) throw const FormatException('Module state unavailable');
+    return result.map((item) => ModuleState.fromWire(item as Map)).toList();
+  }
+
+  Future<List<ModuleState>> setEnabled(String id, bool enabled) async {
+    final result = await _channel.invokeMethod<List<dynamic>>(
+      'setModuleEnabled', {'id': id, 'enabled': enabled},
+    );
+    if (result == null) throw const FormatException('Module update unconfirmed');
+    return result.map((item) => ModuleState.fromWire(item as Map)).toList();
+  }
+}
+
+/// This is a settings UI, not an APK installer. Only fully gated modules
+/// expose a switch; all others remain active until their lifecycle is audited.
+class ModuleCenterPage extends StatefulWidget {
+  const ModuleCenterPage({super.key, this.control = const ModuleControl()});
+  final ModuleControl control;
+
+  @override
+  State<ModuleCenterPage> createState() => _ModuleCenterPageState();
+}
+
+class _ModuleCenterPageState extends State<ModuleCenterPage> {
+  List<ModuleState>? _modules;
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    try {
+      final modules = await widget.control.load();
+      if (!mounted) return;
+      setState(() {
+        _modules = modules;
+        _error = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.toString());
+    }
+  }
+
+  Future<void> _toggle(ModuleState module, bool enabled) async {
+    if (_saving || !module.canDisable || !module.installed) return;
+    setState(() => _saving = true);
+    try {
+      final modules = await widget.control.setEnabled(module.id, enabled);
+      if (!mounted) return;
+      setState(() {
+        _modules = modules;
+        _error = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('模块状态未更改：$error'),
+      ));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('模块中心')),
+    body: ListView(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      children: [
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+          child: Text('Core 搜索与路由始终可用。关闭模块不删除笔记、规则、下载或其他文件。'
+              '当前功能均包含在 APK 中，尚不支持独立下载安装。'),
+        ),
+        if (_error != null) ListTile(
+          title: const Text('模块状态读取失败'),
+          subtitle: Text(_error!),
+          trailing: TextButton(onPressed: _reload, child: const Text('重试')),
+        ),
+        if (_modules == null && _error == null)
+          const Center(child: Padding(
+            padding: EdgeInsets.all(24), child: CircularProgressIndicator(),
+          )),
+        for (final module in _modules ?? const <ModuleState>[])
+          ListTile(
+            key: ValueKey('module-${module.id}'),
+            title: Text(module.title),
+            subtitle: Text('${module.summary}\n'
+                '${module.canDisable ? "可独立停用 · 内置模块" : "暂未开放单独停用"}'),
+            isThreeLine: true,
+            trailing: module.canDisable && module.installed
+                ? Switch.adaptive(
+                    key: ValueKey('toggle-${module.id}'),
+                    value: module.enabled,
+                    onChanged: _saving ? null : (value) => _toggle(module, value),
+                  )
+                : const Icon(Icons.lock_outline, size: 18),
+          ),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          child: Text('浏览器关闭后，新的内置浏览器入口会明确报错；已打开的浏览器'
+              '在重新进入前台时退出。RSS 基础阅读与指定第三方 App 路由不受影响。'
+              '其他模块逐个完成入口和后台任务审计后，再开放开关。'),
+        ),
+      ],
+    ),
+  );
+}
