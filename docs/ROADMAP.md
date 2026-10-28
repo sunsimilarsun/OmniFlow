@@ -1,3 +1,5 @@
+> **R5 Core 按需桥接与独立 Flutter 构建配置（2026-10-29）**：MainActivity 不再直接实例化 Notes、Todo、Actions、AI 或控制 Media3 会话；用户首次调用时由 allowlisted WorkspaceFeatureHost 装配模块桥，已有全功能版 MethodChannel 名称保持不变。新增 Core-only main_core.dart、full_workspace_pages.dart 和可验证的 full/core build profile，隔离打包遇未解依赖必须拒绝。Kotlin Stub 30/30、Python 模块/构建测试 25/25 定向通过。Router 对 AI/Notes、Main 对 Home/Todo 等尚未消除；本分支不是已生成独立 Core APK。见 [R5 交接](MODULE_REFACTOR_R5_CORE_20261029.md)。
+
 > **R4 全模块源码归属与首批真实解耦（2026-10-29，独立候选）**：现有 8 个功能模块及 Core 的 250 份 Kotlin/Dart 生产源已逐一标记归属，Bootstrap 在构建前检查遗漏；Core 访问 Browser/Media/Home 的 Activity 使用稳定组件契约，Browser 提供第三方播放器选择。Core 仍有 Todo/AI/Notes/Actions/Media 直接引用，Browser 仍引用 Media/Notes；当前还不是独立 Split APK，可编译的 Core-only / Core+Browser 需按 [R4 交接](MODULE_BOUNDARIES_R4_20261029.md) 下一步处理。
 
 > **新增 Browser Split 安装 P0 候选（2026-10-29）**：开始统一本地 APK 与官方网络来源的签名/版本/哈希预检，提供 Android SDK 签名工件发行工具。当前 Browser 仍内置于 base、不能下载安装；真正拆包与 PackageInstaller 流程为下一阶段，详见 [P0 交接](BROWSER_SPLIT_INSTALL_P0_20261029.md)。
