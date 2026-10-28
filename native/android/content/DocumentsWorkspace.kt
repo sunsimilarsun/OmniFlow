@@ -1623,7 +1623,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * returns bytes; the stable file is never replaced, rolled back or edited.
      * Consumers must ask the user before applying old content externally.
      */
-    @Synchronized fun workspaceReadHistoricalVersion(
+    @Synchronized override fun workspaceReadHistoricalVersion(
         target: WorkspaceFileLedger.Target, epoch: Int,
         localGeneration: Int
     ): Map<String, Any?> {
