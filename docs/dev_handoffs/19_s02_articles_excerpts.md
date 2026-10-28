@@ -136,3 +136,51 @@ S02 领域拒绝码（待 B10/S00 映射真实 Provider/桥接错误）：
 - 附件候选路径在单文档及跨文档审计时均做 ASCII 路径大小写折叠冲突检查；不同文件仅大小写不同也不允许静默覆盖/合并，因为 Provider 可能不区分大小写。
 - S02CompleteRecordCodecTest 增补 sourceSchemaVersion=4 和大小写附件路径冲突断言。11 个新测试方法不变，只增加边界断言。
 - S02 完整来源范围并不包括所有旧数据库 NOTE。无 B10 source_link 的已删除 NOTE 不能安全分类；S01 旧 NOTE 快照与 B10 需要提供有证据的 source ownership 才能判断。
+
+
+---
+
+## 8. B1 第三轮：只读 B05 事务快照实现（2026-10-28）
+
+### 基线与文件归属
+
+- 执行时 main 仍为 ad958d2057d249be4ba738ac8f72ac4609b65bfb；S02 原 Draft PR #97 在 feature/batch-b-s02-articles-excerpts-20261027 接续，不覆盖 main 或其他对话分支。
+- 当轮 S00 PR #92 HEAD 256a61feb27a12c46034a3d8dad30d9c5b767574；S01 PR #93 HEAD c5dafc719799d3a18d1adf5a091cf5a84fac5658。已核对 S01 的 S01LegacyNoteRoomSnapshot.kt：它只捕获 NOTE，与 S02 WEB/RSS/AI_SUMMARY 和带 b10_excerpt 来源的 NOTE 不重复；复用其 B05 单事务、上限和图谱审计原则，不复制 SQLite/Room 实体或 writer。
+- Storage Contract v0 PRE-FREEZE，S00 泛型 Provider API、stable externally editable Markdown head/跨进程 CAS 尚未冻结。只改 native/android/content/S02*、native/android/test/S02* 与本 handoff。没有修改 S01/B05/S00 的任何受保护文件和 scripts/sync_content_sources.py。
+
+### 新增的有效生产代码
+
+**native/android/content/S02LegacyRoomSnapshot.kt**
+
+- 公共入口：S02LegacyRoomSnapshot(ContentDatabase).capture(capturedAt, pageSize)；**显式调用才开始**，不在 Application/Router/Home 首帧初始化。
+- 通过现有 ContentDatabase.runInTransaction(Callable) 和 B05 原 SQLite 查询，在同一 Room v3 事务内，按原 item_id 读取所有 WEB、RSS、AI_SUMMARY，及带 owner=b10_excerpt source_link 的 NOTE；包含已归档和已墓碑的原 WEB/RSS/AI_SUMMARY 行。没有新增 ARTICLE kind。
+- 同事务读取 content_tag + tag 原 tagId/display/normalized/position，source_link 原 owner/key/revision/时间/originalUrl，双方关联方向 content_relation，原 item UUID/revision/bodyHash/正文覆盖/创建更新/已读收藏待整理等。
+- 同事务回查被 B10 锚点引用的原文（即使原文不属于 S02 域），区分 VALID/STALE/ORPHAN；被删除的原文只保留原 B05 现存墓碑事实，不重建 B05 已清理的关系。
+- 输出 S02CompleteRecordCodec 的 v2 记录、S02CompleteSnapshotPage 分页与 S02SnapshotEvidence，以及 S02CompleteSnapshotAudit 检查后的 S02AuditReport。sourceWatermark 是所有本次事务内记录 full-source fingerprint 和被引用源状态的**稳定摘要**；不是持久 SQLite 事务锁，也不是 S00 readback receipt。B2 staging 前必须重新捕获/比对完整来源并冻结旧 writer。
+- 限额：最多 2000 条选中源、64MiB 聚合正文、64k tag 行、20k source 行、40k incident relations、2000 锚点回查；上限即失败，不静默截断。仅支持真实 Room schema 3、ContentContract 原六个 kind；未知 kind/损坏 bodyHash/非法 source fields 拒绝整次捕获，不因跳过问题行而宣称 complete。
+- **不可恢复的历史**：B05 delete() 对 NOTE 会清理 b10_excerpt source_link 与关系，已删 NOTE 无法可靠分辨是否曾是摘录。当前对存在未可识别已删 NOTE 的快照追加 DELETED_NOTE_SUBTYPE_UNRECOVERABLE，报告 partial，并保持旧库不动。该策略保守，B10 有证据的历史备份/事件日志可能将来缩小不确定集合；绝不能凭标题/正文猜测。
+- 外部 NOTE/FILE_REF/MEDIA_REF 端点不复制正文为 S02 记录，只保存原关联 UUID，保证需要 S01/B10/其他模块参与最终关系闭包；无法证明端点存在/未删除时报告 partial。
+- S02LegacyRoomSnapshot.Capture.readyForS00Integration 仅指内存域审计无 partial，**不是** SAF 通过、数据迁移完成或 file_primary。
+
+**native/android/content/S02CompleteRecordCodec.kt**
+
+- 修复 pre-freeze v2 的完整来源 SHA-256 定义：从依赖 org.json 对象字段顺序，改为仿照 S01 的显式 null 标记、8 字节大端长度和 UTF-8 字段序列；包含原 UUID、revision、kind、标题、正文及状态、URL、来源、原 tagId/order、双向关系、附件元数据与 UTF-16 摘录锚点。无序集合先按稳定业务身份排序，标签按原 position 保留。
+- 这是 **B1 预冻结** v2 fingerprint 算法调整，旧 S02 v1 依然可读；此前 S02 v2 尚无实际 SAF 主存储记录，但预冻结 v2 样本可能因 hash 算法更新无法被本轮 decodeComplete 验证，需要用原 B05 事务源重新 seal，不能静默篡改指纹。若将来需要正式支持以前生成的 v2 预览文件，必须显式指定兼容迁移或单独版本，不得将错误哈希当成功。
+
+### 新增/增强的测试源码
+
+- **native/android/test/S02LegacyRoomSnapshotTest.kt：9 个未执行的 Robolectric/JUnit 方法。**真实 B05 Room v3 文件数据库测试方案：WEB/RSS/AI 摘要/B10 摘录与双向关系、tagId 保真、分页及不改旧数据、同 revision 入向关系变化水位、来源原文变更 stale、原文删除后 orphan、已删摘录失去身份必须 partial、敏感 URL 拒绝、空库/错误分页、坏 bodyHash/未知 kind、source_link revision 改变时水位变化。
+- **native/android/test/S02CompleteRecordCodecTest.kt：补 1 个 @Test**，验证 JSON envelope 字段顺序变化不改变 v2 业务来源指纹，来源修订、已读状态变化确实改变指纹。
+- 本轮后 S02 测试源码合计 8（原 v1）+12（完整 v2）+9（Room 快照）=**29 个 @Test 方法；均 NOT RUN**。
+- 本轮实际执行的**隔离 Python SQLite 只读 SQL 夹具 smoke**：在临时 :memory: schema 中检查 S02 筛选语句、item/tag/source/two-way-edge 五组查询，5/5 查询及结果断言完成，输出 S02_ISOLATED_SQLITE_QUERY_SMOKE_PASS。仅核对 SQL 构造与样例行，不等于 Android Room、Robolectric 或旧用户数据库验证。
+- Kotlin/Android 源码回读和静态括号/作用域/所有权检查需与最终 PR HEAD 一起复核。**NOT RUN**：新 Kotlin/JUnit/Robolectric、Flutter analyze/test、Gradle/Room 生成 Host、真实 legacy 内容源数量审计、SAF Provider、APK、真机、权限撤销/重授/崩溃恢复；按用户要求待 S00–S09 + B10 完成后统一执行。
+- B10 共享构建 owner 必须在 scripts/sync_content_sources.py 的 TEST_FILES 同时注册 S02OpenContentCodecTest.kt、S02CompleteRecordCodecTest.kt、S02LegacyRoomSnapshotTest.kt；本轮未抢改共享脚本。
+
+### S00 B2 所需调用形态与剩余风险
+
+1. B05 当前源快照入口已在 S02 独立文件准备，集成方显式创建 ContentDatabase 并执行 capture，得到 sourceSnapshotId/sourceWatermark/完整 v2 页面/audit。此接口不会自动执行；真实记录数未知。B10 应避免让 Router/Home 首帧触发。
+2. S02StorageHandoff.stageRequest 仅在 snapshot.schema=3、审计无 partial、候选 file SHA/sourceFingerprint/字节数吻合时出请求；S00 仍需授权 tree/workspaceID、不可变候选 staging、实际再次打开与 readVerified、跨 Provider/外部编辑冲突保护、commitHead/回执、拒绝不安全覆盖。
+3. 迁移安全门槛：重抓旧 Room 完整来源指纹；恢复/撤权/外部编辑双向图；确保所有关联源端点/S01 Notes/AI/RSS/Browser 迁移闭包；实体级 file-primary 后停止旧写入、重建 FTS 与 UI 投影；不删除旧 Room。S00 P0 未冻结时不做 G2/G3。
+4. 当前没有执行真实 Room 快照，没有生成实际业务数字，没有写 SAF 文件或启动 authority。G0 源事实 SOURCE_AUDITED，G1 新 codec 与按需读取 adapter SOURCE_ONLY，G2 BLOCKED，G3 BLOCKED，G4 NOT_RUN，G5 NOT_RUN。
+5. 目前还不能无损重建旧版本的删除前 source_link/tag/关系历史；文件保存 HTML DOM、PDF 原件高亮、媒体时间点包与具体附件字节仍不属于 S02 B1。隐私 URL 检测仅为保守策略，需用户主动确认真实导出范围。
+6. **下一轮第一步**：B10 接线 owner 串行登记三个 S02 JUnit 源文件；等 S00 稳定可编辑规范/Provider CAS 正式冻结后，将本轮只读 snapshot+complete audit 接到唯一 writer 的 immutable stage/readback，并验证源快照重抓与旧 writer 冻结条件；保留 Draft PR #97 直至集中验收。 
