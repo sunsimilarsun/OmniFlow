@@ -28,7 +28,7 @@ void main() {
         pageId: 'p', navigationGeneration: 1, url: 'javascript:alert(1)'),
         throwsFormatException);
     expect(() => ActionContextAdapter.fromBrowserSelection(
-        pageId: 'p', navigationGeneration: 1, selectedText: 'x' * 60001),
+        pageId: 'p', navigationGeneration: 1, selectedText: List<String>.filled(60001, 'x').join()),
         throwsFormatException);
   });
 }
