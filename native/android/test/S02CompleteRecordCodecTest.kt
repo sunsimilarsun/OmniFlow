@@ -59,6 +59,12 @@ class S02CompleteRecordCodecTest {
     private fun evidence(size: Int = 1) =
         S02SnapshotEvidence("same-room-tx", "stable-full-source-watermark", size, true)
 
+    private fun audited(value: S02CompleteRecord): S02AuditReport =
+        S02CompleteSnapshotAudit.inspect(evidence(), listOf(
+            S02CompleteSnapshotPage("same-room-tx",
+                "stable-full-source-watermark", 0, true, listOf(value))
+        ), knownExternalIds = setOf(foreign))
+
     @Test fun v2FullRoundTripRetainsTagIdsOriginalSourcesAndIncomingGraph() {
         val source = item()
         val value = complete()
@@ -201,7 +207,7 @@ class S02CompleteRecordCodecTest {
 
     @Test fun stageRequestAndIndependentByteReadbackMustMatchFullSource() {
         val original = complete()
-        val req = S02StorageHandoff.stageRequest(original, evidence())
+        val req = S02StorageHandoff.stageRequest(original, evidence(), audited(original))
         assertEquals("s02", req.module)
         assertEquals("Articles/" + id + ".json", req.destinationLogicalPath)
         assertEquals(2, req.fileFormatVersion)
@@ -214,12 +220,20 @@ class S02CompleteRecordCodecTest {
         }
         expect("S02_SNAPSHOT_NOT_PROVEN") {
             S02StorageHandoff.stageRequest(original,
-                evidence().copy(transactionallyFrozen = false))
+                evidence().copy(transactionallyFrozen = false), audited(original))
+        }
+        expect("S02_AUDIT_NOT_VERIFIED") {
+            S02StorageHandoff.stageRequest(original, evidence(),
+                audited(original).copy(partial = true, reasons = listOf("CONFLICT")))
+        }
+        expect("S02_AUDIT_NOT_VERIFIED") {
+            S02StorageHandoff.stageRequest(original, evidence(),
+                audited(original).copy(proposedFiles = emptyList()))
         }
     }
 
     @Test fun providerRevocationCollisionAndMalformedReadbackFailClosed() {
-        val req = S02StorageHandoff.stageRequest(complete(), evidence())
+        val req = S02StorageHandoff.stageRequest(complete(), evidence(), audited(complete()))
         val receipt = receipt(req)
         expect("S02_PERMISSION_LOST") {
             S02StorageHandoff.verifiedReadback(req,
