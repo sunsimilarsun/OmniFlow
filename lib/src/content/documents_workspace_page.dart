@@ -7,6 +7,7 @@ import 'workspace_recovery_page.dart';
 import 'primary_markdown_notes_page.dart';
 import 'portable_notes_catalog_page.dart';
 import 'workspace_group_page.dart';
+import 'external_note_review_page.dart';
 
 /// Explicit grant -> select existing B05 note -> SAF Markdown/TXT write.
 class DocumentsWorkspacePage extends StatefulWidget {
@@ -545,59 +546,21 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
   }
 
   Future<void> _reviewConflict(ContentEntry note) async {
-    late final Map<String, Object?> actual;
-    try { actual = await widget.documents.inspectNote(note.itemId); }
-    catch (error) { _notice(_message(error)); return; }
     if (!mounted) return;
-    final body = actual['text'] as String? ?? '';
-    final preview = body.length > 3200
-        ? body.substring(0, 3200) + '\n…（预览截断，导入仍使用全文）' : body;
-    final choice = await showDialog<String>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('外部文件已更改'),
-        content: SizedBox(
-          width: 460,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text('文件：' + (actual['name'] as String? ?? '') +
-                '\n与上次写入的哈希不一致，以下是外部正文预览：'),
-            const SizedBox(height: 12),
-            SizedBox(height: 190,
-              child: SingleChildScrollView(child: SelectableText(preview))),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, 'keep'),
-              child: const Text('两端不动')),
-          TextButton(onPressed: () => Navigator.pop(dialog, 'import'),
-              child: const Text('导入为新笔记')),
-          TextButton(onPressed: () => Navigator.pop(dialog, 'copy'),
-              child: const Text('另存数据库版')),
-        ],
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => ExternalNoteReviewPage(
+        itemId: note.itemId, title: note.title,
+        documents: widget.documents, client: widget.client,
       ),
-    );
-    if (choice == 'copy') await _copy(note);
-    if (choice == 'import') {
-      if (body.trim().isEmpty) {
-        _notice('外部文件为空，不能导入为有效笔记'); return;
-      }
-      try {
-        final title = note.title.length > 250
-            ? note.title.substring(0, 250) : note.title;
-        final saved = await widget.client.create(
-          content: {
-            'kind': 'note', 'title': title + '（外部导入）',
-            'body': body, 'bodyFormat': actual['format'] ?? note.bodyFormat,
-            'bodyState': 'user_authored', 'bodyCoverage': 'full',
-            'tags': note.tags,
-          },
-          idempotencyKey: ContentClient.newIdempotencyKey(),
-        );
-        _notice('已导入为新笔记：' + saved.itemId);
-      } catch (error) {
-        _notice('导入未完成：' + _message(error) + '；外部文件未更改');
-      }
-    }
+    ));
+  }
+
+  Future<void> _reviewExternalById(String id) async {
+    try {
+      final note = await widget.client.get(id);
+      if (note.kind != 'note') throw const FormatException('Not a note');
+      await _reviewConflict(note);
+    } catch (error) { _notice(_message(error)); }
   }
 
   /// On-demand non-destructive recovery for old Notes/ migration candidates.
@@ -784,6 +747,7 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                   if (action == 'recover') _recoverMigration(id);
                   if (action == 'orphan') _reviewOrphanCandidates(id);
                   if (action == 'export') _publish(id);
+                  if (action == 'external') _reviewExternalById(id);
                   if (action == 'group') Navigator.of(context).push<void>(MaterialPageRoute<void>(
                     builder: (_) => WorkspaceGroupPage(nativeId: id, title: note['title'] as String? ?? '未命名')));
                 },
@@ -808,6 +772,8 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                       child: Text('查看并保全孤儿候选')),
                   PopupMenuItem(value: 'export', enabled: ready,
                       child: const Text('另存 Markdown/TXT')),
+                  PopupMenuItem(value: 'external', enabled: ready,
+                      child: const Text('审阅外部 Markdown 编辑与冲突')),
                 ],
               ),
             ),

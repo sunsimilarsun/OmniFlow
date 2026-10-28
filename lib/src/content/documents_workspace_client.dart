@@ -154,4 +154,32 @@ class DocumentsWorkspaceClient {
   }) => call('publishCopy', {
     'itemId': itemId, 'format': format, 'body': body,
   });
+
+  /// Inspect existing mapped legacy export, without writing original files.
+  Future<Map<String, Object?>> inspectStableExportRecovery(String itemId) =>
+      call('inspectStableExportRecovery', {'itemId': itemId});
+
+  /// User-confirmed, byte-identical SAF snapshot of the external editor output.
+  Future<Map<String, Object?>> captureExternalNoteSnapshot(String itemId, {
+    required String expectedObservedSha256, required bool confirmed,
+  }) => call('captureExternalNoteSnapshot', {
+    'itemId': itemId, 'expectedObservedSha256': expectedObservedSha256,
+    'confirmed': confirmed,
+  });
+
+  Future<Map<String, Object?>> inspectExternalNoteImport(String itemId, {
+    required String snapshotName, required String expectedSnapshotSha256,
+  }) => call('inspectExternalNoteImport', {
+    'itemId': itemId, 'snapshotName': snapshotName,
+    'expectedSnapshotSha256': expectedSnapshotSha256,
+  });
+
+  Future<Map<String, Object?>> openReviewedExternalNoteImport(String itemId, {
+    required String snapshotName, required String expectedSnapshotSha256,
+    required String expectedReviewToken, required bool confirmed,
+  }) => call('openReviewedExternalNoteImport', {
+    'itemId': itemId, 'snapshotName': snapshotName,
+    'expectedSnapshotSha256': expectedSnapshotSha256,
+    'expectedReviewToken': expectedReviewToken, 'confirmed': confirmed,
+  });
 }
