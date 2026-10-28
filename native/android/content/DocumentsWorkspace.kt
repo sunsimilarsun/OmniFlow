@@ -1718,6 +1718,48 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                     stableHash == head.entry.contentSha256 && code == null))
     }
 
+    /** Explicit, stable-head-bound paging through archived immutable markers.
+     * Content remains on SAF and is never returned or automatically restored. */
+    @Synchronized fun workspaceHistoryPage(
+        target: WorkspaceFileLedger.Target,
+        afterGeneration: Long, limit: Int, expectedHeadSha256: String?
+    ): Map<String, Any?> {
+        try { target.validate() }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        if (afterGeneration < 0L || limit !in 1..32)
+            throw DocumentsFailure("ARCHIVE_INVALID_PAGE")
+        val (tree, root) = workspaceRoot(false)
+        val dir = workspaceLedgerFolder(tree, root, target, false)
+        val all = workspaceResolvedHeads(tree, dir, target)
+        val tip = all.lastOrNull()
+        if (expectedHeadSha256 != null && tip?.sha256 != expectedHeadSha256)
+            throw DocumentsFailure("ARCHIVE_STALE_PAGE")
+        val page = all.filter { it.entry.generation > afterGeneration }.take(limit)
+        val after = page.lastOrNull()?.entry?.generation ?: afterGeneration
+        return mapOf<String, Any?>(
+            "state" to "history_only", "authority" to "none",
+            "module" to target.module, "nativeId" to target.nativeId,
+            "headSha256" to tip?.sha256,
+            "totalGenerations" to all.size,
+            "archiveWindows" to workspaceArchiveWindows(tree, dir).size,
+            "items" to page.map { h ->
+                mapOf<String, Any?>(
+                    "generation" to h.entry.generation,
+                    "segment" to WorkspaceHistorySegments.index(h.entry.generation),
+                    "sourceRevision" to h.entry.sourceRevision,
+                    "fileFormatVersion" to h.entry.formatVersion,
+                    "sourceHash" to h.entry.sourceHash,
+                    "stageName" to h.entry.stageName,
+                    "contentSha256" to h.entry.contentSha256,
+                    "parentCommitSha256" to h.entry.parentCommitSha256,
+                    "commitSha256" to h.sha256
+                )
+            },
+            "hasMore" to all.any { it.entry.generation > after },
+            "nextGeneration" to if (all.any { it.entry.generation > after }) after else null
+        )
+    }
+
     private data class WorkspaceOrphan(
         val segment: Int, val file: Node,
         val parsed: WorkspaceRecoveryPolicy.Candidate?
@@ -1871,6 +1913,19 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                     throw DocumentsFailure("RECOVERY_CANDIDATE_CHANGED")
                 source = candidate.file
                 sourceType = candidate.reference
+            }
+            "committed_history" -> {
+                val archived = heads.singleOrNull {
+                    WorkspaceHistorySegments.index(it.entry.generation) == segment &&
+                        it.entry.stageName == filename &&
+                        it.entry.contentSha256 == expectedSha256
+                } ?: throw DocumentsFailure("RECOVERY_HISTORY_CHANGED")
+                val folder = workspaceWindow(tree, directory,
+                    archived.entry.generation, false)
+                    ?: throw DocumentsFailure("STAGE_MISSING")
+                source = child(tree, folder.id, archived.entry.stageName)
+                    ?: throw DocumentsFailure("STAGE_MISSING")
+                sourceType = "history:" + archived.entry.generation
             }
             "stable_conflict" -> {
                 val current = workspaceListSnapshot(target)
