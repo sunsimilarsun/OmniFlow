@@ -30,14 +30,14 @@ def production_paths(root: Path) -> set[str]:
               if IGNORED_ANDROID not in p.relative_to(root).as_posix()}
     dart = {p.relative_to(root).as_posix()
             for p in (root / "lib/src").rglob("*.dart")}
-    if (root / "lib/main.dart").is_file():
-        dart.add("lib/main.dart")
+    dart.update(p.relative_to(root).as_posix()
+                for p in (root / "lib").glob("*.dart"))
     return native | dart
 
 
 def _safe_source(path: str) -> bool:
     parts = PurePosixPath(path).parts
-    return (path == "lib/main.dart" or
+    return ((len(parts) == 2 and parts[0] == "lib" and path.endswith(".dart")) or
             (path.startswith("lib/src/") and path.endswith(".dart")) or
             (path.startswith("native/android/") and path.endswith(".kt") and
              IGNORED_ANDROID not in path)) and ".." not in parts and "\\" not in path
@@ -112,7 +112,8 @@ def load(root: Path) -> tuple[dict, dict[str, str]]:
     if not isinstance(files, dict):
         raise BoundaryError("Ownership sources must be an object")
     for name, module in files.items():
-        if not isinstance(name, str) or not _safe_source(name) or module not in known:
+        if (not isinstance(name, str) or not _safe_source(name) or
+            module not in (known | {"full_shell"})):
             raise BoundaryError("Invalid source owner: " + str(name))
         path = root / name
         if path.is_symlink() or not path.is_file():
@@ -176,11 +177,15 @@ def report(root: Path, catalog: dict, owners: dict[str, str],
            selected: set[str] | None = None) -> dict:
     counts = dict(sorted(Counter(owners.values()).items()))
     edges = dependencies(root, owners)
-    known = {"core"} | {m["id"] for m in catalog["modules"]}
+    known = {"core", "full_shell"} | {m["id"] for m in catalog["modules"]}
     if selected is not None:
-        if selected - known:
-            raise BoundaryError("Unknown build profile modules: " + repr(sorted(selected-known)))
-        selected = selected | {"core"}
+        if selected == {"full"}:
+            selected = known
+        else:
+            if selected - known:
+                raise BoundaryError("Unknown build profile modules: " +
+                                    repr(sorted(selected - known)))
+            selected = selected | {"core"}
     blocked = [item for item in edges
                if selected is not None and item["from"] in selected and item["to"] not in selected]
     return {
