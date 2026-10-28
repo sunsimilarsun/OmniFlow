@@ -114,7 +114,8 @@ internal object BrowserOpenDataStorageContract {
         val errors = mutableListOf<ErrorCode>()
         if (!snapshot.consistentCaptureConfirmed)
             errors.add(ErrorCode.SNAPSHOT_NOT_ATOMIC)
-        if (!snapshot.complete || snapshot.capturedCount != entities.size)
+        if (!snapshot.complete || snapshot.capturedCount != entities.size ||
+            entities.isEmpty())
             errors.add(ErrorCode.SOURCE_INCOMPLETE)
         if (snapshot.sourceRevision.isBlank() ||
             !sha.matches(snapshot.sourceSha256))
@@ -196,7 +197,7 @@ internal object BrowserOpenDataStorageContract {
             verified.add(receipt.destinationLogicalPath)
         }
         if (verified.size != expected.size) errors.add(ErrorCode.FILE_SET_INCOMPLETE)
-        val primary = errors.isEmpty() && receipts.all {
+        val primary = errors.isEmpty() && expected.isNotEmpty() && receipts.all {
             it.authorityState == Authority.FILE_PRIMARY && it.writerFrozen &&
                 it.readBackVerified && it.independentlyReopened
         }
