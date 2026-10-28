@@ -200,6 +200,17 @@ class MigrationReceipt {
     this.fileFormatVersion,
     this.checkedAt,
     this.lastErrorCode,
+    this.headSha256,
+    this.headGeneration,
+    this.sourceRevisionChecked,
+    this.authorityActivated,
+    this.providerCasGuaranteed,
+    this.pendingRecovery,
+    this.stableFilePresent,
+    this.stagedFileCount,
+    this.headMarkerCount,
+    this.observationTruncated,
+    this.fileObservationMatchesHead,
   });
 
   final String module;
@@ -222,6 +233,18 @@ class MigrationReceipt {
   final String? fileFormatVersion;
   final DateTime? checkedAt;
   final String? lastErrorCode;
+  /// S00 observed marker metadata: none of these are an Authority grant.
+  final String? headSha256;
+  final int? headGeneration;
+  final bool? sourceRevisionChecked;
+  final bool? authorityActivated;
+  final bool? providerCasGuaranteed;
+  final bool? pendingRecovery;
+  final bool? stableFilePresent;
+  final int? stagedFileCount;
+  final int? headMarkerCount;
+  final bool? observationTruncated;
+  final bool? fileObservationMatchesHead;
 
   bool get fileChangedExternally =>
       expectedFileHash != null &&
@@ -329,6 +352,11 @@ class ModuleStorageStatus {
     }
     if (stage == StorageMigrationStage.filePrimary &&
         (hasUnverifiedLinks ||
+            receipts.any((receipt) =>
+                receipt.authorityActivated != true ||
+                receipt.sourceRevisionChecked != true ||
+                receipt.pendingRecovery == true ||
+                receipt.observationTruncated == true) ||
             audit?.hasActivationEvidence != true ||
             fileAuthority != StorageAuthority.file ||
             filesOpenable != true)) {

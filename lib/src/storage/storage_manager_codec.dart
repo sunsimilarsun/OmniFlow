@@ -150,6 +150,10 @@ const _receiptFields = <String>{
   'relationsVerified', 'attachmentsVerified',
   'destinationLogicalPath', 'destinationHash', 'expectedFileHash',
   'observedFileHash', 'fileFormatVersion', 'checkedAt', 'lastErrorCode',
+  'headSha256', 'headGeneration', 'sourceRevisionChecked',
+  'authorityActivated', 'providerCasGuaranteed', 'pendingRecovery',
+  'stableFilePresent', 'stagedFileCount', 'headMarkerCount',
+  'observationTruncated', 'fileObservationMatchesHead',
 };
 Map<String, Object?> _receiptToWire(MigrationReceipt r) => {
   'module': r.module, 'nativeId': r.nativeId, 'stage': _wire(r.stage),
@@ -166,6 +170,16 @@ Map<String, Object?> _receiptToWire(MigrationReceipt r) => {
   'observedFileHash': r.observedFileHash,
   'fileFormatVersion': r.fileFormatVersion,
   'checkedAt': _dateToWire(r.checkedAt), 'lastErrorCode': r.lastErrorCode,
+  'headSha256': r.headSha256, 'headGeneration': r.headGeneration,
+  'sourceRevisionChecked': r.sourceRevisionChecked,
+  'authorityActivated': r.authorityActivated,
+  'providerCasGuaranteed': r.providerCasGuaranteed,
+  'pendingRecovery': r.pendingRecovery,
+  'stableFilePresent': r.stableFilePresent,
+  'stagedFileCount': r.stagedFileCount,
+  'headMarkerCount': r.headMarkerCount,
+  'observationTruncated': r.observationTruncated,
+  'fileObservationMatchesHead': r.fileObservationMatchesHead,
 };
 MigrationReceipt _receiptFromWire(Object? raw) {
   final m = _shape(raw, _receiptFields);
@@ -201,6 +215,17 @@ MigrationReceipt _receiptFromWire(Object? raw) {
     fileFormatVersion: _maybeText(m['fileFormatVersion'], max: 80),
     checkedAt: _dateFromWire(m['checkedAt']),
     lastErrorCode: _maybeText(m['lastErrorCode'], max: 120),
+    headSha256: _sha(m['headSha256']),
+    headGeneration: _count(m['headGeneration'], max: 256),
+    sourceRevisionChecked: _flag(m['sourceRevisionChecked']),
+    authorityActivated: _flag(m['authorityActivated']),
+    providerCasGuaranteed: _flag(m['providerCasGuaranteed']),
+    pendingRecovery: _flag(m['pendingRecovery']),
+    stableFilePresent: _flag(m['stableFilePresent']),
+    stagedFileCount: _count(m['stagedFileCount']),
+    headMarkerCount: _count(m['headMarkerCount']),
+    observationTruncated: _flag(m['observationTruncated']),
+    fileObservationMatchesHead: _flag(m['fileObservationMatchesHead']),
   );
 }
 
