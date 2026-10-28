@@ -13,6 +13,47 @@ class DocumentsWorkspaceClient {
     return Map<String, Object?>.from(raw);
   }
 
+  /// S00 observed-head v1, not a file-authority or Provider CAS contract.
+  Future<Map<String, Object?>> workspaceGrantStatus() =>
+      call('workspaceGrantStatus');
+
+  Future<Map<String, Object?>> workspaceListSnapshot(
+      Map<String, Object?> target) =>
+      call('workspaceListSnapshot', target);
+
+  Future<Map<String, Object?>> workspaceInspectRecovery(
+      Map<String, Object?> target, {required int epoch, int offset = 0}) =>
+      call('workspaceInspectRecovery', {
+        ...target, 'epoch': epoch, 'offset': offset,
+      });
+
+  Future<Map<String, Object?>> workspacePreserveRecoveryEvidence(
+      Map<String, Object?> target, {
+      required int epoch, required String sourceKind, String? sourceName,
+      required String expectedInventorySha256,
+      required String expectedSourceSha256}) =>
+      call('workspacePreserveRecoveryEvidence', {
+        ...target, 'epoch': epoch, 'sourceKind': sourceKind,
+        if (sourceName != null) 'sourceName': sourceName,
+        'expectedInventorySha256': expectedInventorySha256,
+        'expectedSourceSha256': expectedSourceSha256,
+        'confirmed': true,
+      });
+
+  Future<Map<String, Object?>> workspaceAcknowledgeResolvedPending(
+      Map<String, Object?> target, {required String expectedHeadSha256}) =>
+      call('workspaceAcknowledgeResolvedPending', {
+        ...target, 'expectedHeadSha256': expectedHeadSha256,
+        'confirmed': true,
+      });
+
+  Future<Map<String, Object?>> workspaceArchiveHistory(
+      Map<String, Object?> target, {required String expectedHeadSha256}) =>
+      call('workspaceArchiveHistory', {
+        ...target, 'expectedHeadSha256': expectedHeadSha256,
+        'confirmed': true,
+      });
+
   Future<Map<String, Object?>> status() => call('status');
   Future<void> chooseTree() async { await call('chooseTree'); }
 
