@@ -1475,6 +1475,166 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     private fun workspaceSeenKey(target: WorkspaceFileLedger.Target) =
         "workspace_seen:${target.module}:${target.idHash}"
 
+    /** Read-only active segment and archive anchors; no primary-file claim. */
+    @Synchronized fun workspaceArchiveInventory(
+        target: WorkspaceFileLedger.Target
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        target.validate()
+        val (tree, root) = workspaceRoot(false)
+        val base = workspaceLedgerFolder(tree, root, target, false)
+            ?: return@synchronized mapOf("state" to "no_history",
+                "authorityState" to "legacy_authority", "nextSegment" to 1L)
+        val cursor = archiveCursor(tree, root, target, false)
+        val active = cursor.active?.let { children(tree, it.id) } ?: emptyList()
+        return@synchronized mapOf(
+            "state" to if (prefs.contains(archiveKey(target))) "archive_pending"
+                else "history_available",
+            "authorityState" to "legacy_authority",
+            "sealedSegments" to (cursor.sealed?.seal?.segment ?: 0L),
+            "lastArchivedGeneration" to
+                ((cursor.sealed?.seal?.segment ?: 0L) * WorkspaceFileLedger.MAX_VERSIONS),
+            "nextSegment" to cursor.segment,
+            "unsealedHeadCount" to active.count { WorkspaceFileLedger.isPossibleMarker(it.name) },
+            "unsealedStageCount" to active.count { WorkspaceFileLedger.isStageFile(it.name) },
+            "lastSealedHeadSha256" to cursor.sealed?.lastHead?.sha256,
+            "lastSealSha256" to cursor.sealed?.sha256,
+            "archivePendingRecovery" to prefs.contains(archiveKey(target)),
+            "filesPreserved" to true, "providerCasGuaranteed" to false)
+    }
+
+    /**
+     * Explicit verified seal. All 256 marker and staged source files are
+     * checked before append; old files and the stable user file are retained.
+     */
+    @Synchronized fun workspaceSealHistorySegment(
+        target: WorkspaceFileLedger.Target, expectedHeadSha256: String,
+        confirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        try { target.validate() }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        if (!Regex("[0-9a-f]{64}").matches(expectedHeadSha256))
+            throw DocumentsFailure("INVALID_EXPECTED_HASH")
+        val (tree, root) = workspaceRoot(true)
+        val cursor = archiveCursor(tree, root, target, false)
+        val dir = cursor.active ?: throw DocumentsFailure("ARCHIVE_SEGMENT_MISSING")
+        if (prefs.contains(workspacePendingKey(target)) ||
+            prefs.contains(workspacePublishKey(target)) ||
+            prefs.all.keys.any { it.startsWith(
+                "workspace_orphan_pending:" + target.module + ":" + target.idHash + ":"
+            ) }) throw DocumentsFailure("PENDING_RECOVERY")
+        val all = children(tree, dir.id)
+        val markers = all.filter { WorkspaceFileLedger.isPossibleMarker(it.name) }
+        if (markers.size != WorkspaceHistoryArchive.SEGMENT_SIZE)
+            throw DocumentsFailure("ARCHIVE_SEGMENT_INCOMPLETE")
+        val records = try {
+            markers.map { item ->
+                val text = Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(read(tree, item.id, 4096))).toString()
+                WorkspaceFileLedger.FileRecord(item.name, text)
+            }
+        } catch (_: Exception) { throw DocumentsFailure("ARCHIVE_HEAD_CORRUPT") }
+        val head = try { WorkspaceFileLedger.resolve(target, records) }
+            catch (_: IllegalArgumentException) {
+                throw DocumentsFailure("ARCHIVE_HEAD_CONFLICT")
+            } ?: throw DocumentsFailure("ARCHIVE_SEGMENT_INCOMPLETE")
+        if (head.sha256 != expectedHeadSha256 ||
+            head.entry.sourceRevision != target.sourceRevision ||
+            head.entry.sourceHash != target.sourceHash ||
+            head.entry.formatVersion != target.formatVersion)
+            throw DocumentsFailure("ARCHIVE_SOURCE_OR_HEAD_CONFLICT")
+        val linked = records.map { WorkspaceFileLedger.decode(it).entry.stageName }.toSet()
+        if (linked.size != markers.size) throw DocumentsFailure("ARCHIVE_DUPLICATE_STAGE")
+        val stages = all.filter { WorkspaceFileLedger.isStageFile(it.name) }
+        val reviews = all.filter { it.name.startsWith("review-") }.map { item ->
+            try {
+                WorkspaceRecoveryPolicy.decode(WorkspaceRecoveryPolicy.ReviewFile(
+                    item.name, Charsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(read(tree, item.id, 4096))).toString()))
+            } catch (_: Exception) { throw DocumentsFailure("ARCHIVE_REVIEW_CONFLICT") }
+        }
+        for (file in stages) {
+            val bytes = read(tree, file.id, WorkspaceFileLedger.MAX_BYTES)
+            val actual = sha(bytes)
+            if (file.name in linked) {
+                val expected = Regex("data-r[1-9][0-9]*-([0-9a-f]{64})\\.blob")
+                    .matchEntire(file.name)?.groupValues?.get(1)
+                    ?: throw DocumentsFailure("ARCHIVE_BAD_STAGE")
+                if (expected != actual) throw DocumentsFailure("ARCHIVE_STAGE_CORRUPT")
+            } else {
+                val isReviewed = reviews.any {
+                    it.target.module == target.module &&
+                    it.target.nativeId == target.nativeId &&
+                    it.target.logicalPath == target.logicalPath &&
+                    it.stageName == file.name && it.observedHash == actual
+                }
+                val copy = child(tree, dir.id, "orphan-copy-" + actual + ".blob")
+                if (!isReviewed || copy == null ||
+                    sha(read(tree, copy.id, WorkspaceFileLedger.MAX_BYTES)) != actual)
+                    throw DocumentsFailure("ARCHIVE_UNREVIEWED_ORPHAN")
+            }
+        }
+        if (!linked.all { name -> stages.count { it.name == name } == 1 })
+            throw DocumentsFailure("ARCHIVE_MISSING_STAGE")
+        val stableParent = workspaceStableParent(tree, root, target, false)
+            ?: throw DocumentsFailure("STABLE_MISSING")
+        val stable = child(tree, stableParent.id,
+            target.logicalPath.substringAfterLast("/"))
+            ?: throw DocumentsFailure("STABLE_MISSING")
+        if (sha(read(tree, stable.id, WorkspaceFileLedger.MAX_BYTES)) !=
+            head.entry.contentSha256) throw DocumentsFailure("STABLE_CHANGED_CONFLICT")
+        val seal = try {
+            WorkspaceHistoryArchive.seal(target, cursor.segment, records, cursor.sealed)
+        } catch (_: IllegalArgumentException) {
+            throw DocumentsFailure("ARCHIVE_CHAIN_CONFLICT")
+        }
+        val text = WorkspaceHistoryArchive.encode(seal)
+        val name = WorkspaceHistoryArchive.name(seal)
+        val intent = listOf(cursor.segment.toString(), name,
+            WorkspaceHistoryArchive.sha256(seal)).joinToString("|")
+        val key = archiveKey(target)
+        val pending = prefs.getString(key, null)
+        if (pending != null && pending != intent)
+            throw DocumentsFailure("ARCHIVE_PENDING_CONFLICT")
+        if (pending == null && !prefs.edit().putString(key, intent).commit())
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        val batch = archiveBatch(tree, cursor.root, cursor.segment, true)
+            ?: throw DocumentsFailure("ARCHIVE_DIRECTORY_CONFLICT")
+        val old = child(tree, batch.id, name)
+        val mark = old ?: createFile(tree, batch, name)
+        if (old == null) {
+            if (read(tree, mark.id, 8192).isNotEmpty())
+                throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
+            resolver.openOutputStream(documentUri(tree, mark.id), "wt")?.use {
+                it.write(text.toByteArray(Charsets.UTF_8)); it.flush()
+            } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+        }
+        if (!read(tree, mark.id, 8192).contentEquals(text.toByteArray(Charsets.UTF_8)))
+            throw DocumentsFailure("ARCHIVE_SEAL_CONFLICT")
+        val latest = try {
+            WorkspaceHistoryArchive.resolve(target, archiveSeals(tree, cursor.root, target))
+        } catch (_: Exception) { throw DocumentsFailure("ARCHIVE_CHAIN_CONFLICT") }
+        if (latest == null || latest.sha256 != WorkspaceHistoryArchive.sha256(seal))
+            throw DocumentsFailure("ARCHIVE_SEAL_CONFLICT")
+        if (sha(read(tree, stable.id, WorkspaceFileLedger.MAX_BYTES)) !=
+            head.entry.contentSha256) throw DocumentsFailure("STABLE_CHANGED_DURING_COMMIT")
+        if (!prefs.edit().putBoolean(workspaceSeenKey(target), true)
+                .remove(key).commit()) throw DocumentsFailure("STATE_NOT_SAVED")
+        return@synchronized mapOf(
+            "state" to "archived_segment", "authorityState" to "legacy_authority",
+            "module" to target.module, "nativeId" to target.nativeId,
+            "segment" to cursor.segment,
+            "lastArchivedGeneration" to
+                cursor.segment * WorkspaceFileLedger.MAX_VERSIONS,
+            "sealSha256" to latest.sha256, "lastHeadSha256" to head.sha256,
+            "oldFilesPreserved" to true, "deletedFileCount" to 0,
+            "providerCasGuaranteed" to false, "filePrimary" to false)
+    }
+
     /** Single shared writer: stage new immutable bytes, never truncate older data. */
     @Synchronized override fun workspaceStageImmutable(
         target: WorkspaceFileLedger.Target, content: ByteArray
