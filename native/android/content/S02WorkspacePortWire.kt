@@ -17,6 +17,15 @@ internal data class S02WorkspacePortCall(
     val arguments: Map<String, Any?>
 )
 
+/** The S00 errorDetail envelope already classifies failures. S02 consumes
+ * that classification rather than copying S00's current error-code table. */
+internal data class S02WorkspacePortError(
+    val code: String,
+    val group: String,
+    val retryAutomatically: Boolean = false,
+    val preserveOriginalFiles: Boolean = true
+)
+
 internal data class S02WorkspaceStageObservation(
     val destinationSha256: String,
     val pendingRecovery: Boolean,
@@ -54,6 +63,28 @@ internal object S02WorkspacePortWire {
     private val SHA = Regex("[0-9a-f]{64}")
 
     private fun reject(code: String): Nothing = throw S02Rejected(code)
+
+    /** S00's PlatformException details are authoritative for the grouping.
+     * If unavailable, the failure is unknown; never silently retry or delete.
+     */
+    fun bridgeFailure(
+        code: String, details: Map<String, Any?>?
+    ): S02WorkspacePortError {
+        if (code.isBlank() || code.length > 128 ||
+            code.any { it.isISOControl() })
+            reject("S02_S00_ERROR_INVALID")
+        if (details == null) return S02WorkspacePortError(code, "unknown")
+        val group = details["errorGroup"] as? String
+            ?: reject("S02_S00_ERROR_INVALID")
+        if (details["protocolVersion"] != PROTOCOL_VERSION ||
+            details["protocolFormat"] != PROTOCOL_FORMAT ||
+            group !in setOf("input", "permission", "provider", "conflict",
+                "interrupted", "integrity", "limit", "unavailable") ||
+            details["retryAutomatically"] != false ||
+            details["preserveOriginalFiles"] != true)
+            reject("S02_S00_ERROR_INVALID")
+        return S02WorkspacePortError(code, group)
+    }
 
     /**
      * Validates even manually supplied stage requests. Prevents changing the
