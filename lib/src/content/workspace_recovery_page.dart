@@ -223,7 +223,7 @@ class _WorkspaceRecoveryPageState extends State<WorkspaceRecoveryPage> {
                       expectedHeadSha256: head, confirmed: true)),
                 child: const Text('仅缺失时重建文件（不覆盖）'),
               ),
-            if (actions.contains('prepare_next_epoch') &&
+            if ((actions.contains('prepare_next_epoch') || resumeHead != null) &&
                 (resumeHead ?? head) != null)
               OutlinedButton(
                 onPressed: _busy ? null : () {
