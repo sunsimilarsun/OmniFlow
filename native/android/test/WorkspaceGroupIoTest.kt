@@ -281,4 +281,118 @@ internal class WorkspaceGroupIoTest {
         fail("GROUP_RELATIONS_NOT_SUPPORTED") { workspace.groupPrepareFromNote(id, db) }
         assertEquals(0, provider.outputOpens)
     }
+
+    private fun createOwnedRoomNote(repo: ContentRepository): String =
+        repo.execute("create", mapOf("content" to mapOf(
+            "kind" to "note", "title" to "版本一", "body" to "版本一正文",
+            "bodyState" to "user_authored", "bodyCoverage" to "full")),
+            UUID.randomUUID().toString())["itemId"] as String
+
+    private fun editOwnedRoomNote(repo: ContentRepository, id: String,
+            revision: Long, title: String) {
+        repo.execute("update", mapOf("itemId" to id, "expectedRevision" to revision,
+            "content" to mapOf("kind" to "note", "title" to title,
+                "body" to "$title - 新正文", "bodyState" to "user_authored",
+                "bodyCoverage" to "full")), UUID.randomUUID().toString())
+    }
+
+    private fun writePrepared(prepared: Map<String, Any?>, db: ContentDatabase): Map<String, Any?> =
+        workspace.groupWriteNoteCandidate(prepared["manifestJson"] as String,
+            prepared["markdown"] as ByteArray, prepared["legacyMetadata"] as ByteArray, true, db)
+
+    @Test fun generationTwoAndThreeAreRealVerifiedChildrenAndRetryDoesNotOverwriteFiles() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val repo = ContentRepository(db)
+        val id = createOwnedRoomNote(repo)
+        val first = workspace.groupPrepareFromNote(id, db)
+        val firstPayload = decode(first)
+        writePrepared(first, db)
+        editOwnedRoomNote(repo, id, 1L, "版本二")
+        val second = workspace.groupPrepareNoteUpdateFromNote(id, firstPayload.commitSha256, db)
+        val secondPayload = decode(second)
+        assertEquals(2L, secondPayload.manifest.generation)
+        assertEquals(firstPayload.commitSha256, secondPayload.manifest.parentCommitSha256)
+        val secondReceipt = writePrepared(second, db)
+        assertEquals(true, secondReceipt["sourceObservationStable"])
+        assertEquals(2L, secondReceipt["generation"])
+        assertEquals(WorkspaceGroupCandidate.UPDATE_SCOPE, secondReceipt["scope"])
+        assertEquals("版本二", decode(secondReceipt).note.title)
+        noAuthority(secondReceipt)
+        workspace = DocumentsWorkspace(context)
+        provider.resetCounters()
+        assertEquals(true, writePrepared(second, db)["unchanged"])
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+        editOwnedRoomNote(repo, id, 2L, "版本三")
+        val third = workspace.groupPrepareNoteUpdateFromNote(id, secondPayload.commitSha256, db)
+        val thirdReceipt = writePrepared(third, db)
+        assertEquals(3L, thirdReceipt["generation"])
+        assertEquals(secondPayload.commitSha256, decode(thirdReceipt).manifest.parentCommitSha256)
+        workspace = DocumentsWorkspace(context)
+        assertEquals("版本三", decode(workspace.groupReadNoteCandidate(id,
+            thirdReceipt["candidateCommitSha256"] as String)).note.title)
+        assertEquals("版本一", decode(workspace.groupReadNoteCandidate(id,
+            firstPayload.commitSha256)).note.title)
+        noAuthority(thirdReceipt)
+    }
+
+    @Test fun oldParentSiblingAndChangedRoomSourceFailBeforeAnySafWrite() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val repo = ContentRepository(db)
+        val id = createOwnedRoomNote(repo)
+        val first = workspace.groupPrepareFromNote(id, db)
+        val parent = decode(first)
+        writePrepared(first, db)
+        editOwnedRoomNote(repo, id, 1L, "版本二")
+        val prepared = workspace.groupPrepareNoteUpdateFromNote(id, parent.commitSha256, db)
+        val second = decode(prepared)
+        // A real source edit between the two explicit actions invalidates prepared bytes.
+        editOwnedRoomNote(repo, id, 2L, "版本三")
+        provider.resetCounters()
+        fail("GROUP_SOURCE_CHANGED") { writePrepared(prepared, db) }
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+        val fresh = workspace.groupPrepareNoteUpdateFromNote(id, parent.commitSha256, db)
+        writePrepared(fresh, db)
+        provider.resetCounters()
+        fail("GROUP_PARENT_NOT_LATEST") {
+            workspace.groupPrepareNoteUpdateFromNote(id, parent.commitSha256, db)
+        }
+        val competing = WorkspaceGroupCandidate.prepareUpdate(parent,
+            prepared["markdown"] as ByteArray, prepared["legacyMetadata"] as ByteArray)
+        assertEquals(second.manifest.generation, competing.manifest.generation)
+        fail("GROUP_CHILD_FORK") {
+            workspace.groupWriteNoteCandidate(WorkspaceGroupProtocol.encode(competing.manifest),
+                competing.markdown, competing.metadata, true, db)
+        }
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+    }
+
+    @Test fun interruptedGenerationTwoManifestRetainsEvidenceAndCanResumeAsStaleCopy() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val repo = ContentRepository(db)
+        val id = createOwnedRoomNote(repo)
+        val first = workspace.groupPrepareFromNote(id, db)
+        val parent = decode(first)
+        writePrepared(first, db)
+        editOwnedRoomNote(repo, id, 1L, "版本二")
+        val prepared = workspace.groupPrepareNoteUpdateFromNote(id, parent.commitSha256, db)
+        provider.failWriteName = "manifest.json"
+        fail("GROUP_WRITE_UNCERTAIN") { writePrepared(prepared, db) }
+        editOwnedRoomNote(repo, id, 2L, "版本三")
+        workspace = DocumentsWorkspace(context)
+        val recovery = writePrepared(prepared, db)
+        assertEquals(1, recovery["incompleteAttemptCount"])
+        assertEquals(false, recovery["sourceObservationStable"])
+        assertEquals(false, recovery["sourceObservedSameAfterWrite"])
+        assertEquals("版本二", decode(recovery).note.title)
+        noAuthority(recovery)
+        // This is still only a preserved copy, never a current-source / migration proof.
+        fail("GROUP_NO_SOURCE_CHANGE") {
+            WorkspaceGroupCandidate.prepareUpdate(decode(recovery),
+                recovery["markdown"] as ByteArray, recovery["legacyMetadata"] as ByteArray)
+        }
+    }
+
 }
