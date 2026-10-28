@@ -6,7 +6,9 @@ internal data class PortableTodoAlarmReceipt(
     val itemRevision: Long,
     val triggerAt: Long,
     val authorityHeadSha256: String,
-    val scheduleGeneration: Long
+    val scheduleGeneration: Long,
+    /** Private-only fired state prevents duplicate notifications after reboot. */
+    val state: String = "scheduled"
 )
 
 internal data class PortableTodoAlarmRequest(
@@ -48,20 +50,34 @@ internal object PortableTodoReminderPlan {
         rearmAfterBoot: Boolean = false
     ): PortableTodoAlarmPlan {
         if (nowMillis < 0) throw PortableTodoRejected("INVALID_TIMESTAMP")
-        if (previous.map { it.itemId }.distinct().size != previous.size)
+        if (previous.size > 5000) throw PortableTodoRejected("TOO_MANY_ALARM_RECEIPTS")
+        if (previous.map { it.itemId }.toSet().size != previous.size)
             throw PortableTodoRejected("DUPLICATE_ALARM_RECEIPT")
+        val hash = Regex("[0-9a-f]{64}")
+        for (receipt in previous) {
+            if (receipt.itemRevision < 1 || receipt.triggerAt < 0 ||
+                receipt.scheduleGeneration < 1 ||
+                !hash.matches(receipt.authorityHeadSha256) ||
+                receipt.state !in setOf("scheduled", "fired") ||
+                !Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}").matches(receipt.itemId))
+                throw PortableTodoRejected("INVALID_ALARM_RECEIPT")
+        }
         if (authorityState == "permission_lost" || authorityState == "missing") {
             return PortableTodoAlarmPlan(previous.map { it.itemId }.toSet(), emptyList(),
                 emptyMap(), "AUTHORITY_UNAVAILABLE")
         }
-        if (authorityState != "file_primary" || snapshot == null ||
-            authorityHeadSha256 == null || !sha.matches(authorityHeadSha256)) {
+        if (authorityState != "file_primary")
             return PortableTodoAlarmPlan(emptySet(), emptyList(), emptyMap(),
                 "NO_FILE_PRIMARY_RECEIPT")
+        if (snapshot == null || authorityHeadSha256 == null ||
+            !sha.matches(authorityHeadSha256)) {
+            return PortableTodoAlarmPlan(previous.map { it.itemId }.toSet(),
+                emptyList(), emptyMap(), "AUTHORITY_UNAVAILABLE")
         }
         PortableTodoRules.validate(snapshot)
         if (!snapshot.source.complete) return PortableTodoAlarmPlan(
-            emptySet(), emptyList(), emptyMap(), "INCOMPLETE_SOURCE_SNAPSHOT")
+            previous.map { it.itemId }.toSet(), emptyList(), emptyMap(),
+            "INCOMPLETE_SOURCE_SNAPSHOT")
         val past = previous.associateBy { it.itemId }
         if (!optedIn || !notificationsGranted) {
             return PortableTodoAlarmPlan(past.keys, emptyList(),
@@ -71,7 +87,8 @@ internal object PortableTodoReminderPlan {
             it.deletedAt == null && it.completedAt == null && it.remind
         }
         if (eligible.size > 5000) return PortableTodoAlarmPlan(
-            emptySet(), emptyList(), emptyMap(), "TOO_MANY_REMINDERS")
+            previous.map { it.itemId }.toSet(), emptyList(), emptyMap(),
+            "TOO_MANY_REMINDERS")
         val skipped = mutableMapOf<String, String>()
         val needed = mutableMapOf<String, Long>()
         for (item in eligible) {
@@ -101,6 +118,11 @@ internal object PortableTodoReminderPlan {
         for (item in eligible) {
             val trigger = needed[item.id] ?: continue
             val old = past[item.id]
+            if (old?.state == "fired" && old.itemRevision == item.revision &&
+                old.triggerAt == trigger) {
+                skipped[item.id] = "ALREADY_FIRED"
+                continue
+            }
             val unchanged = old != null && item.id !in toCancel
             if (unchanged && !rearmAfterBoot) continue
             if (old != null && rearmAfterBoot) toCancel += item.id

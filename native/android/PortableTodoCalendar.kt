@@ -10,11 +10,24 @@ internal data class PortableTodoIcsLoss(val taskId: String?, val code: String)
 internal data class PortableTodoIcsProjection(
     val text: String, val exportedCount: Int, val losses: List<PortableTodoIcsLoss>
 )
+internal data class PortableTodoIcsItemPreview(
+    val uid: String,
+    val nativeTaskId: String?,
+    val title: String,
+    val detail: String?,
+    val dueValue: String?,
+    val dueKind: String?,
+    val status: String?,
+    val ignoredProperties: List<String>
+)
+
 internal data class PortableTodoIcsImportPreflight(
     val recognizedVtodos: Int,
     val warnings: List<String>,
     /** Always false: ICS is a lossy projection, NEVER a full-fidelity tasks.json replacement. */
-    val canReplaceExisting: Boolean = false
+    val canReplaceExisting: Boolean = false,
+    /** All fields are partial and untrusted; no TodoTask can be built from this preview. */
+    val previews: List<PortableTodoIcsItemPreview> = emptyList()
 )
 
 /** RFC 5545 VTODO export: a one-way interoperability view, NOT Calendar Provider sync. */
@@ -130,9 +143,29 @@ internal object PortableTodoCalendar {
         return PortableTodoIcsProjection(result, count, losses)
     }
 
+    private fun unescapeText(value: String): String {
+        val out = StringBuilder()
+        var index = 0
+        while (index < value.length) {
+            val ch = value[index++]
+            if (ch == '\\') {
+                if (index >= value.length) reject("INVALID_ICS_ESCAPE")
+                when (val escape = value[index++]) {
+                    'n', 'N' -> out.append('\n')
+                    '\\', ';', ',' -> out.append(escape)
+                    else -> reject("INVALID_ICS_ESCAPE")
+                }
+            } else {
+                if (ch.code < 32 && ch != '\t') reject("INVALID_ICS_CONTROL")
+                out.append(ch)
+            }
+        }
+        return out.toString()
+    }
+
     /**
-     * Deliberately read-only. Provides a syntactic preflight and rejects malformed
-     * calendar structure; callers must NOT merge VTODO into existing full tasks.
+     * Read-only VTODO preview. Never fills missing Todo-specific fields with
+     * defaults, and never mutates existing user tasks or Android Calendar.
      */
     fun preflightImport(ics: String): PortableTodoIcsImportPreflight {
         if (ics.toByteArray(StandardCharsets.UTF_8).size > MAX_ICS_BYTES)
@@ -144,7 +177,10 @@ internal object PortableTodoCalendar {
         for (line in raw) {
             if (line.startsWith(" ") || line.startsWith("\t")) {
                 if (lines.isEmpty()) reject("INVALID_FOLD")
-                lines[lines.lastIndex] = lines.last() + line.substring(1)
+                val appended = lines.last() + line.substring(1)
+                if (appended.toByteArray(StandardCharsets.UTF_8).size > 65_536)
+                    reject("INVALID_ICS_LINE")
+                lines[lines.lastIndex] = appended
             } else {
                 if (line.isEmpty() || line.toByteArray(StandardCharsets.UTF_8).size > 65_536)
                     reject("INVALID_ICS_LINE")
@@ -154,39 +190,96 @@ internal object PortableTodoCalendar {
         if (lines.firstOrNull() != "BEGIN:VCALENDAR" ||
             lines.lastOrNull() != "END:VCALENDAR" ||
             lines.count { it == "VERSION:2.0" } != 1) reject("INVALID_ICS")
-        var inside = false
-        var count = 0
-        var uid: String? = null
-        var summary = false
-        val ids = mutableSetOf<String>()
+
+        val previews = mutableListOf<PortableTodoIcsItemPreview>()
+        val warnings = mutableSetOf(
+            "ICS_ONLY_INTEROPERABILITY_VIEW",
+            "REPEAT_REMINDER_LIST_COMPLETION_PARENT_AND_SOURCE_MAY_BE_MISSING",
+            "EXISTING_TASKS_MUST_NOT_BE_OVERWRITTEN"
+        )
+        val seenUid = mutableSetOf<String>()
+        val taskUuid = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+        var active = false
+        var props = mutableMapOf<String, String>()
+        var ignored = mutableListOf<String>()
         for (i in 1 until lines.lastIndex) {
             val line = lines[i]
             when {
                 line == "BEGIN:VTODO" -> {
-                    if (inside) reject("NESTED_VTODO")
-                    inside = true; uid = null; summary = false
+                    if (active) reject("NESTED_VTODO")
+                    active = true
+                    props = mutableMapOf()
+                    ignored = mutableListOf()
                 }
                 line == "END:VTODO" -> {
-                    if (!inside || uid == null || !summary || !ids.add(uid))
-                        reject("INVALID_VTODO")
-                    inside = false; count++
+                    if (!active) reject("INVALID_VTODO")
+                    val uid = props["UID"] ?: reject("INVALID_VTODO")
+                    val title = props["SUMMARY"] ?: reject("INVALID_VTODO")
+                    if (uid.isBlank() || uid.length > 256 || title.isBlank() ||
+                        !seenUid.add(uid)) reject("INVALID_VTODO")
+                    val native = uid.removeSuffix("@omniflow.local").takeIf {
+                        uid.endsWith("@omniflow.local") && taskUuid.matches(it)
+                    }
+                    previews += PortableTodoIcsItemPreview(
+                        uid = uid, nativeTaskId = native,
+                        title = unescapeText(title),
+                        detail = props["DESCRIPTION"]?.let(::unescapeText),
+                        dueValue = props["DUE"] ?: props["DUE;VALUE=DATE"],
+                        dueKind = when {
+                            "DUE;VALUE=DATE" in props -> "date"
+                            "DUE" in props -> "utc_datetime"
+                            else -> null
+                        },
+                        status = props["STATUS"],
+                        ignoredProperties = ignored.distinct()
+                    )
+                    if (previews.size > 20_000) reject("TOO_MANY_VTODOS")
+                    if (ignored.isNotEmpty()) warnings += "ICS_PROPERTIES_NOT_IMPORTED"
+                    active = false
                 }
                 line.startsWith("BEGIN:") || line.startsWith("END:") ->
                     reject("UNSUPPORTED_ICS_COMPONENT")
-                inside && line.startsWith("UID:") -> {
-                    if (uid != null) reject("DUPLICATE_UID")
-                    uid = line.substringAfter(":").takeIf { it.length in 1..256 }
-                        ?: reject("INVALID_UID")
-                }
-                inside && line.startsWith("SUMMARY:") -> summary = true
                 !line.contains(':') -> reject("INVALID_ICS_LINE")
+                active -> {
+                    val key = line.substringBefore(':')
+                    val value = line.substringAfter(':')
+                    if (key in setOf("UID", "SUMMARY", "DESCRIPTION",
+                            "DUE", "DUE;VALUE=DATE", "STATUS")) {
+                        if (key in props) reject("DUPLICATE_ICS_PROPERTY")
+                        if (key.startsWith("DUE") &&
+                            ("DUE" in props || "DUE;VALUE=DATE" in props))
+                            reject("DUPLICATE_ICS_PROPERTY")
+                        if (key == "UID" && (value.isBlank() || value.length > 256))
+                            reject("INVALID_UID")
+                        val dueParser = SimpleDateFormat(
+                            if (key == "DUE") "yyyyMMdd'T'HHmmss'Z'" else "yyyyMMdd",
+                            Locale.ROOT
+                        ).apply {
+                            isLenient = false
+                            timeZone = TimeZone.getTimeZone("UTC")
+                        }
+                        if (key == "DUE;VALUE=DATE" || key == "DUE") {
+                            val validShape = if (key == "DUE")
+                                Regex("[0-9]{8}T[0-9]{6}Z").matches(value)
+                            else Regex("[0-9]{8}").matches(value)
+                            if (!validShape || runCatching {
+                                dueParser.parse(value)
+                            }.getOrNull() == null) reject("INVALID_ICS_DUE")
+                        }
+                        props[key] = value
+                    } else {
+                        ignored += key.take(80)
+                        if (key.startsWith("DUE;")) warnings += "UNSUPPORTED_ICS_DUE_ENCODING"
+                    }
+                }
+                // Top-level VCALENDAR properties are metadata, never user tasks.
+                else -> Unit
             }
         }
-        if (inside) reject("UNCLOSED_VTODO")
-        return PortableTodoIcsImportPreflight(count, listOf(
-            "ICS_ONLY_INTEROPERABILITY_VIEW",
-            "REPEAT_REMINDER_LIST_COMPLETION_PARENT_AND_SOURCE_MAY_BE_MISSING",
-            "EXISTING_TASKS_MUST_NOT_BE_OVERWRITTEN"
-        ))
+        if (active) reject("UNCLOSED_VTODO")
+        return PortableTodoIcsImportPreflight(
+            recognizedVtodos = previews.size,
+            warnings = warnings.toList(), previews = previews
+        )
     }
 }

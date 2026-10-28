@@ -173,13 +173,14 @@ internal object PortableTodoRules {
         }
         for (task in snapshot.tasks) {
             task.parentId?.let {
-                val parent = byId[it] ?: reject("MISSING_PARENT")
-                // SQLite v1 can contain cross-list subtasks. Block cutover; do not reparent.
-                if (parent.listId != task.listId) reject("CROSS_LIST_PARENT")
+                if (it !in byId) reject("MISSING_PARENT")
+                // SQLite v1 validly allows cross-list parents; never reparent here.
             }
             task.generatedFromId?.let {
                 val previous = byId[it] ?: reject("MISSING_OCCURRENCE_PARENT")
-                if (previous.id == task.id || previous.nextOccurrenceId != task.id)
+                if (previous.id == task.id || previous.nextOccurrenceId != task.id ||
+                    previous.repeatRule.isEmpty() || previous.completedAt == null ||
+                    previous.seriesId != task.seriesId)
                     reject("BROKEN_OCCURRENCE_CHAIN")
             }
             task.nextOccurrenceId?.let {
@@ -187,7 +188,10 @@ internal object PortableTodoRules {
                 if (task.completedAt == null || task.repeatRule.isEmpty() ||
                     next.generatedFromId != task.id) reject("BROKEN_OCCURRENCE_CHAIN")
             }
-            task.seriesId?.let { if (it !in byId) reject("MISSING_SERIES_ROOT") }
+            task.seriesId?.let {
+                val root = byId[it] ?: reject("MISSING_SERIES_ROOT")
+                if (root.generatedFromId != null) reject("INVALID_SERIES_ROOT")
+            }
         }
         // Linear-time cycle validation: a long legacy parent chain must not
         // trigger an O(n^2) scan while opening a restored catalog.
@@ -232,14 +236,26 @@ internal object PortableTodoLegacyRow {
             ?: throw PortableTodoRejected("MISSING_" + key)
         fun number(key: String): Long = row[key] as? Long
             ?: throw PortableTodoRejected("MISSING_" + key)
-        fun nullableNumber(key: String): Long? = row[key] as? Long
-        fun nullableString(key: String): String? = row[key] as? String
+        fun nullableNumber(key: String): Long? {
+            if (!row.containsKey(key)) throw PortableTodoRejected("MISSING_" + key)
+            val raw = row[key]
+            if (raw == null) return null
+            return raw as? Long ?: throw PortableTodoRejected("INVALID_" + key)
+        }
+        fun nullableString(key: String): String? {
+            if (!row.containsKey(key)) throw PortableTodoRejected("MISSING_" + key)
+            val raw = row[key]
+            if (raw == null) return null
+            return raw as? String ?: throw PortableTodoRejected("INVALID_" + key)
+        }
         val tags = (row["tags"] as? List<*>)?.map {
             it as? String ?: throw PortableTodoRejected("INVALID_TAGS")
         } ?: throw PortableTodoRejected("MISSING_TAGS")
+        val priority = number("priority")
+        if (priority !in 0L..3L) throw PortableTodoRejected("INVALID_PRIORITY")
         return PortableTodoTask(
             id = str("id"), title = str("title"), detail = str("detail"),
-            listId = str("listId"), tags = tags, priority = number("priority").toInt(),
+            listId = str("listId"), tags = tags, priority = priority.toInt(),
             completedAt = nullableNumber("completedAt"), dueDate = nullableString("dueDate"),
             dueTime = nullableString("dueTime"), zone = str("zone"),
             repeatRule = str("repeatRule"), parentId = nullableString("parentId"),

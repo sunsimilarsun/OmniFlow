@@ -136,38 +136,69 @@ internal object PortableTodoJson {
         }
     }
 
-    private fun optional(value: Any?): Any = value ?: JSONObject.NULL
-    private fun sourceTo(v: PortableTodoSource): JSONObject = JSONObject()
-        .put("origin", v.origin).put("revision", v.revision)
-        .put("sha256", v.sha256).put("complete", v.complete)
-    private fun listTo(v: PortableTodoList): JSONObject = JSONObject()
-        .put("id", v.id).put("title", v.title)
-        .put("sortOrder", v.sortOrder).put("createdAt", v.createdAt)
-    private fun taskTo(v: PortableTodoTask): JSONObject = JSONObject()
-        .put("id", v.id).put("title", v.title).put("detail", v.detail)
-        .put("listId", v.listId).put("tags", JSONArray(v.tags))
-        .put("priority", v.priority).put("completedAt", optional(v.completedAt))
-        .put("dueDate", optional(v.dueDate)).put("dueTime", optional(v.dueTime))
-        .put("zone", v.zone).put("repeatRule", v.repeatRule)
-        .put("parentId", optional(v.parentId))
-        .put("linkedContentItemId", optional(v.linkedContentItemId))
-        .put("remind", v.remind).put("snoozeUntil", optional(v.snoozeUntil))
-        .put("createdAt", v.createdAt).put("updatedAt", v.updatedAt)
-        .put("revision", v.revision).put("sortOrder", optional(v.sortOrder))
-        .put("generatedFromId", optional(v.generatedFromId))
-        .put("nextOccurrenceId", optional(v.nextOccurrenceId))
-        .put("seriesId", optional(v.seriesId)).put("deletedAt", optional(v.deletedAt))
+    /** Strict byte-entrypoint for S00 SAF readback; no UTF-8 replacement characters. */
+    fun decodeUtf8(bytes: ByteArray): PortableTodoSnapshot {
+        if (bytes.size > MAX_BYTES) fail("FILE_TOO_LARGE")
+        val source = try {
+            StandardCharsets.UTF_8.newDecoder().decode(
+                java.nio.ByteBuffer.wrap(bytes)).toString()
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            fail("INVALID_UTF8")
+        }
+        return decode(source)
+    }
+
+    /**
+     * Version-1 canonical field ordering. org.json's JSONObject iteration order
+     * is not an on-disk contract, so never use JSONObject.toString for writes.
+     * Exact output bytes are stable for the same ordered task/list snapshot.
+     */
+    private fun serialized(value: Any?, indent: Int): String = when (value) {
+        null -> "null"
+        is String -> JSONObject.quote(value)
+        is Boolean, is Long, is Int -> value.toString()
+        is PortableTodoSource -> objectText(listOf(
+            "origin" to value.origin, "revision" to value.revision,
+            "sha256" to value.sha256, "complete" to value.complete), indent)
+        is PortableTodoList -> objectText(listOf(
+            "id" to value.id, "title" to value.title,
+            "sortOrder" to value.sortOrder, "createdAt" to value.createdAt), indent)
+        is PortableTodoTask -> objectText(listOf(
+            "id" to value.id, "title" to value.title, "detail" to value.detail,
+            "listId" to value.listId, "tags" to value.tags, "priority" to value.priority,
+            "completedAt" to value.completedAt, "dueDate" to value.dueDate,
+            "dueTime" to value.dueTime, "zone" to value.zone,
+            "repeatRule" to value.repeatRule, "parentId" to value.parentId,
+            "linkedContentItemId" to value.linkedContentItemId,
+            "remind" to value.remind, "snoozeUntil" to value.snoozeUntil,
+            "createdAt" to value.createdAt, "updatedAt" to value.updatedAt,
+            "revision" to value.revision, "sortOrder" to value.sortOrder,
+            "generatedFromId" to value.generatedFromId,
+            "nextOccurrenceId" to value.nextOccurrenceId,
+            "seriesId" to value.seriesId, "deletedAt" to value.deletedAt), indent)
+        is List<*> -> if (value.isEmpty()) "[]" else "[\n" +
+            value.joinToString(",\n") { item ->
+                " ".repeat(indent + 2) + serialized(item, indent + 2)
+            } + "\n" + " ".repeat(indent) + "]"
+        else -> fail("UNSUPPORTED_JSON_VALUE")
+    }
+
+    private fun objectText(entries: List<Pair<String, Any?>>, indent: Int): String =
+        "{\n" + entries.joinToString(",\n") { (key, value) ->
+            " ".repeat(indent + 2) + JSONObject.quote(key) +
+                ": " + serialized(value, indent + 2)
+        } + "\n" + " ".repeat(indent) + "}"
 
     fun encode(snapshot: PortableTodoSnapshot): String {
         PortableTodoRules.validate(snapshot)
-        val root = JSONObject()
-            .put("schemaVersion", 1)
-            .put("snapshotId", snapshot.snapshotId)
-            .put("capturedAt", snapshot.capturedAt)
-            .put("source", sourceTo(snapshot.source))
-            .put("lists", JSONArray().apply { snapshot.lists.forEach { put(listTo(it)) } })
-            .put("tasks", JSONArray().apply { snapshot.tasks.forEach { put(taskTo(it)) } })
-        val text = root.toString(2) + "\n"
+        val text = objectText(listOf(
+            "schemaVersion" to snapshot.schemaVersion,
+            "snapshotId" to snapshot.snapshotId,
+            "capturedAt" to snapshot.capturedAt,
+            "source" to snapshot.source,
+            "lists" to snapshot.lists,
+            "tasks" to snapshot.tasks
+        ), 0) + "\n"
         if (text.toByteArray(StandardCharsets.UTF_8).size > MAX_BYTES)
             fail("FILE_TOO_LARGE")
         return text

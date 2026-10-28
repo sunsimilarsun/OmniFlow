@@ -64,6 +64,9 @@ internal class PortableTodoCodecTest {
         val json = PortableTodoJson.encode(before)
         val restored = PortableTodoJson.decode(json)
         assertEquals(before, restored)
+        assertEquals(json, PortableTodoJson.encode(restored))
+        assertEquals(PortableTodoRules.sha256Utf8(json),
+            PortableTodoRules.sha256Utf8(PortableTodoJson.encode(restored)))
         assertEquals(parentId, restored.tasks[1].generatedFromId)
         assertEquals(nextId, restored.tasks[0].nextOccurrenceId)
         assertEquals(2, PortableTodoJson.decode(PortableTodoJson.encode(restored)).tasks.size)
@@ -106,7 +109,9 @@ internal class PortableTodoCodecTest {
                 PortableTodoList(id("other"), "其他", 2, 2)),
             tasks = listOf(a, b.copy(listId = id("other")))
         )
-        rejects("CROSS_LIST_PARENT") { PortableTodoRules.validate(another) }
+        // TodoStore v1 permits cross-list parents; a portable codec must not erase them.
+        assertEquals(another, PortableTodoRules.validate(another))
+        assertEquals(a.id, another.tasks[1].parentId)
     }
 
     @Test fun validationRejectsInvalidCivilTimeZoneAndSchemaUpgrade() {
