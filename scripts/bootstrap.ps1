@@ -148,8 +148,6 @@ Copy-Item (Join-Path $project 'native/android/test/MediaProbePolicyTest.kt') (Jo
 Copy-Item (Join-Path $project 'native/android/test/MediaPlaybackCacheTest.kt') (Join-Path $testDir 'MediaPlaybackCacheTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/HomeContractChecks.kt') (Join-Path $testDir 'HomeContractChecks.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/HomeContractTest.kt') (Join-Path $testDir 'HomeContractTest.kt') -Force
-Copy-Item (Join-Path $project 'native/android/test/HomeFocusPublisherTest.kt') (Join-Path $testDir 'HomeFocusPublisherTest.kt') -Force
-Copy-Item (Join-Path $project 'native/android/test/HomeFocusRecoveryTest.kt') (Join-Path $testDir 'HomeFocusRecoveryTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/HomeFocusBoundaryTimerTest.kt') (Join-Path $testDir 'HomeFocusBoundaryTimerTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/PlaybackUiContractChecks.kt') (Join-Path $testDir 'PlaybackUiContractChecks.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/PlaybackUiContractTest.kt') (Join-Path $testDir 'PlaybackUiContractTest.kt') -Force
@@ -167,6 +165,25 @@ Copy-Item (Join-Path $project 'native/android/test/NativeLocalSearchInputTest.kt
 Copy-Item (Join-Path $project 'native/android/test/NativeTodoSearchTest.kt') (Join-Path $testDir 'NativeTodoSearchTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaSavedCandidateMatchTest.kt') (Join-Path $testDir 'MediaSavedCandidateMatchTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaPendingSaveGuardTest.kt') (Join-Path $testDir 'MediaPendingSaveGuardTest.kt') -Force
+# Retire only hash-matched obsolete generated Kotlin files; preserve any local edits.
+foreach ($oldTest in @('HomeFocusPublisherTest.kt', 'HomeFocusRecoveryTest.kt')) {
+  $oldTarget = Join-Path $testDir $oldTest
+  if (Test-Path $oldTarget) {
+    $oldSource = Join-Path $project ('native/android/test/' + $oldTest)
+    if ((Get-FileHash $oldTarget -Algorithm SHA256).Hash -ne (Get-FileHash $oldSource -Algorithm SHA256).Hash) {
+      throw "Legacy generated test was edited: $oldTest; regenerate Android Host."
+    }
+    Remove-Item $oldTarget -Force
+  }
+}
+$oldSuggestion = Join-Path $kotlin 'NativeContentSuggestions.kt'
+if (Test-Path $oldSuggestion) {
+  $oldSource = Join-Path $project 'native/android/NativeContentSuggestions.kt'
+  if ((Get-FileHash $oldSuggestion -Algorithm SHA256).Hash -ne (Get-FileHash $oldSource -Algorithm SHA256).Hash) {
+    throw 'Legacy generated suggestions were edited; regenerate Android Host.'
+  }
+  Remove-Item $oldSuggestion -Force
+}
 $gradleFile = Join-Path $android 'app/build.gradle.kts'
 $gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
 # Fresh generated hosts never include mail OAuth configuration.
@@ -192,7 +209,6 @@ dependencies {
 '@
 }
 Copy-Item (Join-Path $project 'native/android/NativeAppNameMatcher.kt') (Join-Path $kotlin 'NativeAppNameMatcher.kt') -Force
-Copy-Item (Join-Path $project 'native/android/NativeContentSuggestions.kt') (Join-Path $kotlin 'NativeContentSuggestions.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeTodoSuggestions.kt') (Join-Path $kotlin 'NativeTodoSuggestions.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeLocalSearch.kt') (Join-Path $kotlin 'NativeLocalSearch.kt') -Force
 Copy-Item (Join-Path $project 'native/android/SystemSearchBridge.kt') (Join-Path $kotlin 'SystemSearchBridge.kt') -Force
@@ -489,16 +505,24 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
   & py -3 $sharePatch $manifest
 } else { throw '内容分享 Host 配置需要现有 Python 3。' }
 if ($LASTEXITCODE -ne 0) { throw '内容分享 Activity 的 Manifest 接线失败。' }
-# B05: one source mapping for both platforms; no Room runtime initialization.
+# File-primary Notes / S00 sources, without the old B05 Room backend.
 Sync-OmniContentSources -Apply
-# Same conservative Gradle patch on Windows and Bash; retain existing Kotlin/AGP versions.
-$contentRoomScript = Join-Path $project 'scripts/patch_content_room_host.py'
+$noRoomScript = Join-Path $project 'scripts/retire_content_room_host.py'
 if (Get-Command python -ErrorAction SilentlyContinue) {
-  & python $contentRoomScript $android --apply
+  & python $noRoomScript $android --apply
 } elseif (Get-Command py -ErrorAction SilentlyContinue) {
-  & py -3 $contentRoomScript $android --apply
-} else { throw 'Content Room configuration requires existing Python 3.' }
-if ($LASTEXITCODE -ne 0) { throw 'B05 Room Gradle integration refused; review the Host configuration.' }
+  & py -3 $noRoomScript $android --apply
+} else { throw 'Room declaration cleanup requires Python 3.' }
+if ($LASTEXITCODE -ne 0) { throw 'Unexpected Room/KAPT Gradle configuration; manual review required.' }
+$gradleText = Get-Content -Path $gradleFile -Raw -Encoding UTF8
+if (-not $gradleText.Contains('testImplementation("org.robolectric:robolectric:4.14.1")')) {
+  Add-Content -Path $gradleFile -Encoding UTF8 -Value @'
+dependencies {
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
+}
+'@
+}
 # R3 SAF user file picker; same conservative manifest patch as Bash.
 $documentsScript = Join-Path $project 'scripts/patch_documents_host.py'
 if (Get-Command python -ErrorAction SilentlyContinue) {
