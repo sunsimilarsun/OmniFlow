@@ -147,8 +147,8 @@ class MediaPortablePreflightTest {
         // which already refuses unsafe links. Simulate a corrupted remote edit.
         val safe = MediaPortableManifest.encode(manifest)
         val tampered = safe.replace(
-            "\\"type\\":\\"unavailable\\"",
-            "\\"type\\":\\"public_url\\",\\"url\\":\\"$rawUrl\\""
+            "\"type\":\"unavailable\"",
+            "\"type\":\"public_url\",\"url\":\"$rawUrl\""
         )
         val rejected = plan(payload = tampered.toByteArray(Charsets.UTF_8))
         assertEquals(MediaPortablePreflight.Code.INVALID_MANIFEST, rejected.code)
