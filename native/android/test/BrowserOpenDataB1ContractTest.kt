@@ -419,6 +419,20 @@ class BrowserOpenDataB1ContractTest {
         assertTrue(candidate.candidateFiles.isEmpty())
     }
 
+    @Test fun vacuousEmptyPlanCannotClaimFilePrimaryOrSuccessfulMigration() {
+        val hash = bookmarks.sha256("no captured legacy data")
+        val state = BrowserOpenDataStorageContract.SourceSnapshot(
+            "sha256:$hash", hash, true, true, 0)
+        val plan = BrowserOpenDataStorageContract.validatePlan(state, emptyList())
+        assertFalse(plan.canStageViaS00)
+        assertTrue(plan.errorCodes.contains(
+            BrowserOpenDataStorageContract.ErrorCode.SOURCE_INCOMPLETE))
+        val audit = BrowserOpenDataStorageContract.audit(plan, emptyList())
+        assertFalse(audit.filePrimaryConfirmed)
+        assertEquals(BrowserOpenDataStorageContract.Authority.LEGACY_AUTHORITY,
+            audit.authority)
+    }
+
     @Test fun permissionLossAndDestructivePathsFailWithUserDataRetained() {
         val hash = bookmarks.sha256("snapshot")
         val revoked = BrowserOpenDataChanges.FileEvidence(
