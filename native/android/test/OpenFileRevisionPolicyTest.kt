@@ -261,4 +261,157 @@ class OpenFileRevisionPolicyTest {
         assertEquals(id, id.validate())
     }
 
+    private fun historyTarget(revision: Long = 1L) = WorkspaceFileLedger.Target(
+        "home", "home-layout", "Config/home-layout.json", revision,
+        "a".repeat(64), "home.v1"
+    )
+
+    private fun historySegment(startSourceRevision: Long): List<WorkspaceFileLedger.FileRecord> {
+        var head: WorkspaceFileLedger.Head? = null
+        val rows = mutableListOf<WorkspaceFileLedger.FileRecord>()
+        for (local in 1..WorkspaceFileLedger.MAX_VERSIONS) {
+            val rev = startSourceRevision + local - 1
+            val entry = WorkspaceFileLedger.next(
+                historyTarget(rev), head, "b".repeat(64))
+            val file = WorkspaceFileLedger.FileRecord(
+                WorkspaceFileLedger.headName(entry), WorkspaceFileLedger.encode(entry))
+            rows += file
+            head = WorkspaceFileLedger.decode(file)
+        }
+        return rows
+    }
+
+    @Test fun orphanRecoveryClassifiesStrictStageBeforeAnyWrite() {
+        val target = historyTarget(42)
+        val name = WorkspaceFileLedger.stageName(target, "b".repeat(64))
+        val candidate = WorkspaceRecoveryPolicy.classify(target, name,
+            "b".repeat(64), emptySet(), false, false)
+        assertEquals(WorkspaceRecoveryPolicy.Kind.ORPHAN_STAGE, candidate.kind)
+        assertEquals(true, WorkspaceRecoveryPolicy.Action.RETRY_STAGE in candidate.actions)
+        assertEquals(WorkspaceRecoveryPolicy.Kind.LINKED, WorkspaceRecoveryPolicy.classify(
+            target, name, "b".repeat(64), setOf(name), false, false).kind)
+        assertEquals(WorkspaceRecoveryPolicy.Kind.HEAD_CONFLICT,
+            WorkspaceRecoveryPolicy.classify(target, name, "b".repeat(64),
+                emptySet(), true, true).kind)
+        assertEquals(WorkspaceRecoveryPolicy.Kind.CONTENT_CHANGED,
+            WorkspaceRecoveryPolicy.classify(target, name, "c".repeat(64),
+                emptySet(), false, false).kind)
+    }
+
+    @Test fun orphanReviewIsCanonicalAppendOnlyEvidenceNotPromotion() {
+        val target = historyTarget(42)
+        val name = WorkspaceFileLedger.stageName(target, "b".repeat(64))
+        val candidate = WorkspaceRecoveryPolicy.classify(target, name,
+            "b".repeat(64), emptySet(), false, false)
+        val review = WorkspaceRecoveryPolicy.review(target, candidate,
+            "c".repeat(64), null, true)
+        val body = WorkspaceRecoveryPolicy.encode(review)
+        val record = WorkspaceRecoveryPolicy.ReviewFile(
+            WorkspaceRecoveryPolicy.name(review), body)
+        assertEquals(review, WorkspaceRecoveryPolicy.decode(record))
+        assertEquals(true, body.contains("preserve_for_review"))
+        assertEquals(false, body.contains("file_primary"))
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceRecoveryPolicy.decode(record.copy(text = body + " "))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceRecoveryPolicy.decode(record.copy(name = "review-forged.json"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceRecoveryPolicy.review(target, candidate, null, null, false)
+        }
+    }
+
+    @Test fun orphanPaginationDetectsDuplicatesAndSupportsNextCursor() {
+        val names = (0..58).map { "data-r" + (it + 1) + "-" + "b".repeat(64) + ".blob" }
+        val first = WorkspaceRecoveryPolicy.page(names, 0)
+        assertEquals(WorkspaceRecoveryPolicy.PAGE_SIZE, first.first.size)
+        assertEquals(24, first.second)
+        val second = WorkspaceRecoveryPolicy.page(names, first.second!!)
+        assertEquals(48, second.second)
+        val final = WorkspaceRecoveryPolicy.page(names, second.second!!)
+        assertEquals(null, final.second)
+        assertEquals(11, final.first.size)
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceRecoveryPolicy.page(names + names.first(), 0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceRecoveryPolicy.page(names, -1)
+        }
+    }
+
+    @Test fun historySealKeepsOldV1LimitAndAllowsNextLogicalSegment() {
+        val first = historySegment(1)
+        val root = WorkspaceHistoryArchive.seal(historyTarget(256), 1L, first, null)
+        val rootFile = WorkspaceHistoryArchive.FileRecord(
+            WorkspaceHistoryArchive.name(root), WorkspaceHistoryArchive.encode(root))
+        val sealed1 = WorkspaceHistoryArchive.decode(rootFile)
+        assertEquals(1L, sealed1.seal.segment)
+        assertEquals(256L, WorkspaceHistoryArchive.lastGeneration(1))
+        assertEquals("b00000000", WorkspaceHistoryArchive.bucket(1))
+        assertEquals("p00000002", WorkspaceHistoryArchive.page(2))
+        assertEquals(257L, WorkspaceHistoryArchive.firstGeneration(2))
+        val nextFirst = WorkspaceFileLedger.next(
+            historyTarget(257), null, "b".repeat(64))
+        assertEquals(1L, nextFirst.generation) // segment-local, NOT global ID
+        val rootLast = WorkspaceFileLedger.decode(first.last())
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileLedger.next(historyTarget(257), rootLast, "b".repeat(64))
+        }
+        val second = historySegment(257)
+        val seal2 = WorkspaceHistoryArchive.seal(historyTarget(512), 2L, second, sealed1)
+        val file2 = WorkspaceHistoryArchive.FileRecord(
+            WorkspaceHistoryArchive.name(seal2), WorkspaceHistoryArchive.encode(seal2))
+        val tail = WorkspaceHistoryArchive.resolve(historyTarget(512), listOf(rootFile, file2))
+        assertEquals(2L, tail!!.seal.segment)
+        assertEquals(512L, WorkspaceHistoryArchive.lastGeneration(2))
+        assertEquals(sealed1.sha256, tail.seal.previousSealSha256)
+        assertEquals(sealed1.lastHead.sha256, tail.seal.previousHeadSha256)
+        assertEquals(256L, tail.lastHead.entry.generation)
+    }
+
+    @Test fun historySealRejectsGapsForksCorruptionAndStaleSources() {
+        val first = historySegment(1)
+        val seal1 = WorkspaceHistoryArchive.seal(historyTarget(256), 1, first, null)
+        val root = WorkspaceHistoryArchive.FileRecord(
+            WorkspaceHistoryArchive.name(seal1), WorkspaceHistoryArchive.encode(seal1))
+        val previous = WorkspaceHistoryArchive.decode(root)
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistoryArchive.seal(historyTarget(256), 1, first.take(255), null)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistoryArchive.seal(historyTarget(256), 2, first, previous)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistoryArchive.decode(root.copy(body = root.body + "\n"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistoryArchive.resolve(historyTarget(256), listOf(root, root))
+        }
+        val second = historySegment(257)
+        val seal2 = WorkspaceHistoryArchive.seal(historyTarget(512), 2, second, previous)
+        val f2 = WorkspaceHistoryArchive.FileRecord(
+            WorkspaceHistoryArchive.name(seal2), WorkspaceHistoryArchive.encode(seal2))
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistoryArchive.resolve(historyTarget(512), listOf(f2))
+        }
+        val forged = f2.copy(name = "seal-s00000002-" + "f".repeat(20) + ".json")
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistoryArchive.decode(forged)
+        }
+    }
+
+    @Test fun historySealsCannotCrossOwnerOrLogicalPath() {
+        val first = historySegment(1)
+        val seal = WorkspaceHistoryArchive.seal(historyTarget(256), 1, first, null)
+        val record = WorkspaceHistoryArchive.FileRecord(
+            WorkspaceHistoryArchive.name(seal), WorkspaceHistoryArchive.encode(seal))
+        val other = WorkspaceFileLedger.Target(
+            "home", "another-layout", "Config/home-layout.json", 256,
+            "a".repeat(64), "home.v1")
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistoryArchive.resolve(other, listOf(record))
+        }
+    }
+
 }
