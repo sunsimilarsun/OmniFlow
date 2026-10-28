@@ -1360,8 +1360,13 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val (tree, root) = workspaceRoot(true)
         val directory = workspaceLedgerFolder(tree, root, target, true)
             ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
-        val existing = children(tree, directory.id).filter {
+        val inventory = children(tree, directory.id)
+        val existing = inventory.filter {
             it.name.startsWith("data-r${target.sourceRevision}-")
+        }
+        if (inventory.count { WorkspaceFileLedger.isStageFile(it.name) } >=
+            WorkspaceFileLedger.MAX_VERSIONS && existing.isEmpty()) {
+            throw DocumentsFailure("HISTORY_LIMIT")
         }
         if (existing.any { it.name != name } || existing.size > 1)
             throw DocumentsFailure("STAGE_REVISION_CONFLICT")
