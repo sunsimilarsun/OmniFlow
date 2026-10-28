@@ -116,8 +116,12 @@ void main() {
   test('secret and signed URL query parameters block export', () {
     for (final template in [
       'https://example.org/?api_key=SECRET&q={query}',
+      'https://example.org/?api%5Fkey=SECRET',
+      'https://example.org/?authToken=SECRET',
       'https://example.org/?X-Amz-Signature=SIGNATURE',
       'https://example.org/#access_token=SECRET',
+      'https://example.org/private/sk-' + List.filled(25, 'A').join(),
+      'https://example.org/private/github_pat_' + List.filled(25, 'A').join(),
     ]) {
       final sensitive = defaultRules[0].copyWith(urlTemplate: template);
       expect(() => SearchPortableConfigCodec.encode(
