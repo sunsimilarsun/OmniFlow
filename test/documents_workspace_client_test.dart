@@ -50,6 +50,20 @@ void main() {
           'state': 'candidate_head_only', 'generation': 2,
           'authority': 'none', 'revision': 5,
         },
+        'workspaceHistoryPage' => {
+          'state': 'history_only', 'authority': 'none',
+          'headSha256': List<String>.filled(64, 'a').join(),
+          'totalGenerations': 257, 'items': const [],
+        },
+        'workspaceInspectOrphans' => {
+          'state': 'inventory_only', 'authority': 'none',
+          'inventoryId': List<String>.filled(64, 'b').join(),
+          'totalOrphans': 1, 'items': const [],
+        },
+        'workspacePreserveEvidence' =>
+          (call.arguments as Map)['confirmed'] == true
+          ? {'state': 'preserved_copy', 'authority': 'none'}
+          : throw PlatformException(code: 'CONFIRMATION_REQUIRED'),
         _ => throw PlatformException(code: 'NO_SUCH_METHOD'),
       };
     });
@@ -177,6 +191,72 @@ void main() {
     expect(head['state'], 'candidate_head_only');
     expect(head['authority'], 'none');
     expect(calls.map((call) => call.method), ['inspectCandidateCommit']);
+  });
+
+  const fileTarget = WorkspaceFileTarget(
+    module: 'notes', nativeId: 'identity-kept',
+    logicalPath: 'Notes/note-identity-kept.md',
+    sourceRevision: 257, sourceHash:
+        'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    formatVersion: 'note.v2',
+  );
+
+  test('history over 256 is a bounded read-only on-demand SAF operation',
+      () async {
+    const client = DocumentsWorkspaceClient();
+    final result = await client.workspaceHistoryPage(fileTarget,
+        afterGeneration: 256, limit: 12);
+    expect(result['totalGenerations'], 257);
+    expect(calls.map((e) => e.method), ['workspaceHistoryPage']);
+    final args = Map<String, Object?>.from(calls.single.arguments as Map);
+    expect(args['nativeId'], 'identity-kept');
+    expect(args['afterGeneration'], 256);
+    expect(args['limit'], 12);
+    expect(args['sourceRevision'], 257);
+  });
+
+  test('orphan inventory requires explicit target; never sends delete request',
+      () async {
+    const client = DocumentsWorkspaceClient();
+    final result = await client.workspaceInspectOrphans(fileTarget,
+        offset: 20, limit: 10);
+    expect(result['totalOrphans'], 1);
+    expect(calls.map((e) => e.method), ['workspaceInspectOrphans']);
+    final args = Map<String, Object?>.from(calls.single.arguments as Map);
+    expect(args['offset'], 20);
+    expect(args['limit'], 10);
+    expect(args['module'], 'notes');
+  });
+
+  test('copy-only recovery sends hashes and confirmation; rejects cancellation',
+      () async {
+    const client = DocumentsWorkspaceClient();
+    final sha = List<String>.filled(64, 'c').join();
+    final head = List<String>.filled(64, 'a').join();
+    final inventory = List<String>.filled(64, 'b').join();
+    await expectLater(
+      client.workspacePreserveEvidence(fileTarget,
+          kind: 'orphan_stage', expectedSha256: sha, segment: 2,
+          filename: 'data-r257-' + sha + '.blob',
+          expectedHeadSha256: head, expectedInventoryId: inventory,
+          confirmed: false),
+      throwsA(isA<PlatformException>().having(
+          (e) => e.code, 'code', 'CONFIRMATION_REQUIRED')),
+    );
+    final result = await client.workspacePreserveEvidence(fileTarget,
+        kind: 'orphan_stage', expectedSha256: sha, segment: 2,
+        filename: 'data-r257-' + sha + '.blob',
+        expectedHeadSha256: head, expectedInventoryId: inventory,
+        confirmed: true);
+    expect(result['state'], 'preserved_copy');
+    expect(result['authority'], 'none');
+    expect(calls.map((e) => e.method),
+        ['workspacePreserveEvidence', 'workspacePreserveEvidence']);
+    final args = Map<String, Object?>.from(calls.last.arguments as Map);
+    expect(args['expectedSha256'], sha);
+    expect(args['expectedInventoryId'], inventory);
+    expect(args['segment'], 2);
+    expect(args['confirmed'], true);
   });
 
   test('native SAF failures propagate rather than becoming success', () async {
