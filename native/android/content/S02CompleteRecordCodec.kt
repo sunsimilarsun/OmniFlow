@@ -2,6 +2,9 @@ package dev.omniflow.omniflow.content
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.util.Locale
 
 /** Exact B05 tag identity. Neither tagId nor position can be reconstructed
  * from the v1 display-name-only content view or by re-normalizing during import. */
@@ -124,15 +127,6 @@ internal object S02CompleteRecordCodec {
         return value
     }
 
-    private fun canonicalContent(c: S02OpenRecord): String =
-        S02OpenContentCodec.encode(c.copy(
-            sources = c.sources.sortedWith(compareBy<S02SourceLink> { it.owner }
-                .thenBy { it.sourceKey }),
-            relations = c.relations.sortedWith(compareBy<S02Relation> { it.toItemId }
-                .thenBy { it.relationType }),
-            attachments = c.attachments.sortedBy { it.logicalPath }
-        ))
-
     private fun bindingJson(t: S02TagBinding) = JSONObject()
         .put("tagId", t.tagId)
         .put("displayName", t.displayName)
@@ -144,25 +138,94 @@ internal object S02CompleteRecordCodec {
         .put("relationType", edge.relationType)
 
     /**
-     * Full-source content fingerprint: business revision AND the current tag
-     * IDs, source tuples, incoming/outgoing graph and attachment manifest.
-     * This detects same-revision incoming relation changes (B05 doesn't bump
-     * the target item's revision when another item links to it).
+     * PRE-FREEZE v2 source fingerprint (domain wire order v1). It uses explicit
+     * nullable flags + big-endian 8-byte UTF-8 lengths, NOT org.json.toString()
+     * object key order. The latter is not stable across JSON implementations.
      *
-     * Unordered source/edge collections are sorted; ordered tags remain ordered.
+     * S01's audit uses the same length-prefixed pattern. Identity, flags,
+     * full body, owner/key/revision, both incident edges, tag IDs/positions,
+     * attachment manifest and the exact UTF-16 excerpt anchor all contribute.
+     * Unordered graph/source lists are sorted without changing stored order.
      */
     fun sourceHash(
         content: S02OpenRecord,
         tags: List<S02TagBinding>,
         incoming: List<S02IncomingRelation>
     ): String {
-        val tagJson = JSONArray().apply { tags.forEach { put(bindingJson(it)) } }.toString()
-        val incomingJson = JSONArray().apply {
-            incoming.sortedWith(compareBy<S02IncomingRelation> { it.fromItemId }
-                .thenBy { it.relationType }).forEach { put(relationJson(it)) }
-        }.toString()
-        return ContentContract.sha256("omniflow.s02.source.v2\u0000" +
-            canonicalContent(content) + "\u0000" + tagJson + "\u0000" + incomingJson)
+        S02OpenContentCodec.validate(content)
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun put(value: String?) {
+            if (value == null) { digest.update(0.toByte()); return }
+            ContentContract.requireUnicode(value)
+            val bytes = value.toByteArray(Charsets.UTF_8)
+            digest.update(1.toByte())
+            digest.update(ByteBuffer.allocate(8).putLong(bytes.size.toLong()).array())
+            digest.update(bytes)
+        }
+        fun number(value: Number?) = put(value?.toString())
+        put("omniflow.s02.source.v2.domain-length-prefix.v1")
+        put(content.documentType.wire)
+        put(content.itemId)
+        number(content.revision)
+        put(content.kind.name.lowercase(Locale.ROOT))
+        put(content.title)
+        put(content.body)
+        put(content.bodyFormat)
+        put(content.bodyState.name.lowercase(Locale.ROOT))
+        put(content.bodyCoverage.name.lowercase(Locale.ROOT))
+        put(content.bodyHash)
+        put(content.originUrl)
+        put(content.sourceLabel)
+        number(content.createdAt)
+        number(content.updatedAt)
+        number(content.readAt)
+        put(content.favorite.toString())
+        put(content.inboxPending.toString())
+        number(content.archivedAt)
+        number(content.deletedAt)
+        number(content.tags.size)
+        content.tags.forEach(::put)
+        number(tags.size)
+        for (t in tags) {
+            put(t.tagId); put(t.displayName); put(t.normalizedName)
+            number(t.position)
+        }
+        val sources = content.sources.sortedWith(
+            compareBy<S02SourceLink> { it.owner }.thenBy { it.sourceKey })
+        number(sources.size)
+        for (s in sources) {
+            put(s.owner); put(s.sourceKey); put(s.sourceRevision)
+            number(s.capturedAt); put(s.originalUrl)
+        }
+        val outgoing = content.relations.sortedWith(
+            compareBy<S02Relation> { it.toItemId }.thenBy { it.relationType })
+        number(outgoing.size)
+        for (edge in outgoing) {
+            put(edge.toItemId); put(edge.relationType)
+        }
+        val incomingSorted = incoming.sortedWith(
+            compareBy<S02IncomingRelation> { it.fromItemId }.thenBy { it.relationType })
+        number(incomingSorted.size)
+        for (edge in incomingSorted) {
+            put(edge.fromItemId); put(edge.relationType)
+        }
+        val files = content.attachments.sortedBy { it.logicalPath }
+        number(files.size)
+        for (file in files) {
+            put(file.logicalPath); put(file.sha256)
+            number(file.byteLength); put(file.mediaType)
+        }
+        val anchor = content.anchor
+        put(if (anchor == null) "absent" else "present")
+        if (anchor != null) {
+            put(anchor.sourceItemId); put(anchor.sourceBodyHash)
+            number(anchor.sourceItemRevision)
+            number(anchor.startUtf16); number(anchor.endUtf16)
+            put(anchor.quote); put(anchor.before); put(anchor.after)
+        }
+        return digest.digest().joinToString("") {
+            "%02x".format(Locale.ROOT, it.toInt() and 255)
+        }
     }
 
     fun seal(
