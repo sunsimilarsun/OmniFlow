@@ -40,7 +40,8 @@ internal object ExternalAppHandoff {
                     }) "audio/*" else "video/*"
                 val view = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri, mime)
-                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    // Media players need not advertise BROWSABLE; ACTION_VIEW
+                    // with a media MIME type allows a wider compatible set.
                 }
                 launchChooser(activity, view, "选择外部播放器")
             }.show()

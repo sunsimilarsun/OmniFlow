@@ -356,7 +356,7 @@ class MainActivity : FlutterActivity() {
                         result.error("HOME_PREVIEW_FAILED",
                             error.message ?: "无法预览桌面", null)
                     }
-                    "openRssReader" -> if (!ModulePreferences.isEnabled(this, ModuleCatalog.BROWSER)) {
+                    "openRssReader" -> if (!ModulePreferences.resolve(this, "web.reader").internalAvailable) {
                         val raw = call.argument<String>("url").orEmpty()
                         val normalized = BrowserUrlPolicy.normalize(raw)
                         if (normalized == null || !normalized.startsWith("https://")) {

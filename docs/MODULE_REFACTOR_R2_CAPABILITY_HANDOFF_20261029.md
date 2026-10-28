@@ -29,7 +29,7 @@
 
 ## 本轮实际接线
 
-1. `ModuleCatalog` 声明八模块细化能力；`ModuleCapabilityPolicy` 作为纯 Kotlin 请求解析器，接受 **显式**已安装集合、停用集合。未知能力与无等价外部行为返回 NONE。
+1. `ModuleCatalog` 声明八模块细化能力；`ModuleCapabilityPolicy` 作为纯 Kotlin 请求解析器，接受 **显式**已安装集合、停用集合。`ModulePreferences.resolve` 接到原生 RSS Reader 的实际缺模块判断。未知能力与无等价外部行为返回 NONE。
 2. `ExternalAppHandoff` 实际使用 Android `ACTION_VIEW`/`ACTION_SEND` 和系统 Chooser；校验 HTTP/HTTPS URL、拒绝带 userinfo 的链接。选择前提示完整 URL 可能含签名，**不传递网页 Cookie、Authorization、内网私有文件**。
 3. Browser 嗅探列表增添「使用第三方播放器」「分享给其他下载 App」，即使内置 Media 存在也允许主动选择。不会改变既有下载去重与已有缓存播放链。
 4. RSS 打开 Reader 时如 Browser 被关闭，先验证 HTTPS URL，再显示外部浏览器确认/选择流程；不自动改掉 Router 已指定的 App。

@@ -20,6 +20,12 @@ internal object ModulePreferences {
     fun isEnabled(context: Context, id: String): Boolean =
         ModuleCatalog.isEnabled(id, current(context))
 
+    /** Single authority for capability decisions in the current bundled build. */
+    fun resolve(context: Context, capability: String): CapabilityResolution =
+        ModuleCapabilityPolicy.resolve(
+            capability, ModuleCapabilityPolicy.bundledModuleIds(), current(context)
+        )
+
     fun list(context: Context): List<Map<String, Any>> {
         val disabled = current(context)
         return ModuleCatalog.modules.map { it.toWire(ModuleCatalog.isEnabled(it.id, disabled)) }
