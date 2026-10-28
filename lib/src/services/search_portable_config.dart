@@ -69,7 +69,11 @@ abstract final class SearchPortableConfigCodec {
   }
 
   static bool _sensitiveKey(String key) {
-    final normalized = key.toLowerCase().replaceAll('-', '_');
+    // Match camelCase, dotted, dashed, and percent-decoded credential keys.
+    final normalized = key.replaceAllMapped(
+      RegExp(r'([a-z0-9])([A-Z])'),
+      (match) => match.group(1)! + '_' + match.group(2)!,
+    ).toLowerCase().replaceAll(RegExp(r'[-.]'), '_');
     return _secretKeys.contains(normalized) ||
         normalized.startsWith('x_amz_') ||
         normalized.startsWith('x_goog_') ||
@@ -77,6 +81,11 @@ abstract final class SearchPortableConfigCodec {
         normalized.endsWith('_secret') ||
         normalized.endsWith('_signature');
   }
+
+  static final _credentialValue = RegExp(
+    r'(sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{30,}|Bearer\s+[A-Za-z0-9._~-]{16,})',
+    caseSensitive: false,
+  );
 
   static void _validateExportRules(List<RouteRule> rules) {
     try {
@@ -94,10 +103,16 @@ abstract final class SearchPortableConfigCodec {
       if (uri == null || uri.userInfo.isNotEmpty) {
         throw const RouterPortableException(RouterPortableErrorCode.invalidRule);
       }
-      if (uri.queryParametersAll.keys.any(_sensitiveKey) ||
-          uri.fragment.split('&')
-              .map((part) => part.split('=').first)
-              .any(_sensitiveKey)) {
+      String decodedUrl;
+      try {
+        decodedUrl = Uri.decodeComponent(rule.urlTemplate);
+      } on FormatException {
+        throw const RouterPortableException(RouterPortableErrorCode.invalidRule);
+      }
+      // Catch credential-like values even in a path or a nonstandard key.
+      if (_credentialValue.hasMatch(decodedUrl) ||
+          uri.queryParametersAll.keys.any(_sensitiveKey) ||
+          Uri.splitQueryString(uri.fragment).keys.any(_sensitiveKey)) {
         // No values are logged or silently redacted: export is rejected.
         throw const RouterPortableException(RouterPortableErrorCode.sensitiveUrl);
       }
