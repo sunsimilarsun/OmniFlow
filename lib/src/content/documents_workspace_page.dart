@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'content_client.dart';
 import 'documents_workspace_client.dart';
+import 'workspace_recovery_page.dart';
 
 /// Explicit grant -> select existing B05 note -> SAF Markdown/TXT write.
 class DocumentsWorkspacePage extends StatefulWidget {
@@ -636,6 +637,16 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
           const SizedBox(height: 10),
           const Text('将创建或复用 OmniFlow/Notes、Tasks、Exports、Attachments、'
               'Backups；更换位置时不会自动移动或删除旧文件。'),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) =>
+                WorkspaceRecoveryPage(documents: widget.documents))),
+            icon: const Icon(Icons.build_circle_outlined),
+            label: const Text('高级：S00 冲突恢复与历史归档'),
+          ),
+          const Text('仅供使用真实业务 ID、版本和来源哈希的维护场景。'
+              '不删除原文件，不代替最终的数据迁移/真机验收。'),
           const SizedBox(height: 20),
           Text('从内容库选择备忘录', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
