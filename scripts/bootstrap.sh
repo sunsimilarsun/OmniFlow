@@ -17,6 +17,8 @@ main_dir="$root/android/app/src/main"
 kotlin_dir="$main_dir/kotlin/dev/omniflow/omniflow"
 mkdir -p "$kotlin_dir" "$main_dir/res/xml" "$main_dir/res/values"
 cp "$root/native/android/MainActivity.kt" "$kotlin_dir/MainActivity.kt"
+cp "$root/native/android/ModuleCatalog.kt" "$kotlin_dir/ModuleCatalog.kt"
+cp "$root/native/android/ModulePreferences.kt" "$kotlin_dir/ModulePreferences.kt"
 for task_source in TodoStore.kt TodoReminders.kt TodoBridge.kt; do
   cp "$root/native/android/$task_source" "$kotlin_dir/$task_source"
 done
@@ -96,6 +98,8 @@ for batch_b_test in BrowserOpenDataB1ContractTest.kt BrowserOpenDataTest.kt Home
 done
 
 cp "$root/native/android/test/BrowserAbpRulesTest.kt" "$test_dir/BrowserAbpRulesTest.kt"
+cp "$root/native/android/test/ModuleCatalogChecks.kt" "$test_dir/ModuleCatalogChecks.kt"
+cp "$root/native/android/test/ModuleCatalogTest.kt" "$test_dir/ModuleCatalogTest.kt"
 cp "$root/native/android/test/WorkspaceContractTest.kt" "$test_dir/WorkspaceContractTest.kt"
 cp "$root/native/android/test/RouterAiDraftStoreTest.kt" "$test_dir/RouterAiDraftStoreTest.kt"
 cp "$root/native/android/test/WorkspaceContractChecks.kt" "$test_dir/WorkspaceContractChecks.kt"
