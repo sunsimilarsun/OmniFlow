@@ -228,6 +228,24 @@ class MainActivity : FlutterActivity() {
                     } catch (_: Exception) {
                         result.error("MODULE_STATE_UNAVAILABLE", "读取模块状态失败", null)
                     }
+                    "getModuleCapabilities" -> try {
+                        result.success(ModulePreferences.capabilities(this))
+                    } catch (_: Exception) {
+                        result.error("MODULE_STATE_UNAVAILABLE", "读取能力状态失败", null)
+                    }
+                    "resolveModuleCapability" -> {
+                        val arguments = call.arguments as? Map<*, *>
+                        val capability = arguments?.get("capabilityId") as? String
+                        val version = arguments?.get("interfaceVersion") as? Int
+                        if (capability == null || capability.length !in 1..96 || version == null) {
+                            result.error("INVALID_ARGUMENTS", "能力 ID 或接口版本无效", null)
+                        } else try {
+                            result.success(ModulePreferences.resolveCapability(
+                                this, capability, version).toWire())
+                        } catch (_: Exception) {
+                            result.error("MODULE_STATE_UNAVAILABLE", "能力状态无法确认", null)
+                        }
+                    }
                     "setModuleEnabled" -> try {
                         val id = call.argument<String>("id")
                         val enabled = call.argument<Boolean>("enabled")
