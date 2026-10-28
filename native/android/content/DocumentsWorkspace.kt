@@ -1718,6 +1718,211 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                     stableHash == head.entry.contentSha256 && code == null))
     }
 
+    private data class WorkspaceOrphan(
+        val segment: Int, val file: Node,
+        val parsed: WorkspaceRecoveryPolicy.Candidate?
+    ) {
+        val reference: String get() = segment.toString() + ":" + file.name
+    }
+
+    /** Reconstruct unreferenced staged objects solely from current SAF names
+     * and the complete hash-linked history. No orphan is silently adopted. */
+    private fun workspaceOrphans(
+        tree: Uri, directory: Node?, target: WorkspaceFileLedger.Target,
+        heads: List<WorkspaceFileLedger.Head>
+    ): List<WorkspaceOrphan> {
+        val committed = heads.map {
+            WorkspaceHistorySegments.index(it.entry.generation).toString() +
+                ":" + it.entry.stageName
+        }.toSet()
+        return workspaceArchiveWindows(tree, directory).flatMap { (number, node) ->
+            children(tree, node.id)
+                .filter { WorkspaceFileLedger.isStageFile(it.name) }
+                .map { file ->
+                    WorkspaceOrphan(number, file,
+                        WorkspaceRecoveryPolicy.candidate(number, file.name))
+                }
+        }.filter { it.reference !in committed }
+            .sortedWith(compareBy<WorkspaceOrphan>({ it.segment }, { it.file.name }))
+    }
+
+    /** Bounded read-only inventory: metadata and hashes only, no raw private
+     * content in the Flutter result. Cursor is bound to current filenames+tip
+     * and the selected candidate is rechecked again before any recovery copy. */
+    @Synchronized fun workspaceInspectOrphans(
+        target: WorkspaceFileLedger.Target,
+        offset: Int, limit: Int, expectedInventoryId: String?
+    ): Map<String, Any?> {
+        try { target.validate() }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        if (offset < 0 || limit !in 1..WorkspaceRecoveryPolicy.MAX_PAGE)
+            throw DocumentsFailure("RECOVERY_INVALID_PAGE")
+        val (tree, root) = workspaceRoot(false)
+        val directory = workspaceLedgerFolder(tree, root, target, false)
+        val heads = workspaceResolvedHeads(tree, directory, target)
+        val orphans = workspaceOrphans(tree, directory, target, heads)
+        val tip = heads.lastOrNull()?.sha256
+        val inventoryId = try {
+            WorkspaceRecoveryPolicy.fingerprint(tip, orphans.map { it.reference })
+        } catch (_: IllegalArgumentException) {
+            throw DocumentsFailure("RECOVERY_INVENTORY_LIMIT")
+        }
+        if (expectedInventoryId != null && inventoryId != expectedInventoryId)
+            throw DocumentsFailure("RECOVERY_INVENTORY_CHANGED")
+        val windows = workspaceArchiveWindows(tree, directory).toMap()
+        val page = orphans.drop(offset).take(limit).map { orphan ->
+            val declared = orphan.parsed?.declaredSha256
+            val data = try {
+                read(tree, orphan.file.id, WorkspaceFileLedger.MAX_BYTES)
+            } catch (e: DocumentsFailure) {
+                if (e.code == "CONTENT_TOO_LARGE_OR_INVALID") null else throw e
+            }
+            val actual = data?.let(::sha)
+            val match = WorkspaceRecoveryPolicy.mayPreserveOrphan(
+                orphan.parsed, actual, emptySet())
+            mapOf<String, Any?>(
+                "segment" to orphan.segment,
+                "relativeArchive" to if (orphan.segment == 1) "."
+                    else "Archive/" + WorkspaceHistorySegments.name(orphan.segment),
+                "filename" to orphan.file.name,
+                "sourceRevision" to orphan.parsed?.revision,
+                "declaredSha256" to declared,
+                "observedSha256" to actual,
+                "state" to if (match) "orphan_verified"
+                    else if (orphan.parsed == null) "unknown_stage_name"
+                    else "corrupt_or_unreadable",
+                "canPreserveCopy" to match
+            )
+        }
+        return mapOf<String, Any?>(
+            "state" to "inventory_only",
+            "authority" to "none",
+            "headSha256" to tip,
+            "inventoryId" to inventoryId,
+            "totalOrphans" to orphans.size,
+            "offset" to offset,
+            "hasMore" to (offset + page.size < orphans.size),
+            "nextOffset" to if (offset + page.size < orphans.size)
+                offset + page.size else null,
+            "archiveWindows" to windows.keys.size,
+            "items" to page
+        )
+    }
+
+    private fun workspacePreservedDirectory(
+        tree: Uri, directory: Node
+    ): Node {
+        val name = "Preserved"
+        val prior = child(tree, directory.id, name)
+        if (prior != null) {
+            if (prior.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                throw DocumentsFailure("RECOVERY_FOLDER_CONFLICT")
+            return prior
+        }
+        val folder = folder(tree, directory, name, true)
+        if (folder.name != name ||
+            folder.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+            throw DocumentsFailure("RECOVERY_FOLDER_CONFLICT")
+        return folder
+    }
+
+    /**
+     * The ONLY permitted S00 recovery mutation in this slice: append an
+     * independently hash-verified copy. It NEVER removes/renames/modifies
+     * the source, rewrites an old marker or changes business Authority.
+     *
+     * User confirmation, observed head and raw bytes hash are mandatory.
+     * A failed after-copy recheck leaves the original and the preserved copy
+     * intact, and reports RECOVERY_SOURCE_CHANGED for manual inspection.
+     */
+    @Synchronized fun workspacePreserveEvidence(
+        target: WorkspaceFileLedger.Target,
+        kind: String, segment: Int?, filename: String?,
+        expectedSha256: String, expectedHeadSha256: String?,
+        expectedInventoryId: String?, userConfirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        if (!userConfirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        try { target.validate(); WorkspaceRecoveryPolicy.evidenceName(expectedSha256) }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        val (tree, root) = workspaceRoot(true)
+        val directory = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("RECOVERY_TARGET_MISSING")
+        val heads = workspaceResolvedHeads(tree, directory, target)
+        if (heads.lastOrNull()?.sha256 != expectedHeadSha256)
+            throw DocumentsFailure("RECOVERY_STALE_HEAD")
+        val source: Node
+        val sourceType: String
+        when (kind) {
+            "orphan_stage" -> {
+                val items = workspaceOrphans(tree, directory, target, heads)
+                val inventoryId = try {
+                    WorkspaceRecoveryPolicy.fingerprint(
+                        heads.lastOrNull()?.sha256, items.map { it.reference })
+                } catch (_: IllegalArgumentException) {
+                    throw DocumentsFailure("RECOVERY_INVENTORY_LIMIT")
+                }
+                if (expectedInventoryId == null ||
+                    inventoryId != expectedInventoryId)
+                    throw DocumentsFailure("RECOVERY_INVENTORY_CHANGED")
+                val candidate = items.singleOrNull {
+                    it.segment == segment && it.file.name == filename
+                } ?: throw DocumentsFailure("RECOVERY_CANDIDATE_CHANGED")
+                if (candidate.parsed?.declaredSha256 != expectedSha256)
+                    throw DocumentsFailure("RECOVERY_CANDIDATE_CHANGED")
+                source = candidate.file
+                sourceType = candidate.reference
+            }
+            "stable_conflict" -> {
+                val current = workspaceListSnapshot(target)
+                val error = current["lastErrorCode"] as? String
+                if (!WorkspaceRecoveryPolicy.stableConflictMayPreserve(error))
+                    throw DocumentsFailure("RECOVERY_CONFLICT_NOT_CONFIRMED")
+                val parent = workspaceStableParent(tree, root, target, false)
+                    ?: throw DocumentsFailure("STABLE_MISSING")
+                source = child(tree, parent.id,
+                    target.logicalPath.substringAfterLast("/"))
+                    ?: throw DocumentsFailure("STABLE_MISSING")
+                sourceType = "stable_conflict"
+            }
+            else -> throw DocumentsFailure("RECOVERY_UNKNOWN_KIND")
+        }
+        val bytes = read(tree, source.id, WorkspaceFileLedger.MAX_BYTES)
+        if (sha(bytes) != expectedSha256)
+            throw DocumentsFailure("RECOVERY_SOURCE_CHANGED")
+        val preserved = workspacePreservedDirectory(tree, directory)
+        val name = WorkspaceRecoveryPolicy.evidenceName(expectedSha256)
+        val prior = child(tree, preserved.id, name)
+        val destination = prior ?: createFile(tree, preserved, name)
+        if (prior == null) {
+            if (read(tree, destination.id, WorkspaceFileLedger.MAX_BYTES).isNotEmpty())
+                throw DocumentsFailure("RECOVERY_NAME_COLLISION")
+            try {
+                resolver.openOutputStream(documentUri(tree, destination.id), "wt")?.use {
+                    it.write(bytes)
+                    it.flush()
+                } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) { throw e }
+            catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+            catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        }
+        if (child(tree, preserved.id, name)?.id != destination.id ||
+            sha(read(tree, destination.id, WorkspaceFileLedger.MAX_BYTES)) != expectedSha256)
+            throw DocumentsFailure("RECOVERY_COPY_UNVERIFIED")
+        if (sha(read(tree, source.id, WorkspaceFileLedger.MAX_BYTES)) != expectedSha256)
+            throw DocumentsFailure("RECOVERY_SOURCE_CHANGED")
+        return@synchronized mapOf(
+            "state" to "preserved_copy", "authority" to "none",
+            "module" to target.module, "nativeId" to target.nativeId,
+            "sourceKind" to kind, "sourceReference" to sourceType,
+            "sourceSha256" to expectedSha256,
+            "preservedRelativePath" to "Preserved/" + name,
+            "copySha256" to expectedSha256,
+            "idempotent" to (prior != null),
+            "requiresManualReview" to true,
+            "authorityActivated" to false
+        )
+    }
+
     @Synchronized override fun workspaceReconcile(
         target: WorkspaceFileLedger.Target
     ): Map<String, Any?> = try {
