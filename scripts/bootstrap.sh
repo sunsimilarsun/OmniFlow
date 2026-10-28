@@ -26,7 +26,7 @@ cp "$root/native/android/ModulePreferences.kt" "$kotlin_dir/ModulePreferences.kt
 for host_source in ModuleBuildProfile.kt WorkspaceFeatureBridge.kt WorkspaceFeatureHost.kt; do
   cp "$root/native/android/$host_source" "$kotlin_dir/$host_source"
 done
-for core_port in FeatureEntryPoints.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
+for core_port in FeatureEntryPoints.kt OptionalFeaturePorts.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
   cp "$root/native/android/$core_port" "$kotlin_dir/$core_port"
 done
 cp "$root/native/android/BrowserSplitInstallPolicy.kt" "$kotlin_dir/BrowserSplitInstallPolicy.kt"
@@ -37,6 +37,7 @@ cp "$root/native/android/ActionBridge.kt" "$kotlin_dir/ActionBridge.kt"
 cp "$root/native/android/ActionRequestPolicy.kt" "$kotlin_dir/ActionRequestPolicy.kt"
 cp "$root/native/android/WorkspaceContract.kt" "$kotlin_dir/WorkspaceContract.kt"
 cp "$root/native/android/RouterAiDraftStore.kt" "$kotlin_dir/RouterAiDraftStore.kt"
+cp "$root/native/android/RouterAiDraftPortAdapter.kt" "$kotlin_dir/RouterAiDraftPortAdapter.kt"
 cp "$root/native/android/RouterAiDraftBridge.kt" "$kotlin_dir/RouterAiDraftBridge.kt"
 cp "$root/native/android/SearchUiContract.kt" "$kotlin_dir/SearchUiContract.kt"
 cp "$root/native/android/OmniUiPreferences.kt" "$kotlin_dir/OmniUiPreferences.kt"
@@ -52,6 +53,7 @@ cp "$root/native/android/OmniHomeActivity.kt" "$kotlin_dir/OmniHomeActivity.kt"
 # Older build directories may still contain the removed external mail delegate.
 rm -f "$kotlin_dir/MailActions.kt"
 cp "$root/native/android/HomeSnapshotStore.kt" "$kotlin_dir/HomeSnapshotStore.kt"
+cp "$root/native/android/HomeProjectionPortAdapter.kt" "$kotlin_dir/HomeProjectionPortAdapter.kt"
 cp "$root/native/android/HomeFocusNativePublisher.kt" "$kotlin_dir/HomeFocusNativePublisher.kt"
 cp "$root/native/android/HomeLayoutStore.kt" "$kotlin_dir/HomeLayoutStore.kt"
 cp "$root/native/android/HomeLayoutModel.kt" "$kotlin_dir/HomeLayoutModel.kt"
@@ -195,6 +197,7 @@ GRADLE
 fi
 cp "$root/native/android/NativeAppNameMatcher.kt" "$kotlin_dir/NativeAppNameMatcher.kt"
 cp "$root/native/android/NativeTodoSuggestions.kt" "$kotlin_dir/NativeTodoSuggestions.kt"
+cp "$root/native/android/NativeTodoSearchPortAdapter.kt" "$kotlin_dir/NativeTodoSearchPortAdapter.kt"
 cp "$root/native/android/NativeLocalSearch.kt" "$kotlin_dir/NativeLocalSearch.kt"
 cp "$root/native/android/SystemSearchBridge.kt" "$kotlin_dir/SystemSearchBridge.kt"
 cp "$root/native/android/OmniFlowAccessibilityService.kt" "$kotlin_dir/OmniFlowAccessibilityService.kt"
