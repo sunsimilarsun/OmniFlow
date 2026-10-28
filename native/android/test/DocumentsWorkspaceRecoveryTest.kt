@@ -298,6 +298,36 @@ internal class DocumentsWorkspaceRecoveryTest {
             provider.bytes(requireNotNull(provider.childId(dir, raw))))
     }
 
+    @Test fun freshNoteCatalogDoesNotReadOrAdoptPreexistingFilesInLegacyNotesRoot() {
+        val legacyId = "550e8400-e29b-41d4-a716-446655440088"
+        val rootNotes = requireNotNull(provider.childId("root", "Notes"))
+        val oldFile = "note-$legacyId-primary-g1-0000000000000000.json"
+        provider.file(rootNotes, oldFile, "untrusted old marker".toByteArray())
+        provider.resetCounters()
+        val first = workspace.listPrimaryNotes(null, 10)
+        assertEquals("file_primary_catalog", first["state"])
+        assertEquals(0, first["total"])
+        assertEquals(emptyList<Any>(), first["items"])
+        val search = workspace.searchPrimaryNotes("old", null, 10)
+        assertEquals(emptyList<Any>(), search["items"])
+        assertEquals(0, search["totalCandidates"])
+        assertEquals(0, provider.creates)
+        assertEquals(0, provider.outputOpens)
+
+        // The new namespace lazily creates only Notes/Fresh; even if a
+        // previously used UUID appears in old files, no original is adopted.
+        val created = workspace.createPrimaryNote(
+            legacyId, 10L, "全新文件笔记", "全新正文", emptyList())
+        assertEquals("file_primary", created["state"])
+        val fresh = requireNotNull(provider.childId(rootNotes, "Fresh"))
+        assertEquals(true, provider.childNames(fresh).any {
+            it.startsWith("note-$legacyId-primary-")
+        })
+        assertArrayEquals("untrusted old marker".toByteArray(),
+            provider.bytes(requireNotNull(provider.childId(rootNotes, oldFile))))
+        assertEquals(1, workspace.listPrimaryNotes(null, 10)["total"])
+    }
+
     class FixtureProvider(private val storage: File) : DocumentsProvider() {
         private data class Record(val id: String, val parent: String?, val name: String,
                                   val mime: String, val file: File?)
