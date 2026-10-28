@@ -1506,12 +1506,14 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (!partial && chain.size > 1 && chain.last().head == null) {
             val prepared = chain.last()
             val prior = chain[chain.lastIndex - 1].head
+            val archivedAnchor = prepared.anchor
+                ?: throw DocumentsFailure("ARCHIVE_ANCHOR_CONFLICT")
             if (prior != null && prior.sha256 == expectedHeadSha256 &&
                 prior.entry.sourceRevision == target.sourceRevision &&
                 prior.entry.sourceHash == target.sourceHash &&
-                prepared.anchor?.previousHeadSha256 == prior.sha256) {
+                archivedAnchor.previousHeadSha256 == prior.sha256) {
                 if (pending != null && pending !=
-                    WorkspaceFileEpochs.encode(prepared.anchor))
+                    WorkspaceFileEpochs.encode(archivedAnchor))
                     throw DocumentsFailure("ARCHIVE_PENDING_CONFLICT")
                 if (!prefs.edit().putBoolean(workspaceSeenKey(target), true)
                         .remove(archiveKey).commit())
@@ -1521,7 +1523,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                     "authorityActivated" to false, "epoch" to prepared.number,
                     "archivedHeadSha256" to prior.sha256,
                     "anchorSha256" to WorkspaceFileEpochs.anchorSha256(
-                        prepared.anchor),
+                        archivedAnchor),
                     "archivedFilesRemoved" to 0, "unchanged" to true)
             }
         }
