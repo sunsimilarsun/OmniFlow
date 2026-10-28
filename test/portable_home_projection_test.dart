@@ -209,4 +209,119 @@ void main() {
       reason: HomePortableInvalidation.permissionRevoked);
     expect(index.find(memo)?.status, HomePortableStatus.permissionLost);
   });
+
+  test('ready and invalidated wire both round-trip without losing identity', () {
+    final saved = HomePortableSummary(
+      source: memo, sourceGeneration: 9, updatedAtMs: 420,
+      status: HomePortableStatus.ready, title: '计划',
+      excerpt: '数学内容', count: 0,
+    );
+    expect(HomePortableSummary.fromWire(saved.toWire()).toWire(), saved.toWire());
+    expect(HomePortableSourceRef.fromWire(memo.toRouteArgs()).cacheKey, memo.cacheKey);
+    final revoked = HomePortableSummary.invalidated(
+      source: memo, sourceGeneration: 10, updatedAtMs: 451,
+      reason: HomePortableInvalidation.permissionRevoked,
+      errorCode: 'PERMISSION_REVOKED');
+    expect(HomePortableSummary.fromWire(revoked.toWire()).toWire(), revoked.toWire());
+  });
+
+  test('malformed, unknown and contradictory wire fields fail closed', () {
+    final raw = ready(memo, 1, 'safe').toWire();
+    expect(() => HomePortableSummary.fromWire({...raw, 'widgetId': 41}), throwsFormatException);
+    expect(() => HomePortableSummary.fromWire({...raw}..remove('kind')), throwsFormatException);
+    expect(() => HomePortableSummary.fromWire({...raw, 'sourceGeneration': '1'}), throwsFormatException);
+    expect(() => HomePortableSummary.fromWire({...raw, 'count': 1.0}), throwsFormatException);
+    final revoked = HomePortableSummary.invalidated(
+      source: memo, sourceGeneration: 2, updatedAtMs: 120,
+      reason: HomePortableInvalidation.permissionRevoked).toWire();
+    expect(() => HomePortableSummary.fromWire({...revoked, 'status': 'missing'}), throwsFormatException);
+    expect(() => HomePortableSummary.fromWire({...revoked, 'reason': 'renamed'}), throwsFormatException);
+    expect(() => HomePortableSummary.fromWire({...revoked, 'status': 'ready'}), throwsFormatException);
+  });
+
+  test('invalid status/error combinations and out-of-range values fail', () {
+    expect(() => HomePortableSummary(
+      source: memo, sourceGeneration: 1, updatedAtMs: 100,
+      status: HomePortableStatus.deleted,
+      reason: HomePortableInvalidation.sourceError), throwsFormatException);
+    expect(() => HomePortableSummary(
+      source: memo, sourceGeneration: 0x8000000000000000, updatedAtMs: 1,
+      status: HomePortableStatus.ready), throwsFormatException);
+    expect(() => HomePortableSummary(
+      source: memo, sourceGeneration: 1, updatedAtMs: 1,
+      status: HomePortableStatus.ready, title: String.fromCharCode(0xd800)),
+      throwsFormatException);
+  });
+
+  test('oversized complete producer batch rejects without changing index', () {
+    final index = HomePortableProjectionIndex();
+    final thirteen = List.generate(13, (n) => HomePortableSourceRef(
+      module: 'b05',
+      nativeId: '${n.toRadixString(16).padLeft(8, '0')}-aaaa-bbbb-cccc-dddddddddddd',
+      kind: 'note'));
+    expect(() => index.replaceSource(
+      module: 'b05', sourceGeneration: 1, updatedAtMs: 100,
+      complete: true, items: [for (final ref in thirteen) ready(ref, 1, 'safe')]),
+      throwsFormatException);
+    expect(index.all(), isEmpty);
+    expect(index.generationOf('b05'), isNull);
+  });
+
+  test('bounded source cache does not retain unlimited old identifiers', () {
+    final index = HomePortableProjectionIndex();
+    final twelve = List.generate(12, (n) => HomePortableSourceRef(
+      module: 'b05',
+      nativeId: '${n.toRadixString(16).padLeft(8, '0')}-aaaa-bbbb-cccc-dddddddddddd',
+      kind: 'note'));
+    index.replaceSource(
+      module: 'b05', sourceGeneration: 1, updatedAtMs: 100,
+      complete: true, items: [for (final ref in twelve) ready(ref, 1, 'private')]);
+    index.replaceSource(
+      module: 'b05', sourceGeneration: 2, updatedAtMs: 110,
+      complete: true, items: [ready(memo, 2, 'current')]);
+    expect(index.all().length, lessThanOrEqualTo(12));
+    expect(index.find(twelve.first)?.status, HomePortableStatus.missing);
+    expect(index.find(twelve.first)?.excerpt, isEmpty);
+  });
+
+  test('out-of-order same-generation invalidation never overwrites newer card', () {
+    final index = HomePortableProjectionIndex();
+    index.replaceSource(
+      module: 'b05', sourceGeneration: 5, updatedAtMs: 200,
+      complete: true, items: [HomePortableSummary(
+        source: memo, sourceGeneration: 5, updatedAtMs: 200,
+        status: HomePortableStatus.ready, title: 'new')]);
+    expect(index.invalidateSource(
+      module: 'b05', sourceGeneration: 5, updatedAtMs: 199,
+      reason: HomePortableInvalidation.permissionRevoked), isFalse);
+    expect(index.invalidateItem(
+      source: memo, sourceGeneration: 5, updatedAtMs: 199,
+      reason: HomePortableInvalidation.recordDeleted), isFalse);
+    expect(index.find(memo)?.title, 'new');
+  });
+
+  test('delayed source batch cannot resurrect a tombstoned memo', () {
+    final index = HomePortableProjectionIndex();
+    index.replaceSource(
+      module: 'b05', sourceGeneration: 1, updatedAtMs: 100,
+      complete: true, items: [ready(memo, 1, 'old')]);
+    index.invalidateItem(
+      source: memo, sourceGeneration: 3, updatedAtMs: 110,
+      reason: HomePortableInvalidation.recordDeleted);
+    expect(index.replaceSource(
+      module: 'b05', sourceGeneration: 2, updatedAtMs: 120,
+      complete: true, items: [ready(memo, 2, 'old')]), isFalse);
+    expect(index.find(memo)?.status, HomePortableStatus.deleted);
+    expect(index.find(memo)?.excerpt, isEmpty);
+  });
+
+  test('source future-dated item rejected before mutating state', () {
+    final index = HomePortableProjectionIndex();
+    expect(() => index.replaceSource(
+      module: 'b05', sourceGeneration: 1, updatedAtMs: 99,
+      complete: true, items: [ready(memo, 1, 'too new')]),
+      throwsFormatException);
+    expect(index.generationOf('b05'), isNull);
+  });
+
 }
