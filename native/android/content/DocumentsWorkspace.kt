@@ -797,8 +797,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "baselineEvidenceVerified" to (baseline != null),
             "basePreview" to baseText?.take(1200),
             "baseBodySha256" to baseline?.second?.bodySha256,
-            "roomDiffFromBase" to roomDelta?.let(ExternalNoteThreeWayDiff::wire),
-            "externalDiffFromBase" to externalDelta?.let(ExternalNoteThreeWayDiff::wire),
+            "roomDiffFromBase" to roomDelta?.let { ExternalNoteThreeWayDiff.wire(it) },
+            "externalDiffFromBase" to externalDelta?.let { ExternalNoteThreeWayDiff.wire(it) },
             "sourceFreshnessChecked" to false,
             "providerCasGuaranteed" to false,
             "authorityActivated" to false
