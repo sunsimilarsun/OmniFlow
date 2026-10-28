@@ -738,4 +738,93 @@ class OpenFileRevisionPolicyTest {
         assertEquals(true, eligible > 100)
     }
 
+
+    @Test fun externalSnapshotHistoryPagesAll41WithoutRemovingOldNames() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val names = (0 until 41).map { index ->
+            OpenStableFileRecoveryPolicy.snapshotName(id, "markdown",
+                index.toString(16).padStart(64, '0'))
+        }
+        val first = ExternalSnapshotHistoryPolicy.page(id, names, null, 16)
+        assertEquals(16, first.names.size)
+        assertEquals(41, first.total)
+        assertEquals(true, first.hasMore)
+        val second = ExternalSnapshotHistoryPolicy.page(id, names, first.nextCursor, 16)
+        assertEquals(16, second.names.size)
+        assertEquals(true, second.hasMore)
+        val final = ExternalSnapshotHistoryPolicy.page(id, names, second.nextCursor, 16)
+        assertEquals(9, final.names.size)
+        assertEquals(false, final.hasMore)
+        assertEquals(null, final.nextCursor)
+        assertEquals(names.toSet(), (first.names + second.names + final.names).toSet())
+        assertEquals(names.size, (first.names + second.names + final.names).distinct().size)
+    }
+
+    @Test fun snapshotHistoryCursorInvalidatesOnRenameInsertAndMalformedDuplicates() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val names = (0 until 18).map { index ->
+            OpenStableFileRecoveryPolicy.snapshotName(id, "markdown",
+                index.toString(16).padStart(64, '0'))
+        }
+        val first = ExternalSnapshotHistoryPolicy.page(id, names, null, 16)
+        assertEquals("SNAPSHOT_HISTORY_CHANGED",
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalSnapshotHistoryPolicy.page(id, names.drop(1), first.nextCursor, 16)
+            }.message)
+        assertEquals("SNAPSHOT_HISTORY_CHANGED",
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalSnapshotHistoryPolicy.page(id,
+                    names + OpenStableFileRecoveryPolicy.snapshotName(id, "markdown",
+                        "f".repeat(64)), first.nextCursor, 16)
+            }.message)
+        assertEquals("SNAPSHOT_CURSOR_INVALID",
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalSnapshotHistoryPolicy.page(id, names, "not-a-cursor", 16)
+            }.message)
+        assertEquals("SNAPSHOT_HISTORY_DUPLICATE",
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalSnapshotHistoryPolicy.page(id, names + names.first(), null, 16)
+            }.message)
+        assertEquals("SNAPSHOT_HISTORY_LIMIT",
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalSnapshotHistoryPolicy.page(id, names, null, 17)
+            }.message)
+        assertEquals(ExternalSnapshotHistoryPolicy.FORMAT,
+            "omniflow.external-snapshot-history.v1")
+    }
+
+    @Test fun isolatedCorruptEvidenceHasFullHashesAndSupportsZeroBytes() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val expected = "a".repeat(64)
+        val empty = ContentContract.sha256("")
+        val where = ExternalSnapshotHistoryPolicy.folderParts(id, expected)
+        assertEquals(listOf("ExternalRecovery", id, expected), where)
+        val damaged = ExternalSnapshotHistoryPolicy.Evidence(
+            ExternalSnapshotHistoryPolicy.Kind.DAMAGED, id, expected, empty, 0)
+        val proof = ExternalSnapshotHistoryPolicy.proof(damaged)
+        assertEquals(true, proof.contains("\"byteLength\":0"))
+        assertEquals(true, proof.contains(empty))
+        assertEquals("damaged-$empty.bin",
+            ExternalSnapshotHistoryPolicy.contentName(
+                ExternalSnapshotHistoryPolicy.Kind.DAMAGED, empty))
+        assertEquals("damaged-$empty.json",
+            ExternalSnapshotHistoryPolicy.receiptName(
+                ExternalSnapshotHistoryPolicy.Kind.DAMAGED, empty))
+        val repaired = ExternalSnapshotHistoryPolicy.Evidence(
+            ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED, id, expected, expected, 40)
+        assertEquals(true, ExternalSnapshotHistoryPolicy.proof(repaired)
+            .contains("\"kind\":\"reconstructed\""))
+        assertEquals("reconstructed-$expected.md",
+            ExternalSnapshotHistoryPolicy.contentName(
+                ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED, expected))
+        assertEquals("SNAPSHOT_EVIDENCE_NOT_DAMAGED",
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalSnapshotHistoryPolicy.proof(damaged.copy(observedSha256 = expected))
+            }.message)
+        assertEquals("SNAPSHOT_EVIDENCE_RECOVERY_MISMATCH",
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalSnapshotHistoryPolicy.proof(repaired.copy(observedSha256 = empty))
+            }.message)
+    }
+
 }
