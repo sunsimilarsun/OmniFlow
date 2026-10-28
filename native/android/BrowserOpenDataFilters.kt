@@ -26,7 +26,7 @@ internal object BrowserOpenDataFilters {
     private val digest = Regex("[a-f0-9]{64}")
     private val safeHostname = Regex("""[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?""")
     private val suspiciousRule = Regex(
-        """(?i)(?:authorization\s*:|cookie\s*:|bearer\s+[a-z0-9._~+/=-]{12,}|[?&](?:token|access_token|api_key|signature|secret|password|credential)=)"""
+        """(?i)(?:authorization\s*:|cookie\s*:|bearer\s+[a-z0-9._~+/=-]{12,}|[?&](?:token|access_token|api_key|signature|secret|password|credential)=|\b(?:api[_-]?key|access[_-]?token|password|client[_-]?secret)\b\s*[:=]\s*["'][^"'\r\n]{6,}["'])"""
     )
 
     data class Subscription(
@@ -150,6 +150,9 @@ internal object BrowserOpenDataFilters {
                         (text[index] == '}' && frames.last().kind != '{') ||
                         (text[index] == ']' && frames.last().kind != '[')) return false
                     frames.removeAt(frames.lastIndex)
+                    if (frames.isEmpty() &&
+                        text.substring(index + 1).any { !it.isWhitespace() })
+                        return false
                 }
                 '"' -> {
                     val begin = index
