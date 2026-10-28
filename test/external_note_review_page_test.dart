@@ -21,11 +21,17 @@ void main() {
   var canImport = true;
   var forgedAuthority = false;
   var contentUnknownAck = false;
+  var beforeExternalEdit = false;
+  var baseAvailable = false;
+  var badBaselineReceipt = false;
+  var malformedDiff = false;
   Map<Object?, Object?>? contentCreate;
   Map<String, Object?> observation() => {
     'itemId': noteId, 'authority': 'legacy_authority',
-    'sourceRevisionChecked': false, 'state': 'external_edit_conflict',
-    'observedSha256': hash, 'expectedSha256': 'a' * 64,
+    'sourceRevisionChecked': false,
+    'state': beforeExternalEdit ? 'matching_export' : 'external_edit_conflict',
+    'observedSha256': beforeExternalEdit ? 'a' * 64 : hash,
+    'expectedSha256': 'a' * 64,
   };
   Map<String, Object?> review() => {
     'protocolFormat': 'omniflow.external-note-review.v1',
@@ -35,7 +41,22 @@ void main() {
     'rawBytesPreserved': true, 'sourceFreshnessChecked': false,
     'providerCasGuaranteed': false, 'authorityActivated': forgedAuthority,
     'canOverwriteOriginal': false, 'canAutoMerge': false,
-    'threeWayBaseContentAvailable': false,
+    'threeWayBaseContentAvailable': baseAvailable,
+    'baselineEvidenceVerified': baseAvailable,
+    if (baseAvailable) 'baseBodySha256': 'a' * 64,
+    if (baseAvailable) 'basePreview': '原版正文',
+    if (baseAvailable) 'roomDiffFromBase': {
+      'complete': true,
+      'hunks': malformedDiff ? <Object?>['forged'] : <Object?>[
+        {'baseStartLine': 1, 'removed': ['原版正文'], 'added': ['数据库修改']}
+      ],
+    },
+    if (baseAvailable) 'externalDiffFromBase': {
+      'complete': true,
+      'hunks': <Object?>[
+        {'baseStartLine': 1, 'removed': ['原版正文'], 'added': [external]}
+      ],
+    },
     'identityAndProtectedMetadataReadOnly': true,
     'externalContentHandling': 'raw_markdown_body',
     'previewExternal': external, 'previewRoom': '旧数据库正文',
@@ -50,6 +71,10 @@ void main() {
     canImport = true;
     forgedAuthority = false;
     contentUnknownAck = false;
+    beforeExternalEdit = false;
+    baseAvailable = false;
+    badBaselineReceipt = false;
+    malformedDiff = false;
     contentCreate = null;
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(docs, (call) async {
@@ -57,6 +82,17 @@ void main() {
       switch (call.method) {
         case 'inspectStableExportRecovery':
           return observation();
+        case 'captureExternalNoteBaseline':
+          expect(call.arguments['confirmed'], true);
+          expect(call.arguments['expectedExportSha256'], 'a' * 64);
+          return {
+            'protocolFormat': 'omniflow.external-baseline.v1',
+            'itemId': noteId, 'state': 'baseline_saved',
+            'baseSha256': 'a' * 64,
+            'baselineEvidenceVerified': !badBaselineReceipt,
+            'authorityActivated': false,
+            'providerCasGuaranteed': false,
+          };
         case 'captureExternalNoteSnapshot':
           expect(call.arguments['confirmed'], true);
           expect(call.arguments['expectedObservedSha256'], hash);
@@ -193,4 +229,51 @@ void main() {
     expect(contentCreate, isNull);
     expect(calls, isNot(contains('docs:openReviewedExternalNoteImport')));
   });
+
+  testWidgets('baseline must be explicitly saved before editor changes file',
+      (tester) async {
+    beforeExternalEdit = true;
+    await open(tester);
+    expect(calls, ['docs:inspectStableExportRecovery']);
+    await tap(tester, '外部编辑前：保存三方对照基准');
+    await tap(tester, '取消');
+    expect(calls, ['docs:inspectStableExportRecovery']);
+    await tap(tester, '外部编辑前：保存三方对照基准');
+    await tap(tester, '确认');
+    expect(calls.last, 'docs:captureExternalNoteBaseline');
+    expect(contentCreate, isNull);
+    expect(find.textContaining('基准正文与校验清单已保存'), findsOneWidget);
+  });
+
+  testWidgets('both-changed review shows two independent base diffs', (tester) async {
+    state = 'both_changed';
+    baseAvailable = true;
+    await open(tester);
+    await preserve(tester);
+    expect(find.textContaining('已核验的上次导出基准正文'), findsOneWidget);
+    expect(find.textContaining('基准 → 当前数据库的行差异'), findsOneWidget);
+    expect(find.textContaining('基准 → 外部文件的行差异'), findsOneWidget);
+    expect(find.textContaining('不自动合并'), findsWidgets);
+    expect(contentCreate, isNull);
+  });
+
+  testWidgets('forged or truncated diff receipt cannot enable import', (tester) async {
+    baseAvailable = true;
+    malformedDiff = true;
+    await open(tester);
+    await preserve(tester);
+    expect(find.textContaining('操作未确认'), findsOneWidget);
+    expect(contentCreate, isNull);
+  });
+
+  testWidgets('unverified baseline save receipt is rejected', (tester) async {
+    beforeExternalEdit = true;
+    badBaselineReceipt = true;
+    await open(tester);
+    await tap(tester, '外部编辑前：保存三方对照基准');
+    await tap(tester, '确认');
+    expect(find.textContaining('操作未确认'), findsOneWidget);
+    expect(contentCreate, isNull);
+  });
+
 }
