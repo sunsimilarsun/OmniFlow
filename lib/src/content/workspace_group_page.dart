@@ -146,9 +146,12 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
     final value = values[widget.nativeId];
     if (value == null) return;
     if (value is! Map ||
-        !WorkspaceGroupClient._hash(value['commit']) ||
+        (value['commit'] != null &&
+            !WorkspaceGroupClient._hash(value['commit'])) ||
         (value['pendingCommit'] != null &&
             !WorkspaceGroupClient._hash(value['pendingCommit'])) ||
+        (value['commit'] == null && value['pendingCommit'] == null) ||
+        (value['commit'] == null && value['session'] != null) ||
         value['session'] != null &&
             (value['session'] is! String ||
                 !RegExp(
@@ -156,10 +159,12 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
                 ).hasMatch(value['session'] as String))) {
       throw const FormatException('Invalid candidate locator');
     }
-    _commit = value['commit'] as String;
+    // Generation 1 can crash before any completed commit exists. In that case
+    // only pendingCommit is present; verify it without inventing a parent.
+    _commit = value['commit'] as String?;
     _pendingCommit = value['pendingCommit'] as String?;
     _session = value['session'] as String?;
-    await _readCandidate(); // The last confirmed version is still the initial choice.
+    if (_commit != null) await _readCandidate();
     final pending = _pendingCommit;
     if (pending != null) {
       var verified = false;
@@ -171,7 +176,7 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
       } on Exception {
         // Incomplete/permission-lost/corrupt attempts remain preserved. Do not
         // advance the locator, silently discard the hint or retry SAF writes.
-        _notice = '发现尚未确认的候选写入；旧版本仍可用，原始文件与待恢复记录已保留。';
+        _notice = '发现尚未确认的候选写入；若已有旧候选则仍可读取，原始文件与待恢复记录已保留。';
       }
       if (verified) {
         _commit = pending;

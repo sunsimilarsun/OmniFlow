@@ -19,7 +19,9 @@ void main() {
   var badBackup = false;
   var activated = false;
   var failNextUpdateWrite = false;
+  var failNextInitialWrite = false;
   var missingUpdatedCandidate = false;
+  var missingInitialCandidate = false;
   Map<String, Object?> receipt({bool versionTwo = false}) => {
     'protocolFormat': 'omniflow.workspace-group-executor.v1',
     'scope': versionTwo
@@ -55,7 +57,9 @@ void main() {
     activated = false;
     updateActive = false;
     failNextUpdateWrite = false;
+    failNextInitialWrite = false;
     missingUpdatedCandidate = false;
+    missingInitialCandidate = false;
     SharedPreferences.setMockInitialValues({});
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -67,9 +71,18 @@ void main() {
               (call.method == 'groupReadNoteCandidate' &&
                   args['commitSha256'] == updatedCommit);
           if (call.method == 'groupWriteNoteCandidate' &&
+              !updateActive && failNextInitialWrite) {
+            failNextInitialWrite = false;
+            throw PlatformException(code: 'GROUP_WRITE_UNCERTAIN');
+          }
+          if (call.method == 'groupWriteNoteCandidate' &&
               updateActive && failNextUpdateWrite) {
             failNextUpdateWrite = false;
             throw PlatformException(code: 'GROUP_WRITE_UNCERTAIN');
+          }
+          if (call.method == 'groupReadNoteCandidate' &&
+              args['commitSha256'] == commit && missingInitialCandidate) {
+            throw PlatformException(code: 'GROUP_CANDIDATE_MISSING');
           }
           if (call.method == 'groupReadNoteCandidate' &&
               args['commitSha256'] == updatedCommit && missingUpdatedCandidate) {
@@ -240,6 +253,48 @@ void main() {
     expect(calls, isEmpty);
     expect(find.textContaining('Invalid candidate locator'), findsNothing);
     expect(find.textContaining('本步骤未确认完成'), findsOneWidget);
+  });
+
+  testWidgets('first generation unknown receipt is verified without a parent on restart', (tester) async {
+    await open(tester);
+    await tap(tester, '1. 读取当前笔记');
+    failNextInitialWrite = true;
+    await tap(tester, '2. 创建候选副本');
+    await tap(tester, '确认');
+    final prefs = await SharedPreferences.getInstance();
+    const indexKey = 'omniflow_group_copy_locators_v1';
+    var index = jsonDecode(prefs.getString(indexKey)!) as Map;
+    expect((index[id] as Map)['commit'], isNull);
+    expect((index[id] as Map)['pendingCommit'], commit);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    calls.clear();
+    await open(tester);
+    expect(calls, ['groupReadNoteCandidate']);
+    index = jsonDecode((await SharedPreferences.getInstance()).getString(indexKey)!) as Map;
+    expect((index[id] as Map)['commit'], commit);
+    expect((index[id] as Map).containsKey('pendingCommit'), isFalse);
+    expect(find.textContaining('已重新核验上次中断'), findsOneWidget);
+  });
+
+  testWidgets('incomplete first generation remains pending without a false parent', (tester) async {
+    await open(tester);
+    await tap(tester, '1. 读取当前笔记');
+    failNextInitialWrite = true;
+    await tap(tester, '2. 创建候选副本');
+    await tap(tester, '确认');
+    missingInitialCandidate = true;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+    calls.clear();
+    await open(tester);
+    expect(calls, ['groupReadNoteCandidate']);
+    expect(calls, isNot(contains('groupWriteNoteCandidate')));
+    final prefs = await SharedPreferences.getInstance();
+    final index = jsonDecode(prefs.getString('omniflow_group_copy_locators_v1')!) as Map;
+    expect((index[id] as Map)['commit'], isNull);
+    expect((index[id] as Map)['pendingCommit'], commit);
+    expect(find.textContaining('存在待恢复的候选副本'), findsOneWidget);
   });
 
 }
