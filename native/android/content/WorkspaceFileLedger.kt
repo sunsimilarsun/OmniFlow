@@ -216,4 +216,8 @@ internal interface WorkspaceFilePort {
         target: WorkspaceFileLedger.Target,
         expectedHeadSha256: String, confirmed: Boolean
     ): Map<String, Any?>
+    fun workspaceDismissPending(
+        target: WorkspaceFileLedger.Target, kind: String,
+        expectedPendingSha256: String, confirmed: Boolean
+    ): Map<String, Any?>
 }
