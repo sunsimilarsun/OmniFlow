@@ -1,3 +1,5 @@
+> **Browser 可安装模块 P0（2026-10-29，独立候选）**：已提交本地/网络共用 Split APK 预检（Kotlin 40/40）与签名发行描述生成器（Python 6/6）。现有浏览器仍编入 base APK，尚无 Split 工件、模块安装器或可使用的本地/网络安装 UI。详见 [P0 交接](docs/BROWSER_SPLIT_INSTALL_P0_20261029.md)。
+
 > **R3a 已退出 UI 清理（2026-10-28，独立分支，未验收）**：删除不可达的 B05 旧内容 UI；Action Hub 保存改接新的 Notes/Fresh Markdown，核对原文件回执。尚未运行 Flutter/Android 全量测试。见 [R3a 交接](docs/MODULE_REFACTOR_R3A_PRUNE_20261028.md)。
 
 # OmniFlow
