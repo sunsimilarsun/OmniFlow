@@ -1332,6 +1332,272 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             catch (_: IllegalArgumentException) { throw DocumentsFailure("HEAD_CHAIN_CONFLICT") }
     }
 
+
+    private data class WorkspaceEpoch(
+        val number: Int, val directory: Node,
+        val head: WorkspaceFileLedger.Head?,
+        val anchor: WorkspaceFileEpochs.Anchor?
+    )
+
+    /**
+     * Rebuild every epoch from user-authorized SAF files, including epoch 1's
+     * pre-existing V1 layout. No local preference is a head pointer.
+     * Invalid, missing, duplicate or partial cross-epoch anchors fail closed.
+     */
+    private fun workspaceEpochChain(
+        tree: Uri, ledger: Node, target: WorkspaceFileLedger.Target
+    ): List<WorkspaceEpoch> {
+        val primaryHead = workspaceHead(tree, ledger, target)
+        val result = arrayListOf(WorkspaceEpoch(1, ledger, primaryHead, null))
+        val container = child(tree, ledger.id, "epochs") ?: return result
+        if (container.mime != DocumentsContract.Document.MIME_TYPE_DIR ||
+            container.name != "epochs") throw DocumentsFailure("ARCHIVE_DIRECTORY_CONFLICT")
+        val nodes = children(tree, container.id)
+        if (nodes.size >= WorkspaceFileEpochs.MAX_EPOCHS)
+            throw DocumentsFailure("ARCHIVE_LIMIT")
+        if (nodes.any {
+                it.mime != DocumentsContract.Document.MIME_TYPE_DIR ||
+                    WorkspaceFileEpochs.parseEpochDir(it.name) == null
+            }) throw DocumentsFailure("ARCHIVE_DIRECTORY_CONFLICT")
+        val indexed = nodes.sortedBy { WorkspaceFileEpochs.parseEpochDir(it.name) }
+        for ((index, node) in indexed.withIndex()) {
+            val number = index + 2
+            if (WorkspaceFileEpochs.parseEpochDir(node.name) != number)
+                throw DocumentsFailure("ARCHIVE_GAP_OR_FORK")
+            val records = children(tree, node.id).filter {
+                WorkspaceFileEpochs.isPossibleAnchor(it.name)
+            }.map { file ->
+                val raw = read(tree, file.id, 4096)
+                val value = try {
+                    Charsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(raw)).toString()
+                } catch (_: Exception) { throw DocumentsFailure("ARCHIVE_ANCHOR_CONFLICT") }
+                WorkspaceFileEpochs.AnchorFile(file.name, value)
+            }
+            val previous = result.last().head
+            val validated = try {
+                WorkspaceFileEpochs.verify(target, number, previous, records)
+            } catch (_: IllegalArgumentException) {
+                throw DocumentsFailure(if (records.isEmpty()) "ARCHIVE_ANCHOR_PENDING"
+                    else "ARCHIVE_ANCHOR_CONFLICT")
+            }
+            val head = workspaceHead(tree, node, target)
+            if (head != null && head.entry.sourceRevision <=
+                validated.previousSourceRevision) {
+                throw DocumentsFailure("ARCHIVE_SOURCE_ROLLBACK")
+            }
+            result.add(WorkspaceEpoch(number, node, head, validated))
+        }
+        return result
+    }
+
+    private fun workspaceLatestHead(chain: List<WorkspaceEpoch>): WorkspaceEpoch? =
+        chain.lastOrNull { it.head != null }
+
+    private fun workspaceEpochForStage(
+        chain: List<WorkspaceEpoch>, target: WorkspaceFileLedger.Target,
+        contentSha256: String
+    ): WorkspaceEpoch {
+        val current = chain.last()
+        val last = workspaceLatestHead(chain)
+        if (last?.head?.entry?.sourceRevision == target.sourceRevision) {
+            val head = last.head ?: throw DocumentsFailure("HEAD_MISSING")
+            if (head.entry.sourceHash != target.sourceHash ||
+                head.entry.formatVersion != target.formatVersion ||
+                head.entry.contentSha256 != contentSha256)
+                throw DocumentsFailure("HEAD_REVISION_CONFLICT")
+            return last
+        }
+        if (last?.head != null &&
+            target.sourceRevision <= last.head.entry.sourceRevision)
+            throw DocumentsFailure("STALE_HEAD")
+        if (current.head?.entry?.generation == WorkspaceFileLedger.MAX_VERSIONS.toLong())
+            throw DocumentsFailure("ARCHIVE_REQUIRED")
+        return current
+    }
+
+    private fun workspaceEpochSummaries(
+        tree: Uri, chain: List<WorkspaceEpoch>
+    ): List<WorkspaceFileEpochs.Summary> = chain.mapIndexed { index, epoch ->
+        val all = children(tree, epoch.directory.id)
+        val records = all.filter { WorkspaceFileLedger.isPossibleMarker(it.name) }
+        val referenced = records.map { file ->
+            val raw = read(tree, file.id, 4096)
+            val serialized = try {
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(raw)).toString()
+            } catch (_: Exception) { throw DocumentsFailure("HEAD_CHAIN_CONFLICT") }
+            try {
+                WorkspaceFileLedger.decode(
+                    WorkspaceFileLedger.FileRecord(file.name, serialized)
+                ).entry.stageName
+            } catch (_: IllegalArgumentException) {
+                throw DocumentsFailure("HEAD_CHAIN_CONFLICT")
+            }
+        }.toSet()
+        val staged = all.filter { WorkspaceFileLedger.isStageFile(it.name) }
+        WorkspaceFileEpochs.Summary(
+            epoch = epoch.number,
+            committedVersions = records.size,
+            headSha256 = epoch.head?.sha256,
+            archived = index < chain.lastIndex,
+            stagedFiles = staged.size,
+            orphanFiles = staged.count {
+                WorkspaceFileEpochs.parseStageName(it.name) == null ||
+                    it.name !in referenced
+            }
+        )
+    }
+
+    /**
+     * Explicit archive rollover, without moving or deleting historical
+     * objects. A hash-linked anchor seals the previous full 256-commit epoch.
+     * Repeating the same request is idempotent. Interruption leaves a pending
+     * record and an incomplete new epoch, not a fabricated latest head.
+     */
+    @Synchronized fun workspacePrepareNextEpoch(
+        target: WorkspaceFileLedger.Target, expectedHeadSha256: String,
+        confirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        try { target.validate() }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        if (!Regex("[0-9a-f]{64}").matches(expectedHeadSha256))
+            throw DocumentsFailure("INVALID_PARENT")
+        val (tree, root) = workspaceRoot(true)
+        val ledger = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("STAGE_MISSING")
+        // Interrupted directory creation may leave a node lacking its anchor.
+        // Do not silently repair an unknown epoch; require the exact retained
+        // local pending intent to resume its single immutable anchor.
+        val dirGroup = child(tree, ledger.id, "epochs")
+        val dirs = if (dirGroup == null) emptyList() else children(tree, dirGroup.id)
+        val archiveKey = "workspace_archive_pending:${target.module}:${target.idHash}"
+        val pending = prefs.getString(archiveKey, null)
+        val partial = dirs.any { node ->
+            val epoch = WorkspaceFileEpochs.parseEpochDir(node.name)
+            epoch != null && children(tree, node.id).none {
+                WorkspaceFileEpochs.isPossibleAnchor(it.name)
+            }
+        }
+        if (partial && pending == null)
+            throw DocumentsFailure("ARCHIVE_ANCHOR_PENDING")
+        val chain = if (partial && pending != null) {
+            // Only the final directory may be incomplete. Treat the durable
+            // partial directory as absent for predecessor validation.
+            val numbered = dirs.mapNotNull { WorkspaceFileEpochs.parseEpochDir(it.name) }
+            val incomplete = numbered.maxOrNull()
+                ?: throw DocumentsFailure("ARCHIVE_ANCHOR_PENDING")
+            val oldDirectories = dirs.filter {
+                WorkspaceFileEpochs.parseEpochDir(it.name) != incomplete
+            }
+            if (oldDirectories.size != incomplete - 2)
+                throw DocumentsFailure("ARCHIVE_GAP_OR_FORK")
+            // Existing head inside the incomplete directory is not trusted.
+            val prior = if (incomplete == 2) workspaceHead(tree, ledger, target)
+                else {
+                    val previous = dirGroup?.let {
+                        child(tree, it.id, WorkspaceFileEpochs.epochDir(incomplete - 1))
+                    } ?: throw DocumentsFailure("ARCHIVE_GAP_OR_FORK")
+                    workspaceHead(tree, previous, target)
+                }
+            val base = WorkspaceEpoch(incomplete - 1,
+                if (incomplete == 2) ledger else dirGroup?.let {
+                    child(tree, it.id, WorkspaceFileEpochs.epochDir(incomplete - 1))
+                } ?: throw DocumentsFailure("ARCHIVE_GAP_OR_FORK"), prior, null)
+            listOf(base)
+        } else workspaceEpochChain(tree, ledger, target)
+        val previous = chain.last().head ?: throw DocumentsFailure("ARCHIVE_NOT_READY")
+        if (previous.sha256 != expectedHeadSha256 ||
+            previous.entry.sourceRevision != target.sourceRevision ||
+            previous.entry.sourceHash != target.sourceHash)
+            throw DocumentsFailure("ARCHIVE_SOURCE_CHANGED")
+        if (previous.entry.generation != WorkspaceFileLedger.MAX_VERSIONS.toLong())
+            throw DocumentsFailure("ARCHIVE_NOT_READY")
+        val nextEpoch = chain.last().number + 1
+        if (nextEpoch > WorkspaceFileEpochs.MAX_EPOCHS)
+            throw DocumentsFailure("ARCHIVE_LIMIT")
+        val anchor = WorkspaceFileEpochs.fromPrevious(target, nextEpoch, previous)
+        val anchorData = WorkspaceFileEpochs.encode(anchor)
+        if (pending != null && pending != anchorData)
+            throw DocumentsFailure("ARCHIVE_PENDING_CONFLICT")
+        if (pending == null && !prefs.edit().putString(archiveKey, anchorData).commit())
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        val epochs = dirGroup ?: folder(tree, ledger, "epochs", true)
+        val next = folder(tree, epochs, WorkspaceFileEpochs.epochDir(nextEpoch), true)
+        val known = children(tree, next.id).filter {
+            WorkspaceFileEpochs.isPossibleAnchor(it.name)
+        }
+        if (known.size > 1 || known.any { it.name != WorkspaceFileEpochs.anchorName(anchor) })
+            throw DocumentsFailure("ARCHIVE_ANCHOR_CONFLICT")
+        val existing = known.singleOrNull()
+        val file = existing ?: createFile(tree, next, WorkspaceFileEpochs.anchorName(anchor))
+        if (existing == null) {
+            if (read(tree, file.id, 4096).isNotEmpty())
+                throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
+            try {
+                resolver.openOutputStream(documentUri(tree, file.id), "wt")?.use {
+                    it.write(anchorData.toByteArray(Charsets.UTF_8))
+                    it.flush()
+                } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) { throw e }
+            catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+            catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        }
+        if (!read(tree, file.id, 4096).contentEquals(anchorData.toByteArray(Charsets.UTF_8)))
+            throw DocumentsFailure("ARCHIVE_ANCHOR_CONFLICT")
+        val checked = workspaceEpochChain(tree, ledger, target)
+        if (checked.last().number != nextEpoch ||
+            checked.last().anchor != anchor)
+            throw DocumentsFailure("ARCHIVE_ANCHOR_CONFLICT")
+        if (!prefs.edit().putBoolean(workspaceSeenKey(target), true)
+                .remove(archiveKey).commit())
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        return@synchronized mapOf<String, Any?>(
+            "state" to "archive_prepared", "authorityState" to "staged",
+            "authorityActivated" to false, "epoch" to nextEpoch,
+            "archivedHeadSha256" to previous.sha256,
+            "anchorSha256" to WorkspaceFileEpochs.anchorSha256(anchor),
+            "archivedFilesRemoved" to 0, "unchanged" to (existing != null)
+        )
+    }
+
+    @Synchronized fun workspaceListArchive(
+        target: WorkspaceFileLedger.Target, cursor: String?, limit: Int
+    ): Map<String, Any?> {
+        try { target.validate() }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        val (tree, root) = workspaceRoot(false)
+        val ledger = workspaceLedgerFolder(tree, root, target, false)
+        val chain = if (ledger == null) emptyList() else workspaceEpochChain(
+            tree, ledger, target
+        )
+        val summaries = workspaceEpochSummaries(tree, chain)
+        val page = try { WorkspaceFileEpochs.page(summaries, cursor, limit) }
+            catch (_: IllegalArgumentException) { throw DocumentsFailure("ARCHIVE_CURSOR_INVALID") }
+        return mapOf<String, Any?>(
+            "state" to "archive_inventory", "authorityState" to "staged",
+            "authorityActivated" to false,
+            "items" to page.items.map {
+                mapOf("epoch" to it.epoch,
+                    "committedVersions" to it.committedVersions,
+                    "headSha256" to it.headSha256,
+                    "archived" to it.archived,
+                    "stagedFiles" to it.stagedFiles,
+                    "orphanFiles" to it.orphanFiles)
+            },
+            "nextCursor" to page.nextCursor,
+            "snapshotDigest" to page.snapshotDigest,
+            "totalSegments" to page.totalSegments,
+            "totalCommittedVersions" to page.totalCommittedVersions,
+            "noDelete" to true
+        )
+    }
+
     private fun workspaceStageBytes(
         tree: Uri, directory: Node, target: WorkspaceFileLedger.Target, hash: String
     ): ByteArray {
