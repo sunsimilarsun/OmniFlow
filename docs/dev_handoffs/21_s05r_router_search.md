@@ -67,3 +67,61 @@
 ## 下一轮第一步
 
 先核对 PR #98 最新 HEAD 和 S00 P0 契约是否冻结。未冻结时优先统一 Dart/Kotlin codec 的跨语言 fixture、未知 URL credential 预检和 Native build 同步需求；待 B10 统一接线。**不要在本 S05R branch 直接修改受写锁保护的 RouterEntryActivity、NativeRouteStore、BrowserActivity 或 bootstrap 文件。**
+
+
+---
+
+## Slice 2 · S07 接口去重、旧源防漂移、开放格式互操作与隐私校验（2026-10-28）
+
+**本节以 2026-10-28 重新获取的 GitHub 状态为准；若与前文旧日期的进度描述冲突，以本节最新事实为准。**
+
+### 新核对的依赖
+
+- 执行时 main 仍为 ad958d2057d249be4ba738ac8f72ac4609b65bfb；本模块 PR #98 仍为 Draft→main，持续在同一独立分支推进。
+- S00 PR #92 已推进到 256a61feb27a12c46034a3d8dad30d9c5b767574：WorkspaceFilePort 有六个源级方法，能允许**显式用户发起的 B2 适配器 staging**，但尚无冻结的 Provider CAS、完整 legacy writer freeze 或 G3 权威切换许可。
+- S07 PR #101 已提供 lib/src/ai/portable_router_ai_handoff.dart，内有**正式** RouterAiHandoff.classify()、已知指令/普通问答/待澄清分类与 RouterChatSendGate 单次发送保留协议。S05R 的输入侧类已改名为 RouterAiLaunchRequest，避免与 S07 的同名类产生双实现。输入模型不再预分类、批准或发送；B10 将 requestId/rawInput + 显式 UTC time/sourceScreen/searchScope 转成 S07 分类对象，sourceRuleId 保留为 Router 来源身份，不等于 searchScope。
+- S06 PR #105 已重申 Browser 仅读消费 S05R 唯一 showSourceLabels；不再创建 Browser 专属写入口。
+
+### 本轮新增/修改的功能与测试源码
+
+- lib/src/services/search_portable_handoff.dart：将旧 S05R RouterAiHandoff 更名为 **RouterAiLaunchRequest**；使用明确的 format=omniflow.router-ai-launch.v1、requestId、rawInput、sourceRuleId、sourceScreen=router、trigger=explicit_ai_tap。总输入上限与 S07 对齐为 16000 UTF-16 code units（不是系统动作授权）。
+- lib/src/services/search_ui_preferences.dart：与 native SearchUiContract 严格一致，直接拒绝未知顶层偏好和未知 scope 键；不再让 Flutter 默默接受 native 应当拒绝的配置字段。
+- lib/src/services/search_portable_capture.dart：**B2 前置的只读旧源 adapter**，使用现存 RuleStore.load() 和 SearchUiTransport.read() 分别两次读完整原始规则与唯一偏好，比较独立候选 JSON；规则/偏好发生变化时按 changedDuringRead 明确中断。紧贴 staging 前可调用 recheckBeforeStage，否则 changedBeforeStage 拒绝；不调用 save、不写 Documents、不假设两个 SharedPreferences 来源有原子事务。
+- lib/src/services/search_portable_config.dart 与 native/android/RouterOpenConfig.kt：敏感 URL 名称识别支持 camelCase、点、横线、编码的 query/fragment 键；增加高置信度的 sk-、GitHub token、github_pat_、AIza、Bearer 等令牌形态拦截，即使它们出现在 URI 路径或非标准字段中也 fail-closed（误伤或不确定源需人工审查，不能静默删规则）。
+- test/search_portable_config_test.dart：同步修改 AI 启动 DTO 与新隐私/未知偏好字段反例。
+- test/search_portable_capture_test.dart：保存旧 ID/disabled、原偏好、跨源修改、stage 前漂移、凭据 URL 拒绝、旧偏好读取失败时不提交候选等待执行测试源码。
+- test/fixtures/s05r_portable_router_v1.json 和 test/fixtures/s05r_legacy_router_v2.json：将 activity 指定 package/class、自定义 scheme、停用规则、中文来源、来源 labels/旧缺省字段落为可复核 JSON fixture。
+- test/search_portable_interop_test.dart：Dart 消费上述两个 JSON fixture，往返核对完整 ID/目标/禁用状态/偏好。Kotlin native/android/test/RouterOpenConfigChecks.kt 添加**对应语义的镜像场景**，并将 JUnit wrapper 预期由 11 个场景调整到 12 个。注意：**Kotlin 没有在本轮实际读取该 JSON fixture 文件，也未执行真正跨运行时比对**。B10 最终同步 generated Host 时要跑统一 fixtures。
+- native/android/test/RouterOpenConfigTest.kt：JUnit 包装器新增场景计数，仍待 B10 bootstrap 同步和运行。
+
+**实际源级静态核对**：GitHub 重新读取 fixture/新增源码/测试后执行了 9 个不依赖构建工具的结构断言，9/9 满足；包括 JSON schema/唯一 ID/禁用与 Activity 字段、S07 类型不重名、只读旧源依赖、Kotlin 场景计数与 JUnit 预期、偏好同字段以及 native URL gate 存在。此数字**不是 Dart test、Kotlin JUnit 或 Android build 通过率**。
+
+### S00 B2 staging 适配输入（须由 B10/S00 实际接线）
+
+唯一 S05R 源候选入口字段：
+- module=router
+- nativeId=search-rules
+- logicalPath=Config/search-rules.json
+- formatVersion=router.search-rules.v1
+- content = RouterCaptureCandidate.json 的 UTF-8 原始字节
+
+以上字段符合 S00 WorkspaceFileLedger.Target 的模块/root/ID/path/formatVersion 形状。但其余两个必需参数仍**没有安全的自动产生机制**：sourceRevision（必须是大于 0、相对已观察前代单调递增的 Long）和 sourceHash（完整 SHA-256）；不能把墙上时钟、随机 UUID 或不安全 hash 当作旧 source 的业务修订。旧 Router 规则 DataStore 和原生偏好 SharedPreferences 没有共同事务或同一 sourceRevision，双次相同观察只是 **candidate**，不证明源快照原子一致，也不证明采集后不会被改。
+
+集成前需由 B10/各源 owner 协调：冻结旧写入或提供可重试的源 generation/版本戳、定义 router observed revision 的持久单调序列、以完整候选 UTF-8 计算 sourceHash 并在 stage/readback 前后重验旧源；S00 按 WorkspaceFilePort.receipt 返回 sourceRevisionChecked=false/authorityActivated=false/providerCasGuaranteed=false，直至真实源闭包和设备检验证明。若失败按 partial/conflict/permission_lost 明确返回，保留旧配置及所有候选，不标为已迁移或发布新 UI 数据源。
+
+B10 还须负责 RouterOpenConfig.kt 及其两份 native test 文件同步到 generated host 的 Bash/PowerShell 构建输入。只修改测试源码没有 Kotlin compiled or JUnit verified 的证据。
+
+### 2026-10-28 更新后的验收状态
+
+| 阶段 | 状态 |
+| --- | --- |
+| G0 源头事实 | SOURCE_ONLY：旧规则与偏好两份持久源已审计，S00/S06/S07 新 PR 兼容关系已复核；仍无事务性全量源快照 |
+| G1 独立 codec | SOURCE_ONLY：规则/偏好 codec、跨语言语义 fixture、只读 capture 和测试源码已提交；没有运行 Dart/Flutter/JUnit |
+| G2 SAF stage | PREPARED_ONLY：已准备与 S00 字段同型的 candidate，但无 sourceRevision 原子保证和真实 SAF stage/readback；**本轮没有调用 S00 stage** |
+| G3 文件权威 | BLOCKED：没有旧写冻结、索引切换/重启恢复/提供方原子性证据 |
+| G4 真实 Router/Browser/AI UI | BLOCKED：B10 owner 未接线原生 48dp search box、44dp touch、label-only icon、S07 分类/发送 |
+| G5 整体运行验收 | NOT_RUN：Flutter analyze/test、Kotlin/Gradle/JUnit、APK、实际设备/SAF/200% font/IME 均未运行 |
+
+### 下一轮第一步
+
+继续检查 S00 的 source revision/conditional staging 端口是否支持 Router 两旧源的一致性证明；先在 S05R 独立 adapter 上完善显式用户 staging 参数核对/迁移收据，而不修改 RouterEntryActivity、BrowserActivity、NativeRouteStore、bootstrap 或 S00 writer。由 B10 串行接线 S07 AI 点击分类与 S06 icon-only Browser 消费，并在 Batch B 完成后统一运行工程测试。
