@@ -1667,6 +1667,70 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "providerCasGuaranteed" to false, "filePrimary" to false)
     }
 
+    /** Explicit byte-level audit of one archived segment; never mutates it. */
+    @Synchronized fun workspaceVerifyArchivedSegment(
+        target: WorkspaceFileLedger.Target, segment: Long
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        try { target.validate() }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        if (segment !in 1L..99999999L) throw DocumentsFailure("INVALID_ARCHIVE_SEGMENT")
+        val (tree, root) = workspaceRoot(false)
+        val base = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("ARCHIVE_SEGMENT_MISSING")
+        val files = archiveSeals(tree, base, target)
+        val indexed = try {
+            WorkspaceHistoryArchive.resolve(target, files)
+            files.map(WorkspaceHistoryArchive::decode)
+        } catch (_: Exception) { throw DocumentsFailure("ARCHIVE_CHAIN_CONFLICT") }
+        val selected = indexed.singleOrNull { it.seal.segment == segment }
+            ?: throw DocumentsFailure("ARCHIVE_SEGMENT_UNSEALED")
+        val previous = indexed.singleOrNull { it.seal.segment == segment - 1L }
+        val dir = archiveSegment(tree, base, segment, false)
+            ?: throw DocumentsFailure("ARCHIVE_SEGMENT_MISSING")
+        val all = children(tree, dir.id)
+        val rawMarkers = all.filter { WorkspaceFileLedger.isPossibleMarker(it.name) }
+        if (rawMarkers.size != WorkspaceHistoryArchive.SEGMENT_SIZE)
+            throw DocumentsFailure("ARCHIVE_SEGMENT_INCOMPLETE")
+        val records = try {
+            rawMarkers.map { marker ->
+                WorkspaceFileLedger.FileRecord(marker.name,
+                    Charsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(read(tree, marker.id, 4096))).toString())
+            }
+        } catch (_: Exception) { throw DocumentsFailure("ARCHIVE_HEAD_CORRUPT") }
+        val expectedNames = try {
+            records.map { WorkspaceFileLedger.decode(it).entry.stageName }.toSet()
+        } catch (_: Exception) { throw DocumentsFailure("ARCHIVE_HEAD_CORRUPT") }
+        if (expectedNames.size != WorkspaceHistoryArchive.SEGMENT_SIZE)
+            throw DocumentsFailure("ARCHIVE_DUPLICATE_STAGE")
+        val stages = all.filter { WorkspaceFileLedger.isStageFile(it.name) }
+        if (!expectedNames.all { name -> stages.count { it.name == name } == 1 })
+            throw DocumentsFailure("ARCHIVE_MISSING_STAGE")
+        for (record in stages.filter { it.name in expectedNames }) {
+            val expected = Regex("data-r[1-9][0-9]*-([0-9a-f]{64})\\.blob")
+                .matchEntire(record.name)?.groupValues?.get(1)
+                ?: throw DocumentsFailure("ARCHIVE_BAD_STAGE")
+            if (sha(read(tree, record.id, WorkspaceFileLedger.MAX_BYTES)) != expected)
+                throw DocumentsFailure("ARCHIVE_STAGE_CORRUPT")
+        }
+        val recalculated = try {
+            WorkspaceHistoryArchive.seal(target, segment, records, previous)
+        } catch (_: Exception) { throw DocumentsFailure("ARCHIVE_CHAIN_CONFLICT") }
+        if (WorkspaceHistoryArchive.sha256(recalculated) != selected.sha256)
+            throw DocumentsFailure("ARCHIVE_CONTENT_CONFLICT")
+        return@synchronized mapOf(
+            "state" to "archived_bytes_verified",
+            "authorityState" to "legacy_authority",
+            "module" to target.module, "nativeId" to target.nativeId,
+            "segment" to segment, "headCount" to rawMarkers.size,
+            "sealSha256" to selected.sha256, "lastHeadSha256" to selected.lastHead.sha256,
+            "sourceRevisionChecked" to false, "providerCasGuaranteed" to false,
+            "unchangedBytesOnOneObservation" to true,
+            "filePrimary" to false)
+    }
+
     /** Single shared writer: stage new immutable bytes, never truncate older data. */
     @Synchronized override fun workspaceStageImmutable(
         target: WorkspaceFileLedger.Target, content: ByteArray
