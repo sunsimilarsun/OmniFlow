@@ -37,6 +37,20 @@ class NewWorkspaceOnly(unittest.TestCase):
         for path in ("scripts/bootstrap.sh", "scripts/bootstrap.ps1"):
             self.assertNotIn("retire_mail_host.py", read(path), path)
 
+    def test_no_active_source_references_deleted_types(self):
+        removed = ("RetiredMailPage", "LegacyMailRetirement",
+                   "MailRetirementStatus", "destinationForCallback",
+                   "WorkspaceDestination.contentDetail",
+                   "WorkspaceDestination.retiredMail",
+                   "takeTodoLaunchTarget", "EXTRA_CONTENT_ITEM_ID")
+        for directory, extension in (("lib", "*.dart"), ("native/android", "*.kt")):
+            for file in (ROOT / directory).rglob(extension):
+                if "/test/" in file.as_posix():
+                    continue
+                text = file.read_text(encoding="utf-8")
+                for forbidden in removed:
+                    self.assertNotIn(forbidden, text, str(file))
+
     def test_one_mailbox_and_one_notification(self):
         kotlin = read("native/android/MainActivity.kt")
         flutter = read("lib/src/workspace/workspace_bridge.dart")
