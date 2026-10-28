@@ -33,7 +33,17 @@ services = {s.get(ns + "name"): s for s in app.findall("service")}
 scheduler = services["androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService"]
 assert scheduler.get(ns + "permission") == "android.permission.BIND_JOB_SERVICE"
 assert router.get(ns + "taskAffinity") != flutter.get(ns + "taskAffinity")
-assert flutter.get(ns + "exported") == "false"
+# MainActivity is intentionally exported ONLY for Android PROCESS_TEXT.
+# Its source validates the incoming action before consuming the selected text.
+assert flutter.get(ns + "exported") == "true"
+flutter_filters = flutter.findall("intent-filter")
+assert len(flutter_filters) == 1, "Flutter host must have only PROCESS_TEXT as implicit entry"
+process_filter = flutter_filters[0]
+assert [x.get(ns + "name") for x in process_filter.findall("action")] == [
+    "android.intent.action.PROCESS_TEXT"]
+assert [x.get(ns + "name") for x in process_filter.findall("category")] == [
+    "android.intent.category.DEFAULT"]
+assert [x.get(ns + "mimeType") for x in process_filter.findall("data")] == ["text/plain"]
 launchers = [
     a.get(ns + "name") for a in activities
     if any(x.get(ns + "name") == "android.intent.category.LAUNCHER"
@@ -102,8 +112,12 @@ for required in ("AccessibilitySettingsPage(", "授权搜索联系人", "授权�
 for retired in ("复制规则 JSON", "导入规则 JSON", "授权搜索联系人", "授权搜索日历",
                 "不再提供第二套搜索入口", "打开邮件客户端", "撰写邮件"):
     assert retired not in hub, retired
-assert '"getRouterAutoKeyboard"' in main_activity if 'main_activity' in globals() else True
 main_activity = (main / "kotlin/dev/omniflow/omniflow/MainActivity.kt").read_text(encoding="utf-8")
+assert "Intent.ACTION_PROCESS_TEXT" in main_activity
+assert "Intent.EXTRA_PROCESS_TEXT" in main_activity
+assert "captureActionContext(" in main_activity
+assert "takeActionContext()" in main_activity
+assert "source?.action != Intent.ACTION_PROCESS_TEXT" in main_activity
 assert '"openSettingsFromNative"' in main_activity
 assert "pendingSubmission" in src
 assert "NativeLocalSearch.shouldSearchLocal(text)" in src

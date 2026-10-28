@@ -123,6 +123,8 @@ void main() {
     expect(calls, contains('getRouterAutoKeyboard'));
 
     final option = find.text('打开搜索时自动唤起输入法');
+    await tester.scrollUntilVisible(option, 100,
+        scrollable: find.byType(Scrollable).first);
     await tester.ensureVisible(option);
     await tester.tap(option);
     await tester.pumpAndSettle();

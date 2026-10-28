@@ -6,16 +6,44 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestRule
+import org.junit.runner.Description
 import org.junit.runner.RunWith
+import org.junit.runners.model.Statement
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** Keep real Room's main-thread prohibition active in the entire fixture. */
+internal class RoomWorkerRule : TestRule {
+    override fun apply(base: Statement, description: Description): Statement =
+        object : Statement() {
+            override fun evaluate() {
+                val worker = Executors.newSingleThreadExecutor { action ->
+                    Thread(action, "omniflow-room-${description.methodName}")
+                }
+                try {
+                    worker.submit(Callable { base.evaluate() }).get(90, TimeUnit.SECONDS)
+                } catch (failure: ExecutionException) {
+                    throw failure.cause ?: failure
+                } finally {
+                    worker.shutdownNow()
+                }
+            }
+        }
+}
 
 /** Real file-backed Room path on Robolectric, NOT in-memory fake lists. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], manifest = Config.NONE)
 internal class ContentRepositoryRoomTest {
+    @get:Rule val worker: TestRule = RoomWorkerRule()
     private lateinit var context: Context
     private lateinit var database: ContentDatabase
     private lateinit var repo: ContentRepository

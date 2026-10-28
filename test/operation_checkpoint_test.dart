@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -21,6 +22,23 @@ class _MemoryBackend implements CheckpointKeyValueStore {
   @override
   Future<void> remove(String key) async {
     values.remove(key);
+  }
+}
+
+class _FailingFirstBackend extends _MemoryBackend {
+  final firstWriteEntered = Completer<void>();
+  final releaseFirstWrite = Completer<void>();
+  final attemptedKeys = <String>[];
+
+  @override
+  Future<void> setString(String key, String value) async {
+    attemptedKeys.add(key);
+    if (attemptedKeys.length == 1) {
+      firstWriteEntered.complete();
+      await releaseFirstWrite.future;
+      throw StateError('first write failed');
+    }
+    await super.setString(key, value);
   }
 }
 
@@ -72,6 +90,48 @@ ContentEntry _content({
 });
 
 void main() {
+  // Each testWidgets body has a distinct FakeAsync zone. Idle shared queues
+  // must let a new store run without scheduling work into a finished zone.
+  for (var zoneNumber = 1; zoneNumber <= 2; zoneNumber++) {
+    testWidgets('idle checkpoint queue reopens in widget zone $zoneNumber',
+        (tester) async {
+      final backend = _MemoryBackend();
+      final store = OperationCheckpointStore(backend: backend);
+      final value = OperationCheckpoint.fromAiRun(_sample());
+      var completed = false;
+      Object? failure;
+      unawaited(store.save(value).then<void>((_) => completed = true,
+          onError: (Object error) { failure = error; completed = true; }));
+      await tester.pump();
+      expect(failure, isNull);
+      expect(completed, isTrue,
+          reason: 'idle queue retained a previous widget test async context');
+      expect(backend.values, contains(OperationCheckpointStore.prefix + value.operationId));
+    });
+  }
+
+  test('queued failure reaches its caller and the next store still writes in order', () async {
+    final backend = _FailingFirstBackend();
+    final a = OperationCheckpointStore(backend: backend);
+    final b = OperationCheckpointStore(backend: backend);
+    final first = OperationCheckpoint.fromAiRun(_sample(id: 'trace-first'));
+    final second = OperationCheckpoint.fromAiRun(_sample(id: 'trace-second'));
+    final failed = expectLater(a.save(first), throwsStateError);
+    final succeeding = b.save(second);
+    await backend.firstWriteEntered.future;
+    expect(backend.attemptedKeys,
+        [OperationCheckpointStore.prefix + first.operationId]);
+    backend.releaseFirstWrite.complete();
+    await failed;
+    await succeeding;
+    expect(backend.attemptedKeys, [
+      OperationCheckpointStore.prefix + first.operationId,
+      OperationCheckpointStore.prefix + second.operationId,
+    ]);
+    expect(await b.read(first.operationId), isNull);
+    expect((await b.read(second.operationId))?.operationId, second.operationId);
+  });
+
   test('run checkpoint has pointers only, without prompt, output or approval', () {
     final source = _sample(output: '敏感的部分输出');
     final checkpoint = OperationCheckpoint.fromAiRun(source);

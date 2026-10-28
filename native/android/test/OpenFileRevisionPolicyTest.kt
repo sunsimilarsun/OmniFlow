@@ -3,7 +3,12 @@ package dev.omniflow.omniflow.content
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 class OpenFileRevisionPolicyTest {
     private val a = "a".repeat(64)
     private val b = "b".repeat(64)

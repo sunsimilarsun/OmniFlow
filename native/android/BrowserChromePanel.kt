@@ -53,6 +53,8 @@ internal class BrowserChromePanel(
     private var suppressQuery=false
     private var selectedSource: String?=null
     private var rules=emptyList<Pair<String,String>>()
+    private var showSourceLabels=true
+    private var sourceIcons=emptyMap<String,String>()
     private var scrollAccum=0
     private val buttons=linkedMapOf<String,TextView>()
 
@@ -132,16 +134,33 @@ internal class BrowserChromePanel(
             setMargins(dp(12),0,dp(12),dp(79))})
         paintMenu();setSources(emptyList());update("",false,false,1,0);renderState()
     }
-    fun setSources(value:List<Pair<String,String>>) {
-        rules=value;sources.removeAllViews()
+    /** Same source ID and callback in either name or icon-only presentation. */
+    fun setSources(value:List<Pair<String,String>>,
+                   showLabels:Boolean=showSourceLabels,
+                   icons:Map<String,String> = sourceIcons) {
+        rules=value;showSourceLabels=showLabels;sourceIcons=icons;sources.removeAllViews()
         val all=listOf(null to "浏览器")+value.map{it.first as String? to it.second}
         for((id,name)in all){
-            sources.addView(TextView(context).apply{
+            val surface=OmniNativeUi.background(context,
+                if(id==selectedSource)p.accentSoft else Color.TRANSPARENT,10)
+            val tile: View=if(showSourceLabels)TextView(context).apply{
                 text=name;textSize=13f;gravity=Gravity.CENTER;setTextColor(p.text)
                 setPadding(dp(14),dp(7),dp(14),dp(7));minimumHeight=dp(44)
-                background=OmniNativeUi.background(context,if(id==selectedSource)p.accentSoft else Color.TRANSPARENT,10)
+                contentDescription="使用${name}搜索";isFocusable=true
+                background=surface
                 setOnClickListener{selectedSource=id;onSubmit(input.text.toString(),id)}
-            },LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT,dp(44)).apply{rightMargin=dp(4)})
+            }else ImageView(context).apply{
+                val glyph=if(id==null)"globe" else sourceIcons[id]
+                    ?.takeIf{it in SearchUiPreferences.iconNames && it!="app"} ?: "search"
+                setImageDrawable(OmniGlyph(glyph,p.accent))
+                setPadding(dp(11),dp(10),dp(11),dp(10))
+                contentDescription="使用${name}搜索";isFocusable=true
+                background=surface
+                setOnClickListener{selectedSource=id;onSubmit(input.text.toString(),id)}
+            }
+            sources.addView(tile,LinearLayout.LayoutParams(
+                if(showSourceLabels)LayoutParams.WRAP_CONTENT else dp(48),dp(44)
+            ).apply{rightMargin=dp(4)})
         }
     }
     fun replaceSuggestions(entries:List<Triple<String,String,()->Unit>>) {

@@ -3,7 +3,12 @@ package dev.omniflow.omniflow.content
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 class OpenNoteMarkdownTest {
     private val id = "550e8400-e29b-41d4-a716-446655440000"
     @Test fun portableFrontmatterKeepsExactBody() {
@@ -62,9 +67,10 @@ class OpenNoteMarkdownTest {
             OpenNoteMarkdown.renderV2(id, 4, "Title", "Body", mapOf("kind" to "note"))
         }
         val broken = metadata().toMutableMap().apply { remove("relations") }
-        assertThrows(IllegalStateException::class.java) {
+        val missingRelations = assertThrows(IllegalArgumentException::class.java) {
             OpenNoteMarkdown.renderV2(id, 4, "Title", "Body", broken)
         }
+        assertEquals("MISSING_RELATIONS", missingRelations.message)
         val badRelation = metadata().toMutableMap().apply {
             put("relations", listOf(mapOf("toItemId" to "../wrong",
                 "relationType" to "derived_from")))

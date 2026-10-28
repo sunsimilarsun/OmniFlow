@@ -3,7 +3,12 @@ package dev.omniflow.omniflow.content
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 class OpenNotePortableReaderTest {
     private val id = "550e8400-e29b-41d4-a716-446655440000"
     private val metadata = mapOf<String, Any?>(

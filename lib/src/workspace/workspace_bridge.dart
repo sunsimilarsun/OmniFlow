@@ -31,6 +31,7 @@ class WorkspaceBridge {
         'openInfoHubFromNative' => WorkspaceDestination.infoHub,
         'openTodosFromNative' => WorkspaceDestination.todos,
         'openActionHubFromNative' => WorkspaceDestination.actionHub,
+        'openAiHandoffFromNative' => WorkspaceDestination.aiHandoff,
         'openContentDetailFromNative' => WorkspaceDestination.contentDetail,
         'openMailFromNative' => WorkspaceDestination.retiredMail,
         _ => null,

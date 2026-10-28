@@ -6,12 +6,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.util.Base64
 
 /**
  * Source-only until B10 registers this new test file in the Android Host
  * source synchronizer; Flutter/Gradle/JUnit/device acceptance is deferred.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 class S02OpenContentCodecTest {
     private val webId = "550e8400-e29b-41d4-a716-446655440000"
     private val excerptId = "550e8400-e29b-41d4-a716-446655440001"
@@ -219,11 +224,13 @@ class S02OpenContentCodecTest {
         val b = article(ContentContract.create(otherId,
             draft(kind = ContentKind.RSS, body = "一个 RSS 摘要",
                 coverage = BodyCoverage.EXCERPT), 20),
+            sources = listOf(S02SourceLink("rss", "rss:feed:two", "revision-B", 20, null)),
             relations = listOf(S02Relation(webId, "references")))
         val evidence = S02SnapshotEvidence("tx-2", "mark-2", 2, true)
         val page = S02SnapshotPage("tx-2", "mark-2", 0, true, listOf(a, b))
         val audit = S02SnapshotAudit.inspect(evidence, listOf(page))
-        assertFalse(audit.partial)
+        assertFalse("Valid cycle fixture must preserve distinct source identities: ${audit.reasons}",
+            audit.partial)
         assertTrue(audit.relationCycleCount > 0)
         assertEquals(2, audit.relationCount)
         val unresolved = S02SnapshotAudit.inspect(evidence.copy(expectedEligibleCount = 1),

@@ -6,6 +6,7 @@ src=root/"android/app/src/main/kotlin/dev/omniflow/omniflow"
 browser=(src/"BrowserActivity.kt").read_text(encoding="utf-8")
 store=(src/"MediaOfflineDownloads.kt").read_text(encoding="utf-8")
 player=(src/"MediaPlayerActivity.kt").read_text(encoding="utf-8")
+owner=(src/"PlaybackSessionOwner.kt").read_text(encoding="utf-8")
 router=(src/"RouterEntryActivity.kt").read_text(encoding="utf-8")
 for token in (
     "enum class ReuseMode", "ReuseMode.COMPLETED -> return AddResult.ALREADY_COMPLETE",
@@ -92,7 +93,10 @@ assert "查找旧签名的已存版本" in browser
 assert (root/"android/app/src/test/kotlin/dev/omniflow/omniflow/MediaSavedCandidateMatchTest.kt").exists()
 assert '"查看已保存媒体"' in browser
 assert "4 -> startActivity(Intent(this, MediaDownloadsActivity::class.java))" in browser
-assert "MediaOfflineDownloads.mediaSourceFactory(applicationContext, cacheOnly)" in player
+# Player source selection now belongs to the real session owner, not the UI Activity.
+assert "strictOffline = cacheOnly" in owner
+assert "MediaOfflineDownloads.mediaSourceFactory(app, cacheOnly)" in owner
+assert "else if (cacheOnly)" in owner and "严格离线缓存不可用；未回退网络" in owner
 assert "cacheSource.setUpstreamDataSourceFactory(null)" in store
 assert "MediaOfflineDownloads" not in router
 assert (root/"android/app/src/test/kotlin/dev/omniflow/omniflow/MediaSavedReuseTest.kt").exists()

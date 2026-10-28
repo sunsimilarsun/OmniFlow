@@ -5,6 +5,7 @@ from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 kotlin=root/"android/app/src/main/kotlin/dev/omniflow/omniflow"
 player=(kotlin/"MediaPlayerActivity.kt").read_text(encoding="utf-8")
+owner=(kotlin/"PlaybackSessionOwner.kt").read_text(encoding="utf-8")
 store=(kotlin/"MediaOfflineDownloads.kt").read_text(encoding="utf-8")
 downloads=(kotlin/"MediaDownloadsActivity.kt").read_text(encoding="utf-8")
 policy=(kotlin/"MediaOfflinePolicy.kt").read_text(encoding="utf-8")
@@ -16,11 +17,16 @@ assert "MediaOfflinePolicy.canPlayCacheOnly(item.state)" in downloads
 assert "putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY" in downloads
 assert "putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, true)" in downloads
 assert 'const val EXTRA_CACHE_ONLY = "omniflow.media.cacheOnly"' in player
-assert 'val cacheOnly = useOffline &&' in player
-assert "MediaOfflineDownloads.mediaSourceFactory(applicationContext, cacheOnly)" in player
-assert "else if (cacheOnly)" in player
-assert "严格离线播放失败：无法读取已保存缓存" in player
-assert "return@runOnUiThread" in player[player.index("else if (cacheOnly)"):player.index("else if (cacheOnly)")+420]
+# Cache-only refusal and no-network fallback moved into PlaybackSessionOwner.
+assert "val strict=requestedStrict||reuse==MediaOfflineDownloads.ReuseMode.COMPLETED" in player
+assert "owner.select(item,offline,strict" in player
+assert "strictOffline = cacheOnly" in owner
+assert "MediaOfflineDownloads.mediaSourceFactory(app, cacheOnly)" in owner
+assert "else if (cacheOnly)" in owner
+strict = owner[owner.index("else if (cacheOnly)"):owner.index("else if (cacheOnly)") + 230]
+assert "严格离线缓存不可用；未回退网络" in strict
+assert "return@post" in strict
+assert "DefaultMediaSourceFactory(app)" not in strict, "Strict offline must not fall back to network"
 assert "fun mediaSourceFactory(" in store
 assert "cacheOnly: Boolean = false" in store
 assert ".setCacheWriteDataSinkFactory(null)" in store

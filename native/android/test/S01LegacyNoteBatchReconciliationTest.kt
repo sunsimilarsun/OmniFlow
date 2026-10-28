@@ -2,8 +2,13 @@ package dev.omniflow.omniflow.content
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** Source-only regression suite; Android/JUnit/SAF tests await central acceptance. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 class S01LegacyNoteBatchReconciliationTest {
     private val a = "550e8400-e29b-41d4-a716-446655440000"
     private val b = "550e8400-e29b-41d4-a716-446655440001"

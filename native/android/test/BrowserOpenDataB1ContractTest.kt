@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.json.JSONObject
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -285,10 +286,16 @@ class BrowserOpenDataB1ContractTest {
     @Test fun scriptManifestMetadataTamperingAndUnsafeIdAreRejected() {
         val source = index.prepare(storedScript())
         val manifest = index.encode(listOf(source.record!!))
-        assertFalse(index.inspect(manifest.replace("\"runAt\":\"document-idle\"",
-            "\"runAt\":\"document-start\""), source.files).canOfferReview)
-        assertFalse(index.inspect(manifest.replace("\"nativeId\":\"legacy/script-id & 1\"",
-            "\"nativeId\":\"../outside\""), source.files).canOfferReview)
+        val changedRunAt = JSONObject(manifest).apply {
+            getJSONArray("scripts").getJSONObject(0).put("runAt", "document-start")
+        }.toString()
+        assertNotEquals(manifest, changedRunAt)
+        assertFalse(index.inspect(changedRunAt, source.files).canOfferReview)
+        val changedIdentity = JSONObject(manifest).apply {
+            getJSONArray("scripts").getJSONObject(0).put("nativeId", "../outside")
+        }.toString()
+        assertNotEquals(manifest, changedIdentity)
+        assertFalse(index.inspect(changedIdentity, source.files).canOfferReview)
         assertNull(scripts.portablePath(""))
         assertNotNull(scripts.portablePath("legacy/id is opaque"))
     }

@@ -2,7 +2,12 @@ package dev.omniflow.omniflow.content
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 class S01LegacyNoteAuditManifestTest {
     private val id = "550e8400-e29b-41d4-a716-446655440000"
     private val body = "算法\r\n🧭"

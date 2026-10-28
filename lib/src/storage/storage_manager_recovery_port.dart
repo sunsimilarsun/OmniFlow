@@ -434,7 +434,7 @@ class StorageManagerRecoveryPort {
     return StorageRecoveryEffect(
       state: 'evidence_preserved',
       description: '已核验独立副本 recovery/' + copy +
-          '；原文件、旧库和历史保留，冲突仍需人工审阅',
+          '；未切换业务权威，原文件、旧库和历史保留，冲突仍需人工审阅',
     );
   }
 

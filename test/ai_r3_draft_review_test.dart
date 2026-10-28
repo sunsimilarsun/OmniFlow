@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:omniflow/src/ai/ai_api_client.dart';
 import 'package:omniflow/src/ai/ai_chat_controller.dart';
 import 'package:omniflow/src/ai/ai_history_store.dart';
@@ -8,6 +10,15 @@ import 'package:omniflow/src/ai/ai_models.dart';
 import 'package:omniflow/src/ai/ai_trace_run.dart';
 import 'package:omniflow/src/content/content_client.dart';
 import 'package:omniflow/src/pages/ai_content_process_page.dart';
+
+Future<void> _showPageControl(WidgetTester tester, Finder finder) async {
+  FocusManager.instance.primaryFocus?.unfocus();
+  await tester.pump();
+  await tester.scrollUntilVisible(finder, 200,
+      scrollable: find.byType(Scrollable).first);
+  await tester.pump();
+  expect(finder.hitTestable(), findsOneWidget);
+}
 
 class _MemoryHistory implements AiHistoryStore {
   AiChatData value = const AiChatData();
@@ -60,6 +71,14 @@ void main() {
   const channel = MethodChannel(ContentClient.channelName);
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  setUp(() {
+    // AiTraceSnapshotPage initializes the B11 async checkpoint store even
+    // when its trace-run repository is injected for widget testing.
+    final previous = SharedPreferencesAsyncPlatform.instance;
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    addTearDown(() => SharedPreferencesAsyncPlatform.instance = previous);
+  });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   Map<String, Object?> envelope(MethodCall call, Map<String, Object?> value) =>
@@ -137,6 +156,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('不会直接创建待办'), findsOneWidget);
 
+    await _showPageControl(tester, find.byKey(const Key('ai-trace-preview')));
     await tester.tap(find.byKey(const Key('ai-trace-preview')));
     await tester.pumpAndSettle();
     expect(find.text('确认外发范围'), findsOneWidget);
@@ -145,6 +165,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.calls, isEmpty);
 
+    await _showPageControl(tester, find.byKey(const Key('ai-trace-preview')));
     await tester.tap(find.byKey(const Key('ai-trace-preview')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ai-trace-confirm-send')));
@@ -153,6 +174,7 @@ void main() {
     expect(api.calls.single.last.content, contains('Markdown 待办清单'));
     expect(traceStore.data.values.single.templateId, 'action_items');
 
+    await _showPageControl(tester, find.byKey(const Key('ai-trace-save-artifact')));
     await tester.tap(find.byKey(const Key('ai-trace-save-artifact')));
     await tester.pumpAndSettle();
     expect(find.text('核对 AI 草稿后另存'), findsOneWidget);
@@ -162,6 +184,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(saves, 0);
 
+    await _showPageControl(tester, find.byKey(const Key('ai-trace-save-artifact')));
     await tester.tap(find.byKey(const Key('ai-trace-save-artifact')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ai-draft-confirm-save')));

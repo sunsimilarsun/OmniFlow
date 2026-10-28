@@ -50,6 +50,27 @@ class _UiApi implements AiChatApi {
 }
 
 void main() {
+  testWidgets('Router query pre-fills chat without any implicit API call', (tester) async {
+    final api = _UiApi();
+    final controller = AiChatController(historyStore: _MemoryHistory(), api: api);
+    await controller.load();
+    await controller.saveSettings(const AiModelSettings(), newApiKey: 'test');
+    await tester.pumpWidget(MaterialApp(
+      theme: OmniFlowTheme.build(Brightness.light),
+      home: AiChatPage(
+        controller: controller,
+        initialComposerText: '请解释圆锥曲线中的切线',
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('请解释圆锥曲线中的切线'), findsOneWidget);
+    expect(controller.selectedConversation, isNull);
+    expect(api.started.isCompleted, isFalse);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('chat screen shows streamed tokens then Stop interrupts', (tester) async {
     final api = _UiApi(streaming: true);
     final controller = AiChatController(historyStore: _MemoryHistory(), api: api);
@@ -61,9 +82,18 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('ai-compose')), '你好');
-    await tester.tap(find.byKey(const Key('ai-send')));
+    // Text changes schedule the rebuild which enables the send button.
     await tester.pump();
-    await api.started.future;
+    expect(tester.widget<IconButton>(find.byKey(const Key('ai-send'))).onPressed,
+        isNotNull);
+    await tester.tap(find.byKey(const Key('ai-send')));
+    // Bounded fake-async pump: awaiting an uncompleted external Future without
+    // pumping can deadlock the widget test until the global 10-minute timeout.
+    // If the request never starts, fail at the exact assertion instead.
+    for (var frame = 0; frame < 30 && !api.started.isCompleted; frame++) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    expect(api.started.isCompleted, isTrue, reason: 'streaming API was not entered');
     await tester.pump();
     expect(find.text('真实流片段'), findsOneWidget);
     expect(find.byKey(const Key('ai-stop')), findsOneWidget);

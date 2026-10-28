@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
+import org.junit.rules.TestRule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -14,6 +16,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], manifest = Config.NONE)
 class S01LegacyNoteRoomSnapshotTest {
+    @get:Rule val worker: TestRule = RoomWorkerRule()
     private lateinit var context: Context
     private lateinit var db: ContentDatabase
     private lateinit var repo: ContentRepository

@@ -181,7 +181,7 @@ class OperationCheckpointStore {
        _backend = backend ?? _PreferencesCheckpointBackend(preferences);
 
   static const prefix = 'omniflow.workflows.checkpoint.v1.';
-  static Future<void> _writeTail = Future<void>.value();
+  static Future<void>? _writeTail;
 
   final CheckpointKeyValueStore _backend;
   final int capacity;
@@ -196,13 +196,21 @@ class OperationCheckpointStore {
 
   Future<T> _locked<T>(Future<T> Function() task) {
     final done = Completer<T>();
-    _writeTail = _writeTail.catchError((Object _) {}).then((_) async {
+    late final Future<void> queued;
+    queued = (_writeTail ?? Future<void>.value())
+        .catchError((Object _) {}).then((_) async {
       try {
         done.complete(await task());
       } catch (error, trace) {
         done.completeError(error, trace);
+      } finally {
+        // Retain an active successor, but release a completed caller's Zone
+        // when the shared queue becomes idle. Each caller still receives its
+        // own result/error and queued stores retain their original order.
+        if (identical(_writeTail, queued)) _writeTail = null;
       }
     });
+    _writeTail = queued;
     return done.future;
   }
 

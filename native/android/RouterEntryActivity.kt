@@ -73,6 +73,7 @@ class RouterEntryActivity : Activity() {
     private var launchKeyboardRequested = false
     private var readyReported = false
     private var openingSearchConfiguration = false
+    private var openingAiWorkspace = false
     private var shareGeneration = 0
     private var activeShareKey: String? = null
     private var activeShareDigest: String? = null
@@ -605,11 +606,30 @@ class RouterEntryActivity : Activity() {
         dialog.show()
     }
 
-    private fun showAiAvailability() {
-        // Do not ship a simulated success as a native AI implementation.
-        AlertDialog.Builder(this).setTitle("AI 搜索与指令")
-            .setMessage("AI 服务及指令执行后端尚未接入此候选。当前输入未发送到网络，也未执行设备操作。")
-            .setPositiveButton("返回搜索", null).show()
+    /** Explicit AI tap: hand original text to the already lazy Flutter workspace.
+     * Classification and all action review happen there, never on Router's first frame. */
+    private fun openAiHandoff() {
+        if (openingAiWorkspace || isFinishing || isDestroyed) return
+        val original = query.text.toString()
+        if (original.length > 16_000 || original.contains('\u0000')) {
+            showError("AI 输入过长或包含无效字符；原输入未发送。")
+            return
+        }
+        openingAiWorkspace = true
+        launchRequested = null
+        pendingSubmission = null
+        pendingRuleId = null
+        try {
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_DESTINATION, WorkspaceDestination.AI_HANDOFF.wireValue)
+                if (original.isNotBlank()) putExtra(MainActivity.EXTRA_AI_INPUT, original)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            })
+            finish()
+        } catch (_: Exception) {
+            openingAiWorkspace = false
+            showError("无法打开 AI 工作区。没有执行指令或发送网络请求。")
+        }
     }
 
     private fun dp(value: Int): Int = (resources.displayMetrics.density * value + 0.5f).toInt()
@@ -632,7 +652,7 @@ class RouterEntryActivity : Activity() {
 
     private fun render() {
         floatingPanel = FloatingSearchPanel(this, { finish() }, { showSourcePicker() },
-            { openSearchConfiguration() }, { showAiAvailability() })
+            { openSearchConfiguration() }, { openAiHandoff() })
         val root = floatingPanel
         routerRoot = root
         shortcuts = floatingPanel.sources
@@ -717,11 +737,13 @@ class RouterEntryActivity : Activity() {
         loaded.firstOrNull { it.id == selectedId }
 
     private fun paintShortcuts() {
+        floatingPanel.setSourceLabelVisibility(searchUi.showSourceLabels)
         shortcuts.removeAllViews()
         loaded.forEach { rule ->
             val glyph = searchUi.sourceIcons[rule.id]?.takeUnless { it == "app" } ?: rule.iconKey
             shortcuts.addView(floatingPanel.sourceTile(rule.name, glyph, rule.id == selectedId,
                 appIcon = sourceAppIcons[rule.id]?.newDrawable(resources)?.mutate(),
+                showLabel = searchUi.showSourceLabels,
                 onTap = {
                     selectedId = rule.id
                     paintShortcuts()

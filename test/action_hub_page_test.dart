@@ -11,6 +11,15 @@ import 'package:omniflow/src/models/route_rule.dart';
 import 'package:omniflow/src/services/android_router.dart';
 import 'package:omniflow/src/services/route_repository.dart';
 
+Future<void> _showPageControl(WidgetTester tester, Finder finder) async {
+  FocusManager.instance.primaryFocus?.unfocus();
+  await tester.pump();
+  await tester.scrollUntilVisible(finder, 200,
+      scrollable: find.byType(Scrollable).first);
+  await tester.pump();
+  expect(finder.hitTestable(), findsOneWidget);
+}
+
 class _Platform implements ActionPlatform, ActionTargetPlatform {
   int count = 0;
   ActionPlan? lastPlan;
@@ -72,7 +81,7 @@ void main() {
     expect(find.textContaining('打开 时钟'), findsWidgets);
     expect(find.byKey(const Key('action-confirm')), findsOneWidget);
     expect(native.count, 0);
-    await tester.ensureVisible(find.byKey(const Key('action-confirm')));
+    await _showPageControl(tester, find.byKey(const Key('action-confirm')));
     await tester.tap(find.byKey(const Key('action-confirm')));
     await tester.pumpAndSettle();
     expect(find.text('确认执行单个动作'), findsOneWidget);
@@ -122,14 +131,16 @@ void main() {
     expect(find.textContaining('产品评审'), findsWidgets);
     expect(hub.plan, isNull);
 
-    final target = find.byType(DropdownButtonFormField<String>).first;
-    await tester.scrollUntilVisible(target, 200);
+    // Keep the finder empty until lazy scrolling builds the calendar field.
+    // Calling .first before that field exists would throw before any scroll.
+    final target = find.byType(DropdownButtonFormField<String>);
+    await _showPageControl(tester, target);
     await tester.tap(target);
     await tester.pumpAndSettle();
     await tester.tap(find.text('日历 · test.calendar').last);
     await tester.pumpAndSettle();
 
-    await tester.scrollUntilVisible(find.byKey(const Key('action-preview')), 200);
+    await _showPageControl(tester, find.byKey(const Key('action-preview')));
     await tester.tap(find.byKey(const Key('action-preview')));
     await tester.pumpAndSettle();
     expect(hub.plan, isNotNull);
@@ -138,7 +149,7 @@ void main() {
     expect(hub.plan!.arguments['startMillis'],
         DateTime(2026, 10, 28, 15, 30).millisecondsSinceEpoch);
 
-    await tester.ensureVisible(find.byKey(const Key('action-confirm')));
+    await _showPageControl(tester, find.byKey(const Key('action-confirm')));
     await tester.tap(find.byKey(const Key('action-confirm')));
     await tester.pumpAndSettle();
     expect(native.count, 0);
@@ -194,9 +205,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(hub.plan, isNull);
 
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('action-preview')), 200,
-    );
+    await _showPageControl(tester, find.byKey(const Key('action-preview')));
     await tester.tap(find.byKey(const Key('action-preview')));
     await tester.pumpAndSettle();
     expect(hub.plan, isNull);

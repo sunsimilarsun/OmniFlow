@@ -26,6 +26,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         const val EXTRA_DESTINATION = "dev.omniflow.workspace.destination"
         const val EXTRA_CONTENT_ITEM_ID = "dev.omniflow.workspace.content_item_id"
+        const val EXTRA_AI_INPUT = "dev.omniflow.workspace.ai_input"
     }
     // Flutter must use a translucent render surface for a transparent home.
     override fun getBackgroundMode(): FlutterActivityLaunchConfigs.BackgroundMode =
@@ -35,7 +36,8 @@ class MainActivity : FlutterActivity() {
         // Store the launch before configureFlutterEngine can expose the channel.
         captureActionContext(intent)
         captureTodoTarget(intent)
-        workspaceLaunches.offer(workspaceDestinationFor(intent), contentItemIdFor(intent))
+        workspaceLaunches.offer(workspaceDestinationFor(intent),
+            contentItemIdFor(intent), aiInputFor(intent))
         // An Activity created with an opaque launch theme can remain opaque
         // even when Flutter's NormalTheme later becomes transparent.
         // Explicitly keep the decor transparent before attaching Flutter.
@@ -52,13 +54,15 @@ class MainActivity : FlutterActivity() {
         setIntent(newIntent)
         captureActionContext(newIntent)
         captureTodoTarget(newIntent)
-        workspaceLaunches.offer(workspaceDestinationFor(newIntent), contentItemIdFor(newIntent))
+        workspaceLaunches.offer(workspaceDestinationFor(newIntent),
+            contentItemIdFor(newIntent), aiInputFor(newIntent))
         flutterEngine?.let { engine ->
             MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
                 .invokeMethod(
                     when (workspaceDestinationFor(newIntent)) {
                         "info_hub" -> "openInfoHubFromNative"
                         "action_hub" -> "openActionHubFromNative"
+                        "ai_handoff" -> "openAiHandoffFromNative"
                          "content_detail" -> "openContentDetailFromNative"
                         "todos" -> "openTodosFromNative"
                         "search_config" -> "openSearchConfigFromNative"
@@ -110,6 +114,10 @@ class MainActivity : FlutterActivity() {
     private fun contentItemIdFor(source: Intent?): String? =
         if (workspaceDestinationFor(source) == WorkspaceDestination.CONTENT_DETAIL.wireValue)
             source?.getStringExtra(EXTRA_CONTENT_ITEM_ID) else null
+
+    private fun aiInputFor(source: Intent?): String? =
+        if (workspaceDestinationFor(source) == WorkspaceDestination.AI_HANDOFF.wireValue)
+            source?.getStringExtra(EXTRA_AI_INPUT) else null
 
     @Synchronized
     internal fun takeActionContext(): Map<String, Any?>? {

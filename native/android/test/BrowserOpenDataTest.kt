@@ -6,6 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.json.JSONObject
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -246,10 +247,12 @@ class BrowserOpenDataTest {
         assertFalse(encoded.contains("supported"))
         assertTrue(filters.preview(encoded).canApply)
         assertEquals(config, filters.preview(encoded).config)
-        assertFalse(filters.preview(encoded.replace(
-            "https://filters.example.org/abp.txt",
-            "https://filters.example.org/abp.txt?token=signed"
-        )).canApply)
+        val signed = JSONObject(encoded).apply {
+            getJSONArray("subscriptions").getJSONObject(0).put("url",
+                "https://filters.example.org/abp.txt?token=signed")
+        }.toString()
+        assertFalse("The tampered URL fixture must differ from the safe export", encoded == signed)
+        assertFalse(filters.preview(signed).canApply)
     }
 
     @Test fun revokedPermissionIsNotDeletionAndExternalEditsCauseConflict() {

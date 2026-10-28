@@ -2,8 +2,13 @@ package dev.omniflow.omniflow.content
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** Pure B1 re-capture gate fixtures. No Room/SAF runs in these tests. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 internal class S02SourceRecheckGateTest {
     private val id = "550e8400-e29b-41d4-a716-446655440000"
     private val otherId = "550e8400-e29b-41d4-a716-446655440001"
@@ -60,10 +65,15 @@ internal class S02SourceRecheckGateTest {
 
     @Test fun unrelatedFullLibraryWatermarkChangeConservativelyInvalidatesPlan() {
         val v = fixture()
+        val changedEvidence = v.evidence.copy(
+            sourceWatermark = ContentContract.sha256("other record changed"))
+        val changedPages = v.pages.map {
+            it.copy(sourceWatermark = changedEvidence.sourceWatermark)
+        }
+        val changedAudit = S02CompleteSnapshotAudit.inspect(changedEvidence, changedPages)
+        assertFalse(changedAudit.partial)
         reject("S02_SOURCE_CHANGED") {
-            S02SourceRecheckGate.verify(v.request,
-                v.evidence.copy(sourceWatermark = ContentContract.sha256("other record changed")),
-                v.audit, v.pages)
+            S02SourceRecheckGate.verify(v.request, changedEvidence, changedAudit, changedPages)
         }
     }
 
