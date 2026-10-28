@@ -12,7 +12,7 @@ import org.json.JSONObject
 internal object WorkspaceHistorySegments {
     const val PER_SEGMENT = WorkspaceFileLedger.MAX_VERSIONS
     const val MAX_SEGMENTS = 65535
-    const val MAX_GENERATION = (MAX_SEGMENTS.toLong() + 1L) * PER_SEGMENT
+    const val MAX_GENERATION = 16_777_216L
     private const val FORMAT = "omniflow.workspace-history-anchor.v1"
     private val sha = Regex("[0-9a-f]{64}")
     private val anchorFile = Regex("anchor-([0-9a-f]{20})\\.json")
