@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/services.dart';
 
 /// Frozen B2-S00 stage/observe/recovery wire. This never grants file_primary.
