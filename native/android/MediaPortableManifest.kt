@@ -122,8 +122,7 @@ internal object MediaPortableManifest {
                 host.split('.').any { it.isEmpty() || it.length > 63 || it.startsWith('-') || it.endsWith('-') } ||
                 host.matches(Regex("[0-9.]+")) ||
                 listOf(".local", ".internal", ".localhost", ".lan",
-                    ".home", ".onion", ".test", ".invalid").any { host.endsWith(it) })
-                ) return null
+                    ".home", ".onion", ".test", ".invalid").any { host.endsWith(it) }) return null
             val path = uri.rawPath.orEmpty()
             if (path.isEmpty() || path == "/" || !safePath.matches(path) ||
                 path.split('/').any { it == "." || it == ".." || pathSecrets.containsMatchIn(it) }) return null
