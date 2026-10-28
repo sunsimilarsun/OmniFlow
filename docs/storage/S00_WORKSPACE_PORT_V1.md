@@ -86,6 +86,10 @@ No deletion, hidden automatic replacement, unsafe rename, credential export, scr
 
 `INTEGRITY/PROVIDER/UNAVAILABLE`: `STAGE_CHANGED`, `ARCHIVE_PARENT_CONFLICT`, `PROVIDER_UNAVAILABLE`, `STAGE_MISSING`, `STABLE_MISSING`, `HEAD_MISSING`. Unknown codes default to the conservative provider category; callers should not auto-retry unknown failures.
 
+### S01 paired-artifact limitation (latest PR #93)
+
+S01 now supplies canonical Markdown **and** a separate exact legacy-metadata supplement. `S01WorkspaceReceiptVerifier` deliberately returns `MARKDOWN_OBSERVED_COMPANION_REQUIRED` when the S00 V1 single-artifact head matches; `S01LegacyNoteStagingPreflight.Transfer.companionStagingSupported` remains false. V1 does **not** atomically group two logical paths or prove the metadata supplement's independent durable authority. S01 may stage/inspect its Markdown candidate and continue codec/graph work, but must not treat a Markdown receipt alone as a complete legacy NOTE migration. Implement a separately reviewed grouped-artifact contract (new version after consumer coordination) before G3. S01 PR #93 at `0a3d838c833012a74f0495df6d127c84d2989287` retains an older S00 base; do not silently force-merge either `DocumentsWorkspace.kt` copy.
+
 ## 6. Conditional B2 entry, not G3 activation
 
 Each module S01–S09 may begin **adapter-only** B2 after its owner consumes the same S00 commit and frozen target/receipt/error contract in an isolated integration worktree: implement its own codec, persistent native identity, original source hash/revision, relation/source closure and source privacy preflight. S00 alone creates/open/commits SAF documents. S09 reads receipts and owns user-facing recovery previews; B10 owns shared navigation, Host build scripts and the single final branch integration. S01 #93 owns existing separate primary-note chain and older `DocumentsWorkspace.kt`; its merge requires a reviewed three-way diff to retain both, not a force reset/rebase.
