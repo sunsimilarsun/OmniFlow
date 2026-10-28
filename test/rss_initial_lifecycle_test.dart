@@ -9,7 +9,7 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 
 import 'package:omniflow/main.dart';
 import 'package:omniflow/src/pages/info_cards_page.dart';
-import 'package:omniflow/src/pages/retired_mail_page.dart';
+import 'package:omniflow/src/workspace/workspace_launch.dart';
 import 'package:omniflow/src/pages/router_settings_page.dart';
 import 'package:omniflow/src/services/info_cards_repository.dart';
 import 'package:omniflow/src/services/search_ui_preferences.dart';
@@ -35,12 +35,14 @@ void main() {
     });
   });
 
-  testWidgets('retired Mail cold start mounts only the removal notice',
+  testWidgets('unavailable workspace does not initialize RSS or Settings',
       (tester) async {
-    await tester.pumpWidget(const OmniFlowApp(initialRetiredMail: true));
+    await tester.pumpWidget(const OmniFlowApp(
+      initialDestination: WorkspaceDestination.unsupported,
+    ));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.byType(RetiredMailPage), findsOneWidget);
+    expect(find.text('入口不可用'), findsOneWidget);
     expect(find.byType(RouterSettingsPage, skipOffstage: false), findsNothing);
     expect(find.byType(InfoCardsPage, skipOffstage: false), findsNothing);
   });
@@ -51,7 +53,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byType(RouterSettingsPage), findsOneWidget);
-    expect(find.byType(RetiredMailPage, skipOffstage: false), findsNothing);
     expect(find.byType(InfoCardsPage, skipOffstage: false), findsNothing);
   });
 
