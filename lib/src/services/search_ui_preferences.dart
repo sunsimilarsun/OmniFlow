@@ -24,6 +24,10 @@ class SearchUiPreferences {
   /// Shared Router/Browser dock display; does not affect accessible labels.
   final bool showSourceLabels;
   static const iconNames = {'app','globe','search','compass','bookmark','chat','grid','rss','zap'};
+  static const _wireFields = {
+    'schemaVersion','theme','defaultRuleId','scopes','sourceIcons','showSourceLabels',
+  };
+  static const _scopeFields = {'apps','contacts','calendar','content','memos','todos'};
   SearchUiPreferences copyWith({OmniThemePreference? theme, String? defaultRuleId,
     bool? apps, bool? contacts, bool? calendar,
     bool? content, bool? memos, bool? todos,
@@ -37,11 +41,17 @@ class SearchUiPreferences {
     'scopes':{'apps':apps,'contacts':contacts,'calendar':calendar,
       'content':content,'memos':memos,'todos':todos},'sourceIcons':sourceIcons,'showSourceLabels':showSourceLabels};
   factory SearchUiPreferences.fromWire(Object? value) {
-    if (value is! Map || value['schemaVersion'] != 1) throw const FormatException('搜索外观版本无效');
+    if (value is! Map || value['schemaVersion'] != 1) {
+      throw const FormatException('搜索外观版本无效');
+    }
+    if (value.keys.any((key) => key is! String || !_wireFields.contains(key))) {
+      throw const FormatException('搜索外观含有未知字段');
+    }
     final theme = OmniThemePreference.values.where((x) => x.name == value['theme']).firstOrNull;
     final id = value['defaultRuleId'], scopes = value['scopes'], icons = value['sourceIcons'];
     if (theme == null || id != null && (id is! String || id.isEmpty || id.length > 200) ||
-        scopes is! Map || icons is! Map || icons.length > 200 ||
+        scopes is! Map || scopes.keys.any((k) => k is! String || !_scopeFields.contains(k)) ||
+        icons is! Map || icons.length > 200 ||
         value.containsKey('showSourceLabels') && value['showSourceLabels'] is! bool ||
         ['apps','contacts','calendar'].any((key) => scopes[key] is! bool) ||
         ['content','memos','todos'].any((key) =>
