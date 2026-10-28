@@ -41,7 +41,9 @@ String _legacySourceId(InfoCardConfig card, int index) =>
 InfoHubData _hub() {
   final cards = _legacyCards();
   return InfoHubData(
-    legacyFingerprint: '1a2b3c4d',
+    legacyFingerprint:
+        PortableLegacyInfoDocument.fromRuntime(cards)
+            .calculatedLegacyFingerprint,
     sources: [
       const InfoSource(
         id: 'api-1', name: '公开用量', type: InfoSourceType.httpJson,
@@ -357,7 +359,7 @@ void main() {
       final v1 = result.files.firstWhere(
           (file) => file.logicalPath == portableLegacyInfoPath);
       final decoded = PortableLegacyInfoDocument.decode(v1.content);
-      expect(decoded.legacyFingerprint, '1a2b3c4d');
+      expect(decoded.legacyFingerprint, _hub().legacyFingerprint);
       expect(decoded.cards.map((card) => card.id),
           ['feed-A', 'note-A', 'quota-A']);
       final receipt = result.toWire();
@@ -412,6 +414,21 @@ void main() {
       final mismatch = _plan(rawInfo: jsonEncode(altered));
       expect(_hasIssue(mismatch,
           S05iPreflightCode.projectionMismatch), isTrue);
+    });
+
+    test('V1 field changes invalidate stale V2 projection fingerprint', () {
+      final edited = _legacyCards();
+      edited[1] = const InfoCardConfig(
+        id: 'note-A', kind: InfoCardKind.note, title: '多行中文',
+        note: '正文已经修改', manualRemaining: '100',
+        manualTotal: '200', unit: '次',
+      );
+      final result = _plan(rawLegacy: _v1Raw(edited));
+      expect(_hasIssue(result,
+          S05iPreflightCode.projectionMismatch), isTrue);
+      expect(result.candidateEligible, isFalse);
+      expect(result.files.any((file) =>
+          file.logicalPath == portableLegacyInfoPath), isTrue);
     });
 
     test('deleted subscriptions cannot silently discard orphaned reads', () {
@@ -543,7 +560,9 @@ void main() {
       ];
       final groupSourceId = _legacySourceId(feeds.first, 0);
       final groupedHub = InfoHubData(
-        legacyFingerprint: 'abcddcba',
+        legacyFingerprint:
+            PortableLegacyInfoDocument.fromRuntime(feeds)
+                .calculatedLegacyFingerprint,
         sources: [
           InfoSource(id: groupSourceId, name: 'One',
             type: InfoSourceType.legacy, url: feedUrl),
