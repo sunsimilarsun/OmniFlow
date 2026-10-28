@@ -24,9 +24,12 @@ class RoomFreeHostGuard(unittest.TestCase):
     def test_documents_are_installed_directly_and_lazily(self):
         host = src("native/android/MainActivity.kt")
         bridge = src("native/android/content/DocumentsWorkspaceBridge.kt")
-        self.assertIn("import dev.omniflow.omniflow.content.DocumentsWorkspaceBridge", host)
-        self.assertIn("documentsBridge = DocumentsWorkspaceBridge(", host)
-        self.assertIn("documentsBridge?.close()", host)
+        self.assertIn("featureHost = WorkspaceFeatureHost(this,", host)
+        self.assertIn("featureHost?.close()", host)
+        self.assertNotIn("DocumentsWorkspaceBridge(", host)
+        contract = src("native/android/WorkspaceFeatureBridge.kt")
+        self.assertIn("dev.omniflow.omniflow.content.DocumentsWorkspaceBridge", contract)
+        self.assertIn('"dev.omniflow/documents.v1"', contract)
         self.assertNotIn("ContentBridge(", host)
         self.assertIn("private var worker: ExecutorService? = null", bridge)
         self.assertIn("private fun ioWorker()", bridge)
@@ -68,7 +71,8 @@ class RoomFreeHostGuard(unittest.TestCase):
     def test_modules_and_business_surfaces_survive(self):
         self.assertIn("ModuleCenterPage()", src("lib/src/pages/router_settings_page.dart"))
         self.assertIn("PrimaryMarkdownNotesPage()", src("lib/src/pages/router_settings_page.dart"))
-        self.assertIn('"todos"', src("native/android/MainActivity.kt"))
+        self.assertIn("WorkspaceDestination.TODOS.wireValue",
+                      src("native/android/MainActivity.kt"))
         self.assertIn("HomeFocusNativePublisher.reconcileExisting",
                       src("native/android/OmniHomeActivity.kt"))
         self.assertIn("NativeRouteDispatch.execute",
