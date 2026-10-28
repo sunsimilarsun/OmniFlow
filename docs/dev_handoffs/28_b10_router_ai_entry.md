@@ -23,6 +23,8 @@
 - GitHub 13 个源码文件回读、13/13 定向接线存在性检查通过（**静态核查**）。
 - Flutter/Dart analyzer/test、Gradle/JUnit、APK、IME、低内存恢复、通知及真机：**NOT RUN**。不能将 B10 基线的 25 个 Flutter 失败标为修复。
 
+- 自动触发的 Actions run `40623926902`：android job `122604229395` failure，但 steps=[]，profile skipped。没有真正执行构建或测试，不能作为 Kotlin/Dart 编译失败/成功的证据。
+
 ## 尚未实现，不能误报
 - 跨进程、崩溃时的输入草稿 **持久提交/恢复**；此切片只使用内存导航邮箱与 Intent。不可宣称 exactly-once 或历史草稿可恢复。
 - `RouterChatSendGate` 持久预留/回执以及安全凭据持久存储没有与 B07 完整接通。当前聊天需用户自行设置现有 API 配置，且 `AiChatPage` 默认无注入独立密钥保管器。
