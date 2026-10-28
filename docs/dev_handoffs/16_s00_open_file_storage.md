@@ -194,3 +194,80 @@ This slice **does not promote files to authoritative storage**; it makes migrati
 - No destructive migration, user-file deletion, overwrite, database schema change or flag pretending to be `file_primary`.
 
 **Next S00 step**: design and code a provider-aware stable-file publish/dual-file active-head protocol, portable recovery markers and directory/history buckets, with an explicit unsupported-Provider failure. Do not enable legacy cutover before B10 coordinates source freeze, S01 graph audit, index rebuild and device acceptance.
+
+## Slice 10: generic observed-head SAF port and module B2 handoff (2026-10-28)
+
+### Source baseline and ownership (actual recheck)
+- Latest \`main\` at the start of this slice: \`ad958d2057d249be4ba738ac8f72ac4609b65bfb\`. S00 #92 began at \`1a673d93d9ead43de9cbfed732804cebe72c2a65\`; S01 #93 is \`0d8d7fc63d6d889cbc9ac3648bc22668f6d0f6ae\`, based on **older** S00 \`11847d45a1a4201cd6adee4d9385c1fbf640ba25\`.
+- Reviewed \`AGENTS.md\` and Batch B pre-freeze \`STORAGE_CONTRACT.md\`, \`MODULE_OWNERSHIP.md\`, \`MIGRATION_ACCEPTANCE.md\`. S00 alone modified \`native/android/content/WorkspaceFileLedger.kt\`, \`DocumentsWorkspace.kt\`, \`DocumentsWorkspaceBridge.kt\`, already-registered \`OpenFileRevisionPolicyTest.kt\` and this handoff. Do not overwrite the divergent S01 file-first note functions or B10-owned build scripts.
+
+### Actually committed Kotlin code
+1. **\`WorkspaceFileLedger.kt\`**: pure, domain-agnostic \`WorkspaceFileLedger.Target(module,nativeId,logicalPath,sourceRevision,sourceHash,formatVersion)\`; validates domain-specific logical folder/relative-path allowlists, leaves native stable IDs untouched and hashes IDs only for private-path sharding. \`Entry\` canonical portable JSON with source/hash, exact staged blob/hash, stable path, full parent hash, generation. Immutable marker filenames are deterministic. \`decode/resolve/next\` reject malformed JSON, modified SHA prefix, same-generation forks, missing predecessors, stale source revision and max 256 committed versions. This is **not** a replacement for the existing Notes/S01 candidate/primary format; it is the **one reusable SAF port for B2**.
+2. **\`WorkspaceFilePort\` implemented by the existing \`DocumentsWorkspace\`**:
+   - \`workspaceGrantStatus()\`: on-demand persisted read/write and actual root flag plus lazy logical-root presence. No startup traversal.
+   - \`workspaceStageImmutable(target, byte[])\`: maximum 6 MiB; pending intent written before SAF creation, new per-entity blob path only, original content never truncated; existing blob retries require exact SHA.
+   - \`workspaceCommitObservedHead(target, blobHash, expectedParentHash, confirmed)\`: explicit confirm required. Initial creation can publish one new stable visible file from a verified blob if absent, with persisted intent and readback. Later revisions **never open the stable file for writing**; instead the user/editor applies the desired bytes and S00 only observes matching SHA, appends a canonical marker, reopens unique head, checks staged bytes and stable file again. Same-version retry is idempotent; forks/partial/provider failures leave evidence and an actionable status.
+   - \`workspaceListSnapshot(target)\`: bounded, read-only recovery inventory including stage/marker counts, pending status, observed stable SHA, malformed marker/partial/changed/missing states; reconstructs heads solely from SAF after prefs loss.
+   - \`workspaceReadVerified(target)\`: returns bytes only if the stable file and staged blob have identical whole SHA to the linked head, source revision/format/hash match the caller and there is no pending marker or conflict. Still marks authority as \`staged\`.
+   - \`workspaceReconcile(target)\`: read-only normalized receipt and explicit error states for revoked grant, missing root, partial directory or conflict. It **never** changes/deletes user files.
+3. **Provider/lazy directory policy**: stable file is under a declared \`Notes/Articles/Excerpts/Tasks/Calendar/RSS/Browser/Config/AI/Media/Backups\` logical root, created only on explicit publish when missing. Internal append-only objects are lazily sharded at \`Documents/OmniFlow/.omniflow/Records/<module>/<first2hash>/<full64hash>/\`. The earlier legacy grant still creates its historical five folders; **no newly added Batch B directories are eagerly created on launch**. Providers refusing exact names or safe creation fail closed. \`.omniflow\` is user-visible and NOT a secret vault.
+4. **MethodChannel**: existing \`DocumentsWorkspaceBridge.kt\` exposes six \`workspace*\` operations on the already present on-demand single SAF worker. Domain owner passes \`ByteArray\` content and validated target metadata; no Flutter/Router/Home first-frame hookup or new storage permissions.
+5. **JUnit test source**: four new tests in the already host-synced \`OpenFileRevisionPolicyTest.kt\` cover path escape, module scope, byte-hash head identity, canonical JSON, chain forks/gaps, stale revisions and 11 logical directories. No test results have been claimed. The build-owner protected sync script was **not** changed.
+
+### Physical file arrangement and operation state
+
+\`\`\`text
+Documents/OmniFlow/
+  Notes/note-<existing-B05-UUID>.md     # stable external Markdown; created once, editable by Obsidian
+  .omniflow/Records/b05/<idHash[0..2]>/<full-idHash>/
+    data-r1-<full-content-sha256>.blob  # immutable-by-application-intent
+    head-g1-<commit-sha20>.json          # fully parent-linked observed head
+    data-r2-<full-content-sha256>.blob
+    head-g2-<commit-sha20>.json
+\`\`\`
+
+\`data-*\` and \`head-*\` are *observed history*, not silently activated \`file_primary\`; S01's earlier \`note-UUID-vN-...\` primary chain remains a separate existing implementation until B10 coordinates merge. No history file or old database is removed. A Provider that does not support hidden-looking names may reject \`.omniflow\`, and the port must report an explicit failure rather than falling back to writing raw Documents without a grant.
+
+### Standard B2 receipt fields and failure boundary
+The port receipt contains \`module, nativeId, sourceRevision, sourceHash, destinationLogicalPath, destinationHash, fileFormatVersion, authorityState, checkedAt, lastErrorCode, headSha256, generation, sourceRevisionChecked=false, authorityActivated=false, providerCasGuaranteed=false\`. Status may be \`legacy_authority / staged / partial / conflict / missing / permission_lost\`; **\`staged\` is not G3 \`verified\` nor \`file_primary\`** because source snapshot transaction, old-writer freeze and source closure are domain responsibilities.
+
+Concrete refusal errors include \`INVALID_TARGET, INVALID_PARENT, READ_ONLY, PERMISSION_REVOKED, UNSAFE_CREATE_COLLISION, UNTRACKED_STABLE_FILE, PENDING_RECOVERY, STAGE_REVISION_CONFLICT, STAGE_CHANGED, STAGE_MISSING, HEAD_CHAIN_CONFLICT, HEAD_PENDING_CONFLICT, STALE_HEAD, HEAD_MARKER_CONFLICT, STABLE_MISSING, STABLE_CHANGED_CONFLICT, STABLE_CHANGED_DURING_COMMIT, SOURCE_IDENTITY_CONFLICT, HISTORY_LIMIT, DIRECTORY_TOO_LARGE\`. Incomplete SAF files are **never truncated/replaced** to repair a failure. The caller retains its unsent draft. Same-provider, cross-process CAS remains unprovable and must not be claimed.
+
+### P0 status after this slice
+
+| P0 | State | Evidence / blocker |
+| --- | --- | --- |
+| 01 Stable user-editable Markdown vs history | PARTIAL | New stable first publication plus separately staged observed head; subsequent app edits require explicit external/manual application, not invisible replacement |
+| 02 Provider flags and fail-closed | PARTIAL | Persisted grants and directory flags inspected; unsafe update never uses \`wt\` on an existing stable file; no verified Provider transaction guarantee |
+| 03 External CAS/conflict | PARTIAL | Previous S00 external edit inspection and snapshot + new staged/source/head SHA rechecks; cross-process race remains possible even after return |
+| 04 Interrupted writes and recovery | PARTIAL | Persistent staging/publish intents + SAF-only chain and per-entity snapshots; partial marker/orphan file is preserved and blocks activation; no unattended destructive healing |
+| 05 Module roots/grant switch | PARTIAL | Logical folder allowlist and lazy new dirs; historic five-folder grant behavior retained. Grant switching blocks known pending intents, but private prefs loss and moved tree cannot be treated as authorized migration |
+| 06 Unified read/write/API/receipts | SOURCE_ONLY | Six real native port methods and MethodChannel, source-backed receipts. Domain adapters and live execution remain pending |
+| 07 Scale and retention | PARTIAL | 2-char/64-char hash sharding and per-entity <=256 linked heads, max 6 MiB blob, <=2000-entry provider scan; **no compact/archival pagination or >256 solution** |
+| 08 Legacy cutover | BLOCKED | No B05 full transaction cutover, old-writer freeze, cross-domain reference/index rebuild or tested rollback; legacy database retained |
+
+### Exact conditions to begin B2 integration (not permission to activate G3)
+**B2-ADAPTER (allowed in each owner's isolated branch after merging current S00 code without erasing S01 changes):** use \`WorkspaceFilePort\` for *explicit user-initiated* staging/inventory and normalized error DTO. Record original native ID, source transaction revision+SHA, domain codec schema, relationship/invalidation closures, permitted stable logical path and sensitivity allowlist. Add test source for lost grant, stale source, duplicate revision, process interruption, provider unsupported and private-prefs loss. Do NOT replace current runtime writer, search index or user-facing entrypoint yet.
+
+| Module | Can begin now (B2 adapter only) | Must hold until gating |
+| --- | --- | --- |
+| S01 Notes | Transform transactionally audited B05 NOTE + relation graph to exact immutable byte payload, stage with original UUID, inspect conflicts; retain separate S01 primary chain | Freeze old Room writer and reconcile new/old/stable note branches before unified Notes cutover |
+| S02 Articles/Excerpts | Stage WEB/RSS/AI_SUMMARY plus excerpt anchors/source identities in separated roots | Verified provenance/relationship closure and B05 transaction scan |
+| S03 Backups | Read verified per-entity receipts and enumerate partial/unsupported modules | No \`complete\` backups until every covered module snapshot is proven and references close |
+| S04 Todo/Calendar | Stage full Todo JSON with stable IDs, ICS only as lossy projection | Freeze SQLite writer only with DST/repeat/Alarm rebuild and rollback gate |
+| S05-R Router | Stage portable rules to Config, keep chosen target App failure explicit | B10 single Router navigation/preferences connector, no automatic fallback |
+| S05-I Info/RSS | Stage sanitized OPML/JSON and read-only card snapshots | No credential-bearing export; actual RSS authority switch needs source audit |
+| S06 Browser | Stage bookmarks/scripts/rules, restored scripts disabled | No enabling script or bypassing Browser's unique source-label setting owner |
+| S07 AI/Workflows | Stage explicitly selected redacted drafts/conversations | No keys, prior action approvals or replayable permissions; B10 AI handoff |
+| S08-H Home | Stage portable layout excluding Widget IDs | Real source deletion/revocation invalidation and cached projection rebuild |
+| S08-M Media | Stage playlist metadata; no DownloadIndex, signed URL, cache transfer | Media3 internal state stays local; no resumed downloads from exported descriptor |
+| S09 Storage | Read-only display of status/error/snapshot and grant capabilities | Do not enable one-click cutover, automatic conflict resolve or delete |
+| B10 | Reserve serial merge; perform exact shared-call-site integration when owners deliver codecs | Sole owner of MainActivity, RouterEntryActivity, NotesPage and build sync |
+
+**G3/authority gate (all blocked):** accepted Provider-specific safe publish semantics or user-confirmed manual-only revision workflow; complete immutable recovery of stable head under process death and private-index loss; old source writer frozen under cross-process/transactional guard; stable identity/source/relations/attachments fully reconciled; index and references invalidated/rebuilt; no credentials exposed; S03 complete recoverable backup; explicit user opt-in and rollback plan; then consolidated G5 Flutter/Gradle/JUnit/APK/SAF device/upgrade tests. Until all are met, no module advertises \`file_primary\` from the generic port.
+
+### Checks, data safety, next step
+- Real work: native Kotlin and test **source** submitted, GitHub remote read-back/structural inspection; no B05 Room mutation, no user SAF file accessed, no main or S01 branch rewritten. \`AGENTS.md\` requires uploaded Action artifacts only when delivering APK; this slice delivers none.
+- Kotlin/JUnit, full Flutter, Gradle, Room upgrade, signed APK, actual SAF Provider with Obsidian concurrency, process kill, cross-device/moved grant and real migration: **NOT RUN** according to consolidated acceptance decision.
+- G0 CHECKED; G1/G2 SOURCE_ONLY; G3 BLOCKED; G4 bridge SOURCE_ONLY; G5 NOT_RUN.
+- **Next first step**: provider-specific capability/operation matrix device execution after all modules are wired, plus a deterministic recovery UI for incomplete marker/orphan/prefs-loss; discuss the unavoidable UX tradeoff: a generic SAF Provider cannot offer *both* arbitrary external editing and guaranteed automatic atomic replacement. B2 must choose manual-apply/fail-closed semantics unless a specific trusted Provider implementation supplies proven CAS.
