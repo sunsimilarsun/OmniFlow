@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:omniflow/src/actions/action_context.dart';
 import 'package:omniflow/src/actions/action_context_adapter.dart';
 import 'package:omniflow/src/content/content_client.dart';
@@ -131,7 +133,15 @@ void main() {
   const actionChannel = MethodChannel('dev.omniflow/actions.v1');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  setUp(() => SharedPreferences.setMockInitialValues(<String, Object>{}));
+  setUp(() {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    // ContentDetailPage creates the async-backed AI privacy guard on init.
+    // The legacy mock alone leaves that platform interface uninitialized.
+    final previous = SharedPreferencesAsyncPlatform.instance;
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    addTearDown(() => SharedPreferencesAsyncPlatform.instance = previous);
+  });
   tearDown(() {
     messenger.setMockMethodCallHandler(contentChannel, null);
     messenger.setMockMethodCallHandler(actionChannel, null);
