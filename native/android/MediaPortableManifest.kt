@@ -3,6 +3,10 @@ package dev.omniflow.omniflow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 /**
@@ -105,7 +109,10 @@ internal object MediaPortableManifest {
             val host = uri.host?.lowercase(Locale.ROOT) ?: return null
             if (host.length > 253 || !hostname.matches(host) ||
                 host.split('.').any { it.isEmpty() || it.length > 63 || it.startsWith('-') || it.endsWith('-') } ||
-                host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")) return null
+                host.matches(Regex("[0-9.]+")) ||
+                listOf(".local", ".internal", ".localhost", ".lan",
+                    ".home", ".onion", ".test", ".invalid").any { host.endsWith(it) })
+                ) return null
             val path = uri.rawPath.orEmpty()
             if (path.isEmpty() || path == "/" || !safePath.matches(path) ||
                 path.split('/').any { it == "." || it == ".." || pathSecrets.containsMatchIn(it) }) return null
@@ -123,7 +130,25 @@ internal object MediaPortableManifest {
     private fun safeText(value: String, max: Int): Boolean =
         value.isNotBlank() && value.length <= max &&
             value.none { it.code < 32 || it.code == 127 } &&
-            !titleSecrets.containsMatchIn(value)
+            hasValidUnicode(value) && !titleSecrets.containsMatchIn(value)
+
+    /** Reject unpaired surrogate escapes that some JSON decoders would replace. */
+    private fun hasValidUnicode(value: String): Boolean {
+        var position = 0
+        while (position < value.length) {
+            val char = value[position]
+            when {
+                char.isHighSurrogate() -> {
+                    if (position + 1 >= value.length ||
+                        !value[position + 1].isLowSurrogate()) return false
+                    position += 2
+                }
+                char.isLowSurrogate() -> return false
+                else -> position++
+            }
+        }
+        return true
+    }
 
     private fun requireId(id: String) { require(stableId.matches(id)) { "Invalid portable ID" } }
     private fun requireRef(ref: NativeRef, note: Boolean = false) {
@@ -272,6 +297,24 @@ internal object MediaPortableManifest {
         val result = json.toString()
         require(result.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "Manifest too large" }
         return result
+    }
+
+    /** Exact UTF-8 bytes only; replacement-decoded corrupt files are rejected. */
+    fun decodeBytes(bytes: ByteArray): Library {
+        require(bytes.isNotEmpty() && bytes.size <= MAX_BYTES) { "Invalid manifest length" }
+        require(!(bytes.size >= 3 && bytes[0] == 0xEF.toByte() &&
+            bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte())) {
+            "UTF-8 BOM is not a supported manifest"
+        }
+        val decoder = StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        val raw = try {
+            decoder.decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (_: CharacterCodingException) {
+            throw IllegalArgumentException("Invalid manifest UTF-8")
+        }
+        return decode(raw)
     }
 
     fun decode(raw: String): Library {
