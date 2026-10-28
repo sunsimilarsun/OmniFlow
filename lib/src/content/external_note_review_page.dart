@@ -551,36 +551,89 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
     ]);
   }
 
-  /// Inventory is intentionally read-only and does not use prefs as authority.
-  /// This cannot silently resume an interrupted write, adopt an orphan or
-  /// change the original Room NOTE.
-  Future<void> _inspectSnapshotEvidence() => _run(() async {
-    final inventory = await widget.documents.inspectExternalNoteSnapshots(widget.itemId);
-    if (inventory['itemId'] != widget.itemId ||
+  /// Every page is bound to the actual full filename inventory. Only up to
+  /// 16 member byte hashes are read per call; unseen files are not verified.
+  Future<void> _inspectSnapshotEvidence({bool nextPage = false}) => _run(() async {
+    final cursor = nextPage ? _historyNextCursor : null;
+    if (nextPage && cursor == null) return;
+    final inventory = await widget.documents.inspectExternalNoteSnapshots(
+        widget.itemId, cursor: cursor, limit: 16);
+    if (inventory['protocolFormat'] != 'omniflow.external-snapshot-history.v1' ||
+        inventory['itemId'] != widget.itemId ||
         inventory['authority'] != 'none' ||
         inventory['state'] is! String ||
         inventory['snapshotCount'] is! int ||
-        inventory['truncated'] is! bool ||
-        inventory['pendingRecovery'] is! bool) {
-      throw const FormatException('Untrusted external snapshot inventory');
+        (inventory['snapshotCount'] as int) < 0 ||
+        inventory['truncated'] != false ||
+        inventory['pendingRecovery'] is! bool ||
+        inventory['verificationScope'] != 'selected_page_only' ||
+        inventory['allHistoryVerified'] != false ||
+        inventory['historyDigest'] is! String ||
+        !_hash(inventory['historyDigest']) ||
+        inventory['hasMore'] is! bool ||
+        inventory['snapshots'] is! List ||
+        inventory['pageEntryCount'] is! int) {
+      throw const FormatException('Unverified paged snapshot inventory');
     }
-    final entries = inventory['snapshots'];
-    if (inventory['truncated'] == false) {
-      if (entries is! List || entries.length > 16) {
-        throw const FormatException('Invalid snapshot inventory entries');
+    if (nextPage && (_historyDigest != inventory['historyDigest'] ||
+        _historyTotal != inventory['snapshotCount'])) {
+      throw const FormatException('History changed; restart from first page');
+    }
+    final hasMore = inventory['hasMore'] == true;
+    final nextCursor = inventory['nextCursor'];
+    if (hasMore && (nextCursor is! String ||
+          !RegExp(r'^[a-f0-9]{64}:[1-9][0-9]{0,3}$').hasMatch(nextCursor)) ||
+        !hasMore && nextCursor != null) {
+      throw const FormatException('Invalid history cursor');
+    }
+    final values = inventory['snapshots'] as List;
+    if (values.length > 16 || inventory['pageEntryCount'] != values.length) {
+      throw const FormatException('History page exceeds bounded read quota');
+    }
+    final names = nextPage
+        ? _historyRows.map((row) => row['name']).whereType<String>().toSet()
+        : <String>{};
+    final pageRows = <Map<String, Object?>>[];
+    for (final entry in values) {
+      if (entry is! Map || entry['name'] is! String ||
+          entry['state'] is! String ||
+          entry['expectedSha256'] is! String ||
+          entry['observedSha256'] is! String ||
+          !names.add(entry['name'] as String) ||
+          !(entry['name'] as String).startsWith(
+              'note-${widget.itemId}-external-')) {
+        throw const FormatException('Invalid or duplicated history entry');
       }
-      final names = <String>{};
-      for (final row in entries) {
-        if (row is! Map || row['name'] is! String ||
-            row['expectedSha256'] is! String ||
-            row['observedSha256'] is! String ||
-            row['state'] is! String ||
-            !names.add(row['name'] as String)) {
-          throw const FormatException('Invalid snapshot inventory row');
+      final row = Map<String, Object?>.from(entry);
+      final expected = row['expectedSha256'];
+      final actual = row['observedSha256'];
+      final status = row['state'];
+      if (status == 'verified_snapshot' || status == 'conflict') {
+        if (!_hash(expected) || !_hash(actual) ||
+            !(row['name'] as String).contains(expected as String)) {
+          throw const FormatException('Invalid snapshot hash binding');
         }
+        if (status == 'verified_snapshot' && expected != actual ||
+            status == 'conflict' && expected == actual) {
+          throw const FormatException('Incorrect snapshot integrity status');
+        }
+      } else if (status != 'invalid_name' || expected != '' || actual != '') {
+        throw const FormatException('Unknown snapshot history state');
       }
+      pageRows.add(row);
     }
-    if (mounted) setState(() => _snapshotInventory = inventory);
+    if (mounted) setState(() {
+      if (!nextPage) {
+        _historyRows.clear();
+        _damageInspection = null;
+        _damageSnapshotName = null;
+      }
+      _historyRows.addAll(pageRows);
+      _historyNextCursor = nextCursor as String?;
+      _historyDigest = inventory['historyDigest'] as String;
+      _historyTotal = inventory['snapshotCount'] as int;
+      _snapshotInventory = inventory;
+    });
   });
 
   Future<void> _reviewExistingEvidence(Map<dynamic, dynamic> row) => _run(() async {
