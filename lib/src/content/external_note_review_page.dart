@@ -543,6 +543,144 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
     ]);
   }
 
+  List<String>? _currentHunkChoices() {
+    // Prefer the older per-line review when all three versions have equal
+    // structure. A hunk choice is only offered for unsupported line changes.
+    final oldPlan = _review?['manualMergePlan'];
+    if (oldPlan is Map && oldPlan['eligible'] == true) return null;
+    final plan = _review?['manualHunkPlan'];
+    if (plan is! Map || plan['eligible'] != true ||
+        !_validHunkPlan(plan)) return null;
+    final hunks = plan['hunks'] as List;
+    if (hunks.isEmpty || hunks.length != _hunkSelections.length) return null;
+    final choices = <String>[];
+    for (final raw in hunks) {
+      final row = raw as Map;
+      final choice = _hunkSelections[row['index'] as int];
+      if (!const {'BASE', 'ROOM', 'EXTERNAL'}.contains(choice)) return null;
+      choices.add(choice!);
+    }
+    return choices;
+  }
+
+  Future<void> _previewHunks() => _run(() async {
+    final review = _review;
+    final choices = _currentHunkChoices();
+    if (review == null || choices == null) {
+      throw const FormatException('Select every insert/delete hunk');
+    }
+    final name = review['snapshotName'] as String;
+    final hash = review['snapshotSha256'] as String;
+    final token = review['reviewToken'] as String;
+    final response = await widget.documents.composeReviewedExternalHunkMerge(
+      widget.itemId, snapshotName: name, expectedSnapshotSha256: hash,
+      expectedReviewToken: token, choices: choices, confirmed: false);
+    if (!_validMergedResponse(response, name, hash, token, false)) {
+      throw const FormatException('Unverified hunk preview');
+    }
+    if (mounted) setState(() => _hunkPreview = response);
+  });
+
+  Future<void> _saveHunks() async {
+    final review = _review;
+    final preview = _hunkPreview;
+    final choices = _currentHunkChoices();
+    if (review == null || preview == null || choices == null) return;
+    if (!await _confirm('另存为独立的整段合并草稿？',
+      '每个增删块都已明确选版。再次完整核验源文件、基准和数据库，仅创建一条新笔记；原文件、原笔记及历史快照均保留。')) return;
+    await _run(() async {
+      final name = review['snapshotName'] as String;
+      final hash = review['snapshotSha256'] as String;
+      final token = review['reviewToken'] as String;
+      final verified = await widget.documents.composeReviewedExternalHunkMerge(
+        widget.itemId, snapshotName: name, expectedSnapshotSha256: hash,
+        expectedReviewToken: token, choices: choices, confirmed: true);
+      if (!_validMergedResponse(verified, name, hash, token, true) ||
+          verified['mergeBody'] != preview['mergeBody'] ||
+          verified['mergeBodySha256'] != preview['mergeBodySha256'] ||
+          verified['mergeIdempotencyKey'] != preview['mergeIdempotencyKey']) {
+        throw const FormatException('Hunk result changed since review');
+      }
+      final fields = _copyFields(verified);
+      var title = fields['title'] as String;
+      const suffix = '（外部副本）';
+      if (title.endsWith(suffix)) {
+        title = title.substring(0, title.length - suffix.length) + '（合并草稿）';
+      }
+      final tags = fields['tags'] as List<String>;
+      final digest = verified['mergeBodySha256'] as String;
+      final key = _importSafeTitle || _importSafeTags
+          ? _metadataKey('external-hunk-opt', digest, title, tags)
+          : verified['mergeIdempotencyKey'] as String;
+      final created = await _createNewCopy(verified['mergeBody'] as String, title, tags, key);
+      if (mounted) setState(() => _createdId = created);
+    });
+  }
+
+  Widget _hunkPanel() {
+    final previous = _review?['manualMergePlan'];
+    if (previous is Map && previous['eligible'] == true) {
+      return const SizedBox.shrink();
+    }
+    final plan = _review?['manualHunkPlan'];
+    if (plan is! Map) return const SizedBox.shrink();
+    if (plan['eligible'] != true) {
+      return Padding(padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Text('整段冲突审阅不可用：${plan['reason']}。没有可靠共同锚点或范围超限时，原始两端仍被保留。'));
+    }
+    final hunks = plan['hunks'] as List;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SizedBox(height: 12),
+      Text('增删行整段审阅（${hunks.length} 处）',
+          style: Theme.of(context).textTheme.titleMedium),
+      const Text('只有三份文本均出现且唯一的共同内容作为边界。每段完整展示基准、数据库、外部版本；选择会替换该整段，不能自动拼接。'),
+      for (final raw in hunks) if (raw is Map) ...[
+        const SizedBox(height: 10),
+        Text('基准第${raw['baseStartLine']}行附近',
+            style: Theme.of(context).textTheme.titleSmall),
+        SelectableText('基准：\n${(raw['baseline'] as List).join('\n')}\n'
+            '数据库：\n${(raw['room'] as List).join('\n')}\n'
+            '外部：\n${(raw['external'] as List).join('\n')}'),
+        SegmentedButton<String>(
+          segments: const [
+            ButtonSegment(value: 'BASE', label: Text('基准')),
+            ButtonSegment(value: 'ROOM', label: Text('数据库')),
+            ButtonSegment(value: 'EXTERNAL', label: Text('外部')),
+          ],
+          emptySelectionAllowed: true,
+          selected: _hunkSelections[raw['index'] as int] == null
+              ? <String>{}
+              : <String>{_hunkSelections[raw['index'] as int]!},
+          onSelectionChanged: _busy || _createdId != null ? null : (values) {
+            setState(() {
+              final index = raw['index'] as int;
+              if (values.isEmpty) _hunkSelections.remove(index);
+              else _hunkSelections[index] = values.single;
+              _hunkPreview = null;
+            });
+          },
+        ),
+      ],
+      const SizedBox(height: 10),
+      OutlinedButton(
+        onPressed: _busy || _createdId != null ||
+                _review?['canImportNewCopy'] != true ||
+                _currentHunkChoices() == null ? null : _previewHunks,
+        child: const Text('预览增删行合并草稿'),
+      ),
+      if (_hunkPreview != null) ...[
+        const Text('以下是经原生重新核验、拼装的独立草稿预览'),
+        SelectableText((_hunkPreview!['mergeBody'] as String).length > 2500
+            ? (_hunkPreview!['mergeBody'] as String).substring(0, 2500) + '\n…（预览截断）'
+            : _hunkPreview!['mergeBody'] as String),
+        FilledButton(
+          onPressed: _busy || _createdId != null ? null : _saveHunks,
+          child: const Text('另存增删行合并草稿'),
+        ),
+      ],
+    ]);
+  }
+
   String get _status => switch (_review?['state']) {
     'external_only_changed' => '外部文件变化，数据库基准正文未改变。',
     'both_changed' => _review?['threeWayBaseContentAvailable'] == true
@@ -609,6 +747,7 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
         ],
         _yamlPanel(),
         _manualMergePanel(),
+        _hunkPanel(),
         const Text('外部文件预览'), SelectableText(_review!['previewExternal'] as String? ?? ''),
         const SizedBox(height: 12),
         const Text('数据库原文预览'), SelectableText(_review!['previewRoom'] as String? ?? ''),
