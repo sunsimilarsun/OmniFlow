@@ -78,6 +78,8 @@ void main() {
        'destination': 'content_detail', 'contentItemId': '../arbitrary'},
       {'schemaVersion': 1, 'requestId': 'content:1',
        'destination': 'settings', 'contentItemId': id},
+      {'schemaVersion': 1, 'requestId': 'content:3',
+       'destination': 'settings', 'contentItemId': null},
     ]) {
       expect(() => WorkspaceLaunch.parse(raw), throwsFormatException);
     }
