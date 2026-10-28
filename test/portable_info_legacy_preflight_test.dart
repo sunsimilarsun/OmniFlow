@@ -5,6 +5,7 @@ import 'package:omniflow/src/info_sources/info_hub_repository.dart';
 import 'package:omniflow/src/info_sources/info_models.dart';
 import 'package:omniflow/src/info_sources/portable_info_preflight.dart';
 import 'package:omniflow/src/info_sources/portable_legacy_info_codec.dart';
+import 'package:omniflow/src/info_sources/portable_info_storage_handoff.dart';
 import 'package:omniflow/src/services/feed_reader_repository.dart';
 import 'package:omniflow/src/services/info_cards_repository.dart';
 import 'package:omniflow/src/services/rss_portable_codec.dart';
@@ -443,4 +444,140 @@ void main() {
       expect(malformed.candidateEligible, isFalse);
     });
   });
+  group('S05I B2 contract shape (source-only)', () {
+    test('verified candidate makes five create-only intents, never writes', () {
+      final candidate = _plan();
+      final intents = makeS05iStageIntents(candidate);
+      expect(intents.length, 5);
+      expect(intents.every((intent) =>
+          intent.expectedSourceSha256 == _sourceHash &&
+          intent.expectedSourceRevision == 'prefs-v1.42'), isTrue);
+      final summary = jsonEncode(
+          intents.map((intent) => intent.toSummary()).toList());
+      expect(summary, isNot(contains('第一行')));
+      expect(summary, isNot(contains('Authorization')));
+      final payload = intents.first.toS00Request();
+      expect(payload['operation'], 'stage_create_only');
+      expect(payload['allowReplace'], isFalse);
+      expect(payload['expectedDestinationSha256'], isNull);
+      expect(payload['payloadUtf8'], isA<List<int>>());
+      expect(makeS05iStageIntents, isNotNull);
+      expect(() => makeS05iStageIntents(_plan(grant: false)),
+          throwsFormatException);
+    });
+
+    test('receipt parser never elevates verified candidate to file primary',
+        () {
+      final good = <String, dynamic>{
+        'contractVersion': s05iStorageContractVersion,
+        'module': 'info_rss',
+        'logicalPath': portableLegacyInfoPath,
+        'state': 'verified',
+        'sourceRevision': 'prefs-v1.42',
+        'sourceSha256': _sourceHash,
+        'destinationSha256':
+          'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        'errorCode': null,
+      };
+      final result = S05iStageReceipt.parse(good);
+      expect(result.kind, S05iStageResultKind.verified);
+      expect(result.toAuditSummary()['authorityState'],
+          'legacy_authority');
+      expect(result.toAuditSummary()['cutoverVerified'], isFalse);
+      expect(() => S05iStageReceipt.parse({
+        ...good, 'state': 'file_primary',
+      }), throwsFormatException);
+      expect(() => S05iStageReceipt.parse({
+        ...good, 'destinationSha256': null,
+      }), throwsFormatException);
+      expect(() => S05iStageReceipt.parse({
+        ...good, 'headers': {'Cookie': 'private'},
+      }), throwsFormatException);
+    });
+
+    test('partial, permission and source errors require explicit error code',
+        () {
+      final partial = <String, dynamic>{
+        'contractVersion': s05iStorageContractVersion,
+        'module': 'info_rss',
+        'logicalPath': portableRssReadStatePath,
+        'state': 'partial',
+        'sourceRevision': 'prefs-v1.42',
+        'sourceSha256': _sourceHash,
+        'destinationSha256': null,
+        'errorCode': 'partialWrite',
+      };
+      expect(S05iStageReceipt.parse(partial).errorCode,
+          S05iStageFailureCode.partialWrite);
+      expect(() => S05iStageReceipt.parse({
+        ...partial, 'errorCode': null,
+      }), throwsFormatException);
+      expect(() => S05iStageReceipt.parse({
+        ...partial, 'errorCode': 'not-real-error',
+      }), throwsFormatException);
+    });
+
+    test('distinct feeds sharing an endpoint preserve owner and read keys',
+        () {
+      const feedUrl = 'https://rss.example.org/news';
+      const feeds = [
+        InfoCardConfig(id: 'A', kind: InfoCardKind.feed, title: 'One',
+          endpoint: feedUrl),
+        InfoCardConfig(id: 'B', kind: InfoCardKind.feed, title: 'Two',
+          endpoint: feedUrl),
+      ];
+      final groupSourceId = _legacySourceId(feeds.first, 0);
+      final groupedHub = InfoHubData(
+        legacyFingerprint: 'abcddcba',
+        sources: [
+          InfoSource(id: groupSourceId, name: 'One',
+            type: InfoSourceType.legacy, url: feedUrl),
+        ],
+        cards: [
+          for (var i = 0; i < feeds.length; i++)
+            InfoCardLink(
+              id: InfoHubRepository.legacyCardId(feeds[i].id, i),
+              title: feeds[i].title, kind: InfoCardView.legacy,
+              sourceId: groupSourceId, legacyKind: 'feed',
+            ),
+        ],
+      )..validate();
+      final key = feedReadKey(const HotItem(
+          'Article', 'https://example.org/same'));
+      final rawRead = jsonEncode({'A': [key], 'B': [key]});
+      final valid = _plan(rawLegacy: _v1Raw(feeds),
+          rawInfo: _v2Raw(groupedHub), rawRead: rawRead);
+      expect(valid.issues, isEmpty);
+      expect(valid.candidateEligible, isTrue);
+      expect(valid.rssSubscriptionCount, 2);
+      final read = valid.files.firstWhere(
+          (file) => file.logicalPath == portableRssReadStatePath);
+      expect(RssPortableReadState.decode(read.content).toLegacy(), {
+        'A': {key}, 'B': {key},
+      });
+      final wrongSource = InfoHubData(
+        legacyFingerprint: groupedHub.legacyFingerprint,
+        sources: [
+          ...groupedHub.sources,
+          const InfoSource(id: 'legacy-split', name: 'Two',
+            type: InfoSourceType.legacy, url: feedUrl),
+        ],
+        cards: [
+          groupedHub.cards.first,
+          InfoCardLink(
+            id: groupedHub.cards.last.id,
+            title: 'Two',
+            kind: InfoCardView.legacy,
+            sourceId: 'legacy-split',
+            legacyKind: 'feed',
+          ),
+        ],
+      )..validate();
+      final conflict = _plan(rawLegacy: _v1Raw(feeds),
+          rawInfo: _v2Raw(wrongSource), rawRead: rawRead);
+      expect(_hasIssue(conflict,
+          S05iPreflightCode.projectionMismatch), isTrue);
+    });
+  });
+
 }
