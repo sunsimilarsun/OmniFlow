@@ -204,6 +204,10 @@ internal interface WorkspaceFilePort {
         target: WorkspaceFileLedger.Target, cursor: String?,
         limit: Int
     ): Map<String, Any?>
+    fun workspaceReadHistoricalVersion(
+        target: WorkspaceFileLedger.Target,
+        epoch: Int, localGeneration: Int
+    ): Map<String, Any?>
     fun workspaceInspectRecovery(
         target: WorkspaceFileLedger.Target
     ): Map<String, Any?>
