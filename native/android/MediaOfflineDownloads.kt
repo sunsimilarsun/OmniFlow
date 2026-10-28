@@ -11,6 +11,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.ResolvingDataSource
 import org.json.JSONObject
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.ContentMetadata
 import java.util.Locale
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -65,6 +66,31 @@ object MediaOfflineDownloads {
     }
 
     enum class AddResult { STARTED, ALREADY_COMPLETE, ALREADY_DOWNLOADING, PAUSED, FAILED, BUSY, THROTTLED }
+
+    /**
+     * Lightweight integrity check for a completed *direct* resource. Media3
+     * owns every byte; this never reads, rewrites or invalidates raw cache files.
+     * Missing length or adaptive playlists are UNKNOWN, not VERIFIED.
+     */
+    fun completedCacheEvidence(
+        context: Context, completed: Download
+    ): MediaCompletedCachePolicy.Evidence {
+        if (completed.state != Download.STATE_COMPLETED)
+            return MediaCompletedCachePolicy.Evidence.UNKNOWN
+        val url = completed.request.uri.toString()
+        val kind = completed.request.data.toString(Charsets.UTF_8)
+            .ifBlank { MediaSourcePolicy.detectKind(url).orEmpty() }
+        if (kind.uppercase(Locale.ROOT) !in setOf(
+                "VIDEO", "AUDIO", "MP4", "M4V", "WEBM",
+                "MP3", "M4A", "AAC", "OGG", "OGA", "WAV", "OPUS", "FLAC"
+            )) return MediaCompletedCachePolicy.Evidence.UNKNOWN
+        val source = getCache(context)
+        val length = ContentMetadata.getContentLength(source.getContentMetadata(url))
+        // Do not call Cache.isCached with an unknown/zero/negative length.
+        return MediaCompletedCachePolicy.classify(
+            kind, length, length > 0L && source.isCached(url, 0L, length)
+        )
+    }
 
     /**
      * Persist only already-sanitized UA and HTTPS Origin Referer for an explicit
@@ -270,7 +296,18 @@ object MediaOfflineDownloads {
         // Media3's AddDownload on an existing completed request can cause a
         // new download or state reset. Never submit it again for the same URL.
         when (reuseMode(context, url)) {
-            ReuseMode.COMPLETED -> return AddResult.ALREADY_COMPLETE
+            ReuseMode.COMPLETED -> {
+                val completed = status(context, url)
+                if (completed?.state != Download.STATE_COMPLETED)
+                    error("媒体保存任务正在变化，未重复提交下载；请重新核对原任务")
+                when (completedCacheEvidence(context, completed)) {
+                    MediaCompletedCachePolicy.Evidence.MISSING ->
+                        error("已完成任务的本地缓存不完整，未重新下载或删除原任务；请在媒体库核对")
+                    MediaCompletedCachePolicy.Evidence.UNKNOWN,
+                    MediaCompletedCachePolicy.Evidence.VERIFIED -> Unit
+                }
+                return AddResult.ALREADY_COMPLETE
+            }
             ReuseMode.IN_PROGRESS -> return AddResult.ALREADY_DOWNLOADING
             ReuseMode.PAUSED -> return AddResult.PAUSED
             ReuseMode.FAILED -> return AddResult.FAILED
