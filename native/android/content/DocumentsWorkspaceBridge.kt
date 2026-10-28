@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("workspacePrepareNextEpoch", "workspaceListArchive", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("workspacePrepareNextEpoch", "workspaceListArchive", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
             return
         }
@@ -70,6 +70,13 @@ internal class DocumentsWorkspaceBridge(
                         "workspaceRestoreStable" -> workspace.workspaceRestoreStable(
                             workspaceTarget(args),
                             args["expectedHeadSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["confirmed"] == true)
+                        "workspaceDismissPending" -> workspace.workspaceDismissPending(
+                            workspaceTarget(args),
+                            args["kind"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedPendingSha256"] as? String
                                 ?: throw DocumentsFailure("INVALID_INPUT"),
                             args["confirmed"] == true)
                         "workspaceGrantStatus" -> workspace.workspaceGrantStatus()
