@@ -683,6 +683,19 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
       info['quarantineVerified'] is bool &&
       info['reconstructedVerified'] is bool &&
       info['canReconstructFromStable'] is bool &&
+      info['canReconstructFromReplica'] is bool &&
+      info['replicaVerified'] is bool &&
+      info['availableReconstructionSources'] is List &&
+      (info['availableReconstructionSources'] as List).every(
+          (v) => v == 'stable' || v == 'replica') &&
+      (info['availableReconstructionSources'] as List).toSet().length ==
+          (info['availableReconstructionSources'] as List).length &&
+      (info['availableReconstructionSources'] as List).contains('stable') ==
+          info['canReconstructFromStable'] &&
+      (info['availableReconstructionSources'] as List).contains('replica') ==
+          info['canReconstructFromReplica'] &&
+      (info['canReconstructFromReplica'] != true ||
+          info['replicaVerified'] == true) &&
       info['damagedByteLength'] is int &&
       info['attemptCount'] is int &&
       info['attempts'] is List &&
@@ -693,7 +706,7 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
       info['isolatedOnly'] == true;
 
   bool _validEvidenceWrite(Map<String, Object?> report, String expected,
-      String observed, String kind) =>
+      String observed, String kind, {String? sourceKind}) =>
       report['protocolFormat'] == 'omniflow.external-snapshot-evidence.v1' &&
       report['state'] == 'isolated_verified' &&
       report['itemId'] == widget.itemId &&
@@ -701,6 +714,8 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
       report['observedSha256'] == observed &&
       report['kind'] == kind &&
       report['unchanged'] is bool &&
+      (sourceKind == null || (report['sourceKind'] == sourceKind &&
+          report['sourceReadbackVerified'] == true)) &&
       report['originalsModified'] == false &&
       report['authorityActivated'] == false &&
       report['providerCasGuaranteed'] == false &&
@@ -754,22 +769,30 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
     });
   }
 
-  Future<void> _reconstructDamage() async {
+  Future<void> _reconstructDamage({String sourceKind = 'stable'}) async {
     final info = _damageInspection;
     final name = _damageSnapshotName;
-    if (info == null || name == null ||
-        info['quarantineVerified'] != true ||
-        info['canReconstructFromStable'] != true ||
+    if (!const {'stable', 'replica'}.contains(sourceKind) ||
+        info == null || name == null || info['quarantineVerified'] != true ||
+        info[sourceKind == 'stable' ? 'canReconstructFromStable'
+            : 'canReconstructFromReplica'] != true ||
         info['reconstructedVerified'] == true) return;
-    if (!await _confirm('从仍然完整的原文件生成隔离恢复副本？',
-        '仅当原稳定 Markdown 的当前字节与损坏快照预期 SHA 完全一致时，将另存一个恢复副本和证明。损坏快照不会被改写、替换或标记为业务权威。')) return;
+    final replica = sourceKind == 'replica';
+    if (!await _confirm(replica
+            ? '从已核验的同SHA副本生成隔离恢复文件？'
+            : '从仍然完整的原文件生成隔离恢复副本？',
+        replica
+            ? '必须已经在文件完好时单独保全同 SHA 的完整副本及证明；会再核验实际字节，另存恢复文件。不以较旧的导出基准冒充该版本，不改写原文件。'
+            : '仅当原稳定 Markdown 当前字节与损坏快照预期 SHA 完全一致时才生成隔离副本，旧 Room 和原文件不改写。')) return;
     await _run(() async {
       final observed = info['observedSha256'] as String;
       final result = await widget.documents.reconstructExternalSnapshotCopy(
-          widget.itemId, name, expectedObservedSha256: observed, confirmed: true);
+          widget.itemId, name, expectedObservedSha256: observed,
+          confirmed: true, sourceKind: sourceKind);
       if (!_validEvidenceWrite(result, info['expectedSha256'] as String,
-          info['expectedSha256'] as String, 'reconstructed')) {
-        throw const FormatException('Unverified reconstructed copy');
+          info['expectedSha256'] as String, 'reconstructed',
+          sourceKind: sourceKind)) {
+        throw const FormatException('Unverified isolated recovery source');
       }
       final inspected = await widget.documents.inspectExternalSnapshotRecovery(
           widget.itemId, name);
@@ -779,7 +802,9 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
       }
       if (mounted) setState(() {
         _damageInspection = inspected;
-        _notice = '已建立独立恢复副本。原损坏文件仍保留，旧笔记存储权威没有切换。';
+        _notice = replica
+            ? '已从同 SHA 应急副本生成完整隔离文件，原 stable、损坏快照及旧 Room 均未改动。'
+            : '已从当前稳定文件建立隔离副本，旧笔记存储权威未切换。';
       });
     });
   }
@@ -840,6 +865,7 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
         Text('损坏文件当前 SHA：${damaged['observedSha256']}'),
         Text('已保全损坏字节：${damaged['quarantineVerified'] == true ? '是' : '否'}；'
             '隔离恢复副本：${damaged['reconstructedVerified'] == true ? '已核验' : '尚未形成'}；'
+            '同SHA应急副本：${damaged['replicaVerified'] == true ? '已核验' : '不存在'}；'
             '历次尝试数：${damaged['attemptCount']}'),
         const Text('隔离目录：Notes/ExternalRecovery/<笔记ID>/<预期SHA>/。原快照仍保持损坏状态，所有尝试均不删除。'),
         if (damaged['attempts'] is List)
@@ -858,8 +884,19 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
               ? null : _reconstructDamage,
           child: const Text('2. 从完整稳定文件另建隔离恢复副本'),
         ),
-        if (damaged['canReconstructFromStable'] != true)
-          const Text('无法从当前稳定文件证明预期完整字节。损坏证据可以保全，但不能凭哈希凭空恢复丢失的正文。'),
+        FilledButton(
+          onPressed: _busy || damaged['quarantineVerified'] != true ||
+              damaged['canReconstructFromReplica'] != true ||
+              damaged['reconstructedVerified'] == true
+              ? null : () => _reconstructDamage(sourceKind: 'replica'),
+          child: const Text('3. 从同SHA应急副本另建隔离恢复副本'),
+        ),
+        if (damaged['canReconstructFromStable'] != true &&
+            damaged['canReconstructFromReplica'] != true)
+          const Text('原稳定文件及同SHA应急副本均无法提供完整来源。只能保全损坏字节，不能仅凭哈希重生正文。'),
+        if (damaged['canReconstructFromStable'] != true &&
+            damaged['canReconstructFromReplica'] == true)
+          const Text('稳定文件已变化或丢失，但提前保全的同SHA副本仍完整，可以选择第三项恢复隔离文件。'),
         const Text('隔离副本不会自动写回原 Markdown，不会导入 Room，也不构成恢复整个工作区的证明。'),
       ],
     ]);
