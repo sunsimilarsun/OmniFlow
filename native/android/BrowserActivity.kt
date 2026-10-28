@@ -1104,16 +1104,23 @@ class BrowserActivity : Activity() {
 
     private fun openMediaLibrary() {
         if (!mediaReady()) return
-        // Temporary signed in-package Activity bridge. Core must replace this
-        // string with its media.library capability contract in the next slice.
-        try {
-            startActivity(Intent().setClassName(packageName,
-                "dev.omniflow.omniflow.MediaDownloadsActivity"))
-        } catch (_: android.content.ActivityNotFoundException) {
-            showMessage("Media 下载管理暂不可用，未创建下载任务")
-        } catch (_: SecurityException) {
-            showMessage("Media 下载管理被系统拒绝")
-        }
+        // The only Core-owned Media session entry in R5 is mediaResume.
+        // Until Core exposes media.library, do not guess a Media class name.
+        AlertDialog.Builder(this)
+            .setTitle("查看 Media 下载管理")
+            .setMessage("Core 尚未提供 media.library 独立入口。" +
+                "可先打开已有 Media 播放会话，再从播放器内选择下载管理。" +
+                "如果没有播放会话，此操作不会显示媒体列表，也不会创建下载任务。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("打开已有播放会话") { _, _ ->
+                try {
+                    startActivity(FeatureEntryPoints.mediaResume(this))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    showMessage("Media 播放入口未安装或已卸载")
+                } catch (_: SecurityException) {
+                    showMessage("系统拒绝打开 Media 播放会话")
+                }
+            }.show()
     }
 
     /** Media owns exact URL identity, reuse, completion and offline selection. */
