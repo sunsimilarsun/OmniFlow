@@ -3291,6 +3291,59 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     }
 
     /**
+     * Search only NEW file-primary Notes. Each call scans one catalog page
+     * (1–10 IDs) and verifies every returned member against immutable primary
+     * commit SHA; the caller can continue with a snapshot-bound cursor.
+     * Empty matches do NOT mean search is complete when hasMore=true.
+     *
+     * Deliberately no Room fallback and no Router first-frame SAF traversal.
+     */
+    @Synchronized fun searchPrimaryNotes(query: String, cursor: String?,
+        limit: Int): Map<String, Any?> {
+        val tokens = try { PrimaryNoteSearchPolicy.terms(query) }
+            catch (_: IllegalArgumentException) {
+                throw DocumentsFailure("PRIMARY_SEARCH_QUERY_INVALID")
+            }
+        val scope = access(false)
+        val directory = children(scope.tree, scope.notes.id)
+        val page = try {
+            OpenNoteCatalogPolicy.page(directory.map { it.name }, cursor,
+                limit, primary = true)
+        } catch (error: IllegalArgumentException) {
+            throw DocumentsFailure(if (error.message == "CATALOG_CHANGED")
+                "CATALOG_CHANGED" else "CATALOG_INVALID")
+        }
+        val matches = page.ids.mapNotNull { id ->
+            val (head, note) = primarySnapshot(scope, id, directory)
+            val tags = (note.metadata["tags"] as? List<*>)
+                ?.map { it as? String ?: throw DocumentsFailure("INVALID_PORTABLE_NOTE") }
+                ?: throw DocumentsFailure("INVALID_PORTABLE_NOTE")
+            if (!PrimaryNoteSearchPolicy.matches(note.title, note.body, tags, tokens))
+                return@mapNotNull null
+            mapOf<String, Any?>(
+                "itemId" to id,
+                "title" to note.title,
+                "snippet" to PrimaryNoteSearchPolicy.snippet(note.body, tokens),
+                "revision" to note.revision, "commitSha256" to head.sha256,
+                "updatedAt" to note.metadata["updatedAt"],
+                "archived" to (note.metadata["archivedAt"] != null),
+                "tags" to tags, "authority" to "file"
+            )
+        }
+        return mapOf<String, Any?>(
+            "state" to "file_primary_search_page", "authority" to "file",
+            "matchMode" to "literal_unicode",
+            "items" to matches, "scannedThisPage" to page.ids.size,
+            "totalCandidates" to page.total,
+            "hasMore" to (page.nextCursor != null),
+            "nextCursor" to page.nextCursor,
+            "snapshotDigest" to page.snapshotDigest,
+            "complete" to (page.nextCursor == null),
+            "sourceFreshnessChecked" to true
+        )
+    }
+
+    /**
      * Create a brand-new file-authoritative Markdown note. The caller MUST
      * retain itemId and createdAt for retries, including after UI timeout.
      * Old B05 records remain untouched and are never silently adopted.
