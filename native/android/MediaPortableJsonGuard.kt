@@ -103,7 +103,7 @@ internal object MediaPortableJsonGuard {
                 while (cursor < raw.length && raw[cursor] in '0'..'9') cursor++
             }
             if (take('e') || take('E')) {
-                take('+').takeIf { it } ?: take('-')
+                if (!take('+')) take('-')
                 require(cursor < raw.length && raw[cursor] in '0'..'9') { "Invalid exponent" }
                 while (cursor < raw.length && raw[cursor] in '0'..'9') cursor++
             }
