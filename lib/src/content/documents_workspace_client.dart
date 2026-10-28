@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 
-/// SAF migration candidates are not authoritative until a verified cutover.
+/// One SAF transport: legacy migration candidates remain non-authoritative;
+/// new Notes/Fresh file-primary records are independently authoritative.
 class DocumentsWorkspaceClient {
   const DocumentsWorkspaceClient({MethodChannel? channel})
       : _channel = channel ?? const MethodChannel('dev.omniflow/documents.v1');
