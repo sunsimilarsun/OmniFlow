@@ -49,6 +49,9 @@ $xml = Join-Path $main 'res/xml'
 $values = Join-Path $main 'res/values'
 foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
+foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt')) {
+  Copy-Item (Join-Path $project ('native/android/' + $moduleSource)) (Join-Path $kotlin $moduleSource) -Force
+}
 foreach ($taskSource in @('TodoStore.kt', 'TodoReminders.kt', 'TodoBridge.kt')) {
   Copy-Item (Join-Path $project ('native/android/' + $taskSource)) (Join-Path $kotlin $taskSource) -Force
 }
@@ -129,6 +132,9 @@ foreach ($batchBTest in @('BrowserOpenDataB1ContractTest.kt', 'BrowserOpenDataTe
 }
 
 Copy-Item (Join-Path $project 'native/android/test/BrowserAbpRulesTest.kt') (Join-Path $testDir 'BrowserAbpRulesTest.kt') -Force
+foreach ($moduleTest in @('ModuleCatalogChecks.kt', 'ModuleCatalogTest.kt')) {
+  Copy-Item (Join-Path $project ('native/android/test/' + $moduleTest)) (Join-Path $testDir $moduleTest) -Force
+}
 Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractTest.kt') (Join-Path $testDir 'WorkspaceContractTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/RouterAiDraftStoreTest.kt') (Join-Path $testDir 'RouterAiDraftStoreTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractChecks.kt') (Join-Path $testDir 'WorkspaceContractChecks.kt') -Force
