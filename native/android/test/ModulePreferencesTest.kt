@@ -36,6 +36,24 @@ class ModulePreferencesTest {
         assertTrue(ModulePreferences.isEnabled(context, "browser"))
     }
 
+    @Test fun capabilityDiscoveryReportsActualInstallGateAndDisableState() {
+        val available = ModulePreferences.resolveCapability(context, "web.open", 1)
+        assertEquals("browser", available.moduleId)
+        assertEquals(ModuleCapabilityProtocolV1.Code.AVAILABLE, available.code)
+        val snapshot = ModulePreferences.capabilities(context)
+        assertTrue(snapshot.any {
+            it["capabilityId"] == "router.open" && it["moduleId"] == "core" &&
+                it["available"] == true
+        })
+        ModulePreferences.setEnabled(context, "browser", false)
+        val disabled = ModulePreferences.resolveCapability(context, "web.reader", 1)
+        assertEquals(ModuleCapabilityProtocolV1.Code.MODULE_DISABLED, disabled.code)
+        assertEquals(ModuleCapabilityProtocolV1.Code.MODULE_INCOMPATIBLE,
+            ModulePreferences.resolveCapability(context, "media.play", 2).code)
+        assertEquals(ModuleCapabilityProtocolV1.Code.UNKNOWN_CAPABILITY,
+            ModulePreferences.resolveCapability(context, "unknown.foo", 1).code)
+    }
+
     @Test fun unsupportedAndUnknownFlagsMustNotRewritePreferences() {
         assertThrows(IllegalArgumentException::class.java) {
             ModulePreferences.setEnabled(context, "rss", false)
