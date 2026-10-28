@@ -1471,7 +1471,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * Repeating the same request is idempotent. Interruption leaves a pending
      * record and an incomplete new epoch, not a fabricated latest head.
      */
-    @Synchronized fun workspacePrepareNextEpoch(
+    @Synchronized override fun workspacePrepareNextEpoch(
         target: WorkspaceFileLedger.Target, expectedHeadSha256: String,
         confirmed: Boolean
     ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
@@ -1556,7 +1556,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         )
     }
 
-    @Synchronized fun workspaceListArchive(
+    @Synchronized override fun workspaceListArchive(
         target: WorkspaceFileLedger.Target, cursor: String?, limit: Int
     ): Map<String, Any?> {
         try { target.validate() }
@@ -2029,7 +2029,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * artifacts. Neither a newer mtime nor a matching truncated hash grants
      * authority. All mutating actions require a fresh explicit confirmation.
      */
-    @Synchronized fun workspaceInspectRecovery(
+    @Synchronized override fun workspaceInspectRecovery(
         target: WorkspaceFileLedger.Target
     ): Map<String, Any?> {
         try { target.validate() }
@@ -2199,7 +2199,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * rewrites the source. A damaged anchor/marker can be preserved even if
      * the linked chain itself cannot currently be decoded.
      */
-    @Synchronized fun workspacePreserveEvidence(
+    @Synchronized override fun workspacePreserveEvidence(
         target: WorkspaceFileLedger.Target, kindText: String, epoch: Int?,
         sourceName: String?, expectedObservedSha256: String,
         confirmed: Boolean
@@ -2284,7 +2284,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * removed, so callers must preview and obtain fresh user confirmation.
      * Existing same-name/partial documents are NEVER truncated or replaced.
      */
-    @Synchronized fun workspaceRestoreStable(
+    @Synchronized override fun workspaceRestoreStable(
         target: WorkspaceFileLedger.Target,
         expectedHeadSha256: String, confirmed: Boolean
     ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
