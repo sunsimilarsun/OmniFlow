@@ -1,5 +1,6 @@
 package dev.omniflow.omniflow.content
 
+import androidx.annotation.Keep
 import dev.omniflow.omniflow.WorkspaceFeatureBridge
 import android.content.Context
 import android.content.Intent
@@ -18,6 +19,7 @@ import java.util.concurrent.RejectedExecutionException
  * An ordinary settings / AI / Todo launch does not instantiate DocumentsWorkspace,
  * launch an IO worker, inspect SAF, or open the retired B05 Room database.
  */
+@Keep
 internal class DocumentsWorkspaceBridge(
     private val context: Context,
     messenger: BinaryMessenger,
