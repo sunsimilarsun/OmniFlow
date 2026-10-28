@@ -344,9 +344,11 @@ class OpenFileRevisionPolicyTest {
             WorkspaceHistoryEpoch.makeSeal(target, 1, first.heads,
                 first.stages.dropLast(1) + "data-r999-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.blob", null)
         }
-        assertEquals(false, WorkspaceHistoryEpoch.verifySeal(target, original,
-            first.heads, first.stages.reversed().dropLast(1) +
-                "data-r999-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.blob", null))
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistoryEpoch.verifySeal(target, original,
+                first.heads, first.stages.reversed().dropLast(1) +
+                    "data-r999-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.blob", null)
+        }
         val fakeFork = first.heads.toMutableList().apply {
             this[1] = this[0]
         }
