@@ -31,6 +31,9 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('OmniFlow 设置'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('搜索来源 · 编辑与排序'), 100);
+    await tester.ensureVisible(find.text('搜索来源 · 编辑与排序'));
+    await tester.pumpAndSettle();
     expect(find.text('搜索来源 · 编辑与排序'), findsOneWidget);
     expect(find.textContaining('共 4 条'), findsOneWidget);
     expect(find.byType(TextField), findsNothing);
@@ -58,6 +61,9 @@ void main() {
 
     expect(find.text('复制规则 JSON'), findsNothing);
     expect(find.text('导入规则 JSON'), findsNothing);
+    await tester.scrollUntilVisible(find.text('搜索来源 · 编辑与排序'), 100);
+    await tester.ensureVisible(find.text('搜索来源 · 编辑与排序'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('搜索来源 · 编辑与排序'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('规则导入导出'));
@@ -126,6 +132,7 @@ void main() {
     await tester.scrollUntilVisible(option, 100,
         scrollable: find.byType(Scrollable).first);
     await tester.ensureVisible(option);
+    await tester.pumpAndSettle();
     await tester.tap(option);
     await tester.pumpAndSettle();
     expect(enabled, isFalse);

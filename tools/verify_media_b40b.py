@@ -58,7 +58,7 @@ assert 'dataSpec.withRequestHeaders' in store
 assert 'headerPrefs(context).edit().remove(id)' in store
 assert 'MIN_FREE_BYTES' in (src / 'MediaStoragePolicy.kt').read_text(encoding="utf-8")
 start = browser.index("private fun showMediaList(")
-end = browser.index("private fun confirmDeepProbe(", start)
+end = browser.index("private fun confirmExternalMediaPlayer(", start)
 panel = browser[start:end]
 assert ".setCustomTitle(mediaHeader)" in panel and ".setItems(labels)" in panel
 assert ".setMessage(" not in panel, "Never hide the media list again"

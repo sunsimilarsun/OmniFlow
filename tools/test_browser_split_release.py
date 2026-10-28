@@ -86,14 +86,21 @@ class DistributionTest(TestCase):
         with self.assertRaises(m.Refused):
             m.create_offer(self.base, self.split)
 
-    def test_bad_url_and_symlink_refused(self):
+    def test_bad_url_refused(self):
         for url in ('https://github.com.evil.com/sunsimilarsun/OmniFlow/releases/download/v1/a.apk',
                     'http://github.com/sunsimilarsun/OmniFlow/releases/download/v1/a.apk',
                     'https://github.com/sunsimilarsun/OmniFlow/releases/download/v1/',
                     'https://github.com/sunsimilarsun/OmniFlow/releases/download/%2e%2e/a.apk'):
             self.assertFalse(m.official_url(url))
+
+    def test_symlink_refused(self):
         link = Path(self.tmp.name)/'link.apk'
-        link.symlink_to(self.base)
+        try:
+            link.symlink_to(self.base)
+        except OSError as error:
+            if getattr(error, 'winerror', None) == 1314:
+                self.skipTest('Windows account cannot create symbolic links')
+            raise
         with self.assertRaises(m.Refused):
             m.metadata(link)
 

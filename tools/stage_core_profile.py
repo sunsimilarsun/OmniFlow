@@ -33,6 +33,30 @@ class CoreStageRejected(ValueError):
     pass
 
 
+def core_dependencies(root: Path, source_paths: list[str]) -> dict[str, str]:
+    """Resolve only packages imported by selected sources, using the real lock."""
+    packages: set[str] = set()
+    for rel in source_paths:
+        if rel.startswith("lib/"):
+            code = (root / rel).read_text(encoding="utf-8")
+            packages.update(re.findall(
+                r"(?:import|export)\s+['\"]package:([a-z][a-z0-9_]*)/", code))
+    packages.difference_update({"flutter", "omniflow"})
+    if not packages:
+        return {}
+    lock = (root / "pubspec.lock").read_text(encoding="utf-8")
+    dependencies: dict[str, str] = {}
+    for package in sorted(packages):
+        entry = re.search(r"^  " + re.escape(package) +
+                          r":\n((?:    .*\n)+)", lock, re.M)
+        version = None if entry is None else re.search(
+            r'^    version: "([0-9][^"]*)"$', entry.group(1), re.M)
+        if version is None:
+            raise CoreStageRejected("Core package is missing from lock: " + package)
+        dependencies[package] = version.group(1)
+    return dependencies
+
+
 def plan(root: Path) -> dict:
     catalog, owners = load(root)
     compiled = report(root, catalog, owners, {"core"})
@@ -83,6 +107,12 @@ def patch_manifest(path: Path) -> None:
     if count != 1 or 'android:exported="true"' not in replaced:
         raise CoreStageRejected("Generated MainActivity is not safe to rewrite")
     replaced = replaced.replace('android:exported="true"', 'android:exported="false"', 1)
+    replaced = replaced.replace('android:theme="@style/LaunchTheme"',
+                                'android:theme="@style/OmniFlowGlassLaunchTheme"', 1)
+    replaced = replaced.replace('android:resource="@style/NormalTheme"',
+                                'android:resource="@style/OmniFlowGlassTheme"', 1)
+    replaced = replaced.replace('android:taskAffinity=""',
+                                'android:taskAffinity="dev.omniflow.omniflow.workspace"', 1)
     text = text[:matches[0].start()] + replaced + text[matches[0].end():]
     if ".RouterEntryActivity" in text:
         raise CoreStageRejected("Generated host unexpectedly already contains Router")
@@ -137,7 +167,16 @@ def patch_manifest(path: Path) -> None:
 """
     if text.count("<application") != 1:
         raise CoreStageRejected("Unexpected application opening")
-    text = text.replace("<application", permissions + "    <application", 1)
+    # Android 11+ hides unrelated launcher activities without this scoped query.
+    # Do not request QUERY_ALL_PACKAGES or optional feature permissions.
+    launcher_query = """    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+"""
+    text = text.replace("<application", permissions + launcher_query + "    <application", 1)
     path.write_text(text, encoding="utf-8")
 
 
@@ -159,8 +198,13 @@ def stage(root: Path, destination: Path, *, flutter: str = "flutter") -> dict:
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix=".omniflow-core-", dir=destination.parent))
     try:
+        # Windows CreateProcess does not apply PATHEXT to a bare command.
+        # Resolve Flutter's existing .bat launcher before invoking it.
+        flutter_executable = shutil.which(flutter)
+        if flutter_executable is None:
+            raise CoreStageRejected("Flutter executable was not found: " + flutter)
         completed = subprocess.run([
-            flutter, "create", "--no-pub", "--platforms=android",
+            flutter_executable, "create", "--no-pub", "--platforms=android",
             "--org", "dev.omniflow", "--project-name", "omniflow",
             str(temporary),
         ], text=True, capture_output=True, timeout=180)
@@ -169,6 +213,15 @@ def stage(root: Path, destination: Path, *, flutter: str = "flutter") -> dict:
                                     completed.stderr[-500:])
         # Generated starter lib/main.dart is intentionally NOT shipped.
         shutil.rmtree(temporary / "lib")
+        # flutter create also emits tests importing that removed starter app and
+        # a lint include whose dev dependency does not belong to the Core app.
+        starter_tests = temporary / "test"
+        if starter_tests.exists():
+            shutil.rmtree(starter_tests)
+        (temporary / "analysis_options.yaml").write_text(
+            "analyzer:\n  exclude:\n    - build/**\n    - android/**\n",
+            encoding="utf-8",
+        )
         for rel in plan_data["sourcePaths"]:
             original = root / rel
             if rel.startswith("lib/"):
@@ -191,16 +244,33 @@ def stage(root: Path, destination: Path, *, flutter: str = "flutter") -> dict:
         version = re.search(r"^version:\s*([0-9][^\s]*)\s*$", pubspec, re.M)
         if version is None:
             raise CoreStageRejected("Original pubspec version is missing")
+        dependencies = core_dependencies(root, plan_data["sourcePaths"])
+        package_lines = "".join("  " + name + ": " + version + "\n"
+                                for name, version in dependencies.items())
         (temporary / "pubspec.yaml").write_text(
             "name: omniflow\n"
             "description: OmniFlow isolated Core-only candidate\n"
             "publish_to: none\n"
             "version: " + version.group(1) + "\n"
             "environment:\n  sdk: '>=3.9.0 <4.0.0'\n"
-            "dependencies:\n  flutter:\n    sdk: flutter\n"
+            "dependencies:\n  flutter:\n    sdk: flutter\n" + package_lines +
             "flutter:\n  uses-material-design: true\n",
             encoding="utf-8",
         )
+        if (root / "pubspec.lock").is_file():
+            shutil.copyfile(root / "pubspec.lock", temporary / "pubspec.lock")
+        gradle_properties = temporary / "android/gradle.properties"
+        if gradle_properties.is_file():
+            # This is a small isolated build, not the full media/browser app.
+            # Avoid Flutter template heap sizes and unconstrained worker pools
+            # exhausting memory when verifying multiple build profiles locally.
+            properties = gradle_properties.read_text(encoding="utf-8")
+            properties = re.sub(r"^org\.gradle\.jvmargs=.*$",
+                                "org.gradle.jvmargs=-Xmx2G -XX:MaxMetaspaceSize=768M "
+                                "-XX:ReservedCodeCacheSize=256m", properties, flags=re.M)
+            properties += ("\norg.gradle.workers.max=2\n"
+                           "kotlin.compiler.execution.strategy=in-process\n")
+            gradle_properties.write_text(properties, encoding="utf-8")
         patch_manifest(temporary / ANDROID_DIR / "AndroidManifest.xml")
         write_asset(
             temporary / ANDROID_DIR / "assets/omniflow/module_profile.json",

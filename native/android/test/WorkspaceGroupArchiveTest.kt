@@ -10,6 +10,22 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+/** File-only codec fixture, independent of the removed Room integration tests. */
+internal object WorkspaceGroupNoteFixture {
+    val id = "550e8400-e29b-41d4-a716-446655440000"
+    fun note() = S01LegacyNoteAudit.Note(id, 7, "完整笔记 🧮", "正文\r\n保留换行 🌐", "markdown",
+        "user_authored", "full", "https://example.org/note", "明确来源", "",
+        1, 8, 4, true, false, 6, null,
+        listOf(S01LegacyNoteAudit.Tag("tag-original-id", "数学", "数学", 0)),
+        listOf(S01LegacyNoteAudit.Source("browser", "original-owner-key", 3, "remote-v2", "https://example.org/note")),
+        emptyList(), emptyList()).let { it.copy(storedBodyHash = ContentContract.sha256(it.body)) }
+    fun payload(note: S01LegacyNoteAudit.Note = note()): WorkspaceGroupCandidate.Payload {
+        val bundle = S01LegacyNoteContinuityCodec.encode(note)
+        return WorkspaceGroupCandidate.prepare(bundle.markdown.toByteArray(Charsets.UTF_8),
+            bundle.supplement.toByteArray(Charsets.UTF_8))
+    }
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], manifest = Config.NONE)
 class WorkspaceGroupArchiveTest {

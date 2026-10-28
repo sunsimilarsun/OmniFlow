@@ -18,7 +18,12 @@ class WorkspaceIntegrationTests(unittest.TestCase):
         capture = source[source.index('private fun captureWorkspaceLaunch('):
                          source.index('private fun todoItemIdFor(')]
         self.assertIn('workspaceLaunches.offer(', capture)
-        self.assertIn('takeFreshAutomaticPermit(requestId, input)', capture)
+        self.assertIn('OptionalFeaturePorts.ai(applicationContext)', capture)
+        self.assertIn('consumeFreshPermit(applicationContext, requestId, input)', capture)
+        self.assertIn('getOrDefault(false)', capture)
+        self.assertIn('aiAutoSendAllowed = fresh', capture)
+        adapter = read('native/android/RouterAiDraftPortAdapter.kt')
+        self.assertIn('takeFreshAutomaticPermit(requestId, originalInput)', adapter)
         self.assertNotIn('getBooleanExtra(', capture)
         self.assertIn('"getWorkspaceLaunch"', source)
         self.assertIn('"ackWorkspaceLaunch"', source)

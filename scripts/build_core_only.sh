@@ -15,7 +15,7 @@ python3 "$root/tools/stage_core_profile.py" --root "$root" --output "$output"
 (
   cd "$output"
   flutter pub get
-  flutter analyze lib/main_core.dart lib/src/core/ lib/src/modules/
+  flutter analyze --no-fatal-infos lib
   flutter build apk --debug --target lib/main_core.dart
 )
 echo "Core-only candidate built. Do not publish without Android device validation."

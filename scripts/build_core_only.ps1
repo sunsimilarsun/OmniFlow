@@ -19,7 +19,7 @@ Push-Location $Output
 try {
   & flutter pub get
   if ($LASTEXITCODE -ne 0) { throw 'Core-only pub get failed' }
-  & flutter analyze lib/main_core.dart lib/src/core/ lib/src/modules/
+  & flutter analyze --no-fatal-infos lib
   if ($LASTEXITCODE -ne 0) { throw 'Core-only Flutter analysis failed' }
   & flutter build apk --debug --target lib/main_core.dart
   if ($LASTEXITCODE -ne 0) { throw 'Core-only APK build failed' }

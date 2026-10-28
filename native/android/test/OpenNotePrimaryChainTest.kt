@@ -1,5 +1,10 @@
 package dev.omniflow.omniflow.content
 
+import android.content.ContextWrapper
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -101,35 +106,36 @@ class OpenNotePrimaryChainTest {
     }
 
     @Test fun allLegacyRoomAndMigrationRpcNamesAreRetiredBeforeIo() {
-        for (method in listOf("get", "list", "search", "create", "update",
+        val messenger = Proxy.newProxyInstance(BinaryMessenger::class.java.classLoader,
+            arrayOf(BinaryMessenger::class.java)) { _, _, _ ->
+                throw AssertionError("Lazy bridge must not register a channel")
+            } as BinaryMessenger
+        val bridge = DocumentsWorkspaceBridge(ContextWrapper(null), messenger, autoRegister = false)
+        val worker = DocumentsWorkspaceBridge::class.java.getDeclaredField("worker")
+            .apply { isAccessible = true }
+        val retired = listOf("get", "list", "search", "create", "update",
                 "setFlags", "setNoteArchived", "delete", "linkSource",
-                "relate", "receipt")) {
-            assertEquals("Old B05 operation: $method", true,
-                LegacyDataBoundary.retiredContentMethod(method))
-        }
-        for (method in listOf(
+                "relate", "receipt") + listOf(
                 "groupPrepareFromNote", "groupWriteNoteCandidate",
                 "groupReadRestoredNoteCandidate", "inspectStableExportRecovery",
                 "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots",
                 "publishNote", "stageNoteMigration", "inspectNoteMigration",
                 "scanNoteMigrationCandidates", "recoverStagedNoteMigration",
                 "attestNoteCandidate", "commitNoteCandidate",
-                "listPortableNoteCatalog", "publishCopy")) {
-            assertEquals("Old migration RPC: $method", true,
-                LegacyDataBoundary.retiredDocumentMethod(method))
-        }
-        assertEquals(false, LegacyDataBoundary.retiredContentMethod("capabilities"))
-        for (method in listOf("createPrimaryNote", "readPrimaryNote",
-                "listPrimaryNotes", "searchPrimaryNotes", "updatePrimaryNote")) {
-            assertEquals("New file note allowed: $method", true,
-                LegacyDataBoundary.freshDocumentMethod(method))
-            assertEquals("New file note must not be legacy: $method", false,
-                LegacyDataBoundary.retiredDocumentMethod(method))
-        }
-        for (method in listOf("workspaceReconcile", "workspaceReadVerified",
-                "workspaceGrantStatus", "workspaceRestoreStable")) {
-            assertEquals("S00 generic workspace port remains", false,
-                LegacyDataBoundary.retiredDocumentMethod(method))
+                "listPortableNoteCatalog", "publishCopy")
+        try {
+            for (method in retired) {
+                var failure: String? = null
+                bridge.dispatch(MethodCall(method, emptyMap<String, Any>()), object : MethodChannel.Result {
+                    override fun success(result: Any?) { throw AssertionError("Retired RPC succeeded: $method") }
+                    override fun error(code: String, message: String?, details: Any?) { failure = code }
+                    override fun notImplemented() { throw AssertionError("Missing explicit retirement result: $method") }
+                })
+                assertEquals("Retired RPC: $method", "FEATURE_REMOVED", failure)
+                assertNull("Retired RPC must not start an IO worker: $method", worker.get(bridge))
+            }
+        } finally {
+            bridge.close()
         }
     }
 

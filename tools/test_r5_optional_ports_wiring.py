@@ -6,7 +6,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from module_boundary_guard import load, report
+from module_boundary_guard import kotlin_code_tokens, load, report
 
 
 def read(path: str) -> str:
@@ -57,9 +57,10 @@ class R5OptionalPortWiringTest(unittest.TestCase):
 
     def test_trusted_static_provider_allowlist_and_semantic_guards(self):
         core = read("native/android/OptionalFeaturePorts.kt")
-        self.assertNotIn("DexClassLoader", core)
-        self.assertNotIn("ServiceLoader", core)
-        self.assertNotIn("URLClassLoader", core)
+        code_tokens = kotlin_code_tokens(core)
+        self.assertNotIn("DexClassLoader", code_tokens)
+        self.assertNotIn("ServiceLoader", code_tokens)
+        self.assertNotIn("URLClassLoader", code_tokens)
         self.assertIn("ModuleBuildProfile.installedIds(context)", core)
         self.assertIn("ModulePreferences.isEnabled(context, moduleId)", core)
         self.assertIn("MODULE_NOT_INSTALLED", core)

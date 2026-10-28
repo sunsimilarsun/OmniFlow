@@ -78,7 +78,12 @@ class ModuleProfileTest(unittest.TestCase):
     def test_symlinked_profile_is_refused(self):
         path = self.repo / "modules" / "build_profiles" / "core.json"
         path.unlink()
-        path.symlink_to(self.repo / "modules" / "build_profiles" / "full.json")
+        try:
+            path.symlink_to(self.repo / "modules" / "build_profiles" / "full.json")
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                self.skipTest("Windows account cannot create symbolic links")
+            raise
         with self.assertRaises(ProfileRejected):
             load_profile(self.repo, "core")
 
@@ -86,10 +91,15 @@ class ModuleProfileTest(unittest.TestCase):
         source = self.repo / "target"
         source.write_text("retain", encoding="utf-8")
         output = self.repo / "linked"
-        output.symlink_to(source)
+        try:
+            output.symlink_to(source)
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                self.skipTest("Windows account cannot create symbolic links")
+            raise
         with self.assertRaises(ProfileRejected):
             write_asset(output, load_profile(self.repo, "core"))
-        self.assertEqual(source.read_text(), "retain")
+        self.assertEqual(source.read_text(encoding="utf-8"), "retain")
 
     def test_no_arbitrary_module_count_limit(self):
         names = ["feature" + str(i) for i in range(30)]

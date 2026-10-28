@@ -122,7 +122,12 @@ class ModuleBoundaryGuardTest(unittest.TestCase):
     def test_symlink_is_refused(self):
         actual = self.root / "native/android/MediaPlayerActivity.kt"
         actual.unlink()
-        actual.symlink_to(self.root / "lib/main.dart")
+        try:
+            actual.symlink_to(self.root / "lib/main.dart")
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                self.skipTest("Windows account cannot create symbolic links")
+            raise
         with self.assertRaises(guard.BoundaryError):
             guard.load(self.root)
 

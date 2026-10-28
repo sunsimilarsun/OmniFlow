@@ -75,6 +75,9 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(find.text('搜索来源 · 编辑与排序'), 100);
+    await tester.ensureVisible(find.text('搜索来源 · 编辑与排序'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('搜索来源 · 编辑与排序'));
     await tester.pumpAndSettle();
     for (var i = 0; i < 2; i++) {

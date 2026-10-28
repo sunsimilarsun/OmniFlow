@@ -2,7 +2,29 @@
 
 **分支**：refactor/r5-core-ports-dependency-closure-20261029  
 **基线**：refactor/r5-core-optional-feature-host-20261029（09aac73689b4e76f2d71b6d8bd2421f4f703990a）  
-**状态**：三项指定代码修改已提交，GitHub 当前源文件的 Core-only 静态引用候选已清零；**未编译、未启动 Core-only APK，尚未完成全量验收**。未触发 GitHub Actions、未创建 PR、未修改 B10/main。
+**当前状态**：后续本地复核已完成 Core-only APK 编译及签名/DEX 隔离检查，完整版原生编译和自动测试通过；**尚未进行真机启动或功能验收**。验证分支为 `codex/r5-build-review-20261029`，基于 `b4b4d7827d6d82210974e9c15f45cd74ee2fd4c4`；未触发 GitHub Actions、未创建 PR、未修改 B10/main。下方原阶段的“未运行”记录保留为历史，不覆盖本节的新证据。
+
+## 0. 后续实际本地验证（2026-10-29）
+
+使用既有 Flutter 3.35.7 / Dart 3.9.2、JDK 17 与 Android SDK，独立工作树 `C:/Users/sun/.codex/worktrees/omniflow-r5-review-20261029/OmniFlow`。原主目录的 `analysis_options.yaml` 未提交改动与生成目录均保留。没有修改业务 Dart/Kotlin、包名、版本或根 `pubspec.lock`。
+
+| 验证 | 实测结果 |
+| --- | --- |
+| Flutter 全套 | 669/669 通过 |
+| Android/JUnit | 75 个测试类、427/427 通过，0 跳过；Android 资源测试启用 |
+| Python | 352 项登记，340 通过，12 项因平台/权限跳过，0 失败/错误 |
+| 静态守卫 | 15/15 通过 |
+| 完整版分析 | 0 error、0 warning；60 种 info，工具重复输出为 120 行 |
+| Core 分析 | 所有 staged lib：0 error、0 warning、3 info |
+| Core 编译 | `flutter build apk --debug --target lib/main_core.dart` 成功 |
+| Core 实际 APK | 76 份 Core 源码逐字节一致；DEX 可选业务实现与 Media3/Room/OkHttp 类均为 0；安装清单仅含 Core 入口/服务 |
+| 签名 | Core v2 验证通过，Debug 证书 SHA-256 为 `c56f6e68179eac4a7f98882e2b609e16d493f2e2f754bd5e466b60f6f977d713` |
+
+修复内容：Core staging 在 Windows 解析 `flutter.bat`，按实际 Core imports 从已锁依赖固定 `shared_preferences` / `flutter_secure_storage`；清理生成模板的无效测试/lint 引用，补 Main 玻璃主题、独立工作区任务栈和 Launcher 查询。Core 编译限定内存/并发，避免与完整版验证争用资源。完整分析排除生成目录；原有测试改验实际 Port/组件契约，并恢复滚动夹具、已删 Room 测试内的纯文件夹具与 Android 测试运行器，保留拒绝旧 RPC 前零 IO 的断言。
+
+本地证据位于 `build/review-20261029/`：`flutter-summary.json`、`android-summary.json`、`python-final.log`、`guards-final.json`、`core-apk-inspection.json` 及构建/签名日志。最终交付目录为 `D:/Android/Builds/OmniFlow-r5-review-20261029/`，其中 `build-info.json` 绑定最终提交与两份 APK 的 SHA-256。两包均为同包名的 Debug 测试候选，在设备上相互覆盖；完整版用于功能测试，Core 用于验证缺失模块边界。
+
+未做设备安装、SAF Provider、外部 App、后台媒体、权限变化与真实 API 验收。Split 安装器及本地/网络安装 UI 仍未实现。本轮未调用 Actions，未创建云端工件或 Release，不能把本地路径当作已验证的云端下载交付。
 
 ## 1. 变更与真实调用链
 
@@ -62,10 +84,10 @@
 
 ## 4. 遗留风险与下一步
 
-1. **完整 Core-only 工程尚未编译**：运行 scripts/build_core_only.sh 或 build_core_only.ps1；先执行 tools/stage_core_profile.py --preflight，再执行 Flutter analyze/test、Android Gradle、R8/Manifest、APK 签名和真机启动。任何失败必须修复根因，不放宽阻断器。
-2. **完整版必须回归**：校验 Router AI 草稿一次性许可、同身份 Notes 不确定回执复核、Home 投影、Todo 搜索及跳转、权限撤销与 Activity/Flutter 重启。
+1. **Core-only 已完成本地 Debug 编译，设备验收待做**：本节第 0 部分记录实际分析、Manifest、DEX 和 APK 签名证据。尚未验证设备启动、Release/R8 或动态模块安装。
+2. **完整版自动测试已通过，真机流程待回归**：校验 Router AI 草稿一次性许可、同身份 Notes 不确定回执复核、Home 投影、Todo 搜索及跳转、权限撤销与 Activity/Flutter 重启。
 3. **Split APK 安装仍未实现**：当前 build_profiles 是签名 APK 的内置归属，不会自动检测之后独立安装的 Split APK。未来必须以 PackageManager 的 splitNames/签名/版本码及 PackageInstaller 回执为准，并处理当前进程类加载器刷新。
 4. **Browser→Media/Notes**：浏览器内部媒体离线复用和 Reader 文件保存仍有直接依赖，需下一批 R6 解耦。
 5. **旧存储代码**：Notes 拥有的历史编解码/候选副本仍可进一步审查删减；本轮不破坏现有文件写入与回执。
 
-**禁止误报**：本批不能称“Core APK 已编译成功”“Browser 模块已可选安装”“Android 设备已通过”或“完整功能已回归”。GitHub Actions 必须获得针对具体提交与工作流的新授权。
+**结论边界**：现在可以报告本地 Core APK 编译成功及本节列出的自动验证结果，仍不能称“Browser 模块已可选安装”“Android 设备已通过”或“完整功能已回归”。GitHub Actions 必须获得针对具体提交与工作流的新授权。

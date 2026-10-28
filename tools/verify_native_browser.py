@@ -48,10 +48,15 @@ assert 'setPackage(rule.packageName)' in dispatch
 assert 'setClassName(rule.packageName!!,rule.targetClass)' in dispatch
 assert 'packageManager.resolveActivity' in dispatch
 assert 'FLAG_ACTIVITY_NEW_TASK' in dispatch
-assert "Intent(this, BrowserActivity::class.java)" in router
-assert "FLAG_ACTIVITY_NEW_DOCUMENT" in router
-assert "FLAG_ACTIVITY_MULTIPLE_TASK" in router
-assert "BrowserActivity.EXTRA_URL" in router
+entry_points = (kotlin / "FeatureEntryPoints.kt").read_text(encoding="utf-8")
+assert "FeatureEntryPoints.isAvailable(this, FeatureEntryPoints.BROWSER)" in router
+assert "FeatureEntryPoints.browser(this, url = normalized)" in router
+assert 'BROWSER_ACTIVITY = "dev.omniflow.omniflow.BrowserActivity"' in entry_points
+assert "setClassName(context.packageName, BROWSER_ACTIVITY)" in entry_points
+assert "FLAG_ACTIVITY_NEW_DOCUMENT" in entry_points
+assert "FLAG_ACTIVITY_MULTIPLE_TASK" in entry_points
+assert 'BROWSER_URL = "omniflow.browserUrl"' in entry_points
+assert "putExtra(BROWSER_URL, it)" in entry_points
 assert 'openFlutterHost(route.url)' not in router
 assert "WebView(" not in router and "FlutterEngine(" not in router
 assert "class BrowserActivity : Activity()" in browser
@@ -92,8 +97,9 @@ assert not (root / "lib/src/pages/browser_page.dart").exists()
 assert "flutter_inappwebview" not in pubspec
 bridge = (kotlin / "MainActivity.kt").read_text(encoding="utf-8")
 settings = (root / "lib/src/pages/router_settings_page.dart").read_text(encoding="utf-8")
-assert '"openNativeBrowser" -> try' in bridge
-assert "Intent(this, BrowserActivity::class.java)" in bridge
+assert '"openNativeBrowser" -> if (!ModulePreferences.isEnabled' in bridge
+assert "FeatureEntryPoints.isAvailable(this, FeatureEntryPoints.BROWSER)" in bridge
+assert "startActivity(FeatureEntryPoints.browser(this))" in bridge
 assert "打开内置浏览器" in settings
 assert "AndroidRouter().openNativeBrowser()" in settings
 

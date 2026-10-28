@@ -89,12 +89,17 @@ assert items.get("android:windowBackground") == "@android:color/transparent"
 print("P0 native host: one launcher, separate tasks, lazy Flutter, read-only rules verified.")
 # P0.7: there must be one Router SEARCH UI. Flutter is settings/browser only.
 flutter_main = (root / "lib/main.dart").read_text(encoding="utf-8")
-assert "router_settings_page.dart" in flutter_main
-assert "const RouterSettingsPage()" in flutter_main
+assert "full_workspace_pages.dart" in flutter_main
+assert "FullWorkspacePages.destination(" in flutter_main
+full_workspace = (root / "lib/src/workspace/full_workspace_pages.dart").read_text(encoding="utf-8")
+assert "router_settings_page.dart" in full_workspace
+assert "const RouterSettingsPage()" in full_workspace
 assert "home_page.dart" not in flutter_main and "HomePage(" not in flutter_main
 workspace_bridge = (root / "lib/src/workspace/workspace_bridge.dart").read_text(encoding="utf-8")
-assert 'openSettingsFromNative' in workspace_bridge
-assert 'openSearchConfigFromNative' in workspace_bridge
+assert "static const wakeMethod = 'workspaceLaunchUpdated'" in workspace_bridge
+assert 'call.method != wakeMethod' in workspace_bridge
+assert 'await _transport.readPending()' in workspace_bridge
+assert 'unawaited(retry())' in workspace_bridge
 assert 'WorkspaceBridge(_workspaceChannel)' in flutter_main
 assert "initialRoute: '/'" in flutter_main
 assert not (root / "lib/src/pages/home_page.dart").exists(), (
@@ -118,7 +123,9 @@ assert "Intent.EXTRA_PROCESS_TEXT" in main_activity
 assert "captureActionContext(" in main_activity
 assert "takeActionContext()" in main_activity
 assert "source?.action != Intent.ACTION_PROCESS_TEXT" in main_activity
-assert '"openSettingsFromNative"' in main_activity
+assert '"getWorkspaceLaunch"' in main_activity
+assert '"ackWorkspaceLaunch"' in main_activity
+assert '"workspaceLaunchUpdated"' in main_activity
 assert "pendingSubmission" in src
 assert "NativeLocalSearch.shouldSearchLocal(text)" in src
 assert "NativeLocalSearch.search" in src

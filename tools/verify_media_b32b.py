@@ -36,7 +36,7 @@ for required in ("proxy(Proxy.NO_PROXY)", ".dns(object : Dns",
 # Android AlertDialog setMessage() suppresses setItems(), hiding every media
 # resource even when the title reports nonzero candidates.
 start = browser.index("private fun showMediaList(")
-end = browser.index("private fun confirmDeepProbe(", start)
+end = browser.index("private fun confirmExternalMediaPlayer(", start)
 media_list = browser[start:end]
 assert ".setCustomTitle(mediaHeader)" in media_list
 assert ".setItems(labels)" in media_list

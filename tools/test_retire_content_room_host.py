@@ -61,12 +61,18 @@ class RoomRetirementTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(module.Refused):
                 module.apply(self.host)
 
-    def test_malformed_or_linked_file_is_preserved(self):
+    def test_malformed_file_is_preserved(self):
         self.write(module.START + '\n' + module.KOTLIN_BLOCK + '\n')
         with self.assertRaises(module.Refused):
             module.apply(self.host)
-        self.gradle.unlink()
-        self.gradle.symlink_to(self.host / "outside")
+
+    def test_linked_file_is_preserved(self):
+        try:
+            self.gradle.symlink_to(self.host / "outside")
+        except OSError as error:
+            if getattr(error, "winerror", None) == 1314:
+                self.skipTest("Windows account cannot create symbolic links")
+            raise
         with self.assertRaises(module.Refused):
             module.apply(self.host)
 

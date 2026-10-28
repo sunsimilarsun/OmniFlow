@@ -2,14 +2,21 @@
 from pathlib import Path
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
+from xml.etree import ElementTree as ET
 
-from stage_core_profile import CoreStageRejected, patch_manifest, plan, stage
+from stage_core_profile import CoreStageRejected, core_dependencies, patch_manifest, plan, stage
 
 FLUTTER_MANIFEST = """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <application android:label="OmniFlow">
-    <activity android:name=".MainActivity" android:exported="true">
+    <activity android:name=".MainActivity" android:exported="true"
+        android:theme="@style/LaunchTheme" android:taskAffinity="">
+      <meta-data android:name="io.flutter.embedding.android.NormalTheme"
+          android:resource="@style/NormalTheme"/>
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>
@@ -79,6 +86,57 @@ class CoreStagingTest(unittest.TestCase):
             stage(self.root, self.root.parent / "reject", flutter="missing_flutter")
         self.assertFalse((self.root.parent / "reject").exists())
 
+    def test_core_dependencies_use_selected_imports_and_exact_lock_versions(self):
+        self.put("lib/main_core.dart", "import 'package:flutter/material.dart';\n"
+                 "import 'package:omniflow/src/core.dart';\n"
+                 "import 'package:shared_preferences/shared_preferences.dart';\n"
+                 "void main() {}\n")
+        self.put("lib/main.dart", "import 'package:xml/xml.dart';\n")
+        self.put("pubspec.lock", 'packages:\n'
+                 '  shared_preferences:\n'
+                 '    dependency: "direct main"\n'
+                 '    source: hosted\n'
+                 '    version: "2.5.5"\n'
+                 '  xml:\n'
+                 '    dependency: "direct main"\n'
+                 '    source: hosted\n'
+                 '    version: "6.6.1"\n')
+        self.assertEqual(core_dependencies(self.root, ["lib/main_core.dart"]),
+                         {"shared_preferences": "2.5.5"})
+
+    def test_core_dependency_missing_from_lock_refuses_unpinned_build(self):
+        self.put("lib/main_core.dart", "import 'package:missing_package/api.dart';\n")
+        self.put("pubspec.lock", 'packages:\n')
+        with self.assertRaisesRegex(CoreStageRejected, 'missing_package'):
+            core_dependencies(self.root, ["lib/main_core.dart"])
+
+    def test_core_manifest_preserves_glass_workspace_and_scoped_app_visibility(self):
+        manifest = self.root.parent / "AndroidManifest.xml"
+        manifest.write_text(FLUTTER_MANIFEST, encoding="utf-8")
+        patch_manifest(manifest)
+        tree = ET.fromstring(manifest.read_text(encoding="utf-8"))
+        attr = "{http://schemas.android.com/apk/res/android}"
+        activities = {activity.get(attr + "name"): activity
+                      for activity in tree.findall("application/activity")}
+        main_activity = activities[".MainActivity"]
+        self.assertEqual(main_activity.get(attr + "exported"), "false")
+        self.assertEqual(main_activity.get(attr + "theme"), "@style/OmniFlowGlassLaunchTheme")
+        self.assertEqual(main_activity.get(attr + "taskAffinity"),
+                         "dev.omniflow.omniflow.workspace")
+        self.assertEqual(main_activity.find("meta-data").get(attr + "resource"),
+                         "@style/OmniFlowGlassTheme")
+        self.assertEqual(main_activity.findall("intent-filter"), [])
+        query = tree.find("queries/intent")
+        self.assertEqual(query.find("action").get(attr + "name"), "android.intent.action.MAIN")
+        self.assertEqual(query.find("category").get(attr + "name"),
+                         "android.intent.category.LAUNCHER")
+        permissions = {permission.get(attr + "name") for permission in tree.findall("uses-permission")}
+        self.assertEqual(permissions, {"android.permission.READ_CONTACTS", "android.permission.READ_CALENDAR"})
+        launchers = [name for name, activity in activities.items()
+                     if any(category.get(attr + "name") == "android.intent.category.LAUNCHER"
+                            for category in activity.findall("intent-filter/category"))]
+        self.assertEqual(launchers, [".RouterEntryActivity"])
+
     def test_stage_generated_host_excludes_browser_sources(self):
         fake_flutter = self.root.parent / "fake_flutter.py"
         fake_flutter.write_text(
@@ -86,29 +144,44 @@ class CoreStagingTest(unittest.TestCase):
             "import sys\nfrom pathlib import Path\n"
             "root=Path(sys.argv[-1])\n"
             "(root/'lib').mkdir(parents=True,exist_ok=True)\n"
-            "(root/'lib/main.dart').write_text('void main() {}')\n"
+            "(root/'lib/main.dart').write_text('void main() {}', encoding='utf-8')\n"
+            "(root/'test').mkdir()\n"
+            "(root/'test/widget_test.dart').write_text('starter', encoding='utf-8')\n"
+            "(root/'analysis_options.yaml').write_text('include: package:flutter_lints/flutter.yaml', encoding='utf-8')\n"
             "(root/'android/app/src/main').mkdir(parents=True,exist_ok=True)\n"
             "(root/'android/app/src/main/AndroidManifest.xml').write_text(" +
-            repr(FLUTTER_MANIFEST) + ")\n",
+            repr(FLUTTER_MANIFEST) + ", encoding='utf-8')\n",
             encoding="utf-8",
         )
         fake_flutter.chmod(0o755)
         target = self.root.parent / "core-output"
-        result = stage(self.root, target, flutter=str(fake_flutter))
+        real_run = subprocess.run
+
+        def run_fake_flutter(args, **kwargs):
+            self.assertEqual(args[1:-1], ["create", "--no-pub", "--platforms=android",
+                                         "--org", "dev.omniflow", "--project-name", "omniflow"])
+            return real_run([sys.executable, str(fake_flutter), *args[1:]], **kwargs)
+
+        # Execute the fixture through Python on every OS instead of relying on
+        # POSIX shebang support. The actual staging/copy/manifest code still runs.
+        with mock.patch("stage_core_profile.subprocess.run", side_effect=run_fake_flutter):
+            result = stage(self.root, target, flutter=sys.executable)
         self.assertEqual(result["installedModules"], [])
         kotlin = target / "android/app/src/main/kotlin/dev/omniflow/omniflow"
         self.assertTrue((kotlin / "MainActivity.kt").is_file())
         self.assertFalse((kotlin / "BrowserActivity.kt").exists())
         self.assertTrue((target / "lib/main_core.dart").exists())
         self.assertFalse((target / "lib/main.dart").exists())
+        self.assertFalse((target / "test").exists())
+        self.assertNotIn("flutter_lints", (target / "analysis_options.yaml").read_text(encoding="utf-8"))
         self.assertEqual(json.loads((target /
             "android/app/src/main/assets/omniflow/module_profile.json"
-            ).read_text())["profile"], "core")
-        xml = (target / "android/app/src/main/AndroidManifest.xml").read_text()
+            ).read_text(encoding="utf-8"))["profile"], "core")
+        xml = (target / "android/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
         self.assertIn(".RouterEntryActivity", xml)
         self.assertIn(".OmniFlowAccessibilityService", xml)
         self.assertFalse(json.loads((target / "CORE_STAGE_STATUS.json"
-                                     ).read_text())["apkGenerated"])
+                                     ).read_text(encoding="utf-8"))["apkGenerated"])
 
     def test_output_cannot_be_overwritten(self):
         output = self.root.parent / "exists"

@@ -98,12 +98,20 @@ class HomeIntegrationTests(unittest.TestCase):
         bridge = (ROOT / "lib/src/services/android_router.dart").read_text(encoding="utf-8")
         page = (ROOT / "lib/src/pages/router_settings_page.dart").read_text(encoding="utf-8")
         self.assertIn('"openHomePreview"', kotlin)
-        self.assertIn("Intent(this, OmniHomeActivity::class.java)", kotlin)
+        preview = kotlin.split('"openHomePreview" ->', 1)[1].split('"openRssReader" ->', 1)[0]
+        self.assertIn("FeatureEntryPoints.isAvailable(this, FeatureEntryPoints.HOME)", preview)
+        self.assertIn("startActivity(FeatureEntryPoints.homePreview(this))", preview)
+        self.assertLess(preview.index("FeatureEntryPoints.isAvailable"),
+                        preview.index("startActivity("))
+        entrypoints = (ROOT / "native/android/FeatureEntryPoints.kt").read_text(encoding="utf-8")
+        self.assertIn('HOME_ACTIVITY = "dev.omniflow.omniflow.OmniHomeActivity"', entrypoints)
+        self.assertIn('HOME_PREVIEW = "dev.omniflow.home.PREVIEW"', entrypoints)
+        self.assertIn("setClassName(context.packageName, HOME_ACTIVITY)", entrypoints)
+        self.assertIn("putExtra(HOME_PREVIEW, true)", entrypoints)
         self.assertIn("openHomePreview()", bridge)
         self.assertIn("预览 OmniFlow Home", page)
         self.assertIn("RSS 订阅与信息卡片", page)
         self.assertNotIn("OmniFlow 邮箱", page)
-        self.assertIn("OmniHomeActivity.EXTRA_PREVIEW, true", kotlin)
         self.assertIn("else if (isPreview)", (ROOT / "native/android/OmniHomeActivity.kt").read_text(encoding="utf-8"))
 
 
