@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("groupPrepareFromNote", "groupPrepareNoteUpdateFromNote", "groupPrepareNoteCandidate", "groupWriteNoteCandidate", "groupReadNoteCandidate", "groupInspectNoteCandidate", "groupExportNoteBackup", "groupRestoreNoteBackup", "groupReadRestoredNoteCandidate", "workspacePrepareNextEpoch", "workspaceListArchive", "workspaceReadHistoricalVersion", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteBaseline", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectExternalSnapshotRecovery", "preserveDamagedExternalSnapshot", "reconstructExternalSnapshotCopy", "inspectExternalNoteImport", "openReviewedExternalNoteImport", "composeReviewedExternalManualMerge", "composeReviewedExternalHunkMerge", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "inspectNoteOrphan", "preserveNoteOrphan", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit", "createPrimaryNote", "readPrimaryNote", "listPrimaryNotes", "updatePrimaryNote", "listPortableNoteCatalog")) {
+        if (call.method !in setOf("groupPrepareFromNote", "groupPrepareNoteUpdateFromNote", "groupPrepareNoteCandidate", "groupWriteNoteCandidate", "groupReadNoteCandidate", "groupInspectNoteCandidate", "groupExportNoteBackup", "groupRestoreNoteBackup", "groupReadRestoredNoteCandidate", "workspacePrepareNextEpoch", "workspaceListArchive", "workspaceReadHistoricalVersion", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteBaseline", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectExternalSnapshotRecovery", "preserveDamagedExternalSnapshot", "preserveVerifiedExternalSnapshotReplica", "reconstructExternalSnapshotCopy", "inspectExternalNoteImport", "openReviewedExternalNoteImport", "composeReviewedExternalManualMerge", "composeReviewedExternalHunkMerge", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "inspectNoteOrphan", "preserveNoteOrphan", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit", "createPrimaryNote", "readPrimaryNote", "listPrimaryNotes", "updatePrimaryNote", "listPortableNoteCatalog")) {
             result.notImplemented()
             return
         }
@@ -153,10 +153,19 @@ internal class DocumentsWorkspaceBridge(
                             groupString(args, "itemId"), groupString(args, "snapshotName"),
                             groupString(args, "expectedObservedSha256"),
                             args["confirmed"] == true)
+                        "preserveVerifiedExternalSnapshotReplica" -> workspace.preserveVerifiedExternalSnapshotReplica(
+                            groupString(args, "itemId"), groupString(args, "snapshotName"),
+                            groupString(args, "expectedSha256"),
+                            args["confirmed"] == true)
                         "reconstructExternalSnapshotCopy" -> workspace.reconstructExternalSnapshotCopy(
                             groupString(args, "itemId"), groupString(args, "snapshotName"),
                             groupString(args, "expectedObservedSha256"),
-                            args["confirmed"] == true)
+                            args["confirmed"] == true,
+                            when (val source = args["sourceKind"]) {
+                                null -> "stable"
+                                is String -> source
+                                else -> throw DocumentsFailure("INVALID_INPUT")
+                            })
                         "inspectExternalNoteImport" -> workspace.inspectExternalNoteImport(
                             groupString(args, "itemId"), groupString(args, "snapshotName"),
                             groupString(args, "expectedSnapshotSha256"))
