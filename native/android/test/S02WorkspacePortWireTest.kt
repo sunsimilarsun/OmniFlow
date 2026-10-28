@@ -202,6 +202,76 @@ internal class S02WorkspacePortWireTest {
         }
     }
 
+    private fun freshlyRechecked(req: S02StorageStageRequest): S02SourceRecheck {
+        val value = S02CompleteRecordCodec.decodeComplete(req.payloadUtf8)
+        val evidence = S02SnapshotEvidence(
+            req.sourceSnapshotId, req.sourceSnapshotWatermark, 1, true, 3)
+        val pages = listOf(S02CompleteSnapshotPage(
+            req.sourceSnapshotId, req.sourceSnapshotWatermark, 0, true, listOf(value)))
+        val audit = S02CompleteSnapshotAudit.inspect(evidence, pages)
+        return S02SourceRecheckGate.verify(req, evidence, audit, pages)
+    }
+
+    @Test fun userConfirmedObservedHeadCallMatchesCurrentS00MethodArguments() {
+        val r = request()
+        val proof = freshlyRechecked(r)
+        val expectedParent = ContentContract.sha256("old observed marker")
+        val call = S02WorkspacePortWire.observedCommitCall(
+            r, proof, expectedParent, userConfirmed = true)
+        assertEquals("workspaceCommitObservedHead", call.method)
+        assertEquals(S02WorkspacePortWire.CHANNEL, call.channel)
+        assertEquals(S02WorkspacePortWire.target(r),
+            call.arguments.filterKeys {
+                it !in setOf("contentSha256", "expectedParentSha256", "confirmed")
+            })
+        assertEquals(r.expectedFileSha256, call.arguments["contentSha256"])
+        assertEquals(expectedParent, call.arguments["expectedParentSha256"])
+        assertEquals(true, call.arguments["confirmed"])
+    }
+
+    @Test fun observedHeadCommitRefusesImplicitConfirmationOrStaleSource() {
+        val r = request()
+        val valid = freshlyRechecked(r)
+        reject("S02_S00_CONFIRMATION_REQUIRED") {
+            S02WorkspacePortWire.observedCommitCall(
+                r, valid, null, userConfirmed = false)
+        }
+        reject("S02_SOURCE_CHANGED") {
+            S02WorkspacePortWire.observedCommitCall(
+                r, valid.copy(sourceHash = ContentContract.sha256("other")),
+                null, userConfirmed = true)
+        }
+        reject("S02_SOURCE_CHANGED") {
+            S02WorkspacePortWire.observedCommitCall(
+                r, valid.copy(snapshotWatermark = ContentContract.sha256("changed")),
+                null, userConfirmed = true)
+        }
+        reject("S02_S00_INVALID_PARENT") {
+            S02WorkspacePortWire.observedCommitCall(
+                r, valid, "invalid-parent", userConfirmed = true)
+        }
+    }
+
+    @Test fun observedHeadMarkerReceiptNeverClaimsFileAuthority() {
+        val r = request()
+        val receipt = baseReceipt(r) + mapOf(
+            "state" to "observed_head",
+            "headSha256" to ContentContract.sha256("committed observed marker"),
+            "generation" to 1L
+        )
+        val marker = S02WorkspacePortWire.inspectCommitReceipt(r, receipt)
+        assertFalse(marker.authorityActivated)
+        assertEquals(1L, marker.generation)
+        reject("S02_S00_COMMIT_NOT_OBSERVED") {
+            S02WorkspacePortWire.inspectCommitReceipt(r,
+                receipt + mapOf("state" to "file_primary"))
+        }
+        reject("S02_S00_COMMIT_NOT_OBSERVED") {
+            S02WorkspacePortWire.inspectCommitReceipt(r,
+                receipt + mapOf("headSha256" to "bad"))
+        }
+    }
+
     @Test fun manuallyChangedTargetAndPayloadRejectedBeforeStage() {
         val r = request()
         val unsafe = listOf(
