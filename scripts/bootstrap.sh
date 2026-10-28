@@ -113,6 +113,7 @@ cp "$root/native/android/test/BrowserAbpRulesTest.kt" "$test_dir/BrowserAbpRules
 cp "$root/native/android/test/ModuleCatalogChecks.kt" "$test_dir/ModuleCatalogChecks.kt"
 cp "$root/native/android/test/ModuleCatalogTest.kt" "$test_dir/ModuleCatalogTest.kt"
 cp "$root/native/android/test/ModulePreferencesTest.kt" "$test_dir/ModulePreferencesTest.kt"
+cp "$root/native/android/test/WorkspaceFeatureContractsTest.kt" "$test_dir/WorkspaceFeatureContractsTest.kt"
 cp "$root/native/android/test/FeatureEntryPointsTest.kt" "$test_dir/FeatureEntryPointsTest.kt"
 for core_test in ExternalMediaRouteChecks.kt ExternalMediaRoutePolicyTest.kt; do
   cp "$root/native/android/test/$core_test" "$test_dir/$core_test"
