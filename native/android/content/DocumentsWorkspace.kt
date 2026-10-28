@@ -712,7 +712,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if ((kind == ExternalSnapshotHistoryPolicy.Kind.DAMAGED && old.damagedVerified) ||
             (kind == ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED && old.reconstructedVerified))
             return mapOf("unchanged" to true, "state" to "isolated_verified",
+                "protocolFormat" to ExternalSnapshotHistoryPolicy.EVIDENCE_FORMAT,
                 "authorityActivated" to false, "originalsModified" to false,
+                "providerCasGuaranteed" to false, "isolatedOnly" to true,
                 "itemId" to itemId, "expectedSha256" to expected,
                 "observedSha256" to observed, "kind" to kind.name.lowercase(Locale.ROOT))
         if (old.records.size >= 64)
@@ -737,6 +739,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             verified.damagedVerified else verified.reconstructedVerified
         if (!complete) throw DocumentsFailure("SNAPSHOT_EVIDENCE_READBACK_FAILED")
         return mapOf("state" to "isolated_verified", "kind" to kind.name.lowercase(Locale.ROOT),
+            "protocolFormat" to ExternalSnapshotHistoryPolicy.EVIDENCE_FORMAT,
             "itemId" to itemId, "expectedSha256" to expected,
             "observedSha256" to observed,
             "attempt" to attempt.name,
