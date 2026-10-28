@@ -166,6 +166,11 @@ internal class S02LegacyRoomSnapshot(private val database: ContentDatabase) {
             val count = scalar(sql, "SELECT COUNT(*) FROM content_item AS c WHERE $eligible")
             if (count > maxItems) throw Refused("SOURCE_ITEM_LIMIT")
             val totalInB05 = scalar(sql, "SELECT COUNT(*) FROM content_item")
+            val invalidKinds = scalar(sql, """
+                SELECT COUNT(*) FROM content_item
+                WHERE kind NOT IN ('web','rss','note','ai_summary','file_ref','media_ref')
+            """.trimIndent())
+            if (invalidKinds != 0L) throw Refused("UNKNOWN_SOURCE_KIND")
             // B05 delete() clears source_link/tag/relation before leaving the
             // tombstone. An already-deleted NOTE cannot reliably be classified
             // as a former B10 excerpt. Preserve this uncertainty in the audit.
