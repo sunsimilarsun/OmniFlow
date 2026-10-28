@@ -1345,7 +1345,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * Invalid, missing, duplicate or partial cross-epoch anchors fail closed.
      */
     private fun workspaceEpochChain(
-        tree: Uri, ledger: Node, target: WorkspaceFileLedger.Target
+        tree: Uri, ledger: Node, target: WorkspaceFileLedger.Target,
+        allowTrailingEmptyPending: Boolean = false
     ): List<WorkspaceEpoch> {
         val primaryHead = workspaceHead(tree, ledger, target)
         val result = arrayListOf(WorkspaceEpoch(1, ledger, primaryHead, null))
@@ -1375,6 +1376,14 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                         .decode(ByteBuffer.wrap(raw)).toString()
                 } catch (_: Exception) { throw DocumentsFailure("ARCHIVE_ANCHOR_CONFLICT") }
                 WorkspaceFileEpochs.AnchorFile(file.name, value)
+            }
+            if (records.isEmpty() && allowTrailingEmptyPending &&
+                index == indexed.lastIndex) {
+                val contents = children(tree, node.id)
+                if (contents.isNotEmpty()) {
+                    throw DocumentsFailure("ARCHIVE_ANCHOR_PENDING")
+                }
+                break
             }
             val previous = result.last().head
             val validated = try {
@@ -1486,31 +1495,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         }
         if (partial && pending == null)
             throw DocumentsFailure("ARCHIVE_ANCHOR_PENDING")
-        val chain = if (partial && pending != null) {
-            // Only the final directory may be incomplete. Treat the durable
-            // partial directory as absent for predecessor validation.
-            val numbered = dirs.mapNotNull { WorkspaceFileEpochs.parseEpochDir(it.name) }
-            val incomplete = numbered.maxOrNull()
-                ?: throw DocumentsFailure("ARCHIVE_ANCHOR_PENDING")
-            val oldDirectories = dirs.filter {
-                WorkspaceFileEpochs.parseEpochDir(it.name) != incomplete
-            }
-            if (oldDirectories.size != incomplete - 2)
-                throw DocumentsFailure("ARCHIVE_GAP_OR_FORK")
-            // Existing head inside the incomplete directory is not trusted.
-            val prior = if (incomplete == 2) workspaceHead(tree, ledger, target)
-                else {
-                    val previous = dirGroup?.let {
-                        child(tree, it.id, WorkspaceFileEpochs.epochDir(incomplete - 1))
-                    } ?: throw DocumentsFailure("ARCHIVE_GAP_OR_FORK")
-                    workspaceHead(tree, previous, target)
-                }
-            val base = WorkspaceEpoch(incomplete - 1,
-                if (incomplete == 2) ledger else dirGroup?.let {
-                    child(tree, it.id, WorkspaceFileEpochs.epochDir(incomplete - 1))
-                } ?: throw DocumentsFailure("ARCHIVE_GAP_OR_FORK"), prior, null)
-            listOf(base)
-        } else workspaceEpochChain(tree, ledger, target)
+        val chain = workspaceEpochChain(
+            tree, ledger, target, allowTrailingEmptyPending = partial && pending != null
+        )
         val previous = chain.last().head ?: throw DocumentsFailure("ARCHIVE_NOT_READY")
         if (previous.sha256 != expectedHeadSha256 ||
             previous.entry.sourceRevision != target.sourceRevision ||
