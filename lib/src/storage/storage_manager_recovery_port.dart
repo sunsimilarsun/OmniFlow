@@ -431,7 +431,8 @@ class StorageManagerRecoveryPort {
         response['deletedSources'] != 0 ||
         response['resolvedConflict'] != false ||
         response['sourceEpoch'] != epoch ||
-        response['sourceName'] != sourceName) {
+        response['sourceName'] !=
+          (kind == 'stable' ? target.logicalPath.split('/').last : sourceName)) {
       throw const FormatException('S09_RECOVERY_EVIDENCE_UNVERIFIED');
     }
     final copy = _text(response['copyName'], 'S09_BAD_EVIDENCE_NAME', max: 120);
