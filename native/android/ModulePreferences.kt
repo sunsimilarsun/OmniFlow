@@ -18,16 +18,24 @@ internal object ModulePreferences {
         )
 
     fun isEnabled(context: Context, id: String): Boolean =
-        ModuleCatalog.isEnabled(id, current(context))
+        id in ModuleBuildProfile.installedIds(context) &&
+            ModuleCatalog.isEnabled(id, current(context))
 
     fun list(context: Context): List<Map<String, Any>> {
         val disabled = current(context)
-        return ModuleCatalog.modules.map { it.toWire(ModuleCatalog.isEnabled(it.id, disabled)) }
+        val installed = ModuleBuildProfile.installedIds(context)
+        return ModuleCatalog.modules.map {
+            val present = it.id in installed
+            it.toWire(present && ModuleCatalog.isEnabled(it.id, disabled), present)
+        }
     }
 
     @Synchronized
     fun setEnabled(context: Context, id: String?, enabled: Boolean?): List<Map<String, Any>> {
         // Reject invalid IDs/states before touching persistent preferences.
+        if (id !in ModuleBuildProfile.installedIds(context)) {
+            throw IllegalArgumentException("MODULE_NOT_INSTALLED")
+        }
         val original = current(context)
         val updated = ModuleCatalog.change(original, id, enabled)
         if (updated != original) {
