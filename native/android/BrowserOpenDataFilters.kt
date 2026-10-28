@@ -19,7 +19,9 @@ internal object BrowserOpenDataFilters {
     const val LOCAL_DIRECTORY = "Browser/filters/local"
     const val SCHEMA_VERSION = 2
     private const val MAX_CONFIG_BYTES = 64 * 1024
-    private const val MAX_LOCAL_BYTES = 512 * 1024
+    // B2.1's local TXT importer accepts up to 32 MiB; migration may NOT
+    // silently truncate valid historical files. B2 must stream large inputs.
+    private const val MAX_LOCAL_BYTES = BrowserAbpRules.MAX_BYTES
     private val uuid = Regex(
         """[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"""
     )
