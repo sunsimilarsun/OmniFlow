@@ -152,7 +152,11 @@ internal object ExternalNoteSafeFrontmatter {
                 }
                 "tags" -> {
                     tags = parseTags(value)
-                    if (tags == null || tags.size != tags.distinct().size) {
+                    val distinctNormalized = try {
+                        tags != null && tags.map { ContentContract.tag(it).normalized }
+                            .toSet().size == tags.size
+                    } catch (_: Exception) { false }
+                    if (!distinctNormalized) {
                         return Review(State.UNSUPPORTED, null, null,
                             protectedKeys, unknown, identityConflict)
                     }
