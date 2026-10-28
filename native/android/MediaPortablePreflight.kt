@@ -126,7 +126,7 @@ internal object MediaPortablePreflight {
                 source.capturedHash != source.latestHash -> Code.SOURCE_STALE
             source.sourcePlaylistCount == null || source.sourceEntryCount == null ||
                 source.sourcePlaylistCount != coverage?.playlistCount ||
-                source.sourceEntryCount != coverage.itemCount -> Code.SOURCE_INCOMPLETE
+                source.sourceEntryCount != coverage?.itemCount -> Code.SOURCE_INCOMPLETE
             provider.head == Head.UNCHECKED -> Code.HEAD_UNCHECKED
             provider.head == Head.ABSENT && provider.headSha256 != null ->
                 Code.HEAD_UNCHECKED
@@ -143,7 +143,7 @@ internal object MediaPortablePreflight {
             code = code,
             receipt = Receipt(
                 module = "media",
-                nativeId = source.nativeId,
+                nativeId = source.nativeId.takeIf { opaqueId.matches(it) } ?: "invalid_media_id",
                 sourceRevision = source.capturedRevision?.takeIf { revision.matches(it) },
                 sourceHash = source.capturedHash?.takeIf { digest.matches(it) },
                 destinationLogicalPath = MediaPortableManifest.LOGICAL_PATH,
