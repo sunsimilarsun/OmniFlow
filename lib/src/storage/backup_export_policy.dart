@@ -63,6 +63,9 @@ class BackupEntryPrivacy {
     if (!BackupFormat.modules.contains(moduleId)) {
       throw const FormatException('S03_UNKNOWN_MODULE');
     }
+    if (bytes.length > 8 * 1024 * 1024) {
+      throw const FormatException('S03_ENTRY_TOO_LARGE');
+    }
     final canonical = backupPath(path);
     if (!canonical.startsWith('payload/$moduleId/')) {
       throw const FormatException('S03_INVALID_PAYLOAD_PATH');
@@ -98,6 +101,11 @@ class BackupEntryPrivacy {
         throw const FormatException('S03_INVALID_JSON_PAYLOAD');
       }
       _checkJsonFields(document, 0);
+      // Preserve exact bytes only for unambiguous JSON. Duplicate keys and
+      // alternate escaping can be interpreted differently by domain decoders.
+      if (jsonEncode(document) != value) {
+        throw const FormatException('S03_NON_CANONICAL_JSON_PAYLOAD');
+      }
     }
     checkSensitiveText(value);
   }
