@@ -57,7 +57,7 @@ object MediaSavedCandidateMatch {
 /**
  * Media-owned inbound resource and persisted-header validation. Browser discovery
  * is deliberately not part of the Media compile/runtime dependency closure.
- * Core's existing external URL policy provides the shared HTTP(S) trust boundary.
+ * All URL parsing uses the JDK: no dependency on Core's internal Kotlin symbols.
  */
 internal object MediaSourcePolicy {
     private const val MAX_URL_LENGTH = 2048
@@ -69,8 +69,15 @@ internal object MediaSourcePolicy {
     )
 
     fun safeHttpUrl(raw: String): String? {
-        if (raw.isBlank() || raw.length > MAX_URL_LENGTH) return null
-        return ExternalMediaRoutePolicy.prepare(raw, null)?.url
+        if (raw.isBlank() || raw.length > MAX_URL_LENGTH ||
+            raw.any { it.code <= 32 || it.code == 127 }) return null
+        val uri = try { URI(raw) } catch (_: Exception) { return null }
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        if (uri.host.isNullOrBlank() || uri.rawUserInfo != null ||
+            uri.rawFragment != null || uri.port < -1 ||
+            uri.port == 0 || uri.port > 65535) return null
+        return raw
     }
 
     fun detectKind(raw: String): String? {
