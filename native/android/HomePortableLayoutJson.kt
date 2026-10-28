@@ -1,5 +1,8 @@
 package dev.omniflow.omniflow
 
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import org.json.JSONArray
 import org.json.JSONException
@@ -159,6 +162,23 @@ internal object HomePortableLayoutJson {
         val raw = try { parsed(JSONObject(json), 0) as Map<*, *> }
         catch (_: JSONException) { throw HomePortableError("BAD_JSON") }
         return HomePortableLayoutCodec.decode(raw)
+    }
+
+    fun encodeUtf8(layout: HomePortableLayout): ByteArray =
+        encode(layout).toByteArray(Charsets.UTF_8)
+
+    fun decodeUtf8(bytes: ByteArray): HomePortableLayout {
+        if (bytes.size > HomePortableLayoutCodec.MAX_BYTES)
+            throw HomePortableError("LAYOUT_TOO_LARGE")
+        val text = try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (_: CharacterCodingException) {
+            throw HomePortableError("BAD_UTF8")
+        }
+        return decode(text)
     }
 
     /** Hash exactly the bytes S00 must stage and read back; no private IDs. */
