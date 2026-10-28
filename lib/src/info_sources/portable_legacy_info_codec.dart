@@ -47,6 +47,18 @@ class PortableLegacyInfoDocument {
         for (final record in records) record.card,
       ];
 
+  /// Audit-only parity with InfoHubRepository's private V1 fingerprint.
+  /// It is a 32-bit legacy change marker, NOT a cryptographic source hash.
+  /// S00 must independently freeze and SHA-256 the complete raw snapshot.
+  String get calculatedLegacyFingerprint {
+    final normalized = jsonEncode(cards.map((card) => card.toJson()).toList());
+    var hash = 0x811c9dc5;
+    for (final unit in utf8.encode(normalized)) {
+      hash = ((hash ^ unit) * 0x01000193) & 0xffffffff;
+    }
+    return hash.toRadixString(16).padLeft(8, '0');
+  }
+
   static PortableLegacyInfoDocument fromRuntime(
     List<InfoCardConfig> cards, {
     String legacyFingerprint = '',
