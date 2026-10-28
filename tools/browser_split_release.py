@@ -98,10 +98,12 @@ def create_offer(base: Path, split: Path, *, aapt: str = "aapt",
                  apksigner: str = "apksigner", url: str | None = None) -> dict:
     if url is not None and not official_url(url):
         raise Refused("Network URL must be an exact official release asset")
-    metadata(base)
+    base_sha, base_size = metadata(base)
     sha, size = metadata(split)
     root = apk_identity(base, aapt, apksigner)
     part = apk_identity(split, aapt, apksigner)
+    if metadata(base) != (base_sha, base_size) or metadata(split) != (sha, size):
+        raise Refused("APK changed between hashing and signature verification")
     if root["packageName"] != PACKAGE or root["splitName"]:
         raise Refused("Base APK package name/split identity invalid")
     if part["packageName"] != PACKAGE or part["splitName"] != SPLIT:
