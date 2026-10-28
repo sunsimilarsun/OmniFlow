@@ -73,8 +73,11 @@ class ModuleBoundaryGuardTest(unittest.TestCase):
         self.write()
         catalog, owners = guard.load(self.root)
         result = guard.report(self.root, catalog, owners, {"core"})
-        self.assertFalse(any(edge["to"] in ("browser", "media")
-                             for edge in result["sourceProfileBlockers"]))
+        self.assertFalse(any(
+            example.startswith("native/android/MainActivity.kt ->")
+            for edge in result["sourceProfileBlockers"]
+            for example in edge["examples"]
+        ))
 
     def test_full_shell_and_second_dart_entry_are_owned_without_false_cap(self):
         self.sources["lib/main.dart"] = "full_shell"
