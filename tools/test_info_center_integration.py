@@ -20,7 +20,7 @@ class InfoCenterIntegration(unittest.TestCase):
         self.assertNotIn("refreshToken", store)
         self.assertNotIn("val gmail:", store)
         self.assertNotIn("val outlook:", store)
-        self.assertIn("retireLegacyMail", store)
+        self.assertNotIn("retireLegacyMail", store)
     def test_api_cards_publish_bounded_local_home_projection(self):
         projection = read("lib/src/info_sources/home_info_snapshot.dart")
         page = read("lib/src/info_sources/info_sources_page.dart")
@@ -63,30 +63,28 @@ class InfoCenterIntegration(unittest.TestCase):
         self.assertIn("EXTRA_OPEN_READER", browser)
         self.assertIn("folder: selected[i].folder", page)
         self.assertIn("visit(body, '未分类', 0)", reader)
-    def test_mail_retirement_has_no_business_or_network(self):
-        cleanup = read("lib/src/services/legacy_mail_retirement.dart")
-        self.assertFalse((ROOT / "lib/src/services/read_only_mail_service.dart").exists())
-        self.assertIn("resetOnError: false", cleanup)
-        self.assertIn("migrateOnAlgorithmChange: false", cleanup)
-        self.assertNotIn("deleteAll(", cleanup)
-        self.assertNotIn("HttpClient(", cleanup)
-        self.assertNotIn("authorizeAndExchangeCode", cleanup)
-    def test_retired_oauth_is_cleaned_by_both_bootstraps(self):
+    def test_removed_mail_has_no_business_or_network(self):
+        for name in ("lib/src/services/legacy_mail_retirement.dart",
+                     "lib/src/services/read_only_mail_service.dart",
+                     "lib/src/pages/retired_mail_page.dart"):
+            self.assertFalse((ROOT / name).exists())
+        self.assertNotIn("updateHomeMail", read("native/android/MainActivity.kt"))
+    def test_bootstraps_no_longer_execute_retired_oauth_code(self):
         for path in ("scripts/bootstrap.sh", "scripts/bootstrap.ps1"):
             raw = read(path)
             self.assertNotIn("appAuthRedirectScheme", raw)
             self.assertNotIn("dev.omniflow.auth", raw)
-            self.assertIn("retire_mail_host.py", raw)
+            self.assertNotIn("retire_mail_host.py", raw)
             self.assertIn("HomeSnapshotStore.kt", raw)
     def test_flutter_workspace_does_not_start_from_router(self):
         main = read("lib/main.dart")
-        self.assertIn("initialRetiredMail", main)
-        self.assertIn("RetiredMailPage", main)
+        self.assertNotIn("initialRetiredMail", main)
+        self.assertNotIn("RetiredMailPage", main)
         self.assertNotIn("MailAccountsPage", main)
         self.assertIn("WorkspaceBridge(_workspaceChannel)", main)
         self.assertIn("initialRoute: '/'", main)
         self.assertIn("updateHomeRss", read("lib/src/services/android_router.dart"))
-        self.assertIn("FEATURE_REMOVED", read("native/android/MainActivity.kt"))
+        self.assertIn('"workspaceLaunchUpdated"', read("native/android/MainActivity.kt"))
 
 if __name__ == "__main__":
     unittest.main()
