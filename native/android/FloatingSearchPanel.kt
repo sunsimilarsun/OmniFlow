@@ -32,6 +32,7 @@ internal class FloatingSearchPanel(
     private val ai = TextView(context)
     private val dock = HorizontalScrollView(context)
     private val hints = mutableListOf<TextView>()
+    private var showSourceLabels = true
     private var selectedIcon: Drawable? = null
 
     init {
@@ -79,6 +80,20 @@ internal class FloatingSearchPanel(
     }
 
     fun setPalette(p: OmniPalette) {palette=p;repaint()}
+    /** Names can be hidden visually, without removing accessibility or changing route IDs. */
+    fun setSourceLabelVisibility(visible: Boolean) {
+        showSourceLabels = visible
+        sourceName.visibility = if (SourceDockPresentation.showTopName(visible,
+                resources.configuration.screenWidthDp)) View.VISIBLE else View.GONE
+        (dock.layoutParams as? LayoutParams)?.let {
+            it.height = dp(SourceDockPresentation.dockHeightDp(visible))
+            dock.layoutParams = it
+        }
+        (resultScroll.layoutParams as? LayoutParams)?.let {
+            it.bottomMargin = dp(if (visible) 102 else 88)
+            resultScroll.layoutParams = it
+        }
+    }
     private fun repaint() {
         surface.background=OmniNativeUi.background(context,palette.glass,20,palette.strongLine)
         dock.background=OmniNativeUi.background(context,palette.glass,16,palette.strongLine)
@@ -91,22 +106,23 @@ internal class FloatingSearchPanel(
         hints.forEach{it.setTextColor(palette.secondary)}
     }
     fun selected(name: String, glyph: String, appIcon: Drawable? = null) {
-        sourceName.text=name;sourceName.visibility=if(resources.configuration.screenWidthDp<400) View.GONE else View.VISIBLE
+        sourceName.text=name;sourceName.visibility=if(SourceDockPresentation.showTopName(showSourceLabels,
+            resources.configuration.screenWidthDp)) View.VISIBLE else View.GONE
         current.contentDescription="当前来源 $name，点击切换"
         selectedIcon=appIcon ?: OmniGlyph(glyph,palette.accent);current.setImageDrawable(selectedIcon)
     }
     fun sourceTile(name: String,glyph: String,selected: Boolean,appIcon: Drawable? = null,
-                   onTap: () -> Unit,onLongPress: () -> Unit=onConfigure): View {
+                   showLabel: Boolean = true, onTap: () -> Unit,onLongPress: () -> Unit=onConfigure): View {
         val tile=LinearLayout(context).apply{
             orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
             contentDescription="使用 $name 搜索";isSelected=selected
-            setPadding(dp(4),dp(5),dp(4),dp(3));minimumHeight=dp(63)
+            setPadding(dp(4),dp(5),dp(4),dp(3));minimumHeight=dp(if(showLabel)63 else 45)
             background=OmniNativeUi.background(context,if(selected)palette.panel else Color.TRANSPARENT,13)
             setOnClickListener{onTap()};setOnLongClickListener{onLongPress();true}
         }
         tile.addView(ImageView(context).apply{setImageDrawable(appIcon ?: OmniGlyph(glyph,palette.accent))},
             LinearLayout.LayoutParams(dp(23),dp(23)))
-        tile.addView(OmniNativeUi.label(context,name,12f,if(selected)palette.text else palette.secondary).apply{
+        if(showLabel)tile.addView(OmniNativeUi.label(context,name,12f,if(selected)palette.text else palette.secondary).apply{
             gravity=Gravity.CENTER;maxLines=1;ellipsize=TextUtils.TruncateAt.END
             if(selected)setTypeface(null,Typeface.BOLD)
         },LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT).apply{topMargin=dp(6)})
@@ -116,7 +132,8 @@ internal class FloatingSearchPanel(
     fun finishSources(diagnostics: () -> Unit) {
         sources.addView(View(context).apply{setBackgroundColor(palette.strongLine)},
             LinearLayout.LayoutParams(dp(1),dp(35)).apply{leftMargin=dp(2);rightMargin=dp(8)})
-        sources.addView(sourceTile("设置","settings",false,onTap=onConfigure,onLongPress=diagnostics))
+        sources.addView(sourceTile("设置","settings",false,showLabel=showSourceLabels,
+            onTap=onConfigure,onLongPress=diagnostics))
     }
     fun card(title: String,subtitle: String,kind: String,click: () -> Unit): View {
         val row=LinearLayout(context).apply{
