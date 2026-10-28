@@ -6,7 +6,7 @@ import org.json.JSONObject
 internal object WorkspaceHistoryEpoch {
     const val SEGMENT_SIZE = 256
     const val MAX_EPOCHS = 512
-    const val MAX_GENERATION = SEGMENT_SIZE.toLong() * MAX_EPOCHS
+    const val MAX_GENERATION = 131072L // 512 epochs * 256 versions
     const val EPOCHS_FOLDER = "Epochs"
     const val SEAL_NAME = "epoch-seal-v1.json"
     const val ANCHOR_NAME = "epoch-anchor-v1.json"
