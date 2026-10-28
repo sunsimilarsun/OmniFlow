@@ -31,7 +31,7 @@ Map<String, Object?> _fields(Object? input, Set<String> expected) {
   return data;
 }
 
-String _text(Object? input, int maxLength, {bool nullable = false}) {
+String _text(Object? input, int maxLength) {
   if (input is! String || input.isEmpty || input.length > maxLength ||
       input.runes.any((rune) => rune < 32 || rune == 127)) {
     throw const FormatException('S03_LEDGER_STRING');
@@ -249,7 +249,11 @@ class BackupIdentityLedger {
     'entities': entities.map((e) => e.toJson()).toList(),
   };
 
-  String toCanonicalJson() => jsonEncode(toJson());
+  String toCanonicalJson() {
+    // A public constructor must not bypass the same validation as a reader.
+    BackupIdentityLedger.fromJson(toJson());
+    return jsonEncode(toJson());
+  }
   List<int> toCanonicalUtf8() => utf8.encode(toCanonicalJson());
 
   factory BackupIdentityLedger.fromCanonicalUtf8(List<int> bytes) {
