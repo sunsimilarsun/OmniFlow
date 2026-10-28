@@ -194,7 +194,12 @@ internal class PortableTodoCompatibilityTest {
             dbVersion = 1, declaredListCount = 2, declaredTaskCount = 2,
             declaredScheduleCount = 0,
             listRows = listOf(listRow(), listRow(otherList, "其他")),
-            joinedTaskRows = listOf(legacyRow(), legacyRow(twoId, otherList, oneId)),
+            joinedTaskRows = listOf(
+                legacyRow() + mapOf("scheduleState" to "off",
+                    "scheduledFor" to null, "snoozeUntil" to null),
+                legacyRow(twoId, otherList, oneId) + mapOf("scheduleState" to "off",
+                    "scheduledFor" to null, "snoozeUntil" to null)
+            ),
             scheduleRows = emptyList()
         )
         val result = PortableTodoLegacyAudit.inspect(data)
