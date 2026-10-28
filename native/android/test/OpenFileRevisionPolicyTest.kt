@@ -261,4 +261,170 @@ class OpenFileRevisionPolicyTest {
         assertEquals(id, id.validate())
     }
 
+    @Test fun workspaceArchiveAcross257And513GenerationsWithoutHistoryDeletion() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        fun target(n: Int) = WorkspaceFileLedger.Target(
+            "b05", id, "Notes/note-$id.md", n.toLong(),
+            ContentContract.sha256("source:$n"), "note.v2"
+        )
+        fun buildEpoch(from: Int, to: Int): WorkspaceFileLedger.Head {
+            var previous: WorkspaceFileLedger.Head? = null
+            for (index in from..to) {
+                val t = target(index)
+                val entry = WorkspaceFileLedger.next(
+                    t, previous, ContentContract.sha256("bytes:$index"))
+                previous = WorkspaceFileLedger.decode(
+                    WorkspaceFileLedger.FileRecord(
+                        WorkspaceFileLedger.headName(entry),
+                        WorkspaceFileLedger.encode(entry)))
+            }
+            return previous!!
+        }
+        val e1 = buildEpoch(1, 256)
+        assertEquals(256L, e1.entry.generation)
+        val a2 = WorkspaceFileEpochs.fromPrevious(target(256), 2, e1)
+        val f2 = WorkspaceFileEpochs.AnchorFile(
+            WorkspaceFileEpochs.anchorName(a2),
+            WorkspaceFileEpochs.encode(a2))
+        assertEquals(a2, WorkspaceFileEpochs.decode(f2))
+        assertEquals(a2, WorkspaceFileEpochs.verify(target(256), 2, e1, listOf(f2)))
+        val firstOfSecond = WorkspaceFileLedger.next(
+            target(257), null, ContentContract.sha256("bytes:257"))
+        assertEquals(1L, firstOfSecond.generation)
+        assertEquals(257L, WorkspaceFileEpochs.globalGeneration(2, 1))
+        val e2 = buildEpoch(257, 512)
+        assertEquals(256L, e2.entry.generation)
+        val a3 = WorkspaceFileEpochs.fromPrevious(target(512), 3, e2)
+        assertEquals(a3, WorkspaceFileEpochs.verify(target(512), 3, e2,
+            listOf(WorkspaceFileEpochs.AnchorFile(
+                WorkspaceFileEpochs.anchorName(a3),
+                WorkspaceFileEpochs.encode(a3)))))
+        assertEquals(513L, WorkspaceFileEpochs.globalGeneration(3, 1))
+        assertEquals(131072L, WorkspaceFileEpochs.globalGeneration(512, 256))
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileEpochs.epochDir(513)
+        }
+    }
+
+    @Test fun workspaceArchiveRejectsForgedAnchorForksAndIncompletePredecessors() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val t = WorkspaceFileLedger.Target(
+            "b05", id, "Notes/note-$id.md", 256L, a, "note.v2")
+        val fullEntry = WorkspaceFileLedger.Entry(
+            "b05", id, "Notes/note-$id.md", "note.v2", 256L,
+            256L, a, WorkspaceFileLedger.stageName(t, b), b, a)
+        val full = WorkspaceFileLedger.Head(
+            fullEntry, "c".repeat(64), "head-g256-fake.json")
+        val expected = WorkspaceFileEpochs.fromPrevious(t, 2, full)
+        val file = WorkspaceFileEpochs.AnchorFile(
+            WorkspaceFileEpochs.anchorName(expected),
+            WorkspaceFileEpochs.encode(expected))
+        assertEquals(expected, WorkspaceFileEpochs.verify(t, 2, full, listOf(file)))
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileEpochs.verify(t, 2, full, listOf(file, file))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileEpochs.verify(t, 2, full, emptyList())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileEpochs.decode(file.copy(body = file.body + " "))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileEpochs.verify(t, 3, full, listOf(file))
+        }
+        val partial = full.copy(entry = full.entry.copy(generation = 255L))
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileEpochs.fromPrevious(t, 2, partial)
+        }
+        assertEquals(null, WorkspaceFileEpochs.parseEpochDir("e000001"))
+        assertEquals(null, WorkspaceFileEpochs.parseEpochDir("e000002-extra"))
+        assertEquals(null, WorkspaceFileEpochs.parseEpochDir("e000513"))
+    }
+
+    @Test fun workspaceArchivePagingDetectsConcurrentNewEpochs() {
+        val first = WorkspaceFileEpochs.Summary(1, 256, a, true, 256, 0)
+        val second = WorkspaceFileEpochs.Summary(2, 7, b, false, 8, 1)
+        val source = listOf(first, second)
+        val firstPage = WorkspaceFileEpochs.page(source, null, 1)
+        assertEquals(2, firstPage.totalSegments)
+        assertEquals(263, firstPage.totalCommittedVersions)
+        assertEquals(listOf(first), firstPage.items)
+        val next = WorkspaceFileEpochs.page(source, firstPage.nextCursor, 1)
+        assertEquals(listOf(second), next.items)
+        assertEquals(null, next.nextCursor)
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileEpochs.page(source + WorkspaceFileEpochs.Summary(
+                3, 0, null, false, 0, 0), firstPage.nextCursor, 1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileEpochs.page(source, null, 21)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileEpochs.page(listOf(first.copy(committedVersions = 255)),
+                null, 10)
+            // A sealed segment must contain precisely 256 linked markers.
+        }
+    }
+
+    @Test fun workspaceRecoveryRejectsPathTraversalAndFalsePromotion() {
+        val hash = "c".repeat(64)
+        val good = WorkspaceFileRecoveryPolicy.preservationName(hash)
+        assertEquals("preserved-$hash.blob", good)
+        assertEquals(WorkspaceFileRecoveryPolicy.Kind.STABLE,
+            WorkspaceFileRecoveryPolicy.kind("stable"))
+        assertEquals(null, WorkspaceFileRecoveryPolicy.requireSourceName(
+            WorkspaceFileRecoveryPolicy.Kind.STABLE, null))
+        assertEquals("data-r1-$hash.blob",
+            WorkspaceFileRecoveryPolicy.requireSourceName(
+                WorkspaceFileRecoveryPolicy.Kind.ENTITY_ARTIFACT,
+                "data-r1-$hash.blob"))
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileRecoveryPolicy.requireSourceName(
+                WorkspaceFileRecoveryPolicy.Kind.ENTITY_ARTIFACT,
+                "../escape")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileRecoveryPolicy.requireSourceName(
+                WorkspaceFileRecoveryPolicy.Kind.STABLE, "anything.md")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileRecoveryPolicy.preservationName("short")
+        }
+        assertEquals(null, WorkspaceFileEpochs.parseStageName(
+            "data-r1-" + "b".repeat(12) + ".blob"))
+        assertEquals(false, WorkspaceFileRecoveryPolicy.canOfferRestore(
+            true, hash, true, false))
+        assertEquals(false, WorkspaceFileRecoveryPolicy.canOfferRestore(
+            false, hash, true, true))
+        assertEquals(true, WorkspaceFileRecoveryPolicy.canOfferRestore(
+            false, hash, true, false))
+    }
+
+    @Test fun workspacePortV1EnvelopeCannotAdvertiseUnverifiedAuthority() {
+        val draft = WorkspaceStorageContractV1.envelope(
+            mapOf("authorityState" to "staged", "state" to "observed_head"))
+        assertEquals(1, draft["protocolVersion"])
+        assertEquals(false, draft["authorityActivated"])
+        assertEquals(false, draft["providerCasGuaranteed"])
+        assertEquals("omniflow.workspace-port.v1", draft["protocolFormat"])
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceStorageContractV1.envelope(
+                mapOf("authorityState" to "file_primary"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceStorageContractV1.envelope(
+                mapOf("authorityActivated" to true))
+        }
+        assertEquals(11, WorkspaceStorageContractV1.methods.size)
+        assertEquals(true, WorkspaceStorageContractV1.targetKeys.containsAll(
+            listOf("module", "nativeId", "sourceRevision", "sourceHash",
+                "logicalPath", "formatVersion")))
+        assertEquals("permission",
+            WorkspaceStorageContractV1.errorDetail("PERMISSION_REVOKED")["errorGroup"])
+        assertEquals(false,
+            WorkspaceStorageContractV1.errorDetail("WRITE_UNCERTAIN")["retryAutomatically"])
+        assertEquals(true,
+            WorkspaceStorageContractV1.errorDetail("WRITE_UNCERTAIN")["preserveOriginalFiles"])
+    }
+
 }
