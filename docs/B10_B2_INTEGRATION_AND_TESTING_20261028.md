@@ -35,3 +35,22 @@
 - 来源 Draft：PR #110、PR #111，保留待 B10 合并后的回归判断。
 
 **当前状态：INTEGRATED_SOURCE_CANDIDATE / G5 NOT RUN / legacy authority retained。**
+
+
+## P0 后续测试隔离修复（同一集成候选分支）
+
+以下为源测试夹具修复，并**未运行 Flutter**，不能计为解决了多少项全仓失败：
+
+| 测试源文件 | 原因与修复 | 影响边界 |
+| --- | --- | --- |
+| `test/ai_trace_privacy_test.dart` | 测试只有旧版 `SharedPreferences.setMockInitialValues`，而 B07 存储使用 `SharedPreferencesAsync`。改为每例独立的 `InMemorySharedPreferencesAsync.empty()`、恢复之前平台实现，并新增隔离回归。 | 保留删除源、拒绝旧引用复活和坏记录预检断言 |
+| `test/action_context_entry_test.dart` | `ContentDetailPage.initState` 创建 `AiTracePrivacyService()`，间接使用异步平台；增加同一异步内存存储夹具。 | 保留准确内容身份和版本变更阻断动作测试 |
+| `test/ai_content_process_page_test.dart` | 跳至 `AiTraceSnapshotPage` 时默认 `OperationCheckpointStore()` 使用异步平台；增加隔离夹具。另将 `await api.emitted.future` 在 Widget fake-async 中改为有限 30 帧 pump，未启动会直接断言失败。 | 保留 AI 外发授权、源变化阻断和中断处理测试 |
+| `test/ai_r3_draft_review_test.dart` | 同一 AI 历史/快照 UI 路径可能初始化异步 B11 检查点；增加隔离夹具。 | 保留外发审批与单独 B05 保存审阅 |
+
+工程已经声明 `shared_preferences_platform_interface: ^2.4.2` 为 dev dependency，`pubspec.lock` 锁定 2.4.2；无需引入新依赖或手改 lock。本轮沿用现有 `test/ai_trace_privacy_ui_test.dart` 的异步 mock 模式，不修改生产持久化层，不更改安全策略。
+
+相应源提交：`ecf077d`、`d49f4c5`、`f2e92ba`、`eeb23e0`。远端四个测试文件回读，19/19 针对新增夹具和旧断言的标记检查匹配，**仅为静态核对**。Kotlin 50/50 SDK-independent 契约已在本轮 Linux/JDK21 环境重新实际编译运行；与 Android 设备运行无关。
+
+**验收优先顺序**：在 Flutter 3.35.7、Dart 3.9.2 与现有 lock 下先跑
+`flutter test test/ai_trace_privacy_test.dart test/action_context_entry_test.dart test/ai_content_process_page_test.dart test/ai_r3_draft_review_test.dart test/ai_chat_page_test.dart`；失败逐条保留堆栈，不能将其全部归入偏好 mock；随后跑 `flutter test` 全量对照原 25 项清单。
