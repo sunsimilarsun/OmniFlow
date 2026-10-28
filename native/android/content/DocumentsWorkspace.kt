@@ -1414,16 +1414,18 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     ): WorkspaceEpoch {
         val current = chain.last()
         val last = workspaceLatestHead(chain)
-        if (last?.head?.entry?.sourceRevision == target.sourceRevision) {
-            val head = last.head ?: throw DocumentsFailure("HEAD_MISSING")
+        val lastHead = last?.head
+        if (last != null && lastHead != null &&
+            lastHead.entry.sourceRevision == target.sourceRevision) {
+            val head = lastHead
             if (head.entry.sourceHash != target.sourceHash ||
                 head.entry.formatVersion != target.formatVersion ||
                 head.entry.contentSha256 != contentSha256)
                 throw DocumentsFailure("HEAD_REVISION_CONFLICT")
             return last
         }
-        if (last?.head != null &&
-            target.sourceRevision <= last.head.entry.sourceRevision)
+        if (lastHead != null &&
+            target.sourceRevision <= lastHead.entry.sourceRevision)
             throw DocumentsFailure("STALE_HEAD")
         if (current.head?.entry?.generation == WorkspaceFileLedger.MAX_VERSIONS.toLong())
             throw DocumentsFailure("ARCHIVE_REQUIRED")
