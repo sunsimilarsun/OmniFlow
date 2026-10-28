@@ -285,7 +285,11 @@ class BackupManifest {
     'partialReasons': partialReasons,
   };
 
-  String toCanonicalJson() => jsonEncode(toJson());
+  String toCanonicalJson() {
+    // Validate caller-created DTOs as strictly as untrusted decoded values.
+    BackupManifest.fromJson(toJson());
+    return jsonEncode(toJson());
+  }
   List<int> toCanonicalUtf8() => utf8.encode(toCanonicalJson());
 
   factory BackupManifest.fromCanonicalUtf8(List<int> bytes) {
