@@ -596,6 +596,68 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
     }
   }
 
+  /// Real recovery action: user selects one untracked candidate, inspects
+  /// its bytes and authorizes a separate verified copy. No file is deleted.
+  Future<void> _reviewOrphanCandidates(String id) async {
+    if (_busy) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final scan = await widget.documents.scanNoteMigrationCandidates(id);
+      final names = (scan['untrackedNames'] as List?)
+          ?.whereType<String>().toList() ?? <String>[];
+      if (!mounted) return;
+      if (names.isEmpty) { _notice('没有未登记候选'); return; }
+      final name = await showDialog<String>(
+        context: context,
+        builder: (dialog) => SimpleDialog(
+          title: const Text('选择保全的孤儿文件'),
+          children: [
+            for (final entry in names)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(dialog, entry),
+                child: Text(entry),
+              ),
+          ],
+        ),
+      );
+      if (name == null || !mounted) return;
+      final inspection = await widget.documents.inspectNoteOrphan(id, name);
+      final digest = inspection['observedSha256'];
+      if (digest is! String || digest.length != 64) {
+        _notice('未得到完整校验哈希，不能保全。');
+        return;
+      }
+      if (!mounted) return;
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('保全文件（不会自动合并）'),
+          content: Text('候选：' + name + '\nSHA-256：' + digest +
+              '\n只创建经过回读验证的副本，'
+              '旧数据库、原始候选文件与全部历史保持不变。' +
+              (scan['truncated'] == true
+                  ? '\n尚有更多候选；本次仅展示前 32 项。' : '')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('确认保全')),
+          ],
+        ),
+      );
+      if (approved != true || !mounted) return;
+      final receipt = await widget.documents.preserveNoteOrphan(
+        id, name, expectedSha256: digest, confirmed: true);
+      _notice(receipt['state'] == 'preserved_copy'
+          ? '已回读验证保全副本；原件保留，冲突未自动解决。'
+          : '未确认保全成功，原件保留。');
+    } catch (error) {
+      _notice('保全未完成：' + _message(error) + '；未删除原件。');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = _status['state'] as String? ?? 'unconfigured';
@@ -683,6 +745,7 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                   if (action == 'commit') _commitCandidateHead(id);
                   if (action == 'history') _inspectCandidateHead(id);
                   if (action == 'recover') _recoverMigration(id);
+                  if (action == 'orphan') _reviewOrphanCandidates(id);
                   if (action == 'export') _publish(id);
                 },
                 itemBuilder: (_) => [
@@ -700,6 +763,8 @@ class _DocumentsWorkspacePageState extends State<DocumentsWorkspacePage>
                       child: Text('核对候选版本链')),
                   PopupMenuItem(value: 'recover', enabled: ready,
                       child: const Text('恢复中断登记')),
+                  const PopupMenuItem(value: 'orphan',
+                      child: Text('保全孤儿候选文件')),
                   PopupMenuItem(value: 'export', enabled: ready,
                       child: const Text('另存 Markdown/TXT')),
                 ],
