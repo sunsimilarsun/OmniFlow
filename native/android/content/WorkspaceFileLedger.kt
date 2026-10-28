@@ -9,7 +9,7 @@ import org.json.JSONObject
  */
 internal object WorkspaceFileLedger {
     const val MAX_BYTES = 6 * 1024 * 1024
-    const val MAX_VERSIONS = 256
+    const val MAX_VERSIONS = 256 // Per archived epoch, not lifetime
     private const val FORMAT = "omniflow.workspace-observed-head.v1"
     private val sha = Regex("[0-9a-f]{64}")
     private val safe = Regex("[A-Za-z0-9._-]{1,100}")
@@ -80,7 +80,7 @@ internal object WorkspaceFileLedger {
     private fun validate(entry: Entry) {
         val target = Target(entry.module, entry.nativeId, entry.logicalPath,
             entry.sourceRevision, entry.sourceHash, entry.formatVersion).validate()
-        require(entry.generation in 1L..MAX_VERSIONS.toLong() &&
+        require(entry.generation in 1L..WorkspaceHistoryEpoch.MAX_GENERATION &&
             sha.matches(entry.contentSha256) &&
             entry.stageName == stageName(target, entry.contentSha256) &&
             (if (entry.generation == 1L) entry.parentCommitSha256 == null
@@ -128,10 +128,13 @@ internal object WorkspaceFileLedger {
     }
 
     /** Reject duplicate generation, fork, absent parent, stale source. */
-    fun resolve(target: Target, files: List<FileRecord>): Head? {
+    fun resolve(target: Target, files: List<FileRecord>, anchor: Head? = null): Head? {
         target.validate()
         require(files.size <= MAX_VERSIONS) { "HISTORY_LIMIT" }
-        var previous: Head? = null
+        if (anchor != null) require(anchor.entry.module == target.module &&
+            anchor.entry.nativeId == target.nativeId &&
+            anchor.entry.logicalPath == target.logicalPath) { "ANCHOR_IDENTITY_CONFLICT" }
+        var previous: Head? = anchor
         for (head in files.map(::decode).sortedBy { it.entry.generation }) {
             val r = head.entry
             require(r.module == target.module && r.nativeId == target.nativeId &&
@@ -154,7 +157,7 @@ internal object WorkspaceFileLedger {
             parent.entry.logicalPath == target.logicalPath &&
             target.sourceRevision > parent.entry.sourceRevision)) { "STALE_HEAD" }
         val generation = (parent?.entry?.generation ?: 0L) + 1L
-        require(generation <= MAX_VERSIONS) { "HISTORY_LIMIT" }
+        require(generation <= WorkspaceHistoryEpoch.MAX_GENERATION) { "EPOCH_LIMIT" }
         return Entry(target.module, target.nativeId, target.logicalPath,
             target.formatVersion, generation, target.sourceRevision,
             target.sourceHash, stageName(target, digest), digest, parent?.sha256)
