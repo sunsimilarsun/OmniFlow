@@ -341,48 +341,20 @@ Uri? _safePortableUri(String input) {
   }
   if (uri.pathSegments.any((segment) =>
       _looksLikeSecret(segment) ||
-      RegExp(r'^[A-Za-z0-9_-]{48,}
+      RegExp(r'^[A-Za-z0-9_-]{48,}$').hasMatch(segment)) ||
+      RegExp(
+        r'(^|[/_-])(token|api[-_]?key|credential|secret|signature|sig)([/_-]|$)',
+        caseSensitive: false,
+      ).hasMatch(uri.path)) {
     return null;
   }
-  // Query strings may contain authentication in innocently named parameters.
-  // They are ALWAYS removed from the portable representation.
+  // Queries can carry tokens under arbitrary keys, so omit them entirely.
+  // The portable source is always unbound and cannot refresh on restore.
   return uri;
 }
 
-void _validateRestrictedPath(String raw) {
-  var path = raw.trim();
-  if (path == r'$') return;
-  if (path.startsWith(r'$.')) {
-    path = path.substring(2);
-  } else if (path.startsWith(r'$[')) {
-    path = path.substring(1);
-  }
-  if (path.isEmpty || path.length > 200 || path.contains('..')) {
-    throw const FormatException('开放信息指标路径无效');
-  }
-  final token = RegExp(
-      r'(?:^|\.)([A-Za-z_][A-Za-z0-9_-]*|[0-9]+)|\[([0-9]+)\]');
-  var end = 0;
-  for (final match in token.allMatches(path)) {
-    if (match.start != end) {
-      throw const FormatException('不支持的开放信息 JSONPath');
-    }
-    end = match.end;
-  }
-  if (end != path.length) {
-    throw const FormatException('不支持的开放信息 JSONPath');
-  }
-}
-).hasMatch(segment)) ||
-      RegExp(r'(^|[/_-])(token|api[-_]?key|credential|secret|signature|sig)([/_-]|$)',
-          caseSensitive: false).hasMatch(uri.path)) {
-    return null;
-  }
-  // Query strings may contain authentication in innocently named parameters.
-  // They are ALWAYS removed from the portable representation.
-  return uri;
-}
-
+/// Same subset as metric_extractor.dart: dots and unsigned array indexes.
+/// Reject scripts, filters, recursive descent and unknown grammar up front.
 void _validateRestrictedPath(String raw) {
   var path = raw.trim();
   if (path == r'$') return;
