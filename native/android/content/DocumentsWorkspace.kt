@@ -98,6 +98,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 it.startsWith("primary_note:") ||
                 it.startsWith("primary_note_pending:") ||
                 it.startsWith("external_snapshot_pending:") ||
+                it.startsWith("external_base_pending:") ||
                 it.startsWith("workspace_pending:") ||
                 it.startsWith("workspace_publish_pending:") ||
                 it.startsWith("note_orphan_preserve_pending:") ||
@@ -540,6 +541,149 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "snapshots" to entries
         )
     }
+
+
+    // --- D1c pre-edit baseline evidence. The proof is written LAST; it is
+    // compared with the original legacy export mapping, never a file head. ---
+    private fun externalBaselineEvidence(scope: Scope, itemId: String,
+        exportRevision: Long, exportSha: String, stableDocumentId: String,
+        notes: List<Node>): Pair<ByteArray, ExternalNoteBaselinePolicy.Proof>? {
+        val baseName = ExternalNoteBaselinePolicy.baseName(itemId, exportSha)
+        val proofName = ExternalNoteBaselinePolicy.proofName(itemId, exportSha)
+        val baseFiles = notes.filter { it.name.equals(baseName, ignoreCase = true) }
+        val proofFiles = notes.filter { it.name.equals(proofName, ignoreCase = true) }
+        if (baseFiles.isEmpty() && proofFiles.isEmpty()) return null
+        if (baseFiles.size != 1 || proofFiles.size != 1 ||
+                baseFiles.single().name != baseName || proofFiles.single().name != proofName ||
+                baseFiles.single().mime == DocumentsContract.Document.MIME_TYPE_DIR ||
+                proofFiles.single().mime == DocumentsContract.Document.MIME_TYPE_DIR ||
+                baseFiles.single().id == proofFiles.single().id ||
+                baseFiles.single().id == stableDocumentId ||
+                proofFiles.single().id == stableDocumentId) {
+            throw DocumentsFailure("EXTERNAL_BASE_INCOMPLETE_OR_AMBIGUOUS")
+        }
+        val bytes = read(scope.tree, baseFiles.single().id, ExternalNoteBaselinePolicy.MAX_BYTES)
+        val manifest = WorkspaceGroupCandidate.utf8(read(scope.tree, proofFiles.single().id, 512))
+        val evidence = try {
+            ExternalNoteBaselinePolicy.verify(itemId, exportRevision, exportSha, bytes, manifest)
+        } catch (_: IllegalArgumentException) {
+            throw DocumentsFailure("EXTERNAL_BASE_EVIDENCE_MISMATCH")
+        }
+        return bytes to evidence
+    }
+
+    /**
+     * Explicit opt-in *before* the external editor changes a legacy export.
+     * Existing older edited files cannot fabricate a historical baseline.
+     * The original and any incomplete attempts remain unchanged on failures.
+     */
+    @Synchronized fun captureExternalNoteBaseline(itemId: String,
+        expectedExportSha256: String, confirmed: Boolean,
+        database: ContentDatabase? = null): Map<String, Any?> =
+        synchronized(workspaceLedgerLock) {
+            groupOperation {
+                if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+                val id = ContentContract.uuid(itemId)
+                WorkspaceGroupProtocol.requireSha(expectedExportSha256)
+                val inspection = inspectStableExportRecovery(id)
+                if (inspection["state"] != "matching_export" ||
+                        inspection["expectedSha256"] != expectedExportSha256) {
+                    throw DocumentsFailure("EXTERNAL_BASE_REQUIRES_UNCHANGED_EXPORT")
+                }
+                val scope = access(true)
+                val record = projection(id) ?: throw DocumentsFailure("NOT_EXPORTED")
+                if (record.optString("tree") != scope.tree.toString() ||
+                        record.optString("workspaceId") != scope.root.id)
+                    throw DocumentsFailure("MIGRATION_REQUIRED")
+                if (record.optString("format") != "markdown" ||
+                        record.optString("name") != OpenFileRevisionPolicy.noteFilename(id, "markdown") ||
+                        record.optLong("revision") < 1 ||
+                        record.optString("hash") != expectedExportSha256)
+                    throw DocumentsFailure("INVALID_PROJECTION")
+                val notes = children(scope.tree, scope.notes.id)
+                val source = notes.singleOrNull {
+                    it.id == record.optString("documentId") &&
+                        it.name == record.optString("name")
+                } ?: throw DocumentsFailure("EXTERNAL_FILE_MOVED")
+                if (notes.count { it.name.equals(source.name, ignoreCase = true) } != 1)
+                    throw DocumentsFailure("EXTERNAL_FILE_MOVED")
+                val actual = read(scope.tree, source.id, ExternalNoteBaselinePolicy.MAX_BYTES)
+                if (sha(actual) != expectedExportSha256)
+                    throw DocumentsFailure("EXTERNAL_SOURCE_DRIFT")
+                val db = database ?: run {
+                    if (!context.getDatabasePath(ContentDatabase.NAME).isFile)
+                        throw DocumentsFailure("EXTERNAL_SOURCE_UNAVAILABLE")
+                    ContentDatabase.instance(context)
+                }
+                fun currentNote() = try {
+                    S01LegacyNoteRoomSnapshot(db).capture().notes.singleOrNull { it.id == id }
+                } catch (error: S01LegacyNoteRoomSnapshot.Rejected) {
+                    throw DocumentsFailure(error.code)
+                }
+                val note = currentNote() ?: throw DocumentsFailure("EXTERNAL_SOURCE_UNAVAILABLE")
+                if (note.deletedAt != null || note.revision != record.optLong("revision") ||
+                        !actual.contentEquals(note.body.toByteArray(Charsets.UTF_8))) {
+                    throw DocumentsFailure("EXTERNAL_BASE_ROOM_CHANGED")
+                }
+                val sourceFingerprint = S01LegacyNoteAudit.sourceFingerprint(note)
+                val proof = ExternalNoteBaselinePolicy.Proof(id, note.revision,
+                    expectedExportSha256, actual.size, sourceFingerprint)
+                val proofBytes = ExternalNoteBaselinePolicy.encode(proof).toByteArray(Charsets.UTF_8)
+                val name = ExternalNoteBaselinePolicy.baseName(id, expectedExportSha256)
+                val proofName = ExternalNoteBaselinePolicy.proofName(id, expectedExportSha256)
+                val pendingKey = "external_base_pending:$id"
+                val intent = scope.tree.toString() + "|" + scope.root.id + "|" +
+                    source.id + "|" + expectedExportSha256 + "|" + sourceFingerprint
+                val prior = prefs.getString(pendingKey, null)
+                if (prior != null && prior != intent)
+                    throw DocumentsFailure("EXTERNAL_BASE_PENDING_CONFLICT")
+                if (prior == null && !prefs.edit().putString(pendingKey, intent).commit())
+                    throw DocumentsFailure("STATE_NOT_SAVED")
+                // Both create-only writes keep originals on interrupted/uncertain IO.
+                val oldBase = child(scope.tree, scope.notes.id, name)
+                val oldProof = child(scope.tree, scope.notes.id, proofName)
+                if (oldProof != null && oldBase == null)
+                    throw DocumentsFailure("EXTERNAL_BASE_INCOMPLETE_OR_AMBIGUOUS")
+                if (oldBase == null) groupWriteNew(scope.tree, scope.notes, name, actual)
+                val writtenBase = child(scope.tree, scope.notes.id, name)
+                    ?: throw DocumentsFailure("EXTERNAL_BASE_MISSING")
+                if (writtenBase.id == source.id ||
+                        !read(scope.tree, writtenBase.id,
+                            ExternalNoteBaselinePolicy.MAX_BYTES).contentEquals(actual)) {
+                    throw DocumentsFailure("EXTERNAL_BASE_CHANGED")
+                }
+                if (oldProof == null) {
+                    // Check the old export and Room again BEFORE last proof.
+                    if (sha(read(scope.tree, source.id)) != expectedExportSha256 ||
+                            currentNote()?.let { it.deletedAt == null &&
+                                S01LegacyNoteAudit.sourceFingerprint(it) == sourceFingerprint
+                            } != true) throw DocumentsFailure("EXTERNAL_BASE_SOURCE_DRIFT")
+                    groupWriteNew(scope.tree, scope.notes, proofName, proofBytes, "application/json")
+                }
+                val now = children(scope.tree, scope.notes.id)
+                val readback = externalBaselineEvidence(scope, id, note.revision,
+                    expectedExportSha256, source.id, now)
+                    ?: throw DocumentsFailure("EXTERNAL_BASE_INCOMPLETE_OR_AMBIGUOUS")
+                if (readback.second.sourceFingerprintSha256 != sourceFingerprint)
+                    throw DocumentsFailure("EXTERNAL_BASE_SOURCE_DRIFT")
+                if (sha(read(scope.tree, source.id)) != expectedExportSha256 ||
+                        currentNote()?.let { it.deletedAt == null &&
+                            S01LegacyNoteAudit.sourceFingerprint(it) == sourceFingerprint
+                        } != true) throw DocumentsFailure("EXTERNAL_BASE_SOURCE_DRIFT")
+                if (!prefs.edit().remove(pendingKey).commit())
+                    throw DocumentsFailure("STATE_NOT_SAVED")
+                mapOf<String, Any?>(
+                    "protocolFormat" to ExternalNoteBaselinePolicy.FORMAT,
+                    "state" to "baseline_saved", "itemId" to id,
+                    "baseName" to name, "proofName" to proofName,
+                    "baseSha256" to expectedExportSha256,
+                    "baselineEvidenceVerified" to true,
+                    "unchanged" to (oldBase != null && oldProof != null),
+                    "sourceFrozen" to false,
+                    "authorityActivated" to false, "providerCasGuaranteed" to false
+                )
+            }
+        }
 
     // --- D1c supervised Markdown import: non-destructive review of raw snapshots. ---
     //
