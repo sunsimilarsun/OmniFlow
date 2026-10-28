@@ -165,6 +165,8 @@ internal object WorkspaceFileLedger {
         head: Head?, errorCode: String? = null): Map<String, Any?> {
         target.validate()
         return mapOf(
+            "protocolVersion" to WorkspaceStorageContractV1.VERSION,
+            "protocolFormat" to WorkspaceStorageContractV1.FORMAT,
             "module" to target.module, "nativeId" to target.nativeId,
             "sourceRevision" to target.sourceRevision,
             "sourceHash" to target.sourceHash,
