@@ -117,9 +117,27 @@ def patch_manifest(path: Path) -> None:
             </intent-filter>
         </activity>
 """
+    service = """        <service
+            android:name=".OmniFlowAccessibilityService"
+            android:label="@string/omniflow_accessibility_label"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice"
+                android:resource="@xml/omniflow_accessibility_service" />
+        </service>
+"""
     if text.count("</application>") != 1:
         raise CoreStageRejected("Unexpected application tag structure")
-    text = text.replace("</application>", router + "</application>", 1)
+    text = text.replace("</application>", router + service + "</application>", 1)
+    permissions = """    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+"""
+    if text.count("<application") != 1:
+        raise CoreStageRejected("Unexpected application opening")
+    text = text.replace("<application", permissions + "    <application", 1)
     path.write_text(text, encoding="utf-8")
 
 
