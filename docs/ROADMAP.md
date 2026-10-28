@@ -1,3 +1,5 @@
+> **R5 第二阶段（2026-10-29）Core-only 依赖收口**：Router→AI/Notes、Main→Home/Todo、NativeLocalSearch→Todo 已改为稳定可选 Port，保持 AI 一次性发送许可与 Notes 同身份 SAF 回执；Native Core 共享 Unicode/UUID/SHA-256，Notes 文件业务退出 Core-only。当前 263 个生产源唯一归属，Core 76；逐文件的 GitHub 静态依赖审计 0 项跨模块候选，构建配置 core.json 不内置功能模块。精确源码 JVM 16/16 与 Android 桩 12/12；**Core-only/完整版 Flutter/Gradle、APK 与真机尚未运行**。交接：[R5 Ports](MODULE_REFACTOR_R5_PORTS_20261029.md)。
+
 > **R5 Core 按需桥接与独立 Flutter 构建配置（2026-10-29）**：MainActivity 不再直接实例化 Notes、Todo、Actions、AI 或控制 Media3 会话；用户首次调用时由 allowlisted WorkspaceFeatureHost 装配模块桥，已有全功能版 MethodChannel 名称保持不变。新增 Core-only main_core.dart、full_workspace_pages.dart 和可验证的 full/core build profile，隔离打包遇未解依赖必须拒绝。Kotlin Stub 30/30、Python 模块/构建测试 25/25 定向通过。Router 对 AI/Notes、Main 对 Home/Todo 等尚未消除；本分支不是已生成独立 Core APK。见 [R5 交接](MODULE_REFACTOR_R5_CORE_20261029.md)。
 
 > **R4 全模块源码归属与首批真实解耦（2026-10-29，独立候选）**：现有 8 个功能模块及 Core 的 250 份 Kotlin/Dart 生产源已逐一标记归属，Bootstrap 在构建前检查遗漏；Core 访问 Browser/Media/Home 的 Activity 使用稳定组件契约，Browser 提供第三方播放器选择。Core 仍有 Todo/AI/Notes/Actions/Media 直接引用，Browser 仍引用 Media/Notes；当前还不是独立 Split APK，可编译的 Core-only / Core+Browser 需按 [R4 交接](MODULE_BOUNDARIES_R4_20261029.md) 下一步处理。
