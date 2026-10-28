@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'backup_manifest.dart';
+import 'backup_json_ambiguity.dart';
 
 enum BackupCandidateAction { eligible, omitted, refused, notReady }
 
@@ -94,18 +95,16 @@ class BackupEntryPrivacy {
     // Freeform notes can trigger conservative false positives; do not silently
     // drop only the offending record and then report "complete".
     if (canonical.toLowerCase().endsWith('.json')) {
+      BackupJsonAmbiguityGuard.validate(value);
       Object? document;
       try {
         document = jsonDecode(value);
       } on FormatException {
         throw const FormatException('S03_INVALID_JSON_PAYLOAD');
       }
+      // Preserve the owner's exact byte sequence. Only manifest/ledger/receipt
+      // metadata (NOT domain files) require canonical JSON formatting.
       _checkJsonFields(document, 0);
-      // Preserve exact bytes only for unambiguous JSON. Duplicate keys and
-      // alternate escaping can be interpreted differently by domain decoders.
-      if (jsonEncode(document) != value) {
-        throw const FormatException('S03_NON_CANONICAL_JSON_PAYLOAD');
-      }
     }
     checkSensitiveText(value);
   }
@@ -135,6 +134,7 @@ class BackupEntryPrivacy {
       }
     } else if (value is String) {
       // Inspect decoded strings too: URL query and tokens may be JSON-escaped.
+      backupRequireValidUnicode(value);
       checkSensitiveText(value);
     }
   }
