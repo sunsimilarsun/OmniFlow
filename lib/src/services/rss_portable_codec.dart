@@ -301,6 +301,11 @@ class RssPortableReadState {
   /// Raw SharedPreferences source is never deleted or rewritten.
   factory RssPortableReadState.fromRawLegacy(String raw) {
     final parsed = _decodeObject(raw, maxBytes);
+    // FeedReadRepository.save uses compact jsonEncode. Enforce canonical
+    // source bytes before jsonDecode can hide duplicate top-level feed keys.
+    if (jsonEncode(parsed) != raw.trim()) {
+      throw const FormatException('旧 RSS 已读 JSON 有重复键或非规范数据');
+    }
     if (parsed.length > InfoCardRepository.maxCards) {
       throw const FormatException('旧 RSS 已读来源数超过 12');
     }
