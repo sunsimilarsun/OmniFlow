@@ -176,7 +176,9 @@ internal object BrowserOpenDataBookmarks {
     private fun validate(item: Bookmark): String? {
         if (!uuidPattern.matches(item.id)) return "INVALID_ID"
         urlError(item.url)?.let { return it }
-        if (item.title.isBlank() || item.title.length > 300 ||
+        // Legacy BrowserBookmarkStore permits untitled bookmarks. The empty
+        // string is a real value and must not be invented/replaced on migration.
+        if (item.title.length > 300 ||
             item.title.any { it.isISOControl() }) return "INVALID_TITLE"
         if (item.order < 0 || item.folder.size > MAX_FOLDER_DEPTH ||
             item.folder.any { it.isBlank() || it.length > 120 ||
