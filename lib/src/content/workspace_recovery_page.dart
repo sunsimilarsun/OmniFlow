@@ -26,6 +26,7 @@ class _WorkspaceRecoveryPageState extends State<WorkspaceRecoveryPage> {
   List<Map<String, Object?>> _epochs = [];
   String? _cursor;
   String? _error;
+  String? _archiveError;
   bool _busy = false;
 
   @override
@@ -75,18 +76,27 @@ class _WorkspaceRecoveryPageState extends State<WorkspaceRecoveryPage> {
   Future<void> _inspect() async {
     if (_busy) return;
     setState(() {
-      _busy = true; _error = null; _target = null;
+      _busy = true; _error = null; _archiveError = null; _target = null;
       _report = null; _epochs = []; _cursor = null;
     });
     try {
       final t = _readTarget();
       final info = await widget.recovery.inspect(t);
-      final page = await widget.recovery.archive(t);
+      Map<String, Object?>? page;
+      String? archiveFailure;
+      try {
+        page = await widget.recovery.archive(t);
+      } catch (e) {
+        // A damaged archive must never hide a valid raw-byte recovery
+        // inspection. Show the archive error independently.
+        archiveFailure = _describe(e);
+      }
       if (!mounted) return;
       setState(() {
         _target = t; _report = info;
-        _epochs = _rows(page['items']);
-        _cursor = page['nextCursor'] as String?;
+        _epochs = _rows(page?['items']);
+        _cursor = page?['nextCursor'] as String?;
+        _archiveError = archiveFailure;
       });
     } catch (e) {
       if (mounted) setState(() => _error = _describe(e));
@@ -278,6 +288,9 @@ class _WorkspaceRecoveryPageState extends State<WorkspaceRecoveryPage> {
                 ),
             const Divider(height: 24),
             const Text('历史归档段（每页10项）'),
+            if (_archiveError != null)
+              Text('归档枚举失败，但原始冲突候选仍可保全：' + _archiveError!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
             for (final item in _epochs)
               ListTile(
                 title: Text('Epoch ' + (item['epoch'] ?? '?').toString()),
