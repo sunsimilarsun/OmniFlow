@@ -1,6 +1,5 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:omniflow/src/content/documents_workspace_client.dart';
 import 'package:omniflow/src/storage/storage_manager_recovery_port.dart';
 import 'package:omniflow/src/storage/storage_manager_models.dart';
 
@@ -15,70 +14,97 @@ final a = List<String>.filled(64, 'a').join();
 final b = List<String>.filled(64, 'b').join();
 final c = List<String>.filled(64, 'c').join();
 
-Map<String, Object?> contract() => {
-  'contractId': 'omniflow.workspace-recovery-port', 'contractVersion': 1,
-  'authorityProtocol': 'observed_head_only',
-  'providerCasGuaranteed': false, 'historyWindow': 256,
-  'maxArchiveWindows': 64, 'orphanPageLimit': 20,
-  'historyPageLimit': 32, 'recoveryModes': [
-    'orphan_stage','stable_conflict','committed_history'
-  ], 'mutatingRecovery': 'append_verified_copy_only',
-  'statusCompleteness': 'single_record_observation',
-  'requiresExplicitConfirmation': true, 'legacyAuthorityPreserved': true,
+Map<String, Object?> wrapped(Map<String, Object?> fields) => {
+  'protocolVersion': 1, 'protocolFormat': 'omniflow.workspace-port.v1',
+  'authorityActivated': false, 'providerCasGuaranteed': false, ...fields,
 };
-Map<String, Object?> grant() => {
-  'state': 'available', 'authority': 'none', 'workspaceId': 'provider-root',
-  'directoryCanCreate': true, 'logicalRoots': [
-    {'name':'Notes','exists':true}
-  ], 'internalLedgerExists':true, 'lazyCreation':true,
-  'providerCasGuaranteed':false,
-};
-Map<String, Object?> receipt() => {
-  'module':'notes', 'nativeId':'legacy-stable-id',
-  'sourceRevision':257, 'sourceHash':a,
-  'destinationLogicalPath':'Notes/note-legacy-stable-id.md',
-  'destinationHash':a, 'fileFormatVersion':'note.v2',
-  'authorityState':'conflict', 'checkedAt':1793120000000,
-  'lastErrorCode':'STABLE_CHANGED_CONFLICT',
-  'headSha256':a, 'generation':257,
-  'sourceRevisionChecked':false,'authorityActivated':false,
-  'providerCasGuaranteed':false,'stableObservedSha256':b,
-  'headCurrentSourceRevision':257,'pendingRecovery':false,
-  'stageCount':1,'headCount':1,'truncated':false,
-  'fileObservationMatchesHead':false,
-};
-Map<String, Object?> orphans() => {
-  'state':'inventory_only','authority':'none',
-  'headSha256':a,'inventoryId':c,'totalOrphans':1,
-  'offset':0,'hasMore':false,'nextOffset':null,'archiveWindows':2,
-  'items':[{
-    'segment':2,'filename':'data-r258-' + b + '.blob',
-    'declaredSha256':b,'observedSha256':b,'state':'orphan_verified',
-    'canPreserveCopy':true,'sourceRevision':258,
+
+Map<String, Object?> grant() => wrapped({
+  'state': 'available', 'authority': 'none', 'workspaceId': 'root',
+  'directoryCanCreate': true,
+  'logicalRoots': [{'name': 'Notes', 'exists': true}],
+  'lazyCreation': true, 'internalLedgerExists': true,
+});
+
+Map<String, Object?> inspection() => wrapped({
+  'state': 'conflict', 'authorityState': 'conflict',
+  'module': 'notes', 'nativeId': 'legacy-stable-id',
+  'sourceRevision': 257, 'sourceHash': a,
+  'destinationLogicalPath': 'Notes/note-legacy-stable-id.md',
+  'destinationHash': b, 'fileFormatVersion': 'note.v2',
+  'checkedAt': 1793120000000,
+  'lastErrorCode': 'STABLE_CHANGED_CONFLICT',
+  'headSha256': a, 'generation': 1,
+  'headCurrentSourceRevision': 257,
+  'sourceRevisionChecked': false, 'stableFilePresent': true,
+  'stableObservedSha256': b,
+  'pendingRecovery': false, 'stageCount': 257, 'headCount': 257,
+  'truncated': false, 'fileObservationMatchesHead': false,
+  'actions': [
+    'preserve_evidence', 'manual_review',
+  ],
+  'candidates': [{
+    'epoch': 2, 'name': 'data-r258-' + c + '.blob',
+    'state': 'orphan_unlinked',
+    'observedSha256': c, 'expectedSha256': c,
+    'sourceRevision': 258, 'preservationAllowed': true,
   }],
-};
-Map<String, Object?> history() => {
-  'state':'history_only','authority':'none',
-  'module':'notes','nativeId':'legacy-stable-id',
-  'headSha256':a,'totalGenerations':257,
-  'archiveWindows':2,'hasMore':false,'nextGeneration':null,
-  'items':[{
-    'generation':257,'segment':2,'sourceRevision':257,
-    'stageName':'data-r257-' + a + '.blob',
-    'contentSha256':a,'commitSha256':a,
-    'fileFormatVersion':'note.v2','sourceHash':a,
-    'parentCommitSha256':b,
-  }],
-};
-Map<String, Object?> copyReply() => {
-  'state':'preserved_copy','authority':'none',
-  'module':'notes','nativeId':'legacy-stable-id',
-  'sourceKind':'orphan_stage','sourceReference':'2:data-r258-' + b + '.blob',
-  'sourceSha256':b,'copySha256':b,
-  'preservedRelativePath':'Preserved/preserved-' + b + '.blob',
-  'idempotent':false, 'requiresManualReview':true,
-  'authorityActivated':false,
-};
+  'candidateCount': 1, 'orphanPreviewCount': 1,
+  'malformedPreviewCount': 0,
+  'pendingKinds': <String>[],
+  'pendingProofs': <Object?>[],
+  'archiveResumeExpectedHeadSha256': null,
+  'needsUserConfirmation': true, 'automaticAdoption': false,
+  'deletedFileCount': 0,
+});
+
+Map<String, Object?> archive() => wrapped({
+  'state': 'archive_inventory', 'authorityState': 'staged',
+  'noDelete': true, 'snapshotDigest': b,
+  'totalSegments': 2, 'totalCommittedVersions': 257,
+  'nextCursor': null,
+  'items': [
+    {'epoch': 1, 'committedVersions': 256, 'headSha256': c,
+      'archived': true, 'stagedFiles': 256, 'orphanFiles': 0},
+    {'epoch': 2, 'committedVersions': 1, 'headSha256': a,
+      'archived': false, 'stagedFiles': 2, 'orphanFiles': 1},
+  ],
+});
+
+Map<String, Object?> evidence({
+    String kind = 'entity_artifact', String? file, int? epoch}) =>
+  wrapped({
+    'state': 'evidence_preserved', 'authorityState': 'staged',
+    'sourceKind': kind,
+    'sourceName': file ?? (kind == 'stable'
+        ? 'note-legacy-stable-id.md' : 'data-r258-' + c + '.blob'),
+    'sourceEpoch': epoch,
+    'sourceSha256': kind == 'stable' ? b : c,
+    'copyName': 'preserved-' + (kind == 'stable' ? b : c) + '.blob',
+    'copySha256': kind == 'stable' ? b : c,
+    'unchanged': false, 'deletedSources': 0,
+    'resolvedConflict': false,
+  });
+
+Map<String, Object?> restored() => wrapped({
+  'state': 'stable_restored_observation', 'authorityState': 'staged',
+  'headSha256': a, 'contentSha256': c,
+  'destinationLogicalPath': 'Notes/note-legacy-stable-id.md',
+  'originalHistoryRetained': true, 'deletedSources': 0,
+});
+
+Map<String, Object?> epochPrepared() => wrapped({
+  'state': 'archive_prepared', 'authorityState': 'staged',
+  'epoch': 3, 'archivedHeadSha256': a,
+  'anchorSha256': c, 'archivedFilesRemoved': 0,
+  'unchanged': false,
+});
+
+Map<String, Object?> dismissed() => wrapped({
+  'state': 'pending_hint_dismissed', 'authorityState': 'partial',
+  'kind': 'stage', 'droppedUserFiles': 0,
+  'originalArtifactsRetained': true, 'stillRequiresManualReview': true,
+});
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -92,141 +118,252 @@ void main() {
     overrides.clear();
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
-      final found = overrides[call.method];
-      if (found != null) return found;
-      return switch (call.method) {
-        'workspacePortContract' => contract(),
+      return overrides[call.method] ?? switch (call.method) {
         'workspaceGrantStatus' => grant(),
-        'workspaceReconcile' => receipt(),
-        'workspaceInspectOrphans' => orphans(),
-        'workspaceHistoryPage' => history(),
-        'workspacePreserveEvidence' => copyReply(),
-        _ => throw PlatformException(code:'NO_SUCH_METHOD'),
+        'workspaceInspectRecovery' => inspection(),
+        'workspaceListArchive' => archive(),
+        'workspacePreserveEvidence' => evidence(
+          kind: (call.arguments as Map)['kind'] as String,
+          epoch: (call.arguments as Map)['epoch'] as int?,
+          file: (call.arguments as Map)['sourceName'] as String?,
+        ),
+        'workspaceRestoreStable' => restored(),
+        'workspacePrepareNextEpoch' => epochPrepared(),
+        'workspaceDismissPending' => dismissed(),
+        _ => throw PlatformException(code: 'NO_SUCH_METHOD'),
       };
     });
   });
 
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-  test('on-demand inspection negotiates then queries S00 without writes',
-      () async {
-    const port = StorageManagerRecoveryPort();
-    final report = await port.inspect(target);
-    expect(report.workspace.grant, StorageGrantState.available);
-    expect(report.receipt.stage, StorageMigrationStage.conflict);
-    expect(report.history.total, 257);
-    expect(report.history.items.single.generation, 257);
-    expect(report.orphans.items.single.canPreserveCopy, true);
+  test('actual S00 v1 recovery and epoch 257 inspect without mutation', () async {
+    final result = await const StorageManagerRecoveryPort().inspect(target);
+    expect(result.workspace.grant, StorageGrantState.available);
+    expect(result.inspection.receipt.stage, StorageMigrationStage.conflict);
+    expect(result.inspection.candidates.single.state, 'orphan_unlinked');
+    expect(result.archive.totalCommittedVersions, 257);
+    expect(result.archive.items.last.epoch, 2);
+    expect(result.archive.items.last.committedVersions, 1);
     expect(calls.map((e) => e.method).toList(), [
-      'workspacePortContract','workspaceGrantStatus','workspaceReconcile',
-      'workspaceInspectOrphans','workspaceHistoryPage',
+      'workspaceGrantStatus', 'workspaceInspectRecovery',
+      'workspaceListArchive',
     ]);
   });
 
-  test('incompatible recovery contract refuses all inspection', () async {
-    overrides['workspacePortContract'] = contract()..['contractVersion'] = 2;
+  test('unknown S00 version, authority escalation or CAS claim rejected',
+      () async {
+    overrides['workspaceGrantStatus'] = grant()..['protocolVersion'] = 2;
     await expectLater(const StorageManagerRecoveryPort().inspect(target),
         throwsFormatException);
-    expect(calls.map((e) => e.method), ['workspacePortContract']);
+    overrides['workspaceGrantStatus'] = grant()
+      ..['authorityActivated'] = true;
+    await expectLater(const StorageManagerRecoveryPort().inspect(target),
+        throwsFormatException);
+    overrides['workspaceGrantStatus'] = grant()
+      ..['providerCasGuaranteed'] = true;
+    await expectLater(const StorageManagerRecoveryPort().inspect(target),
+        throwsFormatException);
   });
 
-  test('forged writer permission and skipped confirmation rejected', () async {
-    overrides['workspacePortContract'] = contract()
-      ..['authorityProtocol'] = 'file_primary';
-    await expectLater(const StorageManagerRecoveryPort().inspect(target),
-        throwsFormatException);
+  test('orphan snapshot exposes only bounded candidates, not full file bytes',
+      () async {
+    final report = await const StorageManagerRecoveryPort().inspect(target);
+    final orphan = report.inspection.candidates.single;
+    expect(orphan.epoch, 2);
+    expect(orphan.canPreserve, true);
+    expect(orphan.observedSha256, c);
+    expect(report.inspection.truncated, isFalse);
+    expect(report.inspection.receipt.sourceKey, isNull);
+  });
+
+  test('consent required before even re-inspecting a candidate', () async {
+    final inspect = (await const StorageManagerRecoveryPort()
+        .inspect(target)).inspection;
     calls.clear();
-    await expectLater(const StorageManagerRecoveryPort().preserve(target,
-      kind:'orphan_stage', expectedSha256:b, expectedHeadSha256:a,
-      userConfirmed:false, segment:2,
-      filename:'data-r258-' + b + '.blob', expectedInventoryId:c,
+    await expectLater(const StorageManagerRecoveryPort().preserve(
+      target, inspect, kind: 'entity_artifact', epoch: 2,
+      sourceName: 'data-r258-' + c + '.blob',
+      expectedObservedSha256: c, userConfirmed: false,
     ), throwsFormatException);
     expect(calls, isEmpty);
   });
 
-  test('explicit preservation sends exact hash, inventory and confirmed=true',
+  test('fresh orphan recheck and exact SHA are forwarded to sole S00 writer',
       () async {
-    final copy = await const StorageManagerRecoveryPort().preserve(target,
-      kind:'orphan_stage', expectedSha256:b, expectedHeadSha256:a,
-      segment:2, filename:'data-r258-' + b + '.blob',
-      expectedInventoryId:c, userConfirmed:true,
+    final inspect = (await const StorageManagerRecoveryPort()
+        .inspect(target)).inspection;
+    calls.clear();
+    final result = await const StorageManagerRecoveryPort().preserve(
+      target, inspect, kind: 'entity_artifact', epoch: 2,
+      sourceName: 'data-r258-' + c + '.blob',
+      expectedObservedSha256: c, userConfirmed: true,
     );
-    expect(copy.sha256, b);
-    expect(copy.path, 'Preserved/preserved-' + b + '.blob');
+    expect(result.state, 'evidence_preserved');
+    expect(result.description, contains('未'));
     expect(calls.map((e) => e.method),
-        ['workspacePortContract','workspacePreserveEvidence']);
+        ['workspaceInspectRecovery', 'workspacePreserveEvidence']);
     final args = Map<String, Object?>.from(calls.last.arguments as Map);
-    expect(args['nativeId'],'legacy-stable-id');
-    expect(args['sourceRevision'],257);
-    expect(args['kind'],'orphan_stage');
-    expect(args['expectedInventoryId'],c);
-    expect(args['expectedHeadSha256'],a);
-    expect(args['confirmed'],true);
+    expect(args['kind'], 'entity_artifact');
+    expect(args['epoch'], 2);
+    expect(args['sourceName'], 'data-r258-' + c + '.blob');
+    expect(args['expectedObservedSha256'], c);
+    expect(args['confirmed'], true);
   });
 
-  test('platform copy false success cannot become user-visible completion',
-      () async {
-    overrides['workspacePreserveEvidence'] = copyReply()
+  test('stable conflict is eligible only with source filename and hash', () async {
+    final inspect = (await const StorageManagerRecoveryPort()
+        .inspect(target)).inspection;
+    final result = await const StorageManagerRecoveryPort().preserve(
+      target, inspect, kind: 'stable',
+      expectedObservedSha256: b, userConfirmed: true,
+    );
+    expect(result.state, 'evidence_preserved');
+    final args = Map<String, Object?>.from(calls.last.arguments as Map);
+    expect(args['kind'], 'stable');
+    expect(args.containsKey('sourceName'), false);
+    expect(args.containsKey('epoch'), false);
+  });
+
+  test('changed candidate or forged evidence success fails closed', () async {
+    final inspect = (await const StorageManagerRecoveryPort()
+        .inspect(target)).inspection;
+    overrides['workspaceInspectRecovery'] = inspection()
+      ..['headSha256'] = b;
+    await expectLater(const StorageManagerRecoveryPort().preserve(
+      target, inspect, kind: 'entity_artifact', epoch: 2,
+      sourceName: 'data-r258-' + c + '.blob',
+      expectedObservedSha256: c, userConfirmed: true,
+    ), throwsFormatException);
+    overrides['workspaceInspectRecovery'] = inspection();
+    overrides['workspacePreserveEvidence'] = evidence()
       ..['copySha256'] = a;
-    await expectLater(const StorageManagerRecoveryPort().preserve(target,
-      kind:'orphan_stage', expectedSha256:b, expectedHeadSha256:a,
-      userConfirmed:true,
+    await expectLater(const StorageManagerRecoveryPort().preserve(
+      target, inspect, kind: 'entity_artifact', epoch: 2,
+      sourceName: 'data-r258-' + c + '.blob',
+      expectedObservedSha256: c, userConfirmed: true,
     ), throwsFormatException);
   });
 
-  test('revoked SAF grant propagates rather than selecting a fallback',
+  test('more than 32 anomalies cannot hide as complete inventory', () async {
+    final bad = inspection()
+      ..['candidateCount'] = 33
+      ..['truncated'] = true;
+    overrides['workspaceInspectRecovery'] = bad;
+    final inspected = (await const StorageManagerRecoveryPort()
+        .inspect(target)).inspection;
+    expect(inspected.truncated, true);
+    final impossible = inspection()..['candidateCount'] = 33;
+    overrides['workspaceInspectRecovery'] = impossible;
+    await expectLater(const StorageManagerRecoveryPort().inspect(target),
+        throwsFormatException);
+  });
+
+  test('archive with 512 epochs and 131072 possible versions bounded', () {
+    final raw = archive()
+      ..['totalSegments'] = 512
+      ..['totalCommittedVersions'] = 131072
+      ..['nextCursor'] = '20:' + b;
+    final page = StorageArchivePage.fromRaw(raw);
+    expect(page.totalCommittedVersions, 131072);
+    expect(page.nextCursor, '20:' + b);
+    final invalid = archive()..['totalCommittedVersions'] = 131073;
+    expect(() => StorageArchivePage.fromRaw(invalid),
+        throwsFormatException);
+  });
+
+  test('digest-bound pagination rejects bad cursor or unordered epochs', () {
+    final raw = archive()..['nextCursor'] = '2:' + c;
+    expect(() => StorageArchivePage.fromRaw(raw),
+        throwsFormatException);
+    final duplicate = archive();
+    (duplicate['items'] as List).add(
+        Map<String, Object?>.from((duplicate['items'] as List).last as Map));
+    expect(() => StorageArchivePage.fromRaw(duplicate),
+        throwsFormatException);
+  });
+
+  test('fresh confirmation can prepare next archive anchor without deleting',
       () async {
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'workspacePortContract') return contract();
-      throw PlatformException(code:'PERMISSION_REVOKED');
+    final inspect = (await const StorageManagerRecoveryPort()
+        .inspect(target)).inspection;
+    overrides['workspaceInspectRecovery'] = inspection()
+      ..['actions'] = ['prepare_next_epoch'];
+    final action = await const StorageManagerRecoveryPort().prepareNextEpoch(
+      target, inspect, userConfirmed: true,
+    );
+    expect(action.state, 'archive_prepared');
+    final args = Map<String, Object?>.from(calls.last.arguments as Map);
+    expect(args['expectedHeadSha256'], a);
+    expect(args['confirmed'], true);
+  });
+
+  test('missing stable restore creates only; false output rejected', () async {
+    overrides['workspaceInspectRecovery'] = inspection()
+      ..['actions'] = ['restore_missing_stable']
+      ..['lastErrorCode'] = 'STABLE_MISSING'
+      ..['authorityState'] = 'conflict'
+      ..['stableObservedSha256'] = null;
+    final inspect = (await const StorageManagerRecoveryPort()
+        .inspect(target)).inspection;
+    final success = await const StorageManagerRecoveryPort()
+        .restoreMissingStable(target, inspect, userConfirmed: true);
+    expect(success.state, 'stable_restored_observation');
+    final changed = restored()..['deletedSources'] = 1;
+    overrides['workspaceRestoreStable'] = changed;
+    await expectLater(const StorageManagerRecoveryPort()
+        .restoreMissingStable(target, inspect, userConfirmed: true),
+        throwsFormatException);
+  });
+
+  test('only stage/evidence pending hints dismissible, never commit/archive',
+      () async {
+    overrides['workspaceInspectRecovery'] = inspection()
+      ..['pendingKinds'] = ['stage']
+      ..['pendingProofs'] = [{
+        'kind': 'stage', 'pendingSha256': c,
+        'canDismissWithoutFileChanges': true,
+      }];
+    final inspect = (await const StorageManagerRecoveryPort()
+        .inspect(target)).inspection;
+    final effect = await const StorageManagerRecoveryPort().dismissPending(
+      target, inspect, inspect.pendingProofs.single,
+      userConfirmed: true,
+    );
+    expect(effect.state, 'pending_hint_dismissed');
+    final protected = StoragePendingProof.fromRaw({
+      'kind': 'commit', 'pendingSha256': c,
+      'canDismissWithoutFileChanges': false,
+    });
+    calls.clear();
+    await expectLater(const StorageManagerRecoveryPort().dismissPending(
+      target, inspect, protected, userConfirmed: true,
+    ), throwsFormatException);
+    expect(calls, isEmpty);
+  });
+
+  test('revoked SAF permission propagates without fallback', () async {
+    messenger.setMockMethodCallHandler(channel, (_) async {
+      throw PlatformException(code: 'PERMISSION_REVOKED');
     });
     await expectLater(const StorageManagerRecoveryPort().inspect(target),
-        throwsA(isA<PlatformException>().having(
-          (e) => e.code, 'code', 'PERMISSION_REVOKED')));
+      throwsA(isA<PlatformException>().having(
+        (e) => e.code, 'code', 'PERMISSION_REVOKED')),
+    );
   });
 
-  test('mismatched head across observations blocks recovery', () async {
-    overrides['workspaceHistoryPage'] = history()..['headSha256'] = b;
-    await expectLater(const StorageManagerRecoveryPort().inspect(target),
-        throwsFormatException);
-  });
-
-  test('unverified orphan cannot claim it is recoverable', () {
-    final forged = orphans();
-    final items = forged['items'] as List;
-    (items.first as Map)['observedSha256'] = a;
-    expect(() => StorageOrphanPage.fromRaw(forged),
-        throwsFormatException);
-  });
-
-  test('history generation 257 is accepted, duplicates and mismatched segments fail',
+  test('malformed preview path and untrusted candidate hash block preservation',
       () {
-    expect(StorageHistoryPage.fromRaw(history()).items.single.generation, 257);
-    final duplicated = history();
-    (duplicated['items'] as List).add(
-        Map<String, Object?>.from((duplicated['items'] as List).first as Map));
-    expect(() => StorageHistoryPage.fromRaw(duplicated),
+    final candidate = {
+      'epoch': 2, 'name': '../private',
+      'state': 'orphan_unlinked', 'observedSha256': c,
+      'expectedSha256': c, 'preservationAllowed': true,
+    };
+    expect(() => StorageRecoveryCandidate.fromRaw(candidate),
         throwsFormatException);
-    final badSegment = history();
-    ((badSegment['items'] as List).first as Map)['segment'] = 1;
-    expect(() => StorageHistoryPage.fromRaw(badSegment),
+    candidate['name'] = 'data-r258-' + c + '.blob';
+    candidate['observedSha256'] = 'bad';
+    expect(() => StorageRecoveryCandidate.fromRaw(candidate),
         throwsFormatException);
-  });
-
-  test('malformed orphan name and refused page limits fail closed', () {
-    final p = orphans();
-    ((p['items'] as List).first as Map)['filename'] = '../escape.blob';
-    expect(() => StorageOrphanPage.fromRaw(p), throwsFormatException);
-    final q = history()..['totalGenerations'] = 16385;
-    expect(() => StorageHistoryPage.fromRaw(q), throwsFormatException);
-  });
-
-  test('exposing raw sensitive identity via port never returns content', () async {
-    final report = await const StorageManagerRecoveryPort().inspect(target);
-    expect(report.orphans.items.single.filename,
-        startsWith('data-r258-'));
-    expect(report.orphans.items.single.observedSha256, b);
-    // No raw file bytes, Room detail or external URL is in the typed results.
-    expect(report.receipt.sourceKey, isNull);
   });
 }
