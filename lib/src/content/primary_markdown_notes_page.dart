@@ -5,8 +5,8 @@ import 'package:flutter/services.dart';
 
 import 'documents_workspace_client.dart';
 
-/// New file-first notes only. Legacy B05 Room records remain in the existing
-/// Notes page until a separately audited migration/cutover is implemented.
+/// Fresh-created, file-authoritative Markdown notes only. The old B05 Room
+/// NOTE catalog is intentionally never queried, mixed or migrated here.
 class PrimaryMarkdownNotesPage extends StatefulWidget {
   const PrimaryMarkdownNotesPage({
     super.key,
@@ -19,8 +19,13 @@ class PrimaryMarkdownNotesPage extends StatefulWidget {
   State<PrimaryMarkdownNotesPage> createState() => _PrimaryMarkdownNotesPageState();
 }
 
-class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage> {
+class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
+    with WidgetsBindingObserver {
   final _rows = <Map<String, Object?>>[];
+  final _search = TextEditingController();
+  String _query = '';
+  int _scanned = 0;
+  bool _needsGrant = false;
   bool _busy = false;
   bool _hasMore = true;
   String? _cursor, _error;
@@ -29,7 +34,42 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load(reset: true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // The system file picker can revoke/regrant a tree asynchronously.
+    // Only refresh on explicit workspace entry/resume, not Router startup.
+    if (state == AppLifecycleState.resumed && _needsGrant && !_busy) {
+      _load(reset: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _searchNow() {
+    if (_busy) return;
+    _query = _search.text.trim();
+    _load(reset: true);
+  }
+
+  Future<void> _chooseFolder() async {
+    if (_busy) return;
+    try {
+      await widget.documents.chooseTree();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请选择用户工作区；返回后会重新读取文件笔记。')));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_errorMessage(error))));
+    }
   }
 
   static String _uuid() {
@@ -57,6 +97,8 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage> {
         'PRIMARY_CHAIN_CONFLICT' => '版本链已损坏或出现分叉，已停止写入',
         'PRIMARY_MARKER_CONFLICT' => '版本标记被修改或不完整，请保留文件',
         'CATALOG_CHANGED' => '文件夹已变化，请重新扫描',
+        'CATALOG_INVALID' => '文件清单异常，请检查目录并重新扫描',
+        'PRIMARY_SEARCH_QUERY_INVALID' => '搜索词不能为空、过长或包含控制字符',
         'INVALID_UPDATED_TIME' => '版本时间无效，请重新打开编辑器',
         'WRITE_UNCERTAIN' => '保存结果不确定；请核对文件，不要更换身份重试',
         'CONTENT_TOO_LARGE_OR_INVALID' => '内容超过限制或包含不允许的字符',
@@ -74,10 +116,20 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage> {
     });
     final prior = reset ? null : _cursor;
     try {
-      final raw = await widget.documents.listPrimaryNotes(cursor: prior, limit: 10);
+      final searching = _query.isNotEmpty;
+      final raw = searching
+          ? await widget.documents.searchPrimaryNotes(
+              query: _query, cursor: prior, limit: 10)
+          : await widget.documents.listPrimaryNotes(cursor: prior, limit: 10);
       if (!mounted) return;
-      if (raw['state'] != 'file_primary_catalog' || raw['authority'] != 'file' ||
-          raw['items'] is! List || raw['hasMore'] is! bool) {
+      if (raw['state'] != (searching
+              ? 'file_primary_search_page' : 'file_primary_catalog') ||
+          raw['authority'] != 'file' ||
+          raw['items'] is! List || raw['hasMore'] is! bool ||
+          (searching && (raw['matchMode'] != 'literal_unicode' ||
+              raw['scannedThisPage'] is! int ||
+              raw['totalCandidates'] is! int ||
+              raw['complete'] != !(raw['hasMore'] as bool)))) {
         throw const FormatException('Invalid file-primary catalog response');
       }
       final rows = (raw['items'] as List)
@@ -93,15 +145,19 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage> {
       final hasMore = raw['hasMore'] == true;
       final next = raw['nextCursor'];
       if (hasMore && (next is! String || next.isEmpty ||
-          next == prior || rows.isEmpty)) {
+          next == prior || (!searching && rows.isEmpty) ||
+          (searching && (raw['scannedThisPage'] as int) <= 0))) {
         throw const FormatException('Stale primary-note pagination');
       }
       setState(() {
-        if (reset) _rows.clear();
+        if (reset) { _rows.clear(); _scanned = 0; }
         _rows.addAll(rows);
         _hasMore = hasMore;
         _cursor = hasMore ? next as String : null;
-        _total = raw['total'] is int ? raw['total'] as int : _rows.length;
+        if (searching) _scanned += raw['scannedThisPage'] as int;
+        _total = searching ? raw['totalCandidates'] as int
+            : raw['total'] is int ? raw['total'] as int : _rows.length;
+        _needsGrant = false;
         _busy = false;
       });
     } catch (error) {
@@ -109,7 +165,11 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage> {
         _rows.clear();
         _cursor = null;
         _total = 0;
+        _scanned = 0;
         _hasMore = true;
+        _needsGrant = error is PlatformException &&
+            const {'UNCONFIGURED', 'PERMISSION_REVOKED', 'READ_ONLY'}
+                .contains(error.code);
         _error = _errorMessage(error);
         _busy = false;
       });
@@ -189,8 +249,8 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage> {
                     child: Text(errorMessage!,
                       style: TextStyle(color: Theme.of(context).colorScheme.error))),
                 const SizedBox(height: 8),
-                const Text('正文和版本记录直接写入授权目录；旧 Room 笔记不变。'
-                    '离开前请确认保存结果。'),
+                const Text('新笔记正文和版本直接保存到您授权的文件目录，'
+                    '不会导入旧版笔记。保存结果不确定时请原样重试，避免重复建立身份。'),
               ]),
             ),
           ),
