@@ -25,6 +25,10 @@ void main() {
   var baseAvailable = false;
   var badBaselineReceipt = false;
   var malformedDiff = false;
+  var safeYaml = false;
+  var conflictingYamlId = false;
+  var mergeAvailable = false;
+  var malformedMerge = false;
   Map<Object?, Object?>? contentCreate;
   Map<String, Object?> observation() => {
     'itemId': noteId, 'authority': 'legacy_authority',
@@ -58,6 +62,28 @@ void main() {
       ],
     },
     'identityAndProtectedMetadataReadOnly': true,
+    if (safeYaml) 'yamlReview': {
+      'state': 'partial',
+      'safeTitle': '编辑器标题',
+      'safeTags': ['教材', '备课'],
+      'protectedKeys': conflictingYamlId ? ['id'] : ['source_links'],
+      'unknownKeys': ['user_extra'],
+      'identityConflict': conflictingYamlId,
+      'canUseSafeFields': !conflictingYamlId,
+      'rawTextPreserved': true,
+      'protectedFieldsApplied': false,
+    },
+    if (mergeAvailable) 'manualMergePlan': {
+      'format': 'omniflow.external-manual-line-merge.v1',
+      'eligible': !malformedMerge,
+      'reason': malformedMerge ? 'LINE_INSERT_OR_DELETE' : 'EXPLICIT_SELECTION_REQUIRED',
+      'canAutoMerge': false,
+      'requiresEverySelection': true,
+      'lines': malformedMerge ? <Object?>[] : <Object?>[
+        {'index': 0, 'lineNumber': 1,
+         'baseline': '旧版本', 'room': '数据库修改', 'external': '外部修改'}
+      ],
+    },
     'externalContentHandling': 'raw_markdown_body',
     'previewExternal': external, 'previewRoom': '旧数据库正文',
     'suggestedTitle': '标题（外部副本）', 'bodyFormat': 'markdown',
@@ -75,6 +101,10 @@ void main() {
     baseAvailable = false;
     badBaselineReceipt = false;
     malformedDiff = false;
+    safeYaml = false;
+    conflictingYamlId = false;
+    mergeAvailable = false;
+    malformedMerge = false;
     contentCreate = null;
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(docs, (call) async {
@@ -106,6 +136,20 @@ void main() {
           expect(call.arguments['confirmed'], true);
           expect(call.arguments['expectedReviewToken'], 'c' * 64);
           return review();
+        case 'composeReviewedExternalManualMerge':
+          expect(call.arguments['expectedReviewToken'], 'c' * 64);
+          final choices = call.arguments['choices'] as List;
+          expect(choices, ['EXTERNAL']);
+          const body = '外部修改';
+          final sha = backupSha256(utf8.encode(body));
+          return {
+            ...review(),
+            'mergeConfirmed': call.arguments['confirmed'] == true,
+            'mergeCandidateOnly': true,
+            'mergeBody': body,
+            'mergeBodySha256': sha,
+            'mergeIdempotencyKey': 'external-merge:$noteId:${sha.substring(0, 32)}',
+          };
         default:
           throw PlatformException(code: 'UNKNOWN');
       }
