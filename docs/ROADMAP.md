@@ -2,7 +2,7 @@
 
 **产品范围变更（2026-10-28）：旧笔记、Todo及全部历史业务数据一律不迁移，新的用户业务数据从空白工作区开始。** 本文中保留的旧B10审计、D1/D2迁移包和测试记录是历史事实，不再作为新版必做任务。当前唯一范围决议见[全新数据决议](batch_b/FRESH_DATA_DECISION_20261028.md)；新工作以F0–F4推进，旧数据无需迁移或兼容。当前APK及未合入Draft代码并不会因文档改变而自动切换存储权威。
 
-**核查基线：`integration/batch-b-b10-20261028`，`7018c90c62d3969cb0026c6b5e35f27f68308afc`。** PR #112 已合入 B10；main 仍为 `ad958d2`。后续 I1a/I2a/D1a 与 I1b/I2b/D1b首子切片候选位于 `codex/b10-first-functional-slices-20261028`，本页同步记录其实际范围；未验收的目标接口不表示已经实现，也不授权直接迁移真实旧数据。
+**F0旧数据入口/迁移退出（2026-10-28，独立Draft）：** 在PR #122新文件笔记基础上，已删除旧Room内容库入口、停止Router查B05、拒绝旧content_detail、隐藏Home旧收藏正文/阻断打开，同时由原生Content/Documents桥接拒绝旧B05业务RPC及Room→文件迁移RPC。Sharesheet/Router分享/Browser Reader/RSS链接保存改向新Markdown文件笔记，Todo关联只选新文件Note；原始旧库和用户文档未物理清除。见[F0退出交接](F0_LEGACY_DATA_ENTRY_RETIREMENT_20261028.md)。**尚未合B10/main；新增Flutter/Android回归未执行。** Todo/RSS/AI等原生旧业务权威将按F2/F3逐域取代，不可以把本切片称作全App数据切换完成。\n\n**核查基线：`integration/batch-b-b10-20261028`，`7018c90c62d3969cb0026c6b5e35f27f68308afc`。** PR #112 已合入 B10；main 仍为 `ad958d2`。后续 I1a/I2a/D1a 与 I1b/I2b/D1b首子切片候选位于 `codex/b10-first-functional-slices-20261028`，本页同步记录其实际范围；未验收的目标接口不表示已经实现，也不授权直接迁移真实旧数据。
 
 本文是**当前范围、功能状态、优先级与工作包的唯一执行入口**；[ARCHITECTURE.md](ARCHITECTURE.md)描述当前架构及目标契约；[v0.17.1产品说明](product/OMNIFLOW_PRODUCT_AND_UI_DEMO_V0.17.1.md)保留产品方向和原型意图。[Batch B约束](batch_b/STORAGE_CONTRACT.md)、[文件归属](batch_b/MODULE_OWNERSHIP.md)和[迁移验收](batch_b/MIGRATION_ACCEPTANCE.md)继续约束数据与协作。较早日期的规划、handoff、测试报告只证明其对应提交；不再从旧 main 或旧 PR #92/#93 重启一轮重复开发。
 
