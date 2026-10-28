@@ -45,3 +45,17 @@
 在具有 Flutter3.35.7 / Dart3.9.2 / JDK17 / Android SDK 的环境检出本 Draft PR 的准确 head SHA，运行 Windows/Bash Host 同步、Flutter analyze 与全量test、Kotlin/JUnit/Robolectric含新增三组IO故障测试、Python/守卫、APK同签名核验。逐项登记原始命令/日志/结果/工具链、任何失败及修复后的重新验证。
 
 通过适用自动回归和 B10 集成审阅后才合入；设备与 Provider 门禁继续另列，在此之前不启动真实 D2 单NOTE权威切换。接续优先 D1c 外部Markdown冲突审阅，以及本候选链256+非破坏性归档、与 S01 primary/v1 语义收敛。
+
+## 6. 后续修复：写入回执/locator 崩溃窗口（2026-10-28）
+
+发现并修正 PR #114 初稿中的可恢复性缺口：如果 gen2+ 成组文件在 SAF 已经写入完成，而应用在“读取成功→保存新 locator”之间退出，旧私有 locator 会继续指向父版本，新副本只能手工定位。
+
+- `workspace_group_page.dart` 现在先持久写入 `pendingCommit`（仅完整 SHA，不含正文），保留 `commit` 父版本且不将 pending 当业务权威；**只有**显式调用原 `groupWriteNoteCandidate` 写入后再以实际 `groupReadNoteCandidate` 验证全套文件，才提升 active locator。
+- 重启读取 pending 时**只有读操作，没有自动写/重试**；成员/manifest 完整时才清 pending 并提升索引。不完整、损坏或权限失败时保留 parent 和 pending，用户可见“待恢复”，不丢弃失败证据。
+- 把 prefs 落盘失败和 SAF 候选读回失败分开报告：前者不允许被吞没并伪装成“候选不完整”。
+- 在已有 Flutter widget 测试文件增加回执未知后恢复完整候选、候选缺失时旧版本不晋升/不写入、伪造 pending hash 拒绝三组测试**源码**。
+- 与原来的 64 个私有 locator 上限保持一致；此索引只是发现提示，不能证明事务提交或无损迁移，不能替代根目录中的实际文件检查。
+
+**新测试情况：**对 GitHub 实际 `WorkspaceGroupHistory.kt` blob `04548977660299d972a3650b5e7f3f1bd5e2ae66` 做本地 Git hash 对照一致，并在隔离、协议同形桩中用 `kotlinc-jvm 1.9.0` 编译执行了 10 项测试，10/10 PASS。此执行只验证该历史规则文件的 Kotlin 源码与同形桩行为，**不验证生产 Protocol、Android/Room、MethodChannel、Dart Widget 或真机**。其余全量门禁仍 NOT_RUN；不把 PR #113 的旧版全量通过计为当前 PR #114 通过。
+
+**下一步门槛仍未改变：**先在具有 Flutter/Android SDK 的受控环境重新运行同 SHA 全量回归，特别是新增 Widget 三组恢复用例与 gen2/gen3 Room/Provider 注入测试；之后才评审合入 B10。D1c 外部 Markdown 字节保全及显式冲突导入仍为独立后续切片，不能用 pending locator 冒充外部编辑恢复。
