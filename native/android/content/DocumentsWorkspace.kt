@@ -1511,15 +1511,36 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val digest = sha(content)
         val name = WorkspaceFileLedger.stageName(target, digest)
         val (tree, root) = workspaceRoot(true)
-        val directory = workspaceLedgerFolder(tree, root, target, true)
+        val entity = workspaceLedgerFolder(tree, root, target, true)
             ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
+        val history = workspaceHistory(tree, entity, target)
+        if (history.latest != null &&
+            target.sourceRevision <= history.latest.entry.sourceRevision) {
+            if (target.sourceRevision == history.latest.entry.sourceRevision &&
+                target.sourceHash == history.latest.entry.sourceHash &&
+                digest == history.latest.entry.contentSha256) {
+                val original = history.segments.lastOrNull {
+                    it.heads.any { h -> h.sha256 == history.latest.sha256 }
+                } ?: throw DocumentsFailure("HEAD_CHAIN_CONFLICT")
+                if (sha(workspaceStageBytes(tree, original.directory,
+                        target, digest)) != digest)
+                    throw DocumentsFailure("STAGE_CHANGED")
+                return@synchronized WorkspaceFileLedger.receipt(
+                    target, "staged", digest, history.latest
+                ) + mapOf("state" to "staged", "stageName" to name,
+                    "unchanged" to true, "pendingRecovery" to false)
+            }
+            throw DocumentsFailure("STALE_SOURCE")
+        }
+        val directory = workspaceActiveFolder(tree, entity, history, true)
+            ?: throw DocumentsFailure("ARCHIVE_UNAVAILABLE")
         val inventory = children(tree, directory.id)
         val existing = inventory.filter {
             it.name.startsWith("data-r${target.sourceRevision}-")
         }
         if (inventory.count { WorkspaceFileLedger.isStageFile(it.name) } >=
             WorkspaceFileLedger.MAX_VERSIONS && existing.isEmpty()) {
-            throw DocumentsFailure("HISTORY_LIMIT")
+            throw DocumentsFailure("ARCHIVE_REQUIRED")
         }
         if (existing.any { it.name != name } || existing.size > 1)
             throw DocumentsFailure("STAGE_REVISION_CONFLICT")
@@ -1578,10 +1599,18 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             !Regex("[0-9a-f]{64}").matches(expectedParentSha256))
             throw DocumentsFailure("INVALID_PARENT")
         val (tree, root) = workspaceRoot(true)
-        val directory = workspaceLedgerFolder(tree, root, target, false)
+        val entity = workspaceLedgerFolder(tree, root, target, false)
             ?: throw DocumentsFailure("STAGE_MISSING")
-        val data = workspaceStageBytes(tree, directory, target, contentSha256)
-        val before = workspaceHead(tree, directory, target)
+        val history = workspaceHistory(tree, entity, target)
+        val before = history.latest
+        val directory = if (before?.entry?.sourceRevision == target.sourceRevision) {
+            history.segments.lastOrNull {
+                it.heads.any { h -> h.sha256 == before.sha256 }
+            }?.directory
+        } else workspaceActiveFolder(tree, entity, history, false)
+            ?: throw DocumentsFailure("STAGE_MISSING")
+        val data = workspaceStageBytes(tree, directory
+            ?: throw DocumentsFailure("STAGE_MISSING"), target, contentSha256)
         val stageIntent = listOf(target.module, target.idHash, target.logicalPath,
             target.sourceRevision.toString(), target.sourceHash,
             target.formatVersion, contentSha256).joinToString("|")
@@ -1671,7 +1700,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (!read(tree, marker.id, 4096)
             .contentEquals(serialized.toByteArray(Charsets.UTF_8)))
             throw DocumentsFailure("HEAD_MARKER_CONFLICT")
-        val confirmedHead = workspaceHead(tree, directory, target)
+        val confirmedHead = workspaceHead(tree, entity, target)
             ?: throw DocumentsFailure("HEAD_MISSING")
         if (confirmedHead.sha256 != WorkspaceFileLedger.headSha256(next))
             throw DocumentsFailure("HEAD_CHAIN_CONFLICT")
