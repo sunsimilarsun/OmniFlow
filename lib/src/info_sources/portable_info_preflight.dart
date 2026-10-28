@@ -333,7 +333,7 @@ bool _legacySourceClosureMatches(
     for (final source in hub.sources) source.id: source,
   };
   final remoteGroups = <String, String>{};
-  final localSources = <String>{};
+  final ownerBySource = <String, String>{};
   for (final record in legacy.records) {
     final old = record.card;
     final card = byCardId[record.projectionCardId];
@@ -347,13 +347,22 @@ bool _legacySourceClosureMatches(
         source.url != old.endpoint) {
       return false;
     }
-    if (old.isRemote) {
-      final key = '${old.kind.name}:${old.endpoint}';
-      final previous = remoteGroups.putIfAbsent(key, () => source.id);
-      if (previous != source.id) return false;
-    } else if (!localSources.add(source.id)) {
-      return false;
+    final group = old.isRemote
+        ? '${old.kind.name}:${old.endpoint}'
+        : 'local:${record.legacyIndex}';
+    final previous = remoteGroups[group];
+    if (previous != null && previous != source.id) return false;
+    if (previous == null) {
+      // First member of each V1 group determines the persistent legacy
+      // source ID. Reuse the actual V1 card ID hashing helper.
+      final expectedSource = record.projectionCardId.replaceFirst(
+          'legacy-card-', 'legacy-src-');
+      if (source.id != expectedSource) return false;
+      remoteGroups[group] = source.id;
     }
+    final owner = ownerBySource[source.id];
+    if (owner != null && owner != group) return false;
+    ownerBySource[source.id] = group;
   }
   return true;
 }
