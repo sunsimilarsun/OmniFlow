@@ -809,6 +809,29 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
     });
   }
 
+  /// Manual redundancy is created while the snapshot is STILL intact.
+  /// Older export base notes are different versions and cannot be substituted
+  /// for a later edited snapshot. The content SHA must match the exact row.
+  Future<void> _preserveHealthySnapshotReplica(Map<String, Object?> row) async {
+    final name = row['name'], hash = row['expectedSha256'];
+    if (row['state'] != 'verified_snapshot' || name is! String ||
+        !_hash(hash) || hash != row['observedSha256'] ||
+        name != 'note-${widget.itemId}-external-$hash.md') return;
+    if (!await _confirm('提前保全完整外部版本副本？',
+        '将目前仍完好的快照字节，以相同完整 SHA 另存到独立的恢复目录，回读正文并最后写校验证明。未来原快照损坏时可使用这份副本；原文件和 Room 不改写。')) return;
+    await _run(() async {
+      final result = await widget.documents.preserveVerifiedExternalSnapshotReplica(
+        widget.itemId, name, expectedSha256: hash, confirmed: true);
+      if (!_validEvidenceWrite(result, hash, hash, 'replica',
+            sourceKind: 'verified_snapshot') ||
+          result['replicaVerified'] != true) {
+        throw const FormatException('Unverified exact-SHA replica');
+      }
+      if (mounted) setState(() => _notice =
+          '同 SHA 原始快照的独立应急副本已核验。原笔记、快照和所有历史未改写。');
+    });
+  }
+
   Widget _evidencePanel() {
     final inv = _snapshotInventory;
     final damaged = _damageInspection;
@@ -831,20 +854,32 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
             title: Text(row['name'] as String,
                 maxLines: 2, overflow: TextOverflow.ellipsis),
             subtitle: Text('文件校验状态：${row['state']}'),
-            trailing: TextButton(
-              onPressed: _busy ? null :
-                row['state'] == 'verified_snapshot' &&
-                    (row['name'] as String).endsWith('.md') &&
-                    row['expectedSha256'] == row['observedSha256']
-                    ? () => _reviewExistingEvidence(row)
-                    : row['state'] == 'conflict' &&
+            trailing: Wrap(spacing: 0, crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TextButton(
+                  onPressed: _busy ? null :
+                    row['state'] == 'verified_snapshot' &&
                         (row['name'] as String).endsWith('.md') &&
-                        _hash(row['expectedSha256']) &&
-                        _hash(row['observedSha256'])
-                        ? () => _inspectDamagedEvidence(row)
-                        : null,
-              child: Text(row['state'] == 'conflict'
-                  ? '隔离处理' : '核对并审阅'),
+                        row['expectedSha256'] == row['observedSha256']
+                        ? () => _reviewExistingEvidence(row)
+                        : row['state'] == 'conflict' &&
+                            (row['name'] as String).endsWith('.md') &&
+                            _hash(row['expectedSha256']) &&
+                            _hash(row['observedSha256'])
+                            ? () => _inspectDamagedEvidence(row)
+                            : null,
+                  child: Text(row['state'] == 'conflict'
+                      ? '隔离处理' : '核对并审阅'),
+                ),
+                if (row['state'] == 'verified_snapshot' &&
+                    (row['name'] as String).endsWith('.md') &&
+                    row['expectedSha256'] == row['observedSha256'])
+                  IconButton(
+                    tooltip: '保全同SHA应急副本',
+                    onPressed: _busy ? null : () => _preserveHealthySnapshotReplica(row),
+                    icon: const Icon(Icons.save_alt_outlined),
+                  ),
+              ],
             ),
           ),
         if (inv['hasMore'] == true)
