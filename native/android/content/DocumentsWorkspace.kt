@@ -1353,7 +1353,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     }
 
     private fun workspaceEpochView(
-        tree: Uri, directory: Node, target: WorkspaceFileLedger.Target
+        tree: Uri, directory: Node, target: WorkspaceFileLedger.Target,
+        allowMissingFinalAnchorForConfirmedRetry: Boolean = false
     ): WorkspaceEpochView {
         var active = directory
         var epoch = 1
@@ -1397,6 +1398,16 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                     ?: throw DocumentsFailure("EPOCH_INCOMPLETE")
                 if (nextFolder.mime != DocumentsContract.Document.MIME_TYPE_DIR)
                     throw DocumentsFailure("EPOCH_FOLDER_CONFLICT")
+                if (allowMissingFinalAnchorForConfirmedRetry &&
+                    nextEpoch == numbers.maxOrNull() &&
+                    child(tree, nextFolder.id, WorkspaceHistoryEpoch.ANCHOR_NAME) == null &&
+                    children(tree, nextFolder.id).isEmpty()) {
+                    // Rollover crashed after creating the empty next directory.
+                    // User-confirmed archive retry may create its missing anchor;
+                    // ordinary readers STILL fail closed on this incomplete epoch.
+                    return WorkspaceEpochView(active, epoch, head,
+                        headDirectory, previousSeal)
+                }
                 val anchor = try {
                     WorkspaceHistoryEpoch.decodeAnchor(
                         workspaceReadCanonicalEpochFile(tree, nextFolder,
@@ -1691,7 +1702,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val (tree, root) = workspaceRoot(true)
         val rootDirectory = workspaceLedgerFolder(tree, root, target, false)
             ?: throw DocumentsFailure("HISTORY_MISSING")
-        val state = workspaceEpochView(tree, rootDirectory, target)
+        val state = workspaceEpochView(tree, rootDirectory, target,
+            allowMissingFinalAnchorForConfirmedRetry = true)
         val head = state.head ?: throw DocumentsFailure("HISTORY_MISSING")
         if (state.activeEpoch >= WorkspaceHistoryEpoch.MAX_EPOCHS)
             throw DocumentsFailure("EPOCH_LIMIT")
