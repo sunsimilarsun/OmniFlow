@@ -1753,6 +1753,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         expectedParentSha256: String?, userConfirmed: Boolean
     ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
         if (!userConfirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        if (prefs.contains(workspaceRecoveryKey(target)) ||
+            prefs.contains(workspaceRestoreKey(target)))
+            throw DocumentsFailure("RECOVERY_PENDING")
         try { target.validate(); WorkspaceFileLedger.stageName(target, contentSha256) }
         catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
         if (expectedParentSha256 != null &&
@@ -1935,6 +1938,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val orphanCount = summary.sumOf { it.orphanFiles }
         val pending = prefs.contains(workspacePendingKey(target)) ||
             prefs.contains(workspacePublishKey(target)) ||
+            prefs.contains(workspaceRecoveryKey(target)) ||
+            prefs.contains(workspaceRestoreKey(target)) ||
             prefs.contains("workspace_archive_pending:${target.module}:${target.idHash}")
         var issue: String? = null
         if (orphanCount > 0) issue = "ORPHAN_FILES"
