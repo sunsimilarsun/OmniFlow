@@ -98,7 +98,30 @@ class MediaPlayerActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.rgb(16,24,23); window.navigationBarColor = Color.rgb(16,24,23)
         window.decorView.systemUiVisibility = 0
-        val source = savedInstanceState ?: intent?.extras ?: Bundle()
+        // A standalone Media component may receive only a URL from an external
+        // ACTION_VIEW/ACTION_SEND. Never interpret caller-supplied internal
+        // cache/authorization/headers as trusted media capabilities.
+        val incoming = intent
+        val external = savedInstanceState == null &&
+            (incoming?.action == Intent.ACTION_VIEW || incoming?.action == Intent.ACTION_SEND)
+        val source = if (savedInstanceState != null) savedInstanceState else if (external) {
+            val raw = if (incoming?.action == Intent.ACTION_VIEW) incoming.dataString
+                else incoming?.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            val safe = raw?.let(MediaSourcePolicy::safeHttpUrl)
+            if (safe == null) {
+                Toast.makeText(this, "不支持的媒体分享链接；仅接受 HTTP/HTTPS URL",
+                    Toast.LENGTH_LONG).show()
+                setResult(RESULT_CANCELED)
+                finish()
+                return
+            }
+            Bundle().apply {
+                putString(EXTRA_URL, safe)
+                putString(EXTRA_KIND, MediaSourcePolicy.detectKind(safe) ?: "VIDEO")
+                putString(EXTRA_TITLE,
+                    runCatching { android.net.Uri.parse(safe).host }.getOrNull().orEmpty())
+            }
+        } else incoming?.extras ?: Bundle()
         resumeExistingSession = source.getBoolean(EXTRA_RESUME_SESSION, false)
         val runtimeItem = if (resumeExistingSession) MediaPlaybackRuntime.currentItem() else null
         val intentItem = MediaPlaylistStore.item(
@@ -111,7 +134,19 @@ class MediaPlayerActivity : Activity() {
             ),
         )
         val initial = runtimeItem ?: intentItem
-        if (initial == null) { setResult(RESULT_CANCELED); finish(); return }
+        if (initial == null) {
+            setResult(RESULT_CANCELED)
+            if (!resumeExistingSession && !external &&
+                source.getString(EXTRA_URL).isNullOrEmpty()) {
+                // Opening the Media module alone should lead to a useful
+                // library/input surface, not immediately close the app.
+                startActivity(Intent(this, MediaDownloadsActivity::class.java))
+            } else {
+                Toast.makeText(this, "媒体链接或播放会话已失效", Toast.LENGTH_LONG).show()
+            }
+            finish()
+            return
+        }
 
         @Suppress("DEPRECATION")
         val retained = lastNonConfigurationInstance as? Retained
