@@ -491,4 +491,29 @@ internal class WorkspaceGroupIoTest {
         assertEquals(1, S01LegacyNoteRoomSnapshot(db).capture().notes.size)
     }
 
+
+    @Test fun externalReviewFailsClosedOnCorruptExportMappingAfterSnapshotPreservation() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val repo = ContentRepository(db)
+        val id = createOwnedRoomNote(repo)
+        workspace.publishNote(id, 1L, "markdown", "版本一正文")
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val raw = "新的外部内容".toByteArray(Charsets.UTF_8)
+        val hash = WorkspaceGroupProtocol.bytesSha256(raw)
+        provider.replaceBytes(notes, "note-" + id + ".md", raw)
+        val saved = workspace.captureExternalNoteSnapshot(id, hash, true)
+        val name = saved["snapshotName"] as String
+        val original = prefs.getString("note:" + id, null)!!
+        assertTrue(original.contains("note-" + id + ".md"))
+        assertTrue(prefs.edit().putString("note:" + id,
+            original.replace("note-" + id + ".md", "other.md")).commit())
+        provider.resetCounters()
+        fail("INVALID_PROJECTION") {
+            workspace.inspectExternalNoteImport(id, name, hash, db)
+        }
+        assertEquals(0, provider.creates)
+        assertEquals(0, provider.outputOpens)
+        assertArrayEquals(raw, provider.bytes(requireNotNull(provider.childId(notes, name))))
+    }
+
 }
