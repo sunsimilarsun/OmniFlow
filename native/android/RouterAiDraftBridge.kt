@@ -1,5 +1,6 @@
 package dev.omniflow.omniflow
 
+import androidx.annotation.Keep
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -10,6 +11,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
 /** Only constructed for an explicit Flutter workspace. No Router startup IO. */
+@Keep
 internal class RouterAiDraftBridge(
     context: Context,
     messenger: BinaryMessenger,
