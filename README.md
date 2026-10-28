@@ -15,6 +15,7 @@ Android 本地优先的信息与交互助手：原生快速搜索连接指定App
 - [Batch B协作入口](docs/batch_b/README.md)：数据约束、文件owner和历史前置记录。
 - [全新数据决议](docs/batch_b/FRESH_DATA_DECISION_20261028.md)：取消一切旧业务数据迁移；新 Notes/Todo/RSS等从空白数据集直接文件优先。
 - [F0/F1新Notes首批接线](docs/F0_F1_FRESH_PRIMARY_NOTES_20261028.md)：常用备忘录→`Notes/Fresh`文件权威、明确SAF授权、每批10条按需标题/正文/标签搜索；其它旧业务入口、Router拼音搜索及完整备份恢复仍待接线/执行验证。
+- [F0旧业务入口与迁移退出](docs/F0_LEGACY_DATA_ENTRY_RETIREMENT_20261028.md)：关闭B05入口/搜索/详情/旧迁移RPC、隐藏Home旧备忘录卡，外部文本、Browser Reader、RSS保存和Todo笔记关联改用新文件笔记；全部仅在独立Draft，尚未完成全App领域切换或运行验收。
 
 ## 已有能力与主要缺口
 
