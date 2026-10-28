@@ -433,7 +433,7 @@ internal object S02OpenContentCodec {
         if (o.isNull(key)) null else long(o, key)
     private fun integer(o: JSONObject, key: String): Int {
         val n = long(o, key)
-        if (n !in Int.MIN_VALUE..Int.MAX_VALUE) reject("S02_FIELD_TYPE")
+        if (n < Int.MIN_VALUE.toLong() || n > Int.MAX_VALUE.toLong()) reject("S02_FIELD_TYPE")
         return n.toInt()
     }
     private fun bool(o: JSONObject, key: String): Boolean =
