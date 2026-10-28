@@ -36,6 +36,8 @@ void main() {
   var evidencePending = false;
   var quarantineSaved = false;
   var reconstructionSaved = false;
+  var replicaSaved = false;
+  var replicaInvalidReceipt = false;
   var currentStableReconstructible = true;
   var historyCount = 1;
   var historyDigestChanged = false;
@@ -137,6 +139,8 @@ void main() {
     evidencePending = false;
     quarantineSaved = false;
     reconstructionSaved = false;
+    replicaSaved = false;
+    replicaInvalidReceipt = false;
     currentStableReconstructible = true;
     historyCount = 1;
     historyDigestChanged = false;
@@ -216,9 +220,17 @@ void main() {
             'damagedByteLength': 0,
             'quarantineVerified': quarantineSaved,
             'reconstructedVerified': reconstructionSaved,
+            'replicaVerified': replicaSaved,
             'canReconstructFromStable':
                 quarantineSaved && currentStableReconstructible,
-            'attemptCount': quarantineSaved ? (reconstructionSaved ? 2 : 1) : 0,
+            'canReconstructFromReplica': quarantineSaved && replicaSaved,
+            'availableReconstructionSources': <String>[
+              if (quarantineSaved && currentStableReconstructible) 'stable',
+              if (quarantineSaved && replicaSaved) 'replica',
+            ],
+            'attemptCount': quarantineSaved
+                ? (reconstructionSaved ? 3 : replicaSaved ? 2 : 1)
+                : replicaSaved ? 1 : 0,
             'attempts': <Object?>[],
             'authorityActivated': false, 'originalsModified': false,
             'providerCasGuaranteed': false, 'isolatedOnly': true,
@@ -236,9 +248,24 @@ void main() {
             'providerCasGuaranteed': false, 'authorityActivated': false,
             'isolatedOnly': true,
           };
+        case 'preserveVerifiedExternalSnapshotReplica':
+          expect(call.arguments['confirmed'], true);
+          expect(call.arguments['expectedSha256'], hash);
+          replicaSaved = true;
+          return {
+            'protocolFormat': 'omniflow.external-snapshot-evidence.v1',
+            'state': 'isolated_verified', 'kind': 'replica',
+            'itemId': noteId, 'expectedSha256': hash, 'observedSha256': hash,
+            'unchanged': false, 'originalsModified': false,
+            'providerCasGuaranteed': false, 'authorityActivated': false,
+            'isolatedOnly': true, 'replicaVerified': !replicaInvalidReceipt,
+            'sourceKind': 'verified_snapshot', 'sourceReadbackVerified': true,
+          };
         case 'reconstructExternalSnapshotCopy':
           expect(call.arguments['confirmed'], true);
           expect(call.arguments['expectedObservedSha256'], 'd' * 64);
+          final selectedSource = call.arguments['sourceKind'];
+          expect(selectedSource, anyOf('stable', 'replica'));
           reconstructionSaved = true;
           return {
             'protocolFormat': 'omniflow.external-snapshot-evidence.v1',
@@ -248,6 +275,7 @@ void main() {
             'unchanged': false, 'originalsModified': false,
             'providerCasGuaranteed': false, 'authorityActivated': false,
             'isolatedOnly': true,
+            'sourceKind': selectedSource, 'sourceReadbackVerified': true,
           };
         case 'composeReviewedExternalHunkMerge':
           expect(call.arguments['expectedReviewToken'], 'c' * 64);
