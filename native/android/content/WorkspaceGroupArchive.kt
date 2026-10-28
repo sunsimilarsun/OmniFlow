@@ -101,7 +101,9 @@ internal object FreshNotesBackupArchive {
         "(?:-v[1-9][0-9]*-[0-9a-f]{12}\\.md|-primary-g[1-9][0-9]*-[0-9a-f]{16}\\.json)")
     private val shaPattern = Regex("[0-9a-f]{64}")
     private val possibleCredential = Regex(
-        "(?im)^\\s*(?:authorization|cookie|set-cookie|api[-_]?key|access[-_]?token|refresh[-_]?token|client[-_]?secret)\\s*[:=]|(?i:bearer\\s+[a-z0-9._~+/=-]{12,})"
+        "(?im)^\\s*(?:authorization|cookie|set-cookie|api[-_]?key|access[-_]?token|refresh[-_]?token|client[-_]?secret)\\s*[:=]" +
+        "|(?i:bearer\\s+[a-z0-9._~+/=-]{12,})" +
+        "|(?i:(?:[?&]|\\b)(?:access_token|refresh_token|api_key|apikey|auth_token|token|signature|x-amz-signature|sig)\\s*=\\s*[^&\\s\"']{4,})"
     )
 
     private fun digest(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
