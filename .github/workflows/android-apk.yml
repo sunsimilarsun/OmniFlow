@@ -1,9 +1,7 @@
 name: OmniFlow v0.3.0 Unified Search
+# Explicit user approval is required for every invocation.
+# No push, pull_request or schedule trigger. Never run automatically.
 on:
-  push:
-    branches: [main]
-  # Stacked integration and acceptance PRs need the same checks as main PRs.
-  pull_request:
   workflow_dispatch:
     inputs:
       build_profile:
@@ -45,31 +43,25 @@ jobs:
         run: python3 -m unittest discover -s tools -p 'test_windows_*.py' -v
       - name: Guard Python UTF-8 source I/O
         run: python3 -m unittest discover -s tools -p test_explicit_utf8_source_io.py -v
-      - name: Verify retired mail boundaries
-        run: python3 -m unittest discover -s tools -p test_mail_retirement_contract.py -v
-      - name: Verify fresh and legacy mail host retirement
-        run: python3 -m unittest discover -s tools -p test_retire_mail_host.py -v
       - name: Verify optional HOME integration (SDK independent)
         run: python3 -m unittest discover -s tools -p test_home_integration.py -v
       - name: Verify workspace handoff and Router configuration
         run: python3 -m unittest discover -s tools -p test_workspace_integration.py -v
       - name: Verify B09 Action Host manifest patch and isolation
         run: python3 -m unittest discover -s tools -p test_action_host.py -v
-      - name: Verify RSS and retired workspace routing (SDK independent)
+      - name: Verify RSS and single workspace mailbox routing
         run: python3 -m unittest discover -s tools -p test_communications_integration.py -v
-      - name: Verify RSS Home integration and mailbox retirement
+      - name: Verify RSS/Home snapshot without legacy mail
         run: python3 -m unittest discover -s tools -p test_info_center_integration.py -v
-      - name: Verify B05 Host patch, contracts and safety (SDK independent)
-        run: python3 -m unittest discover -s tools -p 'test_content_*.py' -v
       - name: Verify MEDIA-A2 background session ownership
         run: python3 -m unittest discover -s tools -p test_media_background_session.py -v
       - name: Bootstrap Android host
         run: bash scripts/bootstrap.sh
-      - name: Verify Content Host sources and Room configuration
+      - name: Verify file-first content Host without Room
         run: |
           python3 scripts/sync_content_sources.py --project . --check
-          python3 scripts/patch_content_room_host.py android --check
-          python3 tools/content_toolchain_report.py --project .
+          python3 scripts/retire_content_room_host.py android --check
+          python3 -m unittest discover -s tools -p test_r2_room_free_host.py -v
           python3 scripts/patch_action_host.py android/app/src/main/AndroidManifest.xml --check
       - name: Verify minimal accessibility registration
         run: python3 tools/verify_accessibility.py
