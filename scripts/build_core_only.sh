@@ -10,6 +10,8 @@ command -v python3 >/dev/null || {
   echo "Python 3 required for Core source/profile verification" >&2
   exit 2
 }
+# A declared capability must have exactly one stable owner in both catalogs.
+(cd "$root" && python3 -m unittest discover -s tools -p 'test_module_capability_contract.py')
 # Will refuse any selected Core source with a detected cross-feature dependency.
 python3 "$root/tools/stage_core_profile.py" --root "$root" --output "$output"
 (
