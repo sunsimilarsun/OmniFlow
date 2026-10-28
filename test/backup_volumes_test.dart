@@ -25,7 +25,7 @@ Uint8List _storedZip(Map<String, List<int>> files) {
     for (final b in bytes) {
       crc ^= b;
       for (var n = 0; n < 8; n++) {
-        crc = crc & 1 == 0
+        crc = (crc & 1) == 0
             ? crc >>> 1 : (crc >>> 1) ^ 0xedb88320;
       }
     }
