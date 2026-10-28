@@ -247,7 +247,7 @@ I1先在**当前聊天权威存储**实现持久契约，便可与D1并行；不
 
 1. **B10 集成门禁**：PR #113 已审核并合入 B10（`62f0dd1`）；D1b generation 更新独立候选须完成 Android/Flutter 全量回归后才能再合入。真实设备、覆盖升级及 SAF Provider 验收按原计划集中进行。Room4/Todo2不能由旧schema APK直接降级打开，回退使用兼容schema修复构建。
 2. **D1b generation 2+ 候选**：已有独立分支实现候选父链校验、原 Room 前后观察、成组 manifest-last 更新、崩溃候选保留与高级页面入口；**尚未执行完整 Android/Flutter 回归和真实Provider验收**，不具跨进程CAS或文件权威。下一步先验证此分支，再解决256上限、v1/primary写入路径收敛及安全的稳定Markdown更新。单NOTE ZIP隔离目录恢复仍不是空工作区或D2迁移证明。
-3. **D1c并行准备**：实现外部Markdown编辑的显式导入、身份/元数据保护、两侧冲突保留与普通用户可理解的状态；依据真实Provider能力确定写入策略。
+3. **D1c 外部 Markdown 审阅首子切片**：已在独立依赖 Draft 分支复用 S00 原始字节保全，新增 Room/文件冲突分类、审阅 token、明确确认后新NOTE副本导入；不自动合并或覆盖旧文件，不切权威。交接见 [D1c记录](B10_D1C_EXTERNAL_MARKDOWN_REVIEW_20261028.md)。下一批补可信基准全文、不同编辑器 frontmatter、完整三方差异审阅及真实Provider验收。
 4. **I1/I2集中验收**：检验真实API断网/杀进程/回执恢复、通知撤权/时间变化/旧DB升级。Home首帧不打开业务DB；首帧后只对已存在DB有界核验，未核验摘要保持遮蔽。
 5. **D2仍为独立后续工作**：D1b/c完成且有Provider/完整备份恢复证据后，再实施一条旧NOTE的逐实体权威切换、冻结旧写入和统一Notes入口。其后按M3/M4逐领域扩展。
 
