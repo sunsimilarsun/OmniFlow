@@ -29,6 +29,9 @@ Map<String, Object?> s00Receipt() => {
   'pendingRecovery': false,
   'stageCount': 1, 'headCount': 1, 'truncated': false,
   'headCurrentSourceRevision': 7, 'fileObservationMatchesHead': true,
+  'headEpoch': 2, 'globalGeneration': 257, 'epochCount': 2,
+  'archivedEpochCount': 1, 'orphanCount': 1,
+  'historyArchivedInPlace': true,
 };
 
 void main() {
@@ -87,6 +90,11 @@ void main() {
     expect(receipt.destinationHash, digestB);
     expect(receipt.headSha256, digestA);
     expect(receipt.headGeneration, 1);
+    expect(receipt.headEpoch, 2);
+    expect(receipt.globalGeneration, 257);
+    expect(receipt.archivedEpochCount, 1);
+    expect(receipt.orphanFileCount, 1);
+    expect(receipt.historyArchivedInPlace, true);
     expect(receipt.headSourceRevision, '7');
     expect(receipt.sourceRevisionChecked, false);
     expect(receipt.authorityActivated, false);

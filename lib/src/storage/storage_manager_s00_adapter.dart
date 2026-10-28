@@ -128,7 +128,7 @@ class StorageManagerS00ObservationAdapter {
         raw['headCurrentSourceRevision'], 'S09_S00_BAD_HEAD_REVISION',
         max: 9000000000000);
     final headGen = _countOrNull(
-        raw['generation'], 'S09_S00_BAD_HEAD_GENERATION', max: 16384);
+        raw['generation'], 'S09_S00_BAD_HEAD_GENERATION', max: 256);
     var stage = switch (raw['authorityState']) {
       'legacy_authority' => StorageMigrationStage.legacyAuthority,
       'staged' => StorageMigrationStage.staged,
@@ -190,6 +190,19 @@ class StorageManagerS00ObservationAdapter {
       headSha256: _strOrNull(raw['headSha256'], 'S09_S00_BAD_HEAD_SHA',
           max: 64),
       headGeneration: headGen,
+      headEpoch: _countOrNull(
+          raw['headEpoch'], 'S09_S00_BAD_HEAD_EPOCH', max: 512),
+      globalGeneration: _countOrNull(
+          raw['globalGeneration'], 'S09_S00_BAD_GLOBAL_GENERATION',
+          max: 131072),
+      epochCount: _countOrNull(
+          raw['epochCount'], 'S09_S00_BAD_EPOCH_COUNT', max: 512),
+      archivedEpochCount: _countOrNull(
+          raw['archivedEpochCount'], 'S09_S00_BAD_ARCHIVED_COUNT', max: 512),
+      orphanFileCount: _countOrNull(
+          raw['orphanCount'], 'S09_S00_BAD_ORPHAN_COUNT'),
+      historyArchivedInPlace: _maybeFlag(
+          raw['historyArchivedInPlace'], 'S09_S00_BAD_ARCHIVE_FLAG'),
       headSourceRevision: headRevision?.toString(),
       sourceRevisionChecked: sourceChecked,
       authorityActivated: activated,

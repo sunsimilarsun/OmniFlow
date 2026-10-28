@@ -202,6 +202,12 @@ class MigrationReceipt {
     this.lastErrorCode,
     this.headSha256,
     this.headGeneration,
+    this.headEpoch,
+    this.globalGeneration,
+    this.epochCount,
+    this.archivedEpochCount,
+    this.orphanFileCount,
+    this.historyArchivedInPlace,
     this.headSourceRevision,
     this.sourceRevisionChecked,
     this.authorityActivated,
@@ -236,7 +242,14 @@ class MigrationReceipt {
   final String? lastErrorCode;
   /// S00 observed marker metadata: none of these are an Authority grant.
   final String? headSha256;
+  /// Local g1..g256 marker; global generation can reach 131072.
   final int? headGeneration;
+  final int? headEpoch;
+  final int? globalGeneration;
+  final int? epochCount;
+  final int? archivedEpochCount;
+  final int? orphanFileCount;
+  final bool? historyArchivedInPlace;
   final String? headSourceRevision;
   final bool? sourceRevisionChecked;
   final bool? authorityActivated;
