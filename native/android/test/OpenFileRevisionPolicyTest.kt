@@ -415,7 +415,7 @@ class OpenFileRevisionPolicyTest {
             WorkspaceStorageContractV1.envelope(
                 mapOf("authorityActivated" to true))
         }
-        assertEquals(11, WorkspaceStorageContractV1.methods.size)
+        assertEquals(12, WorkspaceStorageContractV1.methods.size)
         assertEquals(true, WorkspaceStorageContractV1.targetKeys.containsAll(
             listOf("module", "nativeId", "sourceRevision", "sourceHash",
                 "logicalPath", "formatVersion")))
@@ -425,6 +425,16 @@ class OpenFileRevisionPolicyTest {
             WorkspaceStorageContractV1.errorDetail("WRITE_UNCERTAIN")["retryAutomatically"])
         assertEquals(true,
             WorkspaceStorageContractV1.errorDetail("WRITE_UNCERTAIN")["preserveOriginalFiles"])
+        assertEquals("stage",
+            WorkspaceFileRecoveryPolicy.dismissiblePendingKind("stage"))
+        assertEquals("evidence",
+            WorkspaceFileRecoveryPolicy.dismissiblePendingKind("evidence"))
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileRecoveryPolicy.dismissiblePendingKind("archive")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceFileRecoveryPolicy.dismissiblePendingKind("commit")
+        }
     }
 
 }
