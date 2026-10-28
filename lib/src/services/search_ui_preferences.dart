@@ -130,6 +130,21 @@ class AppearancePreference extends StatelessWidget {
               const SnackBar(content:Text('外观保存未完成；请重新进入设置核对。')));}
           }),
         const SizedBox(height:6),const Text('自动跟随系统；手动选择会保留。'),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('显示搜索来源名称'),
+          subtitle: const Text('同时应用于快速搜索与浏览器；关闭后保留来源图标和无障碍名称。'),
+          value: SearchAppearance.instance.value.showSourceLabels,
+          onChanged: (visible) async {
+            try {
+              await SearchAppearance.instance.update(
+                (p) => p.copyWith(showSourceLabels: visible));
+            } catch (_) {
+              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('来源名称设置未保存；原配置保持不变。')));
+            }
+          },
+        ),
       ])),
   );
 }

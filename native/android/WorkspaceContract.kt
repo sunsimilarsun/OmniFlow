@@ -12,6 +12,7 @@ internal enum class WorkspaceDestination(val wireValue: String) {
     INFO_HUB("info_hub"),
     TODOS("todos"),
     ACTION_HUB("action_hub"),
+    AI_HANDOFF("ai_handoff"),
     CONTENT_DETAIL("content_detail"),
     RETIRED_MAIL("mail"),
     UNSUPPORTED("unsupported");
@@ -23,6 +24,7 @@ internal enum class WorkspaceDestination(val wireValue: String) {
             "info_hub" -> INFO_HUB
             "todos" -> TODOS
             "action_hub" -> ACTION_HUB
+            "ai_handoff" -> AI_HANDOFF
             "content_detail" -> CONTENT_DETAIL
             "mail" -> RETIRED_MAIL // Notice only. Never revive authentication.
             else -> UNSUPPORTED // Do not turn arbitrary values into a route.
@@ -34,12 +36,14 @@ internal data class WorkspaceLaunch(
     val requestId: String,
     val destination: WorkspaceDestination,
     val contentItemId: String? = null,
+    val aiInput: String? = null,
 ) {
     fun toWire(): Map<String, Any> = buildMap {
         put("schemaVersion", 1)
         put("requestId", requestId)
         put("destination", destination.wireValue)
         if (contentItemId != null) put("contentItemId", contentItemId)
+        if (aiInput != null) put("aiInput", aiInput)
     }
 }
 
@@ -64,16 +68,28 @@ internal class WorkspaceLaunchMailbox(
     )
 
     @Synchronized
-    fun offer(rawDestination: String?, contentItemId: String? = null): WorkspaceLaunch {
+    fun offer(rawDestination: String?, contentItemId: String? = null,
+              aiInput: String? = null): WorkspaceLaunch {
         check(revision < Long.MAX_VALUE) { "Workspace navigation sequence exhausted" }
         revision += 1
         val dest = WorkspaceDestination.fromWire(rawDestination)
         val verified = contentItemId?.takeIf { uuid.matches(it) }
-        val destination = if (dest == WorkspaceDestination.CONTENT_DETAIL && verified == null)
-            WorkspaceDestination.UNSUPPORTED else dest
+        // Only an explicitly requested AI workspace may carry text. It is never
+        // a command, network instruction, approval, or source of ambient input.
+        val validatedText = aiInput?.takeIf {
+            it.isNotBlank() && it.length <= 16_000 && !it.contains('\u0000')
+        }
+        val destination = when {
+            dest == WorkspaceDestination.CONTENT_DETAIL && verified == null ->
+                WorkspaceDestination.UNSUPPORTED
+            aiInput != null && (dest != WorkspaceDestination.AI_HANDOFF ||
+                validatedText == null) -> WorkspaceDestination.UNSUPPORTED
+            else -> dest
+        }
         return WorkspaceLaunch(
             "$sessionId:$revision", destination,
-            if (destination == WorkspaceDestination.CONTENT_DETAIL) verified else null
+            if (destination == WorkspaceDestination.CONTENT_DETAIL) verified else null,
+            if (destination == WorkspaceDestination.AI_HANDOFF) validatedText else null
         ).also { pending = it }
     }
 

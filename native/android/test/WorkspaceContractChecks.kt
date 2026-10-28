@@ -37,6 +37,32 @@ internal object WorkspaceContractChecks {
                 .destination == WorkspaceDestination.UNSUPPORTED)
             check(WorkspaceLaunchMailbox("ignore").offer("info_hub", id).contentItemId == null)
         }
+        scenario("AI handoff carries only bounded original user text") {
+            val box = WorkspaceLaunchMailbox("ai")
+            val launch = box.offer("ai_handoff", aiInput = "解释圆锥曲线切线")
+            check(launch.destination == WorkspaceDestination.AI_HANDOFF)
+            check(launch.aiInput == "解释圆锥曲线切线")
+            check(launch.toWire().keys == setOf("schemaVersion", "requestId",
+                "destination", "aiInput"))
+            check(box.acknowledge(launch.requestId))
+            check(box.peek() == null)
+            check(WorkspaceLaunchMailbox("empty-ai").offer("ai_handoff")
+                .destination == WorkspaceDestination.AI_HANDOFF)
+        }
+        scenario("AI envelope rejects cross-route or invalid text") {
+            check(WorkspaceLaunchMailbox("wrong").offer("settings",
+                aiInput = "打开微信").destination == WorkspaceDestination.UNSUPPORTED)
+            check(WorkspaceLaunchMailbox("blank").offer("ai_handoff",
+                aiInput = "  ").destination == WorkspaceDestination.UNSUPPORTED)
+            check(WorkspaceLaunchMailbox("nul").offer("ai_handoff",
+                aiInput = "abc\u0000def").destination == WorkspaceDestination.UNSUPPORTED)
+            check(WorkspaceLaunchMailbox("oversize").offer("ai_handoff",
+                aiInput = "x".repeat(16_001)).destination == WorkspaceDestination.UNSUPPORTED)
+            val latest = WorkspaceLaunchMailbox("two-taps")
+            val old = latest.offer("ai_handoff", aiInput = "第一个")
+            val next = latest.offer("ai_handoff", aiInput = "第二个")
+            check(!latest.acknowledge(old.requestId) && latest.peek() == next)
+        }
         scenario("mail is only a removal notice") {
             check(WorkspaceDestination.fromWire("mail") == WorkspaceDestination.RETIRED_MAIL)
         }

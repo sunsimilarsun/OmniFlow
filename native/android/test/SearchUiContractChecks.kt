@@ -56,6 +56,17 @@ internal object SearchUiContractChecks {
             }
             rejects { SearchUiPreferences.parse(invalid) }
         }
+        scenario("Router and Browser source label preference is optional and typed") {
+            val hidden = SearchUiPreferences(showSourceLabels = false)
+            check(SearchUiPreferences.parse(hidden.toWire()) == hidden)
+            check(SearchUiPreferences.parse(map().apply { remove("showSourceLabels") }).showSourceLabels)
+            rejects { SearchUiPreferences.parse(map().apply { put("showSourceLabels", "false") }) }
+            check(!SourceDockPresentation.showTopName(false, 800))
+            check(!SourceDockPresentation.showTopName(true, 360))
+            check(SourceDockPresentation.showTopName(true, 440))
+            check(SourceDockPresentation.dockHeightDp(false) <
+                SourceDockPresentation.dockHeightDp(true))
+        }
         scenario("scope filtering is deny by default for unknown kinds") {
             val s = SearchScopes(apps=false,contacts=false,calendar=true)
             check(!s.allows("app") && !s.allows("shortcut") && !s.allows("contact"))

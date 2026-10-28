@@ -6,6 +6,7 @@ enum WorkspaceDestination {
   infoHub('info_hub', '/info'),
   todos('todos', '/todos'),
   actionHub('action_hub', '/actions'),
+  aiHandoff('ai_handoff', '/ai-handoff'),
   contentDetail('content_detail', '/content-detail'),
   retiredMail('mail', '/mail'),
   unsupported('unsupported', '/unsupported');
@@ -20,6 +21,7 @@ enum WorkspaceDestination {
         'info_hub' => infoHub,
         'todos' => todos,
         'action_hub' => actionHub,
+        'ai_handoff' => aiHandoff,
         'content_detail' => contentDetail,
         'mail' => retiredMail,
         _ => unsupported,
@@ -27,10 +29,13 @@ enum WorkspaceDestination {
 }
 
 class WorkspaceLaunch {
-  const WorkspaceLaunch({required this.requestId, required this.destination, this.contentItemId});
+  const WorkspaceLaunch({required this.requestId, required this.destination,
+    this.contentItemId, this.aiInput});
   final String requestId;
   final WorkspaceDestination destination;
   final String? contentItemId;
+  /// Explicit, bounded Router text. Never a send/execute instruction.
+  final String? aiInput;
 
   static WorkspaceLaunch parse(Object? raw) {
     if (raw is! Map || raw['schemaVersion'] != 1) {
@@ -52,9 +57,19 @@ class WorkspaceLaunch {
         target != WorkspaceDestination.contentDetail && contentId != null) {
       throw const FormatException('Invalid content workspace reference');
     }
+    final input = raw['aiInput'];
+    if (target == WorkspaceDestination.aiHandoff) {
+      if (input != null && (input is! String || input.trim().isEmpty ||
+          input.length > 16000 || input.contains('\u0000'))) {
+        throw const FormatException('Invalid Router AI input');
+      }
+    } else if (input != null) {
+      throw const FormatException('AI text belongs only to AI handoff');
+    }
     return WorkspaceLaunch(
       requestId: id, destination: target,
       contentItemId: target == WorkspaceDestination.contentDetail ? contentId as String : null,
+      aiInput: target == WorkspaceDestination.aiHandoff ? input as String? : null,
     );
   }
 }

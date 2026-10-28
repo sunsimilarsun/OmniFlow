@@ -13,10 +13,11 @@ class _Mailbox implements WorkspaceLaunchTransport {
   bool neverAcknowledges = false;
   void Function()? afterAck;
 
-  WorkspaceLaunch offer(WorkspaceDestination target, {String? contentItemId}) =>
+  WorkspaceLaunch offer(WorkspaceDestination target,
+      {String? contentItemId, String? aiInput}) =>
       pending = WorkspaceLaunch(
       requestId: 'fixture:${++revision}', destination: target,
-      contentItemId: contentItemId);
+      contentItemId: contentItemId, aiInput: aiInput);
 
   @override
   Future<WorkspaceLaunch?> readPending() async {
@@ -45,6 +46,7 @@ void main() {
     expect(WorkspaceDestination.fromWire('search_config'), WorkspaceDestination.searchConfig);
     expect(WorkspaceDestination.fromWire('info_hub'), WorkspaceDestination.infoHub);
     expect(WorkspaceDestination.fromWire('action_hub'), WorkspaceDestination.actionHub);
+    expect(WorkspaceDestination.fromWire('ai_handoff'), WorkspaceDestination.aiHandoff);
     expect(WorkspaceDestination.fromWire('content_detail'), WorkspaceDestination.contentDetail);
     expect(WorkspaceDestination.fromWire('todos'), WorkspaceDestination.todos);
     expect(WorkspaceDestination.fromWire('mail'), WorkspaceDestination.retiredMail);
@@ -86,6 +88,47 @@ void main() {
     }
   });
 
+  test('AI mailbox accepts only explicit bounded text on its own route', () {
+    const text = '打开微信\n请解释这句话';
+    final launch = WorkspaceLaunch.parse({
+      'schemaVersion': 1, 'requestId': 'native:7',
+      'destination': 'ai_handoff', 'aiInput': text,
+    });
+    expect(launch.destination, WorkspaceDestination.aiHandoff);
+    expect(launch.aiInput, text);
+    final empty = WorkspaceLaunch.parse({
+      'schemaVersion': 1, 'requestId': 'native:8',
+      'destination': 'ai_handoff',
+    });
+    expect(empty.aiInput, isNull);
+    for (final raw in <Map<String, Object?>>[
+      {'schemaVersion': 1, 'requestId': 'native:9', 'destination': 'settings',
+       'aiInput': text},
+      {'schemaVersion': 1, 'requestId': 'native:9', 'destination': 'ai_handoff',
+       'aiInput': '  '},
+      {'schemaVersion': 1, 'requestId': 'native:9', 'destination': 'ai_handoff',
+       'aiInput': List.filled(16001, 'x').join()},
+      {'schemaVersion': 1, 'requestId': 'native:9', 'destination': 'ai_handoff',
+       'aiInput': 'abc\u0000def'},
+    ]) {
+      expect(() => WorkspaceLaunch.parse(raw), throwsFormatException);
+    }
+  });
+
+  test('AI launch delivers original text without duplicate navigation', () async {
+    final transport = _Mailbox()..offer(
+      WorkspaceDestination.aiHandoff, aiInput: '圆锥曲线是什么？');
+    final delivered = <WorkspaceLaunch>[];
+    final pump = WorkspaceLaunchPump(
+      transport: transport, navigate: (_) async => false,
+      navigateLaunch: (value) async { delivered.add(value); return true; },
+      onFailure: () => fail('navigation failed'),
+    );
+    await pump.start(null);
+    expect(delivered.single.aiInput, '圆锥曲线是什么？');
+    expect(transport.pending, isNull);
+  });
+
   test('latest content item is delivered atomically to workspace navigator', () async {
     const id = '123e4567-e89b-12d3-a456-426614174000';
     final transport = _Mailbox()..offer(WorkspaceDestination.contentDetail, contentItemId:id);
@@ -107,6 +150,8 @@ void main() {
         WorkspaceDestination.retiredMail);
     expect(WorkspaceBridge.destinationForCallback('openActionHubFromNative'),
         WorkspaceDestination.actionHub);
+    expect(WorkspaceBridge.destinationForCallback('openAiHandoffFromNative'),
+        WorkspaceDestination.aiHandoff);
     expect(WorkspaceBridge.destinationForCallback('openContentDetailFromNative'),
         WorkspaceDestination.contentDetail);
     expect(WorkspaceBridge.destinationForCallback('openTodosFromNative'),
