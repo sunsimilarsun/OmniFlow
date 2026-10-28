@@ -1424,6 +1424,82 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         return listOf(".omniflow", "Groups", "b05", hash.take(2), hash, commit)
     }
 
+    /**
+     * Only verified complete member pairs count as ancestors. An unrelated incomplete
+     * candidate or an unexpected Provider entry blocks updates; no "latest by mtime".
+     */
+    private fun groupHistory(tree: Uri, root: Node, nativeId: String,
+            requestedCommit: String): List<WorkspaceGroupProtocol.Manifest> {
+        val entityFolder = groupFolder(tree, root, groupParts(nativeId, requestedCommit).dropLast(1),
+            false) ?: return emptyList()
+        val entries = children(tree, entityFolder.id)
+        if (entries.size > WorkspaceGroupHistory.MAX_COMMITS)
+            throw DocumentsFailure("GROUP_HISTORY_LIMIT")
+        if (entries.map { it.name.lowercase(Locale.ROOT) }.toSet().size != entries.size)
+            throw DocumentsFailure("GROUP_HISTORY_ENTRY_CONFLICT")
+        val observed = mutableListOf<WorkspaceGroupProtocol.Manifest>()
+        for (entry in entries.sortedBy { it.name }) {
+            if (!Regex("[0-9a-f]{64}").matches(entry.name) ||
+                    entry.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                throw DocumentsFailure("GROUP_HISTORY_ENTRY_CONFLICT")
+            val scan = groupScan(tree, entry, nativeId, entry.name)
+            if (scan.payload == null && entry.name != requestedCommit)
+                throw DocumentsFailure("GROUP_HISTORY_INCOMPLETE")
+            scan.payload?.let { observed += it.manifest }
+        }
+        return observed
+    }
+
+    /** Room remains the owner. No Room transaction is held while SAF I/O executes. */
+    private fun groupRoomSourceMatches(payload: WorkspaceGroupCandidate.Payload,
+            database: ContentDatabase?): Boolean {
+        val db = database ?: run {
+            if (!context.getDatabasePath(ContentDatabase.NAME).isFile) return false
+            ContentDatabase.instance(context)
+        }
+        val snapshot = try {
+            S01LegacyNoteRoomSnapshot(db).capture()
+        } catch (error: S01LegacyNoteRoomSnapshot.Rejected) {
+            throw DocumentsFailure(error.code)
+        }
+        val actual = snapshot.notes.singleOrNull { it.id == payload.note.id } ?: return false
+        return actual.deletedAt == null && actual.incoming.isEmpty() && actual.outgoing.isEmpty() &&
+            actual.sources.none { it.owner == "b10_excerpt" } &&
+            actual.revision == payload.manifest.source.rowRevision &&
+            S01LegacyNoteAudit.sourceFingerprint(actual) == payload.manifest.source.fingerprintSha256
+    }
+
+    /**
+     * Prepare a child only from the unique verified current candidate tip and a fresh
+     * bounded Room snapshot. The resulting pair remains an unactivated copy.
+     */
+    @Synchronized fun groupPrepareNoteUpdateFromNote(nativeId: String,
+            parentCommitSha256: String, database: ContentDatabase? = null): Map<String, Any?> =
+        synchronized(workspaceLedgerLock) {
+            groupOperation {
+                val id = ContentContract.uuid(nativeId)
+                val (tree, root) = workspaceRoot(false)
+                val history = groupHistory(tree, root, id, parentCommitSha256)
+                val tip = WorkspaceGroupHistory.tip(
+                    WorkspaceGroupProtocol.Entity("b05", id, WorkspaceGroupProtocol.Owner.NOTE), history)
+                if (tip == null || WorkspaceGroupProtocol.commitSha256(tip) != parentCommitSha256)
+                    throw DocumentsFailure("GROUP_PARENT_NOT_LATEST")
+                val directory = groupFolder(tree, root, groupParts(id, parentCommitSha256), false)
+                    ?: throw DocumentsFailure("GROUP_PARENT_MISSING")
+                val parent = groupScan(tree, directory, id, parentCommitSha256).payload
+                    ?: throw DocumentsFailure("GROUP_PARENT_MISSING")
+                val source = groupPrepareFromNote(id, database)
+                val next = WorkspaceGroupCandidate.prepareUpdate(parent,
+                    source["markdown"] as ByteArray, source["legacyMetadata"] as ByteArray)
+                groupPrepared(next) + mapOf(
+                    "preparedFrom" to "room_transaction_snapshot",
+                    "parentCommitSha256" to parentCommitSha256,
+                    "sourceSnapshotCount" to source["sourceSnapshotCount"],
+                    "sourceSnapshotCapturedAt" to source["sourceSnapshotCapturedAt"],
+                    "sourceSnapshotSchema" to source["sourceSnapshotSchema"])
+            }
+        }
+
     private fun groupScan(tree: Uri, directory: Node, nativeId: String, commit: String): GroupScan {
         val entries = children(tree, directory.id)
         if (entries.size > 8) throw DocumentsFailure("GROUP_ATTEMPT_LIMIT")
@@ -1513,11 +1589,22 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     }
 
     @Synchronized fun groupWriteNoteCandidate(manifestJson: String, markdown: ByteArray,
-        legacyMetadata: ByteArray, confirmed: Boolean): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        legacyMetadata: ByteArray, confirmed: Boolean,
+        database: ContentDatabase? = null): Map<String, Any?> = synchronized(workspaceLedgerLock) {
         groupOperation {
             if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
             val payload = WorkspaceGroupCandidate.validate(manifestJson, markdown, legacyMetadata)
             val (tree, root) = workspaceRoot(true)
+            val history = groupHistory(tree, root, payload.note.id, payload.commitSha256)
+            val disposition = WorkspaceGroupHistory.inspectWrite(payload.manifest, history)
+            val previousAttempt = groupFolder(tree, root, groupParts(payload.note.id, payload.commitSha256),
+                false)?.let { groupScan(tree, it, payload.note.id, payload.commitSha256) }
+            val resumingPartial = previousAttempt?.payload == null &&
+                previousAttempt?.incomplete?.isNotEmpty() == true
+            val needsSourceCheck = payload.manifest.generation > 1L &&
+                disposition == WorkspaceGroupHistory.Decision.NEW_CANDIDATE && !resumingPartial
+            val sourceMatchedBefore = if (needsSourceCheck) groupRoomSourceMatches(payload, database) else false
+            if (needsSourceCheck && !sourceMatchedBefore) throw DocumentsFailure("GROUP_SOURCE_CHANGED")
             val key = "group_pending:copy:" + payload.commitSha256
             val intent = tree.toString() + "|" + root.id + "|" + payload.commitSha256
             val old = prefs.getString(key, null)
@@ -1525,9 +1612,20 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             if (!prefs.edit().putString(key, intent).commit()) throw DocumentsFailure("STATE_NOT_SAVED")
             val directory = groupFolder(tree, root, groupParts(payload.note.id, payload.commitSha256), true)!!
             val (scan, unchanged) = groupPublishInto(tree, directory, payload)
+            // Verify the complete path again after last-manifest publication. Provider CAS
+            // is still NOT implied; a cross-process editor may race with either observation.
+            val postDisposition = WorkspaceGroupHistory.inspectWrite(payload.manifest,
+                groupHistory(tree, root, payload.note.id, payload.commitSha256))
+            if (postDisposition != WorkspaceGroupHistory.Decision.IDENTICAL_RETRY)
+                throw DocumentsFailure("GROUP_HISTORY_UNVERIFIED")
+            val sourceMatchedAfter = if (payload.manifest.generation > 1L)
+                groupRoomSourceMatches(payload, database) else false
             if (!prefs.edit().remove(key).putBoolean("group_seen:" + payload.commitSha256, true).commit())
                 throw DocumentsFailure("STATE_NOT_SAVED")
-            groupObservation(scan, "candidate_published", unchanged)
+            groupObservation(scan, "candidate_published", unchanged) + mapOf(
+                "sourceObservedSameBeforeWrite" to sourceMatchedBefore,
+                "sourceObservedSameAfterWrite" to sourceMatchedAfter,
+                "sourceObservationStable" to (sourceMatchedBefore && sourceMatchedAfter))
         }
     }
 
