@@ -422,6 +422,71 @@ internal class DocumentsWorkspaceRecoveryTest {
         assertEquals(0, provider.outputOpens)
     }
 
+
+    @Test fun externalMarkdownWorkingFileRoundtripOnlyImportsAfterConfirmedReview() {
+        val id = "550e8400-e29b-41d4-a716-446655440205"
+        val original = workspace.createPrimaryNote(id, 100L, "可外部编辑", "原正文", listOf("中文"))
+        val opened = workspace.openExternalPrimaryNote(id)
+        assertEquals("external_in_sync", opened["state"])
+        assertTrue((opened["contentUri"] as String).startsWith("content://"))
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val fresh = requireNotNull(provider.childId(notes, "Fresh"))
+        val stable = "note-$id-external.md"
+        val before = String(provider.bytes(requireNotNull(provider.childId(fresh, stable))))
+        assertTrue(before.endsWith("原正文"))
+        // External editor touches only the stable working copy, not immutable history.
+        provider.replaceBytes(fresh, stable,
+            before.removeSuffix("原正文").plus("外部编辑后的中文正文").toByteArray())
+        val review = workspace.inspectExternalPrimaryNote(id)
+        assertEquals("external_body_changed", review["state"])
+        assertEquals("原正文", workspace.readPrimaryNote(id)["body"])
+        assertEquals("外部编辑后的中文正文", review["externalBody"])
+        provider.resetCounters()
+        fail("CONFIRMATION_REQUIRED") {
+            workspace.importExternalPrimaryNote(id, 1L, original["commitSha256"] as String,
+                review["externalSha256"] as String, 101L, false)
+        }
+        assertEquals(0, provider.creates)
+        val imported = workspace.importExternalPrimaryNote(id,
+            review["revision"] as Long, review["commitSha256"] as String,
+            review["externalSha256"] as String, 101L, true)
+        assertEquals(true, imported["externalImported"])
+        assertEquals("外部编辑后的中文正文", workspace.readPrimaryNote(id)["body"])
+        assertEquals("external_in_sync", workspace.inspectExternalPrimaryNote(id)["state"])
+        val exported = workspace.exportFreshNotesBackup(true)
+        assertEquals(true, exported["readBackVerified"])
+    }
+
+    @Test fun foreignExternalMetadataAndRacingHashFailClosedWithoutTruncation() {
+        val id = "550e8400-e29b-41d4-a716-446655440206"
+        workspace.createPrimaryNote(id, 100L, "标题", "初始正文", emptyList())
+        workspace.openExternalPrimaryNote(id)
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val fresh = requireNotNull(provider.childId(notes, "Fresh"))
+        val stable = "note-$id-external.md"
+        val original = String(provider.bytes(requireNotNull(provider.childId(fresh, stable))))
+        provider.replaceBytes(fresh, stable,
+            original.replace("title: \"标题\"", "title: \"恶意修改\"").toByteArray())
+        provider.resetCounters()
+        fail("PRIMARY_EXTERNAL_METADATA_CONFLICT") { workspace.inspectExternalPrimaryNote(id) }
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+        provider.replaceBytes(fresh, stable,
+            original.removeSuffix("初始正文").plus("外部修改").toByteArray())
+        val reviewed = workspace.inspectExternalPrimaryNote(id)
+        provider.replaceBytes(fresh, stable,
+            original.removeSuffix("初始正文").plus("再次外部修改").toByteArray())
+        provider.resetCounters()
+        fail("PRIMARY_EXTERNAL_CHANGED") {
+            workspace.importExternalPrimaryNote(id,
+                reviewed["revision"] as Long, reviewed["commitSha256"] as String,
+                reviewed["externalSha256"] as String, 101L, true)
+        }
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+        assertEquals("初始正文", workspace.readPrimaryNote(id)["body"])
+    }
+
     class FixtureProvider(private val storage: File) : DocumentsProvider() {
         private data class Record(val id: String, val parent: String?, val name: String,
                                   val mime: String, val file: File?)
