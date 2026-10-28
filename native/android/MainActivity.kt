@@ -348,7 +348,7 @@ class MainActivity : FlutterActivity() {
                     } catch (error: IllegalArgumentException) {
                         result.error("INVALID_MODULE", error.message ?: "模块状态无效", null)
                     } catch (_: Exception) {
-                        result.error("MODULE_STATE_NOT_SAVED", "模块设置未保存；原状态保留", null)
+                        result.error("MODULE_STATE_UNCERTAIN", "模块设置未确认保存，请重新读取状态", null)
                     }
                     "getRouterAutoKeyboard" -> result.success(
                         getSharedPreferences("omniflow_router_ui", MODE_PRIVATE)
