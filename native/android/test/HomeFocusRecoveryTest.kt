@@ -111,9 +111,10 @@ internal class HomeFocusRecoveryTest {
         assertTrue(memoJournal().pending)
         assertTrue(visible().focus!!.memos.isEmpty())
         fault.allowedCommits = null
-        assertTrue(HomeFocusNativePublisher.reconcileExisting(fault).memos)
-        assertFalse(memoJournal().pending)
-        assertTrue(raw().focus!!.memos.isEmpty())
+        // F0: abandoned Room memos are never re-read or acknowledged as new
+        // Home data, even when old private summary bytes remain on disk.
+        assertFalse(HomeFocusNativePublisher.reconcileExisting(fault).memos)
+        assertTrue(memoJournal().pending)
         assertTrue(visible().focus!!.memos.isEmpty())
     }
 
@@ -125,19 +126,18 @@ internal class HomeFocusRecoveryTest {
         assertTrue(memoJournal().pending)
         HomeSnapshotStore.suspendVisibility()
         fault.allowedCommits = null
-        HomeFocusNativePublisher.reconcileExisting(fault)
-        assertFalse(memoJournal().pending)
+        assertFalse(HomeFocusNativePublisher.reconcileExisting(fault).memos)
+        assertTrue(memoJournal().pending)
         command("setNoteArchived", mapOf("itemId" to id, "expectedRevision" to revision(id), "archived" to false))
-        assertEquals(id, visible().focus!!.memos.single().itemId)
+        // The B05 repository is retained only as legacy source code; it must
+        // not recapture that favorite into Home after F0.
+        assertTrue(visible().focus!!.memos.isEmpty())
         fault.allowedCommits = 1
         command("setFlags", mapOf("itemId" to id, "expectedRevision" to revision(id), "favorite" to false))
-        assertTrue(raw().focus!!.memos.isEmpty())
-        assertTrue(memoJournal().pending)
         val generation = memoJournal().stamp
         fault.allowedCommits = null
-        repeat(2) { assertTrue(HomeFocusNativePublisher.reconcileExisting(fault).memos) }
+        repeat(2) { assertFalse(HomeFocusNativePublisher.reconcileExisting(fault).memos) }
         assertEquals(generation, memoJournal().stamp)
-        assertFalse(memoJournal().pending)
         assertTrue(visible().focus!!.memos.isEmpty())
     }
 
@@ -226,38 +226,26 @@ internal class HomeFocusRecoveryTest {
         assertEquals(0, database.contentDao().acknowledgeHomeGeneration(capture.source.storeId, capture.source.generation))
         assertTrue(memoJournal().pending)
         fault.allowedCommits = null
-        HomeFocusNativePublisher.reconcileExisting(fault)
-        assertEquals("新标题", visible().focus!!.memos.single().title)
-        assertFalse(memoJournal().pending)
+        assertFalse(HomeFocusNativePublisher.reconcileExisting(fault).memos)
+        assertTrue(visible().focus!!.memos.isEmpty())
+        assertTrue(memoJournal().pending)
     }
 
-    @Test fun reopenedStoreWithSameGenerationRequiresFreshCaptureAndCannotUseOldInstanceToken() {
+    @Test fun restoredLegacyMemoSnapshotIsNotRehydratedOnFreshHomeResume() {
         val id = memo("来源A")
         val oldData = raw()
-        val old = HomeFocusNativePublisher.captureMemos(database)
-        val generation = memoJournal().stamp
+        assertEquals(id, oldData.focus!!.memos.single().itemId)
         HomeSnapshotStore.suspendVisibility()
         resetContentSingleton()
-        // A restored DB can retain the same private UUID/generation. Neither
-        // those counters nor the old in-memory Data may authorize its old title.
-        SQLiteDatabase.openDatabase(app.getDatabasePath(ContentDatabase.NAME).path, null,
-            SQLiteDatabase.OPEN_READWRITE).use { restored ->
-            restored.execSQL("UPDATE content_item SET title=? WHERE item_id=?", arrayOf("替换后的标题", id))
-        }
-        reopenContent()
-        assertEquals(generation, memoJournal().stamp)
         assertTrue(visible().focus!!.memos.isEmpty())
-        assertFalse(HomeFocusNativePublisher.publishMemoCapture(fault, database, old))
-        val second = ContentDatabase.open(fault, "home_other_store.db")
-        try {
-            val secondCapture = HomeFocusNativePublisher.captureMemos(second)
-            assertNotEquals(generation.storeId, secondCapture.source.storeId)
-            assertFalse(HomeFocusNativePublisher.publishMemoCapture(fault, second, old))
-        } finally { second.close() }
-        assertTrue(HomeFocusNativePublisher.reconcileExisting(fault).memos)
-        assertEquals(generation, raw().memoSource)
-        assertEquals("替换后的标题", visible().focus!!.memos.single().title)
-        assertTrue(HomeSnapshotStore.forDisplay(oldData).focus!!.memos.isEmpty())
+        assertFalse(HomeFocusNativePublisher.reconcileExisting(fault).memos)
+        assertTrue(visible().focus!!.memos.isEmpty())
+        // Still no implicit B05 reopen when a stale snapshot is presented
+        // after process recreation.
+        repeat(2) {
+            assertFalse(HomeFocusNativePublisher.reconcileExisting(fault).memos)
+            assertTrue(visible().focus!!.memos.isEmpty())
+        }
     }
 
     @Test fun recoveryDoesNotCreateAbsentSourceDatabasesOrShowUnverifiedPersistedTitles() {
@@ -301,7 +289,8 @@ internal class HomeFocusRecoveryTest {
         val bundle = S01LegacyNoteContinuityCodec.encode(notes.notes.single())
         assertFalse(bundle.supplement.contains("home_projection_journal"))
         assertEquals(4, S02LegacyRoomSnapshot(database).capture().evidence.sourceSchemaVersion)
-        assertTrue(HomeFocusNativePublisher.reconcileExisting(fault).memos)
+        assertFalse(HomeFocusNativePublisher.reconcileExisting(fault).memos)
+        assertTrue(visible().focus!!.memos.isEmpty())
     }
 
     @Test fun todoV1UpgradeRetainsIdsAllBusinessFieldsAndScheduleWhilePortableDataOmitsJournal() {
