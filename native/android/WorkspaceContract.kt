@@ -6,6 +6,14 @@ import java.util.UUID
  * Only UI destinations, not a plugin loader or a side-effect command bus.
  * Pure Kotlin: no Activity, Flutter, WebView, database or network initialization.
  */
+/**
+ * Stable Core-owned Intent extras. Optional Todo reuses these exact legacy
+ * wire values; Core never depends on its scheduler implementation.
+ */
+internal object WorkspaceIntentContracts {
+    const val TODO_ITEM = "dev.omniflow.todos.ITEM_ID"
+}
+
 internal enum class WorkspaceDestination(val wireValue: String) {
     SETTINGS("settings"),
     SEARCH_CONFIG("search_config"),
