@@ -283,10 +283,11 @@ class MainActivity : FlutterActivity() {
                             result.error("NO_MEDIA_SESSION", "原播放会话已经结束", null)
                         } else {
                             try {
-                                startActivity(Intent(this, MediaPlayerActivity::class.java).apply {
-                                    putExtra(MediaPlayerActivity.EXTRA_RESUME_SESSION, true)
-                                    addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                                })
+                                if (!FeatureEntryPoints.isAvailable(this, FeatureEntryPoints.MEDIA)) {
+                                    result.error("MODULE_NOT_INSTALLED", "媒体模块尚未安装", null)
+                                    return@setMethodCallHandler
+                                }
+                                startActivity(FeatureEntryPoints.mediaResume(this))
                                 result.success(null)
                             } catch (_: Exception) {
                                 result.error("MEDIA_RESUME_FAILED", "无法恢复播放界面", null)
@@ -349,9 +350,11 @@ class MainActivity : FlutterActivity() {
                     }
                     "openHomePreview" -> try {
                         // Explicit preview only; never request HOME role here.
-                        startActivity(Intent(this, OmniHomeActivity::class.java).apply {
-                            putExtra(OmniHomeActivity.EXTRA_PREVIEW, true)
-                        })
+                        if (!FeatureEntryPoints.isAvailable(this, FeatureEntryPoints.HOME)) {
+                            result.error("MODULE_NOT_INSTALLED", "桌面模块尚未安装", null)
+                            return@setMethodCallHandler
+                        }
+                        startActivity(FeatureEntryPoints.homePreview(this))
                         result.success(null)
                     } catch (error: Exception) {
                         result.error("HOME_PREVIEW_FAILED",
@@ -365,12 +368,11 @@ class MainActivity : FlutterActivity() {
                         if (normalized == null || !normalized.startsWith("https://")) {
                             result.error("INVALID_URL", "阅读模式仅支持 HTTPS 文章", null)
                         } else {
-                            startActivity(Intent(this, BrowserActivity::class.java).apply {
-                                putExtra(BrowserActivity.EXTRA_URL, normalized)
-                                putExtra(BrowserActivity.EXTRA_OPEN_READER, true)
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
-                                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-                            })
+                            if (!FeatureEntryPoints.isAvailable(this, FeatureEntryPoints.BROWSER)) {
+                                result.error("MODULE_NOT_INSTALLED", "浏览器模块尚未安装", null)
+                                return@setMethodCallHandler
+                            }
+                            startActivity(FeatureEntryPoints.browser(this, normalized, reader = true))
                             result.success(null)
                         }
                     } catch (_: Exception) {
@@ -381,11 +383,11 @@ class MainActivity : FlutterActivity() {
                     } else try {
                         // Explicit tap in Settings. This does not create WebView
                         // in Flutter or Router; BrowserActivity owns the workspace.
-                        startActivity(Intent(this, BrowserActivity::class.java).apply {
-                            action = Intent.ACTION_VIEW
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
-                                Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-                        })
+                        if (!FeatureEntryPoints.isAvailable(this, FeatureEntryPoints.BROWSER)) {
+                            result.error("MODULE_NOT_INSTALLED", "浏览器模块尚未安装", null)
+                            return@setMethodCallHandler
+                        }
+                        startActivity(FeatureEntryPoints.browser(this))
                         result.success(null)
                     } catch (error: Exception) {
                         result.error("BROWSER_LAUNCH_FAILED",
