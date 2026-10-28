@@ -25,8 +25,9 @@ import java.util.concurrent.Executors
  */
 internal class ActionBridge(
     private val activity: MainActivity,
-    messenger: BinaryMessenger
-) {
+    messenger: BinaryMessenger,
+    private val autoRegister: Boolean = true
+) : WorkspaceFeatureBridge {
     private val channel = MethodChannel(messenger, "dev.omniflow/actions.v1")
     private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor { task ->
@@ -46,12 +47,14 @@ internal class ActionBridge(
         : IllegalArgumentException(reason)
 
     init {
-        channel.setMethodCallHandler(::handle)
+        if (autoRegister) channel.setMethodCallHandler(::handle)
     }
 
-    fun close() {
+    override fun dispatch(call: MethodCall, result: MethodChannel.Result) = handle(call, result)
+
+    override fun close() {
         closed = true
-        channel.setMethodCallHandler(null)
+        if (autoRegister) channel.setMethodCallHandler(null)
         executor.shutdown()
     }
 
