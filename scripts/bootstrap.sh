@@ -116,6 +116,9 @@ cp "$root/native/android/test/ModuleCatalogChecks.kt" "$test_dir/ModuleCatalogCh
 cp "$root/native/android/test/ModuleCatalogTest.kt" "$test_dir/ModuleCatalogTest.kt"
 cp "$root/native/android/test/ModulePreferencesTest.kt" "$test_dir/ModulePreferencesTest.kt"
 cp "$root/native/android/test/ModuleBuildProfileTest.kt" "$test_dir/ModuleBuildProfileTest.kt"
+for port_test in CoreTextPolicyChecks.kt CoreTextPolicyTest.kt OptionalFeaturePortsTest.kt; do
+  cp "$root/native/android/test/$port_test" "$test_dir/$port_test"
+done
 cp "$root/native/android/test/WorkspaceFeatureContractsTest.kt" "$test_dir/WorkspaceFeatureContractsTest.kt"
 cp "$root/native/android/test/FeatureEntryPointsTest.kt" "$test_dir/FeatureEntryPointsTest.kt"
 for core_test in ExternalMediaRouteChecks.kt ExternalMediaRoutePolicyTest.kt; do
