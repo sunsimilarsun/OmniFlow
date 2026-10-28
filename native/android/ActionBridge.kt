@@ -1,5 +1,6 @@
 package dev.omniflow.omniflow
 
+import androidx.annotation.Keep
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -23,6 +24,7 @@ import java.util.concurrent.Executors
  * Validation and route-store I/O occur on a dedicated worker; startActivity
  * and clipboard writes run on main. A handoff is never reported as completion.
  */
+@Keep
 internal class ActionBridge(
     private val activity: MainActivity,
     messenger: BinaryMessenger,
