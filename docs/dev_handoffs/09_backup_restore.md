@@ -125,3 +125,64 @@ B1 的 formatVersion 与 domain schemaVersion 均只支持 1，其他版本拒�
 本节不代表 S03 备份/恢复整体完成，不代表恢复成功或 G5 PASS。
 
 **S03 B1 代码审查入口**：Draft PR #103：https://github.com/sunsimilarsun/OmniFlow/pull/103 （base=main，base SHA=ad958d2057d249be4ba738ac8f72ac4609b65bfb，head 分支=feature/batch-b-s03-backup-preflight-20261027）。最终 HEAD SHA 请以 PR 当前值和本轮交付报告为准；该 PR 尚未合并，不能称为可用备份恢复。
+
+
+---
+
+## 7. Batch B · S03 B1 接续补全与接口冻结请求（2026-10-28）
+
+**本节覆盖第 6 节旧 B1 源码数量与风险清单，仍为 SOURCE_ONLY，未通过 Dart/Flutter 编译或真实恢复验收。**
+本轮接续原分支 feature/batch-b-s03-backup-preflight-20261027 和原 Draft PR #103（https://github.com/sunsimilarsun/OmniFlow/pull/103），未新建备份引擎/数据库，也未直接修改 main、S00、B05、Router、S09 UI 或公共构建脚本。起始 PR HEAD ed0f7f9b82aa172bcebee2b2a06350653e183255；起始 main ad958d2057d249be4ba738ac8f72ac4609b65bfb，根 AGENTS.md 已重读。S00 Draft #92 当前检查时 HEAD 1a673d93d9ead43de9cbfed732804cebe72c2a65，S01 Draft #93 HEAD 0d8d7fc63d6d889cbc9ac3648bc22668f6d0f6ae，Batch B 前置合同 PR #95 仍是 PRE-FREEZE。也核对了 S02 #97、S04 #104、S06 #105、S07 #101、S09 #99 等独立开发范围，未把它们的候选数据视为可信全量备份。
+
+### 7.1 B1 新增或强化的真实代码
+
+| 文件 | 具体业务/安全能力 |
+| --- | --- |
+| lib/src/storage/backup_identity_ledger.dart（新增） | canonical identity-ledger v1；按原模块/nativeId/sourceRevision 绑定逐条 payload 的原字节长度和完整 SHA-256；保留来源 owner+sourceKey、sourceRevision、originalUrl、capturedAt、关系 type/终点、附件路径以及生命周期；拒绝重复 ID、重复 source identity、重复附件、孤立负载、关系集合不一致、路径错位、损坏与未知 schema。具体业务正文/标签/时区等保持在**原模块字节负载**，S03 不重写领域数据 |
+| lib/src/storage/backup_zip_preflight.dart（修改） | 对 archive 中 identity-ledger 实际读取、SHA 校验和交叉核对；旧 B1 ZIP 如无逐条 ledger 可进行只读解析但必须降级 partial，永不据此报告可恢复；损坏档案返回安全错误码且不泄露 parser.source 或不可信 manifest |
+| lib/src/storage/backup_restore_review.dart（新增） | 完全只读的新建候选 / skipIdentical / 冲突 / tombstoneHold / 未读取真实库分类；比较 ID、原业务 revision、精确 payload hash、来源/关系/附件 graph hash，不以仅有同名或时间戳决定覆盖；构造 S00 grant/provider/冻结旧写入和 domain owner 外部快照回执门禁；可选模块覆盖审计中未真实执行的 staged、verified、activated、skipped、conflicted 等计数一律 null/UNKNOWN |
+| lib/src/storage/backup_storage_contract.dart（新增） | B2 待接的单事务快照请求、不可覆盖的 stageImmutable 请求和独立 canonical migration receipt v1 DTO；包含 workspace、operationId、sourceRevision/watermark/hash、实际回读字节数/hash、Authority stage、旧写入冻结与动作禁止等字段；unknown/false-authority 声明拒绝。无文件写入或 provider 接线 |
+| lib/src/storage/backup_manifest.dart（修改） | outward encode 重新验证、严格 UTC 时间与日历有效性、非法 UTF-16 surrogate 拒绝；S03 package v1 不静默升级未知 schema |
+| lib/src/storage/backup_export_policy.dart（修改） | 8 MiB 单候选上限；JSON 解析后结构化敏感字段扫描与规范化一致性检查，重复 JSON key、混合转义/不同解析器歧义均拒绝（即使 payload hash 一致）；用户明文确认仍必需 |
+| test/backup_zip_preflight_test.dart（修改） | 增加 manifest 与 identity ledger roundtrip、缺 ledger 兼容降级、伪造身份 SHA、拒绝 JSON 重复 key / UTF-16 / 错日期、拒绝加密 ZIP / symlink / local-header 篡改、异常隐私字段绝不回显等 |
+| test/backup_identity_ledger_test.dart（新增） | 来源元组、身份、Unicode、归档、关系、附件完整 roundtrip 与损坏/重复/未知版本反例 |
+| test/backup_restore_review_test.dart（新增） | 本机相同项幂等跳过、原 revision 或来源关系变化冲突、权限撤销、read-only、容量不足、快照过期、墓碑不复活和 UNKNOWN 计数 |
+| test/backup_storage_contract_test.dart（新增） | Stage 参数含幂等 ID、路径隔离、manifest source receipt、导出 tombstone 覆盖、canonical 回执、回读 hash 与 false file_primary 防护 |
+
+旧 S03 文件 backup_digest.dart 保留且复用，没有引入另一套 SHA-256/ZIP 解析实现。此轮共 7 个 S03 Dart 功能文件及 4 个 Dart 测试文件，共 **66 项测试源码**（31+11+14+10）；不声称 66 项已运行。
+
+### 7.2 格式、无损与旧格式兼容
+
+- ZIP archive v1 保留原 manifest.json、payload/<module>/... 与 module-level ID、revision/watermark、source count/omitted/relation count 语义；严格拒绝未知 package/schema 版本。identity-ledger v1 是可选的向前补充：旧 B1 archive 缺 ledger 时仅能进行兼容只读的 partial 诊断；新 archive 有非空业务实体时必须带相应 ledger 才能获得逐条身份校验证据。
+- 对原业务数据字节**不进行通用结构重写**：Domain owner 的 NOTE Markdown、Todo JSON/ICS、Browser userscripts 等经领域 codec 编码成 payload，S03 校验长度/SHA 和身份账本；不把可重建缓存、系统批准、原 Widget ID 当用户数据。来源 owner+sourceKey 不规范化、不使用 SAF documentId 替代。若领域正文自身 schema 不完整，完整性校验不能弥补丢失业务字段。
+- identity-ledger 将 source graph 与 payload 单独比较；同 bodyHash 但来源/入出关系修订不同，不得判为幂等同一记录。跨模块关系端点未闭包、附件缺失、隐私字段或未知版本只能拒绝/partial。墓碑保持 tombstoneHold，不能从导入包自动复活已删除项。
+- Canonical JSON 仅为 archive metadata/严格便携 JSON 入口的安全约束；包含非 canonical JSON、UTF-8 错误或非法 surrogate 的旧文件仍保留，显示不可安全导入，**不能格式化后默默覆写原文**。当前 ZIP64、额外 ZIP 字段、任意二进制、加密 ZIP 与超过容量上限的内容保持 fail-closed；B2 应根据实库规模和合法 JSON 格式评估扩展策略。
+
+### 7.3 B2 对 S00 和业务 owner 的 API 需求（**参数契约，不代表现有 S00 已提供这些函数**）
+
+| 提供方 / 所需操作 | S03 需要的输入参数 | 成功回执 / 必须区分的失败 |
+| --- | --- | --- |
+| S00 grantStatus / StorageStatusPort | workspaceId、当前持久 SAF grant、Provider capability、目标文件是否可读写、剩余空间 | available/read_only/permission_lost/unconfigured、snapshotStale、providerUnsupported、workspaceChanged；未经用户授权不得恢复 grant |
+| Domain S01–S08 一致性 source snapshot | BackupModuleSnapshotRequest: operationId、moduleId、workspaceId、expectedSourceRevision、expectedSourceWatermark、includeTombstones=true | 在一个一致性读事务内返回完整稳定 ID、来源元组、全部关系/附件、schemaVersion、sourceCount、eligible/omitted/count、sourceRevision/watermark、实际字节与 receiptSha256、transactionStable；无法证明完整必须 partial/not_ready |
+| S00 stageImmutable 与 readVerified | BackupImmutableStageRequest: operationId、workspaceId、Backups/ 下的逻辑路径、expectedSha256、expectedByteLength、expectedWorkspaceHeadSha256、sourceSnapshotReceiptSha256；字节流由未来 writer 协议决定 | 只追加、不可覆盖、真实 read-back 长度与 SHA、grant/provider 错误、低容量和断点重试；成功 Stage != file_primary |
+| S00 commitHead / reconcileOrReportConflict | source revision/hash、workspace/head 预期版本、外部编辑冲突双方、当前授权、旧写入冻结确认、稳定 operationId | verified/activation_pending/file_primary/conflict/permission_lost/partial；旧写入、外部编辑或头版本漂移必须保留原始文件与旧库 |
+| Domain restore/FTS/Home/S09 | 已核验 ZIP/identity ledger、目标域现有稳定 ID/修订/hash、来源闭包、业务类型与 schema、禁用脚本/旧批准标志 | create/skip-identical/conflict/hold-tombstone、真实恢复数、索引重建结果；S09 仅显示可信 receipt，不把 decode 成功显示为恢复成功 |
+
+S03 独立回执 DTO 为 omniflow.s03-storage-receipt v1，字段包括：formatId、formatVersion、operationId、workspaceId、moduleId、stage、sourceRevision、sourceWatermark、sourceSnapshotHash、archiveHash、destinationLogicalPath、verifiedBytes、verifiedContentHash、sourceWritersFrozen、readbackVerified、actionsSuppressed、lastErrorCode。数据只是在 S03 内可编码/解码的结构，**必须由可信 S00 真实回执和相关 owner 签出后**才能进入 UI 或恢复权威判断；仅依赖 package 内 hash/布尔标志不能认证来源。
+
+典型错误码：S03_PERMISSION_REVOKED、S03_PERMISSION_READ_ONLY、S03_WORKSPACE_CHANGED、S03_PROVIDER_UNSUPPORTED、S03_SPACE_UNKNOWN、S03_INSUFFICIENT_SPACE、S03_SOURCE_CHANGED、S03_SNAPSHOT_RECEIPT_MISMATCH、S03_OLD_WRITER_ACTIVE、S03_RECORD_CONFLICT、S03_RELATION_NOT_CLOSED、S03_IDENTITY_LEDGER_MISSING、S03_RESTORE_INTERRUPTED、S03_WRITER_NOT_READY。当前只读 review 始终 canRestore=false，完整来源包也不视为 B2 已 ready。
+
+### 7.4 实际验证、权限和数据保留
+
+- GitHub 源码逐文件回读、导入依赖与保护文件范围检查完成；针对 11 个 S03 Dart 文件（7 功能 + 4 测试）执行了轻量词法括号/字符串边界静态核对。首次发现 manifest 文本补丁重复尾部，已从修改前提交恢复并重新施加合法日期/Unicode 校验，第二次 11/11 结构核对通过。**该核对不是 Dart parser/analyzer，也不是源码已经可编译的保证。**
+- G0=SOURCE_ONLY；G1=SOURCE_ONLY（codec/sidecar/review/receipt/test 源码齐备）；G2=BLOCKED（真实 SAF stage/readback）；G3=BLOCKED（authority 切换、停旧写入、重建索引）；G4=NOT IMPLEMENTED（无真实 UI 接线）；G5=NOT RUN。
+- Flutter/Dart format、analyze、全部 66 项单元测试、Kotlin/JUnit/Gradle、APK、真机/SAF/断电/跨设备测试均 **NOT RUN**，遵从用户要求在 B10 全量集成后统一执行。没有用模拟 fixture 冒充真实用户数据恢复验收。
+- 所有异常情况均保留原 ZIP、旧数据库、原业务文件、迁移历史及双方冲突内容；不自动申请 SAF 授权、不重新执行 B09 动作或用户脚本。纯 SHA-256 是完整性校验，不是来源签名或加密。
+
+### 7.5 仍需处理 / 下一轮首项
+
+1. 原 B1 manifest 不能证明用户全库真实可导出，identity-ledger 也无法修复某个 Domain 源 codec 自身缺字段的问题。先让 S01/S02/S04/S05/S06/S07/S08 各自给出冻结的全量 schema/snapshot 回执与敏感字段白名单（S01 必含旧 B05 incoming relations、归档、source owner/key、原版本）。
+2. 等 S00 冻结实际 grant/readVerified/stageImmutable/commitHead/reconcile 接口与外部编辑/冲突/崩溃恢复语义后，在 B10 受控集成基线**首先完成真实 ZIP 生成 → SAF 读回 SHA/长度 → 可信 domain receipt 对账**；再开发恢复 staging、冲突解决、引用闭包、幂等二次导入、失败回滚和派生索引重建。
+3. 最终集中测试务必包含 B1 新旧 ZIP、带身份 ledger roundtrip、64 MiB 原包/96 MiB 展开边界、错误码/隐私脱敏、B05 全量 UUID/sourceKey 关系以及 SAF Provider 撤权。超过安全上限的大 vault 需要单独做流式策略，不静默跳过并宣称 complete。
+
+本轮**未合并 main，未完成真实 S03 备份恢复，也未执行 66 项测试**。最终提交 SHA 以本轮 GitHub PR #103 回读结果为准，不在文档内写自引用 SHA。
