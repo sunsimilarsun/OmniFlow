@@ -2026,7 +2026,7 @@ class BrowserActivity : Activity() {
         val choices = android.widget.RadioGroup(this)
         val excerpt = android.widget.RadioButton(this).apply {
             id = View.generateViewId()
-            text = "保存 Reader 提取的正文摘录"
+            text = if (selectedText) "保存用户选中的文字" else "保存 Reader 提取的正文摘录"
         }
         val link = android.widget.RadioButton(this).apply {
             id = View.generateViewId()
@@ -2148,7 +2148,7 @@ class BrowserActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("分享到其他笔记 App？")
             .setMessage("将标题、来源 URL 和" +
-                (if (body == null) "链接" else "所选文字") +
+                (if (body == null) "来源链接" else if (selectedText) "网页选中文字" else "Reader 正文摘录") +
                 "发送给用户选择的应用。" + warning +
                 "不会发送 Cookie、Authorization 或私有缓存。" +
                 "分享选择器打开不代表对方已接收、创建或持久保存笔记。")
