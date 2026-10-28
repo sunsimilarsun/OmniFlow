@@ -11,7 +11,9 @@ const target = StorageRecoveryTarget(
   sourceRevision: 257, formatVersion: 'note.v2',
   sourceHash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
 );
-final a = 'a' * 64, b = 'b' * 64, c = 'c' * 64;
+final a = List<String>.filled(64, 'a').join();
+final b = List<String>.filled(64, 'b').join();
+final c = List<String>.filled(64, 'c').join();
 
 Map<String, Object?> contract() => {
   'contractId': 'omniflow.workspace-recovery-port', 'contractVersion': 1,
