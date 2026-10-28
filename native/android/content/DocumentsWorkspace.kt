@@ -797,6 +797,97 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "untrackedNames" to untracked.take(32).map { it.name })
     }
 
+    /** Inspect an untracked note candidate without adopting or deleting it. */
+    @Synchronized fun inspectNoteOrphan(
+        itemId: String, candidateName: String
+    ): Map<String, Any?> {
+        val id = ContentContract.uuid(itemId)
+        val parsed = OpenNoteMigrationPolicy.parseName(candidateName)
+        if (parsed == null || parsed.id != id) throw DocumentsFailure("INVALID_ORPHAN")
+        val scope = access(false)
+        val all = children(scope.tree, scope.notes.id)
+        val files = all.filter { it.name == candidateName }
+        if (files.size != 1) throw DocumentsFailure(
+            if (files.isEmpty()) "ORPHAN_MISSING" else "ORPHAN_AMBIGUOUS")
+        val tracked = listOfNotNull(
+            migrationProjection("migration:", id),
+            migrationProjection("migration_pending:", id)
+        ).onEach { migrationScope(it, scope) }.map { it.optString("name") }.toSet()
+        if (candidateName in tracked) throw DocumentsFailure("ORPHAN_IS_TRACKED")
+        val head = try { candidateHead(scope, id, all) }
+            catch (_: DocumentsFailure) { null }
+        if (head?.entry?.candidateName == candidateName)
+            throw DocumentsFailure("ORPHAN_IS_REFERENCED")
+        val raw = read(scope.tree, files.single().id, maxPortableBytes)
+        val digest = sha(raw)
+        return mapOf(
+            "state" to "untracked_candidate",
+            "itemId" to id, "candidateName" to candidateName,
+            "sourceRevision" to parsed.revision,
+            "observedSha256" to digest,
+            "filenameHashMatchesBytes" to (digest.take(12) == parsed.digestPrefix),
+            "byteLength" to raw.size,
+            "allowedActions" to listOf("inspect", "preserve_copy"),
+            "authority" to "none", "sourceRevisionChecked" to false
+        )
+    }
+
+    /** Explicit SAF copy of the exact observed untracked Markdown candidate. */
+    @Synchronized fun preserveNoteOrphan(
+        itemId: String, candidateName: String,
+        expectedSha256: String, userConfirmed: Boolean
+    ): Map<String, Any?> = synchronized(candidateCommitLock) {
+        val id = ContentContract.uuid(itemId)
+        try { WorkspaceOrphanRecovery.validateCopyRequest(
+            candidateName, expectedSha256, userConfirmed) }
+        catch (e: IllegalArgumentException) {
+            throw DocumentsFailure(e.message ?: "INVALID_RECOVERY_REQUEST")
+        }
+        val before = inspectNoteOrphan(id, candidateName)
+        if (before["observedSha256"] != expectedSha256)
+            throw DocumentsFailure("RECOVERY_SOURCE_CHANGED")
+        val scope = access(true)
+        val original = children(scope.tree, scope.notes.id)
+            .singleOrNull { it.name == candidateName }
+            ?: throw DocumentsFailure("ORPHAN_MISSING")
+        val bytes = read(scope.tree, original.id, maxPortableBytes)
+        if (sha(bytes) != expectedSha256) throw DocumentsFailure("RECOVERY_SOURCE_CHANGED")
+        val base = noteArchiveBase(scope, id, true)
+            ?: throw DocumentsFailure("NOTE_ARCHIVE_UNAVAILABLE")
+        val recovery = folder(scope.tree, base, "Recovery", true)
+        val copyName = WorkspaceOrphanRecovery.preservedName(expectedSha256)
+        val prior = child(scope.tree, recovery.id, copyName)
+        val copy = prior ?: createFile(scope.tree, recovery, copyName)
+        if (prior == null) {
+            if (read(scope.tree, copy.id, maxPortableBytes).isNotEmpty())
+                throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
+            try {
+                resolver.openOutputStream(documentUri(scope.tree, copy.id), "wt")?.use {
+                    it.write(bytes)
+                    it.flush()
+                } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) { throw e }
+            catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+            catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        }
+        val checked = child(scope.tree, recovery.id, copyName)
+            ?: throw DocumentsFailure("RECOVERY_COPY_MISSING")
+        if (checked.id != copy.id ||
+            sha(read(scope.tree, copy.id, maxPortableBytes)) != expectedSha256 ||
+            sha(read(scope.tree, original.id, maxPortableBytes)) != expectedSha256) {
+            throw DocumentsFailure("RECOVERY_READBACK_MISMATCH")
+        }
+        return@synchronized mapOf(
+            "state" to "preserved_copy", "itemId" to id,
+            "candidateName" to candidateName, "copyName" to copyName,
+            "copySha256" to expectedSha256,
+            "originalPreserved" to true, "originalReferenceAdopted" to false,
+            "authority" to "none", "conflictResolved" to false,
+            "providerCasGuaranteed" to false,
+            "unchanged" to (prior != null)
+        )
+    }
+
     /**
      * File-only recovery preview for a portable note.v2. This does not consult
      * Room, local migration mappings or file write receipts, so it can be used
