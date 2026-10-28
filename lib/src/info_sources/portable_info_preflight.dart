@@ -255,7 +255,7 @@ S05iPreflightResult preflightS05i({
     // the full ID closure; S00 still needs a coherent revision/hash check.
     if (!expectedIds.containsAll(actualIds) ||
         !actualIds.containsAll(expectedIds) ||
-        hub.legacyFingerprint.isEmpty ||
+        hub.legacyFingerprint != legacy.calculatedLegacyFingerprint ||
         !_legacySourceClosureMatches(legacy, hub)) {
       issue(S05iPreflightCode.projectionMismatch,
           portableInfoConfigPath);
