@@ -262,7 +262,9 @@ void main() {
 
   test('B2 required storage and domain interfaces are explicit, not mock API',
       () {
-    expect(BackupB2Requirements.workspaceOperations, contains('readVerified'));
+    expect(BackupB2Requirements.workspaceOperations, contains('workspaceReadVerified'));
+    expect(BackupB2Requirements.workspaceOperations, contains('workspaceCommitObservedHead'));
+    expect(BackupB2Requirements.errorCodes, contains('S03_S00_BLOB_TOO_LARGE'));
     expect(BackupB2Requirements.domainOperations, contains('stageRestore'));
     expect(BackupB2Requirements.restoreOrder.first, 's01');
     expect(BackupB2Requirements.restoreOrder.last, 's08m');
