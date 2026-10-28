@@ -149,6 +149,7 @@ Copy-Item (Join-Path $project 'native/android/test/MediaPlaybackCacheTest.kt') (
 Copy-Item (Join-Path $project 'native/android/test/HomeContractChecks.kt') (Join-Path $testDir 'HomeContractChecks.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/HomeContractTest.kt') (Join-Path $testDir 'HomeContractTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/HomeFocusBoundaryTimerTest.kt') (Join-Path $testDir 'HomeFocusBoundaryTimerTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/HomeFocusFileFirstTest.kt') (Join-Path $testDir 'HomeFocusFileFirstTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/PlaybackUiContractChecks.kt') (Join-Path $testDir 'PlaybackUiContractChecks.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/PlaybackUiContractTest.kt') (Join-Path $testDir 'PlaybackUiContractTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaOfflineDownloadsTest.kt') (Join-Path $testDir 'MediaOfflineDownloadsTest.kt') -Force
