@@ -699,4 +699,43 @@ class OpenFileRevisionPolicyTest {
             List(plan.hunks.size) { "EXTERNAL" }))
     }
 
+
+    @Test fun deterministicHunkPropertyCasesPreserveWholeChosenSourcesWithoutLoss() {
+        val random = java.util.Random(20261028L)
+        fun change(original: List<String>): String {
+            val out = original.toMutableList()
+            repeat(random.nextInt(4)) {
+                when (random.nextInt(3)) {
+                    0 -> out.add(random.nextInt(out.size + 1), "insert-${random.nextInt(20)}")
+                    1 -> if (out.size > 1) out.removeAt(random.nextInt(out.size))
+                    else -> out[random.nextInt(out.size)] = "replace-${random.nextInt(20)}"
+                }
+            }
+            return out.joinToString("\n")
+        }
+        var eligible = 0
+        repeat(150) { case ->
+            val rows = List(3 + random.nextInt(12)) {
+                if (random.nextInt(6) == 0) "repeated"
+                else "line-${random.nextInt(20)}"
+            }
+            val original = rows.joinToString("\n")
+            val room = change(rows)
+            val external = change(rows)
+            val plan = ExternalNoteManualHunkMerge.plan(original, room, external)
+            if (plan.eligible) {
+                eligible++
+                fun all(choice: String) = List(plan.hunks.size) { choice }
+                assertEquals("original case $case", original,
+                    ExternalNoteManualHunkMerge.apply(original, room, external, all("BASE")))
+                assertEquals("room case $case", room,
+                    ExternalNoteManualHunkMerge.apply(original, room, external, all("ROOM")))
+                assertEquals("external case $case", external,
+                    ExternalNoteManualHunkMerge.apply(original, room, external, all("EXTERNAL")))
+                assertEquals(false, ExternalNoteManualHunkMerge.wire(plan)["canAutoMerge"])
+            }
+        }
+        assertEquals(true, eligible > 100)
+    }
+
 }
