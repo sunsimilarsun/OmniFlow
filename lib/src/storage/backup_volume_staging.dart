@@ -36,7 +36,8 @@ class BackupVolumeS00Sequence {
     required bool trustedSourceReceipt,
   }) {
     final verified = BackupVolumeIndex.fromJson(index.toJson());
-    return List.unmodifiable(verified.parts.map((part) {
+    return List<BackupS00StageProposal>.unmodifiable(
+        verified.parts.map((part) {
       final request = BackupImmutableStageRequest(
         operationId: operationId,
         workspaceId: workspaceId,
@@ -104,6 +105,7 @@ class BackupVolumeS00Sequence {
       if (!observation.matches(
         part: part,
         expectedNativeId: partNativeId(authoritativeShape, part.number),
+        expectedWorkspaceId: workspaceId,
         expectedSourceRevision: sourceRevision,
         expectedSourceHash: sourceHash,
       )) {
@@ -138,6 +140,7 @@ class BackupVolumePartObservation {
   const BackupVolumePartObservation({
     required this.logicalPath,
     required this.nativeId,
+    required this.workspaceId,
     required this.sourceRevision,
     required this.sourceHash,
     required this.byteLength,
@@ -149,6 +152,7 @@ class BackupVolumePartObservation {
   });
   final String logicalPath;
   final String nativeId;
+  final String workspaceId;
   final int sourceRevision;
   final String sourceHash;
   final int byteLength;
@@ -161,11 +165,13 @@ class BackupVolumePartObservation {
   bool matches({
     required BackupVolumePart part,
     required String expectedNativeId,
+    required String expectedWorkspaceId,
     required int expectedSourceRevision,
     required String expectedSourceHash,
   }) {
     return logicalPath == part.logicalPath &&
         nativeId == expectedNativeId &&
+        workspaceId == expectedWorkspaceId &&
         sourceRevision == expectedSourceRevision &&
         sourceHash == expectedSourceHash &&
         byteLength == part.byteLength &&
