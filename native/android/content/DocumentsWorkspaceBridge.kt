@@ -46,6 +46,9 @@ internal class DocumentsWorkspaceBridge(
         try {
             worker.execute {
                 val outcome = try {
+                    if (call.method.startsWith("workspace")) {
+                        WorkspacePortV1.checkVersion(args["contractVersion"])
+                    }
                     val workspace = DocumentsWorkspace(context)
                     val output = when (call.method) {
                         "workspaceGrantStatus" -> workspace.workspaceGrantStatus()
@@ -174,7 +177,10 @@ internal class DocumentsWorkspaceBridge(
                         else -> workspace.inspectNote(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"))
                     }
-                    Pair(output, null)
+                    val wire = if (call.method.startsWith("workspace")) {
+                        WorkspacePortV1.decorate(output)
+                    } else output
+                    Pair(wire, null)
                 } catch (e: DocumentsFailure) {
                     Pair(null, e.code)
                 } catch (e: ContentRejected) {
