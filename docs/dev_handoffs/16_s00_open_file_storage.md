@@ -162,3 +162,35 @@ This slice **does not promote files to authoritative storage**; it makes migrati
 **Behavioral compatibility caveat:** Updating a previously exported legacy stable file is now rejected (previously best-effort truncate). This is an intentional data-loss prevention change; use `publishCopy` for a new version until an actually atomic protocol and user-facing conflict flow exist. No old B05 data, user files, version history, source IDs, source keys or relations are deleted. The prior unverified overwrite path was not sufficient evidence for file-primary activation.
 
 **Next S00 slice:** define and code a recoverable dual-file/safe-head protocol and stable frontmatter/external-edit conflict inventory with a provider-specific fail-closed gate. Then add lazily created logical folders and paginated history. S01 must reconcile its divergent `DocumentsWorkspace.kt` / bridge changes when it consumes updated S00; do not blindly overwrite S01 files.
+
+
+## Slice 9: external-edit observation and immutable evidence snapshots (2026-10-28)
+
+### Verified start state / ownership
+- Rechecked `main ad958d2057d249be4ba738ac8f72ac4609b65bfb`, S00 #92 HEAD `e53c274dadeb91cef89347126f3f57c29259f684`, and S01 #93 HEAD `0d8d7fc63d6d889cbc9ac3648bc22668f6d0f6ae`. S01 independently added legacy transactional NOTE audit and still depends on S00's stable Markdown policy. Batch B contracts remain PRE-FREEZE.
+- All modifications belong to S00: native SAF core / MethodChannel, a pure policy, already-registered JUnit test file and this handoff. No shared build script, S01 files, main, Room, Router, Home or existing primary-note chain was modified.
+
+### Implemented scope, not authority activation
+1. New pure `OpenStableFileRecoveryPolicy.kt`: compares **provider document identity + stable filename + full SHA-256** with the previously exported B05 projection. Distinguishes `not_exported`, `untracked` (e.g. prefs loss), `pending_recovery`, `ambiguous`, `file_missing`, `file_replaced`, `file_renamed`, `external_edit_conflict`, `unverified`, `matching_export`. Matching SHA does not verify the current Room revision or grant file authority.
+2. `inspectStableExportRecovery(itemId)`: explicit read-only SAF scan and hash observation (maximum 8 relevant note candidates, existing 2000-entry directory guard). Does not adopt an orphan by filename, infer identity from SAF documentId, decode/normalize YAML, or write to either the user file or Room. An unresolved saved export reports `authority=legacy_authority`.
+3. `captureExternalNoteSnapshot(itemId, expectedObservedSha256, confirmed)`: opt-in, fails without explicit confirmation, a full prior observed SHA and a verified actual external conflict. Records `external_snapshot_pending` via committed prefs before creating a **different** filename (`note-UUID-external-<FULL_SHA>.md|txt`). Copies the original raw bytes unchanged (unknown frontmatter, CRLF and spacing survive); reads snapshot hash back and rechecks the source document. Does not overwrite the stable file or advance any candidate/primary commit. Same-blob retry is idempotent; wrong/partial file, moved source or mid-copy change leaves both evidence and pending state for review. Pending intent also blocks switching the selected grant.
+4. `inspectExternalNoteSnapshots(itemId)`: on-demand read-only evidence inventory reconstructs snapshot integrity from the full-hash filenames even after private preference loss, checks a bounded 16 snapshot payloads, reports `partial`, `conflict`, `pending_missing`, `pending_recovery`, `snapshots_only`, or `no_snapshots`. It never clears, repairs, imports or deletes files.
+5. The existing dedicated SAF bridge adds three explicit methods for future S09/B10 integration; no UI button or background traversal was enabled. Added pure Kotlin JUnit test **source** in the registered `OpenFileRevisionPolicyTest.kt` (untracked, duplicate, moved, replaced, changed, pending, corrupt mapping, hashed snapshot name).
+
+### Security and recovery limits
+- The snapshot is an **immutable-by-application-intent conflict copy**, not a filesystem guarantee: SAF has no portable O_EXCL/atomic rename/CAS/fsync; other apps may race, mutate, remove or rename either file. A real immutable marker/head protocol and provider device acceptance are still blocked. The new snapshot code only writes to newly created documents, never the tracked original; a reused nonempty creation is explicitly refused, but a malicious/racing Provider cannot be made POSIX-atomic.
+- Private pending intents are recovery hints; the snapshot is recovered by its full-hash file name, without trusting local preferences. This does NOT prove the snapshot's source revision, relation closure, or legal cutover. External sources may be sensitive; snapshots remain in the **explicitly user-authorized** Docs workspace, and capture requires a deliberate caller action.
+- A regular matching export is still **Room-authoritative**, and the original source may change after an inspection. Never conclude automatic 3-way merge, externally editable stable Markdown authority or index rebuild from this API.
+- Limits: 2 MiB per legacy stable document, maximum 16 external snapshots examined per note in one call; >16 reports `partial` and preserves all. Directory listing remains capped at 2000 names; no archiving/deletion. Snapshot name is 118 bytes/characters for `.md`, below existing 120-character createFile guard.
+- S01 PR #93 also owns divergent `DocumentsWorkspace.kt` and bridge modifications. B2 must **manually merge S00 changes into S01** without dropping primary-note CRUD, and register any new shared build requests with B10; do not rebase another owner's active branch.
+
+### Gates / actual evidence
+- G0 source and active dependency state: RECHECKED.
+- G1 reconciliation format/policy + unit test source: SUBMITTED; runtime validation **NOT RUN**.
+- G2 immutable external-evidence SAF code: SUBMITTED as an opt-in snapshot; live provider/interrupt tests **NOT RUN**.
+- G3 legacy B05 authority, active stable-file head and old writer freeze: BLOCKED.
+- G4 only native bridge: SOURCE ADDED; S09 UI integration BLOCKED by contract.
+- G5 Kotlin/JUnit, Flutter, Gradle, APK, device/provider and real migration: **NOT RUN**, deferred until S00–S09+B10 code is ready.
+- No destructive migration, user-file deletion, overwrite, database schema change or flag pretending to be `file_primary`.
+
+**Next S00 step**: design and code a provider-aware stable-file publish/dual-file active-head protocol, portable recovery markers and directory/history buckets, with an explicit unsupported-Provider failure. Do not enable legacy cutover before B10 coordinates source freeze, S01 graph audit, index rebuild and device acceptance.

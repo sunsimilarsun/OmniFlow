@@ -89,4 +89,73 @@ class OpenFileRevisionPolicyTest {
         assertEquals("UNSAFE_REPLACE_UNSUPPORTED", policy.receipt()["stableReplaceError"])
     }
 
+    @Test fun stableExportReconciliationRecognizesOrphansAfterPreferenceLoss() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val saved = "note-" + id + ".md"
+        val absent = OpenStableFileRecoveryPolicy.reconcile(id, null, emptyList(), false)
+        assertEquals(OpenStableFileRecoveryPolicy.State.NOT_EXPORTED, absent.state)
+        val orphan = OpenStableFileRecoveryPolicy.reconcile(id, null,
+            listOf(OpenStableFileRecoveryPolicy.Observed("newDoc", saved, a)), false)
+        assertEquals(OpenStableFileRecoveryPolicy.State.UNTRACKED, orphan.state)
+        val interrupted = OpenStableFileRecoveryPolicy.reconcile(id, null,
+            listOf(OpenStableFileRecoveryPolicy.Observed("newDoc", saved, a)), true)
+        assertEquals(OpenStableFileRecoveryPolicy.State.PENDING_RECOVERY, interrupted.state)
+        val ambiguous = OpenStableFileRecoveryPolicy.reconcile(id, null,
+            listOf(OpenStableFileRecoveryPolicy.Observed("x", saved, a),
+                OpenStableFileRecoveryPolicy.Observed("y", saved, b)), false)
+        assertEquals(OpenStableFileRecoveryPolicy.State.AMBIGUOUS, ambiguous.state)
+    }
+
+    @Test fun stableExportReconciliationSeparatesIdentityAndByteConflicts() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val filename = "note-" + id + ".md"
+        val baseline = OpenStableFileRecoveryPolicy.Projection(
+            "originalDoc", filename, "markdown", 7L, a
+        )
+        fun one(doc: String, name: String, sha: String?) =
+            listOf(OpenStableFileRecoveryPolicy.Observed(doc, name, sha))
+        fun state(files: List<OpenStableFileRecoveryPolicy.Observed>, pending: Boolean = false) =
+            OpenStableFileRecoveryPolicy.reconcile(id, baseline, files, pending).state
+        assertEquals(OpenStableFileRecoveryPolicy.State.FILE_MISSING, state(emptyList()))
+        assertEquals(OpenStableFileRecoveryPolicy.State.FILE_REPLACED,
+            state(one("anotherDoc", filename, a)))
+        assertEquals(OpenStableFileRecoveryPolicy.State.FILE_RENAMED,
+            state(one("originalDoc", "renamed-by-obsidian.md", a)))
+        assertEquals(OpenStableFileRecoveryPolicy.State.EXTERNAL_EDIT_CONFLICT,
+            state(one("originalDoc", filename, b)))
+        assertEquals(OpenStableFileRecoveryPolicy.State.MATCHING_EXPORT,
+            state(one("originalDoc", filename, a)))
+        assertEquals(OpenStableFileRecoveryPolicy.State.PENDING_RECOVERY,
+            state(one("originalDoc", filename, a), true))
+        assertEquals(OpenStableFileRecoveryPolicy.State.UNVERIFIED,
+            state(one("originalDoc", filename, null)))
+    }
+
+    @Test fun portableExternalSnapshotsUseFullHashAndNeverInventAuthority() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val markdown = OpenStableFileRecoveryPolicy.snapshotName(id, "markdown", a)
+        assertEquals("note-" + id + "-external-" + a + ".md", markdown)
+        assertEquals(a, OpenStableFileRecoveryPolicy.snapshotHash(id, markdown))
+        assertEquals(null, OpenStableFileRecoveryPolicy.snapshotHash(id,
+            "note-" + id + "-external-" + a.take(12) + ".md"))
+        assertEquals(null, OpenStableFileRecoveryPolicy.snapshotHash(id,
+            "note-" + id + "-external-" + a + ".json"))
+        assertThrows(IllegalArgumentException::class.java) {
+            OpenStableFileRecoveryPolicy.snapshotName("../invalid", "markdown", a)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OpenStableFileRecoveryPolicy.snapshotName(id, "markdown", "short")
+        }
+    }
+
+    @Test fun projectionCorruptionIsNotSilentlyImported() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val invalid = OpenStableFileRecoveryPolicy.Projection(
+            "doc", "note-" + id + ".md", "markdown", 0L, a
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            OpenStableFileRecoveryPolicy.reconcile(id, invalid, emptyList(), false)
+        }
+    }
+
 }

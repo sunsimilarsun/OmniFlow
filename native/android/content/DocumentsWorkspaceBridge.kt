@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("status", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
             return
         }
@@ -49,6 +49,18 @@ internal class DocumentsWorkspaceBridge(
                     val workspace = DocumentsWorkspace(context)
                     val output = when (call.method) {
                         "status" -> workspace.status()
+                        "inspectStableExportRecovery" -> workspace.inspectStableExportRecovery(
+                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
+                        )
+                        "inspectExternalNoteSnapshots" -> workspace.inspectExternalNoteSnapshots(
+                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
+                        )
+                        "captureExternalNoteSnapshot" -> workspace.captureExternalNoteSnapshot(
+                            args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedObservedSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["confirmed"] == true
+                        )
                         "inspectProviderCapabilities" -> workspace.inspectProviderCapabilities(
                             args["itemId"] as? String
                         )

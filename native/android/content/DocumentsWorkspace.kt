@@ -79,7 +79,8 @@ internal class DocumentsWorkspace(private val context: Context) {
         if (previous != null && previous != tree.toString() &&
             prefs.all.keys.any { it.startsWith("note:") ||
                 it.startsWith("migration:") || it.startsWith("migration_pending:") ||
-                it.startsWith("candidate_commit_pending:") }) {
+                it.startsWith("candidate_commit_pending:") ||
+                it.startsWith("external_snapshot_pending:") }) {
             throw DocumentsFailure("MIGRATION_REQUIRED")
         }
         try {
@@ -251,6 +252,261 @@ internal class DocumentsWorkspace(private val context: Context) {
             "directoryFlags" to scope.notes.flags,
             "targetName" to target?.name,
             "targetFlags" to target?.flags
+        )
+    }
+
+    /**
+     * Read-only recovery observation for an exported, stable Notes file.
+     * Even an exact SHA match is a legacy export, not authority activation.
+     * An untracked stable name is shown after private projection loss but is
+     * never silently adopted or used to overwrite any user document.
+     */
+    @Synchronized fun inspectStableExportRecovery(itemId: String): Map<String, Any?> {
+        val id = ContentContract.uuid(itemId)
+        val scope = access(false)
+        val record = projection(id)
+        if (record != null &&
+            (record.optString("tree") != scope.tree.toString() ||
+                record.optString("workspaceId") != scope.root.id)) {
+            throw DocumentsFailure("MIGRATION_REQUIRED")
+        }
+        val mapping = record?.let { row ->
+            try {
+                OpenStableFileRecoveryPolicy.Projection(
+                    documentId = row.optString("documentId"),
+                    displayName = row.optString("name"),
+                    format = row.optString("format"),
+                    revision = row.optLong("revision"),
+                    exportedSha256 = row.optString("hash")
+                ).also { probe ->
+                    // Invariant checks live in the single policy for all readers.
+                    OpenStableFileRecoveryPolicy.reconcile(id, probe, emptyList(), false)
+                }
+            } catch (_: IllegalArgumentException) {
+                throw DocumentsFailure("INVALID_PROJECTION")
+            }
+        }
+        val notes = children(scope.tree, scope.notes.id)
+        val expectedNames = setOf(
+            OpenFileRevisionPolicy.noteFilename(id, "markdown"),
+            OpenFileRevisionPolicy.noteFilename(id, "plain")
+        )
+        val relevant = notes.filter { file ->
+            (mapping != null && file.id == mapping.documentId) ||
+                expectedNames.any { it.equals(file.name, ignoreCase = true) }
+        }
+        if (relevant.size > 8) {
+            return mapOf("state" to "ambiguous", "itemId" to id,
+                "authority" to "legacy_authority", "possibleMatches" to relevant.size,
+                "needsManualReview" to true, "sourceRevisionChecked" to false)
+        }
+        val observed = relevant.map { file ->
+            OpenStableFileRecoveryPolicy.Observed(file.id, file.name,
+                sha(read(scope.tree, file.id)))
+        }
+        val pending = prefs.contains("pending:$id")
+        val verdict = try {
+            OpenStableFileRecoveryPolicy.reconcile(id, mapping, observed, pending)
+        } catch (_: IllegalArgumentException) {
+            throw DocumentsFailure("INVALID_PROJECTION")
+        }
+        return mapOf<String, Any?>(
+            "state" to verdict.state.name.lowercase(Locale.ROOT),
+            "itemId" to id,
+            "authority" to "legacy_authority",
+            "sourceRevisionChecked" to false,
+            "previousRevision" to mapping?.revision,
+            "originalName" to mapping?.displayName,
+            "expectedSha256" to mapping?.exportedSha256,
+            "observedSha256" to verdict.observedSha256,
+            "pendingExport" to pending,
+            "possibleMatches" to relevant.size,
+            "needsManualReview" to (verdict.state !=
+                OpenStableFileRecoveryPolicy.State.MATCHING_EXPORT &&
+                verdict.state != OpenStableFileRecoveryPolicy.State.NOT_EXPORTED)
+        )
+    }
+
+    /**
+     * Explicitly preserve external bytes in a distinct immutable SAF document.
+     * No canonical YAML roundtrip is attempted: unknown frontmatter, CRLF,
+     * comments and body bytes are kept exactly. The original file and Room
+     * draft are NEVER written by this method. Snapshot names carry full SHA
+     * for recovery without private preferences, but are NOT primary heads.
+     *
+     * Pending journal -> create separate file -> exact SHA readback -> read
+     * source again -> clear journal. External edits can race after the final
+     * read; there is no claim of provider CAS or stable-file replacement.
+     */
+    @Synchronized fun captureExternalNoteSnapshot(
+        itemId: String, expectedObservedSha256: String, confirmed: Boolean
+    ): Map<String, Any?> {
+        if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        val id = ContentContract.uuid(itemId)
+        if (!Regex("[0-9a-f]{64}").matches(expectedObservedSha256)) {
+            throw DocumentsFailure("INVALID_HASH")
+        }
+        val inspection = inspectStableExportRecovery(id)
+        if (inspection["state"] != "external_edit_conflict") {
+            throw DocumentsFailure("SNAPSHOT_REQUIRES_CONFLICT")
+        }
+        if (inspection["observedSha256"] != expectedObservedSha256) {
+            throw DocumentsFailure("STALE_OBSERVATION")
+        }
+        val scope = access(true)
+        val record = projection(id) ?: throw DocumentsFailure("NOT_EXPORTED")
+        if (record.optString("tree") != scope.tree.toString() ||
+            record.optString("workspaceId") != scope.root.id) {
+            throw DocumentsFailure("MIGRATION_REQUIRED")
+        }
+        val format = record.optString("format")
+        val name = try {
+            OpenStableFileRecoveryPolicy.snapshotName(id, format, expectedObservedSha256)
+        } catch (_: IllegalArgumentException) {
+            throw DocumentsFailure("INVALID_PROJECTION")
+        }
+        val directory = children(scope.tree, scope.notes.id)
+        val source = directory.singleOrNull { it.id == record.optString("documentId") &&
+            it.name == record.optString("name") } ?: throw DocumentsFailure("EXTERNAL_FILE_MOVED")
+        if (directory.count { it.name.equals(source.name, ignoreCase = true) } != 1) {
+            throw DocumentsFailure("FILE_CONFLICT")
+        }
+        val current = read(scope.tree, source.id)
+        if (sha(current) != expectedObservedSha256) {
+            throw DocumentsFailure("STALE_OBSERVATION")
+        }
+        if (record.optString("hash") == expectedObservedSha256) {
+            throw DocumentsFailure("SNAPSHOT_REQUIRES_CONFLICT")
+        }
+        val prefix = OpenStableFileRecoveryPolicy.snapshotPrefix(id)
+        val priorSnapshots = directory.filter { it.name.startsWith(prefix) }
+        if (priorSnapshots.any {
+                OpenStableFileRecoveryPolicy.snapshotHash(id, it.name) == null
+            }) {
+            throw DocumentsFailure("SNAPSHOT_NAME_CONFLICT")
+        }
+        if (priorSnapshots.size >= 16 &&
+            priorSnapshots.none { it.name == name }) {
+            throw DocumentsFailure("SNAPSHOT_HISTORY_LIMIT")
+        }
+        val pendingKey = "external_snapshot_pending:$id"
+        val intent = JSONObject()
+            .put("tree", scope.tree.toString())
+            .put("workspaceId", scope.root.id)
+            .put("documentId", source.id)
+            .put("sourceName", source.name)
+            .put("baseSha256", record.optString("hash"))
+            .put("snapshotSha256", expectedObservedSha256)
+            .put("snapshotName", name)
+        val stored = prefs.getString(pendingKey, null)
+        if (stored != null) {
+            val previous = try { JSONObject(stored) }
+                catch (_: Exception) { throw DocumentsFailure("SNAPSHOT_PENDING_CONFLICT") }
+            if (previous.length() != 7 ||
+                listOf("tree", "workspaceId", "documentId", "sourceName",
+                    "baseSha256", "snapshotSha256", "snapshotName").any {
+                    previous.optString(it) != intent.optString(it)
+                }) {
+                throw DocumentsFailure("SNAPSHOT_PENDING_CONFLICT")
+            }
+        } else if (!prefs.edit().putString(pendingKey, intent.toString()).commit()) {
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        }
+        val existing = child(scope.tree, scope.notes.id, name)
+        val target = existing ?: createFile(scope.tree, scope.notes, name)
+        if (target.id == source.id) throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
+        if (existing == null) {
+            // A provider returning another document instead of a fresh empty
+            // create is refused before any write, not trusted as POSIX O_EXCL.
+            if (read(scope.tree, target.id).isNotEmpty()) {
+                throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
+            }
+            try {
+                resolver.openOutputStream(documentUri(scope.tree, target.id), "wt")?.use {
+                    it.write(current)
+                    it.flush()
+                } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) { throw e }
+            catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+            catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        }
+        if (sha(read(scope.tree, target.id)) != expectedObservedSha256) {
+            throw DocumentsFailure("SNAPSHOT_FILE_CONFLICT")
+        }
+        if (sha(read(scope.tree, source.id)) != expectedObservedSha256) {
+            // Preserve the snapshot and the journal: a later external edit
+            // must not be lost or incorrectly treated as reconciled.
+            throw DocumentsFailure("SOURCE_CHANGED_DURING_SNAPSHOT")
+        }
+        if (!prefs.edit().remove(pendingKey).commit()) {
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        }
+        return mapOf<String, Any?>(
+            "state" to "snapshot_only", "authority" to "legacy_authority",
+            "itemId" to id, "snapshotName" to name,
+            "sourceSha256" to expectedObservedSha256,
+            "baseSha256" to record.optString("hash"),
+            "revision" to record.optLong("revision"),
+            "unchanged" to (existing != null),
+            "sourceRevisionChecked" to false
+        )
+    }
+
+    /**
+     * Read-only, source-independent recovery inventory. A valid snapshot
+     * SHA proves only the copied bytes match the name; without prefs it does
+     * not identify a trusted migration revision or authorize file-primary.
+     * Scans at most 16 snapshot payloads on explicit invocation.
+     */
+    @Synchronized fun inspectExternalNoteSnapshots(itemId: String): Map<String, Any?> {
+        val id = ContentContract.uuid(itemId)
+        val scope = access(false)
+        val directory = children(scope.tree, scope.notes.id)
+        val prefix = OpenStableFileRecoveryPolicy.snapshotPrefix(id)
+        val found = directory.filter { it.name.startsWith(prefix) }
+            .sortedBy { it.name }
+        val pendingRaw = prefs.getString("external_snapshot_pending:$id", null)
+        if (found.size > 16) {
+            return mapOf("state" to "partial", "authority" to "none",
+                "itemId" to id, "snapshotCount" to found.size,
+                "pendingRecovery" to (pendingRaw != null), "truncated" to true)
+        }
+        val mismatchedName = found.any {
+            OpenStableFileRecoveryPolicy.snapshotHash(id, it.name) == null
+        }
+        val duplicate = found.map { it.name.lowercase(Locale.ROOT) }.toSet().size != found.size
+        val entries = if (mismatchedName || duplicate) emptyList<Map<String, Any?>>()
+            else found.map { file ->
+                val expected = OpenStableFileRecoveryPolicy.snapshotHash(id, file.name)
+                    ?: throw DocumentsFailure("SNAPSHOT_NAME_CONFLICT")
+                val actual = sha(read(scope.tree, file.id))
+                mapOf<String, Any?>("name" to file.name,
+                    "expectedSha256" to expected, "observedSha256" to actual,
+                    "state" to if (actual == expected) "verified_snapshot"
+                        else "conflict")
+            }
+        val pendingName = if (pendingRaw == null) null else try {
+            JSONObject(pendingRaw).getString("snapshotName")
+        } catch (_: Exception) { "" }
+        val corruptPending = pendingRaw != null &&
+            (pendingName.isNullOrBlank() ||
+                OpenStableFileRecoveryPolicy.snapshotHash(id, pendingName) == null)
+        val pendingMissing = pendingName != null && !corruptPending &&
+            found.none { it.name == pendingName }
+        val invalid = mismatchedName || duplicate || corruptPending ||
+            entries.any { it["state"] == "conflict" }
+        val state = when {
+            invalid -> "conflict"
+            pendingMissing -> "pending_missing"
+            pendingRaw != null -> "pending_recovery"
+            found.isEmpty() -> "no_snapshots"
+            else -> "snapshots_only"
+        }
+        return mapOf<String, Any?>(
+            "state" to state, "itemId" to id, "authority" to "none",
+            "snapshotCount" to found.size, "truncated" to false,
+            "pendingRecovery" to (pendingRaw != null),
+            "snapshots" to entries
         )
     }
 
