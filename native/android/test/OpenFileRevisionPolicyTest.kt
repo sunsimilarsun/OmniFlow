@@ -568,7 +568,9 @@ class OpenFileRevisionPolicyTest {
             "---\ntitle: | \n  unexpected\n---\n正文",
             "---\ntitle: \"\\uD800\"\n---\n正文",
             "---\nbody_format: \"plain\"\n---\n正文",
-            "---\ntags: [\"ok\",]\n---\n正文"
+            "---\ntags: [\"ok\",]\n---\n正文",
+            "---\ntags: [\"Math\", \"math\"]\n---\n正文",
+            "---\ntags: [\"Ａ\", \"A\"]\n---\n正文"
         )
         invalid.forEach { text ->
             val review = ExternalNoteSafeFrontmatter.inspect(id, text)
