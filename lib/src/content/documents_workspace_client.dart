@@ -159,6 +159,15 @@ class DocumentsWorkspaceClient {
   Future<Map<String, Object?>> inspectStableExportRecovery(String itemId) =>
       call('inspectStableExportRecovery', {'itemId': itemId});
 
+  /// Explicit opt-in before editing the previously exported Markdown.
+  /// Writes immutable body + proof-last; the legacy Room NOTE stays authoritative.
+  Future<Map<String, Object?>> captureExternalNoteBaseline(String itemId, {
+    required String expectedExportSha256, required bool confirmed,
+  }) => call('captureExternalNoteBaseline', {
+    'itemId': itemId, 'expectedExportSha256': expectedExportSha256,
+    'confirmed': confirmed,
+  });
+
   /// User-confirmed, byte-identical SAF snapshot of the external editor output.
   Future<Map<String, Object?>> captureExternalNoteSnapshot(String itemId, {
     required String expectedObservedSha256, required bool confirmed,
