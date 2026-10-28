@@ -126,7 +126,7 @@ internal object BrowserOpenDataStorageContract {
             errors.add(ErrorCode.DUPLICATE_PATH)
         if (entities.any {
                 it.nativeId.isBlank() || it.nativeId.length > 160 ||
-                it.nativeId.any(Char::isISOControl) || it.kind.isBlank() ||
+                it.nativeId.any { ch -> ch.isISOControl() } || it.kind.isBlank() ||
                 !sha.matches(it.sourceHash) || it.files.isEmpty()
             }) errors.add(ErrorCode.INVALID_SOURCE_ID)
         if (paths.any { !BrowserOpenDataChanges.validLogicalPath(it) })
