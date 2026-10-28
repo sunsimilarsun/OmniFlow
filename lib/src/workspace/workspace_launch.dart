@@ -171,7 +171,8 @@ class WorkspaceLaunchPump {
         if (_appliedId != launch.requestId) {
           final applied = _navigateLaunch != null
               ? await _navigateLaunch(launch)
-              : launch.todoItemId == null &&
+              : launch.destination != WorkspaceDestination.aiHandoff &&
+                    launch.todoItemId == null &&
                     await _navigate(launch.destination);
           if (_disposed) return;
           if (!applied) throw StateError('Workspace navigator not ready');
