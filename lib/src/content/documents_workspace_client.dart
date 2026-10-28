@@ -121,6 +121,16 @@ class DocumentsWorkspaceClient {
     'limit': limit, if (cursor != null) 'cursor': cursor,
   });
 
+  /// Search NEW file-primary Markdown notes only. Each request reads and
+  /// verifies a bounded page of at most 10 SAF notes; empty results with
+  /// hasMore=true require explicit continuation. No legacy Room fallback.
+  Future<Map<String, Object?>> searchPrimaryNotes({
+    required String query, String? cursor, int limit = 10,
+  }) => call('searchPrimaryNotes', {
+    'query': query, 'limit': limit,
+    if (cursor != null) 'cursor': cursor,
+  });
+
   /// Optimistic file-first version append; no Room mutation.
   Future<Map<String, Object?>> updatePrimaryNote({
     required String itemId, required int expectedRevision,
