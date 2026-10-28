@@ -116,7 +116,7 @@ itemId/createdAt/title/URL/excerptKind 的幂等和 file-primary 提交回执，
 ## 4. 验证情况与待测矩阵
 
 本轮基于 GitHub 上 R6 当前 BrowserActivity、Core FeatureEntryPoints/OptionalFeaturePorts、
-MediaPlayerActivity 精确源码运行 11 项 JS 只读断言，结果 11/11 PASS：
+MediaPlayerActivity 精确源码运行 18 项 JS 只读断言，结果 18/18 PASS：
 Media3/Notes 编译引用消除、可选模块状态判断、Media 现有 extra 名称一致、
 播放侧离线复用仍在 Media、外部分享不误报下载/保存、Notes 不确定回执保持原 ID、
 Reader/选择文字的导航守卫、旧 Browser 能力源码仍存在。
@@ -132,6 +132,8 @@ tools/verify_native_browser.py、tools/test_quality_pass_regressions.py。
 既有 Media 实现、Core 生产源码及集成构建脚本未改。
 单独使用 Kotlin 1.x 编译了等价的 Browser
 Markdown payload 表达式，3 个纯函数断言通过；不代表 BrowserActivity 已 Kotlin/Android 编译。
+
+针对全部 22 个 Browser-owned Kotlin 生产文件做跨业务类名只读扫描：除已在 R6 移除的旧 MediaDownloadsActivity 字符串外，未发现 Media/Notes/AI/Todo/Home/RSS/Actions 的直接业务类型引用候选；最终 BrowserActivity 不再出现该字符串。此扫描不代替 Kotlin 编译、import 解析或 PackageInstaller 验收。
 
 必须在 Core + Browser + Media + Notes 实际构建闭包中测试：
 
