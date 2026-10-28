@@ -78,7 +78,7 @@ class MediaPortableManifestTest {
         assertEquals("https://cdn.example.org/media/a.mp3",
             MediaPortableManifest.allowPublicUrl("https://cdn.example.org/media/a.mp3"))
         val legacy = MediaPlaylistStore.Item(
-            id, signed, "HLS", signed, "https://page.example.org/?secret=hidden",
+            MediaOfflineDownloads.stableId(signed), signed, "HLS", signed, "https://page.example.org/?secret=hidden",
             "Cookie: private-secret"
         )
         val converted = MediaPortableManifest.fromTransientItem(
@@ -139,6 +139,55 @@ class MediaPortableManifestTest {
         assertEquals(1, report.missingSourceCount)
         assertEquals(2, report.subtitleFileRefCount)
         assertEquals("reference_only", report.dataState)
+    }
+
+    @Test fun refusesGlobalDuplicateItemsAndConflictingCaseFoldedFiles() {
+        val first = item("entry_0001",
+            MediaPortableManifest.Source.WorkspaceFile(file))
+        rejected { MediaPortableManifest.encode(
+            MediaPortableManifest.Library(listOf(
+                MediaPortableManifest.Playlist("playlist_01", "第一列", listOf(first)),
+                MediaPortableManifest.Playlist("playlist_02", "第二列", listOf(first))
+            ))
+        ) }
+        val other = item("entry_0002", MediaPortableManifest.Source.WorkspaceFile(
+            file.copy(path = file.path.replace("track01", "Track01"),
+                sha256 = "c".repeat(64))
+        ))
+        rejected { MediaPortableManifest.encode(
+            MediaPortableManifest.Library(listOf(
+                MediaPortableManifest.Playlist("playlist_01", "第一列",
+                    listOf(first, other))
+            ))
+        ) }
+        rejected { MediaPortableManifest.encode(
+            MediaPortableManifest.Library(listOf(
+                MediaPortableManifest.Playlist("playlist_01", "第一列",
+                    listOf(first.copy(source =
+                        MediaPortableManifest.Source.WorkspaceFile(
+                            file.copy(lengthBytes = 0L)))))
+            ))
+        ) }
+    }
+
+    @Test fun refusesSubtitleExtensionMismatchAndForgedTransientIdentity() {
+        rejected { MediaPortableManifest.validate(
+            MediaPortableManifest.Library(listOf(
+                MediaPortableManifest.Playlist("playlist_01", "标题",
+                    listOf(item("entry_0001", MediaPortableManifest.Source.Unavailable)
+                        .copy(subtitles = listOf(
+                            MediaPortableManifest.Subtitle(
+                                "subtitle001", "zh-CN", "srt", subtitle
+                            )
+                        ))))
+            ))
+        ) }
+        rejected { MediaPortableManifest.fromTransientItem(
+            MediaPlaylistStore.Item("a".repeat(64),
+                "https://cdn.example.org/audio/ep01.mp3", "AUDIO",
+                "音乐", "", ""),
+            "entry_0001", true
+        ) }
     }
 
     @Test fun maliciousFileSegmentsInvalidHashesAndTimelineAreRejected() {
