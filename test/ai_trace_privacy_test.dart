@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:omniflow/src/ai/ai_context.dart';
 import 'package:omniflow/src/ai/ai_history_store.dart';
 import 'package:omniflow/src/ai/ai_models.dart';
@@ -59,7 +61,22 @@ AiConversation conversation(String id, String source) => AiConversation(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() {
+    // setMockInitialValues only mocks the legacy synchronous API.
+    // All persistence assertions below use SharedPreferencesAsync.
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final previous = SharedPreferencesAsyncPlatform.instance;
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    addTearDown(() => SharedPreferencesAsyncPlatform.instance = previous);
+  });
+
+  test('each privacy test receives an isolated async preference store', () async {
+    final preferences = SharedPreferencesAsync();
+    expect(await preferences.getString(PreferencesAiHistoryStore.key), isNull);
+    await preferences.setString('isolated-privacy-fixture', 'written');
+    expect(await preferences.getString('isolated-privacy-fixture'), 'written');
+  });
 
   test('confirmed purge deletes B07 trace/chat copies; keeps independent data',
       () async {
