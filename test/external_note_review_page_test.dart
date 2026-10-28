@@ -30,6 +30,10 @@ void main() {
   var mergeAvailable = false;
   var malformedMerge = false;
   var driftAfterMergePreview = false;
+  var hunkAvailable = false;
+  var hunkPreviewDrift = false;
+  var evidenceCorrupted = false;
+  var evidencePending = false;
   Map<Object?, Object?>? contentCreate;
   Map<String, Object?> observation() => {
     'itemId': noteId, 'authority': 'legacy_authority',
@@ -74,6 +78,21 @@ void main() {
       'rawTextPreserved': true,
       'protectedFieldsApplied': false,
     },
+    if (hunkAvailable) 'manualHunkPlan': {
+      'format': 'omniflow.external-manual-hunk-merge.v1',
+      'eligible': true, 'reason': 'EXPLICIT_HUNK_SELECTION_REQUIRED',
+      'commonAnchors': 4,
+      'canAutoMerge': false, 'requiresEverySelection': true,
+      'canOverwriteOriginal': false,
+      'hunks': <Object?>[
+        {'index': 0, 'baseStartLine': 2,
+          'baseline': <String>[], 'room': ['room-extra'],
+          'external': <String>[]},
+        {'index': 1, 'baseStartLine': 4,
+          'baseline': ['C'], 'room': ['C'],
+          'external': <String>[]},
+      ],
+    },
     if (mergeAvailable) 'manualMergePlan': {
       'format': 'omniflow.external-manual-line-merge.v1',
       'eligible': !malformedMerge,
@@ -107,6 +126,10 @@ void main() {
     mergeAvailable = false;
     malformedMerge = false;
     driftAfterMergePreview = false;
+    hunkAvailable = false;
+    hunkPreviewDrift = false;
+    evidenceCorrupted = false;
+    evidencePending = false;
     contentCreate = null;
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(docs, (call) async {
@@ -134,6 +157,37 @@ void main() {
           };
         case 'inspectExternalNoteImport':
           return review();
+        case 'inspectExternalNoteSnapshots':
+          return {
+            'state': evidenceCorrupted ? 'conflict'
+                : evidencePending ? 'pending_recovery' : 'snapshots_only',
+            'authority': 'none', 'itemId': noteId,
+            'snapshotCount': 1, 'truncated': false,
+            'pendingRecovery': evidencePending,
+            'snapshots': <Object?>[
+              {
+                'name': name,
+                'expectedSha256': hash,
+                'observedSha256': evidenceCorrupted ? 'd' * 64 : hash,
+                'state': evidenceCorrupted ? 'conflict' : 'verified_snapshot',
+              }
+            ],
+          };
+        case 'composeReviewedExternalHunkMerge':
+          expect(call.arguments['expectedReviewToken'], 'c' * 64);
+          expect(call.arguments['choices'], ['ROOM', 'EXTERNAL']);
+          final body = hunkPreviewDrift && call.arguments['confirmed'] == true
+              ? 'someone edited the source' : 'HEAD\nroom-extra\nA\nMIDDLE\nTAIL';
+          final digest = backupSha256(utf8.encode(body));
+          return {
+            ...review(),
+            'mergeConfirmed': call.arguments['confirmed'] == true,
+            'mergeCandidateOnly': true,
+            'mergeBody': body,
+            'mergeBodySha256': digest,
+            'mergeIdempotencyKey':
+                'external-hunk:$noteId:${digest.substring(0, 32)}',
+          };
         case 'openReviewedExternalNoteImport':
           expect(call.arguments['confirmed'], true);
           expect(call.arguments['expectedReviewToken'], 'c' * 64);
@@ -417,6 +471,93 @@ void main() {
     expect(find.text('预览人工合并草稿'), findsNothing);
     expect(calls, isNot(contains('docs:composeReviewedExternalManualMerge')));
     expect(contentCreate, isNull);
+  });
+
+
+  testWidgets('hunk insert/delete requires each selection and saves separate draft',
+      (tester) async {
+    state = 'both_changed';
+    baseAvailable = true;
+    hunkAvailable = true;
+    await open(tester);
+    await preserve(tester);
+    expect(find.textContaining('增删行整段审阅'), findsOneWidget);
+    final previewFinder = find.widgetWithText(
+        OutlinedButton, '预览增删行合并草稿');
+    expect(tester.widget<OutlinedButton>(previewFinder).onPressed, isNull);
+    final room = find.text('数据库').first;
+    await tester.ensureVisible(room);
+    await tester.tap(room);
+    await tester.pumpAndSettle();
+    expect(tester.widget<OutlinedButton>(previewFinder).onPressed, isNull);
+    final externalChoice = find.text('外部').last;
+    await tester.ensureVisible(externalChoice);
+    await tester.tap(externalChoice);
+    await tester.pumpAndSettle();
+    expect(tester.widget<OutlinedButton>(previewFinder).onPressed, isNotNull);
+    await tap(tester, '预览增删行合并草稿');
+    expect(calls.last, 'docs:composeReviewedExternalHunkMerge');
+    expect(contentCreate, isNull);
+    await tap(tester, '另存增删行合并草稿');
+    await tap(tester, '确认');
+    expect(calls.where((x) => x == 'docs:composeReviewedExternalHunkMerge').length, 2);
+    expect((contentCreate!['content'] as Map)['body'],
+        'HEAD\nroom-extra\nA\nMIDDLE\nTAIL');
+    expect((contentCreate!['content'] as Map)['title'], '标题（合并草稿）');
+    expect(contentCreate!['idempotencyKey'] as String, startsWith('external-hunk:'));
+    expect(calls, isNot(contains('content:update')));
+  });
+
+  testWidgets('hunk changes after preview reject new note creation',
+      (tester) async {
+    state = 'both_changed';
+    baseAvailable = true;
+    hunkAvailable = true;
+    await open(tester);
+    await preserve(tester);
+    var choice = find.text('数据库').first;
+    await tester.ensureVisible(choice);
+    await tester.tap(choice);
+    await tester.pumpAndSettle();
+    choice = find.text('外部').last;
+    await tester.ensureVisible(choice);
+    await tester.tap(choice);
+    await tester.pumpAndSettle();
+    await tap(tester, '预览增删行合并草稿');
+    hunkPreviewDrift = true;
+    await tap(tester, '另存增删行合并草稿');
+    await tap(tester, '确认');
+    expect(contentCreate, isNull);
+    expect(find.textContaining('操作未完成'), findsOneWidget);
+  });
+
+  testWidgets('snapshot inventory is read only, verified evidence can be reviewed',
+      (tester) async {
+    await open(tester);
+    await tap(tester, '检查已保全的外部快照与中断记录');
+    expect(calls, ['docs:inspectStableExportRecovery', 'docs:inspectExternalNoteSnapshots']);
+    expect(find.textContaining('保全状态：snapshots_only'), findsOneWidget);
+    expect(contentCreate, isNull);
+    await tap(tester, '核对并审阅');
+    expect(calls.last, 'docs:inspectExternalNoteImport');
+    expect(find.textContaining('已从已保全的文件回读候选'), findsOneWidget);
+    expect(calls, isNot(contains('docs:captureExternalNoteSnapshot')));
+    expect(calls, isNot(contains('content:update')));
+  });
+
+  testWidgets('interrupted/corrupt external snapshots never auto-promote or write',
+      (tester) async {
+    evidencePending = true;
+    evidenceCorrupted = true;
+    await open(tester);
+    await tap(tester, '检查已保全的外部快照与中断记录');
+    expect(find.textContaining('检测到中断保存记录'), findsOneWidget);
+    expect(find.textContaining('校验状态：conflict'), findsOneWidget);
+    final entry = tester.widget<TextButton>(
+        find.widgetWithText(TextButton, '核对并审阅'));
+    expect(entry.onPressed, isNull);
+    expect(contentCreate, isNull);
+    expect(calls, isNot(contains('docs:openReviewedExternalNoteImport')));
   });
 
 }
