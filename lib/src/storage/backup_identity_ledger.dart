@@ -36,6 +36,7 @@ String _text(Object? input, int maxLength) {
       input.runes.any((rune) => rune < 32 || rune == 127)) {
     throw const FormatException('S03_LEDGER_STRING');
   }
+  backupRequireValidUnicode(input);
   return input;
 }
 
