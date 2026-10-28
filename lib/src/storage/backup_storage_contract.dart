@@ -132,7 +132,7 @@ class BackupImmutableStageRequest {
     _requiredText(operationId, 128);
     _requiredText(workspaceId, 256);
     final path = backupPath(logicalPath);
-    if (!path.startsWith('Backups/') && !path.startsWith('Backups_')) {
+    if (!path.startsWith('Backups/')) {
       throw const FormatException('S03_STAGE_PATH_UNSUPPORTED');
     }
     if (_maybeDigest(expectedSha256) == null ||
