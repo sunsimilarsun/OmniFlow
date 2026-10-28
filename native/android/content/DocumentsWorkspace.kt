@@ -1431,11 +1431,14 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * read in order and never selected using modification timestamps.
      */
     private fun workspaceHistoryInventory(
-        tree: Uri, ledger: Node?, target: WorkspaceFileLedger.Target
+        tree: Uri, ledger: Node?, target: WorkspaceFileLedger.Target,
+        maxSegmentInclusive: Int? = null
     ): WorkspaceHistoryInventory {
         if (ledger == null) return WorkspaceHistoryInventory(null,
             emptyList(), emptyList(), 0, 0)
         val paths = listOf(0 to ledger) + workspaceHistoryFolders(tree, ledger)
+            .filter { maxSegmentInclusive == null ||
+                it.first <= maxSegmentInclusive }
         val heads = ArrayList<WorkspaceFileLedger.Head>()
         val stages = ArrayList<WorkspaceOrphanRecovery.Stage>()
         var previous: WorkspaceFileLedger.Head? = null
@@ -1873,6 +1876,57 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             throw DocumentsFailure("STAGE_CHANGED")
         return report + mapOf("content" to bytes, "state" to "observed_bytes",
             "authorityState" to "staged")
+    }
+
+    /**
+     * A crash after creating a new segment folder but before writing its
+     * anchor leaves a visible orphan. With explicit confirmation and the
+     * preceding full segment's exact hash, repair by CREATE ONLY. No marker
+     * or data file is removed; existing anchors are never overwritten.
+     */
+    @Synchronized override fun workspaceRepairArchiveAnchor(
+        target: WorkspaceFileLedger.Target, segment: Int,
+        expectedParentSha256: String, userConfirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        if (!userConfirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        try { target.validate() }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        if (segment !in 1..WorkspaceHistorySegments.MAX_SEGMENTS ||
+            !Regex("[0-9a-f]{64}").matches(expectedParentSha256))
+            throw DocumentsFailure("INVALID_ARCHIVE_REPAIR")
+        val (tree, root) = workspaceRoot(true)
+        val ledger = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
+        val prefix = workspaceHistoryInventory(tree, ledger, target,
+            segment - 1)
+        val preceding = prefix.head
+            ?: throw DocumentsFailure("ARCHIVE_PARENT_MISSING")
+        if (preceding.entry.generation !=
+                WorkspaceHistorySegments.previousGeneration(segment) ||
+            preceding.sha256 != expectedParentSha256)
+            throw DocumentsFailure("ARCHIVE_PARENT_CONFLICT")
+        val dir = workspaceSegmentFolder(tree, ledger, target, segment, false)
+            ?: throw DocumentsFailure("ARCHIVE_SEGMENT_MISSING")
+        val observed = children(tree, dir.id)
+        if (observed.any {
+            WorkspaceFileLedger.isPossibleMarker(it.name) ||
+                !(WorkspaceFileLedger.isStageFile(it.name) ||
+                  it.name.startsWith("anchor-"))
+        }) throw DocumentsFailure("ARCHIVE_REPAIR_REQUIRES_REVIEW")
+        workspaceEnsureAnchor(tree, dir, target, preceding)
+        val repaired = workspaceHistoryInventory(tree, ledger, target)
+        return@synchronized mapOf(
+            "state" to "archive_anchor_verified",
+            "module" to target.module, "nativeId" to target.nativeId,
+            "logicalPath" to target.logicalPath,
+            "segment" to segment,
+            "parentSha256" to preceding.sha256,
+            "lastObservedGeneration" to repaired.head?.entry?.generation,
+            "originalsPreserved" to true,
+            "authorityState" to "staged",
+            "authorityActivated" to false,
+            "providerCasGuaranteed" to false
+        )
     }
 
     /**
