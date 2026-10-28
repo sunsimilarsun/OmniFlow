@@ -275,3 +275,45 @@ Concrete refusal errors include `INVALID_TARGET, INVALID_PARENT, READ_ONLY, PERM
 - G0 CHECKED; G1/G2 SOURCE_ONLY; G3 BLOCKED; G4 bridge SOURCE_ONLY; G5 NOT_RUN.
 - Crash/retry refinement: exact immutable blobs, heads and the stable file remain authoritative *evidence*; an app-private `workspace_seen:` hint is persisted after staging/commit strictly to prevent accidental switching of the selected tree once pending flags are cleared, never as a substitute for file headers. Users who lose local tree URI preferences must explicitly reselect the workspace and re-scan; no automatic authority reconstruction from an unrelated folder.
 - **Next first step**: provider-specific capability/operation matrix device execution after all modules are wired, plus a deterministic recovery UI for incomplete marker/orphan/prefs-loss; discuss the unavoidable UX tradeoff: a generic SAF Provider cannot offer *both* arbitrary external editing and guaranteed automatic atomic replacement. B2 must choose manual-apply/fail-closed semantics unless a specific trusted Provider implementation supplies proven CAS.
+
+
+## Slice 11: actionable orphan/conflict recovery, 256+ append-only archive, v1 Port freeze candidate (2026-10-28)
+
+### Baseline and concurrency isolation
+- Rechecked main = ad958d2057d249be4ba738ac8f72ac4609b65bfb, AGENTS.md, S00 #92 latest baseline 256a61feb27a12c46034a3d8dad30d9c5b767574, S01 #93 latest c5dafc719799d3a18d1adf5a091cf5a84fac5658, Batch B #95 PRE-FREEZE and all active domain PR owners.
+- Created dedicated continuation branch feature/s00-recovery-archive-freeze-20261028-v2 at S00 #92 HEAD; an earlier suggested branch feature/s00-recovery-archive-contract-20261028 already existed at the same SHA and was **not** modified. This work remains an independent dependent Draft PR, targeting the S00 branch; S00 #92, S01 #93, main, other domain PRs and B10 build/nav files were not overwritten or rebased.
+- Existing single DocumentsWorkspace writer and dev.omniflow/documents.v1 on-demand SAF worker are reused. No second store, manual file GC, broad storage grant or Router/Home eager initialization.
+
+### Source changes actually submitted
+1. New native/android/content/WorkspaceRecoveryPolicy.kt: classify per-entity stage/orphan, exact owner/source/hash checks, bounded 24-name pagination, allowed inspect/retry/preserve actions, canonical hash-addressed immutable review evidence; reject corrupt and forged review.
+2. DocumentsWorkspace.kt/Bridge.kt + WorkspaceFilePort interface: callable workspaceOrphanInventory, workspaceInspectOrphan, workspaceReviewOrphan, workspaceResumePendingHead, user confirmed only. The preserve action copies **raw bytes** to another orphan-copy-fullSHA.blob and creates a review-SHA20.json canonical receipt after readback; the original stage is untouched. Crash pending state remains inspectable; retry_stage only re-validates an exact stage and reinstates pending, no stable overwrite. Pending-head resume requires matching parent/content SHA and uses the existing commitObservedHead verification.
+3. New native/android/content/WorkspaceHistoryArchive.kt: serial 256-entry segments linked by sealed previousSealSHA/previousHeadSHA and sourceRevision; page1 is the existing root without moving/removing files; page2 starts global generation257 using local g1, continues through 512 and subsequent paginated batches of 128 segments.
+4. DocumentsWorkspace.kt/Bridge.kt/Port: workspaceArchiveInventory, workspaceSealHistorySegment, workspaceVerifyArchivedSegment. Explicit sealing requires 256 linked canonical heads, each stage blob's complete SHA, reviewed+copied otherwise orphan stages, stable tip readback, no pending writer; appends a new verified seal without removing or rewriting source. A matching already-written seal with pending flag can be recognized and pending cleanup retried after stable readback. New writes and observed heads route into the next segment after seal; listSnapshot/readVerified report archive-aware current and global generation.
+5. New lib/src/content/workspace_file_port_v1.dart: thin typed source-scoped consumer for all 13 MethodChannel operations; no alternate SAF writer or silent user confirmation.
+6. Added JUnit test **source** to the already Host-synced native/android/test/OpenFileRevisionPolicyTest.kt: orphan classification, canonical review tampering, pagination, 256/257/512 segment boundaries, missing/gap/duplicate/fork/cross-owner cases. Added test/workspace_file_port_v1_test.dart with source-only Flutter MethodChannel request/failure tests.
+7. New docs/storage/WORKSPACE_FILE_PORT_V1.md: v1 API/wire freeze candidate and explicit S01–S09/B10 Target, receipt, security, failure and authority gating matrix. Because docs/batch_b/STORAGE_CONTRACT.md belongs to the separate PR #95, this continuation does not edit PR #95.
+
+### Executed vs NOT RUN
+- Actually executed: GitHub baseline/PR/owner check, remote code readback and schema/ownership inspections; no known colliding S00 continuation branch edited. Static source-text checks to be recorded in the final report are **not** Kotlin/Flutter runtime tests.
+- **NOT RUN** by user agreement: Kotlin/JUnit compilation or unit tests, Flutter analyze/test, Gradle/Room upgrade, APK/Actions artifact, SAF provider FS flags/race/failure/permission tests, process-kill recovery, external editor, multi-process and real Android UI. Any "SOURCE_ONLY" marker is not PASS.
+- Existing source sync script copies native/android/content production Kotlin recursively and has OpenFileRevisionPolicyTest.kt in test allowlist. Build scripts and shared bootstrap were not changed.
+
+### Behavior, known safety limits and acceptance
+- Current legacy DB remains authoritative, no file-primary. Stage/observed head/review/archived seal is only evidence, never authority activation. Candidate statuses remain legacy_authority/staged/partial/conflict; G3 is explicitly blocked.
+- SAF Provider cannot generally do atomic O_EXCL/CAS/fsync; race/replacement/rename may occur between observation and user/editor action. Rechecks before/after each action help detect conflict but cannot prove provider-level atomicity. All endpoints refuse unexpected head/sha/file changes and preserve both candidates.
+- The root WorkspaceFileLedger history can advance beyond 256 only **after user-confirmed successful seal**; each segment itself retains original 256 limit and 2000-per-directory provider guard. Global generation is (segment-1)*256+page-local generation. No prior history file or user document is deleted, moved, or compacted.
+- An interrupted or external-mutated archive seal can leave a partial permanent marker; fail closed with archive conflict rather than overwrite/delete. Explicit append-only recovery evidence and device-driven repair procedure for corrupted seal is still required before release.
+- The older S01-specific OpenNoteCommitChain candidate history is a *different* legacy format and retains its own 256-generation ceiling; its migration into the generic segmented ledger is **not** automatic. B10/S01 must analyze identities and verify both chains in a coordinated merge.
+- Archive seal verification requires reading up to 256 blobs (max 6MiB each). This is an explicitly user-invoked background SAF task, not app startup. Large history index itself remains bounded and can return an explicit limit/partial; no truncation or silent omission.
+
+### Gates / remaining / next
+| Gate | State |
+| --- | --- |
+| G0 source / ownership | CHECKED, code-grounded |
+| G1 port/recovery/archive logic and test source | SOURCE_ONLY, test execution NOT RUN |
+| G2 staged/recovery/archive SAF implementation | SOURCE_ONLY, Provider readback/race/durability NOT RUN |
+| G3 legacy business authority | BLOCKED (source transactional consistency, old writer freeze, CAS/provider, rollback, index/relationship closure) |
+| G4 cross-module UI | BLOCKED (S09 recovery controls; B10 protected shared routes/Host) |
+| G5 consolidated Android tests | NOT RUN |
+
+**Next first step:** Before merging, B10 and S01 compare the new v1 API with all domain adapters and reconcile S01's divergent DocumentsWorkspace bridge/workflow as a controlled three-way merge; then wire S09's user-confirmed orphan/resolve/archive UX. Improve crash recovery for an incomplete immutable archive marker via append-only compensating evidence (never truncate it) and run the planned full provider/Android acceptance after all module work is integrated.
