@@ -51,7 +51,8 @@ internal data class S02StorageReadback(
 internal object S02StorageHandoff {
     fun stageRequest(
         value: S02CompleteRecord,
-        snapshot: S02SnapshotEvidence
+        snapshot: S02SnapshotEvidence,
+        audit: S02AuditReport
     ): S02StorageStageRequest {
         val c = S02CompleteRecordCodec.validate(value).content
         if (!snapshot.transactionallyFrozen || snapshot.snapshotId.isBlank() ||
@@ -59,6 +60,17 @@ internal object S02StorageHandoff {
             throw S02Rejected("S02_SNAPSHOT_NOT_PROVEN")
         if (c.deletedAt != null) throw S02Rejected("S02_TOMBSTONE_NOT_STAGED")
         val bytes = S02CompleteRecordCodec.encode(value)
+        val candidateSha = ContentContract.sha256(bytes)
+        if (audit.partial || audit.sourceCount != snapshot.expectedEligibleCount ||
+            audit.capturedCount != snapshot.expectedEligibleCount ||
+            audit.proposedFiles.size != audit.eligibleCount ||
+            audit.proposedFiles.count {
+                it.logicalPath == c.proposedPath() &&
+                    it.fullSha256 == candidateSha &&
+                    it.fullSourceFingerprint == value.sourceFingerprint &&
+                    it.byteLength == bytes.toByteArray(Charsets.UTF_8).size
+            } != 1)
+            throw S02Rejected("S02_AUDIT_NOT_VERIFIED")
         return S02StorageStageRequest(
             module = "s02",
             nativeId = c.itemId,
