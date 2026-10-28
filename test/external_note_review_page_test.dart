@@ -29,6 +29,7 @@ void main() {
   var conflictingYamlId = false;
   var mergeAvailable = false;
   var malformedMerge = false;
+  var driftAfterMergePreview = false;
   Map<Object?, Object?>? contentCreate;
   Map<String, Object?> observation() => {
     'itemId': noteId, 'authority': 'legacy_authority',
@@ -105,6 +106,7 @@ void main() {
     conflictingYamlId = false;
     mergeAvailable = false;
     malformedMerge = false;
+    driftAfterMergePreview = false;
     contentCreate = null;
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(docs, (call) async {
@@ -140,7 +142,8 @@ void main() {
           expect(call.arguments['expectedReviewToken'], 'c' * 64);
           final choices = call.arguments['choices'] as List;
           expect(choices, ['EXTERNAL']);
-          const body = '外部修改';
+          final body = driftAfterMergePreview && call.arguments['confirmed'] == true
+              ? '后续变更' : '外部修改';
           final sha = backupSha256(utf8.encode(body));
           return {
             ...review(),
@@ -317,6 +320,102 @@ void main() {
     await tap(tester, '外部编辑前：保存三方对照基准');
     await tap(tester, '确认');
     expect(find.textContaining('操作未确认'), findsOneWidget);
+    expect(contentCreate, isNull);
+  });
+
+
+  testWidgets('safe external YAML title and tags require separate user opt-in',
+      (tester) async {
+    safeYaml = true;
+    await open(tester);
+    await preserve(tester);
+    expect(find.textContaining('保护字段不导入'), findsOneWidget);
+    expect(find.textContaining('新笔记采用外部标题'), findsOneWidget);
+    expect(find.textContaining('新笔记采用外部标签'), findsOneWidget);
+    await tap(tester, '新笔记采用外部标题：编辑器标题');
+    await tap(tester, '新笔记采用外部标签：教材, 备课');
+    await tap(tester, '2. 导入为全新笔记副本');
+    await tap(tester, '确认');
+    final args = contentCreate!;
+    final content = args['content'] as Map;
+    expect(content['title'], '编辑器标题（外部副本）');
+    expect(content['tags'], ['教材', '备课']);
+    expect(content['body'], external);
+    expect(args['idempotencyKey'] as String, startsWith('external-import-opt:'));
+    expect((content as Map).containsKey('id'), isFalse);
+    expect(calls, isNot(contains('content:update')));
+  });
+
+  testWidgets('foreign YAML identity blocks opt-in but retains raw text',
+      (tester) async {
+    safeYaml = true;
+    conflictingYamlId = true;
+    await open(tester);
+    await preserve(tester);
+    expect(find.textContaining('外部 ID'), findsOneWidget);
+    expect(find.textContaining('新笔记采用外部标题'), findsNothing);
+    await tap(tester, '2. 导入为全新笔记副本');
+    await tap(tester, '确认');
+    final draft = contentCreate!['content'] as Map;
+    expect(draft['title'], '标题（外部副本）');
+    expect(draft['tags'], isEmpty);
+  });
+
+  testWidgets('every changed line must be chosen before independent merge copy',
+      (tester) async {
+    state = 'both_changed';
+    baseAvailable = true;
+    mergeAvailable = true;
+    await open(tester);
+    await preserve(tester);
+    expect(find.textContaining('逐行人工合并'), findsOneWidget);
+    var preview = tester.widget<OutlinedButton>(
+      find.widgetWithText(OutlinedButton, '预览人工合并草稿'));
+    expect(preview.onPressed, isNull);
+    await tap(tester, '外部');
+    preview = tester.widget<OutlinedButton>(
+      find.widgetWithText(OutlinedButton, '预览人工合并草稿'));
+    expect(preview.onPressed, isNotNull);
+    await tap(tester, '预览人工合并草稿');
+    expect(calls, contains('docs:composeReviewedExternalManualMerge'));
+    expect(contentCreate, isNull);
+    await tap(tester, '另存独立合并草稿');
+    await tap(tester, '确认');
+    expect(calls.where((x) => x == 'docs:composeReviewedExternalManualMerge').length, 2);
+    final content = contentCreate!['content'] as Map;
+    expect(content['body'], '外部修改');
+    expect(content['title'], '标题（合并草稿）');
+    expect(contentCreate!['idempotencyKey'] as String, startsWith('external-merge:'));
+    expect(calls, isNot(contains('content:update')));
+  });
+
+  testWidgets('changed native merge result after preview cannot create note',
+      (tester) async {
+    state = 'both_changed';
+    baseAvailable = true;
+    mergeAvailable = true;
+    await open(tester);
+    await preserve(tester);
+    await tap(tester, '外部');
+    await tap(tester, '预览人工合并草稿');
+    driftAfterMergePreview = true;
+    await tap(tester, '另存独立合并草稿');
+    await tap(tester, '确认');
+    expect(contentCreate, isNull);
+    expect(find.textContaining('操作未完成'), findsOneWidget);
+  });
+
+  testWidgets('structurally changed Markdown rejects automatic or forced merge',
+      (tester) async {
+    state = 'both_changed';
+    baseAvailable = true;
+    mergeAvailable = true;
+    malformedMerge = true;
+    await open(tester);
+    await preserve(tester);
+    expect(find.textContaining('人工逐行合并不可用'), findsOneWidget);
+    expect(find.text('预览人工合并草稿'), findsNothing);
+    expect(calls, isNot(contains('docs:composeReviewedExternalManualMerge')));
     expect(contentCreate, isNull);
   });
 
