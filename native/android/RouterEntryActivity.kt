@@ -808,15 +808,10 @@ class RouterEntryActivity : Activity() {
         if (normalized == null || normalized == BrowserUrlPolicy.BLANK) {
             throw IllegalArgumentException("内置浏览器仅支持 HTTP/HTTPS 网页链接")
         }
-        val target = Intent(this, BrowserActivity::class.java).apply {
-            action = Intent.ACTION_VIEW
-            data = Uri.parse(normalized)
-            putExtra(BrowserActivity.EXTRA_URL, normalized)
-            // One browser document per explicit routing launch. The browser
-            // stays in Recents; the excluded Router task does not follow it.
-            addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        if (!FeatureEntryPoints.isAvailable(this, FeatureEntryPoints.BROWSER)) {
+            throw ActivityNotFoundException("浏览器模块尚未安装")
         }
-        startActivity(target)
+        startActivity(FeatureEntryPoints.browser(this, url = normalized))
         finish()
     }
 
