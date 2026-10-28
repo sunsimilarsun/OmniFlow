@@ -343,6 +343,78 @@ class BrowserOpenDataB1ContractTest {
             .contains(BrowserOpenDataStorageContract.ErrorCode.ACTIVATION_NOT_VERIFIED))
     }
 
+    @Test fun unifiedBatchPreflightPreservesSourcesWithoutTouchingStores() {
+        val rawLocal = "||ads.example.org^\n"
+        val config = BrowserOpenDataFilters.Config(
+            listOf(BrowserOpenDataFilters.Subscription(localA, "local one", null,
+                enabled = true, localRuleSha256 = bookmarks.sha256(rawLocal))),
+            emptySet(), setOf("blocked.example.org")
+        )
+        val rawSourceHash = bookmarks.sha256("external consistent raw SharedPreferences")
+        val input = BrowserOpenDataBatchPreflight.LegacyInput(
+            bookmarks = listOf(BrowserBookmarkStore.Entry(
+                "https://example.org/math", "数学收藏")),
+            scripts = listOf(storedScript()),
+            filterConfig = config,
+            localFilterTextById = mapOf(localA to rawLocal),
+            sourceRevision = "sha256:$rawSourceHash",
+            sourceSha256 = rawSourceHash,
+            consistentCaptureConfirmed = true
+        )
+        val plan = BrowserOpenDataBatchPreflight.prepare(input)
+        assertTrue(plan.readyForS00Planning)
+        assertTrue(plan.blockers.isEmpty())
+        assertEquals(6, plan.candidateFiles.size)
+        assertNotNull(plan.candidateFiles[BrowserOpenDataBookmarks.LOGICAL_PATH])
+        assertNotNull(plan.candidateFiles[BrowserOpenDataScriptIndex.PATH])
+        assertNotNull(plan.candidateFiles[BrowserOpenDataFilters.CONFIG])
+        assertEquals(rawLocal, plan.candidateFiles[filters.localFilePath(localA)])
+        assertEquals(6, BrowserOpenDataStorageContract.requests(plan.plan!!).size)
+        assertTrue(plan.plan.authority ==
+            BrowserOpenDataStorageContract.Authority.LEGACY_AUTHORITY)
+    }
+
+    @Test fun missingRulesAndUnconfirmedSnapshotRefuseAnyStageableBatch() {
+        val rawLocal = "||ads.example.org^\n"
+        val input = BrowserOpenDataBatchPreflight.LegacyInput(
+            bookmarks = emptyList(),
+            scripts = listOf(storedScript()),
+            filterConfig = BrowserOpenDataFilters.Config(
+                listOf(BrowserOpenDataFilters.Subscription(localA, "Local", null,
+                    true, bookmarks.sha256(rawLocal))), emptySet(), emptySet()),
+            localFilterTextById = emptyMap(),
+            sourceRevision = "snapshot-1",
+            sourceSha256 = bookmarks.sha256("raw"),
+            consistentCaptureConfirmed = false
+        )
+        val result = BrowserOpenDataBatchPreflight.prepare(input)
+        assertFalse(result.readyForS00Planning)
+        assertTrue(result.candidateFiles.isEmpty())
+        assertTrue(result.blockers.any { it.startsWith("LOCAL_FILTER_SOURCE_SET_MISMATCH") })
+        assertTrue(result.blockers.contains("SNAPSHOT_NOT_ATOMIC"))
+        assertTrue(result.plan != null && !result.plan.canStageViaS00)
+    }
+
+    @Test fun unsafeBookmarkAndScriptSourceFailWholeBatchRatherThanPartialExport() {
+        val hash = bookmarks.sha256("snapshot")
+        val input = BrowserOpenDataBatchPreflight.LegacyInput(
+            bookmarks = listOf(BrowserBookmarkStore.Entry("javascript:alert(1)", "X")),
+            scripts = listOf(storedScript(
+                source = "const api_key='abcdefghijklmnopqrst';")),
+            filterConfig = BrowserOpenDataFilters.Config(
+                emptyList(), emptySet(), emptySet()),
+            localFilterTextById = emptyMap(),
+            sourceRevision = "sha256:$hash",
+            sourceSha256 = hash,
+            consistentCaptureConfirmed = true
+        )
+        val candidate = BrowserOpenDataBatchPreflight.prepare(input)
+        assertTrue(candidate.blockers.contains("BOOKMARKS_UNSAFE_OR_CORRUPT"))
+        assertTrue(candidate.blockers.any { it.startsWith("SCRIPT_NOT_PORTABLE:") })
+        assertFalse(candidate.readyForS00Planning)
+        assertTrue(candidate.candidateFiles.isEmpty())
+    }
+
     @Test fun permissionLossAndDestructivePathsFailWithUserDataRetained() {
         val hash = bookmarks.sha256("snapshot")
         val revoked = BrowserOpenDataChanges.FileEvidence(
