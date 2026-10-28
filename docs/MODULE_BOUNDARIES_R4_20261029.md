@@ -65,6 +65,7 @@ tools/module_boundary_guard.py：
 ## 四、验证（证据限定到对应源码）
 
 - Kotlin/JVM：GitHub ExternalMediaRoutePolicy.kt blob SHA 8aae56c0fa6d0aed880e8e30c2d9ea380613f806 与本地 git hash-object 一致，真实策略文件使用 kotlinc 编译，19/19 定向断言通过。
+- Kotlin/Android 最小桩：GitHub FeatureEntryPoints.kt 和 ExternalMediaLauncher.kt 的精确 blob SHA 与本地编译文件一致，使用最小 Android Intent/PackageManager 桩编译并完成 14 项路由、选项、外部播放委托验证。**这不是 Android Gradle / 真机测试**。
 - Python：GitHub module_boundary_guard.py blob SHA 57e0b4549f1c631b3925b216d976521e4d3f55fa，与本地测试文件对应源码完全一致；10/10 人工合成临时仓库单元测试通过。
 - 远端 Git 树：用精确 GitHub tree 枚举、与源文件归属 JSON 对比，250/250 个源文件均被唯一登记，没有缺失、陈旧或未知所有者。
 - **新增但未运行**：FeatureEntryPointsTest.kt（Android/Robolectric）、ExternalMediaRoutePolicyTest.kt、tools/test_r4_feature_launch_wiring.py；整个仓库 Python 测试、Flutter analyze/test、Android Gradle、APK/签名及真机均未执行。
