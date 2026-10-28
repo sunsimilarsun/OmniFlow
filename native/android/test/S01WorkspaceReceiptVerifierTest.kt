@@ -15,7 +15,8 @@ class S01WorkspaceReceiptVerifierTest {
     private fun bundle() = S01LegacyNoteContinuityCodec.encode(note())
 
     private fun observedReceipt(bundle: S01LegacyNoteContinuityCodec.Bundle): Map<String, Any?> =
-        mapOf("module" to "b05", "nativeId" to id,
+        mapOf("protocolVersion" to 1, "protocolFormat" to "omniflow.workspace-port.v1",
+            "module" to "b05", "nativeId" to id,
             "sourceRevision" to 3L, "sourceHash" to bundle.sourceHash,
             "destinationLogicalPath" to "Notes/note-$id.md",
             "destinationHash" to bundle.markdownSha256,
@@ -122,6 +123,44 @@ class S01WorkspaceReceiptVerifierTest {
             "lastErrorCode" to "UNTRACKED_STABLE_FILE", "content" to null))
         assertEquals(S01WorkspaceReceiptVerifier.Code.PROVIDER_CONFLICT, collision.code)
         assertEquals("UNTRACKED_STABLE_FILE", collision.providerError)
+    }
+
+    @Test fun v1ProtocolAndSecurityCapabilitiesAreStrictlyRequired() {
+        val original = observedReceipt(bundle())
+        for (receipt in listOf(
+            original - "protocolVersion", original - "protocolFormat",
+            original + ("protocolVersion" to 2),
+            original + ("protocolFormat" to "omniflow.workspace-port.v2"),
+            original + ("protocolVersion" to "1")
+        )) {
+            assertEquals(S01WorkspaceReceiptVerifier.Code.UNSUPPORTED_PROTOCOL,
+                verify(r = receipt).code)
+        }
+        for (change in listOf(
+            mapOf("sourceRevisionChecked" to true),
+            mapOf("providerCasGuaranteed" to true)
+        )) {
+            assertEquals(S01WorkspaceReceiptVerifier.Code.UNEXPECTED_AUTHORITY,
+                verify(r = original + change).code)
+        }
+    }
+
+    @Test fun partialReceiptsCannotHideMalformedMarkersOrSpoofedErrors() {
+        val raw = observedReceipt(bundle())
+        for (change in listOf(
+            mapOf("pendingRecovery" to "false"),
+            mapOf("fileObservationMatchesHead" to 1),
+            mapOf("generation" to 257L),
+            mapOf("stableObservedSha256" to "abc"),
+            mapOf("lastErrorCode" to "TOKEN=private"),
+            mapOf("authorityState" to "unrecognized", "lastErrorCode" to "READ_ONLY")
+        )) {
+            assertEquals(S01WorkspaceReceiptVerifier.Code.INVALID_RECEIPT,
+                verify(r = raw + change).code)
+        }
+        val stagedOnly = raw - setOf("content", "state")
+        assertEquals(S01WorkspaceReceiptVerifier.Code.MARKDOWN_CHANGED,
+            verify(r = stagedOnly + ("destinationHash" to "a".repeat(64))).code)
     }
 
     @Test fun tombstoneCannotBeConfusedWithAnOrdinaryStagingCandidate() {
