@@ -242,6 +242,41 @@ class BackupVolumePlan {
 }
 
 class BackupVolumePlanner {
+  /// Safer B2 entrypoint: inspect the unchanged source ZIP with the existing
+  /// S03 policy BEFORE describing segment stages. A partial archive may have
+  /// a recoverable multipart byte layout, but it never becomes a complete
+  /// backup or an authorized restore merely because this method returns.
+  static Future<BackupVolumePlan> preflightAndPlan(
+    List<int> archiveBytes, {
+    required String sourceSnapshotReceiptSha256,
+    bool allowMultipartCandidate = false,
+    int? availableFreeBytes,
+  }) async {
+    // Apply cheap bounds and explicit-choice guards before decompressing ZIP.
+    if (!allowMultipartCandidate) {
+      throw const FormatException('S03_MULTIPART_OPT_IN_REQUIRED');
+    }
+    if (archiveBytes.length <= BackupVolumeFormat.singleBlobLimit) {
+      throw const FormatException('S03_SINGLE_ARCHIVE_PREFERRED');
+    }
+    if (archiveBytes.length > BackupVolumeFormat.archiveByteLimit) {
+      throw const FormatException('S03_ARCHIVE_TOO_LARGE');
+    }
+    final inspection = await BackupZipPreflight.inspectBytes(
+      archiveBytes, availableFreeBytes: availableFreeBytes,
+    );
+    if (inspection.state == BackupPreflightState.rejected ||
+        inspection.manifest == null) {
+      throw const FormatException('S03_VOLUME_INVALID_ZIP');
+    }
+    return plan(archiveBytes,
+        sourceSnapshotReceiptSha256: sourceSnapshotReceiptSha256,
+        allowMultipartCandidate: true);
+  }
+
+  /// Geometry-only helper; DOES NOT verify the archive ZIP or trusted source
+  /// receipt. Future B2 wiring must use preflightAndPlan above, not this
+  /// helper alone, before calling the actual S00 provider.
   /// A single <=6 MiB archive should instead use the existing S00 single-blob
   /// path. Multipart is explicit opt-in and never silently selected.
   static BackupVolumePlan plan(
