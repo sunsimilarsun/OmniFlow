@@ -5,6 +5,6 @@ import org.junit.Test
 
 class BrowserSplitInstallPolicyTest {
     @Test fun sharedLocalAndNetworkCompatibilityGate() {
-        assertTrue(BrowserSplitInstallChecks.runAll() >= 38)
+        assertTrue(BrowserSplitInstallChecks.runAll() >= 40)
     }
 }
