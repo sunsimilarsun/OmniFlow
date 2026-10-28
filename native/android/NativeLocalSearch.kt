@@ -16,7 +16,7 @@ import android.os.CancellationSignal
 import android.os.SystemClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
-import dev.omniflow.omniflow.content.ContentContract
+import dev.omniflow.omniflow.content.CoreTextPolicy
 
 /**
  * Local search for the one native Router UI.
@@ -191,9 +191,14 @@ internal object NativeLocalSearch {
         // File Notes are searched on demand in Notes/Fresh, NOT on Router first frame.
         val savedIndexStatus = "disabled"
 
-        val todo = if (scopes.todos) NativeTodoSuggestions.search(
-            context, term, cancellation, ::reading, queryReading)
-            else NativeTodoSuggestions.Result(emptyList(), "disabled")
+        val todo = if (!scopes.todos) TodoSearchResult(emptyList(), "disabled")
+            else try {
+                OptionalFeaturePorts.todoSearchOrNull(context)
+                    ?.search(context, term, cancellation, ::reading, queryReading)
+                    ?: TodoSearchResult(emptyList(), "module_not_installed")
+            } catch (error: ModulePortFailure) {
+                TodoSearchResult(emptyList(), error.code.lowercase())
+            }
         for (hit in todo.hits) {
             cancellation?.throwIfCanceled()
             result.add(Item("todo", hit.title, hit.subtitle, todoId = hit.id,
@@ -281,10 +286,13 @@ internal object NativeLocalSearch {
             "todo" -> {
                 // The exact selected UUID is passed to the already existing
                 // TodoBridge takeLaunchTarget path, including cold/warm launches.
-                val id = TodoStore.validId(item.todoId)
+                if (!ModulePreferences.isEnabled(activity, "todo"))
+                    throw IllegalArgumentException("Todo 模块未安装或已停用")
+                val id = CoreTextPolicy.uuid(item.todoId
+                    ?: throw IllegalArgumentException("待办标识无效"))
                 activity.startActivity(Intent(activity, MainActivity::class.java).apply {
                     putExtra(MainActivity.EXTRA_DESTINATION, WorkspaceDestination.TODOS.wireValue)
-                    putExtra(TodoReminders.EXTRA_ITEM, id)
+                    putExtra(WorkspaceIntentContracts.TODO_ITEM, id)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 })
                 return
