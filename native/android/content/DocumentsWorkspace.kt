@@ -1501,6 +1501,30 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val chain = workspaceEpochChain(
             tree, ledger, target, allowTrailingEmptyPending = partial && pending != null
         )
+        // Exact retry of a successfully prepared but still empty next epoch.
+        // No new anchor/file is written; the sealed historical segment stays.
+        if (!partial && chain.size > 1 && chain.last().head == null) {
+            val prepared = chain.last()
+            val prior = chain[chain.lastIndex - 1].head
+            if (prior != null && prior.sha256 == expectedHeadSha256 &&
+                prior.entry.sourceRevision == target.sourceRevision &&
+                prior.entry.sourceHash == target.sourceHash &&
+                prepared.anchor?.previousHeadSha256 == prior.sha256) {
+                if (pending != null && pending !=
+                    WorkspaceFileEpochs.encode(prepared.anchor))
+                    throw DocumentsFailure("ARCHIVE_PENDING_CONFLICT")
+                if (!prefs.edit().putBoolean(workspaceSeenKey(target), true)
+                        .remove(archiveKey).commit())
+                    throw DocumentsFailure("STATE_NOT_SAVED")
+                return@synchronized mapOf<String, Any?>(
+                    "state" to "archive_prepared", "authorityState" to "staged",
+                    "authorityActivated" to false, "epoch" to prepared.number,
+                    "archivedHeadSha256" to prior.sha256,
+                    "anchorSha256" to WorkspaceFileEpochs.anchorSha256(
+                        prepared.anchor),
+                    "archivedFilesRemoved" to 0, "unchanged" to true)
+            }
+        }
         val previous = chain.last().head ?: throw DocumentsFailure("ARCHIVE_NOT_READY")
         if (previous.sha256 != expectedHeadSha256 ||
             previous.entry.sourceRevision != target.sourceRevision ||
@@ -2148,7 +2172,14 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         }
         val latest = if (ledger == null) null else try {
             workspaceLatestHead(workspaceEpochChain(tree, ledger, target))
-        } catch (_: DocumentsFailure) { null }
+        } catch (_: DocumentsFailure) {
+            if (prefs.contains("workspace_archive_pending:${target.module}:${target.idHash}"))
+                try {
+                    workspaceLatestHead(workspaceEpochChain(
+                        tree, ledger, target, allowTrailingEmptyPending = true))
+                } catch (_: DocumentsFailure) { null }
+            else null
+        }
         val current = latest?.head
         val missingRestoreReady = if (stable == null && latest != null &&
             current != null) try {
@@ -2185,6 +2216,10 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "malformedPreviewCount" to malformedCount,
             "truncated" to (candidateCount > WorkspaceFileRecoveryPolicy.MAX_PREVIEW_ITEMS),
             "pendingKinds" to pendingKinds,
+            "archiveResumeExpectedHeadSha256" to if (
+                "archive" in pendingKinds &&
+                current?.entry?.generation == WorkspaceFileLedger.MAX_VERSIONS.toLong()
+            ) current.sha256 else null,
             "actions" to actions,
             "needsUserConfirmation" to true,
             "automaticAdoption" to false,
