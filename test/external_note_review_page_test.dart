@@ -734,4 +734,81 @@ void main() {
     expect(contentCreate, isNull);
   });
 
+
+  testWidgets('healthy snapshot replica requires explicit confirmation and never imports', (tester) async {
+    await open(tester);
+    await tap(tester, '检查已保全的外部快照与中断记录');
+    final button = find.byTooltip('保全同SHA应急副本');
+    expect(button, findsOneWidget);
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tap(tester, '取消');
+    expect(replicaSaved, isFalse);
+    expect(contentCreate, isNull);
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tap(tester, '确认');
+    expect(replicaSaved, isTrue);
+    expect(calls, contains('docs:preserveVerifiedExternalSnapshotReplica'));
+    expect(find.textContaining('同 SHA 原始快照的独立应急副本已核验'), findsOneWidget);
+    expect(contentCreate, isNull);
+  });
+
+  testWidgets('same-SHA replica restores isolated copy after live stable changes', (tester) async {
+    evidenceCorrupted = true;
+    replicaSaved = true; // Saved before corruption in a prior session.
+    currentStableReconstructible = false;
+    await open(tester);
+    await tap(tester, '检查已保全的外部快照与中断记录');
+    await tap(tester, '隔离处理');
+    await tap(tester, '1. 隔离保全损坏原字节');
+    await tap(tester, '确认');
+    final stable = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, '2. 从完整稳定文件另建隔离恢复副本'));
+    expect(stable.onPressed, isNull);
+    final rescueFinder = find.widgetWithText(
+        FilledButton, '3. 从同SHA应急副本另建隔离恢复副本');
+    expect(tester.widget<FilledButton>(rescueFinder).onPressed, isNotNull);
+    await tap(tester, '3. 从同SHA应急副本另建隔离恢复副本');
+    await tap(tester, '确认');
+    expect(reconstructionSaved, isTrue);
+    expect(calls.last, 'docs:inspectExternalSnapshotRecovery');
+    expect(calls, contains('docs:reconstructExternalSnapshotCopy'));
+    expect(find.textContaining('已从同 SHA 应急副本生成完整隔离文件'), findsOneWidget);
+    expect(contentCreate, isNull);
+    expect(calls, isNot(contains('content:update')));
+  });
+
+  testWidgets('different old export baseline never enables replica reconstruction', (tester) async {
+    evidenceCorrupted = true;
+    baseAvailable = true; // Old export hash does not match edited snapshot.
+    currentStableReconstructible = false;
+    await open(tester);
+    await tap(tester, '检查已保全的外部快照与中断记录');
+    await tap(tester, '隔离处理');
+    await tap(tester, '1. 隔离保全损坏原字节');
+    await tap(tester, '确认');
+    final rescue = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, '3. 从同SHA应急副本另建隔离恢复副本'));
+    expect(rescue.onPressed, isNull);
+    expect(replicaSaved, isFalse);
+    expect(reconstructionSaved, isFalse);
+  });
+
+  testWidgets('unverified replica write receipt cannot be reported successful', (tester) async {
+    replicaInvalidReceipt = true;
+    await open(tester);
+    await tap(tester, '检查已保全的外部快照与中断记录');
+    final button = find.byTooltip('保全同SHA应急副本');
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tap(tester, '确认');
+    expect(contentCreate, isNull);
+    expect(find.textContaining('操作未完成'), findsOneWidget);
+    expect(calls, isNot(contains('docs:reconstructExternalSnapshotCopy')));
+  });
+
 }
