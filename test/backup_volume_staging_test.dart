@@ -46,6 +46,7 @@ BackupVolumePartObservation observed(
   String? hash,
   String? path,
   String? nativeId,
+  String workspaceId = 'workspace-user-selected',
   String state = 'observed_bytes',
   String authority = 'staged',
   String? error,
@@ -57,6 +58,7 @@ BackupVolumePartObservation observed(
   logicalPath: path ?? p.logicalPath,
   nativeId: nativeId ??
       BackupVolumeS00Sequence.partNativeId(i, p.number),
+  workspaceId: workspaceId,
   sourceRevision: sourceRevision,
   sourceHash: sourceHash,
   byteLength: size ?? p.byteLength,
@@ -166,6 +168,7 @@ void main() {
       observed(i, first, headHash: null),
       observed(i, first, error: 'PERMISSION_REVOKED'),
       observed(i, first, nativeId: 'new-identity'),
+      observed(i, first, workspaceId: 'unrelated-workspace'),
     ];
     for (final wrong in bad) {
       final current = observations(i);
