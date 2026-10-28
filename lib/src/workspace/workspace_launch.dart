@@ -7,8 +7,6 @@ enum WorkspaceDestination {
   todos('todos', '/todos'),
   actionHub('action_hub', '/actions'),
   aiHandoff('ai_handoff', '/ai-handoff'),
-  contentDetail('content_detail', '/content-detail'),
-  retiredMail('mail', '/mail'),
   unsupported('unsupported', '/unsupported');
 
   const WorkspaceDestination(this.wireValue, this.route);
@@ -22,9 +20,6 @@ enum WorkspaceDestination {
     'todos' => todos,
     'action_hub' => actionHub,
     'ai_handoff' => aiHandoff,
-    // Legacy B05 content UUIDs are never routed into the fresh workspace.
-    'content_detail' => unsupported,
-    'mail' => retiredMail,
     _ => unsupported,
   };
 }
@@ -33,7 +28,6 @@ class WorkspaceLaunch {
   const WorkspaceLaunch({
     required this.requestId,
     required this.destination,
-    this.contentItemId,
     this.aiInput,
     this.todoItemId,
     this.aiRequestId,
@@ -41,7 +35,6 @@ class WorkspaceLaunch {
   });
   final String requestId;
   final WorkspaceDestination destination;
-  final String? contentItemId;
   final String? todoItemId;
 
   /// Explicit, bounded Router text. Never a send/execute instruction.
@@ -67,15 +60,9 @@ class WorkspaceLaunch {
       throw const FormatException('Invalid workspace envelope');
     }
     final target = WorkspaceDestination.fromWire(destination);
-    final contentId = raw['contentItemId'];
-    final validContentId =
-        contentId is String &&
-        RegExp(
-          r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
-        ).hasMatch(contentId);
-    if (target == WorkspaceDestination.contentDetail && !validContentId ||
-        target != WorkspaceDestination.contentDetail && contentId != null) {
-      throw const FormatException('Invalid content workspace reference');
+    // No B05/Room ID or retired mail payload is accepted by new workspaces.
+    if (raw.containsKey('contentItemId')) {
+      throw const FormatException('Retired content reference');
     }
     final todoId = raw['todoItemId'];
     if (todoId != null &&
@@ -113,9 +100,6 @@ class WorkspaceLaunch {
     return WorkspaceLaunch(
       requestId: id,
       destination: target,
-      contentItemId: target == WorkspaceDestination.contentDetail
-          ? contentId as String
-          : null,
       todoItemId: todoId as String?,
       aiInput: target == WorkspaceDestination.aiHandoff
           ? input as String?
@@ -187,8 +171,7 @@ class WorkspaceLaunchPump {
         if (_appliedId != launch.requestId) {
           final applied = _navigateLaunch != null
               ? await _navigateLaunch(launch)
-              : launch.destination != WorkspaceDestination.contentDetail &&
-                    launch.todoItemId == null &&
+              : launch.todoItemId == null &&
                     await _navigate(launch.destination);
           if (_disposed) return;
           if (!applied) throw StateError('Workspace navigator not ready');
