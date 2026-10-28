@@ -331,6 +331,10 @@ An old epoch is **logically archived in place**, not physically moved. A survivi
 | P0-07 256+ historical retention | SOURCE_IMPLEMENTED 512 linked epochs, in-place archive and digest-bound pages | O(history) on-demand reconstruction; no >131,072 version solution, no full historical blob audit |
 | P0-08 domain cutover/rollback | BLOCKED | Old B05 Room/Todo/private stores still authoritative; S01 old+new note chain must be three-way merged |
 
+### Concurrent S01 paired-artifact dependency (final recheck)
+
+S01 PR #93 advanced independently to `0a3d838c833012a74f0495df6d127c84d2989287` during this turn, adding `S01WorkspaceReceiptVerifier` and full-source reconciliation without modifying its older shared S00 Workspace/Bridge copies. Its legacy NOTE format has TWO artifacts: Markdown plus lossless metadata supplement. The S00 V1 `WorkspaceFilePort` commits ONE artifact per target; the S01 verifier correctly reports `MARKDOWN_OBSERVED_COMPANION_REQUIRED`. **This is a documented B2/G3 blocker**: no atomic grouped receipt, so S01 may only perform read-only/audited adapter staging, not complete or activate a legacy NOTE. Extend via an explicit future contract version, not by silently changing V1's identity/head semantics.
+
 ### Conditional B2 integration handoff
 
 **S01–S09 may start adapter-only B2** in their OWN branches/worktrees using the S00 V1 six-key target, append-only stage/observation, error groups and explicit user confirmation. The owner must compare its source snapshot/revisions/relations, choose only allowlisted nonsecret fields, preserve original domain IDs and stop at `staged`. No duplicate SAF writer; no common Router/Home first-frame reads. Module-specific dependencies:
