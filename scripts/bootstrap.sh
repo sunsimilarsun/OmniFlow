@@ -246,6 +246,10 @@ python3 "$root/scripts/retire_content_room_host.py" "$root/android" --apply
 if ! grep -q 'testImplementation("org.robolectric:robolectric:4.14.1")' "$build_gradle"; then
   printf '\ndependencies {\n    testImplementation("org.robolectric:robolectric:4.14.1")\n    testImplementation("androidx.test:core:1.6.1")\n}\n' >> "$build_gradle"
 fi
+# Robolectric needs Android resources independently of retired Room/KAPT.
+if ! grep -q 'unitTests.isIncludeAndroidResources = true' "$build_gradle"; then
+  printf '\nandroid {\n    testOptions {\n        unitTests.isIncludeAndroidResources = true\n    }\n}\n' >> "$build_gradle"
+fi
 # R3 SAF user-selected Documents tree; non-exported permission picker only.
 python3 "$root/scripts/patch_documents_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
 (cd "$root" && flutter pub get)
