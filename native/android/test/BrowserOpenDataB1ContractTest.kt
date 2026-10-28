@@ -137,6 +137,29 @@ class BrowserOpenDataB1ContractTest {
         }
     }
 
+    @Test fun benignLegacyHttpsSubscriptionQueryAndControlTitleRemainLossless() {
+        val subscription = BrowserOpenDataFilters.Subscription(
+            localA, "ABP\n个人配置", "https://rules.example.org/list?format=abp&lang=zh", true)
+        val original = BrowserOpenDataFilters.Config(
+            listOf(subscription), emptySet(), emptySet())
+        val encoded = filters.encode(original)
+        val checked = filters.preview(encoded)
+        assertTrue(checked.canApply)
+        assertEquals(original, checked.config)
+        val unsafe = original.copy(subscriptions = listOf(subscription.copy(
+            url = "https://rules.example.org/list?%61ccess_token=secret")))
+        assertTrue(runCatching { filters.encode(unsafe) }.isFailure)
+    }
+
+    @Test fun untitledLegacyBookmarkRetainsEmptyTitleExactly() {
+        val input = listOf(bookmarks.fromLegacy("https://example.org/", "", 0))
+        val html = bookmarks.encode(input)
+        val decoded = bookmarks.preview(html)
+        assertTrue(decoded.canApply)
+        assertEquals("", decoded.ready.single().title)
+        assertEquals(input, decoded.ready)
+    }
+
     @Test fun localRuleContentIsNeverInterpretedAsCredentialOrUnboundedCache() {
         assertEquals("RULES_MAY_CONTAIN_CREDENTIALS",
             filters.inspectUserRules("! token\n||ads.test^?access_token=abc")
