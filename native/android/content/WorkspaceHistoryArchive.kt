@@ -73,6 +73,27 @@ internal object WorkspaceHistoryArchive {
             else previousSealSha256 != null && sha.matches(previousSealSha256))) {
             "ARCHIVE_CHAIN_CONFLICT"
         }
+        heads.forEachIndexed { offset, head ->
+            require(head.entry.generation == start + offset &&
+                head.entry.module == target.module &&
+                head.entry.nativeId == target.nativeId &&
+                head.entry.logicalPath == target.logicalPath &&
+                head.sha256 == WorkspaceFileLedger.headSha256(head.entry) &&
+                head.fileName == WorkspaceFileLedger.headName(head.entry)) {
+                "ARCHIVE_CHAIN_CONFLICT"
+            }
+            if (offset > 0) {
+                val prior = heads[offset - 1]
+                require(head.entry.parentCommitSha256 == prior.sha256 &&
+                    head.entry.sourceRevision > prior.entry.sourceRevision) {
+                    "ARCHIVE_CHAIN_CONFLICT"
+                }
+            } else if (segment == 1L) {
+                require(head.entry.parentCommitSha256 == null) {
+                    "ARCHIVE_CHAIN_CONFLICT"
+                }
+            }
+        }
         return Seal(target.idHash, segment, start, start + SEGMENT_SIZE - 1L,
             heads.first().sha256, heads.last().sha256, previousSealSha256,
             markerChainDigest(heads))
