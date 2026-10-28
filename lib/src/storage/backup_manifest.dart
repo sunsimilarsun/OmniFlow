@@ -40,6 +40,25 @@ String backupPath(String path) {
   return path;
 }
 
+/// Refuse unpaired UTF-16 surrogate code units before UTF-8 encoding:
+/// replacing damaged characters would violate byte-for-byte round-trip.
+void backupRequireValidUnicode(String value) {
+  for (var i = 0; i < value.length; i++) {
+    final unit = value.codeUnitAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      if (++i >= value.length) {
+        throw const FormatException('S03_INVALID_UNICODE');
+      }
+      final low = value.codeUnitAt(i);
+      if (low < 0xdc00 || low > 0xdfff) {
+        throw const FormatException('S03_INVALID_UNICODE');
+      }
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      throw const FormatException('S03_INVALID_UNICODE');
+    }
+  }
+}
+
 Map<String, Object?> _object(Object? raw, Set<String> fields) {
   if (raw is! Map || raw.keys.any((k) => k is! String)) {
     throw const FormatException('S03_INVALID_OBJECT');
@@ -57,6 +76,7 @@ String _string(Object? raw, {int max = 1024, bool empty = false}) {
       raw.runes.any((c) => c < 32 || c == 127)) {
     throw const FormatException('S03_INVALID_STRING');
   }
+  backupRequireValidUnicode(raw);
   return raw;
 }
 
@@ -321,7 +341,44 @@ class BackupManifest {
     }
     final created = _string(v['createdAt'], max: 48);
     final timestamp = DateTime.tryParse(created);
-    if (timestamp == null || !created.endsWith('Z')) {
+    if (timestamp == null || !RegExp(
+      r'^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T'
+      r'(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?Z
+    final modules = _list(
+        v['modules'], ModuleBackupManifest.fromJson, BackupFormat.modules.length);
+    final reasons = _list(v['partialReasons'],
+        (x) => _string(x, max: 240), 32);
+    if (modules.map((m) => m.moduleId).toSet().length != modules.length ||
+        reasons.toSet().length != reasons.length) {
+      throw const FormatException('S03_DUPLICATE_MANIFEST_ITEM');
+    }
+    final expected = <String>{BackupFormat.manifestPath};
+    for (final module in modules) {
+      for (final file in module.files) {
+        if (!expected.add(file.path.toLowerCase())) {
+          throw const FormatException('S03_DUPLICATE_PAYLOAD');
+        }
+      }
+    }
+    final partial = modules.length != BackupFormat.modules.length ||
+        modules.any((m) => m.coverage != 'complete');
+    if (partial && reasons.isEmpty) {
+      throw const FormatException('S03_MISSING_PARTIAL_REASON');
+    }
+    if (!partial && reasons.isNotEmpty) {
+      throw const FormatException('S03_UNJUSTIFIED_PARTIAL_REASON');
+    }
+    return BackupManifest(
+      workspaceId: _string(v['workspaceId'], max: 256),
+      createdAt: created, modules: modules, partialReasons: reasons,
+    );
+  }
+}
+,
+    ).hasMatch(created) ||
+        timestamp.year.toString().padLeft(4, '0') != created.substring(0, 4) ||
+        timestamp.month.toString().padLeft(2, '0') != created.substring(5, 7) ||
+        timestamp.day.toString().padLeft(2, '0') != created.substring(8, 10)) {
       throw const FormatException('S03_INVALID_TIMESTAMP');
     }
     final modules = _list(
