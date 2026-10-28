@@ -50,6 +50,7 @@ InfoHubData _hub() {
         InfoSource(
           id: 'legacy-$i', name: cards[i].title,
           type: InfoSourceType.legacy,
+          url: cards[i].endpoint,
         ),
     ],
     cards: [
@@ -61,7 +62,7 @@ InfoHubData _hub() {
         InfoCardLink(
           id: InfoHubRepository.legacyCardId(cards[i].id, i),
           title: cards[i].title, kind: InfoCardView.legacy,
-          sourceId: 'legacy-$i',
+          sourceId: 'legacy-$i', legacyKind: cards[i].kind.name,
         ),
     ],
   )..validate();
