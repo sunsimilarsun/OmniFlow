@@ -1905,6 +1905,62 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "PERMISSION_REVOKED")
     }
 
+    /** Full explicit SAF re-audit of one completed sealed epoch. No writes. */
+    @Synchronized fun workspaceAuditSealedEpoch(
+        target: WorkspaceFileLedger.Target, epoch: Int
+    ): Map<String, Any?> {
+        try { target.validate() } catch (_: Exception) {
+            throw DocumentsFailure("INVALID_TARGET")
+        }
+        val (tree, root) = workspaceRoot(false)
+        val base = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("HISTORY_MISSING")
+        val view = workspaceEpochView(tree, base, target)
+        if (epoch !in 1 until view.activeEpoch)
+            throw DocumentsFailure("EPOCH_NOT_SEALED")
+        val directory = workspaceRecoveryDirectory(tree, base, epoch)
+        val markers = workspaceMarkerRecords(tree, directory)
+        val stages = children(tree, directory.id).filter {
+            WorkspaceFileLedger.isStageFile(it.name)
+        }
+        val previousSeal = if (epoch == 1) null else {
+            val prior = workspaceRecoveryDirectory(tree, base, epoch - 1)
+            val old = try { WorkspaceHistoryEpoch.decodeSeal(
+                workspaceReadCanonicalEpochFile(
+                    tree, prior, WorkspaceHistoryEpoch.SEAL_NAME))
+            } catch (_: Exception) { throw DocumentsFailure("INVALID_EPOCH_SEAL") }
+            WorkspaceHistoryEpoch.sealHash(old)
+        }
+        val seal = try {
+            WorkspaceHistoryEpoch.decodeSeal(workspaceReadCanonicalEpochFile(
+                tree, directory, WorkspaceHistoryEpoch.SEAL_NAME))
+        } catch (_: Exception) { throw DocumentsFailure("INVALID_EPOCH_SEAL") }
+        val valid = try {
+            seal.epoch == epoch && WorkspaceHistoryEpoch.verifySeal(
+                target, seal, markers, stages.map { it.name }, previousSeal)
+        } catch (_: Exception) { false }
+        if (!valid) throw DocumentsFailure("EPOCH_SEAL_CONFLICT")
+        // Observe EVERY original file independently. Never hide a bad one
+        // behind a previously generated seal or cached hash manifest.
+        for (item in stages) {
+            val digest = Regex("data-r[1-9][0-9]*-([a-f0-9]{64})\\.blob")
+                .matchEntire(item.name)?.groupValues?.get(1)
+                ?: throw DocumentsFailure("STAGE_NAME_CONFLICT")
+            if (sha(read(tree, item.id, WorkspaceFileLedger.MAX_BYTES)) != digest)
+                throw DocumentsFailure("ARCHIVE_STAGE_CHANGED")
+        }
+        return mapOf("contractVersion" to WorkspaceRecoveryContractV1.CONTRACT_VERSION,
+            "state" to "sealed_epoch_bytes_verified",
+            "module" to target.module, "nativeId" to target.nativeId,
+            "sealedEpoch" to epoch, "lastGeneration" to seal.endGeneration,
+            "lastHeadSha256" to seal.endHeadSha256,
+            "archiveSealSha256" to WorkspaceHistoryEpoch.sealHash(seal),
+            "verifiedHeadCount" to markers.size,
+            "verifiedStageCount" to stages.size,
+            "originalsRetained" to true, "archiveBytesReverified" to true,
+            "authorityActivated" to false, "providerCasGuaranteed" to false)
+    }
+
     /** Bounded, read-only evidence inventory; still useful with broken heads. */
     private fun workspaceRecoveryDirectory(
         tree: Uri, base: Node, epoch: Int
