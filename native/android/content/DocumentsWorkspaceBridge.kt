@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "workspaceOrphanInventory", "workspaceInspectOrphan", "workspaceReviewOrphan", "workspaceResumePendingHead", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
             return
         }
@@ -55,6 +55,30 @@ internal class DocumentsWorkspaceBridge(
                             workspaceTarget(args))
                         "workspaceReadVerified" -> workspace.workspaceReadVerified(
                             workspaceTarget(args))
+                        "workspaceOrphanInventory" -> workspace.workspaceOrphanInventory(
+                            workspaceTarget(args),
+                            (args["offset"] as? Int) ?: 0)
+                        "workspaceInspectOrphan" -> workspace.workspaceInspectOrphan(
+                            workspaceTarget(args),
+                            args["stageName"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"))
+                        "workspaceReviewOrphan" -> workspace.workspaceReviewOrphan(
+                            workspaceTarget(args),
+                            args["stageName"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedHeadSha256"] as? String,
+                            args["expectedStableSha256"] as? String,
+                            args["decision"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["confirmed"] == true)
+                        "workspaceResumePendingHead" -> workspace.workspaceResumePendingHead(
+                            workspaceTarget(args),
+                            args["expectedContentSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedParentSha256"] as? String,
+                            args["confirmed"] == true)
                         "workspaceStageImmutable" -> workspace.workspaceStageImmutable(
                             workspaceTarget(args),
                             args["content"] as? ByteArray
