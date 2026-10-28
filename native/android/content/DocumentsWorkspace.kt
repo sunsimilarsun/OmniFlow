@@ -1634,8 +1634,24 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val digest = sha(content)
         val name = WorkspaceFileLedger.stageName(target, digest)
         val (tree, root) = workspaceRoot(true)
-        val directory = workspaceLedgerFolder(tree, root, target, true)
+        if (prefs.contains("workspace_archive_pending:${target.module}:${target.idHash}"))
+            throw DocumentsFailure("ARCHIVE_PENDING_RECOVERY")
+        val ledger = workspaceLedgerFolder(tree, root, target, true)
             ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
+        val chain = workspaceEpochChain(tree, ledger, target)
+        val epoch = workspaceEpochForStage(chain, target, digest)
+        if (epoch.number != chain.last().number) {
+            // Idempotent retry of a committed, sealed historical generation:
+            // read only; never place a duplicate revision into the active epoch.
+            if (!workspaceStageBytes(tree, epoch.directory, target, digest)
+                    .contentEquals(content)) throw DocumentsFailure("STAGE_CHANGED")
+            return@synchronized WorkspaceFileLedger.receipt(
+                target, "staged", digest, epoch.head
+            ) + mapOf("state" to "already_committed",
+                "epoch" to epoch.number, "unchanged" to true,
+                "pendingRecovery" to false)
+        }
+        val directory = epoch.directory
         val inventory = children(tree, directory.id)
         val existing = inventory.filter {
             it.name.startsWith("data-r${target.sourceRevision}-")
@@ -1676,9 +1692,10 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         }
         if (!prefs.edit().putBoolean(workspaceSeenKey(target), true).commit())
             throw DocumentsFailure("STATE_NOT_SAVED")
-        return@synchronized WorkspaceFileLedger.receipt(target, "staged", digest, null) +
+        return@synchronized WorkspaceFileLedger.receipt(target, "staged", digest, epoch.head) +
             mapOf("state" to "staged", "stageName" to name,
-                "unchanged" to (old != null), "pendingRecovery" to true)
+                "epoch" to epoch.number, "unchanged" to (old != null),
+                "pendingRecovery" to true)
     }
 
     /**
