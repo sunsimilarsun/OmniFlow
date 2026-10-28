@@ -208,6 +208,12 @@ class MainActivity : FlutterActivity() {
                             result.error("FEATURE_HOST_DETACHED", "模块工作区尚未初始化", null)
                         } else feature.dispatchRouterMedia(call, result)
                     }
+                    "openNativeRouter" -> try {
+                        startActivity(Intent(this, RouterEntryActivity::class.java))
+                        result.success(null)
+                    } catch (_: Exception) {
+                        result.error("ROUTER_LAUNCH_FAILED", "无法启动原生搜索窗口", null)
+                    }
                     "getModuleStates" -> try {
                         result.success(ModulePreferences.list(this))
                     } catch (_: Exception) {
