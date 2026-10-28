@@ -28,7 +28,7 @@ internal object WorkspaceStorageContractV1 {
         "workspaceReadVerified", "workspaceReconcile",
         "workspacePrepareNextEpoch", "workspaceListArchive",
         "workspaceInspectRecovery", "workspacePreserveEvidence",
-        "workspaceRestoreStable"
+        "workspaceRestoreStable", "workspaceDismissPending"
     )
     enum class ErrorGroup {
         INPUT, PERMISSION, PROVIDER, CONFLICT,
@@ -68,6 +68,9 @@ internal object WorkspaceStorageContractV1 {
         "UNVERIFIED_OR_CONFLICTED" to ErrorGroup.INTEGRITY,
         "ARCHIVE_ANCHOR_PENDING" to ErrorGroup.INTERRUPTED,
         "ARCHIVE_PENDING_RECOVERY" to ErrorGroup.INTERRUPTED,
+        "PENDING_KIND_BLOCKED" to ErrorGroup.INPUT,
+        "PENDING_NOT_FOUND" to ErrorGroup.UNAVAILABLE,
+        "PENDING_CHANGED" to ErrorGroup.CONFLICT,
         "PENDING_RECOVERY" to ErrorGroup.INTERRUPTED,
         "RECOVERY_PENDING" to ErrorGroup.INTERRUPTED,
         "HEAD_PENDING_CONFLICT" to ErrorGroup.INTERRUPTED,
