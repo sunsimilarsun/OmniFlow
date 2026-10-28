@@ -243,20 +243,22 @@ class BackupRestoreReviewer {
         for (final entity in ledger.entities) {
           final current = liveRecords?[id];
           final live = current?[entity.nativeId];
-          final difference = switch ((entity.state, current, live)) {
-            ('tombstoned', _, _) => BackupRestoreDifference.tombstoneHold,
-            (_, null, _) => BackupRestoreDifference.liveStateNotRead,
-            (_, _, null) => BackupRestoreDifference.createCandidate,
-            (_, _, final BackupLiveEntityFingerprint existing)
-                when _same(existing, entity) => BackupRestoreDifference.skipIdentical,
-            _ => BackupRestoreDifference.conflict,
-          };
-          switch (difference) {
-            case BackupRestoreDifference.createCandidate: creates++;
-            case BackupRestoreDifference.skipIdentical: identical++;
-            case BackupRestoreDifference.conflict: conflicts++;
-            case BackupRestoreDifference.tombstoneHold: tombstones++;
-            case BackupRestoreDifference.liveStateNotRead: unknown++;
+          final BackupRestoreDifference difference;
+          if (entity.state == 'tombstoned') {
+            difference = BackupRestoreDifference.tombstoneHold;
+            tombstones++;
+          } else if (current == null) {
+            difference = BackupRestoreDifference.liveStateNotRead;
+            unknown++;
+          } else if (live == null) {
+            difference = BackupRestoreDifference.createCandidate;
+            creates++;
+          } else if (_same(live, entity)) {
+            difference = BackupRestoreDifference.skipIdentical;
+            identical++;
+          } else {
+            difference = BackupRestoreDifference.conflict;
+            conflicts++;
           }
           differences.add(BackupEntityDifference(
             moduleId: id, nativeId: entity.nativeId,
