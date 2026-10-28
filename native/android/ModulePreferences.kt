@@ -30,6 +30,18 @@ internal object ModulePreferences {
         }
     }
 
+    /** Report signed-package membership, never a speculative install state. */
+    fun capabilities(context: Context): List<Map<String, Any?>> =
+        ModuleCapabilityProtocolV1.discover(
+            ModuleBuildProfile.installedIds(context), current(context))
+
+    fun resolveCapability(
+        context: Context, capabilityId: String, interfaceVersion: Int
+    ): ModuleCapabilityProtocolV1.Discovery =
+        ModuleCapabilityProtocolV1.resolve(
+            capabilityId, ModuleBuildProfile.installedIds(context),
+            current(context), interfaceVersion)
+
     @Synchronized
     fun setEnabled(context: Context, id: String?, enabled: Boolean?): List<Map<String, Any>> {
         // Reject invalid IDs/states before touching persistent preferences.
