@@ -88,6 +88,24 @@ class ModuleBoundaryGuardTest(unittest.TestCase):
         self.assertEqual(owners["lib/main.dart"], "full_shell")
         self.assertEqual(owners["lib/main_core.dart"], "core")
 
+    def test_secondary_top_level_kotlin_class_cannot_escape_module_audit(self):
+        self.sources["native/android/OptionalModels.kt"] = "browser"
+        self.contents["native/android/OptionalModels.kt"] = (
+            "package dev.omniflow.omniflow\\n"
+            "internal class BrowserUnlistedFailure(val code: String)"
+        )
+        self.contents["native/android/MainActivity.kt"] = (
+            "class MainActivity { val failure: BrowserUnlistedFailure? = null }"
+        )
+        self.write()
+        catalog, owners = guard.load(self.root)
+        result = guard.report(self.root, catalog, owners, {"core"})
+        self.assertTrue(any(
+            edge["to"] == "browser" and
+            any("OptionalModels.kt" in example for example in edge["examples"])
+            for edge in result["sourceProfileBlockers"]
+        ))
+
     def test_unowned_production_source_is_refused(self):
         path = self.root / "native/android/Unowned.kt"
         path.write_text("class Unowned", encoding="utf-8")
