@@ -253,7 +253,7 @@ internal class DocumentsWorkspaceBridge(
                                 if (target.scheme != "content")
                                     throw DocumentsFailure("PRIMARY_EXTERNAL_BAD_RECEIPT")
                                 val edit = Intent(Intent.ACTION_EDIT).apply {
-                                    setDataAndType(target, "text/markdown")
+                                    setDataAndType(target, "text/plain")
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
                                         Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                                     clipData = ClipData.newRawUri("Markdown", target)
