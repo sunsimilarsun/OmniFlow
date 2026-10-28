@@ -85,7 +85,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     }
 
     /** Only a URI from ACTION_OPEN_DOCUMENT_TREE may be passed here. */
-    @Synchronized fun adoptTree(tree: Uri, flags: Int) {
+    @Synchronized fun adoptTree(tree: Uri, flags: Int,
+        allowFreshWorkspaceSwitch: Boolean = false) {
         if (tree.scheme != "content" ||
             flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0 ||
             flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION == 0) {
@@ -96,7 +97,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             prefs.all.keys.any { it.startsWith("note:") ||
                 it.startsWith("migration:") || it.startsWith("migration_pending:") ||
                 it.startsWith("candidate_commit_pending:") ||
-                it.startsWith("primary_note:") ||
+                (!allowFreshWorkspaceSwitch && it.startsWith("primary_note:")) ||
                 it.startsWith("primary_note_pending:") ||
                 it.startsWith("external_snapshot_pending:") ||
                 it.startsWith("workspace_pending:") ||
@@ -126,10 +127,15 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 throw DocumentsFailure("WORKSPACE_REPLACED")
             }
             for (name in folders) folder(tree, root, name, true)
-            if (!prefs.edit().putString("treeUri", tree.toString())
-                    .putString("workspaceId", root.id).commit()) {
-                throw DocumentsFailure("STATE_NOT_SAVED")
+            val preferenceChange = prefs.edit()
+                .putString("treeUri", tree.toString()).putString("workspaceId", root.id)
+            if (allowFreshWorkspaceSwitch && previous != tree.toString()) {
+                // Fresh primary_note:* entries are merely advisory receipts.
+                // Never clear pending writes or any S00 / other module state.
+                prefs.all.keys.filter { it.startsWith("primary_note:") }
+                    .forEach { preferenceChange.remove(it) }
             }
+            if (!preferenceChange.commit()) throw DocumentsFailure("STATE_NOT_SAVED")
         } catch (e: DocumentsFailure) {
             throw e
         } catch (_: SecurityException) {
