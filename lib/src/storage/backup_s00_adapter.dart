@@ -123,7 +123,7 @@ class BackupS00StageAdapter {
         formatVersion == BackupS00PortShape.formatVersion
             ? filename.toLowerCase().endsWith('.zip')
             : formatVersion == 'omniflow.backup-part.v1'
-                ? RegExp(r'\\.v[0-9]{2}\\.part$').hasMatch(filename)
+                ? RegExp(r'\.v[0-9]{2}\.part$').hasMatch(filename)
                 : filename.endsWith('.volumes.json');
     if (parts.length < 2 ||
         parts.length > BackupS00PortShape.maxPathParts ||
