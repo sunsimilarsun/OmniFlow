@@ -91,6 +91,22 @@ class S00WorkspacePortClient {
         'content': content,
       });
 
+  Future<Map<String, Object?>> commitObservedHead(
+    S00WorkspaceTarget target, {
+    required String contentSha256,
+    String? expectedParentSha256,
+    required bool confirmed,
+  }) => _call('workspaceCommitObservedHead', {
+        ...target.toWire(),
+        'contentSha256': contentSha256,
+        'expectedParentSha256': expectedParentSha256,
+        'confirmed': confirmed,
+      });
+
+  Future<Map<String, Object?>> readVerified(
+    S00WorkspaceTarget target,
+  ) => _call('workspaceReadVerified', target.toWire());
+
   Future<Map<String, Object?>> prepareNextEpoch(
     S00WorkspaceTarget target, {
     required String expectedHeadSha256,
