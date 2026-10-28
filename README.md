@@ -1,4 +1,4 @@
-> **Browser 可安装模块 P0（2026-10-29，独立候选）**：已提交本地/网络共用 Split APK 预检（Kotlin 40/40）与签名发行描述生成器（Python 6/6）。现有浏览器仍编入 base APK，尚无 Split 工件、模块安装器或可使用的本地/网络安装 UI。详见 [P0 交接](docs/BROWSER_SPLIT_INSTALL_P0_20261029.md)。
+> **Browser 可安装模块 P0（2026-10-29，独立候选）**：已提交本地/网络共用 Split APK 预检（Kotlin 40/40）与签名发行描述生成器（Python 8/8）。现有浏览器仍编入 base APK，尚无 Split 工件、模块安装器或可使用的本地/网络安装 UI。详见 [P0 交接](docs/BROWSER_SPLIT_INSTALL_P0_20261029.md)。
 
 > **R3a 已退出 UI 清理（2026-10-28，独立分支，未验收）**：删除不可达的 B05 旧内容 UI；Action Hub 保存改接新的 Notes/Fresh Markdown，核对原文件回执。尚未运行 Flutter/Android 全量测试。见 [R3a 交接](docs/MODULE_REFACTOR_R3A_PRUNE_20261028.md)。
 
@@ -43,7 +43,7 @@ Android 本地优先的信息与交互助手：原生快速搜索连接指定App
 
 ## 验证与APK
 
-已有受测源 `0e049cb` 的Flutter **666/666**、Android/JUnit **387/387**、Python **354通过/8平台权限跳过**、静态守卫 **15/15**；Analyze **0 error、0 warning、62 info**。合并树与候选一致；`7018c90`本地重新构建及同证书签名校验通过。本轮规划审计没有重跑全套，亦发现了现有测试未覆盖的入口/持久回执问题，见路线图。
+已有受测源 `0e049cb` 的Flutter **668/866**、Android/JUnit **387/387**、Python **354通过/8平台权限跳过**、静态守卫 **15/15**；Analyze **0 error、0 warning、62 info**。合并树与候选一致；`7018c90`本地重新构建及同证书签名校验通过。本轮规划审计没有重跑全套，亦发现了现有测试未覆盖的入口/持久回执问题，见路线图。
 
 [下载B10本地构建测试预发布](https://github.com/sunsimilarsun/OmniFlow/releases/tag/omniflow-b10-debug-20261028-7018c90)。Actions [#40631869438](https://github.com/sunsimilarsun/OmniFlow/actions/runs/40631869438)受账户付款/限额阻塞，零步骤、零工件；Release附件不代表CI通过。真机、覆盖升级和真实SAF仍待验收；**旧数据迁移已取消，不列为新版本门禁**。
 
