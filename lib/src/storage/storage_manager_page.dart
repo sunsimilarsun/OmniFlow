@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import 'storage_manager_models.dart';
 import 'storage_manager_policy.dart';
+import 'storage_manager_recovery_port.dart';
+import 'storage_manager_recovery_page.dart';
 
 /// Read-only S09 B1 surface. B10 owns settings navigation; S00 and S03 own
 /// their respective future readers/actions. Nothing here performs SAF I/O.
@@ -11,10 +13,17 @@ class StorageManagerPage extends StatefulWidget {
     super.key,
     this.reader,
     this.initialStatus,
-  }) : assert(reader == null || initialStatus == null);
+    this.recoveryTarget,
+    this.recoveryPort,
+  }) : assert(reader == null || initialStatus == null),
+       assert((recoveryTarget == null) == (recoveryPort == null));
 
   final StorageStatusReader? reader;
   final StorageStatus? initialStatus;
+  /// B10 injects the selected existing domain identity and the S00-only port.
+  /// No implicit SAF initialization on the Router/Home first frame.
+  final StorageRecoveryTarget? recoveryTarget;
+  final StorageManagerRecoveryPort? recoveryPort;
 
   @override
   State<StorageManagerPage> createState() => _StorageManagerPageState();
@@ -380,6 +389,23 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
               ],
             ),
           )),
+          if (widget.recoveryTarget != null &&
+              widget.recoveryPort != null) ...[
+            _heading('冲突、孤儿与历史保全'),
+            Card(child: ListTile(
+              key: const Key('open-storage-recovery'),
+              title: const Text('查看实时冲突与历史候选'),
+              subtitle: const Text('显式进入；仅可确认后另存副本，不覆盖旧数据'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) =>
+                  StorageManagerRecoveryPage(
+                    target: widget.recoveryTarget!,
+                    port: widget.recoveryPort!,
+                  )),
+              ),
+            )),
+          ],
           _heading('受保护操作（B2 后接线）'),
           _actions(status),
         ],
