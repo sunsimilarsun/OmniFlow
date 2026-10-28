@@ -10,6 +10,11 @@ if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) {
 $python = Get-Command python -ErrorAction SilentlyContinue
 $pyLauncher = Get-Command py -ErrorAction SilentlyContinue
 if (-not $python -and -not $pyLauncher) { throw 'Python 3 is required' }
+$checkArgs = @('-m', 'unittest', 'discover', '-s',
+                (Join-Path $root 'tools'), '-p', 'test_module_capability_contract.py')
+if ($python) { & python @checkArgs }
+else { & py -3 @checkArgs }
+if ($LASTEXITCODE -ne 0) { throw 'Core capability contract validation failed' }
 $profileArgs = @((Join-Path $root 'tools/stage_core_profile.py'),
           '--root', $root, '--output', $Output)
 if ($python) { & python @profileArgs }
