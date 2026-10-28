@@ -65,7 +65,7 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
 } else { throw 'Module build profiles require Python 3.' }
 if ($LASTEXITCODE -ne 0) { throw 'Full module profile generation refused.' }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
-foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'ModuleBuildProfile.kt', 'WorkspaceFeatureBridge.kt', 'WorkspaceFeatureHost.kt', 'BrowserSplitInstallPolicy.kt', 'FeatureEntryPoints.kt', 'ExternalMediaRoutePolicy.kt', 'ExternalMediaLauncher.kt')) {
+foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'ModuleBuildProfile.kt', 'WorkspaceFeatureBridge.kt', 'WorkspaceFeatureHost.kt', 'BrowserSplitInstallPolicy.kt', 'FeatureEntryPoints.kt', 'OptionalFeaturePorts.kt', 'ExternalMediaRoutePolicy.kt', 'ExternalMediaLauncher.kt')) {
   Copy-Item (Join-Path $project ('native/android/' + $moduleSource)) (Join-Path $kotlin $moduleSource) -Force
 }
 foreach ($taskSource in @('TodoStore.kt', 'TodoReminders.kt', 'TodoBridge.kt')) {
@@ -74,7 +74,7 @@ foreach ($taskSource in @('TodoStore.kt', 'TodoReminders.kt', 'TodoBridge.kt')) 
 Copy-Item (Join-Path $project 'native/android/ActionBridge.kt') (Join-Path $kotlin 'ActionBridge.kt') -Force
 Copy-Item (Join-Path $project 'native/android/ActionRequestPolicy.kt') (Join-Path $kotlin 'ActionRequestPolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/WorkspaceContract.kt') (Join-Path $kotlin 'WorkspaceContract.kt') -Force
-foreach ($draftSource in @('RouterAiDraftStore.kt', 'RouterAiDraftBridge.kt')) {
+foreach ($draftSource in @('RouterAiDraftStore.kt', 'RouterAiDraftBridge.kt', 'RouterAiDraftPortAdapter.kt')) {
   Copy-Item (Join-Path $project ('native/android/' + $draftSource)) (Join-Path $kotlin $draftSource) -Force
 }
 Copy-Item (Join-Path $project 'native/android/SearchUiContract.kt') (Join-Path $kotlin 'SearchUiContract.kt') -Force
@@ -91,6 +91,7 @@ Copy-Item (Join-Path $project 'native/android/OmniHomeActivity.kt') (Join-Path $
 # Delete the retired delegate from older generated Android projects.
 Remove-Item (Join-Path $kotlin 'MailActions.kt') -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $project 'native/android/HomeSnapshotStore.kt') (Join-Path $kotlin 'HomeSnapshotStore.kt') -Force
+Copy-Item (Join-Path $project 'native/android/HomeProjectionPortAdapter.kt') (Join-Path $kotlin 'HomeProjectionPortAdapter.kt') -Force
 Copy-Item (Join-Path $project 'native/android/HomeFocusNativePublisher.kt') (Join-Path $kotlin 'HomeFocusNativePublisher.kt') -Force
 Copy-Item (Join-Path $project 'native/android/HomeLayoutStore.kt') (Join-Path $kotlin 'HomeLayoutStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/HomeLayoutModel.kt') (Join-Path $kotlin 'HomeLayoutModel.kt') -Force
@@ -237,6 +238,7 @@ dependencies {
 }
 Copy-Item (Join-Path $project 'native/android/NativeAppNameMatcher.kt') (Join-Path $kotlin 'NativeAppNameMatcher.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeTodoSuggestions.kt') (Join-Path $kotlin 'NativeTodoSuggestions.kt') -Force
+Copy-Item (Join-Path $project 'native/android/NativeTodoSearchPortAdapter.kt') (Join-Path $kotlin 'NativeTodoSearchPortAdapter.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeLocalSearch.kt') (Join-Path $kotlin 'NativeLocalSearch.kt') -Force
 Copy-Item (Join-Path $project 'native/android/SystemSearchBridge.kt') (Join-Path $kotlin 'SystemSearchBridge.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniFlowAccessibilityService.kt') (Join-Path $kotlin 'OmniFlowAccessibilityService.kt') -Force
