@@ -2,6 +2,8 @@ package dev.omniflow.omniflow.content
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.json.JSONObject
+import java.util.Base64
 
 /** B1 test SOURCE only; B10 build owner registers it in the Android Host.
  * Receipts here are synthetic contract fixtures, never real SAF observations. */
@@ -220,4 +222,50 @@ internal class S02WorkspacePortWireTest {
                 payloadUtf8 = r.payloadUtf8.replace("中文网页", "更改标题")))
         }
     }
+    @Test fun b10ExcerptKeepsOriginalNoteUuidUnderB05AndExcerptsPath() {
+        val originalId = otherId
+        val original = ContentContract.create(originalId, ContentDraft(
+            ContentKind.WEB, "甲文", "甲😀乙",
+            BodyState.EXTRACTED, BodyCoverage.FULL,
+            "https://example.org/original"
+        ), 10L)
+        val hash = original.content.bodyHash
+        val payload = JSONObject()
+            .put("unit", "utf16")
+            .put("itemId", originalId)
+            .put("bodyHash", hash)
+            .put("start", 1)
+            .put("end", 3)
+            .put("quote", "😀")
+            .put("before", "甲")
+            .put("after", "乙")
+            .toString()
+        val sourceKey = "b10:excerpt:v1:" +
+            Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(payload.toByteArray(Charsets.UTF_8))
+        val note = ContentContract.create(id, ContentDraft(
+            ContentKind.NOTE, "摘录：甲文", "【原文】\n😀",
+            BodyState.USER_AUTHORED, BodyCoverage.FULL
+        ), 11L)
+        val excerpt = S02OpenContentCodec.fromB05(note,
+            listOf(S02SourceLink("b10_excerpt", sourceKey, hash, 11L, null)),
+            listOf(S02Relation(originalId, "excerpt_of")))
+        val full = S02CompleteRecordCodec.seal(excerpt, emptyList(), emptyList())
+        val fingerprint = ContentContract.sha256("consistent article + excerpt")
+        val evidence = S02SnapshotEvidence("b10-capture", fingerprint, 1, true, 3)
+        val pages = listOf(S02CompleteSnapshotPage("b10-capture",
+            fingerprint, 0, true, listOf(full)))
+        val audit = S02CompleteSnapshotAudit.inspect(evidence, pages,
+            knownExternalIds = setOf(originalId),
+            sourceRecords = mapOf(originalId to original))
+        assertFalse(audit.partial)
+        val req = S02StorageHandoff.stageRequest(full, evidence, audit)
+        val target = S02WorkspacePortWire.target(req)
+        assertEquals("b05", target["module"])
+        assertEquals(id, target["nativeId"])
+        assertEquals("Excerpts/$id.json", target["logicalPath"])
+        assertEquals(full, S02WorkspacePortWire.inspectObservedRead(
+            req, readReceipt(req)).record)
+    }
+
 }
