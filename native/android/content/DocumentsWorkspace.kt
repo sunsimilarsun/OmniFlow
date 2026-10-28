@@ -1256,7 +1256,14 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val canCreate = root.flags and
             DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE != 0
         return mapOf(
-            "state" to if (!grant.isWritePermission) "read_only"
+            "contractVersion" to WorkspaceRecoveryContractV1.CONTRACT_VERSION,
+            "historyEpochFormat" to "omniflow.workspace-epoch-seal.v1",
+            "maxEpochs" to WorkspaceHistoryEpoch.MAX_EPOCHS,
+            "headsPerEpoch" to WorkspaceHistoryEpoch.SEGMENT_SIZE,
+            "recoveryActions" to listOf("INSPECT", "PRESERVE_COPY",
+                "ACK_VERIFIED_PENDING", "SEAL_FULL_EPOCH", "AUDIT_SEALED_EPOCH"),
+            "authorityActivationSupported" to false,
+            "state" to if (!grant.isWritePermission) "read_only
                 else if (canCreate) "available" else "unsupported",
             "authority" to "none", "workspaceId" to root.id,
             "directoryCanCreate" to canCreate,
