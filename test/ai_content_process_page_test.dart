@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:omniflow/src/ai/ai_api_client.dart';
 import 'package:omniflow/src/ai/ai_chat_controller.dart';
 import 'package:omniflow/src/ai/ai_history_store.dart';
@@ -94,6 +96,14 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel(ContentClient.channelName);
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  setUp(() {
+    // AiTraceSnapshotPage initializes the B11 async checkpoint store even
+    // when its trace-run repository is injected for widget testing.
+    final previous = SharedPreferencesAsyncPlatform.instance;
+    SharedPreferencesAsyncPlatform.instance =
+        InMemorySharedPreferencesAsync.empty();
+    addTearDown(() => SharedPreferencesAsyncPlatform.instance = previous);
+  });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   Map<String, Object?> envelope(MethodCall call, Map<String, Object?> data) => {
@@ -374,8 +384,13 @@ void main() {
     await tester.tap(find.byKey(const Key('ai-trace-preview')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('ai-trace-confirm-send')));
-    await tester.pump();
-    await api.emitted.future;
+    // Advance fake time while the UI schedules the first outbound call.
+    // Do not wait on a never-completing Future inside a widget test.
+    for (var frame = 0; frame < 30 && !api.emitted.isCompleted; frame++) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    expect(api.emitted.isCompleted, isTrue,
+        reason: 'explicitly approved AI streaming call did not start');
     await tester.pump();
     expect(find.byKey(const Key('ai-trace-stop')), findsOneWidget);
     await tester.tap(find.byKey(const Key('ai-trace-stop')));
