@@ -324,4 +324,22 @@ void main() {
     expect(index.generationOf('b05'), isNull);
   });
 
+
+  test('S05I stale and credential-unbound states keep distinct semantics', () {
+    final info = HomePortableSourceRef(
+      module: 'info', nativeId: 'source-cards', kind: 'source');
+    final stale = HomePortableSummary.invalidated(
+      source: info, sourceGeneration: 8, updatedAtMs: 110,
+      reason: HomePortableInvalidation.sourceStale);
+    final unbound = HomePortableSummary.invalidated(
+      source: info, sourceGeneration: 9, updatedAtMs: 120,
+      reason: HomePortableInvalidation.credentialUnbound);
+    expect(stale.status, HomePortableStatus.stale);
+    expect(unbound.status, HomePortableStatus.unbound);
+    expect(HomePortableSummary.fromWire(stale.toWire()).toWire(), stale.toWire());
+    expect(HomePortableSummary.fromWire(unbound.toWire()).toWire(), unbound.toWire());
+    expect(stale.excerpt, isEmpty);
+    expect(unbound.count, isNull);
+  });
+
 }
