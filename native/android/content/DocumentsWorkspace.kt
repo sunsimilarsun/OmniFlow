@@ -899,14 +899,22 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         }
     }
 
-    /** Reconstruct expected bytes ONLY when the original mapped stable file
-     * independently still matches the expected snapshot SHA. This creates
-     * an isolated user-accessible copy; the damaged snapshot stays damaged. */
+    /**
+     * Strict sourceKind selector: "stable" means the mapped live Markdown
+     * still has exactly the expected SHA; "replica" means a separate verified,
+     * immutable exact-SHA copy was saved BEFORE the snapshot became damaged.
+     *
+     * Neither the old export baseline (different SHA) nor an orphan filename
+     * may be substituted. All output is an isolated recovered copy only.
+     */
     @Synchronized fun reconstructExternalSnapshotCopy(itemId: String,
         snapshotName: String, expectedObservedSha256: String,
-        confirmed: Boolean): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        confirmed: Boolean, sourceKind: String = "stable"
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
         groupOperation {
             if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+            if (sourceKind !in setOf("stable", "replica"))
+                throw DocumentsFailure("SNAPSHOT_RECONSTRUCTION_SOURCE_INVALID")
             WorkspaceGroupProtocol.requireSha(expectedObservedSha256)
             val id = ContentContract.uuid(itemId)
             val scope = access(true)
@@ -917,27 +925,54 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 damaged.expected, damaged.actual)
             if (!prior.damagedVerified)
                 throw DocumentsFailure("SNAPSHOT_QUARANTINE_REQUIRED")
-            val record = projection(id) ?: throw DocumentsFailure("NOT_EXPORTED")
-            if (record.optString("tree") != scope.tree.toString() ||
-                record.optString("workspaceId") != scope.root.id ||
-                record.optString("format") != "markdown" ||
-                record.optString("name") != OpenFileRevisionPolicy.noteFilename(id, "markdown"))
-                throw DocumentsFailure("INVALID_PROJECTION")
-            val matches = children(scope.tree, scope.notes.id).filter {
-                it.id == record.optString("documentId") && it.name == record.optString("name")
+            val bytes: ByteArray
+            val excluded: Set<String>
+            if (sourceKind == "replica") {
+                if (!prior.replicaVerified)
+                    throw DocumentsFailure("SNAPSHOT_REPLICA_UNAVAILABLE")
+                val replica = verifiedExternalSnapshotReplica(
+                    scope, id, damaged.expected, damaged.file.id
+                ) ?: throw DocumentsFailure("SNAPSHOT_REPLICA_UNAVAILABLE")
+                bytes = replica.bytes
+                excluded = replica.ids + damaged.file.id
+            } else {
+                val record = projection(id) ?: throw DocumentsFailure("NOT_EXPORTED")
+                if (record.optString("tree") != scope.tree.toString() ||
+                        record.optString("workspaceId") != scope.root.id ||
+                        record.optString("format") != "markdown" ||
+                        record.optString("name") !=
+                            OpenFileRevisionPolicy.noteFilename(id, "markdown"))
+                    throw DocumentsFailure("INVALID_PROJECTION")
+                val matches = children(scope.tree, scope.notes.id).filter {
+                    it.id == record.optString("documentId") && it.name == record.optString("name")
+                }
+                if (matches.size != 1 || matches.single().id == damaged.file.id)
+                    throw DocumentsFailure("SNAPSHOT_RECONSTRUCTION_SOURCE_MISSING")
+                bytes = read(scope.tree, matches.single().id)
+                excluded = setOf(damaged.file.id, matches.single().id)
             }
-            if (matches.size != 1 || matches.single().id == damaged.file.id)
-                throw DocumentsFailure("SNAPSHOT_RECONSTRUCTION_SOURCE_MISSING")
-            val bytes = read(scope.tree, matches.single().id)
             if (sha(bytes) != damaged.expected)
-                throw DocumentsFailure("SNAPSHOT_RECONSTRUCTION_SOURCE_UNAVAILABLE")
+                throw DocumentsFailure(if (sourceKind == "replica")
+                    "SNAPSHOT_REPLICA_UNAVAILABLE" else
+                    "SNAPSHOT_RECONSTRUCTION_SOURCE_UNAVAILABLE")
             val result = writeExternalEvidence(scope, id, damaged.expected,
                 damaged.expected, bytes, ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED,
-                setOf(damaged.file.id, matches.single().id))
-            if (sha(read(scope.tree, matches.single().id)) != damaged.expected ||
-                sha(read(scope.tree, damaged.file.id)) != damaged.actual)
+                excluded)
+            val sourceUnchanged = if (sourceKind == "replica") {
+                val reread = verifiedExternalSnapshotReplica(
+                    scope, id, damaged.expected, damaged.file.id)
+                reread != null && reread.ids == (excluded - damaged.file.id) &&
+                    reread.bytes.contentEquals(bytes)
+            } else {
+                val stableId = (excluded - damaged.file.id).single()
+                sha(read(scope.tree, stableId)) == damaged.expected
+            }
+            if (!sourceUnchanged ||
+                    sha(read(scope.tree, damaged.file.id)) != damaged.actual)
                 throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_DRIFT")
-            result
+            result + mapOf("sourceKind" to sourceKind,
+                "sourceReadbackVerified" to true,
+                "authorityActivated" to false, "originalsModified" to false)
         }
     }
 
