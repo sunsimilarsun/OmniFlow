@@ -23,6 +23,21 @@ MODULE_ID = re.compile(r"[a-z][a-z0-9_]*\Z")
 DART_IMPORT = re.compile(r"^\s*(?:import|export)\s+['\"]([^'\"]+)['\"]", re.MULTILINE)
 IGNORED_ANDROID = "/test/"
 
+# Kotlin source reference scanning is intentionally heuristic. In particular,
+# optional component names may appear as allowlisted Class.forName strings;
+# those are NOT compile-time dependencies and must not block Core-only builds.
+KOTLIN_NONCODE = re.compile(
+    r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|'
+    r"'(?:\\.|[^'\\])*'|//[^\n]*|/\*[\s\S]*?\*/"
+)
+
+
+def kotlin_code_tokens(raw: str) -> set[str]:
+    no_literals = KOTLIN_NONCODE.sub(lambda m: " " * len(m.group(0)), raw)
+    return set(re.findall(r"\b[A-Z][A-Za-z0-9_]{4,}\b", no_literals))
+
+
+
 
 def production_paths(root: Path) -> set[str]:
     native = {p.relative_to(root).as_posix()
@@ -153,7 +168,7 @@ def dependencies(root: Path, owners: dict[str, str]) -> list[dict]:
         code = (root / path).read_text(encoding="utf-8")
         if path.endswith(".kt"):
             # Tokens are only a heuristic; docs/comments can create false positives.
-            token_set = set(re.findall(r"\b[A-Z][A-Za-z0-9_]{4,}\b", code))
+            token_set = kotlin_code_tokens(code)
             for symbol in token_set & names.keys():
                 target, target_owner = names[symbol]
                 if target_owner != owner:
