@@ -8,6 +8,11 @@ import 'backup_storage_contract.dart';
 class BackupS00PortShape {
   static const module = 'backup';
   static const formatVersion = 'omniflow.backup.v1';
+  static const acceptedFormatVersions = <String>{
+    formatVersion,
+    'omniflow.backup-part.v1',
+    'omniflow.backup-volumes.v1',
+  };
   static const maxStageBytes = 6 * 1024 * 1024;
   static const maxNativeIdCharacters = 160;
   static const maxPathParts = 4;
@@ -62,6 +67,7 @@ class BackupS00StageAdapter {
     required int sourceRevision,
     required String sourceHash,
     required bool trustedSourceReceipt,
+    String formatVersion = BackupS00PortShape.formatVersion,
   }) {
     BackupS00StageProposal blocked(String code,
         [BackupS00StageState state = BackupS00StageState.blocked]) {
@@ -80,6 +86,10 @@ class BackupS00StageAdapter {
       return blocked('S03_STAGE_REQUEST_INVALID');
     }
 
+    if (!BackupS00PortShape.acceptedFormatVersions.contains(formatVersion)) {
+      return blocked('S03_S00_FORMAT_UNSUPPORTED',
+          BackupS00StageState.unsupported);
+    }
     if (request.expectedByteLength > BackupS00PortShape.maxStageBytes) {
       // S03 ZIP preflight permits 64 MiB, but S00 *per immutable blob* does
       // not. No truncating and no unaudited multipart ZIP split.
@@ -130,7 +140,7 @@ class BackupS00StageAdapter {
         'logicalPath': path,
         'sourceRevision': sourceRevision,
         'sourceHash': sourceHash,
-        'formatVersion': BackupS00PortShape.formatVersion,
+        'formatVersion': formatVersion,
       }),
       operationId: request.operationId,
       expectedPayloadSha256: request.expectedSha256,
