@@ -2,7 +2,8 @@
   "schemaVersion": 1,
   "purpose": "Auditable exclusive production-source ownership. File ownership does not mean independent compilation or Split APK delivery.",
   "sources": {
-    "lib/main.dart": "core",
+    "lib/main_core.dart": "core",
+    "lib/main.dart": "full_shell",
     "lib/src/actions/action_ai_planner.dart": "actions",
     "lib/src/actions/action_context_adapter.dart": "actions",
     "lib/src/actions/action_context.dart": "actions",
@@ -35,6 +36,7 @@
     "lib/src/content/workspace_group_page.dart": "core",
     "lib/src/content/workspace_recovery_client.dart": "core",
     "lib/src/content/workspace_recovery_page.dart": "core",
+    "lib/src/core/core_settings_page.dart": "core",
     "lib/src/design/omniflow_theme.dart": "core",
     "lib/src/info_sources/home_info_snapshot.dart": "rss",
     "lib/src/info_sources/info_api_card_editor_page.dart": "rss",
@@ -104,6 +106,7 @@
     "lib/src/widgets/rule_icon.dart": "core",
     "lib/src/workflows/operation_checkpoint.dart": "actions",
     "lib/src/workflows/portable_workflow_codec.dart": "actions",
+    "lib/src/workspace/full_workspace_pages.dart": "full_shell",
     "lib/src/workspace/home_focus_snapshot.dart": "home",
     "lib/src/workspace/portable_home_projection.dart": "home",
     "lib/src/workspace/workspace_bridge.dart": "core",
@@ -216,6 +219,8 @@
     "native/android/MediaSniffer.kt": "browser",
     "native/android/MediaStoragePolicy.kt": "media",
     "native/android/MediaTaskProjection.kt": "media",
+    "native/android/MediaWorkspaceBridge.kt": "media",
+    "native/android/ModuleBuildProfile.kt": "core",
     "native/android/ModuleCatalog.kt": "core",
     "native/android/ModulePreferences.kt": "core",
     "native/android/NativeAppNameMatcher.kt": "core",
@@ -251,6 +256,8 @@
     "native/android/TodoBridge.kt": "todo",
     "native/android/TodoReminders.kt": "todo",
     "native/android/TodoStore.kt": "todo",
-    "native/android/WorkspaceContract.kt": "core"
+    "native/android/WorkspaceContract.kt": "core",
+    "native/android/WorkspaceFeatureBridge.kt": "core",
+    "native/android/WorkspaceFeatureHost.kt": "core"
   }
 }
