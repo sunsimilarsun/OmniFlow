@@ -90,6 +90,42 @@ class S02CompleteRecordCodecTest {
         assertEquals(value.tagBindings, reconstructed.tags)
     }
 
+    @Test fun sourceFingerprintIsStableAcrossReorderedJsonEnvelopeAndSensitiveToOriginalFields() {
+        val original = complete()
+        val canonical = JSONObject(S02CompleteRecordCodec.encode(original))
+        val reordered = JSONObject()
+            .put("sourceFingerprint", canonical.getString("sourceFingerprint"))
+            .put("incomingRelations", canonical.getJSONArray("incomingRelations"))
+            .put("tagBindings", canonical.getJSONArray("tagBindings"))
+            .put("record", canonical.getJSONObject("record"))
+            .put("schemaVersion", 2)
+            .put("format", S02CompleteRecordCodec.FORMAT)
+        val decoded = S02CompleteRecordCodec.decodeComplete(reordered.toString())
+        assertEquals(original.sourceFingerprint, decoded.sourceFingerprint)
+        assertEquals(original, decoded)
+        assertEquals(original.sourceFingerprint,
+            S02CompleteRecordCodec.seal(
+                original.content.copy(
+                    sources = original.content.sources.reversed(),
+                    relations = original.content.relations.reversed(),
+                    attachments = original.content.attachments.reversed()
+                ),
+                original.tagBindings,
+                original.incomingRelations.reversed()
+            ).sourceFingerprint)
+        assertNotEquals(original.sourceFingerprint,
+            S02CompleteRecordCodec.seal(
+                original.content.copy(readAt = 21L),
+                original.tagBindings, original.incomingRelations
+            ).sourceFingerprint)
+        assertNotEquals(original.sourceFingerprint,
+            S02CompleteRecordCodec.seal(
+                original.content.copy(sources = original.content.sources.mapIndexed { index, s ->
+                    if (index == 0) s.copy(sourceRevision = "changed-etag") else s
+                }), original.tagBindings, original.incomingRelations
+            ).sourceFingerprint)
+    }
+
     @Test fun v1RemainsReadableButFailsCompletenessGate() {
         val legacy = S02OpenContentCodec.encode(content())
         assertTrue(S02CompleteRecordCodec.decodeAny(legacy) is S02DecodedFile.LegacyV1)
