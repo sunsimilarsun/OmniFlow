@@ -196,6 +196,10 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
                 ' · 可重命名：' + _flag(ability.canRename)),
             _detail('已用容量：' + _bytes(ability.usedBytes)),
             _detail('剩余容量：' + _bytes(ability.availableBytes)),
+            _detail('业务目录：' + (data.folders.isEmpty
+                ? '尚未检测'
+                : data.folders.map((folder) => folder.name + ' ' +
+                    (folder.exists ? '已存在' : '尚未创建')).join(' · '))),
             if (data.checkedAt == null)
               _detail('回执时间：尚未检测')
             else

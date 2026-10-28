@@ -65,6 +65,14 @@ class WorkspaceCapabilities {
   final int? availableBytes;
 }
 
+/// Bounded existence observation, never a filesystem tree or permission grant.
+class WorkspaceFolderObservation {
+  const WorkspaceFolderObservation({required this.name, required this.exists});
+
+  final String name;
+  final bool exists;
+}
+
 /// Values must come from a domain-owned, consistent source snapshot/receipt;
 /// legacy UI pagination, candidate filenames and cached search hits are NOT
 /// valid sources of complete migration counts.
@@ -349,6 +357,7 @@ class StorageStatus {
     this.partialReasons = const [],
     this.directory,
     this.capabilities = const WorkspaceCapabilities(),
+    this.folders = const [],
     this.modules = const [],
     this.backupState = StorageBackupState.unchecked,
     this.recovery,
@@ -364,6 +373,7 @@ class StorageStatus {
   final List<String> partialReasons;
   final String? directory;
   final WorkspaceCapabilities capabilities;
+  final List<WorkspaceFolderObservation> folders;
   final List<ModuleStorageStatus> modules;
   final StorageBackupState backupState;
   final RecoveryPlan? recovery;

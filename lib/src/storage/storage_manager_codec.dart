@@ -395,10 +395,25 @@ WorkspaceCapabilities _capFromWire(Object? raw) {
   );
 }
 
+const _folderFields = <String>{'name', 'exists'};
+
+Map<String, Object?> _folderToWire(WorkspaceFolderObservation folder) => {
+  'name': folder.name, 'exists': folder.exists,
+};
+WorkspaceFolderObservation _folderFromWire(Object? raw) {
+  final m = _shape(raw, _folderFields);
+  final name = _text(m['name'], max: 100);
+  final exists = _flag(m['exists']);
+  if (exists == null) {
+    throw const FormatException('S09_FOLDER_EXISTENCE_UNKNOWN');
+  }
+  return WorkspaceFolderObservation(name: name, exists: exists);
+}
+
 const _statusFields = <String>{
   'formatId', 'formatVersion', 'grant', 'workspaceId', 'snapshotId',
   'snapshotStale', 'partialReasons', 'directory', 'capabilities',
-  'modules', 'backupState', 'recovery', 'checkedAt', 'lastErrorCode',
+  'folders', 'modules', 'backupState', 'recovery', 'checkedAt', 'lastErrorCode',
 };
 
 /// Typed v1 status roundtrip. Transient UI only: do not write to SAF or ZIP.
@@ -436,6 +451,8 @@ class StorageManagerReceiptCodec {
     _distinct(modules.map((module) => module.module));
     final partial = _items(m['partialReasons'], 32,
         (Object? v) => _text(v, max: 1024));
+    final folders = _items(m['folders'], 32, _folderFromWire);
+    _distinct(folders.map((folder) => folder.name.toLowerCase()));
     return StorageStatus(
       grant: grant,
       workspaceId: _maybeText(m['workspaceId']),
@@ -444,6 +461,7 @@ class StorageManagerReceiptCodec {
       partialReasons: partial,
       directory: _maybeText(m['directory'], max: 512),
       capabilities: _capFromWire(m['capabilities']),
+      folders: folders,
       modules: modules,
       backupState: _enum(m['backupState'], StorageBackupState.values),
       recovery: m['recovery'] == null ? null : _recoveryFromWire(m['recovery']),
@@ -460,6 +478,7 @@ class StorageManagerReceiptCodec {
     'snapshotStale': s.snapshotStale,
     'partialReasons': s.partialReasons, 'directory': s.directory,
     'capabilities': _capToWire(s.capabilities),
+    'folders': s.folders.map(_folderToWire).toList(),
     'modules': s.modules.map(_moduleToWire).toList(),
     'backupState': _wire(s.backupState),
     'recovery': s.recovery == null ? null : _recoveryToWire(s.recovery!),
