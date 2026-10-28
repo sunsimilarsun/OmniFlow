@@ -30,6 +30,16 @@ void main() {
         'scanNoteMigrationCandidates' => {
           'state': 'scanned', 'untrackedCount': 1,
         },
+        'inspectNoteOrphan' => {
+          'state': 'untracked_candidate',
+          'observedSha256': 'a' * 64, 'authority': 'none',
+          'sourceRevisionChecked': false, 'deletionAllowed': false,
+        },
+        'preserveNoteOrphan' => {
+          'state': 'evidence_preserved',
+          'copySha256': 'a' * 64, 'originalFileRetained': true,
+          'resolvedConflict': false, 'authority': 'none',
+        },
         'recoverStagedNoteMigration' => {
           'state': 'candidate_only', 'recovered': true,
         },
@@ -256,6 +266,31 @@ void main() {
     expect(args['expectedCommitSha256'], hash);
     expect(args['expectedRevision'], 1);
     expect(args['archived'], true);
+  });
+
+  test('untracked Markdown inspection is read-only and uses stable ID', () async {
+    const client = DocumentsWorkspaceClient();
+    const id = '00000000-0000-0000-0000-000000000001';
+    const name = 'note-00000000-0000-0000-0000-000000000001-migration-r7-aaaaaaaaaaaa.md';
+    final report = await client.inspectNoteOrphan(id, name);
+    expect(report['authority'], 'none');
+    expect(report['deletionAllowed'], isFalse);
+    expect(calls.single.method, 'inspectNoteOrphan');
+    expect((calls.single.arguments as Map)['candidateName'], name);
+  });
+
+  test('orphan evidence copy requires confirmation and exact observed SHA', () async {
+    const client = DocumentsWorkspaceClient();
+    const id = '00000000-0000-0000-0000-000000000001';
+    const name = 'note-00000000-0000-0000-0000-000000000001-migration-r7-aaaaaaaaaaaa.md';
+    final report = await client.preserveNoteOrphan(
+      id, name, expectedObservedSha256: 'a' * 64, confirmed: true);
+    expect(report['state'], 'evidence_preserved');
+    expect(report['originalFileRetained'], isTrue);
+    expect(report['resolvedConflict'], isFalse);
+    final args = calls.single.arguments as Map;
+    expect(args['expectedObservedSha256'], 'a' * 64);
+    expect(args['confirmed'], isTrue);
   });
 
   test('native SAF failures propagate rather than becoming success', () async {

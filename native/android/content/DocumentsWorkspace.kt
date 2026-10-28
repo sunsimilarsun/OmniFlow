@@ -44,11 +44,15 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val commitPending = prefs.all.keys.count { it.startsWith("candidate_commit_pending:") }
         val primaryCount = prefs.all.keys.count { it.startsWith("primary_note:") }
         val primaryPending = prefs.all.keys.count { it.startsWith("primary_note_pending:") }
+        val orphanPreservePending = prefs.all.keys.count {
+            it.startsWith("note_orphan_preserve_pending:")
+        }
         if (prefs.getString("treeUri", null) == null) {
             return mapOf("state" to "unconfigured", "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
                 "migrationPending" to migrationPending,
                 "candidateCommitPending" to commitPending,
-                "primaryNotes" to primaryCount, "primaryPending" to primaryPending)
+                "primaryNotes" to primaryCount, "primaryPending" to primaryPending,
+                "noteOrphanPreservePending" to orphanPreservePending)
         }
         return try {
             val scope = access(false)
@@ -60,19 +64,22 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
                 "migrationPending" to migrationPending,
                 "candidateCommitPending" to commitPending,
-                "primaryNotes" to primaryCount, "primaryPending" to primaryPending)
+                "primaryNotes" to primaryCount, "primaryPending" to primaryPending,
+                "noteOrphanPreservePending" to orphanPreservePending)
         } catch (e: DocumentsFailure) {
             mapOf("state" to e.code.lowercase(Locale.ROOT),
                 "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
                 "migrationPending" to migrationPending,
                 "candidateCommitPending" to commitPending,
-                "primaryNotes" to primaryCount, "primaryPending" to primaryPending)
+                "primaryNotes" to primaryCount, "primaryPending" to primaryPending,
+                "noteOrphanPreservePending" to orphanPreservePending)
         } catch (_: Exception) {
             mapOf("state" to "provider_unavailable",
                 "exportedCount" to count, "pendingCount" to pending, "migrationCandidates" to migration,
                 "migrationPending" to migrationPending,
                 "candidateCommitPending" to commitPending,
-                "primaryNotes" to primaryCount, "primaryPending" to primaryPending)
+                "primaryNotes" to primaryCount, "primaryPending" to primaryPending,
+                "noteOrphanPreservePending" to orphanPreservePending)
         }
     }
 
@@ -93,6 +100,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 it.startsWith("external_snapshot_pending:") ||
                 it.startsWith("workspace_pending:") ||
                 it.startsWith("workspace_publish_pending:") ||
+                it.startsWith("note_orphan_preserve_pending:") ||
                 it.startsWith("workspace_seen:") ||
                 it.startsWith("workspace_archive_pending:") ||
                 it.startsWith("workspace_evidence_pending:") ||
@@ -808,6 +816,118 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         return mapOf("state" to "scanned", "trackedCount" to found.size - untracked.size,
             "untrackedCount" to untracked.size, "truncated" to (untracked.size > 32),
             "untrackedNames" to untracked.take(32).map { it.name })
+    }
+
+    /** Inspect unmapped legacy Markdown with exact observed bytes, no adoption. */
+    @Synchronized fun inspectNoteOrphan(
+        itemId: String, candidateName: String
+    ): Map<String, Any?> {
+        val id = ContentContract.uuid(itemId)
+        val parsed = OpenNoteMigrationPolicy.parseName(candidateName)
+            ?: throw DocumentsFailure("INVALID_ORPHAN")
+        if (parsed.id != id) throw DocumentsFailure("INVALID_ORPHAN")
+        val scope = access(false)
+        val files = children(scope.tree, scope.notes.id)
+        val found = files.filter { it.name == candidateName }
+        if (found.size != 1) throw DocumentsFailure(
+            if (found.isEmpty()) "ORPHAN_MISSING" else "ORPHAN_AMBIGUOUS")
+        val tracked = listOfNotNull(
+            migrationProjection("migration:", id),
+            migrationProjection("migration_pending:", id)
+        ).onEach { migrationScope(it, scope) }
+            .map { it.optString("name") }.toSet()
+        if (candidateName in tracked) throw DocumentsFailure("ORPHAN_IS_TRACKED")
+        val linked = try { candidateHead(scope, id, files) }
+            catch (_: DocumentsFailure) { null }
+        if (linked?.entry?.candidateName == candidateName)
+            throw DocumentsFailure("ORPHAN_IS_REFERENCED")
+        val raw = read(scope.tree, found.single().id, maxPortableBytes)
+        val observedSha256 = sha(raw)
+        return mapOf<String, Any?>(
+            "state" to "untracked_candidate",
+            "itemId" to id, "candidateName" to candidateName,
+            "sourceRevision" to parsed.revision,
+            "observedSha256" to observedSha256,
+            "filenameHashMatchesBytes" to
+                (observedSha256.take(12) == parsed.digestPrefix),
+            "byteLength" to raw.size,
+            "allowedActions" to listOf("inspect", "preserve_evidence"),
+            "authority" to "none", "sourceRevisionChecked" to false,
+            "deletionAllowed" to false
+        )
+    }
+
+    /**
+     * User-confirmed byte-for-byte copy into the EXISTING S00 recovery bucket.
+     * Does not call a new file engine; same SAF document helpers and
+     * WorkspaceFileRecoveryPolicy preservation naming are reused.
+     */
+    @Synchronized fun preserveNoteOrphan(
+        itemId: String, candidateName: String,
+        expectedObservedSha256: String, confirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        val id = ContentContract.uuid(itemId)
+        if (!Regex("[0-9a-f]{64}").matches(expectedObservedSha256))
+            throw DocumentsFailure("INVALID_HASH")
+        val inspection = inspectNoteOrphan(id, candidateName)
+        if (inspection["observedSha256"] != expectedObservedSha256)
+            throw DocumentsFailure("EVIDENCE_CHANGED")
+        val revision = inspection["sourceRevision"] as? Long
+            ?: throw DocumentsFailure("INVALID_ORPHAN")
+        val scope = access(true)
+        val original = children(scope.tree, scope.notes.id)
+            .singleOrNull { it.name == candidateName }
+            ?: throw DocumentsFailure("ORPHAN_MISSING")
+        val content = read(scope.tree, original.id, maxPortableBytes)
+        if (sha(content) != expectedObservedSha256)
+            throw DocumentsFailure("EVIDENCE_CHANGED")
+        val target = WorkspaceFileLedger.Target(
+            "notes", id, "Notes/note-$id.md", revision,
+            expectedObservedSha256, "note.v2").validate()
+        val ledger = workspaceLedgerFolder(scope.tree, scope.root, target, true)
+            ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
+        val pendingKey = "note_orphan_preserve_pending:$id"
+        val intent = listOf(scope.root.id, candidateName,
+            expectedObservedSha256, original.id).joinToString("|")
+        val oldIntent = prefs.getString(pendingKey, null)
+        if (oldIntent != null && oldIntent != intent)
+            throw DocumentsFailure("EVIDENCE_PENDING_CONFLICT")
+        if (oldIntent == null &&
+            !prefs.edit().putString(pendingKey, intent).commit())
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        val directory = folder(scope.tree, ledger, "recovery", true)
+        val name = WorkspaceFileRecoveryPolicy.preservationName(
+            expectedObservedSha256)
+        val existing = child(scope.tree, directory.id, name)
+        val copy = existing ?: createFile(scope.tree, directory, name)
+        if (existing == null) {
+            if (read(scope.tree, copy.id, maxPortableBytes).isNotEmpty())
+                throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
+            try {
+                resolver.openOutputStream(documentUri(scope.tree, copy.id), "wt")
+                    ?.use { it.write(content); it.flush() }
+                    ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) { throw e }
+            catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+            catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        }
+        if (sha(read(scope.tree, copy.id, maxPortableBytes)) !=
+                expectedObservedSha256 ||
+            sha(read(scope.tree, original.id, maxPortableBytes)) !=
+                expectedObservedSha256)
+            throw DocumentsFailure("EVIDENCE_COPY_CONFLICT")
+        if (!prefs.edit().putBoolean(workspaceSeenKey(target), true)
+                .remove(pendingKey).commit())
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        return@synchronized mapOf<String, Any?>(
+            "state" to "evidence_preserved", "itemId" to id,
+            "copyName" to name, "copySha256" to expectedObservedSha256,
+            "originalFileRetained" to true, "deletedFiles" to 0,
+            "authority" to "none", "resolvedConflict" to false,
+            "providerCasGuaranteed" to false,
+            "unchanged" to (existing != null)
+        )
     }
 
     /**

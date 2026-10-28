@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("workspacePrepareNextEpoch", "workspaceListArchive", "workspaceReadHistoricalVersion", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit", "createPrimaryNote", "readPrimaryNote", "listPrimaryNotes", "updatePrimaryNote", "listPortableNoteCatalog")) {
+        if (call.method !in setOf("workspacePrepareNextEpoch", "workspaceListArchive", "workspaceReadHistoricalVersion", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "inspectNoteOrphan", "preserveNoteOrphan", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit", "createPrimaryNote", "readPrimaryNote", "listPrimaryNotes", "updatePrimaryNote", "listPortableNoteCatalog")) {
             result.notImplemented()
             return
         }
@@ -133,6 +133,19 @@ internal class DocumentsWorkspaceBridge(
                         "scanNoteMigrationCandidates" -> workspace.scanNoteMigrationCandidates(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
                         )
+                        "inspectNoteOrphan" -> workspace.inspectNoteOrphan(
+                            args["itemId"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["candidateName"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"))
+                        "preserveNoteOrphan" -> workspace.preserveNoteOrphan(
+                            args["itemId"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["candidateName"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedObservedSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["confirmed"] == true)
                         "previewPortableNote" -> workspace.previewPortableNote(
                             args["itemId"] as? String ?: throw DocumentsFailure("INVALID_INPUT")
                         )

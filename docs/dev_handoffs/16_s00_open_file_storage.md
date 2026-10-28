@@ -355,3 +355,43 @@ S01 PR #93 advanced independently to `0a3d838c833012a74f0495df6d127c84d2989287` 
 **G3 activation remains blocked** across all modules: old writer must be frozen at a transaction boundary, full graph/attachments/source closure counted, real provider-safe file/revision workflow agreed, derived indexes rebuilt, S03 restore complete, user opt-in and independent restart recovery demonstrated, cross-provider conflicts tested. No Android/Flutter compile logs or physical SAF tests exist for this new slice; **do not mark tested or merged**. If the S00 contract changes again after source freeze, require a new explicit version and consumer review.
 
 **Next first action:** once B10 has coordinated independent S00/S01 code integration, add S09 owner UI for real recovery preview/confirmation and run the planned provider fault-injection + physical SAF acceptance *in the final consolidated test round*. Do not discard incomplete evidence to make the UI display success.
+
+---
+
+## S00 接续：旧 Notes 孤儿文件可操作保全与冻结接口消费（2026-10-28）
+
+**交付分支**：`feature/s00-notes-orphan-ui-epoch-continuation-20261028`，建立在实际 S00 PR #92 的 `60140a645240b7793f7ac70a54f8602ff649fa69`，以独立 Draft PR 指向原 S00 分支。原 S00 PR、S01 和 main 不被强推、重置或覆盖。原 S00 在这一时段还并行更新，集成前需要重新检查 HEAD 与差异。
+
+### 继续前的差异检查与去重
+
+已有 S00 #92 **已经**提交 `WorkspaceFileEpochs.kt`（最多 512 段 × 每段 256 个观察头 = 131072 个候选提交的代码容量）、`WorkspaceFileRecoveryPolicy.kt`、`WorkspaceStorageContractV1.kt`、`docs/storage/S00_WORKSPACE_PORT_V1.md` 和对应真实 SAF stage/observe/evidence/restore/dismiss 13 方法。它们在 S00 分支中处于 SOURCE_IMPLEMENTED / 未执行设备验证状态。旧的首段原文件没有重写/删除。
+
+因此本接续**不引入第二份**泛用 epoch/SAF writer、Storage DB、状态机或 `workspace-port.v2`；本轮的早期试验分支 `feature/s00-recovery-archive-contract-v2-20261028` 与新的最新 S00 epoch 功能重叠，不作为合并候选，其代码仅供历史审阅，不向其提交进一步集成改动。现在的增量严格从最新 S00 的已冻结接口与现存业务模型接入。
+
+### 本轮实际有效代码
+
+1. `DocumentsWorkspace.kt` 新增 `inspectNoteOrphan(itemId,candidateName)`，验证 `OpenNoteMigrationPolicy.parseName`、B05 UUID、单一 SAF 文档、旧 `migration:`/`migration_pending:` 映射与已登记的 `candidateHead`，读取实际完整 SHA256 与字节长度。只读观察，既不采用 orphan，也不按 mtime 自动认定胜出。
+2. `preserveNoteOrphan(itemId,candidateName,expectedObservedSha256,confirmed)` 先确认用户授权、原始文件、当前实际字节哈希；使用**已有的** `workspaceLedgerFolder` 和 `WorkspaceFileRecoveryPolicy.preservationName` 在原 S00 `.omniflow/Records/notes/<idHash2>/<idHash>/recovery/` 新建或重读完全相同的 `preserved-FULLSHA.blob`。完整 read-back 验证副本与原件，持久化 `note_orphan_preserve_pending:` 恢复意图，只有成功校验后清理；中断/不同内容/撤权明示错误并保留双方。写入路径是已有 `DocumentsWorkspace`，没有备用 SAF writer。
+3. `DocumentsWorkspaceBridge.kt`、`documents_workspace_client.dart` 新增旧笔记这两项独立方法；`documents_workspace_page.dart` 的真实“用户文件 → 每篇笔记 → 查看并保全孤儿候选”入口显示前 32 条未登记候选，用户选定具体名称，检查完整哈希，再二次确认副本操作。不修改 Room、不上传、不删除原文件、不声称冲突已解决。
+4. 新增 `lib/src/content/s00_workspace_port_client.dart`，完整消费**现有原生** 13 个 `WorkspaceStorageContractV1` 方法：六键 `WorkspaceFileLedger.Target`、`protocolVersion=1`、`protocolFormat=omniflow.workspace-port.v1`、`authorityActivated=false` / `providerCasGuaranteed=false`。任何不符合 v1 的回执必须 fail closed。不是自建协议，不改变已冻结 contract。
+5. 新增 `lib/src/content/s00_recovery_actions_panel.dart`：按需打开的恢复 UI 组件，读取真实 `workspaceInspectRecovery` 回执，展示真实 observed SHA、异常候选和 pending；显式确认“保全副本”、经领域来源回调复核后才启用“重建缺失稳定文件 / 准备下一 epoch”，并允许用户确认仅清理旧 `stage/evidence` 私有 hint。**未接入 S09 公共入口**（S09/B10 owner 负责；不得在主屏首帧扫 SAF）。
+6. 新增 `test/s00_workspace_port_client_test.dart`、`test/s00_recovery_actions_panel_test.dart`，并补 `test/documents_workspace_client_test.dart` 的 note orphan 调用测试（都只是测试源码，未运行）。
+
+### 实际冻结的 S00 → S01–S09 接线契约
+
+以原 `docs/storage/S00_WORKSPACE_PORT_V1.md`、`WorkspaceStorageContractV1.kt` **为唯一规范**，而不是任何并行实验提示词或新建重复 contract。原生 13 个 MethodChannel 方法与六键 target 已定，允许领域独立 B2 staging/observed-head/epoch 适配；必须保持原业务 ID、源修订正整数、64 小写十六进制真实 SHA-256、合法逻辑路径、原始字段/关系闭包和敏感字段排除。domain 负责来源快照读前/写前一致性检查，S00 负责 SAF 写入/重新读哈希与无法 CAS 时拒绝自动覆盖。S05I 等域上的 `info_rss` 只是一种域汇总标签，原生路径应分别使用 `info` + `Config/*` 与 `rss` + `RSS/*`，不能把 v1 FNV 指纹或文字 watermark 直接当完整源 Hash/Long revision。
+
+13 个冻结操作：`workspaceGrantStatus`、`workspaceListSnapshot`、`workspaceStageImmutable`、`workspaceCommitObservedHead`、`workspaceReadVerified`、`workspaceReconcile`、`workspacePrepareNextEpoch`、`workspaceListArchive`、`workspaceReadHistoricalVersion`、`workspaceInspectRecovery`、`workspacePreserveEvidence`、`workspaceRestoreStable`、`workspaceDismissPending`。新 `inspectNoteOrphan/preserveNoteOrphan` 是针对已有旧 Notes 候选的**过渡扩展**，不是新增通用 S00 v1 方法或新文件 authority。回执 `observed_head`、`evidence_preserved`、`archive_prepared`、`stable_restored_observation` 只能表达 observed/staged，永不能表示 file_primary。
+
+### 历史归档与限制
+
+- **通用 S00**：原 PR #92 采用 `epochs/e000002` 开始的 256 条/epoch 锚定链，最大源码限制 512 epoch、131072 个版本；每个 epoch 的前驱 SHA-256 校验、异常归档提示、显式用户准备操作，以及按页查看历史已实现源码。原首 256 条和旧用户稳定文件保持不动；每代历史字节哈希回读需独立验收。此方案是 S00 的现成实现，这轮不新增重复机制。
+- **旧 `OpenNoteCommitChain`**：独立的历史候选提交链仍由 `MAX_COMMITS=256` 限制，不可悄悄把它转换成上述通用 `WorkspaceFileEpochs`，否则可能丢旧 UUID、正文/证明链与未冻结的 S01 关联；若需要使该旧格式超过 256 仍保留完整链，必须由 S01/S00/B10 在合并时制定明确的跨格式链接/映射和源哈希闭包，不能把通用 epoch 已实现说成旧链也已升限。
+
+### 测试、风险、后续
+
+- `G0` 实际 GitHub 源码/仓库依赖核对；`G1` 新源码与测试用例 **SOURCE_ONLY**；`G2` 旧 S00 create-only/epoch/proof IO 源码存在但真 SAF Provider 未运行；`G3` 文件业务权威切换 **BLOCKED**；`G4` 旧 Notes 候选保全入口已接入源码，通用 S09/B10 GUI **未集成**；`G5` **NOT RUN**。
+- 源码改动不能证明 Android SAF Provider 具备排他创建、原子 CAS、fsync/持久性保证或安全跨进程重命名，原件也可能被外部应用随时改动；所有操作前后要回读校验，使用共享最新 writer 的保守错误，保留应用草稿、原件、历史与旧库。
+- 本轮不执行 Flutter tests/analyze、Kotlin/JUnit/Gradle、APK、同签名升级、真机/SAF/外部编辑并发/进程死亡迁移；用户决定全部 Batch B+ B10 开发完成后统一验收。测试源码提交 ≠ PASS。实际执行的只读 GitHub 回读/结构一致性检查结果另见 PR 回执，不能替代编译。
+- **下一轮第一步**：B10 协调把 S00 v1 真正引入 S09 状态与文件恢复页，使用领域可信一致性来源快照启动 `S00RecoveryActionsPanel`；S01 与 S00 审核旧独立 Notes 256 候选链和新通用 epoch 的连续性契约；最后统一运行真实 Flutter/Kotlin/SAF 设备测试。
+
