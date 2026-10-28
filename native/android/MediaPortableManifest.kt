@@ -13,7 +13,8 @@ import java.util.Locale
  * from S00 before publishing any workspace_file as an included backup file.
  */
 internal object MediaPortableManifest {
-    const val SCHEMA = "omniflow.media.playlists.v1"
+    const val SCHEMA = "omniflow.media.playlists.v2"
+    const val LEGACY_SCHEMA = "omniflow.media.playlists.v1"
     const val LOGICAL_PATH = "Media/playlists.json"
     private const val MAX_BYTES = 512 * 1024
     private const val MAX_PLAYLISTS = 40
@@ -22,6 +23,8 @@ internal object MediaPortableManifest {
     private val stableId = Regex("[A-Za-z0-9][A-Za-z0-9_-]{7,127}")
     private val sourceId = Regex("[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}")
     private val sha256 = Regex("[a-f0-9]{64}")
+    private val revisionId = Regex("[0-9]{1,18}")
+    private val refKind = Regex("[A-Z0-9_/-]{1,32}")
     private val language = Regex("[a-z]{2,3}(-[A-Z]{2})?")
     private val titleSecrets = Regex(
         "(?i)(https?://|\\b(?:authorization|cookie|bearer|token|signature|secret|apikey|api[_-]?key|sessionid|x-amz-|x-goog-)\\b)"
@@ -32,7 +35,14 @@ internal object MediaPortableManifest {
     private val hostname = Regex("[a-z0-9-]+(\\.[a-z0-9-]+)+")
     private val safePath = Regex("[A-Za-z0-9/_.+~-]+")
 
-    data class NativeRef(val module: String, val nativeId: String)
+    data class NativeRef(
+        val module: String,
+        val nativeId: String,
+        /** Only source-defined non-sensitive metadata; null if legacy has none. */
+        val kind: String? = null,
+        val revision: String? = null,
+        val contentHash: String? = null
+    )
     data class FileRef(val path: String, val sha256: String, val lengthBytes: Long)
     sealed class Source {
         object Unavailable : Source()
@@ -54,7 +64,14 @@ internal object MediaPortableManifest {
         val subtitles: List<Subtitle> = emptyList(),
         val anchors: List<Anchor> = emptyList()
     )
-    data class Playlist(val id: String, val title: String, val items: List<Item>)
+    data class Playlist(
+        val id: String,
+        val title: String,
+        val items: List<Item>,
+        /** No revision is invented for old transient MediaPlaylistStore snapshots. */
+        val revision: Long? = null,
+        val sourceHash: String? = null
+    )
     data class Library(val playlists: List<Playlist>)
 
     /**
@@ -111,7 +128,12 @@ internal object MediaPortableManifest {
     private fun requireId(id: String) { require(stableId.matches(id)) { "Invalid portable ID" } }
     private fun requireRef(ref: NativeRef, note: Boolean = false) {
         require(ref.module in (if (note) setOf("b05", "notes") else setOf("media")) &&
-            sourceId.matches(ref.nativeId)) { "Invalid cross-module reference" }
+            sourceId.matches(ref.nativeId) &&
+            (ref.kind == null || refKind.matches(ref.kind)) &&
+            (ref.revision == null || revisionId.matches(ref.revision)) &&
+            (ref.contentHash == null || sha256.matches(ref.contentHash))) {
+            "Invalid cross-module reference"
+        }
     }
     private fun requireFile(file: FileRef, directory: String) {
         require(file.path.length <= 384 && file.path.startsWith("Media/$directory/") &&
@@ -132,6 +154,10 @@ internal object MediaPortableManifest {
         library.playlists.forEach { playlist ->
             requireId(playlist.id)
             require(safeText(playlist.title, 160))
+            // A sourceRevision without a source hash cannot support conflict checks.
+            require((playlist.revision == null && playlist.sourceHash == null) ||
+                (playlist.revision != null && playlist.revision > 0 &&
+                    playlist.sourceHash != null && sha256.matches(playlist.sourceHash)))
             require(playlist.items.size <= MAX_ITEMS_PER_PLAYLIST)
             require(playlist.items.map { it.id }.distinct().size == playlist.items.size)
             playlist.items.forEach { item ->
@@ -208,6 +234,8 @@ internal object MediaPortableManifest {
             library.playlists.forEach { list ->
                 playlists.put(JSONObject()
                     .put("id", list.id).put("title", list.title)
+                    .put("revision", list.revision ?: JSONObject.NULL)
+                    .put("sourceHash", list.sourceHash ?: JSONObject.NULL)
                     .put("items", JSONArray().also { items ->
                         list.items.forEach { item ->
                             items.put(JSONObject()
@@ -248,15 +276,19 @@ internal object MediaPortableManifest {
 
     fun decode(raw: String): Library {
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "Manifest too large" }
+        MediaPortableJsonGuard.rejectDuplicateKeys(raw)
         val root = JSONObject(raw)
         keys(root, "schema", "playlists")
-        require(root.string("schema") == SCHEMA) { "Unknown manifest version" }
+        val schema = root.string("schema")
+        require(schema == SCHEMA || schema == LEGACY_SCHEMA) { "Unknown manifest version" }
+        val legacy = schema == LEGACY_SCHEMA
         val lists = root.getJSONArray("playlists")
         require(lists.length() <= MAX_PLAYLISTS)
         val playlists = ArrayList<Playlist>()
         for (i in 0 until lists.length()) {
             val list = lists.getJSONObject(i)
-            keys(list, "id", "title", "items")
+            if (legacy) keys(list, "id", "title", "items")
+            else keys(list, "id", "title", "revision", "sourceHash", "items")
             val rows = list.getJSONArray("items")
             require(rows.length() <= MAX_ITEMS_PER_PLAYLIST)
             val items = ArrayList<Item>()
@@ -270,7 +302,7 @@ internal object MediaPortableManifest {
                 require(chapters.length() <= 128 && subtitles.length() <= 16 && anchors.length() <= 256)
                 items.add(Item(
                     id = obj.string("id"),
-                    sourceRef = decodeRef(obj.getJSONObject("sourceRef")),
+                    sourceRef = decodeRef(obj.getJSONObject("sourceRef"), legacy),
                     mediaKind = obj.string("mediaKind"),
                     title = obj.string("title"),
                     durationMs = obj.optionalLong("durationMs"),
@@ -290,20 +322,31 @@ internal object MediaPortableManifest {
                         val a = anchors.getJSONObject(k)
                         keys(a, "id", "label", "positionMs", "linkedNote")
                         Anchor(a.string("id"), a.string("label"), a.naturalLong("positionMs"),
-                            if (a.isNull("linkedNote")) null else decodeRef(a.getJSONObject("linkedNote")))
+                            if (a.isNull("linkedNote")) null else decodeRef(a.getJSONObject("linkedNote"), legacy))
                     }
                 ))
             }
-            playlists.add(Playlist(list.string("id"), list.string("title"), items))
+            playlists.add(Playlist(list.string("id"), list.string("title"), items,
+                revision = if (legacy) null else list.optionalLong("revision"),
+                sourceHash = if (legacy || list.isNull("sourceHash")) null
+                    else list.string("sourceHash")))
         }
         return Library(playlists).also(::validate)
     }
 
     private fun encodeRef(ref: NativeRef): JSONObject =
         JSONObject().put("module", ref.module).put("nativeId", ref.nativeId)
-    private fun decodeRef(obj: JSONObject): NativeRef {
-        keys(obj, "module", "nativeId")
-        return NativeRef(obj.string("module"), obj.string("nativeId"))
+            .put("kind", ref.kind ?: JSONObject.NULL)
+            .put("revision", ref.revision ?: JSONObject.NULL)
+            .put("contentHash", ref.contentHash ?: JSONObject.NULL)
+    private fun decodeRef(obj: JSONObject, legacy: Boolean): NativeRef {
+        if (legacy) keys(obj, "module", "nativeId")
+        else keys(obj, "module", "nativeId", "kind", "revision", "contentHash")
+        return NativeRef(obj.string("module"), obj.string("nativeId"),
+            kind = if (legacy || obj.isNull("kind")) null else obj.string("kind"),
+            revision = if (legacy || obj.isNull("revision")) null else obj.string("revision"),
+            contentHash = if (legacy || obj.isNull("contentHash")) null
+                else obj.string("contentHash"))
     }
     private fun encodeFile(file: FileRef): JSONObject = JSONObject()
         .put("path", file.path).put("sha256", file.sha256)
@@ -345,10 +388,24 @@ internal object MediaPortableManifest {
     private fun JSONObject.naturalLong(key: String): Long {
         val number = get(key) as? Number
             ?: throw IllegalArgumentException("Expected number: $key")
-        val value = number.toLong()
-        require(value >= 0L && number.toDouble() == value.toDouble()) { "Invalid value: $key" }
-        return value
+        // Never round via Double: Long.MAX_VALUE + 1 could falsely compare equal.
+        // Int/Long/BigInteger accepted only as exact canonical decimal integers.
+        val raw = number.toString()
+        require(raw.matches(Regex("(0|[1-9][0-9]*)"))) { "Invalid number: $key" }
+        return raw.toLongOrNull()
+            ?: throw IllegalArgumentException("Integer overflow: $key")
     }
+
+    /** Importing a legacy B1 v1 manifest does not generate a fake source revision.
+     * Re-encoding it produces v2 with explicit null provenance and the same
+     * playlist/item/source identities, relations and user order.
+     */
+    fun upgradeV1(raw: String): String {
+        val root = JSONObject(raw)
+        require(root.string("schema") == LEGACY_SCHEMA) { "Not a legacy manifest" }
+        return encode(decode(raw))
+    }
+
     private fun JSONObject.optionalLong(key: String): Long? =
         if (isNull(key)) null else naturalLong(key)
 }
