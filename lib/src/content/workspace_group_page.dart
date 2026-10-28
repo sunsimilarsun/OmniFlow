@@ -255,6 +255,11 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
     await _run(() async {
       final source = _prepared!;
       final candidateCommit = source['candidateCommitSha256'] as String;
+      if (_pendingCommit != null && _pendingCommit != candidateCommit) {
+        // A different candidate must not hide unresolved original evidence.
+        // The existing SAF files are preserved; explicit recovery review is needed.
+        throw StateError('Unresolved candidate requires review');
+      }
       // Persist the *intent* before any SAF mutation. A crash after manifest
       // publication but before locator commit can then be verified on restart.
       _pendingCommit = candidateCommit;
