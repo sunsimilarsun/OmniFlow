@@ -43,8 +43,9 @@ class WorkspaceIntegrationTests(unittest.TestCase):
     def test_single_root_and_explicit_search_configuration(self):
         source = read('lib/main.dart')
         self.assertIn("initialRoute: '/'", source)
-        self.assertIn('home: switch (destination)', source)
-        self.assertIn('const RouterSettingsPage(searchOnly: true)', source)
+        self.assertIn('home: FullWorkspacePages.destination(', source)
+        self.assertIn('const RouterSettingsPage(searchOnly: true)',
+                      read('lib/src/workspace/full_workspace_pages.dart'))
         self.assertIn('navigator.pushNamedAndRemoveUntil<void>(destination.route', source)
         self.assertNotIn('MailAccountsPage', source)
         self.assertNotIn('home_page.dart', source)
