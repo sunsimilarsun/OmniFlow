@@ -65,3 +65,59 @@
 继续从本 PR 的最新 HEAD 阅读本文件：先做旧 InfoCardConfig v1 真正完整格式的独立候选 codec/失败逐项清单（不改变 v1 写端），同时补 RSS GUID 的既有解析缺口调查与 OPML 空 ID、长 URL 的迁移冲突用例。S00/Provider 冻结前不做真实 SAF writer 或权威切换；最终集中环境具备后执行 Dart tests/analyze、再修实际失败。
 
 本交接写入前最新**功能源码** HEAD：`23d463f1a87b920a749261c874f52cc99559953a`；最终 HEAD 应以远端本 PR 为准，不自引用 handoff 后产生的新 SHA。
+
+---
+
+## 6. 第二轮 B1 完整性补齐（2026-10-28；本节覆盖上文历史“下一步”）
+
+**分支未变，仍更新 Draft PR #102；main 基线未变。** 本轮起始 HEAD `215ee1da3ddce63d3caf073660985edc9227cd07`；`main ad958d2057d249be4ba738ac8f72ac4609b65bfb`；S00 最新观察 HEAD `1a673d93d9ead43de9cbfed732804cebe72c2a65`（仍未冻结跨模块 SAF Writer）；Batch B 统一契约 PR #95 仍 PRE-FREEZE。实际后续 SHA 以本 Draft PR 的远端 HEAD 为准。
+
+### 6.1 本轮有效源码与已确定行为
+
+| 本轮文件 | 修改内容 |
+| --- | --- |
+| `lib/src/info_sources/portable_legacy_info_codec.dart`（新增） | `Config/info-cards-legacy.json`：直接保存**旧 V1 全部 15 个业务字段**（包括手动额度数值/总量、文字正文、folder、各种 dotted path、endpoint、刷新间隔、单位、kind、原始 ID）及原始顺序/index→稳定投影 Card ID；严格 roundtrip，兼容历史 sparse 字段默认值与空 ID/空 title；强制版本/容量/非法类型/重复 ID/敏感 URL 与文本拒绝。另有 audit-only V1 FNV-1a 指纹计算，对齐既有私有 `InfoHubRepository._legacyHash`；这**不是** SHA-256 或 Source CAS。 |
+| `lib/src/info_sources/portable_info_preflight.dart`（新增） | 对原始 V1/V2/旧 RSS 已读 **原始 JSON** 进行只读、无截断审计，拒绝非规范/重复键、未知 schema、V1 指纹过期、V1→V2 卡片 ID 与 sourceId/group/source URL/刷新策略关系不闭合、未知 RSS 已读来源、目标目录已有不同候选或权限撤销。生成五份有界候选文本与摘要、部分/冲突错误码，**所有 staged/verified/activated 计数恒为零**。 |
+| `lib/src/info_sources/portable_info_storage_handoff.dart`（新增） | B2 S00 目标输入 `S05iStageIntent`、create-only 参数、错误码 `S05iStageFailureCode`、预期回执 `S05iStageReceipt` 的纯 DTO；未实现任何 Writer/Provider/任务调度。回执的 Audit Summary 强制 `legacy_authority` / `cutoverVerified=false`，不接受回执自称 `file_primary`。 |
+| `lib/src/services/rss_portable_codec.dart`（更新） | `RssPortableReadState.fromRawLegacy` 拒绝旧 `FeedReadRepository.load()` 会隐藏的超限与重复问题；OPML 增加 `PortableRssIdentityOrigin.stored/derivedFromUrl` 显式区分真正旧 ID 和普通外来 OPML 按 URL 推导的候选 ID；保留多订阅同 URL 的不同阅读状态；旧空标题 OPML 使用 host 展示，但真实空标题由完整 V1 JSON 保留。 |
+| `lib/src/info_sources/portable_info_codec.dart`（更新） | 维持 V2 信息中心原卡序、来源/指标代际；增强指标名、卡片/来源 ID 敏感检测，固定保留安全 HTTPS path 字节表示的 query 删除实现；仍不输出 Headers、AuthRef、POST Body、网络缓存。恢复后来源一直 `unbound`。 |
+| `test/portable_info_legacy_preflight_test.dart`（新增） | V1 手动值/多行文本/空 ID/稀疏字段、重复/坏 JSON/错误类型、真实 FNV 变化、来源 group 闭包、同 URL 不同订阅/已读、旧 raw 已读 12 源/60 标记、恶意 OPML、损坏/权限撤销/文件占用/孤儿读状态、5 文件候选、S00 create-only 请求及回执负面测试。 |
+| `test/portable_info_rss_codec_test.dart`（更新） | 添加公开标识与指标名敏感字段泄露/URI path 保护测试；保留第一轮的混排、配额、JSONPath、GUID、任务与 Home 失效测试。 |
+| 本 handoff（更新） | 数据完整性、实际证据、S00/B10 对接契约、风险和下一轮第一步。 |
+
+当前目标文件（仅候选，所有权尚未激活）：
+`Config/info-sources.json`、`Config/info-cards-legacy.json`、`RSS/subscriptions.opml`、`RSS/read-state.json`、`RSS/rules.json`。
+
+**设计原则**：OPML 是开放互操作投影；原始 V1 卡片 JSON 才保留空标题、手动配额、旧 endpoint/字段映射与文字原文。含敏感 URL/query/密钥的旧记录标记为 `partial/blocked`，保留旧数据，不生成假定有效的截断值。普通外来 OPML 缺 OmniFlow ID 时会使用派生候选 ID，但不能自动与旧 read-state 合并。
+
+### 6.2 B1 → B2：所需 S00 Storage API 参数（提案，不是仓库现有实现）
+
+**依赖条件**：S00 P0-01～P0-08 尚未关闭；特别缺少跨 Provider 的安全 Create-only/Commit/Head、稳定文件外部编辑和撤权恢复契约。本节定义 S05I 接口需求，不要求 S00 按此文件名直接落地。
+
+1. **一致性来源快照输入**（读取实际 SharedPreferences 原始字符串，而不是经 `.take(12)` 的列表）：
+   - `omniflow_info_cards_v1`、`omniflow_info_sources_v2`、`omniflow_rss_read_v1` 的 raw UTF-8、每个键的存在/缺失状态、快照边界与 `sourceWatermark/sourceRevision`、对完整快照的 `sourceSha256`（64 小写十六进制）；B2 需确保读前后未被 UI/后台改写，否则 `SOURCE_CHANGED`。另需核对独立 RSS OPML 来源/规则是否已有旧持久状态及其版本，不得凭当前旧仓库的截断输出宣称全量。
+   - B1 的 `sourceSnapshotCoherent` 只是**外部证据输入**，不能单凭布尔值认定一致性。新 `preflightS05i(...)` 强制只有授予、snapshot watermark/hash 和五个候选文件、ID/关系/规则审计均满足才返回 `candidateEligible`，但返回值仍不代表实际 SAF 成功。
+2. **写入候选请求（S05I → S00）**：`contractVersion=omniflow.s05i-s00-handoff.v1`、`module=info_rss`、`operation=stage_create_only`、`logicalPath`（五个固定路径之一）、`format`、`payloadUtf8`、`byteLength`、`expectedSourceRevision`、`expectedSourceSha256`、`expectedDestinationSha256=null`、`allowReplace=false`；敏感 payload 不可写入审计日志或 Home/TaskCenter。
+3. **S00 必须提供的行为接口（最终名字由 S00 owner 确定）**：`grantStatus`/Provider capability → 冻结一致性 raw snapshot → `stageCreateOnly`（已有文件需冲突检查；**不**采用读 hash 后覆写）→ 完整 SHA256/长度 readback → 重启后独立 `readVerified` → `commitHead/reconcileOrReportConflict` → 旧 Prefs 写端冻结+Home/TaskCenter 失效广播 → 明确 authority 回执。五文件应有同一组快照 ID/批次声明，并需处理掉电后的孤儿/部分写入；单文件 `verified` 不等于整个模块迁移成功。
+4. **预期错误码（领域 DTO 中是 provisional 映射）**：`permissionLost`、`snapshotChanged`、`sourceHashMismatch`、`destinationOccupied`、`externalEditConflict`、`providerUnsupported`、`partialWrite`、`readbackMismatch`、`invalidFormat`、`credentialRebindRequired`。域内预检使用 `sourceSnapshotUnverified/legacyDataCorrupt/infoV2Missing/infoV2Corrupt/projectionMismatch/rssDataCorrupt/rssOrphanReadState/opmlIdentityConflict/destinationConflict/permissionLost`，B10/S09 显示面向用户的消息时不得泄露原始 Secret/URL 文本。
+5. **回执字段（S00 → S05I → S03/S09/B10）**：`module,contractVersion,logicalPath,state,sourceRevision,sourceSha256,destinationSha256,errorCode`；`staged/verified/conflict/permissionLost/partial` 必须分开，且每文件 SHA、字节长度与 formatVersion 可复核；最终模块总计额外汇总 `sourceRecordCount,eligibleCount,stagedCount,verifiedCount,activatedCount,skippedCount,conflictedCount,tombstoneCount,relationCount,sourceSnapshotRevision`、所有 issue 与部分失败原因。凭据必须重新绑定。禁止将 B1 `S05iStageReceipt.parse()` 的格式验证当作真实 Provider 签发、SHA 实测或 authority cutover。
+
+### 6.3 验证等级及数据安全
+
+- **实际执行**：通过 GitHub API 逐文件回读远端新/改源码、手动审查 v1/v2/原生 RSS 事实，以及只读静态结构与分隔符检查。期间识别出此前 URI 正则文本替换造成的两个源码尾部损坏，已重新生成函数体并重新检查括号平衡；这证明源代码审查是必要的，不等于 Dart 编译成功。
+- **NOT RUN**：`dart analyze`、`flutter analyze`、`flutter test test/portable_info_rss_codec_test.dart test/portable_info_legacy_preflight_test.dart`、Gradle/JUnit/Room、APK、同签名安装、设备/SAF Provider、真实用户来源快照/迁移。代码目前是 **G1 SOURCE_ONLY（待集中运行）**。
+- **G0**：实际旧持久 key、原模型/作者保护文件重新核对。
+- **G2/G3**：**BLOCKED**，无真实文件写入与权威切换。旧 Prefs/v1/v2、RSS read state 和缓存均原样保留；无破坏性数据库变更。
+- **G4**：**BLOCKED**，B10 唯一公共 Info/RSS/Home/TaskCenter 接线 Owner；S05I 仅提供有限只读摘要和来源 ID/状态。
+- **G5**：**NOT RUN**，按照用户要求在 S00–S09+B10 代码合流后集中执行。
+
+### 6.4 剩余风险与第三轮第一步
+
+1. 旧 V1 允许很长的 ID/正文、私密 query、空 ID/空标题及历史非规范数据。候选遇到不可安全公开或无法与 V2/RSS 闭包对齐时 **blocked/partial**，而不是删旧内容、补造 Guid 或用候选覆盖。由于 V1 旧 writer 自身仅做简单 jsonEncode/read `.take(12)`，B2 必须先读取原始键并审计长度与旧入口可能的隐性丢失。
+2. V1 指纹只有 32 位 FNV；它用于检查 V2 投影是否过期，**不是强哈希一致性证据**。真实全量来源稳定性、并发写入、SAF Provider 文件版本与完整 SHA-256/重启独立回读仍由 S00 提供。
+3. 公开 V2 API 配置故意丢弃认证 header/ref/body/query；恢复后用户必须重新连接或确认。任意用户手写文本无法仅靠 regex 证明绝不含秘密，B2 需导出前 UI 逐项审阅/选择和敏感源阻断；B10 统一配置页面。
+4. RSS 原有解析器没有持久保存所有源 GUID，旧的 readKey 仅由文章 URL 或标题+发表时间计算，不能伪造不存在的 GUID；后续若做 GUID 增强，需要原有刷新入口的同 owner 兼容性改造和测试，不能在此支线复制刷新引擎。
+5. 新 `S05iStageIntent/S05iStageReceipt` 是**候选接口定义**，不可当实际 `WorkspaceFilePort` 或完成回执。真正接口、error semantics 与 Provider 限制须与 S00 #92 同步冻结，再由 B10 引入公共调用而不是此分支抢占。
+6. **第三轮第一步**：基于真正旧 V1 多卡共 endpoint 的原始投影进一步核查每个 legacy metricId/path 与共享 sourceId 的闭包，补更大规模历史稀疏配置和空标题 OPML 负例；然后将五文件 S00 请求及 S03 `ModuleCoverage` 对齐。不要在本轮启动真机或在 S00 未冻结时切换 Authority。
+
+本轮功能代码最后一次观察 HEAD：`378ee974b430b0a0fe81f9da0b52dcff0ad002c0`；此交接提交将生成后续 SHA，最终以 Draft PR #102 GitHub 远端 HEAD 为准。
