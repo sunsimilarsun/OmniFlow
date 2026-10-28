@@ -559,6 +559,253 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         )
     }
 
+    // D1c supervised recovery: all new bytes live in isolated, append-only
+    // Notes/ExternalRecovery/<UUID>/<expected-SHA>/a-<UUID> attempts.
+    // The damaged source and the mapped stable file are NEVER written here.
+    private fun externalRecoveryFolder(scope: Scope, itemId: String,
+        expectedSha256: String, create: Boolean): Node? {
+        var parent = scope.notes
+        for (part in ExternalSnapshotHistoryPolicy.folderParts(itemId, expectedSha256)) {
+            val existing = child(scope.tree, parent.id, part)
+            if (existing == null && !create) return null
+            parent = existing ?: folder(scope.tree, parent, part, true)
+            if (parent.name != part ||
+                    parent.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                throw DocumentsFailure("SNAPSHOT_RECOVERY_FOLDER_CONFLICT")
+        }
+        return parent
+    }
+
+    private data class ExternalSnapshotObserved(
+        val file: Node, val bytes: ByteArray, val expected: String, val actual: String
+    )
+
+    private fun externalDamagedSnapshot(scope: Scope,
+        itemId: String, snapshotName: String): ExternalSnapshotObserved {
+        val expected = OpenStableFileRecoveryPolicy.snapshotHash(itemId, snapshotName)
+            ?: throw DocumentsFailure("SNAPSHOT_EVIDENCE_IDENTITY")
+        if (!snapshotName.endsWith(".md"))
+            throw DocumentsFailure("EXTERNAL_MARKDOWN_ONLY")
+        val matching = children(scope.tree, scope.notes.id).filter {
+            it.name.equals(snapshotName, ignoreCase = true)
+        }
+        if (matching.size != 1 || matching.single().name != snapshotName ||
+                matching.single().mime == DocumentsContract.Document.MIME_TYPE_DIR)
+            throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_MISSING_OR_AMBIGUOUS")
+        val bytes = read(scope.tree, matching.single().id)
+        val actual = sha(bytes)
+        if (actual == expected)
+            throw DocumentsFailure("SNAPSHOT_EVIDENCE_NOT_DAMAGED")
+        return ExternalSnapshotObserved(matching.single(), bytes, expected, actual)
+    }
+
+    private data class ExternalEvidenceInventory(
+        val records: List<Map<String, Any?>>, val damagedVerified: Boolean,
+        val reconstructedVerified: Boolean
+    )
+
+    private fun externalEvidenceInventory(scope: Scope, itemId: String,
+        expected: String, observed: String): ExternalEvidenceInventory {
+        val root = externalRecoveryFolder(scope, itemId, expected, false)
+            ?: return ExternalEvidenceInventory(emptyList(), false, false)
+        val attempts = children(scope.tree, root.id)
+        if (attempts.size > 64) throw DocumentsFailure("SNAPSHOT_EVIDENCE_ATTEMPT_LIMIT")
+        if (attempts.map { it.name.lowercase(Locale.ROOT) }.toSet().size != attempts.size ||
+            attempts.any { !Regex("a-[0-9a-f-]{36}").matches(it.name) ||
+                it.mime != DocumentsContract.Document.MIME_TYPE_DIR })
+            throw DocumentsFailure("SNAPSHOT_EVIDENCE_ATTEMPT_CONFLICT")
+        var damagedVerified = false
+        var reconstructedVerified = false
+        val rows = attempts.sortedBy { it.name }.map { attempt ->
+            val parts = children(scope.tree, attempt.id)
+            if (parts.size > 4 ||
+                parts.map { it.name.lowercase(Locale.ROOT) }.toSet().size != parts.size ||
+                parts.any { it.mime == DocumentsContract.Document.MIME_TYPE_DIR }) {
+                throw DocumentsFailure("SNAPSHOT_EVIDENCE_MEMBER_CONFLICT")
+            }
+            val relevant = listOf(
+                ExternalSnapshotHistoryPolicy.Kind.DAMAGED to observed,
+                ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED to expected
+            )
+            var state = "unrelated_or_incomplete"
+            var kindLabel = "unknown"
+            for ((kind, digest) in relevant) {
+                val contentName = ExternalSnapshotHistoryPolicy.contentName(kind, digest)
+                val proofName = ExternalSnapshotHistoryPolicy.receiptName(kind, digest)
+                val data = parts.singleOrNull { it.name == contentName }
+                val proof = parts.singleOrNull { it.name == proofName }
+                if (data != null || proof != null) {
+                    kindLabel = kind.name.lowercase(Locale.ROOT)
+                    state = if (data == null || proof == null) "incomplete" else {
+                        val raw = read(scope.tree, data.id)
+                        val encoded = ExternalSnapshotHistoryPolicy.proof(
+                            ExternalSnapshotHistoryPolicy.Evidence(kind, itemId,
+                                expected, digest, raw.size)).toByteArray(Charsets.UTF_8)
+                        if (sha(raw) == digest &&
+                            read(scope.tree, proof.id, 1024).contentEquals(encoded))
+                            "verified" else "conflict"
+                    }
+                    if (state == "verified") {
+                        if (kind == ExternalSnapshotHistoryPolicy.Kind.DAMAGED)
+                            damagedVerified = true
+                        else reconstructedVerified = true
+                    }
+                    break
+                }
+            }
+            mapOf<String, Any?>("attempt" to attempt.name,
+                "kind" to kindLabel, "state" to state)
+        }
+        return ExternalEvidenceInventory(rows, damagedVerified, reconstructedVerified)
+    }
+
+    /** Read-only inspection: a corrupt historical member can be quarantined
+     * but cannot be promoted to valid snapshot or an authoritative NOTE. */
+    @Synchronized fun inspectExternalSnapshotRecovery(itemId: String,
+        snapshotName: String): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        groupOperation {
+            val id = ContentContract.uuid(itemId)
+            val scope = access(false)
+            val observed = externalDamagedSnapshot(scope, id, snapshotName)
+            val evidence = externalEvidenceInventory(scope, id,
+                observed.expected, observed.actual)
+            val mapping = projection(id)
+            val source = mapping?.takeIf {
+                it.optString("tree") == scope.tree.toString() &&
+                it.optString("workspaceId") == scope.root.id &&
+                it.optString("name") == OpenFileRevisionPolicy.noteFilename(id, "markdown") &&
+                it.optString("format") == "markdown"
+            }?.let { record ->
+                children(scope.tree, scope.notes.id).singleOrNull {
+                    it.id == record.optString("documentId") &&
+                        it.name == record.optString("name") }
+            }
+            val canReconstruct = source != null && source.id != observed.file.id &&
+                sha(read(scope.tree, source.id)) == observed.expected &&
+                evidence.damagedVerified
+            mapOf<String, Any?>(
+                "protocolFormat" to ExternalSnapshotHistoryPolicy.EVIDENCE_FORMAT,
+                "state" to if (evidence.damagedVerified) "isolated_evidence"
+                    else "needs_quarantine",
+                "itemId" to id, "snapshotName" to snapshotName,
+                "expectedSha256" to observed.expected,
+                "observedSha256" to observed.actual,
+                "damagedByteLength" to observed.bytes.size,
+                "quarantineVerified" to evidence.damagedVerified,
+                "reconstructedVerified" to evidence.reconstructedVerified,
+                "canReconstructFromStable" to canReconstruct,
+                "attemptCount" to evidence.records.size,
+                "attempts" to evidence.records,
+                "originalsModified" to false, "authorityActivated" to false,
+                "providerCasGuaranteed" to false, "isolatedOnly" to true
+            )
+        }
+    }
+
+    private fun writeExternalEvidence(scope: Scope, itemId: String,
+        expected: String, observed: String, data: ByteArray,
+        kind: ExternalSnapshotHistoryPolicy.Kind): Map<String, Any?> {
+        val root = externalRecoveryFolder(scope, itemId, expected, true)
+            ?: throw DocumentsFailure("SNAPSHOT_RECOVERY_FOLDER_MISSING")
+        val old = externalEvidenceInventory(scope, itemId, expected,
+            if (kind == ExternalSnapshotHistoryPolicy.Kind.DAMAGED) observed else expected)
+        if ((kind == ExternalSnapshotHistoryPolicy.Kind.DAMAGED && old.damagedVerified) ||
+            (kind == ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED && old.reconstructedVerified))
+            return mapOf("unchanged" to true, "state" to "isolated_verified",
+                "authorityActivated" to false, "originalsModified" to false,
+                "itemId" to itemId, "expectedSha256" to expected,
+                "observedSha256" to observed, "kind" to kind.name.lowercase(Locale.ROOT))
+        if (old.records.size >= 64)
+            throw DocumentsFailure("SNAPSHOT_EVIDENCE_ATTEMPT_LIMIT")
+        val attempt = folder(scope.tree, root, "a-" + UUID.randomUUID().toString(), true)
+        if (children(scope.tree, attempt.id).isNotEmpty())
+            throw DocumentsFailure("SNAPSHOT_EVIDENCE_ATTEMPT_NOT_EMPTY")
+        // Body first, exact readback, then proof last. A failure leaves the
+        // attempt intact; later user-confirmed retries use a NEW attempt.
+        val contentName = ExternalSnapshotHistoryPolicy.contentName(kind, observed)
+        groupWriteNew(scope.tree, attempt, contentName, data,
+            if (kind == ExternalSnapshotHistoryPolicy.Kind.DAMAGED)
+                "application/octet-stream" else "text/markdown")
+        val proof = ExternalSnapshotHistoryPolicy.proof(
+            ExternalSnapshotHistoryPolicy.Evidence(kind, itemId, expected,
+                observed, data.size)).toByteArray(Charsets.UTF_8)
+        groupWriteNew(scope.tree, attempt,
+            ExternalSnapshotHistoryPolicy.receiptName(kind, observed), proof, "application/json")
+        val verified = externalEvidenceInventory(scope, itemId, expected,
+            if (kind == ExternalSnapshotHistoryPolicy.Kind.DAMAGED) observed else expected)
+        val complete = if (kind == ExternalSnapshotHistoryPolicy.Kind.DAMAGED)
+            verified.damagedVerified else verified.reconstructedVerified
+        if (!complete) throw DocumentsFailure("SNAPSHOT_EVIDENCE_READBACK_FAILED")
+        return mapOf("state" to "isolated_verified", "kind" to kind.name.lowercase(Locale.ROOT),
+            "itemId" to itemId, "expectedSha256" to expected,
+            "observedSha256" to observed,
+            "attempt" to attempt.name,
+            "unchanged" to false, "byteLength" to data.size,
+            "authorityActivated" to false, "originalsModified" to false,
+            "providerCasGuaranteed" to false, "isolatedOnly" to true)
+    }
+
+    /** Preserve *actual corrupt bytes*; never rewrite the SHA-named original. */
+    @Synchronized fun preserveDamagedExternalSnapshot(itemId: String,
+        snapshotName: String, expectedObservedSha256: String,
+        confirmed: Boolean): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        groupOperation {
+            if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+            WorkspaceGroupProtocol.requireSha(expectedObservedSha256)
+            val id = ContentContract.uuid(itemId)
+            val scope = access(true)
+            val damaged = externalDamagedSnapshot(scope, id, snapshotName)
+            if (damaged.actual != expectedObservedSha256)
+                throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_DRIFT")
+            val result = writeExternalEvidence(scope, id, damaged.expected,
+                damaged.actual, damaged.bytes, ExternalSnapshotHistoryPolicy.Kind.DAMAGED)
+            if (sha(read(scope.tree, damaged.file.id)) != damaged.actual)
+                throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_DRIFT")
+            result
+        }
+    }
+
+    /** Reconstruct expected bytes ONLY when the original mapped stable file
+     * independently still matches the expected snapshot SHA. This creates
+     * an isolated user-accessible copy; the damaged snapshot stays damaged. */
+    @Synchronized fun reconstructExternalSnapshotCopy(itemId: String,
+        snapshotName: String, expectedObservedSha256: String,
+        confirmed: Boolean): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        groupOperation {
+            if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+            WorkspaceGroupProtocol.requireSha(expectedObservedSha256)
+            val id = ContentContract.uuid(itemId)
+            val scope = access(true)
+            val damaged = externalDamagedSnapshot(scope, id, snapshotName)
+            if (damaged.actual != expectedObservedSha256)
+                throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_DRIFT")
+            val prior = externalEvidenceInventory(scope, id,
+                damaged.expected, damaged.actual)
+            if (!prior.damagedVerified)
+                throw DocumentsFailure("SNAPSHOT_QUARANTINE_REQUIRED")
+            val record = projection(id) ?: throw DocumentsFailure("NOT_EXPORTED")
+            if (record.optString("tree") != scope.tree.toString() ||
+                record.optString("workspaceId") != scope.root.id ||
+                record.optString("format") != "markdown" ||
+                record.optString("name") != OpenFileRevisionPolicy.noteFilename(id, "markdown"))
+                throw DocumentsFailure("INVALID_PROJECTION")
+            val matches = children(scope.tree, scope.notes.id).filter {
+                it.id == record.optString("documentId") && it.name == record.optString("name")
+            }
+            if (matches.size != 1 || matches.single().id == damaged.file.id)
+                throw DocumentsFailure("SNAPSHOT_RECONSTRUCTION_SOURCE_MISSING")
+            val bytes = read(scope.tree, matches.single().id)
+            if (sha(bytes) != damaged.expected)
+                throw DocumentsFailure("SNAPSHOT_RECONSTRUCTION_SOURCE_UNAVAILABLE")
+            val result = writeExternalEvidence(scope, id, damaged.expected,
+                damaged.expected, bytes, ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED)
+            if (sha(read(scope.tree, matches.single().id)) != damaged.expected ||
+                sha(read(scope.tree, damaged.file.id)) != damaged.actual)
+                throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_DRIFT")
+            result
+        }
+    }
+
     // --- D1c pre-edit baseline evidence. The proof is written LAST; it is
     // compared with the original legacy export mapping, never a file head. ---
     private fun externalBaselineEvidence(scope: Scope, itemId: String,
