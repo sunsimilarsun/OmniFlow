@@ -47,6 +47,10 @@ class DocumentsWorkspaceClient {
         'confirmed': true,
       });
 
+  Future<Map<String, Object?>> workspaceAuditSealedEpoch(
+      Map<String, Object?> target, {required int epoch}) =>
+      call('workspaceAuditSealedEpoch', {...target, 'epoch': epoch});
+
   Future<Map<String, Object?>> workspaceArchiveHistory(
       Map<String, Object?> target, {required String expectedHeadSha256}) =>
       call('workspaceArchiveHistory', {
