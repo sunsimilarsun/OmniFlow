@@ -60,7 +60,7 @@ internal object ExternalSnapshotHistoryPolicy {
      * as raw files; a retry may NEVER truncate them.
      */
     const val EVIDENCE_FORMAT = "omniflow.external-snapshot-evidence.v1"
-    enum class Kind { DAMAGED, RECONSTRUCTED }
+    enum class Kind { DAMAGED, RECONSTRUCTED, REPLICA }
     data class Evidence(
         val kind: Kind, val itemId: String,
         val expectedSha256: String, val observedSha256: String, val bytes: Int
@@ -76,6 +76,7 @@ internal object ExternalSnapshotHistoryPolicy {
         return when (kind) {
             Kind.DAMAGED -> "damaged-$hash.bin"
             Kind.RECONSTRUCTED -> "reconstructed-$hash.md"
+            Kind.REPLICA -> "replica-$hash.md"
         }
     }
     fun receiptName(kind: Kind, hash: String): String =
@@ -88,7 +89,7 @@ internal object ExternalSnapshotHistoryPolicy {
         require(e.kind != Kind.DAMAGED || e.observedSha256 != e.expectedSha256) {
             "SNAPSHOT_EVIDENCE_NOT_DAMAGED"
         }
-        require(e.kind != Kind.RECONSTRUCTED ||
+        require(e.kind == Kind.DAMAGED ||
             e.observedSha256 == e.expectedSha256) {
             "SNAPSHOT_EVIDENCE_RECOVERY_MISMATCH"
         }
