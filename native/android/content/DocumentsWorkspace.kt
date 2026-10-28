@@ -1486,8 +1486,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val digest = sha(content)
         val name = WorkspaceFileLedger.stageName(target, digest)
         val (tree, root) = workspaceRoot(true)
-        val directory = workspaceLedgerFolder(tree, root, target, true)
-            ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
+        if (prefs.contains(archiveKey(target))) throw DocumentsFailure("ARCHIVE_PENDING_RECOVERY")
+        val archive = activeStageFolder(tree, root, target, true)
+        val directory = archive.active ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
         val inventory = children(tree, directory.id)
         val existing = inventory.filter {
             it.name.startsWith("data-r${target.sourceRevision}-")
@@ -1530,6 +1531,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             throw DocumentsFailure("STATE_NOT_SAVED")
         return@synchronized WorkspaceFileLedger.receipt(target, "staged", digest, null) +
             mapOf("state" to "staged", "stageName" to name,
+                "archiveSegment" to archive.segment,
                 "unchanged" to (old != null), "pendingRecovery" to true)
     }
 
@@ -1553,8 +1555,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             !Regex("[0-9a-f]{64}").matches(expectedParentSha256))
             throw DocumentsFailure("INVALID_PARENT")
         val (tree, root) = workspaceRoot(true)
-        val directory = workspaceLedgerFolder(tree, root, target, false)
-            ?: throw DocumentsFailure("STAGE_MISSING")
+        if (prefs.contains(archiveKey(target))) throw DocumentsFailure("ARCHIVE_PENDING_RECOVERY")
+        val archive = activeStageFolder(tree, root, target, false)
+        val directory = archive.active ?: throw DocumentsFailure("STAGE_MISSING")
         val data = workspaceStageBytes(tree, directory, target, contentSha256)
         val before = workspaceHead(tree, directory, target)
         val stageIntent = listOf(target.module, target.idHash, target.logicalPath,
@@ -1570,7 +1573,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             if (before.entry.sourceHash != target.sourceHash ||
                 before.entry.contentSha256 != contentSha256 ||
                 before.entry.formatVersion != target.formatVersion ||
-                before.entry.parentCommitSha256 != expectedParentSha256)
+                (before.entry.parentCommitSha256 ?:
+                    archive.sealed?.lastHead?.sha256) != expectedParentSha256)
                 throw DocumentsFailure("HEAD_REVISION_CONFLICT")
             if (initialStable == null ||
                 sha(read(tree, initialStable.id, WorkspaceFileLedger.MAX_BYTES)) != contentSha256)
@@ -1585,7 +1589,10 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 contentSha256, before) + mapOf("state" to "observed_head",
                 "unchanged" to true)
         }
-        if (before?.sha256 != expectedParentSha256)
+        val observedParent = before?.sha256 ?: archive.sealed?.lastHead?.sha256
+        if (observedParent != expectedParentSha256 ||
+            (before == null && archive.sealed != null &&
+                target.sourceRevision <= archive.sealed.lastHead.entry.sourceRevision))
             throw DocumentsFailure("STALE_HEAD")
         val next = try { WorkspaceFileLedger.next(target, before, contentSha256) }
             catch (_: IllegalArgumentException) { throw DocumentsFailure("STALE_HEAD") }
@@ -1596,9 +1603,10 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             throw DocumentsFailure("HEAD_PENDING_CONFLICT")
         // Never adopt arbitrary existing stable content when there is no
         // previous portable head / matching durable app publication intent.
-        if (before == null && initialStable != null && priorIntent == null)
+        if (before == null && archive.sealed == null &&
+            initialStable != null && priorIntent == null)
             throw DocumentsFailure("UNTRACKED_STABLE_FILE")
-        if (before != null && initialStable == null)
+        if ((before != null || archive.sealed != null) && initialStable == null)
             throw DocumentsFailure("STABLE_MISSING")
         if (priorIntent == null &&
             !prefs.edit().putString(pendingKey, serialized).commit())
@@ -1659,7 +1667,11 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 .remove(pendingKey).commit()) throw DocumentsFailure("STATE_NOT_SAVED")
         return@synchronized WorkspaceFileLedger.receipt(target, "staged",
             contentSha256, confirmedHead) + mapOf(
-                "state" to "observed_head", "unchanged" to (existingMarker != null))
+                "state" to "observed_head",
+                "unchanged" to (existingMarker != null),
+                "archiveSegment" to archive.segment,
+                "globalGeneration" to ((archive.segment - 1L) *
+                    WorkspaceFileLedger.MAX_VERSIONS + confirmedHead.entry.generation))
     }
 
     /**
