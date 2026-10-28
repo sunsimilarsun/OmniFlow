@@ -38,6 +38,22 @@ void main() {
     expect(state.canDisable, isTrue);
   });
 
+  test('Core-only delivery distinguishes missing modules from disabled modules', () {
+    final notInstalled = ModuleState.fromWire({
+      'id': 'browser', 'title': '浏览器', 'summary': '网页',
+      'enabled': false, 'installed': false, 'canDisable': true,
+      'delivery': 'not_installed',
+    });
+    expect(notInstalled.installed, isFalse);
+    expect(notInstalled.enabled, isFalse);
+    expect(notInstalled.delivery, 'not_installed');
+    expect(() => ModuleState.fromWire({
+      'id': 'browser', 'title': '浏览器', 'summary': '网页',
+      'enabled': true, 'installed': false, 'canDisable': true,
+      'delivery': 'built_in',
+    }), throwsFormatException);
+  });
+
   testWidgets('only wired module can toggle; rejected write leaves state',
       (tester) async {
     final control = FakeModuleControl();
