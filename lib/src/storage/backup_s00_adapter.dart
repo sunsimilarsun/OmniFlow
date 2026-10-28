@@ -88,90 +88,7 @@ class BackupS00StageAdapter {
         sourceRevision > BackupS00PortShape.maxRevision) {
       return blocked('S03_S00_REVISION_REQUIRED');
     }
-    if (!RegExp(r'^[0-9a-f]{64}
-    if (nativeId.isEmpty ||
-        nativeId.length > BackupS00PortShape.maxNativeIdCharacters ||
-        nativeId.runes.any((v) => v < 32 || (v >= 127 && v <= 159))) {
-      return blocked('S03_S00_ID_INVALID');
-    }
-    try {
-      backupRequireValidUnicode(nativeId);
-    } on FormatException {
-      return blocked('S03_S00_ID_INVALID');
-    }
-    final path = request.logicalPath;
-    final parts = path.split('/');
-    final validPart = RegExp(r'^[A-Za-z0-9._-]{1,100}$');
-    if (parts.length < 2 ||
-        parts.length > BackupS00PortShape.maxPathParts ||
-        parts.first != 'Backups' ||
-        !parts.last.toLowerCase().endsWith('.zip') ||
-        parts.skip(1).any((v) =>
-            !validPart.hasMatch(v) ||
-            v.startsWith('.') || v.contains('..') || v.endsWith('.'))) {
-      return blocked('S03_S00_LOGICAL_PATH_UNSUPPORTED',
-          BackupS00StageState.unsupported);
-    }
-    if (!trustedSourceReceipt) {
-      return blocked('S03_SOURCE_SNAPSHOT_UNVERIFIED');
-    }
-    return BackupS00StageProposal(
-      state: BackupS00StageState.candidate,
-      reason: 'S03_S00_STAGE_SHAPE_COMPATIBLE',
-      target: Map<String, Object?>.unmodifiable({
-        'module': BackupS00PortShape.module,
-        'nativeId': nativeId,
-        'logicalPath': path,
-        'sourceRevision': sourceRevision,
-        'sourceHash': sourceHash,
-        'formatVersion': BackupS00PortShape.formatVersion,
-      }),
-      operationId: request.operationId,
-      expectedPayloadSha256: request.expectedSha256,
-      expectedByteLength: request.expectedByteLength,
-      expectedParentHeadSha256: request.expectedWorkspaceHeadSha256,
-    );
-  }
-
-  /// Conservative mapping for failures returned by the S00 native layer.
-  /// No raw exception text, candidate bytes or user-supplied filename leaks.
-  static String normalizeErrorCode(String nativeCode) {
-    switch (nativeCode) {
-      case 'PERMISSION_REVOKED':
-        return 'S03_PERMISSION_REVOKED';
-      case 'READ_ONLY':
-        return 'S03_PERMISSION_READ_ONLY';
-      case 'UNCONFIGURED':
-      case 'WORKSPACE_MISSING':
-      case 'WORKSPACE_REPLACED':
-      case 'WORKSPACE_RENAMED':
-        return 'S03_WORKSPACE_UNAVAILABLE';
-      case 'PROVIDER_UNAVAILABLE':
-      case 'UNSAFE_CREATE_COLLISION':
-      case 'LEDGER_UNAVAILABLE':
-        return 'S03_PROVIDER_UNSUPPORTED';
-      case 'STAGE_MISSING':
-      case 'STAGE_CHANGED':
-      case 'STAGE_REVISION_CONFLICT':
-      case 'SOURCE_IDENTITY_CONFLICT':
-        return 'S03_SOURCE_CHANGED';
-      case 'HEAD_CHAIN_CONFLICT':
-      case 'STALE_HEAD':
-      case 'STABLE_CHANGED_CONFLICT':
-      case 'STABLE_CHANGED_DURING_COMMIT':
-        return 'S03_RECORD_CONFLICT';
-      case 'WRITE_UNCERTAIN':
-      case 'HEAD_PENDING_CONFLICT':
-      case 'PENDING_RECOVERY':
-        return 'S03_RESTORE_INTERRUPTED';
-      case 'CONTENT_TOO_LARGE_OR_INVALID':
-        return 'S03_S00_BLOB_TOO_LARGE';
-      default:
-        return 'S03_S00_UNMAPPED_ERROR';
-    }
-  }
-}
-).hasMatch(sourceHash)) {
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(sourceHash)) {
       return blocked('S03_S00_SOURCE_HASH_INVALID');
     }
     if (sourceHash != request.sourceSnapshotReceiptSha256) {
@@ -179,7 +96,7 @@ class BackupS00StageAdapter {
     }
     if (nativeId.isEmpty ||
         nativeId.length > BackupS00PortShape.maxNativeIdCharacters ||
-        nativeId.runes.any((v) => v < 32 || v == 127)) {
+        nativeId.runes.any((v) => v < 32 || (v >= 127 && v <= 159))) {
       return blocked('S03_S00_ID_INVALID');
     }
     try {
