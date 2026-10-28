@@ -85,8 +85,10 @@ object MediaOfflineDownloads {
                 "MP3", "M4A", "AAC", "OGG", "OGA", "WAV", "OPUS", "FLAC"
             )) return MediaCompletedCachePolicy.Evidence.UNKNOWN
         val source = getCache(context)
-        val length = ContentMetadata.getContentLength(source.getContentMetadata(url))
-        // Do not call Cache.isCached with an unknown/zero/negative length.
+        val metadataBytes = ContentMetadata.getContentLength(source.getContentMetadata(url))
+        // DownloadIndex may know the exact length even when cache metadata
+        // cannot provide it. Never infer completeness from an index row alone.
+        val length = if (metadataBytes > 0L) metadataBytes else completed.contentLength
         return MediaCompletedCachePolicy.classify(
             kind, length, length > 0L && source.isCached(url, 0L, length)
         )
