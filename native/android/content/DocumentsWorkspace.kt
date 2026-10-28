@@ -96,6 +96,11 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             }
             val root = if (selected.name == "OmniFlow") selected
                 else folder(tree, selected, "OmniFlow", true)
+            val oldWorkspaceId = prefs.getString("workspaceId", null)
+            if (previous == tree.toString() && oldWorkspaceId != null &&
+                oldWorkspaceId != root.id) {
+                throw DocumentsFailure("WORKSPACE_REPLACED")
+            }
             for (name in folders) folder(tree, root, name, true)
             if (!prefs.edit().putString("treeUri", tree.toString())
                     .putString("workspaceId", root.id).commit()) {
@@ -1236,6 +1241,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val root = node(tree, id) ?: throw DocumentsFailure("WORKSPACE_MISSING")
         if (root.mime != DocumentsContract.Document.MIME_TYPE_DIR)
             throw DocumentsFailure("WORKSPACE_MISSING")
+        if (root.name != "OmniFlow") throw DocumentsFailure("WORKSPACE_RENAMED")
         return tree to root
     }
 
