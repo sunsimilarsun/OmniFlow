@@ -726,4 +726,89 @@ internal class WorkspaceGroupIoTest {
         assertEquals(true, (opened["yamlReview"] as Map<*, *>)["rawTextPreserved"])
     }
 
+
+    @Test fun realRoomAndSafInsertDeleteHunksRequireChoicesWithoutChangingOriginalFiles() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val repo = ContentRepository(db)
+        val id = createOwnedRoomNote(repo)
+        val base = "HEAD\nA\nMIDDLE\nC\nTAIL"
+        val room = "HEAD\nroom-extra\nA\nMIDDLE\nC\nTAIL"
+        val external = "HEAD\nA\nMIDDLE\nTAIL"
+        fun update(revision: Long, title: String, body: String) =
+            repo.execute("update", mapOf("itemId" to id,
+                "expectedRevision" to revision, "content" to mapOf(
+                    "kind" to "note", "title" to title, "body" to body,
+                    "bodyFormat" to "markdown", "bodyState" to "user_authored",
+                    "bodyCoverage" to "full")), UUID.randomUUID().toString())
+        update(1L, "有基准正文", base)
+        workspace.publishNote(id, 2L, "markdown", base)
+        workspace.captureExternalNoteBaseline(id, ContentContract.sha256(base), true, db)
+        update(2L, "数据库新增", room)
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val stableName = "note-" + id + ".md"
+        provider.replaceBytes(notes, stableName, external.toByteArray(Charsets.UTF_8))
+        val hash = ContentContract.sha256(external)
+        val snapshot = workspace.captureExternalNoteSnapshot(id, hash, true)
+        val fileName = snapshot["snapshotName"] as String
+        val reviewed = workspace.inspectExternalNoteImport(id, fileName, hash, db)
+        val hunkPlan = reviewed["manualHunkPlan"] as Map<*, *>
+        assertEquals(true, hunkPlan["eligible"])
+        assertEquals(2, (hunkPlan["hunks"] as List<*>).size)
+        assertEquals(false, hunkPlan["canAutoMerge"])
+        provider.resetCounters()
+        val preview = workspace.composeReviewedExternalHunkMerge(
+            id, fileName, hash, reviewed["reviewToken"] as String,
+            listOf("ROOM", "EXTERNAL"), false, db)
+        assertEquals("HEAD\nroom-extra\nA\nMIDDLE\nTAIL", preview["mergeBody"])
+        assertEquals(false, preview["mergeConfirmed"])
+        val committed = workspace.composeReviewedExternalHunkMerge(
+            id, fileName, hash, reviewed["reviewToken"] as String,
+            listOf("ROOM", "EXTERNAL"), true, db)
+        assertEquals(true, committed["mergeConfirmed"])
+        assertEquals(preview["mergeBodySha256"], committed["mergeBodySha256"])
+        assertEquals(false, committed["authorityActivated"])
+        assertEquals(false, committed["providerCasGuaranteed"])
+        assertEquals(0, provider.creates)
+        assertEquals(0, provider.outputOpens)
+        assertArrayEquals(external.toByteArray(Charsets.UTF_8),
+            provider.bytes(requireNotNull(provider.childId(notes, stableName))))
+        assertEquals(room, S01LegacyNoteRoomSnapshot(db).capture().notes.single { it.id == id }.body)
+        val inventory = workspace.inspectExternalNoteSnapshots(id)
+        assertEquals("snapshots_only", inventory["state"])
+        assertEquals(1, inventory["snapshotCount"])
+        assertEquals(false, inventory["pendingRecovery"])
+    }
+
+    @Test fun interruptedRawSnapshotAppearsAsEvidenceNotAutoRecoveredAuthority() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val repo = ContentRepository(db)
+        val id = createOwnedRoomNote(repo)
+        val initial = "版本一正文"
+        workspace.publishNote(id, 1L, "markdown", initial)
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val edited = "外部原文\n未完成副本"
+        provider.replaceBytes(notes, "note-" + id + ".md", edited.toByteArray(Charsets.UTF_8))
+        val hash = ContentContract.sha256(edited)
+        val name = OpenStableFileRecoveryPolicy.snapshotName(id, "markdown", hash)
+        provider.failWriteName = name
+        fail("WRITE_UNCERTAIN") {
+            workspace.captureExternalNoteSnapshot(id, hash, true)
+        }
+        val before = workspace.inspectExternalNoteSnapshots(id)
+        assertEquals(true, before["pendingRecovery"])
+        assertEquals("conflict", before["state"])
+        assertEquals(1, before["snapshotCount"])
+        val entry = (before["snapshots"] as List<*>).single() as Map<*, *>
+        assertEquals("conflict", entry["state"])
+        val broken = provider.bytes(requireNotNull(provider.childId(notes, name)))
+        workspace = DocumentsWorkspace(context)
+        provider.resetCounters()
+        val after = workspace.inspectExternalNoteSnapshots(id)
+        assertEquals("conflict", after["state"])
+        assertArrayEquals(broken, provider.bytes(requireNotNull(provider.childId(notes, name))))
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+        assertEquals(initial, S01LegacyNoteRoomSnapshot(db).capture().notes.single { it.id == id }.body)
+    }
+
 }
