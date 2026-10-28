@@ -14,6 +14,20 @@ void main() {
       calls.add(call);
       return switch (call.method) {
         'status' => {'state': 'available', 'exportedCount': 2, 'pendingCount': 0},
+        'workspaceListSnapshot' => {'authorityState': 'staged',
+          'headSha256': List<String>.filled(64, 'a').join(),
+          'pendingRecovery': true},
+        'workspaceInspectRecovery' => {'epoch': 1, 'totalIssues': 1,
+          'inventorySha256': List<String>.filled(64, 'b').join(),
+          'items': <Object?>[]},
+        'workspacePreserveRecoveryEvidence' => {'state': 'evidence_preserved',
+          'originalRetained': true, 'authorityActivated': false},
+        'workspaceAcknowledgeResolvedPending' =>
+          {'state': 'pending_acknowledged', 'authorityActivated': false},
+        'workspaceArchiveHistory' =>
+          {'state': 'epoch_archived', 'immutableOriginalsRetained': true,
+            'authorityActivated': false},
+
         'chooseTree' => {'state': 'picker_opened'},
         'publishNote' => {'state': 'synced', 'name': 'note-test.md'},
         'publishCopy' => {'state': 'copied', 'name': 'note-test-copy.md'},
@@ -191,4 +205,68 @@ void main() {
           'EXTERNAL_EDIT_CONFLICT')),
     );
   });
+  test('recovery inventory only reads S00 target and bounded requested epoch', () async {
+    const client = DocumentsWorkspaceClient();
+    final target = <String, Object?>{
+      'module': 'b05', 'nativeId': 'stable-note-id',
+      'logicalPath': 'Notes/note.md', 'sourceRevision': 3,
+      'sourceHash': List<String>.filled(64, 'a').join(),
+      'formatVersion': 'note.v2',
+    };
+    await client.workspaceListSnapshot(target);
+    await client.workspaceInspectRecovery(target, epoch: 2, offset: 24);
+    expect(calls.map((v) => v.method),
+        ['workspaceListSnapshot', 'workspaceInspectRecovery']);
+    final inspected = Map<String, Object?>.from(calls.last.arguments as Map);
+    expect(inspected['epoch'], 2);
+    expect(inspected['offset'], 24);
+    expect(inspected['nativeId'], 'stable-note-id');
+    expect(inspected.containsKey('confirmed'), false);
+  });
+
+  test('evidence copy requires observed inventory and full content digest', () async {
+    const client = DocumentsWorkspaceClient();
+    final a = List<String>.filled(64, 'a').join();
+    final b = List<String>.filled(64, 'b').join();
+    final target = <String, Object?>{
+      'module': 'b05', 'nativeId': 'id',
+      'logicalPath': 'Notes/note.md', 'sourceRevision': 3,
+      'sourceHash': a, 'formatVersion': 'note.v2',
+    };
+    final receipt = await client.workspacePreserveRecoveryEvidence(
+      target, epoch: 2, sourceKind: 'STAGE_BLOB',
+      sourceName: 'data-r3-' + a + '.blob',
+      expectedInventorySha256: b, expectedSourceSha256: a,
+    );
+    expect(receipt['authorityActivated'], false);
+    final args = Map<String, Object?>.from(calls.single.arguments as Map);
+    expect(args['confirmed'], true);
+    expect(args['expectedInventorySha256'], b);
+    expect(args['expectedSourceSha256'], a);
+    expect(args['sourceKind'], 'STAGE_BLOB');
+  });
+
+  test('archive and pending ack are explicit, never file-primary', () async {
+    const client = DocumentsWorkspaceClient();
+    final a = List<String>.filled(64, 'a').join();
+    final target = <String, Object?>{
+      'module': 'b05', 'nativeId': 'id',
+      'logicalPath': 'Notes/note.md', 'sourceRevision': 256,
+      'sourceHash': a, 'formatVersion': 'note.v2',
+    };
+    final archived = await client.workspaceArchiveHistory(
+        target, expectedHeadSha256: a);
+    final ack = await client.workspaceAcknowledgeResolvedPending(
+        target, expectedHeadSha256: a);
+    expect(archived['authorityActivated'], false);
+    expect(ack['authorityActivated'], false);
+    expect(calls.map((v) => v.method), [
+      'workspaceArchiveHistory', 'workspaceAcknowledgeResolvedPending']);
+    for (final call in calls) {
+      final args = Map<String, Object?>.from(call.arguments as Map);
+      expect(args['expectedHeadSha256'], a);
+      expect(args['confirmed'], true);
+    }
+  });
+
 }
