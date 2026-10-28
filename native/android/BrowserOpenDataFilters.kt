@@ -261,7 +261,7 @@ internal object BrowserOpenDataFilters {
                 val raw = localFiles[USER_RULES]
                 val target = localFilePath(locals.single().id)
                 val verified = raw?.let(::inspectUserRules)
-                if (target != null && verified?.error == null) {
+                if (target != null && verified != null && verified.error == null) {
                     config = config.copy(subscriptions = config.subscriptions.map {
                         if (it.url == null) it.copy(localRuleSha256 = verified.sourceSha256)
                         else it
