@@ -19,6 +19,8 @@ mkdir -p "$kotlin_dir" "$main_dir/res/xml" "$main_dir/res/values"
 cp "$root/native/android/MainActivity.kt" "$kotlin_dir/MainActivity.kt"
 cp "$root/native/android/ModuleCatalog.kt" "$kotlin_dir/ModuleCatalog.kt"
 cp "$root/native/android/ModulePreferences.kt" "$kotlin_dir/ModulePreferences.kt"
+cp "$root/native/android/ModuleCapabilityPolicy.kt" "$kotlin_dir/ModuleCapabilityPolicy.kt"
+cp "$root/native/android/ExternalAppHandoff.kt" "$kotlin_dir/ExternalAppHandoff.kt"
 for task_source in TodoStore.kt TodoReminders.kt TodoBridge.kt; do
   cp "$root/native/android/$task_source" "$kotlin_dir/$task_source"
 done
@@ -101,6 +103,8 @@ cp "$root/native/android/test/BrowserAbpRulesTest.kt" "$test_dir/BrowserAbpRules
 cp "$root/native/android/test/ModuleCatalogChecks.kt" "$test_dir/ModuleCatalogChecks.kt"
 cp "$root/native/android/test/ModuleCatalogTest.kt" "$test_dir/ModuleCatalogTest.kt"
 cp "$root/native/android/test/ModulePreferencesTest.kt" "$test_dir/ModulePreferencesTest.kt"
+cp "$root/native/android/test/ModuleCapabilityPolicyChecks.kt" "$test_dir/ModuleCapabilityPolicyChecks.kt"
+cp "$root/native/android/test/ModuleCapabilityPolicyTest.kt" "$test_dir/ModuleCapabilityPolicyTest.kt"
 cp "$root/native/android/test/WorkspaceContractTest.kt" "$test_dir/WorkspaceContractTest.kt"
 cp "$root/native/android/test/RouterAiDraftStoreTest.kt" "$test_dir/RouterAiDraftStoreTest.kt"
 cp "$root/native/android/test/WorkspaceContractChecks.kt" "$test_dir/WorkspaceContractChecks.kt"
