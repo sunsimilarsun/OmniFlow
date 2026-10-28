@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "workspaceInspectRecovery", "workspacePreserveOrphan", "workspaceRetryOrphanStage", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
             return
         }
@@ -64,6 +64,27 @@ internal class DocumentsWorkspaceBridge(
                             args["contentSha256"] as? String
                                 ?: throw DocumentsFailure("INVALID_INPUT"),
                             args["expectedParentSha256"] as? String,
+                            args["confirmed"] == true)
+                        "workspaceInspectRecovery" -> workspace.workspaceInspectRecovery(
+                            workspaceTarget(args),
+                            (args["offset"] as? Number)?.toInt() ?: 0)
+                        "workspacePreserveOrphan" -> workspace.workspacePreserveOrphan(
+                            workspaceTarget(args),
+                            (args["segment"] as? Number)?.toInt()
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["artifactName"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["confirmed"] == true)
+                        "workspaceRetryOrphanStage" -> workspace.workspaceRetryOrphanStage(
+                            workspaceTarget(args),
+                            (args["segment"] as? Number)?.toInt()
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["artifactName"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["expectedSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
                             args["confirmed"] == true)
                         "status" -> workspace.status()
                         "inspectStableExportRecovery" -> workspace.inspectStableExportRecovery(
