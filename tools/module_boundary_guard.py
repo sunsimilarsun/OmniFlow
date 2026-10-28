@@ -62,7 +62,7 @@ def load(root: Path) -> tuple[dict, dict[str, str]]:
         if not isinstance(m, dict) or not isinstance(m.get("id"), str):
             raise BoundaryError("Invalid module descriptor")
         mid = m["id"]
-        if not MODULE_ID.fullmatch(mid) or mid in ids[1:]:
+        if not MODULE_ID.fullmatch(mid) or (m is not catalog["core"] and mid == "core") or mid in ids[1:]:
             raise BoundaryError("Invalid or duplicate module ID")
         if mid != "core":
             ids.append(mid)
@@ -81,7 +81,8 @@ def load(root: Path) -> tuple[dict, dict[str, str]]:
         mid = m["id"]
         required = m.get("required", [])
         optional = m.get("optional", [])
-        if not isinstance(required, list) or not isinstance(optional, list):
+        if (not isinstance(required, list) or not isinstance(optional, list) or
+            any(not isinstance(x, str) for x in [*required, *optional])):
             raise BoundaryError("Invalid module dependency list")
         if (len(set(required)) != len(required) or
             len(set(optional)) != len(optional) or
