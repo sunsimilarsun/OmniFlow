@@ -1,3 +1,5 @@
+> **新增 Browser Split 安装 P0 候选（2026-10-29）**：开始统一本地 APK 与官方网络来源的签名/版本/哈希预检，提供 Android SDK 签名工件发行工具。当前 Browser 仍内置于 base、不能下载安装；真正拆包与 PackageInstaller 流程为下一阶段，详见 [P0 交接](BROWSER_SPLIT_INSTALL_P0_20261029.md)。
+
 # OmniFlow 全工程设计与实施路线 · B10 / 2026-10-28
 
 > **R3a 新代码候选**：清理旧 B05 UI 与已注销的 Flutter 迁移 RPC，Action Hub 直接保存新 Markdown 笔记并按同一文件身份查回执。未完成构建/设备验收，见 [R3a 交接](MODULE_REFACTOR_R3A_PRUNE_20261028.md)。
