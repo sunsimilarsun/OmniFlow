@@ -221,4 +221,50 @@ void main() {
     expect(calls, ['listPrimaryNotes', 'searchPrimaryNotes']);
   });
 
+  testWidgets('RSS/external seed does not write unless user edits and confirms',
+      (tester) async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'listPrimaryNotes') {
+        return <String, Object?>{
+          'state': 'file_primary_catalog', 'authority': 'file',
+          'items': <Map<String, Object?>>[], 'total': 0,
+          'hasMore': false, 'nextCursor': null,
+        };
+      }
+      if (call.method == 'createPrimaryNote') {
+        final args = Map<String, Object?>.from(call.arguments as Map);
+        expect(args['title'], '外部 RSS 文章');
+        expect(args['body'], '文章链接：https://example.org/a');
+        return <String, Object?>{
+          'state': 'file_primary', 'authority': 'file',
+          'itemId': args['itemId'], 'revision': 1,
+          'commitSha256': 'a' * 64,
+        };
+      }
+      fail('Unexpected old/extra method: ${call.method}');
+    });
+    await tester.pumpWidget(const MaterialApp(
+      home: PrimaryMarkdownNotesPage(
+        draftTitle: '外部 RSS 文章',
+        draftBody: '文章链接：https://example.org/a',
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(calls, ['listPrimaryNotes']);
+    await tester.tap(find.text('待保存的外部链接 / 摘录'));
+    await tester.pumpAndSettle();
+    final inputs = find.descendant(of: find.byType(AlertDialog),
+        matching: find.byType(TextField));
+    expect(tester.widget<TextField>(inputs.at(0)).controller?.text,
+        '外部 RSS 文章');
+    expect(tester.widget<TextField>(inputs.at(1)).controller?.text,
+        '文章链接：https://example.org/a');
+    expect(calls, ['listPrimaryNotes']);
+    await tester.tap(find.text('保存到 Markdown'));
+    await tester.pumpAndSettle();
+    expect(calls, ['listPrimaryNotes', 'createPrimaryNote', 'listPrimaryNotes']);
+  });
+
 }
