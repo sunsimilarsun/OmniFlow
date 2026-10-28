@@ -11,6 +11,8 @@ import org.json.JSONObject
 internal object WorkspaceHistoryArchive {
     const val SEGMENT_SIZE = WorkspaceFileLedger.MAX_VERSIONS
     const val SEGMENTS_PER_GROUP = 128
+    /** Orphan stages are not silently erased to make room for more writes. */
+    const val MAX_STAGES_PER_SEGMENT = 1024
     const val MAX_SEGMENTS_PER_SCAN = 1024
     private const val FORMAT = "omniflow.workspace-history-seal.v1"
     private val sha = Regex("[0-9a-f]{64}")
