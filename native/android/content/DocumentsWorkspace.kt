@@ -660,6 +660,52 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         return ExternalEvidenceInventory(rows, damagedVerified, reconstructedVerified)
     }
 
+    private data class VerifiedExternalBaselineSource(
+        val bytes: ByteArray, val documentIds: Set<String>
+    )
+
+    /**
+     * An original B05 export mapping plus its immutable, proof-last baseline
+     * pair is an additional source for isolated reconstruction. Unlike the
+     * mutable stable file, the baseline remains usable after a later edit or
+     * move. A filename or SHA alone is NEVER accepted as provenance.
+     *
+     * A damaged private mapping may still permit quarantining bad bytes, but
+     * it does not authorize recovery from an unbound baseline.
+     */
+    private fun verifiedExternalBaselineSource(
+        scope: Scope, itemId: String, damaged: ExternalSnapshotObserved
+    ): VerifiedExternalBaselineSource? {
+        val record = projection(itemId) ?: return null
+        if (record.optString("tree") != scope.tree.toString() ||
+                record.optString("workspaceId") != scope.root.id ||
+                record.optString("name") !=
+                    OpenFileRevisionPolicy.noteFilename(itemId, "markdown") ||
+                record.optString("format") != "markdown" ||
+                record.optString("documentId").isBlank() ||
+                record.optLong("revision") < 1) {
+            throw DocumentsFailure("INVALID_PROJECTION")
+        }
+        if (record.optString("hash") != damaged.expected) return null
+        val notes = children(scope.tree, scope.notes.id)
+        val evidence = externalBaselineEvidence(
+            scope, itemId, record.optLong("revision"), damaged.expected,
+            record.optString("documentId"), notes
+        ) ?: return null
+        val sourceName = ExternalNoteBaselinePolicy.baseName(itemId, damaged.expected)
+        val proofName = ExternalNoteBaselinePolicy.proofName(itemId, damaged.expected)
+        // externalBaselineEvidence has already rejected missing/duplicate,
+        // aliased, moved, malformed or SHA-mismatching pair members.
+        val source = notes.single { it.name == sourceName }
+        val proof = notes.single { it.name == proofName }
+        if (source.id == damaged.file.id || proof.id == damaged.file.id ||
+                source.id == proof.id || source.id == record.optString("documentId") ||
+                proof.id == record.optString("documentId"))
+            throw DocumentsFailure("SNAPSHOT_BASELINE_ALIAS")
+        return VerifiedExternalBaselineSource(evidence.first,
+            setOf(source.id, proof.id, record.optString("documentId")))
+    }
+
     /** Read-only inspection: a corrupt historical member can be quarantined
      * but cannot be promoted to valid snapshot or an authoritative NOTE. */
     @Synchronized fun inspectExternalSnapshotRecovery(itemId: String,
@@ -688,6 +734,13 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                     sha(read(scope.tree, source.id)) == observed.expected &&
                     evidence.damagedVerified
             } catch (_: DocumentsFailure) { false }
+            // Independently verify BOTH members of the old proof-last baseline.
+            // If the legacy mapping is missing, corrupt or unrelated, fail
+            // closed without hiding the raw damaged-byte quarantine workflow.
+            val baseline = try {
+                verifiedExternalBaselineSource(scope, id, observed)
+            } catch (_: DocumentsFailure) { null }
+            val baselineReady = baseline != null && evidence.damagedVerified
 
             mapOf<String, Any?>(
                 "protocolFormat" to ExternalSnapshotHistoryPolicy.EVIDENCE_FORMAT,
@@ -700,6 +753,12 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 "quarantineVerified" to evidence.damagedVerified,
                 "reconstructedVerified" to evidence.reconstructedVerified,
                 "canReconstructFromStable" to canReconstruct,
+                "canReconstructFromBaseline" to baselineReady,
+                "baselineEvidenceVerified" to (baseline != null),
+                "availableReconstructionSources" to listOfNotNull(
+                    if (canReconstruct) "stable" else null,
+                    if (baselineReady) "baseline" else null
+                ),
                 "attemptCount" to evidence.records.size,
                 "attempts" to evidence.records,
                 "originalsModified" to false, "authorityActivated" to false,
@@ -790,14 +849,22 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         }
     }
 
-    /** Reconstruct expected bytes ONLY when the original mapped stable file
-     * independently still matches the expected snapshot SHA. This creates
-     * an isolated user-accessible copy; the damaged snapshot stays damaged. */
+    /**
+     * Reconstruct ONLY an isolated, verified copy. "stable" uses the current
+     * mapped stable Markdown; "baseline" uses its pre-edit proof-last pair,
+     * additionally bound to the old export mapping/revision/expected SHA.
+     * The originally damaged snapshot, stable file and Room note are NEVER
+     * opened for writing; receipt sourceKind is a current read observation,
+     * not persisted provenance or an authority promotion.
+     */
     @Synchronized fun reconstructExternalSnapshotCopy(itemId: String,
         snapshotName: String, expectedObservedSha256: String,
-        confirmed: Boolean): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        confirmed: Boolean, sourceKind: String = "stable"
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
         groupOperation {
             if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+            if (sourceKind !in setOf("stable", "baseline"))
+                throw DocumentsFailure("SNAPSHOT_RECONSTRUCTION_SOURCE_INVALID")
             WorkspaceGroupProtocol.requireSha(expectedObservedSha256)
             val id = ContentContract.uuid(itemId)
             val scope = access(true)
@@ -808,27 +875,52 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 damaged.expected, damaged.actual)
             if (!prior.damagedVerified)
                 throw DocumentsFailure("SNAPSHOT_QUARANTINE_REQUIRED")
-            val record = projection(id) ?: throw DocumentsFailure("NOT_EXPORTED")
-            if (record.optString("tree") != scope.tree.toString() ||
-                record.optString("workspaceId") != scope.root.id ||
-                record.optString("format") != "markdown" ||
-                record.optString("name") != OpenFileRevisionPolicy.noteFilename(id, "markdown"))
-                throw DocumentsFailure("INVALID_PROJECTION")
-            val matches = children(scope.tree, scope.notes.id).filter {
-                it.id == record.optString("documentId") && it.name == record.optString("name")
+            val bytes: ByteArray
+            val excluded: Set<String>
+            if (sourceKind == "baseline") {
+                val source = verifiedExternalBaselineSource(scope, id, damaged)
+                    ?: throw DocumentsFailure("SNAPSHOT_BASELINE_UNAVAILABLE")
+                bytes = source.bytes
+                excluded = source.documentIds + damaged.file.id
+            } else {
+                val record = projection(id) ?: throw DocumentsFailure("NOT_EXPORTED")
+                if (record.optString("tree") != scope.tree.toString() ||
+                    record.optString("workspaceId") != scope.root.id ||
+                    record.optString("format") != "markdown" ||
+                    record.optString("name") != OpenFileRevisionPolicy.noteFilename(id, "markdown"))
+                    throw DocumentsFailure("INVALID_PROJECTION")
+                val matches = children(scope.tree, scope.notes.id).filter {
+                    it.id == record.optString("documentId") && it.name == record.optString("name")
+                }
+                if (matches.size != 1 || matches.single().id == damaged.file.id)
+                    throw DocumentsFailure("SNAPSHOT_RECONSTRUCTION_SOURCE_MISSING")
+                bytes = read(scope.tree, matches.single().id)
+                excluded = setOf(damaged.file.id, matches.single().id)
             }
-            if (matches.size != 1 || matches.single().id == damaged.file.id)
-                throw DocumentsFailure("SNAPSHOT_RECONSTRUCTION_SOURCE_MISSING")
-            val bytes = read(scope.tree, matches.single().id)
             if (sha(bytes) != damaged.expected)
-                throw DocumentsFailure("SNAPSHOT_RECONSTRUCTION_SOURCE_UNAVAILABLE")
+                throw DocumentsFailure(if (sourceKind == "baseline")
+                    "SNAPSHOT_BASELINE_UNAVAILABLE" else
+                    "SNAPSHOT_RECONSTRUCTION_SOURCE_UNAVAILABLE")
             val result = writeExternalEvidence(scope, id, damaged.expected,
                 damaged.expected, bytes, ExternalSnapshotHistoryPolicy.Kind.RECONSTRUCTED,
-                setOf(damaged.file.id, matches.single().id))
-            if (sha(read(scope.tree, matches.single().id)) != damaged.expected ||
+                excluded)
+            val sourceUnchanged = if (sourceKind == "baseline") {
+                val reread = verifiedExternalBaselineSource(scope, id, damaged)
+                reread != null && reread.documentIds == (excluded - damaged.file.id) &&
+                    reread.bytes.contentEquals(bytes)
+            } else {
+                val stableId = (excluded - damaged.file.id).single()
+                sha(read(scope.tree, stableId)) == damaged.expected
+            }
+            if (!sourceUnchanged ||
                 sha(read(scope.tree, damaged.file.id)) != damaged.actual)
                 throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_DRIFT")
-            result
+            result + mapOf(
+                "sourceKind" to sourceKind,
+                "sourceReadbackVerified" to true,
+                "originalsModified" to false,
+                "authorityActivated" to false
+            )
         }
     }
 
