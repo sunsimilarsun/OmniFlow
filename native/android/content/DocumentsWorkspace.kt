@@ -1654,8 +1654,11 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         var code: String? = null
         try { head = workspaceHead(tree, directory, target) }
         catch (e: DocumentsFailure) { code = e.code }
-        if (code == null && stageNames.size > WorkspaceFileLedger.MAX_VERSIONS)
-            code = "HISTORY_LIMIT"
+        if (code == null && windows.any { (_, node) ->
+            children(tree, node.id).count {
+                WorkspaceFileLedger.isStageFile(it.name)
+            } > WorkspaceHistorySegments.WINDOW
+        }) code = "ARCHIVE_WINDOW_OVERFLOW"
         if (code == null && stageNames.any {
             !Regex("data-r[1-9][0-9]*-[0-9a-f]{64}\\.blob").matches(it)
         }) code = "STAGE_NAME_CONFLICT"
@@ -1702,7 +1705,10 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 "stageCount" to stageNames.size, "headCount" to markerNames.size,
                 "stageNames" to stageNames.take(32),
                 "headNames" to markerNames.take(32),
-                "truncated" to (stageNames.size > 32 || markerNames.size > 32),
+                // This only bounds filename previews; the full chain was verified.
+                "truncated" to false,
+                "historyNamesTruncated" to (stageNames.size > 32 ||
+                    markerNames.size > 32),
                 "headCurrentSourceRevision" to head?.entry?.sourceRevision,
                 "archiveWindowCount" to windows.size,
                 "archivedVersionCount" to markerNames.size.coerceAtLeast(0)
