@@ -275,3 +275,44 @@ Concrete refusal errors include `INVALID_TARGET, INVALID_PARENT, READ_ONLY, PERM
 - G0 CHECKED; G1/G2 SOURCE_ONLY; G3 BLOCKED; G4 bridge SOURCE_ONLY; G5 NOT_RUN.
 - Crash/retry refinement: exact immutable blobs, heads and the stable file remain authoritative *evidence*; an app-private `workspace_seen:` hint is persisted after staging/commit strictly to prevent accidental switching of the selected tree once pending flags are cleared, never as a substitute for file headers. Users who lose local tree URI preferences must explicitly reselect the workspace and re-scan; no automatic authority reconstruction from an unrelated folder.
 - **Next first step**: provider-specific capability/operation matrix device execution after all modules are wired, plus a deterministic recovery UI for incomplete marker/orphan/prefs-loss; discuss the unavoidable UX tradeoff: a generic SAF Provider cannot offer *both* arbitrary external editing and guaranteed automatic atomic replacement. B2 must choose manual-apply/fail-closed semantics unless a specific trusted Provider implementation supplies proven CAS.
+
+
+---
+
+## S00 接续 Slice 11 · 冲突恢复、256+ 分代归档及 B2 API v1 冻结候选（2026-10-28）
+
+**基线保护与分支**：本轮开始重新检查 main ad958d2057d249be4ba738ac8f72ac4609b65bfb、AGENTS.md、S00 Draft PR #92 实际 HEAD 256a61feb27a12c46034a3d8dad30d9c5b767574、Batch B PR #95 的 Storage Contract/Ownership/Manifest 及 S01–S09 Draft PR。没有直接写 S00 原分支或 main；从上述 S00 HEAD 创建独立接续分支 feature/s00-recovery-archive-contract-20261028，使用 stacked Draft PR，以 S00 旧分支为 base。为避免并行冲突，未来 S00 原分支更改后须由 B10/owner 比较合入，不随意 rebase/force push。
+
+### 已新增和修改的真实代码
+
+1. WorkspaceHistoryEpoch.kt：固定 256 个原始 head/stage 为一段、最大 512 段；确定性 canonical epoch seal/anchor JSON、全哈希链、跨段 generation=257/513+，原始历史文件全部保留。旧历史的逻辑 root 为 epoch1，新段放在 per-entity Epochs/epoch-NNNNNN。封存不是磁盘清理，也不是 Source/Authority cutover。
+2. WorkspaceFileLedger.kt：现有 v1 marker 允许受限全局代数、分段解析时传入父 head anchor，单个 active epoch 依然最多 256 个 marker/stage。WorkspaceFilePort 新增四项恢复/归档操作与显式历史段复核方法、统一 contractVersion=1 字段。旧 6 个方法保留原名和行为；新泛模块 payload/sourceRevision 仍严格 require 单调 Long 和 SHA。
+3. WorkspaceRecoveryContractV1.kt：源种类、恢复动作、错误码、文件名/源哈希/目录 inventory 指纹、pending 核查约束；不会授予写入权威。
+4. DocumentsWorkspace.kt：在现有 SAF/唯一 writer 中引入实际每段读取、seal/readback/create-only anchor、断电后空下一段的用户确认重试、256+ 代真正继续 stage/head；单段旧文件不移动/删除。新增 workspaceInspectRecovery（每页最多 24 个孤儿与损坏候选，提供观察哈希）、workspacePreserveRecoveryEvidence（显式确认后再核对目录/原文字节的 immutable Recovery 副本）、workspaceAcknowledgeResolvedPending（仅已核对完成的私有 pending 才清理）、workspaceArchiveHistory 和 workspaceAuditSealedEpoch（旧段每个原始 Stage 实际全哈希复查）。所有新接口均 authorityActivated=false/providerCasGuaranteed=false。
+5. DocumentsWorkspaceBridge.kt + documents_workspace_client.dart：在现有按需 Documents worker 上增加上述方法调用与桥接入参，未修改 MainActivity/RouterEntry/ContentRepository/Manifest/共享构建脚本。
+6. workspace_recovery_page.dart + documents_workspace_page.dart：用户从当前 Documents 页面显式进入高级恢复界面，输入 module/nativeId/logicalPath/sourceRevision/sourceHash/formatVersion/epoch，分别执行只读审查、冲突证据复制、核对 pending、满段封存或已封存历史逐文件复核。操作均经可见确认，失败呈现异常，不提供删除/自动修复/主存储切换按钮。
+7. OpenFileRevisionPolicyTest.kt 和 documents_workspace_client_test.dart：新增 256/257/512/513 边界、重复/缺失历史、seal/anchor 非 canonical 损坏、孤儿/遍历攻击、pending 来源、Flutter MethodChannel 确认/哈希转发的测试**源码**。
+8. docs/contracts/S00_WORKSPACE_FILE_PORT_V1.md：跨 S01–S09 的 source/schema v1 冻结定义、DTO 字段和错误/状态语义、模块 owner 表、B2 对接先决条件及回执/迁移验收边界。
+
+### 修复操作和孤儿文件的明确边界
+
+- 本轮真正新增了独立证据复制和只清理已验证私有 pending 的**可操作方法**，并非只有 Mock 或方案。原始文件、旧历史及数据库不会被改写或删除。
+- 受损/分叉/孤儿 Head/Stage 既不能被“选较新”自动合并，也不能被删除后悄悄当成功。用户可以检查及为已观察的孤儿/被外部改写的稳定文件保存只追加 byte-for-byte 证据。被引用的合法 Stage 禁止作为“孤儿”处置。
+- SAF 不提供通用跨进程原子排它创建或 CAS；本实现所有“已观察”只证明该次读回，外部编辑可随后继续。损坏且非空的 Anchor/Head，不提供自动覆盖；明确需要用户手工恢复/基于证据新建安全版本，G3 仍 BLOCKED。
+- 历史段封存必须有 256 个完整且未更改的 Stage/Head、匹配 stable SHA 和无 pending 意图；每个创建的 seal 和 anchor 都执行回读。创建中断且空下一段可再次显式确认续接；不截断不移动。
+- 常规 read 验证 seal+anchor 和当前历史段，但**不会自动把全部旧段内容重读 1.5 GiB/段**；需要用户运行独立的 workspaceAuditSealedEpoch。因此 receipt.archiveBytesReverified=false 直到明确完成所请求段的复查。历史上限 512×256=131072 代，不是无限制保留。S01 原候选 CommitChain 的单篇 256 上限还需要 B10 串行融合，本轮没有伪造 S01 已支持跨段。
+- S06 B1 目前字符串 sourceRevision 与 S00 int64 的契约差异已明确标为阻断项。B10 与 S06 需做可恢复、可审计且真正单调的序列映射，不得将 hash 截断当版本号。
+- 编解码器、文件冲突复制及 Provider 因缺 grant/容量/rename/损坏/部分文件失败的失败语义必须由 G5 实机验证。当前没有凭这些新增方法就宣称 old writer 已冻结或 file_primary 已激活。
+
+### 验收等级与遗留
+
+| Gate | 状态 |
+| --- | --- |
+| G0 主线、PR、模块接口及代码差异 | 已源码核对 |
+| G1 协议、epoch codec、恢复动作、自动化测试源码 | SOURCE_ONLY / 未编译 |
+| G2 SAF immutable seal、anchor、Recovery 副本和回读 | SOURCE_ONLY / 未真机执行 |
+| G3 数据权威/旧 writer 冻结、全量 B05 与 S01 历史融合 | BLOCKED |
+| G4 Documents 高级操作 UI/MethodChannel | SOURCE_ONLY / 未设备验证 |
+| G5 Kotlin/JUnit/Flutter/Dart/Gradle/APK/Provider 多实例竞态和进程杀死 | NOT RUN |
+
+**下一轮第一步**：先按 frozen v1 字段由 B10 构建源快照/修订适配矩阵，专项审查 S01 独立 CommitChain 与泛 WorkspaceFileLedger 的不冲突合流；集中验收时验证 SAF Provider 上 epoch seal/anchor 中断、外部删除/修改、撤权重授、孤儿证据 2 次复制、256→257、512→513 和旧库不丢。任何失败不得据此宣布 G3。
