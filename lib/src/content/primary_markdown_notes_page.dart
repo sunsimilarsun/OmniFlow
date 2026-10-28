@@ -89,6 +89,8 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
         'UNCONFIGURED' => '请先授权 Documents/OmniFlow 文件夹',
         'PERMISSION_REVOKED' => '文件夹授权已失效，无法保存',
         'READ_ONLY' => '当前文件夹不支持写入',
+        'WORKSPACE_MISSING' => '文件工作区已移动或无法读取，请检查原授权目录',
+        'FRESH_NOTES_FOLDER_CONFLICT' => '新笔记目录被其他文件占用，请检查 Notes/Fresh',
         'PRIMARY_REVISION_CONFLICT' => '该笔记已被另一版本更新，请关闭后重新打开',
         'PRIMARY_FILE_CONFLICT' => 'Markdown 文件被外部修改，已拒绝覆盖',
         'PRIMARY_NOTE_ALREADY_EXISTS' => '笔记身份已存在，不能重复创建',
@@ -168,7 +170,8 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
         _scanned = 0;
         _hasMore = true;
         _needsGrant = error is PlatformException &&
-            const {'UNCONFIGURED', 'PERMISSION_REVOKED', 'READ_ONLY'}
+            const {'UNCONFIGURED', 'PERMISSION_REVOKED', 'READ_ONLY',
+              'WORKSPACE_MISSING'}
                 .contains(error.code);
         _error = _errorMessage(error);
         _busy = false;
