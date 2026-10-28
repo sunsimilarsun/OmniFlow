@@ -31,6 +31,25 @@ class DocumentsWorkspaceClient {
     'confirmed': true,
   });
 
+  Future<Map<String, Object?>> openExternalPrimaryNote(String itemId) =>
+      call('openExternalPrimaryNote', {'itemId': itemId});
+
+  Future<Map<String, Object?>> inspectExternalPrimaryNote(String itemId) =>
+      call('inspectExternalPrimaryNote', {'itemId': itemId});
+
+  Future<Map<String, Object?>> importExternalPrimaryNote({
+    required String itemId,
+    required int expectedRevision,
+    required String expectedCommitSha256,
+    required String expectedExternalSha256,
+    required int updatedAt,
+  }) => call('importExternalPrimaryNote', {
+    'itemId': itemId, 'expectedRevision': expectedRevision,
+    'expectedCommitSha256': expectedCommitSha256,
+    'expectedExternalSha256': expectedExternalSha256,
+    'updatedAt': updatedAt, 'confirmed': true,
+  });
+
   /// New notes write directly to user-owned Markdown and immutable version
   /// markers. Reuse itemId and createdAt if retrying after an uncertain result.
   Future<Map<String, Object?>> createPrimaryNote({
