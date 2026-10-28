@@ -205,4 +205,7 @@ internal interface WorkspaceFilePort {
     fun workspaceResumePendingHead(target: WorkspaceFileLedger.Target,
         expectedContentSha256: String, expectedParentSha256: String?,
         confirmed: Boolean): Map<String, Any?>
+    fun workspaceArchiveInventory(target: WorkspaceFileLedger.Target): Map<String, Any?>
+    fun workspaceSealHistorySegment(target: WorkspaceFileLedger.Target,
+        expectedHeadSha256: String, confirmed: Boolean): Map<String, Any?>
 }
