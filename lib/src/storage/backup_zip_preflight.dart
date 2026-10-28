@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'backup_digest.dart';
+import 'backup_identity_ledger.dart';
 import 'backup_export_policy.dart';
 import 'backup_manifest.dart';
 
@@ -38,6 +39,7 @@ class BackupPreflightReport {
     required this.requiredFreeBytes,
     required this.impacts,
     this.manifest,
+    this.identityLedgers = const {},
   });
   final BackupPreflightState state;
   final List<BackupPreflightIssue> issues;
@@ -45,6 +47,7 @@ class BackupPreflightReport {
   final int requiredFreeBytes;
   final List<BackupRestoreImpact> impacts;
   final BackupManifest? manifest;
+  final Map<String, BackupIdentityLedger> identityLedgers;
 
   /// B1 has no verified domain snapshot or S00 restore writer; always false.
   bool get canRestore => false;
@@ -116,6 +119,7 @@ class BackupZipPreflight {
           declared.keys.any((p) => !byPath.containsKey(p))) {
         throw const FormatException('S03_PAYLOAD_MANIFEST_MISMATCH');
       }
+      final ledgerBytes = <String, Uint8List>{};
       for (final file in declared.values) {
         final entry = byPath[file.path]!;
         if (entry.uncompressedSize != file.byteLength) {
@@ -130,6 +134,28 @@ class BackupZipPreflight {
           throw const FormatException('S03_SHA256_MISMATCH');
         }
         BackupEntryPrivacy.validate(file.path.split('/')[1], file.path, bytes);
+        if (file.path.endsWith(BackupIdentityFormat.suffix)) {
+          if (bytes.length > BackupIdentityFormat.maxBytes) {
+            throw const FormatException('S03_LEDGER_SIZE');
+          }
+          ledgerBytes[file.path] = bytes;
+        }
+      }
+      final ledgers = <String, BackupIdentityLedger>{};
+      final missingLedgers = <String>[];
+      for (final module in manifest.modules) {
+        final path = BackupIdentityFormat.pathFor(module.moduleId);
+        final encoded = ledgerBytes[path];
+        if (encoded == null) {
+          if (module.includedCount > 0 || module.files.isNotEmpty) {
+            // Accept older B1 archives for inspection, not lossless restore.
+            missingLedgers.add(module.moduleId);
+          }
+          continue;
+        }
+        final ledger = BackupIdentityLedger.fromCanonicalUtf8(encoded);
+        ledger.verifyAgainst(module);
+        ledgers[module.moduleId] = ledger;
       }
       // Never equate the source's self-reported "complete" with trusted
       // provenance; closure is checked, but only a future domain receipt
@@ -170,12 +196,15 @@ class BackupZipPreflight {
           action: 'not_ready',
         ));
       }
-      final isPartial = manifest.isPartial;
+      final isPartial = manifest.isPartial || missingLedgers.isNotEmpty;
       return BackupPreflightReport(
         state: isPartial
             ? BackupPreflightState.partial
             : BackupPreflightState.notReady,
         issues: [
+          if (missingLedgers.isNotEmpty)
+            const BackupPreflightIssue('S03_IDENTITY_LEDGER_MISSING',
+                'Legacy archive lacks full per-record identity evidence.'),
           if (isPartial)
             const BackupPreflightIssue('S03_PARTIAL_ARCHIVE',
                 'Some modules or verified source records are missing.'),
@@ -184,6 +213,7 @@ class BackupZipPreflight {
         ],
         expandedBytes: expanded, requiredFreeBytes: requiredFree,
         impacts: List.unmodifiable(impacts), manifest: manifest,
+        identityLedgers: Map.unmodifiable(ledgers),
       );
     } on FormatException catch (e) {
       return BackupPreflightReport(
