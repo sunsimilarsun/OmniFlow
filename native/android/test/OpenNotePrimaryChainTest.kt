@@ -100,4 +100,37 @@ class OpenNotePrimaryChainTest {
         assertEquals("", PrimaryNoteSearchPolicy.snippet("", listOf("a")))
     }
 
+    @Test fun allLegacyRoomAndMigrationRpcNamesAreRetiredBeforeIo() {
+        for (method in listOf("get", "list", "search", "create", "update",
+                "setFlags", "setNoteArchived", "delete", "linkSource",
+                "relate", "receipt")) {
+            assertEquals("Old B05 operation: $method", true,
+                LegacyDataBoundary.retiredContentMethod(method))
+        }
+        for (method in listOf(
+                "groupPrepareFromNote", "groupWriteNoteCandidate",
+                "groupReadRestoredNoteCandidate", "inspectStableExportRecovery",
+                "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots",
+                "publishNote", "stageNoteMigration", "inspectNoteMigration",
+                "scanNoteMigrationCandidates", "recoverStagedNoteMigration",
+                "attestNoteCandidate", "commitNoteCandidate",
+                "listPortableNoteCatalog", "publishCopy")) {
+            assertEquals("Old migration RPC: $method", true,
+                LegacyDataBoundary.retiredDocumentMethod(method))
+        }
+        assertEquals(false, LegacyDataBoundary.retiredContentMethod("capabilities"))
+        for (method in listOf("createPrimaryNote", "readPrimaryNote",
+                "listPrimaryNotes", "searchPrimaryNotes", "updatePrimaryNote")) {
+            assertEquals("New file note allowed: $method", true,
+                LegacyDataBoundary.freshDocumentMethod(method))
+            assertEquals("New file note must not be legacy: $method", false,
+                LegacyDataBoundary.retiredDocumentMethod(method))
+        }
+        for (method in listOf("workspaceReconcile", "workspaceReadVerified",
+                "workspaceGrantStatus", "workspaceRestoreStable")) {
+            assertEquals("S00 generic workspace port remains", false,
+                LegacyDataBoundary.retiredDocumentMethod(method))
+        }
+    }
+
 }
