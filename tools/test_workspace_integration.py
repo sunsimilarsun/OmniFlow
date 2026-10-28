@@ -23,7 +23,9 @@ class WorkspaceIntegrationTests(unittest.TestCase):
         self.assertIn('"getWorkspaceLaunch"', source)
         self.assertIn('"ackWorkspaceLaunch"', source)
         self.assertIn('workspaceLaunches.acknowledge(requestId)', source)
-        self.assertIn('"FEATURE_REMOVED"', source)
+        self.assertIn('"workspaceLaunchUpdated"', source)
+        self.assertNotIn('"updateHomeMail"', source)
+        self.assertNotIn('retireLegacyMailSnapshot', source)
 
     def test_callback_is_only_a_wakeup_not_direct_navigation(self):
         source = read('lib/src/workspace/workspace_bridge.dart')
@@ -80,7 +82,7 @@ class WorkspaceIntegrationTests(unittest.TestCase):
             source = read(path)
             for name in ('WorkspaceContract.kt', 'WorkspaceContractTest.kt', 'WorkspaceContractChecks.kt'):
                 self.assertIn(name, source)
-            self.assertIn('retire_mail_host.py', source)
+            self.assertNotIn('retire_mail_host.py', source)
             self.assertNotIn('appAuthRedirectScheme', source)
 
     def test_production_contract_has_no_heavy_dependencies(self):
