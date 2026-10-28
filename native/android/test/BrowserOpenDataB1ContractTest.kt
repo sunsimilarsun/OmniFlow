@@ -261,9 +261,10 @@ class BrowserOpenDataB1ContractTest {
 
     @Test fun damagedPortableAndOriginalScriptsNeverBecomeTrusted() {
         val original = index.prepare(storedScript())
-        val manifest = index.encode(listOf(original.record!!))
-        val portablePath = original.record.portablePath
-        val rawPath = original.record.rawSourcePath!!
+        val record = original.record ?: error("missing prepared record")
+        val manifest = index.encode(listOf(record))
+        val portablePath = record.portablePath
+        val rawPath = record.rawSourcePath ?: error("missing raw sidecar")
         assertFalse(index.inspect(manifest,
             original.files + (portablePath to "document.body.dataset.stolen = 'yes';"))
             .canOfferReview)
