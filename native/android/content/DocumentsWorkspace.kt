@@ -1617,6 +1617,76 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         )
     }
 
+    /**
+     * Read a named committed historical generation (1..256 inside an epoch)
+     * after validating the whole cross-epoch marker/anchor chain. This only
+     * returns bytes; the stable file is never replaced, rolled back or edited.
+     * Consumers must ask the user before applying old content externally.
+     */
+    @Synchronized fun workspaceReadHistoricalVersion(
+        target: WorkspaceFileLedger.Target, epoch: Int,
+        localGeneration: Int
+    ): Map<String, Any?> {
+        try { target.validate() }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        if (epoch !in 1..WorkspaceFileEpochs.MAX_EPOCHS ||
+            localGeneration !in 1..WorkspaceFileLedger.MAX_VERSIONS)
+            throw DocumentsFailure("INVALID_GLOBAL_GENERATION")
+        val (tree, root) = workspaceRoot(false)
+        val ledger = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("HISTORY_MISSING")
+        val chain = workspaceEpochChain(tree, ledger, target)
+        val location = chain.singleOrNull { it.number == epoch }
+            ?: throw DocumentsFailure("HISTORY_MISSING")
+        val head = location.head ?: throw DocumentsFailure("HISTORY_MISSING")
+        if (localGeneration.toLong() > head.entry.generation)
+            throw DocumentsFailure("HISTORY_MISSING")
+        val candidates = children(tree, location.directory.id).filter {
+            WorkspaceFileLedger.isPossibleMarker(it.name)
+        }
+        val decoded = candidates.map { file ->
+            val raw = read(tree, file.id, 4096)
+            val text = try {
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(raw)).toString()
+            } catch (_: Exception) { throw DocumentsFailure("HEAD_CHAIN_CONFLICT") }
+            try { WorkspaceFileLedger.decode(
+                WorkspaceFileLedger.FileRecord(file.name, text))
+            } catch (_: IllegalArgumentException) {
+                throw DocumentsFailure("HEAD_CHAIN_CONFLICT")
+            }
+        }
+        if (decoded.size != head.entry.generation.toInt() ||
+            decoded.count { it.entry.generation == localGeneration.toLong() } != 1)
+            throw DocumentsFailure("HEAD_CHAIN_CONFLICT")
+        val selected = decoded.single { it.entry.generation == localGeneration.toLong() }
+        val revision = selected.entry.sourceRevision
+        val source = target.copy(
+            sourceRevision = revision,
+            sourceHash = selected.entry.sourceHash,
+            formatVersion = selected.entry.formatVersion)
+        val bytes = workspaceStageBytes(
+            tree, location.directory, source, selected.entry.contentSha256)
+        if (sha(bytes) != selected.entry.contentSha256)
+            throw DocumentsFailure("HISTORY_CHANGED")
+        return mapOf<String, Any?>(
+            "state" to "historical_bytes_only",
+            "authorityState" to "staged", "authorityActivated" to false,
+            "epoch" to epoch, "localGeneration" to localGeneration,
+            "globalGeneration" to WorkspaceFileEpochs.globalGeneration(
+                epoch, localGeneration.toLong()),
+            "headSha256" to selected.sha256,
+            "contentSha256" to selected.entry.contentSha256,
+            "sourceRevision" to revision,
+            "sourceHash" to selected.entry.sourceHash,
+            "fileFormatVersion" to selected.entry.formatVersion,
+            "content" to bytes, "revertedStableFile" to false,
+            "requiresUserReviewBeforeRestore" to true
+        )
+    }
+
     private fun workspaceRawEpochDirectory(
         tree: Uri, ledger: Node, epoch: Int
     ): Node {
