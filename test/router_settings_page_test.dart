@@ -131,4 +131,19 @@ void main() {
     expect(enabled, isFalse);
     expect(calls, contains('setRouterAutoKeyboard'));
   });
+  testWidgets('legacy content library is removed; Fresh Notes remains available',
+      (tester) async {
+    final repository = _FakeRouteRepository(List.of(defaultRules));
+    await tester.pumpWidget(MaterialApp(
+      home: RouterSettingsPage(repository: repository),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('我的内容库'), findsNothing);
+    await tester.scrollUntilVisible(find.text('备忘录'), 110);
+    expect(find.text('备忘录'), findsOneWidget);
+    expect(find.textContaining('只显示全新 Markdown 文件笔记'), findsOneWidget);
+    expect(find.text('我的内容库'), findsNothing);
+    expect(repository.writes, 0);
+  });
+
 }
