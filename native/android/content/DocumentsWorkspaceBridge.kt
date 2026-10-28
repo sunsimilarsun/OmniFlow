@@ -38,6 +38,14 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
+        // F0 new-data boundary: stale Flutter views cannot call old Room ->
+        // Markdown export, migration, candidate replay or legacy backups.
+        // Keep S00 workspace operations and fresh file-primary Notes methods.
+        if (LegacyDataBoundary.retiredDocumentMethod(call.method)) {
+            result.error("LEGACY_MIGRATION_RETIRED",
+                "旧业务迁移已下线；仅保留全新文件数据", null)
+            return
+        }
         if (call.method !in setOf("groupPrepareFromNote", "groupPrepareNoteCandidate", "groupWriteNoteCandidate", "groupReadNoteCandidate", "groupInspectNoteCandidate", "groupExportNoteBackup", "groupRestoreNoteBackup", "groupReadRestoredNoteCandidate", "workspacePrepareNextEpoch", "workspaceListArchive", "workspaceReadHistoricalVersion", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "inspectNoteOrphan", "preserveNoteOrphan", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit", "createPrimaryNote", "readPrimaryNote", "listPrimaryNotes", "searchPrimaryNotes", "updatePrimaryNote", "listPortableNoteCatalog")) {
             result.notImplemented()
             return
