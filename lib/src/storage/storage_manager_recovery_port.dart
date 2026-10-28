@@ -212,9 +212,13 @@ class StorageHistoryPage {
     }
     final items = List<StorageHistoryVersion>.unmodifiable(
         itemsRaw.map(StorageHistoryVersion.fromRaw));
-    if (items.toSet().length != items.length &&
-        items.map((v) => v.generation).toSet().length != items.length) {
+    if (items.map((v) => v.generation).toSet().length != items.length) {
       throw const FormatException('S09_DUPLICATE_HISTORY_VERSION');
+    }
+    for (var i = 1; i < items.length; i++) {
+      if (items[i].generation <= items[i - 1].generation) {
+        throw const FormatException('S09_NONMONOTONIC_HISTORY');
+      }
     }
     final next = raw['nextGeneration'];
     final nextGeneration = next == null ? null :
@@ -262,7 +266,33 @@ class StorageManagerRecoveryPort {
   final DocumentsWorkspaceClient client;
   final StorageManagerS00ObservationAdapter adapter;
 
+  Future<void> negotiate() async {
+    final receipt = await client.call('workspacePortContract');
+    if (receipt['contractId'] != 'omniflow.workspace-recovery-port' ||
+        receipt['contractVersion'] != 1 ||
+        receipt['authorityProtocol'] != 'observed_head_only' ||
+        receipt['mutatingRecovery'] != 'append_verified_copy_only' ||
+        receipt['legacyAuthorityPreserved'] != true ||
+        receipt['requiresExplicitConfirmation'] != true ||
+        receipt['providerCasGuaranteed'] != false ||
+        receipt['historyWindow'] != 256 ||
+        receipt['maxArchiveWindows'] != 64 ||
+        receipt['orphanPageLimit'] != 20 ||
+        receipt['historyPageLimit'] != 32) {
+      throw const FormatException('S09_UNSUPPORTED_RECOVERY_CONTRACT');
+    }
+    final modes = receipt['recoveryModes'];
+    if (modes is! List ||
+        modes.length != 3 ||
+        !modes.contains('orphan_stage') ||
+        !modes.contains('stable_conflict') ||
+        !modes.contains('committed_history')) {
+      throw const FormatException('S09_UNSUPPORTED_RECOVERY_MODES');
+    }
+  }
+
   Future<StorageRecoveryOverview> inspect(StorageRecoveryTarget target) async {
+    await negotiate();
     final grant = adapter.fromWorkspaceGrant(
         await client.call('workspaceGrantStatus'));
     final receipt = adapter.fromWorkspaceObservation(
@@ -311,6 +341,7 @@ class StorageManagerRecoveryPort {
     int? segment, String? filename, String? expectedInventoryId,
   }) async {
     if (!userConfirmed) throw const FormatException('S09_CONFIRMATION_REQUIRED');
+    await negotiate();
     if (!{'stable_conflict', 'orphan_stage', 'committed_history'}.contains(kind) ||
         !_sha(expectedSha256)) {
       throw const FormatException('S09_INVALID_RECOVERY_SELECTION');

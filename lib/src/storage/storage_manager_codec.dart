@@ -218,7 +218,7 @@ MigrationReceipt _receiptFromWire(Object? raw) {
     checkedAt: _dateFromWire(m['checkedAt']),
     lastErrorCode: _maybeText(m['lastErrorCode'], max: 120),
     headSha256: _sha(m['headSha256']),
-    headGeneration: _count(m['headGeneration'], max: 256),
+    headGeneration: _count(m['headGeneration'], max: 16384),
     headSourceRevision: _maybeText(m['headSourceRevision'], max: 80),
     sourceRevisionChecked: _flag(m['sourceRevisionChecked']),
     authorityActivated: _flag(m['authorityActivated']),

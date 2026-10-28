@@ -128,7 +128,7 @@ class StorageManagerS00ObservationAdapter {
         raw['headCurrentSourceRevision'], 'S09_S00_BAD_HEAD_REVISION',
         max: 9000000000000);
     final headGen = _countOrNull(
-        raw['generation'], 'S09_S00_BAD_HEAD_GENERATION', max: 256);
+        raw['generation'], 'S09_S00_BAD_HEAD_GENERATION', max: 16384);
     var stage = switch (raw['authorityState']) {
       'legacy_authority' => StorageMigrationStage.legacyAuthority,
       'staged' => StorageMigrationStage.staged,
