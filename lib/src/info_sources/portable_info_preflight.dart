@@ -170,6 +170,11 @@ S05iPreflightResult preflightS05i({
               .containsAll(value.keys)) {
         throw const FormatException('V2 配置损坏或出现未知字段');
       }
+      // InfoHubRepository.save uses jsonEncode; duplicate map keys would
+      // otherwise be discarded by jsonDecode before our closure audit.
+      if (jsonEncode(value) != rawInfoV2.trim()) {
+        throw const FormatException('V2 原始配置无法无损读取');
+      }
       hub = InfoHubData.fromJson(value);
       // The V2 importer coerces some invalid fields. A silent correction
       // would destroy the original source configuration on migration.
@@ -226,6 +231,19 @@ S05iPreflightResult preflightS05i({
   }
 
   if (legacy != null && hub != null) {
+    // Copy the actual V2 projection marker to the complete V1 document.
+    // It remains a weak legacy marker, not S00's verified source SHA-256.
+    final linkedLegacy = PortableLegacyInfoDocument.fromRuntime(
+      legacy.cards, legacyFingerprint: hub.legacyFingerprint);
+    final position = files.indexWhere((file) =>
+        file.logicalPath == portableLegacyInfoPath);
+    if (position >= 0) {
+      files[position] = S05iCandidateFile(
+        logicalPath: portableLegacyInfoPath,
+        format: PortableLegacyInfoDocument.format,
+        content: linkedLegacy.encode(),
+      );
+    }
     final expectedIds = {
       for (final record in legacy.records) record.projectionCardId,
     };
