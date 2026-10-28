@@ -113,8 +113,6 @@ cp "$root/native/android/test/MediaProbePolicyTest.kt" "$test_dir/MediaProbePoli
 cp "$root/native/android/test/MediaPlaybackCacheTest.kt" "$test_dir/MediaPlaybackCacheTest.kt"
 cp "$root/native/android/test/HomeContractChecks.kt" "$test_dir/HomeContractChecks.kt"
 cp "$root/native/android/test/HomeContractTest.kt" "$test_dir/HomeContractTest.kt"
-cp "$root/native/android/test/HomeFocusPublisherTest.kt" "$test_dir/HomeFocusPublisherTest.kt"
-cp "$root/native/android/test/HomeFocusRecoveryTest.kt" "$test_dir/HomeFocusRecoveryTest.kt"
 cp "$root/native/android/test/HomeFocusBoundaryTimerTest.kt" "$test_dir/HomeFocusBoundaryTimerTest.kt"
 cp "$root/native/android/test/PlaybackUiContractChecks.kt" "$test_dir/PlaybackUiContractChecks.kt"
 cp "$root/native/android/test/PlaybackUiContractTest.kt" "$test_dir/PlaybackUiContractTest.kt"
@@ -132,6 +130,26 @@ cp "$root/native/android/test/NativeLocalSearchInputTest.kt" "$test_dir/NativeLo
 cp "$root/native/android/test/NativeTodoSearchTest.kt" "$test_dir/NativeTodoSearchTest.kt"
 cp "$root/native/android/test/MediaSavedCandidateMatchTest.kt" "$test_dir/MediaSavedCandidateMatchTest.kt"
 cp "$root/native/android/test/MediaPendingSaveGuardTest.kt" "$test_dir/MediaPendingSaveGuardTest.kt"
+# Remove only exact, unchanged legacy generated root Kotlin copies.
+# A local edit to a generated source is an error, not a silent deletion.
+for old_test in HomeFocusPublisherTest.kt HomeFocusRecoveryTest.kt; do
+  target="$test_dir/$old_test"
+  if [ -f "$target" ]; then
+    cmp -s "$target" "$root/native/android/test/$old_test" || {
+      echo "Legacy generated test changed: $old_test; regenerate Android Host" >&2
+      exit 1
+    }
+    rm "$target"
+  fi
+done
+legacy_suggestions="$kotlin_dir/NativeContentSuggestions.kt"
+if [ -f "$legacy_suggestions" ]; then
+  cmp -s "$legacy_suggestions" "$root/native/android/NativeContentSuggestions.kt" || {
+    echo "Legacy native suggestions generated source changed; regenerate Android Host" >&2
+    exit 1
+  }
+  rm "$legacy_suggestions"
+fi
 # The generated Flutter Android host does not track the test dependency in Git.
 # Keep the unit test dependency idempotent after flutter create/bootstrap.
 build_gradle="$root/android/app/build.gradle.kts"
@@ -155,7 +173,6 @@ dependencies {
 GRADLE
 fi
 cp "$root/native/android/NativeAppNameMatcher.kt" "$kotlin_dir/NativeAppNameMatcher.kt"
-cp "$root/native/android/NativeContentSuggestions.kt" "$kotlin_dir/NativeContentSuggestions.kt"
 cp "$root/native/android/NativeTodoSuggestions.kt" "$kotlin_dir/NativeTodoSuggestions.kt"
 cp "$root/native/android/NativeLocalSearch.kt" "$kotlin_dir/NativeLocalSearch.kt"
 cp "$root/native/android/SystemSearchBridge.kt" "$kotlin_dir/SystemSearchBridge.kt"
@@ -220,10 +237,14 @@ python3 "$root/scripts/patch_player_host.py" "$root/android/app/src/main/Android
 python3 "$root/scripts/patch_action_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
 python3 "$root/scripts/patch_todo_host.py" "$root/android/app/src/main/AndroidManifest.xml"
 python3 "$root/scripts/patch_content_share_host.py" "$main_dir/AndroidManifest.xml"
-# B05: recursive content sources/tests; no Room dependency or runtime initialization.
+# Keep file-authoritative Notes + S00 SAF; remove compiled legacy Room classes.
 python3 "$root/scripts/sync_content_sources.py" --project "$root" --apply
-# Apply version-locked Room/KAPT only after a generated Host exists.
-python3 "$root/scripts/patch_content_room_host.py" "$root/android" --apply
+python3 "$root/scripts/retire_content_room_host.py" "$root/android" --apply
+# JUnit is already installed above. Robolectric remains necessary for Todo,
+# native Browser and SAF tests; it is NOT a Room/annotation-processor dependency.
+if ! grep -q 'testImplementation("org.robolectric:robolectric:4.14.1")' "$build_gradle"; then
+  printf '\ndependencies {\n    testImplementation("org.robolectric:robolectric:4.14.1")\n    testImplementation("androidx.test:core:1.6.1")\n}\n' >> "$build_gradle"
+fi
 # R3 SAF user-selected Documents tree; non-exported permission picker only.
 python3 "$root/scripts/patch_documents_host.py" "$root/android/app/src/main/AndroidManifest.xml" --apply
 (cd "$root" && flutter pub get)
