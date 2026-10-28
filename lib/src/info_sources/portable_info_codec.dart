@@ -120,6 +120,9 @@ class PortableInfoSource {
     final ids = <String>{};
     for (final metric in metrics) {
       metric.validate();
+      if (_looksLikeSecret(metric.name)) {
+        throw const FormatException('指标显示名称包含疑似凭据');
+      }
       if (!ids.add(metric.id)) {
         throw const FormatException('开放数据源指标 ID 重复');
       }
@@ -178,9 +181,7 @@ class PortableInfoConfig {
           () {
             final safe = _safePortableUri(source.url);
             final cleaned = safe == null
-                ? null : Uri(scheme: safe.scheme, host: safe.host,
-                    port: safe.hasPort ? safe.port : null,
-                    path: safe.path).toString();
+                ? null : safe.toString().split('?').first;
             final disposition = cleaned == null
                 ? 'omitted' : safe!.hasQuery ? 'query_removed' : 'included';
             return PortableInfoSource(
@@ -280,7 +281,8 @@ class PortableInfoConfig {
         throw const FormatException('开放卡片 ID 重复或来源丢失');
       }
       if (_hasControl(card.title) || _hasControl(card.unit) ||
-          _looksLikeSecret(card.title) || _looksLikeSecret(card.unit)) {
+          _looksLikeSecret(card.title) || _looksLikeSecret(card.unit) ||
+          _looksLikeSecret(card.legacyKind)) {
         throw const FormatException('开放卡片包含不安全的展示字段');
       }
       card.validate(source.asUnboundSource());
@@ -320,7 +322,8 @@ bool _hasControl(String value) =>
     value.codeUnits.any((unit) => unit < 32 || unit == 127);
 
 bool _looksLikeSecret(String value) => RegExp(
-  r'(Bearer\s+\S{8,}|(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{12,})',
+  r'(Bearer\s+\S{8,}|(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{12,}|'
+  r'(?:token|api[_-]?key|authorization|cookie|secret|password)\s*[:=]\s*\S+)',
   caseSensitive: false,
 ).hasMatch(value);
 
