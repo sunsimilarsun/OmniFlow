@@ -27,6 +27,7 @@ class BrowserR6BoundaryTests(unittest.TestCase):
             "androidx.media3", "MediaOfflineDownloads", "MediaPlaylistStore",
             "MediaPlayerActivity::class", "MediaDownloadsActivity::class",
             "MediaDownloadPresentation", "MediaDownloadService",
+            "MediaDownloadsActivity", "MediaPlayerActivity",
         ):
             with self.subTest(symbol=symbol):
                 self.assertNotIn(symbol, self.browser)
@@ -47,6 +48,26 @@ class BrowserR6BoundaryTests(unittest.TestCase):
         self.assertIn("FeatureEntryPoints.MEDIA_PLAYER_ACTIVITY", self.browser)
         self.assertIn('const val MEDIA = "media"', self.core_entry)
         self.assertRegex(self.browser, r"private fun openMediaPlayer[\s\S]*?if \(!mediaReady\(\)\)")
+
+    def test_browser_source_is_excluded_from_core_ownership(self):
+        import json
+        owners = json.loads((ROOT / "modules/source_owners.json").read_text(encoding="utf-8"))["sources"]
+        self.assertEqual(owners["native/android/BrowserActivity.kt"], "browser")
+        self.assertEqual(owners["native/android/MediaSniffer.kt"], "browser")
+        self.assertEqual(owners["native/android/MediaPlayerActivity.kt"], "media")
+        self.assertEqual(owners["native/android/content/FreshNoteCapture.kt"], "notes")
+
+    def test_no_cross_module_startup(self):
+        startup = self.browser.split("override fun onCreate(", 1)[1].split(
+            "override fun onNewIntent(", 1)[0]
+        self.assertNotIn("OptionalFeaturePorts.notes(", startup)
+        self.assertNotIn("openMediaPlayer(", startup)
+        self.assertNotIn("MediaOfflineDownloads", startup)
+
+    def test_media_library_uses_core_entry_only(self):
+        self.assertIn("FeatureEntryPoints.mediaResume(this)", self.browser)
+        self.assertIn("Core 尚未提供 media.library", self.browser)
+        self.assertNotIn("MediaDownloadsActivity", self.browser)
 
     def test_internal_media_extra_compatibility(self):
         for name in ("url", "kind", "title", "safeReferer", "safeUserAgent", "error"):
