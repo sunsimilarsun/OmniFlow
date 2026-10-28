@@ -234,12 +234,23 @@ internal class PortableTodoContinuityTest {
             PortableTodoS00Interop.prepare(
                 data.copy(source = data.source.copy(complete = false)), 1, null)
         }
+        val parentHead = PortableTodoRules.sha256Utf8("previous-head")
+        reject("PREVIOUS_SOURCE_SEQUENCE_REQUIRED") {
+            PortableTodoS00Interop.prepare(data, 2, parentHead)
+        }
+        reject("SOURCE_SEQUENCE_NOT_MONOTONIC") {
+            PortableTodoS00Interop.prepare(data, 2, parentHead, 2)
+        }
+        val increment = PortableTodoS00Interop.prepare(data, 2, parentHead, 1)
+        assertEquals(2L, increment.targetArgs["sourceRevision"])
+        assertEquals(parentHead, increment.expectedParentCommitSha256)
     }
 
     @Test fun s00ReceiptOnlyAttestsObservedStagedBytesNeverAuthority() {
         val packet = PortableTodoS00Interop.prepare(snapshot(), 1, null)
         val head = PortableTodoRules.sha256Utf8("S00-commit-marker-not-file-content")
         fun receipt(): Map<String, Any?> = mapOf(
+            "protocolVersion" to 1, "protocolFormat" to "omniflow.workspace-port.v1",
             "module" to "todo", "nativeId" to "tasks",
             "destinationLogicalPath" to "Tasks/tasks.json",
             "sourceRevision" to 1L,
@@ -271,6 +282,7 @@ internal class PortableTodoContinuityTest {
     @Test fun s00ReceiptMustNotLieAboutAuthorityOrLostGrant() {
         val packet = PortableTodoS00Interop.prepare(snapshot(), 1, null)
         val base = mapOf<String, Any?>(
+            "protocolVersion" to 1, "protocolFormat" to "omniflow.workspace-port.v1",
             "module" to "todo", "nativeId" to "tasks",
             "destinationLogicalPath" to "Tasks/tasks.json",
             "sourceRevision" to 1L, "sourceHash" to sourceA,
@@ -287,6 +299,9 @@ internal class PortableTodoContinuityTest {
         assertEquals("S00_NOT_STAGED",
             PortableTodoS00Interop.reviewObserved(packet,
                 base + ("authorityState" to "file_primary")).code)
+        assertEquals("S00_PROTOCOL_MISMATCH",
+            PortableTodoS00Interop.reviewObserved(packet,
+                base + ("protocolVersion" to 2)).code)
         assertEquals("S00_TARGET_MISMATCH",
             PortableTodoS00Interop.reviewObserved(packet,
                 base + ("sourceRevision" to 2L)).code)

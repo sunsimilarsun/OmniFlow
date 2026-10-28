@@ -41,6 +41,9 @@ internal data class PortableTodoS00Review(
 
 internal object PortableTodoS00Interop {
     const val PORT_FORMAT = "tasks-json-v1"
+    /** S00 WorkspaceStorageContractV1 in PR #92, not Todo JSON schema v1. */
+    const val PROTOCOL_VERSION = 1
+    const val PROTOCOL_FORMAT = "omniflow.workspace-port.v1"
     const val S00_MAX_BYTES = 6 * 1024 * 1024
     const val MODULE = "todo"
     const val NATIVE_ID = "tasks"
@@ -60,7 +63,9 @@ internal object PortableTodoS00Interop {
     fun prepare(
         snapshot: PortableTodoSnapshot,
         auditedSourceSequence: Long,
-        expectedParentCommitSha256: String?
+        expectedParentCommitSha256: String?,
+        /** Verified previous S00 head sourceRevision; required for any revision. */
+        previousCommittedSourceSequence: Long? = null
     ): PortableTodoS00Envelope {
         PortableTodoRules.validate(snapshot)
         if (!snapshot.source.complete) reject("INCOMPLETE_SOURCE_SNAPSHOT")
@@ -68,6 +73,14 @@ internal object PortableTodoS00Interop {
         if (expectedParentCommitSha256 != null &&
             !sha.matches(expectedParentCommitSha256))
             reject("INVALID_PARENT_COMMIT_HASH")
+        if (expectedParentCommitSha256 != null && previousCommittedSourceSequence == null)
+            reject("PREVIOUS_SOURCE_SEQUENCE_REQUIRED")
+        if (expectedParentCommitSha256 == null && previousCommittedSourceSequence != null)
+            reject("UNEXPECTED_PREVIOUS_SEQUENCE")
+        if (previousCommittedSourceSequence != null &&
+            (previousCommittedSourceSequence < 1 ||
+                auditedSourceSequence <= previousCommittedSourceSequence))
+            reject("SOURCE_SEQUENCE_NOT_MONOTONIC")
         val content = PortableTodoJson.encode(snapshot).toByteArray(StandardCharsets.UTF_8)
         if (content.size > S00_MAX_BYTES) reject("S00_STAGE_LIMIT_EXCEEDED")
         val hash = PortableTodoRules.sha256(content)
@@ -97,6 +110,9 @@ internal object PortableTodoS00Interop {
     ): PortableTodoS00Review {
         val error = receipt["lastErrorCode"] as? String
         if (error != null) return PortableTodoS00Review("S00_ERROR_" + error)
+        if (receipt["protocolVersion"] != PROTOCOL_VERSION ||
+            receipt["protocolFormat"] != PROTOCOL_FORMAT)
+            return PortableTodoS00Review("S00_PROTOCOL_MISMATCH")
         if (receipt["authorityState"] != "staged")
             return PortableTodoS00Review("S00_NOT_STAGED")
         if (receipt["authorityActivated"] != false ||
