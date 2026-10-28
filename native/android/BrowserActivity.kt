@@ -147,6 +147,12 @@ class BrowserActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Guard even direct internal intents before creating a WebView or worker.
+        if (!ModulePreferences.isEnabled(this, ModuleCatalog.BROWSER)) {
+            Toast.makeText(this, "内置浏览器模块已关闭", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
         window.statusBarColor = Color.rgb(244, 249, 248)
         window.navigationBarColor = Color.rgb(244, 249, 248)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
@@ -177,6 +183,10 @@ class BrowserActivity : Activity() {
 
     override fun onNewIntent(incoming: Intent) {
         super.onNewIntent(incoming)
+        if (!ModulePreferences.isEnabled(this, ModuleCatalog.BROWSER)) {
+            finish()
+            return
+        }
         setIntent(incoming)
         pendingExplicitReader = incoming.getBooleanExtra(EXTRA_OPEN_READER, false)
         addTab(incoming.getStringExtra(EXTRA_URL), showInvalid = true)
@@ -194,6 +204,11 @@ class BrowserActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!ModulePreferences.isEnabled(this, ModuleCatalog.BROWSER)) {
+            // A module disabled while the browser was in Recents must not resume WebView.
+            finish()
+            return
+        }
         currentBrowser()?.onResume()
         // Browser only: load appearance without constructing a second WebView.
         browserWorker().execute {
