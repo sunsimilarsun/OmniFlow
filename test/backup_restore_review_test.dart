@@ -222,6 +222,27 @@ void main() {
     expect(plan.errors, contains('S03_WRITER_NOT_READY'));
   });
 
+  test('coverage differentiates archive claims from unexecuted migration '
+      'counts, preserving UNKNOWN rather than treating them as zeros', () {
+    final l=ledger();
+    final plan=BackupRestoreReviewer.preview(inspected(source:l),
+      workspace:workspace(),sourceEvidence:{'s01':receipt()});
+    final c=plan.coverage.single;
+    expect(c.moduleId,'s01');
+    expect(c.claimedSourceCount,1);
+    expect(c.claimedIncludedCount,1);
+    expect(c.claimedOmittedCount,0);
+    expect(c.archiveLedgerEntityCount,1);
+    expect(c.claimedTombstoneCount,0);
+    expect(c.trustedSourceReceiptMatches,isTrue);
+    expect(c.eligibleCount,isNull);
+    expect(c.stagedCount,isNull);
+    expect(c.verifiedCount,isNull);
+    expect(c.activatedCount,isNull);
+    expect(c.skippedCount,isNull);
+    expect(c.conflictedCount,isNull);
+  });
+
   test('missing identity ledger remains explicitly unknown for whole module', () {
     final plan=BackupRestoreReviewer.preview(inspected(),
         workspace:workspace(),sourceEvidence:{'s01':receipt()});
