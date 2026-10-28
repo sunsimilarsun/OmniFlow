@@ -45,4 +45,19 @@ internal class ContentSharePayloadTest {
         assertEquals("😀".repeat(300), result.title)
         assertEquals(input, result.content["body"])
     }
+    @Test fun fileFirstCaptureIncludesVisibleWebUrlWithoutRoomWebEntity() {
+        val link = FreshNoteCapture.webBody("https://example.org/a?q=1", null)
+        assertEquals("原始网页链接：https://example.org/a?q=1", link)
+        val excerpt = FreshNoteCapture.webBody("https://example.org/a", "摘录内容")
+        assertTrue(excerpt.contains("原始网页链接：https://example.org/a"))
+        assertTrue(excerpt.contains("摘录内容"))
+        assertTrue(excerpt.contains("并非完整网页归档"))
+        assertFalse(excerpt.contains("sourceDuplicate"))
+        assertEquals("PRIMARY_CAPTURE_URL_INVALID",
+            assertThrows(DocumentsFailure::class.java) {
+                FreshNoteCapture.webBody("file:///secret", null)
+            }.code)
+    }
+
+
 }
