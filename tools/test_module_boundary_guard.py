@@ -91,7 +91,7 @@ class ModuleBoundaryGuardTest(unittest.TestCase):
     def test_secondary_top_level_kotlin_class_cannot_escape_module_audit(self):
         self.sources["native/android/OptionalModels.kt"] = "browser"
         self.contents["native/android/OptionalModels.kt"] = (
-            "package dev.omniflow.omniflow\\n"
+            "package dev.omniflow.omniflow\n"
             "internal class BrowserUnlistedFailure(val code: String)"
         )
         self.contents["native/android/MainActivity.kt"] = (
