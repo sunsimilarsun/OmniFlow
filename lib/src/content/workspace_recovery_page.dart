@@ -187,6 +187,18 @@ class _WorkspaceRecoveryPageState extends State<WorkspaceRecoveryPage> {
             padding: const EdgeInsets.only(top: 8),
             child: TextField(
               controller: pair.$1, enabled: !_busy,
+              onChanged: (_) {
+                if (_target != null || _report != null) {
+                  setState(() {
+                    _target = null;
+                    _report = null;
+                    _epochs = [];
+                    _cursor = null;
+                    _archiveError = null;
+                    _error = '已修改业务身份或来源版本，请重新核对文件。';
+                  });
+                }
+              },
               decoration: InputDecoration(labelText: pair.$2,
                   border: const OutlineInputBorder()),
             ),
