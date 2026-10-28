@@ -15,7 +15,8 @@ import org.json.JSONObject
 internal class DocumentsFailure(val code: String) : RuntimeException(code)
 
 /**
- * SAF files are an opt-in projection of B05 Room notes, never another note DB.
+ * Single SAF file writer. Legacy B05 exports remain non-authoritative, while
+ * NEW Notes/Fresh Markdown notes are file-primary from their first save.
  * No absolute paths, broad storage permissions, network or Router initialization.
  */
 internal class DocumentsWorkspace(private val context: Context) : WorkspaceFilePort {
