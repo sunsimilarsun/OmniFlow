@@ -162,20 +162,26 @@ class _WorkspaceGroupPageState extends State<WorkspaceGroupPage> {
     await _readCandidate(); // The last confirmed version is still the initial choice.
     final pending = _pendingCommit;
     if (pending != null) {
+      var verified = false;
       try {
         // No automatic write/retry. Promote only a full, independently read
         // manifest+pair that matches the durable pending candidate hash.
         await _readCandidate(verifyCommit: pending);
-        _commit = pending;
-        _pendingCommit = null;
-        _session = null;
-        _published = true;
-        await _saveLocator();
-        _notice = '已重新核验上次中断的完整候选版本，旧版本仍保留。';
+        verified = true;
       } on Exception {
         // Incomplete/permission-lost/corrupt attempts remain preserved. Do not
         // advance the locator, silently discard the hint or retry SAF writes.
         _notice = '发现尚未确认的候选写入；旧版本仍可用，原始文件与待恢复记录已保留。';
+      }
+      if (verified) {
+        _commit = pending;
+        _pendingCommit = null;
+        _session = null;
+        _published = true;
+        // An actual prefs failure must remain a visible error, not be misreported
+        // as an incomplete SAF candidate. Previous persisted pending hint survives.
+        await _saveLocator();
+        _notice = '已重新核验上次中断的完整候选版本，旧版本仍保留。';
       }
     }
     if (_session != null) await _readRestore();

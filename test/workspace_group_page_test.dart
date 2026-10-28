@@ -230,4 +230,16 @@ void main() {
     expect(find.textContaining('存在待恢复的候选副本'), findsOneWidget);
   });
 
+  testWidgets('malformed pending locator cannot issue any SAF read or write', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'omniflow_group_copy_locators_v1': jsonEncode({
+        id: {'commit': commit, 'pendingCommit': 'not-a-sha'},
+      }),
+    });
+    await open(tester);
+    expect(calls, isEmpty);
+    expect(find.textContaining('Invalid candidate locator'), findsNothing);
+    expect(find.textContaining('本步骤未确认完成'), findsOneWidget);
+  });
+
 }
