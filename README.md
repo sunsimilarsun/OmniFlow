@@ -1,5 +1,7 @@
 # OmniFlow
 
+> **R1 去兼容切片（独立 Draft）**：已删除退出的邮箱页面/清理脚本及旧工作区回调，统一原生→Flutter 信箱，Todo 精确跳转不再通过第二 MethodChannel；核心 Room 旧代码尚未物理清除。详见 [R1 实际交付](docs/MODULE_REFACTOR_R1_LEGACY_REMOVAL_20261028.md)。R0/R1 均未完成全量 Flutter/Android 验收。
+
 
 > **模块化重构 R0（2026-10-28，独立 Draft）**：引入原生模块目录、持久开关及 Flutter「模块中心」，第一批只有 Browser 完整接入禁用守卫；AI/RSS/Notes/Todo/Media/Home/Actions 暂不允许假停用。尚无动态下载安装、全量 Android/Flutter 编译或 APK。参见 [R0 交付与验证](docs/MODULE_REFACTOR_R0_20261028.md)。
 
@@ -64,4 +66,4 @@ APK交付默认遵循[AGENTS.md](AGENTS.md)：对应SHA的Actions构建并成功
 - [媒体规格](docs/OMNIFLOW_MEDIA_DELIVERY_SPEC_20261022.md)、[信息源设计](docs/INFO_SOURCES_CODEX_DESIGN_20261026.md)、[凭据约束](lib/src/security/CREDENTIAL_STORE_CONTRACT.md)。
 - [历史B10审计](docs/B10_SYSTEM_AUDIT_20261028.md)、[历史R3构建](docs/R3_LOCAL_BUILD_20261027.md)、[邮箱退出边界](docs/R00_MAIL_RETIREMENT_20261026.md)。
 
-邮箱OAuth/读取/撰写/发送已退出产品范围；旧mail入口仅保留移除提示和定向凭据清理。旧PRD/API、2026-10-22总体设计和批次handoff作为历史材料保留，执行状态和排期以当前路线与实际源码为准。
+邮箱 OAuth/客户端已退出产品范围。R1 分支还物理删除旧 `/mail` 停用页与启动凭据清理，旧 `mail`/B05 内容导航统一为不可用；不读取/擦除其他用户密钥或文件。旧 PRD/API 和历史 handoff 只作为事实存档，当前开发以实际分支代码为准。
