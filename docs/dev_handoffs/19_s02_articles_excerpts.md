@@ -66,3 +66,66 @@ NOT RUN：Kotlin/JUnit 编译执行、Flutter analyze/test、Android Host 源文
 - 集中验收运行 Kotlin/JUnit、Flutter、Gradle/Room、旧库升级、SAF Provider 撤权/崩溃恢复、同签名 APK 和设备用例，记录真实结果。
 
 Draft PR 链接与最终交接 SHA 以本轮最终 GitHub PR 和回复为准；本文不自引用本身所在 commit。
+
+
+---
+
+## 7. B1 第二轮补全与版本兼容（2026-10-28，PR #97 续接）
+
+### 本轮源事实重新核对
+
+- main 仍是 ad958d2057d249be4ba738ac8f72ac4609b65bfb；AGENTS.md 不允许把没有 Actions/设备证据的 APK 当作交付。
+- 原 S02 PR #97，base=main，继续同一 feature/batch-b-s02-articles-excerpts-20261027 分支，不 rebase S00/S01、不修改共享文件。
+- 最新打开的 S00 #92、S01 #93 仍是依赖 Draft，S01 新增单事务的 B05 NOTE 快照与入向/出向关系审计。S02 只增加领域数据 codec/审计，不复制它的 Room 快照查询。
+- 已复核 docs/batch_b/ 全部七个文件的 STORAGE_CONTRACT、MODULE_OWNERSHIP、task_manifest、迁移/界面验收契约；S00 仍未冻结通用 SAF writer / Provider 外部编辑 CAS 权威协议。
+
+### B1 新增与修复代码（全部 S02 owner 文件）
+
+| 文件 | 实际修改 | 数据保证 |
+| --- | --- | --- |
+| native/android/content/S02StrictJson.kt（新增） | 严格嵌套 JSON 文法、重复 key（含 Unicode 转义别名）、非标准数值/逗号、深度约束、UTF-8 严格解码 | 拒绝先被 org.json 覆盖的原始来源 ID/关系和损坏字节 |
+| native/android/content/S02CompleteRecordCodec.kt（新增） | v2 envelope，复用原 S02 v1 codec；增加 B05 tagId/display/normalized/position、入向关系、全业务来源 SHA-256、纯领域读回模型 | v1 可读但缺失 tagId/入向关系，必须标成 LEGACY_INCOMPLETE，不可通过 v2 staging 门禁 |
+| native/android/content/S02CompleteSnapshotAudit.kt（新增） | 复用已有 S02SnapshotAudit，核对 v2 哈希、两向关系闭包、跨记录 tagId/normalized 身份冲突、附件同逻辑路径不同内容冲突 | 发现 partial 时不得伪报全量完成或向 S00 产生合格候选 |
+| native/android/content/S02StorageHandoff.kt（新增） | 领域 staging request/verified readback 校验，无 SAF/Room writer；必须有 non-partial v2 审计，候选文件 hash+bytes+sourceFingerprint 完全一致 | 不能仅由调用方声称 transactionallyFrozen 就绕过审计；任何文件回读冲突/撤权/错 ID/错版本拒绝 |
+| native/android/content/S02OpenContentCodec.kt（修改） | v1 schema 保持可读；严格 JSON、B10 sourceKey JSON 重复字段检测、百分号编码 token query 扫描、编码大小上限和 UTF-16 类型范围修复 | 保留所有 v1 已经存在的原始业务字段；拒绝可疑 URL 而不是改写 owner/sourceKey |
+| native/android/content/S02SnapshotAudit.kt（修改） | candidate 增加 nullable fullSourceFingerprint；环检测改为显式栈，避免长关系链递归栈溢出 | v1 候选没有完整 sourceFingerprint，v2 才有；所有真实文件仍未 staging |
+| native/android/test/S02CompleteRecordCodecTest.kt（新增） | 11 个测试源码：v1/v2 往返、tagId/顺序、同 revision 入向关系哈希变化、重复 JSON 键、恶意 query、SAF 撤权与 readback、两向闭包和跨记录冲突 | Kotlin/JUnit 尚未运行；Host TEST_FILES 需 B10 owner 串行注册 |
+| native/android/test/S02OpenContentCodecTest.kt（既有） | 沿用原 8 个测试源码 | 仍未运行，不将旧静态源码检查当 PASS |
+
+新 v2 格式：根 format=omniflow.s02.content、schemaVersion=2、record=原 v1 JSON 对象、tagBindings=[tagId/displayName/normalizedName/position]、incomingRelations=[fromItemId/relationType]、sourceFingerprint=64 hex。v2 不是第二套内容模型：record 仍使用 S02OpenContentCodec 的原 B05 kind、UUID、来源、正文状态/覆盖、标签显示、阅读收藏、出向关系和附件 manifest。v1 schemaVersion=1 通过 decodeAny 读取为 LegacyV1，decodeComplete 一律拒绝 S02_V1_INCOMPLETE_SOURCE；未来未知版本不降级静默读取。
+
+sourceFingerprint 由原业务记录所有字段、来源 owner/key/revision、所有出边、附件 manifest、带原 tagId/position 的标签以及入边共同组成。没有移动端 local_id/SAF documentId 或人工生成的替代 UUID。无序来源/边进行稳定排序再计算 hash；标签保持真实 position。**它是冲突检测指纹，不是防篡改数字签名，不能替代 Room 冻结水位。**
+
+### S00 / B05 / B10 B2 接口契约需求（请求/回执字段）
+
+S02StorageHandoff.stageRequest(value, snapshot, audit) 输出 S02StorageStageRequest：
+
+- module=s02、nativeId=原 UUID、kind=原 ContentKind、sourceRevision=原 B05 revision、sourceHash=完整 v2 sourceFingerprint、sourceBodyHash=全文 SHA-256。
+- sourceSnapshotId、sourceSnapshotWatermark：B05 **同一事务**全量记录的身份/水位证据，不能用 UI list/get、时间戳或只传一个 Boolean 冒充。必须由 B05 owner 报告完整 sourceCount、包括 tombstone 的 eligibility 和入出关系/附件。S01 的现有 NOTE snapshot 设计可复用，但不复制其数据库读写实现。
+- destinationLogicalPath=Articles/{原UUID}.json 或 Excerpts/{原UUID}.json，fileFormat=omniflow.s02.content，fileFormatVersion=2；payloadUtf8、expectedByteLength、expectedFileSha256；requirePersistedGrant=true。
+- audit 必须 non-partial、候选文件数与 sourceCount 对齐、相应路径/file SHA/fullSourceFingerprint/字节数完全相符。仅生成请求，不等于已经完成 SAF staging。
+
+S00 未来接口需要提供：持久 tree grant 状态及 workspaceId/generation、Provider capability、无覆盖候选 stageImmutable、实际独立重新打开的 readVerified、冲突双方保留的 commitHead/reconcile、失效/撤权事件、已提交内容可重建的 manifest/source receipts。**目前是字段需求，不宣称仓库已有这些泛型方法或 S00 已答应 API 形状。**
+
+S02StorageReadback 期望 S00 提供：module、nativeId、sourceRevision、sourceHash、sourceSnapshotId/watermark、destinationLogicalPath、fileFormatVersion、reportedFileSha256/byteLength、authorityState、checkedAt、persistedGrantValid、readBackBytes、lastErrorCode。S02StorageHandoff.verifiedReadback 使用严格 UTF-8/v2 decode、文件字节 SHA-256、全文 sourceFingerprint 与所有身份字段校验；它只接受 state=verified，**不会**把 verified 推进 file_primary、不会冻结 Room writer。
+
+S02 领域拒绝码（待 B10/S00 映射真实 Provider/桥接错误）：
+
+| 类别 | 领域错误码 | 后续动作 |
+| --- | --- | --- |
+| 文件与编码 | S02_INVALID_JSON_SYNTAX、S02_DUPLICATE_JSON_KEY、S02_INVALID_UTF8、S02_FILE_TOO_LARGE、S02_UNSUPPORTED_SCHEMA | 拒绝文件/保留原始字节，不覆盖 |
+| 业务语义 | S02_BODY_HASH_MISMATCH、S02_SOURCE_FINGERPRINT_MISMATCH、S02_TAG_BINDING_ORDER、S02_ANCHOR_SOURCE_MISMATCH、S02_V1_INCOMPLETE_SOURCE | 隔离候选，人工查错或补齐旧源 |
+| 快照审计 | S02_SNAPSHOT_NOT_PROVEN、S02_AUDIT_NOT_VERIFIED、S02_SOURCE_CHANGED | 重新获取同一事务快照，不能直接重试旧候选 |
+| Provider/回读 | S02_PERMISSION_LOST、S02_STORAGE_CONFLICT、S02_READBACK_MISSING、S02_READBACK_HASH_MISMATCH、S02_READBACK_IDENTITY_MISMATCH、S02_READBACK_NOT_VERIFIED、S02_STORAGE_ERROR | 保留旧库及用户草稿，恢复授权/处理冲突后重审 |
+| 敏感字段 | S02_SENSITIVE_URL、S02_SENSITIVE_SOURCE_KEY | 用户选择安全范围后重新构造可移植副本，不偷改原 source tuple |
+
+这些代码不包含用于权威激活的新状态机；S00 的 receipt/status 为唯一存储权威。任何 verified 读回仍不能视为 file_primary。B10 唯一 owner 连接 Browser/RSS/ShareSheet、统一 FTS rebuild、用户选定文本发 AI、来源撤权及摘录 orphan/stale 的实际 UI。
+
+### 执行证据与明确未执行
+
+- 实际执行：GitHub 最新 main/AGENTS/open PR/S01 新事务快照/Batch B 契约回读；远端逐个取回全部 8 个 S02 Kotlin 文件（6 production + 2 JUnit test），检查存在性及字符串/括号词法结构，8/8 检查结果 balanced；19 个 @Test 源码方法在仓库中可见。这是**静态检查**，不是 Kotlin parser/编译，更不是 JUnit 通过。
+- NOT RUN：Kotlin/JUnit、Android Host Test 注册与运行、Flutter/Dart、Gradle/Room、真实 Room 一致性快照、任何 SAF read/write/provider 回读、外部编辑冲突、APK、Android 真机。用户决定所有模块开发后统一执行。
+- 不碰 scripts/sync_content_sources.py、Room/Dao/Repository、DocumentsWorkspace、MainActivity、RouterEntryActivity 等共享写锁文件。需 B10 主工作树注册两个 S02 JUnit 文件到 TEST_FILES；否则 Gradle 不会实际发现这些测试。
+- G0 SOURCE_AUDITED；G1 SOURCE_ONLY（v1+v2 codec/审计/端口 DTO + 测试源码）; G2 BLOCKED；G3 BLOCKED；G4 NOT_RUN；G5 NOT_RUN。sourceCount 及合格实际源数**未知**；实物 staging=0、verified file=0、activated=0，原 Room 仍为 legacy_authority。
+- 剩余风险：任何历史已经删除的 B10 摘录在 B05 清除 source_link 后，可能无法从当前数据库识别原 NOTE subtype；不能猜测补造。原 HTML/PDF DOM 高亮、媒体时间点资料包、签名 URL 备份不在范围；附件 manifest 不代表附件字节已复制。sourceKey/网页正文可能包含其它未识别秘密，URL token 检测不是完备隐私脱敏，B2 必须有明确用户审阅/拒绝策略。
+- **下一轮第一步**：由 B05/S01/B10 owner 统一设计含所有 WEB/RSS/AI_SUMMARY 和 b10_excerpt NOTE 的 transactionally frozen、完整双向关系的单次数据库快照及稳定 full-source 水位/端点审计接口；S02 后续只接收该接口的已核实结果，再等待 S00 generic immutable stage/readVerified/commit protocol，串行集成。继续保持 PR #97 Draft；绝不以域 DTO/测试源码代替迁移权威证据。
