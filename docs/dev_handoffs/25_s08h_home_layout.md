@@ -70,7 +70,7 @@
 
 **NOT RUN**：Kotlin 编译、JUnit、Flutter test、Dart analyze、Gradle/Room、APK 构建/上传、设备安装、真实 AppWidget、SAF Provider、跨设备恢复、冷启动基准、B10 实际 UI 联动。按用户决策等待 S00–S09 与 B10 全部迁移代码完成后集中运行。
 
-**特别集成依赖**：当前 bootstrap 的原生 Home 源/测试映射是显式清单；B1 未取得共享构建文件写锁。B10 必须将两个新 Kotlin production 文件及两个新 Kotlin test 文件加入 Host 同步清单，否则它们尚不参与 Android 编译/JUnit。
+**特别集成依赖**：当前 bootstrap 的原生 Home 源/测试映射是显式清单；B1 未取得共享构建文件写锁。B10 必须将本 PR 的 Kotlin production 和对应 test 文件加入 Host 同步清单，否则它们尚不参与 Android 编译/JUnit。
 
 ## 5. 门禁与 authority 状态
 
@@ -94,3 +94,69 @@
 5. 失败/冲突处理：保留旧 JSON、SharedPrefs、绑定日志、旧 B05/Todo/Info 记录及用户开放文件，绝不 destructive reset 或“最近覆盖”。源丢失/撤权、页面含 Widget、导入未知字段应明确显示状态/错误，不以“迁移成功”消除风险。
 
 本文件是唯一 S08H 交接：docs/dev_handoffs/25_s08h_home_layout.md。
+
+
+---
+
+## 7. 2026-10-28 · B1 续轮交付与 S00 接口需求（覆盖上文旧轮次的测试数量）
+
+**基线**：本轮开始 main = ad958d2057d249be4ba738ac8f72ac4609b65bfb；PR #100 原 HEAD = f13553eecf1799081e08aecf475e9027caba9e1c；仍使用 feature/batch-b-s08h-home-layout-20261027，PR base=main，仍为 Draft。同期核对 S00 #92 最新 HEAD 1a673d93d9ead43de9cbfed732804cebe72c2a65、S01 #93 0d8d7fc63d6d889cbc9ac3648bc22668f6d0f6ae、S04 #104、S05I #102、Batch B docs PR #95 与 AGENTS.md。
+
+### 本轮实际修改
+
+| 文件 | 新行为 |
+| --- | --- |
+| native/android/HomePortableLayout.kt | v1/v2/v3 非破坏预检可使用本机 WidgetId→稳定逻辑 ID 映射；未映射会报告 PROVISIONAL_WIDGET_IDS，staging 必须阻断；拒绝畸形 Unicode；允许多个 Info cardId 指向同一 sourceId，不丢失多卡关系 |
+| native/android/HomePortableLayoutJson.kt | canonical sorted-key JSON；完整 SHA-256；原始 JSON duplicate keys（含 Unicode-escape 同名键）拒绝；严格 UTF-8 ByteArray 编解码，坏 UTF-8 与超 64 KiB 文件直接拒绝 |
+| native/android/HomePortableStoragePlan.kt（新增） | S00 staging 前的只读请求预检；检查 expected/observed file hash、源 revision、权限、Widget 映射；验证 S00 回执 workspace/path/revision/hash/byte-count，staged 与 verified 严格分开；无论任何候选回执 authorityState 均为 legacy_authority |
+| lib/src/workspace/portable_home_projection.dart | 严格 fromWire/toWire，原业务 source ID + sourceGeneration、权限/失效状态；不一致 status/reason 拒绝；B05/Todo/Info 的 12/4/4 有界缓存；完整快照换代、延迟事件拒绝；兼容 S05I stale/unbound 状态 |
+| native/android/test/HomePortableLayoutChecks.kt | 从 23 增至 **55** 个命名 Kotlin 场景（仅源码），覆盖 JSON/UTF-8/旧版/Widget 稳定性/Info 多卡/Storage 各类回执与冲突 |
+| test/portable_home_projection_test.dart | 从 12 增至 **21** 个 Dart 场景（仅源码），包括双向字段回环、非法类型、失效清理、来源重放、容量/权限/Info 状态 |
+| 本 handoff | 标注本轮真实范围、存储接口、门禁、错误码与下一步 |
+
+保持原有 native/android/test/HomePortableLayoutTest.kt JUnit wrapper 未动。本轮不修改 HomeLayoutStore、HomeSnapshotStore、OmniHomeActivity、HomeUi、MainActivity、S00 DocumentsWorkspace、S04/S05I 实现或任何共享构建/同步脚本，也不修改 main。
+
+### 保真边界
+
+- **可移植布局** JSON v1 的 id、页面和 item 顺序、columns、clock、主题/字体引用、item source、卡片尺寸均可编码→解码恢复；JSON 字段 canonical 排序，SHA-256 对应实际将 staging 的 UTF-8 字节。sourceRevision 是旧 HomeLayoutSnapshot 的业务修订，不是文件权威证明。
+- **v1/v2/v3 来源迁移不可能 byte-for-byte 恢复设备态**：用户资料空间 serial、Shortcut 实例 ID、AppWidgetId/HostId/绑定 journal/待回收队列故意不导出；保留 app component/shortcut indicator 与 Widget provider/size，需要重新绑定。未持有稳定逻辑 Widget ID 映射时仅 provisional 标识，不能假称跨页面移动保持身份。
+- **Info 多卡**：HomePortableCard.id 对应实际 InfoCardLink.cardId，source.nativeId 对应 InfoSource.id；同一来源的多张卡片不会被错误去重。S08H 不重复 S05I 的数据抓取/账户凭据/刷新/metric 实现。
+- **摘要**：仅持有原稳定业务引用和有限预览；deleted、permission_lost、missing、unbound、stale 等不显示旧 title/excerpt/count，异常状态有明确 reason；来源生产者提供 module-wide 单调 generation，不能自行编造。缓存是暂态 DTO，不是新数据库/业务状态机。
+- **冲突**：同名不同内容、旧 rev 变化、文件外部编辑、Provider 撤权、坏 SHA/utf8/重复键均保留双方/返回 blocked/conflict，不生成空 Home 布局代替损坏文件。页面缩减时仍严格拒绝丢弃占用的 Widget。
+- **冷启动**：所有新业务 Kotlin 文件纯逻辑，不 import Android Context/SAF/WebView/Room；没有接入 Home 首帧。
+
+### B2 所需 S00 统一 Storage API（**仅需求契约，尚未冻结/实现**）
+
+| Port（名称待 S00 最终冻结） | 必须提供的参数/回执 |
+| --- | --- |
+| grantStatus / listSnapshot | workspaceId、实际 persistable SAF 权限、Provider capability、选中 grant/tree 的变化标识、permission_lost/read_only/unsupported 及原因，区分无文件和撤权 |
+| readVerified | logicalPath = Config/home-layout.json，真实文件 bytes（最多 64 KiB）、sha256、byteLength、Provider 文档身份、完整/partial 标志、目录切换和外部编辑检测 |
+| stageImmutable | module=home、schemaVersion=1、workspaceId、logicalPath、canonical bytes、sourceRevision、expectedHeadSha256、幂等内容 hash，返回 staging token/状态；不覆盖稳定旧文件 |
+| readback / reconcileOrReportConflict | 同一 workspace、path、sourceRevision、candidateId 的 stagedSha256/readBackSha256/readBackBytes、权限/冲突理由及两侧持久引用；不同头/哈希失败时保留用户文件与旧私有源 |
+| commitHead / activation gate | S00 明确证明 Provider 安全版本头、跨进程冲突恢复和真实回滚；B10 执行旧 writer freeze、真实 producer 失效接线、索引与 Widget rebind，不由本 B1 请求自动切 authority |
+
+本轮独立可测试的纯请求类型：
+- HomePortableHeadObservation(workspaceId, permission, observedFileSha256, expectedFileSha256, observedLegacyRevision)。
+- HomePortableStageRequest(workspaceId, module=home, logicalPath, schemaVersion=1, sourceRevision, contentSha256, utf8ByteCount, expectedFileSha256, canonicalJson, disposition, errorCode)。
+- HomePortableStageReceipt(workspaceId, module, logicalPath, sourceRevision, stageStatus, stagedSha256, readBackSha256, readBackBytes)。
+- HomePortableReceiptAudit(state, errorCode, acceptedSha256, authorityState=legacy_authority)。
+
+回执只接受 staged/verified/permission_lost/conflict/partial/unsupported；**绝不把候选回执 file_primary 当作成功**。只有相符的 SHA-256 与 readBackBytes 可返回 verified candidate，且不提升当前 authority。实际 Provider 文件身份、grant epoch、系统权限与 stable head/CAS API 尚未冻结，因此此纯 adapter 不能直接接真实写入。
+
+本轮错误码（规划映射需 S00 确认）：DUPLICATE_JSON_KEY、BAD_JSON、BAD_UTF8、LAYOUT_TOO_LARGE、UNSUPPORTED_SCHEMA、BAD_DEEP_LINK、NEEDS_WIDGET_ID_MAPPING、DEVICE_RELEASE_QUEUE_PENDING、SOURCE_REVISION_CONFLICT、PERMISSION_LOST、READ_ONLY、UNSUPPORTED_PROVIDER、UNTRACKED_EXISTING_FILE、EXTERNAL_EDIT_CONFLICT、RECEIPT_IDENTITY_MISMATCH、STAGED_HASH_MISMATCH、READ_BACK_MISMATCH、UNSUPPORTED_RECEIPT_STATE。用户可见时必须显示明确错误，不自动重置来源。
+
+完整迁移回执（由 S00/S03/S09 汇总，不在此伪造）仍需 module/sourceRecordCount/eligibleCount/stagedCount/verifiedCount/activatedCount/conflictedCount/partialReasons/sourceSnapshotRevision/sourceHash/destinationHash/authorityState；Home 是单份布局业务快照，不将 AppWidget 系统绑定 ID 作为已迁移记录计数。
+
+### 已执行核对 / NOT RUN / 门禁
+
+**已执行**：GitHub 最新 main、AGENTS、相关 Draft PR/S00/S04/S05I 源码与 Batch B STORAGE_CONTRACT、MODULE_OWNERSHIP、MIGRATION_ACCEPTANCE、task_manifest；回读本轮更新代码，并做源码文本结构检查（canonical JSON、重复键/严格 UTF-8、hash、Widget ID 黑名单、Info cardId、摘要失效、B1 无 Android Context/SAF 导入）。检查识别到 55 个 Kotlin cases 和 21 个 Dart test blocks；**只是存在测试源码，不是测试执行结果**。
+
+**NOT RUN**：Kotlin 编译/JUnit、Dart analyze/Flutter test、Android Host bootstrap、Gradle/Room、APK 构建/上传、SAF Provider、真机、Widget rebind、进程重启、冷启动和 B10 完整集成。依用户明确安排，S00–S09 + B10 代码完成后集中验收。
+
+门禁保持 G0=SOURCE_ONLY（源码事实核对），G1=SOURCE_ONLY（codec/测试源码已提交但未编译运行），G2=BLOCKED（没有 Config 文件 staging），G3=BLOCKED（没有文件 Authority 切换），G4=BLOCKED（真实 Todo/Memo/Info producer 和 Home UI 未接），G5=NOT_RUN。现存 authoritative 状态仍为 legacy_authority。没有删除旧 Home v1/v2/v3 数据、Widget 日志、B05/Task/Info 原始记录。
+
+**B10 构建要求**：新 HomePortableLayout.kt、HomePortableLayoutJson.kt、HomePortableStoragePlan.kt 生产源 + HomePortableLayoutChecks.kt、HomePortableLayoutTest.kt 测试源须纳入 Android Host 同步配置。本轮不抢共享构建文件写锁。
+
+**剩余风险**：Widget logical ID 在旧 native 中尚无持久映射；目录 grant-epoch 与 Provider 身份 CAS 未冻结；reducer 是 Dart 内存模型，原生 HomeSnapshotStore 在删除/撤权或重启时的隐私清理仍必须由来源 producer/B10 真实接线。旧 Native Home 未定义跨 pins/widgets/cards 类型统一排序，不能假称旧页具备同一个交错序列。
+
+**下一轮第一步**：当 S00 冻结 Config/ 的 verified read、immutable staging、Provider/权限标识与冲突回执后，S08H 编写独立 HomePortableFileAdapter（不替代 S00 writer）与 Widget 逻辑 ID→本机绑定关系的可恢复规划和迁移 dry-run；由 B10 独占共享 Home 的数据生产者、深链、snapshot 失效与启动性能接线。
