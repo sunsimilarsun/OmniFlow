@@ -168,6 +168,7 @@ internal object WorkspaceFileLedger {
         head: Head?, errorCode: String? = null): Map<String, Any?> {
         target.validate()
         return mapOf(
+            "contractVersion" to WorkspaceRecoveryContractV1.CONTRACT_VERSION,
             "module" to target.module, "nativeId" to target.nativeId,
             "sourceRevision" to target.sourceRevision,
             "sourceHash" to target.sourceHash,
@@ -181,6 +182,9 @@ internal object WorkspaceFileLedger {
             "generation" to head?.entry?.generation,
             "sourceRevisionChecked" to false,
             "authorityActivated" to false,
+            "readBackVerified" to false,
+            "independentlyReopened" to false,
+            "writerFrozen" to false,
             "providerCasGuaranteed" to false
         )
     }
