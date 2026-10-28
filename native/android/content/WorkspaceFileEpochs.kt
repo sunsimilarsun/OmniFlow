@@ -93,7 +93,7 @@ internal object WorkspaceFileEpochs {
             "\"previousSourceRevision\":${anchor.previousSourceRevision}," +
             "\"previousVersionCount\":${anchor.previousVersionCount}}"
     }
-    fun anchorSha256(anchor: Anchor) = ContentContract.sha256(encode(anchor))
+    fun anchorSha256(anchor: Anchor) = CoreTextPolicy.sha256(encode(anchor))
     fun anchorName(anchor: Anchor): String =
         "anchor-${anchorSha256(anchor).take(20)}.json"
 
@@ -155,7 +155,7 @@ internal object WorkspaceFileEpochs {
             "${it.epoch}:${it.committedVersions}:${it.headSha256 ?: "-"}:" +
                 "${it.archived}:${it.stagedFiles}:${it.orphanFiles}"
         }
-        val digest = ContentContract.sha256("omniflow-archive-page.v1|" + snapshot)
+        val digest = CoreTextPolicy.sha256("omniflow-archive-page.v1|" + snapshot)
         val start = if (cursor == null) 0 else {
             val parts = Regex("([0-9]+):([0-9a-f]{64})").matchEntire(cursor)
                 ?: throw IllegalArgumentException("INVALID_ARCHIVE_CURSOR")
