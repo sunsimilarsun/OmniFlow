@@ -43,6 +43,24 @@ void main(){
    final invalid = edited.toWire()..['scopes'] = {...scopes,'todos':'sometimes'};
    expect(()=>SearchUiPreferences.fromWire(invalid),throwsFormatException);
  });
+ test('source label display preference survives roundtrip and legacy upgrade', () {
+    const hidden = SearchUiPreferences(showSourceLabels: false);
+    expect(SearchUiPreferences.fromWire(hidden.toWire()).showSourceLabels, isFalse);
+    final legacy = hidden.toWire()..remove('showSourceLabels');
+    expect(SearchUiPreferences.fromWire(legacy).showSourceLabels, isTrue);
+    final invalid = hidden.toWire()..['showSourceLabels'] = 'false';
+    expect(() => SearchUiPreferences.fromWire(invalid), throwsFormatException);
+  });
+ test('failed source label preference write never claims display change', () async {
+    final transport = _Memory()..fail = true;
+    final appearance = SearchAppearance(transport: transport);
+    await expectLater(
+      appearance.update((p) => p.copyWith(showSourceLabels: false)),
+      throwsStateError,
+    );
+    expect(appearance.value.showSourceLabels, isTrue);
+    appearance.dispose();
+  });
  test('three theme modes map explicitly',(){
    expect(OmniThemePreference.values.map((x)=>x.mode),[ThemeMode.light,ThemeMode.system,ThemeMode.dark]);
  });
