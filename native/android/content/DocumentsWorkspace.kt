@@ -670,20 +670,25 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             val observed = externalDamagedSnapshot(scope, id, snapshotName)
             val evidence = externalEvidenceInventory(scope, id,
                 observed.expected, observed.actual)
-            val mapping = projection(id)
-            val source = mapping?.takeIf {
-                it.optString("tree") == scope.tree.toString() &&
-                it.optString("workspaceId") == scope.root.id &&
-                it.optString("name") == OpenFileRevisionPolicy.noteFilename(id, "markdown") &&
-                it.optString("format") == "markdown"
-            }?.let { record ->
-                children(scope.tree, scope.notes.id).singleOrNull {
-                    it.id == record.optString("documentId") &&
-                        it.name == record.optString("name") }
-            }
-            val canReconstruct = source != null && source.id != observed.file.id &&
-                sha(read(scope.tree, source.id)) == observed.expected &&
-                evidence.damagedVerified
+            // Mapping failures may prevent reconstruction but must not hide a
+            // readable damaged snapshot from the quarantine-only workflow.
+            val canReconstruct = try {
+                val mapping = projection(id)
+                val source = mapping?.takeIf {
+                    it.optString("tree") == scope.tree.toString() &&
+                    it.optString("workspaceId") == scope.root.id &&
+                    it.optString("name") == OpenFileRevisionPolicy.noteFilename(id, "markdown") &&
+                    it.optString("format") == "markdown"
+                }?.let { record ->
+                    children(scope.tree, scope.notes.id).singleOrNull {
+                        it.id == record.optString("documentId") &&
+                            it.name == record.optString("name") }
+                }
+                source != null && source.id != observed.file.id &&
+                    sha(read(scope.tree, source.id)) == observed.expected &&
+                    evidence.damagedVerified
+            } catch (_: DocumentsFailure) { false }
+
             mapOf<String, Any?>(
                 "protocolFormat" to ExternalSnapshotHistoryPolicy.EVIDENCE_FORMAT,
                 "state" to if (evidence.damagedVerified) "isolated_evidence"
