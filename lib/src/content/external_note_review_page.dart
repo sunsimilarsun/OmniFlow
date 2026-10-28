@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../storage/backup_digest.dart';
@@ -21,12 +22,33 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
 
   @override
   void initState() { super.initState(); _run(_observe); }
+
+  String _explain(Object error) {
+    if (error is PlatformException) {
+      return switch (error.code) {
+        'PERMISSION_REVOKED' => '文件夹权限已经失效，请重新授权后核验。',
+        'EXTERNAL_SOURCE_DRIFT' => '原始外部文件再次变化；旧快照已保留，请重新检查并保全新版本。',
+        'EXTERNAL_SNAPSHOT_CHANGED' => '保全的文件校验失败，禁止导入。',
+        'EXTERNAL_REVIEW_STALE' => '数据库中的原笔记发生变化，请重新审阅后确认。',
+        'EXTERNAL_FILE_MOVED' => '原始文件移动、改名或同名冲突，禁止错误导入。',
+        'EXTERNAL_SNAPSHOT_MISSING_OR_AMBIGUOUS' => '快照缺失或存在重名冲突，请核对保存目录。',
+        'EXTERNAL_COPY_NOT_ALLOWED' => '快照为空、格式不受支持或与数据库相同，不能导入。',
+        'SNAPSHOT_PENDING_CONFLICT' => '已有未完成的保全操作，请先检查原始文件和快照。',
+        'SOURCE_CHANGED_DURING_SNAPSHOT' => '复制期间外部文件再次变化；已保留可恢复的证据。',
+        'NOT_EXPORTED' => '此笔记尚未导出为 Markdown 文件。',
+        'EXTERNAL_MARKDOWN_ONLY' => '本入口目前仅处理已导出的 Markdown 文件。',
+        _ => '文件操作未完成（${error.code}）。',
+      };
+    }
+    return '操作未完成（${error.runtimeType}）。';
+  }
+
   Future<void> _run(Future<void> Function() task) async {
     if (mounted) setState(() { _busy = true; _error = null; });
     try { await task(); }
     catch (error) {
-      if (mounted) setState(() => _error =
-        '操作未确认：${error.runtimeType}。原文件、数据库和证据副本均未主动删除。');
+      if (mounted) setState(() => _error = _explain(error) +
+        '原文件、数据库和证据副本均未主动删除。');
     } finally { if (mounted) setState(() => _busy = false); }
   }
   Future<bool> _confirm(String title, String body) async {
