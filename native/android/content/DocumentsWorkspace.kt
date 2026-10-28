@@ -2225,6 +2225,21 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "malformedPreviewCount" to malformedCount,
             "truncated" to (candidateCount > WorkspaceFileRecoveryPolicy.MAX_PREVIEW_ITEMS),
             "pendingKinds" to pendingKinds,
+            "pendingProofs" to pendingKinds.map { kind ->
+                val key = when (kind) {
+                    "stage" -> workspacePendingKey(target)
+                    "commit" -> workspacePublishKey(target)
+                    "archive" -> "workspace_archive_pending:${target.module}:${target.idHash}"
+                    "evidence" -> workspaceRecoveryKey(target)
+                    else -> workspaceRestoreKey(target)
+                }
+                mapOf("kind" to kind,
+                    "pendingSha256" to prefs.getString(key, null)?.let {
+                        ContentContract.sha256(it)
+                    },
+                    "canDismissWithoutFileChanges" to
+                        (kind == "stage" || kind == "evidence"))
+            },
             "archiveResumeExpectedHeadSha256" to if (
                 "archive" in pendingKinds &&
                 current?.entry?.generation == WorkspaceFileLedger.MAX_VERSIONS.toLong()
@@ -2233,6 +2248,43 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "needsUserConfirmation" to true,
             "automaticAdoption" to false,
             "deletedFileCount" to 0
+        )
+    }
+
+    /**
+     * Supervised release of an obsolete *private hint*, not any user file.
+     * Allows a new revision to be staged while old orphan/corrupt artifacts
+     * remain discoverable. Committed head, archive and restore intents cannot
+     * be dismissed through this API because they may represent a partial
+     * business-visible publication.
+     */
+    @Synchronized override fun workspaceDismissPending(
+        target: WorkspaceFileLedger.Target, kind: String,
+        expectedPendingSha256: String, confirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        try { target.validate()
+            WorkspaceFileRecoveryPolicy.dismissiblePendingKind(kind)
+        } catch (_: IllegalArgumentException) {
+            throw DocumentsFailure("PENDING_KIND_BLOCKED")
+        }
+        if (!Regex("[0-9a-f]{64}").matches(expectedPendingSha256))
+            throw DocumentsFailure("INVALID_HASH")
+        workspaceRoot(true) // no revoke bypass; this action only touches local prefs
+        val key = if (kind == "stage") workspacePendingKey(target)
+            else workspaceRecoveryKey(target)
+        val stored = prefs.getString(key, null)
+            ?: throw DocumentsFailure("PENDING_NOT_FOUND")
+        if (ContentContract.sha256(stored) != expectedPendingSha256)
+            throw DocumentsFailure("PENDING_CHANGED")
+        if (!prefs.edit().putBoolean(workspaceSeenKey(target), true)
+                .remove(key).commit()) throw DocumentsFailure("STATE_NOT_SAVED")
+        return@synchronized mapOf<String, Any?>(
+            "state" to "pending_hint_dismissed",
+            "authorityState" to "partial", "authorityActivated" to false,
+            "kind" to kind, "droppedUserFiles" to 0,
+            "originalArtifactsRetained" to true,
+            "stillRequiresManualReview" to true
         )
     }
 
