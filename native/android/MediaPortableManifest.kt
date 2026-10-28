@@ -88,15 +88,26 @@ internal object MediaPortableManifest {
         item: MediaPlaylistStore.Item,
         entryId: String,
         userApprovedPublicUrl: Boolean
-    ): Item = Item(
-        id = entryId,
-        sourceRef = NativeRef("media", item.id),
-        mediaKind = item.kind.ifBlank { "UNKNOWN" }.take(20),
-        title = safeDisplayTitle(item.displayTitle()),
-        durationMs = null,
-        source = if (userApprovedPublicUrl && allowPublicUrl(item.url) != null)
-            Source.PublicUrl(item.url) else Source.Unavailable
-    )
+    ): Item {
+        // Preserve existing URL-exact Media3 identity; never claim that two
+        // signed URL variants are the same media because their path matches.
+        require(item.id.matches(sha256) &&
+            item.id == MediaOfflineDownloads.stableId(item.url)) {
+            "Transient media source identity mismatch"
+        }
+        val kind = item.kind.takeIf {
+            it.matches(Regex("[A-Za-z0-9/+.-]{1,20}"))
+        } ?: "UNKNOWN"
+        return Item(
+            id = entryId,
+            sourceRef = NativeRef("media", item.id),
+            mediaKind = kind,
+            title = safeDisplayTitle(item.displayTitle()),
+            durationMs = null,
+            source = if (userApprovedPublicUrl && allowPublicUrl(item.url) != null)
+                Source.PublicUrl(item.url) else Source.Unavailable
+        )
+    }
 
     /** Reject (rather than strip) query strings: stripping signatures creates false links. */
     fun allowPublicUrl(raw: String): String? {
@@ -156,7 +167,9 @@ internal object MediaPortableManifest {
             sourceId.matches(ref.nativeId) &&
             (ref.kind == null || refKind.matches(ref.kind)) &&
             (ref.revision == null || revisionId.matches(ref.revision)) &&
-            (ref.contentHash == null || sha256.matches(ref.contentHash))) {
+            (ref.contentHash == null || sha256.matches(ref.contentHash)) &&
+            (ref.kind == null || if (note) ref.kind == "NOTE" else
+                ref.kind in setOf("MEDIA_REF", "AUDIO", "VIDEO", "HLS", "DASH"))) {
             "Invalid cross-module reference"
         }
     }
@@ -166,7 +179,7 @@ internal object MediaPortableManifest {
                 it.isNotEmpty() && it != "." && it != ".." &&
                     it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._-]*"))
             } && !file.path.contains("..") && !pathSecrets.containsMatchIn(file.path) &&
-            sha256.matches(file.sha256) && file.lengthBytes >= 0L) {
+            sha256.matches(file.sha256) && file.lengthBytes > 0L) {
             "Invalid portable file reference"
         }
         // A valid relative path is NOT a verified SAF grant, included file or cache export.
@@ -176,6 +189,18 @@ internal object MediaPortableManifest {
         require(library.playlists.size <= MAX_PLAYLISTS) { "Too many playlists" }
         require(library.playlists.sumOf { it.items.size } <= MAX_TOTAL_ITEMS) { "Too many media items" }
         require(library.playlists.map { it.id }.distinct().size == library.playlists.size)
+        val globallyUsedItems = HashSet<String>()
+        val globallyUsedPaths = HashMap<String, FileRef>()
+        fun registerFile(ref: FileRef) {
+            // A case-insensitive SAF provider may alias A.mp4 and a.mp4.
+            // The same physical path can be referenced repeatedly ONLY with
+            // an identical SHA-256 and length; no metadata "last wins".
+            val key = ref.path.lowercase(Locale.ROOT)
+            val previous = globallyUsedPaths.putIfAbsent(key, ref)
+            require(previous == null || previous == ref) {
+                "Conflicting portable file references"
+            }
+        }
         library.playlists.forEach { playlist ->
             requireId(playlist.id)
             require(safeText(playlist.title, 160))
@@ -187,6 +212,7 @@ internal object MediaPortableManifest {
             require(playlist.items.map { it.id }.distinct().size == playlist.items.size)
             playlist.items.forEach { item ->
                 requireId(item.id)
+                require(globallyUsedItems.add(item.id)) { "Duplicate global media item ID" }
                 requireRef(item.sourceRef)
                 require(item.mediaKind.matches(Regex("[A-Za-z0-9/+.-]{1,32}")))
                 require(safeText(item.title, 160))
@@ -196,7 +222,10 @@ internal object MediaPortableManifest {
                     is Source.PublicUrl -> require(allowPublicUrl(source.url) == source.url) {
                         "Unsafe URL: use unavailable source instead"
                     }
-                    is Source.WorkspaceFile -> requireFile(source.file, "Files")
+                    is Source.WorkspaceFile -> {
+                        requireFile(source.file, "Files")
+                        registerFile(source.file)
+                    }
                 }
                 require(item.chapters.size <= 128 && item.subtitles.size <= 16 && item.anchors.size <= 256)
                 require(item.chapters.map { it.id }.distinct().size == item.chapters.size)
@@ -214,6 +243,9 @@ internal object MediaPortableManifest {
                     require(language.matches(subtitle.language) &&
                         subtitle.format in setOf("srt", "vtt"))
                     requireFile(subtitle.file, "Subtitles")
+                    require(subtitle.file.path.lowercase(Locale.ROOT)
+                        .endsWith("." + subtitle.format)) { "Subtitle format mismatch" }
+                    registerFile(subtitle.file)
                 }
                 item.anchors.forEach { anchor ->
                     requireId(anchor.id)
