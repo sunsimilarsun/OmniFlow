@@ -3627,6 +3627,121 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     }
 
 
+
+    /**
+     * A stable, explicitly user-opened Markdown *working file* for external
+     * editors. Immutable primary .md revisions are never handed out writable:
+     * changing one would invalidate the verified history. The working file is
+     * imported only after user confirmation and hash/revision checks.
+     */
+    private fun externalNoteName(id: String) = "note-" + id + "-external.md"
+
+    private fun externalNoteObservation(
+        scope: Scope, id: String, directory: List<Node>
+    ): Map<String, Any?> {
+        val (head, note) = primarySnapshot(scope, id, directory)
+        val external = directory.singleOrNull { it.name == externalNoteName(id) }
+            ?: throw DocumentsFailure("PRIMARY_EXTERNAL_MISSING")
+        val raw = read(scope.tree, external.id, maxPortableBytes)
+        val text = freshArchiveUtf8(raw)
+        val cut = text.indexOf("\n---\n\n", 4)
+        if (!text.startsWith("---\n") || cut < 4)
+            throw DocumentsFailure("PRIMARY_EXTERNAL_METADATA_CONFLICT")
+        val boundary = cut + "\n---\n\n".length
+        val prefix = text.substring(0, boundary)
+        val markers = directory.filter {
+            OpenNotePrimaryChain.noteIdFromMarker(it.name) == id
+        }
+        if (markers.isEmpty()) throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
+        var headerMatched = false
+        for (marker in markers) {
+            val record = try {
+                OpenNotePrimaryChain.decode(OpenNotePrimaryChain.File(
+                    marker.name, freshArchiveUtf8(read(scope.tree, marker.id, 4096)))).record
+            } catch (_: Exception) { throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT") }
+            val version = directory.singleOrNull { it.name == record.markdownName }
+                ?: throw DocumentsFailure("PRIMARY_FILE_MISSING")
+            val data = read(scope.tree, version.id, maxPortableBytes)
+            if (sha(data) != record.markdownSha256)
+                throw DocumentsFailure("PRIMARY_FILE_CONFLICT")
+            val canonical = freshArchiveUtf8(data)
+            val divider = canonical.indexOf("\n---\n\n", 4)
+            if (divider < 4) throw DocumentsFailure("INVALID_PORTABLE_NOTE")
+            if (canonical.substring(0, divider + "\n---\n\n".length) == prefix)
+                headerMatched = true
+        }
+        if (!headerMatched) throw DocumentsFailure("PRIMARY_EXTERNAL_METADATA_CONFLICT")
+        val externalBody = text.substring(boundary)
+        try { ContentContract.requireUnicode(externalBody) }
+        catch (_: ContentRejected) { throw DocumentsFailure("PRIMARY_EXTERNAL_BODY_INVALID") }
+        return mapOf<String, Any?>(
+            "state" to if (externalBody == note.body) "external_in_sync"
+                else "external_body_changed",
+            "itemId" to id, "revision" to head.record.noteRevision,
+            "commitSha256" to head.sha256, "externalSha256" to sha(raw),
+            "externalBody" to externalBody, "currentBody" to note.body,
+            "editableCopy" to true, "requiresUserReview" to (externalBody != note.body))
+    }
+
+    @Synchronized fun openExternalPrimaryNote(itemId: String): Map<String, Any?> =
+        synchronized(primaryNoteLock) {
+            val id = ContentContract.uuid(itemId)
+            val scope = access(true)
+            val fresh = freshNoteFolder(scope, false)
+                ?: throw DocumentsFailure("PRIMARY_NOTE_MISSING")
+            var directory = children(scope.tree, fresh.id)
+            val (head, _) = primarySnapshot(scope, id, directory)
+            val filename = externalNoteName(id)
+            if (directory.none { it.name == filename }) {
+                val source = directory.single { it.name == head.record.markdownName }
+                val raw = read(scope.tree, source.id, maxPortableBytes)
+                groupWriteNew(scope.tree, fresh, filename, raw, "text/markdown")
+                directory = children(scope.tree, fresh.id)
+            }
+            // Do not overwrite or silently reconcile an already-edited copy.
+            val observation = externalNoteObservation(scope, id, directory)
+            val file = directory.single { it.name == filename }
+            observation + mapOf(
+                "contentUri" to documentUri(scope.tree, file.id).toString(),
+                "fileName" to filename)
+        }
+
+    @Synchronized fun inspectExternalPrimaryNote(itemId: String): Map<String, Any?> =
+        synchronized(primaryNoteLock) {
+            val id = ContentContract.uuid(itemId)
+            val scope = access(false)
+            val fresh = freshNoteFolder(scope, false)
+                ?: throw DocumentsFailure("PRIMARY_NOTE_MISSING")
+            externalNoteObservation(scope, id, children(scope.tree, fresh.id))
+        }
+
+    @Synchronized fun importExternalPrimaryNote(
+        itemId: String, expectedRevision: Long, expectedCommitSha256: String,
+        expectedExternalSha256: String, updatedAt: Long, confirmed: Boolean
+    ): Map<String, Any?> = synchronized(primaryNoteLock) {
+        if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        val id = ContentContract.uuid(itemId)
+        val scope = access(true)
+        val fresh = freshNoteFolder(scope, false)
+            ?: throw DocumentsFailure("PRIMARY_NOTE_MISSING")
+        val observation = externalNoteObservation(scope, id,
+            children(scope.tree, fresh.id))
+        if (observation["externalSha256"] != expectedExternalSha256)
+            throw DocumentsFailure("PRIMARY_EXTERNAL_CHANGED")
+        val (head, note) = primarySnapshot(scope, id, children(scope.tree, fresh.id))
+        val body = observation["externalBody"] as String
+        val tags = (note.metadata["tags"] as List<*>).map { it as String }
+        val response = updatePrimaryNote(id, expectedRevision,
+            expectedCommitSha256, updatedAt, note.title, body, tags, null)
+        val existing = child(scope.tree, fresh.id, externalNoteName(id))
+            ?: throw DocumentsFailure("PRIMARY_EXTERNAL_MISSING")
+        if (sha(read(scope.tree, existing.id, maxPortableBytes)) != expectedExternalSha256)
+            throw DocumentsFailure("PRIMARY_EXTERNAL_CHANGED_DURING_IMPORT")
+        // The stable external working file is intentionally never truncated.
+        response + mapOf("externalImported" to true,
+            "externalWorkingCopyRetained" to true)
+    }
+
     // NEW Notes/Fresh backups. No old Room/B05 candidate, S01 migration, or
     // group-candidate staging is involved. All writes use this workspace's
     // existing create-only, read-back-verified SAF writer.
@@ -3702,7 +3817,11 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (directory.size > FreshNotesBackupArchive.MAX_ENTRIES)
             throw DocumentsFailure("FRESH_BACKUP_TOO_MANY_FILES")
         val entries = linkedMapOf<String, ByteArray>()
+        val externalCopies = directory.filter {
+            Regex("note-[0-9a-f-]{36}-external\\.md").matches(it.name)
+        }
         for (file in directory) {
+            if (file in externalCopies) continue
             if (file.mime == DocumentsContract.Document.MIME_TYPE_DIR ||
                 entries.containsKey(file.name)) {
                 throw DocumentsFailure("FRESH_BACKUP_UNEXPECTED_FILE")
@@ -3711,7 +3830,13 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 else FreshNotesBackupArchive.MAX_MEMBER_BYTES
             entries[file.name] = read(scope.tree, file.id, cap)
         }
-        validateFreshArchiveMembers(entries)
+        val heads = validateFreshArchiveMembers(entries)
+        for (external in externalCopies) {
+            val id = external.name.removePrefix("note-").removeSuffix("-external.md")
+            if (id !in heads || externalNoteObservation(scope, id, directory)["state"]
+                    != "external_in_sync")
+                throw DocumentsFailure("FRESH_BACKUP_EXTERNAL_PENDING")
+        }
         entries
     }
 
