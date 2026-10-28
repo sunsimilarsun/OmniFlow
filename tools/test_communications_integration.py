@@ -47,11 +47,13 @@ class CommunicationsIntegrationTests(unittest.TestCase):
         self.assertNotIn("getWorkspaceDestination", main)
         self.assertNotIn("initialRoute: initialMail ? '/mail'", flutter)
         self.assertIn("initialInfoHub", flutter)
-        self.assertIn("home: switch (destination)", flutter)
-        self.assertIn("'/settings': (_) => const RouterSettingsPage()", flutter)
+        self.assertIn("home: FullWorkspacePages.destination(", flutter)
+        self.assertIn("'/settings': (_) => FullWorkspacePages.destination(", flutter)
         self.assertIn("navigator.pushNamedAndRemoveUntil<void>(destination.route", flutter)
         self.assertIn("WorkspaceDestination.settings", flutter)
-        self.assertIn("'/info': (_) => const InfoCardsPage()", flutter)
+        self.assertIn("'/info': (_) => FullWorkspacePages.destination(", flutter)
+        self.assertIn("const InfoCardsPage()",
+                      source("lib/src/workspace/full_workspace_pages.dart"))
         self.assertIn("RSS 订阅与信息卡片", settings)
         for forbidden in ("FlutterEngine", "WebView(", "MediaOfflineDownloads",
                           "fetchInfoCard(", "HttpClient("):
