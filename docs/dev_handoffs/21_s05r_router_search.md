@@ -173,3 +173,12 @@ B10 还须负责 RouterOpenConfig.kt 及其两份 native test 文件同步到 ge
 - 让 B10/旧源 owner 设计 Router 两个持久源的一致快照写屏障、可重放的持久单调 sourceRevision Long，给 RouterStagePlan 注入真实 SHA-256 服务。源码中的 userConfirmed/durableRevisionAudited 布尔输入是接口要求，不是运行时认证证据。
 - B10 在已有 Flutter host 确认 S00 channel 已注册后，才从真实用户显式操作调用 RouterS00StageAdapter.stageExplicit。成功 stage 或 observedBytes 后仍保留 legacy 写权威，S00 的 observed-head commit 要额外用户明确审阅。
 - 下一轮 S05R 可独立完善 S00 历史 head 的增量/idempotent preflight，拒绝旧 revision 重试与同代不同内容；不越界修改 S00 Provider 或 B10 构建脚本。
+
+
+### 最终远端依赖复核：S00 在本轮工作期间继续推进
+
+最后核对 S00 PR #92 的 HEAD 已由本节开头的 2a52194cf56548bbc4468d7af1f9c42b0e0674c4 更新到 60140a645240b7793f7ac70a54f8602ff649fa69。新增 docs/storage/S00_WORKSPACE_PORT_V1.md 明确标注 V1 SOURCE-FROZEN、RUNTIME UNVERIFIED。后续 S00 新增了历史版本读取与 pending 撤销等方法，但本轮 S05R 使用的 6 个 target 键、协议版本/格式、workspaceStageImmutable / workspaceReadVerified 名称、字节上限和 false authority flags **没有更改**。本轮再次读取新版 S00 对照确认兼容；其新增操作不会被 S05R 适配器自动执行。
+
+最新 S00 文档要求 sourceHash 是 domain-authoritative source snapshot 的完整 SHA-256。S05R 目前仅能获得旧 Router 规则与 native 偏好的合并候选 JSON。候选 hash 匹配并不构成两个 legacy 源同一事务的证明；**B10 未提供可信序列/写屏障时必须拒绝打开真实 staging UI**。即使 S00 标记 V1 SOURCE-FROZEN，也绝不意味着 G3/G5 已通过。
+
+额外的 GitHub 远端字段/边界静态对照脚本核查了 24 项合同与测试源码约束，24/24 静态检查匹配；不存在 Flutter/Dart/JUnit/SAF 执行日志。
