@@ -197,7 +197,7 @@ internal object NativeLocalSearch {
                     ?.search(context, term, cancellation, ::reading, queryReading)
                     ?: TodoSearchResult(emptyList(), "module_not_installed")
             } catch (error: ModulePortFailure) {
-                TodoSearchResult(emptyList(), error.code.lowercase())
+                TodoSearchResult(emptyList(), error.code.lowercase(java.util.Locale.ROOT))
             }
         for (hit in todo.hits) {
             cancellation?.throwIfCanceled()
