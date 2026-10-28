@@ -12,7 +12,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
 /** Created only for the explicitly launched Flutter workspace, never Router/Home first draw. */
-internal class TodoBridge(private val activity: MainActivity, messenger: BinaryMessenger) {
+internal class TodoBridge(
+    private val activity: MainActivity,
+    messenger: BinaryMessenger,
+    private val autoRegister: Boolean = true
+) : WorkspaceFeatureBridge {
     private val app = activity.applicationContext
     private val channel = MethodChannel(messenger, "dev.omniflow/todos.v1")
     private val main = Handler(Looper.getMainLooper())
@@ -21,7 +25,11 @@ internal class TodoBridge(private val activity: MainActivity, messenger: BinaryM
     }
     @Volatile private var closed = false
 
-    init { channel.setMethodCallHandler(::handle) }
+    init { if (autoRegister) channel.setMethodCallHandler(::handle) }
+
+    override fun dispatch(call: MethodCall, result: MethodChannel.Result) = handle(call, result)
+
+    override fun onPermissionResult(requestCode: Int) = onNotificationPermissionResult(requestCode)
     // Scheduling is secondary to the committed task mutation. A scheduler error
     // must never turn a successful SQLite write into a false save failure.
     private fun rearm(id: String) { runCatching { TodoReminders.reconcile(app, id) } }
@@ -148,9 +156,9 @@ internal class TodoBridge(private val activity: MainActivity, messenger: BinaryM
         catch (_: RejectedExecutionException) { /* detached */ }
     }
 
-    fun close() {
+    override fun close() {
         closed = true
-        channel.setMethodCallHandler(null)
+        if (autoRegister) channel.setMethodCallHandler(null)
         // In-flight SQLite commits survive detachment. Reopen and read to recover.
         worker.shutdown()
     }
