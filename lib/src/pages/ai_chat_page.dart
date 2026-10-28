@@ -16,6 +16,7 @@ class AiChatPage extends StatefulWidget {
     this.controller,
     this.credentialStore,
     this.selectedContexts = const [],
+    this.initialComposerText,
   });
 
   /// Reuse the B06 credential vault through this injection point at integration.
@@ -27,6 +28,8 @@ class AiChatPage extends StatefulWidget {
   /// Only references already explicitly selected by the user are attached.
   /// No web/RSS/database content is fetched by this page.
   final List<AiChatContext> selectedContexts;
+  /// Only pre-fills the editor; never sends without a fresh user tap.
+  final String? initialComposerText;
 
   @override
   State<AiChatPage> createState() => _AiChatPageState();
@@ -42,6 +45,7 @@ class _AiChatPageState extends State<AiChatPage> {
   @override
   void initState() {
     super.initState();
+    _composer.text = widget.initialComposerText ?? '';
     _ownsController = widget.controller == null;
     _controller = widget.controller ??
         AiChatController(credentialStore: widget.credentialStore);
