@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "profile": "full",
+  "installedModules": [
+    "browser",
+    "media",
+    "rss",
+    "notes",
+    "todo",
+    "ai",
+    "home",
+    "actions"
+  ]
+}
