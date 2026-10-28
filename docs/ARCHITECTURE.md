@@ -1,5 +1,7 @@
 # OmniFlow 当前架构与目标设计 · B10
 
+> **R1 候选架构边界**：工作区只保留 `getWorkspaceLaunch`/`ackWorkspaceLaunch` 与无载荷 `workspaceLaunchUpdated`；不再兼容旧回调、独立邮箱与旧 B05 详情路由。Todo 的精确目标只走同一信箱。**旧 `ContentBridge` 仍承载 `DocumentsWorkspaceBridge`，未解除嵌套前不能直接删除。** 见 [R1 交接](MODULE_REFACTOR_R1_LEGACY_REMOVAL_20261028.md)。
+
 
 > **模块架构 R0 候选**：单 APK 先建立 [模块目录、Browser完整入口守卫和按需状态存储](MODULE_REFACTOR_R0_20261028.md)。Core Router/文件与设置始终可用，其他模块只有完成生命周期审计才开放开关；单独下载安装尚未实现。此候选独立 Draft，不取代下面的 B10 事实审计。
 
