@@ -10,7 +10,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
 /** Only constructed for an explicit Flutter workspace. No Router startup IO. */
-internal class RouterAiDraftBridge(context: Context, messenger: BinaryMessenger) {
+internal class RouterAiDraftBridge(
+    context: Context,
+    messenger: BinaryMessenger,
+    private val autoRegister: Boolean = true
+) : WorkspaceFeatureBridge {
     private val app = context.applicationContext
     private val channel = MethodChannel(messenger, "dev.omniflow/router_ai_drafts.v1")
     private val main = Handler(Looper.getMainLooper())
@@ -18,7 +22,9 @@ internal class RouterAiDraftBridge(context: Context, messenger: BinaryMessenger)
         Thread(job, "omniflow-router-ai-drafts").apply { isDaemon = true }
     }
     @Volatile private var closed = false
-    init { channel.setMethodCallHandler(::handle) }
+    init { if (autoRegister) channel.setMethodCallHandler(::handle) }
+
+    override fun dispatch(call: MethodCall, result: MethodChannel.Result) = handle(call, result)
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         if (closed) { result.error("BRIDGE_DETACHED", "AI 草稿工作区已关闭", null); return }
@@ -52,5 +58,9 @@ internal class RouterAiDraftBridge(context: Context, messenger: BinaryMessenger)
         } } catch (_: RejectedExecutionException) { result.error("BRIDGE_DETACHED", "AI 草稿工作区已关闭", null) }
     }
 
-    fun close() { closed = true; channel.setMethodCallHandler(null); worker.shutdown() }
+    override fun close() {
+        closed = true
+        if (autoRegister) channel.setMethodCallHandler(null)
+        worker.shutdown()
+    }
 }
