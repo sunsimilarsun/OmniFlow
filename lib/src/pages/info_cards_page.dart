@@ -6,9 +6,7 @@ import '../info_sources/info_unified_cards_page.dart';
 import '../services/android_router.dart';
 import '../services/feed_reader_repository.dart';
 import '../services/info_cards_repository.dart';
-import '../content/content_client.dart';
-import '../content/content_editor_page.dart';
-import '../content/content_library_page.dart';
+import '../content/primary_markdown_notes_page.dart';
 import '../content/content_capture_identity.dart';
 
 /// Optional workspace. Nothing here is initialized by the native Router.
@@ -854,42 +852,23 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
       _message('这条 RSS 记录没有可保存的来源链接');
       return;
     }
-    // The existing feed snapshot has only title/URL/published, not an
-    // article body or reliable GUID. Never claim a full-content capture.
-    // The feed endpoint is part of the source identity to avoid collisions.
-    late final String sourceKey;
+    // Validate the same bounded RSS source identity as before. We no longer
+    // create B05 RSS rows or revive legacy source relations, though we preserve
+    // the visible source URL in a new file note after user editor confirmation.
     try {
-      sourceKey = rssSourceKey(card.endpoint, url);
+      rssSourceKey(card.endpoint, url);
     } on FormatException {
       _message('订阅源身份或文章链接无效，无法保存');
       return;
     }
-    final client = ContentClient();
-    try {
-      final result = await Navigator.of(context).push<ContentMutation>(
-        MaterialPageRoute(builder: (_) => ContentEditorPage(
-          client: client,
-          captureKind: 'rss',
-          suggestedTitle: item.title,
-          suggestedUrl: url,
-          sourceLabel: card.title,
-          source: {'owner': 'rss', 'sourceKey': sourceKey},
-        )),
-      );
-      if (!mounted || result == null) return;
-      if (result.sourceDuplicate) {
-        _message('文章已存在；不会覆盖原有正文或修改 RSS 已读状态');
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute(builder: (_) => ContentDetailPage(
-            client: client, itemId: result.itemId,
-          )),
-        );
-      } else {
-        _message('RSS 链接已写入内容库');
-      }
-    } finally {
-      client.dispose();
-    }
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => PrimaryMarkdownNotesPage(
+        draftTitle: item.title,
+        draftBody: '订阅源：' + card.title +
+            '\n文章链接：' + url +
+            '\n\n此文件仅保留 RSS 提供的标题与链接，尚未提取网页正文。',
+      ),
+    ));
   }
 
   Widget _hotlistBody(InfoCardConfig card, InfoCardSnapshot? snapshot) {
