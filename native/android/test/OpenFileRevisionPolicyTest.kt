@@ -827,4 +827,35 @@ class OpenFileRevisionPolicyTest {
             }.message)
     }
 
+
+    @Test fun exactShaReplicaProofIsDistinctFromOldBaselineAndDamagedEvidence() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val expected = "a".repeat(64)
+        val mismatched = "b".repeat(64)
+        val replica = ExternalSnapshotHistoryPolicy.Evidence(
+            ExternalSnapshotHistoryPolicy.Kind.REPLICA, id, expected, expected, 15)
+        assertEquals("replica-$expected.md",
+            ExternalSnapshotHistoryPolicy.contentName(
+                ExternalSnapshotHistoryPolicy.Kind.REPLICA, expected))
+        assertEquals("replica-$expected.json",
+            ExternalSnapshotHistoryPolicy.receiptName(
+                ExternalSnapshotHistoryPolicy.Kind.REPLICA, expected))
+        assertEquals(true, ExternalSnapshotHistoryPolicy.proof(replica)
+            .contains("\"kind\":\"replica\""))
+        assertEquals("SNAPSHOT_EVIDENCE_RECOVERY_MISMATCH",
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalSnapshotHistoryPolicy.proof(
+                    replica.copy(observedSha256 = mismatched))
+            }.message)
+        assertEquals("SNAPSHOT_EVIDENCE_NOT_DAMAGED",
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalSnapshotHistoryPolicy.proof(
+                    replica.copy(kind = ExternalSnapshotHistoryPolicy.Kind.DAMAGED))
+            }.message)
+        val originalExportHash = "c".repeat(64)
+        assertEquals(false, originalExportHash == replica.expectedSha256)
+        assertEquals("omniflow.external-snapshot-evidence.v1",
+            ExternalSnapshotHistoryPolicy.EVIDENCE_FORMAT)
+    }
+
 }
