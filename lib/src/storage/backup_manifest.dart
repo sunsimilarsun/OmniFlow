@@ -254,7 +254,7 @@ class ModuleBackupManifest {
       // Incompleteness may arise from missing attachments/snapshot trust.
       // A reason must still be recorded at the archive level.
     }
-    if (files.any((f) => f.path.endsWith('.user.js')) &&
+    if (files.any((f) => f.path.toLowerCase().endsWith('.user.js')) &&
         !flags.contains('scripts_disabled_on_restore')) {
       throw const FormatException('S03_SCRIPT_RESTORE_POLICY');
     }
