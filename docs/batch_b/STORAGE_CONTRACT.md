@@ -1,5 +1,10 @@
 # Batch B · Storage / Identity / Migration Contract
 
+> **2026-10-28 适用范围覆盖说明（产品决议）**：用户决定舍弃**全部旧版笔记和其他旧业务记录**，新版从空数据工作区开始。关于旧 Room/SQLite 身份、关系、快照、旧写入冻结、单实体/全量 cutover、旧资料备份恢复的要求不再是当前交付条件；以[全新数据决议](FRESH_DATA_DECISION_20261028.md)和[新版验收矩阵](MIGRATION_ACCEPTANCE.md)为准。
+>
+> 本文保留的 S00 唯一 SAF writer、持久授权、hash 回读、业务格式、隐私白名单、外部编辑保护、文件容量、故障恢复、索引重建和按需初始化仍适用于**新创建的数据**。旧架构说明保留供源码考证，不能据此重新启动旧数据迁移工程。旧数据不进入新版业务入口，但不执行未经确认的物理删库/删除用户文档。
+
+
 > **2026-10-28适用说明**：当前代码基线是B10 `7018c90`；下方A节的main/PR状态为旧快照，当前实现以[架构](../ARCHITECTURE.md)和[功能盘点](../ROADMAP.md)为准。业务身份、保留原数据、唯一writer、无模拟成功等约束继续有效。S00 v1已有实际接口，但多artifact日常写入和旧库切换尚未冻结；新协议不得悄改v1。
 >
 > D1新增必答项：普通NOTE与b10_excerpt NOTE唯一owner；业务row revision、完整源指纹/图水位、文件generation分离；Markdown+补充metadata成组发布；普通外部编辑的原字节保留与归一化；Provider无通用CAS时拒绝静默覆盖；每个声明迁移范围的实际备份恢复必须前置。这里是设计/实现门禁，不能因为已写文档就认定通过。单条NOTE试点只能证明该条范围，不能称全模块完成。
@@ -80,6 +85,6 @@ S00 需要在发布 API 之前证明：
 
 ## G. 需要 S00 负责人回答的 P0 清单
 
-`P0-01` stable Markdown 可编辑文件和 commit 历史的权威边界；`P0-02` SAF Provider capability/unsupported 处理；`P0-03` 外部编辑 CAS/冲突双方保留；`P0-04` crash recovery / provider file orphan 策略；`P0-05` 多模块目录与权限切换；`P0-06` 唯一读写通道与回执/错误码；`P0-07` 历史文件增长/索引可重建；`P0-08` 旧数据保留和单记录/全量 cutover gate。
+`P0-01` stable Markdown 可编辑文件和 commit 历史的权威边界；`P0-02` SAF Provider capability/unsupported 处理；`P0-03` 外部编辑 CAS/冲突双方保留；`P0-04` crash recovery / provider file orphan 策略；`P0-05` 多模块目录与权限切换；`P0-06` 唯一读写通道与回执/错误码；`P0-07` 历史文件增长/索引可重建；`P0-08` 新工作区首次创建文件权威、业务仓库单写者及索引/缓存分离验收（**旧数据cutover取消**）。
 
 不能因为这个文档已提交就将 P0 标成通过；必须有实际接口及后续集中验收证据。
