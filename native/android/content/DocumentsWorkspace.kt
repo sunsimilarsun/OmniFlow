@@ -987,25 +987,125 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         private val workspaceLedgerLock = Any()
     }
 
-    /** Only SAF files are used to recover candidate commit-chain history. */
-    private fun candidateHead(scope: Scope, id: String, directory: List<Node>): OpenNoteCommitChain.Head? {
+    /** Note candidate chain reuses the SAME non-destructive segment policy. */
+    private fun noteArchiveBase(scope: Scope, id: String, create: Boolean): Node? {
+        var current = scope.root
+        for (part in listOf(".omniflow", "NoteCandidates", id.take(2), id)) {
+            val existing = child(scope.tree, current.id, part)
+            if (existing == null && !create) return null
+            current = if (existing == null) folder(scope.tree, current, part, true)
+                else {
+                    if (existing.name != part ||
+                        existing.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                        throw DocumentsFailure("NOTE_ARCHIVE_FOLDER_CONFLICT")
+                    existing
+                }
+        }
+        return current
+    }
+
+    private fun noteArchiveAnchor(
+        id: String, parent: OpenNoteCommitChain.Head,
+        index: Int
+    ): WorkspaceHistorySegments.Anchor {
+        if (parent.entry.generation !=
+            WorkspaceHistorySegments.previousGeneration(index))
+            throw DocumentsFailure("COMMIT_ARCHIVE_PARENT_CONFLICT")
+        return WorkspaceHistorySegments.Anchor(
+            "notes", id, "Notes/note-" + id + ".md", index,
+            parent.entry.generation, parent.sha256,
+            parent.entry.sourceRevision
+        )
+    }
+
+    private fun noteArchiveSegment(
+        scope: Scope, id: String, index: Int, create: Boolean,
+        parent: OpenNoteCommitChain.Head? = null
+    ): Node? {
+        if (index !in 1..WorkspaceHistorySegments.MAX_SEGMENTS)
+            throw DocumentsFailure("COMMIT_HISTORY_LIMIT")
+        val base = noteArchiveBase(scope, id, create) ?: return null
+        var current = base
+        for (part in listOf("History", WorkspaceHistorySegments.pageName(index),
+            WorkspaceHistorySegments.segmentName(index))) {
+            val existing = child(scope.tree, current.id, part)
+            if (existing == null && !create) return null
+            current = if (existing == null) folder(scope.tree, current, part, true)
+                else {
+                    if (existing.name != part ||
+                        existing.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                        throw DocumentsFailure("NOTE_ARCHIVE_FOLDER_CONFLICT")
+                    existing
+                }
+        }
+        if (create) {
+            val linked = parent ?: throw DocumentsFailure(
+                "COMMIT_ARCHIVE_PARENT_CONFLICT")
+            writeArchiveAnchor(scope.tree, current, noteArchiveAnchor(id, linked, index))
+        }
+        return current
+    }
+
+    /** SAF-only candidate history across original Notes and hashed archives. */
+    private fun candidateHead(
+        scope: Scope, id: String, directory: List<Node>
+    ): OpenNoteCommitChain.Head? {
         val markers = directory.filter { OpenNoteCommitChain.isPossibleName(it.name, id) }
-        if (markers.size > OpenNoteCommitChain.MAX_COMMITS) throw DocumentsFailure("COMMIT_HISTORY_LIMIT")
-        if (markers.any { !OpenNoteCommitChain.matchesName(it.name, id) }) {
+        if (markers.size > OpenNoteCommitChain.MAX_COMMITS)
+            throw DocumentsFailure("COMMIT_HISTORY_LIMIT")
+        if (markers.any { !OpenNoteCommitChain.matchesName(it.name, id) })
             throw DocumentsFailure("COMMIT_CHAIN_CONFLICT")
+        fun readMarkers(files: List<Node>): List<OpenNoteCommitChain.FileRecord> =
+            files.map { file ->
+                val bytes = read(scope.tree, file.id, 4096)
+                val text = try {
+                    Charsets.UTF_8.newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(bytes)).toString()
+                } catch (_: Exception) { throw DocumentsFailure("COMMIT_CHAIN_CONFLICT") }
+                OpenNoteCommitChain.FileRecord(file.name, text)
+            }
+        var prior = try { OpenNoteCommitChain.resolve(id, readMarkers(markers)) }
+            catch (_: IllegalArgumentException) {
+                throw DocumentsFailure("COMMIT_CHAIN_CONFLICT")
+            }
+        val base = noteArchiveBase(scope, id, false)
+        val paths = if (base == null) emptyList()
+            else workspaceHistoryFolders(scope.tree, base)
+        for ((index, folder) in paths) {
+            val entries = children(scope.tree, folder.id)
+            val anchors = entries.filter { it.name.startsWith("anchor-") }
+            val expected = if (prior == null) null
+                else noteArchiveAnchor(id, prior, index)
+            try {
+                require(expected != null && anchors.size == 1) {
+                    "COMMIT_ARCHIVE_ANCHOR_CONFLICT"
+                }
+                val file = anchors.single()
+                val body = read(scope.tree, file.id, 4096).toString(Charsets.UTF_8)
+                require(WorkspaceHistorySegments.decode(
+                    WorkspaceHistorySegments.AnchorFile(file.name, body)
+                ) == expected) { "COMMIT_ARCHIVE_ANCHOR_CONFLICT" }
+            } catch (_: IllegalArgumentException) {
+                throw DocumentsFailure("COMMIT_ARCHIVE_ANCHOR_CONFLICT")
+            }
+            val nextMarkers = entries.filter {
+                OpenNoteCommitChain.isPossibleName(it.name, id)
+            }
+            if (nextMarkers.size > OpenNoteCommitChain.MAX_COMMITS ||
+                nextMarkers.any { !OpenNoteCommitChain.matchesName(it.name, id) })
+                throw DocumentsFailure("COMMIT_CHAIN_CONFLICT")
+            if (nextMarkers.isEmpty() && index != paths.last().first)
+                throw DocumentsFailure("COMMIT_ARCHIVE_GAP")
+            prior = try {
+                OpenNoteCommitChain.resolveOverflow(id, index, prior,
+                    readMarkers(nextMarkers))
+            } catch (_: IllegalArgumentException) {
+                throw DocumentsFailure("COMMIT_ARCHIVE_CHAIN_CONFLICT")
+            }
         }
-        val records = markers.map { file ->
-            val bytes = read(scope.tree, file.id, 4096)
-            val text = try {
-                Charsets.UTF_8.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(bytes)).toString()
-            } catch (_: Exception) { throw DocumentsFailure("COMMIT_CHAIN_CONFLICT") }
-            OpenNoteCommitChain.FileRecord(file.name, text)
-        }
-        return try { OpenNoteCommitChain.resolve(id, records) }
-            catch (_: IllegalArgumentException) { throw DocumentsFailure("COMMIT_CHAIN_CONFLICT") }
+        return prior
     }
 
     /**
