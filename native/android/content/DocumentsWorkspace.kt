@@ -1744,6 +1744,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val (tree, root) = workspaceRoot(true)
         if (prefs.contains(archiveKey(target))) throw DocumentsFailure("ARCHIVE_PENDING_RECOVERY")
         val archive = activeStageFolder(tree, root, target, true)
+        if (archive.sealed != null &&
+            target.sourceRevision <= archive.sealed.lastHead.entry.sourceRevision)
+            throw DocumentsFailure("STALE_SOURCE_REVISION")
         val directory = archive.active ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
         val inventory = children(tree, directory.id)
         val existing = inventory.filter {
@@ -2107,7 +2110,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         try { target.validate() }
         catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
         val (tree, root) = workspaceRoot(false)
-        val dir = workspaceLedgerFolder(tree, root, target, false)
+        val base = workspaceLedgerFolder(tree, root, target, false)
+        val dir = if (base == null) null else
+            activeStageFolder(tree, root, target, false).active
         val all = if (dir == null) emptyList() else children(tree, dir.id)
         val stages = all.filter { WorkspaceFileLedger.isStageFile(it.name) }
             .map { it.name }
@@ -2160,7 +2165,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (!stageName.startsWith("data-") || stageName.length > 120)
             throw DocumentsFailure("INVALID_STAGE_NAME")
         val (tree, root) = workspaceRoot(false)
-        val dir = workspaceLedgerFolder(tree, root, target, false)
+        val dir = activeStageFolder(tree, root, target, false).active
             ?: throw DocumentsFailure("STAGE_MISSING")
         val file = children(tree, dir.id).singleOrNull { it.name == stageName }
             ?: throw DocumentsFailure("STAGE_MISSING")
@@ -2207,7 +2212,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 !Regex("[0-9a-f]{64}").matches(expectedStableSha256)))
             throw DocumentsFailure("INVALID_EXPECTED_HASH")
         val (tree, root) = workspaceRoot(true)
-        val dir = workspaceLedgerFolder(tree, root, target, false)
+        val dir = activeStageFolder(tree, root, target, false).active
             ?: throw DocumentsFailure("STAGE_MISSING")
         val file = children(tree, dir.id).singleOrNull { it.name == stageName }
             ?: throw DocumentsFailure("STAGE_MISSING")
