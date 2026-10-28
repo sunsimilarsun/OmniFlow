@@ -1546,8 +1546,11 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val existing = inventory.filter {
             it.name.startsWith("data-r${target.sourceRevision}-")
         }
+        if (history.last.seal == null &&
+            history.last.heads.size == WorkspaceHistoryArchive.SEGMENT_SIZE &&
+            existing.isEmpty()) throw DocumentsFailure("ARCHIVE_REQUIRED")
         if (inventory.count { WorkspaceFileLedger.isStageFile(it.name) } >=
-            WorkspaceFileLedger.MAX_VERSIONS && existing.isEmpty()) {
+            WorkspaceHistoryArchive.MAX_STAGES_PER_SEGMENT && existing.isEmpty()) {
             throw DocumentsFailure("ARCHIVE_REQUIRED")
         }
         if (existing.any { it.name != name } || existing.size > 1)
