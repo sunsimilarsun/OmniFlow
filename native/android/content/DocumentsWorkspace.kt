@@ -1476,7 +1476,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         "workspace_seen:${target.module}:${target.idHash}"
 
     /** Read-only active segment and archive anchors; no primary-file claim. */
-    @Synchronized fun workspaceArchiveInventory(
+    @Synchronized override fun workspaceArchiveInventory(
         target: WorkspaceFileLedger.Target
     ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
         target.validate()
@@ -1506,7 +1506,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * Explicit verified seal. All 256 marker and staged source files are
      * checked before append; old files and the stable user file are retained.
      */
-    @Synchronized fun workspaceSealHistorySegment(
+    @Synchronized override fun workspaceSealHistorySegment(
         target: WorkspaceFileLedger.Target, expectedHeadSha256: String,
         confirmed: Boolean
     ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
