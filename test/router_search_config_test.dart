@@ -141,4 +141,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('快捷搜索设置'), findsOneWidget);
   });
+  testWidgets('retired B05 memo/content scope controls are absent',
+      (tester) async {
+    final store = _Store();
+    await tester.pumpWidget(MaterialApp(
+      home: RouterSettingsPage(repository: store, searchOnly: true)));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('新文件笔记'), 160);
+    expect(find.text('新文件笔记'), findsOneWidget);
+    expect(find.textContaining('旧 Room 内容及迁移入口已退出'), findsOneWidget);
+    expect(find.text('已保存内容'), findsNothing);
+    expect(find.text('备忘录'), findsNothing);
+    expect(store.writes, 0);
+  });
+
 }
