@@ -1953,15 +1953,26 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 "reason" to "CONFLICTED_HEAD_SET",
                 "action" to "INSPECT_ONLY"))
         }
-        val reported = issues.sortedWith(compareBy({ it["kind"] as? String ?: "" },
+        val baseReported = issues.sortedWith(compareBy({ it["kind"] as? String ?: "" },
             { it["name"] as? String ?: "" }))
-        val page = reported.drop(offset).take(WorkspaceRecoveryContractV1.INSPECT_PAGE_LIMIT)
+        val page = baseReported.drop(offset)
+            .take(WorkspaceRecoveryContractV1.INSPECT_PAGE_LIMIT).map { issue ->
+                val file = inventory.singleOrNull { it.name == issue["name"] }
+                if (file == null) issue
+                else {
+                    val observed = runCatching {
+                        sha(read(tree, file.id, WorkspaceFileLedger.MAX_BYTES))
+                    }.getOrNull()
+                    issue + mapOf("observedSha256" to observed,
+                        "canPreserve" to (observed != null))
+                }
+            }
         return mapOf("contractVersion" to WorkspaceRecoveryContractV1.CONTRACT_VERSION,
             "module" to target.module, "nativeId" to target.nativeId,
             "logicalPath" to target.logicalPath, "epoch" to epoch,
             "inventorySha256" to inventory,
             "items" to page, "totalIssues" to issues.size,
-            "nextOffset" to if (offset + page.size < reported.size)
+            "nextOffset" to if (offset + page.size < baseReported.size)
                 offset + page.size else null,
             "providerCasGuaranteed" to false,
             "authorityActivated" to false,
