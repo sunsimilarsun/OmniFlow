@@ -21,7 +21,8 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
   bool _busy = true;
   bool _importSafeTitle = false, _importSafeTags = false;
   final Map<int, String> _lineSelections = {};
-  Map<String, Object?>? _mergePreview;
+  final Map<int, String> _hunkSelections = {};
+  Map<String, Object?>? _mergePreview, _hunkPreview, _snapshotInventory;
 
   @override
   void initState() { super.initState(); _run(_observe); }
@@ -53,6 +54,13 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
         'EXTERNAL_MERGE_NOT_REVIEWED' => '合并快照尚未完成审阅。',
         'EXTERNAL_MERGE_LINE_INSERT_OR_DELETE' => '行数不一致，本轮不支持逐行合并；请保留双方。',
         'EXTERNAL_MERGE_CONTENT_INVALID' => '合并正文无效或超出限制。',
+        'EXTERNAL_HUNK_NO_TRUSTED_BASE' => '缺少可信的编辑前正文基准，不能审阅整段合并。',
+        'EXTERNAL_HUNK_HUNK_TOO_LARGE' => '某段改动过长，无法安全逐段选择，请保留两端。',
+        'EXTERNAL_HUNK_TOO_MANY_HUNKS' => '冲突段过多，本轮仅能保全双方并人工另存。',
+        'EXTERNAL_HUNK_CHOICE_COUNT' => '必须为每一个冲突段选择完整来源版本。',
+        'EXTERNAL_HUNK_CHOICE_INVALID' => '只能选择基准、数据库或外部文件。',
+        'EXTERNAL_HUNK_CONTENT_INVALID' => '选出的合并草稿为空或超过限制。',
+        'EXTERNAL_SNAPSHOT_NAME_CONFLICT' => '历史外部快照名称异常，须人工检查文件夹。',
         _ => '文件操作未完成（${error.code}）。',
       };
     }
@@ -89,6 +97,7 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
     _validBaselineReview(r) &&
     _validYamlReview(r['yamlReview']) &&
     _validManualPlan(r['manualMergePlan']) &&
+    _validHunkPlan(r['manualHunkPlan']) &&
     r['identityAndProtectedMetadataReadOnly'] == true &&
     r['externalContentHandling'] == 'raw_markdown_body';
 
@@ -162,11 +171,40 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
     return input['eligible'] == true ? lines.isNotEmpty : lines.isEmpty;
   }
 
+  bool _validHunkPlan(Object? input) {
+    if (input == null) return true; // legacy review compatibility
+    if (input is! Map || input['format'] != 'omniflow.external-manual-hunk-merge.v1' ||
+        input['eligible'] is! bool || input['reason'] is! String ||
+        input['commonAnchors'] is! int || (input['commonAnchors'] as int) < 0 ||
+        (input['commonAnchors'] as int) > 160 ||
+        input['canAutoMerge'] != false ||
+        input['canOverwriteOriginal'] != false ||
+        input['requiresEverySelection'] != true ||
+        input['hunks'] is! List) return false;
+    final rows = input['hunks'] as List;
+    if (rows.length > 20) return false;
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      if (row is! Map || row['index'] != i ||
+          row['baseStartLine'] is! int ||
+          (row['baseStartLine'] as int) < 1 ||
+          (row['baseStartLine'] as int) > 161) return false;
+      for (final name in const ['baseline', 'room', 'external']) {
+        final lines = row[name];
+        if (lines is! List || lines.length > 36 ||
+            !lines.every((line) => line is String)) return false;
+      }
+    }
+    return input['eligible'] == true ? rows.isNotEmpty : rows.isEmpty;
+  }
+
   void _resetReviewSelections() {
     _importSafeTitle = false;
     _importSafeTags = false;
     _lineSelections.clear();
+    _hunkSelections.clear();
     _mergePreview = null;
+    _hunkPreview = null;
   }
 
   Map<String, Object?> _copyFields(Map<String, Object?> verified) {
