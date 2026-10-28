@@ -409,6 +409,27 @@ internal object HomePortableLayoutChecks {
                         request.utf8ByteCount))
             }
         }
+
+        case("info_multi_card_same_source_retains_distinct_card_id") {
+            val base = layout.copy(pages = listOf(HomePortablePage("p0", listOf(
+                HomePortableCard("info-card-a", "info_source",
+                    HomePortableRef("info", "shared-source", "source"), 1, 140),
+                HomePortableCard("info-card-b", "info_source",
+                    HomePortableRef("info", "shared-source", "source"), 2, 180)
+            ))))
+            check(HomePortableLayoutJson.decode(HomePortableLayoutJson.encode(base)) == base)
+            check(base.pages.first().items.map { it.id } == listOf("info-card-a", "info-card-b"))
+        }
+        case("info_duplicate_card_id_rejected_even_with_other_sources") {
+            val base = HomePortableLayout(sourceRevision = 1, columns = 4, showClock = true,
+                activePageId = "p0", pages = listOf(HomePortablePage("p0", listOf(
+                    HomePortableCard("shared", "info_source",
+                        HomePortableRef("info", "a", "source"), 1, 140),
+                    HomePortableCard("shared", "info_source",
+                        HomePortableRef("info", "b", "source"), 1, 140)
+                ))))
+            rejects("DUPLICATE_ID") { HomePortableLayoutCodec.validate(base) }
+        }
         return completed
     }
 }
