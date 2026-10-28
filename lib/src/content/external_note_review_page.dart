@@ -318,22 +318,12 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
       final encoded = utf8.encode(body);
       if (body.trim().isEmpty || encoded.length > 2 * 1024 * 1024 ||
           backupSha256(encoded) != hash) throw const FormatException('Bytes changed');
-      String? created;
-      try {
-        final result = await widget.client.create(
-          content: {
-            'kind': 'note', 'title': verified['suggestedTitle'],
-            'body': body, 'bodyFormat': 'markdown',
-            'bodyState': 'user_authored', 'bodyCoverage': 'full', 'tags': <String>[],
-          }, idempotencyKey: key);
-        created = result.itemId;
-      } catch (_) {
-        // Unknown transport outcome: query the SAME persisted request key.
-        final receipt = await widget.client.receipt(key);
-        if (!receipt.found || receipt.method != 'create' ||
-            receipt.result?['itemId'] is! String) rethrow;
-        created = receipt.result!['itemId'] as String;
-      }
+      final fields = _copyFields(verified);
+      final title = fields['title'] as String;
+      final tags = fields['tags'] as List<String>;
+      final selectedKey = (_importSafeTitle || _importSafeTags)
+          ? _metadataKey('external-import-opt', hash, title, tags) : key;
+      final created = await _createNewCopy(body, title, tags, selectedKey);
       if (mounted) setState(() => _createdId = created);
     });
   }
