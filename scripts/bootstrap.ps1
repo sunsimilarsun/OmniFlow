@@ -135,6 +135,7 @@ Copy-Item (Join-Path $project 'native/android/test/BrowserAbpRulesTest.kt') (Joi
 foreach ($moduleTest in @('ModuleCatalogChecks.kt', 'ModuleCatalogTest.kt')) {
   Copy-Item (Join-Path $project ('native/android/test/' + $moduleTest)) (Join-Path $testDir $moduleTest) -Force
 }
+Copy-Item (Join-Path $project 'native/android/test/ModulePreferencesTest.kt') (Join-Path $testDir 'ModulePreferencesTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractTest.kt') (Join-Path $testDir 'WorkspaceContractTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/RouterAiDraftStoreTest.kt') (Join-Path $testDir 'RouterAiDraftStoreTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractChecks.kt') (Join-Path $testDir 'WorkspaceContractChecks.kt') -Force
