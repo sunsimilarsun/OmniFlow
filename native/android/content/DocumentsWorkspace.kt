@@ -1310,26 +1310,130 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         return current
     }
 
-    private fun workspaceHead(
-        tree: Uri, directory: Node?, target: WorkspaceFileLedger.Target
-    ): WorkspaceFileLedger.Head? {
-        if (directory == null) return null
-        val all = children(tree, directory.id)
-        val markers = all.filter { WorkspaceFileLedger.isPossibleMarker(it.name) }
+    private data class WorkspaceEpochView(
+        val activeDirectory: Node,
+        val activeEpoch: Int,
+        val head: WorkspaceFileLedger.Head?,
+        val headDirectory: Node?,
+        val previousSealSha256: String?
+    )
+
+    private fun workspaceMarkerRecords(
+        tree: Uri, folder: Node
+    ): List<WorkspaceFileLedger.FileRecord> {
+        val markers = children(tree, folder.id).filter {
+            WorkspaceFileLedger.isPossibleMarker(it.name)
+        }
         if (markers.size > WorkspaceFileLedger.MAX_VERSIONS)
             throw DocumentsFailure("HISTORY_LIMIT")
-        val records = markers.map { file ->
-            val raw = read(tree, file.id, 4096)
+        return markers.map { node ->
+            val raw = read(tree, node.id, 4096)
             val text = try {
                 Charsets.UTF_8.newDecoder()
                     .onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT)
                     .decode(ByteBuffer.wrap(raw)).toString()
             } catch (_: Exception) { throw DocumentsFailure("HEAD_CHAIN_CONFLICT") }
-            WorkspaceFileLedger.FileRecord(file.name, text)
+            WorkspaceFileLedger.FileRecord(node.name, text)
         }
-        return try { WorkspaceFileLedger.resolve(target, records) }
-            catch (_: IllegalArgumentException) { throw DocumentsFailure("HEAD_CHAIN_CONFLICT") }
+    }
+
+    private fun workspaceReadCanonicalEpochFile(
+        tree: Uri, directory: Node, name: String
+    ): String {
+        val node = child(tree, directory.id, name)
+            ?: throw DocumentsFailure("EPOCH_INCOMPLETE")
+        val raw = read(tree, node.id, 4096)
+        return try {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(raw)).toString()
+        } catch (_: Exception) { throw DocumentsFailure("INVALID_EPOCH_RECORD") }
+    }
+
+    private fun workspaceEpochView(
+        tree: Uri, directory: Node, target: WorkspaceFileLedger.Target
+    ): WorkspaceEpochView {
+        var active = directory
+        var epoch = 1
+        var head = try {
+            WorkspaceFileLedger.resolve(target, workspaceMarkerRecords(tree, directory))
+        } catch (_: IllegalArgumentException) {
+            throw DocumentsFailure("HEAD_CHAIN_CONFLICT")
+        }
+        var headDirectory: Node? = if (head == null) null else directory
+        var previousSeal: String? = null
+        val epochs = child(tree, directory.id, WorkspaceHistoryEpoch.EPOCHS_FOLDER)
+        if (epochs != null) {
+            if (epochs.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                throw DocumentsFailure("EPOCH_FOLDER_CONFLICT")
+            val listed = children(tree, epochs.id)
+            val numbers = listed.map { WorkspaceHistoryEpoch.parseFolder(it.name)
+                ?: throw DocumentsFailure("UNKNOWN_EPOCH_ARTIFACT") }
+            if (numbers.distinct().size != numbers.size ||
+                numbers.sorted() != (2..(numbers.maxOrNull() ?: 1)).toList())
+                throw DocumentsFailure("EPOCH_GAP_OR_DUPLICATE")
+            for (nextEpoch in numbers.sorted()) {
+                val priorHead = head ?: throw DocumentsFailure("EPOCH_INCOMPLETE")
+                val oldMarkers = workspaceMarkerRecords(tree, active)
+                val oldStages = children(tree, active.id).filter {
+                    WorkspaceFileLedger.isStageFile(it.name)
+                }.map { it.name }
+                val seal = try {
+                    WorkspaceHistoryEpoch.decodeSeal(
+                        workspaceReadCanonicalEpochFile(tree, active,
+                            WorkspaceHistoryEpoch.SEAL_NAME))
+                } catch (_: Exception) { throw DocumentsFailure("INVALID_EPOCH_SEAL") }
+                val valid = try {
+                    seal.epoch == epoch &&
+                        seal.endHeadSha256 == priorHead.sha256 &&
+                        WorkspaceHistoryEpoch.verifySeal(
+                            target, seal, oldMarkers, oldStages, previousSeal)
+                } catch (_: Exception) { false }
+                if (!valid) throw DocumentsFailure("EPOCH_SEAL_CONFLICT")
+                val nextFolder = child(tree, epochs.id,
+                    WorkspaceHistoryEpoch.folderName(nextEpoch))
+                    ?: throw DocumentsFailure("EPOCH_INCOMPLETE")
+                if (nextFolder.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                    throw DocumentsFailure("EPOCH_FOLDER_CONFLICT")
+                val anchor = try {
+                    WorkspaceHistoryEpoch.decodeAnchor(
+                        workspaceReadCanonicalEpochFile(tree, nextFolder,
+                            WorkspaceHistoryEpoch.ANCHOR_NAME))
+                } catch (_: Exception) { throw DocumentsFailure("EPOCH_ANCHOR_CONFLICT") }
+                if (anchor != WorkspaceHistoryEpoch.anchor(target, seal))
+                    throw DocumentsFailure("EPOCH_ANCHOR_CONFLICT")
+                val records = workspaceMarkerRecords(tree, nextFolder)
+                head = try { WorkspaceFileLedger.resolve(target, records, priorHead) }
+                    catch (_: IllegalArgumentException) {
+                        throw DocumentsFailure("HEAD_CHAIN_CONFLICT")
+                    }
+                if (records.isNotEmpty()) headDirectory = nextFolder
+                active = nextFolder
+                epoch = nextEpoch
+                previousSeal = WorkspaceHistoryEpoch.sealHash(seal)
+            }
+        }
+        return WorkspaceEpochView(active, epoch, head, headDirectory, previousSeal)
+    }
+
+    private fun workspaceHead(
+        tree: Uri, directory: Node?, target: WorkspaceFileLedger.Target
+    ): WorkspaceFileLedger.Head? =
+        if (directory == null) null else workspaceEpochView(tree, directory, target).head
+
+    private fun workspaceHeadStageBytes(
+        tree: Uri, directory: Node, head: WorkspaceFileLedger.Head
+    ): ByteArray {
+        val stages = children(tree, directory.id).filter {
+            it.name == head.entry.stageName
+        }
+        if (stages.size != 1) throw DocumentsFailure("STAGE_MISSING_OR_AMBIGUOUS")
+        val bytes = read(tree, stages.single().id, WorkspaceFileLedger.MAX_BYTES)
+        if (sha(bytes) != head.entry.contentSha256)
+            throw DocumentsFailure("STAGE_CHANGED")
+        return bytes
     }
 
     private fun workspaceStageBytes(
