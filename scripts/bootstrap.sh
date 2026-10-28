@@ -114,6 +114,7 @@ cp "$root/native/android/test/MediaPlaybackCacheTest.kt" "$test_dir/MediaPlaybac
 cp "$root/native/android/test/HomeContractChecks.kt" "$test_dir/HomeContractChecks.kt"
 cp "$root/native/android/test/HomeContractTest.kt" "$test_dir/HomeContractTest.kt"
 cp "$root/native/android/test/HomeFocusBoundaryTimerTest.kt" "$test_dir/HomeFocusBoundaryTimerTest.kt"
+cp "$root/native/android/test/HomeFocusFileFirstTest.kt" "$test_dir/HomeFocusFileFirstTest.kt"
 cp "$root/native/android/test/PlaybackUiContractChecks.kt" "$test_dir/PlaybackUiContractChecks.kt"
 cp "$root/native/android/test/PlaybackUiContractTest.kt" "$test_dir/PlaybackUiContractTest.kt"
 cp "$root/native/android/test/MediaOfflineDownloadsTest.kt" "$test_dir/MediaOfflineDownloadsTest.kt"
