@@ -1,5 +1,6 @@
 package dev.omniflow.omniflow
 
+import androidx.annotation.Keep
 import android.Manifest
 import android.os.Build
 import android.content.pm.PackageManager
@@ -12,6 +13,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
 /** Created only for the explicitly launched Flutter workspace, never Router/Home first draw. */
+@Keep
 internal class TodoBridge(
     private val activity: MainActivity,
     messenger: BinaryMessenger,
