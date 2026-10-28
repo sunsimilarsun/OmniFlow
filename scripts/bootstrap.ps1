@@ -153,6 +153,7 @@ foreach ($moduleTest in @('ModuleCatalogChecks.kt', 'ModuleCatalogTest.kt')) {
   Copy-Item (Join-Path $project ('native/android/test/' + $moduleTest)) (Join-Path $testDir $moduleTest) -Force
 }
 Copy-Item (Join-Path $project 'native/android/test/ModulePreferencesTest.kt') (Join-Path $testDir 'ModulePreferencesTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/ModuleBuildProfileTest.kt') (Join-Path $testDir 'ModuleBuildProfileTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/WorkspaceFeatureContractsTest.kt') (Join-Path $testDir 'WorkspaceFeatureContractsTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/FeatureEntryPointsTest.kt') (Join-Path $testDir 'FeatureEntryPointsTest.kt') -Force
 foreach ($coreTest in @('ExternalMediaRouteChecks.kt', 'ExternalMediaRoutePolicyTest.kt')) {
