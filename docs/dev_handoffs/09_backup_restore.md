@@ -232,3 +232,47 @@ S03 独立回执 DTO 为 omniflow.s03-storage-receipt v1，字段包括：format
 - 待合并前务必使用真实 Dart analyzer 和 Flutter tests 检查新 scanner、Unicode 键别名、ZIP reader、S00 adapter 接线；本节结构核对不能代替编译验收。
 
 本节最新 GitHub commit SHA 以本轮最后 PR #103 回读值为准；PR 保持 Draft，绝不据此宣布完整备份或恢复已可用。
+
+
+---
+
+## 9. Batch B · S03 B1 大包备份分卷安全候选（2026-10-28）
+
+状态：**SOURCE_ONLY；实际 ZIP / SAF 备份恢复未实现，所有运行测试 NOT RUN。** 本节接续现有 S03 Draft PR #103，覆盖上一节超过 6 MiB 还没有独立实现的旧状态，不宣布 S00 写入协议已冻结，也不替用户决定采用多文件备份。原 ZIP、旧数据库、用户文件与迁移历史一律保留。
+
+### 9.1 GitHub 基线与权限边界
+
+- 本轮开始核对 main SHA ad958d2057d249be4ba738ac8f72ac4609b65bfb；S03 原 PR #103 起始 HEAD 72777f84db78a67e4e3a5ef6fcb7ea608276fb06；分支仍为 feature/batch-b-s03-backup-preflight-20261027，base=main。
+- 重新读取 AGENTS.md、S03 handoff、PR #95 下 Storage Contract / Module Ownership / Migration Acceptance，以及 S00 PR #92 的 WorkspaceFileLedger.kt 和 DocumentsWorkspace.kt。检查时 S00 HEAD e5c47199c6b1bbf4ec905874123243d5ba5cc7a1，原生 WorkspaceFileLedger.MAX_BYTES 仍为 6 MiB，backup 模块的逻辑根目录是 Backups。
+- S00 WorkspaceFilePort 的 stage/commit/readVerified 仍以单个对象为单位。多个分卷提交不具有跨文件原子性，observed_head/staged 与 file_primary 不同义；S03 没有新建第二套 SAF writer 或 Room、修改 MainActivity/RouterEntryActivity、共享依赖和其他分支。
+
+### 9.2 B1 本轮源码变化
+
+| 文件（仅 S03 所有权） | 实际新增/强化行为 |
+| --- | --- |
+| lib/src/storage/backup_volumes.dart（新增） | 规范化索引 omniflow.backup-volumes v1，确定性 bundleId=整包完整 SHA-256，保存原 ZIP 全长/hash、sourceSnapshotReceiptSha256、严格卷号/路径/偏移/字节数/每卷 SHA-256；拒绝未知版本、冗余字段、异常/重复路径、索引伪造、超限与卷次不连续 |
+| backup_volumes.dart（继续） | 每卷固定上限 4 MiB，最多 16 卷，对应原 S03 ZIP 最大 64 MiB；索引文件不超过 64 KiB。默认不分卷，需要 allowMultipartCandidate=true 的显式选择；小于等于 S00 6 MiB 的包优先原单 ZIP 模式，超过 64 MiB 不支持 |
+| backup_volumes.dart（继续） | preflightAndPlan 先复用现有 BackupZipPreflight 的 ZIP/manifest/隐私/关系检查，再规划分卷；空间预算保守覆盖 S00 stage 与 stable 双份对象及恢复余量。Inspect 先逐卷核对路径、大小、hash；缺卷=incomplete，伪造/坏卷/额外文件=rejected；卷完整后按索引顺序重组成原 ZIP，重新校验整个 SHA-256 和 ZIP 安全预检，仍 canRestore=false |
+| lib/src/storage/backup_volume_staging.dart（新增） | 只读 S00 分卷 stage 计划，分别映射 backup module 的 sourceRevision/sourceHash/nativeId/logicalPath/formatVersion；仅当全部分卷有相同工作区和稳定来源、有效 head、正确格式、长度与 hash 的真实回读证据，才能提出最后索引对象的 stage 候选。所有候选的 canWrite/canActivateAuthority 始终 false |
+| lib/src/storage/backup_s00_adapter.dart（修改） | 沿用原 WorkspaceFilePort 参数，按格式版本精确限制常规 ZIP 后缀、分卷 .vNN.part 后缀与索引 .volumes.json 后缀，不放开任意文件；新增 S00 源/hash/格式校验的调用通道 |
+| test/backup_volumes_test.dart（新增） | 独立构造合法超过 6 MiB 的 STORE ZIP；分卷规划、格式往返、完整回读、逆序输入、缺卷/错卷/篡改哈希、容量/来源回执不足、额外文件、非法版本、索引伪造与不完整恢复等测试源码 |
+| test/backup_volume_staging_test.dart（新增） | S00 真实 target 结构、索引必须最后暂存、没有所有分卷回执不能提出索引候选、跨工作区或源修订改变和错误 head/format/hash/byteLength/Provider 错误全部被拒绝 |
+
+以上分卷包不是独立可打开的标准 ZIP：每份 .part 都只是普通二进制片段，唯一的 .volumes.json 严格索引描述如何**在只读验证通过后**无损拼回原 ZIP。真正的用户备份体验应由 B10/S00 决定是单 ZIP 流式写入还是用户显式接受分卷；当前尚无选择 UI、真实分卷 writer 或成功回执。
+
+### 9.3 B2 必须保留的接入门禁
+
+1. 从 S01–S08 业务 owner 的稳定单事务全量源快照取得真实 stable native IDs、关系闭包、隐私白名单、sourceRevision(Long>0) 和聚合 sourceHash / trusted receipt。ZIP 或索引内自报的 hash 不是来源认证。
+2. 用户主动同意分卷后，S00 针对每份最小的 4 MiB 文件执行 stageImmutable 与显式确认的 observed-head 流程，再 workspaceReadVerified；B10 接线必须绑定实际 workspaceId/grant、业务版本、blob/hash/格式/head 回执。断电、无权限、未完成卷：保留所有材料并报告 partial/not_ready。
+3. 只有每卷完整 verified readback 才可最后暂存 .volumes.json 索引，索引读回后还要**重新读所有卷**、核对整个原 ZIP SHA-256、执行 ZIP manifest/身份账本/关系/隐私预检。任意一步中断不得展示 complete 或偷偷删卷。
+4. S00 当前多头无原子全有/全无提交，必须设计持久 journal / 双向冲突保留 / 幂等重试和不同工作区撤权处理。不得把 staged 或 observed_head 当 file_primary，也不得恢复旧的用户脚本启用态、动作批准、Media3 缓存。
+5. 大包仍存在明显内存风险：当前 B1 只读 VolumeInspector 可能拼接 64 MiB 内存 ZIP，并由旧 ZIP reader 再次复制数据；**不能直接作为 Android 低内存机型的生产恢复实现**。B2 需要流式哈希、限制解压内存、SAF Provider 测试与真实设备证据。
+
+### 9.4 本轮执行结果与下轮第一项
+
+- S03 当前 11 个 Dart 功能文件 + 8 个 Dart 测试文件，**113 个测试定义**（前次 85 + 新增 volume 19 + staging 9），均为 SOURCE_ONLY / NOT RUN。通过 GitHub 已提交源码的逐文件回读与轻量括号/字符串词法静态断言（19/19 无可见失衡）；这**不能**证明 Dart 编译或单测通过。
+- G0/G1=SOURCE_ONLY；G2=BLOCKED（真实 SAF 分卷读写/回读）；G3=BLOCKED（多文件原子性、旧写入冻结、关系和索引重建）；G4=NOT IMPLEMENTED；G5=NOT RUN。Flutter/Dart format/analyze/test、Kotlin/JUnit/Gradle、APK、Android 真机/SAF、设备重启/Provider 丢权限、备份与恢复往返都未运行。
+- 只修改 S03 独立代码和本 handoff；不触碰 main、S00 Storage Core、受保护入口/构建文件和其他 PR。
+- **下一轮首项**：S00/B10 确定完整备份最终形态：优先评估受控流式单 ZIP；若明确采用分卷，则冻结多卷 staged/readVerified/回执/取消/恢复策略和用户主动选择流程，并使用本轮 B1 的卷格式与先卷后索引校验；之后接可信模块 snapshot 与真正的回退。继续保留所有旧数据，直至统一 G5 运行验收。
+
+本轮最终 commit SHA/PR 状态以最后实际 GitHub 回读为准，不把独立 B1 预检宣称为恢复已经可用。
