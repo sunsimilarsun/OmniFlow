@@ -17,6 +17,8 @@
 - 当前环境无法进行 Android SDK/Flutter Gradle 构建；未运行 Dart 测试、JUnit/设备测试。B10 既有全套 25 Flutter 失败未因此改变。
 - 待 B10 在真实开发环境执行：`flutter test test/search_ui_preferences_test.dart`、`./gradlew :app:testDebugUnitTest --tests '*SearchUiContractTest*'`、`flutter analyze`、本地 APK 与两种 UI 真机（IME/返回/旋转/TalkBack）检查。
 
+- 自动触发的 Actions run `40623916769`：android job `122604195781` 为 failure，检查 job steps 返回空数组，profile skipped；尚未进入任何编译/测试步骤，属于 Runner/启动侧阻塞，**不能推断代码失败或成功**。
+
 ## 遗留与交接
 - 用户可能设置 `sourceIcons[id]="app"`，浏览器纯图标时使用通用搜索图标；不是业务路由变化。后续可由 B10 单独考虑使用对应应用图标。
 - 同时编辑 `RouterEntryActivity.kt` 的 PR #111 应由 B10 串行合入并复测。
