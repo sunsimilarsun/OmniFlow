@@ -5,27 +5,37 @@ import java.nio.charset.StandardCharsets
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 
 /**
- * Portable user-owned filter configuration, NOT subscription downloads,
- * compiled provider rules, WebView cache or an additional filtering engine.
- * Existing BrowserSubscriptionManager remains the sole B08/B2.1 runtime owner.
+ * B1 portable config for the existing BrowserSubscriptionManager.
+ * Each legacy local TXT subscription has its OWN ID and content file.
+ * Never expose fetched remote filter caches, compilation results or credentials.
+ * No SAF or Browser engine writes occur in this adapter.
  */
 internal object BrowserOpenDataFilters {
     const val CONFIG = "Browser/filters/config.json"
-    const val USER_RULES = "Browser/filters/user-rules.txt"
+    const val USER_RULES = "Browser/filters/user-rules.txt" // v1 single-file historical proposal only
+    const val LOCAL_DIRECTORY = "Browser/filters/local"
+    const val SCHEMA_VERSION = 2
     private const val MAX_CONFIG_BYTES = 64 * 1024
-    private const val MAX_USER_RULE_BYTES = 512 * 1024
+    private const val MAX_LOCAL_BYTES = 512 * 1024
     private val uuid = Regex(
         """[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"""
     )
+    private val digest = Regex("[a-f0-9]{64}")
     private val safeHostname = Regex("""[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?""")
+    private val suspiciousRule = Regex(
+        """(?i)(?:authorization\s*:|cookie\s*:|bearer\s+[a-z0-9._~+/=-]{12,}|[?&](?:token|access_token|api_key|signature|secret|password|credential)=)"""
+    )
 
     data class Subscription(
         val id: String,
         val title: String,
         val url: String?,
-        val enabled: Boolean
+        val enabled: Boolean,
+        /** v2: required for each local TXT subscription, null for remote HTTPS. */
+        val localRuleSha256: String? = null
     )
     data class Config(
         val subscriptions: List<Subscription>,
@@ -35,7 +45,9 @@ internal object BrowserOpenDataFilters {
     data class Inspection(
         val config: Config?,
         val errors: List<String>,
-        val sourceSha256: String
+        val sourceSha256: String,
+        val decodedVersion: Int = 0,
+        val localPaths: List<String> = emptyList()
     ) {
         val canApply: Boolean get() = config != null && errors.isEmpty()
     }
@@ -47,33 +59,45 @@ internal object BrowserOpenDataFilters {
         val error: String?
     )
 
+    fun localFilePath(id: String): String? =
+        if (uuid.matches(id)) "$LOCAL_DIRECTORY/$id.txt" else null
+
     private fun safeHost(host: String): Boolean =
         host.length <= 253 && host == host.lowercase(Locale.ROOT) &&
             safeHostname.matches(host) && !host.contains("..") &&
             host.split('.').all { it.isNotBlank() && !it.startsWith('-') &&
                 !it.endsWith('-') }
 
-    private fun safeSubscriptionUrl(url: String): Boolean {
-        if (url.length > 2048 || url.any { it.isWhitespace() || it.isISOControl() })
-            return false
-        val uri = try { URI(url) } catch (_: Exception) { return false }
+    private fun safeSubscriptionUrl(raw: String): Boolean {
+        if (raw.length > 2048 || raw.any { it.isWhitespace() || it.isISOControl() } ||
+            '\\' in raw) return false
+        val uri = try { URI(raw) } catch (_: Exception) { return false }
         return uri.scheme.equals("https", ignoreCase = true) &&
             uri.host != null && safeHost(uri.host.lowercase(Locale.ROOT)) &&
             uri.rawUserInfo == null && uri.port in setOf(-1, 443) &&
             uri.rawQuery == null && uri.rawFragment == null
     }
 
-    private fun validate(config: Config): List<String> = buildList {
+    private fun validate(config: Config, version: Int): List<String> = buildList {
         if (config.subscriptions.size > BrowserAbpRules.MAX_SUBSCRIPTIONS)
             add("TOO_MANY_SUBSCRIPTIONS")
         if (config.subscriptions.map { it.id }.distinct().size != config.subscriptions.size)
             add("DUPLICATE_SUBSCRIPTION_ID")
+        val urls = config.subscriptions.mapNotNull { it.url }
+        if (urls.distinct().size != urls.size) add("DUPLICATE_SUBSCRIPTION_URL")
         config.subscriptions.forEach { item ->
             if (!uuid.matches(item.id) || item.title.isBlank() ||
-                item.title.length > 100 || item.title.any { char -> char.isISOControl() })
+                item.title.length > 100 || item.title.any { c -> c.isISOControl() })
                 add("INVALID_SUBSCRIPTION")
-            if (item.url != null && !safeSubscriptionUrl(item.url))
-                add("UNSAFE_SUBSCRIPTION_URL")
+            if (item.url != null) {
+                if (!safeSubscriptionUrl(item.url)) add("UNSAFE_SUBSCRIPTION_URL")
+                if (item.localRuleSha256 != null) add("REMOTE_MUST_NOT_REFERENCE_LOCAL_RULES")
+            } else if (version == SCHEMA_VERSION) {
+                if (item.localRuleSha256 == null || !digest.matches(item.localRuleSha256))
+                    add("LOCAL_RULE_HASH_REQUIRED")
+            } else {
+                add("V1_LOCAL_RULE_NOT_RESTORABLE")
+            }
         }
         if (config.filteringDisabledHosts.size > 200 ||
             config.filteringDisabledHosts.any { !safeHost(it) })
@@ -83,79 +107,171 @@ internal object BrowserOpenDataFilters {
             add("INVALID_SCRIPT_EXCEPTIONS")
     }
 
-    /** One schema, no credentials, source fetch timestamps, cache or enable approvals. */
+    /** v2 is canonical; v1 remains accepted ONLY when no local text is missing. */
     fun encode(config: Config): String {
-        require(validate(config).isEmpty()) { "UNSAFE_FILTER_CONFIG" }
+        require(validate(config, SCHEMA_VERSION).isEmpty()) { "UNSAFE_FILTER_CONFIG" }
         val array = JSONArray()
         config.subscriptions.forEach { item ->
-            array.put(JSONObject()
-                .put("id", item.id)
-                .put("title", item.title)
+            array.put(JSONObject().put("id", item.id).put("title", item.title)
                 .put("url", item.url ?: JSONObject.NULL)
-                .put("enabled", item.enabled))
+                .put("enabled", item.enabled)
+                .put("localRuleSha256", item.localRuleSha256 ?: JSONObject.NULL))
         }
-        val result = JSONObject()
-            .put("schema", 1)
+        val text = JSONObject()
+            .put("schema", SCHEMA_VERSION)
             .put("subscriptions", array)
             .put("filteringDisabledHosts", JSONArray(config.filteringDisabledHosts.sorted()))
             .put("scriptsDisabledHosts", JSONArray(config.scriptsDisabledHosts.sorted()))
             .toString()
-        require(result.toByteArray(StandardCharsets.UTF_8).size <= MAX_CONFIG_BYTES) {
+        require(text.toByteArray(StandardCharsets.UTF_8).size <= MAX_CONFIG_BYTES) {
             "FILTER_CONFIG_TOO_LARGE"
         }
-        return result
+        return text
     }
 
-    /** Import is staging only; runtime subscription fetch is never triggered. */
-    fun preview(text: String): Inspection {
+    /**
+     * JSONObject variants may replace duplicate object keys silently. Inspect
+     * object key tokens before parsing; never let duplicate JSON overwrite a
+     * security-relevant enabled/URL/hash field. Full JSON syntax is validated
+     * separately by JSONObject.
+     */
+    private fun noDuplicateKeys(text: String): Boolean {
+        data class Frame(val kind: Char, val keys: MutableSet<String> = HashSet())
+        val frames = ArrayList<Frame>()
+        var index = 0
+        while (index < text.length) {
+            when (text[index]) {
+                '{', '[' -> {
+                    if (frames.size >= 16) return false
+                    frames.add(Frame(text[index]))
+                }
+                '}', ']' -> {
+                    if (frames.isEmpty() ||
+                        (text[index] == '}' && frames.last().kind != '{') ||
+                        (text[index] == ']' && frames.last().kind != '[')) return false
+                    frames.removeAt(frames.lastIndex)
+                }
+                '"' -> {
+                    val begin = index
+                    index++
+                    var closed = false
+                    while (index < text.length) {
+                        if (text[index] == '\\') { index += 2; continue }
+                        if (text[index] == '"') { closed = true; break }
+                        index++
+                    }
+                    if (!closed) return false
+                    var next = index + 1
+                    while (next < text.length && text[next].isWhitespace()) next++
+                    if (next < text.length && text[next] == ':' &&
+                        frames.lastOrNull()?.kind == '{') {
+                        val value = runCatching {
+                            JSONTokener(text.substring(begin, index + 1)).nextValue() as String
+                        }.getOrNull() ?: return false
+                        if (!frames.last().keys.add(value)) return false
+                    }
+                }
+            }
+            index++
+        }
+        return frames.isEmpty()
+    }
+
+    /** Read-only parse; local files must also be supplied and hash-checked. */
+    fun preview(text: String): Inspection = decode(text, null)
+
+    /** The keys are exact S00 logical paths, not arbitrary file-system paths. */
+    fun previewBundle(text: String, localFiles: Map<String, String>): Inspection =
+        decode(text, localFiles)
+
+    private fun decode(text: String, localFiles: Map<String, String>?): Inspection {
         val hash = BrowserOpenDataBookmarks.sha256(text)
         if (text.toByteArray(StandardCharsets.UTF_8).size > MAX_CONFIG_BYTES)
             return Inspection(null, listOf("CONFIG_TOO_LARGE"), hash)
+        if (!noDuplicateKeys(text))
+            return Inspection(null, listOf("DUPLICATE_OR_MALFORMED_JSON"), hash)
         return try {
             val root = JSONObject(text)
-            val keys = root.keys().asSequence().toSet()
-            require(keys == setOf("schema", "subscriptions",
-                "filteringDisabledHosts", "scriptsDisabledHosts")) { "UNEXPECTED_CONFIG_FIELDS" }
-            require(root.getInt("schema") == 1) { "UNSUPPORTED_SCHEMA" }
+            require(root.keys().asSequence().toSet() ==
+                setOf("schema", "subscriptions", "filteringDisabledHosts",
+                    "scriptsDisabledHosts")) { "UNEXPECTED_CONFIG_FIELDS" }
+            val number = root.get("schema")
+            require(number is Number && number.toInt() in 1..SCHEMA_VERSION &&
+                number.toDouble() == number.toInt().toDouble()) { "UNSUPPORTED_SCHEMA" }
+            val version = number.toInt()
             val items = root.getJSONArray("subscriptions")
-            require(items.length() <= BrowserAbpRules.MAX_SUBSCRIPTIONS) { "TOO_MANY_SUBSCRIPTIONS" }
-            val subscriptions = (0 until items.length()).map { position ->
-                val obj = items.getJSONObject(position)
+            require(items.length() <= BrowserAbpRules.MAX_SUBSCRIPTIONS) {
+                "TOO_MANY_SUBSCRIPTIONS"
+            }
+            val subscriptions = (0 until items.length()).map { pos ->
+                val obj = items.getJSONObject(pos)
+                val keys = setOf("id", "title", "url", "enabled")
                 require(obj.keys().asSequence().toSet() ==
-                    setOf("id", "title", "url", "enabled")) { "UNEXPECTED_SUBSCRIPTION_FIELDS" }
-                Subscription(obj.getString("id"), obj.getString("title"),
-                    if (obj.isNull("url")) null else obj.getString("url"),
-                    obj.getBoolean("enabled"))
+                    if (version == 1) keys else keys + "localRuleSha256") {
+                    "UNEXPECTED_SUBSCRIPTION_FIELDS"
+                }
+                require(obj.get("id") is String && obj.get("title") is String &&
+                    obj.get("enabled") is Boolean &&
+                    (obj.isNull("url") || obj.get("url") is String) &&
+                    (version == 1 || obj.isNull("localRuleSha256") ||
+                        obj.get("localRuleSha256") is String)) { "INVALID_SUBSCRIPTION_TYPES" }
+                Subscription(
+                    id = obj.getString("id"), title = obj.getString("title"),
+                    url = if (obj.isNull("url")) null else obj.getString("url"),
+                    enabled = obj.getBoolean("enabled"),
+                    localRuleSha256 = if (version == 1 || obj.isNull("localRuleSha256"))
+                        null else obj.getString("localRuleSha256")
+                )
             }
-            fun hosts(name: String): Set<String> {
-                val values = root.getJSONArray(name)
-                require(values.length() <= 200) { "TOO_MANY_HOSTS" }
-                val hosts = (0 until values.length()).map { values.getString(it) }
-                require(hosts.distinct().size == hosts.size) { "DUPLICATE_HOSTS" }
-                return hosts.toSet()
+            fun hosts(key: String): Set<String> {
+                val arr = root.getJSONArray(key)
+                require(arr.length() <= 200) { "TOO_MANY_HOSTS" }
+                val values = (0 until arr.length()).map { idx ->
+                    require(arr.get(idx) is String) { "INVALID_HOST_TYPE" }
+                    arr.getString(idx)
+                }
+                require(values.distinct().size == values.size) { "DUPLICATE_HOSTS" }
+                return values.toSet()
             }
-            val config = Config(subscriptions,
-                hosts("filteringDisabledHosts"), hosts("scriptsDisabledHosts"))
-            val errors = validate(config)
-            Inspection(if (errors.isEmpty()) config else null, errors, hash)
+            val config = Config(subscriptions, hosts("filteringDisabledHosts"),
+                hosts("scriptsDisabledHosts"))
+            val errors = validate(config, version).toMutableList()
+            val expectedPaths = config.subscriptions.filter { it.url == null }
+                .mapNotNull { localFilePath(it.id) }
+            if (version == SCHEMA_VERSION) {
+                if (localFiles == null && expectedPaths.isNotEmpty())
+                    errors.add("LOCAL_FILES_NOT_VERIFIED")
+                if (localFiles != null) {
+                    if (localFiles.keys.toSet() != expectedPaths.toSet())
+                        errors.add("LOCAL_FILE_SET_MISMATCH")
+                    for (sub in config.subscriptions.filter { it.url == null }) {
+                        val path = localFilePath(sub.id) ?: continue
+                        val source = localFiles[path]
+                        if (source == null) { errors.add("LOCAL_FILE_MISSING"); continue }
+                        val verified = inspectUserRules(source)
+                        if (verified.error != null || verified.sourceSha256 != sub.localRuleSha256)
+                            errors.add("LOCAL_RULE_HASH_OR_CONTENT_CONFLICT")
+                    }
+                }
+            }
+            Inspection(config, errors.distinct(), hash, version, expectedPaths)
         } catch (error: Exception) {
             Inspection(null, listOf(error.message ?: "INVALID_CONFIG"), hash)
         }
     }
 
-    /** Only local USER rule text, never a provider-downloaded 32 MiB snapshot. */
+    /** Local TXT only; downloaded remote subscription caches MUST NOT be copied. */
     fun inspectUserRules(text: String): RulesInspection {
         val hash = BrowserOpenDataBookmarks.sha256(text)
-        if (text.toByteArray(StandardCharsets.UTF_8).size > MAX_USER_RULE_BYTES)
+        if (text.toByteArray(StandardCharsets.UTF_8).size > MAX_LOCAL_BYTES)
             return RulesInspection(hash, null, 0, 0, "USER_RULES_TOO_LARGE")
+        if (text.contains('\u0000') || suspiciousRule.containsMatchIn(text))
+            return RulesInspection(hash, null, 0, 0, "RULES_MAY_CONTAIN_CREDENTIALS")
         val parsed = BrowserAbpRules.compile(text)
-        return RulesInspection(
-            sourceSha256 = hash,
-            safeText = if (parsed.fatalError == null) text else null,
-            supportedCount = parsed.compiled.supported,
-            skippedCount = parsed.compiled.skipped,
-            error = parsed.fatalError
-        )
+        val error = parsed.fatalError ?: if (parsed.compiled.supported == 0)
+            "LOCAL_RULES_NO_SUPPORTED_LINES" else null
+        return RulesInspection(hash, if (error == null) text else null,
+            parsed.compiled.supported, parsed.compiled.skipped, error)
     }
 
     fun revisionMatches(expectedSha256: String, currentFile: String): Boolean =
