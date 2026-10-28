@@ -22,6 +22,7 @@ void main() {
   var failNextInitialWrite = false;
   var missingUpdatedCandidate = false;
   var missingInitialCandidate = false;
+  String? alternatePreparedCommit;
   Map<String, Object?> receipt({bool versionTwo = false}) => {
     'protocolFormat': 'omniflow.workspace-group-executor.v1',
     'scope': versionTwo
@@ -60,6 +61,7 @@ void main() {
     failNextInitialWrite = false;
     missingUpdatedCandidate = false;
     missingInitialCandidate = false;
+    alternatePreparedCommit = null;
     SharedPreferences.setMockInitialValues({});
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
@@ -88,7 +90,12 @@ void main() {
               args['commitSha256'] == updatedCommit && missingUpdatedCandidate) {
             throw PlatformException(code: 'GROUP_CANDIDATE_MISSING');
           }
-          return receipt(versionTwo: versionTwo);
+          final output = receipt(versionTwo: versionTwo);
+          if (call.method == 'groupPrepareNoteUpdateFromNote' &&
+              alternatePreparedCommit != null) {
+            output['candidateCommitSha256'] = alternatePreparedCommit;
+          }
+          return output;
         });
   });
   tearDown(
@@ -295,6 +302,26 @@ void main() {
     expect((index[id] as Map)['commit'], isNull);
     expect((index[id] as Map)['pendingCommit'], commit);
     expect(find.textContaining('存在待恢复的候选副本'), findsOneWidget);
+  });
+
+
+  testWidgets('a different candidate cannot erase unresolved pending recovery evidence', (tester) async {
+    await open(tester);
+    await publish(tester);
+    await tap(tester, '1. 读取当前笔记');
+    failNextUpdateWrite = true;
+    await tap(tester, '2. 发布更新候选');
+    await tap(tester, '确认');
+    alternatePreparedCommit = 'c' * 64;
+    await tap(tester, '1. 读取当前笔记');
+    final writesBefore = calls.where((x) => x == 'groupWriteNoteCandidate').length;
+    await tap(tester, '2. 发布更新候选');
+    await tap(tester, '确认');
+    expect(calls.where((x) => x == 'groupWriteNoteCandidate').length, writesBefore);
+    final prefs = await SharedPreferences.getInstance();
+    final index = jsonDecode(prefs.getString('omniflow_group_copy_locators_v1')!) as Map;
+    expect((index[id] as Map)['commit'], commit);
+    expect((index[id] as Map)['pendingCommit'], updatedCommit);
   });
 
 }
