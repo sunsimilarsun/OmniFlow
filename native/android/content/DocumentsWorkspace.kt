@@ -1717,64 +1717,93 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (expectedParentSha256 != null &&
             !Regex("[0-9a-f]{64}").matches(expectedParentSha256))
             throw DocumentsFailure("INVALID_PARENT")
+        if (prefs.contains("workspace_archive_pending:${target.module}:${target.idHash}"))
+            throw DocumentsFailure("ARCHIVE_PENDING_RECOVERY")
         val (tree, root) = workspaceRoot(true)
-        val directory = workspaceLedgerFolder(tree, root, target, false)
+        val ledger = workspaceLedgerFolder(tree, root, target, false)
             ?: throw DocumentsFailure("STAGE_MISSING")
-        val data = workspaceStageBytes(tree, directory, target, contentSha256)
-        val before = workspaceHead(tree, directory, target)
+        val chain = workspaceEpochChain(tree, ledger, target)
+        val active = chain.last()
+        val latest = workspaceLatestHead(chain)
+        val globalParent = latest?.head
         val stageIntent = listOf(target.module, target.idHash, target.logicalPath,
             target.sourceRevision.toString(), target.sourceHash,
             target.formatVersion, contentSha256).joinToString("|")
         val pendingStage = prefs.getString(workspacePendingKey(target), null)
         if (pendingStage != null && pendingStage != stageIntent)
             throw DocumentsFailure("PENDING_RECOVERY")
-        val existingStableParent = workspaceStableParent(tree, root, target, false)
+        val stableParent = workspaceStableParent(tree, root, target, false)
         val leaf = target.logicalPath.substringAfterLast("/")
-        val initialStable = existingStableParent?.let { child(tree, it.id, leaf) }
-        if (before != null && before.entry.sourceRevision == target.sourceRevision) {
-            if (before.entry.sourceHash != target.sourceHash ||
-                before.entry.contentSha256 != contentSha256 ||
-                before.entry.formatVersion != target.formatVersion ||
-                before.entry.parentCommitSha256 != expectedParentSha256)
+        val initialStable = stableParent?.let { child(tree, it.id, leaf) }
+
+        // Retry of a previously committed generation, including a sealed
+        // epoch. Its previous global SHA is the local parent SHA, or the epoch
+        // anchor's previous head for the first generation of an epoch.
+        if (globalParent != null &&
+            globalParent.entry.sourceRevision == target.sourceRevision) {
+            val epoch = latest ?: throw DocumentsFailure("HEAD_MISSING")
+            val actualParent = if (globalParent.entry.generation == 1L &&
+                epoch.number > 1) epoch.anchor?.previousHeadSha256
+                else globalParent.entry.parentCommitSha256
+            if (globalParent.entry.sourceHash != target.sourceHash ||
+                globalParent.entry.contentSha256 != contentSha256 ||
+                globalParent.entry.formatVersion != target.formatVersion ||
+                actualParent != expectedParentSha256)
                 throw DocumentsFailure("HEAD_REVISION_CONFLICT")
+            val saved = workspaceStageBytes(
+                tree, epoch.directory, target, contentSha256
+            )
             if (initialStable == null ||
-                sha(read(tree, initialStable.id, WorkspaceFileLedger.MAX_BYTES)) != contentSha256)
+                sha(read(tree, initialStable.id, WorkspaceFileLedger.MAX_BYTES)) !=
+                    contentSha256 ||
+                sha(saved) != contentSha256)
                 throw DocumentsFailure("STABLE_CHANGED_CONFLICT")
-            if (workspaceStageBytes(tree, directory, target, contentSha256)
-                .contentEquals(data).not()) throw DocumentsFailure("STAGE_CHANGED")
             if (!prefs.edit().putBoolean(workspaceSeenKey(target), true)
                     .remove(workspacePendingKey(target))
                     .remove(workspacePublishKey(target)).commit())
                 throw DocumentsFailure("STATE_NOT_SAVED")
             return@synchronized WorkspaceFileLedger.receipt(target, "staged",
-                contentSha256, before) + mapOf("state" to "observed_head",
+                contentSha256, globalParent) + mapOf(
+                "state" to "observed_head", "epoch" to epoch.number,
+                "globalGeneration" to WorkspaceFileEpochs.globalGeneration(
+                    epoch.number, globalParent.entry.generation),
                 "unchanged" to true)
         }
-        if (before?.sha256 != expectedParentSha256)
+        if (globalParent?.sha256 != expectedParentSha256)
             throw DocumentsFailure("STALE_HEAD")
-        val next = try { WorkspaceFileLedger.next(target, before, contentSha256) }
-            catch (_: IllegalArgumentException) { throw DocumentsFailure("STALE_HEAD") }
+        if (globalParent != null &&
+            target.sourceRevision <= globalParent.entry.sourceRevision)
+            throw DocumentsFailure("STALE_HEAD")
+        if (active.head?.entry?.generation ==
+            WorkspaceFileLedger.MAX_VERSIONS.toLong())
+            throw DocumentsFailure("ARCHIVE_REQUIRED")
+
+        val directory = active.directory
+        val data = workspaceStageBytes(tree, directory, target, contentSha256)
+        val next = try {
+            WorkspaceFileLedger.next(target, active.head, contentSha256)
+        } catch (_: IllegalArgumentException) { throw DocumentsFailure("STALE_HEAD") }
         val serialized = WorkspaceFileLedger.encode(next)
         val pendingKey = workspacePublishKey(target)
-        val priorIntent = prefs.getString(pendingKey, null)
-        if (priorIntent != null && priorIntent != serialized)
+        val oldIntent = prefs.getString(pendingKey, null)
+        if (oldIntent != null && oldIntent != serialized)
             throw DocumentsFailure("HEAD_PENDING_CONFLICT")
-        // Never adopt arbitrary existing stable content when there is no
-        // previous portable head / matching durable app publication intent.
-        if (before == null && initialStable != null && priorIntent == null)
+        if (globalParent == null && initialStable != null && oldIntent == null)
             throw DocumentsFailure("UNTRACKED_STABLE_FILE")
-        if (before != null && initialStable == null)
+        if (globalParent != null && initialStable == null)
             throw DocumentsFailure("STABLE_MISSING")
-        if (priorIntent == null &&
+        if (oldIntent == null &&
             !prefs.edit().putString(pendingKey, serialized).commit())
             throw DocumentsFailure("STATE_NOT_SAVED")
+
+        // Only first-ever publication may write the stable target. A later
+        // version must already have been applied by an external/user editor.
         val stable = if (initialStable == null) {
-            if (before != null) throw DocumentsFailure("STABLE_MISSING")
+            if (globalParent != null) throw DocumentsFailure("STABLE_MISSING")
             val parent = workspaceStableParent(tree, root, target, true)
                 ?: throw DocumentsFailure("STABLE_DIRECTORY_MISSING")
-            // Creation is only attempted when the expected name is absent.
-            val found = child(tree, parent.id, leaf)
-            if (found != null) throw DocumentsFailure("UNTRACKED_STABLE_FILE")
+            if (child(tree, parent.id, leaf) != null)
+                throw DocumentsFailure("UNTRACKED_STABLE_FILE")
             val created = createFile(tree, parent, leaf)
             if (read(tree, created.id, WorkspaceFileLedger.MAX_BYTES).isNotEmpty())
                 throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
@@ -1788,19 +1817,21 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
             val checked = child(tree, parent.id, leaf)
                 ?: throw DocumentsFailure("STABLE_MISSING")
-            if (checked.id != created.id) throw DocumentsFailure("STABLE_CHANGED_CONFLICT")
+            if (checked.id != created.id)
+                throw DocumentsFailure("STABLE_CHANGED_CONFLICT")
             checked
         } else initialStable
         if (sha(read(tree, stable.id, WorkspaceFileLedger.MAX_BYTES)) != contentSha256)
             throw DocumentsFailure("STABLE_CHANGED_CONFLICT")
+
         val markerName = WorkspaceFileLedger.headName(next)
-        val existingMarker = child(tree, directory.id, markerName)
-        val marker = existingMarker ?: createFile(tree, directory, markerName)
-        if (existingMarker == null) {
-            if (read(tree, marker.id, 4096).isNotEmpty())
+        val priorFile = child(tree, directory.id, markerName)
+        val newFile = priorFile ?: createFile(tree, directory, markerName)
+        if (priorFile == null) {
+            if (read(tree, newFile.id, 4096).isNotEmpty())
                 throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
             try {
-                resolver.openOutputStream(documentUri(tree, marker.id), "wt")?.use {
+                resolver.openOutputStream(documentUri(tree, newFile.id), "wt")?.use {
                     it.write(serialized.toByteArray(Charsets.UTF_8))
                     it.flush()
                 } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
@@ -1808,23 +1839,28 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
             catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
         }
-        if (!read(tree, marker.id, 4096)
+        if (!read(tree, newFile.id, 4096)
             .contentEquals(serialized.toByteArray(Charsets.UTF_8)))
             throw DocumentsFailure("HEAD_MARKER_CONFLICT")
-        val confirmedHead = workspaceHead(tree, directory, target)
-            ?: throw DocumentsFailure("HEAD_MISSING")
-        if (confirmedHead.sha256 != WorkspaceFileLedger.headSha256(next))
+
+        val restored = workspaceEpochChain(tree, ledger, target)
+        val final = restored.lastOrNull()?.head ?: throw DocumentsFailure("HEAD_MISSING")
+        if (restored.last().number != active.number ||
+            final.sha256 != WorkspaceFileLedger.headSha256(next))
             throw DocumentsFailure("HEAD_CHAIN_CONFLICT")
         if (sha(read(tree, stable.id, WorkspaceFileLedger.MAX_BYTES)) != contentSha256)
             throw DocumentsFailure("STABLE_CHANGED_DURING_COMMIT")
-        if (sha(workspaceStageBytes(tree, directory, target, contentSha256))
-            != contentSha256) throw DocumentsFailure("STAGE_CHANGED")
+        if (!workspaceStageBytes(tree, directory, target, contentSha256)
+            .contentEquals(data)) throw DocumentsFailure("STAGE_CHANGED")
         if (!prefs.edit().putBoolean(workspaceSeenKey(target), true)
-                .remove(workspacePendingKey(target))
-                .remove(pendingKey).commit()) throw DocumentsFailure("STATE_NOT_SAVED")
+                .remove(workspacePendingKey(target)).remove(pendingKey).commit())
+            throw DocumentsFailure("STATE_NOT_SAVED")
         return@synchronized WorkspaceFileLedger.receipt(target, "staged",
-            contentSha256, confirmedHead) + mapOf(
-                "state" to "observed_head", "unchanged" to (existingMarker != null))
+            contentSha256, final) + mapOf(
+            "state" to "observed_head", "epoch" to active.number,
+            "globalGeneration" to WorkspaceFileEpochs.globalGeneration(
+                active.number, final.entry.generation),
+            "unchanged" to (priorFile != null))
     }
 
     /**
