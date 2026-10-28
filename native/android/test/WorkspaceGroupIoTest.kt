@@ -488,10 +488,7 @@ internal class WorkspaceGroupIoTest {
         fail("EXTERNAL_SNAPSHOT_CHANGED") {
             workspace.inspectExternalNoteImport(id, name, hash, db)
         }
-        assertEquals(0, (repo.execute("list", mapOf("kind" to "note", "limit" to 5))
-            ["items"] as List<*>).filterIsInstance<Map<*, *>>().count {
-                (it["title"] as? String)?.contains("外部副本") == true
-            })
+        assertEquals(1, S01LegacyNoteRoomSnapshot(db).capture().notes.size)
     }
 
 }
