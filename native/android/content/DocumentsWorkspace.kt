@@ -1758,7 +1758,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 code = "STABLE_CHANGED_CONFLICT"
             else {
                 try {
-                    val owningSegment = history.segments.lastOrNull {
+                    val owningSegment = history?.segments?.lastOrNull {
                         segment -> segment.heads.any { it.sha256 == head.sha256 }
                     } ?: throw DocumentsFailure("STAGE_MISSING")
                     workspaceStageBytes(tree, owningSegment.directory,
@@ -1794,7 +1794,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 "nextGeneration" to ((head?.entry?.generation ?: 0L) + 1L),
                 "archiveRequired" to (history?.last?.heads?.size ==
                     WorkspaceHistoryArchive.SEGMENT_SIZE &&
-                    history.last.seal == null),
+                    history?.last?.seal == null),
                 "headCurrentSourceRevision" to head?.entry?.sourceRevision,
                 "fileObservationMatchesHead" to (head != null &&
                     stableHash == head.entry.contentSha256 && code == null))
