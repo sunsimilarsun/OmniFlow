@@ -273,10 +273,10 @@ class S02CompleteRecordCodecTest {
         }
         expect("S02_SNAPSHOT_NOT_PROVEN") {
             S02StorageHandoff.stageRequest(original,
-                evidence().copy(sourceSchemaVersion = 4), audited(original))
+                evidence().copy(sourceSchemaVersion = 5), audited(original))
         }
         assertTrue(S02SnapshotAudit.inspect(
-            evidence().copy(sourceSchemaVersion = 4),
+            evidence().copy(sourceSchemaVersion = 5),
             listOf(S02SnapshotPage("same-room-tx", "stable-full-source-watermark",
                 0, true, listOf(original.content)))
         ).reasons.contains("UNSUPPORTED_B05_SCHEMA"))

@@ -60,7 +60,7 @@ internal object S02StorageHandoff {
         val c = S02CompleteRecordCodec.validate(value).content
         if (!snapshot.transactionallyFrozen || snapshot.snapshotId.isBlank() ||
             snapshot.sourceWatermark.isBlank() || snapshot.expectedEligibleCount < 1 ||
-            snapshot.sourceSchemaVersion != 3)
+            snapshot.sourceSchemaVersion !in setOf(3, 4))
             throw S02Rejected("S02_SNAPSHOT_NOT_PROVEN")
         if (c.deletedAt != null) throw S02Rejected("S02_TOMBSTONE_NOT_STAGED")
         val bytes = S02CompleteRecordCodec.encode(value)

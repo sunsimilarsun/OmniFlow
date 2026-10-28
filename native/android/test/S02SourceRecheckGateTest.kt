@@ -101,7 +101,7 @@ internal class S02SourceRecheckGateTest {
         }
         reject("S02_RECAPTURE_PARTIAL") {
             S02SourceRecheckGate.verify(v.request,
-                v.evidence.copy(sourceSchemaVersion = 4), v.audit, v.pages)
+                v.evidence.copy(sourceSchemaVersion = 5), v.audit, v.pages)
         }
         reject("S02_RECAPTURE_PARTIAL") {
             S02SourceRecheckGate.verify(v.request,

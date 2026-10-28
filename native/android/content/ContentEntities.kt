@@ -151,6 +151,15 @@ internal data class ContentCommandReceiptEntity(
     @ColumnInfo(name = "committed_at") val committedAt: Long
 )
 
+/** Private derived-state journal, never part of portable content metadata. */
+@Entity(tableName = "home_projection_journal")
+internal data class HomeProjectionJournalEntity(
+    @PrimaryKey val slot: Int = 1,
+    @ColumnInfo(name = "store_id") val storeId: String,
+    val generation: Long = 0,
+    @ColumnInfo(name = "acknowledged_generation") val acknowledgedGeneration: Long = -1,
+)
+
 /** Must never project body into a list operation. */
 internal data class ContentSummaryRow(
     val localId: Long,

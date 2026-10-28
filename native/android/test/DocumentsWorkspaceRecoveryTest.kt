@@ -219,8 +219,17 @@ internal class DocumentsWorkspaceRecoveryTest {
             private set
         var creates = 0
             private set
-        fun resetCounters() { outputOpens = 0; creates = 0 }
+        val writeNames = mutableListOf<String>()
+        var failWriteName: String? = null
+        var truncateNextReadName: String? = null
+        fun resetCounters() { outputOpens = 0; creates = 0; writeNames.clear() }
         fun bytes(id: String): ByteArray = records.getValue(id).file!!.readBytes()
+        fun childId(parent: String, name: String): String? =
+            records.values.singleOrNull { it.parent == parent && it.name == name }?.id
+        fun childNames(parent: String): List<String> = records.values.filter { it.parent == parent }.map { it.name }
+        fun removeChild(parent: String, name: String) {
+            records.values.singleOrNull { it.parent == parent && it.name == name }?.let { records.remove(it.id) }
+        }
         fun replaceBytes(parent: String, name: String, content: ByteArray) {
             records.values.single { it.parent == parent && it.name == name }.file!!.writeBytes(content)
         }
@@ -270,8 +279,20 @@ internal class DocumentsWorkspaceRecoveryTest {
         }
         override fun openDocument(documentId: String, mode: String,
                                   signal: CancellationSignal?): ParcelFileDescriptor {
-            if (mode.contains('w')) outputOpens++
-            return ParcelFileDescriptor.open(records.getValue(documentId).file!!,
+            val record = records.getValue(documentId)
+            val targetFile = requireNotNull(record.file)
+            if (mode.contains('w')) {
+                outputOpens++
+                writeNames += record.name
+                if (failWriteName == record.name) {
+                    failWriteName = null
+                    throw java.io.FileNotFoundException("injected write interruption")
+                }
+            } else if (truncateNextReadName == record.name && targetFile.length() > 0L) {
+                truncateNextReadName = null
+                targetFile.writeBytes(targetFile.readBytes().dropLast(1).toByteArray())
+            }
+            return ParcelFileDescriptor.open(targetFile,
                 ParcelFileDescriptor.parseMode(mode))
         }
     }

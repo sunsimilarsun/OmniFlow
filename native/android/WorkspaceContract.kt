@@ -37,6 +37,9 @@ internal data class WorkspaceLaunch(
     val destination: WorkspaceDestination,
     val contentItemId: String? = null,
     val aiInput: String? = null,
+    val todoItemId: String? = null,
+    val aiRequestId: String? = null,
+    val aiAutoSendAllowed: Boolean = false,
 ) {
     fun toWire(): Map<String, Any> = buildMap {
         put("schemaVersion", 1)
@@ -44,6 +47,11 @@ internal data class WorkspaceLaunch(
         put("destination", destination.wireValue)
         if (contentItemId != null) put("contentItemId", contentItemId)
         if (aiInput != null) put("aiInput", aiInput)
+        if (todoItemId != null) put("todoItemId", todoItemId)
+        if (aiRequestId != null) {
+            put("aiRequestId", aiRequestId)
+            put("aiAutoSendAllowed", aiAutoSendAllowed)
+        }
     }
 }
 
@@ -69,17 +77,26 @@ internal class WorkspaceLaunchMailbox(
 
     @Synchronized
     fun offer(rawDestination: String?, contentItemId: String? = null,
-              aiInput: String? = null): WorkspaceLaunch {
+              aiInput: String? = null, todoItemId: String? = null,
+              aiRequestId: String? = null, aiAutoSendAllowed: Boolean = false): WorkspaceLaunch {
         check(revision < Long.MAX_VALUE) { "Workspace navigation sequence exhausted" }
         revision += 1
         val dest = WorkspaceDestination.fromWire(rawDestination)
         val verified = contentItemId?.takeIf { uuid.matches(it) }
+        val verifiedTodo = todoItemId?.takeIf { uuid.matches(it) }
         // Only an explicitly requested AI workspace may carry text. It is never
         // a command, network instruction, approval, or source of ambient input.
         val validatedText = aiInput?.takeIf {
             it.isNotBlank() && it.length <= 16_000 && !it.contains('\u0000')
         }
         val destination = when {
+            aiRequestId != null && (dest != WorkspaceDestination.AI_HANDOFF ||
+                !Regex("router-ai-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").matches(aiRequestId)) ->
+                WorkspaceDestination.UNSUPPORTED
+            aiAutoSendAllowed && (aiRequestId == null || validatedText == null) ->
+                WorkspaceDestination.UNSUPPORTED
+            todoItemId != null && (dest != WorkspaceDestination.TODOS || verifiedTodo == null) ->
+                WorkspaceDestination.UNSUPPORTED
             dest == WorkspaceDestination.CONTENT_DETAIL && verified == null ->
                 WorkspaceDestination.UNSUPPORTED
             aiInput != null && (dest != WorkspaceDestination.AI_HANDOFF ||
@@ -89,7 +106,10 @@ internal class WorkspaceLaunchMailbox(
         return WorkspaceLaunch(
             "$sessionId:$revision", destination,
             if (destination == WorkspaceDestination.CONTENT_DETAIL) verified else null,
-            if (destination == WorkspaceDestination.AI_HANDOFF) validatedText else null
+            if (destination == WorkspaceDestination.AI_HANDOFF) validatedText else null,
+            if (destination == WorkspaceDestination.TODOS) verifiedTodo else null,
+            if (destination == WorkspaceDestination.AI_HANDOFF) aiRequestId else null,
+            destination == WorkspaceDestination.AI_HANDOFF && aiAutoSendAllowed
         ).also { pending = it }
     }
 

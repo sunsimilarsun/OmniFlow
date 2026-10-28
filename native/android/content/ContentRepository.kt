@@ -655,8 +655,11 @@ internal class ContentRepository(private val database: ContentDatabase) {
     private fun write(
         method: String, args: Map<String, Any?>, key: String?,
         action: () -> Map<String, Any?>
-    ): Map<String, Any?> {
+    ): Map<String, Any?> = synchronized(dev.omniflow.omniflow.HomeFocusNativePublisher.memoLock) {
         if (key == null || !commandKey.matches(key)) throw ContentRejected("INVALID_IDEMPOTENCY_KEY")
+        database.homeSnapshotContext?.let {
+            dev.omniflow.omniflow.HomeSnapshotStore.invalidateMemos(it)
+        }
         val digest = ContentContract.sha256(
             "content-v1\u0000" + method + "\u0000" + CanonicalContentJson.stringify(args))
         val response = database.runInTransaction(Callable {
@@ -667,6 +670,8 @@ internal class ContentRepository(private val database: ContentDatabase) {
                 return@Callable CanonicalContentJson.decodeObject(prior.responseJson)
             }
             val committed = action()
+            database.homeJournalInTransaction()
+            if (dao.advanceHomeGeneration() != 1) throw ContentRejected("REVISION_EXHAUSTED")
             dao.insertReceipt(ContentCommandReceiptEntity(
                 key, method, digest, CanonicalContentJson.stringify(committed), now()))
             committed
@@ -674,7 +679,15 @@ internal class ContentRepository(private val database: ContentDatabase) {
         // Search indexing is derived state. It runs only after the content+receipt
         // transaction commits, so an FTS failure can never roll back user content.
         refreshIndexAfterWrite(method, response)
-        return response
+        refreshHomeMemos()
+        response
+    }
+
+    private fun refreshHomeMemos() {
+        val context = database.homeSnapshotContext ?: return
+        // Derived summary failure must not turn a committed content receipt into
+        // a false save failure. This bounded query contains no bodies or SAF IO.
+        runCatching { dev.omniflow.omniflow.HomeFocusNativePublisher.publishMemos(context, database) }
     }
 
     private fun refreshIndexAfterWrite(method: String, response: Map<String, Any?>) {
@@ -728,6 +741,10 @@ internal class ContentRepository(private val database: ContentDatabase) {
             "search" -> search(args)
             "receipt" -> receipt(args)
             else -> throw ContentRejected("UNKNOWN_METHOD")
+        }.also {
+            // Opening the existing Notes list seeds older favorites without a
+            // Home/Router cold-start database initialization or background scan.
+            if (method == "list" && args["kind"] == "note") refreshHomeMemos()
         }
 
     companion object {

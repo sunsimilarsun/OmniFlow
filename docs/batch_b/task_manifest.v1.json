@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "project": "sunsimilarsun/OmniFlow",
   "date": "2026-10-27",
-  "status": "PREPARATION_ONLY",
+  "status": "HISTORICAL_PREPARATION_SNAPSHOT",
   "mainSha": "ad958d2057d249be4ba738ac8f72ac4609b65bfb",
   "activeDrafts": [
     {
@@ -271,5 +271,15 @@
     "integrationTests": "NOT_RUN",
     "apk": "NOT_RUN",
     "deviceSaf": "NOT_RUN"
+  },
+  "currentGuidance": {
+    "updated": "2026-10-28",
+    "planningEntry": "docs/ROADMAP.md",
+    "architectureEntry": "docs/ARCHITECTURE.md",
+    "baselineBranch": "integration/batch-b-b10-20261028",
+    "auditedBaselineSha": "7018c90c62d3969cb0026c6b5e35f27f68308afc",
+    "refetchBeforeImplementation": true,
+    "historicalTaskRowsAreNotDispatchInstructions": true,
+    "sharedWriteLocksRemainApplicable": true
   }
 }

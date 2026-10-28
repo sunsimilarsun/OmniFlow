@@ -7,6 +7,19 @@ import androidx.room.Query
 
 @Dao
 internal interface ContentDao {
+    @Query("SELECT * FROM home_projection_journal WHERE slot = 1")
+    fun homeJournal(): HomeProjectionJournalEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    fun insertHomeJournal(journal: HomeProjectionJournalEntity)
+
+    @Query("UPDATE home_projection_journal SET generation = generation + 1 WHERE slot = 1 AND generation < 9223372036854775807")
+    fun advanceHomeGeneration(): Int
+
+    @Query("""UPDATE home_projection_journal SET acknowledged_generation = :generation
+        WHERE slot = 1 AND store_id = :storeId AND generation = :generation""")
+    fun acknowledgeHomeGeneration(storeId: String, generation: Long): Int
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     fun insertItem(item: ContentItemEntity): Long
 

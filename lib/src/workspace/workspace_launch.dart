@@ -16,26 +16,41 @@ enum WorkspaceDestination {
   final String route;
 
   static WorkspaceDestination fromWire(String? value) => switch (value) {
-        null || '' || 'settings' => settings,
-        'search_config' => searchConfig,
-        'info_hub' => infoHub,
-        'todos' => todos,
-        'action_hub' => actionHub,
-        'ai_handoff' => aiHandoff,
-        'content_detail' => contentDetail,
-        'mail' => retiredMail,
-        _ => unsupported,
-      };
+    null || '' || 'settings' => settings,
+    'search_config' => searchConfig,
+    'info_hub' => infoHub,
+    'todos' => todos,
+    'action_hub' => actionHub,
+    'ai_handoff' => aiHandoff,
+    'content_detail' => contentDetail,
+    'mail' => retiredMail,
+    _ => unsupported,
+  };
 }
 
 class WorkspaceLaunch {
-  const WorkspaceLaunch({required this.requestId, required this.destination,
-    this.contentItemId, this.aiInput});
+  const WorkspaceLaunch({
+    required this.requestId,
+    required this.destination,
+    this.contentItemId,
+    this.aiInput,
+    this.todoItemId,
+    this.aiRequestId,
+    this.aiAutoSendAllowed = false,
+  });
   final String requestId;
   final WorkspaceDestination destination;
   final String? contentItemId;
+  final String? todoItemId;
+
   /// Explicit, bounded Router text. Never a send/execute instruction.
   final String? aiInput;
+
+  /// Business identity is durable; the navigation mailbox identity is not.
+  final String? aiRequestId;
+
+  /// Granted once by a fresh native Router tap, never by restored navigation.
+  final bool aiAutoSendAllowed;
 
   static WorkspaceLaunch parse(Object? raw) {
     if (raw is! Map || raw['schemaVersion'] != 1) {
@@ -43,33 +58,69 @@ class WorkspaceLaunch {
     }
     final id = raw['requestId'];
     final destination = raw['destination'];
-    if (id is! String || id.isEmpty || id.length > 96 ||
+    if (id is! String ||
+        id.isEmpty ||
+        id.length > 96 ||
         !RegExp(r'^[A-Za-z0-9_-]+:[1-9][0-9]*$').hasMatch(id) ||
         destination is! String) {
       throw const FormatException('Invalid workspace envelope');
     }
     final target = WorkspaceDestination.fromWire(destination);
     final contentId = raw['contentItemId'];
-    final validContentId = contentId is String &&
-        RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
-            .hasMatch(contentId);
+    final validContentId =
+        contentId is String &&
+        RegExp(
+          r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+        ).hasMatch(contentId);
     if (target == WorkspaceDestination.contentDetail && !validContentId ||
         target != WorkspaceDestination.contentDetail && contentId != null) {
       throw const FormatException('Invalid content workspace reference');
     }
+    final todoId = raw['todoItemId'];
+    if (todoId != null &&
+        (target != WorkspaceDestination.todos ||
+            todoId is! String ||
+            !RegExp(
+              r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+            ).hasMatch(todoId))) {
+      throw const FormatException('Invalid todo workspace reference');
+    }
     final input = raw['aiInput'];
     if (target == WorkspaceDestination.aiHandoff) {
-      if (input != null && (input is! String || input.trim().isEmpty ||
-          input.length > 16000 || input.contains('\u0000'))) {
+      if (input != null &&
+          (input is! String ||
+              input.trim().isEmpty ||
+              input.length > 16000 ||
+              input.contains('\u0000'))) {
         throw const FormatException('Invalid Router AI input');
       }
     } else if (input != null) {
       throw const FormatException('AI text belongs only to AI handoff');
     }
+    final aiId = raw['aiRequestId'];
+    final automatic = raw['aiAutoSendAllowed'];
+    if (aiId != null &&
+            (target != WorkspaceDestination.aiHandoff ||
+                aiId is! String ||
+                !RegExp(
+                  r'^router-ai-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+                ).hasMatch(aiId)) ||
+        automatic != null && (automatic is! bool || aiId == null) ||
+        automatic == true && input == null) {
+      throw const FormatException('Invalid Router draft permission');
+    }
     return WorkspaceLaunch(
-      requestId: id, destination: target,
-      contentItemId: target == WorkspaceDestination.contentDetail ? contentId as String : null,
-      aiInput: target == WorkspaceDestination.aiHandoff ? input as String? : null,
+      requestId: id,
+      destination: target,
+      contentItemId: target == WorkspaceDestination.contentDetail
+          ? contentId as String
+          : null,
+      todoItemId: todoId as String?,
+      aiInput: target == WorkspaceDestination.aiHandoff
+          ? input as String?
+          : null,
+      aiRequestId: aiId as String?,
+      aiAutoSendAllowed: automatic == true,
     );
   }
 }
@@ -89,8 +140,10 @@ class WorkspaceLaunchPump {
     required Future<bool> Function(WorkspaceDestination) navigate,
     Future<bool> Function(WorkspaceLaunch)? navigateLaunch,
     required void Function() onFailure,
-  }) : _transport = transport, _navigate = navigate,
-       _navigateLaunch = navigateLaunch, _onFailure = onFailure;
+  }) : _transport = transport,
+       _navigate = navigate,
+       _navigateLaunch = navigateLaunch,
+       _onFailure = onFailure;
 
   final WorkspaceLaunchTransport _transport;
   final Future<bool> Function(WorkspaceDestination) _navigate;
@@ -134,7 +187,8 @@ class WorkspaceLaunchPump {
           final applied = _navigateLaunch != null
               ? await _navigateLaunch(launch)
               : launch.destination != WorkspaceDestination.contentDetail &&
-                  await _navigate(launch.destination);
+                    launch.todoItemId == null &&
+                    await _navigate(launch.destination);
           if (_disposed) return;
           if (!applied) throw StateError('Workspace navigator not ready');
           _appliedId = launch.requestId;
@@ -144,7 +198,8 @@ class WorkspaceLaunchPump {
         // On a lost ACK the same id is acknowledged again, not navigated again.
       }
     } catch (_) {
-      _requested = false; // Do not spin on a broken channel. Resume/tap can retry.
+      _requested =
+          false; // Do not spin on a broken channel. Resume/tap can retry.
       if (!_disposed) _onFailure();
     }
   }

@@ -128,6 +128,8 @@ internal class TodoBridge(private val activity: MainActivity, messenger: BinaryM
                         }
                         else -> throw TodoRejected("UNSUPPORTED_METHOD")
                     }
+                    if (call.method in setOf("list", "get", "lists", "status"))
+                        runCatching { HomeFocusNativePublisher.publishTodos(app, store) }
                     Pair(data, null)
                 } catch (e: TodoRejected) { Pair(null, e.code) }
                 catch (_: Exception) { Pair(null, "TASK_DATABASE_UNAVAILABLE") }

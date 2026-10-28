@@ -20,7 +20,7 @@ internal object S01LegacyNoteAuditManifest {
     /** Preserves counts and per-record fingerprints; deliberately excludes bodies,
      * exact sourceKeys/URLs, tags, secret-bearing attachment paths and local_id. */
     fun encode(report: S01LegacyNoteAudit.Report): String {
-        require(report.format == S01LegacyNoteAudit.FORMAT && report.schemaVersion == 3 &&
+        require(report.format == S01LegacyNoteAudit.FORMAT && report.schemaVersion in setOf(3, 4) &&
             report.capturedAt >= 0 && report.sourceCount == report.entries.size &&
             report.entries.map { it.id }.distinct().size == report.entries.size &&
             report.entries.zipWithNext().all { (a, b) -> a.id < b.id } &&

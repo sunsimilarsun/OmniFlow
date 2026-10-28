@@ -160,7 +160,7 @@ internal class S02LegacyRoomSnapshot(private val database: ContentDatabase) {
             throw Refused("INVALID_CAPTURE_ARGUMENTS")
         return database.runInTransaction(Callable {
             val sql = database.openHelper.writableDatabase
-            if (sql.version != 3 || ContentDatabase.SCHEMA_VERSION != 3)
+            if (sql.version != ContentDatabase.SCHEMA_VERSION || sql.version !in setOf(3, 4))
                 throw Refused("UNSUPPORTED_B05_SCHEMA")
 
             val count = scalar(sql, "SELECT COUNT(*) FROM content_item AS c WHERE $eligible")
@@ -294,7 +294,7 @@ internal class S02LegacyRoomSnapshot(private val database: ContentDatabase) {
             )
             val snapshotId = "s02-b05-v3-" + watermark.take(32)
             val evidence = S02SnapshotEvidence(
-                snapshotId, watermark, values.size, true, sourceSchemaVersion = 3
+                snapshotId, watermark, values.size, true, sourceSchemaVersion = sql.version
             )
             val pages = if (values.isEmpty()) listOf(
                 S02CompleteSnapshotPage(snapshotId, watermark, 0, true, emptyList())

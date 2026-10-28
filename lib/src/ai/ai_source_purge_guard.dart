@@ -52,6 +52,6 @@ class AiSourcePurgeGuard {
       conversations: kept,
       clearActive: data.activeConversationId != null &&
           !keptIds.contains(data.activeConversationId),
-    );
+    ).protectRequestsFrom(data);
   }
 }

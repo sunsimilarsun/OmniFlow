@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
         const val EXTRA_DESTINATION = "dev.omniflow.workspace.destination"
         const val EXTRA_CONTENT_ITEM_ID = "dev.omniflow.workspace.content_item_id"
         const val EXTRA_AI_INPUT = "dev.omniflow.workspace.ai_input"
+        const val EXTRA_AI_REQUEST_ID = "dev.omniflow.workspace.ai_request_id"
     }
     // Flutter must use a translucent render surface for a transparent home.
     override fun getBackgroundMode(): FlutterActivityLaunchConfigs.BackgroundMode =
@@ -36,8 +37,7 @@ class MainActivity : FlutterActivity() {
         // Store the launch before configureFlutterEngine can expose the channel.
         captureActionContext(intent)
         captureTodoTarget(intent)
-        workspaceLaunches.offer(workspaceDestinationFor(intent),
-            contentItemIdFor(intent), aiInputFor(intent))
+        captureWorkspaceLaunch(intent)
         // An Activity created with an opaque launch theme can remain opaque
         // even when Flutter's NormalTheme later becomes transparent.
         // Explicitly keep the decor transparent before attaching Flutter.
@@ -54,8 +54,7 @@ class MainActivity : FlutterActivity() {
         setIntent(newIntent)
         captureActionContext(newIntent)
         captureTodoTarget(newIntent)
-        workspaceLaunches.offer(workspaceDestinationFor(newIntent),
-            contentItemIdFor(newIntent), aiInputFor(newIntent))
+        captureWorkspaceLaunch(newIntent)
         flutterEngine?.let { engine ->
             MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
                 .invokeMethod(
@@ -83,6 +82,7 @@ class MainActivity : FlutterActivity() {
     private var todoBridge: TodoBridge? = null
     private var todoLaunchTarget: String? = null
     private var actionBridge: ActionBridge? = null
+    private var routerAiDraftBridge: RouterAiDraftBridge? = null
     private var actionContextSeed: Map<String, Any?>? = null
     private var mediaWorkspaceClient: PlaybackSessionClient? = null
     private var mediaWorkspaceSessionId: String? = null
@@ -118,6 +118,24 @@ class MainActivity : FlutterActivity() {
     private fun aiInputFor(source: Intent?): String? =
         if (workspaceDestinationFor(source) == WorkspaceDestination.AI_HANDOFF.wireValue)
             source?.getStringExtra(EXTRA_AI_INPUT) else null
+
+    private fun captureWorkspaceLaunch(source: Intent?) {
+        val destination = workspaceDestinationFor(source)
+        val input = aiInputFor(source)
+        val requestId = if (destination == "ai_handoff")
+            source?.getStringExtra(EXTRA_AI_REQUEST_ID) else null
+        // An Intent cannot confer send permission. Only the process-local,
+        // single-use permit created by the Router tap can do that.
+        val fresh = requestId != null && runCatching {
+            RouterAiDraftStore(applicationContext).takeFreshAutomaticPermit(requestId, input)
+        }.getOrDefault(false)
+        workspaceLaunches.offer(destination, contentItemIdFor(source), input,
+            todoItemIdFor(source), requestId, fresh)
+    }
+
+    private fun todoItemIdFor(source: Intent?): String? =
+        if (workspaceDestinationFor(source) == WorkspaceDestination.TODOS.wireValue)
+            source?.getStringExtra(TodoReminders.EXTRA_ITEM) else null
 
     @Synchronized
     internal fun takeActionContext(): Map<String, Any?>? {
@@ -159,6 +177,8 @@ class MainActivity : FlutterActivity() {
         todoBridge = TodoBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         actionBridge?.close()
         actionBridge = ActionBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        routerAiDraftBridge?.close()
+        routerAiDraftBridge = RouterAiDraftBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 if (localSearch().handle(call, result)) return@setMethodCallHandler
@@ -171,7 +191,11 @@ class MainActivity : FlutterActivity() {
                         if (requestId == null || requestId.length !in 1..96) {
                             result.error("INVALID_INPUT", "工作区请求编号无效", null)
                         } else {
-                            result.success(workspaceLaunches.acknowledge(requestId))
+                            val acknowledged = workspaceLaunches.acknowledge(requestId)
+                            // The new envelope owns the exact target. Drop the legacy
+                            // take-once copy only when ACK consumed this request.
+                            if (acknowledged) todoLaunchTarget = null
+                            result.success(acknowledged)
                         }
                     }
                     "updateHomeRss" -> {
@@ -458,6 +482,8 @@ class MainActivity : FlutterActivity() {
         localSearchBridge = null
         actionBridge?.close()
         actionBridge = null
+        routerAiDraftBridge?.close()
+        routerAiDraftBridge = null
         contentBridge?.close()
         contentBridge = null
         todoBridge?.close()

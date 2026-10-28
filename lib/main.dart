@@ -9,6 +9,8 @@ import 'src/pages/info_cards_page.dart';
 import 'src/pages/action_hub_page.dart';
 import 'src/pages/ai_chat_page.dart';
 import 'src/ai/router_ai_entry.dart';
+import 'src/ai/router_ai_drafts_page.dart';
+import 'src/security/ai_credential_adapter.dart';
 import 'src/todos/todos_page.dart';
 import 'src/pages/retired_mail_page.dart';
 import 'src/services/legacy_mail_retirement.dart';
@@ -128,6 +130,7 @@ class _OmniFlowAppState extends State<OmniFlowApp>
   // Neither path inspects clipboard nor executes an action on navigation.
   Future<bool> _navigateLaunch(WorkspaceLaunch launch) {
     if (launch.destination != WorkspaceDestination.contentDetail &&
+        launch.destination != WorkspaceDestination.todos &&
         launch.destination != WorkspaceDestination.aiHandoff) {
       return _navigate(launch.destination);
     }
@@ -148,6 +151,8 @@ class _OmniFlowAppState extends State<OmniFlowApp>
           MaterialPageRoute<void>(builder: (_) =>
             launch.destination == WorkspaceDestination.contentDetail
               ? ContentSearchTargetPage(itemId: id!)
+              : launch.destination == WorkspaceDestination.todos
+                ? TodosPage(initialItemId: launch.todoItemId)
               : _routerAiPage(launch)),
           (route) => false,
         );
@@ -162,14 +167,26 @@ class _OmniFlowAppState extends State<OmniFlowApp>
   }
 
   /// Reuse S07's bounded deterministic classifier, B09's human review and
-  /// B07's chat composer. This page is never an automatic send/dispatch.
+  /// B07's durable send gate. Only a fresh native Router permit allows an attempt.
+  void _openRouterDrafts() => _navigator.currentState?.push<void>(
+    MaterialPageRoute<void>(builder: (_) => const RouterAiDraftsPage()));
+
+  void _reviewRouterCommand(String input) => _navigator.currentState?.push<void>(
+    MaterialPageRoute<void>(builder: (_) => ActionHubPage(initialCommand: input)));
+
   Widget _routerAiPage(WorkspaceLaunch? launch) {
-    if (launch == null) return const AiChatPage();
+    if (launch == null) return AiChatPage(credentialStore: SecureAiCredentialAdapter(),
+      onOpenRouterDrafts: _openRouterDrafts, onReviewRouterCommand: _reviewRouterCommand);
     try {
       final decision = RouterAiEntry.decide(launch);
       return switch (decision.mode) {
         RouterAiEntryMode.chat =>
-          AiChatPage(initialComposerText: decision.rawInput),
+          AiChatPage(initialComposerText: decision.rawInput,
+            routerRequestId: launch.aiRequestId,
+            autoSendRouterDraft: launch.aiAutoSendAllowed,
+            onOpenRouterDrafts: _openRouterDrafts,
+            onReviewRouterCommand: _reviewRouterCommand,
+            credentialStore: SecureAiCredentialAdapter()),
         RouterAiEntryMode.actionReview ||
         RouterAiEntryMode.clarification =>
           ActionHubPage(initialCommand: decision.rawInput),
@@ -216,7 +233,7 @@ class _OmniFlowAppState extends State<OmniFlowApp>
         WorkspaceDestination.settings => const RouterSettingsPage(),
         WorkspaceDestination.searchConfig => const RouterSettingsPage(searchOnly: true),
         WorkspaceDestination.infoHub => const InfoCardsPage(),
-        WorkspaceDestination.todos => const TodosPage(),
+        WorkspaceDestination.todos => TodosPage(initialItemId: widget.initialLaunch?.todoItemId),
         WorkspaceDestination.actionHub => const ActionHubPage(),
         WorkspaceDestination.aiHandoff => _routerAiPage(widget.initialLaunch),
         WorkspaceDestination.contentDetail => widget.initialLaunch?.contentItemId == null
@@ -231,7 +248,7 @@ class _OmniFlowAppState extends State<OmniFlowApp>
         '/info': (_) => const InfoCardsPage(),
         '/todos': (_) => const TodosPage(),
         '/actions': (_) => const ActionHubPage(),
-        '/ai-handoff': (_) => const AiChatPage(),
+        '/ai-handoff': (_) => _routerAiPage(null),
         '/mail': (_) => const RetiredMailPage(),
         '/unsupported': (_) => const _UnsupportedWorkspacePage(),
       },

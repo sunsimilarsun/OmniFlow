@@ -55,6 +55,9 @@ foreach ($taskSource in @('TodoStore.kt', 'TodoReminders.kt', 'TodoBridge.kt')) 
 Copy-Item (Join-Path $project 'native/android/ActionBridge.kt') (Join-Path $kotlin 'ActionBridge.kt') -Force
 Copy-Item (Join-Path $project 'native/android/ActionRequestPolicy.kt') (Join-Path $kotlin 'ActionRequestPolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/WorkspaceContract.kt') (Join-Path $kotlin 'WorkspaceContract.kt') -Force
+foreach ($draftSource in @('RouterAiDraftStore.kt', 'RouterAiDraftBridge.kt')) {
+  Copy-Item (Join-Path $project ('native/android/' + $draftSource)) (Join-Path $kotlin $draftSource) -Force
+}
 Copy-Item (Join-Path $project 'native/android/SearchUiContract.kt') (Join-Path $kotlin 'SearchUiContract.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniUiPreferences.kt') (Join-Path $kotlin 'OmniUiPreferences.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniNativeUi.kt') (Join-Path $kotlin 'OmniNativeUi.kt') -Force
@@ -69,6 +72,7 @@ Copy-Item (Join-Path $project 'native/android/OmniHomeActivity.kt') (Join-Path $
 # Delete the retired delegate from older generated Android projects.
 Remove-Item (Join-Path $kotlin 'MailActions.kt') -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $project 'native/android/HomeSnapshotStore.kt') (Join-Path $kotlin 'HomeSnapshotStore.kt') -Force
+Copy-Item (Join-Path $project 'native/android/HomeFocusNativePublisher.kt') (Join-Path $kotlin 'HomeFocusNativePublisher.kt') -Force
 Copy-Item (Join-Path $project 'native/android/HomeLayoutStore.kt') (Join-Path $kotlin 'HomeLayoutStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/HomeLayoutModel.kt') (Join-Path $kotlin 'HomeLayoutModel.kt') -Force
 Copy-Item (Join-Path $project 'native/android/HomeGesturePolicy.kt') (Join-Path $kotlin 'HomeGesturePolicy.kt') -Force
@@ -126,6 +130,7 @@ foreach ($batchBTest in @('BrowserOpenDataB1ContractTest.kt', 'BrowserOpenDataTe
 
 Copy-Item (Join-Path $project 'native/android/test/BrowserAbpRulesTest.kt') (Join-Path $testDir 'BrowserAbpRulesTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractTest.kt') (Join-Path $testDir 'WorkspaceContractTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/RouterAiDraftStoreTest.kt') (Join-Path $testDir 'RouterAiDraftStoreTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractChecks.kt') (Join-Path $testDir 'WorkspaceContractChecks.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/ActionRequestPolicyTest.kt') (Join-Path $testDir 'ActionRequestPolicyTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/SearchUiContractTest.kt') (Join-Path $testDir 'SearchUiContractTest.kt') -Force
@@ -136,6 +141,9 @@ Copy-Item (Join-Path $project 'native/android/test/MediaProbePolicyTest.kt') (Jo
 Copy-Item (Join-Path $project 'native/android/test/MediaPlaybackCacheTest.kt') (Join-Path $testDir 'MediaPlaybackCacheTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/HomeContractChecks.kt') (Join-Path $testDir 'HomeContractChecks.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/HomeContractTest.kt') (Join-Path $testDir 'HomeContractTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/HomeFocusPublisherTest.kt') (Join-Path $testDir 'HomeFocusPublisherTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/HomeFocusRecoveryTest.kt') (Join-Path $testDir 'HomeFocusRecoveryTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/HomeFocusBoundaryTimerTest.kt') (Join-Path $testDir 'HomeFocusBoundaryTimerTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/PlaybackUiContractChecks.kt') (Join-Path $testDir 'PlaybackUiContractChecks.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/PlaybackUiContractTest.kt') (Join-Path $testDir 'PlaybackUiContractTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaOfflineDownloadsTest.kt') (Join-Path $testDir 'MediaOfflineDownloadsTest.kt') -Force

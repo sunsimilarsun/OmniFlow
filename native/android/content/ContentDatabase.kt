@@ -8,7 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * B05 content database. Never initialized from Application, RouterEntry or Home.
+ * B05 content database. Never initialized from Application, RouterEntry or Home
+ * first frame. Home may reconcile an already-existing DB after its first draw.
  * Deliberately no fallbackToDestructiveMigration: unknown schemas must survive failures.
  */
 @Database(
@@ -20,17 +21,30 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ContentRelationEntity::class,
         ContentIndexStateEntity::class,
         ContentCommandReceiptEntity::class,
+        HomeProjectionJournalEntity::class,
         ContentFtsEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 internal abstract class ContentDatabase : RoomDatabase() {
     abstract fun contentDao(): ContentDao
+    // Application only; a derived Home write must never retain an Activity.
+    // Custom test builders may leave this null without affecting business writes.
+    internal var homeSnapshotContext: Context? = null
+    internal val homeProjectionInstanceId = java.util.UUID.randomUUID().toString()
+
+    /** Only called inside the source transaction/capture transaction. */
+    internal fun homeJournalInTransaction(): HomeProjectionJournalEntity {
+        check(inTransaction()) { "Home journal requires source transaction" }
+        val dao = contentDao()
+        return dao.homeJournal() ?: HomeProjectionJournalEntity(storeId = java.util.UUID.randomUUID().toString())
+            .also { dao.insertHomeJournal(it) }
+    }
 
     companion object {
         const val NAME = "omniflow_content_v1.db"
-        const val SCHEMA_VERSION = 3
+        const val SCHEMA_VERSION = 4
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(database: SupportSQLiteDatabase) {
@@ -49,6 +63,14 @@ internal abstract class ContentDatabase : RoomDatabase() {
                 )
             }
         }
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("""CREATE TABLE IF NOT EXISTS `home_projection_journal` (
+                    `slot` INTEGER NOT NULL, `store_id` TEXT NOT NULL,
+                    `generation` INTEGER NOT NULL, `acknowledged_generation` INTEGER NOT NULL,
+                    PRIMARY KEY(`slot`))""")
+            }
+        }
         @Volatile private var singleton: ContentDatabase? = null
 
         fun instance(context: Context): ContentDatabase =
@@ -60,7 +82,8 @@ internal abstract class ContentDatabase : RoomDatabase() {
         fun open(context: Context, name: String): ContentDatabase =
             Room.databaseBuilder(context.applicationContext, ContentDatabase::class.java, name)
                 .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
+                .also { it.homeSnapshotContext = context.applicationContext }
     }
 }

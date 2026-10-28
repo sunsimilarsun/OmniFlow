@@ -100,8 +100,8 @@ class AiTracePrivacyService {
       await _preferences.remove(run.key);
     }
     if (removedChats != 0) {
-      final pruned = AiSourcePurgeGuard.withoutSources(history, {sourceItemId});
-      await PreferencesAiHistoryStore(preferences: _preferences).save(pruned);
+      await PreferencesAiHistoryStore(preferences: _preferences).update(
+        (latest) => AiSourcePurgeGuard.withoutSources(latest, {sourceItemId}));
     }
     // Verify the persisted values, not a UI read filtered by the marker.
     if ((await _matchingRuns(sourceItemId)).isNotEmpty ||

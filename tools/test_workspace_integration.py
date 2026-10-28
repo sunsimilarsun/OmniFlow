@@ -14,7 +14,12 @@ class WorkspaceIntegrationTests(unittest.TestCase):
         source = read('native/android/MainActivity.kt')
         start = source.index('override fun onCreate(')
         body = source[start:source.index('override fun onNewIntent(', start)]
-        self.assertLess(body.index('workspaceLaunches.offer('), body.index('super.onCreate('))
+        self.assertLess(body.index('captureWorkspaceLaunch(intent)'), body.index('super.onCreate('))
+        capture = source[source.index('private fun captureWorkspaceLaunch('):
+                         source.index('private fun todoItemIdFor(')]
+        self.assertIn('workspaceLaunches.offer(', capture)
+        self.assertIn('takeFreshAutomaticPermit(requestId, input)', capture)
+        self.assertNotIn('getBooleanExtra(', capture)
         self.assertIn('"getWorkspaceLaunch"', source)
         self.assertIn('"ackWorkspaceLaunch"', source)
         self.assertIn('workspaceLaunches.acknowledge(requestId)', source)

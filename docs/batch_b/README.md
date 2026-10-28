@@ -1,3 +1,21 @@
+# Batch B · 当前协作入口与历史前置记录
+
+**当前规划基线：B10 `7018c90`，2026-10-28。** PR #112已合入B10，自动验证及本地APK已有证据；真实SAF、旧数据切源和设备验收仍待完成。执行状态与下一工作包只在[ROADMAP](../ROADMAP.md)维护，技术边界见[ARCHITECTURE](../ARCHITECTURE.md)。
+
+## 当前执行规则
+
+1. 实施时重新核对最新B10及本包依赖，使用独立功能分支面向B10；不要按下方历史表从旧main重开B1或机械接续旧PR。
+2. 三个工作流为I1聊天/Router可靠交互、I2真实Home摘要、D1/D2文件写入与可恢复单NOTE；S03/S09随存储流前移。B10串行集成公共入口/Host，领域owner保留唯一写入责任。
+3. 已有codec、UI和运行时逐项复用；PR #110/#111已由#112吸收。不能把新增分支/DTO/演示当成业务完成。
+4. 各切片执行定向自动测试，集成候选执行全套回归；真机按用户安排集中进行。旧“全部模块开发完才跑自动测试”已不适用。
+5. 每个领域切换前必须具备该声明范围的实际恢复证明；单NOTE试点不等于全库完成。Provider未验收时不对真实旧数据激活。
+6. 数据红线继续遵循[STORAGE_CONTRACT](STORAGE_CONTRACT.md)、[MIGRATION_ACCEPTANCE](MIGRATION_ACCEPTANCE.md)、[UI规格](UI_PARITY_v0171.md)和[文件归属](MODULE_OWNERSHIP.md)。
+
+`task_manifest.v1.json`已标记为历史B1准备快照；其中tasks/activeDrafts是当时的清单，不能用于直接派发当前工作。本轮不创建第二份当前任务台账。当前启动模板见[START_TASKS](START_TASKS.md)。
+
+<details>
+<summary>2026-10-27 B1前置原文（历史，执行次序与分支规则已由上文替代）</summary>
+
 # OmniFlow · 批次 B 开发前置总控（v0.17.1）
 
 **状态：PREPARATION_ONLY；这是开发协调文档，不表示 S00–S09 已迁移或测试通过。**
@@ -60,3 +78,5 @@
 > 开始前读取 GitHub 最新 main、AGENTS.md、`docs/batch_b/README.md`、`STORAGE_CONTRACT.md`、`MODULE_OWNERSHIP.md`、`task_manifest.v1.json` 和本模块交接；B1 只碰本模块拥有的独立文件。B2 不得越过 S00 物理文件权威协议；每轮提交有效代码/测试源码和交接文档，推送独立 Draft PR，报告实际 SHA/未执行测试。不要更改 main/别的分支或清理旧数据库。
 
 完整 v0.17.1 批次 B 提示词保留在用户先前交付的 ZIP；本仓库文档是后续对话可检索、可审查的统一前置契约，不能将新文档当成已经实现的 API。
+
+</details>

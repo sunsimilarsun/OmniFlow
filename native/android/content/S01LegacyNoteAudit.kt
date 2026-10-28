@@ -146,7 +146,7 @@ internal object S01LegacyNoteAudit {
     }
 
     fun audit(snapshot: Snapshot): Report {
-        require(snapshot.schemaVersion == 3 && snapshot.capturedAt >= 0 &&
+        require(snapshot.schemaVersion in setOf(3, 4) && snapshot.capturedAt >= 0 &&
             snapshot.distinctIncidentRelationCount >= 0) { "UNSUPPORTED_SNAPSHOT" }
         val byId = snapshot.notes.associateBy { it.id }
         require(byId.size == snapshot.notes.size) { "DUPLICATE_NOTE_ID" }

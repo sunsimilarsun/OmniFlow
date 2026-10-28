@@ -2,14 +2,19 @@ package dev.omniflow.omniflow
 
 import android.app.Activity
 import android.app.Dialog
+import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
@@ -74,6 +79,24 @@ class OmniHomeActivity : Activity() {
     private var appError = ""
     private val iconCache = LruCache<String, Drawable>(64)
     private var summary = HomeSnapshotStore.Data("", 0L, emptyList())
+    private var focusOpening = false
+    private val summaryListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        main.post {
+            if (foreground && initialized && alive()) {
+                val safe = HomeSnapshotStore.forDisplay(summary)
+                if (safe != summary) { summary = safe; render() }
+                reloadState()
+            }
+        }
+    }
+    @Volatile private var focusRecoveryGeneration = 0
+    private var timeReceiverRegistered = false
+    private val focusBoundary = HomeFocusBoundaryTimer(main) { refreshFocusAfterBoundary() }
+    private val focusTimeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            main.post { refreshFocusAfterBoundary() }
+        }
+    }
     private lateinit var root: LinearLayout
     private var scroll: ScrollView? = null
     private var renderedPageId: String? = null
@@ -108,7 +131,9 @@ class OmniHomeActivity : Activity() {
         root.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
                 root.viewTreeObserver.removeOnPreDrawListener(this)
-                root.post { if (!isFinishing && !isDestroyed) { initialized = true; reloadState(); loadApps() } }
+                root.post { if (!isFinishing && !isDestroyed) {
+                    initialized = true; reloadState(); loadApps(); recoverFocusAfterDraw()
+                } }
                 return true
             }
         })
@@ -158,16 +183,39 @@ class OmniHomeActivity : Activity() {
     }
     override fun onStart() {
         super.onStart(); foreground = true
+        HomeSnapshotStore.observe(applicationContext, summaryListener, true)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_CHANGED); addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_DATE_CHANGED)
+            if (Build.VERSION.SDK_INT >= 28) addAction(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED)
+        }
+        timeReceiverRegistered = runCatching {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(focusTimeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            else {
+                @Suppress("DEPRECATION") registerReceiver(focusTimeReceiver, filter)
+            }
+            true
+        }.getOrDefault(false)
         if (state?.pages?.any { it.widgets.isNotEmpty() } == true) startWidgetListening()
     }
     override fun onResume() {
         super.onResume()
+        HomeSnapshotStore.suspendVisibility()
+        summary = HomeSnapshotStore.forDisplay(summary)
         if (initialized) {
-            reloadState()
+            render()
+            // Clock/zone/permission validity can change with identical prefs.
+            reloadState(forceRender = true)
+            recoverFocusAfterDraw()
             if (SystemClock.elapsedRealtime() - lastRefreshAt > 30000L) loadApps()
         }
     }
     override fun onStop() {
+        focusRecoveryGeneration++
+        focusBoundary.cancel()
+        if (timeReceiverRegistered) runCatching { unregisterReceiver(focusTimeReceiver) }
+        timeReceiverRegistered = false
+        HomeSnapshotStore.observe(applicationContext, summaryListener, false)
         foreground = false; rememberScroll()
         if (widgetListening) { runCatching { widgetHost.stopListening() }; widgetListening = false }
         super.onStop()
@@ -219,7 +267,7 @@ class OmniHomeActivity : Activity() {
         "UNSUPPORTED_SCHEMA", "UNSUPPORTED_JOURNAL" -> "布局版本不受支持，原文件保留，已停止写入"
         else -> "无法安全读取或保存桌面布局，原文件保留；未重置配置"
     }
-    private fun reloadState() {
+    private fun reloadState(forceRender: Boolean = false) {
         if (!alive() || layoutBusy || widgetCoordinator?.busy == true) return
         val generation = ++dataGeneration
         HomeIo.executor.execute {
@@ -238,14 +286,15 @@ class OmniHomeActivity : Activity() {
                     state = fresh; dataFailure = ""
                     restoredPage = null
                 }.onFailure { error -> dataFailure = readableFailure(error) }
-                summary = snap.getOrDefault(summary)
+                summary = HomeSnapshotStore.forDisplay(snap.getOrDefault(summary))
                 journalFailure = pending.isFailure
                 pendingJournal = pending.getOrNull()
                 if (pendingJournal != null || state?.releaseWidgetIds?.isNotEmpty() == true) {
                     coordinator().attach(pendingJournal)
                 } else widgetCoordinator?.attach(null)
-                if (oldState != state || oldSummary != summary || oldPalette != palette || dataFailure.isNotBlank() ||
+                if (forceRender || oldState != state || oldSummary != summary || oldPalette != palette || dataFailure.isNotBlank() ||
                     pendingJournal != null || !renderedReady()) render()
+                armFocusBoundary()
                 state?.takeIf { !journalFailure }?.let { current ->
                     if (current.pages.any { it.widgets.isNotEmpty() }) startWidgetListening()
                     widgetCoordinator?.reconcile(current)
@@ -257,6 +306,40 @@ class OmniHomeActivity : Activity() {
                 }
             }
         }
+    }
+
+    /** Post through the completed first draw; no DB/SAF work in the first frame. */
+    private fun recoverFocusAfterDraw() {
+        if (!initialized || !foreground || !alive()) return
+        val generation = ++focusRecoveryGeneration
+        root.postOnAnimation {
+            main.post {
+                if (!alive() || !foreground || generation != focusRecoveryGeneration) return@post
+                HomeIo.executor.execute {
+                    if (generation != focusRecoveryGeneration) return@execute
+                    HomeFocusNativePublisher.reconcileExisting(applicationContext)
+                    main.post {
+                        if (alive() && foreground && generation == focusRecoveryGeneration)
+                            reloadState(forceRender = true)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun armFocusBoundary() {
+        focusBoundary.cancel()
+        if (!initialized || !foreground || !alive()) return
+        focusBoundary.arm(summary.focus)
+    }
+
+    private fun refreshFocusAfterBoundary() {
+        if (!initialized || !foreground || !alive()) return
+        HomeSnapshotStore.suspendVisibility()
+        summary = HomeSnapshotStore.forDisplay(summary)
+        render()
+        recoverFocusAfterDraw()
+        armFocusBoundary()
     }
     private fun renderedReady() = root.tag == "loaded"
     private fun coordinator(): HomeWidgetCoordinator = widgetCoordinator ?: HomeWidgetCoordinator(this, layout,
@@ -530,15 +613,20 @@ class OmniHomeActivity : Activity() {
         val title = focusCardTitle(card)
         addView(u.text(title, 13f).apply { setTypeface(null, Typeface.BOLD) })
         val focus = summary.focus
-        if (focus == null || focus.isStaleAt(System.currentTimeMillis())) {
+        val now = System.currentTimeMillis()
+        val stale = focus != null && if (card.kind == HomeCardKind.PINNED_MEMO)
+            focus.isMemoStaleAt(now) else focus.isTodoStaleAt(now)
+        val verified = if (card.kind == HomeCardKind.PINNED_MEMO) summary.memoVerified else summary.todoVerified
+        if (focus == null || !verified || stale) {
             addView(u.text(if (focus == null) "尚未同步内容，请先进入对应工作区"
+                else if (!verified) "摘要暂不可用，请进入对应工作区查看"
                 else "本地快照已过期，请进入对应工作区更新", 12f, true))
         } else when (card.kind) {
             HomeCardKind.TODAY_TODO -> {
                 val todo = focus.todo
                 if (todo.status != "ready") addView(u.text(focusStatus(todo.status), 12f, true))
                 else {
-                    addView(u.text("${todo.incompleteCount} 项未完成", 21f).apply {
+                    addView(u.text("今日及逾期 ${todo.incompleteCount} 项", 21f).apply {
                         setPadding(0, dp(8), 0, dp(4))
                     })
                     if (todo.overdueCount > 0)
@@ -552,7 +640,8 @@ class OmniHomeActivity : Activity() {
             }
             HomeCardKind.NEXT_REMINDER -> {
                 val reminder = focus.nextReminder
-                if (reminder.status != "ready") addView(u.text(focusStatus(reminder.status), 12f, true))
+                if (!HomeFocusNativePublisher.reminderAvailable(applicationContext, focus, now))
+                    addView(u.text("暂无待触发的提醒；可在待办中设置", 12f, true))
                 else {
                     addView(u.text(reminder.title, 17f).apply {
                         setPadding(0, dp(8), 0, dp(4))
@@ -567,7 +656,7 @@ class OmniHomeActivity : Activity() {
             }
             HomeCardKind.PINNED_MEMO -> {
                 val memo = focus.memos.firstOrNull { it.itemId == card.itemId }
-                if (memo == null) addView(u.text("该备忘录未在本地快照中，需重新同步", 12f, true))
+                if (memo == null) addView(u.text("该备忘录已移除收藏、归档、删除或尚未同步", 12f, true))
                 else if (memo.status != "ready") addView(u.text(focusStatus(memo.status), 12f, true))
                 else {
                     addView(u.text(memo.title, 17f).apply {
@@ -581,13 +670,42 @@ class OmniHomeActivity : Activity() {
                 }
             }
         }
-        addView(u.text("点击管理卡片 · 内容详情入口待接线", 11f, true).apply {
+        addView(u.text(if (card.kind == HomeCardKind.TODAY_TODO)
+            "点击打开首项 · 长按管理布局" else "点击打开来源 · 长按管理布局", 11f, true).apply {
             setPadding(0, dp(10), 0, 0)
         })
         isFocusable = true
-        contentDescription = "$title，点击管理布局"
-        setOnClickListener { focusCardOptions(card) }
+        contentDescription = "$title，点击打开来源，长按管理布局"
+        setOnClickListener { openFocusCard(card) }
         setOnLongClickListener { focusCardOptions(card); true }
+    }
+
+    private fun openFocusCard(card: HomeCard) {
+        if (focusOpening) return
+        focusOpening = true
+        val cached = summary.focus
+        HomeIo.executor.execute {
+            val target = runCatching {
+                HomeFocusNativePublisher.resolveClick(applicationContext, card, cached)
+            }.getOrNull()
+            main.post {
+                focusOpening = false
+                if (!alive() || !foreground) return@post
+                if (target == null) {
+                    toast("来源已变化、快照已过期或暂无可打开事项，请进入对应工作区更新")
+                    reloadState()
+                    return@post
+                }
+                try {
+                    startActivity(Intent(this, MainActivity::class.java).apply {
+                        putExtra(MainActivity.EXTRA_DESTINATION, target.destination)
+                        if (target.destination == "todos")
+                            putExtra(TodoReminders.EXTRA_ITEM, target.itemId)
+                        else putExtra(MainActivity.EXTRA_CONTENT_ITEM_ID, target.itemId)
+                    })
+                } catch (_: ActivityNotFoundException) { toast("工作区暂时无法打开") }
+            }
+        }
     }
 
     private fun addFocusCard(kind: HomeCardKind) {
@@ -598,17 +716,17 @@ class OmniHomeActivity : Activity() {
             return
         }
         val focus = summary.focus
-        if (focus == null || focus.isStaleAt(System.currentTimeMillis())) {
+        if (focus == null || focus.isMemoStaleAt(System.currentTimeMillis())) {
             toast("备忘录索引尚未同步，无法选择具体备忘录"); return
         }
         val memos = focus.memos.filter { it.status == "ready" }
-        if (memos.isEmpty()) { toast("没有可固定的备忘录快照"); return }
+        if (memos.isEmpty()) { toast("请先在笔记中收藏未归档的备忘录，再打开笔记列表同步"); return }
         showSheet("选择要固定的备忘录", memos.map { memo ->
             memo.title to {
                 mutate({ HomeLayoutPolicy.addCard(it, s.activePageId,
                     HomeCard("focus-" + UUID.randomUUID(), kind, itemId = memo.itemId)) })
             }
-        }, "仅将已同步的具体备忘录固定到桌面；不复制正文。")
+        }, "候选来自已收藏且未归档的笔记；只固定原ID，不复制正文。取消收藏后卡片失效。")
     }
 
     private fun focusCardOptions(card: HomeCard) {

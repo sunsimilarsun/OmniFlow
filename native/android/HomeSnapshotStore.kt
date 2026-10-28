@@ -4,6 +4,15 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal data class HomeProjectionStamp(val storeId: String, val generation: Long) {
+    init { require(java.util.UUID.fromString(storeId).toString() == storeId && generation >= 0) }
+}
+internal data class HomeProjectionJournalState(val stamp: HomeProjectionStamp, val acknowledged: Long) {
+    init { require(acknowledged in -1..stamp.generation) }
+    val pending get() = acknowledged != stamp.generation
+}
+internal data class HomeProjectionFence(val instanceId: String, val epoch: Long)
+
 internal data class HomeInfoCardSummary(
     val cardId: String,
     val sourceId: String,
@@ -69,12 +78,13 @@ internal object HomeInfoSnapshotPolicy {
     }
 }
 
-/** Projection supplied only by explicit Flutter workspace operations.
- * Home never derives todo/memo state from ContentBridge or a second database.
+/** Derived summaries supplied after real domain commits, never by Home first draw.
+ * The source stores remain authoritative; this is a bounded presentation cache.
  */
 internal data class HomeTodoSummary(
     val status: String, val incompleteCount: Int, val overdueCount: Int,
     val upcoming: List<String>,
+    val itemIds: List<String> = emptyList(),
 )
 internal data class HomeReminderSummary(
     val status: String, val itemId: String?, val title: String, val dueAt: Long,
@@ -87,10 +97,19 @@ internal data class HomeFocusSummary(
     val todo: HomeTodoSummary,
     val nextReminder: HomeReminderSummary,
     val memos: List<HomeMemoSummary>,
+    val todoUpdatedAt: Long = updatedAt,
+    val memosUpdatedAt: Long = updatedAt,
+    val todoDay: String = TodoStore.dayAt(todoUpdatedAt),
+    val todoZone: String = java.util.TimeZone.getDefault().id,
 ) {
-    // A lost deletion/SAF revoke event must not leave a permanently authoritative card.
+    // Cache freshness is separate from explicit deletion/revocation semantics.
     fun isStaleAt(nowMs: Long): Boolean =
         nowMs < updatedAt || nowMs - updatedAt >= 24L * 60L * 60L * 1000L
+    fun isTodoStaleAt(nowMs: Long): Boolean = stale(todoUpdatedAt, nowMs) ||
+        todoDay != TodoStore.dayAt(nowMs) || todoZone != java.util.TimeZone.getDefault().id
+    fun isMemoStaleAt(nowMs: Long): Boolean = stale(memosUpdatedAt, nowMs)
+    private fun stale(at: Long, now: Long): Boolean =
+        at <= 0 || now < at || now - at >= 24L * 60L * 60L * 1000L
 }
 
 internal object HomeFocusSnapshotPolicy {
@@ -117,12 +136,17 @@ internal object HomeFocusSnapshotPolicy {
     }
 
     fun fromWire(raw: Map<*, *>): HomeFocusSummary {
-        fields(raw, "schemaVersion", "updatedAt", "todo", "nextReminder", "memos")
-        require(number(raw["schemaVersion"]) == 1L)
+        val version = number(raw["schemaVersion"])
+        require(version == 1L || version == 2L)
+        if (version == 1L)
+            fields(raw, "schemaVersion", "updatedAt", "todo", "nextReminder", "memos")
+        else fields(raw, "schemaVersion", "updatedAt", "todo", "nextReminder", "memos",
+            "todoUpdatedAt", "memosUpdatedAt", "todoDay", "todoZone")
         val updated = number(raw["updatedAt"])
         require(updated > 0)
         val t = raw["todo"] as? Map<*, *> ?: throw IllegalArgumentException("todo missing")
-        fields(t, "status", "incompleteCount", "overdueCount", "upcoming")
+        if (version == 1L) fields(t, "status", "incompleteCount", "overdueCount", "upcoming")
+        else fields(t, "status", "incompleteCount", "overdueCount", "upcoming", "itemIds")
         val todoStatus = state(t["status"])
         val incomplete = number(t["incompleteCount"])
         val overdue = number(t["overdueCount"])
@@ -130,6 +154,13 @@ internal object HomeFocusSnapshotPolicy {
         val lines = t["upcoming"] as? List<*> ?: throw IllegalArgumentException("upcoming missing")
         require(lines.size <= 3)
         val titles = lines.map { text(it, 100, false) }
+        val ids = if (version == 1L) emptyList() else {
+            val values = t["itemIds"] as? List<*> ?: throw IllegalArgumentException("todo IDs missing")
+            // Legacy v1 has no exact IDs. It may remain visible, never guessed open.
+            require(values.isEmpty() || values.size == titles.size)
+            values.map { itemId(it) ?: throw IllegalArgumentException("todo ID missing") }
+                .also { require(it.distinct().size == it.size) }
+        }
         if (todoStatus != "ready") require(incomplete == 0L && overdue == 0L && titles.isEmpty())
 
         val r = raw["nextReminder"] as? Map<*, *> ?: throw IllegalArgumentException("reminder missing")
@@ -156,17 +187,28 @@ internal object HomeFocusSnapshotPolicy {
             HomeMemoSummary(id, status, title, excerpt)
         }
         require(memos.map { it.itemId }.distinct().size == memos.size)
+        val todoAt = if (version == 1L) updated else number(raw["todoUpdatedAt"])
+        val memosAt = if (version == 1L) updated else number(raw["memosUpdatedAt"])
+        require(todoAt in 0..updated && memosAt in 0..updated)
+        val todoDay = if (version == 1L) TodoStore.dayAt(todoAt) else text(raw["todoDay"], 10, false)
+        val todoZone = if (version == 1L) java.util.TimeZone.getDefault().id
+            else text(raw["todoZone"], 80, false)
+        require(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").matches(todoDay))
         return HomeFocusSummary(updated,
-            HomeTodoSummary(todoStatus, incomplete.toInt(), overdue.toInt(), titles),
-            HomeReminderSummary(reminderStatus, reminderId, reminderTitle, dueAt), memos)
+            HomeTodoSummary(todoStatus, incomplete.toInt(), overdue.toInt(), titles, ids),
+            HomeReminderSummary(reminderStatus, reminderId, reminderTitle, dueAt), memos,
+            todoAt, memosAt, todoDay, todoZone)
     }
 
     fun toJson(snapshot: HomeFocusSummary): JSONObject = JSONObject()
-        .put("schemaVersion", 1).put("updatedAt", snapshot.updatedAt)
+        .put("schemaVersion", 2).put("updatedAt", snapshot.updatedAt)
+        .put("todoUpdatedAt", snapshot.todoUpdatedAt).put("memosUpdatedAt", snapshot.memosUpdatedAt)
+        .put("todoDay", snapshot.todoDay).put("todoZone", snapshot.todoZone)
         .put("todo", JSONObject().put("status", snapshot.todo.status)
             .put("incompleteCount", snapshot.todo.incompleteCount)
             .put("overdueCount", snapshot.todo.overdueCount)
-            .put("upcoming", JSONArray(snapshot.todo.upcoming)))
+            .put("upcoming", JSONArray(snapshot.todo.upcoming))
+            .put("itemIds", JSONArray(snapshot.todo.itemIds)))
         .put("nextReminder", JSONObject().put("status", snapshot.nextReminder.status)
             .put("itemId", snapshot.nextReminder.itemId ?: JSONObject.NULL)
             .put("title", snapshot.nextReminder.title)
@@ -192,22 +234,136 @@ internal object HomeSnapshotStore {
     private const val NAME = "omniflow_home_summary_v1"
     private const val INFO_CARDS = "infoCards"
     private const val FOCUS_CARDS = "focusCardsV1"
+    private const val NATIVE_TODO = "nativeFocusTodoV2"
+    private const val NATIVE_MEMOS = "nativeFocusMemosV2"
+    private class Visibility {
+        var instanceId: String? = null
+        var epoch = 0L
+        var verified: HomeProjectionStamp? = null
+        var payload: HomeFocusSummary? = null
+    }
+    private val todoVisibility = Visibility()
+    private val memoVisibility = Visibility()
+    private val observers = java.util.concurrent.CopyOnWriteArraySet<android.content.SharedPreferences.OnSharedPreferenceChangeListener>()
 
     data class Data(
         val rss: String,
         val lastUpdate: Long,
         val infoCards: List<HomeInfoCardSummary> = emptyList(),
         val focus: HomeFocusSummary? = null,
+        val todoSource: HomeProjectionStamp? = null,
+        val memoSource: HomeProjectionStamp? = null,
+        val todoVerified: Boolean = false,
+        val memoVerified: Boolean = false,
     )
 
-    fun read(context: Context): Data {
+    @Synchronized fun read(context: Context): Data {
         val p = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
         return Data(
             rss = p.getString("rss", "").orEmpty().take(200),
             lastUpdate = p.getLong("lastUpdate", 0L),
             infoCards = decodeInfoCards(p.getString(INFO_CARDS, null)),
             focus = decodeFocus(p.getString(FOCUS_CARDS, null)),
+            todoSource = stamp(p, "todo"), memoSource = stamp(p, "memo"),
         )
+    }
+
+    private fun stamp(p: android.content.SharedPreferences, domain: String): HomeProjectionStamp? =
+        runCatching {
+            val id = p.getString("${domain}Store", null) ?: return@runCatching null
+            HomeProjectionStamp(id, p.getLong("${domain}Generation", -1))
+        }.getOrNull()
+
+    /** First frame can use only this bounded cache. A new process/resume has no
+     * verified lease; persisted ACK is never permission to show private titles.
+     */
+    @Synchronized fun forDisplay(data: Data): Data {
+        val f = data.focus ?: return data
+        val trustedTodo = todoVisibility.payload
+        val trustedMemo = memoVisibility.payload
+        val todoSafe = data.todoSource != null && todoVisibility.verified == data.todoSource &&
+            trustedTodo != null && f.todo == trustedTodo.todo && f.nextReminder == trustedTodo.nextReminder &&
+            f.todoUpdatedAt == trustedTodo.todoUpdatedAt && f.todoDay == trustedTodo.todoDay && f.todoZone == trustedTodo.todoZone
+        val memoSafe = data.memoSource != null && memoVisibility.verified == data.memoSource &&
+            trustedMemo != null && f.memos == trustedMemo.memos && f.memosUpdatedAt == trustedMemo.memosUpdatedAt
+        return data.copy(todoVerified = todoSafe, memoVerified = memoSafe, focus = f.copy(
+            todo = if (todoSafe) f.todo else HomeTodoSummary("missing", 0, 0, emptyList()),
+            nextReminder = if (todoSafe) f.nextReminder else HomeReminderSummary("missing", null, "", 0),
+            memos = if (memoSafe) f.memos else emptyList(),
+            todoUpdatedAt = if (todoSafe) f.todoUpdatedAt else 0,
+            memosUpdatedAt = if (memoSafe) f.memosUpdatedAt else 0))
+    }
+
+    @Synchronized fun suspendVisibility() {
+        listOf(todoVisibility, memoVisibility).forEach { it.epoch++; it.verified = null; it.payload = null }
+    }
+
+    @Synchronized fun captureFence(todo: Boolean, instanceId: String): HomeProjectionFence {
+        val visibility = if (todo) todoVisibility else memoVisibility
+        if (visibility.instanceId != instanceId) {
+            visibility.instanceId = instanceId; visibility.epoch++; visibility.verified = null; visibility.payload = null
+        }
+        return HomeProjectionFence(instanceId, visibility.epoch)
+    }
+
+    private fun matches(todo: Boolean, fence: HomeProjectionFence): Boolean {
+        val visibility = if (todo) todoVisibility else memoVisibility
+        return visibility.instanceId == fence.instanceId && visibility.epoch == fence.epoch
+    }
+
+    @Synchronized fun invalidateTodos(context: Context, redact: Boolean = false) = invalidate(context, true, redact)
+    @Synchronized fun invalidateMemos(context: Context) = invalidate(context, false, true)
+    private fun invalidate(context: Context, todo: Boolean, redact: Boolean) {
+        val visibility = if (todo) todoVisibility else memoVisibility
+        visibility.epoch++; visibility.verified = null; visibility.payload = null
+        if (redact) runCatching {
+            read(context).focus?.let { f -> persistFocus(context, if (todo)
+                f.copy(todo = HomeTodoSummary("missing", 0, 0, emptyList()),
+                    nextReminder = HomeReminderSummary("missing", null, "", 0))
+                else f.copy(memos = emptyList())) }
+        }
+        // Signal also when disk write failed: the process lease is already gone.
+        signal(context)
+    }
+
+    @Synchronized fun publishCandidate(context: Context, todo: Boolean, fence: HomeProjectionFence,
+        source: HomeProjectionStamp, snapshot: HomeFocusSummary): Boolean {
+        if (!matches(todo, fence)) return false
+        val previous = read(context)
+        val oldSource = if (todo) previous.todoSource else previous.memoSource
+        if (oldSource?.storeId == source.storeId && oldSource.generation > source.generation) return false
+        val old = previous.focus ?: emptyFocus(snapshot.updatedAt)
+        val merged = if (todo) old.copy(updatedAt = maxOf(old.updatedAt, snapshot.updatedAt),
+            todo = snapshot.todo, nextReminder = snapshot.nextReminder,
+            todoUpdatedAt = snapshot.todoUpdatedAt, todoDay = snapshot.todoDay, todoZone = snapshot.todoZone)
+        else old.copy(updatedAt = maxOf(old.updatedAt, snapshot.updatedAt),
+            memos = snapshot.memos, memosUpdatedAt = snapshot.memosUpdatedAt)
+        persistFocus(context, merged, nativeTodo = todo, nativeMemos = !todo,
+            todoSource = if (todo) source else null, memoSource = if (todo) null else source)
+        return true
+    }
+
+    @Synchronized fun verifyPublished(context: Context, todo: Boolean, fence: HomeProjectionFence,
+        source: HomeProjectionStamp): Boolean {
+        if (!matches(todo, fence)) return false
+        val saved = read(context)
+        if ((if (todo) saved.todoSource else saved.memoSource) != source) return false
+        val payload = saved.focus ?: return false
+        val visibility = if (todo) todoVisibility else memoVisibility
+        visibility.verified = source
+        // Bind to the verified immutable values, not just a restored counter.
+        visibility.payload = payload.copy(todo = payload.todo.copy(
+            upcoming = payload.todo.upcoming.toList(), itemIds = payload.todo.itemIds.toList()),
+            memos = payload.memos.toList())
+        signal(context)
+        return true
+    }
+
+    private fun signal(context: Context) {
+        runCatching {
+            val prefs = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+            observers.forEach { listener -> runCatching { listener.onSharedPreferenceChanged(prefs, FOCUS_CARDS) } }
+        }
     }
 
     fun updateRss(context: Context, headlines: List<String>, whenMs: Long) {
@@ -236,13 +392,68 @@ internal object HomeSnapshotStore {
             .apply()
     }
 
-    /** Called by a user-opened workspace only. Invalid input leaves existing data intact. */
-    fun updateFocusCards(context: Context, raw: Map<*, *>) {
+    /** Legacy workspace producer. Invalid input leaves existing data intact. */
+    @Synchronized fun updateFocusCards(context: Context, raw: Map<*, *>) {
         val parsed = HomeFocusSnapshotPolicy.fromWire(raw)
+        val prefs = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        val prior = read(context).focus
+        // An old Flutter full snapshot cannot remove native exact IDs or renew a
+        // different domain's clock. Native ownership is recorded with its write.
+        val todoOwned = prior != null && prefs.getBoolean(NATIVE_TODO, false)
+        val memoOwned = prior != null && prefs.getBoolean(NATIVE_MEMOS, false)
+        persistFocus(context, parsed.copy(updatedAt = maxOf(parsed.updatedAt, prior?.updatedAt ?: 0),
+            todo = if (todoOwned) prior!!.todo else parsed.todo,
+            nextReminder = if (todoOwned) prior!!.nextReminder else parsed.nextReminder,
+            memos = if (memoOwned) prior!!.memos else parsed.memos,
+            todoUpdatedAt = if (todoOwned) prior!!.todoUpdatedAt else parsed.todoUpdatedAt,
+            memosUpdatedAt = if (memoOwned) prior!!.memosUpdatedAt else parsed.memosUpdatedAt,
+            todoDay = if (todoOwned) prior!!.todoDay else parsed.todoDay,
+            todoZone = if (todoOwned) prior!!.todoZone else parsed.todoZone))
+    }
+
+    @Synchronized fun updateTodoFocus(context: Context, todo: HomeTodoSummary,
+        reminder: HomeReminderSummary, now: Long) {
+        todoVisibility.verified = null
+        todoVisibility.payload = null
+        val prior = read(context).focus ?: emptyFocus(now)
+        persistFocus(context, prior.copy(updatedAt = maxOf(now, prior.updatedAt),
+            todo = todo, nextReminder = reminder, todoUpdatedAt = now,
+            todoDay = TodoStore.dayAt(now), todoZone = java.util.TimeZone.getDefault().id), nativeTodo = true)
+    }
+
+    @Synchronized fun updateMemoFocus(context: Context, memos: List<HomeMemoSummary>, now: Long) {
+        memoVisibility.verified = null
+        memoVisibility.payload = null
+        val prior = read(context).focus ?: emptyFocus(now)
+        persistFocus(context, prior.copy(updatedAt = maxOf(now, prior.updatedAt),
+            memos = memos, memosUpdatedAt = now), nativeMemos = true)
+    }
+
+    private fun emptyFocus(now: Long) = HomeFocusSummary(now,
+        HomeTodoSummary("missing", 0, 0, emptyList()),
+        HomeReminderSummary("missing", null, "", 0), emptyList(), 0, 0)
+
+    private fun persistFocus(context: Context, parsed: HomeFocusSummary,
+        nativeTodo: Boolean = false, nativeMemos: Boolean = false,
+        todoSource: HomeProjectionStamp? = null, memoSource: HomeProjectionStamp? = null) {
         val encoded = HomeFocusSnapshotPolicy.toJson(parsed).toString()
         require(encoded.length <= 8192) { "focus snapshot too large" }
-        context.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
-            .putString(FOCUS_CARDS, encoded).apply()
+        // Validate the native projection with the same strict reader as persisted data.
+        HomeFocusSnapshotPolicy.fromJson(encoded)
+        val editor = context.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+            .putString(FOCUS_CARDS, encoded)
+        if (nativeTodo) editor.putBoolean(NATIVE_TODO, true)
+        if (nativeMemos) editor.putBoolean(NATIVE_MEMOS, true)
+        todoSource?.let { editor.putString("todoStore", it.storeId).putLong("todoGeneration", it.generation) }
+        memoSource?.let { editor.putString("memoStore", it.storeId).putLong("memoGeneration", it.generation) }
+        check(editor.commit()) { "focus snapshot write failed" }
+    }
+
+    fun observe(context: Context, listener: android.content.SharedPreferences.OnSharedPreferenceChangeListener,
+        enabled: Boolean) {
+        val prefs = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        if (enabled) { observers.add(listener); prefs.registerOnSharedPreferenceChangeListener(listener) }
+        else { observers.remove(listener); prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
     private fun decodeFocus(raw: String?): HomeFocusSummary? =
