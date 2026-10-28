@@ -100,7 +100,7 @@ sourceFingerprint 由原业务记录所有字段、来源 owner/key/revision、�
 
 S02StorageHandoff.stageRequest(value, snapshot, audit) 输出 S02StorageStageRequest：
 
-- module=s02、nativeId=原 UUID、kind=原 ContentKind、sourceRevision=原 B05 revision、sourceHash=完整 v2 sourceFingerprint、sourceBodyHash=全文 SHA-256。
+- module=b05（2026-10-28 按 S00 最新 module allowlist 修正；早期 s02 为兼容性错误）、nativeId=原 UUID、kind=原 ContentKind、sourceRevision=原 B05 revision、sourceHash=完整 v2 sourceFingerprint、sourceBodyHash=全文 SHA-256。
 - sourceSnapshotId、sourceSnapshotWatermark：B05 **同一事务**全量记录的身份/水位证据，不能用 UI list/get、时间戳或只传一个 Boolean 冒充。必须由 B05 owner 报告完整 sourceCount、包括 tombstone 的 eligibility 和入出关系/附件。S01 的现有 NOTE snapshot 设计可复用，但不复制其数据库读写实现。
 - destinationLogicalPath=Articles/{原UUID}.json 或 Excerpts/{原UUID}.json，fileFormat=omniflow.s02.content，fileFormatVersion=2；payloadUtf8、expectedByteLength、expectedFileSha256；requirePersistedGrant=true。
 - audit 必须 non-partial、候选文件数与 sourceCount 对齐、相应路径/file SHA/fullSourceFingerprint/字节数完全相符。仅生成请求，不等于已经完成 SAF staging。
@@ -184,3 +184,40 @@ S02 领域拒绝码（待 B10/S00 映射真实 Provider/桥接错误）：
 4. 当前没有执行真实 Room 快照，没有生成实际业务数字，没有写 SAF 文件或启动 authority。G0 源事实 SOURCE_AUDITED，G1 新 codec 与按需读取 adapter SOURCE_ONLY，G2 BLOCKED，G3 BLOCKED，G4 NOT_RUN，G5 NOT_RUN。
 5. 目前还不能无损重建旧版本的删除前 source_link/tag/关系历史；文件保存 HTML DOM、PDF 原件高亮、媒体时间点包与具体附件字节仍不属于 S02 B1。隐私 URL 检测仅为保守策略，需用户主动确认真实导出范围。
 6. **下一轮第一步**：B10 接线 owner 串行登记三个 S02 JUnit 源文件；等 S00 稳定可编辑规范/Provider CAS 正式冻结后，将本轮只读 snapshot+complete audit 接到唯一 writer 的 immutable stage/readback，并验证源快照重抓与旧 writer 冻结条件；保留 Draft PR #97 直至集中验收。 
+
+
+---
+
+## 9. 第四轮 B1：接入 S00 真实 Observed-head v1 接口的独立适配（2026-10-28）
+
+### 当前仓库事实和与上轮的区别
+
+- 当前 main：ad958d2057d249be4ba738ac8f72ac4609b65bfb；S02 仍在原 feature/batch-b-s02-articles-excerpts-20261027 和 Draft PR #97，不覆盖 main 或其他分支。
+- S00 #92 最新检查 HEAD：d253347e5babf50cf77f0e97ab3b45345d456b4c。它已经在独立 Draft 分支提供 WorkspaceFilePort、WorkspaceStorageContractV1、WorkspaceFileLedger、DocumentsWorkspaceBridge 的实际源码，允许 b05 模块访问 Articles/ 和 Excerpts/ 目录，但尚未合入 main，也未完成 Provider 真机与旧 Room Authority 验收。不能继续笼统声称 S00 API 完全不存在。
+- 重要接线错误已修正：S02StorageHandoff.stageRequest 原 module=s02，但 S00 moduleIds 不接受 s02；现在 module=b05，原 B05 业务 item UUID 和 WEB/RSS/NOTE/AI_SUMMARY kind 不变。S02 表示开放文件领域，不代替 B05 的全局内容身份。
+- 本轮只修改 native/android/content/S02*、native/android/test/S02* 和固定交接文件。本轮没有触碰 WorkspaceFileLedger、DocumentsWorkspace、ContentRepository/Dao、MainActivity、Router 或脚本。S00/S01 的公共代码差异仍由 B10 串行合流。
+
+### 本轮新代码
+
+1. S02WorkspacePortWire.kt：纯领域 wire DTO，无 SAF、Room 或 MethodChannel 实际调用。使用 S00 的 dev.omniflow/documents.v1 + omniflow.workspace-port.v1 版本 1。Target 仅含 module/nativeId/logicalPath/sourceRevision/sourceHash/formatVersion 六字段；格式 token omniflow.s02.content.v2。stageCall 的第七参数 content 是 UTF-8 ByteArray，另有 workspaceListSnapshot、workspaceReadVerified、workspaceReconcile 的准确参数形状；拒绝不受支持的模块、路径、kind、版本、文件 SHA、正文数据和原业务身份。
+2. observedCommitCall 要求用户明确确认 confirmed=true、expectedParentSha256 合法、S02SourceRecheckGate 已核对的 sourceId/revision/sourceHash/snapshotWatermark 与原始候选一致；调用 workspaceCommitObservedHead 只创建 S00 observed-head 标记，不能认为已冻结 B05 writer。
+3. S02WorkspacePortWire.inspectStageReceipt、inspectCommitReceipt、inspectObservedRead 严格校验 S00 原 protocol、module/UUID/源版本/来源 hash、目标路径、完整回读 UTF-8/文件 SHA、generation/head SHA 与关联的稳定文件观测字段。S00 返回 staged 或 observed_bytes 时一律只生成非权威观测对象；sourceRevisionChecked/authorityActivated/providerCasGuaranteed 必须都是 false，不允许生成 G3/file_primary 回执。
+4. bridgeFailure 使用 S00 PlatformException.details 的 errorGroup 分类与 protocolVersion，并验证 retryAutomatically=false、preserveOriginalFiles=true；当 details 缺失时分类 unknown 且不自动重试。不复制 S00 内部错误映射表，也不删除用户文件。
+5. S02SourceRecheckGate.kt：面向 B10 在任何 stage/readback 后、observed-head 发布前重抓现有 B05 单事务全量快照的纯领域守卫。验证 nonpartial、原 schema=3、页与水位完整、所有记录身份不重复、候选完整文件字节 SHA/sourceFingerprint 以及全局 sourceSnapshotId/sourceSnapshotWatermark 完全一致。即使某个对象 revision 未变，来自其他对象的入向边/sourceKey 一变化也阻止沿用旧快照。返回 sourceMatchedAtCapture=true、oldWriterFrozen=false、authorityActivated=false，不能阻止事务结束后的并发修改。
+6. S02StorageHandoff.kt 修正 module=b05。其旧 S02StorageReadback 领域 DTO 假定未来存在 verified 状态及独立 grant/snapshot 收据，**不能直接套用 S00 现有 staged 观测头响应**；对接当前 S00 使用 S02WorkspacePortWire 的 observed-head/readback 检查。
+
+### B1 源码测试增量与最终执行状态
+
+- 新增 S02WorkspacePortWireTest.kt：14 个 @Test 源码方法，覆盖真实 S00 six-key target、MethodChannel 参数/数据类型、原始 B05 UUID 在 Articles/Excerpts 的区别、用户确认/parent SHA、stage 与 observed-head、变更 source/revision/path、篡改 payload、撤权、S00 原生错误详情、拒绝伪造已完成权威。
+- 新增 S02SourceRecheckGateTest.kt：7 个 @Test 源码方法，覆盖相同全源重新采集、源入边在 revision 不变时变化、全库水位漂移、partial/未知 schema、分页缺失/重复、来源被替换、候选 hash 被篡改。
+- 原有 S02OpenContentCodecTest.kt 8、S02CompleteRecordCodecTest.kt 12、S02LegacyRoomSnapshotTest.kt 9；因此目前 S02 共 **50 个 JUnit @Test 方法，均未执行**。B10 共享构建 owner 需要在 scripts/sync_content_sources.py 的 TEST_FILES 登记上述五个 S02 测试文件，未登记前 Gradle Host 不会发现新增测试。
+- 已实际执行 GitHub 依赖/源码/PR/AGENTS 核对、当前 S02 十多个文件远端回读、轻量文本括号/注释/字符串词法边界及 S00 target/receipt/method 字段静态断言、对 main 的 owner-only diff 核查；这些不构成 Kotlin 编译/JUnit 运行或 Android SAF 设备验收。
+- NOT RUN：Kotlin/JUnit/Robolectric、Flutter/Dart、Gradle/Room Host、真实用户 B05 数据快照、SAF staging/readback/head 实际调用、撤权/重授、外部编辑并发、APK/真机。按原决定 S00–S09 + B10 合流后集中运行。
+
+### S00/B10 下一阶段必须保留的安全门禁
+
+S00 最新 WorkspaceFilePort 的读回/commit receipt 中 authorityActivated=false、providerCasGuaranteed=false、sourceRevisionChecked=false 是事实，不是 S02 可覆盖的状态。这是 B1 adapter-ready，不是 B2 actual staging 完成。B10 需要在真正触发 SAF 前调用 S02LegacyRoomSnapshot.capture，获得完备无 partial 的真实事务快照；对等价的源候选在发布观测头前再次调用 capture 与 S02SourceRecheckGate，所有数据更改/缺失或权限失效必须保留候选与旧 Room，展示 conflict/partial，不自动再写。只有 S00 后续满足外部编辑 CAS、唯一文件权威、源 writer freeze、关系闭包/索引重建、可恢复回滚与真机测试后，才能评估 G3。
+
+状态：G0 SOURCE_AUDITED；G1 SOURCE_ONLY（codec + Room snapshot + S00 v1 wire + source recapture guard + 50 个待运行测试）；G2 wire 适配已有源码，但实际 SAF 未执行；G3 BLOCKED；G4 B10 共享 UI 未接线；G5 NOT RUN。真实 legacy sourceCount 未知，SAF staged=0，activated=0，旧 B05 Room 仍是旧内容唯一业务权威。
+
+本模块下一轮第一步：B10 总控在包含最新 S00/S01 的受控集成基线上串行注册五个 JUnit 文件和准确端口调用；在运行真实测试前不得声称 b05 Articles/Excerpts 已被 SAF 验证或成为 file-primary。保持原 Draft PR #97，后续仅修复发现的实际缺口，禁止重建第二套存储或绕过 S00。
