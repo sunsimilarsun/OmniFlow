@@ -193,3 +193,47 @@ ICS 导入只有 `preflightImport`；`canReplaceExisting=false`，不允许 ICS 
 **下一轮第一步（可独立准备）**：把 `PortableTodoLegacyCapture` 的全量三表字段、source hash/sequence 生成规则写成 B10 可执行的最小 `TodoStore.kt` 只读事务接口 patch 规范；共享文件只由指定 owner 串行实现。S04 负责保证抽取所有 UUID/父子关系/重复记录、清单顺序与私有调度状态，S00 负责 verified staging 和显式用户确认，B10 负责 Host sync/Router/Home/旧 writer freeze。绝不以一个 S00 `staged` receipt 直接标记 `file_primary`。
 
 **当前风险**：S00 6MiB 单 blob vs Todo 16MiB schema、没有可靠持久源全局 revision Long、S00 多进程 SAF 无通用 CAS、旧完成重复链不可恢复、DST 重叠时刻不唯一、S00 与 S01 共管文件存在分支分叉、私有 Alarm generation 未真实接线。均需保留旧数据和冲突双方，不自动丢失记录。
+
+
+## 10. 2026-10-28 · 第四轮：旧 SQLite 三表真实 SELECT 事务抽取器（仅源码）
+
+**实际最新核对**：main `ad958d2057d249be4ba738ac8f72ac4609b65bfb`；S04 本轮旧 HEAD `b20349cf39957151bc3c32278df1a237a049c5e8`，代码提交 `39eb092e2570deac3ca347cc607d41d9ff50d6f0`；继续原分支 `feature/batch-b-s04-todo-calendar-20261027` / [Draft PR #104](https://github.com/sunsimilarsun/OmniFlow/pull/104)。S00 #92 最新核对 HEAD `e5c47199c6b1bbf4ec905874123243d5ba5cc7a1`，已新增 `WorkspaceStorageContractV1.kt`、epoch/recovery 代码，**只有 staged / observed evidence，G3 未激活**。未改变 S00、B10、TodoStore、TodoReminders、main 或其他开发分支。
+
+### 10.1 本轮有效源码
+- **新增 `native/android/PortableTodoLegacySqliteCapture.kt`**。入口 `PortableTodoLegacySqliteCapture.capture(db: SQLiteDatabase): PortableTodoLegacyCapture`；由未来 TodoStore owner 传入**已有**数据库连接，未创建 DB/Helper/写表/SQL DDL。拒绝关闭、readonly、嵌套事务和 v1 以外 schema。使用 Android `beginTransactionNonExclusive`，在同一事务内执行三表 `COUNT(*)` 与 ID 排序的完整 `SELECT`：
+  - `todo_lists`：id/title/sort_order/created_at；
+  - `todo_items`：17 个原始列及 `LEFT JOIN todo_schedule` 的 schedule_state、trigger_at、snooze_until；严格检查 tags_json、remind_enabled、字段类型并转换为现有 `TodoStore.mapRow` 对齐的 wire shape；
+  - `todo_schedule`：item_id/item_revision/trigger_at/snooze_until/state/updated_at，全部保留在私有审计数据中，不属于开放文件；
+  - 在**事务尚在**时运行既有 `PortableTodoLegacyAudit.inspect`，对账计数/父子/调度等闭包。不完整、类型污染、损坏标签或旧关系错误直接抛稳定错误码，`finally` 关闭事务，**不返回部分数据**。注意 SQLite 的 non-exclusive 事务实际会保留 IMMEDIATE 写锁，必须由 TodoStore 现有串行 worker 在用户显式迁移操作时调用，不能放在 Router/Home 首帧。
+  - 资源保护：清单 ≤1000，任务/调度 ≤50000，读取字符串字节估算 ≤24MiB。超限 `LEGACY_RECORD_LIMIT` / `LEGACY_CAPTURE_TOO_LARGE`，不得悄悄跳过条目。这不是 S00 6MiB 文件 staging 承诺；超限须报告真实 blocked。
+  - **故意不产生**数值型全局 source sequence、`source.complete=true`、S00 commit、Alarm 调度，也不修改原库。事务结束以后可能仍发生写入，因此这只是运行后可取得的**单次一致数据快照**，还需要 B2 显式冻结/重核来源并提供合法 monotonic epoch。
+- **新增 `native/android/test/PortableTodoLegacySqliteCaptureTest.kt`**：8 个 Robolectric/JUnit **测试源码（NOT RUN）**，以仅供测试的 `SQLiteDatabase.create(null)` 内存 fixture 对照源 v1 列结构，覆盖真实 join/完整清单字段、JSON 回读、只改变调度行引发独立指纹变化、空库、合法跨清单父子、错误数据库版本/嵌套事务、无效 tags/数值/提醒 flag、孤儿 parent、安全事务结束和 1001 清单上限。只在测试内建立临时内存库，不涉及生产第二数据库。
+- **更新 `native/android/PortableTodoS00Interop.kt`**：同步 S00 最新 `WorkspaceStorageContractV1.VERSION=1`、`FORMAT=omniflow.workspace-port.v1`；收到不匹配的协议 envelope 返回 `S00_PROTOCOL_MISMATCH`，不当作成功回执。`prepare` 追加可选但在有父提交时必需的 `previousCommittedSourceSequence`，检查真实来源序列严格递增 `SOURCE_SEQUENCE_NOT_MONOTONIC`，并拒绝缺失 previous sequence `PREVIOUS_SOURCE_SEQUENCE_REQUIRED`。`expectedParentCommitSha256` 仍与内容 SHA-256 分开；这两个数据必须由 S00 可信历史和实际来源提供，不得随意生成。
+- **更新 `native/android/test/PortableTodoContinuityTest.kt`**：所有假数据 receipt 增加 `protocolVersion/protocolFormat`，增加协议不匹配/来源序列倒退/父 head 边界用例。以前 37 个测试源码 + 新增 8 个 = **45 个 `@Test` 测试方法源码，全部 NOT RUN**。
+
+### 10.2 B10 所需最小只读接线（尚未改受保护文件）
+
+在 `native/android/TodoStore.kt` 由 TodoStore 所有者/B10 串行添加唯一方法（示意，不属于当前仓库真实实现）：
+
+`@Synchronized fun captureLegacyForMigration(): PortableTodoLegacyCapture =
+    PortableTodoLegacySqliteCapture.capture(writableDatabase)`
+
+该方法**仅可在用户发起迁移的已有 Todo 后台 worker**调用，不能通过 Router 首帧/循环 UI `listItems` 取得“伪全量快照”。SQLiteDatabase 的 read transaction 读取结束后应独立核对来源完整 SHA、计数与关系；迁移期间需要真正的业务冻结/二次核对，否则数据可能在 snapshot 与 S00 stage 间再次变化。`TodoBridge` 后续通过受控接口触发，必要时只展示 `staged` / partial/permission_lost；不要先换 CRUD、停止旧 Alarm 或打开新文件 Authority。
+
+**数值型 `sourceRevision: Long` 缺口仍未解决：** 原 `omniflow_tasks.db` schema v1 没有全局单调 generation。禁止用 `MAX(todo_items.revision)`、时间戳、SQLite data_version 或本轮的私有指纹充当该序列。B2 必须由唯一 owner 增加实际持久 epoch/冻结协议或经 S00 历史验证的来源序列后，才允许使用 `PortableTodoS00Interop.prepare`。对于 S00 的新 archive/epoch 实现，不得把 `headSha256` 误认成文件正文 hash。
+
+### 10.3 静态/运行证据和状态
+
+- 本轮 GitHub blob 新增/修订源码进行了 **55/55 源码结构/字段/SQL 只读/协议/测试方法静态检查**。这是字符串、代码结构核对，不是 Kotlin 编译/JUnit 运行成功。
+- 代码提交 [`39eb092e2570deac3ca347cc607d41d9ff50d6f0`](https://github.com/sunsimilarsun/OmniFlow/commit/39eb092e2570deac3ca347cc607d41d9ff50d6f0) 对应自动 [Actions #40612535220](https://github.com/sunsimilarsun/OmniFlow/actions/runs/40612535220) 为 `failure`；`android` job 0 steps、无 runner，`profile` skipped；未拿到 Kotlin/Flutter/JUnit/APK 实际执行证据，根因尚未确认。不能宣称 Kotlin 编译通过或失败于本轮具体源码。最新交接 HEAD 可能继续触发相同 CI，需以新 SHA 重新核对。
+- **NOT RUN**：真实 Kotlin 编译/Gradle、45 个 JUnit/Robolectric、Flutter analyze/test、APK、Android SAF、SQLite v1→未来升级/并发写入、真机 Alarm/通知/时区。保留用户此前决定的集中 G5 验收安排。
+- G0：现有代码与字段事实审计已完成，实际用户私有数据库迁移 **NOT RUN**；G1：交易性读取器、JSON/ICS、失效/冲突检查、S00 适配与单元测试源码 **SOURCE_ONLY**；G2：S04 SAF 调用/设备 **NOT IMPLEMENTED**；G3：旧写入冻结、真实唯一文件 authority **BLOCKED**；G4：统一 Todo UI/Router/Home **NOT IMPLEMENTED**；G5：**NOT RUN**。
+- 当前仍 `legacy_authority`。用户开放文件 `Tasks/tasks.json` 是候选、`Calendar/events.ics` 仍仅为有损导出；本轮没有 SAF 文件写入、生产 SQLite 修改、删除旧数据库、清除历史、创建第二运行时引擎、修改共享入口或更改主分支。
+
+### 10.4 下一步
+
+1. **B1 独立**：复查旧 schema 中 `todo_schedule` 修改流程、列表删改和连锁 task revision，补充完整旧数据库快照读后冲突预检、内容 ID 闭包以及单次迁移数据差异摘要（不申请权限、不改旧库）。
+2. **B2 owner/B10**：合入最新 S00 契约后，为旧 SQLite 持久来源序列与业务冻结定义合法办法；在现有 `TodoStore/TodoBridge` 接上 `captureLegacyForMigration`，同一事务抽取→hash/数量对账→S00 immutable staging/回读→显式确认→停止旧写入→重建私有索引与 Alarm；旧库保留用于回退。
+3. **S00 blocker**：当前上限 6MiB；超过上限的 `tasks.json` 必须由 S00 统一分片/扩容/manifest 设计或报告阻塞，不得截断。Provider 外部编辑 CAS/意外断电/授权丢失只有 G5 真机/provider 证据后才能认定支持。
+
+本段取代先前交接“必须等待 S00 API 完全不存在”的历史表述，但不取消 G3/设备验收门槛。
