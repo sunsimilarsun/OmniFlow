@@ -11,9 +11,14 @@ class PrimaryMarkdownNotesPage extends StatefulWidget {
   const PrimaryMarkdownNotesPage({
     super.key,
     this.documents = const DocumentsWorkspaceClient(),
+    this.draftTitle,
+    this.draftBody,
   });
 
   final DocumentsWorkspaceClient documents;
+  /// Optional user-reviewed capture seed. The user still opens the editor and
+  /// confirms saving; no background write occurs on navigation.
+  final String? draftTitle, draftBody;
 
   @override
   State<PrimaryMarkdownNotesPage> createState() => _PrimaryMarkdownNotesPageState();
@@ -180,7 +185,7 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
   }
 
   /// Same UUID/timestamps survive a retry while this editor remains open.
-  Future<void> _edit({String? itemId}) async {
+  Future<void> _edit({String? itemId, String? initialTitle, String? initialBody}) async {
     if (_busy) return;
     Map<String, Object?>? existing;
     if (itemId != null) {
@@ -210,8 +215,10 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
     final updatedAt = existing == null
         ? null : (now > (metadata['updatedAt'] as int? ?? 0)
             ? now : (metadata['updatedAt'] as int? ?? 0) + 1);
-    final title = TextEditingController(text: existing?['title'] as String? ?? '');
-    final body = TextEditingController(text: existing?['body'] as String? ?? '');
+    final title = TextEditingController(
+        text: existing?['title'] as String? ?? initialTitle ?? '');
+    final body = TextEditingController(
+        text: existing?['body'] as String? ?? initialBody ?? '');
     final tags = TextEditingController(
       text: (metadata['tags'] as List?)?.join(', ') ?? '');
     bool archived = metadata['archivedAt'] != null;
@@ -330,6 +337,17 @@ class _PrimaryMarkdownNotesPageState extends State<PrimaryMarkdownNotesPage>
         const Text('备忘录从全新文件创建；旧 Room 笔记不会在这里显示。'
             '文件、版本和标签保存在您授权的 OmniFlow 工作区。'),
         const SizedBox(height: 12),
+        if (widget.draftTitle != null && widget.draftBody != null)
+          Card(child: ListTile(
+            leading: const Icon(Icons.rss_feed_outlined),
+            title: const Text('待保存的外部链接 / 摘录'),
+            subtitle: const Text('点击打开文件笔记编辑器确认；未保存前不写入任何数据库或文件。'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _busy || _needsGrant ? null : () => _edit(
+              initialTitle: widget.draftTitle,
+              initialBody: widget.draftBody,
+            ),
+          )),
         if (_needsGrant)
           Card(child: Padding(
             padding: const EdgeInsets.all(12),
