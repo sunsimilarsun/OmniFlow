@@ -330,7 +330,15 @@ class RouterS00StageAdapter {
   final RouterLegacyCapture _capture;
   final RouterS00StagePort _port;
 
-  static final _safeErrorCode = RegExp(r'^[A-Z][A-Z0-9_]{2,63}
+  static final _safeErrorCode = RegExp(r'^[A-Z][A-Z0-9_]{2,63}$');
+
+  static RouterS00Failure _providerError(PlatformException error) =>
+      RouterS00Failure(
+        RouterS00Error.providerFailure,
+        providerCode: _safeErrorCode.hasMatch(error.code) ? error.code : null,
+      );
+
+  Future<RouterS00StageOutcome> stageExplicit({
     required RouterCaptureCandidate candidate,
     required RouterStagePlan plan,
   }) async {
@@ -359,7 +367,7 @@ class RouterS00StageAdapter {
       await _capture.recheckBeforeStage(candidate);
       return RouterS00StageOutcome._(stage.observation, stage);
     } on RouterCaptureException {
-      // Stage may exist. Never discard it or claim the source stayed current.
+      // Immutable stage might exist. Preserve evidence and the old rule store.
       return RouterS00StageOutcome._(
           RouterS00Observation.sourceChangedAfterStage, stage);
     } catch (_) {
@@ -368,7 +376,8 @@ class RouterS00StageAdapter {
     }
   }
 
-  /// Read-only review, not a promotion to file authority.
+  /// Read-only review following a B10 user-confirmed observed-head commit.
+  /// This method never commits a head or promotes authority by itself.
   Future<RouterS00Receipt> reviewObserved(RouterStagePlan plan) async {
     Object? raw;
     try {
@@ -380,46 +389,6 @@ class RouterS00StageAdapter {
     } catch (_) {
       throw const RouterS00Failure(RouterS00Error.providerFailure);
     }
-    return RouterS00Receipt.inspectObservedBytes(raw, plan);
-  }
-}
-);
-  static RouterS00Failure _providerError(PlatformException error) =>
-      RouterS00Failure(RouterS00Error.providerFailure,
-        providerCode: _safeErrorCode.hasMatch(error.code) ? error.code : null);
-
-  Future<RouterS00StageOutcome> stageExplicit({
-    required RouterCaptureCandidate candidate,
-    required RouterStagePlan plan,
-  }) async {
-    if (candidate.json != utf8.decode(plan._content)) {
-      throw const RouterS00Failure(RouterS00Error.invalidCandidate);
-    }
-    try {
-      await _capture.recheckBeforeStage(candidate);
-    } on RouterCaptureException {
-      throw const RouterS00Failure(RouterS00Error.sourceChanged);
-    } catch (_) {
-      throw const RouterS00Failure(RouterS00Error.sourceReadFailed);
-    }
-    final raw = await _port.stageImmutable(plan.stageArguments);
-    final stage = RouterS00Receipt.inspectStage(raw, plan);
-    try {
-      await _capture.recheckBeforeStage(candidate);
-      return RouterS00StageOutcome._(stage.observation, stage);
-    } on RouterCaptureException {
-      // Stage may exist. Never discard it or claim the source stayed current.
-      return RouterS00StageOutcome._(
-          RouterS00Observation.sourceChangedAfterStage, stage);
-    } catch (_) {
-      return RouterS00StageOutcome._(
-          RouterS00Observation.sourceReadFailedAfterStage, stage);
-    }
-  }
-
-  /// Read-only review, not a promotion to file authority.
-  Future<RouterS00Receipt> reviewObserved(RouterStagePlan plan) async {
-    final raw = await _port.readVerified(plan.target);
     return RouterS00Receipt.inspectObservedBytes(raw, plan);
   }
 }
