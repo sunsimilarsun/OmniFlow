@@ -706,12 +706,16 @@ class OmniHomeActivity : Activity() {
                     reloadState()
                     return@post
                 }
+                // The old Room content_detail target is gone. Never forward its UUID
+                // into a new workspace or accidentally reinterpret it as a Todo ID.
+                if (target.destination != "todos") {
+                    toast("该旧内容入口已移除；新文件笔记入口独立开发")
+                    return@post
+                }
                 try {
                     startActivity(Intent(this, MainActivity::class.java).apply {
-                        putExtra(MainActivity.EXTRA_DESTINATION, target.destination)
-                        if (target.destination == "todos")
-                            putExtra(TodoReminders.EXTRA_ITEM, target.itemId)
-                        else putExtra(MainActivity.EXTRA_CONTENT_ITEM_ID, target.itemId)
+                        putExtra(MainActivity.EXTRA_DESTINATION, "todos")
+                        putExtra(TodoReminders.EXTRA_ITEM, target.itemId)
                     })
                 } catch (_: ActivityNotFoundException) { toast("工作区暂时无法打开") }
             }
