@@ -25,6 +25,7 @@
 | `workspaceInspectRecovery` | target | Bounded 32-item SHA/name evidence preview, orphan/partial count, pending types, proposed actions; no writes |
 | `workspacePreserveEvidence` | `kind=stable|entity_artifact`, `epoch?`, `sourceName?`, `expectedObservedSha256`, `confirmed=true` | Copies exact observed source bytes to independent `recovery/preserved-FULLSHA.blob`, verifies both original and copy, retains both |
 | `workspaceRestoreStable` | `expectedHeadSha256`, `confirmed=true` | Creates a *missing* stable target from linked immutable bytes; existing files always rejected, including incomplete files |
+| `workspaceDismissPending` | `kind=stage|evidence`, `expectedPendingSha256`, `confirmed=true` | Clears only the exact outdated **private** pending hint after user review; preserves every original SAF file, does not resolve the remaining orphan/conflict or allow authority activation |
 
 All `workspace*` bridge **success** results include `protocolVersion=1`, `protocolFormat=omniflow.workspace-port.v1`, `authorityActivated=false` and `providerCasGuaranteed=false` (see `WorkspaceStorageContractV1.envelope`). Error details include `errorGroup` and `retryAutomatically=false`. `WorkspaceFileLedger.receipt` also includes `module, nativeId, sourceRevision, sourceHash, destinationLogicalPath, destinationHash, fileFormatVersion, authorityState, checkedAt, lastErrorCode, headSha256, generation, sourceRevisionChecked=false`. Other fields depend on the operation and must be null-safe.
 
@@ -63,9 +64,10 @@ SAF providers do **not** provide general compare-and-swap, atomic rename or proc
 1. On error, call `workspaceReconcile` and `workspaceInspectRecovery`. Show `errorGroup`, full expected/observed SHA and exact filename/epoch; retain app draft, original SAF files and old Room data. Read-only inspection must precede any mutation.
 2. **External edit or orphan / corrupt marker:** obtain the exact current SHA from an explicit on-demand observation and call `workspacePreserveEvidence` with a fresh user `confirmed=true`. An immutable-by-app-intent full-hash copy is written under `recovery/`, source reread, and pending intent only cleared on verified success. A file is never silently adopted or discarded; preserved evidence does **not** resolve conflicting provenance.
 3. **Missing stable file, valid historical head/stage:** after explaining possible external move/delete and showing preview, call `workspaceRestoreStable` with exact head SHA and confirmation. Existing same-name or partial files always fail `STABLE_EXISTS_NO_OVERWRITE`; no truncation or destructive rollback.
-4. **Interrupted archive anchor:** reread predecessor chain. If a new epoch directory is empty and an exact persisted archive intent matches, explicit retry of `workspacePrepareNextEpoch` may finish the anchor. A damaged/foreign anchor, unknown folder or incomplete predecessor requires manual review, never a speculative overwrite.
-5. **Interrupted stage/commit:** repeat the identical operation and expected SHA only after re-reading the source transaction and SAF file. Changed data returns a conflict; no automatic retry loop.
-6. **Revoked grant:** obtain a new user tree grant, recheck the exact OmniFlow root identity and entire entity chain. Never infer that a newly selected tree is the same workspace solely because its directory display name matches.
+4. **Stale stage or evidence pending hint:** inspect `pendingProofs` and read the candidate first. If the user explicitly abandons that pending *hint*, `workspaceDismissPending` removes only the matching SharedPreferences key; every SAF artifact remains unchanged and any orphan is still discoverable. Commit, archive, restore and authority intents are not dismissible.
+5. **Interrupted archive anchor:** reread predecessor chain. If a new epoch directory is empty and an exact persisted archive intent matches, explicit retry of `workspacePrepareNextEpoch` may finish the anchor. A damaged/foreign anchor, unknown folder or incomplete predecessor requires manual review, never a speculative overwrite.
+6. **Interrupted stage/commit:** repeat the identical operation and expected SHA only after re-reading the source transaction and SAF file. Changed data returns a conflict; no automatic retry loop.
+7. **Revoked grant:** obtain a new user tree grant, recheck the exact OmniFlow root identity and entire entity chain. Never infer that a newly selected tree is the same workspace solely because its directory display name matches.
 
 No deletion, hidden automatic replacement, unsafe rename, credential export, script execution or old writer switch exists in these recovery APIs. Actionable native methods are **not yet wired into S09's end-user UI**; S09/B10 must add previews and confirmation UX in their owned branches.
 
@@ -77,7 +79,7 @@ No deletion, hidden automatic replacement, unsafe rename, credential export, scr
 
 `CONFLICT`: `UNTRACKED_STABLE_FILE`, `STABLE_CHANGED_CONFLICT`, `HEAD_CHAIN_CONFLICT`, `HEAD_REVISION_CONFLICT`, `ARCHIVE_ANCHOR_CONFLICT`, `ARCHIVE_GAP_OR_FORK`, `EVIDENCE_CHANGED`, `STABLE_EXISTS_NO_OVERWRITE`.
 
-`INTERRUPTED`: `PENDING_RECOVERY`, `RECOVERY_PENDING`, `ARCHIVE_ANCHOR_PENDING`, `HEAD_PENDING_CONFLICT`, `RESTORE_PENDING_CONFLICT`, `WRITE_UNCERTAIN`.
+`INTERRUPTED`: `PENDING_RECOVERY`, `RECOVERY_PENDING`, `ARCHIVE_ANCHOR_PENDING`, `PENDING_KIND_BLOCKED`, `PENDING_CHANGED`, `HEAD_PENDING_CONFLICT`, `RESTORE_PENDING_CONFLICT`, `WRITE_UNCERTAIN`.
 
 `LIMIT`: `ARCHIVE_REQUIRED`, `ARCHIVE_LIMIT`, `HISTORY_LIMIT`, `DIRECTORY_TOO_LARGE`, `CONTENT_TOO_LARGE_OR_INVALID`.
 
