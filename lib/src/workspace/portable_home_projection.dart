@@ -3,6 +3,8 @@
 /// B10 wires source events to the existing HomeSnapshotStore after first frame.
 enum HomePortableStatus {
   ready,
+  stale,
+  unbound,
   missing,
   deleted,
   permissionLost,
@@ -11,6 +13,8 @@ enum HomePortableStatus {
 }
 
 enum HomePortableInvalidation {
+  sourceStale,
+  credentialUnbound,
   sourceDeleted,
   recordDeleted,
   permissionRevoked,
@@ -68,6 +72,8 @@ bool _safeUtf16(String value, int maxLength) {
 
 HomePortableStatus _statusFor(HomePortableInvalidation reason) =>
     switch (reason) {
+      HomePortableInvalidation.sourceStale => HomePortableStatus.stale,
+      HomePortableInvalidation.credentialUnbound => HomePortableStatus.unbound,
       HomePortableInvalidation.permissionRevoked =>
         HomePortableStatus.permissionLost,
       HomePortableInvalidation.recordDeleted ||
@@ -220,6 +226,8 @@ class HomePortableSummary {
     final wireStatus = _requiredString(raw, 'status');
     final status = switch (wireStatus) {
       'ready' => HomePortableStatus.ready,
+      'stale' => HomePortableStatus.stale,
+      'unbound' => HomePortableStatus.unbound,
       'missing' => HomePortableStatus.missing,
       'deleted' => HomePortableStatus.deleted,
       'permission_lost' => HomePortableStatus.permissionLost,
@@ -233,6 +241,8 @@ class HomePortableSummary {
     }
     final reason = switch (reasonString) {
       null => null,
+      'sourceStale' => HomePortableInvalidation.sourceStale,
+      'credentialUnbound' => HomePortableInvalidation.credentialUnbound,
       'sourceDeleted' => HomePortableInvalidation.sourceDeleted,
       'recordDeleted' => HomePortableInvalidation.recordDeleted,
       'permissionRevoked' => HomePortableInvalidation.permissionRevoked,
