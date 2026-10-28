@@ -29,7 +29,8 @@ class ModuleState {
     if (id is! String || id.isEmpty || title is! String ||
         summary is! String || value['enabled'] is! bool ||
         value['installed'] is! bool || value['canDisable'] is! bool ||
-        value['delivery'] != 'built_in') {
+        !const {'built_in', 'not_installed'}.contains(value['delivery']) ||
+        (value['installed'] == true) != (value['delivery'] == 'built_in')) {
       throw const FormatException('Invalid module descriptor from Android');
     }
     return ModuleState(
@@ -133,7 +134,7 @@ class _ModuleCenterPageState extends State<ModuleCenterPage> {
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
           child: Text('Core 搜索与路由始终可用。关闭模块不删除笔记、规则、下载或其他文件。'
-              '当前功能均包含在 APK 中，尚不支持独立下载安装。'),
+              '模块是否安装以当前 APK 实际构建清单为准；模块下载安装尚在开发中。'),
         ),
         if (_error != null) ListTile(
           title: const Text('模块状态读取失败'),
@@ -149,7 +150,7 @@ class _ModuleCenterPageState extends State<ModuleCenterPage> {
             key: ValueKey('module-${module.id}'),
             title: Text(module.title),
             subtitle: Text('${module.summary}\n'
-                '${module.canDisable ? "可独立停用 · 内置模块" : "暂未开放单独停用"}'),
+                '${!module.installed ? "未安装 · 当前不提供下载安装" : module.canDisable ? "可停用 · 内置模块" : "暂未开放停用"}'),
             isThreeLine: true,
             trailing: module.canDisable && module.installed
                 ? Switch.adaptive(
