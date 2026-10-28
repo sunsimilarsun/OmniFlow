@@ -612,6 +612,13 @@ class OmniHomeActivity : Activity() {
         minimumHeight = dp(card.heightDp)
         val title = focusCardTitle(card)
         addView(u.text(title, 13f).apply { setTypeface(null, Typeface.BOLD) })
+        if (card.kind == HomeCardKind.PINNED_MEMO) {
+            // An existing layout can contain a pre-F0 pinned B05 UUID.
+            // Never render cached old title/excerpt or open its Room detail.
+            addView(u.text("旧备忘录卡片已停用，可长按移除；新文件卡片稍后接入。", 12f, true))
+            setOnLongClickListener { focusCardOptions(card); true }
+            return@apply
+        }
         val focus = summary.focus
         val now = System.currentTimeMillis()
         val stale = focus != null && if (card.kind == HomeCardKind.PINNED_MEMO)
@@ -710,6 +717,10 @@ class OmniHomeActivity : Activity() {
 
     private fun addFocusCard(kind: HomeCardKind) {
         val s = state ?: return
+        if (kind == HomeCardKind.PINNED_MEMO) {
+            toast("新文件笔记固定卡片尚未接入；旧 Room 备忘录不再列出")
+            return
+        }
         if (kind != HomeCardKind.PINNED_MEMO) {
             mutate({ HomeLayoutPolicy.addCard(it, s.activePageId,
                 HomeCard("focus-" + UUID.randomUUID(), kind)) })
@@ -969,9 +980,6 @@ class OmniHomeActivity : Activity() {
             })
             body.addView(u.listRow("添加下次提醒卡", "只展示实际同步的提醒状态", "list") {
                 addFocusCard(HomeCardKind.NEXT_REMINDER)
-            })
-            body.addView(u.listRow("固定备忘录卡", "按具体备忘录编号固定，需要先同步索引", "folder") {
-                addFocusCard(HomeCardKind.PINNED_MEMO)
             })
             body.addView(u.listRow("信息卡片", "打开现有信息中心；通用桌面卡片待信息中心 2.0 接入", "sliders", ::openInfoHub))
             body.addView(u.listRow("添加第三方 Widget", "系统授权与配置，不读取组件内部内容", "grid", ::selectWidget),
