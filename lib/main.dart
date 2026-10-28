@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'src/pages/router_settings_page.dart';
-import 'src/content/content_search_target_page.dart';
 import 'src/pages/info_cards_page.dart';
 import 'src/pages/action_hub_page.dart';
 import 'src/pages/ai_chat_page.dart';
@@ -126,17 +125,15 @@ class _OmniFlowAppState extends State<OmniFlowApp>
     return done.future;
   }
 
-  // Native mailbox carries the exact B05 ID or explicit Router AI draft.
-  // Neither path inspects clipboard nor executes an action on navigation.
+  // All B05 detail IDs have been retired; never resolve old Room records.
+  // Todo and AI handoff retain their existing explicit navigation contracts.
   Future<bool> _navigateLaunch(WorkspaceLaunch launch) {
-    if (launch.destination != WorkspaceDestination.contentDetail &&
-        launch.destination != WorkspaceDestination.todos &&
+    if (launch.destination == WorkspaceDestination.contentDetail) {
+      return _navigate(WorkspaceDestination.unsupported);
+    }
+    if (launch.destination != WorkspaceDestination.todos &&
         launch.destination != WorkspaceDestination.aiHandoff) {
       return _navigate(launch.destination);
-    }
-    final id = launch.contentItemId;
-    if (launch.destination == WorkspaceDestination.contentDetail && id == null) {
-      return Future<bool>.value(false);
     }
     final done = Completer<bool>();
     final binding = WidgetsBinding.instance;
@@ -149,10 +146,8 @@ class _OmniFlowAppState extends State<OmniFlowApp>
       try {
         navigator.pushAndRemoveUntil<void>(
           MaterialPageRoute<void>(builder: (_) =>
-            launch.destination == WorkspaceDestination.contentDetail
-              ? ContentSearchTargetPage(itemId: id!)
-              : launch.destination == WorkspaceDestination.todos
-                ? TodosPage(initialItemId: launch.todoItemId)
+            launch.destination == WorkspaceDestination.todos
+              ? TodosPage(initialItemId: launch.todoItemId)
               : _routerAiPage(launch)),
           (route) => false,
         );
@@ -236,9 +231,7 @@ class _OmniFlowAppState extends State<OmniFlowApp>
         WorkspaceDestination.todos => TodosPage(initialItemId: widget.initialLaunch?.todoItemId),
         WorkspaceDestination.actionHub => const ActionHubPage(),
         WorkspaceDestination.aiHandoff => _routerAiPage(widget.initialLaunch),
-        WorkspaceDestination.contentDetail => widget.initialLaunch?.contentItemId == null
-            ? const _UnsupportedWorkspacePage()
-            : ContentSearchTargetPage(itemId: widget.initialLaunch!.contentItemId!),
+        WorkspaceDestination.contentDetail => const _UnsupportedWorkspacePage(),
         WorkspaceDestination.retiredMail => const RetiredMailPage(),
         WorkspaceDestination.unsupported => const _UnsupportedWorkspacePage(),
       },
