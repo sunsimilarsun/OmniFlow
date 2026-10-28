@@ -47,6 +47,24 @@ class DocumentsWorkspaceClient {
   Future<Map<String, Object?>> scanNoteMigrationCandidates(String id) =>
       call('scanNoteMigrationCandidates', {'itemId': id});
 
+  /// Inspect one untracked historic Markdown candidate's exact bytes.
+  /// Never adopts an orphan into the current note or deletes a file.
+  Future<Map<String, Object?>> inspectNoteOrphan(
+      String id, String candidateName) =>
+      call('inspectNoteOrphan', {
+        'itemId': id, 'candidateName': candidateName,
+      });
+
+  /// Explicit user-approved non-destructive duplicate of an orphan candidate.
+  Future<Map<String, Object?>> preserveNoteOrphan(
+    String id, String candidateName, {
+    required String expectedSha256,
+    required bool confirmed,
+  }) => call('preserveNoteOrphan', {
+        'itemId': id, 'candidateName': candidateName,
+        'expectedSha256': expectedSha256, 'confirmed': confirmed,
+      });
+
   /// Reconstructs a complete note.v2 directly from the user-authorized file
   /// without consulting Room. Read-only preview, NOT an authority cutover.
   Future<Map<String, Object?>> previewPortableNote(String id) =>
