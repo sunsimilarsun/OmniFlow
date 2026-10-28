@@ -481,7 +481,7 @@ class StorageManagerReceiptCodec {
         (Object? v) => _text(v, max: 1024));
     final folders = _items(m['folders'], 32, _folderFromWire);
     _distinct(folders.map((folder) => folder.name.toLowerCase()));
-    return StorageStatus(
+    final snapshot = StorageStatus(
       grant: grant,
       workspaceId: _maybeText(m['workspaceId']),
       snapshotId: _maybeText(m['snapshotId']),
@@ -496,6 +496,13 @@ class StorageManagerReceiptCodec {
       checkedAt: _dateFromWire(m['checkedAt']),
       lastErrorCode: _maybeText(m['lastErrorCode'], max: 120),
     );
+    // Reject duplicate object keys (jsonDecode otherwise keeps the last)
+    // and reordered/escaped noncanonical payloads. The codec is the sole
+    // producer of this ephemeral v1 status format.
+    if (jsonEncode(_toWire(snapshot)) != json) {
+      throw const FormatException('S09_NONCANONICAL_STATUS');
+    }
+    return snapshot;
   }
 
   Map<String, Object?> _toWire(StorageStatus s) => {

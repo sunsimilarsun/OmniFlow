@@ -375,6 +375,17 @@ void main() {
     }
   });
 
+  test('duplicate JSON object keys and noncanonical v1 bytes rejected',
+      () {
+    const codec = StorageManagerReceiptCodec();
+    final raw = codec.encode(const StorageStatus());
+    final repeated = raw.replaceFirst('"grant":"unchecked"',
+        '"grant":"available","grant":"unchecked"');
+    expect(repeated, isNot(raw));
+    expect(() => codec.decode(repeated), throwsFormatException);
+    expect(() => codec.decode(' ' + raw), throwsFormatException);
+  });
+
   test('path traversal and cross-provider path tricks fail closed', () {
     for (final path in [
       '../private/secret', '/absolute/notes.md', 'Notes//name.md',
