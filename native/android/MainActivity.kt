@@ -1,6 +1,6 @@
 package dev.omniflow.omniflow
 
-import dev.omniflow.omniflow.content.ContentBridge
+import dev.omniflow.omniflow.content.DocumentsWorkspaceBridge
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
@@ -65,7 +65,7 @@ class MainActivity : FlutterActivity() {
     private var localSearchBridge: SystemSearchBridge? = null
     private fun localSearch(): SystemSearchBridge =
         localSearchBridge ?: SystemSearchBridge(this).also { localSearchBridge = it }
-    private var contentBridge: ContentBridge? = null
+    private var documentsBridge: DocumentsWorkspaceBridge? = null
     private var todoBridge: TodoBridge? = null
     private var actionBridge: ActionBridge? = null
     private var routerAiDraftBridge: RouterAiDraftBridge? = null
@@ -143,9 +143,10 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        // Explicit Flutter workspace only: ContentDatabase is not opened here.
-        contentBridge?.close()
-        contentBridge = ContentBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        // File Notes and S00 SAF services are owned directly by the explicit Flutter workspace.
+        // No retired B05 ContentBridge/Room API is initialized or registered.
+        documentsBridge?.close()
+        documentsBridge = DocumentsWorkspaceBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         todoBridge?.close()
         todoBridge = TodoBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         actionBridge?.close()
@@ -458,8 +459,8 @@ class MainActivity : FlutterActivity() {
         actionBridge = null
         routerAiDraftBridge?.close()
         routerAiDraftBridge = null
-        contentBridge?.close()
-        contentBridge = null
+        documentsBridge?.close()
+        documentsBridge = null
         todoBridge?.close()
         todoBridge = null
         releaseMediaWorkspaceClient()
