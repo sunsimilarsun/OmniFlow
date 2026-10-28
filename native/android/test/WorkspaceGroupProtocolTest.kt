@@ -165,4 +165,36 @@ class WorkspaceGroupProtocolTest {
         assertEquals(hash, WorkspaceGroupProtocol.commitSha256(WorkspaceGroupProtocol.decode(WorkspaceGroupProtocol.encode(child))))
         rejected("GROUP_CHILD_FORK") { WorkspaceGroupProtocol.inspectCandidate(child, parent, f.hash("competing child")) }
     }
+
+    @Test fun versionedHistoryRequiresContiguousVerifiedParentsAndAllowsReadOnlyRetry() {
+        val one = f.manifest()
+        val two = f.manifest(source = one.source.copy(rowRevision = 8,
+            fingerprintSha256 = f.hash("second revision")), generation = 2,
+            parent = WorkspaceGroupProtocol.commitSha256(one))
+        val three = f.manifest(source = two.source.copy(rowRevision = 9,
+            fingerprintSha256 = f.hash("third revision")), generation = 3,
+            parent = WorkspaceGroupProtocol.commitSha256(two))
+        assertEquals(WorkspaceGroupHistory.Decision.NEW_CANDIDATE,
+            WorkspaceGroupHistory.inspectWrite(one, emptyList()))
+        assertEquals(WorkspaceGroupHistory.Decision.NEW_CANDIDATE,
+            WorkspaceGroupHistory.inspectWrite(two, listOf(one)))
+        assertEquals(WorkspaceGroupHistory.Decision.NEW_CANDIDATE,
+            WorkspaceGroupHistory.inspectWrite(three, listOf(two, one)))
+        assertEquals(WorkspaceGroupHistory.Decision.IDENTICAL_RETRY,
+            WorkspaceGroupHistory.inspectWrite(two, listOf(one, two, three)))
+        assertEquals(three, WorkspaceGroupHistory.tip(f.entity, listOf(three, one, two)))
+        rejected("GROUP_CHILD_FORK") {
+            WorkspaceGroupHistory.inspectWrite(two.copy(source = two.source.copy(
+                fingerprintSha256 = f.hash("conflicting second child"))), listOf(one, two))
+        }
+        rejected("GROUP_HISTORY_FORK_OR_GAP") { WorkspaceGroupHistory.tip(f.entity, listOf(one, three)) }
+        rejected("GROUP_PARENT_CONFLICT") {
+            WorkspaceGroupHistory.tip(f.entity, listOf(one, two.copy(parentCommitSha256 = f.hash("wrong"))))
+        }
+        rejected("GROUP_HISTORY_ENTITY_MISMATCH") { WorkspaceGroupHistory.tip(f.other, listOf(one)) }
+        rejected("GROUP_HISTORY_LIMIT") {
+            WorkspaceGroupHistory.inspectWrite(three, List(257) { one })
+        }
+    }
+
 }

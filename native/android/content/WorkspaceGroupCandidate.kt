@@ -7,6 +7,7 @@ import java.nio.charset.CodingErrorAction
 internal object WorkspaceGroupCandidate {
     const val EXECUTOR_FORMAT = "omniflow.workspace-group-executor.v1"
     const val SCOPE = "single-note-gen1-candidate-copy"
+    const val UPDATE_SCOPE = "single-note-versioned-update-candidate"
 
     class Payload(
         val manifest: WorkspaceGroupProtocol.Manifest,
@@ -36,26 +37,54 @@ internal object WorkspaceGroupCandidate {
         return note
     }
 
-    /** Convenience for an explicit advanced copy: hashes describe the supplied bundle, not Room freshness. */
-    fun prepare(markdown: ByteArray, metadata: ByteArray): Payload {
-        val note = decodeNote(markdown, metadata)
+    private fun snapshot(note: S01LegacyNoteAudit.Note): WorkspaceGroupProtocol.SourceSnapshot {
         val fingerprint = S01LegacyNoteAudit.sourceFingerprint(note)
-        val entity = WorkspaceGroupProtocol.Entity("b05", note.id, WorkspaceGroupProtocol.Owner.NOTE)
-        val source = WorkspaceGroupProtocol.SourceSnapshot(note.revision, fingerprint,
+        // These hashes describe a decoded single-note pair, NOT a transactionally frozen Room graph.
+        return WorkspaceGroupProtocol.SourceSnapshot(note.revision, fingerprint,
             ContentContract.sha256("bundle-only-empty-graph.v1\u0000" + note.id + "\u0000" + fingerprint),
             ContentContract.sha256("bundle-only-note-pair.v1\u0000" + note.id))
-        return validate(WorkspaceGroupProtocol.encode(WorkspaceGroupProtocol.Manifest(
-            entity, source, 1, null, listOf(
+    }
+
+    private fun prepareVersion(markdown: ByteArray, metadata: ByteArray,
+            parent: Payload?): Payload {
+        val note = decodeNote(markdown, metadata)
+        val entity = WorkspaceGroupProtocol.Entity("b05", note.id, WorkspaceGroupProtocol.Owner.NOTE)
+        if (parent != null) {
+            require(parent.note.id == note.id && parent.manifest.entity == entity) {
+                "GROUP_PARENT_ENTITY_MISMATCH"
+            }
+            require(parent.manifest.generation < WorkspaceGroupHistory.MAX_COMMITS) {
+                "GROUP_HISTORY_LIMIT"
+            }
+        }
+        val manifest = WorkspaceGroupProtocol.Manifest(entity, snapshot(note),
+            (parent?.manifest?.generation ?: 0L) + 1L, parent?.commitSha256, listOf(
                 WorkspaceGroupProtocol.member(entity, WorkspaceGroupProtocol.Role.MARKDOWN, markdown),
                 WorkspaceGroupProtocol.member(entity, WorkspaceGroupProtocol.Role.LEGACY_METADATA, metadata)
-            ))), markdown, metadata)
+            ))
+        if (parent != null) {
+            WorkspaceGroupProtocol.checkParent(manifest, parent.manifest)
+            require(manifest.source != parent.manifest.source ||
+                WorkspaceGroupProtocol.memberSetSha256(manifest) !=
+                    WorkspaceGroupProtocol.memberSetSha256(parent.manifest)) {
+                "GROUP_NO_SOURCE_CHANGE"
+            }
+        }
+        return validate(WorkspaceGroupProtocol.encode(manifest), markdown, metadata)
     }
+
+    /** Explicit gen1 copy. Supplied data and its hash do not prove current Room freshness. */
+    fun prepare(markdown: ByteArray, metadata: ByteArray): Payload =
+        prepareVersion(markdown, metadata, null)
+
+    /** Candidate generation 2+, parent must still be independently verified as the unique SAF tip. */
+    fun prepareUpdate(parent: Payload, markdown: ByteArray, metadata: ByteArray): Payload =
+        prepareVersion(markdown, metadata, parent)
 
     fun validate(manifestJson: String, markdown: ByteArray, metadata: ByteArray): Payload {
         val manifest = WorkspaceGroupProtocol.decode(manifestJson)
-        require(manifest.generation == 1L && manifest.parentCommitSha256 == null) {
-            "GROUP_UPDATE_CHAIN_NOT_SUPPORTED"
-        }
+        // A valid manifest/member pair is not a valid chain: the S00 executor must
+        // independently resolve every parent from verified files before publication.
         WorkspaceGroupProtocol.inspectMembers(manifest, listOf(
             WorkspaceGroupProtocol.ObservedMember(WorkspaceGroupProtocol.Role.MARKDOWN, markdown),
             WorkspaceGroupProtocol.ObservedMember(WorkspaceGroupProtocol.Role.LEGACY_METADATA, metadata)))
@@ -70,7 +99,9 @@ internal object WorkspaceGroupCandidate {
     }
 
     fun receipt(payload: Payload, state: String): Map<String, Any?> = mapOf(
-        "protocolFormat" to EXECUTOR_FORMAT, "scope" to SCOPE,
+        "protocolFormat" to EXECUTOR_FORMAT,
+        "scope" to if (payload.manifest.generation == 1L) SCOPE else UPDATE_SCOPE,
+        "generation" to payload.manifest.generation,
         "state" to state, "module" to payload.manifest.entity.module,
         "nativeId" to payload.note.id, "sourceRevision" to payload.note.revision,
         "sourceHash" to payload.manifest.source.fingerprintSha256,
