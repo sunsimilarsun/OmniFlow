@@ -261,4 +261,173 @@ class OpenFileRevisionPolicyTest {
         assertEquals(id, id.validate())
     }
 
+    private fun historyTarget(revision: Long) = WorkspaceFileLedger.Target(
+        "notes", "550e8400-e29b-41d4-a716-446655440000",
+        "Notes/note-550e8400-e29b-41d4-a716-446655440000.md",
+        revision, a, "note.v2"
+    )
+
+    private fun appendHistory(
+        revision: Long, previous: WorkspaceFileLedger.Head?
+    ): WorkspaceFileLedger.Head {
+        val entry = WorkspaceFileLedger.next(historyTarget(revision),
+            previous, if (revision % 2L == 0L) a else b)
+        return WorkspaceFileLedger.decode(WorkspaceFileLedger.FileRecord(
+            WorkspaceFileLedger.headName(entry), WorkspaceFileLedger.encode(entry)))
+    }
+
+    @Test fun historyGeneration257ArchivesWithoutDeletingFirst256() {
+        var previous: WorkspaceFileLedger.Head? = null
+        val original = mutableListOf<WorkspaceFileLedger.FileRecord>()
+        for (i in 1L..256L) {
+            previous = appendHistory(i, previous)
+            original.add(WorkspaceFileLedger.FileRecord(
+                previous.fileName, WorkspaceFileLedger.encode(previous.entry)))
+        }
+        val base = WorkspaceFileLedger.resolve(historyTarget(256), original)
+        assertEquals(256L, base!!.entry.generation)
+        assertEquals(0, WorkspaceHistorySegments.segment(256L))
+        assertEquals(1, WorkspaceHistorySegments.segment(257L))
+        assertEquals("page-00000", WorkspaceHistorySegments.pageName(1))
+        assertEquals("segment-00000001", WorkspaceHistorySegments.segmentName(1))
+        val anchored = WorkspaceHistorySegments.fromParent(
+            historyTarget(257), base)
+        val anchorFile = WorkspaceHistorySegments.AnchorFile(
+            WorkspaceHistorySegments.anchorName(anchored),
+            WorkspaceHistorySegments.encode(anchored))
+        WorkspaceHistorySegments.verifyAnchor(historyTarget(257),
+            base, 1, listOf(anchorFile))
+        val next = appendHistory(257L, base)
+        val newFile = WorkspaceFileLedger.FileRecord(
+            next.fileName, WorkspaceFileLedger.encode(next.entry))
+        val resolved = WorkspaceHistorySegments.resolveOverflow(
+            historyTarget(257), 1, base, listOf(newFile))
+        assertEquals(257L, resolved!!.entry.generation)
+        assertEquals(base.sha256, next.entry.parentCommitSha256)
+        assertEquals(256, original.size)
+        assertEquals(1, listOf(newFile).size)
+        assertEquals(original.last().name, base.fileName)
+    }
+
+    @Test fun archiveAnchorAndOverflowRejectBrokenParentsAndForks() {
+        var previous: WorkspaceFileLedger.Head? = null
+        for (i in 1L..256L) previous = appendHistory(i, previous)
+        val parent = previous!!
+        val target = historyTarget(257)
+        val valid = WorkspaceHistorySegments.fromParent(target, parent)
+        val record = WorkspaceHistorySegments.AnchorFile(
+            WorkspaceHistorySegments.anchorName(valid),
+            WorkspaceHistorySegments.encode(valid))
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistorySegments.verifyAnchor(target, parent, 1, emptyList())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistorySegments.verifyAnchor(target, parent, 1,
+                listOf(record, record))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistorySegments.verifyAnchor(target, parent, 1,
+                listOf(record.copy(content = record.content + " ")))
+        }
+        val head = appendHistory(257L, parent)
+        val file = WorkspaceFileLedger.FileRecord(
+            head.fileName, WorkspaceFileLedger.encode(head.entry))
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistorySegments.resolveOverflow(target, 1, parent,
+                listOf(file, file))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistorySegments.resolveOverflow(target, 2, parent,
+                listOf(file))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistorySegments.resolveOverflow(target, 1, parent,
+                listOf(file.copy(body = file.body + " ")))
+        }
+    }
+
+    @Test fun archivePagesRemainBoundedAfter256Segments() {
+        assertEquals(1L, WorkspaceHistorySegments.firstGeneration(0))
+        assertEquals(257L, WorkspaceHistorySegments.firstGeneration(1))
+        assertEquals(513L, WorkspaceHistorySegments.firstGeneration(2))
+        assertEquals("page-00000", WorkspaceHistorySegments.pageName(256))
+        assertEquals("page-00001", WorkspaceHistorySegments.pageName(257))
+        assertEquals(257, WorkspaceHistorySegments.parseSegment(
+            "segment-00000257", 1))
+        assertEquals(null, WorkspaceHistorySegments.parseSegment(
+            "segment-00000257", 0))
+        assertEquals(null, WorkspaceHistorySegments.parsePage("page-abcde"))
+        assertEquals(WorkspaceHistorySegments.MAX_GENERATION,
+            WorkspaceHistorySegments.firstGeneration(
+                WorkspaceHistorySegments.MAX_SEGMENTS) + 255L)
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceHistorySegments.segment(
+                WorkspaceHistorySegments.MAX_GENERATION + 1L)
+        }
+    }
+
+    @Test fun orphanClassificationNeverAuthorizesDeletionOrImplicitAdoption() {
+        val oldHead = appendHistory(1L, null)
+        val original = WorkspaceOrphanRecovery.Stage(
+            0, oldHead.entry.stageName, "document-A")
+        val orphan = WorkspaceOrphanRecovery.Stage(
+            0, WorkspaceFileLedger.stageName(historyTarget(3), a), "document-B")
+        val bad = WorkspaceOrphanRecovery.Stage(
+            0, "data-r4-invalid.blob", "document-C")
+        val findings = WorkspaceOrphanRecovery.classify(
+            historyTarget(4), listOf(original, orphan, bad),
+            listOf(oldHead), pending = false)
+        assertEquals(WorkspaceOrphanRecovery.Kind.REFERENCED, findings[0].kind)
+        assertEquals(WorkspaceOrphanRecovery.Kind.UNVERIFIED, findings[1].kind)
+        assertEquals(WorkspaceOrphanRecovery.Kind.INVALID_NAME, findings[2].kind)
+        assertEquals(false, findings.any {
+            "delete" in it.actions || "activate" in it.actions
+        })
+        assertEquals("preserve_copy", findings[1].actions[1])
+    }
+
+    @Test fun orphanForkAndExplicitPreservationRemainNonAuthoritative() {
+        val one = WorkspaceOrphanRecovery.Stage(
+            0, WorkspaceFileLedger.stageName(historyTarget(3), a), "doc-a")
+        val two = WorkspaceOrphanRecovery.Stage(
+            0, WorkspaceFileLedger.stageName(historyTarget(3), b), "doc-b")
+        val findings = WorkspaceOrphanRecovery.classify(historyTarget(3),
+            listOf(one, two), emptyList(), pending = true)
+        assertEquals(2, findings.count {
+            it.kind == WorkspaceOrphanRecovery.Kind.POSSIBLE_FORK })
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceOrphanRecovery.validateCopyRequest(one.name, a, false)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WorkspaceOrphanRecovery.validateCopyRequest("../stage", a, true)
+        }
+        WorkspaceOrphanRecovery.validateCopyRequest(one.name, a, true)
+        val copy = WorkspaceOrphanRecovery.preservationReceipt(
+            historyTarget(3), a, one.name, unchanged = false)
+        assertEquals(false, copy["conflictResolved"])
+        assertEquals("legacy_authority", copy["authorityState"])
+        assertEquals("preserved-" + a + ".blob",
+            WorkspaceOrphanRecovery.preservedName(a))
+    }
+
+    @Test fun frozenV1WireContractProtectsDomainRootsAndCutoverGate() {
+        assertEquals("omniflow.workspace-port.v1", WorkspacePortV1.VERSION)
+        assertEquals(15, WorkspacePortV1.moduleRoots.size)
+        assertEquals(WorkspaceFileLedger.moduleIds, WorkspacePortV1.moduleRoots.keys)
+        assertEquals(true, WorkspacePortV1.methods.contains(
+            "workspaceRepairArchiveAnchor"))
+        assertEquals(true, WorkspacePortV1.failureCodes.contains(
+            "ARCHIVE_PARENT_CONFLICT"))
+        WorkspacePortV1.checkVersion(WorkspacePortV1.VERSION)
+        WorkspacePortV1.checkVersion(null) // Existing compatibility-only clients.
+        assertThrows(DocumentsFailure::class.java) {
+            WorkspacePortV1.checkVersion("omniflow.workspace-port.v2")
+        }
+        val decorated = WorkspacePortV1.decorate(
+            mapOf("state" to "observed_head", "authorityActivated" to true))
+        assertEquals(false, decorated["authorityActivated"])
+        assertEquals(false, decorated["providerCasGuaranteed"])
+        assertEquals(WorkspacePortV1.VERSION, decorated["contractVersion"])
+    }
+
 }
