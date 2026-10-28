@@ -1,15 +1,12 @@
 package dev.omniflow.omniflow
 
 import android.content.Context
-import dev.omniflow.omniflow.content.ContentDatabase
-import java.util.concurrent.Callable
 
 /** No startup registration, background scan or alternate domain store.
  * Called on the domain worker after commit, or on an explicit workspace read.
  * Publication failure never changes a successful source mutation's receipt.
  */
 internal object HomeFocusNativePublisher {
-    internal val memoLock = Any()
     fun text(raw: String, limit: Int): String {
         val clean = raw.replace(Regex("[\\p{Cntrl}\\s]+"), " ").trim().take(limit)
         return if (clean.lastOrNull()?.isHighSurrogate() == true) clean.dropLast(1) else clean
@@ -45,42 +42,6 @@ internal object HomeFocusNativePublisher {
         HomeSnapshotStore.verifyPublished(context, true, capture.fence, capture.source)
     }
 
-    /** Existing favorite is the explicit selection rule, not a fabricated pin field.
-     * Fetch at most 12 summary rows and no bodies/attachments/SAF files.
-     */
-    fun publishMemos(context: Context, database: ContentDatabase,
-        now: Long = System.currentTimeMillis()) = synchronized(memoLock) {
-        check(publishMemoCapture(context, database, captureMemos(database, now))) { "Home source changed" }
-    }
-
-    internal fun captureMemos(database: ContentDatabase,
-        now: Long = System.currentTimeMillis()): HomeMemoCapture = synchronized(memoLock) {
-        val fence = HomeSnapshotStore.captureFence(false, database.homeProjectionInstanceId)
-        database.runInTransaction(Callable {
-            val journal = database.homeJournalInTransaction()
-            val rows = database.contentDao().page("note", true, false, false, false,
-                null, null, null, null, HomeFocusSnapshotPolicy.MAX_MEMOS)
-            HomeMemoCapture(HomeProjectionStamp(journal.storeId, journal.generation), fence,
-                HomeFocusSummary(now, HomeTodoSummary("missing", 0, 0, emptyList()),
-                    HomeReminderSummary("missing", null, "", 0), rows.map { row ->
-                        HomeMemoSummary(row.itemId, "ready", text(row.title, 100).ifBlank { "未命名备忘录" }, "")
-                    }, 0, now))
-        })
-    }
-
-    internal fun publishMemoCapture(context: Context, database: ContentDatabase,
-        capture: HomeMemoCapture): Boolean = synchronized(memoLock) {
-        if (capture.fence.instanceId != database.homeProjectionInstanceId) return@synchronized false
-        val current = database.contentDao().homeJournal() ?: return@synchronized false
-        if (HomeProjectionStamp(current.storeId, current.generation) != capture.source) return@synchronized false
-        if (!HomeSnapshotStore.publishCandidate(context, false, capture.fence, capture.source, capture.snapshot))
-            return@synchronized false
-        val acknowledged = database.runInTransaction(Callable {
-            database.contentDao().acknowledgeHomeGeneration(capture.source.storeId, capture.source.generation) == 1
-        })
-        acknowledged && HomeSnapshotStore.verifyPublished(context, false, capture.fence, capture.source)
-    }
-
     /** Explicit after-first-draw work. Never creates an absent business database,
      * traverses SAF, reads bodies or automatically sends/schedules user actions.
      * Always recapture: equal generation in another restored/opened DB is not trust.
@@ -105,7 +66,7 @@ internal object HomeFocusNativePublisher {
      * redirect to a different item when a cached target has disappeared.
      */
     fun resolveClick(context: Context, card: HomeCard, snapshot: HomeFocusSummary?,
-        now: Long = System.currentTimeMillis(), memoDatabase: ContentDatabase? = null): HomeFocusOpenTarget? {
+        now: Long = System.currentTimeMillis()): HomeFocusOpenTarget? {
         val focus = snapshot ?: return null
         return when (card.kind) {
             HomeCardKind.TODAY_TODO -> {
@@ -134,8 +95,6 @@ internal object HomeFocusNativePublisher {
 
 internal data class HomeFocusOpenTarget(val destination: String, val itemId: String)
 internal data class HomeTodoCapture(val source: HomeProjectionStamp, val fence: HomeProjectionFence,
-    val snapshot: HomeFocusSummary)
-internal data class HomeMemoCapture(val source: HomeProjectionStamp, val fence: HomeProjectionFence,
     val snapshot: HomeFocusSummary)
 internal data class HomeFocusRecoveryResult(val todos: Boolean, val memos: Boolean)
 
