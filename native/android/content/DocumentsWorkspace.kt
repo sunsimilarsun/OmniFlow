@@ -665,6 +665,98 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             replicaVerified)
     }
 
+    private data class VerifiedExternalReplica(
+        val bytes: ByteArray, val ids: Set<String>
+    )
+
+    /**
+     * A replica must have been created while the SAME external snapshot SHA
+     * still matched its bytes. The old Room export baseline is deliberately
+     * NOT a source: a later external edit necessarily has a different SHA.
+     *
+     * Read only, derived entirely from the SHA-named recovery attempt members
+     * and a proof-last receipt. No private prefs or mtime can identify a copy.
+     */
+    private fun verifiedExternalSnapshotReplica(
+        scope: Scope, itemId: String, expected: String,
+        forbiddenId: String
+    ): VerifiedExternalReplica? {
+        val root = externalRecoveryFolder(scope, itemId, expected, false) ?: return null
+        val attempts = children(scope.tree, root.id)
+        if (attempts.size > 64) throw DocumentsFailure("SNAPSHOT_EVIDENCE_ATTEMPT_LIMIT")
+        val name = ExternalSnapshotHistoryPolicy.contentName(
+            ExternalSnapshotHistoryPolicy.Kind.REPLICA, expected)
+        val proofName = ExternalSnapshotHistoryPolicy.receiptName(
+            ExternalSnapshotHistoryPolicy.Kind.REPLICA, expected)
+        for (attempt in attempts.sortedBy { it.name }) {
+            if (!Regex("a-[0-9a-f-]{36}").matches(attempt.name) ||
+                    attempt.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+                throw DocumentsFailure("SNAPSHOT_EVIDENCE_ATTEMPT_CONFLICT")
+            val items = children(scope.tree, attempt.id)
+            if (items.size != 2 || items.any {
+                it.mime == DocumentsContract.Document.MIME_TYPE_DIR
+            }) continue
+            val source = items.singleOrNull { it.name == name } ?: continue
+            val proof = items.singleOrNull { it.name == proofName } ?: continue
+            if (source.id == proof.id || source.id == forbiddenId ||
+                    proof.id == forbiddenId) throw DocumentsFailure("SNAPSHOT_EVIDENCE_ALIAS")
+            val raw = read(scope.tree, source.id)
+            if (sha(raw) != expected) continue
+            val encoded = ExternalSnapshotHistoryPolicy.proof(
+                ExternalSnapshotHistoryPolicy.Evidence(
+                    ExternalSnapshotHistoryPolicy.Kind.REPLICA,
+                    itemId, expected, expected, raw.size
+                )).toByteArray(Charsets.UTF_8)
+            if (read(scope.tree, proof.id, 1024).contentEquals(encoded)) {
+                return VerifiedExternalReplica(raw, setOf(source.id, proof.id))
+            }
+        }
+        return null
+    }
+
+    /** Explicit pre-damage redundant copy of a currently verified external
+     * snapshot. It is safe to repeat but NEVER rewrites either the original
+     * SHA-named snapshot or a previously incomplete recovery attempt. */
+    @Synchronized fun preserveVerifiedExternalSnapshotReplica(
+        itemId: String, snapshotName: String, expectedSha256: String,
+        confirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        groupOperation {
+            if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+            val id = ContentContract.uuid(itemId)
+            WorkspaceGroupProtocol.requireSha(expectedSha256)
+            val identified = OpenStableFileRecoveryPolicy.snapshotHash(id, snapshotName)
+            if (identified != expectedSha256 || !snapshotName.endsWith(".md"))
+                throw DocumentsFailure("SNAPSHOT_EVIDENCE_IDENTITY")
+            val scope = access(true)
+            val listed = children(scope.tree, scope.notes.id)
+            val candidates = listed.filter { it.name.equals(snapshotName, ignoreCase = true) }
+            if (candidates.size != 1 || candidates.single().name != snapshotName ||
+                    candidates.single().mime == DocumentsContract.Document.MIME_TYPE_DIR)
+                throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_MISSING_OR_AMBIGUOUS")
+            val source = candidates.single()
+            val bytes = read(scope.tree, source.id)
+            if (sha(bytes) != expectedSha256)
+                throw DocumentsFailure("SNAPSHOT_REPLICA_REQUIRES_VERIFIED_SOURCE")
+            val stable = listed.filter {
+                it.name.equals(OpenFileRevisionPolicy.noteFilename(id, "markdown"),
+                    ignoreCase = true)
+            }
+            if (stable.size > 1) throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_AMBIGUOUS")
+            val forbidden = setOfNotNull(source.id, stable.singleOrNull()?.id)
+            val result = writeExternalEvidence(scope, id, expectedSha256,
+                expectedSha256, bytes, ExternalSnapshotHistoryPolicy.Kind.REPLICA,
+                forbidden)
+            if (sha(read(scope.tree, source.id)) != expectedSha256)
+                throw DocumentsFailure("SNAPSHOT_EVIDENCE_SOURCE_DRIFT")
+            result + mapOf(
+                "replicaVerified" to true,
+                "sourceKind" to "verified_snapshot",
+                "sourceReadbackVerified" to true
+            )
+        }
+    }
+
     /** Read-only inspection: a corrupt historical member can be quarantined
      * but cannot be promoted to valid snapshot or an authoritative NOTE. */
     @Synchronized fun inspectExternalSnapshotRecovery(itemId: String,
