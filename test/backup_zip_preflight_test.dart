@@ -454,6 +454,12 @@ void main() {
         central+38,0xa0000000,Endian.little);
     final s=await BackupZipPreflight.inspectBytes(symlink);
     expect(s.issues.first.code,'S03_ZIP_SPECIAL_FILE');
+
+    final device=Uint8List.fromList(base);
+    ByteData.sublistView(device).setUint32(
+        central+38,0x20000000,Endian.little);
+    final d=await BackupZipPreflight.inspectBytes(device);
+    expect(d.issues.first.code,'S03_ZIP_SPECIAL_FILE');
   });
 
   test('mismatched central/local ZIP headers are rejected', () async {
@@ -534,6 +540,15 @@ void main() {
         throwsFormatException);
     expect(_manifest([_module('s06', files: [file],
         privacyFlags: ['scripts_disabled_on_restore'])]).modules.length, 1);
+
+    const uppercase = {
+      'path':'payload/s06/custom.USER.JS',
+      'byteLength':0, 'sha256':_digest,
+    };
+    expect(() => _manifest([_module('s06',files:[uppercase])]),
+        throwsFormatException);
+    expect(_manifest([_module('s06',files:[uppercase],
+      privacyFlags:['scripts_disabled_on_restore'])]).modules.length,1);
   });
 
   test('low disk capacity blocks dry-run without touching existing IDs', () async {
