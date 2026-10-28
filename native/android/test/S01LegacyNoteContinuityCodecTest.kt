@@ -2,8 +2,13 @@ package dev.omniflow.omniflow.content
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** Code-first B1 regressions; Android/JUnit execution stays in final integration round. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 class S01LegacyNoteContinuityCodecTest {
     private val id = "550e8400-e29b-41d4-a716-446655440000"
     private val other = "550e8400-e29b-41d4-a716-446655440001"

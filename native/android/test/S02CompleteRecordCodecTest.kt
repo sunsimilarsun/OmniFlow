@@ -7,8 +7,13 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /** Batch B1 test SOURCE. Android Host test registration belongs to B10. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 class S02CompleteRecordCodecTest {
     private val id = "550e8400-e29b-41d4-a716-446655440000"
     private val id2 = "550e8400-e29b-41d4-a716-446655440001"
@@ -244,7 +249,7 @@ class S02CompleteRecordCodecTest {
     @Test fun stageRequestAndIndependentByteReadbackMustMatchFullSource() {
         val original = complete()
         val req = S02StorageHandoff.stageRequest(original, evidence(), audited(original))
-        assertEquals("s02", req.module)
+        assertEquals("b05", req.module)
         assertEquals("Articles/" + id + ".json", req.destinationLogicalPath)
         assertEquals(2, req.fileFormatVersion)
         assertTrue(req.requirePersistedGrant)

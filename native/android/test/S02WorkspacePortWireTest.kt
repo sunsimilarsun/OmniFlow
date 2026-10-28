@@ -2,11 +2,16 @@ package dev.omniflow.omniflow.content
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.json.JSONObject
 import java.util.Base64
 
 /** B1 test SOURCE only; B10 build owner registers it in the Android Host.
  * Receipts here are synthetic contract fixtures, never real SAF observations. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], manifest = Config.NONE)
 internal class S02WorkspacePortWireTest {
     private val id = "550e8400-e29b-41d4-a716-446655440000"
     private val otherId = "550e8400-e29b-41d4-a716-446655440001"
