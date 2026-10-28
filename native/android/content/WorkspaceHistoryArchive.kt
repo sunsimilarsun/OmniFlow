@@ -126,7 +126,9 @@ internal object WorkspaceHistoryArchive {
         val final = WorkspaceFileLedger.resolve(target, records)
             ?: throw IllegalArgumentException("EMPTY_ARCHIVE_SEGMENT")
         if (previous != null) {
-            require(final.entry.sourceRevision > previous.lastHead.entry.sourceRevision &&
+            val first = records.map(WorkspaceFileLedger::decode)
+                .first { it.entry.generation == 1L }
+            require(first.entry.sourceRevision > previous.lastHead.entry.sourceRevision &&
                 previous.lastHead.entry.module == target.module &&
                 previous.lastHead.entry.nativeId == target.nativeId &&
                 previous.lastHead.entry.logicalPath == target.logicalPath) {
