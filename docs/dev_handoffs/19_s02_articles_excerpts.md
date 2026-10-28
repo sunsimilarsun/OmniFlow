@@ -193,7 +193,7 @@ S02 领域拒绝码（待 B10/S00 映射真实 Provider/桥接错误）：
 ### 当前仓库事实和与上轮的区别
 
 - 当前 main：ad958d2057d249be4ba738ac8f72ac4609b65bfb；S02 仍在原 feature/batch-b-s02-articles-excerpts-20261027 和 Draft PR #97，不覆盖 main 或其他分支。
-- S00 #92 最新检查 HEAD：d253347e5babf50cf77f0e97ab3b45345d456b4c。它已经在独立 Draft 分支提供 WorkspaceFilePort、WorkspaceStorageContractV1、WorkspaceFileLedger、DocumentsWorkspaceBridge 的实际源码，允许 b05 模块访问 Articles/ 和 Excerpts/ 目录，但尚未合入 main，也未完成 Provider 真机与旧 Room Authority 验收。不能继续笼统声称 S00 API 完全不存在。
+- S00 #92 最新复核 HEAD：deb48525750c05888b05133fc5cf3c67597b665a。它已经在独立 Draft 分支提供 WorkspaceFilePort、WorkspaceStorageContractV1、WorkspaceFileLedger、DocumentsWorkspaceBridge 的实际源码，允许 b05 模块访问 Articles/ 和 Excerpts/ 目录，但尚未合入 main，也未完成 Provider 真机与旧 Room Authority 验收。不能继续笼统声称 S00 API 完全不存在。
 - 重要接线错误已修正：S02StorageHandoff.stageRequest 原 module=s02，但 S00 moduleIds 不接受 s02；现在 module=b05，原 B05 业务 item UUID 和 WEB/RSS/NOTE/AI_SUMMARY kind 不变。S02 表示开放文件领域，不代替 B05 的全局内容身份。
 - 本轮只修改 native/android/content/S02*、native/android/test/S02* 和固定交接文件。本轮没有触碰 WorkspaceFileLedger、DocumentsWorkspace、ContentRepository/Dao、MainActivity、Router 或脚本。S00/S01 的公共代码差异仍由 B10 串行合流。
 
@@ -213,6 +213,10 @@ S02 领域拒绝码（待 B10/S00 映射真实 Provider/桥接错误）：
 - 原有 S02OpenContentCodecTest.kt 8、S02CompleteRecordCodecTest.kt 12、S02LegacyRoomSnapshotTest.kt 9；因此目前 S02 共 **50 个 JUnit @Test 方法，均未执行**。B10 共享构建 owner 需要在 scripts/sync_content_sources.py 的 TEST_FILES 登记上述五个 S02 测试文件，未登记前 Gradle Host 不会发现新增测试。
 - 已实际执行 GitHub 依赖/源码/PR/AGENTS 核对、当前 S02 十多个文件远端回读、轻量文本括号/注释/字符串词法边界及 S00 target/receipt/method 字段静态断言、对 main 的 owner-only diff 核查；这些不构成 Kotlin 编译/JUnit 运行或 Android SAF 设备验收。
 - NOT RUN：Kotlin/JUnit/Robolectric、Flutter/Dart、Gradle/Room Host、真实用户 B05 数据快照、SAF staging/readback/head 实际调用、撤权/重授、外部编辑并发、APK/真机。按原决定 S00–S09 + B10 合流后集中运行。
+
+### S00 后续分支变更复核（本轮提交前）
+
+S00 在本轮期间继续推进。以 deb48525750c05888b05133fc5cf3c67597b665a 重新读取新 docs/storage/S00_WORKSPACE_PORT_V1.md、WorkspaceStorageContractV1.kt 和 WorkspaceFileLedger.kt：S00 已将 v1 adapter 的接口名/参数/错误封装标记为 **V1 SOURCE-FROZEN（源码契约冻结、设备验证尚未执行）**。此前对齐的六字段 target、b05 可访问 Articles/Excerpts、workspaceStageImmutable/CommitObservedHead/ReadVerified/Reconcile、staged 状态及永久 false 的 authorityActivated/providerCasGuaranteed/sourceRevisionChecked 均未变动，因此本轮 S02 adapter 不必重新复制 S00 文件或改写接口；新增历史版本读取、单独恢复/待处理提示 API 属 S00/S09，不是 S02 的内容领域 writer。
 
 ### S00/B10 下一阶段必须保留的安全门禁
 
