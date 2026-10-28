@@ -444,4 +444,59 @@ class OpenFileRevisionPolicyTest {
         }
     }
 
+
+    @Test fun externalReviewClassifiesHashBasedChangesWithoutClaimingThreeWayMerge() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val base = "旧文件".toByteArray(Charsets.UTF_8)
+        val external = "外部编辑\n未知字段: keep\n".toByteArray(Charsets.UTF_8)
+        val original = WorkspaceGroupProtocol.bytesSha256(base)
+        val observed = WorkspaceGroupProtocol.bytesSha256(external)
+        fun inspect(room: String, revision: Long) = ExternalNoteImportPolicy.inspect(
+            id, original, observed, external, observed, room, revision, 1L)
+        val changed = inspect("旧文件", 1L)
+        assertEquals(ExternalNoteImportPolicy.State.EXTERNAL_ONLY_CHANGED, changed.state)
+        assertTrue(changed.canImportNewCopy)
+        assertFalse(changed.canOverwriteOriginal)
+        assertFalse(changed.hasThreeWayMergeProof)
+        assertEquals("外部编辑\n未知字段: keep\n", changed.body)
+        val both = inspect("数据库的新内容", 2L)
+        assertEquals(ExternalNoteImportPolicy.State.BOTH_CHANGED, both.state)
+        assertTrue(both.needsReview)
+        assertFalse(both.providerCasGuaranteed)
+        assertEquals(ExternalNoteImportPolicy.State.SAME_CONTENT_AS_ROOM,
+            inspect("外部编辑\n未知字段: keep\n", 2L).state)
+    }
+
+    @Test fun externalReviewRejectsStaleSnapshotAndUntrustedIdentity() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        val current = "正文".toByteArray(Charsets.UTF_8)
+        val hash = WorkspaceGroupProtocol.bytesSha256(current)
+        val base = "a".repeat(64)
+        assertEquals("EXTERNAL_SNAPSHOT_CHANGED",
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalNoteImportPolicy.inspect(id, base, hash, "变更".toByteArray(),
+                    hash, "正文", 1L, 1L)
+            }.message)
+        assertEquals("EXTERNAL_SOURCE_DRIFT",
+            assertThrows(IllegalArgumentException::class.java) {
+                ExternalNoteImportPolicy.inspect(id, base, hash, current,
+                    "b".repeat(64), "正文", 1L, 1L)
+            }.message)
+        assertThrows(Exception::class.java) {
+            ExternalNoteImportPolicy.inspect("../other", base, hash, current,
+                hash, "正文", 1L, 1L)
+        }
+    }
+
+    @Test fun invalidUtf8AndControlCharactersRemainRawOnlyAndUnimportable() {
+        val id = "550e8400-e29b-41d4-a716-446655440000"
+        for (payload in listOf(byteArrayOf(0xc3.toByte(), 0x28), "ok\u0000bad".toByteArray())) {
+            val hash = WorkspaceGroupProtocol.bytesSha256(payload)
+            val review = ExternalNoteImportPolicy.inspect(id, "a".repeat(64), hash,
+                payload, hash, "原文", 1L, 1L)
+            assertEquals(ExternalNoteImportPolicy.State.RAW_ONLY, review.state)
+            assertFalse(review.canImportNewCopy)
+        }
+    }
+
 }
