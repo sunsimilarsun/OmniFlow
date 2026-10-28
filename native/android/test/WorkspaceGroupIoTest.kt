@@ -811,4 +811,161 @@ internal class WorkspaceGroupIoTest {
         assertEquals(initial, S01LegacyNoteRoomSnapshot(db).capture().notes.single { it.id == id }.body)
     }
 
+
+    @Test fun externalSnapshotsCanAppendAndPageAcrossMoreThan16ImmutableVersions() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val repo = ContentRepository(db)
+        val id = createOwnedRoomNote(repo)
+        workspace.publishNote(id, 1L, "markdown", "版本一正文")
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val stable = "note-" + id + ".md"
+        val hashes = mutableListOf<String>()
+        repeat(21) { n ->
+            val changed = "外部版本$n".toByteArray(Charsets.UTF_8)
+            provider.replaceBytes(notes, stable, changed)
+            val hash = WorkspaceGroupProtocol.bytesSha256(changed)
+            hashes += hash
+            val receipt = workspace.captureExternalNoteSnapshot(id, hash, true)
+            assertEquals("snapshot_only", receipt["state"])
+        }
+        provider.resetCounters()
+        val first = workspace.inspectExternalNoteSnapshots(id)
+        assertEquals(21, first["snapshotCount"])
+        assertEquals("paged_evidence", first["state"])
+        assertEquals("selected_page_only", first["verificationScope"])
+        assertEquals(false, first["allHistoryVerified"])
+        assertEquals(16, (first["snapshots"] as List<*>).size)
+        assertEquals(true, first["hasMore"])
+        val next = first["nextCursor"] as String
+        val second = workspace.inspectExternalNoteSnapshots(id, next)
+        assertEquals(21, second["snapshotCount"])
+        assertEquals(false, second["hasMore"])
+        assertEquals(null, second["nextCursor"])
+        assertEquals(5, (second["snapshots"] as List<*>).size)
+        val rows = (first["snapshots"] as List<*>) + (second["snapshots"] as List<*>)
+        assertEquals(hashes.toSet(), rows.map {
+            (it as Map<*, *>)["expectedSha256"] as String
+        }.toSet())
+        assertEquals(true, rows.all { (it as Map<*, *>)["state"] == "verified_snapshot" })
+        assertEquals(0, provider.creates)
+        assertEquals(0, provider.outputOpens)
+        // The initial stable file and all 21 source bytes still exist.
+        assertEquals(21, hashes.count {
+            provider.childId(notes, OpenStableFileRecoveryPolicy.snapshotName(id, "markdown", it)) != null
+        })
+        val changed = "第22份".toByteArray(Charsets.UTF_8)
+        provider.replaceBytes(notes, stable, changed)
+        val added = WorkspaceGroupProtocol.bytesSha256(changed)
+        workspace.captureExternalNoteSnapshot(id, added, true)
+        fail("SNAPSHOT_HISTORY_CHANGED") {
+            workspace.inspectExternalNoteSnapshots(id, next)
+        }
+    }
+
+    @Test fun zeroByteCorruptSnapshotQuarantinesAndReconstructsOnlyIntoSeparateDirectory() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val repo = ContentRepository(db)
+        val id = createOwnedRoomNote(repo)
+        val original = "数据库正文"
+        workspace.publishNote(id, 1L, "markdown", original)
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val stable = "note-" + id + ".md"
+        val changed = "外部 Markdown 完整版本".toByteArray(Charsets.UTF_8)
+        provider.replaceBytes(notes, stable, changed)
+        val hash = WorkspaceGroupProtocol.bytesSha256(changed)
+        val snapshot = workspace.captureExternalNoteSnapshot(id, hash, true)
+        val snapshotName = snapshot["snapshotName"] as String
+        val damaged = byteArrayOf()
+        provider.replaceBytes(notes, snapshotName, damaged)
+        val observed = WorkspaceGroupProtocol.bytesSha256(damaged)
+        val initial = workspace.inspectExternalSnapshotRecovery(id, snapshotName)
+        assertEquals("needs_quarantine", initial["state"])
+        assertEquals(false, initial["quarantineVerified"])
+        assertEquals(false, initial["canReconstructFromStable"])
+        provider.resetCounters()
+        val preserved = workspace.preserveDamagedExternalSnapshot(id, snapshotName, observed, true)
+        assertEquals("isolated_verified", preserved["state"])
+        assertEquals("damaged", preserved["kind"])
+        assertEquals(false, preserved["authorityActivated"])
+        assertEquals(false, preserved["originalsModified"])
+        val after = workspace.inspectExternalSnapshotRecovery(id, snapshotName)
+        assertEquals("isolated_evidence", after["state"])
+        assertEquals(true, after["quarantineVerified"])
+        assertEquals(true, after["canReconstructFromStable"])
+        assertEquals(false, after["reconstructedVerified"])
+        val root = requireNotNull(provider.childId(notes, "ExternalRecovery"))
+        val byId = requireNotNull(provider.childId(root, id))
+        val byHash = requireNotNull(provider.childId(byId, hash))
+        assertEquals(1, provider.childNames(byHash).size)
+        val firstAttempt = provider.childNames(byHash).single()
+        val attemptId = requireNotNull(provider.childId(byHash, firstAttempt))
+        assertArrayEquals(damaged, provider.bytes(requireNotNull(provider.childId(attemptId,
+            ExternalSnapshotHistoryPolicy.contentName(
+                ExternalSnapshotHistoryPolicy.Kind.DAMAGED, observed)))))
+        val recovered = workspace.reconstructExternalSnapshotCopy(
+            id, snapshotName, observed, true)
+        assertEquals("reconstructed", recovered["kind"])
+        assertEquals("isolated_verified", recovered["state"])
+        val verified = workspace.inspectExternalSnapshotRecovery(id, snapshotName)
+        assertEquals(true, verified["reconstructedVerified"])
+        assertEquals(2, verified["attemptCount"])
+        assertArrayEquals(damaged,
+            provider.bytes(requireNotNull(provider.childId(notes, snapshotName))))
+        assertArrayEquals(changed,
+            provider.bytes(requireNotNull(provider.childId(notes, stable))))
+        assertEquals(original, S01LegacyNoteRoomSnapshot(db).capture().notes.single {
+            it.id == id
+        }.body)
+        provider.resetCounters()
+        assertEquals(true, workspace.preserveDamagedExternalSnapshot(
+            id, snapshotName, observed, true)["unchanged"])
+        assertEquals(true, workspace.reconstructExternalSnapshotCopy(
+            id, snapshotName, observed, true)["unchanged"])
+        assertEquals(0, provider.creates)
+        assertEquals(0, provider.outputOpens)
+    }
+
+    @Test fun interruptedQuarantineKeepsOriginalAndUsesNewAttemptWithoutTruncation() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val id = createOwnedRoomNote(ContentRepository(db))
+        workspace.publishNote(id, 1L, "markdown", "版本一正文")
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val stable = "note-" + id + ".md"
+        val sourceBytes = "外部原文".toByteArray(Charsets.UTF_8)
+        provider.replaceBytes(notes, stable, sourceBytes)
+        val expected = WorkspaceGroupProtocol.bytesSha256(sourceBytes)
+        val name = workspace.captureExternalNoteSnapshot(id, expected, true)["snapshotName"] as String
+        val corrupted = "bad".toByteArray(Charsets.UTF_8)
+        provider.replaceBytes(notes, name, corrupted)
+        val actual = WorkspaceGroupProtocol.bytesSha256(corrupted)
+        provider.failWriteName = ExternalSnapshotHistoryPolicy.receiptName(
+            ExternalSnapshotHistoryPolicy.Kind.DAMAGED, actual)
+        fail("GROUP_WRITE_UNCERTAIN") {
+            workspace.preserveDamagedExternalSnapshot(id, name, actual, true)
+        }
+        workspace = DocumentsWorkspace(context)
+        val inspection = workspace.inspectExternalSnapshotRecovery(id, name)
+        assertEquals(false, inspection["quarantineVerified"])
+        assertEquals(1, inspection["attemptCount"])
+        provider.resetCounters()
+        val retried = workspace.preserveDamagedExternalSnapshot(id, name, actual, true)
+        assertEquals("isolated_verified", retried["state"])
+        val confirmed = workspace.inspectExternalSnapshotRecovery(id, name)
+        assertEquals(true, confirmed["quarantineVerified"])
+        assertEquals(2, confirmed["attemptCount"])
+        assertEquals(true, (confirmed["attempts"] as List<*>).any {
+            (it as Map<*, *>)["state"] == "incomplete"
+        })
+        assertArrayEquals(corrupted, provider.bytes(requireNotNull(provider.childId(notes, name))))
+        val changedStable = "又一次外部编辑".toByteArray(Charsets.UTF_8)
+        provider.replaceBytes(notes, stable, changedStable)
+        fail("SNAPSHOT_RECONSTRUCTION_SOURCE_UNAVAILABLE") {
+            workspace.reconstructExternalSnapshotCopy(id, name, actual, true)
+        }
+        assertEquals(false, workspace.inspectExternalSnapshotRecovery(id, name)
+            ["canReconstructFromStable"])
+        assertArrayEquals(corrupted,
+            provider.bytes(requireNotNull(provider.childId(notes, name))))
+    }
+
 }
