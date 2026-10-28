@@ -161,6 +161,17 @@ void main() {
     expect(checked.canRestore, false);
   });
 
+  test('multipart staging budget includes both S00 stage and stable copies',
+      () async {
+    await expectLater(
+      BackupVolumePlanner.preflightAndPlan(validZip,
+          sourceSnapshotReceiptSha256: sourceReceiptHash,
+          allowMultipartCandidate: true,
+          availableFreeBytes: 1),
+      throwsA(isA<FormatException>().having(
+          (e) => e.message, 'code', 'S03_VOLUME_INSUFFICIENT_SPACE')));
+  });
+
   test('invalid large byte buffer cannot bypass ZIP preflight before staging',
       () async {
     final invalid = Uint8List(
