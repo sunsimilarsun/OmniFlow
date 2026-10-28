@@ -121,6 +121,20 @@ internal object HomePortableLayoutCodec {
     private fun text(value: String, max: Int) {
         demand(value.length <= max && value.none { it.code < 32 || it.code == 127 },
             "BAD_TEXT")
+        // UTF-8 must round-trip. Java would otherwise silently encode an
+        // unpaired UTF-16 surrogate as '?' and corrupt a user-entered label.
+        var index = 0
+        while (index < value.length) {
+            val ch = value[index]
+            if (ch.isHighSurrogate()) {
+                demand(index + 1 < value.length && value[index + 1].isLowSurrogate(),
+                    "BAD_UNICODE")
+                index += 2
+            } else {
+                demand(!ch.isLowSurrogate(), "BAD_UNICODE")
+                index++
+            }
+        }
     }
 
     fun validateRef(ref: HomePortableRef): HomePortableRef {
@@ -294,10 +308,22 @@ internal object HomePortableLayoutCodec {
      * Reordering an old widget can change the provisional placeholder ID;
      * B2 must maintain a durable logical-ID mapping before activation.
      */
-    fun fromNative(source: HomeLayoutSnapshot): HomePortablePreflight {
+    fun fromNative(
+        source: HomeLayoutSnapshot,
+        stableWidgetIds: Map<Int, String> = emptyMap()
+    ): HomePortablePreflight {
         val current = HomeLayoutPolicy.validate(source)
+        val actualWidgets = current.pages.flatMap { page -> page.widgets }.map { it.widgetId }.toSet()
+        demand(stableWidgetIds.keys.all { it in actualWidgets }, "ORPHAN_WIDGET_MAPPING")
+        demand(stableWidgetIds.values.size == stableWidgetIds.values.toSet().size,
+            "DUPLICATE_WIDGET_MAPPING")
+        stableWidgetIds.values.forEach { logical ->
+            itemId(logical)
+            demand(!Regex("widget-[0-9]+").matches(logical), "DEVICE_WIDGET_ID")
+        }
         val warnings = mutableListOf<String>()
         if (current.releaseWidgetIds.isNotEmpty()) warnings += "DEVICE_RELEASE_QUEUE_PENDING"
+        if (actualWidgets.any { it !in stableWidgetIds }) warnings += "PROVISIONAL_WIDGET_IDS"
         val pages = current.pages.map { page ->
             val items = mutableListOf<HomePortableItem>()
             page.pins.forEach { pin ->
@@ -305,9 +331,10 @@ internal object HomePortableLayoutCodec {
                     wasShortcut = pin.shortcutId != null)
             }
             page.widgets.forEachIndexed { slot, widget ->
-                val logical = "widget-slot-" + UUID.nameUUIDFromBytes(
-                    ("omniflow-home-portable/" + page.id + "/" + slot + "/" +
-                        widget.provider.orEmpty()).toByteArray(Charsets.UTF_8)).toString()
+                val logical = stableWidgetIds[widget.widgetId] ?: "widget-slot-" +
+                    UUID.nameUUIDFromBytes(
+                        ("omniflow-home-portable/" + page.id + "/" + slot + "/" +
+                            widget.provider.orEmpty()).toByteArray(Charsets.UTF_8)).toString()
                 items += HomePortableWidget(logical, widget.provider, widget.heightDp,
                     if (widget.provider == null) "unsupported" else "needs_rebind")
             }
