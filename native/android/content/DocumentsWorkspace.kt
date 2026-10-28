@@ -2378,7 +2378,12 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                     "expectedSha256" to stage?.sha256,
                     "state" to status,
                     "sourceRevision" to stage?.revision,
-                    "preservationAllowed" to true
+                    "preservationAllowed" to try {
+                        WorkspaceFileRecoveryPolicy.requireSourceName(
+                            WorkspaceFileRecoveryPolicy.Kind.ENTITY_ARTIFACT,
+                            file.name)
+                        true
+                    } catch (_: IllegalArgumentException) { false }
                 ))
             }
         }
