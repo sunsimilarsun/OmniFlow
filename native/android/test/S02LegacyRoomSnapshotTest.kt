@@ -238,4 +238,43 @@ internal class S02LegacyRoomSnapshotTest {
         reject("INVALID_CAPTURE_ARGUMENTS") { adapter.capture(800L, 101) }
         assertEquals(0L, empty.originalB05ItemCount)
     }
+
+    @Test fun corruptedLegacyBodyHashOrKindIsRejectedWithoutRepairingTheDatabase() {
+        val item = article()
+        val old = repo.execute("get", mapOf("itemId" to item))
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("UPDATE content_item SET body_hash=? WHERE item_id=?",
+            arrayOf("0".repeat(64), item))
+        reject("SOURCE_BODY_HASH_MISMATCH") {
+            S02LegacyRoomSnapshot(db).capture(900L)
+        }
+        sql.execSQL("UPDATE content_item SET body_hash=? WHERE item_id=?",
+            arrayOf(old["bodyHash"] as String, item))
+        sql.execSQL("UPDATE content_item SET kind=? WHERE item_id=?",
+            arrayOf("article", item))
+        reject("UNKNOWN_SOURCE_KIND") {
+            S02LegacyRoomSnapshot(db).capture(901L)
+        }
+        // The adapter did not rewrite or discard either corrupt legacy field.
+        sql.query("SELECT kind FROM content_item WHERE item_id=?", arrayOf(item)).use {
+            assertTrue(it.moveToFirst())
+            assertEquals("article", it.getString(0))
+        }
+    }
+
+    @Test fun sameContentDifferentSourceRevisionProducesNewWatermark() {
+        val articleId = article()
+        val adapter = S02LegacyRoomSnapshot(db)
+        val earlier = adapter.capture(1000L)
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL(
+            "UPDATE source_link SET source_revision=? WHERE item_id=? AND owner='browser'",
+            arrayOf("etag-new", articleId))
+        val later = adapter.capture(1001L)
+        assertNotEquals(earlier.evidence.sourceWatermark, later.evidence.sourceWatermark)
+        assertEquals(earlier.pages.single().records.single().content.bodyHash,
+            later.pages.single().records.single().content.bodyHash)
+        assertEquals(earlier.pages.single().records.single().content.revision,
+            later.pages.single().records.single().content.revision)
+    }
 }
