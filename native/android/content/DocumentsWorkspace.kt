@@ -1846,6 +1846,55 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 "authority" to "none")
     }
 
+    private data class WorkspaceEvidenceCatalog(
+        val verified: List<WorkspaceRecoveryEvidence.Entry>,
+        val corruptNames: List<String>,
+        val orphanBytesCount: Int
+    )
+
+    /**
+     * Evidence is independently recoverable after SharedPreferences loss.
+     * A manifest is "preserved" ONLY when the paired entire byte copy
+     * matches the full SHA-256; stale/missing sidecars are not hidden.
+     */
+    private fun workspaceEvidenceCatalog(
+        tree: Uri, entity: Node, target: WorkspaceFileLedger.Target
+    ): WorkspaceEvidenceCatalog {
+        val recovery = child(tree, entity.id, "Recovery")
+            ?: return WorkspaceEvidenceCatalog(emptyList(), emptyList(), 0)
+        if (recovery.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+            throw DocumentsFailure("EVIDENCE_DIRECTORY_CONFLICT")
+        val inventory = children(tree, recovery.id)
+        val receipts = inventory.filter { it.name.startsWith("evidence-") }
+        val verified = mutableListOf<WorkspaceRecoveryEvidence.Entry>()
+        val corrupt = mutableListOf<String>()
+        val paired = mutableSetOf<String>()
+        for (receipt in receipts) {
+            try {
+                val raw = read(tree, receipt.id, 4096)
+                val text = Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(raw)).toString()
+                val entry = WorkspaceRecoveryEvidence.decode(receipt.name, text)
+                require(entry.targetHash == target.idHash)
+                val bodyName = WorkspaceRecoveryEvidence.contentName(entry)
+                val copies = inventory.filter { it.name == bodyName }
+                require(copies.size == 1)
+                require(sha(read(tree, copies.single().id,
+                    WorkspaceFileLedger.MAX_BYTES)) == entry.observedSha256)
+                verified.add(entry)
+                paired.add(bodyName)
+            } catch (_: Exception) {
+                corrupt.add(receipt.name)
+            }
+        }
+        val unmatchedBytes = inventory.count {
+            it.name.startsWith("bytes-") && it.name !in paired
+        }
+        return WorkspaceEvidenceCatalog(verified, corrupt, unmatchedBytes)
+    }
+
     /**
      * Read-only orphan inventory; it never picks a head by timestamp,
      * discards an unknown blob, or changes the stable file.
@@ -1862,6 +1911,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 scanError = e.code
                 null
             }
+        val evidence = if (entity == null) {
+            WorkspaceEvidenceCatalog(emptyList(), emptyList(), 0)
+        } else workspaceEvidenceCatalog(tree, entity, target)
         val referenced = history?.referencedStages ?: emptySet()
         val orphanStages = history?.segments?.flatMap { segment ->
             segment.stages.filter {
@@ -1871,9 +1923,17 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val detail = orphanStages.take(32).map { (segment, entry) ->
             try {
                 val bytes = read(tree, entry.id, WorkspaceFileLedger.MAX_BYTES)
+                val digest = sha(bytes)
+                val preserved = evidence.verified.any {
+                    it.sourceKind == "orphan_stage" &&
+                    it.originalFileName == entry.name &&
+                    it.observedSha256 == digest
+                }
                 mapOf("segment" to segment, "name" to entry.name,
-                    "observedSha256" to sha(bytes), "readable" to true,
-                    "action" to "preserve_orphan_stage")
+                    "observedSha256" to digest, "readable" to true,
+                    "preserved" to preserved,
+                    "action" to if (preserved) "review_preserved_evidence"
+                        else "preserve_orphan_stage")
             } catch (e: Exception) {
                 mapOf("segment" to segment, "name" to entry.name,
                     "readable" to false, "errorCode" to
@@ -1889,6 +1949,10 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "orphanStageCount" to orphanStages.size,
             "orphanDetails" to detail,
             "orphanDetailsTruncated" to (orphanStages.size > 32),
+            "verifiedEvidenceCount" to evidence.verified.size,
+            "invalidEvidenceNames" to evidence.corruptNames.take(32),
+            "invalidEvidenceCount" to evidence.corruptNames.size,
+            "unpairedEvidenceBytesCount" to evidence.orphanBytesCount,
             "recoveryPending" to pending,
             "allowedRecoveryActions" to listOf("preserve_stable",
                 "preserve_orphan_stage", "acknowledge_verified_pending",
