@@ -475,9 +475,12 @@ internal object MediaPortableManifest {
      * playlist/item/source identities, relations and user order.
      */
     fun upgradeV1(raw: String): String {
+        // Never parse an untrusted legacy document before duplicate-key and
+        // identity validation. A failed upgrade leaves the original untouched.
+        val verified = decode(raw)
         val root = JSONObject(raw)
         require(root.string("schema") == LEGACY_SCHEMA) { "Not a legacy manifest" }
-        return encode(decode(raw))
+        return encode(verified)
     }
 
     private fun JSONObject.optionalLong(key: String): Long? =
