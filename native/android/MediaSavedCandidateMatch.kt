@@ -52,3 +52,57 @@ object MediaSavedCandidateMatch {
         }
     }
 }
+
+
+/**
+ * Media-owned inbound resource and persisted-header validation. Browser discovery
+ * is deliberately not part of the Media compile/runtime dependency closure.
+ * Core's existing external URL policy provides the shared HTTP(S) trust boundary.
+ */
+internal object MediaSourcePolicy {
+    private const val MAX_URL_LENGTH = 2048
+    private val kindByExtension = mapOf(
+        "m3u8" to "HLS", "mpd" to "DASH",
+        "mp4" to "VIDEO", "m4v" to "VIDEO", "webm" to "VIDEO",
+        "mp3" to "AUDIO", "m4a" to "AUDIO", "aac" to "AUDIO",
+        "ogg" to "AUDIO", "oga" to "AUDIO", "wav" to "AUDIO"
+    )
+
+    fun safeHttpUrl(raw: String): String? {
+        if (raw.isBlank() || raw.length > MAX_URL_LENGTH) return null
+        return ExternalMediaRoutePolicy.prepare(raw, null)?.url
+    }
+
+    fun detectKind(raw: String): String? {
+        val valid = safeHttpUrl(raw) ?: return null
+        val path = try { URI(valid).path.lowercase(Locale.ROOT) }
+            catch (_: Exception) { return null }
+        return kindByExtension[path.substringAfterLast('.', "")]
+    }
+
+    /** Never persist/forward Cookie, Authorization, query-bearing Referer or arbitrary headers. */
+    fun safeHeaders(mediaUrl: String, offered: Map<String, String>): Map<String, String> {
+        val valid = safeHttpUrl(mediaUrl) ?: return emptyMap()
+        val result = linkedMapOf<String, String>()
+        offered["User-Agent"]?.takeIf {
+            it.length in 1..384 && it.none { ch -> ch.code < 32 || ch.code == 127 }
+        }?.let { result["User-Agent"] = it }
+        if (valid.startsWith("https://", ignoreCase = true)) {
+            val reference = offered["Referer"].orEmpty()
+            val origin = httpsOrigin(reference)
+            if (origin != null) result["Referer"] = origin
+        }
+        return result
+    }
+
+    private fun httpsOrigin(value: String): String? {
+        val uri = try { URI(value) } catch (_: Exception) { return null }
+        if (!uri.scheme.equals("https", ignoreCase = true) ||
+            uri.host.isNullOrBlank() || uri.rawUserInfo != null ||
+            uri.port > 65535 || uri.port == 0) return null
+        val host = uri.host.lowercase(Locale.ROOT)
+        val label = if (host.contains(":")) "[$host]" else host
+        return "https://" + label +
+            (if (uri.port == -1 || uri.port == 443) "" else ":" + uri.port) + "/"
+    }
+}
