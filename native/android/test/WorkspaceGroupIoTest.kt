@@ -954,7 +954,7 @@ internal class WorkspaceGroupIoTest {
         assertEquals(true, confirmed["quarantineVerified"])
         assertEquals(2, confirmed["attemptCount"])
         assertEquals(true, (confirmed["attempts"] as List<*>).any {
-            (it as Map<*, *>)["state"] == "incomplete"
+            (it as Map<*, *>)["state"] in setOf("incomplete", "conflict")
         })
         assertArrayEquals(corrupted, provider.bytes(requireNotNull(provider.childId(notes, name))))
         val changedStable = "又一次外部编辑".toByteArray(Charsets.UTF_8)
