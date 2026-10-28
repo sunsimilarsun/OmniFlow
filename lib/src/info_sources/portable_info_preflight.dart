@@ -365,11 +365,16 @@ bool _legacySourceClosureMatches(
     final previous = remoteGroups[group];
     if (previous != null && previous != source.id) return false;
     if (previous == null) {
-      // First member of each V1 group determines the persistent legacy
-      // source ID. Reuse the actual V1 card ID hashing helper.
+      // First member determines the V1 projection source ID, name and
+      // refresh generation. Later same-endpoint cards retain their own
+      // per-card refresh policy in the complete legacy JSON candidate.
       final expectedSource = record.projectionCardId.replaceFirst(
           'legacy-card-', 'legacy-src-');
-      if (source.id != expectedSource) return false;
+      final expectedName = old.title.isEmpty
+          ? '旧信息卡片' : old.title;
+      if (source.id != expectedSource ||
+          source.name != expectedName ||
+          source.refreshMinutes != old.refreshMinutes) return false;
       remoteGroups[group] = source.id;
     }
     final owner = ownerBySource[source.id];
