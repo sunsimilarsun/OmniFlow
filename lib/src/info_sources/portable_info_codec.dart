@@ -98,7 +98,7 @@ class PortableInfoSource {
   void validate() {
     if (id.isEmpty || id.length > 90 || name.isEmpty ||
         name.length > 80 || _hasControl(id) || _hasControl(name) ||
-        _looksLikeSecret(name) ||
+        _looksLikeSecret(name) || _looksLikeSecret(id) ||
         version < 1 || version > 1000000 || metrics.length > 24 ||
         !const [0, 15, 30, 60].contains(refreshMinutes) ||
         !const ['GET', 'POST'].contains(method) ||
@@ -281,6 +281,7 @@ class PortableInfoConfig {
         throw const FormatException('开放卡片 ID 重复或来源丢失');
       }
       if (_hasControl(card.title) || _hasControl(card.unit) ||
+          _looksLikeSecret(card.id) ||
           _looksLikeSecret(card.title) || _looksLikeSecret(card.unit) ||
           _looksLikeSecret(card.legacyKind)) {
         throw const FormatException('开放卡片包含不安全的展示字段');
