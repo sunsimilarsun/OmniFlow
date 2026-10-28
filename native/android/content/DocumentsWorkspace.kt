@@ -1719,6 +1719,300 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * Recovery status always comes from SAF artifacts, NOT the private pending
      * map. Never select highest mtime or silently skip malformed head files.
      */
+    private fun workspaceImmutableFile(
+        tree: Uri, parent: Node, name: String, expected: ByteArray
+    ): Node {
+        val old = child(tree, parent.id, name)
+        val file = old ?: createFile(tree, parent, name)
+        if (old == null) {
+            if (read(tree, file.id, expected.size.coerceAtLeast(4096)).isNotEmpty())
+                throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
+            try {
+                resolver.openOutputStream(documentUri(tree, file.id), "wt")?.use {
+                    it.write(expected)
+                    it.flush()
+                } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) { throw e }
+            catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+            catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        }
+        val checked = child(tree, parent.id, name)
+            ?: throw DocumentsFailure("EVIDENCE_MISSING")
+        if (checked.id != file.id ||
+            !read(tree, file.id, expected.size.coerceAtLeast(4096))
+                .contentEquals(expected)) {
+            throw DocumentsFailure("IMMUTABLE_READBACK_CONFLICT")
+        }
+        return file
+    }
+
+    private fun workspaceArchivePendingKey(target: WorkspaceFileLedger.Target) =
+        "workspace_archive_pending:" + target.module + ":" + target.idHash
+
+    private fun workspaceRecoveryPendingKey(target: WorkspaceFileLedger.Target) =
+        "workspace_recovery_pending:" + target.module + ":" + target.idHash
+
+    /**
+     * Explicit archive sealing: verifies every referenced stage's full bytes
+     * before appending a canonical seal to a FULL 256-marker segment.
+     * This is expensive, on demand, and does not delete/rename historical data.
+     */
+    @Synchronized override fun workspaceSealHistory(
+        target: WorkspaceFileLedger.Target,
+        expectedHeadSha256: String,
+        userConfirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        if (!userConfirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        try { target.validate() }
+        catch (_: Exception) { throw DocumentsFailure("INVALID_TARGET") }
+        if (!Regex("[0-9a-f]{64}").matches(expectedHeadSha256))
+            throw DocumentsFailure("INVALID_PARENT")
+        val (tree, root) = workspaceRoot(true)
+        val entity = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
+        val history = workspaceHistory(tree, entity, target)
+        val segment = history.last
+        if (history.latest?.sha256 != expectedHeadSha256)
+            throw DocumentsFailure("STALE_HEAD")
+        if (segment.seal != null) {
+            return@synchronized WorkspaceFileLedger.receipt(target,
+                "staged", history.latest.entry.contentSha256, history.latest) +
+                mapOf("state" to "archive_sealed", "unchanged" to true,
+                    "sealedSegment" to segment.index,
+                    "sealSha256" to segment.seal.sha256,
+                    "authority" to "none")
+        }
+        if (segment.heads.size != WorkspaceHistoryArchive.SEGMENT_SIZE)
+            throw DocumentsFailure("ARCHIVE_NOT_READY")
+        for (head in segment.heads) {
+            val entry = head.entry
+            val source = WorkspaceFileLedger.Target(entry.module, entry.nativeId,
+                entry.logicalPath, entry.sourceRevision, entry.sourceHash,
+                entry.formatVersion)
+            workspaceStageBytes(tree, segment.directory, source, entry.contentSha256)
+        }
+        val priorSeal = history.segments.dropLast(1).lastOrNull()?.seal
+        val seal = try {
+            WorkspaceHistoryArchive.make(target, segment.index,
+                segment.heads, priorSeal?.sha256)
+        } catch (_: IllegalArgumentException) {
+            throw DocumentsFailure("ARCHIVE_CHAIN_CONFLICT")
+        }
+        val serialized = WorkspaceHistoryArchive.encode(seal)
+        val key = workspaceArchivePendingKey(target)
+        val before = prefs.getString(key, null)
+        if (before != null && before != serialized)
+            throw DocumentsFailure("ARCHIVE_PENDING_CONFLICT")
+        if (before == null && !prefs.edit().putString(key, serialized).commit())
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        workspaceImmutableFile(tree, segment.directory,
+            WorkspaceHistoryArchive.sealName(seal),
+            serialized.toByteArray(Charsets.UTF_8))
+        val verified = workspaceHistory(tree, entity, target)
+        if (verified.latest?.sha256 != expectedHeadSha256 ||
+            verified.last.seal?.sha256 != WorkspaceHistoryArchive.sealSha256(seal)) {
+            throw DocumentsFailure("ARCHIVE_READBACK_CONFLICT")
+        }
+        if (!prefs.edit().remove(key).commit())
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        return@synchronized WorkspaceFileLedger.receipt(target, "staged",
+            history.latest.entry.contentSha256, history.latest) +
+            mapOf("state" to "archive_sealed", "unchanged" to false,
+                "sealedSegment" to segment.index,
+                "sealSha256" to verified.last.seal.sha256,
+                "nextGeneration" to history.latest.entry.generation + 1L,
+                "authority" to "none")
+    }
+
+    /**
+     * Read-only orphan inventory; it never picks a head by timestamp,
+     * discards an unknown blob, or changes the stable file.
+     */
+    @Synchronized override fun workspaceInspectRecovery(
+        target: WorkspaceFileLedger.Target
+    ): Map<String, Any?> {
+        val summary = workspaceReconcile(target)
+        val (tree, root) = workspaceRoot(false)
+        val entity = workspaceLedgerFolder(tree, root, target, false)
+        var scanError: String? = null
+        val history = try { entity?.let { workspaceHistory(tree, it, target) } }
+            catch (e: DocumentsFailure) {
+                scanError = e.code
+                null
+            }
+        val orphanStages = history?.segments?.flatMap { segment ->
+            segment.stages.filter {
+                it.name !in history.referencedStages
+            }.map { segment.index to it }
+        } ?: emptyList()
+        val detail = orphanStages.take(32).map { (segment, entry) ->
+            try {
+                val bytes = read(tree, entry.id, WorkspaceFileLedger.MAX_BYTES)
+                mapOf("segment" to segment, "name" to entry.name,
+                    "observedSha256" to sha(bytes), "readable" to true,
+                    "action" to "preserve_orphan_stage")
+            } catch (e: Exception) {
+                mapOf("segment" to segment, "name" to entry.name,
+                    "readable" to false, "errorCode" to
+                        ((e as? DocumentsFailure)?.code ?: "PROVIDER_UNAVAILABLE"))
+            }
+        }
+        val pending = prefs.contains(workspacePendingKey(target)) ||
+            prefs.contains(workspacePublishKey(target)) ||
+            prefs.contains(workspaceArchivePendingKey(target)) ||
+            prefs.contains(workspaceRecoveryPendingKey(target))
+        return summary + mapOf(
+            "recoveryScanError" to scanError,
+            "orphanStageCount" to orphanStages.size,
+            "orphanDetails" to detail,
+            "orphanDetailsTruncated" to (orphanStages.size > 32),
+            "recoveryPending" to pending,
+            "allowedRecoveryActions" to listOf("preserve_stable",
+                "preserve_orphan_stage", "acknowledge_verified_pending",
+                "seal_full_history"),
+            "destructiveAutoRepairSupported" to false,
+            "authorityActivated" to false
+        )
+    }
+
+    /**
+     * Confirmed create-only evidence snapshot. Neither the original stable
+     * document nor an orphan stage is modified or deleted. A full SHA guard,
+     * a durable intent, two immutable artifacts and source re-read prevent
+     * a stale observation from being reported as recovered.
+     */
+    @Synchronized override fun workspacePreserveEvidence(
+        target: WorkspaceFileLedger.Target, sourceKind: String,
+        sourceName: String, expectedObservedSha256: String,
+        expectedHeadSha256: String?, userConfirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        if (!userConfirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        try { target.validate() }
+        catch (_: Exception) { throw DocumentsFailure("INVALID_TARGET") }
+        if (!Regex("[0-9a-f]{64}").matches(expectedObservedSha256) ||
+            (expectedHeadSha256 != null &&
+                !Regex("[0-9a-f]{64}").matches(expectedHeadSha256))) {
+            throw DocumentsFailure("INVALID_OBSERVATION")
+        }
+        val (tree, root) = workspaceRoot(true)
+        val entity = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
+        val source = when (sourceKind) {
+            "stable" -> {
+                val leaf = target.logicalPath.substringAfterLast("/")
+                if (sourceName != leaf) throw DocumentsFailure("INVALID_SOURCE_NAME")
+                val parent = workspaceStableParent(tree, root, target, false)
+                    ?: throw DocumentsFailure("STABLE_MISSING")
+                child(tree, parent.id, leaf)
+                    ?: throw DocumentsFailure("STABLE_MISSING")
+            }
+            "orphan_stage" -> {
+                val history = workspaceHistory(tree, entity, target)
+                if (sourceName in history.referencedStages)
+                    throw DocumentsFailure("STAGE_IS_COMMITTED")
+                if (expectedHeadSha256 != history.latest?.sha256)
+                    throw DocumentsFailure("STALE_HEAD")
+                val matches = history.segments.flatMap { segment ->
+                    segment.stages.filter { it.name == sourceName }
+                }
+                if (matches.size != 1) throw DocumentsFailure("ORPHAN_NOT_UNIQUE")
+                matches.single()
+            }
+            else -> throw DocumentsFailure("INVALID_SOURCE_KIND")
+        }
+        if (expectedHeadSha256 != null &&
+            workspaceHead(tree, entity, target)?.sha256 != expectedHeadSha256) {
+            throw DocumentsFailure("STALE_HEAD")
+        }
+        val original = read(tree, source.id, WorkspaceFileLedger.MAX_BYTES)
+        if (sha(original) != expectedObservedSha256)
+            throw DocumentsFailure("STALE_OBSERVATION")
+        val entry = WorkspaceRecoveryEvidence.Entry(target.idHash,
+            sourceKind, source.name, expectedObservedSha256,
+            expectedHeadSha256)
+        try { WorkspaceRecoveryEvidence.validate(entry) }
+        catch (_: Exception) { throw DocumentsFailure("INVALID_SOURCE_NAME") }
+        val metadata = WorkspaceRecoveryEvidence.encode(entry)
+        val dataName = WorkspaceRecoveryEvidence.contentName(entry)
+        val receiptName = WorkspaceRecoveryEvidence.name(entry)
+        val pendingKey = workspaceRecoveryPendingKey(target)
+        val oldIntent = prefs.getString(pendingKey, null)
+        if (oldIntent != null && oldIntent != metadata)
+            throw DocumentsFailure("RECOVERY_PENDING_CONFLICT")
+        if (oldIntent == null &&
+            !prefs.edit().putString(pendingKey, metadata).commit())
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        val recovery = folder(tree, entity, "Recovery", true)
+        workspaceImmutableFile(tree, recovery, dataName, original)
+        workspaceImmutableFile(tree, recovery, receiptName,
+            metadata.toByteArray(Charsets.UTF_8))
+        val current = read(tree, source.id, WorkspaceFileLedger.MAX_BYTES)
+        if (!current.contentEquals(original))
+            throw DocumentsFailure("SOURCE_CHANGED_DURING_COPY")
+        val evidence = child(tree, recovery.id, receiptName)
+            ?: throw DocumentsFailure("EVIDENCE_MISSING")
+        WorkspaceRecoveryEvidence.decode(evidence.name,
+            String(read(tree, evidence.id, 4096), Charsets.UTF_8))
+        if (!prefs.edit().remove(pendingKey).commit())
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        return@synchronized WorkspaceFileLedger.receipt(target, "partial",
+            expectedObservedSha256, null) + mapOf(
+                "state" to "evidence_preserved",
+                "evidenceName" to receiptName, "bytesName" to dataName,
+                "evidenceSha256" to sha(metadata.toByteArray(Charsets.UTF_8)),
+                "originalRetained" to true, "authority" to "none",
+                "manualReviewRequired" to true)
+    }
+
+    /**
+     * Clear ONLY an exact pending-intent after every marker and stable byte
+     * has been independently verified. No other source or stage is removed.
+     */
+    @Synchronized override fun workspaceAcknowledgePending(
+        target: WorkspaceFileLedger.Target, expectedHeadSha256: String,
+        userConfirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        if (!userConfirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        val report = workspaceListSnapshot(target)
+        if (report["lastErrorCode"] != null ||
+            report["headSha256"] != expectedHeadSha256 ||
+            report["fileObservationMatchesHead"] != true) {
+            throw DocumentsFailure("PENDING_NOT_VERIFIED")
+        }
+        val (tree, root) = workspaceRoot(false)
+        val entity = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
+        val history = workspaceHistory(tree, entity, target)
+        val head = history.latest ?: throw DocumentsFailure("HEAD_MISSING")
+        if (head.entry.sourceRevision != target.sourceRevision ||
+            head.entry.sourceHash != target.sourceHash ||
+            head.entry.formatVersion != target.formatVersion) {
+            throw DocumentsFailure("STALE_SOURCE")
+        }
+        val wantedStage = listOf(target.module, target.idHash,
+            target.logicalPath, target.sourceRevision.toString(),
+            target.sourceHash, target.formatVersion,
+            head.entry.contentSha256).joinToString("|")
+        val pendingStage = prefs.getString(workspacePendingKey(target), null)
+        val pendingPublish = prefs.getString(workspacePublishKey(target), null)
+        if (pendingStage != null && pendingStage != wantedStage ||
+            pendingPublish != null && pendingPublish !=
+                WorkspaceFileLedger.encode(head.entry)) {
+            throw DocumentsFailure("PENDING_INTENT_CONFLICT")
+        }
+        if (pendingStage == null && pendingPublish == null)
+            return@synchronized report + mapOf("state" to "pending_already_cleared",
+                "unchanged" to true)
+        if (!prefs.edit().remove(workspacePendingKey(target))
+                .remove(workspacePublishKey(target))
+                .putBoolean(workspaceSeenKey(target), true).commit()) {
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        }
+        return@synchronized workspaceListSnapshot(target) +
+            mapOf("state" to "pending_reconciled", "unchanged" to false,
+                "authorityActivated" to false)
+    }
+
     @Synchronized override fun workspaceListSnapshot(
         target: WorkspaceFileLedger.Target
     ): Map<String, Any?> {
