@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "workspaceOrphanInventory", "workspaceInspectOrphan", "workspaceReviewOrphan", "workspaceResumePendingHead", "workspaceArchiveInventory", "workspaceSealHistorySegment", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "workspaceOrphanInventory", "workspaceInspectOrphan", "workspaceReviewOrphan", "workspaceResumePendingHead", "workspaceArchiveInventory", "workspaceSealHistorySegment", "workspaceVerifyArchivedSegment", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
             return
         }
@@ -86,6 +86,10 @@ internal class DocumentsWorkspaceBridge(
                             args["expectedHeadSha256"] as? String
                                 ?: throw DocumentsFailure("INVALID_INPUT"),
                             args["confirmed"] == true)
+                        "workspaceVerifyArchivedSegment" -> workspace.workspaceVerifyArchivedSegment(
+                            workspaceTarget(args),
+                            (args["segment"] as? Number)?.toLong()
+                                ?: throw DocumentsFailure("INVALID_INPUT"))
                         "workspaceStageImmutable" -> workspace.workspaceStageImmutable(
                             workspaceTarget(args),
                             args["content"] as? ByteArray
