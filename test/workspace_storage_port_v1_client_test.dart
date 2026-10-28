@@ -10,8 +10,8 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final calls = <MethodCall>[];
-  final digest = 'a' * 64;
-  final secondDigest = 'b' * 64;
+  final digest = List<String>.filled(64, 'a').join();
+  final secondDigest = List<String>.filled(64, 'b').join();
   late WorkspacePortTargetV1 target;
   const client = WorkspaceStoragePortV1Client();
 
@@ -42,7 +42,7 @@ void main() {
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   test('target keeps all six source fields, rejects malformed revision/hash', () {
-    expect(target.arguments.keys, {
+    expect(target.arguments.keys.toSet(), {
       'module', 'nativeId', 'logicalPath',
       'sourceRevision', 'sourceHash', 'formatVersion',
     });
@@ -93,8 +93,8 @@ void main() {
   });
 
   test('head commit requires explicit confirmation and both hashes', () async {
-    await expectLater(
-      client.commitObservedHead(
+    expect(
+      () => client.commitObservedHead(
         target, contentSha256: digest, expectedParentSha256: null,
         confirmed: false),
       throwsStateError,
@@ -124,8 +124,8 @@ void main() {
     final args = Map<String, Object?>.from(calls.single.arguments as Map);
     expect(args['cursor'], '20:$digest');
     expect(args['limit'], 20);
-    await expectLater(
-      client.listArchive(target, limit: 21), throwsFormatException);
+    expect(
+      () => client.listArchive(target, limit: 21), throwsFormatException);
     expect(calls.length, 1);
   });
 
@@ -136,7 +136,7 @@ void main() {
     expect(args['epoch'], 2);
     expect(args['localGeneration'], 1);
     expect((2 - 1) * 256 + 1, 257);
-    await expectLater(client.readHistoricalVersion(
+    expect(() => client.readHistoricalVersion(
       target, epoch: 513, localGeneration: 1), throwsFormatException);
   });
 
@@ -154,12 +154,12 @@ void main() {
   });
 
   test('stable-preserve forbids passing artifact names and auto-confirm', () async {
-    await expectLater(client.preserveEvidence(
+    expect(() => client.preserveEvidence(
       target, kind: 'stable', epoch: 1,
       sourceName: 'head-g1.json',
       expectedObservedSha256: digest, confirmed: true),
       throwsFormatException);
-    await expectLater(client.preserveEvidence(
+    expect(() => client.preserveEvidence(
       target, kind: 'stable', epoch: null, sourceName: null,
       expectedObservedSha256: digest, confirmed: false),
       throwsStateError);
@@ -171,14 +171,14 @@ void main() {
       target, expectedHeadSha256: digest, confirmed: true);
     expect(calls.single.method, 'workspaceRestoreStable');
     expect((calls.single.arguments as Map)['expectedHeadSha256'], digest);
-    await expectLater(client.restoreStable(
+    expect(() => client.restoreStable(
       target, expectedHeadSha256: digest, confirmed: false),
       throwsStateError);
     expect(calls.length, 1);
   });
 
   test('dismissPending allows only stage/evidence private hints', () async {
-    await expectLater(client.dismissPending(
+    expect(() => client.dismissPending(
       target, kind: 'archive', expectedPendingSha256: digest,
       confirmed: true), throwsFormatException);
     await client.dismissPending(target,
