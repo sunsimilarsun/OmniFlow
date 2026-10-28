@@ -145,3 +145,51 @@ ICS 导入只有 `preflightImport`；`canReplaceExisting=false`，不允许 ICS 
 - 旧调度 `snoozeUntil` 来自 SQLite schedule 行；私有 Alarm `fired`、generation/receipt 不加入 `tasks.json`。B2 必须串行修订真实 `TodoReminders.kt`（owner 协调），禁止独立替换调度器。
 - 各新 `PortableTodo*.kt` 和两份测试须由 B10 在允许修改 `scripts/bootstrap.*` 时同步到 Android Host。没有这项，文件虽在 GitHub 但不代表纳入 APK。
 - **下一轮第一步**：S00 发布可用 Storage API/receipt 后，由 S04 提交只读且同事务的旧三表一致快照提取函数及审计 hash/计数，随后 B10 串行接 S00 staging/head 与 TodoStore/提醒/Flutter/Router/Home。最终依既定顺序集中做 G5，不在 S04 对话提前切换主存储或运行完整验收。
+
+
+## 9. 2026-10-28 · 第三轮：三表调度指纹、快照差异保护和已存在 S00 端口适配
+
+**本节为最新结论；第 5/8 节中“等待 S00 通用端口全部创建”的历史陈述已由本节更新。**
+- 基线：main `ad958d2057d249be4ba738ac8f72ac4609b65bfb`；本轮开始 S04 PR [#104](https://github.com/sunsimilarsun/OmniFlow/pull/104) HEAD `dfb9fbb2818c6b62d0035cb501a339b7ed616350`。
+- S00 PR #92 已推进至 `256a61feb27a12c46034a3d8dad30d9c5b767574`；最新 `docs/dev_handoffs/16_s00_open_file_storage.md` Slice 10 和 `WorkspaceFileLedger.kt` 显示**真实已提交（未运行验证）的通用 S00 observed-head API**。它确实有 `WorkspaceFilePort` / 六个 `workspace*` 方法和桥接，但只产生 `staged`，`authorityActivated=false`；仍不能宣称 G3。S01 #93 另有分支历史，B10 必须协调公共源码。
+- 本轮代码提交：`e9a664a8b39d6e05055220381de6f8911ad954e8`，独立 owner 分支 `feature/batch-b-s04-todo-calendar-20261027`；只变更 S04 自有 `PortableTodoLegacyAudit.kt` / `PortableTodoCompatibilityTest.kt`，新增 `PortableTodoReconcile.kt` / `PortableTodoS00Interop.kt` / `PortableTodoContinuityTest.kt`。另提交本交接文档。未修改 TodoStore、TodoReminders、S00、B10/Router、shared host/bootstrap、main 或其他 PR。
+
+### 9.1 关键源事实变化和可审查代码
+
+**1) 私有提醒调度表不能从迁移指纹中消失。** 上轮 `PortableTodoLegacyAudit.previewHash` 只含 JSON tasks/lists；`todo_schedule` 内 `state`、`trigger_at`、`snooze_until`、`item_revision`、`updated_at` 变化时指纹可能不变。现新增：
+- 严格解析 6 个源字段及 11 个既有 schedule state；重复 ID、孤儿记录、异常值、record count mismatch、joined row 中 `scheduleState/scheduledFor/snoozeUntil` 与全量 `todo_schedule` 不一致均为 blocker；正常 stale revision 作为警告。
+- `privateScheduleHash`：按 `item_id` 顺序和每字段长度分界序列化的 SHA-256，仅用于本地审计，不写进 `Tasks/tasks.json`。
+- `captureFingerprint`：带领域版本前缀的业务 JSON 预览 hash + 私有调度 hash + 三表计数/DB 版本。只要纯调度状态发生变化，`captureFingerprint` 也变化，即使 `previewHash` 不变。
+- **这两个哈希都不是 SQL 原子快照证明**：`consistentReadProven=false`、`safeToActivate=false`、`source.complete=false` 仍固定，不允许由纯 DTO 自行转成“迁移成功”。
+
+**2) 缺失任务不是删除操作。** 新增 `PortableTodoReconcile.inspect`：按业务 UUID 比较两份完整 JSON 快照，明确阻断省略旧任务、同 revision 不同正文、revision 倒退、已 tombstoned 的任务复活、源版本/hash 矛盾、清单消失/无修订变更、授权撤销、文件 head 在审阅期间被外部编辑。对 `linkedContentItemId` 强制要求 B05 来源 ID 的独立核验，否则输出 `CONTENT_RELATION_NOT_AUDITED` / `DANGLING_CONTENT_RELATION`；不删除、合并、改写任何内容。输出 `CANDIDATE_FOR_S00_RECHECK` 最多代表可以向 S00 **再次**申请 staging，`authorityActivated=false` 永不改变，错误诊断限制至 100 条，完整任务仍保留在输入快照中。
+
+**3) 与 S00 已有事实接口对齐，而非再造 Storage Core。** 新增 `PortableTodoS00Interop`，只输出可以交给 S00 bridge 的参数 Map，及解析 `workspaceReadVerified` staged receipt 的纯校验结果。它没有 MethodChannel、SAF 调用、数据库或其他模块 writer：
+- **S00 实际单文件限制是 6 MiB**（`WorkspaceFileLedger.MAX_BYTES`）；S04 JSON 格式历史限制 16 MiB，两者并不矛盾，但当前 port 上不能 staging 6–16 MiB 的 tasks.json。`prepare` 显式报 `S00_STAGE_LIMIT_EXCEEDED`，不能隐式截断、拆片、跳过任务或声称迁移完成。超过上限要 S00 决定扩容或按稳定 ID 分片并支持 manifest/原子 head，B1 不擅自改 writer。
+- **S00 Target.sourceRevision 是正整数 Long，不是 S04 JSON source.revision 的 opaque String**；`prepare(snapshot,auditedSourceSequence,expectedParentCommitSha256)` 必须由未来 B2 在真实 source snapshot / 协调 writer 上提供额外可靠、单调递增的数值序列。绝不能用时间、`max(todo.revision)`、`PRAGMA data_version` 或 Alarm generation 猜测；没有单事务审计证明仍不得 staging 为“已完成”。
+- 映射真实 S00 字段：`module=todo`、`nativeId=tasks`、`logicalPath=Tasks/tasks.json`、`sourceRevision:Long`、`sourceHash:sha256`、`formatVersion=tasks-json-v1`，`workspaceStageImmutable` 入参另加原始 ByteArray `content`。
+- S00 提交链 **`headSha256` 是 head marker JSON hash，不是任务文件 SHA**；现用 `expectedParentCommitSha256` 与 `contentSha256` 严格分离。`workspaceCommitObservedHead` 入参 `contentSha256`、`expectedParentSha256`、`confirmed` 必须来自用户的显式操作。
+- S00 `workspaceReadVerified` receipt 使用 `generation`（不是早期理论 DTO 的 `headGeneration`）、`fileFormatVersion:String`（不是早期 Int），`sourceRevision:Long`，且没有早期 S04 假设的 `fileLength/grantContextId`。`reviewObserved` 逐项核对实际 Map、原始 ByteArray 与 SHA-256、严格 JSON、来源字段、链 generation，要求 `authorityState=staged`、`sourceRevisionChecked=false`、`providerCasGuaranteed=false`、`authorityActivated=false`。返回 `S00_STAGED_BYTES_MATCH` 仍**不是**独立文件权威证明。
+- 原 `PortableTodoStorageHandshake` 保留为旧版格式/回读**假设模型**，不可直接拿它的 `expectedHeadSha256` / `headGeneration` / `fileLength` DTO 调真实 S00 `WorkspaceFilePort`；B2 新调用应使用本轮基于真实 Slice 10 的 `PortableTodoS00Interop`，避免 head/file hash 混用。后续可在 B10 接线时废止旧假设 DTO，但不得影响本 PR 的既有测试源码。
+
+### 9.2 新增测试源码和验证
+
+- 新增 `PortableTodoContinuityTest.kt` **14 个 JUnit/Robolectric @Test 测试源码**，覆盖：同内容/改动/冲突差异预检、缺失 task 不可当删除、软删/复活、同 revision 分叉、旧版 sourceHash 漂移、失权/head 变化、B05 跨域来源 ID 验证、完整调度表变化只改变私有/capture hash、joined table 漂移/孤儿/重复/坏行、S00 Target 参数和区分 commitHash 与 contentHash、假的 file_primary receipt 拒绝、错误 source sequence、超 6MiB 报错。原 `PortableTodoCodecTest.kt` 10 个、`PortableTodoCompatibilityTest.kt` 13 个，总计 **37 个测试方法源码**。
+- 预提交对 5 个新增/修改文件执行 **19/19 GitHub blob 静态结构/归属与协议一致性检查**，不是 Kotlin 单测执行；后续按远端文件 SHA/PR diff 复核。
+- 本轮代码 SHA 自动 GitHub Actions [#40610771185](https://github.com/sunsimilarsun/OmniFlow/actions/runs/40610771185) 为 **failure**，android job 没有 runner 名称、0 步骤，profile skipped。没有真实 Gradle/Kotlin/JUnit 构建反馈；不能将失败归因于某一 Kotlin 类，也不能称测试 PASS。
+- **NOT RUN**：Kotlin/JUnit、Gradle、Flutter analyze/test、Android Host sync、APK、SAF Provider、真机调度与旧 SQLite 实际一致读事务。坚持 S00–S09 + B10 代码就绪后集中 G5。
+
+### 9.3 Gate 与后续
+
+| Gate | 状态 |
+| --- | --- |
+| G0 源码与 S00 端口事实核对 | CHECKED；真实 SQLite 三表事务读取 **NOT RUN** |
+| G1 业务格式/关系/源调度一致性 + S00 DTO 适配 | SOURCE_ONLY；已提交，未编译/未运行 |
+| G2 真实 SAF staging / readback / Provider 失败恢复 | NOT IMPLEMENTED；S00 有端口源码但没有 S04 实际接线与设备证据 |
+| G3 单一文件 authority、旧写入冻结、Alarm/index 重建 | BLOCKED；仍为 `legacy_authority` |
+| G4 Flutter、Router/Home、精确 Todo 深链 | NOT IMPLEMENTED |
+| G5 集中 Flutter/Gradle/JUnit/APK/Android SAF | NOT RUN（历史 PR 自动 CI 失败无 runner 日志） |
+
+**下一轮第一步（可独立准备）**：把 `PortableTodoLegacyCapture` 的全量三表字段、source hash/sequence 生成规则写成 B10 可执行的最小 `TodoStore.kt` 只读事务接口 patch 规范；共享文件只由指定 owner 串行实现。S04 负责保证抽取所有 UUID/父子关系/重复记录、清单顺序与私有调度状态，S00 负责 verified staging 和显式用户确认，B10 负责 Host sync/Router/Home/旧 writer freeze。绝不以一个 S00 `staged` receipt 直接标记 `file_primary`。
+
+**当前风险**：S00 6MiB 单 blob vs Todo 16MiB schema、没有可靠持久源全局 revision Long、S00 多进程 SAF 无通用 CAS、旧完成重复链不可恢复、DST 重叠时刻不唯一、S00 与 S01 共管文件存在分支分叉、私有 Alarm generation 未真实接线。均需保留旧数据和冲突双方，不自动丢失记录。
