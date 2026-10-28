@@ -30,10 +30,11 @@ enum WorkspaceDestination {
 
 class WorkspaceLaunch {
   const WorkspaceLaunch({required this.requestId, required this.destination,
-    this.contentItemId, this.aiInput});
+    this.contentItemId, this.aiInput, this.todoItemId});
   final String requestId;
   final WorkspaceDestination destination;
   final String? contentItemId;
+  final String? todoItemId;
   /// Explicit, bounded Router text. Never a send/execute instruction.
   final String? aiInput;
 
@@ -57,6 +58,13 @@ class WorkspaceLaunch {
         target != WorkspaceDestination.contentDetail && contentId != null) {
       throw const FormatException('Invalid content workspace reference');
     }
+    final todoId = raw['todoItemId'];
+    if (todoId != null && (target != WorkspaceDestination.todos ||
+        todoId is! String ||
+        !RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+            .hasMatch(todoId))) {
+      throw const FormatException('Invalid todo workspace reference');
+    }
     final input = raw['aiInput'];
     if (target == WorkspaceDestination.aiHandoff) {
       if (input != null && (input is! String || input.trim().isEmpty ||
@@ -69,6 +77,7 @@ class WorkspaceLaunch {
     return WorkspaceLaunch(
       requestId: id, destination: target,
       contentItemId: target == WorkspaceDestination.contentDetail ? contentId as String : null,
+      todoItemId: todoId as String?,
       aiInput: target == WorkspaceDestination.aiHandoff ? input as String? : null,
     );
   }
@@ -134,6 +143,7 @@ class WorkspaceLaunchPump {
           final applied = _navigateLaunch != null
               ? await _navigateLaunch(launch)
               : launch.destination != WorkspaceDestination.contentDetail &&
+                  launch.todoItemId == null &&
                   await _navigate(launch.destination);
           if (_disposed) return;
           if (!applied) throw StateError('Workspace navigator not ready');

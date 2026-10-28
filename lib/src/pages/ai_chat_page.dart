@@ -41,6 +41,8 @@ class _AiChatPageState extends State<AiChatPage> {
   final TextEditingController _composer = TextEditingController();
   final ScrollController _scroll = ScrollController();
   bool _contextsConsumed = false;
+  String? _composerRequestId;
+  String? _submittedText;
 
   @override
   void initState() {
@@ -85,20 +87,46 @@ class _AiChatPageState extends State<AiChatPage> {
     );
   }
 
-  void _send() {
-    final text = _composer.text.trim();
-    if (text.isEmpty || !_controller.ready ||
-        _controller.sending || _controller.preparing || _controller.testing) return;
+  Future<void> _send() async {
+    final original = _composer.text;
+    final text = original.trim();
+    if (text.isEmpty ||
+        !_controller.ready ||
+        _controller.sending ||
+        _controller.preparing ||
+        _controller.testing)
+      return;
     if (!_controller.hasApiKey) {
       unawaited(_openSettings());
       return;
     }
     final selected = _contextsConsumed
-        ? <AiChatContext>[] : widget.selectedContexts;
-    _contextsConsumed = true;
-    _composer.clear();
-    setState(() {});
-    unawaited(_controller.send(text, selectedContexts: selected));
+        ? <AiChatContext>[]
+        : widget.selectedContexts;
+    if (_submittedText != original || _composerRequestId == null) {
+      _submittedText = original;
+      _composerRequestId = AiChatController.newRequestId();
+    }
+    try {
+      final receipt = await _controller.send(
+        text,
+        requestId: _composerRequestId,
+        selectedContexts: selected,
+      );
+      if (!mounted || receipt == null) return;
+      _contextsConsumed = true;
+      // A slow save/stream must never erase text typed meanwhile. On any
+      // unconfirmed save the original text and request identity remain here.
+      if (_composer.text == original) {
+        _composer.clear();
+        _composerRequestId = null;
+        _submittedText = null;
+      }
+      setState(() {});
+    } catch (_) {
+      // The controller exposes the storage error. Keep the original editor
+      // and identity when the receipt itself cannot be queried.
+    }
   }
 
   Future<void> _confirmDelete(AiConversation conversation) async {

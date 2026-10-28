@@ -69,6 +69,7 @@ Copy-Item (Join-Path $project 'native/android/OmniHomeActivity.kt') (Join-Path $
 # Delete the retired delegate from older generated Android projects.
 Remove-Item (Join-Path $kotlin 'MailActions.kt') -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $project 'native/android/HomeSnapshotStore.kt') (Join-Path $kotlin 'HomeSnapshotStore.kt') -Force
+Copy-Item (Join-Path $project 'native/android/HomeFocusNativePublisher.kt') (Join-Path $kotlin 'HomeFocusNativePublisher.kt') -Force
 Copy-Item (Join-Path $project 'native/android/HomeLayoutStore.kt') (Join-Path $kotlin 'HomeLayoutStore.kt') -Force
 Copy-Item (Join-Path $project 'native/android/HomeLayoutModel.kt') (Join-Path $kotlin 'HomeLayoutModel.kt') -Force
 Copy-Item (Join-Path $project 'native/android/HomeGesturePolicy.kt') (Join-Path $kotlin 'HomeGesturePolicy.kt') -Force
@@ -136,6 +137,7 @@ Copy-Item (Join-Path $project 'native/android/test/MediaProbePolicyTest.kt') (Jo
 Copy-Item (Join-Path $project 'native/android/test/MediaPlaybackCacheTest.kt') (Join-Path $testDir 'MediaPlaybackCacheTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/HomeContractChecks.kt') (Join-Path $testDir 'HomeContractChecks.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/HomeContractTest.kt') (Join-Path $testDir 'HomeContractTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/HomeFocusPublisherTest.kt') (Join-Path $testDir 'HomeFocusPublisherTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/PlaybackUiContractChecks.kt') (Join-Path $testDir 'PlaybackUiContractChecks.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/PlaybackUiContractTest.kt') (Join-Path $testDir 'PlaybackUiContractTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaOfflineDownloadsTest.kt') (Join-Path $testDir 'MediaOfflineDownloadsTest.kt') -Force

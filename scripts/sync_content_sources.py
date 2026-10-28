@@ -21,6 +21,8 @@ PACKAGE = "dev.omniflow.omniflow.content"
 MAIN = "app/src/main/kotlin/dev/omniflow/omniflow/content/"
 TEST = "app/src/test/kotlin/dev/omniflow/omniflow/content/"
 TEST_FILES = (
+    "WorkspaceGroupProtocolTest.kt",
+    "WorkspaceGroupPolicyTest.kt",
     "ContentContractChecks.kt",
     "ContentContractTest.kt",
     "ContentRepositoryRoomTest.kt",

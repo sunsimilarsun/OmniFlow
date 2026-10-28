@@ -1,6 +1,6 @@
 # OmniFlow 当前架构与目标设计 · B10
 
-核查提交：`7018c90c62d3969cb0026c6b5e35f27f68308afc`（2026-10-28）。本文件描述**当前实现、目标边界和待冻结的设计**；实施顺序、功能盘点、owner与验收统一见[ROADMAP.md](ROADMAP.md)。旧v0.1架构可从Git历史查询，不再作为当前Host或存储说明。
+核查基线：`7018c90c62d3969cb0026c6b5e35f27f68308afc`（2026-10-28）；后续 I1a/I2a/D1a 候选实现位于 `codex/b10-first-functional-slices-20261028`。本文件描述**当前实现、目标边界和待冻结的设计**；实施顺序、功能盘点、owner与验收统一见[ROADMAP.md](ROADMAP.md)。旧v0.1架构可从Git历史查询，不再作为当前Host或存储说明。
 
 ## 1. 当前实现
 
@@ -24,10 +24,12 @@ flowchart TD
     Workspace --> AI["B07 / B09 + CredentialStore"]
     Workspace --> Files["S00 / 独立文件 Notes 候选"]
     Info --> Snapshot["Home 本地轻量快照"]
+    Todo --> Snapshot
+    Content --> Snapshot
     Snapshot --> Home["可选原生 Home"]
 ```
 
-图中的实线表示现有主要调用关系，不代表该模块所有功能已验收。Home Todo/Memo真实producer、统一文件权威仓库、Storage Manager总入口和统一任务中心仍缺接线。
+图中的实线表示现有主要调用关系，不代表该模块所有功能已验收。I2a 已接入 Todo/Memo 写入后的有界快照和精确打开；持久失效补偿、统一文件权威仓库、Storage Manager总入口和统一任务中心仍待实施。
 
 | 层/领域 | 当前事实源 | 当前责任与限制 |
 | --- | --- | --- |
@@ -36,7 +38,7 @@ flowchart TD
 | 内容 | `ContentRepository/Dao/Database` | Room schema3、B05 UUID、来源/标签/关系/FTS。普通Notes、WEB/RSS、AI_SUMMARY等共享内容模型 |
 | Todo/提醒 | `TodoStore`、`TodoReminders` | SQLite业务数据；Alarm/通知是派生调度。已有重启/时区/升级重建逻辑，真实生命周期待验 |
 | RSS/API | `FeedReaderRepository`、`InfoHubRepository`等 | 当前仓库仍是权威；开页/手动刷新。V1/V2入口未统一，API凭据另存 |
-| AI | B07 history/controller、B09 coordinator、`CredentialStore` | 真实对话/审阅/保存/追溯；缺生产持久Router草稿和可查询消息回执；多入口须统一依赖 |
+| AI | B07 history/controller、B09 coordinator、`CredentialStore` | I1a 统一入口凭据、当前 isolate 单写者变更、历史内消息回执；Router 持久草稿/自动尝试和删除后请求防重放仍待 I1b |
 | 媒体 | Media3 Session、DownloadIndex、缓存管理 | 播放、下载、临时缓存不同生命周期；portable DTO不替代这些状态源 |
 | 文件 | `DocumentsWorkspace`、generic ledger/epoch、独立primary Notes链 | 已有真实SAF与部分独立文件操作；v1不是日常多artifact writer，旧B05未切源 |
 | 备份/管理 | `backup_*`、`storage_manager_*` | 预检/codec/状态组件存在；实际跨域导出恢复执行器与聚合入口不完整 |
@@ -143,7 +145,9 @@ D1必须给出模式选择、失败语义、用户可理解的状态及受支持
 
 ## 6. AI请求与动作（I1目标）
 
-当前Router导航只预填普通问题，入口缺少安全凭据适配；B07保存失败仍可能继续网络。I1先修这些现存接线/回执问题。
+当前Router导航仍只预填普通问题。I1a 已补安全凭据适配、外发前重新读取凭据、历史单写者读改写与回读核验；一次提交持久保存用户消息、requestId、attemptId 和未知发送状态，失败不新增网络调用，输入框在取得回执前保留原文。v2 历史沿用原 preference key 并兼容读取 v1，不另建聊天库。
+
+同 requestId 在保留历史中映射到同一用户消息；显式重试追加 attempt，不重新插入用户消息。网络状态未知不自动重试；整会话删除或隐私清理会删除相应映射，缺回执不能证明未发送。I1b 接入自动尝试前仍须定义已退休请求的持久保留/拒绝策略，以及 Router 草稿恢复。当前单写者是同 Flutter isolate 内的串行队列，不宣称跨进程 CAS。
 
 目标消息链：
 ```text
@@ -166,6 +170,10 @@ B09已有持久预留、确认绑定、unknown不重放与外部launched语义�
 ## 7. Home、搜索与系统任务
 
 Home只读有界摘要：稳定实体ID、类型、源版本、最小标题/摘要、状态和时间。Todo/Memo/Info由各自真实写入成功后发布；补偿机制处理进程死亡。固定Memo的选择规则必须有唯一业务字段或设置owner，不能从卡片位置推导。
+
+I2a 当前实现：今日及逾期待办统计与最多3个原ID/标题；下一提醒仅显示当前 revision 匹配且已登记的未来调度；Memo 候选取既有收藏且未归档、未删除的 NOTE，包含符合条件的摘录 NOTE，最多12条且不复制正文。v2 缓存保留 Todo/Memo 独立时间和 Todo 本地日期/时区；旧 Flutter v1 发布不能清除 native IDs 或续新其他片。卡片点击在工作线程复核原实体，正文打开、长按布局。返回 Home 重新评估时间/权限，不扫描业务库。
+
+I2b 仍负责写后进程死亡、快照写入失败的持久补偿与已知删除立即遮蔽，以及前台静置跨时间边界的主动刷新。当前成功写后发布和打开业务页重建不能替代这些保证；现有源数据存储保持权威。
 
 搜索从已验证的索引读取，点击再次核验当前实体与authority；新文件Notes在切源前必须有索引/精确打开。重建应可增量/取消并报告范围，不能在Router/Home首帧扫描SAF。
 

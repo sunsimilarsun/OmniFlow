@@ -99,3 +99,57 @@ No module may begin **G3 file-primary activation** until S00 Provider limitation
 ### Verification boundary
 
 S00 native code and pending JUnit test **source** are delivered through PR #92; real Kotlin/Android/JUnit/Flutter/Gradle/APK/SAF process-kill, third-party provider, concurrent Obsidian editing, data upgrade and user migration tests are **NOT RUN** until all Batch B + B10 migration code is ready. V1 contract is source-frozen for adapters but **operational guarantees are not yet certified**.
+
+## 7. D1a vNext candidate: grouped NOTE descriptors and consistency preflight
+
+**Status: candidate design and pure protocol checks, not a frozen Provider protocol or a V2 writer.** The historical verification paragraph above belongs to the original PR #92 snapshot; the current B10 automatic baseline is recorded in [the B2 report](../B10_B2_INTEGRATION_AND_TESTING_20261028.md). That baseline does not execute the new D1a cases or certify real Provider behavior. Implementation order remains in [ROADMAP](../ROADMAP.md).
+
+The new isolated `WorkspaceGroupProtocol` and `WorkspaceGroupPolicy` have no SAF, Room, preferences, bridge or navigation calls. They do not modify S00 V1, the independent primary-note chain, S01/S02 adapters or any business writer. Candidate format `omniflow.workspace-group.candidate.v1` is intentionally distinct from `omniflow.workspace-port.v1`. It must not be presented as `WorkspaceStorageContractV2` or as a production migration receipt.
+
+### 7.1 Scope, identity and owner
+
+- Initial group scope is one ordinary B05 NOTE with the original lowercase UUID and `ownerPolicy=b05-note-owner.v1`. An excerpt group is not supported by this first descriptor codec; it is rejected rather than treated as an ordinary NOTE.
+- The pure classifier initially selects `excerpt` when the domain reports a `b10_excerpt` source, otherwise `note`. A registered owner is sticky across source unlink, deletion and restore. An unknown historical tombstone cannot be classified and is blocked. A future domain adapter must persist the registration and bind it to source capture; this classifier does not read or repair Room.
+- The ownership check rejects the same `(module,nativeId)` under different owners and rejects a global `(sourceOwner,sourceKey)` claimed by two entities. Repeating an identical claim is idempotent. This is a check of the supplied bounded scope (up to 2,000 claims and 64 source identities per claim), not proof that an unscanned database has no other owners. D2 must load the relevant complete registry/source scope before relying on it.
+- Two members are mandatory: `markdown` in `note.v2`, and `legacy_metadata` in `omniflow.s01-note-continuity.v1`. Unknown/missing/duplicate roles or versions are rejected. The domain codec still owns full metadata preservation, relation closure and member semantic decoding.
+
+### 7.2 Three versions and canonical manifest
+
+The manifest binds `format, ownerPolicy, module, nativeId, owner, source, generation, parentCommitSha256, members`. Its `source` contains the original positive `rowRevision`, full `fingerprintSha256`, `graphWatermarkSha256` and `scopeSha256`. These SHA values describe exact equality of domain-supplied snapshot evidence; they are not clocks or an ordering relation. Their computation and consistency capture remain domain-owned and unimplemented by D1a.
+
+Each member descriptor binds role, logical path, format version, exact UTF-8/binary byte length and full SHA-256. The current candidate uses logical names `Notes/note-<UUID>.md` and `.omniflow/Metadata/b05/<UUID>.json`; these are identifiers inside the candidate, **not a frozen physical SAF layout or permission to overwrite those files**. Markdown is bounded to 6 MiB, metadata to 512 KiB and the manifest to 16 KiB. D1b must choose immutable physical member locations and a stable-file strategy before adding IO.
+
+Canonical JSON has fixed keys/order, integer syntax and role order. Decode requires exact re-encoding equality, rejecting unknown or duplicate keys, coerced numbers and trailing bytes. A candidate commit SHA is SHA-256 of the canonical manifest; a member-set SHA binds the entire canonical member descriptor list, and a source-snapshot SHA binds all four source fields. No timestamp participates in commit identity or source freshness.
+
+`checkParent` checks the same entity/owner policy, exact full parent commit SHA and next generation. Generation 1 has no parent; subsequent generations require an independently verified parent. It rejects row-revision regression, but permits equal row revisions with changed complete graph fingerprints: an incoming relation can change without touching the target row revision. That permission only forms a candidate; it does not establish freshness. D1a checks one supplied parent edge, not an entire persisted history or epoch chain. History limits/archival remain D1b work.
+
+`inspectCandidate` returns `IDENTICAL_RETRY` for the exact same observed child hash, and rejects a different child as a fork. It does not find children, create documents or prove that a Provider prevents two competing appends. `inspectMembers` verifies both supplied readback byte arrays against the complete descriptors; it does not read a Provider or decode the domain contents.
+
+### 7.3 Evidence inputs and the activation boundary
+
+`inspectActivationInputs` checks the following **declarations from future trusted adapters**:
+
+| Input | Required binding/check | What the pure check cannot prove |
+| --- | --- | --- |
+| Member readback | Exact candidate hash, complete member-set hash and both members | That these bytes were durably stored/read from SAF or are valid NOTE/metadata |
+| Source evidence | Entity, candidate hash, durable freeze-intent hash, exact frozen and final rechecked source snapshots; domain decode matched | That a Room transaction ran, every writer checked the freeze, or the freeze is still held |
+| Restore evidence | Entity, candidate hash, member-set hash, source-snapshot hash, archive/restore-receipt hashes and exact restored source; complete declared scope, empty workspace, restart read | That an archive exists or an actual restore/restart occurred |
+| Routing evidence | Exact candidate hash; unified Notes facade, identity read/old-write rejection, recoverable authority routing and index rebuild declared checked | That any production entry is routed or any index was rebuilt |
+
+Every successful pure result still has **`canPublish=false`, `authorityActivated=false`, `providerCasGuaranteed=false`**. The outstanding operational requirements are `D1B_DURABLE_GROUP_WRITER`, `D1C_PROVIDER_AND_EXTERNAL_EDIT_ACCEPTANCE`, and `D2_AUTHORITY_COORDINATOR`. `inputsConsistent=true` means only that the supplied declarations agree. These objects are not authenticated receipts and must not be deserialized from untrusted external files and accepted as execution evidence. Tests with in-memory evidence fixtures do not replace the operations in the last column.
+
+The future coordinator must prepare and verify the unified Notes facade and recovery decision before activation. Every old mutation, including relation operations on both endpoints, must check the durable freeze in the same short business transaction as its mutation. After the freeze, the final consistent source capture must exactly match the candidate source. A changed graph/scope/body rejects that candidate; increasing generation or claiming the same row revision is insufficient. SAF IO must stay outside long Room transactions. Restore proof for version A cannot activate version B: new bytes/source require a new matching proof.
+
+### 7.4 Future publication, Provider and external editing
+
+The proposed D1b sequence is immutable member writes → full member readback/domain decode → last append of a manifest binding every member → readback and unique-chain validation. Only a complete unambiguous group may become logically visible. Partial members/manifests, changed bytes and forks remain preserved and block publication. This is a design requirement, **not implemented atomic publication**. Provider selection, directory identity, interrupted-operation journal, duplicate document names, immutable member naming and history traversal still require implementation and real acceptance.
+
+`ProviderBoundary` treats write/rename capability flags as insufficient: it always reports no append implementation, no stable overwrite permission, no guaranteed CAS, and acceptance required. Observed hashes before/after a write do not close the external-editor race. D1b/c must declare a tested Provider/write mode and supported concurrency scope before enabling daily writes. For unsupported modes, retain originals and candidates instead of silently overwriting a stable Markdown file.
+
+`inspectExternalEdit` hashes a supplied bounded byte array and returns unchanged, preserve/import candidate, preserve/unparsed, or identity conflict based on a domain-supplied parsed identity. Every changed result requires raw-byte preservation and review; all results disallow stable overwrite and trusted-reader normalization. This function neither parses Markdown nor copies/persists evidence. D1c must preserve original bytes, retain unknown fields, compare against a known base, protect identity/migration metadata, and produce an explicit new candidate only after review. Unknown fields or ordinary editor formatting are not silently normalized away; file mtime does not choose a winner.
+
+### 7.5 D1a regression scope and remaining gates
+
+The new tests cover equal-row-revision incoming graph changes, rejecting stale rechecks despite larger generations, duplicate NOTE/excerpt owners and global source keys, exact parent/fork/idempotent retry behavior, missing/changed members, wrong formats/lengths/hashes, ambiguous JSON, wrong-version restore evidence, missing freeze/routing declarations, external identity changes and Provider flags. Positive cases explicitly assert that publication and authority remain disabled.
+
+These are pure protocol/preflight cases. Real grouped IO, actual source freeze/capture, an independently restorable backup, external edit ingestion, unified Notes/search routing and per-entity authority remain D1b/c/D2 gates; no data migration, writer freeze or G3 activation is performed by D1a.

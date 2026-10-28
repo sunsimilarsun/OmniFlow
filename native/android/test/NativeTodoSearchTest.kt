@@ -3,6 +3,8 @@ package dev.omniflow.omniflow
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.*
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -13,8 +15,20 @@ import java.util.UUID
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], manifest = Config.NONE)
 internal class NativeTodoSearchTest {
+    private lateinit var context: Context
+
+    @Before fun isolateStore() {
+        context = ApplicationProvider.getApplicationContext()
+        TodoStoreTestIsolation.reset()
+        context.deleteDatabase("omniflow_tasks.db")
+    }
+
+    @After fun closeStore() {
+        try { TodoStoreTestIsolation.reset() }
+        finally { if (::context.isInitialized) context.deleteDatabase("omniflow_tasks.db") }
+    }
+
     @Test fun titleProjectionQueriesRealStoreWithoutReadingDetailsOrFakeItems() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
         val store = TodoStore.get(context)
         val id = UUID.randomUUID().toString()
         val token = id.substring(0, 8)
@@ -42,5 +56,25 @@ internal class NativeTodoSearchTest {
         assertEquals("ready", phonetic.status)
         assertTrue(SearchScopes().allows("todo"))
         assertFalse(SearchScopes(todos = false).allows("todo"))
+    }
+}
+
+/** Robolectric destroys native SQLite pointers between tests while the Kotlin
+ * singleton can survive in the reused sandbox. Reset only this test fixture,
+ * on the same worker as the test; production's singleton lifecycle is unchanged.
+ */
+internal object TodoStoreTestIsolation {
+    fun reset() = synchronized(TodoStore.Companion) {
+        val field = TodoStore::class.java.getDeclaredField("instance").apply { isAccessible = true }
+        val previous = field.get(null) as? TodoStore
+        try {
+            previous?.close()
+        } catch (stale: IllegalStateException) {
+            // A sandbox already destroyed this old handle. Never suppress an
+            // unrelated close failure or a failure inside a business assertion.
+            if (!stale.message.orEmpty().startsWith("Illegal connection pointer")) throw stale
+        } finally {
+            field.set(null, null)
+        }
     }
 }

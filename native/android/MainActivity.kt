@@ -37,7 +37,7 @@ class MainActivity : FlutterActivity() {
         captureActionContext(intent)
         captureTodoTarget(intent)
         workspaceLaunches.offer(workspaceDestinationFor(intent),
-            contentItemIdFor(intent), aiInputFor(intent))
+            contentItemIdFor(intent), aiInputFor(intent), todoItemIdFor(intent))
         // An Activity created with an opaque launch theme can remain opaque
         // even when Flutter's NormalTheme later becomes transparent.
         // Explicitly keep the decor transparent before attaching Flutter.
@@ -55,7 +55,7 @@ class MainActivity : FlutterActivity() {
         captureActionContext(newIntent)
         captureTodoTarget(newIntent)
         workspaceLaunches.offer(workspaceDestinationFor(newIntent),
-            contentItemIdFor(newIntent), aiInputFor(newIntent))
+            contentItemIdFor(newIntent), aiInputFor(newIntent), todoItemIdFor(newIntent))
         flutterEngine?.let { engine ->
             MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
                 .invokeMethod(
@@ -119,6 +119,10 @@ class MainActivity : FlutterActivity() {
         if (workspaceDestinationFor(source) == WorkspaceDestination.AI_HANDOFF.wireValue)
             source?.getStringExtra(EXTRA_AI_INPUT) else null
 
+    private fun todoItemIdFor(source: Intent?): String? =
+        if (workspaceDestinationFor(source) == WorkspaceDestination.TODOS.wireValue)
+            source?.getStringExtra(TodoReminders.EXTRA_ITEM) else null
+
     @Synchronized
     internal fun takeActionContext(): Map<String, Any?>? {
         val value = actionContextSeed
@@ -171,7 +175,11 @@ class MainActivity : FlutterActivity() {
                         if (requestId == null || requestId.length !in 1..96) {
                             result.error("INVALID_INPUT", "工作区请求编号无效", null)
                         } else {
-                            result.success(workspaceLaunches.acknowledge(requestId))
+                            val acknowledged = workspaceLaunches.acknowledge(requestId)
+                            // The new envelope owns the exact target. Drop the legacy
+                            // take-once copy only when ACK consumed this request.
+                            if (acknowledged) todoLaunchTarget = null
+                            result.success(acknowledged)
                         }
                     }
                     "updateHomeRss" -> {

@@ -22,6 +22,7 @@ internal data class TodoTitleCandidate(
 
 internal class TodoStore private constructor(context: Context) :
     SQLiteOpenHelper(context.applicationContext, "omniflow_tasks.db", null, 1) {
+    private val app = context.applicationContext
     companion object {
         @Volatile private var instance: TodoStore? = null
         fun get(context: Context): TodoStore = instance ?: synchronized(this) {
@@ -38,7 +39,8 @@ internal class TodoStore private constructor(context: Context) :
             return try { UUID.fromString(value).toString() }
                 catch (_: Exception) { throw TodoRejected("INVALID_ID") }
         }
-        fun localDay(): String = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(System.currentTimeMillis())
+        fun localDay(): String = dayAt(System.currentTimeMillis())
+        fun dayAt(now: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(now)
         fun shiftDay(value: String, repeat: String, today: String = localDay()): String {
             val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { isLenient = false }
             val c = Calendar.getInstance().apply { time = formatter.parse(value)!! }
@@ -198,6 +200,52 @@ internal class TodoStore private constructor(context: Context) :
             null
         ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
 
+    /** Today's due and overdue tasks only; aggregate counts and three title/ID
+     * rows, never task details. Undated/future tasks remain in the Todo workspace.
+     */
+    @Synchronized fun homeFocusSnapshot(now: Long): Pair<HomeTodoSummary, HomeReminderSummary> {
+        val db = readableDatabase
+        val today = dayAt(now)
+        val hour = SimpleDateFormat("HH:mm", Locale.ROOT).format(now)
+        val counts = db.rawQuery("""SELECT COUNT(*), COALESCE(SUM(CASE WHEN due_date < ? OR
+            (due_date = ? AND due_time IS NOT NULL AND due_time < ?) THEN 1 ELSE 0 END), 0)
+            FROM todo_items WHERE completed_at IS NULL AND due_date <= ?""",
+            arrayOf(today, today, hour, today)).use { c ->
+            c.moveToFirst(); c.getInt(0) to c.getInt(1)
+        }
+        val titles = mutableListOf<String>()
+        val ids = mutableListOf<String>()
+        db.rawQuery("""SELECT id,title FROM todo_items
+            WHERE completed_at IS NULL AND due_date <= ?
+            ORDER BY due_date, priority DESC, due_time, created_at, id LIMIT 3""",
+            arrayOf(today)).use { c ->
+            while (c.moveToNext()) {
+                ids += c.getString(0)
+                titles += HomeFocusNativePublisher.text(c.getString(1), 100).ifBlank { "未命名待办" }
+            }
+        }
+        val todo = HomeTodoSummary("ready", counts.first, counts.second, titles, ids)
+        var reminder = HomeReminderSummary("missing", null, "", 0)
+        if (TodoReminders.optedIn(app) && TodoReminders.granted(app)) {
+            db.rawQuery("""SELECT t.id,t.title,s.trigger_at FROM todo_items t
+                INNER JOIN todo_schedule s ON s.item_id=t.id AND s.item_revision=t.revision
+                WHERE t.completed_at IS NULL AND t.remind_enabled=1
+                  AND s.state IN ('scheduled_exact','scheduled_inexact') AND s.trigger_at > ?
+                ORDER BY s.trigger_at,t.id LIMIT 1""", arrayOf(now.toString())).use { c ->
+                if (c.moveToFirst()) reminder = HomeReminderSummary("ready", c.getString(0),
+                    HomeFocusNativePublisher.text(c.getString(1), 100).ifBlank { "待办提醒" }, c.getLong(2))
+            }
+        }
+        return todo to reminder
+    }
+
+    @Synchronized fun homeReminderIsCurrent(id: String, trigger: Long): Boolean =
+        readableDatabase.rawQuery("""SELECT 1 FROM todo_items t
+            INNER JOIN todo_schedule s ON s.item_id=t.id AND s.item_revision=t.revision
+            WHERE t.id=? AND t.completed_at IS NULL AND t.remind_enabled=1
+              AND s.trigger_at=? AND s.state IN ('scheduled_exact','scheduled_inexact')""",
+            arrayOf(validId(id), trigger.toString())).use { it.moveToFirst() }
+
     @Synchronized fun listItems(
         filter: String, search: String, listId: String?, limit: Int
     ): Map<String, Any?> {
@@ -311,8 +359,11 @@ internal class TodoStore private constructor(context: Context) :
     private fun tx(block: (SQLiteDatabase) -> Map<String, Any?>): Map<String, Any?> {
         val db = writableDatabase
         db.beginTransaction()
-        try { val out = block(db); db.setTransactionSuccessful(); return out }
+        val out = try { block(db).also { db.setTransactionSuccessful() } }
         finally { db.endTransaction() }
+        // A failed/rolled-back transaction never publishes speculative state.
+        runCatching { HomeFocusNativePublisher.publishTodos(app, this) }
+        return out
     }
     @Synchronized fun create(data: Map<String, Any?>): Map<String, Any?> = tx { db ->
         val id = validId(data["id"])

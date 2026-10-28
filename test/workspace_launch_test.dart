@@ -115,6 +115,18 @@ void main() {
     }
   });
 
+  test('todo identity is optional but scoped and validated', () {
+    const id = '123e4567-e89b-12d3-a456-426614174000';
+    final envelope = <String, Object?>{
+      'schemaVersion': 1, 'requestId': 'home:1', 'destination': 'todos',
+      'todoItemId': id,
+    };
+    expect(WorkspaceLaunch.parse(envelope).todoItemId, id);
+    expect(WorkspaceLaunch.parse({...envelope, 'todoItemId': null}).todoItemId, isNull);
+    expect(() => WorkspaceLaunch.parse({...envelope, 'todoItemId': '../title'}), throwsFormatException);
+    expect(() => WorkspaceLaunch.parse({...envelope, 'destination': 'settings'}), throwsFormatException);
+  });
+
   test('AI launch delivers original text without duplicate navigation', () async {
     final transport = _Mailbox()..offer(
       WorkspaceDestination.aiHandoff, aiInput: '圆锥曲线是什么？');

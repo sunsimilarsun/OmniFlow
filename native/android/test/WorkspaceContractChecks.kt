@@ -49,6 +49,19 @@ internal object WorkspaceContractChecks {
             check(WorkspaceLaunchMailbox("empty-ai").offer("ai_handoff")
                 .destination == WorkspaceDestination.AI_HANDOFF)
         }
+        scenario("todo exact identity survives replacement and stale acknowledgement") {
+            val id = "123e4567-e89b-12d3-a456-426614174000"
+            val nextId = "123e4567-e89b-12d3-a456-426614174001"
+            val box = WorkspaceLaunchMailbox("home")
+            val old = box.offer("todos", todoItemId = id)
+            val next = box.offer("todos", todoItemId = nextId)
+            check(!box.acknowledge(old.requestId))
+            check(box.peek()?.toWire()?.get("todoItemId") == nextId)
+            check(box.acknowledge(next.requestId))
+            check(box.offer("todos").todoItemId == null)
+            check(box.offer("todos", todoItemId = "../title").destination == WorkspaceDestination.UNSUPPORTED)
+            check(box.offer("settings", todoItemId = id).destination == WorkspaceDestination.UNSUPPORTED)
+        }
         scenario("AI envelope rejects cross-route or invalid text") {
             check(WorkspaceLaunchMailbox("wrong").offer("settings",
                 aiInput = "打开微信").destination == WorkspaceDestination.UNSUPPORTED)

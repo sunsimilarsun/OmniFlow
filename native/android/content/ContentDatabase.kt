@@ -27,6 +27,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 )
 internal abstract class ContentDatabase : RoomDatabase() {
     abstract fun contentDao(): ContentDao
+    // Application only; a derived Home write must never retain an Activity.
+    // Custom test builders may leave this null without affecting business writes.
+    internal var homeSnapshotContext: Context? = null
 
     companion object {
         const val NAME = "omniflow_content_v1.db"
@@ -62,5 +65,6 @@ internal abstract class ContentDatabase : RoomDatabase() {
                 .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
+                .also { it.homeSnapshotContext = context.applicationContext }
     }
 }

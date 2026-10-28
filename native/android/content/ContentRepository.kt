@@ -674,7 +674,15 @@ internal class ContentRepository(private val database: ContentDatabase) {
         // Search indexing is derived state. It runs only after the content+receipt
         // transaction commits, so an FTS failure can never roll back user content.
         refreshIndexAfterWrite(method, response)
+        refreshHomeMemos()
         return response
+    }
+
+    private fun refreshHomeMemos() {
+        val context = database.homeSnapshotContext ?: return
+        // Derived summary failure must not turn a committed content receipt into
+        // a false save failure. This bounded query contains no bodies or SAF IO.
+        runCatching { dev.omniflow.omniflow.HomeFocusNativePublisher.publishMemos(context, database) }
     }
 
     private fun refreshIndexAfterWrite(method: String, response: Map<String, Any?>) {
@@ -728,6 +736,10 @@ internal class ContentRepository(private val database: ContentDatabase) {
             "search" -> search(args)
             "receipt" -> receipt(args)
             else -> throw ContentRejected("UNKNOWN_METHOD")
+        }.also {
+            // Opening the existing Notes list seeds older favorites without a
+            // Home/Router cold-start database initialization or background scan.
+            if (method == "list" && args["kind"] == "note") refreshHomeMemos()
         }
 
     companion object {
