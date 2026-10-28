@@ -154,12 +154,64 @@ class BackupModuleImpact {
   final int unknown;
 }
 
+/// Audit counters distinguish imported archive claims, verified archive bytes
+/// and genuine source/activation receipts. Unknown B2 counts remain null,
+/// never 0 and never a synthetic "100% complete".
+class BackupModuleCoverageAudit {
+  const BackupModuleCoverageAudit({
+    required this.moduleId,
+    required this.claimedSourceCount,
+    required this.claimedIncludedCount,
+    required this.claimedOmittedCount,
+    required this.claimedRelationCount,
+    required this.archiveLedgerEntityCount,
+    required this.claimedTombstoneCount,
+    required this.trustedSourceReceiptMatches,
+    this.eligibleCount,
+    this.stagedCount,
+    this.verifiedCount,
+    this.activatedCount,
+    this.skippedCount,
+    this.conflictedCount,
+  });
+  final String moduleId;
+  final int claimedSourceCount;
+  final int claimedIncludedCount;
+  final int claimedOmittedCount;
+  final int claimedRelationCount;
+  final int? archiveLedgerEntityCount;
+  final int? claimedTombstoneCount;
+  final bool trustedSourceReceiptMatches;
+  final int? eligibleCount;
+  final int? stagedCount;
+  final int? verifiedCount;
+  final int? activatedCount;
+  final int? skippedCount;
+  final int? conflictedCount;
+
+  static BackupModuleCoverageAudit fromArchive(
+    ModuleBackupManifest m, BackupIdentityLedger? ledger,
+    BackupSourceSnapshotEvidence? evidence,
+  ) => BackupModuleCoverageAudit(
+    moduleId:m.moduleId,
+    claimedSourceCount:m.sourceCount,
+    claimedIncludedCount:m.includedCount,
+    claimedOmittedCount:m.omittedCount,
+    claimedRelationCount:m.relationCount,
+    archiveLedgerEntityCount:ledger?.entities.length,
+    claimedTombstoneCount:ledger?.entities
+        .where((e) => e.state == 'tombstoned').length,
+    trustedSourceReceiptMatches:evidence?.matches(m) == true,
+  );
+}
+
 class BackupRestoreReview {
   const BackupRestoreReview({
     required this.errors,
     required this.differences,
     required this.impacts,
     required this.restoreOrder,
+    this.coverage = const [],
     required this.requiresExplicitConfirmation,
     required this.keepOriginalArchive,
     required this.keepLegacyStores,
@@ -168,6 +220,7 @@ class BackupRestoreReview {
   final List<BackupEntityDifference> differences;
   final List<BackupModuleImpact> impacts;
   final List<String> restoreOrder;
+  final List<BackupModuleCoverageAudit> coverage;
   final bool requiresExplicitConfirmation;
   final bool keepOriginalArchive;
   final bool keepLegacyStores;
@@ -278,9 +331,14 @@ class BackupRestoreReviewer {
     // Even a fact-consistent B1 review cannot prove the S00 restore executor,
     // post-write readback, immutable commits or rollback exist.
     errors.add('S03_WRITER_NOT_READY');
+    final coverage = manifest.modules.map((m) =>
+        BackupModuleCoverageAudit.fromArchive(
+            m, report.identityLedgers[m.moduleId], sourceEvidence[m.moduleId]))
+        .toList();
     return _result(errors, differences, impacts,
         BackupB2Requirements.restoreOrder.where(
-            (id) => manifest.modules.any((m) => m.moduleId == id)).toList());
+            (id) => manifest.modules.any((m) => m.moduleId == id)).toList(),
+        coverage);
   }
 
   static String _graph(BackupEntityIdentity record) {
@@ -310,11 +368,13 @@ class BackupRestoreReviewer {
     List<BackupEntityDifference> differences,
     List<BackupModuleImpact> impacts,
     List<String> order,
+    [List<BackupModuleCoverageAudit> coverage = const []]
   ) => BackupRestoreReview(
     errors: List.unmodifiable(errors.toSet()),
     differences: List.unmodifiable(differences),
     impacts: List.unmodifiable(impacts),
     restoreOrder: List.unmodifiable(order),
+    coverage: List.unmodifiable(coverage),
     requiresExplicitConfirmation: true,
     keepOriginalArchive: true,
     keepLegacyStores: true,
