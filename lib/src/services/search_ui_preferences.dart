@@ -16,29 +16,43 @@ class SearchUiPreferences {
   const SearchUiPreferences({this.theme = OmniThemePreference.auto, this.defaultRuleId,
     this.apps = true, this.contacts = true, this.calendar = true,
     this.content = true, this.memos = true, this.todos = true,
-    this.sourceIcons = const {}});
+    this.sourceIcons = const {}, this.showSourceLabels = true});
   final OmniThemePreference theme;
   final String? defaultRuleId;
   final bool apps, contacts, calendar, content, memos, todos;
   final Map<String, String> sourceIcons;
+  /// Shared Router/Browser dock display; does not affect accessible labels.
+  final bool showSourceLabels;
   static const iconNames = {'app','globe','search','compass','bookmark','chat','grid','rss','zap'};
+  static const _wireFields = {
+    'schemaVersion','theme','defaultRuleId','scopes','sourceIcons','showSourceLabels',
+  };
+  static const _scopeFields = {'apps','contacts','calendar','content','memos','todos'};
   SearchUiPreferences copyWith({OmniThemePreference? theme, String? defaultRuleId,
     bool? apps, bool? contacts, bool? calendar,
     bool? content, bool? memos, bool? todos,
-    Map<String,String>? sourceIcons}) => SearchUiPreferences(
+    Map<String,String>? sourceIcons, bool? showSourceLabels}) => SearchUiPreferences(
     theme: theme ?? this.theme, defaultRuleId: defaultRuleId ?? this.defaultRuleId,
     apps: apps ?? this.apps, contacts: contacts ?? this.contacts, calendar: calendar ?? this.calendar,
     content: content ?? this.content, memos: memos ?? this.memos, todos: todos ?? this.todos,
-    sourceIcons: Map.unmodifiable(sourceIcons ?? this.sourceIcons));
+    sourceIcons: Map.unmodifiable(sourceIcons ?? this.sourceIcons),
+    showSourceLabels: showSourceLabels ?? this.showSourceLabels);
   Map<String,Object?> toWire() => {'schemaVersion':1,'theme':theme.name,'defaultRuleId':defaultRuleId,
     'scopes':{'apps':apps,'contacts':contacts,'calendar':calendar,
-      'content':content,'memos':memos,'todos':todos},'sourceIcons':sourceIcons};
+      'content':content,'memos':memos,'todos':todos},'sourceIcons':sourceIcons,'showSourceLabels':showSourceLabels};
   factory SearchUiPreferences.fromWire(Object? value) {
-    if (value is! Map || value['schemaVersion'] != 1) throw const FormatException('搜索外观版本无效');
+    if (value is! Map || value['schemaVersion'] != 1) {
+      throw const FormatException('搜索外观版本无效');
+    }
+    if (value.keys.any((key) => key is! String || !_wireFields.contains(key))) {
+      throw const FormatException('搜索外观含有未知字段');
+    }
     final theme = OmniThemePreference.values.where((x) => x.name == value['theme']).firstOrNull;
     final id = value['defaultRuleId'], scopes = value['scopes'], icons = value['sourceIcons'];
     if (theme == null || id != null && (id is! String || id.isEmpty || id.length > 200) ||
-        scopes is! Map || icons is! Map || icons.length > 200 ||
+        scopes is! Map || scopes.keys.any((k) => k is! String || !_scopeFields.contains(k)) ||
+        icons is! Map || icons.length > 200 ||
+        value.containsKey('showSourceLabels') && value['showSourceLabels'] is! bool ||
         ['apps','contacts','calendar'].any((key) => scopes[key] is! bool) ||
         ['content','memos','todos'].any((key) =>
             scopes.containsKey(key) && scopes[key] is! bool)) {
@@ -54,7 +68,8 @@ class SearchUiPreferences {
       contacts: scopes['contacts'] as bool, calendar: scopes['calendar'] as bool,
       content: scopes['content'] as bool? ?? true, memos: scopes['memos'] as bool? ?? true,
       todos: scopes['todos'] as bool? ?? true,
-      sourceIcons: Map.unmodifiable(parsed));
+      sourceIcons: Map.unmodifiable(parsed),
+      showSourceLabels: value['showSourceLabels'] as bool? ?? true);
   }
 }
 

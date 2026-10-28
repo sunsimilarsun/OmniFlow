@@ -30,18 +30,24 @@ internal data class SearchUiPreferences(
     val defaultRuleId: String? = null,
     val scopes: SearchScopes = SearchScopes(),
     val sourceIcons: Map<String, String> = emptyMap(),
+    val showSourceLabels: Boolean = true,
 ) {
     fun toWire(): Map<String, Any?> = mapOf(
         "schemaVersion" to 1, "theme" to theme.wire, "defaultRuleId" to defaultRuleId,
         "scopes" to mapOf("apps" to scopes.apps, "contacts" to scopes.contacts,
             "calendar" to scopes.calendar, "content" to scopes.content,
             "memos" to scopes.memos, "todos" to scopes.todos), "sourceIcons" to sourceIcons.toMap(),
+        "showSourceLabels" to showSourceLabels,
     )
     companion object {
         val iconNames = setOf("app", "globe", "search", "compass", "bookmark", "chat", "grid", "rss", "zap")
         fun parse(raw: Map<*, *>): SearchUiPreferences {
             require(raw["schemaVersion"] == 1) { "不支持的搜索外观版本" }
-            require(raw.keys.all { it in setOf("schemaVersion", "theme", "defaultRuleId", "scopes", "sourceIcons") })
+            require(raw.keys.all { it in setOf("schemaVersion", "theme", "defaultRuleId", "scopes", "sourceIcons", "showSourceLabels") })
+            val labelSetting = raw["showSourceLabels"]
+            require(!raw.containsKey("showSourceLabels") || labelSetting is Boolean) {
+                "来源名称偏好格式必须是布尔值"
+            }
             val rawTheme = raw["theme"]
             require(rawTheme is String) { "缺少外观模式" }
             val theme = OmniThemeMode.parse(rawTheme)
@@ -69,7 +75,8 @@ internal data class SearchUiPreferences(
             }
             return SearchUiPreferences(theme, rawId as? String,
                 SearchScopes(flag("apps"), flag("contacts"), flag("calendar"),
-                    newFlag("content"), newFlag("memos"), if (scopes.containsKey("todos")) flag("todos") else true), checked)
+                    newFlag("content"), newFlag("memos"), if (scopes.containsKey("todos")) flag("todos") else true),
+                checked, labelSetting as? Boolean ?: true)
         }
     }
 }

@@ -1,0 +1,275 @@
+{
+  "schemaVersion": 1,
+  "project": "sunsimilarsun/OmniFlow",
+  "date": "2026-10-27",
+  "status": "PREPARATION_ONLY",
+  "mainSha": "ad958d2057d249be4ba738ac8f72ac4609b65bfb",
+  "activeDrafts": [
+    {
+      "pr": 92,
+      "head": "feature/s00-open-file-core-20261027",
+      "sha": "11847d45a1a4201cd6adee4d9385c1fbf640ba25",
+      "base": "main"
+    },
+    {
+      "pr": 93,
+      "head": "feature/s01-markdown-file-catalog-20261027",
+      "sha": "424de40f8c669c5c9e4f885c0d1b7c85f6b6e346",
+      "base": "feature/s00-open-file-core-20261027"
+    },
+    {
+      "pr": 94,
+      "head": "docs/ui-demo-v0171-20261027",
+      "base": "main",
+      "scope": "demo-only"
+    }
+  ],
+  "core": {
+    "id": "S00",
+    "owner": "existing PR #92",
+    "branch": "feature/s00-open-file-core-20261027",
+    "providerProtocol": "NOT_FROZEN",
+    "b2Gate": "requires explicit source audit + stable editable file strategy + provider concurrency/recovery contract"
+  },
+  "sharedWriteLocks": [
+    "native/android/content/DocumentsWorkspace.kt",
+    "native/android/content/DocumentsWorkspaceBridge.kt",
+    "native/android/content/ContentRepository.kt",
+    "native/android/content/ContentDao.kt",
+    "native/android/content/ContentDatabase.kt",
+    "native/android/MainActivity.kt",
+    "native/android/RouterEntryActivity.kt",
+    "native/android/NativeRouteStore.kt",
+    "scripts/bootstrap.sh",
+    "scripts/bootstrap.ps1",
+    "scripts/sync_content_sources.py",
+    "android/AndroidManifest.xml"
+  ],
+  "tasks": [
+    {
+      "id": "S01",
+      "title": "Notes legacy migration + unified Markdown",
+      "owner": "S01 (#93 existing)",
+      "phase": "B1-adapter",
+      "base": "feature/s01-markdown-file-catalog-20261027",
+      "depends": [
+        "S00"
+      ],
+      "b1": true,
+      "owned": [
+        "lib/src/content/new S01 adapters and note import/audit DTOs",
+        "native/android/content/new S01 note migration codec files"
+      ],
+      "gate": "B05 full-record read transaction, authority cutover, public Markdown round-trip, old writer freeze"
+    },
+    {
+      "id": "S02",
+      "title": "WEB/RSS/article excerpt open files",
+      "owner": "S02",
+      "phase": "B1-adapter",
+      "base": "main",
+      "depends": [
+        "S00"
+      ],
+      "b1": true,
+      "owned": [
+        "native/android/content/new S02 article/excerpt codec files",
+        "lib/src/content/new S02 adapters"
+      ],
+      "gate": "WEB/RSS/AI_SUMMARY kind mapping; source/relations/anchor fidelity; file-backed search"
+    },
+    {
+      "id": "S03",
+      "title": "Complete / partial backup and restore",
+      "owner": "S03",
+      "phase": "B1-schema",
+      "base": "main",
+      "depends": [
+        "S00",
+        "S01",
+        "S02",
+        "S04",
+        "S05I",
+        "S06",
+        "S07",
+        "S08H",
+        "S08M"
+      ],
+      "b1": true,
+      "owned": [
+        "lib/src/storage/new backup schema/preflight code",
+        "native/android/content/new S03 archive policy files"
+      ],
+      "gate": "per-module completeness and manifest integrity; dry-run, restore order, no credentials"
+    },
+    {
+      "id": "S04",
+      "title": "Todo/Calendar JSON and ICS authority",
+      "owner": "S04",
+      "phase": "B1-adapter",
+      "base": "main",
+      "depends": [
+        "S00"
+      ],
+      "b1": true,
+      "owned": [
+        "native/android/new PortableTodo* codecs",
+        "lib/src/todos/new file adapter"
+      ],
+      "gate": "Todo UUID and parent/recurrence fidelity; durable file vs reminder scheduler reconciliation"
+    },
+    {
+      "id": "S05R",
+      "title": "Router rules and shared compact search preferences",
+      "owner": "S05 Router sole preference owner",
+      "phase": "B1-adapter",
+      "base": "main",
+      "depends": [
+        "S00"
+      ],
+      "b1": true,
+      "owned": [
+        "native/android/new RouterOpenConfig* codecs",
+        "lib/src/services/new search preference ports"
+      ],
+      "gate": "one icon label preference across Router and Browser; 48dp visual with 44dp minimum target; no Router cold-start SAF"
+    },
+    {
+      "id": "S05I",
+      "title": "Info/API cards/RSS and OPML",
+      "owner": "S05 Info/RSS",
+      "phase": "B1-adapter",
+      "base": "main",
+      "depends": [
+        "S00"
+      ],
+      "b1": true,
+      "owned": [
+        "lib/src/info_sources/new portable serializers",
+        "lib/src/services/new RSS portable adapters"
+      ],
+      "gate": "source config, folder/OPML/read state, credential exclusion and no cache promotion"
+    },
+    {
+      "id": "S06",
+      "title": "Browser bookmarks/scripts/adblock portability",
+      "owner": "S06",
+      "phase": "B1-adapter",
+      "base": "main",
+      "depends": [
+        "S00",
+        "S05R"
+      ],
+      "b1": true,
+      "owned": [
+        "native/android/new BrowserOpenData* codecs",
+        "lib/src/browser/new optional file adapter"
+      ],
+      "gate": "bookmarks.html, .user.js default-disabled restore; consume S05R preference; no automatic script execution"
+    },
+    {
+      "id": "S07",
+      "title": "AI chat/drafts/workflows and router handoff",
+      "owner": "S07",
+      "phase": "B1-adapter",
+      "base": "main",
+      "depends": [
+        "S00",
+        "S01",
+        "S02"
+      ],
+      "b1": true,
+      "owned": [
+        "lib/src/ai/new portable models/adapters",
+        "lib/src/workflows/new portable checkpoint codec"
+      ],
+      "gate": "no credentials/approval backup; known-command review; unknown-question single-send API fallback; delete-source redaction"
+    },
+    {
+      "id": "S08H",
+      "title": "Home portable layout and focused summaries",
+      "owner": "S08 Home",
+      "phase": "B1-adapter",
+      "base": "main",
+      "depends": [
+        "S00",
+        "S01",
+        "S04",
+        "S05I"
+      ],
+      "b1": true,
+      "owned": [
+        "native/android/new HomePortableLayout* codec",
+        "lib/src/workspace/new summary adapter"
+      ],
+      "gate": "no Widget binding ID export; true update and invalidation on deletion/revoked access"
+    },
+    {
+      "id": "S08M",
+      "title": "Media portable playlists and download projections",
+      "owner": "S08 Media",
+      "phase": "B1-adapter",
+      "base": "main",
+      "depends": [
+        "S00"
+      ],
+      "b1": true,
+      "owned": [
+        "native/android/new MediaPortableManifest* codec",
+        "lib/src/media/new portable projection models"
+      ],
+      "gate": "no raw Media3 index/cache export or signed URL; download task state read-only"
+    },
+    {
+      "id": "S09",
+      "title": "Storage Manager status and migration audit UI",
+      "owner": "S09",
+      "phase": "B1-status-UI",
+      "base": "main",
+      "depends": [
+        "S00"
+      ],
+      "b1": true,
+      "owned": [
+        "lib/src/storage/new StorageManager components",
+        "lib/src/storage/new read-only status DTOs"
+      ],
+      "gate": "only real backend receipts; B2 second pass for actions and conflicts; no mock success"
+    },
+    {
+      "id": "B10",
+      "title": "Shared integrations: Router/AI/Notes/Home/task center",
+      "owner": "B10 sole integrator",
+      "phase": "B2-integration",
+      "base": "integration candidate after dependency audit",
+      "depends": [
+        "S00",
+        "S01",
+        "S02",
+        "S03",
+        "S04",
+        "S05R",
+        "S05I",
+        "S06",
+        "S07",
+        "S08H",
+        "S08M",
+        "S09"
+      ],
+      "b1": false,
+      "owned": [
+        "shared entrypoints only after coordinated handoff",
+        "native/android/RouterEntryActivity.kt and main navigation",
+        "shared UI and providers"
+      ],
+      "gate": "single frontend contracts and complete UI parity before final test"
+    }
+  ],
+  "verification": {
+    "sourceInventory": "checked_on_2026-10-27",
+    "unitTests": "NOT_RUN",
+    "integrationTests": "NOT_RUN",
+    "apk": "NOT_RUN",
+    "deviceSaf": "NOT_RUN"
+  }
+}

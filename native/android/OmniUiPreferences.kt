@@ -32,6 +32,7 @@ internal object OmniUiPreferences {
                 "content" to value.scopes.content, "memos" to value.scopes.memos,
                 "todos" to value.scopes.todos)))
             .put("sourceIcons", JSONObject(value.sourceIcons))
+            .put("showSourceLabels", value.showSourceLabels)
         check(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
             .putString(KEY, json.toString()).commit()) { "搜索外观未保存" }
         snapshot = value

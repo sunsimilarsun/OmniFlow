@@ -1,0 +1,59 @@
+{
+  "format": "omniflow.router.search-rules",
+  "schemaVersion": 1,
+  "rules": [
+    {
+      "id": "zhihu",
+      "name": "知乎",
+      "alias": "zh",
+      "urlTemplate": "https://www.zhihu.com/search?type=content&q={query}",
+      "mode": "system",
+      "actionType": "url",
+      "packageName": null,
+      "targetClass": null,
+      "iconKey": "globe",
+      "enabled": true
+    },
+    {
+      "id": "wx_fts",
+      "name": "微信内搜索",
+      "alias": "wx",
+      "urlTemplate": "",
+      "mode": "specifiedApp",
+      "actionType": "activity",
+      "packageName": "com.tencent.mm",
+      "targetClass": "com.tencent.mm.plugin.fts.ui.FTSMainUI",
+      "iconKey": "app",
+      "enabled": true
+    },
+    {
+      "id": "bilibili_disabled",
+      "name": "哔哩哔哩（停用）",
+      "alias": "",
+      "urlTemplate": "bilibili://search?keyword={query}",
+      "mode": "specifiedApp",
+      "actionType": "url",
+      "packageName": "tv.danmaku.bili",
+      "targetClass": null,
+      "iconKey": "search",
+      "enabled": false
+    }
+  ],
+  "searchUi": {
+    "schemaVersion": 1,
+    "theme": "auto",
+    "defaultRuleId": "wx_fts",
+    "scopes": {
+      "apps": true,
+      "contacts": false,
+      "calendar": true,
+      "content": true,
+      "memos": true,
+      "todos": false
+    },
+    "sourceIcons": {
+      "wx_fts": "app"
+    },
+    "showSourceLabels": false
+  }
+}
