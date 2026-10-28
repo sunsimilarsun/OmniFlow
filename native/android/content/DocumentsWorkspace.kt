@@ -1687,7 +1687,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         }
     }
 
-    @Synchronized fun workspaceOrphanInventory(
+    @Synchronized override fun workspaceOrphanInventory(
         target: WorkspaceFileLedger.Target, offset: Int
     ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
         try { target.validate() }
@@ -1738,7 +1738,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "reviewEvidenceCount" to reviewNames.size, "truncated" to (next != null))
     }
 
-    @Synchronized fun workspaceInspectOrphan(
+    @Synchronized override fun workspaceInspectOrphan(
         target: WorkspaceFileLedger.Target, stageName: String
     ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
         try { target.validate() }
@@ -1778,7 +1778,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * a new hash-named file and appends a review receipt. Neither updates the
      * stable file, advances the head, adopts an orphan, or removes user data.
      */
-    @Synchronized fun workspaceReviewOrphan(
+    @Synchronized override fun workspaceReviewOrphan(
         target: WorkspaceFileLedger.Target, stageName: String,
         expectedSha256: String, expectedHeadSha256: String?,
         expectedStableSha256: String?, decision: String, confirmed: Boolean
@@ -1881,7 +1881,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
      * Existing S00 commit logic verifies stable, staged and marker hashes,
      * and refuses a changed source, changed head or external edit.
      */
-    @Synchronized fun workspaceResumePendingHead(
+    @Synchronized override fun workspaceResumePendingHead(
         target: WorkspaceFileLedger.Target, expectedContentSha256: String,
         expectedParentSha256: String?, confirmed: Boolean
     ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
