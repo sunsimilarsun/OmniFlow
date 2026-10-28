@@ -48,8 +48,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.UUID
-import dev.omniflow.omniflow.content.DocumentsFailure
-import dev.omniflow.omniflow.content.FreshNoteCapture
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -130,6 +128,12 @@ class BrowserActivity : Activity() {
     private var captureRequestId = 0
     // Created only on an explicit Save action; never on browser/Router startup.
     private var contentSaveWorker: ExecutorService? = null
+    private data class BrowserCaptureAttempt(
+        val title: String, val url: String, val body: String?,
+        val selectedText: Boolean, val itemId: String, val createdAt: Long
+    )
+    private var captureAttempt: BrowserCaptureAttempt? = null
+    private var contentSaveInFlight = false
     private var pendingExplicitReader = false
     private var readerFontSp = 18f
     private var fullScreenView: View? = null
@@ -1862,7 +1866,9 @@ class BrowserActivity : Activity() {
         menu.menu.add(0, 8, 7,
             if (userScripts.siteEnabled(documentUrl)) "在此网站暂停用户脚本" else "在此网站启用用户脚本")
             .isEnabled = userScriptSite != null
-        menu.menu.add(0, 10, 9, "保存网页到内容库")
+        menu.menu.add(0, 10, 9, "保存网页到笔记 / 分享")
+            .isEnabled = BrowserUrlPolicy.isNetworkUrl(documentUrl)
+        menu.menu.add(0, 11, 10, "保存网页选中文字")
             .isEnabled = BrowserUrlPolicy.isNetworkUrl(documentUrl)
         val pageScriptCount = userScripts.entries().count {
             BrowserUserScriptRules.applies(it, documentUrl, userScripts.disabledHosts())
@@ -1889,6 +1895,7 @@ class BrowserActivity : Activity() {
                 }
                 4 -> { dismissReader(); true }
                 10 -> { captureCurrentPage(); true }
+                11 -> { captureSelectedText(); true }
                 5 -> {
                     startActivity(Intent(this, BrowserSubscriptionsActivity::class.java))
                     true
@@ -1920,6 +1927,40 @@ class BrowserActivity : Activity() {
      * extractor. A callback is bound to its tab, WebView, URL and navigation
      * generation; no request can be saved after a different document loads.
      */
+    /** Selection is read only after the user requests it; stale tabs are rejected. */
+    private fun captureSelectedText() {
+        val tab = currentTab() ?: return
+        val browser = tab.browser ?: return
+        val url = browser.url ?: tab.url
+        if (!BrowserUrlPolicy.isNetworkUrl(url)) {
+            showMessage("当前网页无法保存所选文字")
+            return
+        }
+        val generation = tab.navigationGeneration
+        val request = ++captureRequestId
+        browser.evaluateJavascript(
+            "(function(){var s=window.getSelection();return s?s.toString().slice(0,10000):'';})()"
+        ) { raw ->
+            if (isFinishing || isDestroyed || request != captureRequestId ||
+                currentTab() !== tab || tab.browser !== browser ||
+                tab.navigationGeneration != generation || browser.url != url) {
+                return@evaluateJavascript
+            }
+            val selected = try { JSONTokener(raw).nextValue() as? String }
+                catch (_: Exception) { null }
+            if (selected.isNullOrBlank()) {
+                showMessage("请先在网页中选择文字，再选择保存")
+                return@evaluateJavascript
+            }
+            showCapturePreview(tab.title.ifBlank { url }.take(240), url,
+                selected, selectedText = true) {
+                currentTab() === tab && tab.browser === browser &&
+                    tab.navigationGeneration == generation && browser.url == url &&
+                    !isFinishing && !isDestroyed
+            }
+        }
+    }
+
     private fun captureCurrentPage() {
         val tab = currentTab() ?: return
         val browser = tab.browser ?: return
@@ -1959,7 +2000,8 @@ class BrowserActivity : Activity() {
     }
 
     private fun showCapturePreview(
-        title: String, url: String, extracted: String?, stillCurrent: () -> Boolean
+        title: String, url: String, extracted: String?,
+        selectedText: Boolean = false, stillCurrent: () -> Boolean
     ) {
         val preview = if (extracted == null)
             "Reader 未能提取有效正文，可手动确认仅保存来源链接。"
@@ -1988,7 +2030,7 @@ class BrowserActivity : Activity() {
         choices.check(if (extracted != null) excerpt.id else link.id)
         column.addView(choices)
         AlertDialog.Builder(this)
-            .setTitle("保存网页到文件笔记？")
+            .setTitle(if (selectedText) "保存网页选中文字？" else "保存网页到文件笔记？")
             .setView(scroll)
             .setNegativeButton("取消", null)
             .setPositiveButton("确认保存") { _, _ ->
@@ -1998,37 +2040,129 @@ class BrowserActivity : Activity() {
                 }
                 val body = if (extracted != null &&
                     choices.checkedRadioButtonId == excerpt.id) extracted else null
-                persistBrowserCapture(title, url, body)
+                persistBrowserCapture(title, url, body, selectedText)
+            }
+            .setNeutralButton("分享给其他 App") { _, _ ->
+                if (!stillCurrent()) {
+                    showMessage("页面已变化，请重新采集后分享")
+                } else confirmExternalNoteShare(title, url,
+                    if (extracted != null &&
+                        choices.checkedRadioButtonId == excerpt.id) extracted else null,
+                    selectedText)
             }.show()
     }
 
-    private fun persistBrowserCapture(title: String, url: String, body: String?) {
-        // Explicit Reader capture now creates an independent, file-primary NOTE.
-        // The visible Markdown records the URL and optionally Reader's excerpt.
-        // It is NOT a B05 WEB record and is never silently saved into old Room.
-        val itemId = UUID.randomUUID().toString()
-        val createdAt = System.currentTimeMillis()
+    private fun browserCaptureText(url: String, body: String?, selectedText: Boolean): String =
+        if (body == null) url else "原始网页链接：$url\n\n" +
+            if (selectedText) "以下为用户选中的网页文字，并非完整网页归档：\n\n$body"
+            else "以下为浏览器 Reader 提取的摘录，并非完整网页归档：\n\n$body"
+
+    private fun persistBrowserCapture(
+        title: String, url: String, body: String?, selectedText: Boolean = false
+    ) {
+        if (!BrowserUrlPolicy.isNetworkUrl(url)) {
+            showMessage("来源网页地址无效，未保存或分享")
+            return
+        }
+        if (!ModulePreferences.isEnabled(this, "notes")) {
+            AlertDialog.Builder(this)
+                .setTitle("Notes 模块未安装或已停用")
+                .setMessage("当前无法保存为 OmniFlow Markdown 文件笔记。" +
+                    "可以明确选择第三方笔记 App 接收文字，但分享不是持久保存回执。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("选择其他笔记 App") { _, _ ->
+                    confirmExternalNoteShare(title, url, body, selectedText)
+                }.show()
+            return
+        }
+        if (contentSaveInFlight) {
+            showMessage("已有笔记保存请求正在处理，请等待结果再操作")
+            return
+        }
+        // Retain identity after an uncertain write; a retry of the SAME body
+        // never creates a second note. A confirmed success clears the attempt.
+        val previous = captureAttempt
+        val attempt = if (previous != null &&
+            previous.title == title && previous.url == url &&
+            previous.body == body && previous.selectedText == selectedText) previous
+        else BrowserCaptureAttempt(
+            title, url, body, selectedText, UUID.randomUUID().toString(),
+            System.currentTimeMillis()
+        ).also { captureAttempt = it }
         val worker = contentSaveWorker ?: Executors.newSingleThreadExecutor { job ->
             Thread(job, "omniflow-browser-content-save").apply { isDaemon = true }
         }.also { contentSaveWorker = it }
+        contentSaveInFlight = true
         try {
             worker.execute {
+                var confirmed = false
                 val message = try {
-                    val markdown = FreshNoteCapture.webBody(url, body)
-                    FreshNoteCapture.save(applicationContext, itemId, createdAt, title, markdown)
-                    "网页链接/摘录已保存为新 Markdown 文件笔记"
-                } catch (error: DocumentsFailure) {
-                    "文件工作区返回 " + error.code + "；请在备忘录中核对授权及结果，未写入旧数据库"
+                    val rawText = browserCaptureText(url, body, selectedText)
+                    OptionalFeaturePorts.notes(applicationContext).saveUserConfirmed(
+                        applicationContext, attempt.itemId, attempt.createdAt, title,
+                        rawText, webLink = body == null
+                    )
+                    confirmed = true
+                    "Notes 已确认写入新 Markdown 文件笔记"
+                } catch (error: ModulePortFailure) {
+                    val prefix = when (error.code) {
+                        "MODULE_NOT_INSTALLED", "MODULE_DISABLED" ->
+                            "Notes 当前不可用，未保存："
+                        "WRITE_UNCERTAIN", "STATE_NOT_SAVED", "PRIMARY_PENDING_CONFLICT" ->
+                            "保存结果不确定，请核对同一条笔记后再重试（ID：" +
+                                attempt.itemId + "）："
+                        else -> "Notes 未确认文件保存："
+                    }
+                    prefix + error.code.take(90)
                 } catch (_: Exception) {
-                    "文件笔记保存未确认；请先核对文件，不要重复保存"
+                    "Notes 保存结果未确认，请先核对文件（ID：" + attempt.itemId + "）"
                 }
                 runOnUiThread {
+                    contentSaveInFlight = false
+                    if (confirmed && captureAttempt === attempt) captureAttempt = null
                     if (!isFinishing && !isDestroyed) showMessage(message)
                 }
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
+            contentSaveInFlight = false
             showMessage("工作区正在关闭，未能启动保存")
         }
+    }
+
+    private fun confirmExternalNoteShare(
+        title: String, url: String, body: String?, selectedText: Boolean = false
+    ) {
+        if (!BrowserUrlPolicy.isNetworkUrl(url)) {
+            showMessage("来源网页地址无效，未分享")
+            return
+        }
+        val warning = if (!Uri.parse(url).query.isNullOrEmpty())
+            "链接含有查询参数，可能包含临时令牌；" else ""
+        AlertDialog.Builder(this)
+            .setTitle("分享到其他笔记 App？")
+            .setMessage("将标题、来源 URL 和" +
+                (if (body == null) "链接" else "所选文字") +
+                "发送给用户选择的应用。" + warning +
+                "不会发送 Cookie、Authorization 或私有缓存。" +
+                "分享选择器打开不代表对方已接收、创建或持久保存笔记。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("选择应用") { _, _ ->
+                val text = title.take(240) + "\n\n" +
+                    browserCaptureText(url, body, selectedText).take(100000)
+                try {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, text)
+                        putExtra(Intent.EXTRA_SUBJECT, title.take(240))
+                    }
+                    startActivity(Intent.createChooser(send, "选择笔记应用"))
+                    showMessage("已打开分享选择器；外部保存状态未知")
+                } catch (_: android.content.ActivityNotFoundException) {
+                    showMessage("未找到能接收文字的笔记应用")
+                } catch (_: SecurityException) {
+                    showMessage("系统拒绝分享网页内容")
+                }
+            }.show()
     }
 
     private fun showCurrentPageUserScripts(tab: Tab, documentUrl: String) {
@@ -2140,6 +2274,22 @@ class BrowserActivity : Activity() {
                 ClipData.newPlainText("OmniFlow 提取正文", plainText)
             )
             Toast.makeText(this, "正文已复制", Toast.LENGTH_SHORT).show()
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        val readerTab = currentTab()
+        val readerWebView = readerTab?.browser
+        val readerUrl = readerWebView?.url ?: readerTab?.url
+        val readerGeneration = readerTab?.navigationGeneration
+        menu.addView(chromeButton("保存") {
+            if (readerTab == null || readerWebView == null ||
+                readerUrl == null || !BrowserUrlPolicy.isNetworkUrl(readerUrl)) {
+                showMessage("当前 Reader 页面没有可保存的来源链接")
+            } else showCapturePreview(title, readerUrl, plainText) {
+                readerPanel === panel && currentTab() === readerTab &&
+                    readerTab.browser === readerWebView &&
+                    readerTab.navigationGeneration == readerGeneration &&
+                    readerWebView.url == readerUrl &&
+                    !isFinishing && !isDestroyed
+            }
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
         content.addView(menu)
         content.addView(TextView(this).apply {
