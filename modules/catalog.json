@@ -155,5 +155,6 @@
       "delivery": "built_in",
       "splitState": "not_built"
     }
-  ]
+  ],
+  "capabilityProtocolVersion": 1
 }
