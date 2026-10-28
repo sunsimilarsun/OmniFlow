@@ -22,7 +22,22 @@ internal object S01LegacyNoteStagingPreflight {
         val module: String, val nativeId: String,
         val sourceRevision: Long, val sourceHash: String,
         val fileFormat: String, val artifacts: List<Artifact>
-    )
+    ) {
+        /** Matches S00 WorkspaceFileLedger.Target: the shared module key is `b05`.
+         * No portable provider documentId is generated here. */
+        val logicalPath: String get() = "Notes/note-$nativeId.md"
+        /** S00 currently stages ONE artifact per target. This pair is not yet a
+         * supported atomic/verified unit; do not adopt it as a complete note. */
+        val companionStagingSupported: Boolean get() = false
+        /** Exact S00 v1 target fields for READ-ONLY inventory/reconcile/readback.
+         * This is not a write authorization or a complete multi-artifact plan. */
+        fun s00TargetForInspection(): Map<String, Any?> = mapOf(
+            "module" to module, "nativeId" to nativeId,
+            "logicalPath" to logicalPath,
+            "sourceRevision" to sourceRevision, "sourceHash" to sourceHash,
+            "formatVersion" to fileFormat
+        )
+    }
     /** S00 must explicitly assert that both paths/document identities are still the
      * ones selected at the start. A moved document may not silently be adopted. */
     data class Readback(val markdownBytes: ByteArray?, val supplementBytes: ByteArray?,
@@ -49,7 +64,7 @@ internal object S01LegacyNoteStagingPreflight {
             bundle.supplementSha256 == ContentContract.sha256(bundle.supplement)) {
             "INVALID_TRANSFER_BUNDLE"
         }
-        return Transfer("b05.note", bundle.itemId, bundle.sourceRevision, bundle.sourceHash,
+        return Transfer("b05", bundle.itemId, bundle.sourceRevision, bundle.sourceHash,
             S01LegacyNoteContinuityCodec.MARKDOWN_FORMAT, listOf(
                 Artifact("markdown", bundle.markdownSha256, bundle.markdown.toByteArray(Charsets.UTF_8)),
                 Artifact("legacy_metadata", bundle.supplementSha256,

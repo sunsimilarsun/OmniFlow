@@ -22,7 +22,13 @@ class S01LegacyNoteStagingPreflightTest {
     @Test fun transferIsDomainDtoWithExactUtf8HashesNotAWriterOrCommit() {
         val pair = S01LegacyNoteContinuityCodec.encode(note())
         val request = S01LegacyNoteStagingPreflight.transfer(pair)
-        assertEquals("b05.note", request.module)
+        assertEquals("b05", request.module)
+        assertEquals("Notes/note-$id.md", request.logicalPath)
+        assertFalse(request.companionStagingSupported)
+        assertEquals(setOf("module", "nativeId", "logicalPath", "sourceRevision",
+            "sourceHash", "formatVersion"), request.s00TargetForInspection().keys)
+        assertEquals("b05", request.s00TargetForInspection()["module"])
+        assertEquals("Notes/note-$id.md", request.s00TargetForInspection()["logicalPath"])
         assertEquals(id, request.nativeId)
         assertEquals(2L, request.sourceRevision)
         assertEquals(pair.sourceHash, request.sourceHash)
