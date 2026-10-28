@@ -62,15 +62,6 @@ String? _digest(Object? raw, String message) {
   return value;
 }
 
-String _evidenceName(Object? raw) {
-  final name = _text(raw, 'S09_INVALID_EVIDENCE_NAME', max: 120);
-  if (!RegExp(r'^(data|head|anchor)-[a-zA-Z0-9._-]+$').hasMatch(name) ||
-      name.contains('..')) {
-    throw const FormatException('S09_INVALID_EVIDENCE_NAME');
-  }
-  return name;
-}
-
 /// Trust only one known S00 source-frozen protocol. The envelope is a schema
 /// compatibility fence, not an authentication or G3 authority claim.
 void _envelope(Map<String, Object?> raw) {
@@ -290,6 +281,7 @@ class StorageArchivePage {
   factory StorageArchivePage.fromRaw(Map<String, Object?> raw) {
     _envelope(raw);
     if (!{'archive_inventory','archive_empty'}.contains(raw['state']) ||
+        !{'staged', 'legacy_authority'}.contains(raw['authorityState']) ||
         raw['noDelete'] != true) {
       throw const FormatException('S09_UNSAFE_ARCHIVE_STATUS');
     }
