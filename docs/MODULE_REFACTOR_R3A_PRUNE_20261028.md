@@ -9,6 +9,8 @@
 - 从安全随机 ActionPlan ID 确定性导出 v4 UUID，审计仅保存 file-note:<uuid>，采用审计预留时间作为 createdAt；Provider 回执可疑时仅重读该文件 UUID 验证 SHA/版本，不发第二次创建。无 SAF 授权明确失败。
 - Flutter DocumentsWorkspaceClient 删除已退出的 Room 迁移包装，保留 file-primary Notes 与通用 S00 客户端；删除不再可达的旧内容 ActionContextAdapter 分支。新增正常、回执丢失、权限及未知状态回归测试源码，以及已退出页面引用守卫。
 
+- 保留在 RSS 信息卡片仍被调用的 `rssSourceKey` 及其测试：从旧 `content_capture_identity.dart` 移到 `services/rss_source_identity.dart`，原身份算法保持不变，只调整旧内容库相关错误措辞。
+
 ## 验证与风险
 - 创建 Git 树前对字符串补丁唯一性、保留的文件主链及删除范围做静态核对。远端回读和分支状态在完成提交后核对。
 - NOT_RUN：Flutter analyze/test、Android Gradle/JUnit/Robolectric、Python 完整套件、APK/签名、真机 SAF Provider/覆盖升级；新增测试未运行，不能声明构建成功。

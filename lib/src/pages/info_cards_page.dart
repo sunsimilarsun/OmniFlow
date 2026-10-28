@@ -7,7 +7,7 @@ import '../services/android_router.dart';
 import '../services/feed_reader_repository.dart';
 import '../services/info_cards_repository.dart';
 import '../content/primary_markdown_notes_page.dart';
-import '../content/content_capture_identity.dart';
+import '../services/rss_source_identity.dart';
 
 /// Optional workspace. Nothing here is initialized by the native Router.
 class InfoCardsPage extends StatefulWidget {

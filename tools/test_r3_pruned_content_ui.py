@@ -44,6 +44,14 @@ class RetiredContentUiChecks(unittest.TestCase):
         self.assertNotIn("stageNoteMigration", documents)
         self.assertNotIn("listPortableNoteCatalog", documents)
 
+    def test_rss_shared_identity_survives_content_ui_cleanup(self):
+        helper = (ROOT / "lib/src/services/rss_source_identity.dart").read_text(encoding="utf-8")
+        page = (ROOT / "lib/src/pages/info_cards_page.dart").read_text(encoding="utf-8")
+        self.assertIn("String rssSourceKey(", helper)
+        self.assertIn("rss:v1:", helper)
+        self.assertIn("../services/rss_source_identity.dart", page)
+        self.assertIn("rssSourceKey(", page)
+
     def test_actions_remain_manual(self):
         for name in ("android-apk.yml", "cleanup-artifacts.yml"):
             workflow = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
