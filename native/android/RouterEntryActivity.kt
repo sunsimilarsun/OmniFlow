@@ -809,7 +809,7 @@ class RouterEntryActivity : Activity() {
             throw IllegalArgumentException("内置浏览器仅支持 HTTP/HTTPS 网页链接")
         }
         if (!FeatureEntryPoints.isAvailable(this, FeatureEntryPoints.BROWSER)) {
-            throw ActivityNotFoundException("浏览器模块尚未安装")
+            throw IllegalStateException("浏览器模块尚未安装；请在 OmniFlow 模块中心安装")
         }
         startActivity(FeatureEntryPoints.browser(this, url = normalized))
         finish()
