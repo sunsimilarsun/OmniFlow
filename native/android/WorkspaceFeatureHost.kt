@@ -53,6 +53,10 @@ internal class WorkspaceFeatureHost(
             result.error("FEATURE_HOST_DETACHED", "工作区已关闭", null)
             return
         }
+        if (spec.moduleId !in ModuleBuildProfile.installedIds(activity)) {
+            result.error("MODULE_NOT_INSTALLED", "功能模块尚未安装", null)
+            return
+        }
         if (!ModulePreferences.isEnabled(activity, spec.moduleId)) {
             result.error("MODULE_DISABLED", "该功能模块已停用", null)
             return
