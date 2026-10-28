@@ -3,6 +3,7 @@ package dev.omniflow.omniflow.content
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
+import java.net.URLDecoder
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
@@ -156,13 +157,34 @@ internal object S02OpenContentCodec {
         catch (_: ContentRejected) { reject("S02_INVALID_ID") }
     }
 
+    /** A query key may be percent-encoded (including its '=' separator).
+     * Reject sensitive keys before either URL or original source identity is
+     * emitted. Unknown credential schemes still require B2 user review. */
+    private fun sensitiveParameters(raw: String?): Boolean {
+        if (raw == null) return false
+        if (SENSITIVE_QUERY.containsMatchIn("?" + raw)) return true
+        for (part in raw.split('&', ';')) {
+            val rawName = part.substringBefore('=')
+            if (rawName.isEmpty()) continue
+            var decoded = rawName
+            repeat(2) {
+                decoded = try { URLDecoder.decode(decoded.replace("+", "%20"), "UTF-8") }
+                catch (_: Exception) { reject("S02_INVALID_URL") }
+                if (SENSITIVE_QUERY.containsMatchIn("?" + decoded + "=x"))
+                    return true
+            }
+        }
+        return false
+    }
+
     /** No signed/token URL is silently copied into a user-visible file. */
     private fun safeUrl(value: String?) {
         if (value == null) return
         try { ContentContract.canonicalUrl(value) }
         catch (_: ContentRejected) { reject("S02_INVALID_URL") }
         val uri = try { URI(value) } catch (_: Exception) { reject("S02_INVALID_URL") }
-        if (SENSITIVE_QUERY.containsMatchIn("?" + uri.rawQuery.orEmpty()) ||
+        if (sensitiveParameters(uri.rawQuery) ||
+            sensitiveParameters(uri.rawFragment) ||
             SENSITIVE_QUERY.containsMatchIn("#" + uri.rawFragment.orEmpty()))
             reject("S02_SENSITIVE_URL")
     }
@@ -190,6 +212,7 @@ internal object S02OpenContentCodec {
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
                 .decode(ByteBuffer.wrap(bytes)).toString()
+            S02StrictJson.check(chars)
             val value = JSONObject(chars)
             fields(value, setOf("unit", "itemId", "bodyHash", "start", "end", "quote", "before", "after"))
             if (str(value, "unit") != "utf16") reject("S02_B10_UNIT")
@@ -295,7 +318,8 @@ internal object S02OpenContentCodec {
                     (s.sourceRevision.length > 256 ||
                     s.sourceRevision.any { it.isISOControl() })))
                 reject("S02_INVALID_SOURCE")
-            s.sourceRevision?.let { ContentContract.requireUnicode(it) }
+            try { s.sourceRevision?.let { ContentContract.requireUnicode(it) } }
+            catch (_: ContentRejected) { reject("S02_INVALID_SOURCE") }
             sourceKeySafe(s.sourceKey)
             safeUrl(s.originalUrl)
         }
@@ -357,7 +381,7 @@ internal object S02OpenContentCodec {
 
     fun encode(record: S02OpenRecord): String {
         val v = validate(record)
-        return JSONObject().apply {
+        val json = JSONObject().apply {
             put("format", FORMAT); put("schemaVersion", SCHEMA_VERSION)
             put("documentType", v.documentType.wire); put("itemId", v.itemId)
             put("revision", v.revision); put("kind", v.kind.name.lowercase())
@@ -380,6 +404,9 @@ internal object S02OpenContentCodec {
             } })
             putNull("anchor", v.anchor?.let(::anchorJson))
         }.toString()
+        if (json.toByteArray(Charsets.UTF_8).size > ContentContract.MAX_BODY_BYTES * 2L)
+            reject("S02_FILE_TOO_LARGE")
+        return json
     }
 
     private fun fields(o: JSONObject, expected: Set<String>) {
@@ -425,6 +452,7 @@ internal object S02OpenContentCodec {
         if (raw.toByteArray(Charsets.UTF_8).size > ContentContract.MAX_BODY_BYTES * 2L)
             reject("S02_FILE_TOO_LARGE")
         try {
+            S02StrictJson.check(raw)
             val o = JSONObject(raw)
             fields(o, setOf("format", "schemaVersion", "documentType", "itemId",
                 "revision", "kind", "title", "body", "bodyFormat", "bodyState",
