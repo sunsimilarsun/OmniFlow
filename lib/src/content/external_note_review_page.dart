@@ -22,7 +22,11 @@ class _ExternalNoteReviewPageState extends State<ExternalNoteReviewPage> {
   bool _importSafeTitle = false, _importSafeTags = false;
   final Map<int, String> _lineSelections = {};
   final Map<int, String> _hunkSelections = {};
-  Map<String, Object?>? _mergePreview, _hunkPreview, _snapshotInventory;
+  Map<String, Object?>? _mergePreview, _hunkPreview, _snapshotInventory, _damageInspection;
+  final List<Map<String, Object?>> _historyRows = [];
+  String? _historyNextCursor, _historyDigest;
+  int _historyTotal = 0;
+  String? _damageSnapshotName;
 
   @override
   void initState() { super.initState(); _run(_observe); }
