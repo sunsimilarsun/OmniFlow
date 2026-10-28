@@ -1,7 +1,10 @@
 package dev.omniflow.omniflow.content
 
 /**
- * S02's proposed domain-side request/receipt adapter for the future S00 writer.
+ * S02 domain request/receipt data for the existing S00 observed-head port.
+ * S00 WorkspaceFileLedger registers B05 as module "b05", not "s02".
+ * The distinct S02WorkspacePortWire adapter validates current S00 response
+ * maps; that port reports staged/observed bytes and NEVER file_primary.
  * This file opens no SAF document and does not define a competing Storage API.
  * The concrete S00 method names, provider requirements and error mapping must
  * be bound by its owner after the physical authority contract is frozen.
@@ -73,7 +76,7 @@ internal object S02StorageHandoff {
             } != 1)
             throw S02Rejected("S02_AUDIT_NOT_VERIFIED")
         return S02StorageStageRequest(
-            module = "s02",
+            module = "b05",
             nativeId = c.itemId,
             kind = c.kind.name.lowercase(),
             sourceRevision = c.revision,
