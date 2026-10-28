@@ -247,7 +247,7 @@ I1先在**当前聊天权威存储**实现持久契约，便可与D1并行；不
 
 1. **B10 集成门禁**：PR #113 已审核并合入 B10（`62f0dd1`）；D1b generation 更新独立候选须完成 Android/Flutter 全量回归后才能再合入。真实设备、覆盖升级及 SAF Provider 验收按原计划集中进行。Room4/Todo2不能由旧schema APK直接降级打开，回退使用兼容schema修复构建。
 2. **D1b generation 2+ 候选**：已有独立分支实现候选父链校验、原 Room 前后观察、成组 manifest-last 更新、崩溃候选保留与高级页面入口；**尚未执行完整 Android/Flutter 回归和真实Provider验收**，不具跨进程CAS或文件权威。下一步先验证此分支，再解决256上限、v1/primary写入路径收敛及安全的稳定Markdown更新。单NOTE ZIP隔离目录恢复仍不是空工作区或D2迁移证明。
-3. **D1c 可信基准与三方差异候选**：在 PR #115 的外部原始字节保全/新 NOTE 导入基础上，新增用户编辑前保存原始基准双文件、基准身份/哈希校验、两路有界行差异以及审阅页入口，见 [D1c基准交接](B10_D1C_TRUSTED_BASE_DIFF_20261028.md)。此功能仍在依赖 Draft 分支，完整 Flutter/Android 和真实Provider测试未运行；不执行自动合并、不覆盖原NOTE。后续补外部 YAML 有界解析、人工合并和 Provider 验收。
+3. **D1c 受控 YAML 与逐行人工合并候选**：在 PR #115 的外部字节保全、PR #116 的可信基准及三方差异基础上，新增 JSON 兼容 YAML 标题/标签明确 opt-in、保护身份/未知字段、行数一致的每行人工选版、原生二次回读和新 B05 合并草稿，见 [本轮 D1c 交接](B10_D1C_SAFE_FRONTMATTER_MANUAL_MERGE_20261028.md)。这些功能均在独立依赖 Draft 分支，真实 Flutter/Android 与 Provider 测试未执行；不支持自动三方合并、不覆盖旧文件、不切 D2 权威。下一批优先完整回归与真实 Provider 验收，复杂增删行的人工合并后续单独完善。
 4. **I1/I2集中验收**：检验真实API断网/杀进程/回执恢复、通知撤权/时间变化/旧DB升级。Home首帧不打开业务DB；首帧后只对已存在DB有界核验，未核验摘要保持遮蔽。
 5. **D2仍为独立后续工作**：D1b/c完成且有Provider/完整备份恢复证据后，再实施一条旧NOTE的逐实体权威切换、冻结旧写入和统一Notes入口。其后按M3/M4逐领域扩展。
 
