@@ -107,7 +107,7 @@ void main() {
       {'schemaVersion': 1, 'requestId': 'native:9', 'destination': 'ai_handoff',
        'aiInput': '  '},
       {'schemaVersion': 1, 'requestId': 'native:9', 'destination': 'ai_handoff',
-       'aiInput': 'x' * 16001},
+       'aiInput': List.filled(16001, 'x').join()},
       {'schemaVersion': 1, 'requestId': 'native:9', 'destination': 'ai_handoff',
        'aiInput': 'abc\u0000def'},
     ]) {
