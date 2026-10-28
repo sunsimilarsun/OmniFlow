@@ -325,7 +325,7 @@ void main() {
     expect(() => BackupManifest.fromJson(badDate),throwsFormatException);
     final brokenId=jsonDecode(_manifest([]).toCanonicalJson())
         as Map<String,dynamic>;
-    brokenId['workspaceId']='broken\uD800';
+    brokenId['workspaceId']='broken' + String.fromCharCodes([0xd800]);
     expect(() => BackupManifest.fromJson(brokenId),throwsFormatException);
     final wrongDependency=_module('s01',requires:['s999']);
     expect(() => _manifest([wrongDependency]),throwsFormatException);
