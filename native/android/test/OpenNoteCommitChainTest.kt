@@ -73,4 +73,58 @@ class OpenNoteCommitChainTest {
                 "note-$id-migration-r3-${c.take(12)}.md", c, b)
         }
     }
+    @Test fun noteCandidateVersion257ContinuesWithoutRewritingOriginalHistory() {
+        val old = mutableListOf<OpenNoteCommitChain.FileRecord>()
+        var prior: OpenNoteCommitChain.Head? = null
+        for (revision in 1L..256L) {
+            val entry = OpenNoteCommitChain.next(id, prior, revision,
+                "note-" + id + "-migration-r" + revision + "-" + a.take(12) + ".md",
+                a, b)
+            val record = OpenNoteCommitChain.FileRecord(
+                OpenNoteCommitChain.fileName(entry),
+                OpenNoteCommitChain.encode(entry))
+            prior = OpenNoteCommitChain.decode(record)
+            old.add(record)
+        }
+        val base = OpenNoteCommitChain.resolve(id, old)!!
+        assertEquals(256L, base.entry.generation)
+        val next = OpenNoteCommitChain.next(id, base, 257L,
+            "note-" + id + "-migration-r257-" + c.take(12) + ".md", c, b)
+        assertEquals(257L, next.generation)
+        assertEquals(base.sha256, next.parentCommitSha256)
+        val newFile = OpenNoteCommitChain.FileRecord(
+            OpenNoteCommitChain.fileName(next), OpenNoteCommitChain.encode(next))
+        val head = OpenNoteCommitChain.resolveOverflow(
+            id, 1, base, listOf(newFile))
+        assertEquals(257L, head!!.entry.generation)
+        assertEquals(256, old.size)
+        assertEquals(old.last().name, base.fileName)
+    }
+
+    @Test fun noteArchiveOverflowRejectsBrokenParentAndFork() {
+        var prior: OpenNoteCommitChain.Head? = null
+        for (revision in 1L..256L) {
+            val e = OpenNoteCommitChain.next(id, prior, revision,
+                "note-" + id + "-migration-r" + revision + "-" + a.take(12) + ".md",
+                a, b)
+            prior = OpenNoteCommitChain.decode(OpenNoteCommitChain.FileRecord(
+                OpenNoteCommitChain.fileName(e), OpenNoteCommitChain.encode(e)))
+        }
+        val base = prior!!
+        val entry = OpenNoteCommitChain.next(id, base, 257L,
+            "note-" + id + "-migration-r257-" + c.take(12) + ".md", c, b)
+        val file = OpenNoteCommitChain.FileRecord(
+            OpenNoteCommitChain.fileName(entry), OpenNoteCommitChain.encode(entry))
+        assertThrows(IllegalArgumentException::class.java) {
+            OpenNoteCommitChain.resolveOverflow(id, 1, base, listOf(file, file))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OpenNoteCommitChain.resolveOverflow(id, 2, base, listOf(file))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OpenNoteCommitChain.resolveOverflow(id, 1, base,
+                listOf(file.copy(body = file.body + " ")))
+        }
+    }
+
 }
