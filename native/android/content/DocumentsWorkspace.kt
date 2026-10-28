@@ -83,7 +83,10 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 it.startsWith("external_snapshot_pending:") ||
                 it.startsWith("workspace_pending:") ||
                 it.startsWith("workspace_publish_pending:") ||
-                it.startsWith("workspace_seen:") }) {
+                it.startsWith("workspace_seen:") ||
+                it.startsWith("workspace_archive_pending:") ||
+                it.startsWith("workspace_evidence_pending:") ||
+                it.startsWith("workspace_restore_pending:") }) {
             throw DocumentsFailure("MIGRATION_REQUIRED")
         }
         try {
@@ -1585,6 +1588,29 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         )
     }
 
+    private fun workspaceRawEpochDirectory(
+        tree: Uri, ledger: Node, epoch: Int
+    ): Node {
+        if (epoch == 1) return ledger
+        val dirName = try { WorkspaceFileEpochs.epochDir(epoch) }
+            catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_EPOCH") }
+        val parent = child(tree, ledger.id, "epochs")
+            ?: throw DocumentsFailure("ARCHIVE_EPOCH_MISSING")
+        if (parent.mime != DocumentsContract.Document.MIME_TYPE_DIR)
+            throw DocumentsFailure("ARCHIVE_DIRECTORY_CONFLICT")
+        val dir = child(tree, parent.id, dirName)
+            ?: throw DocumentsFailure("ARCHIVE_EPOCH_MISSING")
+        if (dir.mime != DocumentsContract.Document.MIME_TYPE_DIR ||
+            dir.name != dirName) throw DocumentsFailure("ARCHIVE_DIRECTORY_CONFLICT")
+        return dir
+    }
+
+    private fun workspaceRecoveryKey(target: WorkspaceFileLedger.Target) =
+        "workspace_evidence_pending:${target.module}:${target.idHash}"
+
+    private fun workspaceRestoreKey(target: WorkspaceFileLedger.Target) =
+        "workspace_restore_pending:${target.module}:${target.idHash}"
+
     private fun workspaceStageBytes(
         tree: Uri, directory: Node, target: WorkspaceFileLedger.Target, hash: String
     ): ByteArray {
@@ -1994,6 +2020,171 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             .contentEquals(bytes)) throw DocumentsFailure("STAGE_CHANGED")
         return report + mapOf("content" to bytes, "state" to "observed_bytes",
             "authorityState" to "staged")
+    }
+
+
+    /**
+     * Exact user-confirmed evidence preservation. The source may be a stable
+     * editable file or an orphan/partial artifact in one named epoch. Copies
+     * raw bytes into another *new* document; never repairs, adopts, deletes or
+     * rewrites the source. A damaged anchor/marker can be preserved even if
+     * the linked chain itself cannot currently be decoded.
+     */
+    @Synchronized fun workspacePreserveEvidence(
+        target: WorkspaceFileLedger.Target, kindText: String, epoch: Int?,
+        sourceName: String?, expectedObservedSha256: String,
+        confirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        val kind = try {
+            target.validate()
+            WorkspaceFileRecoveryPolicy.kind(kindText).also {
+                WorkspaceFileRecoveryPolicy.requireSourceName(it, sourceName)
+            }
+        } catch (_: IllegalArgumentException) {
+            throw DocumentsFailure("INVALID_EVIDENCE_SOURCE")
+        }
+        val copyName = try {
+            WorkspaceFileRecoveryPolicy.preservationName(expectedObservedSha256)
+        } catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_HASH") }
+        if (kind == WorkspaceFileRecoveryPolicy.Kind.STABLE && epoch != null)
+            throw DocumentsFailure("INVALID_EPOCH")
+        if (kind == WorkspaceFileRecoveryPolicy.Kind.ENTITY_ARTIFACT &&
+            (epoch == null || epoch !in 1..WorkspaceFileEpochs.MAX_EPOCHS))
+            throw DocumentsFailure("INVALID_EPOCH")
+        val (tree, root) = workspaceRoot(true)
+        val ledger = workspaceLedgerFolder(tree, root, target, true)
+            ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
+        val source = if (kind == WorkspaceFileRecoveryPolicy.Kind.STABLE) {
+            val parent = workspaceStableParent(tree, root, target, false)
+                ?: throw DocumentsFailure("STABLE_MISSING")
+            child(tree, parent.id, target.logicalPath.substringAfterLast("/"))
+                ?: throw DocumentsFailure("STABLE_MISSING")
+        } else {
+            val folder = workspaceRawEpochDirectory(tree, ledger,
+                epoch ?: throw DocumentsFailure("INVALID_EPOCH"))
+            child(tree, folder.id, sourceName ?: throw DocumentsFailure("INVALID_INPUT"))
+                ?: throw DocumentsFailure("EVIDENCE_SOURCE_MISSING")
+        }
+        val bytes = read(tree, source.id, WorkspaceFileLedger.MAX_BYTES)
+        val observed = sha(bytes)
+        if (observed != expectedObservedSha256)
+            throw DocumentsFailure("EVIDENCE_CHANGED")
+        val pendingKey = workspaceRecoveryKey(target)
+        val intent = listOf(target.idHash, kindText, epoch ?: 0,
+            source.id, source.name, observed).joinToString("|")
+        val previous = prefs.getString(pendingKey, null)
+        if (previous != null && previous != intent)
+            throw DocumentsFailure("EVIDENCE_PENDING_CONFLICT")
+        if (previous == null && !prefs.edit().putString(pendingKey, intent).commit())
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        val recovery = folder(tree, ledger, "recovery", true)
+        val previousFile = child(tree, recovery.id, copyName)
+        val saved = previousFile ?: createFile(tree, recovery, copyName)
+        if (previousFile == null) {
+            if (read(tree, saved.id, WorkspaceFileLedger.MAX_BYTES).isNotEmpty())
+                throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
+            try {
+                resolver.openOutputStream(documentUri(tree, saved.id), "wt")?.use {
+                    it.write(bytes)
+                    it.flush()
+                } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+            } catch (e: DocumentsFailure) { throw e }
+            catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+            catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        }
+        if (sha(read(tree, saved.id, WorkspaceFileLedger.MAX_BYTES)) != observed)
+            throw DocumentsFailure("EVIDENCE_COPY_CONFLICT")
+        if (sha(read(tree, source.id, WorkspaceFileLedger.MAX_BYTES)) != observed)
+            throw DocumentsFailure("SOURCE_CHANGED_DURING_PRESERVATION")
+        if (!prefs.edit().putBoolean(workspaceSeenKey(target), true)
+                .remove(pendingKey).commit()) throw DocumentsFailure("STATE_NOT_SAVED")
+        return@synchronized mapOf<String, Any?>(
+            "state" to "evidence_preserved", "authorityState" to "staged",
+            "authorityActivated" to false, "sourceKind" to kindText,
+            "sourceName" to source.name, "sourceEpoch" to epoch,
+            "sourceSha256" to observed, "copyName" to copyName,
+            "copySha256" to observed, "unchanged" to (previousFile != null),
+            "deletedSources" to 0, "resolvedConflict" to false
+        )
+    }
+
+    /**
+     * Explicit, create-only stable file reconstruction from a validated
+     * append-only head. A deleted file might have been moved or intentionally
+     * removed, so callers must preview and obtain fresh user confirmation.
+     * Existing same-name/partial documents are NEVER truncated or replaced.
+     */
+    @Synchronized fun workspaceRestoreStable(
+        target: WorkspaceFileLedger.Target,
+        expectedHeadSha256: String, confirmed: Boolean
+    ): Map<String, Any?> = synchronized(workspaceLedgerLock) {
+        if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        try { target.validate() }
+        catch (_: IllegalArgumentException) { throw DocumentsFailure("INVALID_TARGET") }
+        if (!Regex("[0-9a-f]{64}").matches(expectedHeadSha256))
+            throw DocumentsFailure("INVALID_PARENT")
+        val (tree, root) = workspaceRoot(true)
+        val ledger = workspaceLedgerFolder(tree, root, target, false)
+            ?: throw DocumentsFailure("HEAD_MISSING")
+        val chain = workspaceEpochChain(tree, ledger, target)
+        val latest = workspaceLatestHead(chain)
+            ?: throw DocumentsFailure("HEAD_MISSING")
+        val head = latest.head ?: throw DocumentsFailure("HEAD_MISSING")
+        if (head.sha256 != expectedHeadSha256 ||
+            head.entry.sourceRevision != target.sourceRevision ||
+            head.entry.sourceHash != target.sourceHash)
+            throw DocumentsFailure("RESTORE_HEAD_CHANGED")
+        val version = target.copy(formatVersion = head.entry.formatVersion)
+        val savedBytes = workspaceStageBytes(
+            tree, latest.directory, version, head.entry.contentSha256
+        )
+        val existingParent = workspaceStableParent(tree, root, target, false)
+        val fileName = target.logicalPath.substringAfterLast("/")
+        if (existingParent != null &&
+            child(tree, existingParent.id, fileName) != null)
+            throw DocumentsFailure("STABLE_EXISTS_NO_OVERWRITE")
+        val pendingKey = workspaceRestoreKey(target)
+        val intent = head.sha256 + "|" + head.entry.contentSha256
+        val previous = prefs.getString(pendingKey, null)
+        if (previous != null && previous != intent)
+            throw DocumentsFailure("RESTORE_PENDING_CONFLICT")
+        if (previous == null &&
+            !prefs.edit().putString(pendingKey, intent).commit())
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        val parent = workspaceStableParent(tree, root, target, true)
+            ?: throw DocumentsFailure("STABLE_DIRECTORY_MISSING")
+        if (child(tree, parent.id, fileName) != null)
+            throw DocumentsFailure("STABLE_EXISTS_NO_OVERWRITE")
+        val created = createFile(tree, parent, fileName)
+        if (read(tree, created.id, WorkspaceFileLedger.MAX_BYTES).isNotEmpty())
+            throw DocumentsFailure("UNSAFE_CREATE_COLLISION")
+        try {
+            resolver.openOutputStream(documentUri(tree, created.id), "wt")?.use {
+                it.write(savedBytes)
+                it.flush()
+            } ?: throw DocumentsFailure("PROVIDER_UNAVAILABLE")
+        } catch (e: DocumentsFailure) { throw e }
+        catch (_: SecurityException) { throw DocumentsFailure("PERMISSION_REVOKED") }
+        catch (_: Exception) { throw DocumentsFailure("WRITE_UNCERTAIN") }
+        val reread = child(tree, parent.id, fileName)
+            ?: throw DocumentsFailure("STABLE_MISSING")
+        if (reread.id != created.id ||
+            sha(read(tree, reread.id, WorkspaceFileLedger.MAX_BYTES)) !=
+                head.entry.contentSha256 ||
+            workspaceLatestHead(workspaceEpochChain(tree, ledger, target))
+                ?.head?.sha256 != head.sha256)
+            throw DocumentsFailure("RESTORE_UNCERTAIN")
+        if (!prefs.edit().putBoolean(workspaceSeenKey(target), true)
+                .remove(pendingKey).commit())
+            throw DocumentsFailure("STATE_NOT_SAVED")
+        return@synchronized mapOf<String, Any?>(
+            "state" to "stable_restored_observation", "authorityState" to "staged",
+            "authorityActivated" to false, "headSha256" to head.sha256,
+            "contentSha256" to head.entry.contentSha256,
+            "destinationLogicalPath" to target.logicalPath,
+            "originalHistoryRetained" to true, "deletedSources" to 0
+        )
     }
 
     private fun projection(id: String): JSONObject? {
