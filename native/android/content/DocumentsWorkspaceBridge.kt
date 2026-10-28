@@ -38,7 +38,8 @@ internal class DocumentsWorkspaceBridge(
         "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified",
         "workspaceReconcile", "status", "inspectProviderCapabilities",
         "createPrimaryNote", "readPrimaryNote", "listPrimaryNotes", "searchPrimaryNotes",
-        "updatePrimaryNote"
+        "updatePrimaryNote", "exportFreshNotesBackup", "listFreshNotesBackups",
+        "restoreFreshNotesBackup"
     )
 
     init { if (autoRegister) channel.setMethodCallHandler(::handle) }
@@ -66,6 +67,8 @@ internal class DocumentsWorkspaceBridge(
         if (call.method == "chooseTree") {
             try {
                 context.startActivity(Intent(context, DocumentsPickerActivity::class.java)
+                    .putExtra(DocumentsPickerActivity.EXTRA_FRESH_WORKSPACE_SWITCH,
+                        (call.arguments as? Map<*, *>)?.get("freshSwitch") == true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 result.success(mapOf("state" to "picker_opened"))
             } catch (_: Exception) {
@@ -132,6 +135,15 @@ internal class DocumentsWorkspaceBridge(
                             args["contentSha256"] as? String
                                 ?: throw DocumentsFailure("INVALID_INPUT"),
                             args["expectedParentSha256"] as? String,
+                            args["confirmed"] == true)
+                        "exportFreshNotesBackup" -> workspace.exportFreshNotesBackup(
+                            args["confirmed"] == true)
+                        "listFreshNotesBackups" -> workspace.listFreshNotesBackups()
+                        "restoreFreshNotesBackup" -> workspace.restoreFreshNotesBackup(
+                            args["backupName"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            args["archiveSha256"] as? String
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
                             args["confirmed"] == true)
                         "status" -> workspace.status()
                         "inspectProviderCapabilities" -> workspace.inspectProviderCapabilities(
