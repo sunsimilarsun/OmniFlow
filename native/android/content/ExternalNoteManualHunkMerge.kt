@@ -47,7 +47,7 @@ internal object ExternalNoteManualHunkMerge {
             val seen = mutableMapOf<String, Int>()
             val repeated = mutableSetOf<String>()
             for ((index, line) in lines.withIndex()) {
-                if (seen.putIfAbsent(line, index) != null) repeated += line
+                if (line in seen) repeated += line else seen[line] = index
             }
             repeated.forEach(seen::remove)
             return seen
