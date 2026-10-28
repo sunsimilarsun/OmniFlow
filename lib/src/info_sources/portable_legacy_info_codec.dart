@@ -99,10 +99,10 @@ class PortableLegacyInfoDocument {
     for (final item in decoded) {
       final value = _object(item, '旧信息卡片');
       _onlyKeys(value, _v1Fields);
-      for (final required in const ['id', 'kind', 'title']) {
-        if (value[required] is! String) {
-          throw const FormatException('旧信息卡片身份或类型缺失');
-        }
+      if (value['kind'] is! String ||
+          (value.containsKey('id') && value['id'] is! String) ||
+          (value.containsKey('title') && value['title'] is! String)) {
+        throw const FormatException('旧信息卡片身份或类型缺失');
       }
       for (final entry in value.entries) {
         if (entry.key == 'refreshMinutes') {
@@ -253,9 +253,14 @@ const _v1Fields = <String>{
   'unit', 'manualRemaining', 'manualTotal', 'note', 'refreshMinutes',
 };
 
+const maxV1FieldLength = 128 * 1024;
+
 void _validateV1Card(InfoCardConfig card) {
-  if (card.id.length > 120 || card.title.isEmpty ||
-      card.title.length > 512 || card.folder.length > 256 ||
+  // Historic empty title/ID are explicitly supported by the V1 parser and
+  // mapped to fallback projection identity/title by InfoHubRepository.
+  if (card.id.length > maxV1FieldLength ||
+      card.title.length > maxV1FieldLength ||
+      card.folder.length > maxV1FieldLength ||
       !const [0, 15, 30, 60].contains(card.refreshMinutes)) {
     throw const FormatException('旧卡片展示信息或刷新策略异常');
   }
