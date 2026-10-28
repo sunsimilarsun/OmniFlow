@@ -39,7 +39,8 @@ internal class DocumentsWorkspaceBridge(
             return
         }
         if (call.method !in setOf("workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile",
-            "workspaceArchiveHistory", "workspaceInspectRecovery",
+            "workspaceArchiveHistory", "workspaceAuditSealedEpoch",
+            "workspaceInspectRecovery",
             "workspacePreserveRecoveryEvidence",
             "workspaceAcknowledgeResolvedPending", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
@@ -52,6 +53,10 @@ internal class DocumentsWorkspaceBridge(
                     val workspace = DocumentsWorkspace(context)
                     val output = when (call.method) {
                         "workspaceGrantStatus" -> workspace.workspaceGrantStatus()
+                        "workspaceAuditSealedEpoch" -> workspace.workspaceAuditSealedEpoch(
+                            workspaceTarget(args),
+                            (args["epoch"] as? Number)?.toInt()
+                                ?: throw DocumentsFailure("INVALID_INPUT"))
                         "workspaceArchiveHistory" -> workspace.workspaceArchiveHistory(
                             workspaceTarget(args),
                             args["expectedHeadSha256"] as? String
