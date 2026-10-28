@@ -34,6 +34,11 @@ void main() {
   var hunkPreviewDrift = false;
   var evidenceCorrupted = false;
   var evidencePending = false;
+  var quarantineSaved = false;
+  var reconstructionSaved = false;
+  var currentStableReconstructible = true;
+  var historyCount = 1;
+  var historyDigestChanged = false;
   Map<Object?, Object?>? contentCreate;
   Map<String, Object?> observation() => {
     'itemId': noteId, 'authority': 'legacy_authority',
@@ -130,6 +135,11 @@ void main() {
     hunkPreviewDrift = false;
     evidenceCorrupted = false;
     evidencePending = false;
+    quarantineSaved = false;
+    reconstructionSaved = false;
+    currentStableReconstructible = true;
+    historyCount = 1;
+    historyDigestChanged = false;
     contentCreate = null;
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(docs, (call) async {
@@ -158,20 +168,86 @@ void main() {
         case 'inspectExternalNoteImport':
           return review();
         case 'inspectExternalNoteSnapshots':
+          final requestedCursor = call.arguments['cursor'];
+          final start = requestedCursor == null ? 0 : 16;
+          final count = historyCount;
+          final digests = count == 1
+              ? <String>[hash]
+              : List<String>.generate(count,
+                  (i) => i.toRadixString(16).padLeft(64, '0'));
+          final end = start + 16 < count ? start + 16 : count;
+          final rows = <Object?>[];
+          for (var n = start; n < end; n++) {
+            final rowHash = digests[n];
+            final single = count == 1;
+            rows.add({
+              'name': single ? name : 'note-$noteId-external-$rowHash.md',
+              'expectedSha256': rowHash,
+              'observedSha256':
+                  single && evidenceCorrupted ? 'd' * 64 : rowHash,
+              'state': single && evidenceCorrupted
+                  ? 'conflict' : 'verified_snapshot',
+            });
+          }
+          final pageHash = historyDigestChanged && requestedCursor != null
+              ? 'e' * 64 : 'b' * 64;
           return {
+            'protocolFormat': 'omniflow.external-snapshot-history.v1',
             'state': evidenceCorrupted ? 'conflict'
-                : evidencePending ? 'pending_recovery' : 'snapshots_only',
+                : evidencePending ? 'pending_recovery'
+                : count > 16 ? 'paged_evidence' : 'snapshots_only',
             'authority': 'none', 'itemId': noteId,
-            'snapshotCount': 1, 'truncated': false,
+            'snapshotCount': count, 'truncated': false,
             'pendingRecovery': evidencePending,
-            'snapshots': <Object?>[
-              {
-                'name': name,
-                'expectedSha256': hash,
-                'observedSha256': evidenceCorrupted ? 'd' * 64 : hash,
-                'state': evidenceCorrupted ? 'conflict' : 'verified_snapshot',
-              }
-            ],
+            'verificationScope': 'selected_page_only',
+            'allHistoryVerified': false,
+            'historyDigest': pageHash,
+            'hasMore': end < count,
+            'nextCursor': end < count ? '$pageHash:$end' : null,
+            'pageEntryCount': rows.length,
+            'snapshots': rows,
+          };
+        case 'inspectExternalSnapshotRecovery':
+          return {
+            'protocolFormat': 'omniflow.external-snapshot-evidence.v1',
+            'state': quarantineSaved ? 'isolated_evidence' : 'needs_quarantine',
+            'itemId': noteId, 'snapshotName': name,
+            'expectedSha256': hash, 'observedSha256': 'd' * 64,
+            'damagedByteLength': 0,
+            'quarantineVerified': quarantineSaved,
+            'reconstructedVerified': reconstructionSaved,
+            'canReconstructFromStable':
+                quarantineSaved && currentStableReconstructible,
+            'attemptCount': quarantineSaved ? (reconstructionSaved ? 2 : 1) : 0,
+            'attempts': <Object?>[],
+            'authorityActivated': false, 'originalsModified': false,
+            'providerCasGuaranteed': false, 'isolatedOnly': true,
+          };
+        case 'preserveDamagedExternalSnapshot':
+          expect(call.arguments['confirmed'], true);
+          expect(call.arguments['expectedObservedSha256'], 'd' * 64);
+          quarantineSaved = true;
+          return {
+            'protocolFormat': 'omniflow.external-snapshot-evidence.v1',
+            'state': 'isolated_verified', 'kind': 'damaged',
+            'itemId': noteId, 'expectedSha256': hash,
+            'observedSha256': 'd' * 64,
+            'unchanged': false, 'originalsModified': false,
+            'providerCasGuaranteed': false, 'authorityActivated': false,
+            'isolatedOnly': true,
+          };
+        case 'reconstructExternalSnapshotCopy':
+          expect(call.arguments['confirmed'], true);
+          expect(call.arguments['expectedObservedSha256'], 'd' * 64);
+          reconstructionSaved = true;
+          return {
+            'protocolFormat': 'omniflow.external-snapshot-evidence.v1',
+            'state': 'isolated_verified', 'kind': 'reconstructed',
+            'itemId': noteId, 'expectedSha256': hash,
+            'observedSha256': hash,
+            'unchanged': false, 'originalsModified': false,
+            'providerCasGuaranteed': false, 'authorityActivated': false,
+            'isolatedOnly': true,
           };
         case 'composeReviewedExternalHunkMerge':
           expect(call.arguments['expectedReviewToken'], 'c' * 64);
@@ -536,7 +612,7 @@ void main() {
     await open(tester);
     await tap(tester, '检查已保全的外部快照与中断记录');
     expect(calls, ['docs:inspectStableExportRecovery', 'docs:inspectExternalNoteSnapshots']);
-    expect(find.textContaining('保全状态：snapshots_only'), findsOneWidget);
+    expect(find.textContaining('历史状态：snapshots_only'), findsOneWidget);
     expect(contentCreate, isNull);
     await tap(tester, '核对并审阅');
     expect(calls.last, 'docs:inspectExternalNoteImport');
@@ -551,11 +627,11 @@ void main() {
     evidenceCorrupted = true;
     await open(tester);
     await tap(tester, '检查已保全的外部快照与中断记录');
-    expect(find.textContaining('检测到中断保存记录'), findsOneWidget);
-    expect(find.textContaining('校验状态：conflict'), findsOneWidget);
+    expect(find.textContaining('存在未完成的旧快照'), findsOneWidget);
+    expect(find.textContaining('文件校验状态：conflict'), findsOneWidget);
     final entry = tester.widget<TextButton>(
-        find.widgetWithText(TextButton, '核对并审阅'));
-    expect(entry.onPressed, isNull);
+        find.widgetWithText(TextButton, '隔离处理'));
+    expect(entry.onPressed, isNotNull); // Evidence action, not import.
     expect(contentCreate, isNull);
     expect(calls, isNot(contains('docs:openReviewedExternalNoteImport')));
   });
