@@ -38,7 +38,7 @@ internal class DocumentsWorkspaceBridge(
             }
             return
         }
-        if (call.method !in setOf("workspacePrepareNextEpoch", "workspaceListArchive", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
+        if (call.method !in setOf("workspacePrepareNextEpoch", "workspaceListArchive", "workspaceReadHistoricalVersion", "workspaceInspectRecovery", "workspacePreserveEvidence", "workspaceRestoreStable", "workspaceDismissPending", "workspaceGrantStatus", "workspaceListSnapshot", "workspaceStageImmutable", "workspaceCommitObservedHead", "workspaceReadVerified", "workspaceReconcile", "status", "inspectStableExportRecovery", "captureExternalNoteSnapshot", "inspectExternalNoteSnapshots", "inspectProviderCapabilities", "publishNote", "publishCopy", "inspectNote", "stageNoteMigration", "inspectNoteMigration", "scanNoteMigrationCandidates", "recoverStagedNoteMigration", "previewPortableNote", "attestNoteCandidate", "commitNoteCandidate", "inspectCandidateCommit")) {
             result.notImplemented()
             return
         }
@@ -56,6 +56,12 @@ internal class DocumentsWorkspaceBridge(
                         "workspaceListArchive" -> workspace.workspaceListArchive(
                             workspaceTarget(args), args["cursor"] as? String,
                             (args["limit"] as? Number)?.toInt() ?: 10)
+                        "workspaceReadHistoricalVersion" -> workspace.workspaceReadHistoricalVersion(
+                            workspaceTarget(args),
+                            (args["epoch"] as? Number)?.toInt()
+                                ?: throw DocumentsFailure("INVALID_INPUT"),
+                            (args["localGeneration"] as? Number)?.toInt()
+                                ?: throw DocumentsFailure("INVALID_INPUT"))
                         "workspaceInspectRecovery" -> workspace.workspaceInspectRecovery(
                             workspaceTarget(args))
                         "workspacePreserveEvidence" -> workspace.workspacePreserveEvidence(
