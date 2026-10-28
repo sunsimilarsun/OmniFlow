@@ -151,6 +151,28 @@ void main() {
             (e) => e.message, 'code', 'S03_VOLUME_NUMBER')));
   });
 
+  test('B2 candidate plan requires the full ZIP to pass read-only preflight',
+      () async {
+    final checked = await BackupVolumePlanner.preflightAndPlan(validZip,
+      sourceSnapshotReceiptSha256: sourceReceiptHash,
+      allowMultipartCandidate: true);
+    expect(checked.index.archiveSha256, backupSha256(validZip));
+    expect(checked.canWrite, false);
+    expect(checked.canRestore, false);
+  });
+
+  test('invalid large byte buffer cannot bypass ZIP preflight before staging',
+      () async {
+    final invalid = Uint8List(
+        BackupVolumeFormat.singleBlobLimit + 1);
+    await expectLater(
+      BackupVolumePlanner.preflightAndPlan(invalid,
+        sourceSnapshotReceiptSha256: sourceReceiptHash,
+        allowMultipartCandidate: true),
+      throwsA(isA<FormatException>().having(
+          (e) => e.message, 'code', 'S03_VOLUME_INVALID_ZIP')));
+  });
+
   test('deterministic 4 MiB volume ranges have no gaps or overlapping bytes', () {
     final index = plan.index;
     expect(index.archiveByteLength, validZip.length);
