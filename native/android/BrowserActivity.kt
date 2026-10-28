@@ -203,6 +203,8 @@ class BrowserActivity : Activity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 outcome.onSuccess { preferences ->
                     browserPreferences = preferences
+                    browserUi.setSources(browserRules.map { it.id to it.name },
+                        preferences.showSourceLabels, preferences.sourceIcons)
                     browserUi.refreshPalette()
                     val palette = OmniPalette.current(this, preferences.theme)
                     root.setBackgroundColor(palette.screen)
@@ -370,7 +372,8 @@ class BrowserActivity : Activity() {
                 browserRulesLoading = false
                 outcome.onSuccess { (rules, ui) ->
                     browserRules = rules; browserPreferences = ui
-                    browserUi.setSources(rules.map { it.id to it.name })
+                    browserUi.setSources(rules.map { it.id to it.name },
+                        ui.showSourceLabels, ui.sourceIcons)
                     queryBrowserSuggestions(address.text.toString().takeUnless { it == currentBrowser()?.url }.orEmpty())
                 }.onFailure { browserRules = emptyList(); showMessage("搜索来源读取失败；未覆盖配置或自动改用其他来源。") }
             }
