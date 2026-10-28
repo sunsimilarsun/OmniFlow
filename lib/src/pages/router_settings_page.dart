@@ -14,6 +14,7 @@ import 'ai_chat_page.dart';
 import '../todos/todos_page.dart';
 import '../content/primary_markdown_notes_page.dart';
 import '../security/ai_credential_adapter.dart';
+import '../modules/module_center_page.dart';
 
 /// Flutter is a settings/workspace host only. Android's native
 /// RouterEntryActivity is the sole search and routing UI.
@@ -192,6 +193,15 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
             const Divider(height: 28),
             ],
             const AppearancePreference(),
+            ListTile(
+              leading: const Icon(Icons.extension_outlined),
+              title: const Text('模块中心'),
+              subtitle: const Text('按需启用已接线模块；关闭不删除业务文件'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => const ModuleCenterPage(),
+              )),
+            ),
             ListTile(
               leading: const Icon(Icons.manage_search),
               title: const Text('快捷搜索设置'),
