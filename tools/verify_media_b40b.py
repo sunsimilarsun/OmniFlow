@@ -43,13 +43,21 @@ for required in ("MediaOfflineDownloads.listSource(this)", "MediaOfflineDownload
     assert required in manager, required
 assert "MediaOfflineDownloads.mediaSourceFactory" in player
 assert "MediaPlaybackCache.mediaSourceFactory" in player
-for required in ("confirmMediaSave(", "requestPermissions(", "enqueueAndPlayMedia(",
-                 "MediaOfflineDownloads.enqueue(", "MediaDownloadsActivity::class.java"):
+# R6: Browser initiates a user-approved capability handoff, not a Media3 write.
+for required in ("confirmMediaSave(", "openMediaPlayer(",
+                 "FeatureEntryPoints.MEDIA_PLAYER_ACTIVITY", "mediaReady()"):
     assert required in browser, required
+for forbidden in ("MediaOfflineDownloads.enqueue(", "MediaDownloadsActivity",
+                  "MediaPlayerActivity::class.java"):
+    assert forbidden not in browser, forbidden
+# Media alone owns confirmation, notification permission and persistent enqueue.
+for required in ("requestPermissions(", "MediaOfflineDownloads.enqueue(",
+                 "MediaDownloadsActivity::class.java"):
+    assert required in player, required
 assert "NoOpCacheEvictor()" not in (src / "MediaPlaybackCache.kt").read_text(encoding="utf-8")
 assert 'candidate.safeHeaders' in browser
-assert 'EXTRA_REFERER' in browser
-assert 'MediaOfflineDownloads.enqueue(' in browser
+assert '"omniflow.media.safeReferer"' in browser
+assert 'MediaOfflineDownloads.enqueue(' not in browser
 assert 'mediaSourceFactory(app, cacheOnly)' in player
 assert 'mediaSourceFactory(app, item.headers())' in player
 assert 'ResolvingDataSource.Factory' in store
