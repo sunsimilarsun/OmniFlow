@@ -311,7 +311,7 @@ class BackupZipPreflight {
       }
       // Symlinks and special files must not be extracted as ordinary files.
       final unixMode = (u32(cursor + 38) >>> 16) & 0xf000;
-      if (unixMode == 0xa000 || unixMode == 0x4000) {
+      if (unixMode != 0 && unixMode != 0x8000) {
         throw const FormatException('S03_ZIP_SPECIAL_FILE');
       }
       if (compressed > maxArchiveBytes ||
