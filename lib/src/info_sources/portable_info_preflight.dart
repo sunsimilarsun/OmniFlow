@@ -255,7 +255,8 @@ S05iPreflightResult preflightS05i({
     // the full ID closure; S00 still needs a coherent revision/hash check.
     if (!expectedIds.containsAll(actualIds) ||
         !actualIds.containsAll(expectedIds) ||
-        hub.legacyFingerprint.isEmpty) {
+        hub.legacyFingerprint.isEmpty ||
+        !_legacySourceClosureMatches(legacy, hub)) {
       issue(S05iPreflightCode.projectionMismatch,
           portableInfoConfigPath);
     }
@@ -317,4 +318,42 @@ bool _equalJson(Object? a, Object? b) {
     return true;
   }
   return a == b;
+}
+
+/// Checks actual V1 -> V2 source grouping, not just presence of hashed card
+/// IDs. Historical remote cards with the same kind+endpoint share one source;
+/// standalone/manual cards do not. This does not reimplement the V1 migration
+/// writer; it only verifies its observable source/reference invariants.
+bool _legacySourceClosureMatches(
+    PortableLegacyInfoDocument legacy, InfoHubData hub) {
+  final byCardId = {
+    for (final card in hub.cards) card.id: card,
+  };
+  final bySourceId = {
+    for (final source in hub.sources) source.id: source,
+  };
+  final remoteGroups = <String, String>{};
+  final localSources = <String>{};
+  for (final record in legacy.records) {
+    final old = record.card;
+    final card = byCardId[record.projectionCardId];
+    if (card == null || card.kind != InfoCardView.legacy ||
+        card.legacyKind != old.kind.name ||
+        card.title != (old.title.isEmpty ? '旧信息卡片' : old.title)) {
+      return false;
+    }
+    final source = bySourceId[card.sourceId];
+    if (source == null || source.type != InfoSourceType.legacy ||
+        source.url != old.endpoint) {
+      return false;
+    }
+    if (old.isRemote) {
+      final key = '${old.kind.name}:${old.endpoint}';
+      final previous = remoteGroups.putIfAbsent(key, () => source.id);
+      if (previous != source.id) return false;
+    } else if (!localSources.add(source.id)) {
+      return false;
+    }
+  }
+  return true;
 }
