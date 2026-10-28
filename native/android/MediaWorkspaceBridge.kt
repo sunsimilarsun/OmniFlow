@@ -11,6 +11,7 @@ import io.flutter.plugin.common.MethodChannel
  * optional WorkspaceFeatureBridge interface, not Media3/PlaybackSessionClient.
  * Constructed only after an explicit media MethodChannel call.
  */
+@Keep
 internal class MediaWorkspaceBridge(
     private val activity: MainActivity,
     @Suppress("UNUSED_PARAMETER") messenger: BinaryMessenger,
