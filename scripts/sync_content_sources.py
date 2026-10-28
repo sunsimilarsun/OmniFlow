@@ -22,12 +22,10 @@ MAIN = "app/src/main/kotlin/dev/omniflow/omniflow/content/"
 TEST = "app/src/test/kotlin/dev/omniflow/omniflow/content/"
 TEST_FILES = (
     "WorkspaceGroupArchiveTest.kt",
-    "WorkspaceGroupIoTest.kt",
     "WorkspaceGroupProtocolTest.kt",
     "WorkspaceGroupPolicyTest.kt",
     "ContentContractChecks.kt",
     "ContentContractTest.kt",
-    "ContentRepositoryRoomTest.kt",
     "ContentSharePayloadTest.kt",
     "DocumentsWorkspaceRecoveryTest.kt",
     "OpenFileRevisionPolicyTest.kt",
@@ -42,11 +40,9 @@ TEST_FILES = (
     "S01LegacyNoteAuditTest.kt",
     "S01LegacyNoteBatchReconciliationTest.kt",
     "S01LegacyNoteContinuityCodecTest.kt",
-    "S01LegacyNoteRoomSnapshotTest.kt",
     "S01LegacyNoteStagingPreflightTest.kt",
     "S01WorkspaceReceiptVerifierTest.kt",
     "S02CompleteRecordCodecTest.kt",
-    "S02LegacyRoomSnapshotTest.kt",
     "S02OpenContentCodecTest.kt",
     "S02SourceRecheckGateTest.kt",
     "S02WorkspacePortWireTest.kt",
@@ -55,6 +51,23 @@ LEDGER = ".omniflow/content-sources-v1.json"
 MAX_FILE = 2 * 1024 * 1024
 MAX_TOTAL = 16 * 1024 * 1024
 MAX_FILES = 256
+
+# Generated code only. These former Room/ContentBridge owners were removed
+# from the new product. Never prune an unknown file or any SAF user document.
+# An existing generated copy is removed only if its bytes match the tracked
+# ownership ledger SHA, and only under the worker lock.
+RETIRED_GENERATED = frozenset(
+    MAIN + filename for filename in (
+        "ContentBridge.kt", "ContentDao.kt", "ContentDatabase.kt",
+        "ContentEntities.kt", "ContentRepository.kt", "LegacyDataBoundary.kt",
+        "S01LegacyNoteRoomSnapshot.kt", "S02LegacyRoomSnapshot.kt",
+    )
+) | frozenset(
+    TEST + filename for filename in (
+        "WorkspaceGroupIoTest.kt", "ContentRepositoryRoomTest.kt",
+        "S01LegacyNoteRoomSnapshotTest.kt", "S02LegacyRoomSnapshotTest.kt",
+    )
+)
 
 
 class Refused(ValueError):
@@ -194,9 +207,16 @@ def plan(project: Path):
         raise Refused("Generate the Android Host first")
     desired = sources(project)
     previous = load_ledger(host)
-    # A removed/renamed source is never silently deleted or left compiled as stale code.
-    if set(previous) - set(desired):
-        raise Refused("Owned source removed or renamed; review exact stale paths before continuing")
+    removed = set(previous) - set(desired)
+    if removed - RETIRED_GENERATED:
+        raise Refused("Unknown owned source removed or renamed; review before continuing")
+    retired = []
+    for name in sorted(removed):
+        target = guarded(host, name)
+        if target.exists():
+            if digest(read_regular(target)) != previous[name]:
+                raise Refused("Modified retired generated source preserved: " + name)
+            retired.append((name, previous[name]))
     # Detect earlier manual flat copies which would compile the same test twice.
     for name in TEST_FILES:
         flat = guarded(host, TEST.removesuffix("content/") + name)
@@ -209,7 +229,7 @@ def plan(project: Path):
                 for name in dirs + names:
                     rel = (Path(directory) / name).relative_to(host).as_posix()
                     guarded(host, rel)
-                    if name.endswith((".kt", ".java")) and rel not in desired:
+                    if name.endswith((".kt", ".java")) and rel not in desired and rel not in removed:
                         raise Refused("Unmanaged compiled file in content output: " + rel)
     rows = []
     for name, content in sorted(desired.items()):
@@ -222,7 +242,16 @@ def plan(project: Path):
         rows.append((name, content, current, "unchanged" if current == want else "copy"))
     ledger = {"schema_version": 1, "files": {name: digest(data) for name, data in sorted(desired.items())}}
     needs_ledger = previous != ledger["files"] or not guarded(host, LEDGER).exists()
-    return host, rows, ledger, needs_ledger
+    return host, rows, ledger, needs_ledger, retired
+
+
+def retire_owned_file(root: Path, relative: str, expected_sha: str) -> None:
+    target = guarded(root, relative)
+    if not target.exists():
+        return  # Interrupted previous attempt; ledger update is still pending.
+    if digest(read_regular(target)) != expected_sha:
+        raise Refused("Retired file changed before removal: " + relative)
+    target.unlink()
 
 
 def atomic_write(root: Path, relative: str, content: bytes, expected: str | None) -> None:
@@ -266,9 +295,13 @@ def writer_lock(project: Path):
 
 def synchronize(project: Path, apply: bool = False) -> dict:
     def run():
-        host, rows, ledger, needs_ledger = plan(project)
+        host, rows, ledger, needs_ledger, retired = plan(project)
         changes = [name for name, _, _, status in rows if status == "copy"]
         if apply:
+            # All retired paths are preflighted against the ownership ledger.
+            # Never delete a user's file, a foreign generated source or an edit.
+            for name, expected in retired:
+                retire_owned_file(host, name, expected)
             for name, content, before, status in rows:
                 if status == "copy":
                     atomic_write(host, name, content, before)
@@ -277,8 +310,10 @@ def synchronize(project: Path, apply: bool = False) -> dict:
                 before = digest(read_regular(path)) if path.exists() else None
                 atomic_write(host, LEDGER, (json.dumps(ledger, indent=2) + "\n").encode(), before)
         return {"schema_version": 1, "mode": "apply" if apply else "plan", "source_count": len(rows),
-                "changed_paths": changes, "ledger_update": needs_ledger,
-                "in_sync": apply or (not changes and not needs_ledger), "android_build_verified": False}
+                "changed_paths": changes, "retired_paths": [p for p, _ in retired],
+                "ledger_update": needs_ledger,
+                "in_sync": apply or (not changes and not retired and not needs_ledger),
+                "android_build_verified": False}
     if apply:
         # Preflight before even creating the writer lock; never create a Host implicitly.
         plan(project)
