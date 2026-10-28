@@ -1139,7 +1139,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
 
     /** SAF-only candidate history across original Notes and hashed archives. */
     private fun candidateHead(
-        scope: Scope, id: String, directory: List<Node>
+        scope: Scope, id: String, directory: List<Node>,
+        maxSegmentInclusive: Int? = null
     ): OpenNoteCommitChain.Head? {
         val markers = directory.filter { OpenNoteCommitChain.isPossibleName(it.name, id) }
         if (markers.size > OpenNoteCommitChain.MAX_COMMITS)
@@ -1163,7 +1164,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             }
         val base = noteArchiveBase(scope, id, false)
         val paths = if (base == null) emptyList()
-            else workspaceHistoryFolders(scope.tree, base)
+            else workspaceHistoryFolders(scope.tree, base).filter {
+                maxSegmentInclusive == null || it.first <= maxSegmentInclusive
+            }
         for ((index, folder) in paths) {
             val entries = children(scope.tree, folder.id)
             val anchors = entries.filter { it.name.startsWith("anchor-") }
