@@ -64,6 +64,19 @@ WebView、最多八标签、历史、收藏、Reader 正文提取、过滤规则
 站点脚本启停、手势、底部操作栏、文件 DownloadManager 入口、HTML5 全屏、
 前后台 onResume/onPause/onDestroy 未被本轮整体重写。静态源码存在不等于运行验收。
 
+### Media 对 Browser 的反向依赖（交由 Media 所有者修复）
+
+只读扫描 Media 所有者的 Kotlin 文件，发现以下**真实跨所有权依赖**：
+
+- MediaOfflineDownloads.kt 引用 Browser-owned MediaSniffer 和 MediaRequestContext。
+- MediaPlaylistStore.kt 引用 Browser-owned MediaSniffer 和 MediaRequestContext。
+- MediaDownloadsActivity.kt 引用 Browser-owned MediaSniffer。
+
+这不影响 Browser **不安装 Media** 的依赖方向，但会阻止预期的
+Core+Media（不安装 Browser）完整隔离编译。Media 所有者应在自己的分支移除
+这些反向静态依赖，或协调 Core 拥有最小无业务的媒体 URL/请求模型契约；
+**本分支不迁移归属，也不修改 Media 实现**。独立安装前，Core 必须同时检验双向闭包。
+
 ## 3. Core 必需接口请求（不在 Browser 对话越权实现）
 
 **P0 — Core-owned BrowserMediaPort（稳定版本契约，建议 Kotlin interface + allowlisted adapter）**
@@ -108,8 +121,16 @@ Media3/Notes 编译引用消除、可选模块状态判断、Media 现有 extra 
 播放侧离线复用仍在 Media、外部分享不误报下载/保存、Notes 不确定回执保持原 ID、
 Reader/选择文字的导航守卫、旧 Browser 能力源码仍存在。
 
-新增 tools/test_r6_browser_handoff.py（11 个 source-boundary unittest），
-**当前未在完整本地 checkout 运行**。单独使用 Kotlin 1.x 编译了等价的 Browser
+新增 tools/test_r6_browser_handoff.py（14 个 source-boundary unittest），
+**当前未在完整本地 checkout 运行**。
+同时调整既有静态回归脚本，替换旧的 Browser→Media3 直接调用假设，
+改为检查 Browser 能力交接 + Media 内部复用：
+tools/verify_saved_media_reuse.py、tools/verify_media_b40b.py、
+tools/verify_media_b3.py、tools/verify_media_b32b.py、
+tools/verify_native_browser.py、tools/test_quality_pass_regressions.py。
+这些脚本更新已提交，**尚未在完整生成 Host 上执行**；
+既有 Media 实现、Core 生产源码及集成构建脚本未改。
+单独使用 Kotlin 1.x 编译了等价的 Browser
 Markdown payload 表达式，3 个纯函数断言通过；不代表 BrowserActivity 已 Kotlin/Android 编译。
 
 必须在 Core + Browser + Media + Notes 实际构建闭包中测试：
@@ -132,7 +153,7 @@ signed APK/aapt/apksigner/splitName/PackageInstaller 和真机 WebView 生命周
 ## 5. 交付边界与明确风险
 
 - 已有真实改动：native/android/BrowserActivity.kt；静态守卫：tools/test_r6_browser_handoff.py；
-  本文：docs/dev_handoffs/29_r6_browser_media_notes_20261029.md。
+  对齐六项历史回归脚本（均限于 tools/）；本文：docs/dev_handoffs/29_r6_browser_media_notes_20261029.md。
 - 尚未实现：Core media.download/media.library/media.savedCandidates Port；Browser 直接下载回执、
   原旧签名候选 UI、Media playlist token 共享；独立 Browser Android feature module 和安装 UI/构建。
 - **反向兼容风险**：完整版仍需确认 MediaPlayerActivity 旧 extras/Activity result 可用，Media 模块才应
