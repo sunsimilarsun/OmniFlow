@@ -208,4 +208,6 @@ internal interface WorkspaceFilePort {
     fun workspaceArchiveInventory(target: WorkspaceFileLedger.Target): Map<String, Any?>
     fun workspaceSealHistorySegment(target: WorkspaceFileLedger.Target,
         expectedHeadSha256: String, confirmed: Boolean): Map<String, Any?>
+    fun workspaceVerifyArchivedSegment(target: WorkspaceFileLedger.Target,
+        segment: Long): Map<String, Any?>
 }
