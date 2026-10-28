@@ -717,11 +717,13 @@ class RouterEntryActivity : Activity() {
         loaded.firstOrNull { it.id == selectedId }
 
     private fun paintShortcuts() {
+        floatingPanel.setSourceLabelVisibility(searchUi.showSourceLabels)
         shortcuts.removeAllViews()
         loaded.forEach { rule ->
             val glyph = searchUi.sourceIcons[rule.id]?.takeUnless { it == "app" } ?: rule.iconKey
             shortcuts.addView(floatingPanel.sourceTile(rule.name, glyph, rule.id == selectedId,
                 appIcon = sourceAppIcons[rule.id]?.newDrawable(resources)?.mutate(),
+                showLabel = searchUi.showSourceLabels,
                 onTap = {
                     selectedId = rule.id
                     paintShortcuts()
