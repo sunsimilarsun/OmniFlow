@@ -1472,8 +1472,18 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         val digest = sha(content)
         val name = WorkspaceFileLedger.stageName(target, digest)
         val (tree, root) = workspaceRoot(true)
-        val directory = workspaceLedgerFolder(tree, root, target, true)
+        val rootDirectory = workspaceLedgerFolder(tree, root, target, true)
             ?: throw DocumentsFailure("LEDGER_UNAVAILABLE")
+        val epochView = workspaceEpochView(tree, rootDirectory, target)
+        val directory = epochView.activeDirectory
+        if (epochView.head != null &&
+            epochView.head.entry.generation ==
+                epochView.activeEpoch.toLong() * WorkspaceHistoryEpoch.SEGMENT_SIZE &&
+            epochView.head.entry.sourceRevision < target.sourceRevision)
+            throw DocumentsFailure("ARCHIVE_REQUIRED")
+        if (epochView.head != null &&
+            target.sourceRevision < epochView.head.entry.sourceRevision)
+            throw DocumentsFailure("STALE_SOURCE_REVISION")
         val inventory = children(tree, directory.id)
         val existing = inventory.filter {
             it.name.startsWith("data-r${target.sourceRevision}-")
@@ -1539,10 +1549,17 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             !Regex("[0-9a-f]{64}").matches(expectedParentSha256))
             throw DocumentsFailure("INVALID_PARENT")
         val (tree, root) = workspaceRoot(true)
-        val directory = workspaceLedgerFolder(tree, root, target, false)
+        val rootDirectory = workspaceLedgerFolder(tree, root, target, false)
             ?: throw DocumentsFailure("STAGE_MISSING")
+        val epochView = workspaceEpochView(tree, rootDirectory, target)
+        val directory = epochView.activeDirectory
+        val before = epochView.head
+        if (before != null &&
+            before.entry.generation ==
+                epochView.activeEpoch.toLong() * WorkspaceHistoryEpoch.SEGMENT_SIZE &&
+            before.entry.sourceRevision < target.sourceRevision)
+            throw DocumentsFailure("ARCHIVE_REQUIRED")
         val data = workspaceStageBytes(tree, directory, target, contentSha256)
-        val before = workspaceHead(tree, directory, target)
         val stageIntent = listOf(target.module, target.idHash, target.logicalPath,
             target.sourceRevision.toString(), target.sourceHash,
             target.formatVersion, contentSha256).joinToString("|")
@@ -1561,8 +1578,10 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             if (initialStable == null ||
                 sha(read(tree, initialStable.id, WorkspaceFileLedger.MAX_BYTES)) != contentSha256)
                 throw DocumentsFailure("STABLE_CHANGED_CONFLICT")
-            if (workspaceStageBytes(tree, directory, target, contentSha256)
-                .contentEquals(data).not()) throw DocumentsFailure("STAGE_CHANGED")
+            val originalDirectory = epochView.headDirectory
+                ?: throw DocumentsFailure("STAGE_MISSING")
+            if (!workspaceHeadStageBytes(tree, originalDirectory, before)
+                .contentEquals(data)) throw DocumentsFailure("STAGE_CHANGED")
             if (!prefs.edit().putBoolean(workspaceSeenKey(target), true)
                     .remove(workspacePendingKey(target))
                     .remove(workspacePublishKey(target)).commit())
@@ -1632,7 +1651,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
         if (!read(tree, marker.id, 4096)
             .contentEquals(serialized.toByteArray(Charsets.UTF_8)))
             throw DocumentsFailure("HEAD_MARKER_CONFLICT")
-        val confirmedHead = workspaceHead(tree, directory, target)
+        val confirmedHead = workspaceHead(tree, rootDirectory, target)
             ?: throw DocumentsFailure("HEAD_MISSING")
         if (confirmedHead.sha256 != WorkspaceFileLedger.headSha256(next))
             throw DocumentsFailure("HEAD_CHAIN_CONFLICT")
