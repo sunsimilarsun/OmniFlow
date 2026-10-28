@@ -96,4 +96,54 @@ void main() {
         StorageManagerAction.rollback, lost);
     expect(rollback.requirements, contains(StorageActionRequirement.compareBothSides));
   });
+
+  test('stale provider receipt and unverified relation/attachment closure fail',
+      () {
+    final audit = MigrationAudit(
+      sourceRecordCount: 1, eligibleCount: 1,
+      stagedCount: 1, verifiedCount: 1, activatedCount: 1,
+      skippedCount: 0, conflictedCount: 0, sourceWatermark: 'stable:9',
+      stableSourceSnapshot: true, relationsClosed: true,
+      legacyWriterFrozen: true, independentFileRead: true,
+      indexRebuildable: true,
+    );
+    final old = ModuleStorageStatus(
+      module: 's01', label: '笔记', audit: audit,
+      stage: StorageMigrationStage.filePrimary,
+      snapshotStale: true, filesOpenable: true,
+      fileAuthority: StorageAuthority.file,
+    );
+    expect(old.visibleStage, StorageMigrationStage.partial);
+
+    final incomplete = ModuleStorageStatus(
+      module: 's01', label: '笔记', audit: audit,
+      stage: StorageMigrationStage.filePrimary,
+      filesOpenable: true, fileAuthority: StorageAuthority.file,
+      receipts: const [
+        MigrationReceipt(
+          module: 's01', nativeId: 'n1',
+          stage: StorageMigrationStage.verified,
+          relatedRecords: [
+            StorageRecordReference(module: 's02', nativeId: 'source'),
+          ],
+          attachmentReferences: [
+            StorageRecordReference(module: 'media', nativeId: 'image'),
+          ],
+          relationsVerified: true,
+        ),
+      ],
+    );
+    expect(incomplete.hasUnverifiedLinks, isTrue);
+    expect(incomplete.visibleStage, StorageMigrationStage.partial);
+    expect(const StorageStatus(snapshotStale: true).hasPartialMigration, isTrue);
+  });
+
+  test('source totals cannot claim activated > verified or verified > staged',
+      () {
+    expect(() => MigrationAudit(stagedCount: 0, verifiedCount: 1),
+        throwsArgumentError);
+    expect(() => MigrationAudit(verifiedCount: 1, activatedCount: 2),
+        throwsArgumentError);
+  });
+
 }

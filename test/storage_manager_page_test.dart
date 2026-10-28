@@ -170,4 +170,47 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('expired provider snapshot is marked historical, not complete',
+      (tester) async {
+    final snapshot = StorageStatus(
+      grant: StorageGrantState.available,
+      snapshotStale: true,
+      partialReasons: const ['外部编辑尚待人工对账'],
+      modules: [
+        ModuleStorageStatus(
+          module: 's01', label: '笔记',
+          snapshotStale: true,
+          stage: StorageMigrationStage.verified,
+          audit: MigrationAudit(sourceRecordCount: 4),
+        ),
+      ],
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: StorageManagerPage(initialStatus: snapshot),
+    ));
+    expect(find.byKey(const Key('storage-snapshot-stale')), findsOneWidget);
+    expect(find.textContaining('外部编辑尚待人工对账'), findsOneWidget);
+    expect(find.textContaining('回执（当前不可复核）'), findsWidgets);
+  });
+
+  testWidgets('changing provider while read pending ignores old result',
+      (tester) async {
+    final old = Completer<StorageStatus>();
+    await tester.pumpWidget(MaterialApp(
+      home: StorageManagerPage(reader: () => old.future),
+    ));
+    await tester.pump();
+    await tester.pumpWidget(MaterialApp(
+      home: StorageManagerPage(reader: () async => const StorageStatus(
+        grant: StorageGrantState.readOnly,
+      )),
+    ));
+    await tester.pumpAndSettle();
+    old.complete(const StorageStatus(grant: StorageGrantState.available));
+    await tester.pump();
+    expect(find.textContaining('只读：禁止写入'), findsOneWidget);
+    expect(find.textContaining('已授权（需逐次核查权限）'), findsNothing);
+  });
+
 }

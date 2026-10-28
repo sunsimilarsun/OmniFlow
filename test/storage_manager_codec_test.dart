@@ -340,4 +340,31 @@ void main() {
     ]);
     expect(() => codec.encode(invalid), throwsFormatException);
   });
+
+  test('path traversal and cross-provider path tricks fail closed', () {
+    for (final path in [
+      '../private/secret', '/absolute/notes.md', 'Notes//name.md',
+      'Notes/./name.md', r'Notes\..\other.md', 'C:/Windows',
+    ]) {
+      final doc = decoded(const StorageManagerReceiptCodec()
+          .encode(richStatus()));
+      receiptData(doc)['destinationLogicalPath'] = path;
+      expect(() => const StorageManagerReceiptCodec()
+          .decode(jsonEncode(doc)), throwsFormatException);
+    }
+  });
+
+  test('distinct revisions of an old identity are not conflated', () {
+    final doc = decoded(const StorageManagerReceiptCodec()
+        .encode(richStatus()));
+    final receipts = moduleData(doc)['receipts'] as List<dynamic>;
+    final next = Map<String, dynamic>.from(receipts.first as Map);
+    next['sourceRevision'] = '18';
+    receipts.add(next);
+    final restored = const StorageManagerReceiptCodec()
+        .decode(jsonEncode(doc));
+    expect(restored.modules.single.receipts.map((r) => r.sourceRevision),
+        containsAll(['17', '18']));
+  });
+
 }
