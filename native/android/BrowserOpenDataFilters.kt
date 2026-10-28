@@ -53,7 +53,9 @@ internal object BrowserOpenDataFilters {
         val errors: List<String>,
         val sourceSha256: String,
         val decodedVersion: Int = 0,
-        val localPaths: List<String> = emptyList()
+        val localPaths: List<String> = emptyList(),
+        /** Only v1 single-local recovery: old path -> verified v2 destination. */
+        val remappedLegacyLocalFiles: Map<String, String> = emptyMap()
     ) {
         val canApply: Boolean get() = config != null && errors.isEmpty()
     }
@@ -249,9 +251,28 @@ internal object BrowserOpenDataFilters {
                 require(values.distinct().size == values.size) { "DUPLICATE_HOSTS" }
                 return values.toSet()
             }
-            val config = Config(subscriptions, hosts("filteringDisabledHosts"),
+            var config = Config(subscriptions, hosts("filteringDisabledHosts"),
                 hosts("scriptsDisabledHosts"))
             val errors = validate(config, version).toMutableList()
+            var remap = emptyMap<String, String>()
+            val locals = config.subscriptions.filter { it.url == null }
+            if (version == 1 && locals.size == 1 &&
+                localFiles?.keys == setOf(USER_RULES)) {
+                val raw = localFiles[USER_RULES]
+                val target = localFilePath(locals.single().id)
+                val verified = raw?.let(::inspectUserRules)
+                if (target != null && verified?.error == null) {
+                    config = config.copy(subscriptions = config.subscriptions.map {
+                        if (it.url == null) it.copy(localRuleSha256 = verified.sourceSha256)
+                        else it
+                    })
+                    errors.removeAll { it == "V1_LOCAL_RULE_NOT_RESTORABLE" }
+                    errors.addAll(validate(config, SCHEMA_VERSION))
+                    remap = mapOf(USER_RULES to target)
+                }
+            }
+            if (version == 1 && locals.size > 1)
+                errors.add("V1_MULTI_LOCAL_AMBIGUOUS")
             val expectedPaths = config.subscriptions.filter { it.url == null }
                 .mapNotNull { localFilePath(it.id) }
             if (version == SCHEMA_VERSION) {
@@ -270,7 +291,7 @@ internal object BrowserOpenDataFilters {
                     }
                 }
             }
-            Inspection(config, errors.distinct(), hash, version, expectedPaths)
+            Inspection(config, errors.distinct(), hash, version, expectedPaths, remap)
         } catch (error: Exception) {
             Inspection(null, listOf(error.message ?: "INVALID_CONFIG"), hash)
         }
