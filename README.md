@@ -1,5 +1,7 @@
 # OmniFlow
 
+> **R2 文件优先去 Room（2026-10-28，独立分支、未验收）**：新 Notes/S00 SAF 工作区已直接接入 MainActivity，删除旧 ContentBridge/Room DAO/Database/Repository 与旧快照代码；Gradle 不再注入 Room/KAPT，Home 仍保留 Todo SQLite。见 [R2 代码与验证](docs/MODULE_REFACTOR_R2_ROOM_DECOUPLING_20261028.md)。**未经用户批准不触发 GitHub Actions，也不创建自动触发 Actions 的 PR。**
+
 > **R1 去兼容切片（独立 Draft）**：已删除退出的邮箱页面/清理脚本及旧工作区回调，统一原生→Flutter 信箱，Todo 精确跳转不再通过第二 MethodChannel；核心 Room 旧代码尚未物理清除。详见 [R1 实际交付](docs/MODULE_REFACTOR_R1_LEGACY_REMOVAL_20261028.md)。R0/R1 均未完成全量 Flutter/Android 验收。
 
 
