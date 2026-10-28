@@ -1,3 +1,5 @@
+> **R4 模块边界（2026-10-29，独立分支，仍非独立 APK）**：为 Core + Browser/Media/RSS/Notes/Todo/AI/Home/Actions 明确 250 份源文件唯一归属；Core 打开 Browser/Media/Home 改为可缺失的组件契约；Browser 增加经确认的第三方播放器选择（无需通过内部 Media）。已运行纯 Kotlin 19/19、Python 10/10、GitHub 源归属 250/250；完整 Flutter/Android APK 和 Split 安装尚未验收。见 [R4 交接](docs/MODULE_BOUNDARIES_R4_20261029.md)。
+
 > **Browser 可安装模块 P0（2026-10-29，独立候选）**：已提交本地/网络共用 Split APK 预检（Kotlin 40/40）与签名发行描述生成器（Python 8/8）。现有浏览器仍编入 base APK，尚无 Split 工件、模块安装器或可使用的本地/网络安装 UI。详见 [P0 交接](docs/BROWSER_SPLIT_INSTALL_P0_20261029.md)。
 
 > **R3a 已退出 UI 清理（2026-10-28，独立分支，未验收）**：删除不可达的 B05 旧内容 UI；Action Hub 保存改接新的 Notes/Fresh Markdown，核对原文件回执。尚未运行 Flutter/Android 全量测试。见 [R3a 交接](docs/MODULE_REFACTOR_R3A_PRUNE_20261028.md)。
