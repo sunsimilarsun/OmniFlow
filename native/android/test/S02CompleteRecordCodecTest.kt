@@ -230,6 +230,15 @@ class S02CompleteRecordCodecTest {
             S02StorageHandoff.stageRequest(original, evidence(),
                 audited(original).copy(proposedFiles = emptyList()))
         }
+        expect("S02_SNAPSHOT_NOT_PROVEN") {
+            S02StorageHandoff.stageRequest(original,
+                evidence().copy(sourceSchemaVersion = 4), audited(original))
+        }
+        assertTrue(S02SnapshotAudit.inspect(
+            evidence().copy(sourceSchemaVersion = 4),
+            listOf(S02SnapshotPage("same-room-tx", "stable-full-source-watermark",
+                0, true, listOf(original.content)))
+        ).reasons.contains("UNSUPPORTED_B05_SCHEMA"))
     }
 
     @Test fun providerRevocationCollisionAndMalformedReadbackFailClosed() {
@@ -319,6 +328,20 @@ class S02CompleteRecordCodecTest {
         val collision = S02CompleteSnapshotAudit.inspect(evidence(2),
             listOf(page.copy(records = listOf(first, other))))
         assertTrue(collision.reasons.contains("S02_ATTACHMENT_PATH_CONFLICT"))
+        val caseAlias = secondContent.copy(attachments = listOf(
+            S02Attachment("Attachments/Screenshot/ONE.PNG",
+                ContentContract.sha256("different"), 9, "image/png")))
+        val caseCollision = S02CompleteSnapshotAudit.inspect(evidence(2),
+            listOf(page.copy(records = listOf(first,
+                S02CompleteRecordCodec.seal(caseAlias, tags(), emptyList())))))
+        assertTrue(caseCollision.reasons.contains("S02_ATTACHMENT_PATH_CONFLICT"))
+        expect("S02_INVALID_ATTACHMENT") {
+            S02OpenContentCodec.encode(first.content.copy(attachments = listOf(
+                S02Attachment("Attachments/a/File.TXT",
+                    ContentContract.sha256("one"), 3, "text/plain"),
+                S02Attachment("Attachments/a/file.txt",
+                    ContentContract.sha256("two"), 3, "text/plain"))))
+        }
     }
 
     @Test fun preserveReadFlagsCoverageAndSourceAfterArchivedOrLinkOnly() {
