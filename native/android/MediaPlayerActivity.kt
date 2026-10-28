@@ -495,8 +495,48 @@ class MediaPlayerActivity : Activity() {
         showSheet("下载当前资源","保存仅使用原任务身份；暂停播放和退出播放器不会主动暂停下载。",rows)
     }
     private fun confirmSave(item:MediaPlaylistStore.Item){
-        if(saveBusy||pendingSave!=null)return
-        showSheet("保存当前资源？","来源：${item.originLabel()}\n格式：${item.kind}\n仅保存你有权使用的内容。系统可能限制后台下载；不绕过 DRM。",
+        if(saveBusy||pendingSave!=null||current?.id!=item.id)return
+        // Signed-query rotation is only a *hint* about possible prior saves.
+        // Scan the original DownloadIndex on the worker; never alias its keys,
+        // overwrite its cache or silently restart a different signed request.
+        val source=runCatching{MediaOfflineDownloads.listSource(this)}.getOrElse{
+            notify("无法读取原下载索引；未启动新任务，保留现有媒体")
+            return
+        }
+        saveBusy=true
+        val expectedId=item.id
+        io.execute {
+            val matches=runCatching {
+                MediaOfflineDownloads.suggestCompletedByLocation(
+                    source.index,item.url,item.kind)
+            }
+            main.post {
+                saveBusy=false
+                if(isFinishing||isDestroyed||current?.id!=expectedId)return@post
+                matches.onFailure{
+                    notify("无法核对已存签名版本；本次未提交下载")
+                }.onSuccess{found->
+                    if(found.isNotEmpty()){
+                        showSheet("可能已保存过此媒体",
+                            "发现同网站、同路径但签名不同的完成记录。" +
+                                "它不一定是相同视频。请先人工检查旧版本，" +
+                                "或明确选择保存当前 URL；不会自动合并缓存。",
+                            listOf(
+                                "打开媒体库查看已保存版本" to {
+                                    startActivity(Intent(this,MediaDownloadsActivity::class.java))
+                                },
+                                "仍要保存当前链接" to {confirmNewSave(item)}
+                            ))
+                    }else confirmNewSave(item)
+                }
+            }
+        }
+    }
+    private fun confirmNewSave(item:MediaPlaylistStore.Item){
+        if(saveBusy||pendingSave!=null||current?.id!=item.id)return
+        showSheet("保存当前资源？","来源：" + item.originLabel() +
+            "\n格式：" + item.kind +
+            "\n仅保存你有权使用的内容。系统可能限制后台下载；不绕过 DRM。",
             listOf("确认保存" to {if(current?.id==item.id)requestSave(item)}))
     }
     private fun requestSave(item:MediaPlaylistStore.Item){
