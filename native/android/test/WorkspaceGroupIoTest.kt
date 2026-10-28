@@ -968,4 +968,37 @@ internal class WorkspaceGroupIoTest {
             provider.bytes(requireNotNull(provider.childId(notes, name))))
     }
 
+
+    @Test fun quarantiningDamagedRawBytesWorksEvenWhenPrivateExportMappingIsCorrupt() {
+        val db = ContentDatabase.open(context, sourceDatabaseName).also { database = it }
+        val id = createOwnedRoomNote(ContentRepository(db))
+        workspace.publishNote(id, 1L, "markdown", "版本一正文")
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val stable = "note-" + id + ".md"
+        val full = "历史外部Markdown".toByteArray(Charsets.UTF_8)
+        provider.replaceBytes(notes, stable, full)
+        val expected = WorkspaceGroupProtocol.bytesSha256(full)
+        val name = workspace.captureExternalNoteSnapshot(id, expected, true)
+            ["snapshotName"] as String
+        val corrupt = byteArrayOf()
+        provider.replaceBytes(notes, name, corrupt)
+        val actual = WorkspaceGroupProtocol.bytesSha256(corrupt)
+        assertEquals(true, prefs.edit().putString("note:" + id, "{broken-json").commit())
+        val state = workspace.inspectExternalSnapshotRecovery(id, name)
+        assertEquals(false, state["canReconstructFromStable"])
+        assertEquals(false, state["quarantineVerified"])
+        val proof = workspace.preserveDamagedExternalSnapshot(id, name, actual, true)
+        assertEquals("isolated_verified", proof["state"])
+        val saved = workspace.inspectExternalSnapshotRecovery(id, name)
+        assertEquals(true, saved["quarantineVerified"])
+        assertEquals(false, saved["canReconstructFromStable"])
+        fail("INVALID_PROJECTION") {
+            workspace.reconstructExternalSnapshotCopy(id, name, actual, true)
+        }
+        assertArrayEquals(corrupt,
+            provider.bytes(requireNotNull(provider.childId(notes, name))))
+        assertArrayEquals(full,
+            provider.bytes(requireNotNull(provider.childId(notes, stable))))
+    }
+
 }
