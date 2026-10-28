@@ -123,6 +123,10 @@ class _StorageManagerPageState extends State<StorageManagerPage> {
     StorageMigrationStage.filePrimary => '文件为主（仍需 G5 验收）',
     StorageMigrationStage.conflict => '存在冲突，保留双侧',
     StorageMigrationStage.partial => '部分/未核实，不得标记完成',
+    StorageMigrationStage.permissionLost => '授权失效：不可读取',
+    StorageMigrationStage.missing => '文件缺失，保留旧数据',
+    StorageMigrationStage.unsupported => 'Provider 不支持当前操作',
+    StorageMigrationStage.unverified => '尚未完成核验',
     StorageMigrationStage.tombstoned => '删除墓碑（保留历史）',
   };
 

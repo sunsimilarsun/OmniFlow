@@ -22,6 +22,10 @@ enum StorageMigrationStage {
   filePrimary,
   conflict,
   partial,
+  permissionLost,
+  missing,
+  unsupported,
+  unverified,
   tombstoned,
 }
 
@@ -378,6 +382,10 @@ class StorageStatus {
       modules.any((module) =>
           module.visibleStage == StorageMigrationStage.partial ||
           module.visibleStage == StorageMigrationStage.conflict ||
+          module.visibleStage == StorageMigrationStage.permissionLost ||
+          module.visibleStage == StorageMigrationStage.missing ||
+          module.visibleStage == StorageMigrationStage.unsupported ||
+          module.visibleStage == StorageMigrationStage.unverified ||
           module.audit?.failureReasons.isNotEmpty == true);
 }
 
