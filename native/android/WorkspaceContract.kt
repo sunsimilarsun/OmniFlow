@@ -25,7 +25,8 @@ internal enum class WorkspaceDestination(val wireValue: String) {
             "todos" -> TODOS
             "action_hub" -> ACTION_HUB
             "ai_handoff" -> AI_HANDOFF
-            "content_detail" -> CONTENT_DETAIL
+            // An old B05 UUID cannot be used to open a discarded legacy record.
+            "content_detail" -> UNSUPPORTED
             "mail" -> RETIRED_MAIL // Notice only. Never revive authentication.
             else -> UNSUPPORTED // Do not turn arbitrary values into a route.
         }
