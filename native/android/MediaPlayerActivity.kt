@@ -676,3 +676,44 @@ class MediaPlayerActivity : Activity() {
         super.onDestroy()
     }
 }
+
+
+/**
+ * Public, minimal share gateway for an eventual Media split. Unlike the
+ * private player, it accepts only ACTION_VIEW and text/plain ACTION_SEND
+ * URLs; no private cache flags, headers, services or user-supplied component
+ * names can cross the exported entry.
+ *
+ * The integration owner must register this Activity in the Media manifest
+ * before Android's external share sheet can discover it.
+ */
+class MediaShareActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val raw = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent?.dataString
+            Intent.ACTION_SEND ->
+                intent?.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            else -> null
+        }
+        val safe = raw?.let(MediaSourcePolicy::safeHttpUrl)
+        if (safe == null) {
+            Toast.makeText(this, "媒体分享只支持有效的 HTTP/HTTPS URL",
+                Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        val target = Intent(this, MediaPlayerActivity::class.java).apply {
+            putExtra(MediaPlayerActivity.EXTRA_URL, safe)
+            putExtra(MediaPlayerActivity.EXTRA_KIND,
+                MediaSourcePolicy.detectKind(safe) ?: "VIDEO")
+            putExtra(MediaPlayerActivity.EXTRA_TITLE,
+                runCatching { android.net.Uri.parse(safe).host }.getOrNull().orEmpty())
+        }
+        runCatching { startActivity(target) }.onFailure {
+            Toast.makeText(this, "媒体播放器不可用，未启动播放",
+                Toast.LENGTH_LONG).show()
+        }
+        finish()
+    }
+}
