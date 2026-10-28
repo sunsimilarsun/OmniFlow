@@ -1,6 +1,7 @@
 package dev.omniflow.omniflow
 
 import java.net.URI
+import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import org.json.JSONArray
@@ -29,6 +30,9 @@ internal object BrowserOpenDataFilters {
     private val safeHostname = Regex("""[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?""")
     private val suspiciousRule = Regex(
         """(?i)(?:authorization\s*:|cookie\s*:|bearer\s+[a-z0-9._~+/=-]{12,}|[?&](?:token|access_token|api_key|signature|secret|password|credential)=|\b(?:api[_-]?key|access[_-]?token|password|client[_-]?secret)\b\s*[:=]\s*["'][^"'\r\n]{6,}["'])"""
+    )
+    private val secretQueryKey = Regex(
+        """(?i)(?:token|access[_-]?token|refresh[_-]?token|auth|authorization|api[_-]?key|key|signature|sig|secret|password|credential|session|sid|expires|x-amz-signature|x-goog-signature)"""
     )
 
     data class Subscription(
@@ -74,10 +78,17 @@ internal object BrowserOpenDataFilters {
         if (raw.length > 2048 || raw.any { it.isWhitespace() || it.isISOControl() } ||
             '\\' in raw) return false
         val uri = try { URI(raw) } catch (_: Exception) { return false }
+        val unsafeQuery = uri.rawQuery.orEmpty().split('&', ';').any { pair ->
+            val rawKey = pair.substringBefore('=')
+            val key = runCatching {
+                URLDecoder.decode(rawKey, StandardCharsets.UTF_8.name())
+            }.getOrDefault(rawKey)
+            secretQueryKey.matches(key)
+        }
         return uri.scheme.equals("https", ignoreCase = true) &&
             uri.host != null && safeHost(uri.host.lowercase(Locale.ROOT)) &&
             uri.rawUserInfo == null && uri.port in setOf(-1, 443) &&
-            uri.rawQuery == null && uri.rawFragment == null
+            !unsafeQuery && uri.rawFragment == null
     }
 
     private fun validate(config: Config, version: Int): List<String> = buildList {
@@ -89,7 +100,7 @@ internal object BrowserOpenDataFilters {
         if (urls.distinct().size != urls.size) add("DUPLICATE_SUBSCRIPTION_URL")
         config.subscriptions.forEach { item ->
             if (!uuid.matches(item.id) || item.title.isBlank() ||
-                item.title.length > 100 || item.title.any { c -> c.isISOControl() })
+                item.title.length > 100)
                 add("INVALID_SUBSCRIPTION")
             if (item.url != null) {
                 if (!safeSubscriptionUrl(item.url)) add("UNSAFE_SUBSCRIPTION_URL")
