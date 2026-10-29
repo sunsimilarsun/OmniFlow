@@ -184,6 +184,14 @@ def patch_manifest(path: Path) -> None:
             android:launchMode="singleTop" />
 """
     text = text.replace("</application>", installer + "    </application>", 1)
+    # ZIP proof-of-concept is a private Core Activity; unlike Split installs it
+    # never invokes PackageInstaller or requests unknown-app-install permission.
+    zip_probe = """        <activity
+            android:name=".ZipProbeInstallActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+"""
+    text = text.replace("</application>", zip_probe + "    </application>", 1)
     if 'android.permission.REQUEST_INSTALL_PACKAGES' not in text:
         text = text.replace("<application",
             '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n'
