@@ -403,16 +403,22 @@ internal class TodoStore private constructor(context: Context) {
     @Synchronized fun knownScheduleIds(): List<String> = ledger.all.keys.toList()
     @Synchronized fun scheduleSnapshot(id: String): Map<String, Any?>? =
         active(snapshot()).firstOrNull { it.id == validId(id) }?.let(::wire)
-    @Synchronized fun scheduleMark(id: String, rev: Long, whenMs: Long?, state: String, snooze: Long? = null) {
-        val task = active(snapshot()).firstOrNull { it.id == validId(id) } ?: return
-        if (task.revision != rev) return
+    @Synchronized fun scheduleMark(id: String, rev: Long, whenMs: Long?, state: String, snooze: Long? = null): Long {
+        val task = active(snapshot()).firstOrNull { it.id == validId(id) } ?: return -1L
+        if (task.revision != rev) return -1L
         if (state !in setOf("scheduled_exact", "scheduled_inexact", "off",
                 "completed", "disabled", "permission_required", "no_time",
                 "expired", "error", "pending", "fired")) fail("INVALID_ALARM_STATE")
+        val previous = schedule(id)?.optLong("generation", 0L) ?: 0L
+        if (previous == Long.MAX_VALUE) fail("ALARM_GENERATION_EXHAUSTED")
+        val generation = previous + 1L
         val text = JSONObject().put("revision", rev).put("trigger", whenMs ?: 0L)
-            .put("state", state).toString()
+            .put("state", state).put("generation", generation).toString()
         if (!ledger.edit().putString(id, text).commit()) fail("ALARM_LEDGER_UNAVAILABLE")
+        return generation
     }
+    @Synchronized fun alarmGeneration(id: String): Long =
+        schedule(validId(id))?.optLong("generation", -1L) ?: -1L
     @Synchronized fun forgetSchedule(id: String) {
         if (!ledger.edit().remove(validId(id)).commit()) fail("ALARM_LEDGER_UNAVAILABLE")
     }
@@ -428,9 +434,11 @@ internal class TodoStore private constructor(context: Context) {
         commit(s, s.copy(tasks = s.tasks.map { if (it.id == id) task else it }))
         return mapOf("item" to wire(task))
     }
-    @Synchronized fun consumeAlarm(id: String, revision: Long, trigger: Long): Map<String, Any?>? {
+    @Synchronized fun consumeAlarm(id: String, revision: Long, trigger: Long,
+        generation: Long): Map<String, Any?>? {
         val item = scheduleSnapshot(id) ?: return null
-        if (item["revision"] != revision || item["completedAt"] != null ||
+        if (generation <= 0L || alarmGeneration(id) != generation ||
+            item["revision"] != revision || item["completedAt"] != null ||
             item["remind"] != true || item["scheduledFor"] != trigger ||
             item["scheduleState"] !in setOf("scheduled_exact", "scheduled_inexact")) return null
         scheduleMark(id, revision, trigger, "fired")
