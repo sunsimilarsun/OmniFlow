@@ -111,7 +111,8 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
                 pendingRouterId = id.takeIf { it.matches(Regex("router-ai-[0-9a-f-]{36}")) }
                 // Permission belongs to one in-process navigation, never its restoration.
                 pendingFreshSend = fresh && pendingRouterId != null &&
-                    launch.optBoolean("aiAutoSendAllowed", false)
+                    launch.optBoolean("aiAutoSendAllowed", false) &&
+                    AiZipFreshNavigationGrant.take(pendingRouterId!!, text)
             }
         } catch (_: Exception) { /* Navigation never becomes a send permit. */ }
     }
@@ -231,7 +232,11 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
             body.addView(label(current.getString("title"), 18f))
             for (message in current.getJSONArray("messages").objects()) {
                 val user = message.getString("role") == "user"
-                val state = message.optString("state", "")
+                val persistedState = message.optString("state", "")
+                // After process recovery an unfinished stream is merely
+                // an unknown local receipt, never a resumable remote stream.
+                val state = if (persistedState == "streaming" && !sending)
+                    "interrupted / deliveryUnknown" else persistedState
                 val content = message.getString("content")
                 val prefix = if (user) "你" else "AI"
                 body.addView(label(prefix + (if (state == "complete") "" else " · " + state) +
