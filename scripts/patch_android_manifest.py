@@ -276,7 +276,7 @@ zip_probe_activity = """        <activity
 if 'android:name=".ZipProbeInstallActivity"' not in xml:
     xml = xml.replace('</application>', zip_probe_activity + '    </application>', 1)
 else:
-    declared = re.search(r'<activity\\b[^>]*android:name="\\.ZipProbeInstallActivity"[^>]*/>', xml, re.S)
+    declared = re.search(r'<activity\b[^>]*android:name="\.ZipProbeInstallActivity"[^>]*/>', xml, re.S)
     if not declared or 'android:exported="false"' not in declared.group(0):
         raise SystemExit("Unsafe ZIP probe installer declaration")
 
