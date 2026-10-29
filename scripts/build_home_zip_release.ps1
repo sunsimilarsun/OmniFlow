@@ -53,6 +53,9 @@ Push-Location $homeProject
 try { Invoke-Checked { & flutter pub get } } finally { Pop-Location }
 
 if ($RunUnitTests) {
+  Invoke-Checked {
+    & $Python -m unittest discover -s (Join-Path $root 'tools') -p 'test_home_zip_bundle.py' -v
+  }
   $featureGradle = Join-Path $homeProject 'android/feature/build.gradle.kts'
   Add-Content -LiteralPath $featureGradle -Value @'
 dependencies {
