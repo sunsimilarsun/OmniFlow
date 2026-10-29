@@ -3,7 +3,7 @@ package dev.omniflow.omniflow
 import android.content.Context
 import androidx.annotation.Keep
 
-/** Todo owns the source transaction and ACK. Home receives a bounded mirror only. */
+/** Todo owns the validated file revision and ACK. Home receives a bounded mirror only. */
 internal object TodoHomeProjectionPublisher {
     fun text(raw: String, limit: Int): String {
         val clean = raw.replace(Regex("[\\p{Cntrl}\\s]+"), " ").trim().take(limit)
@@ -21,27 +21,23 @@ internal object TodoHomeProjectionPublisher {
         now: Long = System.currentTimeMillis()): TodoHomeCapture? = synchronized(store) {
         val home = OptionalFeaturePorts.homeOrNull(context) ?: return@synchronized null
         val fence = home.captureTodoFence(context, store.homeProjectionInstanceId)
-        val db = store.readableDatabase
-        db.beginTransactionNonExclusive()
-        try {
-            val journal = store.homeJournal()
-            val projection = store.homeFocusSnapshot(now)
-            val todo = projection.first
-            val reminder = projection.second
-            val raw: Map<String, Any?> = mapOf(
-                "schemaVersion" to 2, "updatedAt" to now,
-                "todoUpdatedAt" to now, "memosUpdatedAt" to 0L,
-                "todoDay" to TodoStore.dayAt(now),
-                "todoZone" to java.util.TimeZone.getDefault().id,
-                "todo" to mapOf("status" to todo.status,
-                    "incompleteCount" to todo.incompleteCount, "overdueCount" to todo.overdueCount,
-                    "upcoming" to todo.upcoming.toList(), "itemIds" to todo.itemIds.toList()),
-                "nextReminder" to mapOf("status" to reminder.status, "itemId" to reminder.itemId,
-                    "title" to reminder.title, "dueAt" to reminder.dueAt),
-                "memos" to emptyList<Any>(),
-            )
-            db.setTransactionSuccessful()
-            TodoHomeCapture(journal.stamp, fence, raw)
+        val journal = store.homeJournal()
+        val projection = store.homeFocusSnapshot(now)
+        val todo = projection.first
+        val reminder = projection.second
+        val raw: Map<String, Any?> = mapOf(
+            "schemaVersion" to 2, "updatedAt" to now,
+            "todoUpdatedAt" to now, "memosUpdatedAt" to 0L,
+            "todoDay" to TodoStore.dayAt(now),
+            "todoZone" to java.util.TimeZone.getDefault().id,
+            "todo" to mapOf("status" to todo.status,
+                "incompleteCount" to todo.incompleteCount, "overdueCount" to todo.overdueCount,
+                "upcoming" to todo.upcoming.toList(), "itemIds" to todo.itemIds.toList()),
+            "nextReminder" to mapOf("status" to reminder.status, "itemId" to reminder.itemId,
+                "title" to reminder.title, "dueAt" to reminder.dueAt),
+            "memos" to emptyList<Any>(),
+        )
+        TodoHomeCapture(journal.stamp, fence, raw)
         } finally { db.endTransaction() }
     }
 
@@ -69,7 +65,7 @@ internal data class TodoHomeReminder(val status: String, val itemId: String?,
 internal class TodoHomeSourcePortAdapter : TodoHomeSourcePort {
     override fun reconcileExisting(context: Context, now: Long): Boolean {
         val app = context.applicationContext
-        if (!app.getDatabasePath("omniflow_tasks.db").isFile) return false
+        if (!TodoStore.get(app).hasPrimaryFile()) return false
         return TodoHomeProjectionPublisher.publishTodos(app, now = now)
     }
 
@@ -79,7 +75,7 @@ internal class TodoHomeSourcePortAdapter : TodoHomeSourcePort {
     override fun validateOpen(context: Context, itemId: String,
         reminderAt: Long?, now: Long): Boolean {
         val app = context.applicationContext
-        if (!app.getDatabasePath("omniflow_tasks.db").isFile) return false
+        if (!TodoStore.get(app).hasPrimaryFile()) return false
         val id = TodoStore.validId(itemId)
         val store = TodoStore.get(app)
         if (reminderAt == null) {
