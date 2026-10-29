@@ -138,8 +138,9 @@ object RssDomain {
                     it.getAttribute("rel") == "alternate" } ?: links.firstOrNull())
                     ?.getAttribute("href").orEmpty()
             } else text(entry, "link")
-            val uri = try { publicHttps(base.resolve(rawLink).toASCIIString()) }
-                catch (_: RssDomainFailure) { null }
+            val uri = if (rawLink.isBlank()) null else try {
+                publicHttps(base.resolve(rawLink).toASCIIString())
+            } catch (_: RssDomainFailure) { null }
             val body = cleanHtml(
                 text(entry, "encoded").ifBlank {
                     text(entry, if (atom) "content" else "description")
