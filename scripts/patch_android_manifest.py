@@ -263,7 +263,7 @@ installer_activity = """        <activity
 if 'android:name=".ModuleInstallActivity"' not in xml:
     xml = xml.replace('</application>', installer_activity + '    </application>', 1)
 else:
-    declared = re.search(r'<activity\\b[^>]*android:name="\\.ModuleInstallActivity"[^>]*/>', xml, re.S)
+    declared = re.search(r'<activity\b[^>]*android:name="\.ModuleInstallActivity"[^>]*/>', xml, re.S)
     if not declared or 'android:exported="false"' not in declared.group(0):
         raise SystemExit("Unsafe module installer declaration")
 if 'android.permission.REQUEST_INSTALL_PACKAGES' not in xml:
