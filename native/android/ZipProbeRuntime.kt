@@ -243,14 +243,20 @@ object ZipProbeRuntime {
             "minCoreVersionCode", "interfaceVersion", "entryClass")
         val keys = raw.keys().asSequence().toSet()
         if (keys != expected) throw Rejected("UNKNOWN_MANIFEST_FIELD")
-        fun int(name: String): Int {
+        fun number(name: String): Long {
             val value = raw.get(name)
-            return (value as? Number)?.toInt()
-                ?.takeIf { it.toLong() == (value as Number).toLong() }
+            if (value !is Number) throw Rejected("INVALID_MANIFEST_FIELD")
+            // Reject 1.5, 1.0, scientific notation and overflow rather than
+            // silently truncating JSON numbers to a compatible Core version.
+            return value.toString().toLongOrNull()
                 ?: throw Rejected("INVALID_MANIFEST_FIELD")
         }
-        fun long(name: String): Long =
-            (raw.get(name) as? Number)?.toLong() ?: throw Rejected("INVALID_MANIFEST_FIELD")
+        fun int(name: String): Int {
+            val value = number(name)
+            return value.toInt().takeIf { it.toLong() == value }
+                ?: throw Rejected("INVALID_MANIFEST_FIELD")
+        }
+        fun long(name: String): Long = number(name)
         val contract = ZipProbeManifest(int("schemaVersion"), raw.getString("id"),
             long("versionCode"), long("minCoreVersionCode"),
             int("interfaceVersion"), raw.getString("entryClass"))
