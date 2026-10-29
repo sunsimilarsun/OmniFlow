@@ -80,6 +80,18 @@ class AiZipHistoryTest {
         assertEquals(2, messages.getJSONObject(0).getJSONArray("attempts").length())
     }
 
+    @Test fun explicitRegenerateAfterCompleteStillEndsPromptAtOriginalUser() {
+        val file = MemoryFile()
+        val history = AiZipHistory(file)
+        val first = history.reservation("question")
+        history.finish(first, "first answer", "complete", "complete")
+        val regenerated = history.retry(first.conversationId)
+        val prompt = history.prompt(regenerated)
+        assertEquals("user", prompt.getJSONObject(prompt.length() - 1).getString("role"))
+        assertEquals("question", prompt.getJSONObject(prompt.length() - 1).getString("content"))
+        assertFalse(prompt.toString().contains("first answer"))
+    }
+
     @Test fun restartOnlyReadsUnknownReceiptWithoutAutomaticRetry() {
         val file = MemoryFile()
         val first = AiZipHistory(file).reservation("network may have sent")
