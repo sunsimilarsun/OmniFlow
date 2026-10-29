@@ -33,8 +33,39 @@ object ModuleBuildProfile {
     internal fun mergeInstalledIds(
         profile: String, declared: Set<String>, platformSplits: Set<String>
     ): Set<String> =
-        if (profile == "core") declared + (platformSplits intersect setOf("media"))
+        if (profile == "core" && declared.isEmpty())
+            platformSplits.intersect(ModuleCatalog.modules.mapTo(hashSetOf()) { it.id })
         else declared
+        else declared
+
+    /**
+     * Only the signed base APK asset can authorize installing optional splits.
+     * A monolithic/legacy or corrupt profile never passes this gate.
+     */
+    fun isCoreOnlyHost(context: Context): Boolean = try {
+        val data = JSONObject(context.assets.open(ASSET_NAME).bufferedReader().use { it.readText() })
+        data.optInt("schemaVersion") == 1 && data.optString("profile") == "core" &&
+            data.optJSONArray("installedModules")?.length() == 0
+    } catch (_: Exception) { false }
+
+    fun builtInIds(context: Context): Set<String> {
+        if (isCoreOnlyHost(context)) return emptySet()
+        return try {
+            val value = JSONObject(context.assets.open(ASSET_NAME).bufferedReader().use { it.readText() })
+            if (value.optInt("schemaVersion") != 1) return emptySet()
+            val all = ModuleCatalog.modules.mapTo(hashSetOf()) { it.id }
+            val array = value.optJSONArray("installedModules") ?: return emptySet()
+            val result = linkedSetOf<String>()
+            for (index in 0 until array.length()) {
+                val id = array.optString(index)
+                if (id !in all || !result.add(id)) return emptySet()
+            }
+            result
+        } catch (_: FileNotFoundException) {
+            // Existing full releases predate this manifest; never dynamic-install into them.
+            ModuleCatalog.modules.mapTo(linkedSetOf()) { it.id }
+        } catch (_: Exception) { emptySet() }
+    }
 
     private fun installedPlatformSplits(context: Context): Set<String> =
         try {
