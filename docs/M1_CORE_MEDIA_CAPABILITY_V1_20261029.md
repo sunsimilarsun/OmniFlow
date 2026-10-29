@@ -83,7 +83,7 @@ URL 最长 8192 字符；只允许 http(s)，必须有 host，不得含 userinfo
 2. **Media owner** 必须持久保存（幂等键、指纹、任务 ID/状态、回执）并在可执行副作用前建立原子去重记录。同键同指纹复用已有结果；同键不同指纹返回 IDEMPOTENCY_CONFLICT。
 3. 不同幂等键指向同一完整签名 URL 时，仍需由 Media 的 DownloadIndex/缓存证据及 pending guard 做资源级去重。不能重新下载已完成的文件。
 4. 即使 URL 路径相同，签名 query 变化也不能直接视为同一缓存。media.savedCandidates 只能给人工确认使用，不能自己改变来源身份。
-5. Core 的 AtomicBoolean 门闩只保证单次回调最多交付一次，不承担持久幂等数据；Media 接收后异常返回 STATUS_UNKNOWN/unknown，不自动重复 start。
+5. Core 的 AtomicBoolean 门闩只保证单次回调最多交付一次，并以 30 秒回执超时返回 STATUS_UNKNOWN/unknown（后到回执丢弃），不承担持久幂等数据；Media 接收后异常不自动重复 start。
 
 ## 5. 跨 Gradle 模块 ABI 修复
 
