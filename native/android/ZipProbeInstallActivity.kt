@@ -38,7 +38,9 @@ class ZipProbeInstallActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         moduleId = intent.getStringExtra("moduleId") ?: "z1_probe"
-        if (moduleId !in setOf("z1_probe", "browser")) { finish(); return }
+        if (moduleId !in (ModuleHostContractV1.genericIds + "z1_probe" + "browser")) {
+            finish(); return
+        }
         waitingForPicker = savedInstanceState?.getBoolean(WAITING_FOR_PICKER) ?: false
         window.decorView.setBackgroundColor(Color.WHITE)
         val column = LinearLayout(this).apply {
@@ -113,7 +115,8 @@ class ZipProbeInstallActivity : Activity() {
         val busy = value["busy"] == true
         status.text = "ZIP 模块安装 · $moduleId\n" +
             "当前 Core versionCode：${currentCoreVersionCode()}\n" +
-            "浏览器包安装后可从模块中心打开。Z1 包仅供诊断。\n\n" +
+            (if (moduleId == "z1_probe") "Z1 仅供诊断。" else
+                "模块经签名、版本和宿主 ABI 校验后才能执行。") + "\n\n" +
             (if (!eligible) "NOT_CORE_ONLY：此安装包不支持 ZIP 模块。\n" else "") +
             "${value["moduleId"]} · ${value["code"]}：${value["message"]}\n" + ZipProbeRuntime.status(this, moduleId)
         progress.visibility = if (busy) View.VISIBLE else View.GONE
