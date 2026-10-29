@@ -3,7 +3,7 @@ package dev.omniflow.omniflow
 import java.util.Locale
 
 /**
- * Allowlisted signed ZIP contracts for the diagnostic probe and browser.
+ * Allowlisted signed ZIP contracts for the probe, Browser, and Core hosted UI modules.
  * This policy has no Android dependency so malicious archive inputs can be
  * checked without executing any module code.
  */
@@ -24,24 +24,35 @@ interface ZipProbeEntrypoint {
 object ZipProbePolicy {
     const val PROBE_ID = "z1_probe"
     const val ENTRY_CLASS = "dev.omniflow.z1.ProbeEntry"
-    fun entryClass(id: String): String = when (id) {
-        "browser" -> "dev.omniflow.omniflow.BrowserZipEntry"
+    fun entryClass(id: String): String = when {
+        id == "browser" -> "dev.omniflow.omniflow.BrowserZipEntry"
+        id in ModuleHostContractV1.genericIds -> ModuleHostContractV1.ENTRY_CLASS
         else -> ENTRY_CLASS
     }
-    fun expectedReply(id: String): String = if (id == "browser") "OMNIFLOW_BROWSER_OK" else EXPECTED_REPLY
+    fun expectedReply(id: String): String = when {
+        id == "browser" -> "OMNIFLOW_BROWSER_OK"
+        id in ModuleHostContractV1.genericIds -> "OMNIFLOW_HOSTED_V1:$id"
+        else -> EXPECTED_REPLY
+    }
     fun isPrivateDependency(id: String, className: String): Boolean =
         id == "browser" && (className.startsWith("okhttp3.") || className.startsWith("okio."))
     const val EXPECTED_REPLY = "OMNIFLOW_Z1_OK"
-    const val MAX_ARCHIVE_BYTES = 16L * 1024 * 1024
-    const val MAX_UNCOMPRESSED_BYTES = 32L * 1024 * 1024
+    const val MAX_ARCHIVE_BYTES = 32L * 1024 * 1024
+    const val MAX_UNCOMPRESSED_BYTES = 64L * 1024 * 1024
+    const val MAX_RESOURCE_ENTRY_BYTES = 4L * 1024 * 1024
     const val MAX_MANIFEST_BYTES = 4096
-    const val MAX_ENTRIES = 16
+    const val MAX_ENTRIES = 128
 
     fun validateManifest(value: ZipProbeManifest, coreVersionCode: Long): String? = when {
         value.schemaVersion != 1 -> "UNSUPPORTED_SCHEMA"
-        value.id !in setOf(PROBE_ID, "browser") -> "UNSUPPORTED_MODULE"
+        value.id !in (ModuleHostContractV1.genericIds + setOf(PROBE_ID, "browser")) ->
+            "UNSUPPORTED_MODULE"
         value.versionCode <= 0L -> "INVALID_MODULE_VERSION"
-        value.minCoreVersionCode <= 0L || coreVersionCode < value.minCoreVersionCode || (value.id == "browser" && coreVersionCode < 10) ->
+        value.minCoreVersionCode <= 0L || coreVersionCode < value.minCoreVersionCode ||
+            (value.id == "browser" && coreVersionCode < 10) ||
+            (value.id in ModuleHostContractV1.genericIds &&
+                (coreVersionCode < ModuleHostContractV1.MIN_CORE_VERSION_CODE ||
+                 value.minCoreVersionCode < ModuleHostContractV1.MIN_CORE_VERSION_CODE)) ->
             "INCOMPATIBLE_CORE"
         value.interfaceVersion != 1 -> "INCOMPATIBLE_INTERFACE"
         value.entryClass != entryClass(value.id) -> "UNTRUSTED_ENTRY"
@@ -59,6 +70,13 @@ object ZipProbePolicy {
         if (name == "module.json" || name == "classes.dex" ||
             name == "META-INF/MANIFEST.MF") return true
         if (name == "okhttp3/internal/publicsuffix/publicsuffixes.gz") return true
+        if (name.startsWith("assets/") && name.length <= 180) {
+            val segments = name.removePrefix("assets/").split('/')
+            return segments.size in 1..4 && segments.all {
+                it.length in 1..64 && it != "." && it != ".." &&
+                    it.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_.-]*"))
+            }
+        }
         return Regex("META-INF/[A-Z0-9_-]{1,8}\\.(SF|RSA|EC)").matches(name)
     }
 
