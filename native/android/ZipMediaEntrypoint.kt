@@ -11,7 +11,7 @@ import android.app.Service
  * The signed runtime, fixed manifest hosts, dependency resources, and service
  * lifecycle must all be verified before the module can be registered as usable.
  */
-interface ZipMediaEntrypoint : ZipProbeEntrypoint {
+interface ZipMediaEntrypoint : ZipSignedModuleEntrypointV1 {
     /** Existing M1 capability adapter; it owns its durable mutation receipts. */
     fun createCapabilityPort(): MediaCapabilityPort
 
