@@ -53,7 +53,7 @@ class TodoHomePortBoundaryTest {
         val id = create(store)
         assertTrue(file().isFile)
         val old = store.homeJournal()
-        assertTrue(old.pending)
+        assertTrue(old.stamp.generation > 0L)
         assertEquals(id, store.homeFocusSnapshot(System.currentTimeMillis()).first.itemIds.first())
         store.edit(mapOf("id" to id, "expectedRevision" to 1L, "title" to "新版本"))
         val new = store.homeJournal()
