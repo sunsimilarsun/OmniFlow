@@ -208,7 +208,7 @@ internal object RssNetwork {
             cursor = when (cursor) {
                 is JSONObject -> if (cursor.has(part)) cursor.opt(part) else null
                 is JSONArray -> {
-                    val array = cursor
+                    val array = cursor as JSONArray
                     part.toIntOrNull()?.let { index ->
                         if (index in 0 until array.length()) array.opt(index) else null }
                 }
