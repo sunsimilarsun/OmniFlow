@@ -53,8 +53,11 @@ internal class AiZipSealedFile(context: Context, name: String) : AiZipPersistenc
     override fun read(): ByteArray? {
         if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return null
         return try {
+            if (file.baseFile.length() > 8L * 1024 * 1024 + 64)
+                throw AiZipFailure("STORE_CAPACITY")
             val bytes = file.openRead().use { it.readBytes() }
-            if (bytes.size < 30 || bytes[0] != 1.toByte()) throw AiZipFailure("STORE_CORRUPT")
+            if (bytes.size < 30 || bytes.size > 8 * 1024 * 1024 + 64 ||
+                bytes[0] != 1.toByte()) throw AiZipFailure("STORE_CORRUPT")
             val iv = bytes.copyOfRange(1, 13)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
@@ -152,15 +155,63 @@ internal class AiZipHistory(private val file: AiZipPersistence) {
                 root.getJSONArray("retiredRequestIds").length() > 65536 ||
                 !root.has("requestLedgerSealed")) throw AiZipFailure("HISTORY_CORRUPT")
             AiZipEndpoint.fromSettings(root.getJSONObject("settings"))
-            val identities = mutableSetOf<String>()
+            if (root.get("requestLedgerSealed") !is Boolean) throw AiZipFailure("HISTORY_CORRUPT")
+            val retired = root.getJSONArray("retiredRequestIds").strings()
+            if (retired.any { !idPattern.matches(it) } ||
+                retired.toSet().size != retired.size) throw AiZipFailure("HISTORY_CORRUPT")
+            val conversations = mutableSetOf<String>()
+            val requests = mutableSetOf<String>()
+            val attempts = mutableSetOf<String>()
+            val messageIds = mutableSetOf<String>()
             for (c in root.getJSONArray("conversations").objects()) {
-                if (!identities.add(c.getString("id")) ||
-                    c.getJSONArray("messages").length() > 600) throw AiZipFailure("HISTORY_CORRUPT")
-                for (m in c.getJSONArray("messages").objects()) {
-                    if (m.has("requestId") && !identities.add(m.getString("requestId")))
+                val conversationId = c.getString("id")
+                val title = c.getString("title")
+                val messages = c.getJSONArray("messages")
+                if (!idPattern.matches(conversationId) ||
+                    !conversations.add(conversationId) || title.length > 120 ||
+                    messages.length() > 600) throw AiZipFailure("HISTORY_CORRUPT")
+                for (m in messages.objects()) {
+                    val messageId = m.getString("id")
+                    val role = m.getString("role")
+                    val state = m.getString("state")
+                    val content = m.getString("content")
+                    val contexts = m.getJSONArray("contexts")
+                    val rawAttempts = m.optJSONArray("attempts") ?: JSONArray()
+                    if (!idPattern.matches(messageId) || !messageIds.add(messageId) ||
+                        role !in setOf("user", "assistant") ||
+                        state !in setOf("complete", "streaming", "interrupted", "failed") ||
+                        content.length > 120000 || contexts.length() > 8 ||
+                        rawAttempts.length() > 128) throw AiZipFailure("HISTORY_CORRUPT")
+                    for (item in contexts.objects()) {
+                        if (item.getString("kind").length > 40 ||
+                            item.getString("referenceId").length > 512 ||
+                            item.getString("title").length > 200 ||
+                            item.getString("excerpt").length > 12000)
+                            throw AiZipFailure("HISTORY_CORRUPT")
+                    }
+                    val requestId = m.optString("requestId")
+                    if (role == "assistant" && (requestId.isNotEmpty() || rawAttempts.length() > 0))
                         throw AiZipFailure("HISTORY_CORRUPT")
+                    if (requestId.isNotEmpty() &&
+                        (!idPattern.matches(requestId) || !requests.add(requestId)))
+                        throw AiZipFailure("HISTORY_CORRUPT")
+                    if (rawAttempts.length() > 0 && requestId.isEmpty())
+                        throw AiZipFailure("HISTORY_CORRUPT")
+                    for (a in rawAttempts.objects()) {
+                        val attemptId = a.getString("id")
+                        val responseId = a.getString("responseMessageId")
+                        if (!idPattern.matches(attemptId) || !attempts.add(attemptId) ||
+                            !idPattern.matches(responseId) ||
+                            a.getString("state") !in setOf(
+                                "deliveryUnknown", "complete", "failed", "cancelled"
+                            )) throw AiZipFailure("HISTORY_CORRUPT")
+                    }
                 }
             }
+            if (requests.any { it in retired }) throw AiZipFailure("HISTORY_CORRUPT")
+            val active = root.optString("activeConversationId")
+            if (active.isNotEmpty() && active !in conversations)
+                throw AiZipFailure("HISTORY_CORRUPT")
             return root
         } catch (failure: AiZipFailure) { throw failure }
         catch (_: Exception) { throw AiZipFailure("HISTORY_CORRUPT") }
