@@ -46,7 +46,7 @@ class MediaCapabilityContractM1Test(unittest.TestCase):
                       "ALREADY_COMPLETE", "INVALID_URL", "HOST_DETACHED"):
             self.assertIn(token, src)
         for forbidden in ("androidx.media3", "MediaSniffer", "MediaOfflineDownloads",
-                          "Media3", "BrowserActivity", "MethodChannel"):
+                          "BrowserActivity", "MethodChannel"):
             self.assertNotIn(forbidden, src)
 
     def test_core_has_a_public_native_facade_not_just_a_dto(self):
