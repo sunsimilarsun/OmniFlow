@@ -73,11 +73,11 @@ def write_zip_abi_rules(root: Path, destination: Path) -> list[dict]:
     _, owners = load(root)
     inventory = zip_abi_plan(root, owners)
     lines = ["# Generated from Core symbols referenced by optional module sources.",
-             "# Keep binary API; private implementation remains eligible for R8."]
+             "# Preserve external inheritance; private implementation remains eligible for R8."]
     for item in inventory:
         lines.append("# " + item["source"])
         for suffix in ("", "$*"):
-            lines.append("-keep,allowoptimization,includedescriptorclasses class " +
+            lines.append("-keep,includedescriptorclasses class " +
                          item["class"] + suffix + " { public *; protected *; }")
     destination.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return inventory

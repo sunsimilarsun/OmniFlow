@@ -123,6 +123,7 @@ cp "$root/native/android/test/ModuleCatalogChecks.kt" "$test_dir/ModuleCatalogCh
 cp "$root/native/android/test/ModuleCatalogTest.kt" "$test_dir/ModuleCatalogTest.kt"
 cp "$root/native/android/test/ModuleHostTestFixtures.kt" "$test_dir/ModuleHostTestFixtures.kt"
 cp "$root/native/android/test/ModuleHostLifecycleTest.kt" "$test_dir/ModuleHostLifecycleTest.kt"
+cp "$root/native/android/test/BrowserHostFailureTest.kt" "$test_dir/BrowserHostFailureTest.kt"
 cp "$root/native/android/test/CoreModuleProviderTest.kt" "$test_dir/CoreModuleProviderTest.kt"
 cp "$root/native/android/test/MediaCapabilityRouterTest.kt" "$test_dir/MediaCapabilityRouterTest.kt"
 cp "$root/native/android/test/ZipSignedProviderVerificationTest.kt" "$test_dir/ZipSignedProviderVerificationTest.kt"

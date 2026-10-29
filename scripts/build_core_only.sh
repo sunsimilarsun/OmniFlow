@@ -45,6 +45,7 @@ if [[ "$mode" == release ]]; then
   "$python" "$root/tools/verify_core_release.py" --root "$root" --project "$output" --apk "$apk" --aapt "$aapt" --apksigner "$apksigner" --output "$output/core-release-info.json"
   if [[ -n "${BROWSER_ZIP:-}" ]]; then
     "$python" "$root/tools/verify_zip_release_pair.py" --apk "$apk" --module-zip "$BROWSER_ZIP" --aapt "$aapt" --apksigner "$apksigner" --output "$output/browser-pair-info.json" --signing-purpose "$purpose"
+    "$python" "$root/tools/verify_zip_binary_compatibility.py" --core "$apk" --module "$BROWSER_ZIP" --output "$output/browser-binary-info.json"
   fi
 fi
 echo "ARM64 Core $mode built; signing purpose: $purpose."

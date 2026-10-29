@@ -1,4 +1,4 @@
-> **当前优先级：先验收 Core 12。** 见 [Core 基线](CORE_BASELINE_20261029.md)。先核对优化产物与设备表现，再实现 Media 及其他业务 ZIP；不把接口预留或历史验证 APK 计作 ZIP 交付。
+> **当前优先级：修复并验收 Core 13 的浏览器加载。** 见 [兼容修复](CORE_BROWSER_COMPATIBILITY_20261029.md) 与 [Core 基线](CORE_BASELINE_20261029.md)。先核对优化产物与设备表现，再实现 Media 及其他业务 ZIP；不把接口预留或历史验证 APK 计作 ZIP 交付。
 
 # 当前实施路线
 

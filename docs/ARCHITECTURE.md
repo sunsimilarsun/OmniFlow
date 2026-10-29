@@ -1,4 +1,4 @@
-> **Core 12 收口**：当前基座职责、typed provider、系统组件门禁、R8 与包体验证，以 [Core 基线](CORE_BASELINE_20261029.md) 为准。下文 Browser/Core 10 图保留其阶段事实。
+> **Core 13 兼容修复**：[修复记录](CORE_BROWSER_COMPATIBILITY_20261029.md) 说明外部 ABI 禁止优化的原因；基座职责仍见 [Core 基线](CORE_BASELINE_20261029.md)。下文 Browser/Core 10 图保留其阶段事实。
 
 # 当前架构：Core + 签名 ZIP
 

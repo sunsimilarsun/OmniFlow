@@ -3,6 +3,7 @@ package dev.omniflow.omniflow
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import android.view.MotionEvent
 import android.widget.TextView
 import java.util.concurrent.Executors
@@ -42,7 +43,13 @@ open class BrowserHostActivity : Activity() {
                     }
                     try { attach(entry.create(this), savedInstanceState) }
                     catch (_: Exception) { fail("浏览器界面无法启动，请回到模块中心重新验证或回退 ZIP") }
-                    catch (_: LinkageError) { fail("浏览器接口不兼容，请更新 Core 或回退 ZIP") }
+                    catch (error: LinkageError) {
+                        val message = browserLinkageFailureMessage(error)
+                        // LinkageError messages can contain paths or module-provided text.
+                        // Keep diagnostics useful without recording URLs or launch payloads.
+                        Log.e("OmniFlowBrowserHost", "ZIP_BROWSER_LINKAGE_FAILURE: $message")
+                        fail(message)
+                    }
                 }, { fail("浏览器 ZIP 验证或加载失败，请到模块中心重新安装或回退") })
             }
         }
@@ -84,4 +91,22 @@ open class BrowserHostActivity : Activity() {
     override fun onBackPressed() { screen?.onBackPressed() ?: super.onBackPressed() }
     override fun dispatchTouchEvent(event: MotionEvent): Boolean = screen?.dispatchTouchEvent(event) ?: super.dispatchTouchEvent(event)
     fun dispatchHostTouch(event: MotionEvent): Boolean = super.dispatchTouchEvent(event)
+}
+
+/** A bounded diagnostic: never expose an exception message or its cause. */
+internal fun browserLinkageFailureMessage(error: LinkageError): String {
+    val type = when (error) {
+        is VerifyError -> "VerifyError"
+        is IllegalAccessError -> "IllegalAccessError"
+        is NoSuchMethodError -> "NoSuchMethodError"
+        is NoSuchFieldError -> "NoSuchFieldError"
+        is AbstractMethodError -> "AbstractMethodError"
+        is NoClassDefFoundError -> "NoClassDefFoundError"
+        is UnsupportedClassVersionError -> "UnsupportedClassVersionError"
+        is ClassFormatError -> "ClassFormatError"
+        is ExceptionInInitializerError -> "ExceptionInInitializerError"
+        is IncompatibleClassChangeError -> "IncompatibleClassChangeError"
+        else -> "LinkageError"
+    }
+    return "浏览器接口不兼容（$type），请更新 Core 或回退 ZIP"
 }

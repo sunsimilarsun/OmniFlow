@@ -161,7 +161,7 @@ foreach ($batchBTest in @('BrowserOpenDataB1ContractTest.kt', 'BrowserOpenDataTe
 }
 
 Copy-Item (Join-Path $project 'native/android/test/BrowserAbpRulesTest.kt') (Join-Path $testDir 'BrowserAbpRulesTest.kt') -Force
-foreach ($moduleTest in @('ModuleCatalogChecks.kt', 'ModuleCatalogTest.kt', 'ModuleHostTestFixtures.kt', 'ModuleHostLifecycleTest.kt', 'CoreModuleProviderTest.kt', 'MediaCapabilityRouterTest.kt', 'ZipSignedProviderVerificationTest.kt', 'ZipModuleRemovalTest.kt', 'ZipModuleUninstallUiTest.kt')) {
+foreach ($moduleTest in @('ModuleCatalogChecks.kt', 'ModuleCatalogTest.kt', 'ModuleHostTestFixtures.kt', 'ModuleHostLifecycleTest.kt', 'BrowserHostFailureTest.kt', 'CoreModuleProviderTest.kt', 'MediaCapabilityRouterTest.kt', 'ZipSignedProviderVerificationTest.kt', 'ZipModuleRemovalTest.kt', 'ZipModuleUninstallUiTest.kt')) {
   Copy-Item (Join-Path $project ('native/android/test/' + $moduleTest)) (Join-Path $testDir $moduleTest) -Force
 }
 Copy-Item (Join-Path $project 'native/android/test/ModulePreferencesTest.kt') (Join-Path $testDir 'ModulePreferencesTest.kt') -Force

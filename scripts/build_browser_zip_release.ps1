@@ -118,6 +118,9 @@ Invoke-Checked {
 Invoke-Checked {
   & $Python (Join-Path $root 'tools/verify_zip_release_pair.py') --apk $apk --module-zip $zip --aapt $aapt --apksigner $apksigner --output (Join-Path $Output 'release-info.json') --signing-purpose production
 }
+Invoke-Checked {
+  & $Python (Join-Path $root 'tools/verify_zip_binary_compatibility.py') --core $apk --module $zip --output (Join-Path $Output 'browser-binary-info.json')
+}
 foreach ($file in @($apk, $zip)) {
   ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLower() + '  ' + [IO.Path]::GetFileName($file)) |
     Set-Content -LiteralPath ($file + '.sha256') -Encoding UTF8

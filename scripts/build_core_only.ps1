@@ -57,6 +57,7 @@ if ($BuildMode -eq 'Release') {
   Invoke-Checked { & $Python (Join-Path $root 'tools/verify_core_release.py') --root $root --project $Output --apk $apk --aapt $aapt --apksigner $apksigner --output (Join-Path $Output 'core-release-info.json') }
   if ($BrowserZip) {
     Invoke-Checked { & $Python (Join-Path $root 'tools/verify_zip_release_pair.py') --apk $apk --module-zip $BrowserZip --aapt $aapt --apksigner $apksigner --output (Join-Path $Output 'browser-pair-info.json') --signing-purpose $SigningPurpose }
+    Invoke-Checked { & $Python (Join-Path $root 'tools/verify_zip_binary_compatibility.py') --core $apk --module $BrowserZip --output (Join-Path $Output 'browser-binary-info.json') }
   }
 }
 Write-Host "ARM64 Core $BuildMode built; signing purpose: $SigningPurpose."

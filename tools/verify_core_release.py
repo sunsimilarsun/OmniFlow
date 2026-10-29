@@ -18,6 +18,7 @@ import zipfile
 from module_boundary_guard import load
 from stage_core_profile import zip_abi_plan, ZIP_HOST_KEEP_RULES
 from verify_module_artifact import ArtifactRejected, dex_class_definitions, native_symbols, matches
+from verify_zip_binary_compatibility import verify_core_host_extensibility
 from verify_zip_release_pair import (ReleasePairRejected, checked_command,
                                      inspect_core_apk, parse_badging, parse_apk_signer)
 
@@ -133,6 +134,7 @@ def verify(root: Path, project: Path, apk: Path, *, aapt: Path, apksigner: Path)
         raise CoreReleaseRejected("Release R8 mapping missing; shrinker execution unconfirmed")
     mapping = mapping_path.read_text(encoding="utf-8")
     archive = inspect_archive(apk, mapping=mapping, forbidden=forbidden, expected_abi=expected_abi)
+    extension_abi = verify_core_host_extensibility(apk)
     version = parse_badging(checked_command(str(aapt), "dump", "badging", str(apk)))
     verify_version(version, status, (root / "pubspec.yaml").read_text(encoding="utf-8"))
     certificate = parse_apk_signer(checked_command(str(apksigner), "verify", "--print-certs", str(apk)))
@@ -144,7 +146,7 @@ def verify(root: Path, project: Path, apk: Path, *, aapt: Path, apksigner: Path)
             "versionCode": version, "certificateSha256": certificate,
             "buildMode": "release", "signingPurpose": purpose,
             "productionRelease": purpose == "production", "r8Mapping": str(mapping_path),
-            "stagedSourcesMatch": True, "deviceTested": False, **archive}
+            "stagedSourcesMatch": True, "deviceTested": False, **archive, **extension_abi}
 
 
 def main() -> int:
