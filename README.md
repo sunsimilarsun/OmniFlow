@@ -1,3 +1,5 @@
+> **Z1 应用内 ZIP 动态代码实验（2026-10-29，独立分支）**：Core 新增非导出 ZIP 实验安装页、同 Core APK 签名证书的 JAR 验证、SAF 私有只读文件暂存、固定探针 DEX 动态加载及版本回退。只允许 `z1_probe` 测试包，不是 Media/Browser/Flutter 模块的真实 ZIP 安装交付；旧 Split APK 方案保留。Android/Flutter 编译与真机加载尚未验收，不触发 GitHub Actions。见 [Z1 实验与验收说明](docs/ZIP_MODULE_Z1_20261029.md)。
+
 > **本地动态 Split 交付（2026-10-29）**：已实际编译并验证 Core、Media、Browser、Home 四份同版本同签名 APK，Core 无可选业务实现。无需额外配置 Split；五个 Dart 模块仍缺 deferred 编译/加载路径。设备安装验收 NOT_RUN（无连接手机，模拟器未启动）。[产物、验证与阻塞](docs/LOCAL_DYNAMIC_SPLIT_BUILD_20261029.md)。未触发 Actions，未改 main。
 
 > **Core 通用模块安装器 M3（2026-10-29，独立候选）**：Core 新增本地 Split APK 选择/预检、显式确认、PackageInstaller MODE_INHERIT_EXISTING 提交与系统回执、单会话持久守卫；模块中心接入本地安装并区分 dynamic_split。纯 Kotlin AXML/模块身份测试 8 项与 Android API 轻量桩编译通过；远端源码与 Manifest/入口静态核对 15/15。**尚未运行真实 Flutter/Gradle、签名 APK、Android 真机 PackageInstaller，不可宣称动态安装已通过设备验收。** 见 [M3 交接](docs/GENERAL_MODULE_INSTALLER_M3_20261029.md)。未触发 GitHub Actions、未合入 main。
