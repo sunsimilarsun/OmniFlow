@@ -136,18 +136,33 @@ internal class RssStateStore(context: Context) {
         value
     }
 
-    fun upsert(item: RssSubscription): Boolean {
+    fun upsert(item: RssSubscription): Boolean = synchronized(mutex) {
         val checked = RssDomain.source(item)
+        var prior: RssSubscription? = null
         var inserted = false
         change { old ->
             val other = old.sources.firstOrNull {
                 it.endpoint == checked.endpoint && it.id != checked.id }
             if (other != null) throw RssDomainFailure("SUBSCRIPTION_DUPLICATE")
-            inserted = old.sources.none { it.id == checked.id }
+            prior = old.sources.firstOrNull { it.id == checked.id }
+            inserted = prior == null
             old.copy(sources = if (inserted) old.sources + checked
                 else old.sources.map { if (it.id == checked.id) checked else it })
         }
-        return inserted
+        // Source or filtering semantics changed. Never show a previous origin's
+        // article text or API metric under the new source after editing.
+        val changed = prior?.let {
+            it.endpoint != checked.endpoint || it.kind != checked.kind ||
+                it.metricPath != checked.metricPath || it.include != checked.include ||
+                it.exclude != checked.exclude
+        } ?: false
+        if (changed) {
+            val current = cache()
+            saveCache(current.copy(
+                articles = current.articles.filterNot { it.sourceId == checked.id },
+                status = current.status - checked.id))
+        }
+        inserted
     }
 
     fun remove(id: String) {
