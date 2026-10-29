@@ -1,0 +1,125 @@
+package dev.omniflow.omniflow
+
+import android.content.Context
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Public Core-owned gateway for native Browser/Router/other optional callers.
+ * It never references Media3, the Browser implementation or a feature Activity.
+ * The only provider is the signed, hardcoded MediaCapabilityPortAdapter.
+ *
+ * A callback may arrive on a worker; UI callers must marshal to the main
+ * thread. A provider must return promptly and do its own I/O off the UI thread.
+ * No failed/unknown mutation is retried by Core.
+ */
+object MediaCapabilityRouter {
+    fun invoke(
+        context: Context,
+        raw: Any?,
+        callback: (MediaCapabilityProtocolV1.Receipt) -> Unit
+    ) {
+        val parsed = MediaCapabilityProtocolV1.parseRequest(raw)
+        val request = parsed.request
+        if (request == null) {
+            val map = raw as? Map<*, *>
+            val id = (map?.get("requestId") as? String).orEmpty()
+                .take(MediaCapabilityProtocolV1.MAX_REQUEST_ID_LENGTH)
+            val capability = (map?.get("capabilityId") as? String).orEmpty().take(96)
+            val key = (map?.get("idempotencyKey") as? String)
+                ?.take(MediaCapabilityProtocolV1.MAX_IDEMPOTENCY_KEY_LENGTH)
+            callback(MediaCapabilityProtocolV1.Receipt(
+                id, capability, key,
+                parsed.errorCode ?: MediaCapabilityProtocolV1.Code.INVALID_ARGUMENTS,
+                MediaCapabilityProtocolV1.Outcome.REJECTED
+            ))
+            return
+        }
+        invoke(context, request, callback)
+    }
+
+    fun invoke(
+        context: Context,
+        request: MediaCapabilityProtocolV1.Request,
+        callback: (MediaCapabilityProtocolV1.Receipt) -> Unit
+    ) {
+        val errorCode = MediaCapabilityProtocolV1.validateRequest(request)
+        if (errorCode != null) {
+            callback(receipt(request, errorCode, MediaCapabilityProtocolV1.Outcome.REJECTED))
+            return
+        }
+
+        // The callback can race with an exception or a duplicate response.
+        // Exactly one receipt is delivered to the original caller.
+        val once = AtomicBoolean(false)
+        val deliver: (MediaCapabilityProtocolV1.Receipt) -> Unit = { incoming ->
+            if (once.compareAndSet(false, true)) {
+                callback(if (matches(request, incoming)) incoming else receipt(
+                    request, MediaCapabilityProtocolV1.Code.MODULE_INCOMPATIBLE,
+                    MediaCapabilityProtocolV1.Outcome.UNKNOWN
+                ))
+            }
+        }
+
+        // A missing/disabled module is a definite pre-dispatch rejection.
+        val port: MediaCapabilityPort = try {
+            OptionalFeaturePorts.media(context)
+        } catch (error: ModulePortFailure) {
+            deliver(receipt(request, error.code, MediaCapabilityProtocolV1.Outcome.REJECTED))
+            return
+        } catch (_: Exception) {
+            deliver(receipt(request, MediaCapabilityProtocolV1.Code.EXECUTION_FAILED,
+                MediaCapabilityProtocolV1.Outcome.REJECTED))
+            return
+        }
+
+        // Once Media receives a request, an exception does not prove that the
+        // side effect did not happen. Return UNKNOWN; callers query state.
+        try {
+            port.execute(context, request, deliver)
+        } catch (_: Exception) {
+            deliver(receipt(request, MediaCapabilityProtocolV1.Code.STATUS_UNKNOWN,
+                MediaCapabilityProtocolV1.Outcome.UNKNOWN))
+        } catch (_: LinkageError) {
+            deliver(receipt(request, MediaCapabilityProtocolV1.Code.STATUS_UNKNOWN,
+                MediaCapabilityProtocolV1.Outcome.UNKNOWN))
+        }
+    }
+
+    private fun matches(
+        request: MediaCapabilityProtocolV1.Request,
+        reply: MediaCapabilityProtocolV1.Receipt
+    ): Boolean {
+        if (request.requestId != reply.requestId ||
+            request.capabilityId != reply.capabilityId ||
+            request.idempotencyKey != reply.idempotencyKey) return false
+        return when (reply.outcome) {
+            MediaCapabilityProtocolV1.Outcome.ACCEPTED ->
+                reply.code == MediaCapabilityProtocolV1.Code.ACCEPTED ||
+                    reply.code == MediaCapabilityProtocolV1.Code.ALREADY_IN_PROGRESS
+            MediaCapabilityProtocolV1.Outcome.COMPLETED ->
+                reply.code == MediaCapabilityProtocolV1.Code.OK ||
+                    reply.code == MediaCapabilityProtocolV1.Code.ALREADY_COMPLETE
+            MediaCapabilityProtocolV1.Outcome.REJECTED ->
+                reply.code !in setOf(
+                    MediaCapabilityProtocolV1.Code.OK,
+                    MediaCapabilityProtocolV1.Code.ACCEPTED,
+                    MediaCapabilityProtocolV1.Code.ALREADY_COMPLETE,
+                    MediaCapabilityProtocolV1.Code.ALREADY_IN_PROGRESS,
+                    MediaCapabilityProtocolV1.Code.STATUS_UNKNOWN
+                )
+            MediaCapabilityProtocolV1.Outcome.UNKNOWN ->
+                reply.code == MediaCapabilityProtocolV1.Code.STATUS_UNKNOWN ||
+                    reply.code == MediaCapabilityProtocolV1.Code.EXECUTION_FAILED ||
+                    reply.code == MediaCapabilityProtocolV1.Code.MODULE_INCOMPATIBLE ||
+                    reply.code == MediaCapabilityProtocolV1.Code.HOST_DETACHED
+        }
+    }
+
+    private fun receipt(
+        request: MediaCapabilityProtocolV1.Request,
+        code: String,
+        outcome: MediaCapabilityProtocolV1.Outcome
+    ) = MediaCapabilityProtocolV1.Receipt(
+        request.requestId, request.capabilityId, request.idempotencyKey, code, outcome
+    )
+}
