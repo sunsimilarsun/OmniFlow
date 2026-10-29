@@ -20,6 +20,7 @@ from module_boundary_guard import BoundaryError, load, report
 from module_build_profile import ProfileRejected, load_profile, write_asset
 
 ANDROID_PACKAGE = "dev.omniflow.omniflow"
+ZIP_HOST_KEEP_RULES = "modules/proguard/omniflow_zip_host_v1.pro"
 ANDROID_DIR = "android/app/src/main"
 NATIVE_TARGET = "kotlin/dev/omniflow/omniflow"
 CORE_RESOURCES = (
@@ -71,6 +72,8 @@ def plan(root: Path) -> dict:
         file = root / resource
         if not file.is_file() or file.is_symlink():
             raise CoreStageRejected("Missing or unsafe Core resource: " + resource)
+    if not (root / ZIP_HOST_KEEP_RULES).is_file():
+        raise CoreStageRejected("Missing R8 keep rules for stable ZIP host ABI")
     profile = load_profile(root, "core")
     return {
         "profile": "core",
@@ -380,6 +383,21 @@ def stage(root: Path, destination: Path, *, flutter: str = "flutter") -> dict:
                            "kotlin.compiler.execution.strategy=in-process\n")
             gradle_properties.write_text(properties, encoding="utf-8")
         patch_manifest(temporary / ANDROID_DIR / "AndroidManifest.xml")
+        # Separate signed ZIPs depend on stable Core class/member names under
+        # R8. Keep only the public host ABI and known entry identities.
+        rules = temporary / "android/app/omniflow_zip_host_v1.pro"
+        shutil.copyfile(root / ZIP_HOST_KEEP_RULES, rules)
+        gradle_file = temporary / "android/app/build.gradle.kts"
+        gradle_text = gradle_file.read_text(encoding="utf-8")
+        gradle_file.write_text(gradle_text + """
+android {
+    buildTypes {
+        getByName("release") {
+            proguardFiles("omniflow_zip_host_v1.pro")
+        }
+    }
+}
+""", encoding="utf-8")
         write_asset(
             temporary / ANDROID_DIR / "assets/omniflow/module_profile.json",
             load_profile(root, "core"),
