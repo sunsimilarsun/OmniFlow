@@ -50,7 +50,31 @@ object ModuleHostContractV1 {
     fun entryClass(moduleId: String?): String? =
         if (moduleId in genericIds) ENTRY_CLASS else null
 
-    /** These routes need explicit Android components, not a generic UI Activity. */
+    /**
+     * System components must be predeclared in the base APK. These are exact,
+     * immutable class identities, never a name provided by a downloaded ZIP.
+     * Only API 28+ can instantiate them through AppComponentFactory.
+     */
+    private val systemComponents = mapOf(
+        "media" to setOf(
+            "dev.omniflow.omniflow.MediaPlayerActivity",
+            "dev.omniflow.omniflow.MediaDownloadsActivity",
+            "dev.omniflow.omniflow.MediaShareActivity",
+            "dev.omniflow.omniflow.MediaPlaybackService",
+            "dev.omniflow.omniflow.MediaDownloadService",
+            "dev.omniflow.omniflow.PlayerPipActionReceiver",
+            "androidx.media3.exoplayer.scheduler.PlatformScheduler\$PlatformSchedulerService"
+        ),
+        "home" to setOf("dev.omniflow.omniflow.OmniHomeActivity")
+    )
+
+    fun systemOwner(className: String?): String? =
+        systemComponents.entries.firstOrNull { className in it.value }?.key
+
+    fun systemComponentNames(moduleId: String): Set<String> =
+        systemComponents[moduleId].orEmpty()
+
+    /** Generic hosts cannot impersonate these Android service/launcher roles. */
     fun needsSpecialSystemHost(moduleId: String?): Boolean =
-        moduleId == "media" || moduleId == "home"
+        moduleId in systemComponents
 }
