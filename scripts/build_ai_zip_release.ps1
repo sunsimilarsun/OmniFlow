@@ -65,7 +65,7 @@ android { testOptions { unitTests.isIncludeAndroidResources = true } }
 '@
   $testDest = Join-Path $stage 'android/feature/src/test/kotlin/dev/omniflow/omniflow'
   New-Item -ItemType Directory -Path $testDest -Force | Out-Null
-  foreach ($testFile in @('AiZipHistoryTest.kt', 'AiZipEndpointTest.kt')) {
+  foreach ($testFile in @('AiZipHistoryTest.kt', 'AiZipEndpointTest.kt', 'AiZipTransportTest.kt')) {
     Copy-Item -LiteralPath (Join-Path $root ('native/android/test/' + $testFile)) -Destination $testDest
   }
 }
