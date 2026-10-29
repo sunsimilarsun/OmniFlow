@@ -75,6 +75,7 @@ class MediaZipHostBoundaryTests(unittest.TestCase):
         self.assertIn("exo_player_view", source)
         self.assertIn("exo_player_control_view", source)
         self.assertIn("media3_notification_small_icon", source)
+        self.assertNotIn('R\\$drawable", "exo_notification_small_icon"', source)
 
     @unittest.skipUnless(shutil.which("kotlinc") and shutil.which("kotlin"),
                          "Kotlin CLI runtime unavailable")
