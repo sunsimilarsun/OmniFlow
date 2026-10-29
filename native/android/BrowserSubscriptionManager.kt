@@ -16,7 +16,11 @@ import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * App-wide browser-only subscription owner. Disk/network/parse/compile work is
@@ -64,10 +68,19 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
         "omniflow_browser_subscriptions_b21", Context.MODE_PRIVATE
     )
     private val directory = java.io.File(app.filesDir, "browser_filter_subscriptions")
-    private val worker = Executors.newSingleThreadExecutor { action ->
-        Thread(action, "omniflow-abp-subscriptions").apply { isDaemon = true }
-    }
+    // No permanent idle thread after the last Browser screen is closed.
+    // A completed subscription operation remains durable even if the UI exits.
+    private val worker = ThreadPoolExecutor(
+        1, 1, 15L, TimeUnit.SECONDS, LinkedBlockingQueue<Runnable>(),
+        { action -> Thread(action, "omniflow-abp-subscriptions").apply { isDaemon = true } }
+    ).apply { allowCoreThreadTimeOut(true) }
     private val main = Handler(Looper.getMainLooper())
+    private val activeScreens = AtomicInteger(0)
+
+    fun screenOpened() { activeScreens.incrementAndGet() }
+    fun screenClosed() {
+        activeScreens.updateAndGet { (it - 1).coerceAtLeast(0) }
+    }
     private val refreshQueued = AtomicBoolean(false)
 
     // Accessed exclusively by worker.
@@ -120,7 +133,7 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
 
     /** Called when the browser becomes visible; no background service needed. */
     fun checkOnBrowserOpened() {
-        if (!initialized) return
+        if (!initialized || activeScreens.get() == 0) return
         if (refreshQueued.get()) return
         worker.execute { checkDueSubscriptions() }
     }
