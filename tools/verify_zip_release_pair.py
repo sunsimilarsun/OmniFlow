@@ -74,13 +74,15 @@ def inspect_browser_zip(path: Path, core_version: int) -> dict:
             signature = any(n.startswith("META-INF/") and n.endswith(".SF") for n in names)
             certificate = any(n.startswith("META-INF/") and
                               n.endswith((".RSA", ".EC")) for n in names)
-            if len(names) != len(set(names)):
+            if len(names) != len({name.casefold() for name in names}):
                 raise ReleasePairRejected("Duplicate Browser ZIP entry")
             if not signature or not certificate:
                 raise ReleasePairRejected("Unsigned Browser ZIP")
             if "module.json" not in names or "classes.dex" not in names:
                 raise ReleasePairRejected("Missing Browser ZIP manifest/DEX")
             manifest = json.loads(jar.read("module.json"))
+            if not isinstance(manifest, dict):
+                raise ReleasePairRejected("Browser ZIP manifest must be an object")
     except (OSError, zipfile.BadZipFile, UnicodeError, json.JSONDecodeError) as exc:
         raise ReleasePairRejected("Invalid Browser ZIP archive") from exc
     expected = {
