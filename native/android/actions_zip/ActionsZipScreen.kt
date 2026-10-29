@@ -292,11 +292,20 @@ class ActionsZipScreen(host: ModuleHostActivity, private val route: String) :
                     if (ActionsZipPolicy.fingerprint(reread) != ticket.fingerprint)
                         throw ActionRejected("STALE_PLAN", "草稿已修改，请重新审阅")
                     executor.preflight(reread)
-                    store.reserve(ticket.runId, reread, ticket.fingerprint, ticket.sessionId)
-                    // Any unclassified failure after reservation is uncertain.
-                    val result = executor.executeAfterReserve(reread)
-                    store.finish(ticket.runId, result.status, result.receipt, result.detail)
+                    // Serialize live execution against reconcile; reserve is durable
+                    // before the first platform side effect.
+                    val result = store.performOnce(ticket.runId, reread,
+                        ticket.fingerprint, ticket.sessionId) {
+                        executor.executeAfterReserve(reread)
+                    }
                     errorText = result.status.name + "：" + result.detail
+                    render()
+                }
+            }.setOnCancelListener {
+                safe {
+                    if (!ticket.consumed) store.cancel(current)
+                    ticket.consumed = true
+                    errorText = "用户退出批准窗口；未执行动作"
                     render()
                 }
             }.setOnDismissListener { previewDialogOpen = false }.show()

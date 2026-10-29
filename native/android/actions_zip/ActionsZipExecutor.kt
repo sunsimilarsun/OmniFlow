@@ -34,10 +34,12 @@ class ActionsZipExecutor(private val context: Context) {
     fun targets(kind: ActionKind): List<ActionTarget> {
         val intent = template(kind) ?: return emptyList()
         val pm = context.packageManager
+        // Launcher activities normally do NOT declare CATEGORY_DEFAULT.
+        // MATCH_DEFAULT_ONLY would hide valid installed launchers.
+        val flags = if (kind == ActionKind.OPEN_APP) 0 else PackageManager.MATCH_DEFAULT_ONLY
         val options = if (Build.VERSION.SDK_INT >= 33)
-            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(
-                PackageManager.MATCH_DEFAULT_ONLY.toLong()))
-        else pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(flags.toLong()))
+        else pm.queryIntentActivities(intent, flags)
         return options.mapNotNull { info ->
             val name = info.activityInfo?.packageName ?: return@mapNotNull null
             if (name == context.packageName) return@mapNotNull null

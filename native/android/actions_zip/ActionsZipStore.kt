@@ -250,6 +250,27 @@ class ActionsZipStore(context: Context) {
         record
     }
 
+    /**
+     * Serialize the critical reservation/Android handoff/receipt section against
+     * the reconcile worker. A concurrent reconcile must never mark a live
+     * handoff UNKNOWN while its platform call is still in progress.
+     * No approval survives this synchronous call or process recreation.
+     */
+    fun performOnce(
+        runId: String, draft: ActionDraft, fingerprint: String,
+        sessionId: String? = null, operation: () -> ActionExecution
+    ): ActionExecution = synchronized(LOCK) {
+        reserve(runId, draft, fingerprint, sessionId)
+        val outcome = try {
+            operation()
+        } catch (_: Exception) {
+            ActionExecution(RunStatus.UNKNOWN, "LAUNCH_UNCERTAIN",
+                "已预留动作但无法确定执行结果，禁止自动重放")
+        }
+        finish(runId, outcome.status, outcome.receipt, outcome.detail)
+        outcome
+    }
+
     /** Status is an observation, never a UI assumption that an external save succeeded. */
     fun finish(runId: String, status: RunStatus, receipt: String, detail: String) =
         synchronized(LOCK) {

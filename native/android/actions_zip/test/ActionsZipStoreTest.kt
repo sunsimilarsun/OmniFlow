@@ -41,6 +41,37 @@ class ActionsZipStoreTest {
         assertEquals(RunStatus.EXECUTING, store.snapshot().runs.single().status)
     }
 
+    @Test fun oneShotOperationIsAtomicAgainstConcurrentReconcile() {
+        val action = draft("A")
+        store.saveDraft(action)
+        val id = ActionsZipPolicy.newId()
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val completed = java.util.concurrent.CountDownLatch(1)
+        var reconciled = -1
+        val worker = Thread {
+            entered.countDown()
+            reconciled = store.reconcile()
+            completed.countDown()
+        }
+        val result = store.performOnce(id, action, ActionsZipPolicy.fingerprint(action)) {
+            worker.start()
+            assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertFalse(completed.await(100, java.util.concurrent.TimeUnit.MILLISECONDS))
+            assertEquals(RunStatus.EXECUTING, store.snapshot().runs.single().status)
+            ActionExecution(RunStatus.CONFIRMED, "CLIPBOARD_WRITE_RETURNED", "locally accepted")
+        }
+        assertEquals(RunStatus.CONFIRMED, result.status)
+        assertTrue(completed.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(0, reconciled)
+        assertEquals(RunStatus.CONFIRMED, store.snapshot().runs.single().status)
+        reject("ALREADY_CONSUMED") {
+            store.performOnce(id, action, ActionsZipPolicy.fingerprint(action)) {
+                fail("Duplicate operation must never run")
+                ActionExecution(RunStatus.CONFIRMED, "INVALID", "")
+            }
+        }
+    }
+
     @Test fun interruptedRunIsUnknownAndNeverReplayed() {
         val action = draft("local")
         store.saveDraft(action)
