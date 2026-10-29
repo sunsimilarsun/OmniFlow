@@ -516,6 +516,64 @@ internal class TodoStore private constructor(context: Context) {
         return mapOf("restored" to true, "taskCount" to incoming.tasks.count { it.deletedAt == null })
     }
 
+    /**
+     * Explicit second-level disaster recovery ONLY when the primary file is
+     * structurally invalid, unreadable as UTF-8, or has a broken digest.
+     * The full original bytes are durably quarantined and verified BEFORE
+     * replacing the authority. Never called by ordinary import or startup.
+     */
+    @Synchronized fun recoverCorruptJson(raw: String, confirmed: Boolean): Map<String, Any?> {
+        if (!confirmed) fail("CONFIRMATION_REQUIRED")
+        if (!file.exists()) fail("RECOVERY_REQUIRES_DAMAGED_FILE")
+        val failure = runCatching { snapshot() }.exceptionOrNull()
+            ?: fail("RECOVERY_REQUIRES_DAMAGED_FILE")
+        if (failure !is TodoRejected ||
+            (failure.code == "TASK_FILE_UNAVAILABLE" || failure.code == "TASK_WRITE_UNCERTAIN"))
+            fail("RECOVERY_SOURCE_NOT_VERIFIED")
+        val damaged = try { file.readFully() } catch (_: Exception) {
+            fail("RECOVERY_SOURCE_UNREADABLE")
+        }
+        if (damaged.isEmpty() || damaged.size > 16 * 1024 * 1024)
+            fail("RECOVERY_SOURCE_SIZE_INVALID")
+        val imported = try { PortableTodoJson.decode(raw) }
+            catch (error: PortableTodoRejected) { fail(error.code) }
+        if (imported.source.origin != "file_primary" || !imported.source.complete)
+            fail("UNSUPPORTED_RESTORE_SOURCE")
+        validateFileDigest(imported)
+        val evidenceDir = File(directory, "recovery")
+        if (!evidenceDir.isDirectory && !evidenceDir.mkdirs())
+            fail("RECOVERY_EVIDENCE_DIRECTORY_FAILED")
+        val name = "corrupt-" + PortableTodoRules.sha256(damaged) + ".json"
+        val evidencePath = File(evidenceDir, name)
+        if (!evidencePath.exists()) {
+            if ((evidenceDir.listFiles()?.size ?: 8) >= 8)
+                fail("RECOVERY_EVIDENCE_LIMIT")
+            val evidence = AtomicFile(evidencePath)
+            val stream = try { evidence.startWrite() } catch (_: Exception) {
+                fail("RECOVERY_EVIDENCE_WRITE_FAILED")
+            }
+            try {
+                stream.write(damaged)
+                evidence.finishWrite(stream)
+            } catch (_: Exception) {
+                evidence.failWrite(stream)
+                fail("RECOVERY_EVIDENCE_WRITE_FAILED")
+            }
+        }
+        if (!evidencePath.isFile || !evidencePath.readBytes().contentEquals(damaged))
+            fail("RECOVERY_EVIDENCE_MISMATCH")
+        if (!file.readFully().contentEquals(damaged))
+            fail("RECOVERY_SOURCE_CHANGED")
+        // Destroy disposable alarm state before any recovered identity can run.
+        // Old enqueued PendingIntents must fail their generation lookup.
+        for (id in knownScheduleIds()) runCatching { TodoReminders.cancel(app, id) }
+        if (!ledger.edit().clear().commit()) fail("RECOVERY_ALARM_FENCE_FAILED")
+        // Fresh aggregate identity + revision 1. No legacy authority is copied.
+        commit(empty(), imported.copy(snapshotId = initialIdentity), redact = true)
+        return mapOf("recovered" to true, "evidenceName" to name,
+            "taskCount" to imported.tasks.count { it.deletedAt == null })
+    }
+
     /** Old test fixture calls close(); no handles or SQLite connection to retain. */
     fun close() = Unit
 }
