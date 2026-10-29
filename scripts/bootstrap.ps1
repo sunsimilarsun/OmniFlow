@@ -156,7 +156,7 @@ foreach ($moduleTest in @('ModuleCatalogChecks.kt', 'ModuleCatalogTest.kt')) {
 }
 Copy-Item (Join-Path $project 'native/android/test/ModulePreferencesTest.kt') (Join-Path $testDir 'ModulePreferencesTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/ModuleBuildProfileTest.kt') (Join-Path $testDir 'ModuleBuildProfileTest.kt') -Force
-foreach ($installerTest in @('ModuleSplitInstallPolicyTest.kt', 'ModuleInstallJournalTest.kt')) {
+foreach ($installerTest in @('ModuleSplitInstallPolicyTest.kt', 'ModuleInstallJournalTest.kt', 'ZipProbePolicyTest.kt')) {
   Copy-Item (Join-Path $project ('native/android/test/' + $installerTest)) (Join-Path $testDir $installerTest) -Force
 }
 foreach ($portTest in @('CoreTextPolicyChecks.kt', 'CoreTextPolicyTest.kt', 'OptionalFeaturePortsTest.kt', 'TodoHomePortBoundaryTest.kt', 'ModuleCapabilityProtocolChecks.kt', 'ModuleCapabilityProtocolTest.kt', 'MediaCapabilityProtocolChecks.kt', 'MediaCapabilityProtocolTest.kt')) {
