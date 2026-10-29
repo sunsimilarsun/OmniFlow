@@ -48,7 +48,10 @@ class BrowserManifestTests(unittest.TestCase):
                 self.assertIn("android.permission.RECEIVE_BOOT_COMPLETED", permissions)
                 activities = {a.get(ANDROID + "name"): a
                               for a in app.findall("activity")}
-                self.assertEqual(len(activities), 7)
+                self.assertEqual(len(activities), 8)
+                installer = activities[".ModuleInstallActivity"]
+                self.assertEqual(installer.get(ANDROID + "exported"), "false")
+                self.assertFalse(installer.findall("intent-filter"))
                 router = activities[".RouterEntryActivity"]
                 view_filters = [
                     f for f in router.findall("intent-filter")

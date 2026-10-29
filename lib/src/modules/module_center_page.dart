@@ -26,13 +26,18 @@ class ModuleState {
     final id = value['id'];
     final title = value['title'];
     final summary = value['summary'];
-    if (id is! String || id.isEmpty || title is! String ||
-        summary is! String || value['enabled'] is! bool ||
-        value['installed'] is! bool || value['canDisable'] is! bool ||
+    if (id is! String ||
+        id.isEmpty ||
+        title is! String ||
+        summary is! String ||
+        value['enabled'] is! bool ||
+        value['installed'] is! bool ||
+        value['canDisable'] is! bool ||
         (value['delivery'] != 'built_in' &&
-         value['delivery'] != 'not_installed' &&
-         value['delivery'] != 'dynamic_split') ||
-        (value['installed'] == true) == (value['delivery'] == 'not_installed')) {
+            value['delivery'] != 'not_installed' &&
+            value['delivery'] != 'dynamic_split') ||
+        (value['installed'] == true) ==
+            (value['delivery'] == 'not_installed')) {
       throw const FormatException('Invalid module descriptor from Android');
     }
     return ModuleState(
@@ -50,24 +55,43 @@ class ModuleState {
 class ModuleControl {
   const ModuleControl();
   static const _channel = MethodChannel('dev.omniflow/router');
+  static const _nativeOpenMethods = {
+    'media': 'openMediaLibrary',
+    'browser': 'openNativeBrowser',
+    'home': 'openHomePreview',
+  };
+
+  bool canOpenNative(String moduleId) =>
+      _nativeOpenMethods.containsKey(moduleId);
+
+  Future<void> openNative(String moduleId) async {
+    final method = _nativeOpenMethods[moduleId];
+    if (method == null) throw UnsupportedError('模块尚无原生入口');
+    await _channel.invokeMethod<void>(method);
+  }
 
   Future<List<ModuleState>> load() async {
-    final result = await _channel.invokeMethod<List<dynamic>>('getModuleStates');
+    final result = await _channel.invokeMethod<List<dynamic>>(
+      'getModuleStates',
+    );
     if (result == null) throw const FormatException('Module state unavailable');
     return result.map((item) => ModuleState.fromWire(item as Map)).toList();
   }
 
   /// Opens the Core-owned native installer; does not report install success.
   Future<void> installLocal(String moduleId) async {
-    await _channel.invokeMethod<void>('openModuleInstaller',
-        {'moduleId': moduleId});
+    await _channel.invokeMethod<void>('openModuleInstaller', {
+      'moduleId': moduleId,
+    });
   }
 
   Future<List<ModuleState>> setEnabled(String id, bool enabled) async {
     final result = await _channel.invokeMethod<List<dynamic>>(
-      'setModuleEnabled', {'id': id, 'enabled': enabled},
+      'setModuleEnabled',
+      {'id': id, 'enabled': enabled},
     );
-    if (result == null) throw const FormatException('Module update unconfirmed');
+    if (result == null)
+      throw const FormatException('Module update unconfirmed');
     return result.map((item) => ModuleState.fromWire(item as Map)).toList();
   }
 }
@@ -114,9 +138,32 @@ class _ModuleCenterPageState extends State<ModuleCenterPage>
       // A native Activity was opened, not a confirmation of installation.
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('无法启动模块安装：$error'),
-      ));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('无法启动模块安装：$error')));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _open(ModuleState module) async {
+    if (_saving || !module.installed || !module.enabled) return;
+    setState(() => _saving = true);
+    try {
+      await widget.control.openNative(module.id);
+    } catch (error) {
+      if (!mounted) return;
+      final reason = error is PlatformException
+          ? switch (error.code) {
+              'MODULE_NOT_INSTALLED' => '模块入口尚不可用，请重新启动 OmniFlow 后核对安装状态',
+              'MODULE_DISABLED' => '模块已停用，请先启用',
+              'MODULE_INCOMPATIBLE' => '模块与当前 Core 不兼容，请核对安装包版本',
+              _ => error.message ?? '模块入口未能启动',
+            }
+          : '模块入口未能启动';
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('无法打开${module.title}：$reason')));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -154,9 +201,9 @@ class _ModuleCenterPageState extends State<ModuleCenterPage>
       // reload the authoritative state rather than claiming a rollback.
       if (mounted) await _reload();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('无法确认模块保存结果，已尝试重新读取：$error'),
-      ));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('无法确认模块保存结果，已尝试重新读取：$error')));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -170,24 +217,38 @@ class _ModuleCenterPageState extends State<ModuleCenterPage>
       children: [
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-          child: Text('Core 搜索与路由始终可用。关闭模块不删除笔记、规则、下载或其他文件。'
-              '未安装的模块可以选择本地 Split APK。系统会核验版本、签名并要求确认；安装后请返回本页刷新。'),
+          child: Text(
+            'Core 搜索与路由始终可用。关闭模块不删除笔记、规则、下载或其他文件。'
+            '未安装的模块可以选择本地 Split APK。系统会核验版本、签名并要求确认；安装后请返回本页刷新。',
+          ),
         ),
-        if (_error != null) ListTile(
-          title: const Text('模块状态读取失败'),
-          subtitle: Text(_error!),
-          trailing: TextButton(onPressed: _reload, child: const Text('重试')),
-        ),
+        if (_error != null)
+          ListTile(
+            title: const Text('模块状态读取失败'),
+            subtitle: Text(_error!),
+            trailing: TextButton(onPressed: _reload, child: const Text('重试')),
+          ),
         if (_modules == null && _error == null)
-          const Center(child: Padding(
-            padding: EdgeInsets.all(24), child: CircularProgressIndicator(),
-          )),
+          const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: CircularProgressIndicator(),
+            ),
+          ),
         for (final module in _modules ?? const <ModuleState>[])
           ListTile(
             key: ValueKey('module-${module.id}'),
             title: Text(module.title),
-            subtitle: Text('${module.summary}\n'
-                '${!module.installed ? "未安装 · 可选择本地 Split APK" : module.delivery == "dynamic_split" ? "系统 Split 已安装 · 需验证功能" : module.canDisable ? "可停用 · 内置模块" : "暂未开放停用"}'),
+            subtitle: Text(
+              '${module.summary}\n'
+              '${!module.installed
+                  ? "未安装 · 可选择本地 Split APK"
+                  : module.delivery == "dynamic_split"
+                  ? "系统 Split 已安装 · 需验证功能"
+                  : module.canDisable
+                  ? "可停用 · 内置模块"
+                  : "暂未开放停用"}',
+            ),
             isThreeLine: true,
             trailing: !module.installed
                 ? OutlinedButton(
@@ -195,19 +256,37 @@ class _ModuleCenterPageState extends State<ModuleCenterPage>
                     onPressed: _saving ? null : () => _install(module),
                     child: const Text('本地安装'),
                   )
-                : module.canDisable
-                ? Switch.adaptive(
-                    key: ValueKey('toggle-${module.id}'),
-                    value: module.enabled,
-                    onChanged: _saving ? null : (value) => _toggle(module, value),
-                  )
-                : const Icon(Icons.lock_outline, size: 18),
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (widget.control.canOpenNative(module.id))
+                        TextButton(
+                          key: ValueKey('open-${module.id}'),
+                          onPressed: _saving || !module.enabled
+                              ? null
+                              : () => _open(module),
+                          child: Text(module.id == 'home' ? '预览' : '打开'),
+                        ),
+                      if (module.canDisable)
+                        Switch.adaptive(
+                          key: ValueKey('toggle-${module.id}'),
+                          value: module.enabled,
+                          onChanged: _saving
+                              ? null
+                              : (value) => _toggle(module, value),
+                        )
+                      else
+                        const Icon(Icons.lock_outline, size: 18),
+                    ],
+                  ),
           ),
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-          child: Text('浏览器关闭后，新的内置浏览器入口会明确报错；已打开的浏览器'
-              '在重新进入前台时退出。RSS 基础阅读与指定第三方 App 路由不受影响。'
-              '其他模块逐个完成入口和后台任务审计后，再开放开关。'),
+          child: Text(
+            '浏览器关闭后，新的内置浏览器入口会明确报错；已打开的浏览器'
+            '在重新进入前台时退出。RSS 基础阅读与指定第三方 App 路由不受影响。'
+            '其他模块逐个完成入口和后台任务审计后，再开放开关。',
+          ),
         ),
       ],
     ),

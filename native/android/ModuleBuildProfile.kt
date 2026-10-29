@@ -33,9 +33,10 @@ object ModuleBuildProfile {
     internal fun mergeInstalledIds(
         profile: String, declared: Set<String>, platformSplits: Set<String>
     ): Set<String> =
-        if (profile == "core" && declared.isEmpty())
-            platformSplits.intersect(ModuleCatalog.modules.mapTo(hashSetOf()) { it.id })
-        else declared
+        if (profile == "core") {
+            if (declared.isNotEmpty()) emptySet()
+            else platformSplits.intersect(ModuleCatalog.modules.mapTo(hashSetOf()) { it.id })
+        } else declared
 
     /**
      * Only the signed base APK asset can authorize installing optional splits.

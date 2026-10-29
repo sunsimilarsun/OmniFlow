@@ -18,6 +18,8 @@ class ModuleBuildProfileTest {
             "core", emptySet(), setOf("media", "config.en", "fake_media", "browser")))
         assertEquals(emptySet<String>(), ModuleBuildProfile.mergeInstalledIds(
             "core", emptySet(), setOf("config.media", "media_fake")))
+        assertEquals(setOf("notes"), ModuleBuildProfile.mergeInstalledIds(
+            "core", emptySet(), setOf("notes", "config.en", "not_a_module")))
         assertEquals(emptySet<String>(), ModuleBuildProfile.mergeInstalledIds(
             "core", setOf("notes"), setOf("media")))
         assertEquals(setOf("notes"), ModuleBuildProfile.mergeInstalledIds(

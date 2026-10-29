@@ -131,7 +131,10 @@ class CoreStagingTest(unittest.TestCase):
         self.assertEqual(query.find("category").get(attr + "name"),
                          "android.intent.category.LAUNCHER")
         permissions = {permission.get(attr + "name") for permission in tree.findall("uses-permission")}
-        self.assertEqual(permissions, {"android.permission.READ_CONTACTS", "android.permission.READ_CALENDAR"})
+        self.assertEqual(permissions, {
+            "android.permission.READ_CONTACTS", "android.permission.READ_CALENDAR",
+            "android.permission.REQUEST_INSTALL_PACKAGES",
+        })
         launchers = [name for name, activity in activities.items()
                      if any(category.get(attr + "name") == "android.intent.category.LAUNCHER"
                             for category in activity.findall("intent-filter/category"))]

@@ -1,3 +1,5 @@
+> **本地动态 Split 交付（2026-10-29）**：已实际编译并验证 Core、Media、Browser、Home 四份同版本同签名 APK，Core 无可选业务实现。无需额外配置 Split；五个 Dart 模块仍缺 deferred 编译/加载路径。设备安装验收 NOT_RUN（无连接手机，模拟器未启动）。[产物、验证与阻塞](docs/LOCAL_DYNAMIC_SPLIT_BUILD_20261029.md)。未触发 Actions，未改 main。
+
 > **Core 通用模块安装器 M3（2026-10-29，独立候选）**：Core 新增本地 Split APK 选择/预检、显式确认、PackageInstaller MODE_INHERIT_EXISTING 提交与系统回执、单会话持久守卫；模块中心接入本地安装并区分 dynamic_split。纯 Kotlin AXML/模块身份测试 8 项与 Android API 轻量桩编译通过；远端源码与 Manifest/入口静态核对 15/15。**尚未运行真实 Flutter/Gradle、签名 APK、Android 真机 PackageInstaller，不可宣称动态安装已通过设备验收。** 见 [M3 交接](docs/GENERAL_MODULE_INSTALLER_M3_20261029.md)。未触发 GitHub Actions、未合入 main。
 
 > **Media M2 原生动态 Split 实验（2026-10-29，独立分支）**：新增 Core-only base + on-demand Media 的构建配置转换、同版本/签名的 APK 证据校验入口，以及 Android PackageManager 对真实 media splitNames 的只读发现。离线 Kotlin 模拟重复下载 13 项检查、Split Gradle 模板 5 项检查通过。**本次环境缺 Flutter/Android SDK/ADB，实际 Core+Media / AAB / Split APK 构建和设备安装 NOT_RUN；仍无 PackageInstaller UI。** 未触发 GitHub Actions。见 [M2 交接](docs/MEDIA_M2_BUILD_AND_SPLIT_20261029.md)。

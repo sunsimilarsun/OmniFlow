@@ -42,10 +42,10 @@ class StageMediaSplitTests(unittest.TestCase):
         result = m.transform(self.stage)
         self.assertEqual(result['splitIdExpected'],'media')
         self.assertFalse(result['aabBuilt'])
-        settings=(self.stage/'android/settings.gradle.kts').read_text()
-        app=(self.stage/'android/app/build.gradle.kts').read_text()
-        feature=(self.stage/'android/media/build.gradle.kts').read_text()
-        manifest=(self.stage/'android/media/src/main/AndroidManifest.xml').read_text()
+        settings=(self.stage/'android/settings.gradle.kts').read_text(encoding='utf-8')
+        app=(self.stage/'android/app/build.gradle.kts').read_text(encoding='utf-8')
+        feature=(self.stage/'android/media/build.gradle.kts').read_text(encoding='utf-8')
+        manifest=(self.stage/'android/media/src/main/AndroidManifest.xml').read_text(encoding='utf-8')
         self.assertIn('com.android.dynamic-feature',settings)
         self.assertIn('include(":media")',settings)
         self.assertIn('dynamicFeatures += setOf(":media")',app)
@@ -55,33 +55,33 @@ class StageMediaSplitTests(unittest.TestCase):
         self.assertIn('name="dev.omniflow.omniflow.MediaPlayerActivity"',manifest)
         self.assertEqual(json.loads(
             (self.stage/'android/app/src/main/assets/omniflow/module_profile.json')
-            .read_text())['installedModules'],[])
+            .read_text(encoding='utf-8'))['installedModules'],[])
         self.assertTrue((self.stage/'android/media/src/main/res/values/'
                          'omniflow_media_split_strings.xml').is_file())
         self.assertFalse((self.stage/'android/feature').exists())
 
     def test_refuses_second_transform_without_destroying_first(self):
         m.transform(self.stage)
-        before=(self.stage/'android/settings.gradle.kts').read_text()
+        before=(self.stage/'android/settings.gradle.kts').read_text(encoding='utf-8')
         with self.assertRaises(m.SplitStageRejected):
             m.transform(self.stage)
-        self.assertEqual((self.stage/'android/settings.gradle.kts').read_text(),before)
+        self.assertEqual((self.stage/'android/settings.gradle.kts').read_text(encoding='utf-8'),before)
 
     def test_rejects_improper_owner_profile_before_mutations(self):
         profile=self.stage/'android/app/src/main/assets/omniflow/module_profile.json'
-        profile.write_text(json.dumps({'profile':'core','installedModules':[]}))
+        profile.write_text(json.dumps({'profile':'core','installedModules':[]}), encoding='utf-8')
         with self.assertRaises(m.SplitStageRejected):
             m.transform(self.stage)
         self.assertFalse((self.stage/'android/media').exists())
 
     def test_rejects_unexpected_agp_header(self):
-        (self.stage/'android/settings.gradle.kts').write_text('include(":feature")')
+        (self.stage/'android/settings.gradle.kts').write_text('include(":feature")', encoding='utf-8')
         with self.assertRaises(m.SplitStageRejected):
             m.transform(self.stage)
         self.assertTrue((self.stage/'android/feature').exists())
 
     def test_rejects_malformed_manifest(self):
-        (self.stage/'android/feature/src/main/AndroidManifest.xml').write_text('<manifest>')
+        (self.stage/'android/feature/src/main/AndroidManifest.xml').write_text('<manifest>', encoding='utf-8')
         with self.assertRaises(m.SplitStageRejected):
             m.transform(self.stage)
         self.assertFalse((self.stage/'android/media').exists())
