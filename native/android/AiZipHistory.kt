@@ -8,7 +8,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
-import java.security.SecureRandom
 import java.time.Instant
 import java.util.UUID
 import javax.crypto.Cipher
@@ -27,7 +26,12 @@ internal class AiZipFailure(val code: String) : IllegalStateException(code)
  * Files live under noBackupFilesDir, are AES-GCM sealed with AndroidKeyStore,
  * and are never included in the app's ordinary Markdown/ZIP backup.
  */
-internal class AiZipSealedFile(context: Context, name: String) {
+internal interface AiZipPersistence {
+    fun read(): ByteArray?
+    fun write(plaintext: ByteArray)
+}
+
+internal class AiZipSealedFile(context: Context, name: String) : AiZipPersistence {
     private val file = AtomicFile(File(context.noBackupFilesDir, "omniflow-ai-" + name + ".enc"))
     private val alias = "dev.omniflow.ai.zip.v1." + name
 
@@ -46,8 +50,8 @@ internal class AiZipSealedFile(context: Context, name: String) {
         return generator.generateKey()
     }
 
-    fun read(): ByteArray? {
-        if (!file.baseFile.exists()) return null
+    override fun read(): ByteArray? {
+        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return null
         return try {
             val bytes = file.openRead().use { it.readBytes() }
             if (bytes.size < 30 || bytes[0] != 1.toByte()) throw AiZipFailure("STORE_CORRUPT")
@@ -63,7 +67,7 @@ internal class AiZipSealedFile(context: Context, name: String) {
         }
     }
 
-    fun write(plaintext: ByteArray) {
+    override fun write(plaintext: ByteArray) {
         if (plaintext.size > 8 * 1024 * 1024) throw AiZipFailure("STORE_CAPACITY")
         val ciphertext = try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -83,8 +87,8 @@ internal class AiZipSealedFile(context: Context, name: String) {
 }
 
 /** One encrypted keystore-backed vault, indexed strictly by HTTPS origin. */
-internal class AiZipCredentialVault(context: Context) {
-    private val file = AiZipSealedFile(context.applicationContext, "credentials")
+internal class AiZipCredentialVault(private val file: AiZipPersistence) {
+    constructor(context: Context) : this(AiZipSealedFile(context.applicationContext, "credentials"))
     private val lock = credentialLock
     companion object { private val credentialLock = Any() }
 
@@ -115,8 +119,8 @@ internal data class AiZipReservation(
     val attemptId: String, val responseId: String, val shouldDispatch: Boolean,
 )
 
-internal class AiZipHistory(context: Context) {
-    private val file = AiZipSealedFile(context.applicationContext, "history")
+internal class AiZipHistory(private val file: AiZipPersistence) {
+    constructor(context: Context) : this(AiZipSealedFile(context.applicationContext, "history"))
     companion object {
         private val lock = Any()
         private val idPattern = Regex("[A-Za-z0-9._:-]{1,128}")
