@@ -267,6 +267,7 @@
     "native/android/WorkspaceFeatureHost.kt": "core",
     "native/android/MediaCapabilityProtocolV1.kt": "core",
     "native/android/MediaCapabilityRouter.kt": "core",
+    "native/android/MediaCapabilityPortAdapter.kt": "media",
     "native/android/HomeProjectionContracts.kt": "core",
     "native/android/TodoHomeProjectionPublisher.kt": "todo",
     "lib/src/core/action_command_contract.dart": "core",

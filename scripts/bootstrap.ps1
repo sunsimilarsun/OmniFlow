@@ -119,6 +119,7 @@ Copy-Item (Join-Path $project 'native/android/PlayerModeController.kt') (Join-Pa
 Copy-Item (Join-Path $project 'native/android/PlayerPipActionReceiver.kt') (Join-Path $kotlin 'PlayerPipActionReceiver.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaPlaybackCache.kt') (Join-Path $kotlin 'MediaPlaybackCache.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaOfflineDownloads.kt') (Join-Path $kotlin 'MediaOfflineDownloads.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaCapabilityPortAdapter.kt') (Join-Path $kotlin 'MediaCapabilityPortAdapter.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaRecentItems.kt') (Join-Path $kotlin 'MediaRecentItems.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaDownloadPresentation.kt') (Join-Path $kotlin 'MediaDownloadPresentation.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaOfflinePolicy.kt') (Join-Path $kotlin 'MediaOfflinePolicy.kt') -Force
@@ -183,6 +184,7 @@ Copy-Item (Join-Path $project 'native/android/test/HomeFocusFileFirstTest.kt') (
 Copy-Item (Join-Path $project 'native/android/test/PlaybackUiContractChecks.kt') (Join-Path $testDir 'PlaybackUiContractChecks.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/PlaybackUiContractTest.kt') (Join-Path $testDir 'PlaybackUiContractTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaOfflineDownloadsTest.kt') (Join-Path $testDir 'MediaOfflineDownloadsTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/MediaCapabilityPortAdapterTest.kt') (Join-Path $testDir 'MediaCapabilityPortAdapterTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaDownloadPresentationTest.kt') (Join-Path $testDir 'MediaDownloadPresentationTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaOfflinePolicyTest.kt') (Join-Path $testDir 'MediaOfflinePolicyTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/MediaRecentItemsTest.kt') (Join-Path $testDir 'MediaRecentItemsTest.kt') -Force
