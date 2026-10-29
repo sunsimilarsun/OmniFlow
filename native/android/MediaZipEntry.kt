@@ -160,7 +160,7 @@ internal object MediaZipHostReadiness {
         val required = listOf(
             Triple("androidx.media3.ui.R\$layout", "exo_player_view", "layout"),
             Triple("androidx.media3.ui.R\$layout", "exo_player_control_view", "layout"),
-            Triple("androidx.media3.session.R\$drawable", "exo_notification_small_icon", "drawable"),
+            Triple("androidx.media3.session.R\$drawable", "media3_notification_small_icon", "drawable"),
         )
         for ((owner, name, kind) in required) {
             val r = moduleLoader.loadClass(owner)
