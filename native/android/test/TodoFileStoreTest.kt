@@ -102,9 +102,10 @@ internal class TodoFileStoreTest {
     @Test fun deletionIsTombstonedAndCannotResurrectOldAlarmOrIdentity() {
         val first = create("删除再建")
         val key = first["id"] as String
-        store.scheduleMark(key, 1L, 998877665544L, "scheduled_exact")
-        assertNotNull(store.consumeAlarm(key, 1L, 998877665544L))
-        assertNull(store.consumeAlarm(key, 1L, 998877665544L))
+        val generation = store.scheduleMark(key, 1L, 998877665544L, "scheduled_exact")
+        assertNull(store.consumeAlarm(key, 1L, 998877665544L, generation - 1))
+        assertNotNull(store.consumeAlarm(key, 1L, 998877665544L, generation))
+        assertNull(store.consumeAlarm(key, 1L, 998877665544L, generation))
         store.delete(mapOf("id" to key, "expectedRevision" to 1L))
         assertNull(store.scheduleSnapshot(key))
         rejected("NOT_FOUND") { store.getItem(key) }
@@ -143,7 +144,7 @@ internal class TodoFileStoreTest {
     @Test fun homeAndSearchAreDerivedFromCommittedFile() {
         val item = create(extra = mapOf("dueDate" to TodoStore.localDay()))
         val journal = store.homeJournal()
-        assertTrue(journal.pending)
+        assertTrue(journal.stamp.generation >= 1L)
         assertTrue(store.acknowledgeHome(journal.stamp))
         assertFalse(store.homeJournal().pending)
         val (focus, reminder) = store.homeFocusSnapshot(System.currentTimeMillis())
