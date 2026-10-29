@@ -437,6 +437,23 @@ if (-not $raw.Contains('android:usesCleartextTraffic=')) {
 } elseif (-not $raw.Contains('android:usesCleartextTraffic="true"')) {
   throw '现有明文传输策略与浏览器 HTTP 兼容要求冲突'
 }
+# Core owns a private local Split installer; never export an installer Activity.
+$installerActivity = @'
+        <activity
+            android:name=".ModuleInstallActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:launchMode="singleTop" />
+'@
+if (-not $raw.Contains('android:name=".ModuleInstallActivity"')) {
+  $raw = $raw.Replace('</application>', $installerActivity + [Environment]::NewLine + '    </application>')
+} elseif (-not $raw.Contains('android:exported="false"')) {
+  throw 'Unsafe module installer manifest'
+}
+if (-not $raw.Contains('android.permission.REQUEST_INSTALL_PACKAGES')) {
+  $raw = $raw.Replace('<application',
+    '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />' + [Environment]::NewLine + '    <application')
+}
 # Keep the Windows host aligned with patch_android_manifest.py: migrate a
 # pre-existing Router too, and reject partial/unsafe declarations.
 [xml]$hostManifest = $raw
