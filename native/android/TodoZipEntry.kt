@@ -1,6 +1,5 @@
 package dev.omniflow.modules
 
-import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
@@ -35,12 +34,14 @@ class HostedModuleEntry : ZipHostedModuleEntrypointV1,
 
     /** The only job is an explicit, capped maintenance pass; alarms stay Android-owned. */
     override fun createJob(action: String): HostedModuleJob? =
-        if (action == "reconcile") HostedModuleJob { context, token ->
-            val offset = if (token.startsWith("offset_"))
-                token.removePrefix("offset_").toIntOrNull() ?: return@HostedModuleJob
-            else 0
-            if (offset !in 0..50000) return@HostedModuleJob
-            TodoReminders.reconcileBounded(context, offset, 128)
+        if (action == "reconcile") object : HostedModuleJob {
+            override fun run(context: Context, opaqueToken: String) {
+                val offset = if (opaqueToken.startsWith("offset_"))
+                    opaqueToken.removePrefix("offset_").toIntOrNull() ?: return
+                else 0
+                if (offset !in 0..50000) return
+                TodoReminders.reconcileBounded(context, offset, 128)
+            }
         } else null
 
     override fun createTodoSearchPort(): NativeTodoSearchPort = NativeTodoSearchPortAdapter()
