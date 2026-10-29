@@ -38,8 +38,19 @@ object ZipProbePolicy {
         id in ModuleHostContractV1.genericIds -> "OMNIFLOW_HOSTED_V1:$id"
         else -> EXPECTED_REPLY
     }
-    fun isPrivateDependency(id: String, className: String): Boolean =
-        id == "browser" && (className.startsWith("okhttp3.") || className.startsWith("okio."))
+    /**
+     * Optional library implementations in a signed module must not resolve
+     * against transitive versions in Flutter/Core. Only these exact package
+     * prefixes may use child-first loading. Core ABI/platform remain parent.
+     */
+    fun isPrivateDependency(id: String, className: String): Boolean {
+        val httpPrivate = id in setOf("browser", "media", "rss", "ai") &&
+            (className.startsWith("okhttp3.") || className.startsWith("okio."))
+        val mediaPrivate = id == "media" &&
+            (className.startsWith("androidx.media3.") ||
+             className.startsWith("com.google.common."))
+        return httpPrivate || mediaPrivate
+    }
     const val EXPECTED_REPLY = "OMNIFLOW_Z1_OK"
     const val MAX_ARCHIVE_BYTES = 32L * 1024 * 1024
     const val MAX_UNCOMPRESSED_BYTES = 64L * 1024 * 1024
