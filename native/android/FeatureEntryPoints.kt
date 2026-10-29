@@ -12,7 +12,7 @@ import android.content.pm.PackageManager
  * eventual split build, unresolved features simply have no Activity installed.
  * A stopped/absent feature is never replaced with a different target app.
  */
-internal object FeatureEntryPoints {
+object FeatureEntryPoints {
     const val BROWSER = "browser"
     const val MEDIA = "media"
     const val HOME = "home"
