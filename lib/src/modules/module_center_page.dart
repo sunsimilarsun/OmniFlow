@@ -64,6 +64,13 @@ class ModuleControl {
   bool canOpenNative(String moduleId) =>
       _nativeOpenMethods.containsKey(moduleId);
 
+  bool hasNativeSplitCandidate(String moduleId) =>
+      const {'media', 'browser', 'home'}.contains(moduleId);
+
+  /// Z1: launches a Core-only signed ZIP probe, never PackageInstaller.
+  Future<void> openZipProbe() =>
+      _channel.invokeMethod<void>('openZipProbeInstaller');
+
   Future<void> openNative(String moduleId) async {
     final method = _nativeOpenMethods[moduleId];
     if (method == null) throw UnsupportedError('模块尚无原生入口');
@@ -146,6 +153,21 @@ class _ModuleCenterPageState extends State<ModuleCenterPage>
     }
   }
 
+  Future<void> _openZipProbe() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await widget.control.openZipProbe();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('无法打开 ZIP 实验安装器：$error')),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   Future<void> _open(ModuleState module) async {
     if (_saving || !module.installed || !module.enabled) return;
     setState(() => _saving = true);
@@ -219,7 +241,16 @@ class _ModuleCenterPageState extends State<ModuleCenterPage>
           padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
           child: Text(
             'Core 搜索与路由始终可用。关闭模块不删除笔记、规则、下载或其他文件。'
-            '未安装的模块可以选择本地 Split APK。系统会核验版本、签名并要求确认；安装后请返回本页刷新。',
+            '现有 Split APK 安装仍保留为回退方案。ZIP 动态加载仅开放 Z1 签名测试，'
+          '并不代表 Browser、Media 或其他业务模块已可通过 ZIP 安装。',
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+          child: OutlinedButton.icon(
+            onPressed: _saving ? null : _openZipProbe,
+            icon: const Icon(Icons.folder_zip_outlined),
+            label: const Text('ZIP 模块安装实验（Z1）'),
           ),
         ),
         if (_error != null)
@@ -242,7 +273,9 @@ class _ModuleCenterPageState extends State<ModuleCenterPage>
             subtitle: Text(
               '${module.summary}\n'
               '${!module.installed
-                  ? "未安装 · 可选择本地 Split APK"
+                  ? (widget.control.hasNativeSplitCandidate(module.id)
+                      ? "未安装 · 原生 Split APK 候选（非 ZIP）"
+                      : "未安装 · 暂无完整可安装模块")
                   : module.delivery == "dynamic_split"
                   ? "系统 Split 已安装 · 需验证功能"
                   : module.canDisable
@@ -251,11 +284,13 @@ class _ModuleCenterPageState extends State<ModuleCenterPage>
             ),
             isThreeLine: true,
             trailing: !module.installed
-                ? OutlinedButton(
-                    key: ValueKey('install-${module.id}'),
-                    onPressed: _saving ? null : () => _install(module),
-                    child: const Text('本地安装'),
-                  )
+                ? widget.control.hasNativeSplitCandidate(module.id)
+                    ? OutlinedButton(
+                        key: ValueKey('install-${module.id}'),
+                        onPressed: _saving ? null : () => _install(module),
+                        child: const Text('Split APK'),
+                      )
+                    : const Text('待交付')
                 : Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
