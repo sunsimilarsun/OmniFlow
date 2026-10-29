@@ -69,9 +69,10 @@ internal class TodoHostedScreen(host: ModuleHostActivity, private val route: Str
         this.hint = hint
         setSingleLine(true)
     }
-    private fun navigate(page: String, id: String? = null) {
+    private fun navigate(page: String, id: String? = null, parentId: String? = null) {
         val intent = ModuleHostActivity.intentFor(host, "todo", page)
         if (id != null) intent.putExtra(TodoReminders.EXTRA_ITEM, id)
+        if (parentId != null) intent.putExtra("dev.omniflow.todo.parentId", parentId)
         host.startActivity(intent)
     }
 
@@ -188,7 +189,10 @@ internal class TodoHostedScreen(host: ModuleHostActivity, private val route: Str
 
     private fun showDetail() {
         val id = host.intent.getStringExtra(TodoReminders.EXTRA_ITEM)
+        val incomingParent = if (id == null) host.intent.getStringExtra(
+            "dev.omniflow.todo.parentId") else null
         body.addView(label(if (id == null) "新增事项" else "事项详情", 23f))
+        if (incomingParent != null) body.addView(label("子任务，父任务 ID：" + incomingParent))
         task({
             val store = TodoStore.get(host)
             (if (id == null) null else store.getItem(id)) to store.lists()
@@ -231,6 +235,7 @@ internal class TodoHostedScreen(host: ModuleHostActivity, private val route: Str
                         "priority" to priority.selectedItemPosition,
                         "repeatRule" to codes[repeat.selectedItemPosition],
                         "listId" to lists[listPicker.selectedItemPosition]["id"],
+                        "parentId" to (item?.get("parentId") ?: incomingParent),
                         "remind" to reminder.isChecked
                     )
                     execute {
@@ -249,6 +254,9 @@ internal class TodoHostedScreen(host: ModuleHostActivity, private val route: Str
                     }
                 })
                 if (item != null) {
+                    if (item["completedAt"] == null) body.addView(button("新增子任务") {
+                        navigate("detail", parentId = id)
+                    })
                     body.addView(button(if (item["completedAt"] == null) "标记完成" else "恢复未完成") {
                         val completed = item["completedAt"] == null
                         execute {
