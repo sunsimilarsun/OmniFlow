@@ -106,10 +106,10 @@ internal object RssNetwork {
         if (bytes.size > MAX_BYTES) throw RssNetworkFailure("TOO_LARGE")
         val declared = if (kind == "rss") {
             val prolog = String(bytes.take(256).toByteArray(), Charsets.ISO_8859_1)
-            Regex("""<\\?xml\\b[^>]{0,200}\\bencoding\\s*=\\s*["']([A-Za-z0-9_-]+)["']""",
+            Regex("""<\?xml\b[^>]{0,200}\bencoding\s*=\s*["']([A-Za-z0-9_-]+)["']""",
                 RegexOption.IGNORE_CASE).find(prolog)?.groupValues?.get(1).orEmpty()
         } else ""
-        val header = Regex("""charset\\s*=\\s*["']?([A-Za-z0-9_-]+)""",
+        val header = Regex("""charset\s*=\s*["']?([A-Za-z0-9_-]+)""",
             RegexOption.IGNORE_CASE).find(contentType)?.groupValues?.get(1).orEmpty()
         val bom = if (bytes.size >= 2 && bytes[0] == 0xff.toByte() &&
             bytes[1] == 0xfe.toByte()) "utf-16le"
