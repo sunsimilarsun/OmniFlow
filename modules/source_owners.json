@@ -276,6 +276,9 @@
     "lib/src/core/action_command_contract.dart": "core",
     "lib/src/core/action_planning_port.dart": "core",
     "lib/src/ai/action_planning_adapter.dart": "ai",
-    "lib/src/core/feature_launcher_page.dart": "core"
+    "lib/src/core/feature_launcher_page.dart": "core",
+    "native/android/ZipProbePolicy.kt": "core",
+    "native/android/ZipProbeRuntime.kt": "core",
+    "native/android/ZipProbeInstallActivity.kt": "core"
   }
 }
