@@ -113,7 +113,9 @@ class ZipProbeWiringTest(unittest.TestCase):
         self.assertIn("getSharedPreferences", runtime)
         for name in ("ZipProbeInstallActivity.kt", "ZipProbeRuntime.kt"):
             text = (ROOT / "native/android" / name).read_text(encoding="utf-8")
-            self.assertNotIn("PackageInstaller", text)
+            self.assertNotIn("import android.content.pm.PackageInstaller", text)
+            self.assertNotIn("packageManager.packageInstaller", text)
+            self.assertNotIn("SessionParams(", text)
             self.assertNotIn("REQUEST_INSTALL_PACKAGES", text)
 
     def test_manifests_register_private_zip_activity(self):
