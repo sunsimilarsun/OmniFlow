@@ -253,5 +253,23 @@ if xml.count('android.intent.category.LAUNCHER') < 2:
     # One LAUNCHER is the query-visibility declaration; one is the actual activity.
     raise SystemExit("Missing launcher entry or package visibility query")
 
+# Native Core module installer is never exported. Android system confirms each session.
+installer_activity = """        <activity
+            android:name=".ModuleInstallActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:launchMode="singleTop" />
+"""
+if 'android:name=".ModuleInstallActivity"' not in xml:
+    xml = xml.replace('</application>', installer_activity + '    </application>', 1)
+else:
+    declared = re.search(r'<activity\\b[^>]*android:name="\\.ModuleInstallActivity"[^>]*/>', xml, re.S)
+    if not declared or 'android:exported="false"' not in declared.group(0):
+        raise SystemExit("Unsafe module installer declaration")
+if 'android.permission.REQUEST_INSTALL_PACKAGES' not in xml:
+    xml = xml.replace('<application',
+        '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\\n'
+        '    <application', 1)
+
 manifest.write_text(xml, encoding="utf-8")
 print("Android host split: native RouterEntryActivity launcher + on-demand Flutter MainActivity")
