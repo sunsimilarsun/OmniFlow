@@ -276,9 +276,11 @@ internal class RssStateStore(context: Context) {
         val old = cache()
         val previous = old.status[source.id] ?: Status()
         val succeeded = error.isEmpty()
-        val history = if (succeeded) (listOf(
-            "${now}:${if (source.kind == "api") value.orEmpty().take(80) else items?.size ?: 0}"
-        ) + previous.history).take(16) else previous.history
+        val entry = if (succeeded) {
+            "${now}:ok:${if (source.kind == "api") "metric" else items?.size ?: 0}"
+        } else "${now}:error:${error.take(48)}"
+        // Historical cards contain counts and error codes, never API values/URLs.
+        val history = (listOf(entry) + previous.history).take(16)
         val next = previous.copy(
             fetchedAt = if (succeeded) now else previous.fetchedAt,
             attemptedAt = now, retryAt = retryAt, error = error, inFlight = false,
