@@ -65,7 +65,7 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
 } else { throw 'Module build profiles require Python 3.' }
 if ($LASTEXITCODE -ne 0) { throw 'Full module profile generation refused.' }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
-foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'ModuleBuildProfile.kt', 'WorkspaceFeatureBridge.kt', 'WorkspaceFeatureHost.kt', 'BrowserSplitInstallPolicy.kt', 'ModuleSplitInstallPolicy.kt', 'ModuleSplitApkInspector.kt', 'ModuleInstallActivity.kt', 'FeatureEntryPoints.kt', 'OptionalFeaturePorts.kt', 'HomeProjectionContracts.kt', 'TodoHomeProjectionPublisher.kt', 'ModuleCapabilityProtocolV1.kt', 'MediaCapabilityProtocolV1.kt', 'MediaCapabilityRouter.kt', 'ExternalMediaRoutePolicy.kt', 'ExternalMediaLauncher.kt')) {
+foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'ModuleBuildProfile.kt', 'WorkspaceFeatureBridge.kt', 'WorkspaceFeatureHost.kt', 'BrowserSplitInstallPolicy.kt', 'ModuleSplitInstallPolicy.kt', 'ModuleSplitApkInspector.kt', 'ModuleInstallActivity.kt', 'ZipProbePolicy.kt', 'ZipProbeRuntime.kt', 'ZipProbeInstallActivity.kt', 'FeatureEntryPoints.kt', 'OptionalFeaturePorts.kt', 'HomeProjectionContracts.kt', 'TodoHomeProjectionPublisher.kt', 'ModuleCapabilityProtocolV1.kt', 'MediaCapabilityProtocolV1.kt', 'MediaCapabilityRouter.kt', 'ExternalMediaRoutePolicy.kt', 'ExternalMediaLauncher.kt')) {
   Copy-Item (Join-Path $project ('native/android/' + $moduleSource)) (Join-Path $kotlin $moduleSource) -Force
 }
 foreach ($taskSource in @('TodoStore.kt', 'TodoReminders.kt', 'TodoBridge.kt')) {
@@ -456,6 +456,18 @@ if (-not $raw.Contains('android:name=".ModuleInstallActivity"')) {
 if (-not $raw.Contains('android.permission.REQUEST_INSTALL_PACKAGES')) {
   $raw = $raw.Replace('<application',
     '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />' + [Environment]::NewLine + '    <application')
+}
+# Independent Z1 ZIP experiment activity: no Android app installer permission.
+$zipProbeActivity = @'
+        <activity
+            android:name=".ZipProbeInstallActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+'@
+if (-not $raw.Contains('android:name=".ZipProbeInstallActivity"')) {
+  $raw = $raw.Replace('</application>', $zipProbeActivity + [Environment]::NewLine + '    </application>')
+} elseif ($raw -notmatch '<activity\\b(?=[^>]*android:name="\\.ZipProbeInstallActivity")(?=[^>]*android:exported="false")[^>]*/>') {
+  throw 'Unsafe ZIP probe installer manifest'
 }
 # Keep the Windows host aligned with patch_android_manifest.py: migrate a
 # pre-existing Router too, and reject partial/unsafe declarations.
