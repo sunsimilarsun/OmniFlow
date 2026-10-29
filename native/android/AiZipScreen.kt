@@ -67,8 +67,8 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
         root.addView(scrolling, LinearLayout.LayoutParams(-1, 0, 1f))
         host.setContentView(root)
 
-        draftText = state?.getString("ai.zip.composer") ?: ""
-        draftContext = state?.getString("ai.zip.reference") ?: ""
+        // No ordinary draft or selected reference is copied into an Android
+        // saved-state Bundle. Router can restore its own approved journal.
         acceptLaunch(host.intent, state == null)
         refresh()
     }
@@ -82,9 +82,7 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
 
     override fun onSaveInstanceState(state: Bundle) {
         captureEditor()
-        state.putString("ai.zip.composer", draftText)
-        state.putString("ai.zip.reference", draftContext)
-        // Never write the transient Router send permission into a Bundle.
+        // No message/reference/API Key or transient permission in saved state.
     }
 
     override fun onBackPressed() {
@@ -147,6 +145,7 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
                 else -> InputType.TYPE_CLASS_TEXT
             }
             if (multiline) { minLines = 2; maxLines = 6 }
+            if (password) isSaveEnabled = false
         }
 
     private fun controls(vararg views: View) {
