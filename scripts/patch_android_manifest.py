@@ -266,6 +266,20 @@ else:
     declared = re.search(r'<activity\b[^>]*android:name="\.ModuleInstallActivity"[^>]*/>', xml, re.S)
     if not declared or 'android:exported="false"' not in declared.group(0):
         raise SystemExit("Unsafe module installer declaration")
+# ZIP Z1 is an explicitly private Activity. This install path does not use
+# PackageInstaller and does not require unknown-source installation privileges.
+zip_probe_activity = """        <activity
+            android:name=".ZipProbeInstallActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+"""
+if 'android:name=".ZipProbeInstallActivity"' not in xml:
+    xml = xml.replace('</application>', zip_probe_activity + '    </application>', 1)
+else:
+    declared = re.search(r'<activity\\b[^>]*android:name="\\.ZipProbeInstallActivity"[^>]*/>', xml, re.S)
+    if not declared or 'android:exported="false"' not in declared.group(0):
+        raise SystemExit("Unsafe ZIP probe installer declaration")
+
 if 'android.permission.REQUEST_INSTALL_PACKAGES' not in xml:
     xml = xml.replace('<application',
         '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n'
