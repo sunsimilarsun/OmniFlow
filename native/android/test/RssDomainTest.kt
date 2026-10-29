@@ -95,6 +95,25 @@ class RssDomainTest {
         assertTrue(RssNetwork.checkAddress(InetAddress.getByName("8.8.8.8")))
     }
 
+    @Test fun charsetDeclarationBomAndMalformedUtf8AreHandled() {
+        val xml = """<?xml version="1.0" encoding="GBK"?>
+            <rss><channel><item><title>中文订阅</title></item></channel></rss>"""
+        val bytes = xml.toByteArray(java.nio.charset.Charset.forName("GB18030"))
+        val decoded = RssNetwork.decodeResponse(bytes, "application/rss+xml", "rss")
+        assertEquals("中文订阅", RssDomain.decodeFeed(subscription, decoded).single().title)
+        val bom = byteArrayOf(0xef.toByte(), 0xbb.toByte(), 0xbf.toByte()) +
+            "<rss><channel/></rss>".toByteArray(Charsets.UTF_8)
+        assertTrue(RssNetwork.decodeResponse(bom,
+            "application/rss+xml; charset=UTF-8", "rss").startsWith("<rss>"))
+        try {
+            RssNetwork.decodeResponse(byteArrayOf(0xc3.toByte(), 0x28),
+                "application/rss+xml", "rss")
+            fail("Malformed UTF-8 accepted")
+        } catch (error: RssNetworkFailure) {
+            assertEquals("ENCODING_INVALID", error.code)
+        }
+    }
+
     @Test fun sourceLimitsRejectUnauthorizedRefreshIntervalsAndFilters() {
         for (minute in listOf(-1, 1, 2, 999)) {
             try { RssDomain.source(subscription.copy(refreshMinutes = minute))
