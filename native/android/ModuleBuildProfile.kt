@@ -7,8 +7,9 @@ import java.io.FileNotFoundException
 
 /**
  * The signed APK owns this membership manifest, not SharedPreferences or
- * an untrusted downloaded module index. A Core-only APK declares no optional
- * feature implementations until verified Android split delivery is available.
+ * an untrusted downloaded module index. A Core-only base declares no optional
+ * modules. The platform PackageManager may additionally confirm a native
+ * Media Split installed by the Android installer (never by SharedPreferences).
  *
  * Legacy full APKs have no manifest and keep the previous built-in semantics.
  * A PRESENT but corrupt manifest fails closed (no optional modules installed).
@@ -18,6 +19,28 @@ object ModuleBuildProfile {
     private const val MAX_BYTES = 64 * 1024
 
     @Volatile private var installedCache: Set<String>? = null
+
+    /** Explicit refresh after system installation or app resume; never install here. */
+    fun invalidate() {
+        synchronized(this) { installedCache = null }
+    }
+
+    /**
+     * Core's asset declaration remains authoritative for bundled modules.
+     * Dynamic modules are admitted only for a matching Core-only host and
+     * literal split names reported by Android PackageManager.
+     */
+    internal fun mergeInstalledIds(
+        profile: String, declared: Set<String>, platformSplits: Set<String>
+    ): Set<String> =
+        if (profile == "core") declared + (platformSplits intersect setOf("media"))
+        else declared
+
+    private fun installedPlatformSplits(context: Context): Set<String> =
+        try {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            info.splitNames?.toSet().orEmpty()
+        } catch (_: Exception) { emptySet() }
 
     fun installedIds(context: Context): Set<String> {
         installedCache?.let { return it }
@@ -60,7 +83,7 @@ object ModuleBuildProfile {
                 val id = raw.optString(index)
                 if (id !in available || !ids.add(id)) return emptySet()
             }
-            ids
+            mergeInstalledIds(profile, ids, installedPlatformSplits(context))
         } catch (_: Exception) {
             emptySet()
         }

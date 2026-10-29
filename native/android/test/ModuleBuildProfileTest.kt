@@ -13,6 +13,17 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class ModuleBuildProfileTest {
+    @Test fun platformOnlyAddsExactMediaSplitToCoreOnlyHost() {
+        assertEquals(setOf("media"), ModuleBuildProfile.mergeInstalledIds(
+            "core", emptySet(), setOf("media", "config.en", "fake_media", "browser")))
+        assertEquals(emptySet<String>(), ModuleBuildProfile.mergeInstalledIds(
+            "core", emptySet(), setOf("config.media", "media_fake")))
+        assertEquals(setOf("notes"), ModuleBuildProfile.mergeInstalledIds(
+            "full", setOf("notes"), setOf("media")))
+        assertEquals(setOf("notes"), ModuleBuildProfile.mergeInstalledIds(
+            "media", setOf("notes"), setOf("media")))
+    }
+
     @Test fun fullHostEmbedsHonestSignedApkModuleMembership() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manifest = context.assets.open(ModuleBuildProfile.ASSET_NAME).use {

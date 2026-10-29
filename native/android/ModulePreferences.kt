@@ -22,6 +22,7 @@ object ModulePreferences {
             ModuleCatalog.isEnabled(id, current(context))
 
     fun list(context: Context): List<Map<String, Any>> {
+        ModuleBuildProfile.invalidate() // user-visible discovery after a split install
         val disabled = current(context)
         val installed = ModuleBuildProfile.installedIds(context)
         return ModuleCatalog.modules.map {
@@ -31,16 +32,20 @@ object ModulePreferences {
     }
 
     /** Report signed-package membership, never a speculative install state. */
-    fun capabilities(context: Context): List<Map<String, Any?>> =
-        ModuleCapabilityProtocolV1.discover(
+    fun capabilities(context: Context): List<Map<String, Any?>> {
+        ModuleBuildProfile.invalidate() // refresh PackageManager splitNames
+        return ModuleCapabilityProtocolV1.discover(
             ModuleBuildProfile.installedIds(context), current(context))
+    }
 
     fun resolveCapability(
         context: Context, capabilityId: String, interfaceVersion: Int
-    ): ModuleCapabilityProtocolV1.Discovery =
-        ModuleCapabilityProtocolV1.resolve(
+    ): ModuleCapabilityProtocolV1.Discovery {
+        ModuleBuildProfile.invalidate()
+        return ModuleCapabilityProtocolV1.resolve(
             capabilityId, ModuleBuildProfile.installedIds(context),
             current(context), interfaceVersion)
+    }
 
     @Synchronized
     fun setEnabled(context: Context, id: String?, enabled: Boolean?): List<Map<String, Any>> {

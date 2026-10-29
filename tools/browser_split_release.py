@@ -95,7 +95,10 @@ def apk_identity(path: Path, aapt: str, apksigner: str) -> dict:
 
 
 def create_offer(base: Path, split: Path, *, aapt: str = "aapt",
-                 apksigner: str = "apksigner", url: str | None = None) -> dict:
+                 apksigner: str = "apksigner", url: str | None = None,
+                 module_id: str = "browser", split_name: str = "browser") -> dict:
+    if (module_id, split_name) not in {("browser", "browser"), ("media", "media")}:
+        raise Refused("Unknown or mismatched signed module identity")
     if url is not None and not official_url(url):
         raise Refused("Network URL must be an exact official release asset")
     base_sha, base_size = metadata(base)
@@ -106,13 +109,13 @@ def create_offer(base: Path, split: Path, *, aapt: str = "aapt",
         raise Refused("APK changed between hashing and signature verification")
     if root["packageName"] != PACKAGE or root["splitName"]:
         raise Refused("Base APK package name/split identity invalid")
-    if part["packageName"] != PACKAGE or part["splitName"] != SPLIT:
+    if part["packageName"] != PACKAGE or part["splitName"] != split_name:
         raise Refused("Expected the signed browser split APK")
     if root["versionCode"] != part["versionCode"] or root["versionCode"] <= 0:
         raise Refused("Split and base versionCode mismatch")
     if root["signerSha256"] != part["signerSha256"]:
         raise Refused("Split and base signing certificates mismatch")
-    return {"schemaVersion": 1, "moduleId": "browser", "format": "android_split_apk",
+    return {"schemaVersion": 1, "moduleId": module_id, "format": "android_split_apk",
             **part, "sha256": sha, "sizeBytes": size, "source": "network" if url else "local",
             "downloadUrl": url, "trustedNetworkIndex": False}
 
