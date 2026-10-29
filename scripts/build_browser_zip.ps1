@@ -6,10 +6,15 @@ param(
   [Parameter(Mandatory)][string]$D8Jar,
   [string]$DebugKeystore = $(if ($env:ANDROID_USER_HOME) { Join-Path $env:ANDROID_USER_HOME 'debug.keystore' } else { Join-Path $env:USERPROFILE '.android/debug.keystore' }),
   [int]$ModuleVersion = 2,
+  [string]$Core13Apk = '',
   [switch]$RunTests
 )
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+if ($Core13Apk) {
+  if (-not (Test-Path -LiteralPath $Core13Apk -PathType Leaf)) { throw 'Core13 APK file not found' }
+  $Core13Apk = [IO.Path]::GetFullPath($Core13Apk)
+}
 if (Test-Path -LiteralPath $Output) { throw 'Output must be a new directory' }
 New-Item -ItemType Directory -Path $Output | Out-Null
 $Output = (Resolve-Path -LiteralPath $Output).Path
@@ -17,7 +22,9 @@ $env:Path = (Join-Path $FlutterSdk 'bin') + ';' + $env:Path
 function Invoke-Checked([scriptblock]$Action) { & $Action; if ($LASTEXITCODE -ne 0) { throw 'Build step failed' } }
 $core = Join-Path $Output 'core-project'
 $browser = Join-Path $Output 'browser-project'
-Invoke-Checked { & $Python (Join-Path $root 'tools/stage_core_profile.py') --root $root --output $core }
+if (-not $Core13Apk) {
+  Invoke-Checked { & $Python (Join-Path $root 'tools/stage_core_profile.py') --root $root --output $core }
+}
 Invoke-Checked { & $Python (Join-Path $root 'tools/stage_module_profile.py') --root $root --module browser --output $browser }
 $export = @'
 tasks.register<Copy>("exportZipRuntime") {
@@ -50,7 +57,8 @@ android { testOptions { unitTests.isIncludeAndroidResources = true } }
   Copy-Item (Join-Path $browser 'android/app/src/main/assets/omniflow/module_profile.json') $assets
   Copy-Item (Join-Path $browser 'android/app/src/main/res/*') $resources -Recurse -Force
 }
-foreach ($project in @($core,$browser)) {
+$stagedProjects = if ($Core13Apk) { @($browser) } else { @($core,$browser) }
+foreach ($project in $stagedProjects) {
   Push-Location $project
   try { Invoke-Checked { flutter pub get } } finally { Pop-Location }
 }
@@ -60,9 +68,11 @@ try {
   Invoke-Checked { .\gradlew.bat :feature:assembleDebug :core:assembleDebug :feature:exportZipRuntime --no-daemon }
 }
 finally { Pop-Location }
-Push-Location (Join-Path $core 'android')
-try { Invoke-Checked { .\gradlew.bat :app:assembleDebug '-Ptarget=lib/main_core.dart' --no-daemon } }
-finally { Pop-Location }
+if (-not $Core13Apk) {
+  Push-Location (Join-Path $core 'android')
+  try { Invoke-Checked { .\gradlew.bat :app:assembleDebug '-Ptarget=lib/main_core.dart' --no-daemon } }
+  finally { Pop-Location }
+}
 $artifacts = Join-Path $Output 'artifacts'
 New-Item -ItemType Directory -Path $artifacts | Out-Null
 $zip = Join-Path $artifacts 'OmniFlow-Browser.zip'
@@ -72,7 +82,18 @@ Invoke-Checked { & $Python (Join-Path $root 'tools/package_browser_zip.py') --fe
 Invoke-Checked { jarsigner -keystore $DebugKeystore -storepass android -keypass android -sigalg SHA256withRSA -digestalg SHA-256 $zip androiddebugkey }
 Invoke-Checked { jarsigner -verify $zip }
 $apk = Join-Path $artifacts 'OmniFlow-Core.apk'
-Copy-Item -LiteralPath (Join-Path $core 'build/app/outputs/apk/debug/app-debug.apk') -Destination $apk
+if ($Core13Apk) {
+  Copy-Item -LiteralPath $Core13Apk -Destination $apk
+  $aapt = Join-Path $buildTools.FullName 'aapt.exe'
+  if (-not (Test-Path -LiteralPath $aapt -PathType Leaf)) { throw 'Android aapt unavailable' }
+  $badging = & $aapt dump badging $apk
+  if ($LASTEXITCODE -ne 0 -or
+      -not ([regex]::IsMatch(($badging -join "`n"), "(?m)^package: name='dev\\.omniflow\\.omniflow' versionCode='13'"))) {
+    throw 'Supplied Core APK must be OmniFlow Core 0.3.4+13'
+  }
+} else {
+  Copy-Item -LiteralPath (Join-Path $core 'build/app/outputs/apk/debug/app-debug.apk') -Destination $apk
+}
 $apkCertificate = & (Join-Path $buildTools.FullName 'apksigner.bat') verify --print-certs $apk
 if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed' }
 $zipCertificate = & keytool -printcert -jarfile $zip
@@ -80,5 +101,9 @@ if ($LASTEXITCODE -ne 0) { throw 'ZIP certificate could not be read' }
 $apkDigest = [regex]::Match(($apkCertificate -join "`n"), 'certificate SHA-256 digest: ([0-9a-fA-F]{64})').Groups[1].Value.ToLower()
 $zipDigest = [regex]::Match(($zipCertificate -join "`n"), 'SHA256:\s*([0-9A-Fa-f:]{95})').Groups[1].Value.Replace(':','').ToLower()
 if (!$apkDigest -or $apkDigest -ne $zipDigest) { throw 'Core APK and Browser ZIP signing certificates differ' }
+if ($Core13Apk) {
+  Invoke-Checked { & $Python (Join-Path $root 'tools/verify_zip_release_pair.py') --apk $apk --module-zip $zip --aapt (Join-Path $buildTools.FullName 'aapt.exe') --apksigner (Join-Path $buildTools.FullName 'apksigner.bat') --output (Join-Path $Output 'core13-browser-pair.json') --signing-purpose local-test }
+  Invoke-Checked { & $Python (Join-Path $root 'tools/verify_zip_binary_compatibility.py') --core $apk --module $zip --output (Join-Path $Output 'core13-browser-binary-info.json') }
+}
 foreach ($file in @($apk,$zip)) { ((Get-FileHash -LiteralPath $file).Hash.ToLower() + '  ' + [IO.Path]::GetFileName($file)) | Set-Content -LiteralPath ($file+'.sha256') }
 Write-Host "Core APK and signed Browser ZIP: $artifacts (device acceptance still required)"
