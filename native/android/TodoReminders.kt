@@ -144,6 +144,24 @@ internal object TodoReminders {
         } catch (_: Exception) { mark("error", null, snooze) }
     }
 
+    /**
+     * Explicit short maintenance job for the generic ZIP host. An opaque
+     * offset is a cursor for that one pass, NOT a durable alarm trigger.
+     * System boot/time events retain the full Todo-owned reconciliation.
+     */
+    fun reconcileBounded(context: Context, offset: Int, limit: Int): Int {
+        require(offset in 0..50000 && limit in 1..128) { "INVALID_RECONCILE_WINDOW" }
+        val store = TodoStore.get(context)
+        val ids = (store.pendingIds() + store.knownScheduleIds()).distinct().sorted()
+        val page = ids.drop(offset).take(limit)
+        for (id in page) {
+            if (Thread.currentThread().isInterrupted) break
+            runCatching { reconcileOne(context, id) }
+        }
+        runCatching { TodoHomeProjectionPublisher.publishTodos(context) }
+        return page.size
+    }
+
     fun reconcileAll(context: Context) {
         val store = TodoStore.get(context)
         // Include old derived alarm entries: a deleted/completed/disabled task
