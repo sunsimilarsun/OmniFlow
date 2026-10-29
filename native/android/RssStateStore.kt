@@ -131,7 +131,7 @@ internal class RssStateStore(context: Context) {
             value.sources.map { it.id }.toSet().size != value.sources.size ||
             value.sources.map { it.endpoint }.toSet().size != value.sources.size)
             throw RssDomainFailure("SUBSCRIPTION_DUPLICATE_OR_FULL")
-        value.sources.forEach(RssDomain::source)
+        value.sources.forEach { RssDomain.source(it) }
         write(authority, encodeConfig(value), 192 * 1024)
         value
     }
