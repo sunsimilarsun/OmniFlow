@@ -238,6 +238,32 @@ class MainActivity : FlutterActivity() {
                     } catch (_: Exception) {
                         result.error("ROUTER_LAUNCH_FAILED", "无法启动原生搜索窗口", null)
                     }
+                    "openModuleInstaller" -> {
+                        val moduleId = (call.arguments as? Map<*, *>)?.get("moduleId") as? String
+                        when {
+                            ModuleCatalog.find(moduleId) == null ->
+                                result.error("UNKNOWN_MODULE", "不存在该模块", null)
+                            !ModuleBuildProfile.isCoreOnlyHost(this) ->
+                                result.error("NOT_CORE_ONLY", "当前安装包不允许追加模块", null)
+                            moduleId in ModuleBuildProfile.installedIds(this) ->
+                                result.error("ALREADY_INSTALLED", "模块已安装", null)
+                            else -> try {
+                                startActivity(Intent(this, ModuleInstallActivity::class.java).apply {
+                                    putExtra(ModuleInstallActivity.EXTRA_MODULE_ID, moduleId)
+                                })
+                                result.success(null) // Opens installer; NOT installation success.
+                            } catch (_: Exception) {
+                                result.error("INSTALLER_UNAVAILABLE", "无法打开系统模块安装器", null)
+                            }
+                        }
+                    }
+                    "getModuleInstallState" -> {
+                        val pending = ModuleInstallJournal.active(this)
+                        result.success(mapOf(
+                            "status" to if (pending == null) "idle" else "pending",
+                            "moduleId" to pending?.moduleId
+                        ))
+                    }
                     "getModuleStates" -> try {
                         result.success(ModulePreferences.list(this))
                     } catch (_: Exception) {
