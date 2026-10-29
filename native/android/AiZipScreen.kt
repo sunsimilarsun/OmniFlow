@@ -40,6 +40,7 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
     private var contextEditor: EditText? = null
     private var liveReply: TextView? = null
     private var streamText = ""
+    private var notice: String? = null
     private var sending = false
     @Volatile private var closed = false
     @Volatile private var transport: AiZipTransport? = null
@@ -167,9 +168,19 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
     private fun work(action: () -> Unit, done: (() -> Unit)? = null) {
         try {
             io.execute {
-                try { action(); if (done != null) post(done) }
-                catch (error: AiZipFailure) { post { status.text = error.code } }
-                catch (_: Exception) { post { status.text = "AI_STORAGE_OR_REQUEST_FAILED（未自动重发）" } }
+                try { action() }
+                catch (error: AiZipFailure) {
+                    post { notice = error.code; status.text = error.code }
+                }
+                catch (_: Exception) {
+                    post {
+                        notice = "AI_STORAGE_OR_REQUEST_FAILED（未自动重发）"
+                        status.text = notice
+                    }
+                } finally {
+                    // A failed key read/reservation must not leave the Send UI locked.
+                    if (done != null) post(done)
+                }
             }
         } catch (_: RejectedExecutionException) {
             status.text = "AI_PAGE_CLOSED"
@@ -192,7 +203,7 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
         body.removeAllViews()
         liveReply = null
         val data = snapshot ?: return
-        status.text = if (sending) "正在请求模型（可停止）" else "AI ZIP · 本地加密历史 · 不自动执行设备动作"
+        status.text = notice ?: if (sending) "正在请求模型（可停止）" else "AI ZIP · 本地加密历史 · 不自动执行设备动作"
         when (route) {
             "chat" -> renderChat(data)
             "history" -> renderHistory(data)
@@ -378,6 +389,7 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
         if (sending || raw.isBlank() || raw.length > 16000 || reference.length > 12000) {
             status.text = "请输入有效内容（正文≤16000、引用≤12000字）"; return
         }
+        notice = null
         sending = true
         val call = AiZipTransport()
         transport = call
@@ -387,15 +399,22 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
             val cfg = AiZipEndpoint.fromSettings(current.getJSONObject("settings"))
             val secret = vault.read(cfg.origin) ?: throw AiZipFailure("KEY_MISSING")
             if (call !== transport) return@work
-            val reservation = history.reservation(raw, routerId, reference)
+            // Editing a Router draft retires the original one-shot identity.
+            // Only its exact persisted immutable text may claim the Router ID.
+            val boundRouter = routerId?.takeIf {
+                RouterAiDraftStore(host.applicationContext).read(it)?.rawInput == raw
+            }
+            val reservation = history.reservation(raw, boundRouter, reference)
             if (!reservation.shouldDispatch) {
-                post { status.text = "找到已有本地请求回执；不会再次发送" }
+                post { notice = "找到已有本地请求回执；不会再次发送" }
                 return@work
             }
-            if (routerId != null) acknowledgeRouter(routerId, reservation.userId)
+            if (boundRouter != null) acknowledgeRouter(boundRouter, reservation.userId)
             post {
                 draftText = ""
                 draftContext = ""
+                composer?.setText("")
+                contextEditor?.setText("")
                 pendingRouterId = null
                 streamText = ""
             }
@@ -405,6 +424,7 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
 
     private fun beginRetry(conversationId: String) {
         if (sending) return
+        notice = null
         sending = true
         val call = AiZipTransport()
         transport = call
@@ -450,16 +470,16 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
                 }
             })
             history.finish(reservation, response, "complete", "complete")
-            post { status.text = "完成；回执已保存" }
+            post { notice = "完成；回执已保存"; status.text = notice }
         } catch (failure: AiZipTransportFailure) {
             val cancelled = failure.code == "CANCELLED"
             history.finish(reservation, partial, if (cancelled) "interrupted" else "failed",
                 if (cancelled) "cancelled" else "deliveryUnknown")
-            post { status.text = "生成未确认：" + failure.code + "；不会自动重试" }
+            post { notice = "生成未确认：" + failure.code + "；不会自动重试"; status.text = notice }
         } catch (_: Exception) {
             // Keep the persisted deliveryUnknown reservation on uncertain storage
             // or network outcomes. Never make a missing receipt a retry permit.
-            post { status.text = "回执或网络状态不确定，请核查历史；不会自动重试" }
+            post { notice = "回执或网络状态不确定，请核查历史；不会自动重试"; status.text = notice }
         }
     }
 
