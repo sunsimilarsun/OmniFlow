@@ -4,7 +4,6 @@ package dev.omniflow.omniflow
 object ModuleSplitInstallPolicy {
     const val PACKAGE = "dev.omniflow.omniflow"
     const val MAX_APK_BYTES = 200L * 1024 * 1024
-    private val moduleIds = setOf("browser", "media", "notes", "todo", "rss", "ai", "home", "actions")
 
     data class Host(val packageName: String, val versionCode: Long,
         val coreOnly: Boolean, val builtInModules: Set<String>, val installedSplits: Set<String>)
@@ -14,7 +13,7 @@ object ModuleSplitInstallPolicy {
         WRONG_PACKAGE, WRONG_SPLIT, WRONG_VERSION, INVALID_ARTIFACT }
 
     fun evaluate(moduleId: String?, host: Host, apk: Artifact): Code {
-        if (moduleId !in moduleIds) return Code.UNKNOWN_MODULE
+        if (ModuleCatalog.find(moduleId) == null) return Code.UNKNOWN_MODULE
         if (!host.coreOnly || host.builtInModules.isNotEmpty()) return Code.NOT_CORE_ONLY
         if (moduleId in host.installedSplits) return Code.ALREADY_INSTALLED
         if (host.packageName != PACKAGE || apk.packageName != PACKAGE)
