@@ -70,6 +70,103 @@ class BrowserZipEntry : ZipBrowserEntrypoint {
         else BrowserScreen(host)
 }
 
+
+/**
+ * Browser-owned request construction for Core 13. No private Media or Media3
+ * type crosses the ZIP boundary. Only the explicit user download confirmation
+ * creates a mutation with confirmed=true. Private headers are never forwarded.
+ */
+internal object BrowserMediaHandoff {
+    private val protocol = MediaCapabilityProtocolV1
+    private val capability = MediaCapabilityProtocolV1.Capability
+
+    private fun request(
+        id: String, arguments: Map<String, Any?>,
+        idempotencyKey: String? = null
+    ) = MediaCapabilityProtocolV1.Request(
+        MediaCapabilityProtocolV1.VERSION, UUID.randomUUID().toString(),
+        id, idempotencyKey, arguments
+    )
+
+    private fun validOrigin(value: String): Boolean = try {
+        val uri = java.net.URI(value)
+        uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank() &&
+            uri.rawUserInfo == null && uri.rawPath == "/" &&
+            uri.rawQuery == null && uri.rawFragment == null &&
+            uri.port != 0 && uri.port <= 65535 && value.length <= 512 &&
+            value.none { it.code < 32 || it.code == 127 }
+    } catch (_: Exception) { false }
+
+    private fun linkArguments(
+        url: String, kind: String, title: String, headers: Map<String, String>
+    ): Map<String, Any?> = linkedMapOf<String, Any?>(
+        "url" to url,
+        "kind" to kind
+    ).apply {
+        title.take(120).filter { it.code >= 32 && it.code != 127 }
+            .trim().takeIf { it.isNotEmpty() }?.let { put("title", it) }
+        headers["User-Agent"]?.takeIf {
+            it.length in 1..384 && it.none { char -> char.code < 32 || char.code == 127 }
+        }?.let { put("userAgent", it) }
+        headers["Referer"]?.takeIf {
+            url.startsWith("https://", ignoreCase = true) && validOrigin(it)
+        }?.let { put("refererOrigin", it) }
+    }
+
+    fun playRequest(
+        url: String, kind: String, title: String, headers: Map<String, String>
+    ): MediaCapabilityProtocolV1.Request =
+        request(capability.PLAY, linkArguments(url, kind, title, headers),
+            UUID.randomUUID().toString())
+
+    fun downloadRequest(
+        url: String, kind: String, title: String,
+        headers: Map<String, String>, sessionId: String
+    ): MediaCapabilityProtocolV1.Request {
+        val args = linkedMapOf<String, Any?>(
+            "action" to "start", "confirmed" to true
+        ).apply { putAll(linkArguments(url, kind, title, headers)) }
+        // Stable for a repeated click in this Browser session; the Media ledger
+        // still owns global URL/task deduplication, completion and recovery.
+        val canonical = args.toSortedMap().entries.joinToString("\n") {
+            it.key + "=" + it.value
+        }
+        val key = UUID.nameUUIDFromBytes(
+            (sessionId + "\nmedia.download\n" + canonical).toByteArray(Charsets.UTF_8)
+        ).toString()
+        return request(capability.DOWNLOAD, args, key)
+    }
+
+    fun savedCandidatesRequest(url: String, kind: String) =
+        request(capability.SAVED_CANDIDATES,
+            mapOf("url" to url, "kind" to kind, "limit" to 10))
+
+    fun libraryRequest() = request(capability.LIBRARY, mapOf("action" to "open"),
+        UUID.randomUUID().toString())
+
+    fun isUnavailable(code: String): Boolean = code in setOf(
+        MediaCapabilityProtocolV1.Code.MODULE_NOT_INSTALLED,
+        MediaCapabilityProtocolV1.Code.MODULE_DISABLED,
+        MediaCapabilityProtocolV1.Code.MODULE_INCOMPATIBLE,
+        MediaCapabilityProtocolV1.Code.ACTIVITY_UNAVAILABLE,
+        "MODULE_CAPABILITY_UNAVAILABLE", "MODULE_CHANGED", "MODULE_INIT_FAILED"
+    )
+
+    fun hasVerifiedSavedCopy(reply: MediaCapabilityProtocolV1.Receipt): Boolean =
+        reply.outcome == MediaCapabilityProtocolV1.Outcome.COMPLETED &&
+            (reply.data["matches"] as? List<*>)?.any { raw ->
+                val item = raw as? Map<*, *> ?: return@any false
+                item["matchType"] == "exact" && item["taskState"] == "completed" &&
+                    item["cacheEvidence"] == "complete"
+            } == true
+
+    fun hasExistingTask(reply: MediaCapabilityProtocolV1.Receipt): Boolean =
+        reply.outcome == MediaCapabilityProtocolV1.Outcome.COMPLETED &&
+            (reply.data["matches"] as? List<*>)?.any { raw ->
+                (raw as? Map<*, *>)?.get("matchType") == "exact"
+            } == true
+}
+
 class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
     companion object {
         const val EXTRA_URL = "omniflow.browserUrl"
@@ -78,7 +175,6 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
         private const val STATE_TITLES = "omniflow.browser.titles"
         private const val STATE_ACTIVE = "omniflow.browser.active"
         private const val MAX_TABS = 8
-        private const val MEDIA_PLAYER_REQUEST = 5201
         private const val PICK_USER_SCRIPT = 5214
         private const val EXPORT_USER_SCRIPT = 5215
         private const val STATE_PENDING_EXPORT_ID = "omniflow.b08.pendingExportId"
@@ -132,6 +228,8 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
     private var mediaScanGeneration = 0
     private var mediaProbing = false
     private var lastMediaFailure = ""
+    private val mediaSessionId = UUID.randomUUID().toString()
+    private val mediaMutationsInFlight = hashSetOf<String>()
     // Created only after explicit deep sniff, never by Router or browser startup.
     private var mediaProbeWorkers: ExecutorService? = null
     private var readerPanel: View? = null
@@ -1085,59 +1183,76 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
             if (!isFinishing && !isDestroyed) showUserScriptManager()
             return
         }
-        if (requestCode == MEDIA_PLAYER_REQUEST &&
-            resultCode == Activity.RESULT_FIRST_USER) {
-            lastMediaFailure = data?.getStringExtra("omniflow.media.error")
-                ?.take(90).orEmpty()
-            currentTab()?.let { showMediaList(it) }
-        }
     }
 
+
     /**
-     * No Media3, Media player service, download index or playlist instance
-     * is loaded in Browser. Only a user media action may cross this boundary.
+     * All Media operations use Core 13's typed, signed-ZIP capability gateway.
+     * Core dispatches asynchronously; the UI never assumes that opening a
+     * chooser or receiving an ACCEPTED receipt means playback/download finished.
      */
     private fun mediaReady(): Boolean {
-        if ("media" !in ModuleBuildProfile.installedIds(this)) {
-            showMessage("Media 模块未安装，可选择第三方播放器或外部下载应用")
-            return false
-        }
-        if (!ModulePreferences.isEnabled(this, FeatureEntryPoints.MEDIA)) {
-            showMessage("Media 模块已停用，请先在模块中心启用")
-            return false
-        }
-        if (!FeatureEntryPoints.isAvailable(this, FeatureEntryPoints.MEDIA)) {
-            showMessage("Media 播放入口不可用；未启动任何媒体任务")
+        if (!ModulePreferences.isEnabled(this, "media")) {
+            showMessage("Media 未安装或已停用；可以明确选择外部播放器或分享资源链接")
             return false
         }
         return true
     }
 
-    private fun openMediaLibrary() {
-        if (!mediaReady()) return
-        // The only Core-owned Media session entry in R5 is mediaResume.
-        // Until Core exposes media.library, do not guess a Media class name.
-        AlertDialog.Builder(this)
-            .setTitle("查看 Media 下载管理")
-            .setMessage("Core 尚未提供 media.library 独立入口。" +
-                "可先打开已有 Media 播放会话，再从播放器内选择下载管理。" +
-                "如果没有播放会话，此操作不会显示媒体列表，也不会创建下载任务。")
-            .setNegativeButton("取消", null)
-            .setPositiveButton("打开已有播放会话") { _, _ ->
-                try {
-                    startActivity(FeatureEntryPoints.mediaResume(this))
-                } catch (_: android.content.ActivityNotFoundException) {
-                    showMessage("Media 播放入口未安装或已卸载")
-                } catch (_: SecurityException) {
-                    showMessage("系统拒绝打开 Media 播放会话")
-                }
-            }.show()
+    private fun invokeMedia(
+        request: MediaCapabilityProtocolV1.Request,
+        onResult: (MediaCapabilityProtocolV1.Receipt) -> Unit
+    ) {
+        val invalid = MediaCapabilityProtocolV1.validateRequest(request)
+        if (invalid != null) {
+            lastMediaFailure = invalid
+            showMessage("媒体请求未发送：" + invalid)
+            return
+        }
+        MediaCapabilityRouter.invoke(applicationContext, request) { receipt ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (receipt.outcome == MediaCapabilityProtocolV1.Outcome.REJECTED ||
+                    receipt.outcome == MediaCapabilityProtocolV1.Outcome.UNKNOWN) {
+                    lastMediaFailure = receipt.code.take(90)
+                } else lastMediaFailure = ""
+                onResult(receipt)
+            }
+        }
     }
 
-    /** Media owns exact URL identity, reuse, completion and offline selection. */
+    private fun mediaFailure(
+        receipt: MediaCapabilityProtocolV1.Receipt,
+        candidate: MediaSniffer.Candidate? = null
+    ) {
+        if (receipt.outcome == MediaCapabilityProtocolV1.Outcome.UNKNOWN) {
+            showMessage("Media 结果不确定（" + receipt.code +
+                "）；请核对媒体任务，不要自动重复操作")
+        } else if (candidate != null && BrowserMediaHandoff.isUnavailable(receipt.code)) {
+            showMessage("Media 当前不可用（" + receipt.code + "），未启动内部媒体操作")
+            offerExternalMediaActions(candidate)
+        } else {
+            showMessage("Media 未接受操作（" + receipt.code + "），未确认有新任务")
+        }
+    }
+
+    private fun openMediaLibrary() {
+        if (!mediaReady()) return
+        invokeMedia(BrowserMediaHandoff.libraryRequest()) { receipt ->
+            when (receipt.outcome) {
+                MediaCapabilityProtocolV1.Outcome.COMPLETED ->
+                    showMessage("Media 已确认打开媒体库")
+                MediaCapabilityProtocolV1.Outcome.ACCEPTED ->
+                    showMessage("Media 已接收打开媒体库的请求")
+                else -> mediaFailure(receipt)
+            }
+        }
+    }
+
+    /** Browser sends a typed request; Media alone owns the player and its session. */
     private fun openMediaPlayer(candidate: MediaSniffer.Candidate, pageTitle: String) {
-        val request = ExternalMediaRoutePolicy.prepare(candidate.url, candidate.kind)
-        if (request == null) {
+        val link = ExternalMediaRoutePolicy.prepare(candidate.url, candidate.kind)
+        if (link == null) {
             showMessage("拒绝非 HTTP/HTTPS 媒体链接")
             return
         }
@@ -1145,29 +1260,17 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
             offerExternalMediaActions(candidate)
             return
         }
-        // This is the trusted same-package handoff, not an exported URL share.
-        // Media intentionally discards private extras on ACTION_VIEW/SEND.
-        val media = Intent().setClassName(
-            packageName, FeatureEntryPoints.MEDIA_PLAYER_ACTIVITY
-        ).apply {
-            putExtra("omniflow.media.url", request.url)
-            putExtra("omniflow.media.kind", candidate.kind)
-            putExtra("omniflow.media.title", pageTitle.take(120))
-            // Headers only to trusted, explicit same-package Media component.
-            candidate.safeHeaders["Referer"]?.let {
-                putExtra("omniflow.media.safeReferer", it)
+        val request = BrowserMediaHandoff.playRequest(
+            link.url, candidate.kind, pageTitle, candidate.safeHeaders
+        )
+        invokeMedia(request) { receipt ->
+            when (receipt.outcome) {
+                MediaCapabilityProtocolV1.Outcome.ACCEPTED ->
+                    showMessage("Media 已接收播放请求；实际播放状态由 Media 决定")
+                MediaCapabilityProtocolV1.Outcome.COMPLETED ->
+                    showMessage("Media 已处理播放请求")
+                else -> mediaFailure(receipt, candidate)
             }
-            candidate.safeHeaders["User-Agent"]?.let {
-                putExtra("omniflow.media.safeUserAgent", it)
-            }
-        }
-        lastMediaFailure = ""
-        try {
-            startActivityForResult(media, MEDIA_PLAYER_REQUEST)
-        } catch (_: android.content.ActivityNotFoundException) {
-            showMessage("Media 播放入口未安装或已卸载")
-        } catch (_: SecurityException) {
-            showMessage("系统拒绝启动 Media 模块")
         }
     }
 
@@ -1190,16 +1293,68 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
             offerExternalMediaActions(candidate)
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle("交给 Media 处理下载？")
-            .setMessage("Browser 只负责识别媒体。Media 播放器会核对同 URL " +
-                "已保存文件和原下载任务；当前 Core 尚无 media.download 回执协议，" +
-                "因此这里不会直接创建下载任务。进入播放器后请明确点击「下载」，" +
-                "由 Media 决定复用、续传或新建，切勿将打开播放器视为已下载。")
-            .setNegativeButton("取消", null)
-            .setPositiveButton("进入 Media") { _, _ ->
-                openMediaPlayer(candidate, pageTitle)
-            }.show()
+        showMessage("正在向 Media 核对已保存候选，不会自动下载…")
+        invokeMedia(BrowserMediaHandoff.savedCandidatesRequest(
+            candidate.url, candidate.kind
+        )) { receipt ->
+            if (BrowserMediaHandoff.isUnavailable(receipt.code)) {
+                mediaFailure(receipt, candidate)
+                return@invokeMedia
+            }
+            val verified = BrowserMediaHandoff.hasVerifiedSavedCopy(receipt)
+            val existing = BrowserMediaHandoff.hasExistingTask(receipt)
+            val finding = when {
+                verified -> "Media 已确认同一资源存在完整缓存。"
+                existing -> "Media 找到相同资源的任务，但完整缓存尚未确认。"
+                receipt.outcome == MediaCapabilityProtocolV1.Outcome.COMPLETED ->
+                    "Media 未报告相同资源的已完成任务。"
+                else -> "无法核对已有任务（" + receipt.code +
+                    "），可能存在正在下载或状态不明的任务。"
+            }
+            AlertDialog.Builder(this)
+                .setTitle("确认交给 Media 处理")
+                .setMessage(finding + "\n\n" +
+                    "Media 会按资源身份检查原下载任务、完整缓存或续传状态。" +
+                    "只有本次明确确认才发送下载请求；已完成的文件不应重新下载。" +
+                    "\n\n回执若为不确定，须先在媒体库核对，不能自动重试。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton(if (verified) "核对并复用" else "确认下载或复用") { _, _ ->
+                    startMediaDownload(candidate, pageTitle)
+                }.show()
+        }
+    }
+
+    private fun startMediaDownload(candidate: MediaSniffer.Candidate, pageTitle: String) {
+        if (!mediaReady()) {
+            offerExternalMediaActions(candidate)
+            return
+        }
+        val request = BrowserMediaHandoff.downloadRequest(
+            candidate.url, candidate.kind, pageTitle,
+            candidate.safeHeaders, mediaSessionId
+        )
+        val key = request.idempotencyKey ?: return
+        if (!mediaMutationsInFlight.add(key)) {
+            showMessage("同一媒体下载请求仍在处理，未重复提交")
+            return
+        }
+        showMessage("已向 Media 发送用户确认的下载请求，等待回执…")
+        invokeMedia(request) { receipt ->
+            mediaMutationsInFlight.remove(key)
+            when {
+                receipt.outcome == MediaCapabilityProtocolV1.Outcome.COMPLETED &&
+                    receipt.code == MediaCapabilityProtocolV1.Code.ALREADY_COMPLETE ->
+                    showMessage("Media 确认原任务已完成，未创建重复下载")
+                receipt.outcome == MediaCapabilityProtocolV1.Outcome.ACCEPTED &&
+                    receipt.code == MediaCapabilityProtocolV1.Code.ALREADY_IN_PROGRESS ->
+                    showMessage("Media 确认原下载任务仍在进行，未重复创建")
+                receipt.outcome == MediaCapabilityProtocolV1.Outcome.ACCEPTED ->
+                    showMessage("Media 已接受下载任务；实际保存状态以 Media 为准")
+                receipt.outcome == MediaCapabilityProtocolV1.Outcome.COMPLETED ->
+                    showMessage("Media 已确认处理下载请求")
+                else -> mediaFailure(receipt, candidate)
+            }
+        }
     }
 
     /** Each WebView owns its own handlers; never share across tabs. */
