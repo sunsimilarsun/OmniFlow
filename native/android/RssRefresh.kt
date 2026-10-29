@@ -101,7 +101,40 @@ internal object RssNetwork {
         }
     }
 
-    /** Always decodes the response's explicit charset (UTF-8 fallback); no XML external loads. */
+    /** Strict bounded decoding; response Content-Type overrides the XML prolog. */
+    fun decodeResponse(bytes: ByteArray, contentType: String, kind: String): String {
+        if (bytes.size > MAX_BYTES) throw RssNetworkFailure("TOO_LARGE")
+        val declared = if (kind == "rss") {
+            val prolog = String(bytes.take(256).toByteArray(), Charsets.ISO_8859_1)
+            Regex("""<\\?xml\\b[^>]{0,200}\\bencoding\\s*=\\s*["']([A-Za-z0-9_-]+)["']""",
+                RegexOption.IGNORE_CASE).find(prolog)?.groupValues?.get(1).orEmpty()
+        } else ""
+        val header = Regex("""charset\\s*=\\s*["']?([A-Za-z0-9_-]+)""",
+            RegexOption.IGNORE_CASE).find(contentType)?.groupValues?.get(1).orEmpty()
+        val bom = if (bytes.size >= 2 && bytes[0] == 0xff.toByte() &&
+            bytes[1] == 0xfe.toByte()) "utf-16le"
+            else if (bytes.size >= 2 && bytes[0] == 0xfe.toByte() &&
+                bytes[1] == 0xff.toByte()) "utf-16be"
+            else ""
+        val requested = header.ifBlank { declared }.ifBlank { bom }.lowercase()
+        val encoding = when (requested) {
+            "", "utf-8", "utf8" -> Charsets.UTF_8
+            "gbk", "gb2312", "gb18030" -> java.nio.charset.Charset.forName("GB18030")
+            "iso-8859-1", "latin1" -> Charsets.ISO_8859_1
+            "utf-16", "utf-16le" -> Charsets.UTF_16LE
+            "utf-16be" -> Charsets.UTF_16BE
+            else -> throw RssNetworkFailure("ENCODING_UNSUPPORTED")
+        }
+        val text = try {
+            encoding.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        } catch (_: Exception) { throw RssNetworkFailure("ENCODING_INVALID") }
+        return text.removePrefix("\uFEFF")
+    }
+
+    /** Fetches only public HTTPS; no XML external loads or scripts. */
     fun fetch(source: RssSubscription): String {
         var uri = RssDomain.publicHttps(source.endpoint)
         for (redirect in 0..2) {
@@ -154,17 +187,8 @@ internal object RssNetwork {
                         data.write(buffer, 0, n)
                     }
                 }
-                val charset = connection.contentType?.substringAfter("charset=", "")
-                    ?.substringBefore(';')?.trim()?.trim('"')?.lowercase().orEmpty()
-                val encoding = when (charset) {
-                    "", "utf-8", "utf8" -> Charsets.UTF_8
-                    "gbk", "gb2312", "gb18030" -> java.nio.charset.Charset.forName("GB18030")
-                    "iso-8859-1", "latin1" -> Charsets.ISO_8859_1
-                    else -> throw RssNetworkFailure("ENCODING_UNSUPPORTED")
-                }
-                val decoded = data.toByteArray().toString(encoding)
-                if (decoded.startsWith("\uFFFD")) throw RssNetworkFailure("ENCODING_INVALID")
-                return decoded
+                return decodeResponse(data.toByteArray(),
+                    connection.contentType.orEmpty(), source.kind)
             } catch (error: RssNetworkFailure) {
                 throw error
             } catch (_: Exception) { throw RssNetworkFailure("NETWORK_FAILED") }
