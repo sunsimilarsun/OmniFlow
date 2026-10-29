@@ -77,7 +77,6 @@ class BrowserZipEntry : ZipBrowserEntrypoint {
  * creates a mutation with confirmed=true. Private headers are never forwarded.
  */
 internal object BrowserMediaHandoff {
-    private val protocol = MediaCapabilityProtocolV1
     private val capability = MediaCapabilityProtocolV1.Capability
 
     private fun request(
@@ -373,15 +372,9 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
         userScriptFetchTask = null
         userScriptFetchWorker?.shutdownNow()
         userScriptFetchWorker = null
-        for (tab in tabs) {
-            tab.browser?.let { browser ->
-                clearDocumentStart(tab)
-                browser.stopLoading()
-                webContainer.removeView(browser)
-                browser.destroy()
-            }
-            tab.browser = null
-        }
+        tabs.forEach(::releaseWebView)
+        tabs.clear()
+        mediaMutationsInFlight.clear()
         super.onDestroy()
     }
 
@@ -609,6 +602,23 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
     private fun currentTab(): Tab? = tabs.getOrNull(active)
     private fun currentBrowser(): WebView? = currentTab()?.browser
 
+    /** Detach all Browser-owned listeners before destroy to break Activity references. */
+    private fun releaseWebView(tab: Tab) {
+        val browser = tab.browser ?: return
+        clearDocumentStart(tab)
+        tab.browser = null
+        browser.stopLoading()
+        browser.setDownloadListener(null)
+        browser.setOnScrollChangeListener(null)
+        browser.webChromeClient = null
+        browser.webViewClient = WebViewClient()
+        if (browser.parent === webContainer) webContainer.removeView(browser)
+        browser.removeAllViews()
+        browser.destroy()
+        tab.sniffer.clear()
+        tab.userScriptResults.clear()
+    }
+
     private fun addTab(rawUrl: String?, showInvalid: Boolean = false) {
         val normalized = BrowserUrlPolicy.normalize(rawUrl)
         if (tabs.size >= MAX_TABS) {
@@ -767,6 +777,9 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
 
             override fun onPageFinished(view: WebView, url: String?) {
                 val loadedUrl = url ?: return
+                // Redirects and a destroyed tab must not inject into a newer document.
+                if (isFinishing || isDestroyed || tab.browser !== view ||
+                    view.url != loadedUrl) return
                 if (sitePreferences.filteringEnabled(loadedUrl)) {
                     // Cosmetic cleanup is opt-out per site. All subscription
                     // selectors are validated, then JSON-escaped into textContent
@@ -915,12 +928,11 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
             return
         }
         val index = active
-        tab.browser?.let { browser ->
-            clearDocumentStart(tab)
-            browser.stopLoading()
-            webContainer.removeView(browser)
-            browser.destroy()
-        }
+        mediaScanGeneration++
+        mediaProbeWorkers?.shutdownNow()
+        mediaProbeWorkers = null
+        mediaProbing = false
+        releaseWebView(tab)
         tabs.removeAt(index)
         active = -1
         activate(index.coerceAtMost(tabs.lastIndex))
@@ -1158,7 +1170,8 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
                         generation == mediaScanGeneration &&
                         (browser.url ?: tab.url) == page
                     if (valid) tab.sniffer.observeProbeResult(entry.url, outcome)
-                    if (remaining.decrementAndGet() == 0) {
+                    if (remaining.decrementAndGet() == 0 &&
+                        generation == mediaScanGeneration) {
                         mediaProbing = false
                         if (valid) showMediaList(tab)
                     }
@@ -2245,8 +2258,17 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
             AlertDialog.Builder(this)
                 .setTitle("Notes 模块未安装或已停用")
                 .setMessage("当前无法保存为 OmniFlow Markdown 文件笔记。" +
-                    "可以明确选择第三方笔记 App 接收文字，但分享不是持久保存回执。")
+                    "可以复制内容或选择第三方笔记 App；这两项都不是已保存回执。")
                 .setNegativeButton("取消", null)
+                .setNeutralButton("复制内容") { _, _ ->
+                    val clip = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clip.setPrimaryClip(ClipData.newPlainText(
+                        "OmniFlow 网页摘录",
+                        title.take(240) + "\n\n" +
+                            browserCaptureText(url, body, selectedText).take(100000)
+                    ))
+                    showMessage("已复制到剪贴板，未写入 Notes")
+                }
                 .setPositiveButton("选择其他笔记 App") { _, _ ->
                     confirmExternalNoteShare(title, url, body, selectedText)
                 }.show()
@@ -2545,8 +2567,19 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
                         .setNotificationVisibility(
                             DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
                         )
-                    if (!mime.isNullOrBlank()) request.setMimeType(mime)
-                    if (!userAgent.isNullOrBlank()) request.addRequestHeader("User-Agent", userAgent)
+                    val safeMime = mime?.takeIf {
+                        it.length in 1..120 && it.matches(
+                            Regex("[A-Za-z0-9!#&^_.+-]+/[A-Za-z0-9!#&^_.+-]+")
+                        )
+                    }
+                    if (safeMime != null) request.setMimeType(safeMime)
+                    val safeUserAgent = userAgent?.takeIf {
+                        it.length in 1..384 &&
+                            it.none { char -> char.code < 32 || char.code == 127 }
+                    }
+                    if (safeUserAgent != null) request.addRequestHeader(
+                        "User-Agent", safeUserAgent
+                    )
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         request.setDestinationInExternalPublicDir(
                             Environment.DIRECTORY_DOWNLOADS, fileName)
@@ -2557,8 +2590,9 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
                     val manager = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
                     manager.enqueue(request)
                     Toast.makeText(this, "已交给系统下载管理器", Toast.LENGTH_SHORT).show()
-                } catch (error: Exception) {
-                    showMessage("创建下载任务失败：" + (error.message ?: "未知错误"))
+                } catch (_: Exception) {
+                    // Exception text may contain signed URLs or server data.
+                    showMessage("系统下载任务创建失败；请检查权限与下载目录")
                 }
             }.show()
     }
