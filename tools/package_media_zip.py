@@ -36,10 +36,16 @@ CORE_ONLY = (
 REQUIRED_RUNTIME = {
     "androidx/media3/exoplayer/ExoPlayer.class",
     "androidx/media3/exoplayer/offline/DownloadService.class",
+    "androidx/media3/exoplayer/hls/HlsMediaSource.class",
+    "androidx/media3/exoplayer/dash/DashMediaSource.class",
     "androidx/media3/exoplayer/scheduler/PlatformScheduler$PlatformSchedulerService.class",
     "androidx/media3/session/MediaSessionService.class",
     "androidx/media3/ui/PlayerView.class",
+    "androidx/media3/database/StandaloneDatabaseProvider.class",
+    "androidx/media3/datasource/cache/SimpleCache.class",
+    "androidx/media3/datasource/DefaultHttpDataSource.class",
     "com/google/common/util/concurrent/ListenableFuture.class",
+    "com/google/common/util/concurrent/SettableFuture.class",
 }
 MAX_JARS = 48
 MAX_DEPENDENCY_BYTES = 96 * 1024 * 1024
