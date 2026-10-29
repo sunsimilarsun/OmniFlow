@@ -238,6 +238,16 @@ class MainActivity : FlutterActivity() {
                     } catch (_: Exception) {
                         result.error("ROUTER_LAUNCH_FAILED", "无法启动原生搜索窗口", null)
                     }
+                    "openZipProbeInstaller" -> try {
+                        if (!ModuleBuildProfile.isCoreOnlyHost(this)) {
+                            result.error("NOT_CORE_ONLY", "ZIP 实验只支持 Core-only", null)
+                        } else {
+                            startActivity(Intent(this, ZipProbeInstallActivity::class.java))
+                            result.success(null) // Opens local chooser; not install success.
+                        }
+                    } catch (_: Exception) {
+                        result.error("ZIP_PROBE_UNAVAILABLE", "无法打开 ZIP 测试安装器", null)
+                    }
                     "openModuleInstaller" -> {
                         val moduleId = (call.arguments as? Map<*, *>)?.get("moduleId") as? String
                         when {
