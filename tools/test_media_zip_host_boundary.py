@@ -61,11 +61,17 @@ class MediaZipHostBoundaryTests(unittest.TestCase):
             android = directory / "Android.kt"
             android.write_text("package android.app\nopen class Activity\nopen class Service\n",
                                encoding="utf-8")
+            context = directory / "Context.kt"
+            context.write_text("package android.content\nopen class Context\n",
+                               encoding="utf-8")
             stubs = directory / "Stubs.kt"
             stubs.write_text("""
 package dev.omniflow.omniflow
 interface ZipProbeEntrypoint { fun selfTest(): String }
 interface ZipSignedModuleEntrypointV1 : ZipProbeEntrypoint { val moduleId: String }
+interface ZipSystemHostedModuleEntrypointV1 : ZipSignedModuleEntrypointV1 {
+    fun hostReady(context: android.content.Context): Boolean
+}
 interface MediaCapabilityPort
 class MediaCapabilityPortAdapter : MediaCapabilityPort
 class MediaPlayerActivity : android.app.Activity()
@@ -81,6 +87,7 @@ fun main() {
     val provider: ZipMediaEntrypoint = MediaZipEntry()
     check(provider.selfTest() == ZipMediaEntrypoint.SELF_TEST_REPLY)
     check(provider.moduleId == "media")
+    check(!provider.hostReady(android.content.Context()))
     check(provider.createCapabilityPort() is MediaCapabilityPortAdapter)
     check(provider.createPlayerActivity() is MediaPlayerActivity)
     check(provider.createDownloadsActivity() is MediaDownloadsActivity)
@@ -92,7 +99,7 @@ fun main() {
             target = directory / "abi.jar"
             result = subprocess.run([
                 shutil.which("kotlinc"),
-                str(android), str(stubs), str(checks),
+                str(android), str(context), str(stubs), str(checks),
                 str(ROOT / "native/android/ZipMediaEntrypoint.kt"),
                 str(ROOT / "native/android/MediaZipEntry.kt"),
                 "-d", str(target),
