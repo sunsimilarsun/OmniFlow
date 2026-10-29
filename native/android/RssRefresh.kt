@@ -202,7 +202,8 @@ internal object RssRefresh {
     private val busy = AtomicBoolean(false)
     fun isBusy() = busy.get()
 
-    fun run(context: Context, token: String) {
+    fun run(context: Context, token: String,
+            fetch: (RssSubscription) -> String = RssNetwork::fetch) {
         if (!busy.compareAndSet(false, true)) return
         try {
             val store = RssStateStore(context.applicationContext)
@@ -227,7 +228,7 @@ internal object RssRefresh {
                 val attempted = System.currentTimeMillis()
                 store.markStart(source.id, attempted)
                 try {
-                    val body = RssNetwork.fetch(source)
+                    val body = fetch(source)
                     val articles = if (source.kind == "rss") RssDomain.decodeFeed(source, body) else null
                     val value = if (source.kind == "api") RssNetwork.extractApiMetric(body, source.metricPath)
                         else null
