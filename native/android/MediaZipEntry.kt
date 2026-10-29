@@ -86,6 +86,21 @@ internal object MediaZipHostReadiness {
             if (!ModuleBuildProfile.isCoreOnlyHost(context)) return false
             if (ModuleHostContractV1.systemComponentNames("media") != componentNames) return false
             val packageManager = context.packageManager
+            // Permissions belong to the preinstalled Core APK, not to a ZIP.
+            // On Android 13+, a denied notification runtime grant is handled
+            // per download request, but the permission must be declared here.
+            val permissions = packageManager.getPackageInfo(
+                context.packageName, PackageManager.GET_PERMISSIONS
+            ).requestedPermissions?.toSet() ?: return false
+            if (!permissions.containsAll(setOf(
+                    Manifest.permission.INTERNET,
+                    Manifest.permission.ACCESS_NETWORK_STATE,
+                    Manifest.permission.FOREGROUND_SERVICE,
+                    Manifest.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK,
+                    Manifest.permission.FOREGROUND_SERVICE_DATA_SYNC,
+                    Manifest.permission.WAKE_LOCK,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ))) return false
             for (name in componentNames) {
                 val kind = ModuleHostContractV1.systemComponentKind(name) ?: return false
                 val type = moduleLoader.loadClass(name)
