@@ -45,7 +45,12 @@ object RssDomain {
             host.endsWith(".local", true) || host.endsWith(".localhost", true) ||
             host.endsWith(".internal", true) || host.indexOf('%') >= 0)
             throw RssDomainFailure("INVALID_URL")
-        return value
+        // Preserve the exact encoded path/query while collapsing URI authority
+        // case and the HTTPS default port for duplicate-subscription checks.
+        val authority = value.rawAuthority.removeSuffix(":443").lowercase()
+        val tail = value.rawPath.orEmpty() +
+            (value.rawQuery?.let { "?" + it } ?: "")
+        return URI("https://" + authority + tail)
     }
 
     fun source(input: RssSubscription): RssSubscription {
@@ -202,7 +207,11 @@ object RssDomain {
             .replace("<", "&lt;").replace(">", "&gt;")
 
     fun encodeOpml(sources: Iterable<RssSubscription>): String {
-        val groups = sources.filter { it.kind == "rss" }.groupBy { it.folder }
+        // OPML is a shareable file. Never export secret-bearing query URLs:
+        // truncating a signed query would create a misleading broken subscription.
+        val groups = sources.filter { it.kind == "rss" &&
+            runCatching { publicHttps(it.endpoint).rawQuery == null }.getOrDefault(false)
+        }.groupBy { it.folder }
         return buildString {
             append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
             append("<opml version=\"2.0\"><head><title>OmniFlow RSS</title></head><body>")
