@@ -129,6 +129,34 @@ class ZipProbeWiringTest(unittest.TestCase):
         self.assertIn("'openZipProbeInstaller'",
                       (ROOT / "lib/src/modules/module_center_page.dart").read_text(encoding="utf-8"))
 
+    def test_file_selection_reports_progress_and_terminal_status(self):
+        activity = (ROOT / "native/android/ZipProbeInstallActivity.kt").read_text(encoding="utf-8")
+        runtime = (ROOT / "native/android/ZipProbeRuntime.kt").read_text(encoding="utf-8")
+        for expected in (
+            "onActivityResult(requestCode: Int, resultCode: Int, data: Intent?)",
+            "PICKER_NO_CONTENT_URI",
+            "PICKER_NO_RESULT",
+            "PICK_CANCELLED",
+            "FILE_SELECTED",
+            'work("INSTALL")',
+            "progress.visibility = View.VISIBLE",
+            "progress.visibility = View.GONE",
+            "SAVED_RESULT_CODE",
+            "currentCoreVersionCode()",
+            "setTextColor(Color.BLACK)",
+            "Toast.makeText",
+            "Log.i(LOG_TAG",
+        ):
+            self.assertIn(expected, activity)
+        self.assertIn('getSharedPreferences(UI_PREFS, MODE_PRIVATE)', activity)
+        self.assertIn('putString(SAVED_RESULT_CODE, result.code)', activity)
+        self.assertIn('code == "INCOMPATIBLE_CORE"', runtime)
+        self.assertIn('ZIP 要求最低 versionCode=', runtime)
+        self.assertIn('当前 Core versionCode=', runtime)
+        # ZIP workflow must not acquire installer privileges or bypass signer
+        self.assertNotIn("packageManager.packageInstaller", activity)
+        self.assertIn("verifySignedJar(context, target)", runtime)
+
     @unittest.skipUnless(shutil.which("kotlinc") and shutil.which("java"),
                          "Kotlin compiler / Java runtime unavailable")
     def test_pure_kotlin_policy_rejects_unsigned_and_unsafe_archives(self):
