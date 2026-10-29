@@ -38,7 +38,9 @@ def package(feature, core, dependencies, android_jar, d8, output, version):
             with zipfile.ZipFile(jar) as dependency:
                 if resource in dependency.namelist(): resources[resource] = dependency.read(resource)
         if not resources: raise ValueError('Missing OkHttp public suffix resource')
-        return build(dex/'classes.dex', Path(output), version=version, min_core=10, module='browser', resources=resources)
+        # The typed Media gateway and public host R8 ABI require Core 0.3.4+13.
+        # ZIP v1 manifests remain unchanged; only newly built Browser ZIPs require 13.
+        return build(dex/'classes.dex', Path(output), version=version, min_core=13, module='browser', resources=resources)
 
 if __name__ == '__main__':
     p=argparse.ArgumentParser(description=__doc__)
