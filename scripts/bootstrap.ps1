@@ -65,7 +65,7 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
 } else { throw 'Module build profiles require Python 3.' }
 if ($LASTEXITCODE -ne 0) { throw 'Full module profile generation refused.' }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
-foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'ModuleBuildProfile.kt', 'WorkspaceFeatureBridge.kt', 'WorkspaceFeatureHost.kt', 'BrowserSplitInstallPolicy.kt', 'FeatureEntryPoints.kt', 'OptionalFeaturePorts.kt', 'HomeProjectionContracts.kt', 'TodoHomeProjectionPublisher.kt', 'ModuleCapabilityProtocolV1.kt', 'MediaCapabilityProtocolV1.kt', 'MediaCapabilityRouter.kt', 'ExternalMediaRoutePolicy.kt', 'ExternalMediaLauncher.kt')) {
+foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'ModuleBuildProfile.kt', 'WorkspaceFeatureBridge.kt', 'WorkspaceFeatureHost.kt', 'BrowserSplitInstallPolicy.kt', 'ModuleSplitInstallPolicy.kt', 'ModuleSplitApkInspector.kt', 'ModuleInstallActivity.kt', 'FeatureEntryPoints.kt', 'OptionalFeaturePorts.kt', 'HomeProjectionContracts.kt', 'TodoHomeProjectionPublisher.kt', 'ModuleCapabilityProtocolV1.kt', 'MediaCapabilityProtocolV1.kt', 'MediaCapabilityRouter.kt', 'ExternalMediaRoutePolicy.kt', 'ExternalMediaLauncher.kt')) {
   Copy-Item (Join-Path $project ('native/android/' + $moduleSource)) (Join-Path $kotlin $moduleSource) -Force
 }
 foreach ($taskSource in @('TodoStore.kt', 'TodoReminders.kt', 'TodoBridge.kt')) {
