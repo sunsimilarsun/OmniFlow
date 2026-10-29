@@ -130,7 +130,6 @@
     "native/android/BrowserOpenDataScripts.kt": "browser",
     "native/android/BrowserOpenDataStorageContract.kt": "browser",
     "native/android/BrowserSitePreferences.kt": "browser",
-    "native/android/BrowserSplitInstallPolicy.kt": "core",
     "native/android/BrowserSubscriptionManager.kt": "browser",
     "native/android/BrowserSubscriptionsActivity.kt": "browser",
     "native/android/BrowserUrlPolicy.kt": "core",
@@ -267,9 +266,6 @@
     "native/android/WorkspaceFeatureHost.kt": "core",
     "native/android/MediaCapabilityProtocolV1.kt": "core",
     "native/android/MediaCapabilityRouter.kt": "core",
-    "native/android/ModuleSplitInstallPolicy.kt": "core",
-    "native/android/ModuleSplitApkInspector.kt": "core",
-    "native/android/ModuleInstallActivity.kt": "core",
     "native/android/MediaCapabilityPortAdapter.kt": "media",
     "native/android/HomeProjectionContracts.kt": "core",
     "native/android/TodoHomeProjectionPublisher.kt": "todo",
@@ -280,6 +276,8 @@
     "native/android/ZipProbePolicy.kt": "core",
     "native/android/ZipProbeRuntime.kt": "core",
     "native/android/ZipProbeInstallActivity.kt": "core",
-    "native/android/ZipProbeOperation.kt": "core"
+    "native/android/ZipProbeOperation.kt": "core",
+    "native/android/HostedBrowserScreen.kt": "core",
+    "native/android/BrowserHostActivity.kt": "core"
   }
 }

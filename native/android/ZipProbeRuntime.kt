@@ -14,9 +14,8 @@ import java.security.MessageDigest
 import java.util.jar.JarFile
 
 /**
- * Z1 on-device prototype: import a jarsigner-signed ZIP/JAR from SAF, verify
- * EVERY executable entry against the currently installed Core APK signer,
- * and exercise one fixed, no-argument probe interface.
+ * Import a signed ZIP/JAR from SAF, verify every payload entry against the
+ * installed Core signer, then exercise the allowlisted module interface.
  *
  * ZIP code has the host app's privileges; this is NOT a sandbox. Never accept
  * unsigned files or third-party signing keys. No code is loaded at startup.
@@ -32,27 +31,27 @@ object ZipProbeRuntime {
     private val VERSION_FILE = Regex("[1-9][0-9]*-[0-9a-f]{64}\\.jar")
 
     /** Metadata only. Never treat a file name as evidence of valid loaded code. */
-    fun registeredVersion(context: Context): Long? {
-        val active = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun registeredVersion(context: Context, moduleId: String = "z1_probe"): Long? {
+        val active = preferences(context, moduleId)
             .getString(ACTIVE, null) ?: return null
         return if (VERSION_FILE.matches(active)) active.substringBefore('-').toLongOrNull() else null
     }
 
     /** Metadata only. Never blocks on the synchronized installation worker. */
-    fun status(context: Context): String {
-        val active = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun status(context: Context, moduleId: String = "z1_probe"): String {
+        val active = preferences(context, moduleId)
             .getString(ACTIVE, null)
         return if (active != null && VERSION_FILE.matches(active))
-            "待核验：Z1 probe v${active.substringBefore('-')}"
-        else "尚未安装 Z1 测试模块"
+            "已登记：$moduleId v${active.substringBefore('-')}（运行结果见上方）"
+        else "尚未安装 $moduleId ZIP"
     }
 
     @Synchronized
-    fun install(context: Context, source: Uri): Result {
+    fun install(context: Context, source: Uri, moduleId: String = "z1_probe"): Result {
         if (source.scheme != "content") return Result("INVALID_SOURCE", "只允许系统文件选择器提供的文件")
         if (!ModuleBuildProfile.isCoreOnlyHost(context))
-            return Result("NOT_CORE_ONLY", "仅 Core-only 实验构建允许 ZIP 测试")
-        val directory = directory(context)
+            return Result("NOT_CORE_ONLY", "当前安装包不支持 ZIP 模块，请使用 Core 构建")
+        val directory = directory(context, moduleId)
         val pending = File.createTempFile(".incoming-", ".jar", directory)
         var installedFile: File? = null
         var newFile = false
@@ -89,9 +88,9 @@ object ZipProbeRuntime {
             if (bytes == 0L) throw Rejected("EMPTY_ARCHIVE")
             val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
             progress("VERIFYING_SIGNATURE", "正在校验 ZIP 内容、Core 版本和签名。")
-            val manifest = verifySignedJar(context, pending)
+            val manifest = verifySignedJar(context, pending, moduleId)
             val filename = "${manifest.versionCode}-${sha}.jar"
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val prefs = preferences(context, moduleId)
             val active = prefs.getString(ACTIVE, null)
             val alreadyRegistered = active == filename
             if (active != null && VERSION_FILE.matches(active)) {
@@ -110,10 +109,10 @@ object ZipProbeRuntime {
             installedFile = target
             // Re-verify and load from the final read-only path, never from
             // external storage or a writable/stale temp file.
-            verifySignedJar(context, target)
-            progress("LOADING_PROBE", "签名校验通过，正在加载 DEX 并运行 Z1 自检。")
-            probe(context, target)
-            progress("REGISTERING", "自检通过，正在保存测试包登记。")
+            verifySignedJar(context, target, moduleId)
+            progress("LOADING_PROBE", "签名校验通过，正在加载 DEX 并运行 $moduleId 自检。")
+            probe(context, target, moduleId)
+            progress("REGISTERING", "自检通过，正在保存模块登记。")
             val registration = prefs.edit().putString(ACTIVE, filename)
             if (!alreadyRegistered) registration.putString(PREVIOUS, active)
             if (!registration.commit()) {
@@ -121,8 +120,8 @@ object ZipProbeRuntime {
                 // verified target: deleting it could leave that registry dangling.
                 return Result("REGISTRY_WRITE_FAILED", "自检通过，但登记保存结果不确定；已保留验证文件，请重启后验证登记版本。")
             }
-            return if (alreadyRegistered) Result("ALREADY_INSTALLED", "已登记的同一测试包在最终路径重新验证并自检通过。")
-                else Result("PROBE_OK", "签名、完整性、动态 DEX 加载和 Z1 自检通过；这不会安装业务模块。")
+            return if (alreadyRegistered) Result("ALREADY_INSTALLED", "已登记的同一 ZIP 在最终路径重新验证并自检通过。")
+                else Result("PROBE_OK", "安装成功：签名、完整性、动态加载和自检通过；模块：$moduleId。")
         } catch (error: Rejected) {
             if (newFile) installedFile?.delete()
             return Result(error.code,
@@ -130,14 +129,14 @@ object ZipProbeRuntime {
         } catch (_: SecurityException) {
             if (newFile) installedFile?.delete()
             return if (phase == "READING_ZIP") Result("SOURCE_ACCESS_DENIED", "无权读取所选文件，请重新选择并授权；原登记保持不变。")
-                else Result("SIGNATURE_INVALID", "ZIP 签名或内容校验失败，请重新下载同签名的 Z1 测试包；原登记保持不变。")
+                else Result("SIGNATURE_INVALID", "ZIP 签名或内容校验失败，请重新下载与 Core 同签名的模块 ZIP；原登记保持不变。")
         } catch (_: Exception) {
             if (newFile) installedFile?.delete()
             return when (phase) {
                 "READING_ZIP" -> Result("SOURCE_READ_FAILED", "文件未能读取完成，请下载到本机后重新选择；原登记保持不变。")
-                "VERIFYING_SIGNATURE" -> Result("ARCHIVE_INVALID", "文件不是可验证的 Z1 签名 ZIP 或清单无效；原登记保持不变。")
+                "VERIFYING_SIGNATURE" -> Result("ARCHIVE_INVALID", "文件不是可验证的签名 ZIP 或清单无效；原登记保持不变。")
                 "LOADING_PROBE" -> Result("PROBE_LOAD_FAILED", "ZIP 已验签，但 DEX 加载或自检失败；原登记保持不变。")
-                else -> Result("INSTALL_FAILED", "测试包登记未完成；请重新验证已登记版本。")
+                else -> Result("INSTALL_FAILED", "模块登记未完成；请重新验证已登记版本。")
             }
         } catch (_: LinkageError) {
             if (newFile) installedFile?.delete()
@@ -148,45 +147,46 @@ object ZipProbeRuntime {
     }
 
     private fun rejectionMessage(code: String): String = when (code) {
-        "SIGNER_MISMATCH", "UNKNOWN_CORE_SIGNER" -> "测试包签名与当前 Core 不匹配，请使用同批发行的 Z1 包"
-        "UNSIGNED_ARCHIVE" -> "ZIP 未签名，只接受与 Core 同签名的 Z1 测试包"
-        "UNSUPPORTED_MODULE" -> "当前仅支持 z1_probe 自检包，不能安装业务模块 ZIP"
+        "SIGNER_MISMATCH", "UNKNOWN_CORE_SIGNER" -> "ZIP 签名与当前 Core 不匹配，请使用配套发行的模块包"
+        "UNSIGNED_ARCHIVE" -> "ZIP 未签名，只接受与 Core 同签名的模块包"
+        "WRONG_MODULE" -> "所选 ZIP 与当前安装入口不匹配"
+        "UNSUPPORTED_MODULE" -> "当前仅支持 z1_probe 和 browser ZIP"
         "DOWNGRADE_NOT_ALLOWED" -> "拒绝同版本不同内容或降级包，请使用更高版本或回退按钮"
         "ARCHIVE_TOO_LARGE", "ZIP_BOMB" -> "ZIP 超出允许的大小限制"
         "EMPTY_ARCHIVE", "EMPTY_CONTENT" -> "ZIP 或必需文件为空，请重新下载"
         "UNREADABLE_SOURCE" -> "文件选择器提供的文件无法读取，请下载到本机再选择"
-        "BAD_PROBE_INTERFACE", "PROBE_SELF_TEST_FAILED" -> "测试包接口或自检返回值不符合 Z1 协议"
-        "EXISTING_FILE_CONFLICT" -> "已有测试文件与登记内容冲突，请保留当前状态并检查安装包"
+        "BAD_PROBE_INTERFACE", "PROBE_SELF_TEST_FAILED" -> "模块接口或自检返回值不符合协议"
+        "EXISTING_FILE_CONFLICT" -> "已有模块文件与登记内容冲突，请保留当前状态并检查安装包"
         "READ_ONLY_REQUIRED", "UNSAFE_CODE_FILE" -> "无法建立只读的私有代码文件，拒绝加载"
-        "REGISTRY_WRITE_FAILED" -> "测试包登记写入失败"
+        "REGISTRY_WRITE_FAILED" -> "模块登记写入失败"
         else -> "ZIP 未通过安全或兼容性检查（$code）"
     }
 
     /** Explicit user action only. Failing a check does not execute the file. */
     @Synchronized
-    fun verifyActive(context: Context): Result {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun verifyActive(context: Context, moduleId: String = "z1_probe"): Result {
+        val prefs = preferences(context, moduleId)
         val active = prefs.getString(ACTIVE, null)
         if (active == null || !VERSION_FILE.matches(active))
-            return Result("NOT_INSTALLED", "尚未登记 ZIP 测试模块")
+            return Result("NOT_INSTALLED", "尚未登记 ZIP 模块")
         return try {
-            checkFileAndProbe(context, active)
+            checkFileAndProbe(context, active, moduleId)
             Result("PROBE_OK", "已安装 ZIP 验签并运行自检成功")
         } catch (_: Exception) {
-            restorePrevious(context)
+            restorePrevious(context, moduleId)
         } catch (_: LinkageError) {
-            restorePrevious(context)
+            restorePrevious(context, moduleId)
         }
     }
 
     /** Restore only a previously signed, re-verified version. */
-    private fun restorePrevious(context: Context): Result {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun restorePrevious(context: Context, moduleId: String = "z1_probe"): Result {
+        val prefs = preferences(context, moduleId)
         val previous = prefs.getString(PREVIOUS, null)
         if (previous == null || !VERSION_FILE.matches(previous))
             return Result("PROBE_FAILED", "当前 ZIP 无法加载；没有可用旧版本")
         return try {
-            checkFileAndProbe(context, previous)
+            checkFileAndProbe(context, previous, moduleId)
             if (prefs.edit().putString(ACTIVE, previous).remove(PREVIOUS).commit())
                 Result("ROLLED_BACK", "已恢复上一份通过签名和代码自检的版本")
             else Result("REGISTRY_WRITE_FAILED", "回退记录未持久化，请勿加载模块")
@@ -199,13 +199,13 @@ object ZipProbeRuntime {
 
     /** User-triggered rollback; signed code is checked before changing state. */
     @Synchronized
-    fun rollback(context: Context): Result {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun rollback(context: Context, moduleId: String = "z1_probe"): Result {
+        val prefs = preferences(context, moduleId)
         val previous = prefs.getString(PREVIOUS, null)
         if (previous == null || !VERSION_FILE.matches(previous))
-            return Result("NO_PREVIOUS_VERSION", "没有可回退的测试版本")
+            return Result("NO_PREVIOUS_VERSION", "没有可回退的旧版本")
         return try {
-            checkFileAndProbe(context, previous)
+            checkFileAndProbe(context, previous, moduleId)
             if (!prefs.edit().putString(ACTIVE, previous).remove(PREVIOUS).commit())
                 Result("REGISTRY_WRITE_FAILED", "回退记录保存失败")
             else Result("ROLLED_BACK", "已回退并核验上一份 ZIP")
@@ -216,31 +216,45 @@ object ZipProbeRuntime {
         }
     }
 
-    private fun checkFileAndProbe(context: Context, name: String) {
+    private fun checkFileAndProbe(context: Context, name: String, moduleId: String): ZipProbeEntrypoint {
         if (!VERSION_FILE.matches(name)) throw Rejected("UNSAFE_VERSION_PATH")
-        val target = File(directory(context), name)
+        val target = File(directory(context, moduleId), name)
         if (!target.isFile || !target.canRead() || target.canWrite())
             throw Rejected("INVALID_CODE_FILE")
         val expected = name.substringAfter('-').removeSuffix(".jar")
         if (sha256(target) != expected) throw Rejected("CODE_TAMPERED")
-        verifySignedJar(context, target)
-        probe(context, target)
+        verifySignedJar(context, target, moduleId)
+        return probe(context, target, moduleId)
     }
 
-    private fun probe(context: Context, signedJar: File) {
+    private fun probe(context: Context, signedJar: File, moduleId: String): ZipProbeEntrypoint {
         val optimized = File(context.codeCacheDir, "omniflow_zip_dex")
         if (!optimized.isDirectory && !optimized.mkdirs()) throw Rejected("NO_CODE_CACHE")
-        // Parent-first: the interface is ALWAYS Core's class, never a ZIP copy.
-        val loader = DexClassLoader(signedJar.absolutePath, optimized.absolutePath,
-            null, ZipProbeEntrypoint::class.java.classLoader)
-        val implementation = loader.loadClass(ZipProbePolicy.ENTRY_CLASS)
+        // Core ABI stays parent-first. Browser's HTTP libraries are private:
+        // Flutter may include a different Okio version in the base APK.
+        val loader = object : DexClassLoader(signedJar.absolutePath, optimized.absolutePath,
+            null, ZipProbeEntrypoint::class.java.classLoader) {
+            @Synchronized
+            override fun loadClass(name: String, resolve: Boolean): Class<*> {
+                if (!ZipProbePolicy.isPrivateDependency(moduleId, name)) return super.loadClass(name, resolve)
+                val type = findLoadedClass(name) ?: findClass(name)
+                if (resolve) resolveClass(type)
+                return type
+            }
+            override fun getResource(name: String): java.net.URL? =
+                if (moduleId == "browser" && name == "okhttp3/internal/publicsuffix/publicsuffixes.gz")
+                    findResource(name) else super.getResource(name)
+        }
+        val implementation = loader.loadClass(ZipProbePolicy.entryClass(moduleId))
             .getDeclaredConstructor().newInstance()
         val entry = implementation as? ZipProbeEntrypoint ?: throw Rejected("BAD_PROBE_INTERFACE")
-        if (entry.selfTest() != ZipProbePolicy.EXPECTED_REPLY)
+        if (moduleId == "browser" && entry !is ZipBrowserEntrypoint) throw Rejected("BAD_BROWSER_INTERFACE")
+        if (entry.selfTest() != ZipProbePolicy.expectedReply(moduleId))
             throw Rejected("PROBE_SELF_TEST_FAILED")
+        return entry
     }
 
-    private fun verifySignedJar(context: Context, signedJar: File): ZipProbeManifest {
+    private fun verifySignedJar(context: Context, signedJar: File, moduleId: String): ZipProbeManifest {
         if (!signedJar.isFile || signedJar.length() !in 1..ZipProbePolicy.MAX_ARCHIVE_BYTES ||
             signedJar.canWrite()) throw Rejected("UNSAFE_CODE_FILE")
         val coreSigner = coreSigningCertificate(context)
@@ -275,7 +289,7 @@ object ZipProbeRuntime {
                         output?.write(buffer, 0, got)
                     }
                 }
-                if (name == "module.json" || name == "classes.dex") {
+                if (!name.startsWith("META-INF/")) {
                     if (count == 0L) throw Rejected("EMPTY_CONTENT")
                     // Java JarFile verifies the digest while an entry is fully
                     // consumed. Compare its signer to Core's installed APK cert.
@@ -324,6 +338,7 @@ object ZipProbeRuntime {
             }
             throw Rejected(code)
         }
+        if (contract.id != moduleId) throw Rejected("WRONG_MODULE")
         return contract
     }
 
@@ -339,10 +354,25 @@ object ZipProbeRuntime {
         return signatures[0].toByteArray()
     }
 
-    private fun directory(context: Context): File =
-        File(context.noBackupFilesDir, DIRECTORY).also {
+    private fun directory(context: Context, moduleId: String = "z1_probe"): File =
+        File(context.noBackupFilesDir, if (moduleId == "z1_probe") DIRECTORY else "${DIRECTORY}_${checkedId(moduleId)}").also {
             if (!it.isDirectory && !it.mkdirs()) throw Rejected("NO_PRIVATE_STORAGE")
         }
+
+    private fun checkedId(id: String): String {
+        require(id == "z1_probe" || id == "browser") { "UNSUPPORTED_MODULE" }
+        return id
+    }
+    private fun preferences(context: Context, id: String) = context.getSharedPreferences(
+        if (checkedId(id) == "z1_probe") PREFS else "${PREFS}_$id", Context.MODE_PRIVATE)
+
+    @Synchronized
+    fun loadBrowser(context: Context): ZipBrowserEntrypoint {
+        val name = preferences(context, "browser").getString(ACTIVE, null)
+            ?: throw Rejected("NOT_INSTALLED")
+        return checkFileAndProbe(context, name, "browser") as? ZipBrowserEntrypoint
+            ?: throw Rejected("BAD_BROWSER_INTERFACE")
+    }
 
     private fun sha256(file: File): String {
         val sha = MessageDigest.getInstance("SHA-256")

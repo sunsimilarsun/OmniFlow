@@ -253,37 +253,18 @@ if xml.count('android.intent.category.LAUNCHER') < 2:
     # One LAUNCHER is the query-visibility declaration; one is the actual activity.
     raise SystemExit("Missing launcher entry or package visibility query")
 
-# Native Core module installer is never exported. Android system confirms each session.
-installer_activity = """        <activity
-            android:name=".ModuleInstallActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar"
-            android:launchMode="singleTop" />
-"""
-if 'android:name=".ModuleInstallActivity"' not in xml:
-    xml = xml.replace('</application>', installer_activity + '    </application>', 1)
-else:
-    declared = re.search(r'<activity\b[^>]*android:name="\.ModuleInstallActivity"[^>]*/>', xml, re.S)
-    if not declared or 'android:exported="false"' not in declared.group(0):
-        raise SystemExit("Unsafe module installer declaration")
-# ZIP Z1 is an explicitly private Activity. This install path does not use
-# PackageInstaller and does not require unknown-source installation privileges.
-zip_probe_activity = """        <activity
-            android:name=".ZipProbeInstallActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
-"""
-if 'android:name=".ZipProbeInstallActivity"' not in xml:
-    xml = xml.replace('</application>', zip_probe_activity + '    </application>', 1)
-else:
-    declared = re.search(r'<activity\b[^>]*android:name="\.ZipProbeInstallActivity"[^>]*/>', xml, re.S)
-    if not declared or 'android:exported="false"' not in declared.group(0):
-        raise SystemExit("Unsafe ZIP probe installer declaration")
-
-if 'android.permission.REQUEST_INSTALL_PACKAGES' not in xml:
-    xml = xml.replace('<application',
-        '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n'
-        '    <application', 1)
-
+# Remove the retired APK module installer from older generated hosts.
+xml = re.sub(r'<activity\b[^>]*android:name="\.ModuleInstallActivity"[^>]*/>', '', xml)
+xml = re.sub(r'<uses-permission\b[^>]*android:name="android.permission.REQUEST_INSTALL_PACKAGES"[^>]*/>', '', xml)
+# Fixed private hosts: migrate each declaration independently, without duplicates.
+for name in ('.BrowserHostActivity', '.ZipProbeInstallActivity'):
+    marker = f'android:name="{name}"'
+    if marker not in xml:
+        activity = f'<activity {marker} android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" />'
+        xml = xml.replace('</application>', activity + '\n    </application>', 1)
+    else:
+        declarations = re.findall(r'<activity\b[^>]*android:name="' + re.escape(name) + r'"[^>]*/>', xml, re.S)
+        if len(declarations) != 1 or 'android:exported="false"' not in declarations[0]:
+            raise SystemExit(f"Unsafe ZIP host declaration: {name}")
 manifest.write_text(xml, encoding="utf-8")
 print("Android host split: native RouterEntryActivity launcher + on-demand Flutter MainActivity")

@@ -122,6 +122,6 @@ class ZipProbeOperationTest {
         val state = ZipProbeOperation.state(context)
         assertEquals(7L, state["registeredVersion"])
         assertEquals("NOT_INSTALLED", state["code"])
-        assertTrue(ZipProbeRuntime.status(context).contains("待核验"))
+        assertTrue(ZipProbeRuntime.status(context).contains("已登记"))
     }
 }

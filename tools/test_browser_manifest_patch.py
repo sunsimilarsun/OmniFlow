@@ -31,6 +31,28 @@ FIXTURE = """<manifest xmlns:android="http://schemas.android.com/apk/res/android
 
 
 class BrowserManifestTests(unittest.TestCase):
+    def test_partial_zip_host_migration_removes_apk_route_and_rejects_export(self):
+        for exported in ('false', 'true'):
+            with self.subTest(exported=exported), tempfile.TemporaryDirectory() as tmp:
+                manifest = Path(tmp) / 'AndroidManifest.xml'
+                previous = FIXTURE.replace('<application ', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/><application ')
+                previous = previous.replace('</application>',
+                    '<activity android:name=".ModuleInstallActivity" android:exported="false"/>'
+                    f'<activity android:name=".BrowserHostActivity" android:exported="{exported}"/>'
+                    '</application>')
+                manifest.write_text(previous, encoding='utf-8')
+                result = subprocess.run([sys.executable, str(SCRIPT), str(manifest)], capture_output=True, text=True)
+                if exported == 'true':
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('Unsafe ZIP host', result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    text = manifest.read_text(encoding='utf-8')
+                    self.assertNotIn('ModuleInstallActivity', text)
+                    self.assertNotIn('REQUEST_INSTALL_PACKAGES', text)
+                    self.assertEqual(1, text.count('android:name=".BrowserHostActivity"'))
+                    self.assertEqual(1, text.count('android:name=".ZipProbeInstallActivity"'))
+
     def test_patch_is_idempotent_and_tasks_are_distinct(self):
         with tempfile.TemporaryDirectory() as tmp:
             manifest = Path(tmp) / "AndroidManifest.xml"
@@ -48,8 +70,8 @@ class BrowserManifestTests(unittest.TestCase):
                 self.assertIn("android.permission.RECEIVE_BOOT_COMPLETED", permissions)
                 activities = {a.get(ANDROID + "name"): a
                               for a in app.findall("activity")}
-                self.assertEqual(len(activities), 8)
-                installer = activities[".ModuleInstallActivity"]
+                self.assertEqual(len(activities), 9)
+                installer = activities[".ZipProbeInstallActivity"]
                 self.assertEqual(installer.get(ANDROID + "exported"), "false")
                 self.assertFalse(installer.findall("intent-filter"))
                 router = activities[".RouterEntryActivity"]

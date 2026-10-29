@@ -44,4 +44,24 @@ class ZipProbePolicyTest {
         assertFalse(ZipProbePolicy.allowedEntryName("META-INF/evil.SF", false))
         assertTrue(ZipProbePolicy.allowedEntryName("META-INF/", true))
     }
+
+    @Test fun browserRequiresItsOwnEntryAndNewHostAbi() {
+        val browser = good.copy(id = "browser", minCoreVersionCode = 10,
+            entryClass = "dev.omniflow.omniflow.BrowserZipEntry")
+        assertNull(ZipProbePolicy.validateManifest(browser, 10))
+        assertEquals("INCOMPATIBLE_CORE", ZipProbePolicy.validateManifest(browser, 9))
+        assertEquals("INCOMPATIBLE_CORE", ZipProbePolicy.validateManifest(browser.copy(minCoreVersionCode=9), 9))
+        assertEquals("UNTRUSTED_ENTRY", ZipProbePolicy.validateManifest(browser.copy(entryClass=good.entryClass),10))
+        assertEquals("UNTRUSTED_ENTRY", ZipProbePolicy.validateManifest(good.copy(entryClass=browser.entryClass),10))
+    }
+
+    @Test fun privateHttpDependenciesNeverShadowCoreOrPlatformClasses() {
+        assertTrue(ZipProbePolicy.isPrivateDependency("browser", "okio.Buffer"))
+        assertTrue(ZipProbePolicy.isPrivateDependency("browser", "okhttp3.OkHttpClient"))
+        for (name in listOf("dev.omniflow.omniflow.HostedBrowserScreen", "android.app.Activity",
+                "kotlin.Unit", "okioFake.Buffer", "java.lang.String")) {
+            assertFalse(ZipProbePolicy.isPrivateDependency("browser", name))
+        }
+        assertFalse(ZipProbePolicy.isPrivateDependency("z1_probe", "okio.Buffer"))
+    }
 }

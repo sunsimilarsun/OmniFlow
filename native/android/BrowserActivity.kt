@@ -59,7 +59,18 @@ import org.json.JSONTokener
  * routing action starts this Activity. Each workspace is its own recent task;
  * tabs inside a workspace are created lazily (max 8).
  */
-class BrowserActivity : Activity() {
+class BrowserActivity : BrowserHostActivity() {
+    override fun builtInScreen(): HostedBrowserScreen = BrowserScreen(this)
+}
+
+class BrowserZipEntry : ZipBrowserEntrypoint {
+    override fun selfTest(): String = "OMNIFLOW_BROWSER_OK"
+    override fun create(host: BrowserHostActivity): HostedBrowserScreen =
+        if (host.intent.getStringExtra("browserScreen") == "subscriptions") BrowserSubscriptionsScreen(host)
+        else BrowserScreen(host)
+}
+
+class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
     companion object {
         const val EXTRA_URL = "omniflow.browserUrl"
         const val EXTRA_OPEN_READER = "omniflow.browser.openReader"
@@ -318,7 +329,7 @@ class BrowserActivity : Activity() {
         webContainer = FrameLayout(this)
         mainLayout.addView(webContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(mainLayout, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        browserUi = BrowserChromePanel(this, ::browserUiCommand, ::submitBrowserSearch,
+        browserUi = BrowserChromePanel(host, ::browserUiCommand, ::submitBrowserSearch,
             ::queryBrowserSuggestions, ::loadBrowserSources)
         address = browserUi.input
         root.addView(browserUi, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -411,7 +422,7 @@ class BrowserActivity : Activity() {
                             browserUi.closeSearch(); address.setText(item.url); navigateTyped()
                         }) }
                         local.take(8).forEach { item -> rows.add(Triple(item.title, item.subtitle) {
-                            try { NativeLocalSearch.open(this, item) }
+                            try { NativeLocalSearch.open(host, item) }
                             catch (_: Exception) { showMessage("无法打开此结果；没有自动改用其他目标。") }
                         }) }
                     }.onFailure { showMessage("本机建议暂不可用；可继续访问网址。") }
@@ -443,7 +454,7 @@ class BrowserActivity : Activity() {
                 require(rule.actionType == "url" && BrowserUrlPolicy.isNetworkUrl(route.url)) { "当前浏览器搜索需要 HTTP/HTTPS URL 来源" }
                 browserUi.closeSearch(); address.setText(route.url); navigateTyped()
             } else {
-                NativeRouteDispatch.execute(this, route) { url ->
+                NativeRouteDispatch.execute(host, route) { url ->
                     require(BrowserUrlPolicy.isNetworkUrl(url))
                     browserUi.closeSearch(); address.setText(url); navigateTyped()
                 }
@@ -480,7 +491,7 @@ class BrowserActivity : Activity() {
             "左滑 · 右内缘" to value.left, "上滑 · 底栏" to value.up).map { (label, selected) ->
             form.addView(TextView(this).apply { text = label; textSize = 13f })
             Spinner(this).apply {
-                adapter = ArrayAdapter(this@BrowserActivity, android.R.layout.simple_spinner_dropdown_item, codes.map { names[it]!! })
+                adapter = ArrayAdapter(this@BrowserScreen, android.R.layout.simple_spinner_dropdown_item, codes.map { names[it]!! })
                 setSelection(codes.indexOf(selected)); form.addView(this)
             }
         }
@@ -908,13 +919,13 @@ class BrowserActivity : Activity() {
         val mediaHeader = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(16), dp(20), dp(8))
-            addView(TextView(this@BrowserActivity).apply {
+            addView(TextView(this@BrowserScreen).apply {
                 text = "媒体资源（${found.size}）"
                 textSize = 20f
                 setTextColor(Color.rgb(28, 38, 39))
                 setTypeface(null, android.graphics.Typeface.BOLD)
             })
-            addView(TextView(this@BrowserActivity).apply {
+            addView(TextView(this@BrowserScreen).apply {
                 text = summary
                 textSize = 13f
                 setTextColor(Color.rgb(88, 98, 100))
@@ -970,7 +981,7 @@ class BrowserActivity : Activity() {
                 "需要网页登录凭据的资源可能播放失败。")
             .setNegativeButton("取消", null)
             .setPositiveButton("选择播放器") { _, _ ->
-                when (ExternalMediaLauncher.launch(this, request.url, candidate.kind)) {
+                when (ExternalMediaLauncher.launch(host, request.url, candidate.kind)) {
                     ExternalMediaLauncher.Result.STARTED_CHOOSER -> Unit
                     ExternalMediaLauncher.Result.NO_HANDLER -> showMessage("未找到可处理此资源的播放器")
                     ExternalMediaLauncher.Result.INVALID_URL -> showMessage("媒体链接已失效或不支持")
@@ -1325,7 +1336,7 @@ class BrowserActivity : Activity() {
                         val failure = userScripts.setEnabled(script.id, checked)
                         if (failure != null) {
                             showMessage(failure)
-                            Toast.makeText(this@BrowserActivity, failure, Toast.LENGTH_LONG).show()
+                            Toast.makeText(this@BrowserScreen, failure, Toast.LENGTH_LONG).show()
                         } else userScriptsChanged()
                         refresh()
                     }
@@ -1906,7 +1917,9 @@ class BrowserActivity : Activity() {
                 10 -> { captureCurrentPage(); true }
                 11 -> { captureSelectedText(); true }
                 5 -> {
-                    startActivity(Intent(this, BrowserSubscriptionsActivity::class.java))
+                    startActivity(if (ModuleBuildProfile.isCoreOnlyHost(this))
+                        Intent(this, BrowserHostActivity::class.java).putExtra("browserScreen", "subscriptions")
+                        else Intent(this, BrowserSubscriptionsActivity::class.java))
                     true
                 }
                 6 -> {

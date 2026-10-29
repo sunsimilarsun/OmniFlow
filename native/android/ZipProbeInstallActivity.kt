@@ -15,7 +15,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Z1 signed-JAR self-test only. The application owns work and its durable receipt. */
+/** Signed ZIP installation and verification. The application owns work and its durable receipt. */
 class ZipProbeInstallActivity : Activity() {
     companion object {
         private const val PICK_ZIP = 6159
@@ -32,10 +32,13 @@ class ZipProbeInstallActivity : Activity() {
     private var lastRenderedOperation: Pair<String, Boolean>? = null
     private var waitingForPicker = false
     private var eligible = false
+    private var moduleId = "z1_probe"
     private val operationObserver: () -> Unit = { render() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        moduleId = intent.getStringExtra("moduleId") ?: "z1_probe"
+        if (moduleId !in setOf("z1_probe", "browser")) { finish(); return }
         waitingForPicker = savedInstanceState?.getBoolean(WAITING_FOR_PICKER) ?: false
         window.decorView.setBackgroundColor(Color.WHITE)
         val column = LinearLayout(this).apply {
@@ -50,21 +53,21 @@ class ZipProbeInstallActivity : Activity() {
         }
         progress = ProgressBar(this).apply { visibility = View.GONE }
         select = Button(this).apply {
-            text = "选择已签名 ZIP（Z1 自检包）"
+            text = "选择已签名 ZIP（$moduleId）"
             setOnClickListener { pick() }
         }
         verify = Button(this).apply {
-            text = "验证并运行已登记的测试包"
+            text = "验证已安装的 ZIP"
             setOnClickListener {
                 val app = applicationContext
-                work("VERIFY") { ZipProbeRuntime.verifyActive(app) }
+                work("VERIFY") { ZipProbeRuntime.verifyActive(app, moduleId) }
             }
         }
         rollback = Button(this).apply {
             text = "回退到上一签名版本"
             setOnClickListener {
                 val app = applicationContext
-                work("ROLLBACK") { ZipProbeRuntime.rollback(app) }
+                work("ROLLBACK") { ZipProbeRuntime.rollback(app, moduleId) }
             }
         }
         column.addView(status)
@@ -106,13 +109,13 @@ class ZipProbeInstallActivity : Activity() {
 
     private fun render() {
         if (isFinishing || isDestroyed) return
-        val value = ZipProbeOperation.state(applicationContext)
+        val value = ZipProbeOperation.state(applicationContext, moduleId)
         val busy = value["busy"] == true
-        status.text = "ZIP 自检实验 · 仅支持 z1_probe\n" +
+        status.text = "ZIP 模块安装 · $moduleId\n" +
             "当前 Core versionCode：${currentCoreVersionCode()}\n" +
-            "测试通过不会安装浏览器、媒体或其他业务模块。\n\n" +
-            (if (!eligible) "NOT_CORE_ONLY：此 APK 不支持 ZIP 自检。\n" else "") +
-            "${value["code"]}：${value["message"]}\n" + ZipProbeRuntime.status(this)
+            "浏览器包安装后可从模块中心打开。Z1 包仅供诊断。\n\n" +
+            (if (!eligible) "NOT_CORE_ONLY：此安装包不支持 ZIP 模块。\n" else "") +
+            "${value["moduleId"]} · ${value["code"]}：${value["message"]}\n" + ZipProbeRuntime.status(this, moduleId)
         progress.visibility = if (busy) View.VISIBLE else View.GONE
         val available = eligible && !busy && !waitingForPicker
         select.isEnabled = available
@@ -141,7 +144,7 @@ class ZipProbeInstallActivity : Activity() {
                 "application/octet-stream", "application/x-zip-compressed"))
         }
         waitingForPicker = true
-        showStatus("PICKING_FILE", "已打开系统文件选择器，请选择同签名的 Z1 自检 ZIP。")
+        showStatus("PICKING_FILE", "已打开系统文件选择器，请选择与 Core 同签名的对应模块 ZIP。")
         try {
             startActivityForResult(intent, PICK_ZIP)
         } catch (_: ActivityNotFoundException) {
@@ -169,7 +172,7 @@ class ZipProbeInstallActivity : Activity() {
         }
         showStatus("FILE_SELECTED", "已收到 ZIP，准备读取并验证签名。")
         val app = applicationContext
-        work("INSTALL") { ZipProbeRuntime.install(app, uri) }
+        work("INSTALL") { ZipProbeRuntime.install(app, uri, moduleId) }
     }
 
     override fun onResume() {
@@ -184,13 +187,13 @@ class ZipProbeInstallActivity : Activity() {
     }
 
     private fun showStatus(code: String, message: String) {
-        ZipProbeOperation.report(applicationContext, code, message)
+        ZipProbeOperation.report(applicationContext, code, message, moduleId)
         render()
     }
 
     private fun work(actionName: String, action: () -> ZipProbeRuntime.Result) {
         if (!eligible) return
-        ZipProbeOperation.start(applicationContext, actionName, action)
+        ZipProbeOperation.start(applicationContext, "$moduleId/$actionName", action)
         render()
     }
 

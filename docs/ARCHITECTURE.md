@@ -1,40 +1,19 @@
-# OmniFlow 当前架构 · 2026-10-29
+# 当前架构：Core + 签名 ZIP
 
-核查基线为 `a57d0a5`。产品边界和实施顺序见 **[功能设计与实施路线](PRODUCT_IMPLEMENTATION_PLAN_20261029.md)**；本节描述已有源码，后续通用 ZIP 模块与动态 Flutter 页面均为待实现目标。
+用户已确定业务模块只使用 ZIP。详见 [浏览器 ZIP](ZIP_ONLY_BROWSER_20261029.md)。Core 提供固定系统组件与 ABI；浏览器界面、逻辑和私有 HTTP 依赖归 Browser ZIP。完整开发验证包仍可静态组合业务源，不是模块安装交付物。
 
 ```mermaid
 flowchart TD
-    Router[原生 Router] --> External[用户指定 App]
-    Router --> Ports[Core 可选能力 Port]
-    Core[Core 设置与模块中心] --> Catalog[签名 base profile + Android splitNames]
-    Core --> Split[ModuleInstallActivity / 系统 Split 安装]
-    Split --> Catalog
-    Core --> Zip[Z1 ZIP 测试页]
-    Zip --> Operation[应用级单任务 / 持久回执]
-    Core --> Receipt[getZipProbeState 只读诊断]
-    Receipt --> Operation
-    Operation --> Probe[验签 / 固定 probe DEX 自检]
-    Probe --> Registry[Z1 active / previous 登记]
-    Ports --> Native[已安装原生业务模块]
-    Full[完整包 Flutter 工作区] --> Host[按需 WorkspaceFeatureHost]
-    Host --> Native
-    Native --> Stores[各领域 Repository / S00 / 系统任务]
+  Router[Core 搜索 / 模块中心] --> Installer[ZIP 选择 / 验签 / 自检 / 独立登记]
+  Installer --> Registry[按模块 active / previous]
+  Router --> Host[Core BrowserHostActivity]
+  Host --> Verify[重新验签 / 哈希 / ABI 检查]
+  Registry --> Verify
+  Verify --> Screen[Browser ZIP: BrowserScreen / SubscriptionsScreen]
+  Screen --> Web[WebView / 阅读 / 嗅探 / 脚本 / 订阅]
 ```
 
-图中 Z1 登记与业务模块目录相互独立。Z1 不注册 Browser/Media 能力；完整包 Flutter 工作区也不会因追加原生 Split 自动出现在 Core-only 中。
-
-| 责任 | 当前源码 | 实际边界 |
-| --- | --- | --- |
-| Core UI | `lib/main_core.dart`、`lib/src/core/core_settings_page.dart` | 最小设置/搜索/模块入口，不导入完整业务页面 |
-| 业务 UI 组合 | `lib/main.dart`、`lib/src/workspace/full_workspace_pages.dart` | 完整包静态组合 Notes/Todo/RSS/AI/Actions；尚无 Core-only 动态 Dart 加载路径 |
-| 模块发现 | `ModuleCatalog`、`ModuleBuildProfile`、`ModulePreferences` | 八业务模块；安装由 base profile 和系统 splitNames 决定，只有 Browser 开放停用 |
-| 能力桥接 | `WorkspaceFeatureHost`、`WorkspaceFeatureContracts`、`OptionalFeaturePorts` | 用户显式调用后按允许列表装配已安装模块；Core 不接收任意类名 |
-| 系统 Split | `ModuleInstallActivity`、`ModuleSplitInstallPolicy` | 经系统 PackageInstaller 安装；系统回执与重新发现共同核对结果 |
-| Z1 ZIP | `ZipProbeInstallActivity`、`ZipProbeOperation`、`ZipProbeRuntime`、`ZipProbePolicy` | 应用级单任务与可回读诊断；仅同 Core 签名的固定 z1_probe，私有只读文件、验签、自检、登记/回退；没有通用业务模块宿主 |
-| 文件笔记 | `DocumentsWorkspaceBridge`、新 Markdown Notes/S00 路径 | 不再经过旧 ContentBridge/Room；完整检索/引用/恢复仍按域验收 |
-| 其他业务状态 | Todo SQLite、媒体 DownloadIndex/缓存、AI/RSS 各自仓库 | 当前事实与未来文件优先目标分别描述，不宣称所有领域已完成切换 |
-
-目标保持领域唯一写入者、内部可重建投影、秘密/授权与业务文件分离；Home 是可选摘要和入口。新记录逐域实现文件优先，不迁移旧业务数据。停用不删数据、导航成功不等于业务成功、安装结果不等于完整功能验收。
+`ZipProbeOperation` 保留全应用单任务和可回读结果；`ZipProbeRuntime` 按模块隔离登记。Core APK 不含浏览器业务定义，不声明安装 APK 权限；没有 PackageInstaller 路径。状态中的登记元数据不跳过每次执行前的签名检查。Home/Media/Notes 等尚未接入 ZIP，不能由浏览器成功推断它们已可动态交付。
 
 <details>
 <summary>历史 B10 架构及阶段目标（非当前实现图）</summary>

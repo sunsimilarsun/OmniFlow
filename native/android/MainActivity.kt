@@ -247,37 +247,13 @@ class MainActivity : FlutterActivity() {
                         if (!ModuleBuildProfile.isCoreOnlyHost(this)) {
                             result.error("NOT_CORE_ONLY", "ZIP 实验只支持 Core-only", null)
                         } else {
-                            startActivity(Intent(this, ZipProbeInstallActivity::class.java))
+                            startActivity(Intent(this, ZipProbeInstallActivity::class.java).apply {
+                                putExtra("moduleId", (call.arguments as? Map<*, *>)?.get("moduleId") as? String ?: "z1_probe")
+                            })
                             result.success(null) // Opens local chooser; not install success.
                         }
                     } catch (_: Exception) {
                         result.error("ZIP_PROBE_UNAVAILABLE", "无法打开 ZIP 测试安装器", null)
-                    }
-                    "openModuleInstaller" -> {
-                        val moduleId = (call.arguments as? Map<*, *>)?.get("moduleId") as? String
-                        when {
-                            ModuleCatalog.find(moduleId) == null ->
-                                result.error("UNKNOWN_MODULE", "不存在该模块", null)
-                            !ModuleBuildProfile.isCoreOnlyHost(this) ->
-                                result.error("NOT_CORE_ONLY", "当前安装包不允许追加模块", null)
-                            moduleId in ModuleBuildProfile.installedIds(this) ->
-                                result.error("ALREADY_INSTALLED", "模块已安装", null)
-                            else -> try {
-                                startActivity(Intent(this, ModuleInstallActivity::class.java).apply {
-                                    putExtra(ModuleInstallActivity.EXTRA_MODULE_ID, moduleId)
-                                })
-                                result.success(null) // Opens installer; NOT installation success.
-                            } catch (_: Exception) {
-                                result.error("INSTALLER_UNAVAILABLE", "无法打开系统模块安装器", null)
-                            }
-                        }
-                    }
-                    "getModuleInstallState" -> {
-                        val pending = ModuleInstallJournal.active(this)
-                        result.success(mapOf(
-                            "status" to if (pending == null) "idle" else "pending",
-                            "moduleId" to pending?.moduleId
-                        ))
                     }
                     "getModuleStates" -> try {
                         result.success(ModulePreferences.list(this))

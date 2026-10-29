@@ -23,7 +23,15 @@ class BundleRejected(ValueError):
     pass
 
 
-def build(dex: Path, output: Path, *, version: int, min_core: int) -> dict:
+def build(dex: Path, output: Path, *, version: int, min_core: int, module: str = PROBE_ID, resources: dict | None = None) -> dict:
+    if module not in (PROBE_ID, "browser"):
+        raise BundleRejected("Unsupported ZIP module")
+    resources = resources or {}
+    if any(name != 'okhttp3/internal/publicsuffix/publicsuffixes.gz' or len(data) > 65536
+           for name, data in resources.items()):
+        raise BundleRejected('Unexpected browser resource')
+    if module == "browser" and min_core < 10:
+        raise BundleRejected("Browser ABI requires Core versionCode >= 10")
     if version <= 0 or min_core <= 0:
         raise BundleRejected("Module and Core versions must be positive integers")
     if not dex.is_file() or dex.is_symlink() or output.exists() or output.is_symlink():
@@ -39,11 +47,11 @@ def build(dex: Path, output: Path, *, version: int, min_core: int) -> dict:
         raise BundleRejected("Expected an Android DEX, not a JVM class or APK")
     manifest = {
         "schemaVersion": 1,
-        "id": PROBE_ID,
+        "id": module,
         "versionCode": version,
         "minCoreVersionCode": min_core,
         "interfaceVersion": 1,
-        "entryClass": ENTRY_CLASS,
+        "entryClass": ENTRY_CLASS if module == PROBE_ID else "dev.omniflow.omniflow.BrowserZipEntry",
     }
     content = (json.dumps(manifest, ensure_ascii=True, sort_keys=True,
                           separators=(",", ":")) + chr(10)).encode("utf-8")
@@ -53,8 +61,7 @@ def build(dex: Path, output: Path, *, version: int, min_core: int) -> dict:
     try:
         with zipfile.ZipFile(output, "x", compression=zipfile.ZIP_DEFLATED,
                              compresslevel=9) as jar:
-            for name, value in (("module.json", content),
-                                ("classes.dex", dex.read_bytes())):
+            for name, value in [("module.json", content), ("classes.dex", dex.read_bytes()), *resources.items()]:
                 entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
                 entry.compress_type = zipfile.ZIP_DEFLATED
                 entry.external_attr = 0o100444 << 16
@@ -65,7 +72,7 @@ def build(dex: Path, output: Path, *, version: int, min_core: int) -> dict:
     except Exception:
         output.unlink(missing_ok=True)
         raise
-    return {"file": str(output), "unsigned": True, "module": PROBE_ID,
+    return {"file": str(output), "unsigned": True, "module": module,
             "versionCode": version, "minCoreVersionCode": min_core,
             "sha256": hashlib.sha256(output.read_bytes()).hexdigest()}
 
@@ -76,10 +83,11 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--version-code", type=int, required=True)
     parser.add_argument("--min-core-version-code", type=int, required=True)
+    parser.add_argument("--module", choices=[PROBE_ID, "browser"], default=PROBE_ID)
     args = parser.parse_args()
     try:
         print(json.dumps(build(args.dex, args.output,
-            version=args.version_code, min_core=args.min_core_version_code),
+            version=args.version_code, min_core=args.min_core_version_code, module=args.module),
             ensure_ascii=False, indent=2))
         print("UNSIGNED: sign the ZIP/JAR using jarsigner and Core's signing key",
               file=sys.stderr)

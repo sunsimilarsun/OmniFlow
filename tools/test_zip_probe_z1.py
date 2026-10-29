@@ -88,7 +88,7 @@ class ZipProbePackageTest(unittest.TestCase):
             self.assertTrue(any(name.startswith("META-INF/") and name.endswith(".RSA")
                                 for name in names))
             self.assertEqual(json.loads(jar.read("module.json"))["id"], "z1_probe")
-        checked = subprocess.run(["jarsigner", "-verify", str(target)],
+        checked = subprocess.run(["jarsigner", "-J-Duser.language=en", "-J-Duser.country=US", "-verify", str(target)],
                                  capture_output=True, text=True, timeout=60)
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
         self.assertIn("jar verified", checked.stdout)
@@ -119,8 +119,8 @@ class ZipProbeWiringTest(unittest.TestCase):
             self.assertNotIn("REQUEST_INSTALL_PACKAGES", text)
 
     def test_manifests_register_private_zip_activity(self):
-        for path in ("scripts/patch_android_manifest.py",
-                     "tools/stage_core_profile.py", "scripts/bootstrap.ps1"):
+        # patch_android_manifest is exercised against XML in BrowserManifestTests.
+        for path in ("tools/stage_core_profile.py", "scripts/bootstrap.ps1"):
             source = (ROOT / path).read_text(encoding="utf-8")
             self.assertIn('android:name=".ZipProbeInstallActivity"', source)
             self.assertIn('android:exported="false"', source)
@@ -157,7 +157,7 @@ class ZipProbeWiringTest(unittest.TestCase):
         self.assertIn('当前 Core versionCode=', runtime)
         # ZIP workflow must not acquire installer privileges or bypass signer
         self.assertNotIn("packageManager.packageInstaller", activity)
-        self.assertIn("verifySignedJar(context, target)", runtime)
+        self.assertIn("verifySignedJar(context, target, moduleId)", runtime)
 
     @unittest.skipUnless(shutil.which("kotlinc") and shutil.which("java"),
                          "Kotlin compiler / Java runtime unavailable")

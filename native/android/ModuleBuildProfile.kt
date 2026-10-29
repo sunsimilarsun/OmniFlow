@@ -8,8 +8,7 @@ import java.io.FileNotFoundException
 /**
  * The signed APK owns this membership manifest, not SharedPreferences or
  * an untrusted downloaded module index. A Core-only base declares no optional
- * modules. The platform PackageManager may additionally confirm a native
- * Media Split installed by the Android installer (never by SharedPreferences).
+ * modules. Signed ZIP registrations are loaded and verified at explicit launch.
  *
  * Legacy full APKs have no manifest and keep the previous built-in semantics.
  * A PRESENT but corrupt manifest fails closed (no optional modules installed).
@@ -27,19 +26,15 @@ object ModuleBuildProfile {
 
     /**
      * Core's asset declaration remains authoritative for bundled modules.
-     * Dynamic modules are admitted only for a matching Core-only host and
-     * literal split names reported by Android PackageManager.
+     * A Core-only declaration cannot silently bundle business implementations.
      */
-    internal fun mergeInstalledIds(
-        profile: String, declared: Set<String>, platformSplits: Set<String>
+    internal fun declaredIds(
+        profile: String, declared: Set<String>
     ): Set<String> =
-        if (profile == "core") {
-            if (declared.isNotEmpty()) emptySet()
-            else platformSplits.intersect(ModuleCatalog.modules.mapTo(hashSetOf()) { it.id })
-        } else declared
+        if (profile == "core") emptySet() else declared
 
     /**
-     * Only the signed base APK asset can authorize installing optional splits.
+     * Only the signed base APK asset can authorize installing signed ZIP modules.
      * A monolithic/legacy or corrupt profile never passes this gate.
      */
     fun isCoreOnlyHost(context: Context): Boolean = try {
@@ -67,13 +62,8 @@ object ModuleBuildProfile {
         } catch (_: Exception) { emptySet() }
     }
 
-    private fun installedPlatformSplits(context: Context): Set<String> =
-        try {
-            val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            info.splitNames?.toSet().orEmpty()
-        } catch (_: Exception) { emptySet() }
-
     fun installedIds(context: Context): Set<String> {
+        if (isCoreOnlyHost(context)) return if (ZipProbeRuntime.registeredVersion(context, "browser") != null) setOf("browser") else emptySet()
         installedCache?.let { return it }
         return synchronized(this) {
             installedCache ?: load(context.applicationContext).also { installedCache = it }
@@ -114,7 +104,7 @@ object ModuleBuildProfile {
                 val id = raw.optString(index)
                 if (id !in available || !ids.add(id)) return emptySet()
             }
-            mergeInstalledIds(profile, ids, installedPlatformSplits(context))
+            declaredIds(profile, ids)
         } catch (_: Exception) {
             emptySet()
         }

@@ -22,7 +22,7 @@ object ModulePreferences {
             ModuleCatalog.isEnabled(id, current(context))
 
     fun list(context: Context): List<Map<String, Any>> {
-        ModuleBuildProfile.invalidate() // user-visible discovery after a split install
+        ModuleBuildProfile.invalidate() // user-visible discovery after a ZIP install
         val disabled = current(context)
         val installed = ModuleBuildProfile.installedIds(context)
         val builtIn = ModuleBuildProfile.builtInIds(context)
@@ -30,13 +30,13 @@ object ModulePreferences {
             val present = it.id in installed
             it.toWire(present && ModuleCatalog.isEnabled(it.id, disabled), present,
                 if (!present) "not_installed" else if (it.id in builtIn) "built_in"
-                else "dynamic_split")
+                else "signed_zip")
         }
     }
 
     /** Report signed-package membership, never a speculative install state. */
     fun capabilities(context: Context): List<Map<String, Any?>> {
-        ModuleBuildProfile.invalidate() // refresh PackageManager splitNames
+        ModuleBuildProfile.invalidate() // refresh ZIP membership
         return ModuleCapabilityProtocolV1.discover(
             ModuleBuildProfile.installedIds(context), current(context))
     }

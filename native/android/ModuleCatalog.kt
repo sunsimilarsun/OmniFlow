@@ -4,7 +4,7 @@ package dev.omniflow.omniflow
  * Small, side-effect-free catalog. Core Router, settings and storage do not
  * appear here: they must remain available when every optional module is off.
  *
- * Installed means built into the base or confirmed by Android splitNames. A module
+ * Installed means built into the base or registered by the signed ZIP installer (reverified before execution). A module
  * becomes switchable only after all of its entry points and lifecycle paths
  * have been guarded.
  */

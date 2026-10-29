@@ -56,6 +56,15 @@ $kotlin = Join-Path $main 'kotlin/dev/omniflow/omniflow'
 $xml = Join-Path $main 'res/xml'
 $values = Join-Path $main 'res/values'
 foreach ($folder in @($kotlin,$xml,$values)) { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
+# Retire copies left in previously generated hosts as well as checked-in sources.
+foreach ($retired in @('ModuleInstallActivity.kt', 'ModuleSplitApkInspector.kt', 'ModuleSplitInstallPolicy.kt', 'BrowserSplitInstallPolicy.kt')) {
+  $obsolete = Join-Path $kotlin $retired
+  if (Test-Path -LiteralPath $obsolete) { Remove-Item -LiteralPath $obsolete -Force }
+}
+foreach ($retired in @('ModuleInstallJournalTest.kt', 'ModuleSplitInstallPolicyTest.kt', 'BrowserSplitInstallPolicyTest.kt', 'BrowserSplitInstallChecks.kt')) {
+  $obsolete = Join-Path $android ('app/src/test/kotlin/dev/omniflow/omniflow/' + $retired)
+  if (Test-Path -LiteralPath $obsolete) { Remove-Item -LiteralPath $obsolete -Force }
+}
 $profileScript = Join-Path $project 'tools/module_build_profile.py'
 $profileOutput = Join-Path $main 'assets/omniflow/module_profile.json'
 if (Get-Command python -ErrorAction SilentlyContinue) {
@@ -65,7 +74,7 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
 } else { throw 'Module build profiles require Python 3.' }
 if ($LASTEXITCODE -ne 0) { throw 'Full module profile generation refused.' }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
-foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'ModuleBuildProfile.kt', 'WorkspaceFeatureBridge.kt', 'WorkspaceFeatureHost.kt', 'BrowserSplitInstallPolicy.kt', 'ModuleSplitInstallPolicy.kt', 'ModuleSplitApkInspector.kt', 'ModuleInstallActivity.kt', 'ZipProbePolicy.kt', 'ZipProbeRuntime.kt', 'ZipProbeInstallActivity.kt', 'ZipProbeOperation.kt', 'FeatureEntryPoints.kt', 'OptionalFeaturePorts.kt', 'HomeProjectionContracts.kt', 'TodoHomeProjectionPublisher.kt', 'ModuleCapabilityProtocolV1.kt', 'MediaCapabilityProtocolV1.kt', 'MediaCapabilityRouter.kt', 'ExternalMediaRoutePolicy.kt', 'ExternalMediaLauncher.kt')) {
+foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'ModuleBuildProfile.kt', 'WorkspaceFeatureBridge.kt', 'WorkspaceFeatureHost.kt', 'ZipProbePolicy.kt', 'ZipProbeRuntime.kt', 'ZipProbeInstallActivity.kt', 'ZipProbeOperation.kt', 'HostedBrowserScreen.kt', 'BrowserHostActivity.kt', 'FeatureEntryPoints.kt', 'OptionalFeaturePorts.kt', 'HomeProjectionContracts.kt', 'TodoHomeProjectionPublisher.kt', 'ModuleCapabilityProtocolV1.kt', 'MediaCapabilityProtocolV1.kt', 'MediaCapabilityRouter.kt', 'ExternalMediaRoutePolicy.kt', 'ExternalMediaLauncher.kt')) {
   Copy-Item (Join-Path $project ('native/android/' + $moduleSource)) (Join-Path $kotlin $moduleSource) -Force
 }
 foreach ($taskSource in @('TodoStore.kt', 'TodoReminders.kt', 'TodoBridge.kt')) {
@@ -156,20 +165,19 @@ foreach ($moduleTest in @('ModuleCatalogChecks.kt', 'ModuleCatalogTest.kt')) {
 }
 Copy-Item (Join-Path $project 'native/android/test/ModulePreferencesTest.kt') (Join-Path $testDir 'ModulePreferencesTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/ModuleBuildProfileTest.kt') (Join-Path $testDir 'ModuleBuildProfileTest.kt') -Force
-foreach ($installerTest in @('ModuleSplitInstallPolicyTest.kt', 'ModuleInstallJournalTest.kt', 'ZipProbePolicyTest.kt', 'ZipProbeInstallActivityTest.kt', 'ZipProbeOperationTest.kt')) {
+foreach ($installerTest in @('ZipProbePolicyTest.kt', 'ZipProbeInstallActivityTest.kt', 'ZipProbeOperationTest.kt')) {
   Copy-Item (Join-Path $project ('native/android/test/' + $installerTest)) (Join-Path $testDir $installerTest) -Force
 }
 foreach ($portTest in @('CoreTextPolicyChecks.kt', 'CoreTextPolicyTest.kt', 'OptionalFeaturePortsTest.kt', 'TodoHomePortBoundaryTest.kt', 'ModuleCapabilityProtocolChecks.kt', 'ModuleCapabilityProtocolTest.kt', 'MediaCapabilityProtocolChecks.kt', 'MediaCapabilityProtocolTest.kt')) {
   Copy-Item (Join-Path $project ('native/android/test/' + $portTest)) (Join-Path $testDir $portTest) -Force
 }
 Copy-Item (Join-Path $project 'native/android/test/WorkspaceFeatureContractsTest.kt') (Join-Path $testDir 'WorkspaceFeatureContractsTest.kt') -Force
+Copy-Item (Join-Path $project 'native/android/test/BrowserZipIntegrationTest.kt') (Join-Path $testDir 'BrowserZipIntegrationTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/FeatureEntryPointsTest.kt') (Join-Path $testDir 'FeatureEntryPointsTest.kt') -Force
 foreach ($coreTest in @('ExternalMediaRouteChecks.kt', 'ExternalMediaRoutePolicyTest.kt')) {
   Copy-Item (Join-Path $project ('native/android/test/' + $coreTest)) (Join-Path $testDir $coreTest) -Force
 }
-foreach ($splitTest in @('BrowserSplitInstallChecks.kt', 'BrowserSplitInstallPolicyTest.kt')) {
-  Copy-Item (Join-Path $project ('native/android/test/' + $splitTest)) (Join-Path $testDir $splitTest) -Force
-}
+
 Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractTest.kt') (Join-Path $testDir 'WorkspaceContractTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/RouterAiDraftStoreTest.kt') (Join-Path $testDir 'RouterAiDraftStoreTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/WorkspaceContractChecks.kt') (Join-Path $testDir 'WorkspaceContractChecks.kt') -Force
@@ -440,23 +448,8 @@ if (-not $raw.Contains('android:usesCleartextTraffic=')) {
 } elseif (-not $raw.Contains('android:usesCleartextTraffic="true"')) {
   throw '现有明文传输策略与浏览器 HTTP 兼容要求冲突'
 }
-# Core owns a private local Split installer; never export an installer Activity.
-$installerActivity = @'
-        <activity
-            android:name=".ModuleInstallActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar"
-            android:launchMode="singleTop" />
-'@
-if (-not $raw.Contains('android:name=".ModuleInstallActivity"')) {
-  $raw = $raw.Replace('</application>', $installerActivity + [Environment]::NewLine + '    </application>')
-} elseif ($raw -notmatch '<activity\b(?=[^>]*android:name="\.ModuleInstallActivity")(?=[^>]*android:exported="false")[^>]*/>') {
-  throw 'Unsafe module installer manifest'
-}
-if (-not $raw.Contains('android.permission.REQUEST_INSTALL_PACKAGES')) {
-  $raw = $raw.Replace('<application',
-    '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />' + [Environment]::NewLine + '    <application')
-}
+$raw = [regex]::Replace($raw, '<activity\b[^>]*android:name="\.ModuleInstallActivity"[^>]*/>', '')
+$raw = [regex]::Replace($raw, '<uses-permission\b[^>]*android:name="android.permission.REQUEST_INSTALL_PACKAGES"[^>]*/>', '')
 # Independent Z1 ZIP experiment activity: no Android app installer permission.
 $zipProbeActivity = @'
         <activity
@@ -468,6 +461,11 @@ if (-not $raw.Contains('android:name=".ZipProbeInstallActivity"')) {
   $raw = $raw.Replace('</application>', $zipProbeActivity + [Environment]::NewLine + '    </application>')
 } elseif ($raw -notmatch '<activity\b(?=[^>]*android:name="\.ZipProbeInstallActivity")(?=[^>]*android:exported="false")[^>]*/>') {
   throw 'Unsafe ZIP probe installer manifest'
+}
+if (-not $raw.Contains('android:name=".BrowserHostActivity"')) {
+  $raw = $raw.Replace('</application>', '<activity android:name=".BrowserHostActivity" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" /></application>')
+} elseif ($raw -notmatch '<activity\b(?=[^>]*android:name="\.BrowserHostActivity")(?=[^>]*android:exported="false")[^>]*/>') {
+  throw 'Unsafe browser ZIP host manifest'
 }
 # Keep the Windows host aligned with patch_android_manifest.py: migrate a
 # pre-existing Router too, and reject partial/unsafe declarations.

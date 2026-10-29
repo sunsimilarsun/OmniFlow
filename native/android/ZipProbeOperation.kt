@@ -19,16 +19,19 @@ object ZipProbeOperation {
     private val observers = CopyOnWriteArraySet<() -> Unit>()
     private var current: Snapshot? = null
     private var sequence = 0L
+    private var operationModule = "z1_probe"
 
     @Synchronized
     private fun snapshot(context: Context): Snapshot {
         current?.let { return it }
         val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        operationModule = preferences.getString("module_id", "z1_probe")
+            ?.takeIf { it in setOf("z1_probe", "browser") } ?: "z1_probe"
         val interrupted = preferences.getBoolean("busy", false)
         val restored = if (interrupted) Snapshot(false, "OPERATION_INTERRUPTED",
             "上次操作因进程退出而中断，未确认成功；请验证已登记版本或重新选择 ZIP。")
         else Snapshot(false, preferences.getString("result_code", null) ?: "NOT_INSTALLED",
-            preferences.getString("result_message", null) ?: "尚未执行 ZIP 测试。仅支持 Z1 自检包。")
+            preferences.getString("result_message", null) ?: "尚未执行 ZIP 操作。支持浏览器模块和 Z1 诊断包。")
         current = restored
         if (interrupted) publish(context, restored)
         return current!!
@@ -36,11 +39,12 @@ object ZipProbeOperation {
 
     /** registeredVersion is metadata, never an assertion of trusted executable code. */
     @Synchronized
-    fun state(context: Context): Map<String, Any?> {
+    fun state(context: Context, moduleId: String? = null): Map<String, Any?> {
         val value = snapshot(context)
         return mapOf("eligible" to ModuleBuildProfile.isCoreOnlyHost(context),
             "busy" to value.busy, "code" to value.code, "message" to value.message,
-            "registeredVersion" to ZipProbeRuntime.registeredVersion(context))
+            "moduleId" to operationModule,
+            "registeredVersion" to ZipProbeRuntime.registeredVersion(context, moduleId ?: operationModule))
     }
 
     fun observe(context: Context, observer: () -> Unit) {
@@ -53,6 +57,7 @@ object ZipProbeOperation {
     private fun persist(context: Context, value: Snapshot): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean("busy", value.busy)
+            .putString("module_id", operationModule)
             .putString("result_code", value.code)
             .putString("result_message", value.message).commit()
 
@@ -62,15 +67,16 @@ object ZipProbeOperation {
         if (!saved) current = value.copy(code = "RESULT_SAVE_FAILED",
             message = "${value.code}：${value.message}\n操作记录未能保存；重新打开后请核验登记版本。")
         // No path, URI, file name, or provider/exception messages enter diagnostics.
-        Log.i(LOG_TAG, "Z1 phase: ${current!!.code}")
+        Log.i(LOG_TAG, "ZIP phase: ${current!!.code}")
         main.post { observers.forEach { it() } }
         return saved
     }
 
     /** Picker refusals/cancellation are durable too; never overwrite an active operation. */
     @Synchronized
-    fun report(context: Context, code: String, message: String) {
+    fun report(context: Context, code: String, message: String, moduleId: String = "z1_probe") {
         if (snapshot(context).busy) return
+        operationModule = moduleId
         publish(context.applicationContext, Snapshot(false, code, message))
     }
 
@@ -85,6 +91,7 @@ object ZipProbeOperation {
     fun start(context: Context, actionName: String, action: () -> ZipProbeRuntime.Result): Boolean {
         val app = context.applicationContext
         if (snapshot(app).busy) return false
+        operationModule = actionName.substringBefore('/').takeIf { it in setOf("browser", "z1_probe") } ?: "z1_probe"
         val token = ++sequence
         if (!publish(app, Snapshot(true, actionName, "正在准备 ZIP 操作，请稍候。"))) {
             current = current!!.copy(busy = false)
@@ -109,7 +116,7 @@ object ZipProbeOperation {
                 } catch (_: LinkageError) {
                     ZipProbeRuntime.Result("CODE_LINK_FAILED", "动态代码不兼容，未启用。")
                 } catch (_: AssertionError) {
-                    ZipProbeRuntime.Result("PROBE_SELF_TEST_FAILED", "测试包自检异常退出；未确认启用。")
+                    ZipProbeRuntime.Result("PROBE_SELF_TEST_FAILED", "模块自检异常退出；未确认启用。")
                 }
                 synchronized(this) {
                     if (sequence == token) publish(app, Snapshot(false, result.code, result.message))

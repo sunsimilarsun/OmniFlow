@@ -6,6 +6,8 @@ import 'package:omniflow/src/modules/module_center_page.dart';
 class FakeModuleControl extends ModuleControl {
   FakeModuleControl();
   bool enabled = true;
+  bool browserInstalled = true;
+  bool browserZip = false;
   bool fail = false;
   String? lastInstall;
   String? lastOpen;
@@ -33,9 +35,11 @@ class FakeModuleControl extends ModuleControl {
       title: '浏览器',
       summary: '网页',
       enabled: enabled,
-      installed: true,
+      installed: browserInstalled,
       canDisable: true,
-      delivery: 'built_in',
+      delivery: browserInstalled
+          ? (browserZip ? 'signed_zip' : 'built_in')
+          : 'not_installed',
     ),
     const ModuleState(
       id: 'home',
@@ -53,7 +57,7 @@ class FakeModuleControl extends ModuleControl {
       enabled: mediaInstalled,
       installed: mediaInstalled,
       canDisable: false,
-      delivery: mediaInstalled ? 'dynamic_split' : 'not_installed',
+      delivery: mediaInstalled ? 'built_in' : 'not_installed',
     ),
   ];
 
@@ -133,7 +137,7 @@ void main() {
     expect(state.canDisable, isTrue);
   });
 
-  test('installed native split is not incorrectly called built_in', () {
+  test('registered signed ZIP is not incorrectly called built_in', () {
     final state = ModuleState.fromWire({
       'id': 'media',
       'title': '媒体',
@@ -141,9 +145,9 @@ void main() {
       'enabled': true,
       'installed': true,
       'canDisable': false,
-      'delivery': 'dynamic_split',
+      'delivery': 'signed_zip',
     });
-    expect(state.delivery, 'dynamic_split');
+    expect(state.delivery, 'signed_zip');
     expect(
       () => ModuleState.fromWire({
         'id': 'media',
@@ -152,7 +156,7 @@ void main() {
         'enabled': false,
         'installed': false,
         'canDisable': false,
-        'delivery': 'dynamic_split',
+        'delivery': 'signed_zip',
       }),
       throwsFormatException,
     );
@@ -247,9 +251,7 @@ void main() {
         MaterialApp(home: ModuleCenterPage(control: control)),
       );
       await tester.pumpAndSettle();
-      tester.binding.handleAppLifecycleStateChanged(
-        AppLifecycleState.paused,
-      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       control.zipState = {
         'eligible': true,
         'busy': false,
@@ -257,9 +259,7 @@ void main() {
         'message': '测试模块自检通过',
         'registeredVersion': 1,
       };
-      tester.binding.handleAppLifecycleStateChanged(
-        AppLifecycleState.resumed,
-      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(find.textContaining('PROBE_OK'), findsOneWidget);
       expect(find.textContaining('测试模块自检通过'), findsOneWidget);
@@ -303,22 +303,46 @@ void main() {
   testWidgets('missing module opens installer but remains uninstalled', (
     tester,
   ) async {
-    final control = FakeModuleControl();
+    final control = FakeModuleControl()..browserInstalled = false;
     await tester.pumpWidget(
       MaterialApp(home: ModuleCenterPage(control: control)),
     );
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('install-media')), findsOneWidget);
-    expect(find.byKey(const ValueKey('open-media')), findsNothing);
-    await tester.ensureVisible(find.byKey(const ValueKey('install-media')));
-    await tester.tap(find.byKey(const ValueKey('install-media')));
+    expect(find.byKey(const ValueKey('install-browser')), findsOneWidget);
+    expect(find.byKey(const ValueKey('open-browser')), findsNothing);
+    await tester.ensureVisible(find.byKey(const ValueKey('install-browser')));
+    await tester.tap(find.byKey(const ValueKey('install-browser')));
     await tester.pumpAndSettle();
-    expect(control.lastInstall, 'media');
-    expect(control.states.last.installed, isFalse);
+    expect(control.lastInstall, 'browser');
+    expect(control.states.first.installed, isFalse);
+  });
+
+  testWidgets('installed browser ZIP can be managed even when disabled', (
+    tester,
+  ) async {
+    final control = FakeModuleControl()
+      ..browserZip = true
+      ..enabled = false;
+    await tester.pumpWidget(
+      MaterialApp(home: ModuleCenterPage(control: control)),
+    );
+    await tester.pumpAndSettle();
+    final manage = find.byKey(const ValueKey('manage-browser'));
+    await tester.ensureVisible(manage);
+    await tester.tap(manage);
+    await tester.pumpAndSettle();
+    expect(control.lastInstall, 'browser');
+    expect(find.text('Split APK'), findsNothing);
+    expect(
+      tester
+          .widget<TextButton>(find.byKey(const ValueKey('open-browser')))
+          .onPressed,
+      isNull,
+    );
   });
 
   testWidgets(
-    'installed Media Split opens its native library and reports failure',
+    'installed built-in Media opens its native library and reports failure',
     (tester) async {
       final control = FakeModuleControl()..mediaInstalled = true;
       await tester.pumpWidget(

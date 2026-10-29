@@ -19,6 +19,12 @@ python3 "$root/scripts/sync_content_sources.py" --project "$root"
 main_dir="$root/android/app/src/main"
 kotlin_dir="$main_dir/kotlin/dev/omniflow/omniflow"
 mkdir -p "$kotlin_dir" "$main_dir/res/xml" "$main_dir/res/values"
+for retired in ModuleInstallActivity.kt ModuleSplitApkInspector.kt ModuleSplitInstallPolicy.kt BrowserSplitInstallPolicy.kt; do
+  rm -f -- "$kotlin_dir/$retired"
+done
+for retired in ModuleInstallJournalTest.kt ModuleSplitInstallPolicyTest.kt BrowserSplitInstallPolicyTest.kt BrowserSplitInstallChecks.kt; do
+  rm -f -- "$root/android/app/src/test/kotlin/dev/omniflow/omniflow/$retired"
+done
 python3 "$root/tools/module_build_profile.py" --repo "$root" --profile full   --output "$main_dir/assets/omniflow/module_profile.json"
 cp "$root/native/android/MainActivity.kt" "$kotlin_dir/MainActivity.kt"
 cp "$root/native/android/ModuleCatalog.kt" "$kotlin_dir/ModuleCatalog.kt"
@@ -26,10 +32,9 @@ cp "$root/native/android/ModulePreferences.kt" "$kotlin_dir/ModulePreferences.kt
 for host_source in ModuleBuildProfile.kt WorkspaceFeatureBridge.kt WorkspaceFeatureHost.kt; do
   cp "$root/native/android/$host_source" "$kotlin_dir/$host_source"
 done
-for core_port in ModuleSplitInstallPolicy.kt ModuleSplitApkInspector.kt ModuleInstallActivity.kt ZipProbePolicy.kt ZipProbeRuntime.kt ZipProbeInstallActivity.kt ZipProbeOperation.kt FeatureEntryPoints.kt OptionalFeaturePorts.kt HomeProjectionContracts.kt TodoHomeProjectionPublisher.kt ModuleCapabilityProtocolV1.kt MediaCapabilityProtocolV1.kt MediaCapabilityRouter.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
+for core_port in ZipProbePolicy.kt ZipProbeRuntime.kt ZipProbeInstallActivity.kt ZipProbeOperation.kt HostedBrowserScreen.kt BrowserHostActivity.kt FeatureEntryPoints.kt OptionalFeaturePorts.kt HomeProjectionContracts.kt TodoHomeProjectionPublisher.kt ModuleCapabilityProtocolV1.kt MediaCapabilityProtocolV1.kt MediaCapabilityRouter.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
   cp "$root/native/android/$core_port" "$kotlin_dir/$core_port"
 done
-cp "$root/native/android/BrowserSplitInstallPolicy.kt" "$kotlin_dir/BrowserSplitInstallPolicy.kt"
 for task_source in TodoStore.kt TodoReminders.kt TodoBridge.kt; do
   cp "$root/native/android/$task_source" "$kotlin_dir/$task_source"
 done
@@ -117,19 +122,18 @@ cp "$root/native/android/test/ModuleCatalogChecks.kt" "$test_dir/ModuleCatalogCh
 cp "$root/native/android/test/ModuleCatalogTest.kt" "$test_dir/ModuleCatalogTest.kt"
 cp "$root/native/android/test/ModulePreferencesTest.kt" "$test_dir/ModulePreferencesTest.kt"
 cp "$root/native/android/test/ModuleBuildProfileTest.kt" "$test_dir/ModuleBuildProfileTest.kt"
-for installer_test in ModuleSplitInstallPolicyTest.kt ModuleInstallJournalTest.kt ZipProbePolicyTest.kt ZipProbeInstallActivityTest.kt ZipProbeOperationTest.kt; do
+for installer_test in ZipProbePolicyTest.kt ZipProbeInstallActivityTest.kt ZipProbeOperationTest.kt; do
   cp "$root/native/android/test/$installer_test" "$test_dir/$installer_test"
 done
 for port_test in CoreTextPolicyChecks.kt CoreTextPolicyTest.kt OptionalFeaturePortsTest.kt TodoHomePortBoundaryTest.kt ModuleCapabilityProtocolChecks.kt ModuleCapabilityProtocolTest.kt MediaCapabilityProtocolChecks.kt MediaCapabilityProtocolTest.kt; do
   cp "$root/native/android/test/$port_test" "$test_dir/$port_test"
 done
 cp "$root/native/android/test/WorkspaceFeatureContractsTest.kt" "$test_dir/WorkspaceFeatureContractsTest.kt"
+cp "$root/native/android/test/BrowserZipIntegrationTest.kt" "$test_dir/BrowserZipIntegrationTest.kt"
 cp "$root/native/android/test/FeatureEntryPointsTest.kt" "$test_dir/FeatureEntryPointsTest.kt"
 for core_test in ExternalMediaRouteChecks.kt ExternalMediaRoutePolicyTest.kt; do
   cp "$root/native/android/test/$core_test" "$test_dir/$core_test"
 done
-cp "$root/native/android/test/BrowserSplitInstallChecks.kt" "$test_dir/BrowserSplitInstallChecks.kt"
-cp "$root/native/android/test/BrowserSplitInstallPolicyTest.kt" "$test_dir/BrowserSplitInstallPolicyTest.kt"
 cp "$root/native/android/test/WorkspaceContractTest.kt" "$test_dir/WorkspaceContractTest.kt"
 cp "$root/native/android/test/RouterAiDraftStoreTest.kt" "$test_dir/RouterAiDraftStoreTest.kt"
 cp "$root/native/android/test/WorkspaceContractChecks.kt" "$test_dir/WorkspaceContractChecks.kt"

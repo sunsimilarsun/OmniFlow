@@ -37,7 +37,7 @@ class ModuleState {
         value['canDisable'] is! bool ||
         (value['delivery'] != 'built_in' &&
             value['delivery'] != 'not_installed' &&
-            value['delivery'] != 'dynamic_split') ||
+            value['delivery'] != 'signed_zip') ||
         (value['installed'] == true) ==
             (value['delivery'] == 'not_installed')) {
       throw const FormatException('Invalid module descriptor from Android');
@@ -62,6 +62,7 @@ class ZipProbeState {
     required this.code,
     required this.message,
     required this.registeredVersion,
+    this.moduleId = 'z1_probe',
   });
 
   final bool eligible;
@@ -69,6 +70,7 @@ class ZipProbeState {
   final String code;
   final String message;
   final int? registeredVersion;
+  final String moduleId;
 
   factory ZipProbeState.fromWire(Map<dynamic, dynamic> value) {
     final version = value['registeredVersion'];
@@ -86,6 +88,7 @@ class ZipProbeState {
       code: value['code'] as String,
       message: value['message'] as String,
       registeredVersion: version as int?,
+      moduleId: value['moduleId'] as String? ?? 'z1_probe',
     );
   }
 }
@@ -102,8 +105,7 @@ class ModuleControl {
   bool canOpenNative(String moduleId) =>
       _nativeOpenMethods.containsKey(moduleId);
 
-  bool hasNativeSplitCandidate(String moduleId) =>
-      const {'media', 'browser', 'home'}.contains(moduleId);
+  bool hasZipCandidate(String moduleId) => const {'browser'}.contains(moduleId);
 
   /// Z1: launches a Core-only signed ZIP probe, never PackageInstaller.
   Future<void> openZipProbe() =>
@@ -131,9 +133,9 @@ class ModuleControl {
     return result.map((item) => ModuleState.fromWire(item as Map)).toList();
   }
 
-  /// Opens the Core-owned native installer; does not report install success.
+  /// Opens the Core-owned ZIP installer; does not report install success.
   Future<void> installLocal(String moduleId) async {
-    await _channel.invokeMethod<void>('openModuleInstaller', {
+    await _channel.invokeMethod<void>('openZipProbeInstaller', {
       'moduleId': moduleId,
     });
   }
@@ -149,7 +151,7 @@ class ModuleControl {
   }
 }
 
-/// Native installer handles SAF, user confirmation and PackageInstaller.
+/// Native installer handles SAF, signed ZIP verification and registration.
 /// This page never treats opening the installer as successful installation.
 class ModuleCenterPage extends StatefulWidget {
   const ModuleCenterPage({super.key, this.control = const ModuleControl()});
@@ -219,7 +221,7 @@ class _ModuleCenterPageState extends State<ModuleCenterPage>
   }
 
   Future<void> _install(ModuleState module) async {
-    if (_saving || module.installed) return;
+    if (_saving) return;
     setState(() => _saving = true);
     try {
       await widget.control.installLocal(module.id);
@@ -322,8 +324,8 @@ class _ModuleCenterPageState extends State<ModuleCenterPage>
           padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
           child: Text(
             'Core 搜索与路由始终可用。关闭模块不删除笔记、规则、下载或其他文件。'
-            '现有 Split APK 安装仍保留为回退方案。ZIP 动态加载仅开放 Z1 签名测试，'
-            '并不代表 Browser、Media 或其他业务模块已可通过 ZIP 安装。',
+            '业务模块仅通过签名 ZIP 安装。当前已开放浏览器 ZIP，'
+            '其他模块将逐个接入。Z1 是独立诊断测试包。',
           ),
         ),
         Padding(
@@ -334,15 +336,17 @@ class _ModuleCenterPageState extends State<ModuleCenterPage>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('ZIP 测试模块状态'),
-                  const Text('仅验证 z1_probe 的安装与运行；业务模块状态见下方。'),
+                  const Text('最近 ZIP 操作结果'),
+                  const Text('浏览器安装与管理见下方；Z1 入口仅用于诊断。'),
                   const SizedBox(height: 8),
                   if (_zipError != null)
                     Text(_zipError!)
                   else if (_zipState == null)
                     const Text('正在读取 ZIP 状态…')
                   else ...[
-                    Text('${_zipState!.code}：${_zipState!.message}'),
+                    Text(
+                      '${_zipState!.moduleId} · ${_zipState!.code}：${_zipState!.message}',
+                    ),
                     if (_zipState!.registeredVersion != null)
                       Text('登记版本：v${_zipState!.registeredVersion} · 可在安装页重新验证'),
                     if (!_zipState!.eligible)
@@ -394,25 +398,31 @@ class _ModuleCenterPageState extends State<ModuleCenterPage>
             subtitle: Text(
               '${module.summary}\n'
               '${!module.installed
-                  ? (widget.control.hasNativeSplitCandidate(module.id) ? "未安装 · 原生 Split APK 候选（非 ZIP）" : "未安装 · 暂无完整可安装模块")
-                  : module.delivery == "dynamic_split"
-                  ? "系统 Split 已安装 · 需验证功能"
+                  ? (widget.control.hasZipCandidate(module.id) ? "未安装 · 可选择浏览器 ZIP" : "未安装 · 暂无完整可安装模块")
+                  : module.delivery == "signed_zip"
+                  ? "ZIP 已登记 · 打开时重新验签"
                   : module.canDisable
                   ? "可停用 · 内置模块"
                   : "暂未开放停用"}',
             ),
             isThreeLine: true,
             trailing: !module.installed
-                ? widget.control.hasNativeSplitCandidate(module.id)
+                ? widget.control.hasZipCandidate(module.id)
                       ? OutlinedButton(
                           key: ValueKey('install-${module.id}'),
                           onPressed: _saving ? null : () => _install(module),
-                          child: const Text('Split APK'),
+                          child: const Text('安装 ZIP'),
                         )
                       : const Text('待交付')
                 : Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (module.delivery == 'signed_zip')
+                        TextButton(
+                          key: ValueKey('manage-${module.id}'),
+                          onPressed: _saving ? null : () => _install(module),
+                          child: const Text('管理 ZIP'),
+                        ),
                       if (widget.control.canOpenNative(module.id))
                         TextButton(
                           key: ValueKey('open-${module.id}'),

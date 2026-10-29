@@ -3,9 +3,7 @@ package dev.omniflow.omniflow
 import java.util.Locale
 
 /**
- * Z1 proof-of-concept only. A ZIP/JAR may contain a signed DEX probe, but this
- * is deliberately NOT a Browser/Media/Notes module installer yet.
- *
+ * Allowlisted signed ZIP contracts for the diagnostic probe and browser.
  * This policy has no Android dependency so malicious archive inputs can be
  * checked without executing any module code.
  */
@@ -26,6 +24,13 @@ interface ZipProbeEntrypoint {
 object ZipProbePolicy {
     const val PROBE_ID = "z1_probe"
     const val ENTRY_CLASS = "dev.omniflow.z1.ProbeEntry"
+    fun entryClass(id: String): String = when (id) {
+        "browser" -> "dev.omniflow.omniflow.BrowserZipEntry"
+        else -> ENTRY_CLASS
+    }
+    fun expectedReply(id: String): String = if (id == "browser") "OMNIFLOW_BROWSER_OK" else EXPECTED_REPLY
+    fun isPrivateDependency(id: String, className: String): Boolean =
+        id == "browser" && (className.startsWith("okhttp3.") || className.startsWith("okio."))
     const val EXPECTED_REPLY = "OMNIFLOW_Z1_OK"
     const val MAX_ARCHIVE_BYTES = 16L * 1024 * 1024
     const val MAX_UNCOMPRESSED_BYTES = 32L * 1024 * 1024
@@ -34,17 +39,17 @@ object ZipProbePolicy {
 
     fun validateManifest(value: ZipProbeManifest, coreVersionCode: Long): String? = when {
         value.schemaVersion != 1 -> "UNSUPPORTED_SCHEMA"
-        value.id != PROBE_ID -> "UNSUPPORTED_MODULE"
+        value.id !in setOf(PROBE_ID, "browser") -> "UNSUPPORTED_MODULE"
         value.versionCode <= 0L -> "INVALID_MODULE_VERSION"
-        value.minCoreVersionCode <= 0L || coreVersionCode < value.minCoreVersionCode ->
+        value.minCoreVersionCode <= 0L || coreVersionCode < value.minCoreVersionCode || (value.id == "browser" && coreVersionCode < 10) ->
             "INCOMPATIBLE_CORE"
         value.interfaceVersion != 1 -> "INCOMPATIBLE_INTERFACE"
-        value.entryClass != ENTRY_CLASS -> "UNTRUSTED_ENTRY"
+        value.entryClass != entryClass(value.id) -> "UNTRUSTED_ENTRY"
         else -> null
     }
 
     /**
-     * Only the two runtime files and standard jarsigner metadata are accepted.
+     * Only the runtime files, a fixed HTTP resource and jarsigner metadata are accepted.
      * No extraction: relative paths, asset links and native libraries cannot
      * escape the app's private directory or introduce extra executable files.
      */
@@ -53,6 +58,7 @@ object ZipProbePolicy {
         if (isDirectory) return false
         if (name == "module.json" || name == "classes.dex" ||
             name == "META-INF/MANIFEST.MF") return true
+        if (name == "okhttp3/internal/publicsuffix/publicsuffixes.gz") return true
         return Regex("META-INF/[A-Z0-9_-]{1,8}\\.(SF|RSA|EC)").matches(name)
     }
 
