@@ -5,7 +5,7 @@ param(
   [string]$AndroidSdk = 'D:\Android\Sdk',
   [Parameter(Mandatory)][string]$D8Jar,
   [string]$DebugKeystore = $(if ($env:ANDROID_USER_HOME) { Join-Path $env:ANDROID_USER_HOME 'debug.keystore' } else { Join-Path $env:USERPROFILE '.android/debug.keystore' }),
-  [int]$ModuleVersion = 1,
+  [int]$ModuleVersion = 2,
   [switch]$RunTests
 )
 $ErrorActionPreference = 'Stop'
