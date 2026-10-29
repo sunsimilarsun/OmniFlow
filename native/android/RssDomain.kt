@@ -83,7 +83,9 @@ object RssDomain {
     }
 
     private fun parseXml(xml: String, limit: Int): Element {
-        if (xml.toByteArray(Charsets.UTF_8).size > limit || forbidden.containsMatchIn(xml))
+        val normalized = xml.removePrefix("\uFEFF")
+        if (normalized.toByteArray(Charsets.UTF_8).size > limit ||
+            forbidden.containsMatchIn(normalized))
             throw RssDomainFailure("XML_UNSAFE_OR_TOO_LARGE")
         try {
             val factory = DocumentBuilderFactory.newInstance()
@@ -102,7 +104,7 @@ object RssDomain {
             builder.setErrorHandler(object : org.xml.sax.helpers.DefaultHandler() {
                 override fun fatalError(error: org.xml.sax.SAXParseException) { throw error }
             })
-            return builder.parse(InputSource(StringReader(xml))).documentElement
+            return builder.parse(InputSource(StringReader(normalized))).documentElement
         } catch (_: Exception) { throw RssDomainFailure("XML_INVALID_OR_UNSAFE") }
     }
 
