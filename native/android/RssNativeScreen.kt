@@ -8,6 +8,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -35,7 +37,14 @@ class RssNativeScreen(host: ModuleHostActivity, private val route: String) : Hos
     private val worker = Executors.newSingleThreadExecutor { task ->
         Thread(task, "rss-screen-task").apply { isDaemon = true }
     }
-    private var autoScheduled = false
+    private val refreshHandler = Handler(Looper.getMainLooper())
+    private val periodicRefresh = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed) return
+            schedule("auto_${System.currentTimeMillis()}")
+            refreshHandler.postDelayed(this, 15 * 60_000L)
+        }
+    }
     private var selectedFolder = "全部"
     private var query = ""
     private var unreadOnly = false
@@ -97,16 +106,22 @@ class RssNativeScreen(host: ModuleHostActivity, private val route: String) : Hos
         render()
     }
     override fun onResume() {
-        if (!autoScheduled && route in setOf("feeds", "cards")) {
-            autoScheduled = true
+        if (route in setOf("feeds", "cards")) {
+            refreshHandler.removeCallbacks(periodicRefresh)
             schedule("auto_${System.currentTimeMillis()}")
+            refreshHandler.postDelayed(periodicRefresh, 15 * 60_000L)
         }
         render()
+    }
+    override fun onPause() {
+        refreshHandler.removeCallbacks(periodicRefresh)
+        super.onPause()
     }
     override fun onSaveInstanceState(state: Bundle) {
         state.putString(EXTRA_ARTICLE_ID, articleId)
     }
     override fun onDestroy() {
+        refreshHandler.removeCallbacks(periodicRefresh)
         worker.shutdownNow()
         super.onDestroy()
     }
