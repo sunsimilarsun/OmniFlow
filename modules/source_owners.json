@@ -280,6 +280,13 @@
     "native/android/ZipProbeInstallActivity.kt": "core",
     "native/android/ZipProbeOperation.kt": "core",
     "native/android/HostedBrowserScreen.kt": "core",
-    "native/android/BrowserHostActivity.kt": "core"
+    "native/android/BrowserHostActivity.kt": "core",
+    "native/android/HostedModuleScreen.kt": "core",
+    "native/android/ModuleHostActivity.kt": "core",
+    "native/android/ModuleHostService.kt": "core",
+    "native/android/ModuleHostContractV1.kt": "core",
+    "native/android/ModuleSystemComponentSwitch.kt": "core",
+    "native/android/OmniHostApplication.kt": "core",
+    "native/android/OmniHostComponentFactory.kt": "core"
   }
 }
