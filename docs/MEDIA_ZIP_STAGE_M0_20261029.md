@@ -10,7 +10,8 @@
 2. Media 新增 MediaZipEntry.kt：复用 MediaCapabilityPortAdapter、MediaPlayerActivity、MediaDownloadsActivity、MediaShareActivity、MediaPlaybackService、MediaDownloadService，不新增播放/下载引擎。
 3. 同步 source_owners.json 与 PowerShell/Bash 完整 Host 的源码复制列表。独立 Core/Media staging 使用相同唯一源码归属机制。
 4. 增加 scripts/build_browser_zip_release.ps1：独立构建 ARM64 Release Core 与 Release Browser AAR，转换 Browser DEX，签署 ZIP，核对同证书及 ABI，输出 release-info.json 与 SHA-256。
-5. 增加 tools/verify_zip_release_pair.py 和两组测试：拒绝混入其他 ABI、Debuggable APK、错误版本/入口、单签名缺失及证书不匹配。
+5. 增加 tools/verify_zip_release_pair.py 和配套测试：拒绝混入其他 ABI、Debuggable APK、错误版本/入口、签名缺失及证书不匹配。
+6. 增加 scripts/build_media_release_candidate.ps1、tools/verify_media_release_aar.py 及测试：在独立 Core+Media profile 上编译 Release AAR，确认 Core/Media 类所有权不混入，仍不输出可安装 ZIP。
 
 ## 明确未完成
 
@@ -35,7 +36,12 @@
 
     python -m unittest discover -s tools -p 'test_verify_zip_release_pair.py' -v
     python -m unittest discover -s tools -p 'test_media_zip_host_boundary.py' -v
+    python -m unittest discover -s tools -p 'test_verify_media_release_aar.py' -v
     powershell -ExecutionPolicy Bypass -File .\scripts\build_browser_zip_release.ps1 -Output D:\Android\Builds\OmniFlow-arm64-release-mz0 -D8Jar <AGP-builder-jar> -RunTests
+
+媒体独立构建（此步骤只生成 Release AAR，不会生成或安装 ZIP）：
+
+    powershell -ExecutionPolicy Bypass -File .\scripts\build_media_release_candidate.ps1 -Output D:\Android\Builds\OmniFlow-media-aar-mz0 -RunTests
 
 脚本对正式签名材料采取 fail-closed：拒绝缺失变量、无效 keystore、名为 debug.keystore 的密钥；Release APK 必须只含 ARM64 Flutter AOT 库，实际包名为 dev.omniflow.omniflow 且不可调试。签名证书不匹配时拒绝交付。
 
