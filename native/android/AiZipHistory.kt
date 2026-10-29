@@ -367,9 +367,14 @@ internal class AiZipHistory(private val file: AiZipPersistence) {
             .firstOrNull { it.getString("id") == reservation.conversationId }
             ?: throw AiZipFailure("CONVERSATION_MISSING")
         val messages = conversation.getJSONArray("messages")
+        // Regeneration and concurrent conversations must not accidentally
+        // include a previous answer to THIS request after its stable user ID.
+        val targetIndex = (0 until messages.length()).lastOrNull {
+            messages.getJSONObject(it).getString("id") == reservation.userId
+        } ?: throw AiZipFailure("REQUEST_MISSING")
         val bounded = mutableListOf<JSONObject>()
         var chars = 0
-        for (i in messages.length() - 1 downTo 0) {
+        for (i in targetIndex downTo 0) {
             val message = messages.getJSONObject(i)
             if (message.getString("role") == "assistant" &&
                 message.getString("state") != "complete") continue
