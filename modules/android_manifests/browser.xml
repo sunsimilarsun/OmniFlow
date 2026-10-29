@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+  <application android:usesCleartextTraffic="true">
+    <activity android:name="dev.omniflow.omniflow.BrowserActivity" android:exported="false" android:theme="@style/OmniFlowBrowserTheme" android:taskAffinity="dev.omniflow.omniflow.browser" android:launchMode="standard" android:documentLaunchMode="always" android:excludeFromRecents="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+    <activity android:name="dev.omniflow.omniflow.BrowserSubscriptionsActivity" android:exported="false" android:theme="@style/OmniFlowBrowserTheme" />
+  </application>
+</manifest>

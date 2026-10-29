@@ -7,7 +7,7 @@ import android.net.Uri
 
 /** Shared dispatch for Router and Browser. Resolve/validate with NativeRouteStore
  * first. Success means Android accepted the handoff, NOT task completion. */
-internal object NativeRouteDispatch {
+object NativeRouteDispatch {
     fun execute(activity: Activity, route: NativeRouteStore.Resolved, openInternal: (String) -> Unit) {
         val rule=route.rule
         if(rule.mode=="internalBrowser"){

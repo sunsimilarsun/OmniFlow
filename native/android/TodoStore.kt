@@ -136,7 +136,7 @@ internal class TodoStore private constructor(context: Context) :
         }
 
     private fun <T> mutate(redact: Boolean = false, block: (SQLiteDatabase) -> T): T {
-        HomeSnapshotStore.invalidateTodos(app, redact)
+        runCatching { OptionalFeaturePorts.homeOrNull(app)?.invalidateTodos(app, redact) }
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -243,7 +243,7 @@ internal class TodoStore private constructor(context: Context) :
     /** Today's due and overdue tasks only; aggregate counts and three title/ID
      * rows, never task details. Undated/future tasks remain in the Todo workspace.
      */
-    @Synchronized fun homeFocusSnapshot(now: Long): Pair<HomeTodoSummary, HomeReminderSummary> {
+    @Synchronized fun homeFocusSnapshot(now: Long): Pair<TodoHomeSummary, TodoHomeReminder> {
         val db = readableDatabase
         val today = dayAt(now)
         val hour = SimpleDateFormat("HH:mm", Locale.ROOT).format(now)
@@ -261,19 +261,19 @@ internal class TodoStore private constructor(context: Context) :
             arrayOf(today)).use { c ->
             while (c.moveToNext()) {
                 ids += c.getString(0)
-                titles += HomeFocusNativePublisher.text(c.getString(1), 100).ifBlank { "未命名待办" }
+                titles += TodoHomeProjectionPublisher.text(c.getString(1), 100).ifBlank { "未命名待办" }
             }
         }
-        val todo = HomeTodoSummary("ready", counts.first, counts.second, titles, ids)
-        var reminder = HomeReminderSummary("missing", null, "", 0)
+        val todo = TodoHomeSummary("ready", counts.first, counts.second, titles, ids)
+        var reminder = TodoHomeReminder("missing", null, "", 0)
         if (TodoReminders.optedIn(app) && TodoReminders.granted(app)) {
             db.rawQuery("""SELECT t.id,t.title,s.trigger_at FROM todo_items t
                 INNER JOIN todo_schedule s ON s.item_id=t.id AND s.item_revision=t.revision
                 WHERE t.completed_at IS NULL AND t.remind_enabled=1
                   AND s.state IN ('scheduled_exact','scheduled_inexact') AND s.trigger_at > ?
                 ORDER BY s.trigger_at,t.id LIMIT 1""", arrayOf(now.toString())).use { c ->
-                if (c.moveToFirst()) reminder = HomeReminderSummary("ready", c.getString(0),
-                    HomeFocusNativePublisher.text(c.getString(1), 100).ifBlank { "待办提醒" }, c.getLong(2))
+                if (c.moveToFirst()) reminder = TodoHomeReminder("ready", c.getString(0),
+                    TodoHomeProjectionPublisher.text(c.getString(1), 100).ifBlank { "待办提醒" }, c.getLong(2))
             }
         }
         return todo to reminder
@@ -399,7 +399,7 @@ internal class TodoStore private constructor(context: Context) :
     private fun tx(redact: Boolean = false, block: (SQLiteDatabase) -> Map<String, Any?>): Map<String, Any?> {
         val out = mutate(redact, block)
         // A failed/rolled-back transaction never publishes speculative state.
-        runCatching { HomeFocusNativePublisher.publishTodos(app, this) }
+        runCatching { TodoHomeProjectionPublisher.publishTodos(app, this) }
         return out
     }
     @Synchronized fun create(data: Map<String, Any?>): Map<String, Any?> = tx { db ->

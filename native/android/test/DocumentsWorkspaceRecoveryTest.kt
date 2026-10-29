@@ -328,11 +328,209 @@ internal class DocumentsWorkspaceRecoveryTest {
         assertEquals(1, workspace.listPrimaryNotes(null, 10)["total"])
     }
 
+
+    @Test fun freshNotesBackupRestoresRealReadableMarkdownAfterEmptyScope() {
+        val id = "550e8400-e29b-41d4-a716-446655440201"
+        val first = workspace.createPrimaryNote(id, 100L, "函数", "导数与单调性", listOf("复习"))
+        workspace.updatePrimaryNote(id, 1L, first["commitSha256"] as String,
+            101L, "函数", "导数与单调性，第二次编辑", listOf("复习"), null)
+        val exported = workspace.exportFreshNotesBackup(true)
+        assertEquals("fresh_backup_exported", exported["state"])
+        assertEquals(true, exported["readBackVerified"])
+        assertEquals(1, exported["noteCount"])
+        assertEquals(4, exported["fileCount"])
+        val backups = workspace.listFreshNotesBackups()["items"] as List<*>
+        assertEquals("verified", (backups.single() as Map<*, *>)["state"])
+
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val fresh = requireNotNull(provider.childId(notes, "Fresh"))
+        provider.childNames(fresh).toList().forEach { provider.removeChild(fresh, it) }
+        provider.resetCounters()
+        assertEquals(0, workspace.listPrimaryNotes(null, 10)["total"])
+        val restored = workspace.restoreFreshNotesBackup(
+            exported["backupName"] as String, exported["archiveSha256"] as String, true)
+        assertEquals("fresh_backup_restored_verified", restored["state"])
+        assertEquals(true, restored["readBackVerified"])
+        assertEquals(true, restored["emptyTargetProven"])
+        assertEquals("file", restored["authority"])
+        assertEquals(1, workspace.listPrimaryNotes(null, 10)["total"])
+        assertEquals("导数与单调性，第二次编辑", workspace.readPrimaryNote(id)["body"])
+        assertEquals(1, (workspace.searchPrimaryNotes("单调性", null, 10)["items"] as List<*>).size)
+
+        provider.resetCounters()
+        val retry = workspace.restoreFreshNotesBackup(
+            exported["backupName"] as String, exported["archiveSha256"] as String, true)
+        assertEquals(true, retry["unchanged"])
+        assertEquals(false, retry["emptyTargetProven"])
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+    }
+
+    @Test fun freshBackupRefusesExternalChangesAndDoesNotCreateZip() {
+        val id = "550e8400-e29b-41d4-a716-446655440202"
+        workspace.createPrimaryNote(id, 100L, "外部编辑", "原始内容", emptyList())
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val fresh = requireNotNull(provider.childId(notes, "Fresh"))
+        val payload = provider.childNames(fresh).single { it.endsWith(".md") }
+        provider.replaceBytes(fresh, payload, "被外部编辑过".toByteArray())
+        provider.resetCounters()
+        fail("FRESH_BACKUP_MARKDOWN_CHANGED") { workspace.exportFreshNotesBackup(true) }
+        assertEquals(0, provider.creates)
+        assertEquals(0, provider.outputOpens)
+    }
+
+    @Test fun freshRestoreNeverOverwritesNonemptyTargetOrOtherDocuments() {
+        val id = "550e8400-e29b-41d4-a716-446655440203"
+        workspace.createPrimaryNote(id, 100L, "第一份", "原始正文", emptyList())
+        val exported = workspace.exportFreshNotesBackup(true)
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val fresh = requireNotNull(provider.childId(notes, "Fresh"))
+        provider.file(fresh, "notes-private-extra.md", "用户独立资料".toByteArray())
+        provider.resetCounters()
+        fail("FRESH_BACKUP_TARGET_NOT_EMPTY") {
+            workspace.restoreFreshNotesBackup(
+                exported["backupName"] as String,
+                exported["archiveSha256"] as String, true)
+        }
+        assertEquals(0, provider.creates)
+        assertEquals(0, provider.outputOpens)
+        assertArrayEquals("用户独立资料".toByteArray(),
+            provider.bytes(requireNotNull(provider.childId(fresh, "notes-private-extra.md"))))
+    }
+
+    @Test fun freshRestoreInterruptionKeepsIntentAndCompletesExactRetry() {
+        val id = "550e8400-e29b-41d4-a716-446655440204"
+        workspace.createPrimaryNote(id, 100L, "重试", "原始正文", emptyList())
+        val exported = workspace.exportFreshNotesBackup(true)
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val fresh = requireNotNull(provider.childId(notes, "Fresh"))
+        val names = provider.childNames(fresh).toList()
+        names.forEach { provider.removeChild(fresh, it) }
+        val marker = names.single { it.endsWith(".json") }
+        provider.failWriteName = marker
+        fail("GROUP_WRITE_UNCERTAIN") {
+            workspace.restoreFreshNotesBackup(
+                exported["backupName"] as String, exported["archiveSha256"] as String, true)
+        }
+        assertTrue(prefs.contains("fresh_notes_restore_pending"))
+        // Uncertain/partial marker is retained rather than truncated by retry.
+        provider.resetCounters()
+        fail("FRESH_BACKUP_TARGET_NOT_EMPTY") {
+            workspace.restoreFreshNotesBackup(
+                exported["backupName"] as String, exported["archiveSha256"] as String, true)
+        }
+        assertEquals(0, provider.outputOpens)
+    }
+
+
+    @Test fun externalMarkdownWorkingFileRoundtripOnlyImportsAfterConfirmedReview() {
+        val id = "550e8400-e29b-41d4-a716-446655440205"
+        val original = workspace.createPrimaryNote(id, 100L, "可外部编辑", "原正文", listOf("中文"))
+        val opened = workspace.openExternalPrimaryNote(id)
+        assertEquals("external_in_sync", opened["state"])
+        assertTrue((opened["contentUri"] as String).startsWith("content://"))
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val fresh = requireNotNull(provider.childId(notes, "Fresh"))
+        val stable = "note-$id-external.md"
+        val before = String(provider.bytes(requireNotNull(provider.childId(fresh, stable))))
+        assertTrue(before.endsWith("原正文"))
+        // External editor touches only the stable working copy, not immutable history.
+        provider.replaceBytes(fresh, stable,
+            before.removeSuffix("原正文").plus("外部编辑后的中文正文").toByteArray())
+        val review = workspace.inspectExternalPrimaryNote(id)
+        assertEquals("external_body_changed", review["state"])
+        assertEquals("原正文", workspace.readPrimaryNote(id)["body"])
+        assertEquals("外部编辑后的中文正文", review["externalBody"])
+        provider.resetCounters()
+        fail("CONFIRMATION_REQUIRED") {
+            workspace.importExternalPrimaryNote(id, 1L, original["commitSha256"] as String,
+                review["externalSha256"] as String, 101L, false)
+        }
+        assertEquals(0, provider.creates)
+        val imported = workspace.importExternalPrimaryNote(id,
+            review["revision"] as Long, review["commitSha256"] as String,
+            review["externalSha256"] as String, 101L, true)
+        assertEquals(true, imported["externalImported"])
+        assertEquals("外部编辑后的中文正文", workspace.readPrimaryNote(id)["body"])
+        assertEquals("external_in_sync", workspace.inspectExternalPrimaryNote(id)["state"])
+        val exported = workspace.exportFreshNotesBackup(true)
+        assertEquals(true, exported["readBackVerified"])
+    }
+
+    @Test fun foreignExternalMetadataAndRacingHashFailClosedWithoutTruncation() {
+        val id = "550e8400-e29b-41d4-a716-446655440206"
+        workspace.createPrimaryNote(id, 100L, "标题", "初始正文", emptyList())
+        workspace.openExternalPrimaryNote(id)
+        val notes = requireNotNull(provider.childId("root", "Notes"))
+        val fresh = requireNotNull(provider.childId(notes, "Fresh"))
+        val stable = "note-$id-external.md"
+        val original = String(provider.bytes(requireNotNull(provider.childId(fresh, stable))))
+        provider.replaceBytes(fresh, stable,
+            original.replace("title: \"标题\"", "title: \"恶意修改\"").toByteArray())
+        provider.resetCounters()
+        fail("PRIMARY_EXTERNAL_METADATA_CONFLICT") { workspace.inspectExternalPrimaryNote(id) }
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+        provider.replaceBytes(fresh, stable,
+            original.removeSuffix("初始正文").plus("外部修改").toByteArray())
+        val reviewed = workspace.inspectExternalPrimaryNote(id)
+        provider.replaceBytes(fresh, stable,
+            original.removeSuffix("初始正文").plus("再次外部修改").toByteArray())
+        provider.resetCounters()
+        fail("PRIMARY_EXTERNAL_CHANGED") {
+            workspace.importExternalPrimaryNote(id,
+                reviewed["revision"] as Long, reviewed["commitSha256"] as String,
+                reviewed["externalSha256"] as String, 101L, true)
+        }
+        assertEquals(0, provider.outputOpens)
+        assertEquals(0, provider.creates)
+        assertEquals("初始正文", workspace.readPrimaryNote(id)["body"])
+    }
+
+
+    @Test fun freshBackupCanRestoreIntoSeparatelyGrantedEmptyWorkspace() {
+        val id = "550e8400-e29b-41d4-a716-446655440207"
+        workspace.createPrimaryNote(id, 100L, "跨工作区", "原始文件保持不变", listOf("开放"))
+        val exported = workspace.exportFreshNotesBackup(true)
+        val backupName = exported["backupName"] as String
+        val oldBackups = requireNotNull(provider.childId("root", "Backups"))
+        val zipCopy = provider.bytes(requireNotNull(provider.childId(oldBackups, backupName)))
+        val oldNotes = requireNotNull(provider.childId("root", "Notes"))
+        val oldFresh = requireNotNull(provider.childId(oldNotes, "Fresh"))
+        val originalNames = provider.childNames(oldFresh).sorted()
+        val originalBytes = originalNames.associateWith {
+            provider.bytes(requireNotNull(provider.childId(oldFresh, it)))
+        }
+
+        val newSelected = provider.directory("root", "NewDocuments")
+        workspace.adoptTree(
+            DocumentsContract.buildTreeDocumentUri(AUTHORITY, newSelected),
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            allowFreshWorkspaceSwitch = true)
+        val newRoot = requireNotNull(provider.childId(newSelected, "OmniFlow"))
+        val newBackups = requireNotNull(provider.childId(newRoot, "Backups"))
+        provider.file(newBackups, backupName, zipCopy)
+        workspace = DocumentsWorkspace(context)
+        provider.resetCounters()
+        assertEquals(0, workspace.listPrimaryNotes(null, 10)["total"])
+        val restored = workspace.restoreFreshNotesBackup(
+            backupName, exported["archiveSha256"] as String, true)
+        assertEquals("fresh_backup_restored_verified", restored["state"])
+        assertEquals(true, restored["emptyTargetProven"])
+        assertEquals("原始文件保持不变", workspace.readPrimaryNote(id)["body"])
+        assertEquals(originalNames, provider.childNames(oldFresh).sorted())
+        for ((name, value) in originalBytes) {
+            assertArrayEquals(value, provider.bytes(
+                requireNotNull(provider.childId(oldFresh, name))))
+        }
+    }
+
     class FixtureProvider(private val storage: File) : DocumentsProvider() {
         private data class Record(val id: String, val parent: String?, val name: String,
                                   val mime: String, val file: File?)
         private val records = linkedMapOf("root" to Record(
             "root", null, "OmniFlow", DocumentsContract.Document.MIME_TYPE_DIR, null))
+        private var nextDocumentId = 1L
         var outputOpens = 0
             private set
         var creates = 0
@@ -357,7 +555,9 @@ internal class DocumentsWorkspaceRecoveryTest {
         fun file(parent: String, name: String, content: ByteArray): String =
             add(parent, name, "text/plain", content)
         private fun add(parent: String, name: String, mime: String, bytes: ByteArray?): String {
-            val id = "document-${records.size}"
+            // Document IDs are provider identities, not positions in a live
+            // directory. Deleting notes must never reuse/overwrite a ZIP ID.
+            val id = "document-${nextDocumentId++}"
             val file = if (mime == DocumentsContract.Document.MIME_TYPE_DIR) null
                 else File(storage, id).also { it.writeBytes(bytes ?: byteArrayOf()) }
             records[id] = Record(id, parent, name, mime, file)

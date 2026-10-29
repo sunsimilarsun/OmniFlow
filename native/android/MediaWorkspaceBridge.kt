@@ -1,5 +1,6 @@
 package dev.omniflow.omniflow
 
+import android.app.Activity
 import androidx.annotation.Keep
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.ListenableFuture
@@ -14,7 +15,7 @@ import io.flutter.plugin.common.MethodChannel
  */
 @Keep
 internal class MediaWorkspaceBridge(
-    private val activity: MainActivity,
+    private val activity: Activity,
     @Suppress("UNUSED_PARAMETER") messenger: BinaryMessenger,
     @Suppress("UNUSED_PARAMETER") autoRegister: Boolean = false
 ) : WorkspaceFeatureBridge {

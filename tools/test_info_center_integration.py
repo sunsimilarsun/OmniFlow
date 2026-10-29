@@ -24,7 +24,6 @@ class InfoCenterIntegration(unittest.TestCase):
     def test_api_cards_publish_bounded_local_home_projection(self):
         projection = read("lib/src/info_sources/home_info_snapshot.dart")
         page = read("lib/src/info_sources/info_sources_page.dart")
-        router = read("lib/src/services/android_router.dart")
         host = read("native/android/MainActivity.kt")
         store = read("native/android/HomeSnapshotStore.kt")
         home = read("native/android/OmniHomeActivity.kt")
@@ -33,7 +32,8 @@ class InfoCenterIntegration(unittest.TestCase):
         self.assertIn("sourceId", projection)
         self.assertIn("updatedAt", projection)
         self.assertIn("await _publishHomeSnapshot()", page)
-        self.assertIn("updateHomeInfoCards", router)
+        self.assertIn("publishHomeInfoCards", page)
+        self.assertIn("'updateHomeInfoCards'", projection)
         self.assertIn('"updateHomeInfoCards"', host)
         self.assertIn("HomeInfoSnapshotPolicy.MAX_CARDS", store)
         self.assertIn("summary.infoCards.firstOrNull()", home)

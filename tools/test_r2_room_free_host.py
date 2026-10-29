@@ -15,6 +15,7 @@ def src(name):
 
 class RoomFreeHostGuard(unittest.TestCase):
     def test_legacy_room_production_sources_are_absent(self):
+        self.assertFalse((ROOT / "native/android/NativeContentSuggestions.kt").exists())
         for name in ("ContentBridge.kt", "ContentDao.kt", "ContentDatabase.kt",
                      "ContentEntities.kt", "ContentRepository.kt",
                      "S01LegacyNoteRoomSnapshot.kt", "S02LegacyRoomSnapshot.kt",

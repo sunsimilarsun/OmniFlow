@@ -7,6 +7,7 @@ import '../actions/action_ai_planner.dart';
 import '../actions/action_context.dart';
 import '../actions/action_core.dart';
 import '../actions/action_engine.dart';
+import '../core/action_planning_port.dart';
 import '../models/route_rule.dart';
 import '../services/android_router.dart';
 
@@ -297,12 +298,14 @@ class _ActionHubPageState extends State<ActionHubPage> {
     );
       if (consent != true || !current()) return;
       _hub.invalidatePlan();
-      final draft = await _planner.generate(instruction);
+      final draft = await _planner.generate(instruction, userConfirmed: true);
       if (!current()) return;
       setState(() => _aiRunning = false);
       _applyDraft(draft);
     } on ActionInputException catch (error) {
       if (current()) setState(() => _viewError = error.message);
+    } on ActionPlanningUnavailable catch (error) {
+      if (current()) setState(() => _viewError = error.toString());
     } catch (_) {
       if (current()) {
         setState(() => _viewError =

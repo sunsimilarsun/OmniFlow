@@ -8,7 +8,7 @@ import java.util.Locale
  * External schemes require a separate, explicit user action in a later phase.
  * Never interpret an unsupported URL as a search query or launch another app.
  */
-internal object BrowserUrlPolicy {
+object BrowserUrlPolicy {
     const val BLANK = "about:blank"
 
     fun normalize(value: String?): String? {

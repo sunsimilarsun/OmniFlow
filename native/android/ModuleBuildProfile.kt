@@ -13,7 +13,7 @@ import java.io.FileNotFoundException
  * Legacy full APKs have no manifest and keep the previous built-in semantics.
  * A PRESENT but corrupt manifest fails closed (no optional modules installed).
  */
-internal object ModuleBuildProfile {
+object ModuleBuildProfile {
     const val ASSET_NAME = "omniflow/module_profile.json"
     private const val MAX_BYTES = 64 * 1024
 

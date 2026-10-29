@@ -5,7 +5,7 @@ package dev.omniflow.omniflow.content
  * file, deleting an orphan, overwriting a stable file or promoting authority.
  * A provider can still race after readback; subsequent reads recheck SHA.
  */
-internal object WorkspaceFileRecoveryPolicy {
+object WorkspaceFileRecoveryPolicy {
     const val MAX_PREVIEW_ITEMS = 32
     private val sha = Regex("[0-9a-f]{64}")
     private val evidence = Regex("[A-Za-z0-9._-]{1,120}")

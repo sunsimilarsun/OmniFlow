@@ -1,5 +1,6 @@
 package dev.omniflow.omniflow
 
+import android.app.Activity
 import android.content.Context
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -98,14 +99,17 @@ internal class WorkspaceFeatureHost(
         if (!WorkspaceFeatureBridge::class.java.isAssignableFrom(cls)) {
             throw ReflectiveOperationException("Untrusted module bridge interface")
         }
-        val ownerType = if (spec.activityConstructor)
-            MainActivity::class.java else Context::class.java
+        val ownerType = when {
+            spec.genericActivityConstructor -> Activity::class.java
+            spec.activityConstructor -> MainActivity::class.java
+            else -> Context::class.java
+        }
         val constructor = cls.getDeclaredConstructor(
             ownerType, BinaryMessenger::class.java, java.lang.Boolean.TYPE)
         // No feature is allowed to replace the Core-installed shim handler.
         val created = try {
             constructor.newInstance(
-                if (spec.activityConstructor) activity else activity.applicationContext,
+                if (spec.activityConstructor || spec.genericActivityConstructor) activity else activity.applicationContext,
                 messenger, false
             ) as WorkspaceFeatureBridge
         } catch (cause: InvocationTargetException) {

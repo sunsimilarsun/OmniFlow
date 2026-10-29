@@ -5,7 +5,7 @@ package dev.omniflow.omniflow.content
  * or real SAF Provider was tested. Native S00 is the sole writer; adapters
  * contribute only validated immutable bytes and existing domain identities.
  */
-internal object WorkspaceStorageContractV1 {
+object WorkspaceStorageContractV1 {
     const val VERSION = 1
     const val FORMAT = "omniflow.workspace-port.v1"
     const val CHANNEL = "dev.omniflow/documents.v1"

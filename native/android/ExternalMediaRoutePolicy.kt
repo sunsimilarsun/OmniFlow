@@ -10,7 +10,7 @@ import java.util.Locale
  * OmniFlow Media module. No Cookie, Authorization, Referer or User-Agent is
  * sent to the external application.
  */
-internal object ExternalMediaRoutePolicy {
+object ExternalMediaRoutePolicy {
     const val MAX_URL_LENGTH = 8192
 
     data class Request(

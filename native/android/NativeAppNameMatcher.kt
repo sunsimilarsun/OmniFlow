@@ -4,7 +4,7 @@ import java.text.Normalizer
 import java.util.Locale
 
 /** Pure, deterministic search ranking. Android transliteration is injected by the caller. */
-internal object NativeAppNameMatcher {
+object NativeAppNameMatcher {
     private fun fold(value: String): String =
         Normalizer.normalize(value, Normalizer.Form.NFKC).lowercase(Locale.ROOT).trim()
 

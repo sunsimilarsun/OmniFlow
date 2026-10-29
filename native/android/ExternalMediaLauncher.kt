@@ -9,7 +9,7 @@ import android.net.Uri
  * Core capability: delegates media URLs to user-selected installed players.
  * The chooser is always explicit; never auto-falls back to another app.
  */
-internal object ExternalMediaLauncher {
+object ExternalMediaLauncher {
     enum class Result { STARTED_CHOOSER, INVALID_URL, NO_HANDLER, BLOCKED }
 
     fun launch(activity: Activity, rawUrl: String, kind: String?): Result {

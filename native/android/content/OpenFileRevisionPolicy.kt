@@ -7,7 +7,7 @@ package dev.omniflow.omniflow.content
  * document without an explicit resolution. This policy intentionally contains
  * no Android I/O and cannot claim atomic compare-and-swap on a DocumentsProvider.
  */
-internal object OpenFileRevisionPolicy {
+object OpenFileRevisionPolicy {
     enum class Verdict {
         CREATE, UNCHANGED, WRITE_NEW_VERSION,
         EXTERNAL_EDIT_CONFLICT, REVISION_PAYLOAD_CONFLICT,

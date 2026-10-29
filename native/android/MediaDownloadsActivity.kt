@@ -7,8 +7,10 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.view.Gravity
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -51,13 +53,46 @@ class MediaDownloadsActivity : Activity() {
             setBackgroundColor(Color.WHITE)
         }
         val heading = TextView(this).apply {
-            text = "← 返回 · 媒体下载"
+            text = "← 返回 · 媒体库"
             textSize = 20f
             setTextColor(Color.rgb(22, 79, 77))
             setPadding(dp(16), dp(18), dp(16), dp(16))
             setOnClickListener { finish() }
         }
         root.addView(heading)
+
+        // This is the standalone Media entry: the user can play a media URL
+        // without installing or opening the optional web browsing feature.
+        val urlField = EditText(this).apply {
+            hint = "输入 MP4 / HLS / 音频 URL"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            isSingleLine = true
+            setPadding(dp(16), dp(6), dp(16), dp(6))
+        }
+        root.addView(urlField)
+        root.addView(TextView(this).apply {
+            text = "播放链接（不自动下载）"
+            textSize = 15f
+            setTextColor(Color.rgb(22, 79, 77))
+            setPadding(dp(16), dp(10), dp(16), dp(14))
+            setOnClickListener {
+                val safe = MediaSourcePolicy.safeHttpUrl(urlField.text.toString().trim())
+                if (safe == null) {
+                    Toast.makeText(this@MediaDownloadsActivity,
+                        "只接受有效的 HTTP/HTTPS 媒体链接", Toast.LENGTH_LONG).show()
+                } else {
+                    val type = MediaSourcePolicy.detectKind(safe) ?: "VIDEO"
+                    startActivity(Intent(this@MediaDownloadsActivity,
+                        MediaPlayerActivity::class.java).apply {
+                        putExtra(MediaPlayerActivity.EXTRA_URL, safe)
+                        putExtra(MediaPlayerActivity.EXTRA_KIND, type)
+                        putExtra(MediaPlayerActivity.EXTRA_TITLE,
+                            runCatching { android.net.Uri.parse(safe).host }
+                                .getOrNull().orEmpty().take(120))
+                    })
+                }
+            }
+        })
         storageInfo = TextView(this).apply {
             text = "正在读取媒体库容量…"
             textSize = 13f
@@ -219,9 +254,9 @@ class MediaDownloadsActivity : Activity() {
         }
         downloads.forEach { item ->
             val url = item.request.uri.toString()
-            val safe = MediaSniffer.safeHttpUrl(url) ?: return@forEach
+            val safe = MediaSourcePolicy.safeHttpUrl(url) ?: return@forEach
             val status = when (item.state) {
-                Download.STATE_COMPLETED -> "已下载"
+                Download.STATE_COMPLETED -> "下载完成记录 · 离线播放时核验"
                 Download.STATE_DOWNLOADING -> "正在下载"
                 Download.STATE_STOPPED ->
                     MediaStoragePolicy.label(item.stopReason)
@@ -240,7 +275,7 @@ class MediaDownloadsActivity : Activity() {
                 startActivity(Intent(this, MediaPlayerActivity::class.java).apply {
                     putExtra(MediaPlayerActivity.EXTRA_URL, safe)
                     putExtra(MediaPlayerActivity.EXTRA_KIND,
-                        item.request.data.toString(Charsets.UTF_8).ifBlank { MediaSniffer.detectKind(safe).orEmpty() })
+                        item.request.data.toString(Charsets.UTF_8).ifBlank { MediaSourcePolicy.detectKind(safe).orEmpty() })
                     putExtra(MediaPlayerActivity.EXTRA_TITLE, "已保存媒体")
                     putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, true)
                     // Cache-only means a completed DownloadIndex record, never

@@ -26,8 +26,11 @@ class WorkspaceFeatureContractsTest {
             val klass = Class.forName(spec.className)
             assertTrue(spec.className,
                 WorkspaceFeatureBridge::class.java.isAssignableFrom(klass))
-            val type = if (spec.activityConstructor)
-                MainActivity::class.java else Context::class.java
+            val type = when {
+                spec.genericActivityConstructor -> android.app.Activity::class.java
+                spec.activityConstructor -> MainActivity::class.java
+                else -> Context::class.java
+            }
             assertNotNull(
                 klass.getDeclaredConstructor(
                     type,

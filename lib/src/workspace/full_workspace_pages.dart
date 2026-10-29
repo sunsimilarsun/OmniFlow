@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ai/router_ai_entry.dart';
+import '../ai/action_planning_adapter.dart';
 import '../ai/router_ai_drafts_page.dart';
+import '../content/primary_markdown_notes_page.dart';
 import '../pages/action_hub_page.dart';
 import '../pages/ai_chat_page.dart';
 import '../pages/info_cards_page.dart';
@@ -20,9 +22,29 @@ import 'workspace_launch.dart';
 class FullWorkspacePages {
   const FullWorkspacePages._();
 
+  static void configure() => registerAiActionPlanning();
+
+  static Future<void> _openNotes(BuildContext context, String noteId) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => const PrimaryMarkdownNotesPage(),
+    ));
+  }
+
+  static Future<void> _createNote(BuildContext context, String title, String body) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => PrimaryMarkdownNotesPage(draftTitle: title, draftBody: body),
+    ));
+  }
+
+  static Future<void> _reviewCommand(BuildContext context, String input) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => ActionHubPage(initialCommand: input),
+    ));
+  }
+
   static Widget miniPlayer() => const MediaMiniPlayer();
 
-  static Widget routerDrafts() => const RouterAiDraftsPage();
+  static Widget routerDrafts() => RouterAiDraftsPage(onReviewCommand: _reviewCommand);
 
   static Widget reviewRouterCommand(String input) =>
       ActionHubPage(initialCommand: input);
@@ -34,7 +56,7 @@ class FullWorkspacePages {
   }) {
     return switch (launch.destination) {
       WorkspaceDestination.todos =>
-        TodosPage(initialItemId: launch.todoItemId),
+        TodosPage(initialItemId: launch.todoItemId, onOpenNotes: _openNotes),
       WorkspaceDestination.aiHandoff => aiPage(launch,
           onOpenRouterDrafts: onOpenRouterDrafts,
           onReviewRouterCommand: onReviewRouterCommand),
@@ -54,9 +76,9 @@ class FullWorkspacePages {
       WorkspaceDestination.settings => const RouterSettingsPage(),
       WorkspaceDestination.searchConfig =>
         const RouterSettingsPage(searchOnly: true),
-      WorkspaceDestination.infoHub => const InfoCardsPage(),
+      WorkspaceDestination.infoHub => InfoCardsPage(onCreateNote: _createNote),
       WorkspaceDestination.todos =>
-        TodosPage(initialItemId: launch?.todoItemId),
+        TodosPage(initialItemId: launch?.todoItemId, onOpenNotes: _openNotes),
       WorkspaceDestination.actionHub => const ActionHubPage(),
       WorkspaceDestination.aiHandoff => aiPage(launch,
           onOpenRouterDrafts: onOpenRouterDrafts,

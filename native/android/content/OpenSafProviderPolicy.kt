@@ -11,7 +11,7 @@ package dev.omniflow.omniflow.content
  *
  * No Android IO here: callers supply the observed grant and document flags.
  */
-internal object OpenSafProviderPolicy {
+object OpenSafProviderPolicy {
     data class Inspection(
         val persistedRead: Boolean,
         val persistedWrite: Boolean,

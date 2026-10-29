@@ -29,8 +29,8 @@ internal object MediaPlaylistStore {
             val ext = runCatching { Uri.parse(url).lastPathSegment?.substringAfterLast('.', "")?.lowercase(java.util.Locale.ROOT) }.getOrNull()
             return ext in setOf("mp3", "m4a", "aac", "ogg", "oga", "flac", "wav", "opus")
         }
-        fun headers(): Map<String, String> = MediaRequestContext.forCandidate(
-            referer, url, mapOf("Referer" to referer), userAgent)
+        fun headers(): Map<String, String> = MediaSourcePolicy.safeHeaders(
+            url, mapOf("Referer" to referer, "User-Agent" to userAgent))
         fun originLabel(): String = runCatching { Uri.parse(url).host }.getOrNull().orEmpty()
         fun displayTitle(): String {
             val raw = title.trim().take(160)
@@ -51,20 +51,32 @@ internal object MediaPlaylistStore {
     private data class Snapshot(val createdAt: Long, val items: List<Item>)
     fun item(url: String, kind: String, title: String, headers: Map<String, String>): Item? {
         if (url.length > 8192) return null
-        val safe = MediaSniffer.safeHttpUrl(url) ?: return null
-        val clean = MediaRequestContext.forCandidate(headers["Referer"].orEmpty(), safe,
-            mapOf("Referer" to headers["Referer"].orEmpty()), headers["User-Agent"].orEmpty())
+        val safe = MediaSourcePolicy.safeHttpUrl(url) ?: return null
+        val clean = MediaSourcePolicy.safeHeaders(safe, headers)
         val id = MessageDigest.getInstance("SHA-256").digest(safe.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it.toInt() and 255) }
         return Item(id, safe, kind.take(20), title.take(160), clean["Referer"].orEmpty().take(512), clean["User-Agent"].orEmpty().take(1024))
     }
-    fun publish(context: Context, selected: MediaSniffer.Candidate,
-                candidates: List<MediaSniffer.Candidate>, title: String): String? {
-        val chosen = item(selected.url, selected.kind, title, selected.safeHeaders) ?: return null
+    /**
+     * Compat entry for the old integrated discovery UI. The only supported
+     * inputs are trusted in-process candidate objects exposing public getters.
+     * There is no class-level dependency on the discovery implementation.
+     * Future callers should supply validated Item values through publishItems.
+     */
+    fun publish(context: Context, selected: Any, candidates: List<*>, title: String): String? {
+        val chosen = importCandidate(selected, title) ?: return null
+        val others = candidates.take(MAX_ITEMS).mapNotNull { importCandidate(it, title) }
+        return publishItems(context, chosen, others)
+    }
+
+    /** Independent player queue entry, with only media-owned values. */
+    fun publishItems(context: Context, selected: Item, candidates: List<Item>): String? {
+        val chosen = item(selected.url, selected.kind, selected.title, selected.headers())
+            ?: return null
         val items = arrayListOf(chosen)
         var bytes = chosen.json().toString().toByteArray(Charsets.UTF_8).size + 256
-        for (candidate in candidates.take(MAX_ITEMS)) {
-            val next = item(candidate.url, candidate.kind, title, candidate.safeHeaders) ?: continue
+        for (source in candidates.take(MAX_ITEMS)) {
+            val next = item(source.url, source.kind, source.title, source.headers()) ?: continue
             if (items.any { it.id == next.id }) continue
             val count = next.json().toString().toByteArray(Charsets.UTF_8).size + 2
             if (items.size >= MAX_ITEMS || bytes + count > MAX_BYTES) break
@@ -79,6 +91,27 @@ internal object MediaPlaylistStore {
         val app = context.applicationContext
         io.execute { runCatching { persist(app, token, snapshot) } }
         return token
+    }
+
+    private fun importCandidate(value: Any?, title: String): Item? {
+        if (value == null) return null
+        if (value is Item) return item(value.url, value.kind, value.title, value.headers())
+        // Transitional adapter: no Browser class is loaded or referenced here.
+        // Fail closed if a differently shaped object is passed to the old UI.
+        if (!value.javaClass.name.startsWith("dev.omniflow.omniflow.") ||
+            value.javaClass.simpleName != "Candidate") return null
+        return runCatching {
+            val type = value.javaClass
+            val url = type.getMethod("getUrl").invoke(value) as? String ?: return null
+            val kind = type.getMethod("getKind").invoke(value) as? String ?: return null
+            val offered = type.getMethod("getSafeHeaders").invoke(value) as? Map<*, *>
+                ?: emptyMap<Any, Any>()
+            val headers = mapOf(
+                "Referer" to (offered["Referer"] as? String).orEmpty(),
+                "User-Agent" to (offered["User-Agent"] as? String).orEmpty(),
+            )
+            item(url, kind, title, headers)
+        }.getOrNull()
     }
     /** Worker call only. Missing/expired/corrupt tokens never rewrite other state. */
     fun load(context: Context, token: String?): List<Item>? {

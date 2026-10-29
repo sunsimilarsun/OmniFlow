@@ -17,7 +17,7 @@ owner = (source / "PlaybackSessionOwner.kt").read_text(encoding="utf-8")
 for required in ("MediaProbePolicy.couldContainMedia", "observePotentialRequest(",
                  "confirmDeepProbe(", "runDeepProbe(", "MediaProbeVerifier()",
                  "Executors.newFixedThreadPool(2)", "onActivityResult",
-                 "MediaPlayerActivity.RESULT_TRY_OTHER"):
+                 "resultCode == Activity.RESULT_FIRST_USER"):
     assert required in browser, required
 for required in ("MAX_PROBES_PER_SCAN = 12", "MAX_PENDING_REQUESTS = 80",
                  "MAX_RESPONSE_BYTES = 2048", "isPublicAddress",

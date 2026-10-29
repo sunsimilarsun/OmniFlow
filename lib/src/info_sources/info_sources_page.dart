@@ -287,7 +287,7 @@ class _InfoSourcesPageState extends State<InfoSourcesPage> {
       if (!mounted || generation != _homeWriteGeneration ||
           encoded == _lastHomePayload) return;
       try {
-        await AndroidRouter().updateHomeInfoCards(cards);
+        await publishHomeInfoCards(cards);
         _lastHomePayload = encoded;
       } catch (_) {
         // Home is an optional native projection; no fake success or changes

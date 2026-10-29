@@ -11,6 +11,7 @@ import android.widget.Toast
 /** Non-exported picker trampoline; does not touch Flutter MainActivity. */
 internal class DocumentsPickerActivity : Activity() {
     private val requestTree = 4601
+    companion object { const val EXTRA_FRESH_WORKSPACE_SWITCH = "dev.omniflow.notes.FRESH_SWITCH" }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,11 +41,12 @@ internal class DocumentsPickerActivity : Activity() {
         if (requestCode != requestTree) return
         if (resultCode == RESULT_OK && data?.data != null) {
             val message = try {
-                DocumentsWorkspace(applicationContext).adoptTree(data.data!!, data.flags)
+                DocumentsWorkspace(applicationContext).adoptTree(data.data!!, data.flags,
+                    intent?.getBooleanExtra(EXTRA_FRESH_WORKSPACE_SWITCH, false) == true)
                 "文件目录已授权，可返回 OmniFlow 刷新状态"
             } catch (e: DocumentsFailure) {
                 when (e.code) {
-                    "MIGRATION_REQUIRED" -> "已有导出文件，需迁移后才能更换位置；旧目录保留"
+                    "MIGRATION_REQUIRED" -> "存在其他模块数据或未完成写入，不能切换；旧目录保留"
                     "READ_ONLY" -> "该位置不可写，请重新授权"
                     else -> "授权失败：" + e.code + "；旧目录未改变"
                 }

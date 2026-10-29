@@ -25,7 +25,7 @@ import dev.omniflow.omniflow.content.CoreTextPolicy
  * permissions, indexes personal data, calls Flutter, or initializes WebView.
  * The existing Flutter settings page explicitly requests optional permissions.
  */
-internal object NativeLocalSearch {
+object NativeLocalSearch {
     data class Item(
         val kind: String,
         val title: String,

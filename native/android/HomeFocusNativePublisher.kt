@@ -2,100 +2,60 @@ package dev.omniflow.omniflow
 
 import android.content.Context
 
-/** No startup registration, background scan or alternate domain store.
- * Called on the domain worker after commit, or on an explicit workspace read.
- * Publication failure never changes a successful source mutation's receipt.
- */
+/** Explicit after-first-draw coordination. Home never opens a task database. */
 internal object HomeFocusNativePublisher {
-    fun text(raw: String, limit: Int): String {
-        val clean = raw.replace(Regex("[\\p{Cntrl}\\s]+"), " ").trim().take(limit)
-        return if (clean.lastOrNull()?.isHighSurrogate() == true) clean.dropLast(1) else clean
-    }
-
-    fun publishTodos(context: Context, store: TodoStore = TodoStore.get(context),
-        now: Long = System.currentTimeMillis()) {
-        synchronized(store) {
-            check(publishTodoCapture(context, store, captureTodos(store, now))) { "Home source changed" }
-        }
-    }
-
-    internal fun captureTodos(store: TodoStore, now: Long = System.currentTimeMillis()): HomeTodoCapture = synchronized(store) {
-        val fence = HomeSnapshotStore.captureFence(true, store.homeProjectionInstanceId)
-        val db = store.readableDatabase
-        db.beginTransactionNonExclusive()
-        try {
-            val journal = store.homeJournal()
-            val projection = store.homeFocusSnapshot(now)
-            val captured = HomeTodoCapture(journal.stamp, fence, HomeFocusSummary(now,
-                projection.first, projection.second, emptyList(), now, 0))
-            db.setTransactionSuccessful()
-            captured
-        } finally { db.endTransaction() }
-    }
-
-    internal fun publishTodoCapture(context: Context, store: TodoStore, capture: HomeTodoCapture): Boolean = synchronized(store) {
-        if (capture.fence.instanceId != store.homeProjectionInstanceId || store.homeJournal().stamp != capture.source)
-            return@synchronized false
-        if (!HomeSnapshotStore.publishCandidate(context, true, capture.fence, capture.source, capture.snapshot))
-            return@synchronized false
-        if (!store.acknowledgeHome(capture.source)) return@synchronized false
-        HomeSnapshotStore.verifyPublished(context, true, capture.fence, capture.source)
-    }
-
-    /** Explicit after-first-draw work. Never creates an absent business database,
-     * traverses SAF, reads bodies or automatically sends/schedules user actions.
-     * Always recapture: equal generation in another restored/opened DB is not trust.
-     */
     fun reconcileExisting(context: Context): HomeFocusRecoveryResult {
         val app = context.applicationContext
-        val todos = app.getDatabasePath("omniflow_tasks.db").isFile && runCatching {
-            publishTodos(app); true
+        val todos = runCatching {
+            OptionalFeaturePorts.todoHomeOrNull(app)?.reconcileExisting(app,
+                System.currentTimeMillis()) ?: false
         }.getOrDefault(false)
-        // F0: do not reopen B05 for pinned memo summaries on Home resume.
-        // Prior memo snapshots remain bytes in private prefs but lose visibility.
+        if (!todos) HomeSnapshotStore.invalidateTodos(app, true)
+        // Retired Room memo snapshots are never recaptured.
         HomeSnapshotStore.invalidateMemos(app)
         return HomeFocusRecoveryResult(todos, false)
     }
 
     fun reminderAvailable(context: Context, focus: HomeFocusSummary, now: Long): Boolean =
         !focus.isTodoStaleAt(now) && focus.nextReminder.status == "ready" &&
-            focus.nextReminder.dueAt > now && TodoReminders.optedIn(context) &&
-            TodoReminders.granted(context)
+            focus.nextReminder.dueAt > now && runCatching {
+                OptionalFeaturePorts.todoHomeOrNull(context)?.canShowReminders(context) == true
+            }.getOrDefault(false)
 
-    /** Explicit click only: re-check the real entity, never resolve by title or
-     * redirect to a different item when a cached target has disappeared.
+    /** A cached ID is only a candidate. Todo rechecks its authoritative entity
+     * on explicit click; a missing/disabled module never resolves another item.
      */
     fun resolveClick(context: Context, card: HomeCard, snapshot: HomeFocusSummary?,
         now: Long = System.currentTimeMillis()): HomeFocusOpenTarget? {
         val focus = snapshot ?: return null
-        return when (card.kind) {
+        val port = runCatching { OptionalFeaturePorts.todoHomeOrNull(context) }.getOrNull()
+            ?: return null
+        val id: String
+        val reminderAt: Long?
+        when (card.kind) {
             HomeCardKind.TODAY_TODO -> {
                 if (focus.isTodoStaleAt(now) || focus.todo.status != "ready") return null
-                val id = focus.todo.itemIds.firstOrNull() ?: return null
-                val item = runCatching { TodoStore.get(context).getItem(id) }.getOrNull() ?: return null
-                val day = item["dueDate"] as? String ?: return null
-                if (item["completedAt"] != null || day > TodoStore.dayAt(now)) return null
-                HomeFocusOpenTarget("todos", id)
+                id = focus.todo.itemIds.firstOrNull() ?: return null
+                reminderAt = null
             }
             HomeCardKind.NEXT_REMINDER -> {
                 if (!reminderAvailable(context, focus, now)) return null
-                val id = focus.nextReminder.itemId ?: return null
-                val item = TodoStore.get(context).scheduleSnapshot(id) ?: return null
-                if (item["completedAt"] != null || item["remind"] != true ||
-                    item["scheduledFor"] != focus.nextReminder.dueAt ||
-                    item["scheduleState"] !in setOf("scheduled_exact", "scheduled_inexact") ||
-                    !TodoStore.get(context).homeReminderIsCurrent(id, focus.nextReminder.dueAt)) return null
-                HomeFocusOpenTarget("todos", id)
+                id = focus.nextReminder.itemId ?: return null
+                reminderAt = focus.nextReminder.dueAt
             }
-            // Legacy Room memo IDs are not valid Fresh file-note identities.
-            HomeCardKind.PINNED_MEMO -> null
+            // Legacy Room memo IDs are not Fresh file-note identities.
+            HomeCardKind.PINNED_MEMO -> return null
         }
+        return if (runCatching { port.validateOpen(context, id, reminderAt, now) }.getOrDefault(false))
+            HomeFocusOpenTarget("todos", id) else null
     }
 }
 
+internal object HomeFocusDatePolicy {
+    fun dayAt(now: Long): String = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(now)
+}
+
 internal data class HomeFocusOpenTarget(val destination: String, val itemId: String)
-internal data class HomeTodoCapture(val source: HomeProjectionStamp, val fence: HomeProjectionFence,
-    val snapshot: HomeFocusSummary)
 internal data class HomeFocusRecoveryResult(val todos: Boolean, val memos: Boolean)
 
 /** One lifecycle timer at a real display boundary, not a polling interval. */

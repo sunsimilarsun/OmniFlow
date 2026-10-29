@@ -15,6 +15,7 @@ const MethodChannel _workspaceChannel = MethodChannel('dev.omniflow/router');
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  FullWorkspacePages.configure();
   final bridge = WorkspaceBridge(_workspaceChannel);
   final destination = await bridge.bootstrap();
   runApp(OmniFlowApp(initialDestination: destination,

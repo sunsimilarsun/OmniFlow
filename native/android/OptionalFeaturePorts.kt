@@ -7,45 +7,52 @@ import android.os.CancellationSignal
  * Stable Core-owned capabilities implemented only by trusted optional modules.
  * Callers must request a specific capability; there is no automatic fallback.
  */
-internal interface RouterAiDraftPort {
+/**
+ * Public Core ABI for Media's lazily loaded v1 provider.
+ * The provider owns persistence, task deduplication and eventual state;
+ * Core only validates and routes the request. No Media3 dependency here.
+ */
+interface MediaCapabilityPort {
+    fun execute(
+        context: Context,
+        request: MediaCapabilityProtocolV1.Request,
+        callback: (MediaCapabilityProtocolV1.Receipt) -> Unit
+    )
+}
+
+interface RouterAiDraftPort {
     fun createApprovedDraft(context: Context, rawInput: String): String
     fun consumeFreshPermit(context: Context, requestId: String, originalInput: String?): Boolean
 }
 
-internal interface RouterNoteCapturePort {
+interface RouterNoteCapturePort {
     fun saveUserConfirmed(
         context: Context, itemId: String, createdAt: Long,
         title: String, rawText: String, webLink: Boolean
     )
 }
 
-internal interface HomeProjectionPort {
-    fun updateRss(context: Context, titles: List<String>, updatedAt: Long)
-    fun updateInfoCards(context: Context, cards: List<Map<*, *>>)
-    fun updateFocusCards(context: Context, raw: Map<*, *>)
-}
-
-internal data class TodoSearchHit(
+data class TodoSearchHit(
     val id: String, val title: String, val subtitle: String,
     val matchType: String, val rank: Int
 )
-internal data class TodoSearchResult(val hits: List<TodoSearchHit>, val status: String)
+data class TodoSearchResult(val hits: List<TodoSearchHit>, val status: String)
 
-internal interface NativeTodoSearchPort {
+interface NativeTodoSearchPort {
     fun search(
         context: Context, query: String, cancellation: CancellationSignal?,
         reading: (String) -> String?, queryReading: String?
     ): TodoSearchResult
 }
 
-internal class ModulePortFailure(val code: String) : IllegalStateException(code)
+class ModulePortFailure(val code: String) : IllegalStateException(code)
 
 /**
  * The class names below are hardcoded in signed Core code. No network/index,
  * user supplied class names, DexClassLoader, downloaded code or ServiceLoader.
  * This object does not resolve or initialize any module at Core startup.
  */
-internal object OptionalFeaturePorts {
+object OptionalFeaturePorts {
     private fun <T : Any> resolve(
         context: Context, moduleId: String, providerName: String, contract: Class<T>
     ): T {
@@ -68,6 +75,24 @@ internal object OptionalFeaturePorts {
         if (!contract.isInstance(instance))
             throw ModulePortFailure("MODULE_INCOMPATIBLE")
         return contract.cast(instance)
+    }
+
+    /**
+     * A compiled-but-obsolete Media provider has no MediaCapabilityPortAdapter;
+     * report an ABI mismatch, never pretend Media is uninstalled or dispatch to
+     * Browser/third-party apps behind the user's back.
+     */
+    fun media(context: Context): MediaCapabilityPort = try {
+        resolve(
+            context, "media", "dev.omniflow.omniflow.MediaCapabilityPortAdapter",
+            MediaCapabilityPort::class.java
+        )
+    } catch (failure: ModulePortFailure) {
+        if (failure.code == "MODULE_NOT_INSTALLED" &&
+            "media" in ModuleBuildProfile.installedIds(context)) {
+            throw ModulePortFailure("MODULE_INCOMPATIBLE")
+        }
+        throw failure
     }
 
     fun ai(context: Context): RouterAiDraftPort = resolve(
@@ -95,6 +120,15 @@ internal object OptionalFeaturePorts {
         return resolve(
             context, "todo", "dev.omniflow.omniflow.NativeTodoSearchPortAdapter",
             NativeTodoSearchPort::class.java
+        )
+    }
+
+    fun todoHomeOrNull(context: Context): TodoHomeSourcePort? {
+        if ("todo" !in ModuleBuildProfile.installedIds(context) ||
+            !ModulePreferences.isEnabled(context, "todo")) return null
+        return resolve(
+            context, "todo", "dev.omniflow.omniflow.TodoHomeSourcePortAdapter",
+            TodoHomeSourcePort::class.java
         )
     }
 }

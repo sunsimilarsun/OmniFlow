@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import '../actions/action_core.dart';
+import '../core/action_command_contract.dart';
 import 'portable_ai_draft.dart';
 
 enum RouterAiClassification {

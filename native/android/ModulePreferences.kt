@@ -7,7 +7,7 @@ import android.content.Context
  * removed by disable/enable. Reading is restricted to explicit module access
  * or the user-opened Settings workspace (not the Router's first frame).
  */
-internal object ModulePreferences {
+object ModulePreferences {
     private const val FILE = "omniflow_modules_v1"
     private const val DISABLED = "disabled_module_ids"
 

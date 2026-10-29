@@ -65,7 +65,7 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
 } else { throw 'Module build profiles require Python 3.' }
 if ($LASTEXITCODE -ne 0) { throw 'Full module profile generation refused.' }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
-foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'ModuleBuildProfile.kt', 'WorkspaceFeatureBridge.kt', 'WorkspaceFeatureHost.kt', 'BrowserSplitInstallPolicy.kt', 'FeatureEntryPoints.kt', 'OptionalFeaturePorts.kt', 'ModuleCapabilityProtocolV1.kt', 'ExternalMediaRoutePolicy.kt', 'ExternalMediaLauncher.kt')) {
+foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'ModuleBuildProfile.kt', 'WorkspaceFeatureBridge.kt', 'WorkspaceFeatureHost.kt', 'BrowserSplitInstallPolicy.kt', 'FeatureEntryPoints.kt', 'OptionalFeaturePorts.kt', 'HomeProjectionContracts.kt', 'TodoHomeProjectionPublisher.kt', 'ModuleCapabilityProtocolV1.kt', 'MediaCapabilityProtocolV1.kt', 'MediaCapabilityRouter.kt', 'ExternalMediaRoutePolicy.kt', 'ExternalMediaLauncher.kt')) {
   Copy-Item (Join-Path $project ('native/android/' + $moduleSource)) (Join-Path $kotlin $moduleSource) -Force
 }
 foreach ($taskSource in @('TodoStore.kt', 'TodoReminders.kt', 'TodoBridge.kt')) {
@@ -155,7 +155,7 @@ foreach ($moduleTest in @('ModuleCatalogChecks.kt', 'ModuleCatalogTest.kt')) {
 }
 Copy-Item (Join-Path $project 'native/android/test/ModulePreferencesTest.kt') (Join-Path $testDir 'ModulePreferencesTest.kt') -Force
 Copy-Item (Join-Path $project 'native/android/test/ModuleBuildProfileTest.kt') (Join-Path $testDir 'ModuleBuildProfileTest.kt') -Force
-foreach ($portTest in @('CoreTextPolicyChecks.kt', 'CoreTextPolicyTest.kt', 'OptionalFeaturePortsTest.kt', 'ModuleCapabilityProtocolChecks.kt', 'ModuleCapabilityProtocolTest.kt')) {
+foreach ($portTest in @('CoreTextPolicyChecks.kt', 'CoreTextPolicyTest.kt', 'OptionalFeaturePortsTest.kt', 'TodoHomePortBoundaryTest.kt', 'ModuleCapabilityProtocolChecks.kt', 'ModuleCapabilityProtocolTest.kt', 'MediaCapabilityProtocolChecks.kt', 'MediaCapabilityProtocolTest.kt')) {
   Copy-Item (Join-Path $project ('native/android/test/' + $portTest)) (Join-Path $testDir $portTest) -Force
 }
 Copy-Item (Join-Path $project 'native/android/test/WorkspaceFeatureContractsTest.kt') (Join-Path $testDir 'WorkspaceFeatureContractsTest.kt') -Force
@@ -209,7 +209,7 @@ foreach ($oldTest in @('HomeFocusPublisherTest.kt', 'HomeFocusRecoveryTest.kt'))
 }
 $oldSuggestion = Join-Path $kotlin 'NativeContentSuggestions.kt'
 if (Test-Path $oldSuggestion) {
-  $oldSource = Join-Path $project 'native/android/NativeContentSuggestions.kt'
+  $oldSource = Join-Path $project 'scripts/retired/NativeContentSuggestions.kt.txt'
   if ((Get-FileHash $oldSuggestion -Algorithm SHA256).Hash -ne (Get-FileHash $oldSource -Algorithm SHA256).Hash) {
     throw 'Legacy generated suggestions were edited; regenerate Android Host.'
   }

@@ -13,7 +13,7 @@ import android.view.ViewGroup
 import android.widget.*
 
 /** Values extracted from the FINAL v0.12 cascade, not the obsolete v0.7 blocks. */
-internal data class OmniPalette(val dark: Boolean) {
+data class OmniPalette(val dark: Boolean) {
     private fun c(light: String, night: String) = Color.parseColor(if (dark) night else light)
     val screen = c("#f7f8f5", "#1b2523")
     val panel = c("#ffffff", "#1f2928")
@@ -35,7 +35,7 @@ internal data class OmniPalette(val dark: Boolean) {
     }
 }
 
-internal object OmniNativeUi {
+object OmniNativeUi {
     fun dp(context: Context, value: Int) = (value * context.resources.displayMetrics.density + .5f).toInt()
     fun background(context: Context, color: Int, radius: Int, border: Int? = null): GradientDrawable =
         GradientDrawable().apply {
@@ -57,7 +57,7 @@ internal object OmniNativeUi {
 }
 
 /** Small built-in line-icon pack. No network, embedded font, or remote code. */
-internal class OmniGlyph(private val name: String, private val tint: Int): Drawable() {
+class OmniGlyph(private val name: String, private val tint: Int): Drawable() {
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = tint; style = Paint.Style.STROKE; strokeWidth = 1.7f
         strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
@@ -105,7 +105,7 @@ internal class OmniGlyph(private val name: String, private val tint: Int): Drawa
 }
 
 /** A tap between floating cards dismisses; a scroll must never dismiss. */
-internal class FloatingResultScroll(context: Context, private val dismiss: () -> Unit): ScrollView(context) {
+class FloatingResultScroll(context: Context, private val dismiss: () -> Unit): ScrollView(context) {
     private var downX=0f;private var downY=0f;private var moved=false;private var blank=false
     private val slop=ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private fun interactive(v: View, rawX: Float, rawY: Float): Boolean {

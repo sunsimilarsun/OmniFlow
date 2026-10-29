@@ -85,7 +85,8 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     }
 
     /** Only a URI from ACTION_OPEN_DOCUMENT_TREE may be passed here. */
-    @Synchronized fun adoptTree(tree: Uri, flags: Int) {
+    @Synchronized fun adoptTree(tree: Uri, flags: Int,
+        allowFreshWorkspaceSwitch: Boolean = false) {
         if (tree.scheme != "content" ||
             flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0 ||
             flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION == 0) {
@@ -96,8 +97,9 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             prefs.all.keys.any { it.startsWith("note:") ||
                 it.startsWith("migration:") || it.startsWith("migration_pending:") ||
                 it.startsWith("candidate_commit_pending:") ||
-                it.startsWith("primary_note:") ||
+                (!allowFreshWorkspaceSwitch && it.startsWith("primary_note:")) ||
                 it.startsWith("primary_note_pending:") ||
+                it == "fresh_notes_restore_pending" ||
                 it.startsWith("external_snapshot_pending:") ||
                 it.startsWith("workspace_pending:") ||
                 it.startsWith("workspace_publish_pending:") ||
@@ -126,10 +128,15 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
                 throw DocumentsFailure("WORKSPACE_REPLACED")
             }
             for (name in folders) folder(tree, root, name, true)
-            if (!prefs.edit().putString("treeUri", tree.toString())
-                    .putString("workspaceId", root.id).commit()) {
-                throw DocumentsFailure("STATE_NOT_SAVED")
+            val preferenceChange = prefs.edit()
+                .putString("treeUri", tree.toString()).putString("workspaceId", root.id)
+            if (allowFreshWorkspaceSwitch && previous != tree.toString()) {
+                // Fresh primary_note:* entries are merely advisory receipts.
+                // Never clear pending writes or any S00 / other module state.
+                prefs.all.keys.filter { it.startsWith("primary_note:") }
+                    .forEach { preferenceChange.remove(it) }
             }
+            if (!preferenceChange.commit()) throw DocumentsFailure("STATE_NOT_SAVED")
         } catch (e: DocumentsFailure) {
             throw e
         } catch (_: SecurityException) {
@@ -3619,4 +3626,375 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
             "itemId" to id, "revision" to verified.record.noteRevision,
             "commitSha256" to verified.sha256, "unchanged" to (old != null))
     }
+
+
+
+    /**
+     * A stable, explicitly user-opened Markdown *working file* for external
+     * editors. Immutable primary .md revisions are never handed out writable:
+     * changing one would invalidate the verified history. The working file is
+     * imported only after user confirmation and hash/revision checks.
+     */
+    private fun externalNoteName(id: String) = "note-" + id + "-external.md"
+
+    private fun externalNoteObservation(
+        scope: Scope, id: String, directory: List<Node>
+    ): Map<String, Any?> {
+        val (head, note) = primarySnapshot(scope, id, directory)
+        val external = directory.singleOrNull { it.name == externalNoteName(id) }
+            ?: throw DocumentsFailure("PRIMARY_EXTERNAL_MISSING")
+        val raw = read(scope.tree, external.id, maxPortableBytes)
+        val text = freshArchiveUtf8(raw)
+        val cut = text.indexOf("\n---\n\n", 4)
+        if (!text.startsWith("---\n") || cut < 4)
+            throw DocumentsFailure("PRIMARY_EXTERNAL_METADATA_CONFLICT")
+        val boundary = cut + "\n---\n\n".length
+        val prefix = text.substring(0, boundary)
+        val markers = directory.filter {
+            OpenNotePrimaryChain.noteIdFromMarker(it.name) == id
+        }
+        if (markers.isEmpty()) throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT")
+        var headerMatched = false
+        for (marker in markers) {
+            val record = try {
+                OpenNotePrimaryChain.decode(OpenNotePrimaryChain.File(
+                    marker.name, freshArchiveUtf8(read(scope.tree, marker.id, 4096)))).record
+            } catch (_: Exception) { throw DocumentsFailure("PRIMARY_CHAIN_CONFLICT") }
+            val version = directory.singleOrNull { it.name == record.markdownName }
+                ?: throw DocumentsFailure("PRIMARY_FILE_MISSING")
+            val data = read(scope.tree, version.id, maxPortableBytes)
+            if (sha(data) != record.markdownSha256)
+                throw DocumentsFailure("PRIMARY_FILE_CONFLICT")
+            val canonical = freshArchiveUtf8(data)
+            val divider = canonical.indexOf("\n---\n\n", 4)
+            if (divider < 4) throw DocumentsFailure("INVALID_PORTABLE_NOTE")
+            if (canonical.substring(0, divider + "\n---\n\n".length) == prefix)
+                headerMatched = true
+        }
+        if (!headerMatched) throw DocumentsFailure("PRIMARY_EXTERNAL_METADATA_CONFLICT")
+        val externalBody = text.substring(boundary)
+        try { ContentContract.requireUnicode(externalBody) }
+        catch (_: ContentRejected) { throw DocumentsFailure("PRIMARY_EXTERNAL_BODY_INVALID") }
+        return mapOf<String, Any?>(
+            "state" to if (externalBody == note.body) "external_in_sync"
+                else "external_body_changed",
+            "itemId" to id, "revision" to head.record.noteRevision,
+            "commitSha256" to head.sha256, "externalSha256" to sha(raw),
+            "externalBody" to externalBody, "currentBody" to note.body,
+            "editableCopy" to true, "requiresUserReview" to (externalBody != note.body))
+    }
+
+    @Synchronized fun openExternalPrimaryNote(itemId: String): Map<String, Any?> =
+        synchronized(primaryNoteLock) {
+            val id = ContentContract.uuid(itemId)
+            val scope = access(true)
+            val fresh = freshNoteFolder(scope, false)
+                ?: throw DocumentsFailure("PRIMARY_NOTE_MISSING")
+            var directory = children(scope.tree, fresh.id)
+            val (head, _) = primarySnapshot(scope, id, directory)
+            val filename = externalNoteName(id)
+            if (directory.none { it.name == filename }) {
+                val source = directory.single { it.name == head.record.markdownName }
+                val raw = read(scope.tree, source.id, maxPortableBytes)
+                groupWriteNew(scope.tree, fresh, filename, raw, "text/markdown")
+                directory = children(scope.tree, fresh.id)
+            }
+            // Do not overwrite or silently reconcile an already-edited copy.
+            val observation = externalNoteObservation(scope, id, directory)
+            val file = directory.single { it.name == filename }
+            observation + mapOf(
+                "contentUri" to documentUri(scope.tree, file.id).toString(),
+                "fileName" to filename)
+        }
+
+    @Synchronized fun inspectExternalPrimaryNote(itemId: String): Map<String, Any?> =
+        synchronized(primaryNoteLock) {
+            val id = ContentContract.uuid(itemId)
+            val scope = access(false)
+            val fresh = freshNoteFolder(scope, false)
+                ?: throw DocumentsFailure("PRIMARY_NOTE_MISSING")
+            externalNoteObservation(scope, id, children(scope.tree, fresh.id))
+        }
+
+    @Synchronized fun importExternalPrimaryNote(
+        itemId: String, expectedRevision: Long, expectedCommitSha256: String,
+        expectedExternalSha256: String, updatedAt: Long, confirmed: Boolean
+    ): Map<String, Any?> = synchronized(primaryNoteLock) {
+        if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+        val id = ContentContract.uuid(itemId)
+        val scope = access(true)
+        val fresh = freshNoteFolder(scope, false)
+            ?: throw DocumentsFailure("PRIMARY_NOTE_MISSING")
+        val observation = externalNoteObservation(scope, id,
+            children(scope.tree, fresh.id))
+        if (observation["externalSha256"] != expectedExternalSha256)
+            throw DocumentsFailure("PRIMARY_EXTERNAL_CHANGED")
+        val (head, note) = primarySnapshot(scope, id, children(scope.tree, fresh.id))
+        val body = observation["externalBody"] as String
+        val tags = (note.metadata["tags"] as List<*>).map { it as String }
+        val response = updatePrimaryNote(id, expectedRevision,
+            expectedCommitSha256, updatedAt, note.title, body, tags, null)
+        val existing = child(scope.tree, fresh.id, externalNoteName(id))
+            ?: throw DocumentsFailure("PRIMARY_EXTERNAL_MISSING")
+        if (sha(read(scope.tree, existing.id, maxPortableBytes)) != expectedExternalSha256)
+            throw DocumentsFailure("PRIMARY_EXTERNAL_CHANGED_DURING_IMPORT")
+        // The stable external working file is intentionally never truncated.
+        response + mapOf("externalImported" to true,
+            "externalWorkingCopyRetained" to true)
+    }
+
+    // NEW Notes/Fresh backups. No old Room/B05 candidate, S01 migration, or
+    // group-candidate staging is involved. All writes use this workspace's
+    // existing create-only, read-back-verified SAF writer.
+    private fun <T> freshArchiveGuard(block: () -> T): T = try { block() }
+        catch (error: DocumentsFailure) { throw error }
+        catch (error: IllegalArgumentException) {
+            throw DocumentsFailure(error.message ?: "FRESH_BACKUP_INVALID")
+        }
+
+    private fun freshArchiveUtf8(raw: ByteArray): String = try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(raw)).toString()
+    } catch (_: Exception) { throw DocumentsFailure("FRESH_BACKUP_INVALID_UTF8") }
+
+    /**
+     * Proves the entire version chain, every Markdown payload, and all
+     * referenced note metadata before an archive is exported or restored.
+     * An orphan, a missing historical file or a foreign document blocks
+     * completeness instead of producing a deceptively successful backup.
+     */
+    private fun validateFreshArchiveMembers(
+        files: Map<String, ByteArray>
+    ): Map<String, OpenNotePrimaryChain.Head> {
+        val markerNames = files.keys.filter { it.endsWith(".json") }
+        val groups = markerNames.groupBy { name ->
+            OpenNotePrimaryChain.noteIdFromMarker(name)
+                ?: throw DocumentsFailure("FRESH_BACKUP_INVALID_MARKER")
+        }
+        val expected = mutableSetOf<String>()
+        val heads = linkedMapOf<String, OpenNotePrimaryChain.Head>()
+        for ((id, names) in groups) {
+            val markers = names.map { name ->
+                OpenNotePrimaryChain.File(name, freshArchiveUtf8(files.getValue(name)))
+            }
+            val head = try { OpenNotePrimaryChain.resolve(id, markers) }
+                catch (_: IllegalArgumentException) {
+                    throw DocumentsFailure("FRESH_BACKUP_CHAIN_CONFLICT")
+                } ?: throw DocumentsFailure("FRESH_BACKUP_CHAIN_CONFLICT")
+            for (marker in markers) {
+                val record = try { OpenNotePrimaryChain.decode(marker).record }
+                    catch (_: IllegalArgumentException) {
+                        throw DocumentsFailure("FRESH_BACKUP_CHAIN_CONFLICT")
+                    }
+                val payload = files[record.markdownName]
+                    ?: throw DocumentsFailure("FRESH_BACKUP_MISSING_MARKDOWN")
+                if (sha(payload) != record.markdownSha256)
+                    throw DocumentsFailure("FRESH_BACKUP_MARKDOWN_CHANGED")
+                val parsed = try { OpenNotePortableReader.parse(freshArchiveUtf8(payload)) }
+                    catch (_: Exception) { throw DocumentsFailure("FRESH_BACKUP_INVALID_MARKDOWN") }
+                if (parsed.id != id || parsed.revision != record.noteRevision ||
+                    parsed.bodyHash != record.bodySha256)
+                    throw DocumentsFailure("FRESH_BACKUP_METADATA_CONFLICT")
+                // Attachments and cross-note/source relations have no complete
+                // Fresh-file backing yet. Refuse a "complete" archive for them.
+                if ((parsed.metadata["sources"] as? List<*>)?.isNotEmpty() == true ||
+                    (parsed.metadata["relations"] as? List<*>)?.isNotEmpty() == true) {
+                    throw DocumentsFailure("FRESH_BACKUP_REFERENCES_UNSUPPORTED")
+                }
+                expected += record.markdownName
+                expected += marker.name
+            }
+            heads[id] = head
+        }
+        if (files.keys != expected) throw DocumentsFailure("FRESH_BACKUP_ORPHAN_FILE")
+        return heads
+    }
+
+    private fun readFreshArchiveMembers(
+        scope: Scope, directory: List<Node>
+    ): Map<String, ByteArray> = freshArchiveGuard {
+        if (directory.size > FreshNotesBackupArchive.MAX_ENTRIES)
+            throw DocumentsFailure("FRESH_BACKUP_TOO_MANY_FILES")
+        val entries = linkedMapOf<String, ByteArray>()
+        val externalCopies = directory.filter {
+            Regex("note-[0-9a-f-]{36}-external\\.md").matches(it.name)
+        }
+        for (file in directory) {
+            if (file in externalCopies) continue
+            if (file.mime == DocumentsContract.Document.MIME_TYPE_DIR ||
+                entries.containsKey(file.name)) {
+                throw DocumentsFailure("FRESH_BACKUP_UNEXPECTED_FILE")
+            }
+            val cap = if (file.name.endsWith(".json")) 4096
+                else FreshNotesBackupArchive.MAX_MEMBER_BYTES
+            entries[file.name] = read(scope.tree, file.id, cap)
+        }
+        val heads = validateFreshArchiveMembers(entries)
+        for (external in externalCopies) {
+            val id = external.name.removePrefix("note-").removeSuffix("-external.md")
+            if (id !in heads || externalNoteObservation(scope, id, directory)["state"]
+                    != "external_in_sync")
+                throw DocumentsFailure("FRESH_BACKUP_EXTERNAL_PENDING")
+        }
+        entries
+    }
+
+    /**
+     * Confirmed backup of genuine NEW primary files. Writes one immutable ZIP
+     * to Documents/OmniFlow/Backups and rereads its entire contents. Does NOT
+     * include auth headers, cookies, API credentials, or other modules' files.
+     */
+    @Synchronized fun exportFreshNotesBackup(confirmed: Boolean): Map<String, Any?> =
+        synchronized(primaryNoteLock) {
+            freshArchiveGuard {
+                if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+                val scope = access(true)
+                val fresh = freshNoteFolder(scope, false)
+                val members = readFreshArchiveMembers(scope,
+                    if (fresh == null) emptyList() else children(scope.tree, fresh.id))
+                val heads = validateFreshArchiveMembers(members)
+                val archive = FreshNotesBackupArchive.encode(members)
+                val hash = sha(archive)
+                val name = "fresh-notes-" + hash + ".zip"
+                val backups = folder(scope.tree, scope.root, "Backups", true)
+                val previous = child(scope.tree, backups.id, name)
+                if (previous == null) groupWriteNew(
+                    scope.tree, backups, name, archive, "application/zip")
+                val saved = child(scope.tree, backups.id, name)
+                    ?: throw DocumentsFailure("FRESH_BACKUP_MISSING")
+                val verified = read(scope.tree, saved.id,
+                    FreshNotesBackupArchive.MAX_ARCHIVE_BYTES)
+                if (sha(verified) != hash || !verified.contentEquals(archive))
+                    throw DocumentsFailure("FRESH_BACKUP_READBACK_CONFLICT")
+                val decoded = FreshNotesBackupArchive.decode(verified)
+                if (validateFreshArchiveMembers(decoded).size != heads.size)
+                    throw DocumentsFailure("FRESH_BACKUP_READBACK_CONFLICT")
+                mapOf<String, Any?>(
+                    "state" to "fresh_backup_exported", "backupName" to name,
+                    "archiveSha256" to hash, "fileCount" to members.size,
+                    "noteCount" to heads.size, "readBackVerified" to true,
+                    "existingVerifiedCopy" to (previous != null),
+                    "attachmentsSupported" to false)
+            }
+        }
+
+    /** Inspect user-provided ZIPs already copied into the current Backups directory. */
+    @Synchronized fun listFreshNotesBackups(): Map<String, Any?> =
+        synchronized(primaryNoteLock) {
+            val scope = access(false)
+            val backups = folder(scope.tree, scope.root, "Backups", false)
+            val candidates = children(scope.tree, backups.id).filter {
+                Regex("fresh-notes-[0-9a-f]{64}\\.zip").matches(it.name)
+            }
+            if (candidates.size > 100) throw DocumentsFailure("FRESH_BACKUP_LIST_TOO_LARGE")
+            val rows = candidates.sortedBy { it.name }.map { node ->
+                try {
+                    val archive = read(scope.tree, node.id, FreshNotesBackupArchive.MAX_ARCHIVE_BYTES)
+                    val hash = sha(archive)
+                    if (node.name != "fresh-notes-" + hash + ".zip")
+                        throw DocumentsFailure("FRESH_BACKUP_HASH_MISMATCH")
+                    val members = freshArchiveGuard { FreshNotesBackupArchive.decode(archive) }
+                    val heads = validateFreshArchiveMembers(members)
+                    mapOf<String, Any?>("backupName" to node.name,
+                        "archiveSha256" to hash, "noteCount" to heads.size,
+                        "fileCount" to members.size, "state" to "verified")
+                } catch (error: Exception) {
+                    mapOf<String, Any?>("backupName" to node.name,
+                        "state" to "invalid", "errorCode" to
+                            (error as? DocumentsFailure)?.code.orEmpty().ifEmpty {
+                                "FRESH_BACKUP_INVALID"
+                            })
+                }
+            }
+            mapOf<String, Any?>("state" to "fresh_backup_catalog",
+                "items" to rows, "count" to rows.size)
+        }
+
+    /**
+     * Restores into a NEW, empty Notes/Fresh folder. A persisted intent allows
+     * exact-byte continuation after an interrupted operation. Unexpected files
+     * block restore and are never removed or overwritten. If the prefs were
+     * lost, an EXACT complete archive match is only reported as read-only
+     * revalidation, never as proof that an empty folder was previously seen.
+     *
+     * The user must copy the exported ZIP to the NEW workspace's Backups folder
+     * using a file manager, then explicitly select that workspace via SAF.
+     */
+    @Synchronized fun restoreFreshNotesBackup(
+        backupName: String, expectedArchiveSha256: String, confirmed: Boolean
+    ): Map<String, Any?> = synchronized(primaryNoteLock) {
+        freshArchiveGuard {
+            if (!confirmed) throw DocumentsFailure("CONFIRMATION_REQUIRED")
+            if (!Regex("[0-9a-f]{64}").matches(expectedArchiveSha256) ||
+                backupName != "fresh-notes-" + expectedArchiveSha256 + ".zip") {
+                throw DocumentsFailure("FRESH_BACKUP_INVALID_TARGET")
+            }
+            val scope = access(true)
+            val backups = folder(scope.tree, scope.root, "Backups", false)
+            val source = child(scope.tree, backups.id, backupName)
+                ?: throw DocumentsFailure("FRESH_BACKUP_MISSING")
+            val archive = read(scope.tree, source.id,
+                FreshNotesBackupArchive.MAX_ARCHIVE_BYTES)
+            if (sha(archive) != expectedArchiveSha256)
+                throw DocumentsFailure("FRESH_BACKUP_HASH_MISMATCH")
+            val members = FreshNotesBackupArchive.decode(archive)
+            val heads = validateFreshArchiveMembers(members)
+            val prior = freshNoteFolder(scope, false)
+            val current = if (prior == null) emptyList<Node>() else children(scope.tree, prior.id)
+            val key = "fresh_notes_restore_pending"
+            val intent = scope.tree.toString() + "|" + scope.root.id + "|" + expectedArchiveSha256
+            val pending = prefs.getString(key, null)
+            if (pending != null && pending != intent)
+                throw DocumentsFailure("FRESH_BACKUP_PENDING_CONFLICT")
+            if (current.any { it.name !in members.keys } ||
+                current.any {
+                    it.mime == DocumentsContract.Document.MIME_TYPE_DIR ||
+                        !read(scope.tree, it.id, FreshNotesBackupArchive.MAX_MEMBER_BYTES)
+                            .contentEquals(members.getValue(it.name))
+                }) {
+                throw DocumentsFailure("FRESH_BACKUP_TARGET_NOT_EMPTY")
+            }
+            if (pending == null && current.isNotEmpty()) {
+                if (current.size != members.size)
+                    throw DocumentsFailure("FRESH_BACKUP_TARGET_NOT_EMPTY")
+                val reread = readFreshArchiveMembers(scope, current)
+                if (FreshNotesBackupArchive.encode(reread).contentEquals(archive)) {
+                    return@freshArchiveGuard mapOf<String, Any?>(
+                        "state" to "fresh_backup_restored_verified", "authority" to "file",
+                        "archiveSha256" to expectedArchiveSha256,
+                        "noteCount" to heads.size, "fileCount" to members.size,
+                        "readBackVerified" to true, "emptyTargetProven" to false,
+                        "unchanged" to true)
+                }
+                throw DocumentsFailure("FRESH_BACKUP_TARGET_NOT_EMPTY")
+            }
+            if (pending == null && !prefs.edit().putString(key, intent).commit())
+                throw DocumentsFailure("STATE_NOT_SAVED")
+            val fresh = prior ?: freshNoteFolder(scope, true)
+                ?: throw DocumentsFailure("FRESH_NOTES_FOLDER_MISSING")
+            for ((name, payload) in members.entries.sortedWith(
+                compareBy<Map.Entry<String, ByteArray>> { it.key.endsWith(".json") }
+                    .thenBy { it.key })) {
+                if (child(scope.tree, fresh.id, name) == null)
+                    groupWriteNew(scope.tree, fresh, name, payload,
+                        if (name.endsWith(".md")) "text/markdown" else "application/json")
+            }
+            val reread = readFreshArchiveMembers(scope, children(scope.tree, fresh.id))
+            if (!FreshNotesBackupArchive.encode(reread).contentEquals(archive) ||
+                validateFreshArchiveMembers(reread).size != heads.size)
+                throw DocumentsFailure("FRESH_BACKUP_RESTORE_MISMATCH")
+            val edit = prefs.edit().remove(key)
+            for ((id, head) in heads) edit.putString("primary_note:" + id, head.sha256)
+            if (!edit.commit()) throw DocumentsFailure("STATE_NOT_SAVED")
+            mapOf<String, Any?>(
+                "state" to "fresh_backup_restored_verified", "authority" to "file",
+                "archiveSha256" to expectedArchiveSha256,
+                "noteCount" to heads.size, "fileCount" to members.size,
+                "readBackVerified" to true, "emptyTargetProven" to (pending == null &&
+                    current.isEmpty()), "unchanged" to false)
+        }
+    }
+
 }

@@ -12,7 +12,7 @@ import java.util.Locale
  *
  * An anchor proves observed integrity, not atomic CAS or file-primary authority.
  */
-internal object WorkspaceFileEpochs {
+object WorkspaceFileEpochs {
     const val MAX_EPOCHS = 512
     const val MAX_PAGE_SIZE = 20
     private const val FORMAT = "omniflow.workspace-epoch-anchor.v1"

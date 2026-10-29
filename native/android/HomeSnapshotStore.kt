@@ -4,15 +4,6 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class HomeProjectionStamp(val storeId: String, val generation: Long) {
-    init { require(java.util.UUID.fromString(storeId).toString() == storeId && generation >= 0) }
-}
-internal data class HomeProjectionJournalState(val stamp: HomeProjectionStamp, val acknowledged: Long) {
-    init { require(acknowledged in -1..stamp.generation) }
-    val pending get() = acknowledged != stamp.generation
-}
-internal data class HomeProjectionFence(val instanceId: String, val epoch: Long)
-
 internal data class HomeInfoCardSummary(
     val cardId: String,
     val sourceId: String,
@@ -99,14 +90,14 @@ internal data class HomeFocusSummary(
     val memos: List<HomeMemoSummary>,
     val todoUpdatedAt: Long = updatedAt,
     val memosUpdatedAt: Long = updatedAt,
-    val todoDay: String = TodoStore.dayAt(todoUpdatedAt),
+    val todoDay: String = HomeFocusDatePolicy.dayAt(todoUpdatedAt),
     val todoZone: String = java.util.TimeZone.getDefault().id,
 ) {
     // Cache freshness is separate from explicit deletion/revocation semantics.
     fun isStaleAt(nowMs: Long): Boolean =
         nowMs < updatedAt || nowMs - updatedAt >= 24L * 60L * 60L * 1000L
     fun isTodoStaleAt(nowMs: Long): Boolean = stale(todoUpdatedAt, nowMs) ||
-        todoDay != TodoStore.dayAt(nowMs) || todoZone != java.util.TimeZone.getDefault().id
+        todoDay != HomeFocusDatePolicy.dayAt(nowMs) || todoZone != java.util.TimeZone.getDefault().id
     fun isMemoStaleAt(nowMs: Long): Boolean = stale(memosUpdatedAt, nowMs)
     private fun stale(at: Long, now: Long): Boolean =
         at <= 0 || now < at || now - at >= 24L * 60L * 60L * 1000L
@@ -190,7 +181,7 @@ internal object HomeFocusSnapshotPolicy {
         val todoAt = if (version == 1L) updated else number(raw["todoUpdatedAt"])
         val memosAt = if (version == 1L) updated else number(raw["memosUpdatedAt"])
         require(todoAt in 0..updated && memosAt in 0..updated)
-        val todoDay = if (version == 1L) TodoStore.dayAt(todoAt) else text(raw["todoDay"], 10, false)
+        val todoDay = if (version == 1L) HomeFocusDatePolicy.dayAt(todoAt) else text(raw["todoDay"], 10, false)
         val todoZone = if (version == 1L) java.util.TimeZone.getDefault().id
             else text(raw["todoZone"], 80, false)
         require(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").matches(todoDay))
@@ -418,7 +409,7 @@ internal object HomeSnapshotStore {
         val prior = read(context).focus ?: emptyFocus(now)
         persistFocus(context, prior.copy(updatedAt = maxOf(now, prior.updatedAt),
             todo = todo, nextReminder = reminder, todoUpdatedAt = now,
-            todoDay = TodoStore.dayAt(now), todoZone = java.util.TimeZone.getDefault().id), nativeTodo = true)
+            todoDay = HomeFocusDatePolicy.dayAt(now), todoZone = java.util.TimeZone.getDefault().id), nativeTodo = true)
     }
 
     @Synchronized fun updateMemoFocus(context: Context, memos: List<HomeMemoSummary>, now: Long) {

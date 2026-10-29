@@ -7,7 +7,7 @@ import org.json.JSONObject
  * Stable editable files live in logical folders; separate immutable artifacts
  * preserve history. SAF provides no portable atomic rename, O_EXCL, CAS/fsync.
  */
-internal object WorkspaceFileLedger {
+object WorkspaceFileLedger {
     const val MAX_BYTES = 6 * 1024 * 1024
     const val MAX_VERSIONS = 256
     private const val FORMAT = "omniflow.workspace-observed-head.v1"
@@ -188,7 +188,7 @@ internal object WorkspaceFileLedger {
 }
 
 /** Only S00 owns SAF I/O; domain owners own their independent codecs. */
-internal interface WorkspaceFilePort {
+interface WorkspaceFilePort {
     fun workspaceGrantStatus(): Map<String, Any?>
     fun workspaceListSnapshot(target: WorkspaceFileLedger.Target): Map<String, Any?>
     fun workspaceStageImmutable(target: WorkspaceFileLedger.Target,

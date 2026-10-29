@@ -267,4 +267,114 @@ void main() {
     expect(calls, ['listPrimaryNotes', 'createPrimaryNote', 'listPrimaryNotes']);
   });
 
+
+  testWidgets('Fresh backup export requires confirmation and verified readback',
+      (tester) async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'listPrimaryNotes') {
+        return <String, Object?>{
+          'state': 'file_primary_catalog', 'authority': 'file',
+          'items': <Map<String, Object?>>[], 'total': 0,
+          'hasMore': false, 'nextCursor': null,
+        };
+      }
+      if (call.method == 'exportFreshNotesBackup') {
+        final args = Map<String, Object?>.from(call.arguments as Map);
+        expect(args['confirmed'], true);
+        return <String, Object?>{
+          'state': 'fresh_backup_exported',
+          'backupName': 'fresh-notes-' + ('a' * 64) + '.zip',
+          'readBackVerified': true, 'noteCount': 0,
+        };
+      }
+      fail('Unexpected Documents RPC: ' + call.method);
+    });
+    await tester.pumpWidget(const MaterialApp(home: PrimaryMarkdownNotesPage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('笔记备份与工作区'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('导出并验证 ZIP 备份'));
+    await tester.pumpAndSettle();
+    expect(find.text('导出新版 Markdown 笔记'), findsOneWidget);
+    expect(calls, ['listPrimaryNotes']);
+    await tester.tap(find.text('确认导出'));
+    await tester.pumpAndSettle();
+    expect(calls, ['listPrimaryNotes', 'exportFreshNotesBackup']);
+  });
+
+  testWidgets('external edit is previewed and explicitly confirmed before import',
+      (tester) async {
+    const id = '550e8400-e29b-41d4-a716-446655440333';
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      switch (call.method) {
+        case 'listPrimaryNotes':
+          return <String, Object?>{
+            'state': 'file_primary_catalog', 'authority': 'file',
+            'items': <Map<String, Object?>>[
+              {'itemId': id, 'title': '外部笔记',
+                'revision': 1, 'commitSha256': 'a' * 64,
+                'archived': false, 'authority': 'file'}
+            ],
+            'total': 1, 'hasMore': false, 'nextCursor': null,
+          };
+        case 'openExternalPrimaryNote':
+          return <String, Object?>{
+            'state': 'external_editor_opened',
+            'fileName': 'note-$id-external.md',
+          };
+        case 'inspectExternalPrimaryNote':
+          return <String, Object?>{
+            'state': 'external_body_changed',
+            'itemId': id, 'revision': 1,
+            'commitSha256': 'a' * 64,
+            'externalSha256': 'b' * 64,
+            'currentBody': '应用正文', 'externalBody': '外部正文',
+          };
+        case 'readPrimaryNote':
+          return <String, Object?>{
+            'state': 'file_primary', 'authority': 'file',
+            'itemId': id, 'revision': 1,
+            'commitSha256': 'a' * 64,
+            'title': '外部笔记', 'body': '应用正文',
+            'metadata': <String, Object?>{'updatedAt': 10, 'tags': <String>[]},
+          };
+        case 'importExternalPrimaryNote':
+          final args = Map<String, Object?>.from(call.arguments as Map);
+          expect(args['confirmed'], true);
+          expect(args['expectedRevision'], 1);
+          expect(args['expectedExternalSha256'], 'b' * 64);
+          return <String, Object?>{
+            'state': 'file_primary', 'authority': 'file',
+            'itemId': id, 'externalImported': true,
+          };
+        default:
+          fail('Unexpected Documents RPC: ' + call.method);
+      }
+    });
+    await tester.pumpWidget(const MaterialApp(home: PrimaryMarkdownNotesPage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('笔记操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('用外部编辑器打开工作副本'));
+    await tester.pumpAndSettle();
+    expect(calls, ['listPrimaryNotes', 'openExternalPrimaryNote']);
+    await tester.tap(find.byTooltip('笔记操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('检查并处理外部修改'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('发现外部 Markdown 正文修改'), findsOneWidget);
+    expect(find.text('应用正文'), findsOneWidget);
+    expect(find.text('外部正文'), findsOneWidget);
+    expect(calls, ['listPrimaryNotes', 'openExternalPrimaryNote',
+      'inspectExternalPrimaryNote', 'readPrimaryNote']);
+    await tester.tap(find.text('将外部正文追加为新版本'));
+    await tester.pumpAndSettle();
+    expect(calls.last, 'listPrimaryNotes');
+    expect(calls.contains('importExternalPrimaryNote'), true);
+  });
+
 }

@@ -719,7 +719,7 @@ class OmniHomeActivity : Activity() {
                 try {
                     startActivity(Intent(this, MainActivity::class.java).apply {
                         putExtra(MainActivity.EXTRA_DESTINATION, "todos")
-                        putExtra(TodoReminders.EXTRA_ITEM, target.itemId)
+                        putExtra(WorkspaceIntentContracts.TODO_ITEM, target.itemId)
                     })
                 } catch (_: ActivityNotFoundException) { toast("工作区暂时无法打开") }
             }

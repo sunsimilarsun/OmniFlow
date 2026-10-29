@@ -109,14 +109,14 @@ class MainActivity : FlutterActivity() {
             source?.getStringExtra(WorkspaceIntentContracts.TODO_ITEM) else null
 
     @Synchronized
-    internal fun takeActionContext(): Map<String, Any?>? {
+    fun takeActionContext(): Map<String, Any?>? {
         val value = actionContextSeed
         actionContextSeed = null
         return value
     }
 
     // Existing B09 seed contract remains explicit. No Router/clipboard read.
-    internal fun takeActionCommand(): String? = null
+    fun takeActionCommand(): String? = null
 
     override fun onRequestPermissionsResult(requestCode: Int,
         permissions: Array<out String>, grantResults: IntArray) {
@@ -210,6 +210,21 @@ class MainActivity : FlutterActivity() {
                                 }
                             }
                         }, "omniflow-search-preferences").start()
+                    }
+                    "invokeMediaCapability" -> {
+                        MediaCapabilityRouter.invoke(applicationContext, call.arguments) { receipt ->
+                            runOnUiThread { result.success(receipt.toWire()) }
+                        }
+                    }
+                    "openMediaLibrary" -> {
+                        if (!ModulePreferences.isEnabled(this, "media")) {
+                            result.error("MODULE_NOT_INSTALLED", "媒体模块不可用", null)
+                        } else try {
+                            startActivity(FeatureEntryPoints.mediaLibrary(this))
+                            result.success(null)
+                        } catch (_: ActivityNotFoundException) {
+                            result.error("MODULE_INCOMPATIBLE", "媒体库入口不可用", null)
+                        }
                     }
                     "getMediaSessionSnapshot", "mediaSessionCommand", "openMediaSession" -> {
                         val feature = featureHost
@@ -409,7 +424,7 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
-    internal fun listLaunchableApps(): List<Map<String, String>> {
+    fun listLaunchableApps(): List<Map<String, String>> {
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val matches = if (Build.VERSION.SDK_INT >= 33) {
             packageManager.queryIntentActivities(query, PackageManager.ResolveInfoFlags.of(0L))

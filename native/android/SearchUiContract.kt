@@ -1,7 +1,7 @@
 package dev.omniflow.omniflow
 
 /** v0.12 preferences. No Android, IO, permissions, or demo/sample identities. */
-internal enum class OmniThemeMode(val wire: String) {
+enum class OmniThemeMode(val wire: String) {
     LIGHT("light"), AUTO("auto"), DARK("dark");
     fun isDark(systemDark: Boolean) = this == DARK || this == AUTO && systemDark
     companion object {
@@ -10,7 +10,7 @@ internal enum class OmniThemeMode(val wire: String) {
     }
 }
 
-internal data class SearchScopes(
+data class SearchScopes(
     val apps: Boolean = true, val contacts: Boolean = true, val calendar: Boolean = true,
     val content: Boolean = true, val memos: Boolean = true, val todos: Boolean = true,
 ) {
@@ -25,7 +25,7 @@ internal data class SearchScopes(
     }
 }
 
-internal data class SearchUiPreferences(
+data class SearchUiPreferences(
     val theme: OmniThemeMode = OmniThemeMode.AUTO,
     val defaultRuleId: String? = null,
     val scopes: SearchScopes = SearchScopes(),
@@ -83,7 +83,7 @@ internal data class SearchUiPreferences(
 
 /** Temporary selection never mutates the saved default. Removed/disabled default
  * is displayed as unavailable, not silently replaced on execution. */
-internal object SearchSelectionPolicy {
+object SearchSelectionPolicy {
     fun initial(defaultId: String?, legacyId: String?, enabledIds: List<String>): String? {
         if (defaultId != null) return defaultId // keep invalid configured target explicit
         return legacyId?.takeIf { it in enabledIds } ?: enabledIds.firstOrNull()
@@ -95,12 +95,12 @@ internal object SearchSelectionPolicy {
 /** Coordinates are all dp, except in native Insets adapter (converted there).
  * The host is already resized by IME: do not add keyboard height a second time. */
 /** Visual geometry only: source selection and accessibility stay independent. */
-internal object SourceDockPresentation {
+object SourceDockPresentation {
     fun showTopName(showLabels:Boolean, screenWidthDp:Int):Boolean =
         showLabels && screenWidthDp>=400
     fun dockHeightDp(showLabels:Boolean):Int = if(showLabels)79 else 65
 }
-internal object SearchLayoutPolicy {
+object SearchLayoutPolicy {
     const val BAR_HEIGHT_DP = 60
     const val BAR_RADIUS_DP = 20
     const val RESULT_RADIUS_DP = 18
@@ -111,7 +111,7 @@ internal object SearchLayoutPolicy {
         slop >= 0 && dx * dx + dy * dy <= slop * slop
 }
 
-internal data class BrowserUiState(
+data class BrowserUiState(
     val search: Boolean = false, val menu: Boolean = false, val chromeHidden: Boolean = false,
 ) {
     fun openSearch(allActions: Boolean) = copy(search = true, menu = allActions, chromeHidden = false)
@@ -130,7 +130,7 @@ internal data class BrowserUiState(
     }
 }
 
-internal data class BrowserGestureSettings(
+data class BrowserGestureSettings(
     val distanceDp: Int = 64, val edgeDp: Int = 80,
     val down: String = "refresh", val right: String = "prev",
     val left: String = "next", val up: String = "search",
@@ -142,7 +142,7 @@ internal data class BrowserGestureSettings(
     fun action(direction: String) = when(direction){"down"->down;"right"->right;"left"->left;"up"->up;else->"none"}
     companion object {val actions=setOf("refresh","prev","next","search","reader","media","tabs","none")}
 }
-internal object BrowserGesturePolicy {
+object BrowserGesturePolicy {
     fun classify(dx:Float,dy:Float,footer:Boolean,atTop:Boolean,left:Boolean,right:Boolean,
                  webSafe:Boolean,settings:BrowserGestureSettings): String? {
         val distance=settings.distanceDp

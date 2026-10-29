@@ -83,7 +83,7 @@ internal object TodoReminders {
 
     fun reconcile(context: Context, id: String) {
         try { reconcileOne(context, id) }
-        finally { runCatching { HomeFocusNativePublisher.publishTodos(context) } }
+        finally { runCatching { TodoHomeProjectionPublisher.publishTodos(context) } }
     }
 
     private fun reconcileOne(context: Context, id: String) {
@@ -143,7 +143,7 @@ internal object TodoReminders {
     fun reconcileAll(context: Context) {
         val ids = TodoStore.get(context).pendingIds()
         for (id in ids) runCatching { reconcileOne(context, id) }
-        runCatching { HomeFocusNativePublisher.publishTodos(context) }
+        runCatching { TodoHomeProjectionPublisher.publishTodos(context) }
     }
 
     private fun createChannel(context: Context) {
@@ -156,7 +156,7 @@ internal object TodoReminders {
 
     fun notifyIfCurrent(context: Context, id: String, revision: Long, trigger: Long) {
         try { notifyCurrent(context, id, revision, trigger) }
-        finally { runCatching { HomeFocusNativePublisher.publishTodos(context) } }
+        finally { runCatching { TodoHomeProjectionPublisher.publishTodos(context) } }
     }
 
     private fun notifyCurrent(context: Context, id: String, revision: Long, trigger: Long) {

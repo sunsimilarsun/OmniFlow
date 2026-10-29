@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONObject
 
 /** One native owner; do not read/write Flutter's DataStore. Call only on a worker. */
-internal object OmniUiPreferences {
+object OmniUiPreferences {
     private const val FILE = "omniflow_ui_preferences_v1"
     private const val KEY = "search_surface"
     @Volatile private var snapshot: SearchUiPreferences? = null

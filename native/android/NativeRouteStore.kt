@@ -12,7 +12,7 @@ import java.io.File
  *
  * P1 will replace this adapter with a shared, versioned native repository.
  */
-internal object NativeRouteStore {
+object NativeRouteStore {
     private const val KEY = "omniflow.router.rules.v1"
     private const val MAX_BYTES = 1024 * 1024
     // Process-local, immutable snapshot. File metadata is checked off the UI thread.

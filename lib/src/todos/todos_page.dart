@@ -4,14 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../content/documents_workspace_client.dart';
-import '../content/primary_markdown_notes_page.dart';
 import 'todo_client.dart';
 
 /// The v0.16 daily task workspace. Loads native state only after explicit navigation.
 class TodosPage extends StatefulWidget {
-  const TodosPage({super.key, this.client, this.initialItemId});
+  const TodosPage({super.key, this.client, this.initialItemId, this.onOpenNotes});
   final TodoClient? client;
   final String? initialItemId;
+  final Future<void> Function(BuildContext context, String noteId)? onOpenNotes;
   @override
   State<TodosPage> createState() => _TodosPageState();
 }
@@ -255,9 +255,14 @@ class _TodosPageState extends State<TodosPage> with WidgetsBindingObserver {
               child: const Text('打开文件备忘录')),
         ],
       )) ?? false;
-      if (open && mounted) await Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (_) => const PrimaryMarkdownNotesPage(),
-      ));
+      if (open && mounted) {
+        final openNotes = widget.onOpenNotes;
+        if (openNotes == null) {
+          _message('笔记模块未安装或当前版本不可用，待办记录未改动。');
+        } else {
+          await openNotes(context, id);
+        }
+      }
     } catch (_) {
       _message('旧备忘录关联不再读取；请选择新文件笔记重新关联，待办记录未改动。');
     }

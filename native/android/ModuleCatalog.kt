@@ -8,7 +8,7 @@ package dev.omniflow.omniflow
  * becomes switchable only after all of its entry points and lifecycle paths
  * have been guarded.
  */
-internal data class ModuleDefinition(
+data class ModuleDefinition(
     val id: String,
     val title: String,
     val summary: String,
@@ -28,13 +28,13 @@ internal data class ModuleDefinition(
     )
 }
 
-internal object ModuleCatalog {
+object ModuleCatalog {
     const val BROWSER = "browser"
 
     val modules: List<ModuleDefinition> = listOf(
         ModuleDefinition(BROWSER, "浏览器", "网页浏览、正文阅读和网页脚本",
             setOf("web.open", "web.reader", "media.sniff"), canDisable = true),
-        ModuleDefinition("media", "媒体", "播放器与离线下载", setOf("media.play", "media.download", "media.library")),
+        ModuleDefinition("media", "媒体", "播放器与离线下载", setOf("media.play", "media.download", "media.library", "media.saved_candidates")),
         ModuleDefinition("rss", "RSS 与信息卡片", "订阅、阅读与信息卡片",
             setOf("feeds.read", "cards.view")),
         ModuleDefinition("notes", "文件笔记", "Markdown 笔记与文件检索",

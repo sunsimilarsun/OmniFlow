@@ -14,7 +14,41 @@ class DocumentsWorkspaceClient {
   }
 
   Future<Map<String, Object?>> status() => call('status');
-  Future<void> chooseTree() async { await call('chooseTree'); }
+  Future<void> chooseTree({bool freshSwitch = false}) async {
+    await call('chooseTree', {'freshSwitch': freshSwitch});
+  }
+
+  Future<Map<String, Object?>> exportFreshNotesBackup() =>
+      call('exportFreshNotesBackup', {'confirmed': true});
+
+  Future<Map<String, Object?>> listFreshNotesBackups() =>
+      call('listFreshNotesBackups');
+
+  Future<Map<String, Object?>> restoreFreshNotesBackup({
+    required String backupName, required String archiveSha256,
+  }) => call('restoreFreshNotesBackup', {
+    'backupName': backupName, 'archiveSha256': archiveSha256,
+    'confirmed': true,
+  });
+
+  Future<Map<String, Object?>> openExternalPrimaryNote(String itemId) =>
+      call('openExternalPrimaryNote', {'itemId': itemId});
+
+  Future<Map<String, Object?>> inspectExternalPrimaryNote(String itemId) =>
+      call('inspectExternalPrimaryNote', {'itemId': itemId});
+
+  Future<Map<String, Object?>> importExternalPrimaryNote({
+    required String itemId,
+    required int expectedRevision,
+    required String expectedCommitSha256,
+    required String expectedExternalSha256,
+    required int updatedAt,
+  }) => call('importExternalPrimaryNote', {
+    'itemId': itemId, 'expectedRevision': expectedRevision,
+    'expectedCommitSha256': expectedCommitSha256,
+    'expectedExternalSha256': expectedExternalSha256,
+    'updatedAt': updatedAt, 'confirmed': true,
+  });
 
   /// New notes write directly to user-owned Markdown and immutable version
   /// markers. Reuse itemId and createdAt if retrying after an uncertain result.

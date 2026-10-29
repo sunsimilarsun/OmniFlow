@@ -21,12 +21,15 @@ class QualityPassGuards(unittest.TestCase):
         self.assertIn("LAUNCHER_TTL_MS", local)
         self.assertIn("cancellation\n            )?.use { cursor ->", local)
 
-    def test_saved_media_full_index_lookup_is_async(self):
+    def test_saved_media_full_index_lookup_is_media_owned(self):
         browser = read("native/android/BrowserActivity.kt")
         index = read("native/android/MediaOfflineDownloads.kt")
-        self.assertIn("private fun querySavedMedia(", browser)
-        self.assertIn("savedMediaWorker", browser)
-        self.assertIn("MediaOfflineDownloads.suggestCompletedByLocation(\n                    index,", browser)
+        player = read("native/android/MediaPlayerActivity.kt")
+        self.assertIn("FeatureEntryPoints.MEDIA_PLAYER_ACTIVITY", browser)
+        self.assertNotIn("MediaOfflineDownloads", browser)
+        self.assertNotIn("querySavedMedia(", browser)
+        self.assertIn("val reuse=MediaOfflineDownloads.reuseModeForState(task?.state)", player)
+        self.assertIn("fun suggestCompletedByLocation(", index)
         self.assertIn("val cursor = index.getDownloads(Download.STATE_COMPLETED)", index)
 
     def test_fails_closed_on_storage_measurement_error(self):

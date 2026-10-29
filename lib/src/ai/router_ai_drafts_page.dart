@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../pages/action_hub_page.dart';
 import '../pages/ai_chat_page.dart';
 import '../security/ai_credential_adapter.dart';
 import '../workspace/workspace_launch.dart';
@@ -10,7 +9,9 @@ import 'router_ai_entry.dart';
 
 /// Explicit recovery UI. Opening a saved draft never grants automatic sending.
 class RouterAiDraftsPage extends StatefulWidget {
-  const RouterAiDraftsPage({super.key, this.store});
+  const RouterAiDraftsPage({super.key, this.store, this.onReviewCommand});
+  final Future<void> Function(BuildContext context, String input)?
+  onReviewCommand;
   final NativeRouterChatDraftStore? store;
   @override
   State<RouterAiDraftsPage> createState() => _RouterAiDraftsPageState();
@@ -51,11 +52,16 @@ class _RouterAiDraftsPageState extends State<RouterAiDraftsPage> {
     PortableAiDraftState.blocked => '需处理后重新确认',
   };
 
-  void _review(String input) => Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(
-      builder: (_) => ActionHubPage(initialCommand: input),
-    ),
-  );
+  void _review(String input) {
+    final review = widget.onReviewCommand;
+    if (review == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('当前构建未安装动作模块，无法审核或执行指令')));
+      return;
+    }
+    review(context, input);
+  }
 
   Future<void> _open(RouterDraftSnapshot draft) async {
     final decision = RouterAiEntry.decide(
@@ -66,19 +72,26 @@ class _RouterAiDraftsPageState extends State<RouterAiDraftsPage> {
         aiRequestId: draft.requestId,
       ),
     );
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => decision.mode == RouterAiEntryMode.chat
-            ? AiChatPage(
-                initialComposerText: draft.rawInput,
-                routerRequestId: draft.requestId,
-                autoSendRouterDraft: false,
-                credentialStore: SecureAiCredentialAdapter(),
-                onReviewRouterCommand: _review,
-              )
-            : ActionHubPage(initialCommand: draft.rawInput),
-      ),
-    );
+    if (decision.mode == RouterAiEntryMode.chat) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => AiChatPage(
+            initialComposerText: draft.rawInput,
+            routerRequestId: draft.requestId,
+            autoSendRouterDraft: false,
+            credentialStore: SecureAiCredentialAdapter(),
+            onReviewRouterCommand: _review,
+          ),
+        ),
+      );
+    } else {
+      final review = widget.onReviewCommand;
+      if (review == null) {
+        _review(draft.rawInput ?? '');
+      } else {
+        await review(context, draft.rawInput ?? '');
+      }
+    }
     if (mounted) await _load();
   }
 

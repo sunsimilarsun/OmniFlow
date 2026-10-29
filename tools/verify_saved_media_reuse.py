@@ -1,15 +1,29 @@
 #!/usr/bin/env python3
-"""Regression: reopening exact saved URL must reuse cache and never duplicate downloads."""
+"""R6: Media owns saved reuse; Browser only hands off an explicit media choice.
+
+Static generated-host checks only: not downloaded bytes, playback or APK proof.
+"""
 from pathlib import Path
-root=Path(__file__).resolve().parents[1]
-src=root/"android/app/src/main/kotlin/dev/omniflow/omniflow"
-browser=(src/"BrowserActivity.kt").read_text(encoding="utf-8")
-store=(src/"MediaOfflineDownloads.kt").read_text(encoding="utf-8")
-player=(src/"MediaPlayerActivity.kt").read_text(encoding="utf-8")
-owner=(src/"PlaybackSessionOwner.kt").read_text(encoding="utf-8")
-router=(src/"RouterEntryActivity.kt").read_text(encoding="utf-8")
+
+root = Path(__file__).resolve().parents[1]
+src = root / "android/app/src/main/kotlin/dev/omniflow/omniflow"
+browser = (src / "BrowserActivity.kt").read_text(encoding="utf-8")
+store = (src / "MediaOfflineDownloads.kt").read_text(encoding="utf-8")
+player = (src / "MediaPlayerActivity.kt").read_text(encoding="utf-8")
+owner = (src / "PlaybackSessionOwner.kt").read_text(encoding="utf-8")
+router = (src / "RouterEntryActivity.kt").read_text(encoding="utf-8")
+pending = (src / "MediaPendingSaveGuard.kt").read_text(encoding="utf-8")
+match = (src / "MediaSavedCandidateMatch.kt").read_text(encoding="utf-8")
+core_entry = (src / "FeatureEntryPoints.kt").read_text(encoding="utf-8")
+
+# The source of truth for exact-URL reuse and durable media downloads is Media.
 for token in (
-    "enum class ReuseMode", "ReuseMode.COMPLETED -> return AddResult.ALREADY_COMPLETE",
+    "enum class ReuseMode",
+    "ReuseMode.COMPLETED -> {",
+    "when (completedCacheEvidence(context, completed))",
+    "MediaCompletedCachePolicy.Evidence.MISSING ->",
+    "MediaCompletedCachePolicy.Evidence.VERIFIED -> Unit",
+    "return AddResult.ALREADY_COMPLETE",
     "ReuseMode.IN_PROGRESS -> return AddResult.ALREADY_DOWNLOADING",
     "ReuseMode.PAUSED -> return AddResult.PAUSED",
     "ReuseMode.FAILED -> return AddResult.FAILED",
@@ -17,89 +31,89 @@ for token in (
     "fun reuseModeForState(state: Int?): ReuseMode",
     "fun reuseMode(context: Context, url: String)",
 ):
-    assert token in store,token
-before_enqueue=store[store.index("fun enqueue(context: Context, url: String"):store.index("fun retry(context: Context,")]
-assert before_enqueue.index("when (reuseMode(context, url))") < before_enqueue.index("DownloadService.sendAddDownload(")
-assert before_enqueue.count("DownloadService.sendAddDownload(")==1
-assert "rememberHeaders(context, url, safeHeaders, kind)" in before_enqueue
-assert "pendingSaves.admit(id, SystemClock.elapsedRealtime())" in before_enqueue
-assert "pendingSaves.release(id)" in before_enqueue
+    assert token in store, token
+enqueue = store[store.index("fun enqueue(context: Context, url: String"):store.index("fun retry(context: Context,")]
+assert enqueue.index("when (reuseMode(context, url))") < enqueue.index("DownloadService.sendAddDownload(")
+assert enqueue.count("DownloadService.sendAddDownload(") == 1
+assert "rememberHeaders(context, url, safeHeaders, kind)" in enqueue
+assert "pendingSaves.admit(id, SystemClock.elapsedRealtime())" in enqueue
+assert "pendingSaves.release(id)" in enqueue
 assert "@Synchronized" in store
-assert "MediaOfflineDownloads.ReuseMode.IN_PROGRESS," in browser
-assert '"已找到之前的下载任务，未再次下载"' in browser
-pending = (src / "MediaPendingSaveGuard.kt").read_text(encoding="utf-8")
-assert "MAX" not in pending or "maxPending" in pending
-assert "recent.entries.removeAll" in pending
-assert "fun claim(id: String, nowMs: Long): Boolean" in pending
-assert "fun release(id: String)" in pending
-assert "if (recent.size >= maxPending) return Admission.SATURATED" in pending
-assert "if (recent.containsKey(id)) return Admission.DUPLICATE" in pending
-assert "fun admit(id: String, nowMs: Long): Admission" in pending
+
+# A concurrent double-click cannot re-add a completed or already pending URL.
+for token in (
+    "fun claim(id: String, nowMs: Long): Boolean",
+    "fun release(id: String)",
+    "fun admit(id: String, nowMs: Long): Admission",
+    "if (recent.size >= maxPending) return Admission.SATURATED",
+    "if (recent.containsKey(id)) return Admission.DUPLICATE",
+    "require(maxPending > 0)",
+    "require(ttlMs > 0L)",
+):
+    assert token in pending, token
 assert "Admission.SATURATED -> return AddResult.THROTTLED" in store
 assert "Admission.DUPLICATE -> return AddResult.ALREADY_DOWNLOADING" in store
-assert "MediaOfflineDownloads.AddResult.THROTTLED -> {" in browser
-assert "require(maxPending > 0)" in pending
-assert "require(ttlMs > 0L)" in pending
-assert (root/"android/app/src/test/kotlin/dev/omniflow/omniflow/MediaPendingSaveGuardTest.kt").exists()
-for bootstrap in ("bootstrap.sh", "bootstrap.ps1"):
-    assert "MediaPendingSaveGuard.kt" in (root/"scripts"/bootstrap).read_text(encoding="utf-8")
-    assert "MediaPendingSaveGuardTest.kt" in (root/"scripts"/bootstrap).read_text(encoding="utf-8")
 
+# The Media player checks the actual saved index before deciding offline mode.
 for token in (
-    'MediaOfflineDownloads.reuseMode(this, candidate.url)',
-    'MediaOfflineDownloads.ReuseMode.COMPLETED',
-    'MediaOfflineDownloads.AddResult.ALREADY_COMPLETE',
-    'MediaOfflineDownloads.AddResult.ALREADY_DOWNLOADING',
-    'result == MediaOfflineDownloads.AddResult.ALREADY_COMPLETE',
-    'putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY, playCacheOnly)',
-    'putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, useSavedCache)',
+    "MediaOfflineDownloads.listSource(this)",
+    "val reuse=MediaOfflineDownloads.reuseModeForState(task?.state)",
+    "val offline=requestedOffline||requestedStrict||reuse!=MediaOfflineDownloads.ReuseMode.NONE",
+    "val strict=requestedStrict||reuse==MediaOfflineDownloads.ReuseMode.COMPLETED",
+    "MediaOfflineDownloads.enqueue(this,item.url,item.kind,item.headers())",
+    "MediaOfflineDownloads.AddResult.ALREADY_COMPLETE",
+    "Download.STATE_COMPLETED->rows.add(",
 ):
-    assert token in browser,token
-assert browser.index('val existing = runCatching {') < browser.index('requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)')
-assert "val useSavedCache = useOffline || matchedDownload" in browser
-match = (src/"MediaSavedCandidateMatch.kt").read_text(encoding="utf-8")
-assert "fun sameLocationDifferentQuery(current: String, saved: String)" in match
-assert "first.origin == second.origin" in match and "first.path == second.path" in match
-assert "first.query != second.query" in match
-assert "仅同域名、同路径而签名参数不同" in browser
-assert 'if (matches.isNotEmpty()) {' in browser
-assert 'confirmNewMediaSave(candidate, pageTitle)' in browser
-assert '"可能已保存过此视频"' in browser
-assert '"仍要保存新链接"' in browser
-assert '"查看已存版本"' in browser
-assert "MediaOfflineDownloads.suggestCompletedByLocation(" in browser
-# Candidate discovery must query the complete persisted index, not the first
-# 100 UI rows. The UI list itself must select the latest 100, not the first 100.
+    assert token in player, token
+assert "strictOffline = cacheOnly" in owner
+assert "MediaOfflineDownloads.mediaSourceFactory(app, cacheOnly)" in owner
+assert "else if (cacheOnly)" in owner
+assert "严格离线缓存不可用；未回退网络" in owner
+assert "cacheSource.setUpstreamDataSourceFactory(null)" in store
+
+# Browser intentionally has no Media3 implementation references or fake receipts.
+for forbidden in (
+    "MediaOfflineDownloads", "MediaPlayerActivity::class.java",
+    "MediaPlaylistStore", "MediaDownloadPresentation",
+    "MediaDownloadsActivity", "MediaDownloadService",
+):
+    assert forbidden not in browser, forbidden
+assert "FeatureEntryPoints.MEDIA_PLAYER_ACTIVITY" in browser
+assert "FeatureEntryPoints.mediaResume(this)" in browser
+assert "ModulePreferences.isEnabled(this, FeatureEntryPoints.MEDIA)" in browser
+assert "不会直接创建下载任务" in browser
+assert "无法确认外部下载是否成功" in browser
+assert "const val MEDIA_PLAYER_ACTIVITY" in core_entry
+
+# Signed URL changes are candidates, never evidence to download or auto-play.
+for token in (
+    "fun sameLocationDifferentQuery(current: String, saved: String)",
+    "first.origin == second.origin",
+    "first.path == second.path",
+    "first.query != second.query",
+):
+    assert token in match, token
+assert "MediaSavedCandidateMatch.sameLocationDifferentQuery(safe, existingUrl)" in store
 assert "val cursor = index.getDownloads(Download.STATE_COMPLETED)" in store
 assert "fun suggestCompletedByLocation(" in store
-assert "private fun querySavedMedia(" in browser
-assert "savedMediaWorker?.shutdownNow()" in browser
-assert "showLikelySavedMatches(candidate, matches)" in browser
 assert "getDownloads()" in store
 assert "while (it.moveToNext())" in store
 assert "recent.newestFirst()" in store
 assert "return all(context).asSequence()" not in store
 assert "merged.size < 100" not in store
-for boot in ("bootstrap.sh", "bootstrap.ps1"):
-    b = (root/"scripts"/boot).read_text(encoding="utf-8-sig")
-    assert "MediaRecentItems.kt" in b and "MediaRecentItemsTest.kt" in b
-assert (root/"native/android/test/MediaRecentItemsTest.kt").exists()
-
-assert "MediaSavedCandidateMatch.sameLocationDifferentQuery(safe, existingUrl)" in store
-assert "getDownloads(Download.STATE_COMPLETED)" in store
-assert "if (savedKind.equals(kind, ignoreCase = true)) recent.offer(saved)" in store
-assert "putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY, true)" in browser
-assert "查找旧签名的已存版本" in browser
-assert (root/"android/app/src/test/kotlin/dev/omniflow/omniflow/MediaSavedCandidateMatchTest.kt").exists()
-assert '"查看已保存媒体"' in browser
-assert "4 -> startActivity(Intent(this, MediaDownloadsActivity::class.java))" in browser
-# Player source selection now belongs to the real session owner, not the UI Activity.
-assert "strictOffline = cacheOnly" in owner
-assert "MediaOfflineDownloads.mediaSourceFactory(app, cacheOnly)" in owner
-assert "else if (cacheOnly)" in owner and "严格离线缓存不可用；未回退网络" in owner
-assert "cacheSource.setUpstreamDataSourceFactory(null)" in store
 assert "MediaOfflineDownloads" not in router
-assert (root/"android/app/src/test/kotlin/dev/omniflow/omniflow/MediaSavedReuseTest.kt").exists()
-for boot in ("bootstrap.sh", "bootstrap.ps1"):
-    assert "MediaSavedReuseTest.kt" in (root/"scripts"/boot).read_text(encoding="utf-8")
-print("PASS: identical existing media uses persistent cache; completed items are offline-only and never re-enqueued.")
+
+# Ensure previously shipped Kotlin behavioral tests still exist in the host.
+tests = root / "android/app/src/test/kotlin/dev/omniflow/omniflow"
+for name in (
+    "MediaPendingSaveGuardTest.kt", "MediaSavedCandidateMatchTest.kt",
+    "MediaSavedReuseTest.kt",
+):
+    assert (tests / name).exists(), name
+for bootstrap in ("bootstrap.sh", "bootstrap.ps1"):
+    b = (root / "scripts" / bootstrap).read_text(encoding="utf-8-sig")
+    for name in ("MediaPendingSaveGuard.kt", "MediaPendingSaveGuardTest.kt",
+                 "MediaSavedReuseTest.kt", "MediaRecentItems.kt", "MediaRecentItemsTest.kt"):
+        assert name in b, name
+assert (root / "native/android/test/MediaRecentItemsTest.kt").exists()
+print("PASS (source): Media retains exact saved reuse and cache-only behavior; Browser no longer owns downloads.")

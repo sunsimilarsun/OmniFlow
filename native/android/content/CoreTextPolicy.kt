@@ -8,7 +8,7 @@ import java.util.UUID
  * Shared, side-effect-free text identity functions used by Core's Router
  * and Notes' file codecs. No Notes storage, schema, database or Flutter code.
  */
-internal object CoreTextPolicy {
+object CoreTextPolicy {
     const val MAX_SHARE_BYTES = 2 * 1024 * 1024
     private val uuidPattern = Regex(
         "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"

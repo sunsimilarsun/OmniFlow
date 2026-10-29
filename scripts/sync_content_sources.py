@@ -21,6 +21,7 @@ PACKAGE = "dev.omniflow.omniflow.content"
 MAIN = "app/src/main/kotlin/dev/omniflow/omniflow/content/"
 TEST = "app/src/test/kotlin/dev/omniflow/omniflow/content/"
 TEST_FILES = (
+    "FreshNotesBackupArchiveTest.kt",
     "WorkspaceGroupArchiveTest.kt",
     "WorkspaceGroupProtocolTest.kt",
     "WorkspaceGroupPolicyTest.kt",

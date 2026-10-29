@@ -1,13 +1,9 @@
 package dev.omniflow.omniflow
 
-import androidx.media3.exoplayer.offline.Download
-
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.DownloadManager
-import android.Manifest
-import android.content.pm.PackageManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -52,8 +48,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.Executors
 import java.util.concurrent.ExecutorService
 import java.util.UUID
-import dev.omniflow.omniflow.content.DocumentsFailure
-import dev.omniflow.omniflow.content.FreshNoteCapture
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -74,7 +68,6 @@ class BrowserActivity : Activity() {
         private const val STATE_ACTIVE = "omniflow.browser.active"
         private const val MAX_TABS = 8
         private const val MEDIA_PLAYER_REQUEST = 5201
-        private const val MEDIA_DOWNLOAD_NOTIFICATION_REQUEST = 5212
         private const val PICK_USER_SCRIPT = 5214
         private const val EXPORT_USER_SCRIPT = 5215
         private const val STATE_PENDING_EXPORT_ID = "omniflow.b08.pendingExportId"
@@ -128,16 +121,19 @@ class BrowserActivity : Activity() {
     private var mediaScanGeneration = 0
     private var mediaProbing = false
     private var lastMediaFailure = ""
-    private var pendingMediaSave: Pair<MediaSniffer.Candidate, String>? = null
     // Created only after explicit deep sniff, never by Router or browser startup.
     private var mediaProbeWorkers: ExecutorService? = null
-    // User-initiated media index lookup only, not Router startup.
-    private var savedMediaWorker: ExecutorService? = null
     private var readerPanel: View? = null
     private var readerRequestId = 0
     private var captureRequestId = 0
     // Created only on an explicit Save action; never on browser/Router startup.
     private var contentSaveWorker: ExecutorService? = null
+    private data class BrowserCaptureAttempt(
+        val title: String, val url: String, val body: String?,
+        val selectedText: Boolean, val itemId: String, val createdAt: Long
+    )
+    private var captureAttempt: BrowserCaptureAttempt? = null
+    private var contentSaveInFlight = false
     private var pendingExplicitReader = false
     private var readerFontSp = 18f
     private var fullScreenView: View? = null
@@ -256,8 +252,6 @@ class BrowserActivity : Activity() {
         mediaScanGeneration++
         mediaProbeWorkers?.shutdownNow()
         mediaProbeWorkers = null
-        savedMediaWorker?.shutdownNow()
-        savedMediaWorker = null
         // Do not cancel a committed or in-flight user save when the UI closes.
         contentSaveWorker?.shutdown()
         contentSaveWorker = null
@@ -365,7 +359,7 @@ class BrowserActivity : Activity() {
             "history" -> showHistory()
             "reader" -> { browserUi.closeSearch(); if (readerPanel != null) dismissReader() else extractReaderText() }
             "media" -> { browserUi.closeSearch(); showMediaCandidates() }
-            "downloads" -> startActivity(Intent(this, MediaDownloadsActivity::class.java))
+            "downloads" -> openMediaLibrary()
             "adblock" -> showCleanupMenu()
             "bookmark" -> showBookmarkActions()
             "gestures" -> showBrowserGestures()
@@ -934,9 +928,9 @@ class BrowserActivity : Activity() {
                 val chosen = found[index]
                 AlertDialog.Builder(this)
                     .setTitle(chosen.kind + " · " + (Uri.parse(chosen.url).host ?: "媒体"))
-                    .setItems(arrayOf("OmniFlow 内部播放", "保存并播放",
-                        "复制资源链接", "查找旧签名的已存版本", "查看已保存媒体",
-                        "使用第三方播放器（MX Player / VLC 等）")) { _, which ->
+                    .setItems(arrayOf("OmniFlow 内部播放", "在 Media 中下载或复用",
+                        "复制资源链接", "查看 Media 下载管理",
+                        "使用第三方播放器（MX Player / VLC 等）", "分享链接给外部下载 App")) { _, which ->
                         when (which) {
                             0 -> openMediaPlayer(chosen, tab.title)
                             1 -> confirmMediaSave(chosen, tab.title)
@@ -945,9 +939,9 @@ class BrowserActivity : Activity() {
                                 clipboard.setPrimaryClip(ClipData.newPlainText("OmniFlow 媒体", chosen.url))
                                 Toast.makeText(this, "媒体链接已复制", Toast.LENGTH_SHORT).show()
                             }
-                            3 -> showLikelySavedMatches(chosen)
-                            4 -> startActivity(Intent(this, MediaDownloadsActivity::class.java))
-                            5 -> confirmExternalMediaPlayer(chosen)
+                            3 -> openMediaLibrary()
+                            4 -> confirmExternalMediaPlayer(chosen)
+                            5 -> confirmExternalMediaDownloadShare(chosen)
                         }
                     }
                     .setNegativeButton("取消", null)
@@ -986,6 +980,36 @@ class BrowserActivity : Activity() {
     }
 
     /** User consent required before every bounded set of external HEAD/Range GET calls. */
+    /** A user-selected external app receives only the link, never Browser credentials. */
+    private fun confirmExternalMediaDownloadShare(candidate: MediaSniffer.Candidate) {
+        val request = ExternalMediaRoutePolicy.prepare(candidate.url, candidate.kind)
+        if (request == null) {
+            showMessage("仅能分享有效的 HTTP/HTTPS 媒体链接")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("分享给外部下载工具？")
+            .setMessage("仅分享当前媒体 URL（" + request.host.take(120) + "）。" +
+                (if (request.hasQuery) "查询参数可能含有临时签名或访问令牌；" else "") +
+                "不会分享 Cookie、Authorization、请求头、私有缓存或文件。" +
+                "打开分享选择器不代表对方接收成功，更不代表下载成功。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("选择应用") { _, _ ->
+                try {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, request.url)
+                    }
+                    startActivity(Intent.createChooser(send, "选择下载应用"))
+                    showMessage("已打开分享选择器；无法确认外部下载是否成功")
+                } catch (_: android.content.ActivityNotFoundException) {
+                    showMessage("未找到可接收媒体链接的应用")
+                } catch (_: SecurityException) {
+                    showMessage("系统拒绝分享该媒体链接")
+                }
+            }.show()
+    }
+
     private fun confirmDeepProbe(tab: Tab) {
         val count = tab.sniffer.probeTargets().size
         if (count == 0) {
@@ -1051,273 +1075,121 @@ class BrowserActivity : Activity() {
             return
         }
         if (requestCode == MEDIA_PLAYER_REQUEST &&
-            resultCode == MediaPlayerActivity.RESULT_TRY_OTHER) {
-            lastMediaFailure = data?.getStringExtra(MediaPlayerActivity.EXTRA_MEDIA_ERROR)
+            resultCode == Activity.RESULT_FIRST_USER) {
+            lastMediaFailure = data?.getStringExtra("omniflow.media.error")
                 ?.take(90).orEmpty()
             currentTab()?.let { showMediaList(it) }
         }
     }
 
     /**
-     * Same HTTPS origin/path with changed query may indicate a renewed signed
-     * URL, but may also represent a completely different media resource.
-     * Explicit selection is mandatory; the OLD completed record is played
-     * cache-only without any new download or network fallback.
+     * No Media3, Media player service, download index or playlist instance
+     * is loaded in Browser. Only a user media action may cross this boundary.
      */
-    private fun querySavedMedia(
-        candidate: MediaSniffer.Candidate,
-        onResult: (List<Download>) -> Unit
-    ) {
-        // Access DownloadManager only on the main Looper. The cursor scan is
-        // worker-only and cannot freeze WebView or the media candidate sheet.
-        val index = try { MediaOfflineDownloads.getManager(this).downloadIndex }
-            catch (error: Exception) {
-                showMessage("无法打开已保存媒体索引：" + (error.message ?: "未知错误"))
-                return
-            }
-        val generation = mediaScanGeneration
-        val executor = savedMediaWorker ?: Executors.newSingleThreadExecutor { job ->
-            Thread(job, "omniflow-saved-index").apply { isDaemon = true }
-        }.also { savedMediaWorker = it }
-        executor.execute {
-            val outcome = runCatching {
-                MediaOfflineDownloads.suggestCompletedByLocation(
-                    index, candidate.url, candidate.kind)
-            }
-            runOnUiThread {
-                if (isFinishing || isDestroyed || generation != mediaScanGeneration)
-                    return@runOnUiThread
-                outcome.onSuccess(onResult)
-                    .onFailure { error ->
-                        showMessage("无法查询已保存媒体：" + (error.message ?: "未知错误"))
-                    }
-            }
+    private fun mediaReady(): Boolean {
+        if ("media" !in ModuleBuildProfile.installedIds(this)) {
+            showMessage("Media 模块未安装，可选择第三方播放器或外部下载应用")
+            return false
         }
+        if (!ModulePreferences.isEnabled(this, FeatureEntryPoints.MEDIA)) {
+            showMessage("Media 模块已停用，请先在模块中心启用")
+            return false
+        }
+        if (!FeatureEntryPoints.isAvailable(this, FeatureEntryPoints.MEDIA)) {
+            showMessage("Media 播放入口不可用；未启动任何媒体任务")
+            return false
+        }
+        return true
     }
 
-    private fun showLikelySavedMatches(
-        candidate: MediaSniffer.Candidate,
-        preloaded: List<Download>? = null
-    ) {
-        if (preloaded == null) {
-            querySavedMedia(candidate) { showLikelySavedMatches(candidate, it) }
-            return
-        }
-        val matches = preloaded
-        if (matches.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle("没有找到同位置的已保存版本")
-                .setMessage("媒体地址可能更换了域名或文件路径。可在完整下载列表中手动选择之前保存的资源。")
-                .setPositiveButton("下载管理") { _, _ ->
-                    startActivity(Intent(this, MediaDownloadsActivity::class.java))
-                }
-                .setNegativeButton("关闭", null).show()
-            return
-        }
-        val header = TextView(this).apply {
-            text = "仅同域名、同路径而签名参数不同，并不能证明是同一个视频。请选择要离线打开的旧版本。"
-            textSize = 13f
-            setPadding(dp(18), dp(12), dp(18), dp(10))
-            setTextColor(Color.rgb(40, 60, 61))
-        }
-        val choices = matches.map { item ->
-            "已保存 · " + MediaDownloadPresentation.humanBytes(item.bytesDownloaded) +
-                " · " + java.text.DateFormat.getDateTimeInstance().format(
-                    java.util.Date(item.updateTimeMs))
-        }.toTypedArray()
+    private fun openMediaLibrary() {
+        if (!mediaReady()) return
+        // The only Core-owned Media session entry in R5 is mediaResume.
+        // Until Core exposes media.library, do not guess a Media class name.
         AlertDialog.Builder(this)
-            .setTitle("可能匹配的离线版本")
-            .setCustomTitle(header)
-            .setItems(choices) { _, index ->
-                val saved = matches[index]
-                AlertDialog.Builder(this)
-                    .setTitle("打开这个已保存版本？")
-                    .setMessage("两条链接的位置相同，但签名不同，媒体内容可能不同。只播放已存储的旧版本，不会下载当前页面的新链接。")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("离线播放旧版本") { _, _ ->
-                        startActivityForResult(Intent(this, MediaPlayerActivity::class.java).apply {
-                            putExtra(MediaPlayerActivity.EXTRA_URL, saved.request.uri.toString())
-                            putExtra(MediaPlayerActivity.EXTRA_KIND,
-                                saved.request.data.toString(Charsets.UTF_8).ifBlank {
-                                    MediaSniffer.detectKind(saved.request.uri.toString()).orEmpty()
-                                })
-                            putExtra(MediaPlayerActivity.EXTRA_TITLE, "已保存的旧版媒体")
-                            putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, true)
-                            putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY, true)
-                        }, MEDIA_PLAYER_REQUEST)
-                    }.show()
-            }
-            .setNegativeButton("关闭", null)
-            .show()
-    }
-
-    private fun confirmMediaSave(candidate: MediaSniffer.Candidate, pageTitle: String) {
-        // An already completed identical URL is a playback action, not a new
-        // download. It must not require download-notification permission.
-        val existing = runCatching {
-            MediaOfflineDownloads.reuseMode(this, candidate.url)
-        }.getOrNull()
-        when (existing) {
-            MediaOfflineDownloads.ReuseMode.COMPLETED -> {
-                openMediaPlayer(candidate, pageTitle, true, true)
-                Toast.makeText(this, "从已保存媒体离线播放", Toast.LENGTH_SHORT).show()
-                return
-            }
-            MediaOfflineDownloads.ReuseMode.IN_PROGRESS,
-            MediaOfflineDownloads.ReuseMode.PAUSED,
-            MediaOfflineDownloads.ReuseMode.FAILED -> {
-                // Existing task is already persisted; reopening it is not a
-                // new save request and must not need another confirmation.
-                openMediaPlayer(candidate, pageTitle, true, false)
-                Toast.makeText(this, "已找到之前的下载任务，未再次下载",
-                    Toast.LENGTH_SHORT).show()
-                return
-            }
-            MediaOfflineDownloads.ReuseMode.BUSY -> {
-                showMessage("已有媒体任务正在更新，请从下载管理查看状态")
-                return
-            }
-            else -> Unit
-        }
-        // Signed media URL query parameters rotate frequently. The same
-        // origin/path is only a hint, never proof of the same video. Surface
-        // the saved version before another potentially large download.
-        if (existing == MediaOfflineDownloads.ReuseMode.NONE) {
-            Toast.makeText(this, "正在检查已保存版本…", Toast.LENGTH_SHORT).show()
-            querySavedMedia(candidate) { matches ->
-                if (matches.isNotEmpty()) {
-                    AlertDialog.Builder(this)
-                        .setTitle("可能已保存过此视频")
-                        .setMessage("检测到同网站、同路径的已完成下载，但链接签名不同。" +
-                            "它可能是同一个视频，也可能不是。可先播放旧版本，无需重新下载；" +
-                            "或者明确选择下载当前新链接。")
-                        .setNegativeButton("取消", null)
-                        .setNeutralButton("查看已存版本") { _, _ ->
-                            showLikelySavedMatches(candidate, matches)
-                        }
-                        .setPositiveButton("仍要保存新链接") { _, _ ->
-                            confirmNewMediaSave(candidate, pageTitle)
-                        }.show()
-                } else {
-                    confirmNewMediaSave(candidate, pageTitle)
-                }
-            }
-            return
-        }
-        confirmNewMediaSave(candidate, pageTitle)
-    }
-
-    private fun confirmNewMediaSave(
-        candidate: MediaSniffer.Candidate, pageTitle: String
-    ) {
-        AlertDialog.Builder(this)
-            .setTitle("保存并播放媒体？")
-            .setMessage("这是用户主动发起的永久保存任务，不同于临时播放缓存。" +
-                "文件保存在应用私有目录，删除 App 时也会删除。" +
-                "本阶段先支持有权保存的 MP4/HLS 点播；需要登录和 DRM 的资源可能失败。" +
-                "下载期间会占用存储空间。")
+            .setTitle("查看 Media 下载管理")
+            .setMessage("Core 尚未提供 media.library 独立入口。" +
+                "可先打开已有 Media 播放会话，再从播放器内选择下载管理。" +
+                "如果没有播放会话，此操作不会显示媒体列表，也不会创建下载任务。")
             .setNegativeButton("取消", null)
-            .setPositiveButton("保存并播放") { _, _ ->
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                    PackageManager.PERMISSION_GRANTED) {
-                    pendingMediaSave = candidate to pageTitle
-                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                        MEDIA_DOWNLOAD_NOTIFICATION_REQUEST)
-                } else enqueueAndPlayMedia(candidate, pageTitle)
+            .setPositiveButton("打开已有播放会话") { _, _ ->
+                try {
+                    startActivity(FeatureEntryPoints.mediaResume(this))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    showMessage("Media 播放入口未安装或已卸载")
+                } catch (_: SecurityException) {
+                    showMessage("系统拒绝打开 Media 播放会话")
+                }
             }.show()
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != MEDIA_DOWNLOAD_NOTIFICATION_REQUEST) return
-        val pending = pendingMediaSave
-        pendingMediaSave = null
-        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && pending != null) {
-            enqueueAndPlayMedia(pending.first, pending.second)
-        } else showMessage("未获得下载通知权限，尚未开始保存")
-    }
-
-    private fun enqueueAndPlayMedia(candidate: MediaSniffer.Candidate, title: String) {
-        try {
-            val result = MediaOfflineDownloads.enqueue(
-                this, candidate.url, candidate.kind, candidate.safeHeaders
-            )
-            when (result) {
-                MediaOfflineDownloads.AddResult.STARTED ->
-                    Toast.makeText(this, "已提交媒体保存任务", Toast.LENGTH_SHORT).show()
-                MediaOfflineDownloads.AddResult.ALREADY_COMPLETE ->
-                    Toast.makeText(this, "检测到已完成的下载，直接离线播放", Toast.LENGTH_SHORT).show()
-                MediaOfflineDownloads.AddResult.ALREADY_DOWNLOADING ->
-                    Toast.makeText(this, "继续复用已有下载任务", Toast.LENGTH_SHORT).show()
-                MediaOfflineDownloads.AddResult.PAUSED ->
-                    Toast.makeText(this, "已有暂停任务，可在播放器中继续下载", Toast.LENGTH_SHORT).show()
-                MediaOfflineDownloads.AddResult.FAILED ->
-                    Toast.makeText(this, "已有失败任务，可在播放器中重试", Toast.LENGTH_SHORT).show()
-                MediaOfflineDownloads.AddResult.BUSY -> {
-                    showMessage("媒体下载任务正在更新，请稍后重试")
-                    return
-                }
-                MediaOfflineDownloads.AddResult.THROTTLED -> {
-                    showMessage("短时间保存请求过多，请稍后再保存")
-                    return
-                }
-            }
-            openMediaPlayer(candidate, title, true,
-                result == MediaOfflineDownloads.AddResult.ALREADY_COMPLETE)
-        } catch (error: Exception) {
-            showMessage("无法保存媒体：" + (error.message ?: "未知错误"))
-        }
-    }
-
-    private fun openMediaPlayer(
-        candidate: MediaSniffer.Candidate, pageTitle: String,
-        useOffline: Boolean = false, cacheOnly: Boolean = false
-    ) {
-        if (MediaSniffer.safeHttpUrl(candidate.url) == null) {
+    /** Media owns exact URL identity, reuse, completion and offline selection. */
+    private fun openMediaPlayer(candidate: MediaSniffer.Candidate, pageTitle: String) {
+        val request = ExternalMediaRoutePolicy.prepare(candidate.url, candidate.kind)
+        if (request == null) {
             showMessage("拒绝非 HTTP/HTTPS 媒体链接")
             return
         }
-        // Ordinary "独立播放" must also reuse a saved copy of the exact
-        // same media URL. This lookup is only on explicit playback selection,
-        // never on Router cold start or passive browser navigation.
-        val reusable = if (useOffline) null else runCatching {
-            MediaOfflineDownloads.reuseMode(this, candidate.url)
-        }.getOrNull()
-        val matchedDownload = reusable != null &&
-            reusable != MediaOfflineDownloads.ReuseMode.NONE &&
-            reusable != MediaOfflineDownloads.ReuseMode.BUSY
-        val useSavedCache = useOffline || matchedDownload
-        val playCacheOnly = cacheOnly ||
-            reusable == MediaOfflineDownloads.ReuseMode.COMPLETED
-        if (matchedDownload && !useOffline) {
-            Toast.makeText(this,
-                if (playCacheOnly) "已命中下载库，离线播放"
-                else "已命中下载任务，复用已保存片段",
-                Toast.LENGTH_SHORT).show()
+        if (!mediaReady()) {
+            offerExternalMediaActions(candidate)
+            return
         }
-        lastMediaFailure = ""
-        val playlistToken = MediaPlaylistStore.publish(
-            this, candidate, currentTab()?.sniffer?.rankedSnapshot().orEmpty(), pageTitle
-        )
-        startActivityForResult(Intent(this, MediaPlayerActivity::class.java).apply {
-            putExtra(MediaPlayerActivity.EXTRA_PLAYLIST_TOKEN, playlistToken)
-            putExtra(MediaPlayerActivity.EXTRA_URL, candidate.url)
-            putExtra(MediaPlayerActivity.EXTRA_KIND, candidate.kind)
-            putExtra(MediaPlayerActivity.EXTRA_TITLE, pageTitle.take(120))
-            putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, useSavedCache)
-            putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY, playCacheOnly)
+        // This is the trusted same-package handoff, not an exported URL share.
+        // Media intentionally discards private extras on ACTION_VIEW/SEND.
+        val media = Intent().setClassName(
+            packageName, FeatureEntryPoints.MEDIA_PLAYER_ACTIVITY
+        ).apply {
+            putExtra("omniflow.media.url", request.url)
+            putExtra("omniflow.media.kind", candidate.kind)
+            putExtra("omniflow.media.title", pageTitle.take(120))
+            // Headers only to trusted, explicit same-package Media component.
             candidate.safeHeaders["Referer"]?.let {
-                putExtra(MediaPlayerActivity.EXTRA_REFERER, it)
+                putExtra("omniflow.media.safeReferer", it)
             }
             candidate.safeHeaders["User-Agent"]?.let {
-                putExtra(MediaPlayerActivity.EXTRA_USER_AGENT, it)
+                putExtra("omniflow.media.safeUserAgent", it)
             }
-        }, MEDIA_PLAYER_REQUEST)
+        }
+        lastMediaFailure = ""
+        try {
+            startActivityForResult(media, MEDIA_PLAYER_REQUEST)
+        } catch (_: android.content.ActivityNotFoundException) {
+            showMessage("Media 播放入口未安装或已卸载")
+        } catch (_: SecurityException) {
+            showMessage("系统拒绝启动 Media 模块")
+        }
     }
 
+    private fun offerExternalMediaActions(candidate: MediaSniffer.Candidate) {
+        AlertDialog.Builder(this)
+            .setTitle("Media 模块不可用")
+            .setMessage("Browser 嗅探仍可使用。请选择第三方播放器，" +
+                "或把链接分享给外部下载 App；两种操作都需再次确认。")
+            .setNegativeButton("取消", null)
+            .setNeutralButton("外部下载 App") { _, _ ->
+                confirmExternalMediaDownloadShare(candidate)
+            }
+            .setPositiveButton("选择播放器") { _, _ ->
+                confirmExternalMediaPlayer(candidate)
+            }.show()
+    }
+
+    private fun confirmMediaSave(candidate: MediaSniffer.Candidate, pageTitle: String) {
+        if (!mediaReady()) {
+            offerExternalMediaActions(candidate)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("交给 Media 处理下载？")
+            .setMessage("Browser 只负责识别媒体。Media 播放器会核对同 URL " +
+                "已保存文件和原下载任务；当前 Core 尚无 media.download 回执协议，" +
+                "因此这里不会直接创建下载任务。进入播放器后请明确点击「下载」，" +
+                "由 Media 决定复用、续传或新建，切勿将打开播放器视为已下载。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("进入 Media") { _, _ ->
+                openMediaPlayer(candidate, pageTitle)
+            }.show()
+    }
 
     /** Each WebView owns its own handlers; never share across tabs. */
     private fun clearDocumentStart(tab: Tab) {
@@ -2003,7 +1875,9 @@ class BrowserActivity : Activity() {
         menu.menu.add(0, 8, 7,
             if (userScripts.siteEnabled(documentUrl)) "在此网站暂停用户脚本" else "在此网站启用用户脚本")
             .isEnabled = userScriptSite != null
-        menu.menu.add(0, 10, 9, "保存网页到内容库")
+        menu.menu.add(0, 10, 9, "保存网页到笔记 / 分享")
+            .isEnabled = BrowserUrlPolicy.isNetworkUrl(documentUrl)
+        menu.menu.add(0, 11, 10, "保存网页选中文字")
             .isEnabled = BrowserUrlPolicy.isNetworkUrl(documentUrl)
         val pageScriptCount = userScripts.entries().count {
             BrowserUserScriptRules.applies(it, documentUrl, userScripts.disabledHosts())
@@ -2030,12 +1904,13 @@ class BrowserActivity : Activity() {
                 }
                 4 -> { dismissReader(); true }
                 10 -> { captureCurrentPage(); true }
+                11 -> { captureSelectedText(); true }
                 5 -> {
                     startActivity(Intent(this, BrowserSubscriptionsActivity::class.java))
                     true
                 }
                 6 -> {
-                    startActivity(Intent(this, MediaDownloadsActivity::class.java))
+                    openMediaLibrary()
                     true
                 }
                 7 -> { showUserScriptManager(); true }
@@ -2061,6 +1936,40 @@ class BrowserActivity : Activity() {
      * extractor. A callback is bound to its tab, WebView, URL and navigation
      * generation; no request can be saved after a different document loads.
      */
+    /** Selection is read only after the user requests it; stale tabs are rejected. */
+    private fun captureSelectedText() {
+        val tab = currentTab() ?: return
+        val browser = tab.browser ?: return
+        val url = browser.url ?: tab.url
+        if (!BrowserUrlPolicy.isNetworkUrl(url)) {
+            showMessage("当前网页无法保存所选文字")
+            return
+        }
+        val generation = tab.navigationGeneration
+        val request = ++captureRequestId
+        browser.evaluateJavascript(
+            "(function(){var s=window.getSelection();return s?s.toString().slice(0,10000):'';})()"
+        ) { raw ->
+            if (isFinishing || isDestroyed || request != captureRequestId ||
+                currentTab() !== tab || tab.browser !== browser ||
+                tab.navigationGeneration != generation || browser.url != url) {
+                return@evaluateJavascript
+            }
+            val selected = try { JSONTokener(raw).nextValue() as? String }
+                catch (_: Exception) { null }
+            if (selected.isNullOrBlank()) {
+                showMessage("请先在网页中选择文字，再选择保存")
+                return@evaluateJavascript
+            }
+            showCapturePreview(tab.title.ifBlank { url }.take(240), url,
+                selected, selectedText = true) {
+                currentTab() === tab && tab.browser === browser &&
+                    tab.navigationGeneration == generation && browser.url == url &&
+                    !isFinishing && !isDestroyed
+            }
+        }
+    }
+
     private fun captureCurrentPage() {
         val tab = currentTab() ?: return
         val browser = tab.browser ?: return
@@ -2100,7 +2009,8 @@ class BrowserActivity : Activity() {
     }
 
     private fun showCapturePreview(
-        title: String, url: String, extracted: String?, stillCurrent: () -> Boolean
+        title: String, url: String, extracted: String?,
+        selectedText: Boolean = false, stillCurrent: () -> Boolean
     ) {
         val preview = if (extracted == null)
             "Reader 未能提取有效正文，可手动确认仅保存来源链接。"
@@ -2118,7 +2028,7 @@ class BrowserActivity : Activity() {
         val choices = android.widget.RadioGroup(this)
         val excerpt = android.widget.RadioButton(this).apply {
             id = View.generateViewId()
-            text = "保存 Reader 提取的正文摘录"
+            text = if (selectedText) "保存用户选中的文字" else "保存 Reader 提取的正文摘录"
         }
         val link = android.widget.RadioButton(this).apply {
             id = View.generateViewId()
@@ -2129,7 +2039,7 @@ class BrowserActivity : Activity() {
         choices.check(if (extracted != null) excerpt.id else link.id)
         column.addView(choices)
         AlertDialog.Builder(this)
-            .setTitle("保存网页到文件笔记？")
+            .setTitle(if (selectedText) "保存网页选中文字？" else "保存网页到文件笔记？")
             .setView(scroll)
             .setNegativeButton("取消", null)
             .setPositiveButton("确认保存") { _, _ ->
@@ -2139,37 +2049,129 @@ class BrowserActivity : Activity() {
                 }
                 val body = if (extracted != null &&
                     choices.checkedRadioButtonId == excerpt.id) extracted else null
-                persistBrowserCapture(title, url, body)
+                persistBrowserCapture(title, url, body, selectedText)
+            }
+            .setNeutralButton("分享给其他 App") { _, _ ->
+                if (!stillCurrent()) {
+                    showMessage("页面已变化，请重新采集后分享")
+                } else confirmExternalNoteShare(title, url,
+                    if (extracted != null &&
+                        choices.checkedRadioButtonId == excerpt.id) extracted else null,
+                    selectedText)
             }.show()
     }
 
-    private fun persistBrowserCapture(title: String, url: String, body: String?) {
-        // Explicit Reader capture now creates an independent, file-primary NOTE.
-        // The visible Markdown records the URL and optionally Reader's excerpt.
-        // It is NOT a B05 WEB record and is never silently saved into old Room.
-        val itemId = UUID.randomUUID().toString()
-        val createdAt = System.currentTimeMillis()
+    private fun browserCaptureText(url: String, body: String?, selectedText: Boolean): String =
+        if (body == null) url else "原始网页链接：$url\n\n" +
+            if (selectedText) "以下为用户选中的网页文字，并非完整网页归档：\n\n$body"
+            else "以下为浏览器 Reader 提取的摘录，并非完整网页归档：\n\n$body"
+
+    private fun persistBrowserCapture(
+        title: String, url: String, body: String?, selectedText: Boolean = false
+    ) {
+        if (!BrowserUrlPolicy.isNetworkUrl(url)) {
+            showMessage("来源网页地址无效，未保存或分享")
+            return
+        }
+        if (!ModulePreferences.isEnabled(this, "notes")) {
+            AlertDialog.Builder(this)
+                .setTitle("Notes 模块未安装或已停用")
+                .setMessage("当前无法保存为 OmniFlow Markdown 文件笔记。" +
+                    "可以明确选择第三方笔记 App 接收文字，但分享不是持久保存回执。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("选择其他笔记 App") { _, _ ->
+                    confirmExternalNoteShare(title, url, body, selectedText)
+                }.show()
+            return
+        }
+        if (contentSaveInFlight) {
+            showMessage("已有笔记保存请求正在处理，请等待结果再操作")
+            return
+        }
+        // Retain identity after an uncertain write; a retry of the SAME body
+        // never creates a second note. A confirmed success clears the attempt.
+        val previous = captureAttempt
+        val attempt = if (previous != null &&
+            previous.title == title && previous.url == url &&
+            previous.body == body && previous.selectedText == selectedText) previous
+        else BrowserCaptureAttempt(
+            title, url, body, selectedText, UUID.randomUUID().toString(),
+            System.currentTimeMillis()
+        ).also { captureAttempt = it }
         val worker = contentSaveWorker ?: Executors.newSingleThreadExecutor { job ->
             Thread(job, "omniflow-browser-content-save").apply { isDaemon = true }
         }.also { contentSaveWorker = it }
+        contentSaveInFlight = true
         try {
             worker.execute {
+                var confirmed = false
                 val message = try {
-                    val markdown = FreshNoteCapture.webBody(url, body)
-                    FreshNoteCapture.save(applicationContext, itemId, createdAt, title, markdown)
-                    "网页链接/摘录已保存为新 Markdown 文件笔记"
-                } catch (error: DocumentsFailure) {
-                    "文件工作区返回 " + error.code + "；请在备忘录中核对授权及结果，未写入旧数据库"
+                    val rawText = browserCaptureText(url, body, selectedText)
+                    OptionalFeaturePorts.notes(applicationContext).saveUserConfirmed(
+                        applicationContext, attempt.itemId, attempt.createdAt, title,
+                        rawText, webLink = body == null
+                    )
+                    confirmed = true
+                    "Notes 已确认写入新 Markdown 文件笔记"
+                } catch (error: ModulePortFailure) {
+                    val prefix = when (error.code) {
+                        "MODULE_NOT_INSTALLED", "MODULE_DISABLED" ->
+                            "Notes 当前不可用，未保存："
+                        "WRITE_UNCERTAIN", "STATE_NOT_SAVED", "PRIMARY_PENDING_CONFLICT" ->
+                            "保存结果不确定，请核对同一条笔记后再重试（ID：" +
+                                attempt.itemId + "）："
+                        else -> "Notes 未确认文件保存："
+                    }
+                    prefix + error.code.take(90)
                 } catch (_: Exception) {
-                    "文件笔记保存未确认；请先核对文件，不要重复保存"
+                    "Notes 保存结果未确认，请先核对文件（ID：" + attempt.itemId + "）"
                 }
                 runOnUiThread {
+                    contentSaveInFlight = false
+                    if (confirmed && captureAttempt === attempt) captureAttempt = null
                     if (!isFinishing && !isDestroyed) showMessage(message)
                 }
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
+            contentSaveInFlight = false
             showMessage("工作区正在关闭，未能启动保存")
         }
+    }
+
+    private fun confirmExternalNoteShare(
+        title: String, url: String, body: String?, selectedText: Boolean = false
+    ) {
+        if (!BrowserUrlPolicy.isNetworkUrl(url)) {
+            showMessage("来源网页地址无效，未分享")
+            return
+        }
+        val warning = if (!Uri.parse(url).query.isNullOrEmpty())
+            "链接含有查询参数，可能包含临时令牌；" else ""
+        AlertDialog.Builder(this)
+            .setTitle("分享到其他笔记 App？")
+            .setMessage("将标题、来源 URL 和" +
+                (if (body == null) "来源链接" else if (selectedText) "网页选中文字" else "Reader 正文摘录") +
+                "发送给用户选择的应用。" + warning +
+                "不会发送 Cookie、Authorization 或私有缓存。" +
+                "分享选择器打开不代表对方已接收、创建或持久保存笔记。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("选择应用") { _, _ ->
+                val text = title.take(240) + "\n\n" +
+                    browserCaptureText(url, body, selectedText).take(100000)
+                try {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, text)
+                        putExtra(Intent.EXTRA_SUBJECT, title.take(240))
+                    }
+                    startActivity(Intent.createChooser(send, "选择笔记应用"))
+                    showMessage("已打开分享选择器；外部保存状态未知")
+                } catch (_: android.content.ActivityNotFoundException) {
+                    showMessage("未找到能接收文字的笔记应用")
+                } catch (_: SecurityException) {
+                    showMessage("系统拒绝分享网页内容")
+                }
+            }.show()
     }
 
     private fun showCurrentPageUserScripts(tab: Tab, documentUrl: String) {
@@ -2281,6 +2283,22 @@ class BrowserActivity : Activity() {
                 ClipData.newPlainText("OmniFlow 提取正文", plainText)
             )
             Toast.makeText(this, "正文已复制", Toast.LENGTH_SHORT).show()
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        val readerTab = currentTab()
+        val readerWebView = readerTab?.browser
+        val readerUrl = readerWebView?.url ?: readerTab?.url
+        val readerGeneration = readerTab?.navigationGeneration
+        menu.addView(chromeButton("保存") {
+            if (readerTab == null || readerWebView == null ||
+                readerUrl == null || !BrowserUrlPolicy.isNetworkUrl(readerUrl)) {
+                showMessage("当前 Reader 页面没有可保存的来源链接")
+            } else showCapturePreview(title, readerUrl, plainText) {
+                readerPanel === panel && currentTab() === readerTab &&
+                    readerTab.browser === readerWebView &&
+                    readerTab.navigationGeneration == readerGeneration &&
+                    readerWebView.url == readerUrl &&
+                    !isFinishing && !isDestroyed
+            }
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
         content.addView(menu)
         content.addView(TextView(this).apply {

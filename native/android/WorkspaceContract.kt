@@ -10,11 +10,11 @@ import java.util.UUID
  * Stable Core-owned Intent extras. Optional Todo reuses these exact legacy
  * wire values; Core never depends on its scheduler implementation.
  */
-internal object WorkspaceIntentContracts {
+object WorkspaceIntentContracts {
     const val TODO_ITEM = "dev.omniflow.todos.ITEM_ID"
 }
 
-internal enum class WorkspaceDestination(val wireValue: String) {
+enum class WorkspaceDestination(val wireValue: String) {
     SETTINGS("settings"),
     SEARCH_CONFIG("search_config"),
     INFO_HUB("info_hub"),
@@ -37,7 +37,7 @@ internal enum class WorkspaceDestination(val wireValue: String) {
     }
 }
 
-internal data class WorkspaceLaunch(
+data class WorkspaceLaunch(
     val requestId: String,
     val destination: WorkspaceDestination,
     val aiInput: String? = null,
@@ -64,7 +64,7 @@ internal data class WorkspaceLaunch(
  * Native retains a launch until Flutter acknowledges that exact request.
  * A stale acknowledgement cannot erase a newer onNewIntent request.
  */
-internal class WorkspaceLaunchMailbox(
+class WorkspaceLaunchMailbox(
     private val sessionId: String = UUID.randomUUID().toString(),
 ) {
     init {

@@ -11,7 +11,7 @@ package dev.omniflow.omniflow.content
  * External snapshots are raw byte-for-byte copies; their filename contains
  * a full SHA-256 so they remain discoverable after loss of private prefs.
  */
-internal object OpenStableFileRecoveryPolicy {
+object OpenStableFileRecoveryPolicy {
     private val uuidText =
         "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
     private val uuid = Regex(uuidText)

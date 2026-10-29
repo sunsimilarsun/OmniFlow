@@ -6,12 +6,15 @@ import '../info_sources/info_unified_cards_page.dart';
 import '../services/android_router.dart';
 import '../services/feed_reader_repository.dart';
 import '../services/info_cards_repository.dart';
-import '../content/primary_markdown_notes_page.dart';
 import '../services/rss_source_identity.dart';
 
 /// Optional workspace. Nothing here is initialized by the native Router.
 class InfoCardsPage extends StatefulWidget {
-  const InfoCardsPage({super.key});
+  const InfoCardsPage({super.key, this.onCreateNote});
+
+  /// The package composition root supplies Notes navigation when available.
+  final Future<void> Function(BuildContext context, String title, String body)?
+      onCreateNote;
 
   @override
   State<InfoCardsPage> createState() => _InfoCardsPageState();
@@ -861,14 +864,18 @@ class _InfoCardsPageState extends State<InfoCardsPage> {
       _message('订阅源身份或文章链接无效，无法保存');
       return;
     }
-    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
-      builder: (_) => PrimaryMarkdownNotesPage(
-        draftTitle: item.title,
-        draftBody: '订阅源：' + card.title +
-            '\n文章链接：' + url +
-            '\n\n此文件仅保留 RSS 提供的标题与链接，尚未提取网页正文。',
-      ),
-    ));
+    final createNote = widget.onCreateNote;
+    if (createNote == null) {
+      _message('当前构建未安装笔记模块，无法创建笔记');
+      return;
+    }
+    await createNote(
+      context,
+      item.title,
+      '订阅源：' + card.title +
+          '\n文章链接：' + url +
+          '\n\n此文件仅保留 RSS 提供的标题与链接，尚未提取网页正文。',
+    );
   }
 
   Widget _hotlistBody(InfoCardConfig card, InfoCardSnapshot? snapshot) {

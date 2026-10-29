@@ -5,7 +5,7 @@ package dev.omniflow.omniflow
  * Discovery is not a promise of module installation or execution. Implementations
  * remain behind the existing trusted feature ports / explicit Activity entry points.
  */
-internal object ModuleCapabilityProtocolV1 {
+object ModuleCapabilityProtocolV1 {
     const val VERSION = 1
     const val MAX_REQUEST_ID_LENGTH = 96
 

@@ -12,13 +12,14 @@ import android.content.pm.PackageManager
  * eventual split build, unresolved features simply have no Activity installed.
  * A stopped/absent feature is never replaced with a different target app.
  */
-internal object FeatureEntryPoints {
+object FeatureEntryPoints {
     const val BROWSER = "browser"
     const val MEDIA = "media"
     const val HOME = "home"
 
     const val BROWSER_ACTIVITY = "dev.omniflow.omniflow.BrowserActivity"
     const val MEDIA_PLAYER_ACTIVITY = "dev.omniflow.omniflow.MediaPlayerActivity"
+    const val MEDIA_LIBRARY_ACTIVITY = "dev.omniflow.omniflow.MediaDownloadsActivity"
     const val HOME_ACTIVITY = "dev.omniflow.omniflow.OmniHomeActivity"
 
     const val BROWSER_URL = "omniflow.browserUrl"
@@ -62,6 +63,9 @@ internal object FeatureEntryPoints {
             putExtra(MEDIA_RESUME_SESSION, true)
             addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         }
+
+    fun mediaLibrary(context: Context): Intent =
+        Intent().setClassName(context.packageName, MEDIA_LIBRARY_ACTIVITY)
 
     fun homePreview(context: Context): Intent =
         Intent().setClassName(context.packageName, HOME_ACTIVITY).apply {

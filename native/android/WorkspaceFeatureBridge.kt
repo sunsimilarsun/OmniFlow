@@ -8,7 +8,7 @@ import io.flutter.plugin.common.MethodChannel
  * A feature owns its MethodCall handling and storage; Core owns only the
  * channel name, first-call routing, lifecycle and deterministic error states.
  */
-internal interface WorkspaceFeatureBridge {
+interface WorkspaceFeatureBridge {
     fun dispatch(call: MethodCall, result: MethodChannel.Result)
     fun close()
     fun onPermissionResult(requestCode: Int) {}
@@ -19,14 +19,15 @@ internal interface WorkspaceFeatureBridge {
  * downloaded class names or arbitrary reflection from user-controlled input.
  * A null channelName means methods reside on Core's router channel.
  */
-internal data class WorkspaceFeatureSpec(
+data class WorkspaceFeatureSpec(
     val moduleId: String,
     val className: String,
     val channelName: String?,
-    val activityConstructor: Boolean = false
+    val activityConstructor: Boolean = false,
+    val genericActivityConstructor: Boolean = false
 )
 
-internal object WorkspaceFeatureContracts {
+object WorkspaceFeatureContracts {
     const val ROUTER_CHANNEL = "dev.omniflow/router"
     val specs = listOf(
         WorkspaceFeatureSpec("notes",
@@ -43,7 +44,7 @@ internal object WorkspaceFeatureContracts {
             "dev.omniflow/router_ai_drafts.v1"),
         WorkspaceFeatureSpec("media",
             "dev.omniflow.omniflow.MediaWorkspaceBridge",
-            null, activityConstructor = true)
+            null, activityConstructor = true, genericActivityConstructor = true)
     )
     private val byId = specs.associateBy { it.moduleId }
     private val byChannel = specs.filter { it.channelName != null }

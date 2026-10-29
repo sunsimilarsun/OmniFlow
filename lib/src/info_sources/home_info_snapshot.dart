@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+
 import 'info_models.dart';
 
 /// Small, display-only projection written to the native Home snapshot store.
@@ -177,4 +179,12 @@ String _bounded(String value, int maxLength) {
       .trim();
   if (sanitized.length <= maxLength) return sanitized;
   return sanitized.substring(0, maxLength);
+}
+
+/// RSS owns serialization of its bounded projection; Core sees no RSS DTO.
+Future<void> publishHomeInfoCards(List<HomeInfoCardSnapshot> cards) async {
+  await const MethodChannel('dev.omniflow/router').invokeMethod<void>(
+    'updateHomeInfoCards',
+    {'cards': cards.take(maxHomeInfoCards).map((card) => card.toWire()).toList()},
+  );
 }
