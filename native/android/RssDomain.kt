@@ -70,7 +70,7 @@ object RssDomain {
 
     fun articleIdentity(sourceId: String, link: String, fallback: String): String {
         val hash = MessageDigest.getInstance("SHA-256").digest(
-            "$sourceId\\u001f${link.ifBlank { fallback }}".toByteArray(Charsets.UTF_8))
+            "$sourceId\u001f${link.ifBlank { fallback }}".toByteArray(Charsets.UTF_8))
         return hash.take(16).joinToString("") { "%02x".format(it.toInt() and 255) }
     }
 
@@ -201,7 +201,7 @@ object RssDomain {
     fun encodeOpml(sources: Iterable<RssSubscription>): String {
         val groups = sources.filter { it.kind == "rss" }.groupBy { it.folder }
         return buildString {
-            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\\n")
+            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
             append("<opml version=\"2.0\"><head><title>OmniFlow RSS</title></head><body>")
             for ((folder, records) in groups) {
                 append("<outline text=\"").append(escaped(folder)).append("\">")
