@@ -349,6 +349,19 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
                     }, { status.text = "已删除此来源凭据" })
                 }.show()
         })
+        body.addView(button("隐私清理：删除全部聊天及 API Key") {
+            AlertDialog.Builder(host).setTitle("彻底清理 AI 数据？")
+                .setMessage("删除所有本地会话、引用和部分回复，并删除所有 HTTPS 来源的 API Key。" +
+                    "仅保留不含消息正文的请求 ID 墓碑，防止旧请求被误重发；操作不可撤销。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确认清理") { _, _ ->
+                    transport?.cancel()
+                    work({
+                        history.clearAllConversations()
+                        vault.clearAll()
+                    }, { notice = "聊天、引用和所有 API Key 已清理"; refresh() })
+                }.show()
+        })
         body.addView(button("测试连接（真实请求，可能产生费用）") {
             if (sending) return@button
             val current = try { AiZipEndpoint.fromSettings(settings) }
