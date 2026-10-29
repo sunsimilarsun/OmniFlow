@@ -53,6 +53,16 @@ interface ZipSignedModuleEntrypointV1 : ZipProbeEntrypoint {
     val moduleId: String
 }
 
+/**
+ * Special Android component host readiness hook. Core never trusts a simple
+ * manifest selfTest as proof that Android services, themes, dependencies and
+ * resources can actually be instantiated. A candidate must opt in explicitly
+ * after the module's implementation can validate those requirements.
+ */
+interface ZipSystemHostedModuleEntrypointV1 : ZipSignedModuleEntrypointV1 {
+    fun hostReady(context: Context): Boolean
+}
+
 interface ZipHostedModuleEntrypointV1 : ZipSignedModuleEntrypointV1 {
     fun createScreen(host: ModuleHostActivity, route: String): HostedModuleScreen
     fun createJob(action: String): HostedModuleJob?
