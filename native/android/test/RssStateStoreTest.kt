@@ -95,7 +95,7 @@ class RssStateStoreTest {
         assertEquals("", first.status["feed_a"]!!.error)
         assertEquals(1, first.status["feed_a"]!!.history.size)
         // The same immediate retry is suppressed by the per-feed minimum interval.
-        RssRefresh.run(context, "manual_repeat") { fail("Duplicate refresh") }
+        RssRefresh.run(context, "manual_repeat") { fail("Duplicate refresh"); "<rss/>" }
         assertEquals(1, store.cache().status["feed_a"]!!.history.size)
     }
 
@@ -139,7 +139,7 @@ class RssStateStoreTest {
                 }
             }
             assertTrue(started.await(5, TimeUnit.SECONDS))
-            RssRefresh.run(context, "manual_two") { fail("Second fetch must not start") }
+            RssRefresh.run(context, "manual_two") { fail("Second fetch must not start"); "<rss/>" }
             resume.countDown()
             first.get(5, TimeUnit.SECONDS)
             assertFalse(RssRefresh.isBusy())
