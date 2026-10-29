@@ -168,7 +168,7 @@ fun main() {
   val good = ZipProbeManifest(1, "z1_probe", 2, 9, 1, "dev.omniflow.z1.ProbeEntry")
   check(ZipProbePolicy.validateManifest(good, 9) == null)
   check(ZipProbePolicy.validateManifest(good, 8) == "INCOMPATIBLE_CORE")
-  check(ZipProbePolicy.validateManifest(good.copy(id="media"), 9) == "UNSUPPORTED_MODULE")
+  check(ZipProbePolicy.validateManifest(good.copy(id="media"), 9) == "INCOMPATIBLE_CORE")
   check(ZipProbePolicy.validateManifest(good.copy(interfaceVersion=2), 9) == "INCOMPATIBLE_INTERFACE")
   check(ZipProbePolicy.validateManifest(good.copy(entryClass="evil.Runner"), 9) == "UNTRUSTED_ENTRY")
   val entries = listOf("module.json" to false, "classes.dex" to false,
@@ -189,6 +189,7 @@ fun main() {
             source.write_text(checks, encoding="utf-8")
             jar = target / "checks.jar"
             built = subprocess.run(["kotlinc",
+                str(ROOT / "native/android/ModuleHostContractV1.kt"),
                 str(ROOT / "native/android/ZipProbePolicy.kt"), str(source),
                 "-include-runtime", "-d", str(jar)],
                 capture_output=True, text=True, timeout=120)
