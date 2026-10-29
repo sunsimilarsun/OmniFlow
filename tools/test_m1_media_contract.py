@@ -38,6 +38,7 @@ class MediaCapabilityContractM1Test(unittest.TestCase):
         self.assertIn("fun parseRequest(raw: Any?)", src)
         self.assertIn("fun validateRequest(request: Request)", src)
         self.assertIn("fun fingerprint(request: Request)", src)
+        self.assertIn("fun validReceiptData(capabilityId: String", src)
         self.assertIn("data class Request(", src)
         self.assertIn("data class Receipt(", src)
         for token in ("idempotencyKey", "requestId", "schemaVersion",
@@ -56,6 +57,8 @@ class MediaCapabilityContractM1Test(unittest.TestCase):
         self.assertIn("object MediaCapabilityRouter", router)
         self.assertIn("fun invoke(", router)
         self.assertIn("AtomicBoolean(false)", router)
+        self.assertIn("postDelayed(timeout, 30_000L)", router)
+        self.assertIn("MediaCapabilityProtocolV1.validReceiptData", router)
         self.assertIn("MediaCapabilityProtocolV1.validateRequest", router)
         self.assertIn("OptionalFeaturePorts.media(context)", router)
         self.assertIn("Outcome.UNKNOWN", router)
