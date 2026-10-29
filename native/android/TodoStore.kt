@@ -51,13 +51,14 @@ internal class TodoStore private constructor(context: Context) {
         fun dayAt(now: Long): String =
             SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(now)
         fun localDay(): String = dayAt(System.currentTimeMillis())
-        fun shiftDay(value: String, repeat: String, today: String = localDay()): String {
+        fun shiftDay(value: String, repeat: String, today: String = localDay(), monthlyAnchor: Int? = null): String {
             if (repeat !in setOf("daily", "weekly", "monthly")) throw TodoRejected("INVALID_REPEAT")
             val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { isLenient = false }
             val parsed = runCatching { fmt.parse(value) }.getOrNull()
                 ?: throw TodoRejected("INVALID_DATE")
             val cal = Calendar.getInstance().apply { time = parsed }
-            val anchor = cal.get(Calendar.DAY_OF_MONTH)
+            val anchor = monthlyAnchor ?: cal.get(Calendar.DAY_OF_MONTH)
+            if (anchor !in 1..31) throw TodoRejected("INVALID_REPEAT_ANCHOR")
             for (step in 1..20000) {
                 when (repeat) {
                     "daily" -> cal.add(Calendar.DAY_OF_MONTH, 1)
@@ -90,10 +91,14 @@ internal class TodoStore private constructor(context: Context) {
 
     @Synchronized fun snapshot(): PortableTodoSnapshot = try {
         if (!file.exists()) empty()
-        else PortableTodoJson.decodeUtf8(file.readFully()).also {
-            if (it.source.origin != "file_primary" || !it.source.complete ||
-                it.source.revision.toLongOrNull() == null)
+        else PortableTodoJson.decodeUtf8(file.readFully()).also { current ->
+            if (current.source.origin != "file_primary" || !current.source.complete ||
+                current.source.revision.toLongOrNull() == null ||
+                current.source.revision.toLong() <= 0L)
                 throw TodoRejected("INVALID_FILE_AUTHORITY")
+            val plain = current.copy(source = current.source.copy(sha256 = "0".repeat(64)))
+            if (PortableTodoRules.sha256Utf8(PortableTodoJson.encode(plain)) != current.source.sha256)
+                throw TodoRejected("TASK_FILE_HASH_MISMATCH")
         }
     } catch (error: TodoRejected) {
         throw error
@@ -299,8 +304,12 @@ internal class TodoStore private constructor(context: Context) {
             val root = old.seriesId ?: old.id
             task = task.copy(seriesId = root, nextOccurrenceId = following)
             next = next.map { if (it.id == old.id) task else it }
+            val anchor = if (old.repeatRule == "monthly") {
+                val original = s.tasks.firstOrNull { it.id == root }
+                original?.dueDate?.substringAfterLast('-')?.toIntOrNull()
+            } else null
             next += old.copy(id = following, completedAt = null,
-                dueDate = shiftDay(old.dueDate!!, old.repeatRule),
+                dueDate = shiftDay(old.dueDate!!, old.repeatRule, monthlyAnchor = anchor),
                 createdAt = now, updatedAt = now, revision = 1,
                 generatedFromId = old.id, seriesId = root, nextOccurrenceId = null,
                 snoozeUntil = null)
