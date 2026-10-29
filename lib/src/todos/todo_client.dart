@@ -56,6 +56,13 @@ class TodoClient {
     });
   }
 
+  /// Recovery is separate from ordinary restore and preserves damaged bytes.
+  Future<void> recoverCorruptJson(String json, {required bool confirmed}) async {
+    await _invoke<Object>('recoverCorruptJson', {
+      'json': json, 'confirmed': confirmed,
+    });
+  }
+
   Future<List<TodoListModel>> lists() async {
     final rows = await _invoke<List<Object?>>('lists');
     return rows.map((raw) => TodoListModel.fromWire(_map(raw))).toList();
