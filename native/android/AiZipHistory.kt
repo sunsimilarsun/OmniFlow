@@ -103,6 +103,11 @@ internal class AiZipCredentialVault(private val file: AiZipPersistence) {
         root.optString(origin, "").takeIf { it.isNotEmpty() }
     }
 
+    fun clearAll() = synchronized(lock) {
+        // Wipe every origin, not only the currently selected provider.
+        file.write("{}".toByteArray(Charsets.UTF_8))
+    }
+
     fun write(origin: String, value: String?) = synchronized(lock) {
         AiZipEndpoint.validateOrigin(origin)
         if (value != null && (value.isBlank() || value.length > 16384 ||
@@ -382,6 +387,23 @@ internal class AiZipHistory(private val file: AiZipPersistence) {
             out.getJSONObject(out.length() - 1).getString("role") != "user")
             throw AiZipFailure("PROMPT_UNAVAILABLE")
         out
+    }
+
+    fun clearAllConversations() = synchronized(lock) {
+        val root = load()
+        val tombstones = root.getJSONArray("retiredRequestIds").strings().toMutableSet()
+        for (conversation in root.getJSONArray("conversations").objects()) {
+            for (message in conversation.getJSONArray("messages").objects()) {
+                message.optString("requestId").takeIf { it.isNotEmpty() }?.let {
+                    tombstones.add(it)
+                }
+            }
+        }
+        root.put("retiredRequestIds", JSONArray(tombstones.take(65536)))
+        if (tombstones.size > 65536) root.put("requestLedgerSealed", true)
+        root.put("conversations", JSONArray())
+        root.put("activeConversationId", JSONObject.NULL)
+        write(root)
     }
 
     fun deleteConversation(conversationId: String) = synchronized(lock) {
