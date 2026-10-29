@@ -268,7 +268,7 @@ else:
         raise SystemExit("Unsafe module installer declaration")
 if 'android.permission.REQUEST_INSTALL_PACKAGES' not in xml:
     xml = xml.replace('<application',
-        '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\\n'
+        '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n'
         '    <application', 1)
 
 manifest.write_text(xml, encoding="utf-8")
