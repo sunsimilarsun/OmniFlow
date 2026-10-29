@@ -36,7 +36,6 @@ object ModuleBuildProfile {
         if (profile == "core" && declared.isEmpty())
             platformSplits.intersect(ModuleCatalog.modules.mapTo(hashSetOf()) { it.id })
         else declared
-        else declared
 
     /**
      * Only the signed base APK asset can authorize installing optional splits.
