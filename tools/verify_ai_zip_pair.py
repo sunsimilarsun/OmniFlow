@@ -46,7 +46,7 @@ def inspect_ai_zip(path: Path, version: int) -> dict:
         manifest["interfaceVersion"] != 1 or
         type(manifest["versionCode"]) is not int or manifest["versionCode"] < 1 or
         type(manifest["minCoreVersionCode"]) is not int or
-        manifest["minCoreVersionCode"] != 13 or version < 13):
+        manifest["minCoreVersionCode"] != 13 or version != 13):
         raise ReleasePairRejected("AI ZIP is incompatible with Core13")
     return {"moduleId": "ai", "moduleVersion": manifest["versionCode"],
             "minCoreVersionCode": 13}
