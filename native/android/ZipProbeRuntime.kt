@@ -121,7 +121,8 @@ object ZipProbeRuntime {
                 return Result("REGISTRY_WRITE_FAILED", "自检通过，但登记保存结果不确定；已保留验证文件，请重启后验证登记版本。")
             }
             return if (alreadyRegistered) Result("ALREADY_INSTALLED", "已登记的同一 ZIP 在最终路径重新验证并自检通过。")
-                else Result("PROBE_OK", "安装成功：签名、完整性、动态加载和自检通过；模块：$moduleId。")
+                else Result(if (moduleId in ModuleHostContractV1.genericIds) "MODULE_READY" else "PROBE_OK",
+                    "安装成功：签名、完整性、动态加载和自检通过；模块：$moduleId。")
         } catch (error: Rejected) {
             if (newFile) installedFile?.delete()
             return Result(error.code,
@@ -150,7 +151,7 @@ object ZipProbeRuntime {
         "SIGNER_MISMATCH", "UNKNOWN_CORE_SIGNER" -> "ZIP 签名与当前 Core 不匹配，请使用配套发行的模块包"
         "UNSIGNED_ARCHIVE" -> "ZIP 未签名，只接受与 Core 同签名的模块包"
         "WRONG_MODULE" -> "所选 ZIP 与当前安装入口不匹配"
-        "UNSUPPORTED_MODULE" -> "当前仅支持 z1_probe 和 browser ZIP"
+        "UNSUPPORTED_MODULE" -> "此模块尚无可用的 ZIP 宿主，请核对 Core 的支持范围"
         "DOWNGRADE_NOT_ALLOWED" -> "拒绝同版本不同内容或降级包，请使用更高版本或回退按钮"
         "ARCHIVE_TOO_LARGE", "ZIP_BOMB" -> "ZIP 超出允许的大小限制"
         "EMPTY_ARCHIVE", "EMPTY_CONTENT" -> "ZIP 或必需文件为空，请重新下载"
@@ -248,7 +249,13 @@ object ZipProbeRuntime {
         val implementation = loader.loadClass(ZipProbePolicy.entryClass(moduleId))
             .getDeclaredConstructor().newInstance()
         val entry = implementation as? ZipProbeEntrypoint ?: throw Rejected("BAD_PROBE_INTERFACE")
-        if (moduleId == "browser" && entry !is ZipBrowserEntrypoint) throw Rejected("BAD_BROWSER_INTERFACE")
+        if (moduleId == "browser" && entry !is ZipBrowserEntrypoint)
+            throw Rejected("BAD_BROWSER_INTERFACE")
+        if (moduleId in ModuleHostContractV1.genericIds) {
+            val hosted = entry as? ZipHostedModuleEntrypointV1
+                ?: throw Rejected("BAD_HOST_INTERFACE")
+            if (hosted.moduleId != moduleId) throw Rejected("WRONG_MODULE")
+        }
         if (entry.selfTest() != ZipProbePolicy.expectedReply(moduleId))
             throw Rejected("PROBE_SELF_TEST_FAILED")
         return entry
@@ -272,9 +279,12 @@ object ZipProbeRuntime {
             for ((name, isDirectory) in list) {
                 if (isDirectory) continue
                 val entry = jar.getJarEntry(name) ?: throw Rejected("MISSING_ENTRY")
-                val limit = if (name == "module.json") ZipProbePolicy.MAX_MANIFEST_BYTES.toLong()
-                    else if (name == "classes.dex") ZipProbePolicy.MAX_ARCHIVE_BYTES
-                    else 64L * 1024
+                val limit = when {
+                    name == "module.json" -> ZipProbePolicy.MAX_MANIFEST_BYTES.toLong()
+                    name == "classes.dex" -> ZipProbePolicy.MAX_ARCHIVE_BYTES
+                    name.startsWith("assets/") -> ZipProbePolicy.MAX_RESOURCE_ENTRY_BYTES
+                    else -> 64L * 1024
+                }
                 var count = 0L
                 val output = if (name == "module.json") ByteArrayOutputStream() else null
                 jar.getInputStream(entry).use { input ->
@@ -360,7 +370,8 @@ object ZipProbeRuntime {
         }
 
     private fun checkedId(id: String): String {
-        require(id == "z1_probe" || id == "browser") { "UNSUPPORTED_MODULE" }
+        require(id == "z1_probe" || id == "browser" ||
+            id in ModuleHostContractV1.genericIds) { "UNSUPPORTED_MODULE" }
         return id
     }
     private fun preferences(context: Context, id: String) = context.getSharedPreferences(
@@ -372,6 +383,22 @@ object ZipProbeRuntime {
             ?: throw Rejected("NOT_INSTALLED")
         return checkFileAndProbe(context, name, "browser") as? ZipBrowserEntrypoint
             ?: throw Rejected("BAD_BROWSER_INTERFACE")
+    }
+
+    /**
+     * Generic host loading is separate from the Browser and Z1 interfaces.
+     * Every Activity/Service invocation reopens the final read-only ZIP,
+     * verifies SHA-256, checks all signed entries and executes the fixed ABI
+     * self-test before returning an entry. No dynamic class name is accepted
+     * from an Intent or catalog.
+     */
+    @Synchronized
+    fun loadHostedModule(context: Context, moduleId: String): ZipHostedModuleEntrypointV1 {
+        require(moduleId in ModuleHostContractV1.genericIds) { "UNSUPPORTED_MODULE" }
+        val name = preferences(context, moduleId).getString(ACTIVE, null)
+            ?: throw Rejected("NOT_INSTALLED")
+        return checkFileAndProbe(context, name, moduleId) as? ZipHostedModuleEntrypointV1
+            ?: throw Rejected("BAD_HOST_INTERFACE")
     }
 
     private fun sha256(file: File): String {
