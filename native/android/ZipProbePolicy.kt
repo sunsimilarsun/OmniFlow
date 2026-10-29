@@ -76,10 +76,15 @@ object ZipProbePolicy {
         if (name == "okhttp3/internal/publicsuffix/publicsuffixes.gz") return true
         if (name.startsWith("assets/") && name.length <= 180) {
             val segments = name.removePrefix("assets/").split('/')
-            return segments.size in 1..4 && segments.all {
-                it.length in 1..64 && it != "." && it != ".." &&
-                    it.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_.-]*"))
-            }
+            val allowedExtensions = setOf(
+                "json", "txt", "md", "html", "css", "png", "jpg",
+                "jpeg", "webp", "svg", "xml", "gz", "ttf", "otf", "woff2"
+            )
+            return segments.size in 1..4 &&
+                segments.all {
+                    it.length in 1..64 && it != "." && it != ".." &&
+                        it.matches(Regex("[A-Za-z0-9_][A-Za-z0-9_.-]*"))
+                } && segments.last().substringAfterLast('.', "") in allowedExtensions
         }
         return Regex("META-INF/[A-Z0-9_-]{1,8}\\.(SF|RSA|EC)").matches(name)
     }
