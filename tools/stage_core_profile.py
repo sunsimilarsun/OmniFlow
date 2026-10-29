@@ -263,6 +263,30 @@ def stage(root: Path, destination: Path, *, flutter: str = "flutter") -> dict:
         version = re.search(r"^version:\s*([0-9][^\s]*)\s*$", pubspec, re.M)
         if version is None:
             raise CoreStageRejected("Original pubspec version is missing")
+        # Direct Gradle builds read versionCode/versionName from Android
+        # local.properties, NOT from the staged pubspec alone. flutter create
+        # may default these to 1/1.0 despite OmniFlow's 0.3.0+9 pubspec.
+        explicit_version = re.fullmatch(r"([0-9]+\\.[0-9]+\\.[0-9]+)\\+([1-9][0-9]*)",
+                                        version.group(1))
+        if explicit_version is None:
+            raise CoreStageRejected("Core requires explicit X.Y.Z+positiveVersionCode")
+        android_version_name, android_version_code = explicit_version.groups()
+        android_local = temporary / "android/local.properties"
+        local_text = android_local.read_text(encoding="utf-8") if android_local.exists() else ""
+        # Refuse duplicates rather than leaving conflicting version properties.
+        for key, value in (
+            ("flutter.versionCode", android_version_code),
+            ("flutter.versionName", android_version_name),
+        ):
+            matches = re.findall(r"^" + re.escape(key) + r"\\s*=.*$", local_text, re.M)
+            if len(matches) > 1:
+                raise CoreStageRejected("Duplicate Android local version property: " + key)
+            if matches:
+                local_text = re.sub(r"^" + re.escape(key) + r"\\s*=.*$",
+                                    key + "=" + value, local_text, count=1, flags=re.M)
+            else:
+                local_text += ("\\n" if local_text and not local_text.endswith("\\n") else "") + key + "=" + value + "\\n"
+        android_local.write_text(local_text, encoding="utf-8")
         dependencies = core_dependencies(root, plan_data["sourcePaths"])
         package_lines = "".join("  " + name + ": " + version + "\n"
                                 for name, version in dependencies.items())
@@ -301,6 +325,8 @@ def stage(root: Path, destination: Path, *, flutter: str = "flutter") -> dict:
             "sourceCount": plan_data["coreSourceCount"],
             "excludedSources": plan_data["excludedModuleSources"],
             "flutterTarget": plan_data["flutterTarget"],
+            "androidVersionName": android_version_name,
+            "androidVersionCode": int(android_version_code),
             "androidGradleCompiled": False,
             "apkGenerated": False,
         }, indent=2) + "\n", encoding="utf-8")
