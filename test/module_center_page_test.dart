@@ -113,11 +113,46 @@ void main() {
         'openNativeBrowser',
         'openHomePreview',
       ]);
-      expect(control.canOpenNative('rss'), isFalse);
-      await expectLater(control.openNative('rss'), throwsUnsupportedError);
-      expect(calls, hasLength(3));
+      expect(control.canOpenNative('rss'), isTrue);
+      await control.openNative('rss');
+      expect(calls.last, 'openHostedModule');
+      await expectLater(
+        control.openNative('not_a_module'),
+        throwsUnsupportedError,
+      );
+      expect(calls, hasLength(4));
     },
   );
+
+  test('generic ZIP screens use one fixed MethodChannel entry and route', () async {
+    const channel = MethodChannel('dev.omniflow/router');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    const control = ModuleControl();
+    for (final item in <String, String>{
+      'rss': 'feeds',
+      'notes': 'library',
+      'todo': 'list',
+      'ai': 'chat',
+      'actions': 'review',
+    }.entries) {
+      expect(control.hasZipCandidate(item.key), isTrue);
+      await control.openNative(item.key);
+      final call = calls.last;
+      expect(call.method, 'openHostedModule');
+      expect(call.arguments, {
+        'moduleId': item.key,
+        'route': item.value,
+      });
+    }
+    expect(calls, hasLength(5));
+  });
 
   test('rejects malformed native descriptors', () {
     expect(
