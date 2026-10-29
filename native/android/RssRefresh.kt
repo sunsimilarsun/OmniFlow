@@ -158,7 +158,7 @@ internal object RssNetwork {
                     ?.substringBefore(';')?.trim()?.trim('"')?.lowercase().orEmpty()
                 val encoding = when (charset) {
                     "", "utf-8", "utf8" -> Charsets.UTF_8
-                    "gbk", "gb2312", "gb18030" -> charset("GB18030")
+                    "gbk", "gb2312", "gb18030" -> java.nio.charset.Charset.forName("GB18030")
                     "iso-8859-1", "latin1" -> Charsets.ISO_8859_1
                     else -> throw RssNetworkFailure("ENCODING_UNSUPPORTED")
                 }
@@ -183,8 +183,11 @@ internal object RssNetwork {
         for (part in path.split('.')) {
             cursor = when (cursor) {
                 is JSONObject -> if (cursor.has(part)) cursor.opt(part) else null
-                is JSONArray -> part.toIntOrNull()?.let { index ->
-                    if (index in 0 until cursor.length()) cursor.opt(index) else null }
+                is JSONArray -> {
+                    val array = cursor
+                    part.toIntOrNull()?.let { index ->
+                        if (index in 0 until array.length()) array.opt(index) else null }
+                }
                 else -> null
             }
             if (cursor == null || cursor == JSONObject.NULL) throw RssNetworkFailure("METRIC_NOT_FOUND")
