@@ -273,7 +273,8 @@ internal class TodoStore private constructor(context: Context) {
         val s = snapshot()
         val id = validId(raw["id"])
         if (s.tasks.any { it.id == id }) {
-            val existing = find(s, id)
+            val existing = s.tasks.first { it.id == id }
+            if (existing.deletedAt != null) fail("ID_TOMBSTONED")
             return mapOf("item" to wire(existing), "alreadyExists" to true)
         }
         val task = draft(raw, s, id)
