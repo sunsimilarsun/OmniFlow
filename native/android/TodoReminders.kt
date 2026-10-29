@@ -203,8 +203,12 @@ internal object TodoReminders {
             ModuleHostActivity.intentFor(context, "todo", "detail")
                 .putExtra(EXTRA_ITEM, id)
         } else {
-            Intent(context, MainActivity::class.java).apply {
-                putExtra(MainActivity.EXTRA_DESTINATION, "todos")
+            // Full shell MainActivity is NOT linked into the independent Core
+            // library. Use its frozen explicit component name without a
+            // Kotlin class dependency in Todo's separately compiled AAR.
+            Intent().setClassName(context.packageName,
+                "dev.omniflow.omniflow.MainActivity").apply {
+                putExtra("dev.omniflow.workspace.destination", "todos")
                 putExtra(EXTRA_ITEM, id)
             }
         }.apply {
