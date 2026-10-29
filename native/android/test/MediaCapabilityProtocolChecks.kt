@@ -45,6 +45,16 @@ internal object MediaCapabilityProtocolChecks {
             mapOf("offlineTaskId" to "task-1"))) == null)
         checkCase(MediaCapabilityProtocolV1.validateRequest(request(
             MediaCapabilityProtocolV1.Capability.PLAY,
+            mapOf("offlineTaskId" to "task-1",
+                "url" to "https://media.example/a.mp4"))) ==
+            MediaCapabilityProtocolV1.Code.INVALID_ARGUMENTS)
+        checkCase(MediaCapabilityProtocolV1.validateRequest(request(
+            MediaCapabilityProtocolV1.Capability.PLAY,
+            mapOf("offlineTaskId" to "task-1",
+                "refererOrigin" to "https://site.example/"))) ==
+            MediaCapabilityProtocolV1.Code.INVALID_ARGUMENTS)
+        checkCase(MediaCapabilityProtocolV1.validateRequest(request(
+            MediaCapabilityProtocolV1.Capability.PLAY,
             mapOf("url" to "https://media.example/a.mp4", "unexpected" to true))) ==
             MediaCapabilityProtocolV1.Code.INVALID_ARGUMENTS)
 
