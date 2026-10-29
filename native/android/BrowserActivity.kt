@@ -266,6 +266,7 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
         pendingUserScriptExportId = savedInstanceState?.getString(STATE_PENDING_EXPORT_ID)
         pendingUserScriptExportHash = savedInstanceState?.getString(STATE_PENDING_EXPORT_HASH)
         subscriptions = BrowserSubscriptionManager.get(this)
+        subscriptions.screenOpened()
         filterGeneration = subscriptions.snapshotGeneration()
         buildChrome()
 
@@ -375,6 +376,7 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
         tabs.forEach(::releaseWebView)
         tabs.clear()
         mediaMutationsInFlight.clear()
+        if (this::subscriptions.isInitialized) subscriptions.screenClosed()
         super.onDestroy()
     }
 
