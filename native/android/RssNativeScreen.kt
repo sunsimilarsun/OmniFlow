@@ -443,14 +443,18 @@ class RssNativeScreen(host: ModuleHostActivity, private val route: String) : Hos
                     val (added, duplicates) = store.importOpml(String(bytes, Charsets.UTF_8))
                     "已导入 $added 个订阅；重复 $duplicates 个"
                 } else {
-                    val contents = RssDomain.encodeOpml(store.config().sources)
+                    val sources = store.config().sources
+                    val skipped = sources.count { it.kind == "rss" &&
+                        RssDomain.publicHttps(it.endpoint).rawQuery != null }
+                    val contents = RssDomain.encodeOpml(sources)
                     if (contents.toByteArray(Charsets.UTF_8).size > MAX_OPML_BYTES)
                         throw RssDomainFailure("OPML_TOO_LARGE")
                     contentResolver.openOutputStream(uri, "wt")?.use {
                         it.write(contents.toByteArray(Charsets.UTF_8))
                         it.flush()
                     } ?: throw RssDomainFailure("OPML_WRITE_FAILED")
-                    "OPML 已导出"
+                    if (skipped == 0) "OPML 已导出" else
+                        "OPML 已导出；$skipped 个含私密查询的源已跳过"
                 }
             } catch (failure: RssDomainFailure) { failure.code }
             catch (_: Exception) { "OPML_OPERATION_FAILED" }
