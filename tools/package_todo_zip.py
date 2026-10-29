@@ -23,6 +23,22 @@ def package(feature: Path, core: Path, android_jar: Path, d8: Path,
         for label, aar in (("todo", feature), ("core", core)):
             with zipfile.ZipFile(aar) as archive:
                 (temp / (label + ".jar")).write_bytes(archive.read("classes.jar"))
+        # Flutter MethodChannel and retired SQLite capture are compiled
+        # for the full-shell AAR only. They are NOT part of the native ZIP.
+        runtime_jar = temp / "todo-zip-runtime.jar"
+        excluded = (
+            "dev/omniflow/omniflow/TodoBridge",
+            "dev/omniflow/omniflow/PortableTodoLegacySqliteCapture",
+            "dev/omniflow/omniflow/PortableTodoLegacyAudit",
+        )
+        with zipfile.ZipFile(temp / "todo.jar") as source, zipfile.ZipFile(
+            runtime_jar, "w", compression=zipfile.ZIP_DEFLATED
+        ) as selected:
+            for info in source.infolist():
+                if any(info.filename == prefix + ".class" or
+                       info.filename.startswith(prefix + "$") for prefix in excluded):
+                    continue
+                selected.writestr(info, source.read(info))
         target = temp / "dex"
         target.mkdir()
         tool = (["java", "-cp", str(d8), "com.android.tools.r8.D8"]
@@ -30,7 +46,7 @@ def package(feature: Path, core: Path, android_jar: Path, d8: Path,
         subprocess.run([
             *tool, "--min-api", "24", "--lib", str(android_jar),
             "--classpath", str(temp / "core.jar"),
-            "--output", str(target), str(temp / "todo.jar"),
+            "--output", str(target), str(runtime_jar),
         ], check=True)
         dex_files = sorted(target.glob("*.dex"))
         if [p.name for p in dex_files] != ["classes.dex"]:
@@ -54,6 +70,8 @@ def package(feature: Path, core: Path, android_jar: Path, d8: Path,
             "Ldev/omniflow/omniflow/ModuleHostService;",
             "Ldev/omniflow/omniflow/HostedModuleScreen;",
             "Ldev/omniflow/omniflow/MainActivity;",
+            "Ldev/omniflow/omniflow/TodoBridge;",
+            "Ldev/omniflow/omniflow/PortableTodoLegacySqliteCapture;",
         )
         mixed = [name for name in forbidden if name in classes]
         if mixed:
