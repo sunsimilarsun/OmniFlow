@@ -59,6 +59,14 @@ try {
   if ($LASTEXITCODE -ne 0 -or $headBase.Trim() -ne $baseline) {
     throw 'Media working tree is not descended from Core 13'
   }
+  $branchName = (& git branch --show-current).Trim()
+  if ($LASTEXITCODE -ne 0 -or $branchName -ne 'feature/media-zip-v1-20261029') {
+    throw 'Must build Media ZIP from its independent feature branch'
+  }
+  $dirty = @(& git status --porcelain --untracked-files=all -- native/android modules lib)
+  if ($LASTEXITCODE -ne 0 -or $dirty.Count -gt 0) {
+    throw 'Uncommitted native/Flutter/manifest changes are not accepted for signed Media ZIP release'
+  }
   $names = @(& git diff --name-only $baseline HEAD -- native/android modules scripts tools lib)
   if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect modifications since Core 13' }
   # The Core ownership map is immutable in this branch. A source change to it
