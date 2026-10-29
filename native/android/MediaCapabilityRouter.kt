@@ -106,6 +106,19 @@ object MediaCapabilityRouter {
         if (request.requestId != reply.requestId ||
             request.capabilityId != reply.capabilityId ||
             request.idempotencyKey != reply.idempotencyKey) return false
+        // A signed query, Cookie or Authorization must never leak through
+        // the provider's friendly message or untyped success data.
+        val message = reply.message
+        if (message != null && (message.length > 256 ||
+                message.any { it.code < 32 || it.code == 127 } ||
+                message.contains("://") ||
+                message.contains("Authorization", ignoreCase = true) ||
+                message.contains("Cookie", ignoreCase = true))) return false
+        if ((reply.outcome == MediaCapabilityProtocolV1.Outcome.ACCEPTED ||
+                reply.outcome == MediaCapabilityProtocolV1.Outcome.COMPLETED) &&
+            !MediaCapabilityProtocolV1.validReceiptData(reply.capabilityId, reply.data)) {
+            return false
+        }
         return when (reply.outcome) {
             MediaCapabilityProtocolV1.Outcome.ACCEPTED ->
                 reply.code == MediaCapabilityProtocolV1.Code.ACCEPTED ||
