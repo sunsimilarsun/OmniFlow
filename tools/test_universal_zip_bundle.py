@@ -25,33 +25,33 @@ class UniversalZipBundleTests(unittest.TestCase):
         self.dex = self.folder / "classes.dex"
         self.dex.write_bytes(DEX_FIXTURE)
 
-    def test_every_module_has_a_fixed_entry_and_core_11_gate(self):
+    def test_every_module_has_a_fixed_entry_and_core_12_gate(self):
         for module in sorted(GENERIC_MODULES | SYSTEM_MODULES):
             with self.subTest(module=module):
                 output = self.folder / f"{module}.zip"
-                record = build(self.dex, output, version=1, min_core=11,
+                record = build(self.dex, output, version=1, min_core=12,
                                module=module)
                 self.assertTrue(record["unsigned"])
                 with zipfile.ZipFile(output) as jar:
                     manifest = json.loads(jar.read("module.json"))
                     self.assertEqual(manifest["id"], module)
                     self.assertEqual(manifest["entryClass"], ENTRY_CLASSES[module])
-                    self.assertEqual(manifest["minCoreVersionCode"], 11)
+                    self.assertEqual(manifest["minCoreVersionCode"], 12)
                 with self.assertRaises(BundleRejected):
                     build(self.dex, self.folder / f"{module}-old.zip",
-                          version=1, min_core=10, module=module)
+                          version=1, min_core=11, module=module)
 
     def test_unknown_module_never_supplies_arbitrary_entry(self):
         with self.assertRaises(BundleRejected):
-            build(self.dex, self.folder / "invalid.zip", version=1, min_core=11,
+            build(self.dex, self.folder / "invalid.zip", version=1, min_core=12,
                   module="random")
         with self.assertRaises(BundleRejected):
-            build(self.dex, self.folder / "invalid.zip", version=1, min_core=11,
+            build(self.dex, self.folder / "invalid.zip", version=1, min_core=12,
                   module="system")
 
     def test_signed_resource_paths_are_bounded_before_bundle(self):
         output = self.folder / "resource.zip"
-        build(self.dex, output, version=1, min_core=11, module="notes",
+        build(self.dex, output, version=1, min_core=12, module="notes",
               resources={"assets/icon/logo.webp": b"image"})
         with zipfile.ZipFile(output) as jar:
             self.assertEqual(jar.read("assets/icon/logo.webp"), b"image")
@@ -60,9 +60,9 @@ class UniversalZipBundleTests(unittest.TestCase):
             with self.subTest(name=name):
                 with self.assertRaises(BundleRejected):
                     build(self.dex, self.folder / "bad.zip", version=1,
-                          min_core=11, module="notes", resources={name: b"x"})
+                          min_core=12, module="notes", resources={name: b"x"})
         with self.assertRaises(BundleRejected):
-            build(self.dex, self.folder / "large.zip", version=1, min_core=11,
+            build(self.dex, self.folder / "large.zip", version=1, min_core=12,
                   module="rss", resources={"assets/huge.png": bytes(4 * 1024 * 1024 + 1)})
 
     def test_diagnostic_zip_cannot_embed_assets(self):

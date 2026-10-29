@@ -10,8 +10,10 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.security.MessageDigest
 import java.util.jar.JarFile
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Import a signed ZIP/JAR from SAF, verify every payload entry against the
@@ -29,6 +31,18 @@ object ZipProbeRuntime {
     private const val PREVIOUS = "previous"
     private const val DIRECTORY = "omniflow_zip_probe"
     private val VERSION_FILE = Regex("[1-9][0-9]*-[0-9a-f]{64}\\.jar")
+    private val mutationLocks = ConcurrentHashMap<String, Any>()
+    private val loaderLocks = ConcurrentHashMap<String, Any>()
+    private data class LoaderRecord(val identity: String, val loader: ClassLoader)
+    private val loaders = ConcurrentHashMap<String, LoaderRecord>()
+    data class VerifiedProvider(val registration: String, val entry: ZipModuleProviderEntrypointV1)
+
+    private fun storageIdentity(context: Context, moduleId: String): String =
+        "${context.applicationInfo.uid}:${context.packageName}:${context.noBackupFilesDir.absolutePath}:${checkedId(moduleId)}"
+
+    /** Metadata-only identity used to reject an update between validation and dispatch. */
+    fun registrationIdentity(context: Context, moduleId: String): String? =
+        preferences(context, moduleId).getString(ACTIVE, null)?.takeIf { VERSION_FILE.matches(it) }
 
     /** Metadata only. Never treat a file name as evidence of valid loaded code. */
     fun registeredVersion(context: Context, moduleId: String = "z1_probe"): Long? {
@@ -46,8 +60,12 @@ object ZipProbeRuntime {
         else "尚未安装 $moduleId ZIP"
     }
 
-    @Synchronized
-    fun install(context: Context, source: Uri, moduleId: String = "z1_probe"): Result {
+    fun install(context: Context, source: Uri, moduleId: String = "z1_probe"): Result =
+        synchronized(mutationLocks.getOrPut(storageIdentity(context, moduleId)) { Any() }) {
+            installLocked(context, source, moduleId)
+        }
+
+    private fun installLocked(context: Context, source: Uri, moduleId: String): Result {
         if (source.scheme != "content") return Result("INVALID_SOURCE", "只允许系统文件选择器提供的文件")
         if (ModuleHostContractV1.needsSpecialSystemHost(moduleId) && Build.VERSION.SDK_INT < 28)
             return Result("ANDROID_API_UNSUPPORTED", "此模块需要 Android 9 或更新系统的固定组件宿主")
@@ -75,6 +93,7 @@ object ZipProbeRuntime {
                 input.use { stream ->
                     val buffer = ByteArray(32 * 1024)
                     while (true) {
+                        checkInterrupted()
                         val count = stream.read(buffer)
                         if (count < 0) break
                         if (count == 0) continue
@@ -111,9 +130,9 @@ object ZipProbeRuntime {
             installedFile = target
             // Re-verify and load from the final read-only path, never from
             // external storage or a writable/stale temp file.
-            verifySignedJar(context, target, moduleId)
+            val verifiedManifest = verifySignedJar(context, target, moduleId)
             progress("LOADING_PROBE", "签名校验通过，正在加载 DEX 并运行 $moduleId 自检。")
-            val verifiedEntry = probe(context, target, moduleId)
+            val verifiedEntry = probe(context, target, moduleId, verifiedManifest)
             if (ModuleHostContractV1.needsSpecialSystemHost(moduleId)) {
                 val hosted = verifiedEntry as? ZipSystemHostedModuleEntrypointV1
                     ?: throw Rejected("HOST_NOT_READY")
@@ -122,16 +141,23 @@ object ZipProbeRuntime {
             progress("REGISTERING", "自检通过，正在保存模块登记。")
             val registration = prefs.edit().putString(ACTIVE, filename)
             if (!alreadyRegistered) registration.putString(PREVIOUS, active)
-            if (!registration.commit()) {
+            if (!runCatching { registration.commit() }.getOrDefault(false)) {
                 // commit(false) may already change the in-memory registry. Keep the
                 // verified target: deleting it could leave that registry dangling.
+                notifyRegistration(moduleId)
                 return Result("REGISTRY_WRITE_FAILED", "自检通过，但登记保存结果不确定；已保留验证文件，请重启后验证登记版本。")
             }
+            // Explicit installation work only, never a startup directory scan.
+            pruneCode(directory, setOfNotNull(prefs.getString(ACTIVE, null), prefs.getString(PREVIOUS, null)))
             if (ModuleHostContractV1.needsSpecialSystemHost(moduleId) &&
                 !ModuleSystemComponentSwitch.activateVerified(context, moduleId)) {
+                notifyRegistration(moduleId)
                 return Result("HOST_ACTIVATION_FAILED",
                     "ZIP 已验签并登记，但系统组件尚不可用；请重新验证模块，原业务文件未变更。")
             }
+            notifyRegistration(moduleId)
+            if (moduleId != "z1_probe" && !ModulePreferences.isRequestedEnabled(context, moduleId))
+                return Result("MODULE_REGISTERED_DISABLED", "ZIP 已验签、自检并登记；模块保持停用。")
             return if (alreadyRegistered) Result("ALREADY_INSTALLED", "已登记的同一 ZIP 在最终路径重新验证并自检通过。")
                 else Result(if (moduleId in ModuleHostContractV1.genericIds) "MODULE_READY" else "PROBE_OK",
                     "安装成功：签名、完整性、动态加载和自检通过；模块：$moduleId。")
@@ -177,8 +203,12 @@ object ZipProbeRuntime {
     }
 
     /** Explicit user action only. Failing a check does not execute the file. */
-    @Synchronized
-    fun verifyActive(context: Context, moduleId: String = "z1_probe"): Result {
+    fun verifyActive(context: Context, moduleId: String = "z1_probe"): Result =
+        synchronized(mutationLocks.getOrPut(storageIdentity(context, moduleId)) { Any() }) {
+            verifyActiveLocked(context, moduleId)
+        }
+
+    private fun verifyActiveLocked(context: Context, moduleId: String): Result {
         val prefs = preferences(context, moduleId)
         val active = prefs.getString(ACTIVE, null)
         if (active == null || !VERSION_FILE.matches(active))
@@ -188,6 +218,8 @@ object ZipProbeRuntime {
             if (ModuleHostContractV1.needsSpecialSystemHost(moduleId) &&
                 !ModuleSystemComponentSwitch.activateVerified(context, moduleId))
                 Result("HOST_ACTIVATION_FAILED", "签名有效，但 Android 系统组件未能启用")
+            else if (moduleId != "z1_probe" && !ModulePreferences.isRequestedEnabled(context, moduleId))
+                Result("MODULE_REGISTERED_DISABLED", "已登记 ZIP 验签和自检通过；模块保持停用。")
             else Result("PROBE_OK", "已安装 ZIP 验签并运行自检成功")
         } catch (_: Exception) {
             restorePrevious(context, moduleId)
@@ -200,43 +232,129 @@ object ZipProbeRuntime {
     private fun restorePrevious(context: Context, moduleId: String = "z1_probe"): Result {
         val prefs = preferences(context, moduleId)
         val previous = prefs.getString(PREVIOUS, null)
-        if (previous == null || !VERSION_FILE.matches(previous))
+        if (previous == null || !VERSION_FILE.matches(previous)) {
+            markUnavailable(context, moduleId)
             return Result("PROBE_FAILED", "当前 ZIP 无法加载；没有可用旧版本")
+        }
         return try {
             checkFileAndProbe(context, previous, moduleId)
-            if (!prefs.edit().putString(ACTIVE, previous).remove(PREVIOUS).commit())
+            val saved = runCatching { prefs.edit().putString(ACTIVE, previous).remove(PREVIOUS).commit() }.getOrDefault(false)
+            notifyRegistration(moduleId)
+            if (saved) pruneCode(directory(context, moduleId), setOf(previous))
+            if (!saved)
                 Result("REGISTRY_WRITE_FAILED", "回退记录未持久化，请勿加载模块")
             else if (ModuleHostContractV1.needsSpecialSystemHost(moduleId) &&
                 !ModuleSystemComponentSwitch.activateVerified(context, moduleId))
                 Result("HOST_ACTIVATION_FAILED", "已回退登记，但系统组件未能激活")
-            else Result("ROLLED_BACK", "已恢复上一份通过签名和代码自检的版本")
+            else Result("ROLLED_BACK", "已恢复上一份通过签名和代码自检的版本" + disabledSuffix(context, moduleId))
         } catch (_: Exception) {
+            markUnavailable(context, moduleId)
             Result("PROBE_FAILED", "当前 ZIP 和上一版本均无法通过验证")
         } catch (_: LinkageError) {
+            markUnavailable(context, moduleId)
             Result("PROBE_FAILED", "当前 ZIP 和上一版本的代码均不兼容")
         }
     }
 
     /** User-triggered rollback; signed code is checked before changing state. */
-    @Synchronized
-    fun rollback(context: Context, moduleId: String = "z1_probe"): Result {
+    fun rollback(context: Context, moduleId: String = "z1_probe"): Result =
+        synchronized(mutationLocks.getOrPut(storageIdentity(context, moduleId)) { Any() }) {
+            rollbackLocked(context, moduleId)
+        }
+
+    private fun rollbackLocked(context: Context, moduleId: String): Result {
         val prefs = preferences(context, moduleId)
         val previous = prefs.getString(PREVIOUS, null)
         if (previous == null || !VERSION_FILE.matches(previous))
             return Result("NO_PREVIOUS_VERSION", "没有可回退的旧版本")
         return try {
             checkFileAndProbe(context, previous, moduleId)
-            if (!prefs.edit().putString(ACTIVE, previous).remove(PREVIOUS).commit())
+            val saved = runCatching { prefs.edit().putString(ACTIVE, previous).remove(PREVIOUS).commit() }.getOrDefault(false)
+            notifyRegistration(moduleId)
+            if (saved) pruneCode(directory(context, moduleId), setOf(previous))
+            if (!saved)
                 Result("REGISTRY_WRITE_FAILED", "回退记录保存失败")
             else if (ModuleHostContractV1.needsSpecialSystemHost(moduleId) &&
                 !ModuleSystemComponentSwitch.activateVerified(context, moduleId))
                 Result("HOST_ACTIVATION_FAILED", "已回退登记，但系统组件未能激活")
-            else Result("ROLLED_BACK", "已回退并核验上一份 ZIP")
+            else Result("ROLLED_BACK", "已回退并核验上一份 ZIP" + disabledSuffix(context, moduleId))
         } catch (_: Exception) {
             Result("ROLLBACK_REJECTED", "旧版本不可信或无法加载；当前版本未改变")
         } catch (_: LinkageError) {
             Result("ROLLBACK_REJECTED", "旧版本不兼容；当前版本未改变")
         }
+    }
+
+    private fun disabledSuffix(context: Context, moduleId: String): String =
+        if (moduleId != "z1_probe" && !ModulePreferences.isRequestedEnabled(context, moduleId))
+            "；模块保持停用。" else "。"
+
+    /** Removes executable ZIP state only. The module's business files and user toggle remain. */
+    fun uninstall(context: Context, moduleId: String): Result {
+        if (!ModuleBuildProfile.isCoreOnlyHost(context))
+            return Result("NOT_CORE_ONLY", "内置模块不能通过 ZIP 卸载，请使用 Core 构建。")
+        if (moduleId != "z1_probe" && moduleId !in ModuleHostContractV1.moduleIds)
+            return Result("UNSUPPORTED_MODULE", "未知模块，未删除任何文件。")
+        return synchronized(mutationLocks.getOrPut(storageIdentity(context, moduleId)) { Any() }) {
+            val prefs = preferences(context, moduleId)
+            val directory = File(context.noBackupFilesDir,
+                if (moduleId == "z1_probe") DIRECTORY else "${DIRECTORY}_$moduleId")
+            removeRegisteredCode(directory, {
+                prefs.edit().remove(ACTIVE).remove(PREVIOUS).commit()
+            }) {
+                val storage = storageIdentity(context, moduleId)
+                loaders[moduleId]?.takeIf { it.identity.startsWith("$storage:") }?.let {
+                    loaders.remove(moduleId, it)
+                }
+                val disabled = runCatching {
+                    if (ModuleHostContractV1.needsSpecialSystemHost(moduleId))
+                        ModuleSystemComponentSwitch.deactivate(context, moduleId)
+                }.isSuccess
+                notifyRegistration(moduleId)
+                disabled
+            }
+        }
+    }
+
+    /** Commit ordering is shared by production and filesystem regression tests. */
+    internal fun removeRegisteredCode(
+        directory: File, commitRemoval: () -> Boolean, afterCommit: () -> Boolean = { true }
+    ): Result {
+        if (!runCatching(commitRemoval).getOrDefault(false))
+            return Result("REGISTRY_WRITE_FAILED", "卸载登记保存结果不确定；私有代码已保留，请重启后核对。")
+        val componentsRemoved = runCatching(afterCommit).getOrDefault(false)
+        val leftovers = pruneCode(directory, emptySet())
+        return if (componentsRemoved && leftovers == 0)
+            Result("MODULE_UNINSTALLED", "ZIP 登记和私有代码已移除；用户业务数据保持不变。")
+        else Result("MODULE_UNINSTALLED_CLEANUP_PENDING", "ZIP 登记已移除；部分私有代码或系统入口清理待重试，用户业务数据保持不变。")
+    }
+
+    /** Never recurse or remove unknown/user data; only this installer's owned file names. */
+    internal fun pruneCode(directory: File, keep: Set<String>): Int {
+        if (!directory.exists()) return 0
+        return try {
+            val root = directory.canonicalFile
+            var failed = 0
+            val files = directory.listFiles() ?: return 1
+            for (file in files) {
+                if (file.name in keep || !(VERSION_FILE.matches(file.name) ||
+                        Regex("\\.incoming-[-0-9]+\\.jar").matches(file.name))) continue
+                if (!file.isFile || file.canonicalFile.parentFile != root ||
+                    file.canonicalFile.name != file.name) { failed++; continue }
+                if (!file.delete()) failed++
+            }
+            failed
+        } catch (_: Exception) { 1 }
+    }
+
+    private fun notifyRegistration(moduleId: String) {
+        if (moduleId != "z1_probe") ModulePreferences.notifyAvailabilityChanged(moduleId)
+    }
+
+    private fun markUnavailable(context: Context, moduleId: String) {
+        if (ModuleHostContractV1.needsSpecialSystemHost(moduleId))
+            runCatching { ModuleSystemComponentSwitch.deactivate(context, moduleId) }
+        notifyRegistration(moduleId)
     }
 
     private fun checkFileAndProbe(context: Context, name: String, moduleId: String): ZipProbeEntrypoint {
@@ -246,16 +364,60 @@ object ZipProbeRuntime {
             throw Rejected("INVALID_CODE_FILE")
         val expected = name.substringAfter('-').removeSuffix(".jar")
         if (sha256(target) != expected) throw Rejected("CODE_TAMPERED")
-        verifySignedJar(context, target, moduleId)
-        return probe(context, target, moduleId)
+        val manifest = verifySignedJar(context, target, moduleId)
+        return probe(context, target, moduleId, manifest)
     }
 
-    private fun probe(context: Context, signedJar: File, moduleId: String): ZipProbeEntrypoint {
+    private fun probe(context: Context, signedJar: File, moduleId: String, manifest: ZipProbeManifest): ZipProbeEntrypoint {
+        val loader = loaderForVerifiedArchive(context, signedJar, moduleId)
+        val entry = instantiateCheckedEntry(loader.loadClass(ZipProbePolicy.entryClass(moduleId)), manifest)
+        if (moduleId == "browser" && entry !is ZipBrowserEntrypoint)
+            throw Rejected("BAD_BROWSER_INTERFACE")
+        if (moduleId in ModuleHostContractV1.moduleIds - "browser") {
+            val signed = entry as? ZipSignedModuleEntrypointV1
+                ?: throw Rejected("BAD_HOST_INTERFACE")
+            if (signed.moduleId != moduleId) throw Rejected("WRONG_MODULE")
+            if (moduleId in ModuleHostContractV1.genericIds &&
+                entry !is ZipHostedModuleEntrypointV1) throw Rejected("BAD_HOST_INTERFACE")
+            if (moduleId == "media" && entry !is ZipMediaEntrypoint)
+                throw Rejected("BAD_MEDIA_INTERFACE")
+        }
+        val selfTest = try { entry.selfTest() } catch (_: AssertionError) { throw Rejected("PROBE_SELF_TEST_FAILED") }
+        if (selfTest != ZipProbePolicy.expectedReply(moduleId))
+            throw Rejected("PROBE_SELF_TEST_FAILED")
+        return entry
+    }
+
+    /** The caller has verified the archive; type/version checks still precede all constructor code. */
+    internal fun instantiateCheckedEntry(type: Class<*>, manifest: ZipProbeManifest): ZipProbeEntrypoint {
+        if (!ZipProbeEntrypoint::class.java.isAssignableFrom(type)) throw Rejected("BAD_PROBE_INTERFACE")
+        if (ZipModuleProviderEntrypointV1::class.java.isAssignableFrom(type))
+            ZipProbePolicy.validateProviderMinimum(manifest)?.let { throw Rejected(it,
+                "typed provider 模块必须声明最低 Core versionCode=${ModuleHostContractV1.MIN_CORE_VERSION_CODE}") }
+        return type.getDeclaredConstructor().newInstance() as ZipProbeEntrypoint
+    }
+
+    /** Reuse classes/static module state, never a signature-validation result. */
+    private fun loaderForVerifiedArchive(context: Context, signedJar: File, moduleId: String): ClassLoader {
+        val storage = storageIdentity(context, moduleId)
+        val identity = "$storage:${context.applicationInfo.sourceDir}:${signedJar.canonicalPath}"
+        loaders[moduleId]?.takeIf { it.identity == identity }?.let { return it.loader }
+        return synchronized(loaderLocks.getOrPut(storage) { Any() }) {
+            loaders[moduleId]?.takeIf { it.identity == identity }?.loader
+                ?: createLoader(context, signedJar, moduleId).also {
+                    // At most one current loader per known module is retained here.
+                    // Old Activities retain their own loader until their lifecycle ends.
+                    loaders[moduleId] = LoaderRecord(identity, it)
+                }
+        }
+    }
+
+    private fun createLoader(context: Context, signedJar: File, moduleId: String): ClassLoader {
         val optimized = File(context.codeCacheDir, "omniflow_zip_dex")
         if (!optimized.isDirectory && !optimized.mkdirs()) throw Rejected("NO_CODE_CACHE")
         // Core ABI stays parent-first. Browser's HTTP libraries are private:
         // Flutter may include a different Okio version in the base APK.
-        val loader = object : DexClassLoader(signedJar.absolutePath, optimized.absolutePath,
+        return object : DexClassLoader(signedJar.absolutePath, optimized.absolutePath,
             null, ZipProbeEntrypoint::class.java.classLoader) {
             @Synchronized
             override fun loadClass(name: String, resolve: Boolean): Class<*> {
@@ -269,23 +431,6 @@ object ZipProbeRuntime {
                     name == "okhttp3/internal/publicsuffix/publicsuffixes.gz")
                     findResource(name) else super.getResource(name)
         }
-        val implementation = loader.loadClass(ZipProbePolicy.entryClass(moduleId))
-            .getDeclaredConstructor().newInstance()
-        val entry = implementation as? ZipProbeEntrypoint ?: throw Rejected("BAD_PROBE_INTERFACE")
-        if (moduleId == "browser" && entry !is ZipBrowserEntrypoint)
-            throw Rejected("BAD_BROWSER_INTERFACE")
-        if (moduleId in ModuleHostContractV1.moduleIds - "browser") {
-            val signed = entry as? ZipSignedModuleEntrypointV1
-                ?: throw Rejected("BAD_HOST_INTERFACE")
-            if (signed.moduleId != moduleId) throw Rejected("WRONG_MODULE")
-            if (moduleId in ModuleHostContractV1.genericIds &&
-                entry !is ZipHostedModuleEntrypointV1) throw Rejected("BAD_HOST_INTERFACE")
-            if (moduleId == "media" && entry !is ZipMediaEntrypoint)
-                throw Rejected("BAD_MEDIA_INTERFACE")
-        }
-        if (entry.selfTest() != ZipProbePolicy.expectedReply(moduleId))
-            throw Rejected("PROBE_SELF_TEST_FAILED")
-        return entry
     }
 
     private fun verifySignedJar(context: Context, signedJar: File, moduleId: String): ZipProbeManifest {
@@ -317,6 +462,7 @@ object ZipProbeRuntime {
                 jar.getInputStream(entry).use { input ->
                     val buffer = ByteArray(8192)
                     while (true) {
+                        checkInterrupted()
                         val got = input.read(buffer)
                         if (got < 0) break
                         count += got
@@ -405,12 +551,54 @@ object ZipProbeRuntime {
     private fun preferences(context: Context, id: String) = context.getSharedPreferences(
         if (checkedId(id) == "z1_probe") PREFS else "${PREFS}_$id", Context.MODE_PRIVATE)
 
-    @Synchronized
     fun loadBrowser(context: Context): ZipBrowserEntrypoint {
-        val name = preferences(context, "browser").getString(ACTIVE, null)
-            ?: throw Rejected("NOT_INSTALLED")
-        return checkFileAndProbe(context, name, "browser") as? ZipBrowserEntrypoint
+        return registeredEntry(context, "browser").second as? ZipBrowserEntrypoint
             ?: throw Rejected("BAD_BROWSER_INTERFACE")
+    }
+
+    /** Blocking full verification. Call from an explicit-action worker, never startup. */
+    fun loadProvider(context: Context, moduleId: String): VerifiedProvider {
+        ensureAvailable(context, moduleId)
+        return try {
+            val (registration, entry) = registeredEntry(context, moduleId)
+            VerifiedProvider(registration, providerFromVerifiedEntry(moduleId, entry))
+        } catch (failure: ModulePortFailure) { throw failure }
+        catch (_: Exception) { throw ModulePortFailure("MODULE_VERIFICATION_FAILED") }
+        catch (_: LinkageError) { throw ModulePortFailure("MODULE_INCOMPATIBLE") }
+    }
+
+    internal fun providerFromVerifiedEntry(moduleId: String, entry: ZipProbeEntrypoint): ZipModuleProviderEntrypointV1 {
+        val provider = entry as? ZipModuleProviderEntrypointV1
+            ?: throw ModulePortFailure("MODULE_CAPABILITY_UNAVAILABLE")
+        if (provider.moduleId != moduleId) throw ModulePortFailure("MODULE_INCOMPATIBLE")
+        return provider
+    }
+
+    private fun ensureAvailable(context: Context, moduleId: String) {
+        if (moduleId !in ModuleHostContractV1.moduleIds) throw ModulePortFailure("UNKNOWN_MODULE")
+        if (!ModuleBuildProfile.isCoreOnlyHost(context) || registrationIdentity(context, moduleId) == null)
+            throw ModulePortFailure("MODULE_NOT_INSTALLED")
+        if (!ModulePreferences.isRequestedEnabled(context, moduleId)) throw ModulePortFailure("MODULE_DISABLED")
+        if (!ModulePreferences.isEnabled(context, moduleId)) throw ModulePortFailure("MODULE_INCOMPATIBLE")
+    }
+
+    private fun registeredEntry(
+        context: Context, moduleId: String, forActivation: Boolean = false
+    ): Pair<String, ZipProbeEntrypoint> {
+        if (!forActivation) ensureAvailable(context, moduleId)
+        if (!ModuleBuildProfile.isCoreOnlyHost(context)) throw Rejected("NOT_CORE_ONLY")
+        val name = registrationIdentity(context, moduleId) ?: throw Rejected("NOT_INSTALLED")
+        val entry = checkFileAndProbe(context, name, moduleId)
+        if (registrationIdentity(context, moduleId) != name) {
+            // An uninstall/update can finish while validation is reading the old
+            // file. Do not retain a loader created after that invalidation event.
+            val storage = storageIdentity(context, moduleId)
+            loaders[moduleId]?.takeIf { it.identity.startsWith("$storage:") &&
+                it.identity.endsWith("${File.separator}$name") }?.let { loaders.remove(moduleId, it) }
+            throw ModulePortFailure("MODULE_CHANGED")
+        }
+        if (!forActivation) ensureAvailable(context, moduleId)
+        return name to entry
     }
 
     /**
@@ -420,12 +608,9 @@ object ZipProbeRuntime {
      * self-test before returning an entry. No dynamic class name is accepted
      * from an Intent or catalog.
      */
-    @Synchronized
     fun loadHostedModule(context: Context, moduleId: String): ZipHostedModuleEntrypointV1 {
         require(moduleId in ModuleHostContractV1.genericIds) { "UNSUPPORTED_MODULE" }
-        val name = preferences(context, moduleId).getString(ACTIVE, null)
-            ?: throw Rejected("NOT_INSTALLED")
-        return checkFileAndProbe(context, name, moduleId) as? ZipHostedModuleEntrypointV1
+        return registeredEntry(context, moduleId).second as? ZipHostedModuleEntrypointV1
             ?: throw Rejected("BAD_HOST_INTERFACE")
     }
 
@@ -434,14 +619,25 @@ object ZipProbeRuntime {
      * before the predeclared system components are ever enabled. Verification
      * still runs again for every component instantiation.
      */
-    @Synchronized
     fun verifiedSystemHostReady(context: Context, moduleId: String): Boolean {
         if (Build.VERSION.SDK_INT < 28 ||
             !ModuleHostContractV1.needsSpecialSystemHost(moduleId)) return false
-        val name = preferences(context, moduleId).getString(ACTIVE, null)
-            ?: return false
-        val entry = checkFileAndProbe(context, name, moduleId)
+        if (registrationIdentity(context, moduleId) == null) return false
+        val entry = registeredEntry(context, moduleId, forActivation = true).second
         return (entry as? ZipSystemHostedModuleEntrypointV1)?.hostReady(context) == true
+    }
+
+    /** One complete validation for an explicit activation of the fixed component set. */
+    fun loadSystemComponents(context: Context, moduleId: String): Map<String, Class<*>> {
+        if (Build.VERSION.SDK_INT < 28 || !ModuleHostContractV1.needsSpecialSystemHost(moduleId))
+            throw Rejected("ANDROID_API_UNSUPPORTED")
+        val (registration, entry) = registeredEntry(context, moduleId, forActivation = true)
+        if ((entry as? ZipSystemHostedModuleEntrypointV1)?.hostReady(context) != true)
+            throw Rejected("HOST_NOT_READY")
+        val loader = entry.javaClass.classLoader ?: throw Rejected("BAD_COMPONENT_CLASSLOADER")
+        val result = ModuleHostContractV1.systemComponentNames(moduleId).associateWith { loader.loadClass(it) }
+        if (registrationIdentity(context, moduleId) != registration) throw ModulePortFailure("MODULE_CHANGED")
+        return result
     }
 
     /**
@@ -449,17 +645,11 @@ object ZipProbeRuntime {
      * No Activity, Service or Receiver class name comes from a downloaded ZIP
      * or an incoming Intent. The module archive is verified on each creation.
      */
-    @Synchronized
     fun loadSystemComponent(context: Context, className: String): Class<*> {
         if (Build.VERSION.SDK_INT < 28) throw Rejected("ANDROID_API_UNSUPPORTED")
         val owner = ModuleHostContractV1.systemOwner(className)
             ?: throw Rejected("UNSUPPORTED_SYSTEM_COMPONENT")
-        if (!ModuleBuildProfile.isCoreOnlyHost(context) ||
-            ZipProbeRuntime.registeredVersion(context, owner) == null)
-            throw Rejected("MODULE_NOT_INSTALLED")
-        val name = preferences(context, owner).getString(ACTIVE, null)
-            ?: throw Rejected("NOT_INSTALLED")
-        val entry = checkFileAndProbe(context, name, owner)
+        val entry = registeredEntry(context, owner).second
         return entry.javaClass.classLoader?.loadClass(className)
             ?: throw Rejected("BAD_COMPONENT_CLASSLOADER")
     }
@@ -469,11 +659,16 @@ object ZipProbeRuntime {
         file.inputStream().use { stream ->
             val buffer = ByteArray(32 * 1024)
             while (true) {
+                checkInterrupted()
                 val n = stream.read(buffer)
                 if (n < 0) break
                 sha.update(buffer, 0, n)
             }
         }
         return sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+
+    private fun checkInterrupted() {
+        if (Thread.currentThread().isInterrupted) throw InterruptedIOException("MODULE_OPERATION_CANCELLED")
     }
 }

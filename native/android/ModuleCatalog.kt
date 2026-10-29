@@ -16,7 +16,8 @@ data class ModuleDefinition(
     val canDisable: Boolean = false
 ) {
     fun toWire(enabled: Boolean, installed: Boolean = true,
-               delivery: String = if (installed) "built_in" else "not_installed"): Map<String, Any> = mapOf(
+               delivery: String = if (installed) "built_in" else "not_installed",
+               switchable: Boolean = canDisable): Map<String, Any> = mapOf(
         "id" to id,
         "title" to title,
         "summary" to summary,
@@ -24,7 +25,7 @@ data class ModuleDefinition(
         "capabilityApiVersion" to ModuleCapabilityProtocolV1.VERSION,
         "installed" to installed,
         "delivery" to delivery,
-        "canDisable" to canDisable,
+        "canDisable" to switchable,
         "enabled" to enabled
     )
 }
@@ -49,15 +50,16 @@ object ModuleCatalog {
             setOf("actions.review"))
     )
     private val byId = modules.associateBy { it.id }
+    val builtInSwitchableIds: Set<String> = modules.filter { it.canDisable }.mapTo(linkedSetOf()) { it.id }
 
     fun find(id: String?): ModuleDefinition? = byId[id]
 
-    fun sanitizedDisabled(disabled: Set<String>): Set<String> =
-        disabled.filterTo(mutableSetOf()) { byId[it]?.canDisable == true }
+    fun sanitizedDisabled(disabled: Set<String>, switchableIds: Set<String> = builtInSwitchableIds): Set<String> =
+        disabled.filterTo(mutableSetOf()) { it in byId && it in switchableIds }
 
-    fun isEnabled(id: String, disabled: Set<String>): Boolean {
-        val definition = byId[id] ?: return false
-        return !definition.canDisable || id !in disabled
+    fun isEnabled(id: String, disabled: Set<String>, switchableIds: Set<String> = builtInSwitchableIds): Boolean {
+        if (id !in byId) return false
+        return id !in switchableIds || id !in disabled
     }
 
     fun hasCapability(capability: String, disabled: Set<String>): Boolean =
@@ -67,11 +69,12 @@ object ModuleCatalog {
      * Only fully wired modules can be disabled. No implicit installation,
      * data deletion, fallback to another module or legacy migration.
      */
-    fun change(disabled: Set<String>, id: String?, enabled: Boolean?): Set<String> {
+    fun change(disabled: Set<String>, id: String?, enabled: Boolean?,
+               switchableIds: Set<String> = builtInSwitchableIds): Set<String> {
         val definition = find(id) ?: throw IllegalArgumentException("UNKNOWN_MODULE")
-        require(definition.canDisable) { "MODULE_NOT_SWITCHABLE" }
+        require(definition.id in switchableIds) { "MODULE_NOT_SWITCHABLE" }
         require(enabled != null) { "INVALID_MODULE_STATE" }
-        val next = sanitizedDisabled(disabled).toMutableSet()
+        val next = sanitizedDisabled(disabled, switchableIds).toMutableSet()
         if (enabled) next.remove(definition.id) else next.add(definition.id)
         return next
     }

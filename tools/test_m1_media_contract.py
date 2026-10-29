@@ -60,7 +60,7 @@ class MediaCapabilityContractM1Test(unittest.TestCase):
         self.assertIn("postDelayed(timeout, 30_000L)", router)
         self.assertIn("MediaCapabilityProtocolV1.validReceiptData", router)
         self.assertIn("MediaCapabilityProtocolV1.validateRequest", router)
-        self.assertIn("OptionalFeaturePorts.media(context)", router)
+        self.assertIn("OptionalFeaturePorts.media(app)", router)
         self.assertIn("Outcome.UNKNOWN", router)
         self.assertNotIn("MediaOfflineDownloads", router)
         self.assertNotIn("MediaPlayerActivity", router)

@@ -11,21 +11,35 @@ import java.util.concurrent.Executors
 open class BrowserHostActivity : Activity() {
     private var screen: HostedBrowserScreen? = null
     private var resumed = false
-    private val worker = Executors.newSingleThreadExecutor()
+    private var loadedRegistration: String? = null
+    private val worker = Executors.newSingleThreadExecutor { job ->
+        Thread(job, "omniflow-browser-host").apply { isDaemon = true }
+    }
+    private val preferenceObserver: (String) -> Unit = { changed ->
+        if (changed == "browser") runOnUiThread {
+            if (!ModulePreferences.isEnabled(this, "browser") ||
+                ZipProbeRuntime.registrationIdentity(this, "browser") != loadedRegistration) finish()
+        }
+    }
     protected open fun builtInScreen(): HostedBrowserScreen? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ModulePreferences.observe(preferenceObserver)
         if (!ModulePreferences.isEnabled(this, "browser")) { fail("浏览器未安装或已停用"); return }
         builtInScreen()?.let { attach(it, savedInstanceState); return }
         setContentView(TextView(this).apply { text = "正在验证浏览器 ZIP…"; setPadding(24, 48, 24, 24) })
         val app = applicationContext
+        loadedRegistration = ZipProbeRuntime.registrationIdentity(app, "browser")
         worker.execute {
             val result = runCatching { ZipProbeRuntime.loadBrowser(app) }
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
                 result.fold({ entry ->
-                    if (!ModulePreferences.isEnabled(this, "browser")) { fail("浏览器已停用"); return@fold }
+                    if (!ModulePreferences.isEnabled(this, "browser") ||
+                        loadedRegistration != ZipProbeRuntime.registrationIdentity(this, "browser")) {
+                        fail("浏览器已停用或更新，请重新打开"); return@fold
+                    }
                     try { attach(entry.create(this), savedInstanceState) }
                     catch (_: Exception) { fail("浏览器界面无法启动，请回到模块中心重新验证或回退 ZIP") }
                     catch (_: LinkageError) { fail("浏览器接口不兼容，请更新 Core 或回退 ZIP") }
@@ -53,7 +67,15 @@ open class BrowserHostActivity : Activity() {
         screen?.onResume()
     }
     override fun onPause() { resumed = false; screen?.onPause(); super.onPause() }
-    override fun onDestroy() { screen?.onDestroy(); screen = null; worker.shutdown(); super.onDestroy() }
+    override fun onDestroy() {
+        ModulePreferences.removeObserver(preferenceObserver)
+        try { screen?.onDestroy() }
+        finally {
+            screen = null
+            worker.shutdownNow()
+            super.onDestroy()
+        }
+    }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); screen?.onNewIntent(intent) }
     override fun onSaveInstanceState(outState: Bundle) { screen?.onSaveInstanceState(outState); super.onSaveInstanceState(outState) }
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

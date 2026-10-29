@@ -7,8 +7,6 @@ import android.view.accessibility.AccessibilityManager
 import android.provider.Settings
 import android.content.pm.PackageManager.NameNotFoundException
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import io.flutter.embedding.android.FlutterActivityLaunchConfigs
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -18,6 +16,10 @@ import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.RejectedExecutionException
 
 class MainActivity : FlutterActivity() {
     companion object {
@@ -51,10 +53,7 @@ class MainActivity : FlutterActivity() {
         captureWorkspaceLaunch(newIntent)
         // A single wake notification; the bounded mailbox is authoritative.
         // No route names or user text are sent in the callback.
-        flutterEngine?.let { engine ->
-            MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
-                .invokeMethod("workspaceLaunchUpdated", null)
-        }
+        wakeWorkspace()
     }
 
     // A Flutter engine may detach and reattach in the same Activity. Do not
@@ -88,20 +87,71 @@ class MainActivity : FlutterActivity() {
         if (workspaceDestinationFor(source) == WorkspaceDestination.AI_HANDOFF.wireValue)
             source?.getStringExtra(EXTRA_AI_INPUT) else null
 
+    private var workspaceGeneration = 0
+    private var ioWorker: ThreadPoolExecutor? = null
+
+    /** Created only for explicit I/O; one bounded queue, no idle thread at launch. */
+    private fun <T> background(work: () -> T, complete: (Result<T>) -> Unit) {
+        val worker = ioWorker ?: ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
+            ArrayBlockingQueue<Runnable>(16), { task ->
+                Thread(task, "omniflow-core-io").apply { isDaemon = true }
+            }).apply { allowCoreThreadTimeOut(true) }.also { ioWorker = it }
+        try {
+            worker.execute {
+                val outcome = try { Result.success(work()) }
+                    catch (error: Exception) { Result.failure(error) }
+                    catch (error: LinkageError) { Result.failure(error) }
+                runOnUiThread { if (!isDestroyed && !isFinishing) complete(outcome) }
+            }
+        } catch (error: RejectedExecutionException) { complete(Result.failure(error)) }
+    }
+
+    /** Home is an optional mirror. Validation/persistence never block Flutter's UI. */
+    private fun updateHome(result: MethodChannel.Result,
+        invalidCode: String = "INVALID_HOME_SNAPSHOT", work: (HomeProjectionPort, Context) -> Unit) {
+        val app = applicationContext
+        background({ OptionalFeaturePorts.homeOrNull(app)?.let { work(it, app) }; Unit }) { outcome ->
+            outcome.fold({ result.success(null) }, { error ->
+                val code = when (error) {
+                    is ModulePortFailure -> error.code
+                    is IllegalArgumentException -> invalidCode
+                    else -> "HOME_UPDATE_FAILED"
+                }
+                result.error(code, "Home 摘要未更新；原业务数据不受影响", null)
+            })
+        }
+    }
+
+    private fun wakeWorkspace() {
+        flutterEngine?.let { engine ->
+            MethodChannel(engine.dartExecutor.binaryMessenger, channelName)
+                .invokeMethod("workspaceLaunchUpdated", null)
+        }
+    }
+
     private fun captureWorkspaceLaunch(source: Intent?) {
+        val generation = ++workspaceGeneration
         val destination = workspaceDestinationFor(source)
         val input = aiInputFor(source)
+        val todoItemId = todoItemIdFor(source)
         val requestId = if (destination == "ai_handoff")
             source?.getStringExtra(EXTRA_AI_REQUEST_ID) else null
-        // An Intent cannot confer send permission. Only the process-local,
-        // single-use permit created by the Router tap can do that.
-        val fresh = requestId != null && runCatching {
-            OptionalFeaturePorts.ai(applicationContext)
-                .consumeFreshPermit(applicationContext, requestId, input)
-        }.getOrDefault(false)
-        workspaceLaunches.offer(destination, aiInput = input,
-            todoItemId = todoItemIdFor(source), aiRequestId = requestId,
-            aiAutoSendAllowed = fresh)
+        if (requestId == null) {
+            workspaceLaunches.offer(destination, aiInput = input, todoItemId = todoItemId)
+            return
+        }
+        // ZIP verification is disk I/O. Ordinary settings and the first frame
+        // never wait for optional code or a restored AI send permit.
+        // The previous request is already superseded, even while this permit
+        // check is waiting in the worker queue.
+        workspaceLaunches.clearPending()
+        val app = applicationContext
+        background({ OptionalFeaturePorts.ai(app).consumeFreshPermit(app, requestId, input) }) { result ->
+            if (generation != workspaceGeneration) return@background
+            workspaceLaunches.offer(destination, aiInput = input, todoItemId = todoItemId,
+                aiRequestId = requestId, aiAutoSendAllowed = result.getOrDefault(false))
+            wakeWorkspace()
+        }
     }
 
     private fun todoItemIdFor(source: Intent?): String? =
@@ -135,7 +185,7 @@ class MainActivity : FlutterActivity() {
         featureHost = WorkspaceFeatureHost(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
-                if (localSearch().handle(call, result)) return@setMethodCallHandler
+                if (SystemSearchBridge.supports(call.method) && localSearch().handle(call, result)) return@setMethodCallHandler
                 when (call.method) {
                     "getWorkspaceLaunch" -> result.success(workspaceLaunches.peek()?.toWire())
                     "ackWorkspaceLaunch" -> {
@@ -147,40 +197,19 @@ class MainActivity : FlutterActivity() {
                             result.success(acknowledged)
                         }
                     }
-                    "updateHomeRss" -> try {
-                        // Home is an optional display-only mirror; RSS owns its
-                        // source state even if Home is not installed.
-                        OptionalFeaturePorts.homeOrNull(this)?.updateRss(this,
-                            call.argument<List<String>>("titles") ?: emptyList(),
+                    "updateHomeRss" -> updateHome(result) { port, app ->
+                        port.updateRss(app, call.argument<List<String>>("titles") ?: emptyList(),
                             call.argument<Long>("updated") ?: 0L)
-                        result.success(null)
-                    } catch (error: ModulePortFailure) {
-                        result.error(error.code, "Home 模块无法接收 RSS 摘要", null)
                     }
-                    "updateHomeInfoCards" -> try {
-                        val raw = call.argument<List<Any?>>("cards") ?: emptyList()
-                        val cards = raw.map { item ->
-                            item as? Map<*, *> ?: throw IllegalArgumentException(
-                                "Home info card must be a map")
+                    "updateHomeInfoCards" -> updateHome(result) { port, app ->
+                        val cards = (call.argument<List<Any?>>("cards") ?: emptyList()).map {
+                            it as? Map<*, *> ?: throw IllegalArgumentException("Invalid Home card")
                         }
-                        OptionalFeaturePorts.homeOrNull(this)?.updateInfoCards(this, cards)
-                        result.success(null)
-                    } catch (error: ModulePortFailure) {
-                        result.error(error.code, "Home 模块不可用；原有信息源不受影响", null)
-                    } catch (_: IllegalArgumentException) {
-                        result.error("INVALID_HOME_SNAPSHOT",
-                            "Home 信息卡片快照格式无效", null)
+                        port.updateInfoCards(app, cards)
                     }
-                    "updateHomeFocusCards" -> try {
-                        val raw = call.arguments as? Map<*, *>
-                            ?: throw IllegalArgumentException("missing focus data")
-                        OptionalFeaturePorts.homeOrNull(this)?.updateFocusCards(this, raw)
-                        result.success(null)
-                    } catch (error: ModulePortFailure) {
-                        result.error(error.code, "Home 模块不可用；原有待办不受影响", null)
-                    } catch (_: IllegalArgumentException) {
-                        result.error("INVALID_HOME_FOCUS",
-                            "待办、提醒和备忘快照格式无效；旧快照未被清除", null)
+                    "updateHomeFocusCards" -> updateHome(result, "INVALID_HOME_FOCUS") { port, app ->
+                        port.updateFocusCards(app, call.arguments as? Map<*, *>
+                            ?: throw IllegalArgumentException("Missing Home focus data"))
                     }
                     "getSearchUiPreferences", "setSearchUiPreferences" -> {
                         val write = call.method == "setSearchUiPreferences"
@@ -192,24 +221,20 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                         val context = applicationContext
-                        Thread({
-                            val outcome = runCatching {
-                                if (requested != null) {
-                                    // Do not persist an invalid default target.
-                                    val rules = NativeRouteStore.loadCached(context)
-                                    val previous = OmniUiPreferences.read(context)
-                                    require(requested.defaultRuleId == previous.defaultRuleId ||
-                                        requested.defaultRuleId == null || rules.any { it.id == requested.defaultRuleId })
-                                    OmniUiPreferences.write(context, requested)
-                                }
-                                OmniUiPreferences.read(context).toWire()
+                        background({
+                            if (requested != null) {
+                                val rules = NativeRouteStore.loadCached(context)
+                                val previous = OmniUiPreferences.read(context)
+                                require(requested.defaultRuleId == previous.defaultRuleId ||
+                                    requested.defaultRuleId == null || rules.any { it.id == requested.defaultRuleId })
+                                OmniUiPreferences.write(context, requested)
                             }
-                            Handler(Looper.getMainLooper()).post {
-                                outcome.onSuccess { result.success(it) }.onFailure {
-                                    result.error("PREFERENCES_FAILED", "读取或保存配置失败；未重置原配置", null)
-                                }
+                            OmniUiPreferences.read(context).toWire()
+                        }) { outcome ->
+                            outcome.onSuccess { result.success(it) }.onFailure {
+                                result.error("PREFERENCES_FAILED", "读取或保存配置失败；未重置原配置", null)
                             }
-                        }, "omniflow-search-preferences").start()
+                        }
                     }
                     "invokeMediaCapability" -> {
                         MediaCapabilityRouter.invoke(applicationContext, call.arguments) { receipt ->
@@ -248,6 +273,40 @@ class MainActivity : FlutterActivity() {
                         val id = args?.get("moduleId") as? String
                         val route = args?.get("route") as? String
                         when {
+                            args?.containsKey("workspaceRequestId") == true -> {
+                                val requestId = args["workspaceRequestId"] as? String
+                                if (requestId == null || requestId.length !in 1..96) {
+                                    result.error("INVALID_ARGUMENTS", "工作区请求编号无效", null)
+                                } else try {
+                                    val forwarded = workspaceLaunches.forwardHostedModule(
+                                        requestId, id, route,
+                                        available = { moduleId ->
+                                            ModuleBuildProfile.isCoreOnlyHost(this) &&
+                                                ModulePreferences.isEnabled(this, moduleId)
+                                        },
+                                        start = { launch ->
+                                            val target = launch.hostedRoute()!!
+                                            startActivity(ModuleHostActivity.intentFor(this,
+                                                target.moduleId, target.route).putExtra(
+                                                ModuleHostActivity.EXTRA_WORKSPACE_LAUNCH,
+                                                org.json.JSONObject(launch.toWire()).toString()))
+                                        })
+                                    when (forwarded) {
+                                        WorkspaceForwardResult.STARTED,
+                                        WorkspaceForwardResult.ALREADY_FORWARDED -> result.success(null)
+                                        WorkspaceForwardResult.STALE_REQUEST -> result.error(
+                                            "WORKSPACE_REQUEST_STALE", "工作区请求已被替换，请重新读取", null)
+                                        WorkspaceForwardResult.ROUTE_MISMATCH -> result.error(
+                                            "WORKSPACE_ROUTE_MISMATCH", "模块页面与原生工作区请求不匹配", null)
+                                        WorkspaceForwardResult.UNAVAILABLE -> result.error(
+                                            "MODULE_NOT_INSTALLED", "模块未安装、已停用或宿主未就绪", null)
+                                    }
+                                } catch (_: SecurityException) {
+                                    result.error("HOST_DENIED", "系统拒绝打开模块宿主", null)
+                                } catch (_: Exception) {
+                                    result.error("HOST_UNAVAILABLE", "模块宿主暂不可用", null)
+                                }
+                            }
                             !ModuleHostContractV1.acceptsScreen(id, route) ->
                                 result.error("INVALID_ARGUMENTS", "模块页面不在固定宿主许可范围", null)
                             !ModuleBuildProfile.isCoreOnlyHost(this) ->
@@ -299,14 +358,18 @@ class MainActivity : FlutterActivity() {
                             result.error("MODULE_STATE_UNAVAILABLE", "能力状态无法确认", null)
                         }
                     }
-                    "setModuleEnabled" -> try {
-                        val id = call.argument<String>("id")
-                        val enabled = call.argument<Boolean>("enabled")
-                        result.success(ModulePreferences.setEnabled(this, id, enabled))
-                    } catch (error: IllegalArgumentException) {
-                        result.error("INVALID_MODULE", error.message ?: "模块状态无效", null)
-                    } catch (_: Exception) {
-                        result.error("MODULE_STATE_UNCERTAIN", "模块设置未确认保存，请重新读取状态", null)
+                    "setModuleEnabled" -> {
+                        val args = call.arguments as? Map<*, *>
+                        val id = args?.get("id") as? String
+                        val enabled = args?.get("enabled") as? Boolean
+                        val app = applicationContext
+                        background({ ModulePreferences.setEnabled(app, id, enabled) }) { outcome ->
+                            outcome.fold({ result.success(it) }, { error ->
+                                if (error is IllegalArgumentException)
+                                    result.error("INVALID_MODULE", error.message ?: "模块状态无效", null)
+                                else result.error("MODULE_STATE_UNCERTAIN", "模块设置未确认保存，请重新读取状态", null)
+                            })
+                        }
                     }
                     "getRouterAutoKeyboard" -> result.success(
                         getSharedPreferences("omniflow_router_ui", MODE_PRIVATE)
@@ -400,10 +463,10 @@ class MainActivity : FlutterActivity() {
                         result.error("SETTINGS_FAILED",
                             e.message ?: "无法打开无障碍设置", null)
                     }
-                    "getLaunchableApps" -> try {
-                        result.success(listLaunchableApps())
-                    } catch (e: Exception) {
-                        result.error("APP_LIST_FAILED", e.message ?: "无法读取应用列表", null)
+                    "getLaunchableApps" -> background({ listLaunchableApps() }) { outcome ->
+                        outcome.onSuccess { result.success(it) }.onFailure {
+                            result.error("APP_LIST_FAILED", "无法读取应用列表", null)
+                        }
                     }
                     "openUrl", "openActivity" -> {
                         val targetPackage = call.argument<String>("packageName")
@@ -453,6 +516,13 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+
+    override fun onDestroy() {
+        workspaceGeneration++
+        ioWorker?.shutdownNow()
+        ioWorker = null
+        super.onDestroy()
+    }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         localSearchBridge?.close()

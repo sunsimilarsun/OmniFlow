@@ -48,11 +48,11 @@ class R5OptionalPortWiringTest(unittest.TestCase):
             self.assertNotIn(type_name, search, type_name)
         self.assertIn("OptionalFeaturePorts.notes(applicationContext).saveUserConfirmed(", router)
         self.assertIn("OptionalFeaturePorts.ai(app).createApprovedDraft(app, original)", router)
-        self.assertIn("OptionalFeaturePorts.ai(applicationContext)", main)
-        self.assertIn("consumeFreshPermit(applicationContext, requestId, input)", main)
-        self.assertIn("OptionalFeaturePorts.homeOrNull(this)?.updateRss", main)
-        self.assertIn("OptionalFeaturePorts.homeOrNull(this)?.updateInfoCards", main)
-        self.assertIn("OptionalFeaturePorts.homeOrNull(this)?.updateFocusCards", main)
+        self.assertIn("OptionalFeaturePorts.ai(app)", main)
+        self.assertIn("consumeFreshPermit(app, requestId, input)", main)
+        self.assertIn("port.updateRss(app,", main)
+        self.assertIn("port.updateInfoCards(app,", main)
+        self.assertIn("port.updateFocusCards(app,", main)
         self.assertIn("OptionalFeaturePorts.todoSearchOrNull(context)", search)
 
     def test_trusted_static_provider_allowlist_and_semantic_guards(self):
@@ -61,7 +61,9 @@ class R5OptionalPortWiringTest(unittest.TestCase):
         self.assertNotIn("DexClassLoader", code_tokens)
         self.assertNotIn("ServiceLoader", code_tokens)
         self.assertNotIn("URLClassLoader", code_tokens)
-        self.assertIn("ModuleBuildProfile.installedIds(context)", core)
+        self.assertIn("ModuleBuildProfile.isInstalled(context, moduleId)", core)
+        self.assertIn("ZipProbeRuntime.loadProvider(context, moduleId)", core)
+        self.assertIn("providerFromVerifiedEntry(moduleId, entry)", core)
         self.assertIn("ModulePreferences.isEnabled(context, moduleId)", core)
         self.assertIn("MODULE_NOT_INSTALLED", core)
         self.assertIn("MODULE_DISABLED", core)
@@ -85,7 +87,7 @@ class R5OptionalPortWiringTest(unittest.TestCase):
         self.assertIn("grantAutomatic = true", ai)
         self.assertIn("takeFreshAutomaticPermit(requestId, originalInput)", ai)
         self.assertIn("freshPermits.remove(requestId)", store)
-        self.assertIn("aiAutoSendAllowed = fresh", read("native/android/MainActivity.kt"))
+        self.assertIn("aiAutoSendAllowed = result.getOrDefault(false)", read("native/android/MainActivity.kt"))
         self.assertIn("if (!ModulePreferences.isEnabled(this, \"ai\"))", router)
 
     def test_notes_retry_preserves_capture_identity_and_receipt(self):

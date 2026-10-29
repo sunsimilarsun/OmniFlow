@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
+import io.flutter.plugin.common.BinaryMessenger
 
 /**
  * One stable Core-owned native UI surface for optional ZIP modules.
@@ -40,7 +41,11 @@ abstract class HostedModuleScreen(val host: ModuleHostActivity) : ContextWrapper
     companion object { const val RESULT_OK = Activity.RESULT_OK }
 }
 
-/** Optional short job. The module must persist its own work before ACK. */
+/**
+ * Optional short job. Persist work before ACK and cooperate with thread
+ * interruption when the host stops/disables it. Interruption is not rollback
+ * of writes the module has already performed.
+ */
 interface HostedModuleJob {
     fun run(context: Context, opaqueToken: String)
 }
@@ -51,6 +56,22 @@ interface HostedModuleJob {
  */
 interface ZipSignedModuleEntrypointV1 : ZipProbeEntrypoint {
     val moduleId: String
+}
+
+/**
+ * Optional typed exports from the already verified, fixed module entry.
+ * Missing exports fail explicitly; Core never loads a provider class name from
+ * ZIP metadata. Existing screen-only ZIPs need not implement this extension.
+ * Bridge factories must not register a MethodChannel handler: Core owns it.
+ */
+interface ZipModuleProviderEntrypointV1 : ZipSignedModuleEntrypointV1 {
+    fun createMediaCapabilityPort(): MediaCapabilityPort? = null
+    fun createAiDraftPort(): RouterAiDraftPort? = null
+    fun createNoteCapturePort(): RouterNoteCapturePort? = null
+    fun createHomeProjectionPort(): HomeProjectionPort? = null
+    fun createTodoSearchPort(): NativeTodoSearchPort? = null
+    fun createTodoHomePort(): TodoHomeSourcePort? = null
+    fun createWorkspaceBridge(activity: Activity, messenger: BinaryMessenger): WorkspaceFeatureBridge? = null
 }
 
 /**

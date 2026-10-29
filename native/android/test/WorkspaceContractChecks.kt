@@ -124,6 +124,85 @@ internal object WorkspaceContractChecks {
             check(box.peek() == null)
             check(!box.acknowledge(request.requestId))
         }
+        scenario("business workspace destinations have fixed generic module routes") {
+            val targets = mapOf("info_hub" to WorkspaceModuleRoute("rss", "feeds"),
+                "todos" to WorkspaceModuleRoute("todo", "list"),
+                "action_hub" to WorkspaceModuleRoute("actions", "review"),
+                "ai_handoff" to WorkspaceModuleRoute("ai", "chat"))
+            for ((destination, expected) in targets)
+                check(WorkspaceLaunchMailbox("routes").offer(destination).hostedRoute() == expected)
+            check(WorkspaceLaunchMailbox("detail").offer("todos",
+                todoItemId = "123e4567-e89b-12d3-a456-426614174000").hostedRoute() ==
+                WorkspaceModuleRoute("todo", "detail"))
+            for (destination in listOf("settings", "search_config", "unsupported"))
+                check(WorkspaceLaunchMailbox("core").offer(destination).hostedRoute() == null)
+        }
+        scenario("forwarding rejects stale IDs and mismatched routes without consuming mail") {
+            val box = WorkspaceLaunchMailbox("forward")
+            val old = box.offer("todos")
+            val current = box.offer("ai_handoff", aiInput = "原生已验证的文字")
+            var starts = 0
+            check(box.forwardHostedModule(old.requestId, "todo", "list", { true }, { starts++ }) ==
+                WorkspaceForwardResult.STALE_REQUEST)
+            check(box.forwardHostedModule(current.requestId, "notes", "library", { true }, { starts++ }) ==
+                WorkspaceForwardResult.ROUTE_MISMATCH)
+            check(box.forwardHostedModule(current.requestId, "ai", "history", { true }, { starts++ }) ==
+                WorkspaceForwardResult.ROUTE_MISMATCH)
+            check(starts == 0 && box.peek() == current)
+        }
+        scenario("missing modules preserve pending navigation and permit a later explicit retry") {
+            val box = WorkspaceLaunchMailbox("missing")
+            val launch = box.offer("info_hub")
+            var started: WorkspaceLaunch? = null
+            check(box.forwardHostedModule(launch.requestId, "rss", "feeds", { false }, { started = it }) ==
+                WorkspaceForwardResult.UNAVAILABLE)
+            check(started == null && box.peek() == launch)
+            check(box.forwardHostedModule(launch.requestId, "rss", "feeds", { true }, { started = it }) ==
+                WorkspaceForwardResult.STARTED)
+            check(started === launch && box.peek() === launch)
+        }
+        scenario("lost receipts cannot forward the same automatic AI permission twice") {
+            val box = WorkspaceLaunchMailbox("deduplicate")
+            val launch = box.offer("ai_handoff", aiInput = "只交接一次",
+                aiRequestId = "router-ai-123e4567-e89b-12d3-a456-426614174000", aiAutoSendAllowed = true)
+            val forwarded = mutableListOf<WorkspaceLaunch>()
+            repeat(2) { index ->
+                val result = box.forwardHostedModule(launch.requestId, "ai", "chat", { true }, { forwarded.add(it) })
+                check(result == if (index == 0) WorkspaceForwardResult.STARTED else WorkspaceForwardResult.ALREADY_FORWARDED)
+            }
+            check(forwarded.single() === launch && forwarded.single().aiAutoSendAllowed)
+            check(box.peek() === launch && box.acknowledge(launch.requestId))
+            check(box.forwardHostedModule(launch.requestId, "ai", "chat", { true }, { forwarded.add(it) }) ==
+                WorkspaceForwardResult.STALE_REQUEST)
+            check(forwarded.size == 1)
+        }
+        scenario("a rejected Android start is not a navigation receipt") {
+            val box = WorkspaceLaunchMailbox("rejected")
+            val launch = box.offer("action_hub")
+            val failure = runCatching {
+                box.forwardHostedModule(launch.requestId, "actions", "review", { true }) {
+                    throw IllegalStateException("Android refused launch")
+                }
+            }
+            check(failure.isFailure && box.peek() === launch)
+            check(box.forwardHostedModule(launch.requestId, "actions", "review", { true }, {}) ==
+                WorkspaceForwardResult.STARTED)
+        }
+        scenario("waiting for a new permit invalidates the previous request synchronously") {
+            val box = WorkspaceLaunchMailbox("permit")
+            val old = box.offer("ai_handoff", aiInput = "旧输入")
+            check(box.forwardHostedModule(old.requestId, "ai", "chat", { true }, {}) ==
+                WorkspaceForwardResult.STARTED)
+            box.clearPending()
+            check(box.peek() == null && !box.acknowledge(old.requestId))
+            check(box.forwardHostedModule(old.requestId, "ai", "chat", { true }, {
+                error("Superseded input must not be forwarded")
+            }) == WorkspaceForwardResult.STALE_REQUEST)
+            val next = box.offer("ai_handoff", aiInput = "新输入")
+            check(next.requestId != old.requestId)
+            check(box.forwardHostedModule(next.requestId, "ai", "chat", { true }, {}) ==
+                WorkspaceForwardResult.STARTED)
+        }
         scenario("repeated destination has distinct request ids") {
             val box = WorkspaceLaunchMailbox("test")
             check(box.offer("settings").requestId != box.offer("settings").requestId)

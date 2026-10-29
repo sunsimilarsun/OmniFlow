@@ -45,31 +45,13 @@ $Output = (Resolve-Path -LiteralPath $Output).Path
 $core = Join-Path $Output 'core-project'
 $browser = Join-Path $Output 'browser-project'
 Invoke-Checked {
-  & $Python (Join-Path $root 'tools/stage_core_profile.py') --root $root --output $core
+  & $Python (Join-Path $root 'tools/stage_core_profile.py') --root $root --output $core --release-signing production
 }
 Invoke-Checked {
   & $Python (Join-Path $root 'tools/stage_module_profile.py') --root $root --module browser --output $browser
 }
 
-# Flutter's generated Release build signs with the debug key by default.
-# Replace only the generated staging project config, never the repository Host.
-Add-Content -LiteralPath (Join-Path $core 'android/app/build.gradle.kts') -Value @'
-android {
-    signingConfigs {
-        create("omniflowRelease") {
-            storeFile = file(System.getenv("OMNIFLOW_RELEASE_KEYSTORE")!!)
-            storePassword = System.getenv("OMNIFLOW_RELEASE_STORE_PASSWORD")
-            keyAlias = System.getenv("OMNIFLOW_RELEASE_KEY_ALIAS")
-            keyPassword = System.getenv("OMNIFLOW_RELEASE_KEY_PASSWORD")
-        }
-    }
-    buildTypes {
-        getByName("release") {
-            signingConfig = signingConfigs.getByName("omniflowRelease")
-        }
-    }
-}
-'@
+# Production signing and optimized Core ABI rules are configured by staging.
 
 # Browser dependencies are bundled into its ZIP, not duplicated in Core.
 Add-Content -LiteralPath (Join-Path $browser 'android/feature/build.gradle.kts') -Value @'
@@ -102,7 +84,7 @@ finally { Pop-Location }
 Push-Location $core
 try {
   Invoke-Checked {
-    & flutter build apk --release --target lib/main_core.dart --target-platform android-arm64
+    & flutter build apk --release --target lib/main_core.dart --target-platform android-arm64 --split-debug-info (Join-Path $Output 'symbols')
   }
 }
 finally { Pop-Location }
@@ -131,7 +113,10 @@ if (-not $buildTools) { throw 'Android Build Tools unavailable' }
 $aapt = Join-Path $buildTools.FullName 'aapt.exe'
 $apksigner = Join-Path $buildTools.FullName 'apksigner.bat'
 Invoke-Checked {
-  & $Python (Join-Path $root 'tools/verify_zip_release_pair.py') --apk $apk --module-zip $zip --aapt $aapt --apksigner $apksigner --output (Join-Path $Output 'release-info.json')
+  & $Python (Join-Path $root 'tools/verify_core_release.py') --root $root --project $core --apk $apk --aapt $aapt --apksigner $apksigner --output (Join-Path $Output 'core-release-info.json')
+}
+Invoke-Checked {
+  & $Python (Join-Path $root 'tools/verify_zip_release_pair.py') --apk $apk --module-zip $zip --aapt $aapt --apksigner $apksigner --output (Join-Path $Output 'release-info.json') --signing-purpose production
 }
 foreach ($file in @($apk, $zip)) {
   ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLower() + '  ' + [IO.Path]::GetFileName($file)) |

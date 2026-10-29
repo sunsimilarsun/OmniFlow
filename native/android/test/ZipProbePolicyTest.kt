@@ -27,25 +27,26 @@ class ZipProbePolicyTest {
 
     @Test fun universalHostHasStableModuleIdentityAndVersionGate() {
         for (id in ModuleHostContractV1.genericIds) {
-            val v11 = good.copy(
-                id = id, minCoreVersionCode = 11,
+            val v12 = good.copy(
+                id = id, minCoreVersionCode = 12,
                 entryClass = ModuleHostContractV1.ENTRY_CLASS
             )
-            assertNull(ZipProbePolicy.validateManifest(v11, 11))
+            assertNull(ZipProbePolicy.validateManifest(v12, 12))
+            assertEquals("INCOMPATIBLE_CORE", ZipProbePolicy.validateManifest(v12.copy(minCoreVersionCode = 11), 12))
             assertEquals("INCOMPATIBLE_CORE",
-                ZipProbePolicy.validateManifest(v11, 10))
+                ZipProbePolicy.validateManifest(v12, 10))
             assertEquals("UNTRUSTED_ENTRY",
-                ZipProbePolicy.validateManifest(v11.copy(entryClass = "evil.Custom"), 11))
+                ZipProbePolicy.validateManifest(v12.copy(entryClass = "evil.Custom"), 12))
         }
         val media = good.copy(
-            id = "media", minCoreVersionCode = 11,
+            id = "media", minCoreVersionCode = 12,
             entryClass = "dev.omniflow.omniflow.MediaZipEntry"
         )
-        assertNull(ZipProbePolicy.validateManifest(media, 11))
+        assertNull(ZipProbePolicy.validateManifest(media, 12))
         assertEquals("UNTRUSTED_ENTRY",
-            ZipProbePolicy.validateManifest(media.copy(entryClass = "evil.Exploit"), 11))
+            ZipProbePolicy.validateManifest(media.copy(entryClass = "evil.Exploit"), 12))
         assertEquals("UNSUPPORTED_MODULE",
-            ZipProbePolicy.validateManifest(media.copy(id = "random_module"), 11))
+            ZipProbePolicy.validateManifest(media.copy(id = "random_module"), 12))
     }
 
     @Test fun archiveNamesAreFailClosed() {
@@ -74,6 +75,9 @@ class ZipProbePolicyTest {
         val browser = good.copy(id = "browser", minCoreVersionCode = 10,
             entryClass = "dev.omniflow.omniflow.BrowserZipEntry")
         assertNull(ZipProbePolicy.validateManifest(browser, 10))
+        assertNull(ZipProbePolicy.validateManifest(browser, 12))
+        assertEquals("INCOMPATIBLE_CORE", ZipProbePolicy.validateProviderMinimum(browser.copy(minCoreVersionCode = 11)))
+        assertNull(ZipProbePolicy.validateProviderMinimum(browser.copy(minCoreVersionCode = 12)))
         assertEquals("INCOMPATIBLE_CORE", ZipProbePolicy.validateManifest(browser, 9))
         assertEquals("INCOMPATIBLE_CORE", ZipProbePolicy.validateManifest(browser.copy(minCoreVersionCode=9), 9))
         assertEquals("UNTRUSTED_ENTRY", ZipProbePolicy.validateManifest(browser.copy(entryClass=good.entryClass),10))

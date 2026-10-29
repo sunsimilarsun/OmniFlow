@@ -40,6 +40,12 @@ internal object ModuleCatalogChecks {
         }
         checkCase(runCatching { ModuleCatalog.change(off, "browser", null) }.isFailure)
         checkCase(catalog.all { ModuleCatalog.isEnabled(it.id, off) == (it.id != "browser") })
+        val signedIds = catalog.mapTo(linkedSetOf()) { it.id }
+        val signedOff = ModuleCatalog.change(off, "todo", false, signedIds)
+        checkCase(signedOff == setOf("browser", "todo"))
+        checkCase(!ModuleCatalog.isEnabled("todo", signedOff, signedIds))
+        checkCase(ModuleCatalog.isEnabled("todo", signedOff)) // Unguarded full host never gets a fake switch.
+        checkCase(ModuleCatalog.change(signedOff, "todo", true, signedIds) == off)
         return checks
     }
 }

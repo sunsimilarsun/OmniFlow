@@ -3,6 +3,7 @@ package dev.omniflow.omniflow
 import android.app.Activity
 import android.app.Service
 import android.content.Context
+import io.flutter.plugin.common.BinaryMessenger
 
 /**
  * Media-owned implementation of the Core ZIP ABI candidate.
@@ -12,7 +13,7 @@ import android.content.Context
  * renaming the AAR as a ZIP. The install switch remains fail-closed until the
  * fixed-host and resource gates have been implemented and device-tested.
  */
-class MediaZipEntry : ZipMediaEntrypoint {
+class MediaZipEntry : ZipMediaEntrypoint, ZipModuleProviderEntrypointV1 {
     override val moduleId: String = "media"
 
     // Fail closed until Media3 session, download service, resources and full
@@ -23,6 +24,11 @@ class MediaZipEntry : ZipMediaEntrypoint {
     override fun selfTest(): String = ZipMediaEntrypoint.SELF_TEST_REPLY
 
     override fun createCapabilityPort(): MediaCapabilityPort = MediaCapabilityPortAdapter()
+
+    override fun createMediaCapabilityPort(): MediaCapabilityPort = createCapabilityPort()
+
+    override fun createWorkspaceBridge(activity: Activity, messenger: BinaryMessenger): WorkspaceFeatureBridge =
+        MediaWorkspaceBridge(activity, messenger, false)
 
     override fun createPlayerActivity(): Activity = MediaPlayerActivity()
 

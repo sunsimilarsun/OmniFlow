@@ -12,7 +12,7 @@ package dev.omniflow.omniflow
  */
 object ModuleHostContractV1 {
     const val VERSION = 1
-    const val MIN_CORE_VERSION_CODE = 11L
+    const val MIN_CORE_VERSION_CODE = 12L
     const val ENTRY_CLASS = "dev.omniflow.modules.HostedModuleEntry"
 
     private val screens: Map<String, Set<String>> = mapOf(
@@ -64,7 +64,8 @@ object ModuleHostContractV1 {
             "dev.omniflow.omniflow.PlayerPipActionReceiver",
             "androidx.media3.exoplayer.scheduler.PlatformScheduler\$PlatformSchedulerService"
         ),
-        "home" to setOf("dev.omniflow.omniflow.OmniHomeActivity")
+        "home" to setOf("dev.omniflow.omniflow.OmniHomeActivity"),
+        "todo" to setOf("dev.omniflow.omniflow.TodoAlarmReceiver")
     )
 
     fun systemOwner(className: String?): String? =
@@ -72,6 +73,22 @@ object ModuleHostContractV1 {
 
     fun systemComponentNames(moduleId: String): Set<String> =
         systemComponents[moduleId].orEmpty()
+
+    enum class ComponentKind { ACTIVITY, SERVICE, RECEIVER }
+
+    /** Kind is part of Core's fixed identity contract, not inferred from ZIP metadata. */
+    fun systemComponentKind(className: String): ComponentKind? = when (className) {
+        "dev.omniflow.omniflow.MediaPlayerActivity",
+        "dev.omniflow.omniflow.MediaDownloadsActivity",
+        "dev.omniflow.omniflow.MediaShareActivity",
+        "dev.omniflow.omniflow.OmniHomeActivity" -> ComponentKind.ACTIVITY
+        "dev.omniflow.omniflow.MediaPlaybackService",
+        "dev.omniflow.omniflow.MediaDownloadService",
+        "androidx.media3.exoplayer.scheduler.PlatformScheduler\$PlatformSchedulerService" -> ComponentKind.SERVICE
+        "dev.omniflow.omniflow.PlayerPipActionReceiver",
+        "dev.omniflow.omniflow.TodoAlarmReceiver" -> ComponentKind.RECEIVER
+        else -> null
+    }
 
     /** Generic hosts cannot impersonate these Android service/launcher roles. */
     fun needsSpecialSystemHost(moduleId: String?): Boolean =

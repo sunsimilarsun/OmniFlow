@@ -6,12 +6,13 @@ import '../services/android_router.dart';
 import '../services/search_ui_preferences.dart';
 import 'rule_manager_page.dart';
 import 'system_permissions_page.dart';
-import 'router_settings_page.dart';
+import '../modules/module_center_page.dart';
 
 /// Configuration only, NOT a Flutter Router. Existing rules stay in RuleStore.
 class SearchConfigurationSurface extends StatefulWidget {
-  const SearchConfigurationSurface({super.key,required this.repository});
+  const SearchConfigurationSurface({super.key,required this.repository,this.settingsBuilder});
   final RuleStore repository;
+  final WidgetBuilder? settingsBuilder;
   @override State<SearchConfigurationSurface> createState()=>_SearchConfigurationSurfaceState();
 }
 class _SearchConfigurationSurfaceState extends State<SearchConfigurationSurface> {
@@ -111,8 +112,8 @@ class _SearchConfigurationSurfaceState extends State<SearchConfigurationSurface>
           _card(SwitchListTile(title:const Text('自动显示输入法'),subtitle:const Text('来源栏紧贴系统输入法上方'),value:_autoKeyboard,
             onChanged:_busy?null:(v)async{setState(()=>_busy=true);try{await AndroidRouter().setRouterAutoKeyboard(v);if(mounted)setState(()=>_autoKeyboard=v);}catch(_){_message('保存失败');}finally{if(mounted)setState(()=>_busy=false);}})),
           const AppearancePreference(),
-          ListTile(title:const Text('全部设置'),leading:const Icon(Icons.settings_outlined),
-            onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>RouterSettingsPage(repository:widget.repository)))),
+          ListTile(title:Text(widget.settingsBuilder==null?'模块中心':'全部设置'),leading:const Icon(Icons.settings_outlined),
+            onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:widget.settingsBuilder??((_)=>const ModuleCenterPage())))),
         ],
         if(_error==null&&_tab==1)...[
           const Text('这里只显示已配置的明确 Activity 入口；不预填未经验证的微信扫码或付款地址。'),

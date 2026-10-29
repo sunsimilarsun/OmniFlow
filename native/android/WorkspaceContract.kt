@@ -45,6 +45,14 @@ data class WorkspaceLaunch(
     val aiRequestId: String? = null,
     val aiAutoSendAllowed: Boolean = false,
 ) {
+    fun hostedRoute(): WorkspaceModuleRoute? = when (destination) {
+        WorkspaceDestination.INFO_HUB -> WorkspaceModuleRoute("rss", "feeds")
+        WorkspaceDestination.TODOS -> WorkspaceModuleRoute("todo", if (todoItemId == null) "list" else "detail")
+        WorkspaceDestination.ACTION_HUB -> WorkspaceModuleRoute("actions", "review")
+        WorkspaceDestination.AI_HANDOFF -> WorkspaceModuleRoute("ai", "chat")
+        else -> null
+    }
+
     fun toWire(): Map<String, Any> = buildMap {
         put("schemaVersion", 1)
         put("requestId", requestId)
@@ -56,6 +64,12 @@ data class WorkspaceLaunch(
             put("aiAutoSendAllowed", aiAutoSendAllowed)
         }
     }
+}
+
+data class WorkspaceModuleRoute(val moduleId: String, val route: String)
+
+enum class WorkspaceForwardResult {
+    STARTED, ALREADY_FORWARDED, STALE_REQUEST, ROUTE_MISMATCH, UNAVAILABLE
 }
 
 /**
@@ -74,6 +88,7 @@ class WorkspaceLaunchMailbox(
 
     private var revision = 0L
     private var pending: WorkspaceLaunch? = null
+    private var forwardedRequestId: String? = null
     private val uuid = Regex(
         "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
     )
@@ -110,11 +125,38 @@ class WorkspaceLaunchMailbox(
             todoItemId = if (destination == WorkspaceDestination.TODOS) verifiedTodo else null,
             aiRequestId = if (destination == WorkspaceDestination.AI_HANDOFF) aiRequestId else null,
             aiAutoSendAllowed = destination == WorkspaceDestination.AI_HANDOFF && aiAutoSendAllowed
-        ).also { pending = it }
+        ).also { pending = it; forwardedRequestId = null }
     }
 
     @Synchronized
     fun peek(): WorkspaceLaunch? = pending
+
+    /** A newer intent may need asynchronous permission validation before offering its envelope. */
+    @Synchronized
+    fun clearPending() {
+        pending = null
+        forwardedRequestId = null
+    }
+
+    /** Forward native-owned data once; neither a stale ID nor Dart payload grants authority. */
+    @Synchronized
+    fun forwardHostedModule(
+        requestId: String, moduleId: String?, route: String?,
+        available: (String) -> Boolean, start: (WorkspaceLaunch) -> Unit
+    ): WorkspaceForwardResult {
+        val launch = pending?.takeIf { it.requestId == requestId }
+            ?: return WorkspaceForwardResult.STALE_REQUEST
+        val expected = launch.hostedRoute()
+        if (expected == null || expected.moduleId != moduleId || expected.route != route)
+            return WorkspaceForwardResult.ROUTE_MISMATCH
+        if (forwardedRequestId == requestId) return WorkspaceForwardResult.ALREADY_FORWARDED
+        if (!available(expected.moduleId)) return WorkspaceForwardResult.UNAVAILABLE
+        // If Android rejects the launch, leave it pending and eligible for an
+        // explicit retry. ACK is separate and only follows a successful start.
+        start(launch)
+        forwardedRequestId = requestId
+        return WorkspaceForwardResult.STARTED
+    }
 
     @Synchronized
     fun acknowledge(requestId: String): Boolean {

@@ -17,6 +17,8 @@ class ModuleHostActivity : Activity() {
     companion object {
         const val EXTRA_MODULE_ID = "omniflow.host.moduleId"
         const val EXTRA_ROUTE = "omniflow.host.route"
+        /** Core-validated WorkspaceLaunch.toWire JSON, never copied from Dart arguments. */
+        const val EXTRA_WORKSPACE_LAUNCH = "omniflow.host.workspaceLaunch"
 
         fun intentFor(context: android.content.Context, id: String, route: String): Intent {
             require(ModuleHostContractV1.acceptsScreen(id, route)) { "UNSUPPORTED_MODULE_ROUTE" }
@@ -29,12 +31,34 @@ class ModuleHostActivity : Activity() {
     private var resumed = false
     private var moduleId: String? = null
     private var route: String? = null
+    private var loadedRegistration: String? = null
+    private val preferenceObserver: (String) -> Unit = { changed ->
+        if (changed == moduleId) runOnUiThread {
+            if (!ModulePreferences.isEnabled(this, changed) ||
+                ZipProbeRuntime.registrationIdentity(this, changed) != loadedRegistration) finish()
+        }
+    }
     private val worker = Executors.newSingleThreadExecutor { job ->
         Thread(job, "omniflow-hosted-screen").apply { isDaemon = true }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android restores Intent extras on recreation. A restored navigation
+        // envelope may reopen its draft, but can never restore a fresh send grant.
+        if (savedInstanceState != null) {
+            intent?.getStringExtra(EXTRA_WORKSPACE_LAUNCH)?.let { raw ->
+                try {
+                    val envelope = org.json.JSONObject(raw)
+                    if (envelope.has("aiAutoSendAllowed")) {
+                        envelope.put("aiAutoSendAllowed", false)
+                        intent.putExtra(EXTRA_WORKSPACE_LAUNCH, envelope.toString())
+                    }
+                } catch (_: org.json.JSONException) {
+                    intent.removeExtra(EXTRA_WORKSPACE_LAUNCH)
+                }
+            }
+        }
         val id = intent?.getStringExtra(EXTRA_MODULE_ID)
         val target = intent?.getStringExtra(EXTRA_ROUTE)
         if (!ModuleHostContractV1.acceptsScreen(id, target)) {
@@ -43,6 +67,7 @@ class ModuleHostActivity : Activity() {
         }
         moduleId = id
         route = target
+        ModulePreferences.observe(preferenceObserver)
         if (!ModuleBuildProfile.isCoreOnlyHost(this) ||
             !ModulePreferences.isEnabled(this, id!!)) {
             fail("MODULE_NOT_INSTALLED：模块未安装或已停用")
@@ -50,13 +75,15 @@ class ModuleHostActivity : Activity() {
         }
         fail("正在验证模块签名…")
         val app = applicationContext
+        loadedRegistration = ZipProbeRuntime.registrationIdentity(app, id)
         worker.execute {
             val verified = runCatching { ZipProbeRuntime.loadHostedModule(app, id) }
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
                 verified.fold({ entry ->
-                    if (!ModulePreferences.isEnabled(this, id)) {
-                        fail("MODULE_DISABLED：模块已经停用")
+                    if (!ModulePreferences.isEnabled(this, id) ||
+                        loadedRegistration != ZipProbeRuntime.registrationIdentity(this, id)) {
+                        fail("MODULE_CHANGED：模块已停用或更新，请重新打开")
                         return@fold
                     }
                     try { attach(entry.createScreen(this, target!!), savedInstanceState) }
@@ -104,10 +131,13 @@ class ModuleHostActivity : Activity() {
     }
 
     override fun onDestroy() {
-        screen?.onDestroy()
-        screen = null
-        worker.shutdownNow()
-        super.onDestroy()
+        ModulePreferences.removeObserver(preferenceObserver)
+        try { screen?.onDestroy() }
+        finally {
+            screen = null
+            worker.shutdownNow()
+            super.onDestroy()
+        }
     }
 
     override fun onNewIntent(value: Intent) {

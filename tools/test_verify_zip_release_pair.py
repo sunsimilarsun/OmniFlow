@@ -6,12 +6,13 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verify_zip_release_pair import (
     ReleasePairRejected, inspect_core_apk, inspect_browser_zip,
-    parse_badging, parse_apk_signer, parse_jar_signer,
+    parse_badging, parse_apk_signer, parse_jar_signer, verify,
 )
 
 
@@ -64,13 +65,13 @@ class ReleasePairTests(unittest.TestCase):
 
     def test_badging_package_version_and_debug_rejected(self):
         self.assertEqual(parse_badging(
-            "package: name='dev.omniflow.omniflow' versionCode='10' versionName='0.3.1'"
-        ), 10)
+            "package: name='dev.omniflow.omniflow' versionCode='12' versionName='0.3.3'"
+        ), 12)
         with self.assertRaisesRegex(ReleasePairRejected, "Debuggable"):
-            parse_badging("package: name='dev.omniflow.omniflow' versionCode='10'\n"
+            parse_badging("package: name='dev.omniflow.omniflow' versionCode='12'\n"
                           "application-debuggable")
         with self.assertRaises(ReleasePairRejected):
-            parse_badging("package: name='wrong.pkg' versionCode='10'")
+            parse_badging("package: name='wrong.pkg' versionCode='12'")
 
     def test_single_matching_sha_certificate(self):
         hexvalue = "ab" * 32
@@ -85,12 +86,43 @@ class ReleasePairTests(unittest.TestCase):
         with self.assertRaises(ReleasePairRejected):
             parse_jar_signer("no certificates")
 
+    def verify_pair_with_jar_output(self, output):
+        responses = [
+            "package: name='dev.omniflow.omniflow' versionCode='12' versionName='0.3.3'",
+            "Signer #1 certificate SHA-256 digest: " + "ab" * 32,
+            output,
+            "SHA256: " + ":".join(["AB"] * 32),
+        ]
+        with patch("verify_zip_release_pair.checked_command", side_effect=responses):
+            return verify(self.apk(), self.module(), aapt=Path("aapt"),
+                          apksigner=Path("apksigner"), signing_purpose="local-test")
+
+    def test_verified_jar_with_unsigned_payload_is_rejected(self):
+        # Actual jarsigner exit-0 output after appending an unsigned file.
+        with self.assertRaisesRegex(ReleasePairRejected, "unsigned entries"):
+            self.verify_pair_with_jar_output(
+                "jar verified.\n\nWarning:\nThis jar contains unsigned entries "
+                "which have not been integrity-checked.\n")
+
+    def test_self_signed_test_pair_without_timestamp_is_accepted(self):
+        result = self.verify_pair_with_jar_output(
+            "jar verified.\n\nWarning:\nThis jar contains entries whose signer "
+            "certificate is self-signed.\nThis jar contains signatures that do "
+            "not include a timestamp.\n")
+        self.assertEqual(result["certificateSha256"], "ab" * 32)
+        self.assertFalse(result["productionRelease"])
+
+    def test_inconclusive_jar_result_is_rejected(self):
+        with self.assertRaisesRegex(ReleasePairRejected, "not conclusive"):
+            self.verify_pair_with_jar_output("jar is unsigned.\n")
+
     def test_browser_manifest_requires_core_10(self):
         self.assertEqual(inspect_browser_zip(self.module(), 10)["moduleId"], "browser")
+        self.assertEqual(inspect_browser_zip(self.module(), 12)["minCoreVersionCode"], 10)
         with self.assertRaisesRegex(ReleasePairRejected, "mismatch"):
             inspect_browser_zip(self.module(), 9)
         with self.assertRaisesRegex(ReleasePairRejected, "mismatch"):
-            inspect_browser_zip(self.module(minCoreVersionCode=11), 10)
+            inspect_browser_zip(self.module(minCoreVersionCode=13), 12)
 
     def test_bad_zip_module_rejected(self):
         for value in ("media", "z1_probe"):
@@ -135,7 +167,9 @@ class ReleasePairTests(unittest.TestCase):
             "jarsigner", "verify_zip_release_pair.py",
         ):
             self.assertIn(token, script)
-        self.assertNotIn("debug.keystore", script)
+        self.assertIn("Debug keystore cannot sign a production Release", script)
+        self.assertIn("--release-signing production", script)
+        self.assertIn("--signing-purpose production", script)
         self.assertNotIn("assembleDebug", script)
         self.assertNotIn("-storepass android", script)
 

@@ -67,6 +67,16 @@ def parse_jar_signer(output: str) -> str:
     return digests[0].replace(":", "").lower()
 
 
+def require_signed_jar_payload(output: str) -> None:
+    # jarsigner may return exit 0 and "jar verified." even when an unsigned
+    # payload was appended after signing. English output is requested below.
+    # Self-signed and no-timestamp warnings remain valid for local test pairs.
+    if re.search(r"\bunsigned\s+entries\b", output, re.IGNORECASE):
+        raise ReleasePairRejected("Browser ZIP contains unsigned entries")
+    if "jar verified." not in output.lower():
+        raise ReleasePairRejected("Browser ZIP signature verification was not conclusive")
+
+
 def inspect_browser_zip(path: Path, core_version: int) -> dict:
     try:
         with zipfile.ZipFile(path) as jar:
@@ -112,18 +122,18 @@ def checked_command(*args: str) -> str:
         raise ReleasePairRejected("Required signature/build-tool check failed") from exc
 
 
-def verify(apk: Path, module_zip: Path, *, aapt: Path, apksigner: Path) -> dict:
+def verify(apk: Path, module_zip: Path, *, aapt: Path, apksigner: Path,
+           signing_purpose: str = "unspecified") -> dict:
     core = inspect_core_apk(apk)
     version = parse_badging(checked_command(str(aapt), "dump", "badging", str(apk)))
     browser = inspect_browser_zip(module_zip, version)
     apk_signer = parse_apk_signer(
         checked_command(str(apksigner), "verify", "--print-certs", str(apk))
     )
-    verification = checked_command("jarsigner", "-verify", str(module_zip))
-    if "jar verified." not in verification.lower():
-        raise ReleasePairRejected("Browser ZIP signature verification was not conclusive")
+    verification = checked_command("jarsigner", "-J-Duser.language=en", "-verify", str(module_zip))
+    require_signed_jar_payload(verification)
     zip_signer = parse_jar_signer(
-        checked_command("keytool", "-printcert", "-jarfile", str(module_zip))
+        checked_command("keytool", "-J-Duser.language=en", "-printcert", "-jarfile", str(module_zip))
     )
     if apk_signer != zip_signer:
         raise ReleasePairRejected("Core APK and Browser ZIP certificates differ")
@@ -132,6 +142,8 @@ def verify(apk: Path, module_zip: Path, *, aapt: Path, apksigner: Path) -> dict:
         "coreSha256": sha256(apk), "coreBytes": apk.stat().st_size,
         "browserSha256": sha256(module_zip), "browserBytes": module_zip.stat().st_size,
         "certificateSha256": apk_signer, **core, **browser,
+        "buildMode": "release", "signingPurpose": signing_purpose,
+        "productionRelease": signing_purpose == "production",
         "deviceTested": False,
     }
 
@@ -140,10 +152,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("apk", "module-zip", "aapt", "apksigner", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--signing-purpose", choices=("local-test", "production", "unspecified"), default="unspecified")
     args = parser.parse_args()
     try:
         value = verify(args.apk, args.module_zip,
-                       aapt=args.aapt, apksigner=args.apksigner)
+                       aapt=args.aapt, apksigner=args.apksigner,
+                       signing_purpose=args.signing_purpose)
         args.output.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n",
                                encoding="utf-8")
         print("RELEASE_PAIR_VERIFIED (device test NOT RUN)")

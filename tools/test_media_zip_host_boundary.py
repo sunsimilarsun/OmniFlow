@@ -47,9 +47,15 @@ class MediaZipHostBoundaryTests(unittest.TestCase):
             encoding="utf-8")
         profile = (ROOT / "native/android/ModuleBuildProfile.kt").read_text(
             encoding="utf-8")
+        preferences = (ROOT / "native/android/ModulePreferences.kt").read_text(
+            encoding="utf-8")
         self.assertIn('id == "media" -> "dev.omniflow.omniflow.MediaZipEntry"', policy)
         self.assertIn('ModuleHostContractV1.needsSpecialSystemHost(moduleId)', runtime)
-        self.assertIn('ModuleSystemComponentSwitch.isActive(context, id)', profile)
+        # A registered but disabled ZIP remains installed and can be enabled
+        # again; component readiness gates availability, not package presence.
+        self.assertNotIn('ModuleSystemComponentSwitch.isActive', profile)
+        self.assertIn('ModuleBuildProfile.isInstalled(context, id)', preferences)
+        self.assertIn('ModuleSystemComponentSwitch.isActive(context, id)', preferences)
         self.assertIn('ModuleHostContractV1.moduleIds + "z1_probe"', installer)
         self.assertNotIn('setOf("media") else emptySet()', profile)
 
@@ -64,6 +70,9 @@ class MediaZipHostBoundaryTests(unittest.TestCase):
             context = directory / "Context.kt"
             context.write_text("package android.content\nopen class Context\n",
                                encoding="utf-8")
+            messenger = directory / "Messenger.kt"
+            messenger.write_text("package io.flutter.plugin.common\ninterface BinaryMessenger\n",
+                                 encoding="utf-8")
             stubs = directory / "Stubs.kt"
             stubs.write_text("""
 package dev.omniflow.omniflow
@@ -73,6 +82,15 @@ interface ZipSystemHostedModuleEntrypointV1 : ZipSignedModuleEntrypointV1 {
     fun hostReady(context: android.content.Context): Boolean
 }
 interface MediaCapabilityPort
+interface WorkspaceFeatureBridge
+interface ZipModuleProviderEntrypointV1 : ZipSignedModuleEntrypointV1 {
+    fun createMediaCapabilityPort(): MediaCapabilityPort?
+    fun createWorkspaceBridge(activity: android.app.Activity,
+        messenger: io.flutter.plugin.common.BinaryMessenger): WorkspaceFeatureBridge?
+}
+class MediaWorkspaceBridge(activity: android.app.Activity,
+    messenger: io.flutter.plugin.common.BinaryMessenger,
+    autoRegister: Boolean) : WorkspaceFeatureBridge
 class MediaCapabilityPortAdapter : MediaCapabilityPort
 class MediaPlayerActivity : android.app.Activity()
 class MediaDownloadsActivity : android.app.Activity()
@@ -89,6 +107,7 @@ fun main() {
     check(provider.moduleId == "media")
     check(!provider.hostReady(android.content.Context()))
     check(provider.createCapabilityPort() is MediaCapabilityPortAdapter)
+    check((provider as ZipModuleProviderEntrypointV1).createMediaCapabilityPort() is MediaCapabilityPortAdapter)
     check(provider.createPlayerActivity() is MediaPlayerActivity)
     check(provider.createDownloadsActivity() is MediaDownloadsActivity)
     check(provider.createShareActivity() is MediaShareActivity)
@@ -99,7 +118,7 @@ fun main() {
             target = directory / "abi.jar"
             result = subprocess.run([
                 shutil.which("kotlinc"),
-                str(android), str(context), str(stubs), str(checks),
+                str(android), str(context), str(messenger), str(stubs), str(checks),
                 str(ROOT / "native/android/ZipMediaEntrypoint.kt"),
                 str(ROOT / "native/android/MediaZipEntry.kt"),
                 "-d", str(target),

@@ -21,6 +21,10 @@ import io.flutter.plugin.common.MethodChannel
  * background scan, no READ_* permission requests until the user taps Enable.
  */
 class SystemSearchBridge(private val activity: Activity) {
+    companion object {
+        fun supports(method: String): Boolean = method == "searchLocalContent" ||
+            method == "requestLocalPermission" || method == "openLocalResult"
+    }
     private val requestCode = 3047
     private var pending: MethodChannel.Result? = null
     private val main = Handler(Looper.getMainLooper())

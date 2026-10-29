@@ -30,7 +30,9 @@ class R5CoreWiringGuard(unittest.TestCase):
         for value in ("Class.forName(spec.className", "WorkspaceFeatureContracts.specs",
                       "ModulePreferences.isEnabled", "MODULE_NOT_INSTALLED",
                       "MODULE_DISABLED", "FEATURE_HOST_DETACHED",
-                      "open(spec)", "opened[spec.moduleId]", "shim.setMethodCallHandler"):
+                      "openBuiltIn(spec)", "opened.obtain(spec.moduleId, verified.registration)",
+                      "ZipProbeRuntime.loadProvider", "ModuleCapabilityWorker.submit",
+                      "createWorkspaceBridge(activity, messenger)", "shim.setMethodCallHandler"):
             self.assertIn(value, host)
         self.assertNotIn("DexClassLoader", host)
         self.assertNotIn("URLClassLoader", host)
@@ -85,11 +87,12 @@ class R5CoreWiringGuard(unittest.TestCase):
         self.assertIn("omniflow/module_profile.json", profile)
         self.assertIn("installedIds(context)", preferences)
         self.assertIn('"not_installed"', catalog)
-        self.assertIn('id !in ModuleBuildProfile.installedIds(context)', preferences)
+        self.assertIn('!ModuleBuildProfile.isInstalled(context, id)', preferences)
         self.assertIn("module_build_profile.py", source("scripts/bootstrap.sh"))
         self.assertIn("module_build_profile.py", source("scripts/bootstrap.ps1"))
-        self.assertIn("flutter build apk --debug --target lib/main_core.dart",
+        self.assertIn('"$flutter" build apk --release --target lib/main_core.dart --target-platform android-arm64',
                       source("scripts/build_core_only.sh"))
+        self.assertIn('verify_core_release.py', source("scripts/build_core_only.sh"))
         self.assertIn('"profile": "core"', source("modules/build_profiles/core.json"))
 
 

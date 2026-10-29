@@ -4,11 +4,13 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.Future
 
 /**
  * Public Core-owned gateway for native Browser/Router/other optional callers.
  * It never references Media3, the Browser implementation or a feature Activity.
- * The only provider is the signed, hardcoded MediaCapabilityPortAdapter.
+ * Providers come from the verified typed ZIP entry or the full APK allowlist.
  *
  * A callback may arrive on a worker; UI callers must marshal to the main
  * thread. A provider must return promptly and do its own I/O off the UI thread.
@@ -43,6 +45,29 @@ object MediaCapabilityRouter {
         context: Context,
         request: MediaCapabilityProtocolV1.Request,
         callback: (MediaCapabilityProtocolV1.Receipt) -> Unit
+    ) = dispatchValidated(context, request, callback) {
+        val app = context.applicationContext
+        val zip = ModuleBuildProfile.isCoreOnlyHost(app)
+        val registration = if (zip) ZipProbeRuntime.registrationIdentity(app, "media") else null
+        val port = OptionalFeaturePorts.media(app)
+        PortResolution(port) {
+            when {
+                !ModulePreferences.isRequestedEnabled(app, "media") -> "MODULE_DISABLED"
+                !ModulePreferences.isEnabled(app, "media") -> "MODULE_INCOMPATIBLE"
+                zip && ZipProbeRuntime.registrationIdentity(app, "media") != registration -> "MODULE_CHANGED"
+                else -> null
+            }
+        }
+    }
+
+    internal data class PortResolution(
+        val port: MediaCapabilityPort, val refusalBeforeDispatch: () -> String?
+    )
+
+    internal fun dispatchValidated(
+        context: Context, request: MediaCapabilityProtocolV1.Request,
+        callback: (MediaCapabilityProtocolV1.Receipt) -> Unit,
+        resolve: () -> PortResolution
     ) {
         val errorCode = MediaCapabilityProtocolV1.validateRequest(request)
         if (errorCode != null) {
@@ -54,15 +79,19 @@ object MediaCapabilityRouter {
         // Exactly one receipt is delivered to the original caller.
         val once = AtomicBoolean(false)
         val mainHandler = Handler(Looper.getMainLooper())
+        val pending = AtomicReference<Future<*>?>()
         lateinit var timeout: Runnable
         val deliver: (MediaCapabilityProtocolV1.Receipt) -> Unit = { incoming ->
-            if (once.compareAndSet(false, true)) {
-                mainHandler.removeCallbacks(timeout)
-                callback(if (matches(request, incoming)) incoming else receipt(
-                    request, MediaCapabilityProtocolV1.Code.MODULE_INCOMPATIBLE,
-                    MediaCapabilityProtocolV1.Outcome.UNKNOWN
-                ))
+            val finish = {
+                if (once.compareAndSet(false, true)) {
+                    mainHandler.removeCallbacks(timeout)
+                    callback(if (matches(request, incoming)) incoming else receipt(
+                        request, MediaCapabilityProtocolV1.Code.MODULE_INCOMPATIBLE,
+                        MediaCapabilityProtocolV1.Outcome.UNKNOWN
+                    ))
+                }
             }
+            if (Looper.myLooper() == Looper.getMainLooper()) finish() else mainHandler.post { finish() }
         }
 
         // A provider that never calls back must not hang Flutter or Browser.
@@ -71,32 +100,47 @@ object MediaCapabilityRouter {
         timeout = Runnable {
             deliver(receipt(request, MediaCapabilityProtocolV1.Code.STATUS_UNKNOWN,
                 MediaCapabilityProtocolV1.Outcome.UNKNOWN))
+            pending.get()?.cancel(true)
         }
         mainHandler.postDelayed(timeout, 30_000L)
 
-        // A missing/disabled module is a definite pre-dispatch rejection.
-        val port: MediaCapabilityPort = try {
-            OptionalFeaturePorts.media(context)
-        } catch (error: ModulePortFailure) {
-            deliver(receipt(request, error.code, MediaCapabilityProtocolV1.Outcome.REJECTED))
-            return
-        } catch (_: Exception) {
-            deliver(receipt(request, MediaCapabilityProtocolV1.Code.EXECUTION_FAILED,
-                MediaCapabilityProtocolV1.Outcome.REJECTED))
-            return
+        val task = ModuleCapabilityWorker.submit {
+            if (once.get()) return@submit
+            val resolved = try { resolve() }
+            catch (error: ModulePortFailure) {
+                deliver(receipt(request, error.code, MediaCapabilityProtocolV1.Outcome.REJECTED)); return@submit
+            } catch (_: Exception) {
+                deliver(receipt(request, MediaCapabilityProtocolV1.Code.EXECUTION_FAILED,
+                    MediaCapabilityProtocolV1.Outcome.REJECTED)); return@submit
+            } catch (_: LinkageError) {
+                deliver(receipt(request, MediaCapabilityProtocolV1.Code.MODULE_INCOMPATIBLE,
+                    MediaCapabilityProtocolV1.Outcome.REJECTED)); return@submit
+            }
+            mainHandler.post {
+                if (once.get()) return@post // Timed-out validation must never dispatch a late mutation.
+                val refusal = try { resolved.refusalBeforeDispatch() }
+                    catch (_: Exception) { MediaCapabilityProtocolV1.Code.EXECUTION_FAILED }
+                if (refusal != null) {
+                    deliver(receipt(request, refusal, MediaCapabilityProtocolV1.Outcome.REJECTED))
+                    return@post
+                }
+                // After dispatch an exception cannot prove that no mutation occurred.
+                try { resolved.port.execute(context, request, deliver) }
+                catch (_: Exception) {
+                    deliver(receipt(request, MediaCapabilityProtocolV1.Code.STATUS_UNKNOWN,
+                        MediaCapabilityProtocolV1.Outcome.UNKNOWN))
+                } catch (_: LinkageError) {
+                    deliver(receipt(request, MediaCapabilityProtocolV1.Code.STATUS_UNKNOWN,
+                        MediaCapabilityProtocolV1.Outcome.UNKNOWN))
+                } catch (_: AssertionError) {
+                    deliver(receipt(request, MediaCapabilityProtocolV1.Code.STATUS_UNKNOWN,
+                        MediaCapabilityProtocolV1.Outcome.UNKNOWN))
+                }
+            }
         }
-
-        // Once Media receives a request, an exception does not prove that the
-        // side effect did not happen. Return UNKNOWN; callers query state.
-        try {
-            port.execute(context, request, deliver)
-        } catch (_: Exception) {
-            deliver(receipt(request, MediaCapabilityProtocolV1.Code.STATUS_UNKNOWN,
-                MediaCapabilityProtocolV1.Outcome.UNKNOWN))
-        } catch (_: LinkageError) {
-            deliver(receipt(request, MediaCapabilityProtocolV1.Code.STATUS_UNKNOWN,
-                MediaCapabilityProtocolV1.Outcome.UNKNOWN))
-        }
+        pending.set(task)
+        if (task == null) deliver(receipt(request, "MODULE_BUSY", MediaCapabilityProtocolV1.Outcome.REJECTED))
+        else if (once.get()) task.cancel(true)
     }
 
     private fun matches(

@@ -16,7 +16,8 @@ import subprocess
 import sys
 import tempfile
 
-from module_boundary_guard import BoundaryError, load, report
+from module_boundary_guard import (BoundaryError, KOTLIN_NONCODE, load, report,
+                                   kotlin_code_tokens, kotlin_top_level_symbols)
 from module_build_profile import ProfileRejected, load_profile, write_asset
 
 ANDROID_PACKAGE = "dev.omniflow.omniflow"
@@ -28,6 +29,99 @@ CORE_RESOURCES = (
     "native/android/res/values/omniflow_accessibility_strings.xml",
     "native/android/res/values/omniflow_glass_theme.xml",
 )
+
+
+def zip_abi_plan(root: Path, owners: dict[str, str]) -> list[dict]:
+    """Conservative source ABI inventory, not a claim of runtime verification.
+
+    Signed feature DEX links Core without going through R8 with the APK. Keep
+    the public/protected API of Core types mentioned by feature sources, plus
+    nested Kotlin classes. Included descriptor classes preserve signature types.
+    Kotlin top-level helpers need their generated file facade as well.
+    """
+    consumers = {name: kotlin_code_tokens((root / name).read_text(encoding="utf-8"))
+                 for name, owner in owners.items()
+                 if owner not in {"core", "full_shell"} and name.endswith(".kt")}
+    result = []
+    for source, owner in sorted(owners.items()):
+        if owner != "core" or not source.endswith(".kt"):
+            continue
+        raw = (root / source).read_text(encoding="utf-8")
+        package = re.search(r"(?m)^\s*package\s+([A-Za-z0-9_.]+)", raw)
+        if package is None:
+            raise CoreStageRejected("Core Kotlin package missing: " + source)
+        code = KOTLIN_NONCODE.sub(lambda match: " " * len(match.group(0)), raw)
+        symbols = kotlin_top_level_symbols(raw)
+        for symbol in sorted(symbols):
+            references = sorted(name for name, tokens in consumers.items() if symbol in tokens)
+            if references:
+                result.append({"class": package.group(1) + "." + symbol,
+                               "source": source, "referencedBy": references})
+        # Top-level functions/properties compile into <filename>Kt, not a class
+        # matching the source token. Preserve only facades used by a feature.
+        functions = set(re.findall(r"(?m)^(?:(?:public|internal|inline|suspend|tailrec|operator|infix|const)\s+)*(?:fun|val|var)\s+(\w+)", code))
+        references = sorted(name for name, tokens in consumers.items() if functions & tokens)
+        if references:
+            jvm_name = re.search(r'@file:JvmName\("([A-Za-z0-9_]+)"\)', raw)
+            facade = jvm_name.group(1) if jvm_name else Path(source).stem + "Kt"
+            result.append({"class": package.group(1) + "." + facade,
+                           "source": source, "referencedBy": references})
+    return result
+
+
+def write_zip_abi_rules(root: Path, destination: Path) -> list[dict]:
+    _, owners = load(root)
+    inventory = zip_abi_plan(root, owners)
+    lines = ["# Generated from Core symbols referenced by optional module sources.",
+             "# Keep binary API; private implementation remains eligible for R8."]
+    for item in inventory:
+        lines.append("# " + item["source"])
+        for suffix in ("", "$*"):
+            lines.append("-keep,allowoptimization,includedescriptorclasses class " +
+                         item["class"] + suffix + " { public *; protected *; }")
+    destination.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return inventory
+
+
+def configure_core_gradle(path: Path, *, release_signing: str) -> None:
+    if release_signing not in {"local-test", "production"}:
+        raise CoreStageRejected("Unknown release signing purpose")
+    text = path.read_text(encoding="utf-8")
+    if text.count("minSdk = flutter.minSdkVersion") != 1:
+        raise CoreStageRejected("Unexpected generated minSdk configuration")
+    text = text.replace("minSdk = flutter.minSdkVersion", "minSdk = 24", 1)
+    signing = '''
+    signingConfigs.getByName("debug") {
+        System.getenv("OMNIFLOW_TEST_KEYSTORE")?.let { storeFile = file(it) }
+    }
+''' if release_signing == "local-test" else '''
+    signingConfigs.create("omniflowProduction") {
+        storeFile = file(requireNotNull(System.getenv("OMNIFLOW_RELEASE_KEYSTORE")))
+        keyAlias = requireNotNull(System.getenv("OMNIFLOW_RELEASE_KEY_ALIAS"))
+        storePassword = requireNotNull(System.getenv("OMNIFLOW_RELEASE_STORE_PASSWORD"))
+        keyPassword = requireNotNull(System.getenv("OMNIFLOW_RELEASE_KEY_PASSWORD"))
+    }
+'''
+    signing_name = "debug" if release_signing == "local-test" else "omniflowProduction"
+    path.write_text(text + "\n// OmniFlow isolated Core release configuration.\nandroid {\n" +
+        signing + '''    buildTypes.configureEach {
+        ndk {
+            // Flutter sets per-build-type filters; override those for plugin JNI too.
+            abiFilters.clear()
+            abiFilters.add("arm64-v8a")
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles("omniflow_zip_host_v1.pro")
+            proguardFiles("omniflow_zip_references.pro")
+            signingConfig = signingConfigs.getByName("''' + signing_name + '''")
+        }
+    }
+}
+''', encoding="utf-8")
 
 
 class CoreStageRejected(ValueError):
@@ -232,6 +326,15 @@ def patch_manifest(path: Path) -> None:
             android:enabled="false" android:exported="true" />
         <receiver android:name=".PlayerPipActionReceiver"
             android:enabled="false" android:exported="false" />
+        <receiver android:name=".TodoAlarmReceiver"
+            android:enabled="false" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <!-- The launcher role appears in system settings only after Home
              passes signed ZIP verification and the component is enabled. -->
         <activity android:name=".OmniHomeActivity"
@@ -270,7 +373,8 @@ def patch_manifest(path: Path) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def stage(root: Path, destination: Path, *, flutter: str = "flutter") -> dict:
+def stage(root: Path, destination: Path, *, flutter: str = "flutter",
+          release_signing: str = "local-test") -> dict:
     plan_data = plan(root)
     if plan_data["referenceBlockers"]:
         raise CoreStageRejected(
@@ -390,17 +494,10 @@ def stage(root: Path, destination: Path, *, flutter: str = "flutter") -> dict:
         # R8. Keep only the public host ABI and known entry identities.
         rules = temporary / "android/app/omniflow_zip_host_v1.pro"
         shutil.copyfile(root / ZIP_HOST_KEEP_RULES, rules)
-        gradle_file = temporary / "android/app/build.gradle.kts"
-        gradle_text = gradle_file.read_text(encoding="utf-8")
-        gradle_file.write_text(gradle_text + """
-android {
-    buildTypes {
-        getByName("release") {
-            proguardFiles("omniflow_zip_host_v1.pro")
-        }
-    }
-}
-""", encoding="utf-8")
+        abi = write_zip_abi_rules(root, temporary / "android/app/omniflow_zip_references.pro")
+        (temporary / "CORE_ZIP_ABI.json").write_text(json.dumps(abi, indent=2) + "\n", encoding="utf-8")
+        configure_core_gradle(temporary / "android/app/build.gradle.kts",
+                              release_signing=release_signing)
         write_asset(
             temporary / ANDROID_DIR / "assets/omniflow/module_profile.json",
             load_profile(root, "core"),
@@ -413,6 +510,10 @@ android {
             "flutterTarget": plan_data["flutterTarget"],
             "androidVersionName": android_version_name,
             "androidVersionCode": int(android_version_code),
+            "releaseSigningPurpose": release_signing,
+            "releaseMinifyEnabled": True,
+            "releaseShrinkResources": True,
+            "zipAbiClassCount": len(abi),
             "androidGradleCompiled": False,
             "apkGenerated": False,
         }, indent=2) + "\n", encoding="utf-8")
@@ -429,6 +530,7 @@ def main() -> int:
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--flutter", default="flutter")
+    parser.add_argument("--release-signing", choices=("local-test", "production"), default="local-test")
     args = parser.parse_args()
     try:
         root = args.root.resolve()
@@ -438,7 +540,8 @@ def main() -> int:
             return 3 if data["referenceBlockers"] else 0
         if args.output is None:
             raise CoreStageRejected("--output is required unless --preflight")
-        stage(root, args.output.absolute(), flutter=args.flutter)
+        stage(root, args.output.absolute(), flutter=args.flutter,
+              release_signing=args.release_signing)
         print("Core-only project staged; run Flutter/Gradle tests before using an APK")
         return 0
     except (CoreStageRejected, BoundaryError, ProfileRejected, OSError,

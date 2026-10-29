@@ -25,7 +25,7 @@ class ZipOnlyDeliveryTest(unittest.TestCase):
     def test_generated_core_manifest_has_zip_host_but_no_apk_installer_permission(self):
         with tempfile.TemporaryDirectory() as temp:
             file=Path(temp)/'AndroidManifest.xml'
-            file.write_text('''<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>''', encoding='utf-8')
+            file.write_text('''<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:name="${applicationName}"><activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>''', encoding='utf-8')
             patch_manifest(file)
             doc=ET.parse(file).getroot()
             self.assertNotIn('android.permission.REQUEST_INSTALL_PACKAGES',{p.get(A+'name') for p in doc.findall('uses-permission')})

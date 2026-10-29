@@ -1,6 +1,7 @@
 package dev.omniflow.omniflow
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
@@ -27,6 +28,8 @@ class ZipProbeInstallActivity : Activity() {
     private lateinit var select: Button
     private lateinit var verify: Button
     private lateinit var rollback: Button
+    private lateinit var uninstall: Button
+    private var uninstallConfirmation: AlertDialog? = null
     private lateinit var progress: ProgressBar
     private lateinit var scroll: ScrollView
     private var lastRenderedOperation: Pair<String, Boolean>? = null
@@ -72,11 +75,16 @@ class ZipProbeInstallActivity : Activity() {
                 work("ROLLBACK") { ZipProbeRuntime.rollback(app, moduleId) }
             }
         }
+        uninstall = Button(this).apply {
+            text = "卸载此模块 ZIP"
+            setOnClickListener { confirmUninstall() }
+        }
         column.addView(status)
         column.addView(progress)
         column.addView(select)
         column.addView(verify)
         column.addView(rollback)
+        column.addView(uninstall)
         column.addView(Button(this).apply {
             text = "返回模块中心"
             setOnClickListener { finish() }
@@ -124,6 +132,7 @@ class ZipProbeInstallActivity : Activity() {
         select.isEnabled = available
         verify.isEnabled = available && value["registeredVersion"] != null
         rollback.isEnabled = available && value["registeredVersion"] != null
+        uninstall.isEnabled = available && value["registeredVersion"] != null
         val operation = value["code"].toString() to busy
         if (operation != lastRenderedOperation) {
             lastRenderedOperation = operation
@@ -134,6 +143,23 @@ class ZipProbeInstallActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun confirmUninstall() {
+        if (!eligible || ZipProbeOperation.state(this)["busy"] == true ||
+            uninstallConfirmation != null) return
+        uninstallConfirmation = AlertDialog.Builder(this)
+            .setTitle("卸载 $moduleId？")
+            .setMessage("将移除模块登记和私有 ZIP 代码。笔记、下载和其他用户业务数据会保留。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("卸载") { _, _ ->
+                val app = applicationContext
+                val id = moduleId
+                work("UNINSTALL") { ZipProbeRuntime.uninstall(app, id) }
+            }.create().also { dialog ->
+                dialog.setOnDismissListener { uninstallConfirmation = null }
+                dialog.show()
+            }
     }
 
     @Suppress("DEPRECATION")
@@ -201,6 +227,8 @@ class ZipProbeInstallActivity : Activity() {
     }
 
     override fun onDestroy() {
+        uninstallConfirmation?.dismiss()
+        uninstallConfirmation = null
         mainHandler.removeCallbacksAndMessages(null)
         ZipProbeOperation.removeObserver(operationObserver)
         super.onDestroy()

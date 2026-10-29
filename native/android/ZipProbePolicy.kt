@@ -74,6 +74,10 @@ object ZipProbePolicy {
         else -> null
     }
 
+    /** Browser v1 still works on Core10+, but the optional typed provider ABI starts at Core12. */
+    fun validateProviderMinimum(value: ZipProbeManifest): String? =
+        if (value.minCoreVersionCode < ModuleHostContractV1.MIN_CORE_VERSION_CODE) "INCOMPATIBLE_CORE" else null
+
     /**
      * Only the runtime files, a fixed HTTP resource and jarsigner metadata are accepted.
      * No extraction: relative paths, asset links and native libraries cannot

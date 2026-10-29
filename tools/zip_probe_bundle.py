@@ -57,8 +57,8 @@ def build(dex: Path, output: Path, *, version: int, min_core: int, module: str =
             raise BundleRejected("Unsafe or oversized module asset")
     if module == "browser" and min_core < 10:
         raise BundleRejected("Browser ABI requires Core versionCode >= 10")
-    if module not in (PROBE_ID, "browser") and min_core < 11:
-        raise BundleRejected("Universal host ABI requires Core versionCode >= 11")
+    if module not in (PROBE_ID, "browser") and min_core < 12:
+        raise BundleRejected("Universal host/provider ABI requires Core versionCode >= 12")
     if version <= 0 or min_core <= 0:
         raise BundleRejected("Module and Core versions must be positive integers")
     if not dex.is_file() or dex.is_symlink() or output.exists() or output.is_symlink():

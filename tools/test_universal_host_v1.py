@@ -1,4 +1,4 @@
-"""Core universal ZIP host v11: pure JVM ABI and generated manifest tests.
+"""Core universal ZIP host v12: pure JVM ABI and generated manifest tests.
 
 This module does not substitute for Android Gradle or ART device acceptance.
 """
@@ -35,19 +35,22 @@ fun main() {
     check(ModuleHostContractV1.systemOwner(
         "dev.omniflow.omniflow.MediaPlaybackService") == "media")
     check(ModuleHostContractV1.systemOwner("evil.Service") == null)
+    check(ModuleHostContractV1.systemOwner(
+        "dev.omniflow.omniflow.TodoAlarmReceiver") == "todo")
+    check(ModuleHostContractV1.needsSpecialSystemHost("todo"))
     for (id in ModuleHostContractV1.genericIds) {
-        val signed = ZipProbeManifest(1, id, 1, 11, 1,
+        val signed = ZipProbeManifest(1, id, 1, 12, 1,
             ModuleHostContractV1.ENTRY_CLASS)
-        check(ZipProbePolicy.validateManifest(signed, 11) == null)
+        check(ZipProbePolicy.validateManifest(signed, 12) == null)
         check(ZipProbePolicy.validateManifest(signed, 10) ==
             "INCOMPATIBLE_CORE")
         check(ZipProbePolicy.validateManifest(
-            signed.copy(entryClass = "evil.Entry"), 11) == "UNTRUSTED_ENTRY")
+            signed.copy(entryClass = "evil.Entry"), 12) == "UNTRUSTED_ENTRY")
     }
-    val media = ZipProbeManifest(1, "media", 1, 11, 1,
+    val media = ZipProbeManifest(1, "media", 1, 12, 1,
         "dev.omniflow.omniflow.MediaZipEntry")
-    check(ZipProbePolicy.validateManifest(media, 11) == null)
-    check(ZipProbePolicy.validateManifest(media.copy(id="unknown"), 11) ==
+    check(ZipProbePolicy.validateManifest(media, 12) == null)
+    check(ZipProbePolicy.validateManifest(media.copy(id="unknown"), 12) ==
         "UNSUPPORTED_MODULE")
     check(ZipProbePolicy.allowedEntryName("assets/help.json", false))
     check(!ZipProbePolicy.allowedEntryName("assets/run.sh", false))
@@ -117,7 +120,7 @@ fun main() {
         for name in (".MediaPlayerActivity", ".MediaDownloadsActivity",
                      ".MediaShareActivity", ".MediaPlaybackService",
                      ".MediaDownloadService", ".PlayerPipActionReceiver",
-                     ".OmniHomeActivity"):
+                     ".OmniHomeActivity", ".TodoAlarmReceiver"):
             self.assertEqual(components[name].get(A + "enabled"), "false")
         self.assertEqual(components[".OmniHomeActivity"].get(A + "exported"), "true")
         self.assertNotIn("REQUEST_INSTALL_PACKAGES", result)
@@ -132,7 +135,9 @@ fun main() {
         self.assertIn("override fun hostReady(context: Context): Boolean = false",
                       implementation)
         self.assertIn('throw Rejected("HOST_NOT_READY")', loader)
-        self.assertIn("verifiedSystemHostReady(app, moduleId)", switch)
+        self.assertIn("loadSystemComponents(context.applicationContext, moduleId)", switch)
+        self.assertIn("ModulePreferences.isRequestedEnabled(context, moduleId)", switch)
+        self.assertIn("!acceptsType(name, type)", switch)
 
     def test_release_r8_retains_public_zip_abi(self):
         rules = (ROOT / "modules/proguard/omniflow_zip_host_v1.pro").read_text(
@@ -153,11 +158,13 @@ fun main() {
             encoding="utf-8")
         switch = (ROOT / "native/android/ModuleSystemComponentSwitch.kt").read_text(
             encoding="utf-8")
-        self.assertIn("checkFileAndProbe(context, name, owner)", runtime)
+        self.assertIn("registeredEntry(context, owner).second", runtime)
+        self.assertIn("checkFileAndProbe(context, name, moduleId)", runtime)
         self.assertIn("ZipProbeRuntime.loadSystemComponent(app, name)", factory)
         self.assertIn("ModulePreferences.isEnabled(app, owner)", factory)
         self.assertIn("activateVerified(context, moduleId)", runtime)
-        self.assertIn("ZipProbeRuntime.loadSystemComponent(app, name)", switch)
+        self.assertIn("ZipProbeRuntime.loadSystemComponents(context.applicationContext, moduleId)", switch)
+        self.assertIn("UnavailableReceiver()", factory)
         self.assertNotIn("DexClassLoader", factory)
         self.assertNotIn("Class.forName", factory)
 

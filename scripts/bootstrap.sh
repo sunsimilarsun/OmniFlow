@@ -121,6 +121,13 @@ done
 cp "$root/native/android/test/BrowserAbpRulesTest.kt" "$test_dir/BrowserAbpRulesTest.kt"
 cp "$root/native/android/test/ModuleCatalogChecks.kt" "$test_dir/ModuleCatalogChecks.kt"
 cp "$root/native/android/test/ModuleCatalogTest.kt" "$test_dir/ModuleCatalogTest.kt"
+cp "$root/native/android/test/ModuleHostTestFixtures.kt" "$test_dir/ModuleHostTestFixtures.kt"
+cp "$root/native/android/test/ModuleHostLifecycleTest.kt" "$test_dir/ModuleHostLifecycleTest.kt"
+cp "$root/native/android/test/CoreModuleProviderTest.kt" "$test_dir/CoreModuleProviderTest.kt"
+cp "$root/native/android/test/MediaCapabilityRouterTest.kt" "$test_dir/MediaCapabilityRouterTest.kt"
+cp "$root/native/android/test/ZipSignedProviderVerificationTest.kt" "$test_dir/ZipSignedProviderVerificationTest.kt"
+cp "$root/native/android/test/ZipModuleRemovalTest.kt" "$test_dir/ZipModuleRemovalTest.kt"
+cp "$root/native/android/test/ZipModuleUninstallUiTest.kt" "$test_dir/ZipModuleUninstallUiTest.kt"
 cp "$root/native/android/test/ModulePreferencesTest.kt" "$test_dir/ModulePreferencesTest.kt"
 cp "$root/native/android/test/ModuleBuildProfileTest.kt" "$test_dir/ModuleBuildProfileTest.kt"
 for installer_test in ZipProbePolicyTest.kt ZipProbeInstallActivityTest.kt ZipProbeOperationTest.kt; do

@@ -1,3 +1,5 @@
+> **Core 12 收口**：当前基座职责、typed provider、系统组件门禁、R8 与包体验证，以 [Core 基线](CORE_BASELINE_20261029.md) 为准。下文 Browser/Core 10 图保留其阶段事实。
+
 # 当前架构：Core + 签名 ZIP
 
 用户已确定业务模块只使用 ZIP。详见 [浏览器 ZIP](ZIP_ONLY_BROWSER_20261029.md)。Core 提供固定系统组件与 ABI；浏览器界面、逻辑和私有 HTTP 依赖归 Browser ZIP。完整开发验证包仍可静态组合业务源，不是模块安装交付物。
