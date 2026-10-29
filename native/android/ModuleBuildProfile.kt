@@ -63,7 +63,13 @@ object ModuleBuildProfile {
     }
 
     fun installedIds(context: Context): Set<String> {
-        if (isCoreOnlyHost(context)) return if (ZipProbeRuntime.registeredVersion(context, "browser") != null) setOf("browser") else emptySet()
+        if (isCoreOnlyHost(context)) {
+            // Registration is only a discovery hint. Every executable entry
+            // is re-verified before execution by ZipProbeRuntime.
+            return (ModuleHostContractV1.genericIds + "browser").filterTo(linkedSetOf()) {
+                ZipProbeRuntime.registeredVersion(context, it) != null
+            }
+        }
         installedCache?.let { return it }
         return synchronized(this) {
             installedCache ?: load(context.applicationContext).also { installedCache = it }
