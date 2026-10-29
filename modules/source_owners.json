@@ -261,6 +261,8 @@
     "native/android/TodoBridge.kt": "todo",
     "native/android/TodoReminders.kt": "todo",
     "native/android/TodoStore.kt": "todo",
+    "native/android/TodoZipEntry.kt": "todo",
+    "native/android/TodoHostedScreen.kt": "todo",
     "native/android/WorkspaceContract.kt": "core",
     "native/android/WorkspaceFeatureBridge.kt": "core",
     "native/android/WorkspaceFeatureHost.kt": "core",
