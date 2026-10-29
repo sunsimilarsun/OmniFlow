@@ -32,7 +32,7 @@ cp "$root/native/android/ModulePreferences.kt" "$kotlin_dir/ModulePreferences.kt
 for host_source in ModuleBuildProfile.kt WorkspaceFeatureBridge.kt WorkspaceFeatureHost.kt; do
   cp "$root/native/android/$host_source" "$kotlin_dir/$host_source"
 done
-for core_port in ZipProbePolicy.kt ZipProbeRuntime.kt ZipProbeInstallActivity.kt ZipProbeOperation.kt HostedBrowserScreen.kt BrowserHostActivity.kt FeatureEntryPoints.kt OptionalFeaturePorts.kt HomeProjectionContracts.kt TodoHomeProjectionPublisher.kt ModuleCapabilityProtocolV1.kt MediaCapabilityProtocolV1.kt MediaCapabilityRouter.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
+for core_port in ZipProbePolicy.kt ZipProbeRuntime.kt ZipProbeInstallActivity.kt ZipProbeOperation.kt HostedBrowserScreen.kt ZipMediaEntrypoint.kt BrowserHostActivity.kt FeatureEntryPoints.kt OptionalFeaturePorts.kt HomeProjectionContracts.kt TodoHomeProjectionPublisher.kt ModuleCapabilityProtocolV1.kt MediaCapabilityProtocolV1.kt MediaCapabilityRouter.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
   cp "$root/native/android/$core_port" "$kotlin_dir/$core_port"
 done
 for task_source in TodoStore.kt TodoReminders.kt TodoBridge.kt; do
@@ -87,6 +87,7 @@ cp "$root/native/android/PlayerPipActionReceiver.kt" "$kotlin_dir/PlayerPipActio
 cp "$root/native/android/MediaPlaybackCache.kt" "$kotlin_dir/MediaPlaybackCache.kt"
 cp "$root/native/android/MediaOfflineDownloads.kt" "$kotlin_dir/MediaOfflineDownloads.kt"
 cp "$root/native/android/MediaCapabilityPortAdapter.kt" "$kotlin_dir/MediaCapabilityPortAdapter.kt"
+cp "$root/native/android/MediaZipEntry.kt" "$kotlin_dir/MediaZipEntry.kt"
 cp "$root/native/android/MediaRecentItems.kt" "$kotlin_dir/MediaRecentItems.kt"
 cp "$root/native/android/MediaDownloadPresentation.kt" "$kotlin_dir/MediaDownloadPresentation.kt"
 cp "$root/native/android/MediaOfflinePolicy.kt" "$kotlin_dir/MediaOfflinePolicy.kt"
