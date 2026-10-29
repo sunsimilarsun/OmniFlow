@@ -265,7 +265,8 @@ object ZipProbeRuntime {
                 return type
             }
             override fun getResource(name: String): java.net.URL? =
-                if (moduleId == "browser" && name == "okhttp3/internal/publicsuffix/publicsuffixes.gz")
+                if (moduleId in setOf("browser", "media", "rss", "ai") &&
+                    name == "okhttp3/internal/publicsuffix/publicsuffixes.gz")
                     findResource(name) else super.getResource(name)
         }
         val implementation = loader.loadClass(ZipProbePolicy.entryClass(moduleId))
