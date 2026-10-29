@@ -186,9 +186,81 @@ def patch_manifest(path: Path) -> None:
         <activity android:name=".ZipProbeInstallActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <!-- Generic native screens and non-foreground short jobs. -->
+        <activity android:name=".ModuleHostActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <service android:name=".ModuleHostService" android:exported="false" />
+
+        <!-- Media3 components are declared but DISABLED until a signed
+             Media ZIP passes complete ABI verification. The API 28+ factory
+             resolves exact class names; no Media3 implementation is in Core. -->
+        <activity android:name=".MediaPlayerActivity" android:enabled="false"
+            android:exported="false" android:supportsPictureInPicture="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
+        <activity android:name=".MediaDownloadsActivity" android:enabled="false"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity android:name=".MediaShareActivity" android:enabled="false"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <service android:name=".MediaPlaybackService" android:enabled="false"
+            android:exported="false" android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+        <service android:name=".MediaDownloadService" android:enabled="false"
+            android:exported="false" android:foregroundServiceType="dataSync">
+            <intent-filter>
+                <action android:name="androidx.media3.exoplayer.downloadService.action.RESTART" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+        <service android:name="androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:enabled="false" android:exported="true" />
+        <receiver android:name=".PlayerPipActionReceiver"
+            android:enabled="false" android:exported="false" />
+        <!-- The launcher role appears in system settings only after Home
+             passes signed ZIP verification and the component is enabled. -->
+        <activity android:name=".OmniHomeActivity"
+            android:enabled="false" android:exported="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 """
     text = text.replace("</application>", zip_probe + "    </application>", 1)
-    text = text.replace('<application', '<uses-permission android:name="android.permission.INTERNET" /><application android:usesCleartextTraffic="true"', 1)
+    text = text.replace('<application', '''<uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <application android:usesCleartextTraffic="true"''', 1)
+    # The generated Flutter template must have exactly one application placeholder.
+    # No dynamic package may alter this Android entry or its own permissions.
+    if text.count('android:name="${applicationName}"') != 1:
+        raise CoreStageRejected("Expected one generated Application placeholder")
+    text = text.replace('android:name="${applicationName}"',
+                        'android:name=".OmniHostApplication"', 1)
+    if text.count('<application android:usesCleartextTraffic="true"') != 1:
+        raise CoreStageRejected("Core-only application manifest ambiguity")
+    text = text.replace('<application android:usesCleartextTraffic="true"',
+        '<application android:usesCleartextTraffic="true" android:appComponentFactory=".OmniHostComponentFactory" tools:replace="android:appComponentFactory"', 1)
+    if 'xmlns:tools=' not in text:
+        text = text.replace('<manifest ', '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
     path.write_text(text, encoding="utf-8")
 
 
