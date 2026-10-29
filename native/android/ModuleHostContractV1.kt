@@ -44,8 +44,7 @@ object ModuleHostContractV1 {
         moduleId != null && action != null && jobs[moduleId]?.contains(action) == true
 
     fun acceptsOpaqueToken(token: String?): Boolean =
-        token != null && token.length in 1..96 &&
-            token.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+        token != null && Regex("[A-Za-z0-9_-]{1,96}").matches(token)
 
     fun entryClass(moduleId: String?): String? =
         if (moduleId in genericIds) ENTRY_CLASS else null
