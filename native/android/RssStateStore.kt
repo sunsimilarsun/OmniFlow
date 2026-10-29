@@ -83,8 +83,9 @@ internal class RssStateStore(context: Context) {
             .toString().toByteArray(Charsets.UTF_8)
 
     private fun read(file: AtomicFile, limit: Int): ByteArray? {
-        if (!file.baseFile.exists()) return null
-        if (file.baseFile.length() > limit) throw RssDomainFailure("STATE_TOO_LARGE")
+        // AtomicFile may need to restore a .bak after a process crash.
+        if (file.baseFile.exists() && file.baseFile.length() > limit)
+            throw RssDomainFailure("STATE_TOO_LARGE")
         try {
             val bytes = file.openRead().use { input ->
                 val buffer = ByteArray(limit + 1)
@@ -98,7 +99,8 @@ internal class RssStateStore(context: Context) {
             }
             if (bytes.size > limit) throw RssDomainFailure("STATE_TOO_LARGE")
             return bytes
-        } catch (_: java.io.IOException) { throw RssDomainFailure("STATE_READ_FAILED") }
+        } catch (_: java.io.FileNotFoundException) { return null }
+        catch (_: java.io.IOException) { throw RssDomainFailure("STATE_READ_FAILED") }
     }
 
     private fun write(file: AtomicFile, data: ByteArray, limit: Int) {
