@@ -102,10 +102,23 @@ class ModuleControl {
     'home': 'openHomePreview',
   };
 
-  bool canOpenNative(String moduleId) =>
-      _nativeOpenMethods.containsKey(moduleId);
+  // Core v11 provides one verified native UI host for all five modules.
+  // The installed ZIP must implement the same signed HostedModule ABI.
+  static const _genericScreenRoutes = {
+    'rss': 'feeds',
+    'notes': 'library',
+    'todo': 'list',
+    'ai': 'chat',
+    'actions': 'review',
+  };
 
-  bool hasZipCandidate(String moduleId) => const {'browser'}.contains(moduleId);
+  bool canOpenNative(String moduleId) =>
+      _nativeOpenMethods.containsKey(moduleId) ||
+      _genericScreenRoutes.containsKey(moduleId);
+
+  bool hasZipCandidate(String moduleId) => const {
+    'browser', 'media', 'rss', 'notes', 'todo', 'ai', 'actions', 'home'
+  }.contains(moduleId);
 
   /// Z1: launches a Core-only signed ZIP probe, never PackageInstaller.
   Future<void> openZipProbe() =>
@@ -120,6 +133,14 @@ class ModuleControl {
   }
 
   Future<void> openNative(String moduleId) async {
+    final route = _genericScreenRoutes[moduleId];
+    if (route != null) {
+      await _channel.invokeMethod<void>('openHostedModule', {
+        'moduleId': moduleId,
+        'route': route,
+      });
+      return;
+    }
     final method = _nativeOpenMethods[moduleId];
     if (method == null) throw UnsupportedError('模块尚无原生入口');
     await _channel.invokeMethod<void>(method);
@@ -324,8 +345,8 @@ class _ModuleCenterPageState extends State<ModuleCenterPage>
           padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
           child: Text(
             'Core 搜索与路由始终可用。关闭模块不删除笔记、规则、下载或其他文件。'
-            '业务模块仅通过签名 ZIP 安装。当前已开放浏览器 ZIP，'
-            '其他模块将逐个接入。Z1 是独立诊断测试包。',
+            '业务模块仅通过签名 ZIP 安装。Core 已预留通用原生宿主，'
+            '不代表所有业务 ZIP 均已发布。Z1 仅供诊断。',
           ),
         ),
         Padding(
@@ -398,7 +419,7 @@ class _ModuleCenterPageState extends State<ModuleCenterPage>
             subtitle: Text(
               '${module.summary}\n'
               '${!module.installed
-                  ? (widget.control.hasZipCandidate(module.id) ? "未安装 · 可选择浏览器 ZIP" : "未安装 · 暂无完整可安装模块")
+                  ? (widget.control.hasZipCandidate(module.id) ? "未安装 · 可选择同签名 ZIP（需已发行适配模块）" : "未安装 · 无对应 ZIP 宿主")
                   : module.delivery == "signed_zip"
                   ? "ZIP 已登记 · 打开时重新验签"
                   : module.canDisable
