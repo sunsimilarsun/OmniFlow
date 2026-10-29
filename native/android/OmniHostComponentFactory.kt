@@ -21,6 +21,10 @@ class OmniHostComponentFactory : AppComponentFactory() {
     private fun <T : Any> verified(name: String, type: Class<T>): T {
         val app = OmniHostApplication.active()
             ?: throw ClassNotFoundException("MODULE_HOST_UNINITIALIZED")
+        val owner = ModuleHostContractV1.systemOwner(name)
+            ?: throw ClassNotFoundException("UNTRUSTED_COMPONENT")
+        if (!ModulePreferences.isEnabled(app, owner))
+            throw ClassNotFoundException("MODULE_NOT_INSTALLED")
         try {
             val implementation = ZipProbeRuntime.loadSystemComponent(app, name)
                 .asSubclass(type)
