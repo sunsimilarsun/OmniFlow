@@ -450,7 +450,7 @@ $installerActivity = @'
 '@
 if (-not $raw.Contains('android:name=".ModuleInstallActivity"')) {
   $raw = $raw.Replace('</application>', $installerActivity + [Environment]::NewLine + '    </application>')
-} elseif (-not $raw.Contains('android:exported="false"')) {
+} elseif ($raw -notmatch '<activity\b(?=[^>]*android:name="\.ModuleInstallActivity")(?=[^>]*android:exported="false")[^>]*/>') {
   throw 'Unsafe module installer manifest'
 }
 if (-not $raw.Contains('android.permission.REQUEST_INSTALL_PACKAGES')) {
