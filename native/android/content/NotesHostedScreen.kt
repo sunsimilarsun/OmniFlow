@@ -555,11 +555,12 @@ internal class NotesHostedScreen(
             "仅导出已核验的 Notes/Fresh Markdown 版本与标记；如果外部副本有未导入更改，备份将拒绝执行。",
             "创建 ZIP") {
             io("正在生成并读回校验 ZIP…", {
-                store().exportFreshNotesBackup(true)
+                store().exportFreshNotesBackup(true).also { receipt ->
+                    if (receipt["state"] != "fresh_backup_exported" ||
+                        receipt["readBackVerified"] != true)
+                        throw DocumentsFailure("FRESH_BACKUP_RECEIPT_INVALID")
+                }
             }, { receipt ->
-                if (receipt["state"] != "fresh_backup_exported" ||
-                    receipt["readBackVerified"] != true)
-                    throw DocumentsFailure("FRESH_BACKUP_RECEIPT_INVALID")
                 message("ZIP 已保存：" + receipt["backupName"] +
                     "；文件：" + receipt["fileCount"] +
                     "；SHA-256：" + receipt["archiveSha256"])
@@ -588,11 +589,12 @@ internal class NotesHostedScreen(
                         "只能恢复至新的空 Notes/Fresh 目录。发现既有或冲突文件时拒绝覆盖；不会恢复凭据或其他模块状态。",
                         "确认恢复") {
                         io("正在逐文件恢复并读回校验…", {
-                            store().restoreFreshNotesBackup(name, sha, true)
+                            store().restoreFreshNotesBackup(name, sha, true).also { receipt ->
+                                if (receipt["state"] != "fresh_backup_restored_verified" ||
+                                    receipt["readBackVerified"] != true)
+                                    throw DocumentsFailure("FRESH_RESTORE_RECEIPT_INVALID")
+                            }
                         }, { receipt ->
-                            if (receipt["state"] != "fresh_backup_restored_verified" ||
-                                receipt["readBackVerified"] != true)
-                                throw DocumentsFailure("FRESH_RESTORE_RECEIPT_INVALID")
                             message("恢复已核验：" + receipt["noteCount"] +
                                 " 条，ZIP SHA：" + receipt["archiveSha256"])
                             if (route == "library") loadPage()
