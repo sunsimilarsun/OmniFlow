@@ -122,6 +122,11 @@ object ZipProbeRuntime {
                 // verified target: deleting it could leave that registry dangling.
                 return Result("REGISTRY_WRITE_FAILED", "自检通过，但登记保存结果不确定；已保留验证文件，请重启后验证登记版本。")
             }
+            if (ModuleHostContractV1.needsSpecialSystemHost(moduleId) &&
+                !ModuleSystemComponentSwitch.activateVerified(context, moduleId)) {
+                return Result("HOST_ACTIVATION_FAILED",
+                    "ZIP 已验签并登记，但系统组件尚不可用；请重新验证模块，原业务文件未变更。")
+            }
             return if (alreadyRegistered) Result("ALREADY_INSTALLED", "已登记的同一 ZIP 在最终路径重新验证并自检通过。")
                 else Result(if (moduleId in ModuleHostContractV1.genericIds) "MODULE_READY" else "PROBE_OK",
                     "安装成功：签名、完整性、动态加载和自检通过；模块：$moduleId。")
@@ -174,7 +179,10 @@ object ZipProbeRuntime {
             return Result("NOT_INSTALLED", "尚未登记 ZIP 模块")
         return try {
             checkFileAndProbe(context, active, moduleId)
-            Result("PROBE_OK", "已安装 ZIP 验签并运行自检成功")
+            if (ModuleHostContractV1.needsSpecialSystemHost(moduleId) &&
+                !ModuleSystemComponentSwitch.activateVerified(context, moduleId))
+                Result("HOST_ACTIVATION_FAILED", "签名有效，但 Android 系统组件未能启用")
+            else Result("PROBE_OK", "已安装 ZIP 验签并运行自检成功")
         } catch (_: Exception) {
             restorePrevious(context, moduleId)
         } catch (_: LinkageError) {
@@ -190,9 +198,12 @@ object ZipProbeRuntime {
             return Result("PROBE_FAILED", "当前 ZIP 无法加载；没有可用旧版本")
         return try {
             checkFileAndProbe(context, previous, moduleId)
-            if (prefs.edit().putString(ACTIVE, previous).remove(PREVIOUS).commit())
-                Result("ROLLED_BACK", "已恢复上一份通过签名和代码自检的版本")
-            else Result("REGISTRY_WRITE_FAILED", "回退记录未持久化，请勿加载模块")
+            if (!prefs.edit().putString(ACTIVE, previous).remove(PREVIOUS).commit())
+                Result("REGISTRY_WRITE_FAILED", "回退记录未持久化，请勿加载模块")
+            else if (ModuleHostContractV1.needsSpecialSystemHost(moduleId) &&
+                !ModuleSystemComponentSwitch.activateVerified(context, moduleId))
+                Result("HOST_ACTIVATION_FAILED", "已回退登记，但系统组件未能激活")
+            else Result("ROLLED_BACK", "已恢复上一份通过签名和代码自检的版本")
         } catch (_: Exception) {
             Result("PROBE_FAILED", "当前 ZIP 和上一版本均无法通过验证")
         } catch (_: LinkageError) {
@@ -211,6 +222,9 @@ object ZipProbeRuntime {
             checkFileAndProbe(context, previous, moduleId)
             if (!prefs.edit().putString(ACTIVE, previous).remove(PREVIOUS).commit())
                 Result("REGISTRY_WRITE_FAILED", "回退记录保存失败")
+            else if (ModuleHostContractV1.needsSpecialSystemHost(moduleId) &&
+                !ModuleSystemComponentSwitch.activateVerified(context, moduleId))
+                Result("HOST_ACTIVATION_FAILED", "已回退登记，但系统组件未能激活")
             else Result("ROLLED_BACK", "已回退并核验上一份 ZIP")
         } catch (_: Exception) {
             Result("ROLLBACK_REJECTED", "旧版本不可信或无法加载；当前版本未改变")
