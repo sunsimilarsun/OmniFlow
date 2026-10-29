@@ -38,7 +38,7 @@ class MediaZipHostBoundaryTests(unittest.TestCase):
             self.assertIn("ZipMediaEntrypoint.kt", body)
             self.assertIn("MediaZipEntry.kt", body)
 
-    def test_runtime_does_not_advertise_media_zip_prematurely(self):
+    def test_runtime_requires_real_signed_media_zip_before_advertising(self):
         policy = (ROOT / "native/android/ZipProbePolicy.kt").read_text(
             encoding="utf-8")
         runtime = (ROOT / "native/android/ZipProbeRuntime.kt").read_text(
@@ -47,11 +47,11 @@ class MediaZipHostBoundaryTests(unittest.TestCase):
             encoding="utf-8")
         profile = (ROOT / "native/android/ModuleBuildProfile.kt").read_text(
             encoding="utf-8")
-        self.assertIn('setOf(PROBE_ID, "browser")', policy)
-        self.assertNotIn('"media" -> "dev.omniflow.omniflow.MediaZipEntry"', policy)
-        self.assertNotIn("loadMedia(", runtime)
-        self.assertIn('setOf("z1_probe", "browser")', installer)
-        self.assertNotIn('registeredVersion(context, "media")', profile)
+        self.assertIn('id == "media" -> "dev.omniflow.omniflow.MediaZipEntry"', policy)
+        self.assertIn('ModuleHostContractV1.needsSpecialSystemHost(moduleId)', runtime)
+        self.assertIn('ModuleSystemComponentSwitch.isActive(context, id)', profile)
+        self.assertIn('ModuleHostContractV1.moduleIds + "z1_probe"', installer)
+        self.assertNotIn('setOf("media") else emptySet()', profile)
 
     @unittest.skipUnless(shutil.which("kotlinc") and shutil.which("kotlin"),
                          "Kotlin CLI runtime unavailable")
@@ -65,6 +65,7 @@ class MediaZipHostBoundaryTests(unittest.TestCase):
             stubs.write_text("""
 package dev.omniflow.omniflow
 interface ZipProbeEntrypoint { fun selfTest(): String }
+interface ZipSignedModuleEntrypointV1 : ZipProbeEntrypoint { val moduleId: String }
 interface MediaCapabilityPort
 class MediaCapabilityPortAdapter : MediaCapabilityPort
 class MediaPlayerActivity : android.app.Activity()
@@ -79,6 +80,7 @@ package dev.omniflow.omniflow
 fun main() {
     val provider: ZipMediaEntrypoint = MediaZipEntry()
     check(provider.selfTest() == ZipMediaEntrypoint.SELF_TEST_REPLY)
+    check(provider.moduleId == "media")
     check(provider.createCapabilityPort() is MediaCapabilityPortAdapter)
     check(provider.createPlayerActivity() is MediaPlayerActivity)
     check(provider.createDownloadsActivity() is MediaDownloadsActivity)
