@@ -69,6 +69,9 @@ if ($RunTests) {
   Invoke-Checked {
     & $Python -m unittest discover -s (Join-Path $root 'tools') -p 'test_verify_zip_release_pair.py' -v
   }
+  Invoke-Checked {
+    & $Python -m unittest discover -s (Join-Path $root 'tools') -p 'test_package_browser_core13.py' -v
+  }
   # Exercise the real Browser ZIP screen, not a simplified surrogate.
   Add-Content -LiteralPath (Join-Path $browser 'android/feature/build.gradle.kts') -Value @'
 dependencies {
