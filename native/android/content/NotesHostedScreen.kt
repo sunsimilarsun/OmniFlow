@@ -59,6 +59,7 @@ internal class NotesHostedScreen(
     private var pageCursor: String? = null
     private var nextCursor: String? = null
     private var appliedQuery = ""
+    private var showRemoved = false
     private var currentId: String? = host.intent.getStringExtra(EXTRA_NOTE_ID)
     private var createdAt = System.currentTimeMillis()
     private var revision: Long? = null
@@ -151,6 +152,7 @@ internal class NotesHostedScreen(
         forkTime = state?.getLong("notes.forkTime", 0L) ?: 0L
         pageCursor = state?.getString("notes.cursor")
         appliedQuery = state?.getString("notes.query") ?: ""
+        showRemoved = state?.getBoolean("notes.showRemoved", false) ?: false
         if (state?.getBoolean("notes.pending") == true) {
             pending = EditRequest(
                 state.getString("notes.pendingId") ?: currentId.orEmpty(),
@@ -187,6 +189,11 @@ internal class NotesHostedScreen(
         add(button("授权 / 更换文件目录") { chooseTree() })
         add(button("导入系统 Markdown 文件") { chooseMarkdown() })
         add(button("新建 Markdown 笔记") { navigate("editor") })
+        add(button("切换显示已移除笔记（可恢复）") {
+            showRemoved = !showRemoved
+            pageCursor = null
+            loadPage()
+        })
         add(button("备份 Notes/Fresh（ZIP）") { backup() })
         add(button("从空目录恢复备份（ZIP）") { restore() })
         add(label("中文关键字按原文匹配；搜索分批执行，未扫描完不代表没有结果。", 13f))
@@ -219,11 +226,14 @@ internal class NotesHostedScreen(
             val found = page["items"] as? List<*> ?: emptyList<Any>()
             val rows = listRows ?: return@io
             rows.removeAllViews()
+            var displayed = 0
             for (item in found) {
                 val row = item as? Map<*, *> ?: continue
+                if ((row["archived"] == true) != showRemoved) continue
                 val id = row["itemId"] as? String ?: continue
+                displayed++
                 val title = row["title"] as? String ?: "(无标题)"
-                val suffix = if (row["archived"] == true) "（已归档）" else ""
+                val suffix = if (row["archived"] == true) "（回收站 / 归档）" else ""
                 rows.addView(button(title + suffix) { navigate("reader", id) })
                 val snippet = row["snippet"] as? String
                 if (!snippet.isNullOrEmpty()) rows.addView(label(snippet, 13f))
@@ -232,7 +242,7 @@ internal class NotesHostedScreen(
             nextCursor = page["nextCursor"] as? String
             nextPage?.visibility = if (nextCursor == null) View.GONE else View.VISIBLE
             val scanned = (page["scannedThisPage"] as? Number)?.toInt()
-            message("本页匹配 " + found.size + " 条" +
+            message("本页显示 " + displayed + " 条" +
                 (if (scanned == null) "" else "，核验 " + scanned + " 条") +
                 (if (nextCursor == null) "；本轮已扫描完成" else "；还有后续页"))
         })
@@ -367,7 +377,7 @@ internal class NotesHostedScreen(
         add(button("编辑") { navigate("editor", id) })
         add(button("外部 Markdown 编辑器") { openExternal(id) })
         add(button("检查外部文件变化") { checkExternal(id) })
-        add(button("归档 / 取消归档（不删除文件）") { toggleArchived(id) })
+        add(button("移至回收站 / 恢复（保留 Markdown 历史）") { toggleArchived(id) })
         add(label("文件是业务权威。此阅读页不执行 Markdown/HTML 脚本。", 13f))
         refreshReader(id)
     }
@@ -396,8 +406,8 @@ internal class NotesHostedScreen(
         val record = latest ?: return
         val meta = record["metadata"] as? Map<*, *> ?: return
         val archived = meta["archivedAt"] != null
-        confirm("确认" + (if (archived) "取消归档" else "归档") + "？",
-            "归档只新增可校验的文件修订，不删除 Markdown 或历史。", "确认") {
+        confirm("确认" + (if (archived) "恢复笔记" else "删除到回收站") + "？",
+            "此版本是可恢复的软删除：只新增可校验的归档修订，不物理清除 Markdown 或历史版本。", "确认") {
             io("正在写入归档修订…", {
                 val tags = (meta["tags"] as? List<*>)
                     ?.map { it as? String ?: "" } ?: emptyList()
@@ -614,6 +624,7 @@ internal class NotesHostedScreen(
         state.putLong("notes.forkTime", forkTime)
         state.putString("notes.cursor", pageCursor)
         state.putString("notes.query", appliedQuery)
+        state.putBoolean("notes.showRemoved", showRemoved)
         if (route == "editor") {
             state.putBoolean("notes.hasDraft", true)
             state.putString("notes.title", titleField?.text?.toString())
