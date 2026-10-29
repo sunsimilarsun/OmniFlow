@@ -117,15 +117,16 @@ internal object TodoReminders {
         val desired = if (exact) "scheduled_exact" else "scheduled_inexact"
         val generation = mark(desired, trigger, snooze)
         if (generation <= 0L) return
-        val pi = PendingIntent.getBroadcast(context, 0,
+        fun pendingFor(epoch: Long) = PendingIntent.getBroadcast(context, 0,
             Intent(context, TodoAlarmReceiver::class.java).apply {
                 action = ACTION_FIRE
                 data = Uri.parse("omniflow://todo/alarm/$id")
                 putExtra(EXTRA_ITEM, id)
                 putExtra(EXTRA_REVISION, revision)
                 putExtra(EXTRA_TRIGGER, trigger)
-                putExtra(EXTRA_GENERATION, generation)
+                putExtra(EXTRA_GENERATION, epoch)
             }, FLAG)
+        val pi = pendingFor(generation)
         try {
             val alarms = alarmManager(context)
             if (exact) {
@@ -139,10 +140,12 @@ internal object TodoReminders {
             }
         } catch (_: SecurityException) {
             try {
+                val inexactGeneration = mark("scheduled_inexact", trigger, snooze)
+                if (inexactGeneration <= 0L) return
+                val inexactPi = pendingFor(inexactGeneration)
                 if (Build.VERSION.SDK_INT >= 23) alarmManager(context).setAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP, trigger, pi
-                ) else alarmManager(context).set(AlarmManager.RTC_WAKEUP, trigger, pi)
-                mark("scheduled_inexact", trigger, snooze)
+                    AlarmManager.RTC_WAKEUP, trigger, inexactPi
+                ) else alarmManager(context).set(AlarmManager.RTC_WAKEUP, trigger, inexactPi)
             } catch (_: Exception) { mark("error", null, snooze) }
         } catch (_: Exception) { mark("error", null, snooze) }
     }
