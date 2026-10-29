@@ -186,7 +186,7 @@ def patch_manifest(path: Path) -> None:
     text = text.replace("</application>", installer + "    </application>", 1)
     if 'android.permission.REQUEST_INSTALL_PACKAGES' not in text:
         text = text.replace("<application",
-            '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\\n'
+            '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n'
             '    <application', 1)
     path.write_text(text, encoding="utf-8")
 
