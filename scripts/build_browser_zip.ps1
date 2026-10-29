@@ -88,7 +88,7 @@ if ($Core13Apk) {
   if (-not (Test-Path -LiteralPath $aapt -PathType Leaf)) { throw 'Android aapt unavailable' }
   $badging = & $aapt dump badging $apk
   if ($LASTEXITCODE -ne 0 -or
-      -not ([regex]::IsMatch(($badging -join "`n"), "(?m)^package: name='dev\\.omniflow\\.omniflow' versionCode='13'"))) {
+      -not ([regex]::IsMatch(($badging -join "`n"), "(?m)^package: name='dev\.omniflow\.omniflow' versionCode='13'"))) {
     throw 'Supplied Core APK must be OmniFlow Core 0.3.4+13'
   }
 } else {
