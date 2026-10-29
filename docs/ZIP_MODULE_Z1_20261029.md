@@ -1,3 +1,26 @@
+## Z1b · 文件选择无反馈 / INCOMPATIBLE_CORE 修复候选
+
+用户在 Android 设备选择 ZIP 后报告没有明显反馈，先前也曾收到 INCOMPATIBLE_CORE。此分支补齐了以下代码路径（尚未编译或真机验收）：
+
+- ZIP 文件选择器回传后立即显示 FILE_SELECTED；取消、空 URI、没有收到 Activity 结果分别显示 PICK_CANCELLED、PICKER_NO_CONTENT_URI、PICKER_NO_RESULT。
+- 验证期间显示进度条和超时提醒（超时提醒并不取消安全验证），所有最终结果附 Toast；核心步骤只记录错误码，不记录文件 URI 或签名查询参数。
+- 运行结果存到应用私有偏好供页面重建后查看；这只是诊断 UI 状态，不能代替 ZIP 信任或已安装证明。
+- 显示 Android PackageManager 实际 Core versionCode；当 ZIP 的 minCoreVersionCode 不满足时明确显示当前值和需求值。
+- 修复 Core-only staging：直接 Gradle 构建读取 android/local.properties。以前可能遗留 Flutter 模板版本 code=1；现在从 pubspec 0.3.0+9 同步为 versionCode=9、versionName=0.3.0，并在 CORE_STAGE_STATUS.json 记录。
+
+### Windows 编译与真机验证门槛
+
+1. 在本分支使用新生成目录执行 Core-only staging/构建；旧 Release APK 不会自动包含补丁。
+2. 确认生成的 android/local.properties 具有 flutter.versionCode=9 和 flutter.versionName=0.3.0。
+3. **从实际 APK** 用 aapt dump badging 检查 versionCode=9（不能只看 pubspec 或 staging 状态）。
+4. 使用签署该 APK 的同一密钥，对 Z1 probe ZIP 进行 jarsigner 签名并验证，确认 ZIP 内 minCoreVersionCode 不高于 Core versionCode。
+5. 在手机选择 ZIP，必须出现 FILE_SELECTED → INSTALL → PROBE_OK 或明确错误码；同时用 adb logcat -s OmniFlowZipProbe:I 收集无敏感路径的状态转换。
+6. 验证签名不匹配、Core 版本不足、选择取消、空 URI、进程重新创建，以及旧版本回退。
+
+### 当前阻塞
+
+本环境缺少 Flutter/Android SDK 和已连接的设备；修复提交尚无新 APK，不应重复下载旧 Z1 Release 并认为修复已生效。GitHub Actions 仍需用户逐次批准，当前不触发。
+
 # Z1 · OmniFlow 应用内 ZIP 模块实验（2026-10-29）
 
 基线：动态 Split 分支提交 `739c20a8`；开发分支：`experiment/z1-inapp-zip-probe-20261029`。不修改 main、不触发 GitHub Actions，保留现有 Split APK 构建及安装器作为回退方案。
