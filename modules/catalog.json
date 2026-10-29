@@ -36,7 +36,8 @@
       "capabilities": [
         "media.play",
         "media.download",
-        "media.library"
+        "media.library",
+        "media.savedCandidates"
       ],
       "optional": [
         "browser"
@@ -156,5 +157,6 @@
       "splitState": "not_built"
     }
   ],
-  "capabilityProtocolVersion": 1
+  "capabilityProtocolVersion": 1,
+  "mediaCapabilityProtocolVersion": 1
 }
