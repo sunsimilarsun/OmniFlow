@@ -225,6 +225,7 @@
     "native/android/MediaWorkspaceBridge.kt": "media",
     "native/android/ModuleBuildProfile.kt": "core",
     "native/android/ModuleCapabilityProtocolV1.kt": "core",
+    "native/android/MediaCapabilityProtocolV1.kt": "core",
     "native/android/ModuleCatalog.kt": "core",
     "native/android/ModulePreferences.kt": "core",
     "native/android/NativeAppNameMatcher.kt": "core",
