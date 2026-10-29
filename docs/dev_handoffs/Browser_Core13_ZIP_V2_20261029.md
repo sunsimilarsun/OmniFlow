@@ -5,6 +5,7 @@
 - 仓库：`sunsimilarsun/OmniFlow`
 - Core 基线：`8a1781ce74066f1f2d061462d41196d21b39eaa6`（`0.3.4+13`），未修改 Core 公共 ABI。
 - Browser 专属分支：`feature/browser-zip-v1-20261029`。原有 `main`、其他模块代码均未合并或覆盖。
+- 独立 Git **远程分支已建立**；当前执行容器没有该仓库的本地 checkout，也无法拉取私有工作树，因此**本地 `git worktree add` 为 NOT_RUN**。所有改动只通过 GitHub 文件提交写入专属分支，未触碰本地现有工作成果。
 - **ZIP v1 格式仍不变；本轮 Browser 内容版本改为 `versionCode=2`，且新包最低 Core 版本为 `13`。**
 - 历史已签 Browser v1 包（最低 Core 10）不追溯更改，原本支持回退；从 v1 升级到不同内容的 v2 必须升版本（Core 安装器拒绝同版本不同内容更新）。
 - 仅 Browser ZIP 包含 BrowserScreen / BrowserSubscriptionsScreen、WebView 策略、Reader、书签/历史、脚本、ABP 过滤和 OkHttp/Okio 私有实现。Core 继续只提供 BrowserHostActivity、HostedBrowserScreen、ZipBrowserEntrypoint、OptionalFeaturePorts 和 MediaCapabilityRouter。
