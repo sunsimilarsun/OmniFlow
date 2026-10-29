@@ -126,8 +126,9 @@ internal class TodoHostedScreen(host: ModuleHostActivity, private val route: Str
         body.addView(toolbar)
         val fileTools = LinearLayout(host).apply { orientation = LinearLayout.HORIZONTAL }
         fileTools.addView(button("导出 JSON") { requestExport() })
-        fileTools.addView(button("导入 JSON") { requestImport() })
+        fileTools.addView(button("导入 JSON") { requestImport(false) })
         body.addView(fileTools)
+        body.addView(button("修复损坏的任务文件（需有效 JSON 备份）") { requestImport(true) })
         task({
             TodoStore.get(host).lists() to
                 TodoStore.get(host).listItems(selectedFilter, searchText, selectedList, 120)
@@ -325,11 +326,11 @@ internal class TodoHostedScreen(host: ModuleHostActivity, private val route: Str
             putExtra(Intent.EXTRA_TITLE, "OmniFlow-Tasks.json")
         }, 4101)
     }
-    private fun requestImport() {
+    private fun requestImport(recovery: Boolean) {
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/json"
-        }, 4102)
+        }, if (recovery) 4103 else 4102)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -341,11 +342,14 @@ internal class TodoHostedScreen(host: ModuleHostActivity, private val route: Str
                 host.contentResolver.openOutputStream(uri, "wt")?.use { it.write(raw) }
                     ?: throw TodoRejected("EXPORT_STREAM_UNAVAILABLE")
             }
-            4102 -> {
+            4102, 4103 -> {
+                val disasterRecovery = requestCode == 4103
                 requestedImport = uri
                 AlertDialog.Builder(host)
-                    .setTitle("恢复待办 JSON")
-                    .setMessage("将替换当前任务文件。确认已有备份，导入内容必须经过完整校验。")
+                    .setTitle(if (disasterRecovery) "损坏文件恢复确认" else "恢复待办 JSON")
+                    .setMessage(if (disasterRecovery)
+                        "仅当主文件损坏时才执行。会保留完整原始文件证据，并用有效备份重建任务数据与提醒。"
+                        else "将替换当前任务文件。确认已有备份，导入内容必须经过完整校验。")
                     .setNegativeButton("取消") { _, _ -> requestedImport = null }
                     .setPositiveButton("确认恢复") { _, _ ->
                         val source = requestedImport ?: return@setPositiveButton
@@ -361,7 +365,8 @@ internal class TodoHostedScreen(host: ModuleHostActivity, private val route: Str
                                 text
                             }
                             val store = TodoStore.get(host)
-                            store.restoreJson(raw, store.snapshot().source.revision, confirmed = true)
+                            if (disasterRecovery) store.recoverCorruptJson(raw, confirmed = true)
+                            else store.restoreJson(raw, store.snapshot().source.revision, confirmed = true)
                             TodoReminders.reconcileAll(host)
                         }
                     }.show()
