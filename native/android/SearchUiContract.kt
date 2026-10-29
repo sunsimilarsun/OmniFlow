@@ -1,7 +1,7 @@
 package dev.omniflow.omniflow
 
 /** v0.12 preferences. No Android, IO, permissions, or demo/sample identities. */
-internal enum class OmniThemeMode(val wire: String) {
+enum class OmniThemeMode(val wire: String) {
     LIGHT("light"), AUTO("auto"), DARK("dark");
     fun isDark(systemDark: Boolean) = this == DARK || this == AUTO && systemDark
     companion object {
