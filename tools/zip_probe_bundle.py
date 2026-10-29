@@ -35,7 +35,7 @@ def build(dex: Path, output: Path, *, version: int, min_core: int) -> dict:
         raise BundleRejected("Dex size outside Z1 bounds")
     with dex.open("rb") as stream:
         header = stream.read(8)
-    if not (header.startswith(b"dex\\n0") and header[-1:] == b"\\x00"):
+    if not (header[:5] == bytes((100, 101, 120, 10, 48)) and header[7] == 0):
         raise BundleRejected("Expected an Android DEX, not a JVM class or APK")
     manifest = {
         "schemaVersion": 1,
@@ -46,7 +46,7 @@ def build(dex: Path, output: Path, *, version: int, min_core: int) -> dict:
         "entryClass": ENTRY_CLASS,
     }
     content = (json.dumps(manifest, ensure_ascii=True, sort_keys=True,
-                          separators=(",", ":")) + "\n").encode("utf-8")
+                          separators=(",", ":")) + chr(10)).encode("utf-8")
     if len(content) > 4096:
         raise BundleRejected("Manifest too large")
     output.parent.mkdir(parents=True, exist_ok=True)
