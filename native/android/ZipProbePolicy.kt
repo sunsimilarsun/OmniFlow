@@ -1,0 +1,75 @@
+package dev.omniflow.omniflow
+
+import java.util.Locale
+
+/**
+ * Z1 proof-of-concept only. A ZIP/JAR may contain a signed DEX probe, but this
+ * is deliberately NOT a Browser/Media/Notes module installer yet.
+ *
+ * This policy has no Android dependency so malicious archive inputs can be
+ * checked without executing any module code.
+ */
+data class ZipProbeManifest(
+    val schemaVersion: Int,
+    val id: String,
+    val versionCode: Long,
+    val minCoreVersionCode: Long,
+    val interfaceVersion: Int,
+    val entryClass: String
+)
+
+interface ZipProbeEntrypoint {
+    /** No Context is passed. The probe nevertheless runs with the host UID. */
+    fun selfTest(): String
+}
+
+object ZipProbePolicy {
+    const val PROBE_ID = "z1_probe"
+    const val ENTRY_CLASS = "dev.omniflow.z1.ProbeEntry"
+    const val EXPECTED_REPLY = "OMNIFLOW_Z1_OK"
+    const val MAX_ARCHIVE_BYTES = 16L * 1024 * 1024
+    const val MAX_UNCOMPRESSED_BYTES = 32L * 1024 * 1024
+    const val MAX_MANIFEST_BYTES = 4096
+    const val MAX_ENTRIES = 16
+
+    fun validateManifest(value: ZipProbeManifest, coreVersionCode: Long): String? = when {
+        value.schemaVersion != 1 -> "UNSUPPORTED_SCHEMA"
+        value.id != PROBE_ID -> "UNSUPPORTED_MODULE"
+        value.versionCode <= 0L -> "INVALID_MODULE_VERSION"
+        value.minCoreVersionCode <= 0L || coreVersionCode < value.minCoreVersionCode ->
+            "INCOMPATIBLE_CORE"
+        value.interfaceVersion != 1 -> "INCOMPATIBLE_INTERFACE"
+        value.entryClass != ENTRY_CLASS -> "UNTRUSTED_ENTRY"
+        else -> null
+    }
+
+    /**
+     * Only the two runtime files and standard jarsigner metadata are accepted.
+     * No extraction: relative paths, asset links and native libraries cannot
+     * escape the app's private directory or introduce extra executable files.
+     */
+    fun allowedEntryName(name: String, isDirectory: Boolean): Boolean {
+        if (name == "META-INF/" && isDirectory) return true
+        if (isDirectory) return false
+        if (name == "module.json" || name == "classes.dex" ||
+            name == "META-INF/MANIFEST.MF") return true
+        return Regex("META-INF/[A-Z0-9_-]{1,8}\\.(SF|RSA|EC)").matches(name)
+    }
+
+    fun validateEntries(entries: List<Pair<String, Boolean>>): String? {
+        if (entries.size !in 4..MAX_ENTRIES) return "INVALID_ENTRY_COUNT"
+        val seen = hashSetOf<String>()
+        val names = hashSetOf<String>()
+        for ((name, directory) in entries) {
+            if (!allowedEntryName(name, directory)) return "UNSAFE_ARCHIVE_ENTRY"
+            if (!seen.add(name.lowercase(Locale.ROOT))) return "DUPLICATE_ARCHIVE_ENTRY"
+            names.add(name)
+        }
+        if (!names.containsAll(setOf("module.json", "classes.dex", "META-INF/MANIFEST.MF")))
+            return "MISSING_REQUIRED_ENTRY"
+        if (names.none { it.endsWith(".SF") } ||
+            names.none { it.endsWith(".RSA") || it.endsWith(".EC") })
+            return "UNSIGNED_ARCHIVE"
+        return null
+    }
+}
