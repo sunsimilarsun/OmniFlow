@@ -1,6 +1,8 @@
 package dev.omniflow.omniflow
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -51,14 +53,26 @@ object MediaCapabilityRouter {
         // The callback can race with an exception or a duplicate response.
         // Exactly one receipt is delivered to the original caller.
         val once = AtomicBoolean(false)
+        val mainHandler = Handler(Looper.getMainLooper())
+        lateinit var timeout: Runnable
         val deliver: (MediaCapabilityProtocolV1.Receipt) -> Unit = { incoming ->
             if (once.compareAndSet(false, true)) {
+                mainHandler.removeCallbacks(timeout)
                 callback(if (matches(request, incoming)) incoming else receipt(
                     request, MediaCapabilityProtocolV1.Code.MODULE_INCOMPATIBLE,
                     MediaCapabilityProtocolV1.Outcome.UNKNOWN
                 ))
             }
         }
+
+        // A provider that never calls back must not hang Flutter or Browser.
+        // A late response is discarded; Media persists the authoritative task
+        // state and the caller must query it rather than auto-replaying a write.
+        timeout = Runnable {
+            deliver(receipt(request, MediaCapabilityProtocolV1.Code.STATUS_UNKNOWN,
+                MediaCapabilityProtocolV1.Outcome.UNKNOWN))
+        }
+        mainHandler.postDelayed(timeout, 30_000L)
 
         // A missing/disabled module is a definite pre-dispatch rejection.
         val port: MediaCapabilityPort = try {
