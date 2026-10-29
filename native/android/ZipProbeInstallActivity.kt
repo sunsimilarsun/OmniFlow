@@ -38,7 +38,7 @@ class ZipProbeInstallActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         moduleId = intent.getStringExtra("moduleId") ?: "z1_probe"
-        if (moduleId !in (ModuleHostContractV1.genericIds + "z1_probe" + "browser")) {
+        if (moduleId !in (ModuleHostContractV1.moduleIds + "z1_probe")) {
             finish(); return
         }
         waitingForPicker = savedInstanceState?.getBoolean(WAITING_FOR_PICKER) ?: false
