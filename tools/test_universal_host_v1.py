@@ -122,6 +122,30 @@ fun main() {
         self.assertEqual(components[".OmniHomeActivity"].get(A + "exported"), "true")
         self.assertNotIn("REQUEST_INSTALL_PACKAGES", result)
 
+    def test_special_media_host_is_fail_closed_until_real_resources(self):
+        implementation = (ROOT / "native/android/MediaZipEntry.kt").read_text(
+            encoding="utf-8")
+        loader = (ROOT / "native/android/ZipProbeRuntime.kt").read_text(
+            encoding="utf-8")
+        switch = (ROOT / "native/android/ModuleSystemComponentSwitch.kt").read_text(
+            encoding="utf-8")
+        self.assertIn("override fun hostReady(context: Context): Boolean = false",
+                      implementation)
+        self.assertIn('throw Rejected("HOST_NOT_READY")', loader)
+        self.assertIn("verifiedSystemHostReady(app, moduleId)", switch)
+
+    def test_release_r8_retains_public_zip_abi(self):
+        rules = (ROOT / "modules/proguard/omniflow_zip_host_v1.pro").read_text(
+            encoding="utf-8")
+        stage = (ROOT / "tools/stage_core_profile.py").read_text(
+            encoding="utf-8")
+        self.assertIn('proguardFiles("omniflow_zip_host_v1.pro")', stage)
+        for symbol in ("ZipSignedModuleEntrypointV1",
+                       "ZipSystemHostedModuleEntrypointV1",
+                       "ZipHostedModuleEntrypointV1",
+                       "ZipMediaEntrypoint", "HostedBrowserScreen"):
+            self.assertIn("dev.omniflow.omniflow." + symbol, rules)
+
     def test_system_factory_requires_signed_runtime(self):
         runtime = (ROOT / "native/android/ZipProbeRuntime.kt").read_text(
             encoding="utf-8")
