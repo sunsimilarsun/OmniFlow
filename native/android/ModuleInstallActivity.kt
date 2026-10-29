@@ -205,3 +205,234 @@ class ModuleInstallActivity : Activity() {
             ModuleBuildProfile.builtInIds(context), info.splitNames?.toSet().orEmpty())
     }
 
+    private fun confirmInstall(prepared: Selection) {
+        AlertDialog.Builder(this)
+            .setTitle("确认安装 ${ModuleCatalog.find(moduleId)?.title ?: moduleId}")
+            .setMessage("模块：$moduleId\n大小：${prepared.bytes / 1024} KiB\n" +
+                "SHA-256：${prepared.hash.take(16)}…\n\n" +
+                "系统还将核验 APK 的真实签名、版本和包名。" +
+                "此操作可能需要系统授权并重新启动 OmniFlow。")
+            .setNegativeButton("取消") { _, _ ->
+                prepared.file.delete()
+                selection = null
+                show("已取消，未执行安装。")
+            }
+            .setPositiveButton("交给系统安装") { _, _ ->
+                if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                    AlertDialog.Builder(this).setTitle("需要允许此来源安装")
+                        .setMessage("请在 Android 设置中允许 OmniFlow 安装应用。" +
+                            "授权后重新选择 APK；不会绕过系统权限。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("打开系统设置") { _, _ ->
+                            try {
+                                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:$packageName")))
+                            } catch (_: Exception) { show("无法打开系统安装权限设置。") }
+                        }.show()
+                    prepared.file.delete()
+                    selection = null
+                } else install(prepared)
+            }.show()
+    }
+
+    private fun install(prepared: Selection) {
+        if (busy || ModuleInstallJournal.active(this) != null) return
+        busy = true
+        button.isEnabled = false
+        show("正在向 Android 安装会话提交 APK；尚未安装成功…")
+        val context = applicationContext
+        val id = moduleId
+        worker.execute {
+            var sessionId: Int? = null
+            var committed = false
+            try {
+                val before = hostSnapshot(context)
+                val artifact = ModuleSplitInstallPolicy.Artifact(prepared.identity.packageName,
+                    prepared.identity.splitName, prepared.identity.versionCode,
+                    prepared.bytes, prepared.hash)
+                require(ModuleSplitInstallPolicy.evaluate(id, before, artifact) ==
+                    ModuleSplitInstallPolicy.Code.READY) { "State changed before installation" }
+                val installer = context.packageManager.packageInstaller
+                val params = PackageInstaller.SessionParams(
+                    PackageInstaller.SessionParams.MODE_INHERIT_EXISTING).apply {
+                    setAppPackageName(context.packageName)
+                    setSize(prepared.bytes)
+                    if (Build.VERSION.SDK_INT >= 31)
+                        setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+                }
+                sessionId = installer.createSession(params)
+                val token = UUID.randomUUID().toString()
+                check(ModuleInstallJournal.begin(context, id, sessionId, token)) {
+                    "Unable to persist pending install"
+                }
+                val callbackIntent = Intent(context, ModuleInstallActivity::class.java).apply {
+                    action = ACTION_RESULT
+                    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(EXTRA_MODULE_ID, id)
+                    putExtra(EXTRA_SESSION, sessionId)
+                    putExtra(EXTRA_TOKEN, token)
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                val sender = PendingIntent.getActivity(context, sessionId, callbackIntent, flags)
+                installer.openSession(sessionId).use { session ->
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    var written = 0L
+                    session.openWrite("$id.apk", 0, prepared.bytes).use { output ->
+                        prepared.file.inputStream().use { input ->
+                            val buffer = ByteArray(65536)
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                written += count
+                                check(written <= prepared.bytes) { "APK file changed" }
+                                digest.update(buffer, 0, count)
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                        session.fsync(output)
+                    }
+                    check(written == prepared.bytes &&
+                        digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } ==
+                            prepared.hash) { "APK file changed after validation" }
+                    session.commit(sender.intentSender)
+                    committed = true
+                }
+                main.post {
+                    if (!isDestroyed) show("等待系统确认安装；尚不能显示模块已安装。")
+                }
+            } catch (_: Exception) {
+                if (!committed) {
+                    sessionId?.let { runCatching {
+                        context.packageManager.packageInstaller.abandonSession(it)
+                    } }
+                    ModuleInstallJournal.clear(context, id, sessionId)
+                }
+                main.post {
+                    busy = false
+                    if (!isDestroyed) {
+                        button.isEnabled = true
+                        show("安装会话提交失败，未确认安装成功。")
+                    }
+                }
+            } finally {
+                prepared.file.delete()
+                main.post { selection = null }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun handleStatus(value: Intent) {
+        val id = value.getStringExtra(EXTRA_MODULE_ID).orEmpty()
+        val sessionId = value.getIntExtra(EXTRA_SESSION, -1)
+        val token = value.getStringExtra(EXTRA_TOKEN).orEmpty()
+        if (!ModuleInstallJournal.matches(this, id, sessionId, token)) {
+            show("无法核验安装回执，模块状态未更改。")
+            button.isEnabled = false
+            return
+        }
+        moduleId = id
+        when (value.getIntExtra(PackageInstaller.EXTRA_STATUS, -100)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                show("需要 Android 系统安装确认；仍未安装成功。")
+                val confirmation = if (Build.VERSION.SDK_INT >= 33)
+                    value.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                    else value.getParcelableExtra(Intent.EXTRA_INTENT)
+                if (confirmation != null) {
+                    try { startActivity(confirmation) }
+                    catch (_: Exception) { show("无法打开系统确认界面，请重新从模块中心检查状态。") }
+                }
+            }
+            PackageInstaller.STATUS_SUCCESS -> {
+                ModuleBuildProfile.invalidate()
+                val installed = runCatching {
+                    id in ModuleBuildProfile.installedIds(this)
+                }.getOrDefault(false)
+                ModuleInstallJournal.clear(this, id, sessionId)
+                show(if (installed) "Android 已确认安装模块 $id。请返回模块中心刷新。"
+                    else "系统报告安装成功，但未检测到模块；请重新启动后核对。")
+                button.isEnabled = !installed
+            }
+            else -> {
+                ModuleInstallJournal.clear(this, id, sessionId)
+                show("Android 安装失败或被取消，状态码：" +
+                    value.getIntExtra(PackageInstaller.EXTRA_STATUS, -100))
+                button.isEnabled = true
+            }
+        }
+    }
+
+    private fun reviewPending() {
+        ModuleBuildProfile.invalidate()
+        val pending = ModuleInstallJournal.active(this)
+        if (pending == null) {
+            show("没有进行中的模块安装。")
+            button.isEnabled = moduleId.isNotEmpty() && ModuleBuildProfile.isCoreOnlyHost(this)
+            return
+        }
+        if (pending.moduleId in ModuleBuildProfile.installedIds(this)) {
+            ModuleInstallJournal.clear(this, pending.moduleId, pending.sessionId)
+            show("系统已安装模块 ${pending.moduleId}；请返回模块中心刷新。")
+            return
+        }
+        val session = runCatching { packageManager.packageInstaller.getSessionInfo(pending.sessionId) }
+            .getOrNull()
+        if (session != null) {
+            show("安装会话仍由 Android 管理；请完成系统安装确认。")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("未找到系统安装会话")
+            .setMessage("该模块尚未在系统安装列表中出现，也找不到对应安装会话。" +
+                "可以清理本地等待记录后重新选择文件；不会自动重试安装。")
+            .setNegativeButton("保留记录", null)
+            .setPositiveButton("清理本地记录") { _, _ ->
+                ModuleInstallJournal.clear(this, pending.moduleId, pending.sessionId)
+                button.isEnabled = moduleId.isNotEmpty() && ModuleBuildProfile.isCoreOnlyHost(this)
+                show("已清理本地等待状态。请重新选择文件并明确确认安装。")
+            }.show()
+    }
+
+    private fun show(message: String) { text.text = message }
+    override fun onDestroy() {
+        selection?.file?.delete()
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+}
+
+/** One durable in-flight session. Never replay a sealed installer session. */
+internal object ModuleInstallJournal {
+    private const val FILE = "omniflow_module_installer_v1"
+    private const val KEY = "pending"
+    data class Pending(val moduleId: String, val sessionId: Int, val token: String)
+
+    @Synchronized fun active(context: Context): Pending? {
+        val raw = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null)
+            ?: return null
+        return try {
+            val json = JSONObject(raw)
+            Pending(json.getString("moduleId"), json.getInt("sessionId"), json.getString("token"))
+        } catch (_: Exception) { Pending("unknown", -1, "invalid") }
+    }
+
+    @Synchronized fun begin(context: Context, moduleId: String, sessionId: Int, token: String): Boolean {
+        if (active(context) != null || ModuleCatalog.find(moduleId) == null || sessionId < 0 ||
+            token.length !in 16..96) return false
+        val json = JSONObject().put("moduleId", moduleId).put("sessionId", sessionId)
+            .put("token", token)
+        return context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
+            .putString(KEY, json.toString()).commit()
+    }
+
+    fun matches(context: Context, moduleId: String, sessionId: Int, token: String): Boolean =
+        active(context) == Pending(moduleId, sessionId, token)
+
+    @Synchronized fun clear(context: Context, moduleId: String, sessionId: Int?) {
+        val current = active(context) ?: return
+        if (current.moduleId == moduleId && current.sessionId == sessionId)
+            context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().remove(KEY).commit()
+    }
+}
