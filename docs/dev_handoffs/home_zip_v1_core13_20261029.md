@@ -71,16 +71,10 @@
 在指定分支的完整本地检出中，准备与目标 Core13 APK **完全同一签名身份**的 Release keystore，设置以下四个环境变量：`OMNIFLOW_RELEASE_KEYSTORE`、`OMNIFLOW_RELEASE_KEY_ALIAS`、`OMNIFLOW_RELEASE_STORE_PASSWORD`、`OMNIFLOW_RELEASE_KEY_PASSWORD`。不得提交密钥或在日志里输出密码。
 
 ```powershell
-git switch feature/home-zip-v1-20261029
-
-.\scripts\build_home_zip_release.ps1 \
-  -CoreApk 'D:\OmniFlow\OmniFlow-Core13-arm64-release.apk' \
-  -D8Jar 'D:\Android\Sdk\build-tools\36.0.0\lib\d8.jar' \
-  -Output 'D:\OmniFlow\build\home-zip-v1-acceptance' \
-  -ModuleVersion 1 -RunUnitTests
+.\scripts\build_home_zip_release.ps1 -CoreApk 'D:\OmniFlow\OmniFlow-Core13-arm64-release.apk' -D8Jar 'D:\Android\Sdk\build-tools\36.0.0\lib\d8.jar' -Output 'D:\OmniFlow\build\home-zip-v1-acceptance' -ModuleVersion 1 -RunUnitTests
 ```
 
-注意：上例是**参数说明示例，不代表路径存在，也不代表命令已执行**。PowerShell 的多行续行应用反引号而非示意的反斜线；可自行合并成一行执行。
+注意：上例是**参数说明示例，不代表路径存在，也不代表命令已执行**。示例已写成 PowerShell 单行命令；真实路径与环境变量必须按本机配置调整。
 
 预期只有通过全套本地构建、签名匹配、DEX 兼容验证后才生成：
 
