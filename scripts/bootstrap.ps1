@@ -74,7 +74,7 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
 } else { throw 'Module build profiles require Python 3.' }
 if ($LASTEXITCODE -ne 0) { throw 'Full module profile generation refused.' }
 Copy-Item (Join-Path $project 'native/android/MainActivity.kt') (Join-Path $kotlin 'MainActivity.kt') -Force
-foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'ModuleBuildProfile.kt', 'WorkspaceFeatureBridge.kt', 'WorkspaceFeatureHost.kt', 'ZipProbePolicy.kt', 'ZipProbeRuntime.kt', 'ZipProbeInstallActivity.kt', 'ZipProbeOperation.kt', 'HostedBrowserScreen.kt', 'BrowserHostActivity.kt', 'FeatureEntryPoints.kt', 'OptionalFeaturePorts.kt', 'HomeProjectionContracts.kt', 'TodoHomeProjectionPublisher.kt', 'ModuleCapabilityProtocolV1.kt', 'MediaCapabilityProtocolV1.kt', 'MediaCapabilityRouter.kt', 'ExternalMediaRoutePolicy.kt', 'ExternalMediaLauncher.kt')) {
+foreach ($moduleSource in @('ModuleCatalog.kt', 'ModulePreferences.kt', 'ModuleBuildProfile.kt', 'WorkspaceFeatureBridge.kt', 'WorkspaceFeatureHost.kt', 'ZipProbePolicy.kt', 'ZipProbeRuntime.kt', 'ZipProbeInstallActivity.kt', 'ZipProbeOperation.kt', 'HostedBrowserScreen.kt', 'ZipMediaEntrypoint.kt', 'BrowserHostActivity.kt', 'FeatureEntryPoints.kt', 'OptionalFeaturePorts.kt', 'HomeProjectionContracts.kt', 'TodoHomeProjectionPublisher.kt', 'ModuleCapabilityProtocolV1.kt', 'MediaCapabilityProtocolV1.kt', 'MediaCapabilityRouter.kt', 'ExternalMediaRoutePolicy.kt', 'ExternalMediaLauncher.kt')) {
   Copy-Item (Join-Path $project ('native/android/' + $moduleSource)) (Join-Path $kotlin $moduleSource) -Force
 }
 foreach ($taskSource in @('TodoStore.kt', 'TodoReminders.kt', 'TodoBridge.kt')) {
@@ -129,6 +129,7 @@ Copy-Item (Join-Path $project 'native/android/PlayerPipActionReceiver.kt') (Join
 Copy-Item (Join-Path $project 'native/android/MediaPlaybackCache.kt') (Join-Path $kotlin 'MediaPlaybackCache.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaOfflineDownloads.kt') (Join-Path $kotlin 'MediaOfflineDownloads.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaCapabilityPortAdapter.kt') (Join-Path $kotlin 'MediaCapabilityPortAdapter.kt') -Force
+Copy-Item (Join-Path $project 'native/android/MediaZipEntry.kt') (Join-Path $kotlin 'MediaZipEntry.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaRecentItems.kt') (Join-Path $kotlin 'MediaRecentItems.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaDownloadPresentation.kt') (Join-Path $kotlin 'MediaDownloadPresentation.kt') -Force
 Copy-Item (Join-Path $project 'native/android/MediaOfflinePolicy.kt') (Join-Path $kotlin 'MediaOfflinePolicy.kt') -Force
