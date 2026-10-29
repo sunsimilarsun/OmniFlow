@@ -32,9 +32,15 @@ REQUIRED_DEX = {
     )
 } | {
     "Landroidx/media3/exoplayer/scheduler/PlatformScheduler$PlatformSchedulerService;",
+    "Landroidx/media3/exoplayer/hls/HlsMediaSource;",
+    "Landroidx/media3/exoplayer/dash/DashMediaSource;",
+    "Landroidx/media3/datasource/cache/SimpleCache;",
+    "Landroidx/media3/datasource/DefaultHttpDataSource;",
+    "Landroidx/media3/database/StandaloneDatabaseProvider;",
     "Landroidx/media3/session/MediaSessionService;",
     "Landroidx/media3/ui/PlayerView;",
     "Lcom/google/common/util/concurrent/ListenableFuture;",
+    "Lcom/google/common/util/concurrent/SettableFuture;",
 }
 FORBIDDEN = {
     NS + name + ";" for name in (
