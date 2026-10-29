@@ -166,10 +166,14 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
         host.runOnUiThread(Runnable { if (!closed && !host.isFinishing && !host.isDestroyed) action() })
     }
 
-    private fun work(action: () -> Unit, done: (() -> Unit)? = null) {
+    private fun work(action: () -> Unit, success: (() -> Unit)? = null,
+                     finished: (() -> Unit)? = null) {
         try {
             io.execute {
-                try { action() }
+                try {
+                    action()
+                    if (success != null) post(success)
+                }
                 catch (error: AiZipFailure) {
                     post { notice = error.code; status.text = error.code }
                 }
@@ -179,8 +183,9 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
                         status.text = notice
                     }
                 } finally {
-                    // A failed key read/reservation must not leave the Send UI locked.
-                    if (done != null) post(done)
+                    // Only foreground network calls need this unconditional
+                    // release; ordinary save-success callbacks must not lie.
+                    if (finished != null) post(finished)
                 }
             }
         } catch (_: RejectedExecutionException) {
@@ -424,7 +429,7 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
                 streamText = ""
             }
             performCompletion(call, reservation, cfg, secret)
-        }, { sending = false; transport = null; refresh() })
+        }, finished = { sending = false; transport = null; refresh() })
     }
 
     private fun beginRetry(conversationId: String) {
@@ -440,7 +445,7 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
             val secret = vault.read(cfg.origin) ?: throw AiZipFailure("KEY_MISSING")
             val reservation = history.retry(conversationId)
             performCompletion(call, reservation, cfg, secret)
-        }, { sending = false; transport = null; refresh() })
+        }, finished = { sending = false; transport = null; refresh() })
     }
 
     private fun acknowledgeRouter(requestId: String, userId: String) {
