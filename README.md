@@ -1,3 +1,5 @@
+> **MZ0 Media ZIP 开发阶段（2026-10-29）**：已增加 Core/Media 类型化 ZIP 宿主 ABI、源码归属与两平台 Host 同步、独立 Core+Media Release AAR 构建及类别隔离检查；另增加 Core ARM64 Release + Browser ZIP 同签名构建与产物核验脚本。**Media ZIP 目前仍不可安装/播放**，尚缺 Media3 的 Activity/Service 固定宿主及资源/DEX 封装；本轮未运行 Android/Flutter Release 真编译或真机。见 [MZ0 交接](docs/MEDIA_ZIP_STAGE_M0_20261029.md)。未触发 Actions，未合 main。
+
 # OmniFlow
 
 Android 本地优先的信息助手。Core 负责搜索与路由，业务能力按模块提供。**业务模块只通过同签名 ZIP 安装；APK 模块安装方式已删除。** Core 应用本身仍通过 APK 安装。
