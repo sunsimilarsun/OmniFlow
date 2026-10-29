@@ -40,7 +40,7 @@
 
 | 能力 | 参数 | 语义 |
 | --- | --- | --- |
-| media.play | url 或 offlineTaskId 至少一个；可选 kind/title/userAgent/refererOrigin/playlistToken；必须幂等键 | accepted 表示已接收播放意图，不代表开始播放、解码成功或完成离线缓存。 |
+| media.play | url 与 offlineTaskId **恰有一个**；可选 kind/title/playlistToken；网络 URL 可选 userAgent/refererOrigin，纯离线 ID 禁止这两个 Header；必须幂等键 | accepted 表示已接收播放意图，不代表开始播放、解码成功或完成离线缓存。 |
 | media.download | start：必须 url、confirmed=true、幂等键；可选 kind/title/userAgent/refererOrigin；不得指定新 taskId | 下载动作必须用户确认。Media 先对账已有 DownloadIndex、任务及缓存证据，不能重复创建同一任务。 |
 | media.download | pause/resume/retry/cancel：必须 taskId、幂等键，不允许携带 url/标题/headers | 只影响指定任务；cancel 不得偷偷删除已经保存的用户媒体。明确移除文件需要独立且用户确认的操作。 |
 | media.download | status：必须 taskId；无幂等键 | 只读真实任务状态；读取失败为 STATUS_UNKNOWN，不能推断已下载完。 |
