@@ -83,7 +83,7 @@ class TodoZipDeliveryTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         owners = json.loads((root / "modules/source_owners.json").read_text(encoding="utf-8"))
         # Both new classes are provided by the same Todo DEX, not Core.
-        table = owners.get("sourceOwners", owners.get("owners", owners))
+        table = owners["sources"]
         self.assertEqual("todo", table["native/android/TodoZipEntry.kt"])
         self.assertEqual("todo", table["native/android/TodoHostedScreen.kt"])
         store = (root / "native/android/TodoStore.kt").read_text(encoding="utf-8")
