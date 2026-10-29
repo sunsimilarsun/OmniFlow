@@ -4,7 +4,7 @@ param(
   [string]$Python = 'python',
   [string]$FlutterSdk = 'D:\Android\Flutter\flutter-3.35.7',
   [string]$AndroidSdk = 'D:\Android\Sdk',
-  [int]$ModuleVersion = 1,
+  [int]$ModuleVersion = 2,
   [switch]$RunTests
 )
 $ErrorActionPreference = 'Stop'
