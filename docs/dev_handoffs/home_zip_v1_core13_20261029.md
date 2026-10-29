@@ -39,6 +39,7 @@
 - RSS 未安装/不可用时不显示旧 RSS 和信息卡快照，防止展示不属于当前模块状态的缓存；
 - RSS、Notes、Todo、AI、Actions 使用 Core 的固定能力 ID 和屏幕路由；仅在模块状态可用时打开，失败明确提示，不读取它们的业务数据库；
 - 固定 App 新增显示名称修改，清空恢复 App 来源名称；不更换 package/component/userSerial/shortcut 身份；
+- 在桌面定制页增加长按拖动排序（同页准确放置到目标图标之前），通过现有 revision CAS 保存；跨页面保留已有项目管理移动；
 - Activity 销毁时按 WidgetId 移除已注册的布局尺寸监听器、视图，然后清除缓存，避免持有失效 Window；
 - 保留 Android 标准 Widget 授权、Provider 不可用占位、手势优先级及已有跨页面移动操作。
 
@@ -47,7 +48,7 @@
 - `tools/package_home_zip.py`：从真实 `:feature` AAR 编译 Home-only DEX，Core AAR 只作为 classpath；验证入口、Launcher、布局、Widget 类包含且 Core 宿主 ABI 未复制；通过 `zip_probe_bundle.py` 生成 **未签名** ZIP，`minCoreVersionCode=13`。
 - `tools/verify_home_zip_release_pair.py`：对照**实际** Core13 ARM64 Release APK，检查固定 manifest 标签、ZIP schema/entry、Core versionCode=13、签名证书 SHA256 完全相同、JAR 签名。输出仍明确 `deviceTested=false`。
 - `scripts/build_home_zip_release.ps1`：本地、显式执行；以开发者提供的 Core13 APK、Flutter/Android SDK 36、D8、正式 keystore 构建/签名/校验，生成 SHA-256 与 provenance 文件。**不会运行 GitHub Actions**。
-- `native/android/test/HomeContractChecks.kt`：新名称不影响 Component/User/Widget 引用，异常名称拒绝；
+- `native/android/test/HomeContractChecks.kt`：新名称不影响 Component/User/Widget 引用，异常名称拒绝，以及拖动排序身份/跨页边界；
 - `native/android/test/HomeContractTest.kt`：Home ZIP ABI / API28 / Core-only / 预声明组件 / factory / fallback 等拒绝策略；
 - `tools/test_home_zip_bundle.py`：Home-only DEX 类集、Core13 manifest 与错误输入的 source unit 测试。
 
@@ -110,6 +111,6 @@ Core 拥有并决定如下事项，不得由 Home 分支越权修改：
 
 ## 7. 未完成 / 风险与下一步
 
-Home 仍未完成真正触摸拖放排序、自定义图标/逐项密度、文件夹分组、与 SAF 全流程连接的可移植布局导入导出、Media 信息卡、Notes 文件卡精确跳转；当前已有列表菜单移动、整体列数/显示名称、旧 HomePortable codec 不得代替这些功能的交付。
+Home 已增加**桌面定制界面中的固定应用长按拖动排序**（Android UI 事件与布局排序策略仍未真机验证），保留原有长按管理及跨页面菜单移动。但主桌面直接拖拽、拖拽 Widget 任意网格定位、自定义图标/逐项密度、文件夹分组、与 SAF 全流程连接的可移植布局导入导出、Media 信息卡、Notes 文件卡精确跳转仍未完成；已有整体列数/显示名称与 HomePortable codec 不得替代这些功能的交付。
 
 **P0**：M00 角色安全交接与独立 Home 的 Android 编译/D8 ABI。**P1**：首个 Android 28+ 与 Android 33/35 真机 Home+Widget 启停/回退链路。**P2**：按产品体验补真实拖放、App 分组、图标与可移植配置联动。不得在 P0/P1 未经验证时把 Home 设置为用户唯一可用桌面。
