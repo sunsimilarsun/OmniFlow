@@ -140,6 +140,16 @@ internal object HomeLayoutPolicy {
     fun unpin(s: HomeLayoutSnapshot, itemId: String) = validate(s.copy(pages = s.pages.map {
         it.copy(pins = it.pins.filterNot { pin -> pin.id == itemId })
     }))
+    /** Empty resets to the provider name; no copy of app data or shortcut metadata. */
+    fun renamePin(s: HomeLayoutSnapshot, itemId: String, label: String): HomeLayoutSnapshot {
+        demand(label.length <= 120 && label.none(Char::isISOControl), "BAD_LABEL")
+        demand(s.pages.any { p -> p.pins.any { it.id == itemId } }, "ITEM_MISSING")
+        return validate(s.copy(pages = s.pages.map { page ->
+            page.copy(pins = page.pins.map { pin ->
+                if (pin.id == itemId) pin.copy(label = label) else pin
+            })
+        }))
+    }
     fun movePin(s: HomeLayoutSnapshot, itemId: String, target: String, delta: Int = 0): HomeLayoutSnapshot {
         val source = s.pages.firstOrNull { it.pins.any { item -> item.id == itemId } }
             ?: throw HomeStateException("ITEM_MISSING")
