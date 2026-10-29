@@ -49,8 +49,11 @@ interface HostedModuleJob {
  * Every generic module uses this same binary interface in a distinct verified
  * ZIP ClassLoader. It cannot add AndroidManifest components or new Dart AOT.
  */
-interface ZipHostedModuleEntrypointV1 : ZipProbeEntrypoint {
+interface ZipSignedModuleEntrypointV1 : ZipProbeEntrypoint {
     val moduleId: String
+}
+
+interface ZipHostedModuleEntrypointV1 : ZipSignedModuleEntrypointV1 {
     fun createScreen(host: ModuleHostActivity, route: String): HostedModuleScreen
     fun createJob(action: String): HostedModuleJob?
 }
