@@ -11,6 +11,7 @@ class FakeModuleControl extends ModuleControl {
   String? lastOpen;
   bool mediaInstalled = false;
   bool failOpen = false;
+  bool zipOpened = false;
 
   List<ModuleState> get states => [
     ModuleState(
@@ -44,6 +45,11 @@ class FakeModuleControl extends ModuleControl {
 
   @override
   Future<List<ModuleState>> load() async => states;
+
+  @override
+  Future<void> openZipProbe() async {
+    zipOpened = true;
+  }
 
   @override
   Future<void> installLocal(String moduleId) async {
@@ -167,6 +173,33 @@ void main() {
     },
   );
 
+  testWidgets('ZIP probe opens a distinct Core-only installation flow', (
+    tester,
+  ) async {
+    final control = FakeModuleControl();
+    await tester.pumpWidget(MaterialApp(home: ModuleCenterPage(control: control)));
+    await tester.pumpAndSettle();
+    final zipButton = find.text('ZIP 模块安装实验（Z1）');
+    await tester.ensureVisible(zipButton);
+    await tester.tap(zipButton);
+    await tester.pumpAndSettle();
+    expect(control.zipOpened, isTrue);
+    expect(control.states.last.installed, isFalse);
+  });
+
+  test('native ZIP entry uses a separate channel command', () async {
+    const channel = MethodChannel('dev.omniflow/router');
+    final calls = <String>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await const ModuleControl().openZipProbe();
+    expect(calls, ['openZipProbeInstaller']);
+  });
+
   testWidgets('missing module opens installer but remains uninstalled', (
     tester,
   ) async {
@@ -177,6 +210,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('install-media')), findsOneWidget);
     expect(find.byKey(const ValueKey('open-media')), findsNothing);
+    await tester.ensureVisible(find.byKey(const ValueKey('install-media')));
     await tester.tap(find.byKey(const ValueKey('install-media')));
     await tester.pumpAndSettle();
     expect(control.lastInstall, 'media');
