@@ -211,6 +211,60 @@ class MainActivity : FlutterActivity() {
                             }
                         }, "omniflow-search-preferences").start()
                     }
+                    "invokeMediaCapability" -> {
+                        // A single stable v1 channel for Browser, Router and future
+                        // optional callers. Media3/index access stays in Media.
+                        val parsed = MediaCapabilityProtocolV1.parseRequest(call.arguments)
+                        val request = parsed.request
+                        if (request == null) {
+                            val raw = call.arguments as? Map<*, *>
+                            val id = (raw?.get("requestId") as? String).orEmpty()
+                                .take(MediaCapabilityProtocolV1.MAX_REQUEST_ID_LENGTH)
+                            val capability = (raw?.get("capabilityId") as? String).orEmpty()
+                                .take(96)
+                            val key = (raw?.get("idempotencyKey") as? String)
+                                ?.take(MediaCapabilityProtocolV1.MAX_IDEMPOTENCY_KEY_LENGTH)
+                            result.success(MediaCapabilityProtocolV1.Receipt(
+                                id, capability, key,
+                                parsed.errorCode ?: MediaCapabilityProtocolV1.Code.INVALID_ARGUMENTS,
+                                MediaCapabilityProtocolV1.Outcome.REJECTED
+                            ).toWire())
+                        } else {
+                            // An unknown outcome is never retried automatically;
+                            // Media owns durable idempotency receipts.
+                            val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
+                            val callback: (MediaCapabilityProtocolV1.Receipt) -> Unit = { receipt ->
+                                if (delivered.compareAndSet(false, true)) {
+                                    val safe = if (receipt.requestId == request.requestId &&
+                                        receipt.capabilityId == request.capabilityId &&
+                                        receipt.idempotencyKey == request.idempotencyKey) receipt
+                                    else MediaCapabilityProtocolV1.Receipt(
+                                        request.requestId, request.capabilityId, request.idempotencyKey,
+                                        MediaCapabilityProtocolV1.Code.MODULE_INCOMPATIBLE,
+                                        MediaCapabilityProtocolV1.Outcome.UNKNOWN
+                                    )
+                                    runOnUiThread { result.success(safe.toWire()) }
+                                }
+                            }
+                            try {
+                                OptionalFeaturePorts.media(applicationContext)
+                                    .execute(applicationContext, request, callback)
+                            } catch (error: ModulePortFailure) {
+                                callback(MediaCapabilityProtocolV1.Receipt(
+                                    request.requestId, request.capabilityId,
+                                    request.idempotencyKey, error.code,
+                                    MediaCapabilityProtocolV1.Outcome.REJECTED
+                                ))
+                            } catch (_: Exception) {
+                                callback(MediaCapabilityProtocolV1.Receipt(
+                                    request.requestId, request.capabilityId,
+                                    request.idempotencyKey,
+                                    MediaCapabilityProtocolV1.Code.STATUS_UNKNOWN,
+                                    MediaCapabilityProtocolV1.Outcome.UNKNOWN
+                                ))
+                            }
+                        }
+                    }
                     "getMediaSessionSnapshot", "mediaSessionCommand", "openMediaSession" -> {
                         val feature = featureHost
                         if (feature == null) {
