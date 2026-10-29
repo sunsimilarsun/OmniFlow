@@ -243,6 +243,27 @@ class MainActivity : FlutterActivity() {
                     } catch (_: Exception) {
                         result.error("ZIP_STATE_UNAVAILABLE", "读取 ZIP 状态失败", null)
                     }
+                    "openHostedModule" -> {
+                        val args = call.arguments as? Map<*, *>
+                        val id = args?.get("moduleId") as? String
+                        val route = args?.get("route") as? String
+                        when {
+                            !ModuleHostContractV1.acceptsScreen(id, route) ->
+                                result.error("INVALID_ARGUMENTS", "模块页面不在固定宿主许可范围", null)
+                            !ModuleBuildProfile.isCoreOnlyHost(this) ->
+                                result.error("HOST_UNAVAILABLE", "当前 Core 未启用动态模块宿主", null)
+                            !ModulePreferences.isEnabled(this, id!!) ->
+                                result.error("MODULE_NOT_INSTALLED", "模块未安装或已停用", null)
+                            else -> try {
+                                startActivity(ModuleHostActivity.intentFor(this, id, route!!))
+                                result.success(null)
+                            } catch (_: SecurityException) {
+                                result.error("HOST_DENIED", "系统拒绝打开模块宿主", null)
+                            } catch (_: Exception) {
+                                result.error("HOST_UNAVAILABLE", "模块宿主暂不可用", null)
+                            }
+                        }
+                    }
                     "openZipProbeInstaller" -> try {
                         if (!ModuleBuildProfile.isCoreOnlyHost(this)) {
                             result.error("NOT_CORE_ONLY", "ZIP 实验只支持 Core-only", null)
