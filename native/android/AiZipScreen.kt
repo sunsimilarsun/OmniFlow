@@ -358,18 +358,18 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
             transport = call
             status.text = "正在测试真实 HTTPS 连接"
             work({
-                val secret = vault.read(current.origin) ?: throw AiZipFailure("KEY_MISSING")
                 try {
+                    val secret = vault.read(current.origin) ?: throw AiZipFailure("KEY_MISSING")
                     call.complete(current, secret,
                         JSONArray().put(JSONObject().put("role", "user").put("content", "Reply OK")),
                         {}, maxTokensOverride = 1)
                     post { status.text = "连接测试成功（真实模型响应）" }
                 } catch (failure: AiZipTransportFailure) {
                     post { status.text = "连接测试失败：" + failure.code }
-                } finally {
-                    transport = null
-                    post { sending = false }
                 }
+            }, finished = {
+                transport = null
+                sending = false
             })
         })
     }
