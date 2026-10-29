@@ -266,7 +266,7 @@ def stage(root: Path, destination: Path, *, flutter: str = "flutter") -> dict:
         # Direct Gradle builds read versionCode/versionName from Android
         # local.properties, NOT from the staged pubspec alone. flutter create
         # may default these to 1/1.0 despite OmniFlow's 0.3.0+9 pubspec.
-        explicit_version = re.fullmatch(r"([0-9]+\\.[0-9]+\\.[0-9]+)\\+([1-9][0-9]*)",
+        explicit_version = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)\+([1-9][0-9]*)",
                                         version.group(1))
         if explicit_version is None:
             raise CoreStageRejected("Core requires explicit X.Y.Z+positiveVersionCode")
@@ -278,14 +278,14 @@ def stage(root: Path, destination: Path, *, flutter: str = "flutter") -> dict:
             ("flutter.versionCode", android_version_code),
             ("flutter.versionName", android_version_name),
         ):
-            matches = re.findall(r"^" + re.escape(key) + r"\\s*=.*$", local_text, re.M)
+            matches = re.findall(r"^" + re.escape(key) + r"\s*=.*$", local_text, re.M)
             if len(matches) > 1:
                 raise CoreStageRejected("Duplicate Android local version property: " + key)
             if matches:
-                local_text = re.sub(r"^" + re.escape(key) + r"\\s*=.*$",
+                local_text = re.sub(r"^" + re.escape(key) + r"\s*=.*$",
                                     key + "=" + value, local_text, count=1, flags=re.M)
             else:
-                local_text += ("\\n" if local_text and not local_text.endswith("\\n") else "") + key + "=" + value + "\\n"
+                local_text += ("\n" if local_text and not local_text.endswith("\n") else "") + key + "=" + value + "\n"
         android_local.write_text(local_text, encoding="utf-8")
         dependencies = core_dependencies(root, plan_data["sourcePaths"])
         package_lines = "".join("  " + name + ": " + version + "\n"
