@@ -26,7 +26,7 @@ cp "$root/native/android/ModulePreferences.kt" "$kotlin_dir/ModulePreferences.kt
 for host_source in ModuleBuildProfile.kt WorkspaceFeatureBridge.kt WorkspaceFeatureHost.kt; do
   cp "$root/native/android/$host_source" "$kotlin_dir/$host_source"
 done
-for core_port in FeatureEntryPoints.kt OptionalFeaturePorts.kt HomeProjectionContracts.kt TodoHomeProjectionPublisher.kt ModuleCapabilityProtocolV1.kt MediaCapabilityProtocolV1.kt MediaCapabilityRouter.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
+for core_port in ModuleSplitInstallPolicy.kt ModuleSplitApkInspector.kt ModuleInstallActivity.kt FeatureEntryPoints.kt OptionalFeaturePorts.kt HomeProjectionContracts.kt TodoHomeProjectionPublisher.kt ModuleCapabilityProtocolV1.kt MediaCapabilityProtocolV1.kt MediaCapabilityRouter.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
   cp "$root/native/android/$core_port" "$kotlin_dir/$core_port"
 done
 cp "$root/native/android/BrowserSplitInstallPolicy.kt" "$kotlin_dir/BrowserSplitInstallPolicy.kt"
