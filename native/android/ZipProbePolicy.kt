@@ -26,11 +26,15 @@ object ZipProbePolicy {
     const val ENTRY_CLASS = "dev.omniflow.z1.ProbeEntry"
     fun entryClass(id: String): String = when {
         id == "browser" -> "dev.omniflow.omniflow.BrowserZipEntry"
+        id == "media" -> "dev.omniflow.omniflow.MediaZipEntry"
+        id == "home" -> "dev.omniflow.omniflow.HomeZipEntry"
         id in ModuleHostContractV1.genericIds -> ModuleHostContractV1.ENTRY_CLASS
         else -> ENTRY_CLASS
     }
     fun expectedReply(id: String): String = when {
         id == "browser" -> "OMNIFLOW_BROWSER_OK"
+        id == "media" -> ZipMediaEntrypoint.SELF_TEST_REPLY
+        id == "home" -> "OMNIFLOW_HOME_ABI_V1"
         id in ModuleHostContractV1.genericIds -> "OMNIFLOW_HOSTED_V1:$id"
         else -> EXPECTED_REPLY
     }
@@ -45,12 +49,12 @@ object ZipProbePolicy {
 
     fun validateManifest(value: ZipProbeManifest, coreVersionCode: Long): String? = when {
         value.schemaVersion != 1 -> "UNSUPPORTED_SCHEMA"
-        value.id !in (ModuleHostContractV1.genericIds + setOf(PROBE_ID, "browser")) ->
+        value.id !in (ModuleHostContractV1.moduleIds + PROBE_ID) ->
             "UNSUPPORTED_MODULE"
         value.versionCode <= 0L -> "INVALID_MODULE_VERSION"
         value.minCoreVersionCode <= 0L || coreVersionCode < value.minCoreVersionCode ||
             (value.id == "browser" && coreVersionCode < 10) ||
-            (value.id in ModuleHostContractV1.genericIds &&
+            (value.id in (ModuleHostContractV1.moduleIds - "browser") &&
                 (coreVersionCode < ModuleHostContractV1.MIN_CORE_VERSION_CODE ||
                  value.minCoreVersionCode < ModuleHostContractV1.MIN_CORE_VERSION_CODE)) ->
             "INCOMPATIBLE_CORE"
