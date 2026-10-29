@@ -126,7 +126,7 @@ internal object MediaZipHostReadiness {
                                 val required = if (name == PREFIX + "MediaPlaybackService")
                                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
                                 else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                                if (info.foregroundServiceType and required != required) return false
+                                if ((info.foregroundServiceType and required) != required) return false
                             }
                         }
                     }
