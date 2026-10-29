@@ -1,3 +1,26 @@
+# OmniFlow
+
+Android 本地优先的信息助手，围绕“搜索 → 阅读/播放 → 保存 → 检索 → AI 辅助 → 确认行动 → 备份恢复”组织功能。Core 提供入口和模块装配，Browser、Media、Notes、Todo、RSS、AI、Actions 与可选 Home 各自拥有业务能力。
+
+当前工作基于 ZIP 修复分支 `a57d0a5`，先完成 ZIP 操作反馈与验证闭环。功能边界、当前源码事实、后续负责人和验收标准统一见 **[功能设计与实施路线](docs/PRODUCT_IMPLEMENTATION_PLAN_20261029.md)**。
+
+| 入口 | 用途 |
+| --- | --- |
+| [功能设计与实施路线](docs/PRODUCT_IMPLEMENTATION_PLAN_20261029.md) | 当前产品范围、问题、P0–P4 顺序与本轮验证记录 |
+| [当前架构](docs/ARCHITECTURE.md) | Core、业务模块和两种安装链路的真实关系 |
+| [路线导航](docs/ROADMAP.md) | 当前计划入口及隔离保存的历史路线 |
+| [Z1 ZIP 格式](docs/ZIP_MODULE_Z1_20261029.md) | 签名测试包机制；其中阶段环境/验证结论按对应提交理解 |
+| [工程操作约定](AGENTS.md) | GitHub Actions 逐次授权、构建与交付边界 |
+
+**当前 ZIP 只接受 `z1_probe` 测试模块。** 它通过自检后，也不会把 Browser、Media 等业务模块标为已安装。业务 Split 与 Z1 ZIP 使用各自的状态源；Core-only 最小工作区不包含完整 Flutter 业务页面。实际编译成功、ZIP 验签成功、设备加载成功与业务可用分别记录。
+
+源码入口为 `lib/`、`native/android/`、`modules/` 和 `scripts/`；生成的 `android/` 不是独立源码。新增数据采用文件优先路线，不进行旧业务记录迁移。当前修复只做本地工作，不触发 GitHub Actions。
+
+<details>
+<summary>历史阶段记录（不作为当前架构、任务顺序或验证结论）</summary>
+
+以下保留原 README，记录 B10、R0–R6、Split 与 Z1 各阶段。文中的“当前”“尚未”“已完成”均指对应阶段和提交；与上方现行入口冲突时，以当前源码及本轮实际验证为准。
+
 > **Z1 应用内 ZIP 动态代码实验（2026-10-29，独立分支）**：Core 新增非导出 ZIP 实验安装页、同 Core APK 签名证书的 JAR 验证、SAF 私有只读文件暂存、固定探针 DEX 动态加载及版本回退。只允许 `z1_probe` 测试包，不是 Media/Browser/Flutter 模块的真实 ZIP 安装交付；旧 Split APK 方案保留。Android/Flutter 编译与真机加载尚未验收，不触发 GitHub Actions。见 [Z1 实验与验收说明](docs/ZIP_MODULE_Z1_20261029.md)。
 
 > **本地动态 Split 交付（2026-10-29）**：已实际编译并验证 Core、Media、Browser、Home 四份同版本同签名 APK，Core 无可选业务实现。无需额外配置 Split；五个 Dart 模块仍缺 deferred 编译/加载路径。设备安装验收 NOT_RUN（无连接手机，模拟器未启动）。[产物、验证与阻塞](docs/LOCAL_DYNAMIC_SPLIT_BUILD_20261029.md)。未触发 Actions，未改 main。
@@ -91,3 +114,5 @@ APK交付默认遵循[AGENTS.md](AGENTS.md)：对应SHA的Actions构建并成功
 - [历史B10审计](docs/B10_SYSTEM_AUDIT_20261028.md)、[历史R3构建](docs/R3_LOCAL_BUILD_20261027.md)、[邮箱退出边界](docs/R00_MAIL_RETIREMENT_20261026.md)。
 
 邮箱 OAuth/客户端已退出产品范围。R1 分支还物理删除旧 `/mail` 停用页与启动凭据清理，旧 `mail`/B05 内容导航统一为不可用；不读取/擦除其他用户密钥或文件。旧 PRD/API 和历史 handoff 只作为事实存档，当前开发以实际分支代码为准。
+
+</details>

@@ -1,3 +1,14 @@
+# OmniFlow 实施路线入口 · 2026-10-29
+
+当前唯一执行计划为 **[功能设计与实施路线](PRODUCT_IMPLEMENTATION_PLAN_20261029.md)**，基于 ZIP 修复源码 `a57d0a5` 重新核查。顺序为 P0 ZIP 操作闭环 → P1 统一模块管理 → P2 一个真实业务模块安装闭环 → P3 新数据逐域闭环 → P4 稳定候选交付。依赖、负责人、实际与目标的区别及验收标准见该文档。
+
+本轮只执行 P0，并整理文档入口。Z1 只运行签名 probe；业务 Split 与 Flutter 页面交付分别验收，不将测试包安装等同于八业务模块已经可用。旧 Room 数据迁移、D1/D2 及旧 B10 集成任务已退出当前待办。
+
+<details>
+<summary>历史 B10 / F / R 阶段路线及当时审计依据</summary>
+
+以下是原路线正文。里面的“唯一执行入口”“下一轮”“当前基线”和分支/测试结论均属于历史阶段，不再驱动本轮操作，也不表示当前实现仍使用 Room。
+
 > **R5 第二阶段（2026-10-29）Core-only 依赖收口**：Router→AI/Notes、Main→Home/Todo、NativeLocalSearch→Todo 已改为稳定可选 Port，保持 AI 一次性发送许可与 Notes 同身份 SAF 回执；Native Core 共享 Unicode/UUID/SHA-256，Notes 文件业务退出 Core-only。当前 263 个生产源唯一归属，Core 76；逐文件的 GitHub 静态依赖审计 0 项跨模块候选，构建配置 core.json 不内置功能模块。精确源码 JVM 16/16 与 Android 桩 12/12；**Core-only/完整版 Flutter/Gradle、APK 与真机尚未运行**。交接：[R5 Ports](MODULE_REFACTOR_R5_PORTS_20261029.md)。
 
 > **R5 Core 按需桥接与独立 Flutter 构建配置（2026-10-29）**：MainActivity 不再直接实例化 Notes、Todo、Actions、AI 或控制 Media3 会话；用户首次调用时由 allowlisted WorkspaceFeatureHost 装配模块桥，已有全功能版 MethodChannel 名称保持不变。新增 Core-only main_core.dart、full_workspace_pages.dart 和可验证的 full/core build profile，隔离打包遇未解依赖必须拒绝。Kotlin Stub 30/30、Python 模块/构建测试 25/25 定向通过。Router 对 AI/Notes、Main 对 Home/Todo 等尚未消除；本分支不是已生成独立 Core APK。见 [R5 交接](MODULE_REFACTOR_R5_CORE_20261029.md)。
@@ -279,3 +290,5 @@ I1先在**当前聊天权威存储**实现持久契约，便可与D1并行；不
 - 存储依据：[S00 v1](storage/S00_WORKSPACE_PORT_V1.md)、[ledger](../native/android/content/WorkspaceFileLedger.kt)、[S01快照](../native/android/content/S01LegacyNoteRoomSnapshot.kt)、[S02快照](../native/android/content/S02LegacyRoomSnapshot.kt)、[S03适配器](../lib/src/storage/backup_s00_adapter.dart)、[S09](../lib/src/storage/storage_manager_page.dart)。
 - 当前验证：[B2报告](B10_B2_INTEGRATION_AND_TESTING_20261028.md)、[合并PR #112](https://github.com/sunsimilarsun/OmniFlow/pull/112)、[发布构建说明](https://github.com/sunsimilarsun/OmniFlow/releases/download/omniflow-b10-debug-20261028-7018c90/build-info.json)。
 - 本文替代之前ROADMAP中的当前排期；旧文可从Git历史 `7018c90:docs/ROADMAP.md` 查询。v0.1 PRD/API及2026-10-22/26规划保留作历史，不重新成为执行入口。
+
+</details>

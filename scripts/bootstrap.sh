@@ -26,7 +26,7 @@ cp "$root/native/android/ModulePreferences.kt" "$kotlin_dir/ModulePreferences.kt
 for host_source in ModuleBuildProfile.kt WorkspaceFeatureBridge.kt WorkspaceFeatureHost.kt; do
   cp "$root/native/android/$host_source" "$kotlin_dir/$host_source"
 done
-for core_port in ModuleSplitInstallPolicy.kt ModuleSplitApkInspector.kt ModuleInstallActivity.kt ZipProbePolicy.kt ZipProbeRuntime.kt ZipProbeInstallActivity.kt FeatureEntryPoints.kt OptionalFeaturePorts.kt HomeProjectionContracts.kt TodoHomeProjectionPublisher.kt ModuleCapabilityProtocolV1.kt MediaCapabilityProtocolV1.kt MediaCapabilityRouter.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
+for core_port in ModuleSplitInstallPolicy.kt ModuleSplitApkInspector.kt ModuleInstallActivity.kt ZipProbePolicy.kt ZipProbeRuntime.kt ZipProbeInstallActivity.kt ZipProbeOperation.kt FeatureEntryPoints.kt OptionalFeaturePorts.kt HomeProjectionContracts.kt TodoHomeProjectionPublisher.kt ModuleCapabilityProtocolV1.kt MediaCapabilityProtocolV1.kt MediaCapabilityRouter.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
   cp "$root/native/android/$core_port" "$kotlin_dir/$core_port"
 done
 cp "$root/native/android/BrowserSplitInstallPolicy.kt" "$kotlin_dir/BrowserSplitInstallPolicy.kt"
@@ -117,7 +117,7 @@ cp "$root/native/android/test/ModuleCatalogChecks.kt" "$test_dir/ModuleCatalogCh
 cp "$root/native/android/test/ModuleCatalogTest.kt" "$test_dir/ModuleCatalogTest.kt"
 cp "$root/native/android/test/ModulePreferencesTest.kt" "$test_dir/ModulePreferencesTest.kt"
 cp "$root/native/android/test/ModuleBuildProfileTest.kt" "$test_dir/ModuleBuildProfileTest.kt"
-for installer_test in ModuleSplitInstallPolicyTest.kt ModuleInstallJournalTest.kt ZipProbePolicyTest.kt; do
+for installer_test in ModuleSplitInstallPolicyTest.kt ModuleInstallJournalTest.kt ZipProbePolicyTest.kt ZipProbeInstallActivityTest.kt ZipProbeOperationTest.kt; do
   cp "$root/native/android/test/$installer_test" "$test_dir/$installer_test"
 done
 for port_test in CoreTextPolicyChecks.kt CoreTextPolicyTest.kt OptionalFeaturePortsTest.kt TodoHomePortBoundaryTest.kt ModuleCapabilityProtocolChecks.kt ModuleCapabilityProtocolTest.kt MediaCapabilityProtocolChecks.kt MediaCapabilityProtocolTest.kt; do

@@ -32,6 +32,13 @@ object ZipProbeRuntime {
     private val VERSION_FILE = Regex("[1-9][0-9]*-[0-9a-f]{64}\\.jar")
 
     /** Metadata only. Never treat a file name as evidence of valid loaded code. */
+    fun registeredVersion(context: Context): Long? {
+        val active = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(ACTIVE, null) ?: return null
+        return if (VERSION_FILE.matches(active)) active.substringBefore('-').toLongOrNull() else null
+    }
+
+    /** Metadata only. Never blocks on the synchronized installation worker. */
     fun status(context: Context): String {
         val active = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(ACTIVE, null)
@@ -49,7 +56,13 @@ object ZipProbeRuntime {
         val pending = File.createTempFile(".incoming-", ".jar", directory)
         var installedFile: File? = null
         var newFile = false
+        var phase = "READING_ZIP"
+        fun progress(code: String, message: String) {
+            phase = code
+            ZipProbeOperation.progress(context, code, message)
+        }
         try {
+            progress("READING_ZIP", "正在读取所选 ZIP；云端文件可能需要先下载。")
             val digest = MessageDigest.getInstance("SHA-256")
             val input = context.contentResolver.openInputStream(source)
                 ?: throw Rejected("UNREADABLE_SOURCE")
@@ -75,17 +88,15 @@ object ZipProbeRuntime {
             }
             if (bytes == 0L) throw Rejected("EMPTY_ARCHIVE")
             val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            progress("VERIFYING_SIGNATURE", "正在校验 ZIP 内容、Core 版本和签名。")
             val manifest = verifySignedJar(context, pending)
             val filename = "${manifest.versionCode}-${sha}.jar"
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val active = prefs.getString(ACTIVE, null)
+            val alreadyRegistered = active == filename
             if (active != null && VERSION_FILE.matches(active)) {
-                if (active == filename) {
-                    probe(context, pending)
-                    return Result("ALREADY_INSTALLED", "同一签名和内容的测试模块已经登记")
-                }
                 val oldVersion = active.substringBefore('-').toLongOrNull() ?: 0L
-                if (manifest.versionCode <= oldVersion)
+                if (!alreadyRegistered && manifest.versionCode <= oldVersion)
                     throw Rejected("DOWNGRADE_NOT_ALLOWED")
             }
             val target = File(directory, filename)
@@ -100,24 +111,55 @@ object ZipProbeRuntime {
             // Re-verify and load from the final read-only path, never from
             // external storage or a writable/stale temp file.
             verifySignedJar(context, target)
+            progress("LOADING_PROBE", "签名校验通过，正在加载 DEX 并运行 Z1 自检。")
             probe(context, target)
-            if (!prefs.edit().putString(ACTIVE, filename)
-                    .putString(PREVIOUS, active).commit())
-                throw Rejected("REGISTRY_WRITE_FAILED")
-            return Result("PROBE_OK", "签名、完整性、动态 DEX 加载和自检均已通过")
+            progress("REGISTERING", "自检通过，正在保存测试包登记。")
+            val registration = prefs.edit().putString(ACTIVE, filename)
+            if (!alreadyRegistered) registration.putString(PREVIOUS, active)
+            if (!registration.commit()) {
+                // commit(false) may already change the in-memory registry. Keep the
+                // verified target: deleting it could leave that registry dangling.
+                return Result("REGISTRY_WRITE_FAILED", "自检通过，但登记保存结果不确定；已保留验证文件，请重启后验证登记版本。")
+            }
+            return if (alreadyRegistered) Result("ALREADY_INSTALLED", "已登记的同一测试包在最终路径重新验证并自检通过。")
+                else Result("PROBE_OK", "签名、完整性、动态 DEX 加载和 Z1 自检通过；这不会安装业务模块。")
         } catch (error: Rejected) {
             if (newFile) installedFile?.delete()
             return Result(error.code,
-                (error.detail?.let { "$it；" } ?: "") + "ZIP 未启用；原版本保持不变")
+                (error.detail ?: rejectionMessage(error.code)) + "；ZIP 未启用，原登记保持不变。")
+        } catch (_: SecurityException) {
+            if (newFile) installedFile?.delete()
+            return if (phase == "READING_ZIP") Result("SOURCE_ACCESS_DENIED", "无权读取所选文件，请重新选择并授权；原登记保持不变。")
+                else Result("SIGNATURE_INVALID", "ZIP 签名或内容校验失败，请重新下载同签名的 Z1 测试包；原登记保持不变。")
         } catch (_: Exception) {
             if (newFile) installedFile?.delete()
-            return Result("INSTALL_FAILED", "无法验证或加载 ZIP；原版本保持不变")
+            return when (phase) {
+                "READING_ZIP" -> Result("SOURCE_READ_FAILED", "文件未能读取完成，请下载到本机后重新选择；原登记保持不变。")
+                "VERIFYING_SIGNATURE" -> Result("ARCHIVE_INVALID", "文件不是可验证的 Z1 签名 ZIP 或清单无效；原登记保持不变。")
+                "LOADING_PROBE" -> Result("PROBE_LOAD_FAILED", "ZIP 已验签，但 DEX 加载或自检失败；原登记保持不变。")
+                else -> Result("INSTALL_FAILED", "测试包登记未完成；请重新验证已登记版本。")
+            }
         } catch (_: LinkageError) {
             if (newFile) installedFile?.delete()
             return Result("CODE_LINK_FAILED", "ZIP 代码不兼容；原版本保持不变")
         } finally {
             pending.delete()
         }
+    }
+
+    private fun rejectionMessage(code: String): String = when (code) {
+        "SIGNER_MISMATCH", "UNKNOWN_CORE_SIGNER" -> "测试包签名与当前 Core 不匹配，请使用同批发行的 Z1 包"
+        "UNSIGNED_ARCHIVE" -> "ZIP 未签名，只接受与 Core 同签名的 Z1 测试包"
+        "UNSUPPORTED_MODULE" -> "当前仅支持 z1_probe 自检包，不能安装业务模块 ZIP"
+        "DOWNGRADE_NOT_ALLOWED" -> "拒绝同版本不同内容或降级包，请使用更高版本或回退按钮"
+        "ARCHIVE_TOO_LARGE", "ZIP_BOMB" -> "ZIP 超出允许的大小限制"
+        "EMPTY_ARCHIVE", "EMPTY_CONTENT" -> "ZIP 或必需文件为空，请重新下载"
+        "UNREADABLE_SOURCE" -> "文件选择器提供的文件无法读取，请下载到本机再选择"
+        "BAD_PROBE_INTERFACE", "PROBE_SELF_TEST_FAILED" -> "测试包接口或自检返回值不符合 Z1 协议"
+        "EXISTING_FILE_CONFLICT" -> "已有测试文件与登记内容冲突，请保留当前状态并检查安装包"
+        "READ_ONLY_REQUIRED", "UNSAFE_CODE_FILE" -> "无法建立只读的私有代码文件，拒绝加载"
+        "REGISTRY_WRITE_FAILED" -> "测试包登记写入失败"
+        else -> "ZIP 未通过安全或兼容性检查（$code）"
     }
 
     /** Explicit user action only. Failing a check does not execute the file. */

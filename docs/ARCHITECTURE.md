@@ -1,3 +1,46 @@
+# OmniFlow 当前架构 · 2026-10-29
+
+核查基线为 `a57d0a5`。产品边界和实施顺序见 **[功能设计与实施路线](PRODUCT_IMPLEMENTATION_PLAN_20261029.md)**；本节描述已有源码，后续通用 ZIP 模块与动态 Flutter 页面均为待实现目标。
+
+```mermaid
+flowchart TD
+    Router[原生 Router] --> External[用户指定 App]
+    Router --> Ports[Core 可选能力 Port]
+    Core[Core 设置与模块中心] --> Catalog[签名 base profile + Android splitNames]
+    Core --> Split[ModuleInstallActivity / 系统 Split 安装]
+    Split --> Catalog
+    Core --> Zip[Z1 ZIP 测试页]
+    Zip --> Operation[应用级单任务 / 持久回执]
+    Core --> Receipt[getZipProbeState 只读诊断]
+    Receipt --> Operation
+    Operation --> Probe[验签 / 固定 probe DEX 自检]
+    Probe --> Registry[Z1 active / previous 登记]
+    Ports --> Native[已安装原生业务模块]
+    Full[完整包 Flutter 工作区] --> Host[按需 WorkspaceFeatureHost]
+    Host --> Native
+    Native --> Stores[各领域 Repository / S00 / 系统任务]
+```
+
+图中 Z1 登记与业务模块目录相互独立。Z1 不注册 Browser/Media 能力；完整包 Flutter 工作区也不会因追加原生 Split 自动出现在 Core-only 中。
+
+| 责任 | 当前源码 | 实际边界 |
+| --- | --- | --- |
+| Core UI | `lib/main_core.dart`、`lib/src/core/core_settings_page.dart` | 最小设置/搜索/模块入口，不导入完整业务页面 |
+| 业务 UI 组合 | `lib/main.dart`、`lib/src/workspace/full_workspace_pages.dart` | 完整包静态组合 Notes/Todo/RSS/AI/Actions；尚无 Core-only 动态 Dart 加载路径 |
+| 模块发现 | `ModuleCatalog`、`ModuleBuildProfile`、`ModulePreferences` | 八业务模块；安装由 base profile 和系统 splitNames 决定，只有 Browser 开放停用 |
+| 能力桥接 | `WorkspaceFeatureHost`、`WorkspaceFeatureContracts`、`OptionalFeaturePorts` | 用户显式调用后按允许列表装配已安装模块；Core 不接收任意类名 |
+| 系统 Split | `ModuleInstallActivity`、`ModuleSplitInstallPolicy` | 经系统 PackageInstaller 安装；系统回执与重新发现共同核对结果 |
+| Z1 ZIP | `ZipProbeInstallActivity`、`ZipProbeOperation`、`ZipProbeRuntime`、`ZipProbePolicy` | 应用级单任务与可回读诊断；仅同 Core 签名的固定 z1_probe，私有只读文件、验签、自检、登记/回退；没有通用业务模块宿主 |
+| 文件笔记 | `DocumentsWorkspaceBridge`、新 Markdown Notes/S00 路径 | 不再经过旧 ContentBridge/Room；完整检索/引用/恢复仍按域验收 |
+| 其他业务状态 | Todo SQLite、媒体 DownloadIndex/缓存、AI/RSS 各自仓库 | 当前事实与未来文件优先目标分别描述，不宣称所有领域已完成切换 |
+
+目标保持领域唯一写入者、内部可重建投影、秘密/授权与业务文件分离；Home 是可选摘要和入口。新记录逐域实现文件优先，不迁移旧业务数据。停用不删数据、导航成功不等于业务成功、安装结果不等于完整功能验收。
+
+<details>
+<summary>历史 B10 架构及阶段目标（非当前实现图）</summary>
+
+以下保留原 B10 正文供追溯，其中 Room、ContentRepository、迁移和“单 APK 不拆独立包”等说明对应旧阶段。旧图不代表当前源码，未实现目标也不能作为已存在的接口使用。
+
 # OmniFlow 当前架构与目标设计 · B10
 
 > **R2 候选事实（尚未集成）**：`MainActivity → DocumentsWorkspaceBridge → SAF` 已取代 `MainActivity → ContentBridge/Room → SAF`；旧 Room 生产源码与构建插件退出，Home/Todo 用独立 SQLite，Media3 独立运行。残余纯迁移工具尚待清理。详见 [R2 交接](MODULE_REFACTOR_R2_ROOM_DECOUPLING_20261028.md)；本次不运行 GitHub Actions。
@@ -206,3 +249,5 @@ API凭据始终按origin隔离；诊断/通知/备份不含明文秘密和签名
 - 行为测试验证入口→真实store→回执/投影；codec测试不替代业务接线，Robolectric不替代真实Provider/Alarm/媒体后台与覆盖升级。
 - 每个工作包的故障恢复测试与成功路径同批完成；真实旧数据authority切换受声明范围的恢复/设备门禁约束。
 - 架构新契约由[路线图](ROADMAP.md)对应owner实现和验收后，才从“目标”更新为“当前”。
+
+</details>

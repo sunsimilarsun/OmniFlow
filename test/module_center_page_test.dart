@@ -12,6 +12,20 @@ class FakeModuleControl extends ModuleControl {
   bool mediaInstalled = false;
   bool failOpen = false;
   bool zipOpened = false;
+  Map<String, dynamic> zipState = {
+    'eligible': true,
+    'busy': false,
+    'code': 'NOT_INSTALLED',
+    'message': '尚未安装 Z1 测试模块',
+    'registeredVersion': null,
+  };
+  bool failZipState = false;
+
+  @override
+  Future<ZipProbeState> loadZipProbe() async {
+    if (failZipState) throw StateError('ZIP state unavailable');
+    return ZipProbeState.fromWire(zipState);
+  }
 
   List<ModuleState> get states => [
     ModuleState(
@@ -83,6 +97,7 @@ void main() {
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(channel, (call) async {
         calls.add(call.method);
+        return null;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       const control = ModuleControl();
@@ -177,7 +192,9 @@ void main() {
     tester,
   ) async {
     final control = FakeModuleControl();
-    await tester.pumpWidget(MaterialApp(home: ModuleCenterPage(control: control)));
+    await tester.pumpWidget(
+      MaterialApp(home: ModuleCenterPage(control: control)),
+    );
     await tester.pumpAndSettle();
     final zipButton = find.text('ZIP 模块安装实验（Z1）');
     await tester.ensureVisible(zipButton);
@@ -194,11 +211,94 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call.method);
+      return null;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await const ModuleControl().openZipProbe();
     expect(calls, ['openZipProbeInstaller']);
   });
+
+  test(
+    'ZIP state uses a read-only command and rejects malformed receipts',
+    () async {
+      const channel = MethodChannel('dev.omniflow/router');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'getZipProbeState');
+        return FakeModuleControl().zipState;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final state = await const ModuleControl().loadZipProbe();
+      expect(state.registeredVersion, isNull);
+      expect(state.busy, isFalse);
+      expect(
+        () => ZipProbeState.fromWire({'code': 'PROBE_OK'}),
+        throwsFormatException,
+      );
+    },
+  );
+
+  testWidgets(
+    'returning from ZIP installer shows receipt without installing business modules',
+    (tester) async {
+      final control = FakeModuleControl();
+      await tester.pumpWidget(
+        MaterialApp(home: ModuleCenterPage(control: control)),
+      );
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.paused,
+      );
+      control.zipState = {
+        'eligible': true,
+        'busy': false,
+        'code': 'PROBE_OK',
+        'message': '测试模块自检通过',
+        'registeredVersion': 1,
+      };
+      tester.binding.handleAppLifecycleStateChanged(
+        AppLifecycleState.resumed,
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('PROBE_OK'), findsOneWidget);
+      expect(find.textContaining('测试模块自检通过'), findsOneWidget);
+      expect(find.textContaining('登记版本：v1'), findsOneWidget);
+      expect(control.mediaInstalled, isFalse);
+      expect(find.byKey(const ValueKey('open-media')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'pending ZIP receipt refreshes while module center is visible and clears stale state on failure',
+    (tester) async {
+      final control = FakeModuleControl();
+      control.zipState.addAll({
+        'busy': true,
+        'code': 'READING',
+        'message': '正在读取 ZIP',
+      });
+      await tester.pumpWidget(
+        MaterialApp(home: ModuleCenterPage(control: control)),
+      );
+      await tester.pump();
+      expect(find.textContaining('READING'), findsOneWidget);
+      control.zipState.addAll({
+        'busy': false,
+        'code': 'SIGNER_MISMATCH',
+        'message': 'ZIP 签名不匹配',
+      });
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(find.textContaining('SIGNER_MISMATCH'), findsOneWidget);
+      control.failZipState = true;
+      await tester.tap(find.byKey(const ValueKey('refresh-zip-state')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('ZIP 状态读取失败'), findsOneWidget);
+      expect(find.textContaining('SIGNER_MISMATCH'), findsNothing);
+      expect(find.byKey(const ValueKey('toggle-browser')), findsOneWidget);
+    },
+  );
 
   testWidgets('missing module opens installer but remains uninstalled', (
     tester,
@@ -235,7 +335,7 @@ void main() {
       await tester.tap(open);
       await tester.pumpAndSettle();
       expect(find.textContaining('无法打开媒体'), findsOneWidget);
-    expect(find.textContaining('模块与当前 Core 不兼容'), findsOneWidget);
+      expect(find.textContaining('模块与当前 Core 不兼容'), findsOneWidget);
     },
   );
 

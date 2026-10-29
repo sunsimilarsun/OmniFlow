@@ -238,6 +238,11 @@ class MainActivity : FlutterActivity() {
                     } catch (_: Exception) {
                         result.error("ROUTER_LAUNCH_FAILED", "无法启动原生搜索窗口", null)
                     }
+                    "getZipProbeState" -> try {
+                        result.success(ZipProbeOperation.state(applicationContext))
+                    } catch (_: Exception) {
+                        result.error("ZIP_STATE_UNAVAILABLE", "读取 ZIP 状态失败", null)
+                    }
                     "openZipProbeInstaller" -> try {
                         if (!ModuleBuildProfile.isCoreOnlyHost(this)) {
                             result.error("NOT_CORE_ONLY", "ZIP 实验只支持 Core-only", null)

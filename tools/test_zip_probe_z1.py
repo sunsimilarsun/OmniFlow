@@ -99,7 +99,7 @@ class ZipProbeWiringTest(unittest.TestCase):
         owners = json.loads((ROOT / "modules/source_owners.json")
                             .read_text(encoding="utf-8"))["sources"]
         for filename in ("ZipProbePolicy.kt", "ZipProbeRuntime.kt",
-                         "ZipProbeInstallActivity.kt"):
+                         "ZipProbeInstallActivity.kt", "ZipProbeOperation.kt"):
             self.assertEqual(owners["native/android/" + filename], "core")
             for script in ("scripts/bootstrap.sh", "scripts/bootstrap.ps1"):
                 self.assertIn(filename, (ROOT / script).read_text(encoding="utf-8"))
@@ -132,6 +132,7 @@ class ZipProbeWiringTest(unittest.TestCase):
     def test_file_selection_reports_progress_and_terminal_status(self):
         activity = (ROOT / "native/android/ZipProbeInstallActivity.kt").read_text(encoding="utf-8")
         runtime = (ROOT / "native/android/ZipProbeRuntime.kt").read_text(encoding="utf-8")
+        operation = (ROOT / "native/android/ZipProbeOperation.kt").read_text(encoding="utf-8")
         for expected in (
             "onActivityResult(requestCode: Int, resultCode: Int, data: Intent?)",
             "PICKER_NO_CONTENT_URI",
@@ -139,17 +140,18 @@ class ZipProbeWiringTest(unittest.TestCase):
             "PICK_CANCELLED",
             "FILE_SELECTED",
             'work("INSTALL")',
-            "progress.visibility = View.VISIBLE",
-            "progress.visibility = View.GONE",
-            "SAVED_RESULT_CODE",
+            "progress.visibility = if (busy) View.VISIBLE else View.GONE",
+            "ZipProbeOperation.observe",
+            "ZipProbeOperation.removeObserver",
             "currentCoreVersionCode()",
             "setTextColor(Color.BLACK)",
-            "Toast.makeText",
-            "Log.i(LOG_TAG",
         ):
             self.assertIn(expected, activity)
-        self.assertIn('getSharedPreferences(UI_PREFS, MODE_PRIVATE)', activity)
-        self.assertIn('putString(SAVED_RESULT_CODE, result.code)', activity)
+        self.assertIn('putString("result_code", value.code)', operation)
+        self.assertIn('OPERATION_INTERRUPTED', operation)
+        self.assertIn('Log.i(LOG_TAG', operation)
+        self.assertIn('"getZipProbeState" ->',
+                      (ROOT / "native/android/MainActivity.kt").read_text(encoding="utf-8"))
         self.assertIn('code == "INCOMPATIBLE_CORE"', runtime)
         self.assertIn('ZIP 要求最低 versionCode=', runtime)
         self.assertIn('当前 Core versionCode=', runtime)

@@ -279,6 +279,7 @@
     "lib/src/core/feature_launcher_page.dart": "core",
     "native/android/ZipProbePolicy.kt": "core",
     "native/android/ZipProbeRuntime.kt": "core",
-    "native/android/ZipProbeInstallActivity.kt": "core"
+    "native/android/ZipProbeInstallActivity.kt": "core",
+    "native/android/ZipProbeOperation.kt": "core"
   }
 }

@@ -41,7 +41,8 @@ class ModuleInstallerWiringTest(unittest.TestCase):
         native = (ROOT / "native/android/MainActivity.kt").read_text(encoding="utf-8")
         self.assertIn("'openModuleInstaller'", source)
         self.assertIn('"openModuleInstaller" ->', native)
-        self.assertIn("if (state == AppLifecycleState.resumed) _reload()", source)
+        self.assertIn("_foreground = state == AppLifecycleState.resumed", source)
+        self.assertRegex(source, r"if \(_foreground\)\s*\{\s*_reload\(\);")
         self.assertIn("dynamic_split", source)
         self.assertIn("ModuleBuildProfile.isCoreOnlyHost(this)", native)
 
