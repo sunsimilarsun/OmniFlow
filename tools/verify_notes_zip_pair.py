@@ -41,6 +41,8 @@ def inspect_notes_zip(path: Path, core_version: int) -> dict:
             manifest = json.loads(raw.decode("utf-8"))
             if not isinstance(manifest, dict):
                 raise ReleasePairRejected("Notes ZIP manifest is not an object")
+    except ReleasePairRejected:
+        raise
     except (OSError, zipfile.BadZipFile, ValueError, UnicodeError) as exc:
         raise ReleasePairRejected("Notes ZIP could not be inspected") from exc
     expected_fields = {
