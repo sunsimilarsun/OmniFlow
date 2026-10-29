@@ -186,12 +186,13 @@ object MediaCapabilityProtocolV1 {
             Capability.PLAY -> {
                 val url = args["url"]
                 val offlineId = args["offlineTaskId"]
-                if (url == null && offlineId == null) return Code.INVALID_ARGUMENTS
+                // Exactly one identity: do not silently choose between a
+                // signed network URL and an unrelated stored task.
+                if ((url == null) == (offlineId == null)) return Code.INVALID_ARGUMENTS
                 if (url != null && !validHttpUrl(url)) return Code.INVALID_URL
-                if (args.containsKey("offlineTaskId") && offlineId == null) {
-                    return Code.INVALID_ARGUMENTS
-                }
                 if (request.idempotencyKey == null) return Code.INVALID_ARGUMENTS
+                if (url == null && (args.containsKey("refererOrigin") ||
+                        args.containsKey("userAgent"))) return Code.INVALID_ARGUMENTS
                 if (args.containsKey("refererOrigin") && url != null &&
                     !isHttpsUrl(url as String)) return Code.INVALID_ARGUMENTS
             }
