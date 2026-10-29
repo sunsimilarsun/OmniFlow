@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from io import BytesIO
 from pathlib import Path
 import sys
 import tempfile
@@ -36,15 +37,27 @@ class TodoZipDeliveryTest(unittest.TestCase):
         self.out = self.root / "Todo.zip"
         self.android.write_bytes(b"fixture")
         self.compiler.write_bytes(b"fixture")
+        with BytesIO() as buffer:
+            with zipfile.ZipFile(buffer, "w") as classes:
+                for name in ("TodoStore", "TodoBridge", "PortableTodoLegacyAudit",
+                             "PortableTodoLegacySqliteCapture"):
+                    classes.writestr("dev/omniflow/omniflow/" + name + ".class", b"fixture")
+            compiled = buffer.getvalue()
         for aar in (self.feature, self.core):
             with zipfile.ZipFile(aar, "w") as z:
-                z.writestr("classes.jar", b"fixture")
+                z.writestr("classes.jar", compiled)
 
     @staticmethod
     def simulate_d8(args: list[str], check: bool) -> None:
         if not check:
             raise AssertionError("D8 result MUST be checked")
         assert "--classpath" in args and "--output" in args and "--min-api" in args
+        with zipfile.ZipFile(args[-1]) as runtime:
+            paths = runtime.namelist()
+            assert "dev/omniflow/omniflow/TodoStore.class" in paths
+            assert all("TodoBridge" not in p and
+                       "PortableTodoLegacyAudit" not in p and
+                       "PortableTodoLegacySqliteCapture" not in p for p in paths)
         target = Path(args[args.index("--output") + 1])
         target.joinpath("classes.dex").write_bytes(DEX_FIXTURE)
 
