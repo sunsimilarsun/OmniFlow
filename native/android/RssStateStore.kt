@@ -186,8 +186,8 @@ internal class RssStateStore(context: Context) {
     fun markRead(ids: Iterable<String>, favorite: Boolean? = null) {
         val safe = ids.filter { it.matches(Regex("[a-f0-9]{32}")) }.take(200).toSet()
         change { old ->
-            if (favorite == null) old.copy(read = (old.read + safe).takeLast(12000).toSet())
-            else old.copy(favorites = if (favorite) (old.favorites + safe).takeLast(12000).toSet()
+            if (favorite == null) old.copy(read = (old.read + safe).toList().takeLast(12000).toSet())
+            else old.copy(favorites = if (favorite) (old.favorites + safe).toList().takeLast(12000).toSet()
                 else old.favorites - safe)
         }
     }
