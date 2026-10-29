@@ -145,6 +145,30 @@ class AiZipHistoryTest {
         assertFalse(file.plain().contains("late"))
     }
 
+    @Test fun privacyClearRetiresAllRequestsAndErasesAllOriginCredentials() {
+        val file = MemoryFile()
+        val keys = MemoryFile()
+        val history = AiZipHistory(file)
+        val vault = AiZipCredentialVault(keys)
+        val one = history.reservation("private convo 1", contextExcerpt = "private reference")
+        history.newConversation()
+        val two = history.reservation("private convo 2")
+        vault.write("https://api.openai.com", "private-key")
+        vault.write("https://example.org", "other-private-key")
+        history.clearAllConversations()
+        vault.clearAll()
+        val plain = file.plain()
+        assertFalse(plain.contains("private convo 1"))
+        assertFalse(plain.contains("private convo 2"))
+        assertFalse(plain.contains("private reference"))
+        assertTrue(plain.contains(one.requestId))
+        assertTrue(plain.contains(two.requestId))
+        assertEquals(0, history.snapshot().getJSONArray("conversations").length())
+        assertNull(vault.read("https://api.openai.com"))
+        assertNull(vault.read("https://example.org"))
+        failure("REQUEST_RETIRED") { history.reservation("replay", one.requestId) }
+    }
+
     @Test fun credentialsAreScopedByExactHttpsOriginAndNotInHistory() {
         val file = MemoryFile()
         val store = AiZipCredentialVault(file)
