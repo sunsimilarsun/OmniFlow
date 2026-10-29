@@ -89,6 +89,12 @@ internal class TodoStore private constructor(context: Context) {
     )
     fun hasPrimaryFile(): Boolean = file.exists()
 
+    private fun validateFileDigest(current: PortableTodoSnapshot) {
+        val plain = current.copy(source = current.source.copy(sha256 = "0".repeat(64)))
+        if (PortableTodoRules.sha256Utf8(PortableTodoJson.encode(plain)) != current.source.sha256)
+            throw TodoRejected("TASK_FILE_HASH_MISMATCH")
+    }
+
     @Synchronized fun snapshot(): PortableTodoSnapshot = try {
         if (!file.exists()) empty()
         else PortableTodoJson.decodeUtf8(file.readFully()).also { current ->
@@ -96,9 +102,7 @@ internal class TodoStore private constructor(context: Context) {
                 current.source.revision.toLongOrNull() == null ||
                 current.source.revision.toLong() <= 0L)
                 throw TodoRejected("INVALID_FILE_AUTHORITY")
-            val plain = current.copy(source = current.source.copy(sha256 = "0".repeat(64)))
-            if (PortableTodoRules.sha256Utf8(PortableTodoJson.encode(plain)) != current.source.sha256)
-                throw TodoRejected("TASK_FILE_HASH_MISMATCH")
+            validateFileDigest(current)
         }
     } catch (error: TodoRejected) {
         throw error
@@ -237,7 +241,8 @@ internal class TodoStore private constructor(context: Context) {
             val matches = when (filter) {
                 "pending" -> task.completedAt == null
                 "today" -> task.completedAt == null && d == today
-                "upcoming" -> task.completedAt == null && d != null && d >= today
+                "upcoming" -> task.completedAt == null && d != null &&
+                    (d > today || d == today && (task.dueTime == null || task.dueTime >= clock))
                 "overdue" -> task.completedAt == null && d != null &&
                     (d < today || d == today && task.dueTime != null && task.dueTime < clock)
                 "completed" -> task.completedAt != null
@@ -497,8 +502,15 @@ internal class TodoStore private constructor(context: Context) {
             catch (error: PortableTodoRejected) { fail(error.code) }
         if (!incoming.source.complete || incoming.source.origin != "file_primary")
             fail("UNSUPPORTED_RESTORE_SOURCE")
+        validateFileDigest(incoming)
         if (incoming.snapshotId != existing.snapshotId && existing.tasks.isNotEmpty())
             fail("RESTORE_IDENTITY_CONFLICT")
+        val previousById = existing.tasks.associateBy { it.id }
+        for (task in incoming.tasks) {
+            val old = previousById[task.id] ?: continue
+            if (old.deletedAt != null && task.deletedAt == null)
+                fail("RESTORE_TOMBSTONE_RESURRECTION")
+        }
         // Never decrease source generation or trust the imported source hash.
         commit(existing, incoming.copy(snapshotId = existing.snapshotId), redact = true)
         return mapOf("restored" to true, "taskCount" to incoming.tasks.count { it.deletedAt == null })
