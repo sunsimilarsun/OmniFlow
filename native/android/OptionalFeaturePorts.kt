@@ -7,6 +7,19 @@ import android.os.CancellationSignal
  * Stable Core-owned capabilities implemented only by trusted optional modules.
  * Callers must request a specific capability; there is no automatic fallback.
  */
+/**
+ * Public Core ABI for Media's lazily loaded v1 provider.
+ * The provider owns persistence, task deduplication and eventual state;
+ * Core only validates and routes the request. No Media3 dependency here.
+ */
+interface MediaCapabilityPort {
+    fun execute(
+        context: Context,
+        request: MediaCapabilityProtocolV1.Request,
+        callback: (MediaCapabilityProtocolV1.Receipt) -> Unit
+    )
+}
+
 internal interface RouterAiDraftPort {
     fun createApprovedDraft(context: Context, rawInput: String): String
     fun consumeFreshPermit(context: Context, requestId: String, originalInput: String?): Boolean
@@ -68,6 +81,24 @@ internal object OptionalFeaturePorts {
         if (!contract.isInstance(instance))
             throw ModulePortFailure("MODULE_INCOMPATIBLE")
         return contract.cast(instance)
+    }
+
+    /**
+     * A compiled-but-obsolete Media provider has no MediaCapabilityPortAdapter;
+     * report an ABI mismatch, never pretend Media is uninstalled or dispatch to
+     * Browser/third-party apps behind the user's back.
+     */
+    fun media(context: Context): MediaCapabilityPort = try {
+        resolve(
+            context, "media", "dev.omniflow.omniflow.MediaCapabilityPortAdapter",
+            MediaCapabilityPort::class.java
+        )
+    } catch (failure: ModulePortFailure) {
+        if (failure.code == "MODULE_NOT_INSTALLED" &&
+            "media" in ModuleBuildProfile.installedIds(context)) {
+            throw ModulePortFailure("MODULE_INCOMPATIBLE")
+        }
+        throw failure
     }
 
     fun ai(context: Context): RouterAiDraftPort = resolve(
