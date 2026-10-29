@@ -466,7 +466,7 @@ $zipProbeActivity = @'
 '@
 if (-not $raw.Contains('android:name=".ZipProbeInstallActivity"')) {
   $raw = $raw.Replace('</application>', $zipProbeActivity + [Environment]::NewLine + '    </application>')
-} elseif ($raw -notmatch '<activity\\b(?=[^>]*android:name="\\.ZipProbeInstallActivity")(?=[^>]*android:exported="false")[^>]*/>') {
+} elseif ($raw -notmatch '<activity\b(?=[^>]*android:name="\.ZipProbeInstallActivity")(?=[^>]*android:exported="false")[^>]*/>') {
   throw 'Unsafe ZIP probe installer manifest'
 }
 # Keep the Windows host aligned with patch_android_manifest.py: migrate a
