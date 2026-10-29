@@ -46,6 +46,8 @@ $D8Jar = [IO.Path]::GetFullPath($D8Jar)
 $env:Path = (Join-Path $FlutterSdk 'bin') + ';' + $env:Path
 New-Item -ItemType Directory -Force -Path $Output | Out-Null
 $Output = (Resolve-Path -LiteralPath $Output).Path
+$transcript = Join-Path $Output 'notes-zip-build.log'
+Start-Transcript -Path $transcript -Force -ErrorAction Stop | Out-Null
 $stage = Join-Path $Output 'notes-project'
 $artifacts = Join-Path $Output 'artifacts'
 $validation = Join-Path $Output 'validation'
@@ -117,3 +119,4 @@ foreach ($file in @($zip)) {
 Write-Host "Signed Notes ZIP and verification results: $Output"
 Write-Host 'Artifact gates passed only if the script exited successfully.'
 Write-Host 'Real Android ART/SAF/install/update/rollback tests are still REQUIRED.'
+Stop-Transcript | Out-Null
