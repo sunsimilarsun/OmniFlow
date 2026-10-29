@@ -77,6 +77,17 @@ URL 最长 8192 字符；只允许 http(s)，必须有 host，不得含 userinfo
 - retryable 是给用户再查询或决策的提示，不是 Core 的自动重试开关。
 - 常见错误：INVALID_ARGUMENTS、INVALID_URL、UNSUPPORTED_VERSION、UNKNOWN_CAPABILITY、MODULE_NOT_INSTALLED、MODULE_DISABLED、MODULE_INCOMPATIBLE、USER_CONFIRMATION_REQUIRED、IDEMPOTENCY_CONFLICT、PERMISSION_DENIED、USER_CANCELLED、ACTIVITY_UNAVAILABLE、TASK_NOT_FOUND、BUSY、THROTTLED、LOW_SPACE、SESSION_ERROR、HOST_DETACHED、EXECUTION_FAILED、STATUS_UNKNOWN。
 
+### 成功回执 data 字段（严格白名单）
+
+| 能力 | 允许字段 | 约束 |
+| --- | --- | --- |
+| media.play | operationId、sessionId、mediaRef、state | ID 为安全不透明标识；state 仅 queued/opening/playing/unknown |
+| media.download | taskId、taskState、cacheEvidence、bytesDownloaded、bytesTotal、retryAfterMs | taskState 为 queued/running/paused/completed/failed/unknown；cacheEvidence 为 complete/partial/unknown；三个数值字段是非负整数 |
+| media.library | opened、targetId | opened 为布尔值，targetId 为安全不透明标识 |
+| media.savedCandidates | matches、nextCursor、hasMore | matches 最多 50 项；每项只允许 taskId、matchType (exact/possible)、taskState、cacheEvidence、kind、title；nextCursor ≤256 字符，hasMore 为布尔 |
+
+成功回执 data 不得包含完整 URL、签名 Query、Headers、Cookie、Authorization 或本地文件路径。未知字段被 Core 拒绝并映射为 MODULE_INCOMPATIBLE/unknown。拒绝或未知回执不泄露 data；message 最长 256 字符，不能包含 URL、Authorization、Cookie 或控制字符。
+
 ## 4. 幂等与下载去重
 
 1. 每次操作有 requestId，重试同一逻辑动作必须保留 idempotencyKey。协议使用 schemaVersion + capabilityId + 按键排序的 arguments 生成稳定 SHA-256 指纹，排除 requestId 和 idempotencyKey。
