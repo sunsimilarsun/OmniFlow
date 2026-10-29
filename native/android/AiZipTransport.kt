@@ -68,7 +68,11 @@ internal class AiZipTransportFailure(val code: String) : IllegalStateException(c
  * One-shot cancellable SSE request. Never retries, follows redirects or exposes
  * provider response/error bodies to UI, logcat, history or telemetry.
  */
-internal class AiZipTransport {
+internal class AiZipTransport(
+    private val openConnection: (String) -> HttpsURLConnection = {
+        java.net.URL(it).openConnection() as HttpsURLConnection
+    }
+) {
     @Volatile private var cancelled = false
     @Volatile private var connection: HttpsURLConnection? = null
 
@@ -89,7 +93,7 @@ internal class AiZipTransport {
             throw AiZipTransportFailure("KEY_MISSING")
         if (messages.length() == 0) throw AiZipTransportFailure("EMPTY_PROMPT")
         val conn = try {
-            java.net.URL(config.endpoint).openConnection() as HttpsURLConnection
+            openConnection(config.endpoint)
         } catch (_: Exception) { throw AiZipTransportFailure("NETWORK_UNKNOWN") }
         connection = conn
         val accumulated = StringBuilder()
