@@ -4,7 +4,7 @@ package dev.omniflow.omniflow
  * Small, side-effect-free catalog. Core Router, settings and storage do not
  * appear here: they must remain available when every optional module is off.
  *
- * Installed means compiled into this APK, not a downloadable split. A module
+ * Installed means built into the base or confirmed by Android splitNames. A module
  * becomes switchable only after all of its entry points and lifecycle paths
  * have been guarded.
  */
@@ -15,14 +15,15 @@ data class ModuleDefinition(
     val capabilities: Set<String>,
     val canDisable: Boolean = false
 ) {
-    fun toWire(enabled: Boolean, installed: Boolean = true): Map<String, Any> = mapOf(
+    fun toWire(enabled: Boolean, installed: Boolean = true,
+               delivery: String = if (installed) "built_in" else "not_installed"): Map<String, Any> = mapOf(
         "id" to id,
         "title" to title,
         "summary" to summary,
         "capabilities" to capabilities.sorted(),
         "capabilityApiVersion" to ModuleCapabilityProtocolV1.VERSION,
         "installed" to installed,
-        "delivery" to if (installed) "built_in" else "not_installed",
+        "delivery" to delivery,
         "canDisable" to canDisable,
         "enabled" to enabled
     )
