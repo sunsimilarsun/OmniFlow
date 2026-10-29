@@ -125,6 +125,33 @@ internal object MediaCapabilityProtocolChecks {
             data = mapOf("taskId" to "task-1", "taskState" to "queued"))
         checkCase(accepted.toWire()["ok"] == true)
         checkCase(accepted.toWire()["outcome"] == "accepted")
+        checkCase(MediaCapabilityProtocolV1.validReceiptData(
+            MediaCapabilityProtocolV1.Capability.DOWNLOAD,
+            mapOf("taskId" to "task-1", "taskState" to "queued",
+                "cacheEvidence" to "unknown", "bytesDownloaded" to 0L)))
+        checkCase(!MediaCapabilityProtocolV1.validReceiptData(
+            MediaCapabilityProtocolV1.Capability.DOWNLOAD,
+            mapOf("taskId" to "task-1", "url" to "https://media.example/?sig=private")))
+        checkCase(!MediaCapabilityProtocolV1.validReceiptData(
+            MediaCapabilityProtocolV1.Capability.DOWNLOAD,
+            mapOf("taskId" to "task-1", "bytesDownloaded" to -1L)))
+        checkCase(MediaCapabilityProtocolV1.validReceiptData(
+            MediaCapabilityProtocolV1.Capability.PLAY,
+            mapOf("operationId" to "op-1", "state" to "opening")))
+        checkCase(MediaCapabilityProtocolV1.validReceiptData(
+            MediaCapabilityProtocolV1.Capability.LIBRARY,
+            mapOf("opened" to true)))
+        checkCase(MediaCapabilityProtocolV1.validReceiptData(
+            MediaCapabilityProtocolV1.Capability.SAVED_CANDIDATES,
+            mapOf("matches" to listOf(mapOf(
+                "taskId" to "task-1", "matchType" to "exact",
+                "taskState" to "completed", "cacheEvidence" to "complete")),
+                "hasMore" to false)))
+        checkCase(!MediaCapabilityProtocolV1.validReceiptData(
+            MediaCapabilityProtocolV1.Capability.SAVED_CANDIDATES,
+            mapOf("matches" to listOf(mapOf(
+                "taskId" to "task-1", "matchType" to "exact",
+                "url" to "https://media.example/?sig=private")))))
         checkCase(MediaCapabilityProtocolV1.Capability.all.size == 4)
         return checks
     }
