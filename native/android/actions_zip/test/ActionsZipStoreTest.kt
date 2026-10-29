@@ -162,5 +162,12 @@ class ActionsZipStoreTest {
         store.startFlow(flow.id)
         reject("FLOW_IN_PROGRESS") { store.deleteDraft(a.id) }
         reject("FLOW_IN_PROGRESS") { store.deleteFlow(flow.id) }
+        val first = ActionsZipPolicy.newId()
+        store.reserve(first, a, ActionsZipPolicy.fingerprint(a),
+            store.snapshot().sessions.single().id)
+        store.finish(first, RunStatus.CONFIRMED, "LOCAL_RETURNED", "completed")
+        store.advanceFlow(store.snapshot().sessions.single().id)
+        // Previously completed steps also remain attached to a live flow.
+        reject("FLOW_IN_PROGRESS") { store.deleteDraft(a.id) }
     }
 }

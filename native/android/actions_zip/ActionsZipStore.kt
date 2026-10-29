@@ -166,8 +166,8 @@ class ActionsZipStore(context: Context) {
         if (current.sessions.any { session ->
                 val f = current.flows.firstOrNull { it.id == session.flowId }
                 f != null && session.nextIndex < f.stepIds.size &&
-                    f.stepIds.drop(session.nextIndex).contains(id)
-            }) throw ActionRejected("FLOW_IN_PROGRESS", "草稿仍用于进行中的流程")
+                    f.stepIds.contains(id)
+            }) throw ActionRejected("FLOW_IN_PROGRESS", "草稿仍属于进行中的流程")
         commitLocked(current.copy(drafts = current.drafts.filterNot { it.id == id },
             flows = current.flows.filterNot { it.stepIds.contains(id) }))
         Unit
