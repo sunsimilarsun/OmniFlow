@@ -114,6 +114,15 @@ class RssDomainTest {
         }
     }
 
+    @Test fun duplicateUrlNormalizationAndSafeOpmlExport() {
+        assertEquals(RssDomain.publicHttps("https://EXAMPLE.com:443/a?q=one"),
+            RssDomain.publicHttps("https://example.com/a?q=one"))
+        val feed = subscription.copy(endpoint = "https://example.com/rss.xml?token=abc")
+        val xml = RssDomain.encodeOpml(listOf(feed, subscription.copy(id = "normal")))
+        assertFalse(xml.contains("token=abc"))
+        assertEquals(1, RssDomain.decodeOpml(xml).size)
+    }
+
     @Test fun sourceLimitsRejectUnauthorizedRefreshIntervalsAndFilters() {
         for (minute in listOf(-1, 1, 2, 999)) {
             try { RssDomain.source(subscription.copy(refreshMinutes = minute))
