@@ -103,6 +103,21 @@ class ReleasePairTests(unittest.TestCase):
         with self.assertRaises(ReleasePairRejected):
             inspect_browser_zip(self.module(interfaceVersion=2), 10)
 
+    def test_non_object_or_ambiguous_manifest_is_rejected(self):
+        path = self.module()
+        with zipfile.ZipFile(path, "a") as jar:
+            jar.writestr("MODULE.JSON", b"{}")
+        with self.assertRaisesRegex(ReleasePairRejected, "Duplicate"):
+            inspect_browser_zip(path, 10)
+        with zipfile.ZipFile(path, "w") as jar:
+            jar.writestr("module.json", b"[]")
+            jar.writestr("classes.dex", b"dex")
+            jar.writestr("META-INF/MANIFEST.MF", b"manifest")
+            jar.writestr("META-INF/DEV.SF", b"signature")
+            jar.writestr("META-INF/DEV.RSA", b"certificate")
+        with self.assertRaisesRegex(ReleasePairRejected, "object"):
+            inspect_browser_zip(path, 10)
+
     def test_built_in_debug_signer_is_not_release_acceptable(self):
         # A valid archive layout alone does not establish Release trust.
         # The end-to-end verify() gate separately enforces certificate matching.
