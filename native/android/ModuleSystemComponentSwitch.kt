@@ -30,6 +30,10 @@ object ModuleSystemComponentSwitch {
         if (ZipProbeRuntime.registeredVersion(context, moduleId) == null) return false
         val app = context.applicationContext
         return try {
+            if (!ZipProbeRuntime.verifiedSystemHostReady(app, moduleId)) {
+                setAll(context, names, PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+                return false
+            }
             for (name in names) ZipProbeRuntime.loadSystemComponent(app, name)
             setAll(context, names, PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
             isActive(context, moduleId)
