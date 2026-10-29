@@ -12,6 +12,7 @@ import android.app.Service
  * fixed-host and resource gates have been implemented and device-tested.
  */
 class MediaZipEntry : ZipMediaEntrypoint {
+    override val moduleId: String = "media"
     override fun selfTest(): String = ZipMediaEntrypoint.SELF_TEST_REPLY
 
     override fun createCapabilityPort(): MediaCapabilityPort = MediaCapabilityPortAdapter()
