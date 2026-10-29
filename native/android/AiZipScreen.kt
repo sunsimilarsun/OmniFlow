@@ -106,6 +106,11 @@ internal class AiZipScreen(host: ModuleHostActivity, private val route: String) 
             val id = launch.optString("aiRequestId", "")
             if (text.isNotBlank() && text.length <= 16000 && !text.contains('\u0000')) {
                 draftText = text
+                // onNewIntent may arrive while the old editor exists. Update it
+                // before an asynchronous refresh can read its stale contents.
+                composer?.setText(text)
+                draftContext = ""
+                contextEditor?.setText("")
                 pendingRouterId = id.takeIf { it.matches(Regex("router-ai-[0-9a-f-]{36}")) }
                 // Permission belongs to one in-process navigation, never its restoration.
                 pendingFreshSend = fresh && pendingRouterId != null &&
