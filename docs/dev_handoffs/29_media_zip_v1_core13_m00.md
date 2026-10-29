@@ -34,7 +34,7 @@ Core 源码基线：`8a1781ce74066f1f2d061462d41196d21b39eaa6`（Core 0.3.4+13�
 1. 在 Core 固定资源宿主中预编译足够的 Media3 UI/Session/通知资源和稳定 R ID 映射，**不引入 Media3 业务/引擎字节码**；重新构建并验证 Core APK 版本、体积、DEX R8 ABI 与 Browser ZIP 兼容。由于 APK 内容变化，须明确新的 Core 源码/二进制基线与签名配对，不得沿用旧 APK SHA 称为同一构建。
 2. 或在 M00 定义经实际运行验证、Android API28+ 支持的受信任模块资源加载和类/资源 ID 协调 ABI，再允许 Media 使用。必须同时具备资源隔离、签名校验、安装/更新/回退和设备验证；不得仅加载裸 `assets/*`。
 
-已知 Media `hostReady` 代码会核对 `androidx.media3.ui.R$layout.exo_player_view`、`exo_player_control_view` 和 `androidx.media3.session.R$drawable.exo_notification_small_icon` 的非零编译 ID 是否等于实际 `Resources` ID；这三个**是最小预检项，不是完整运行时资源清单**。完整清单必须从 Media3 1.9.4 解析的实际 AAR 包、合并资源和 `aapt dump resources` 中产生，并检查其他 Media3 依赖资源及主题/通知。当前未取得 AAR/APK 构建工件，不能给出可信的体积增量、资源总数或运行数据。因此**没有请求放宽** Core 32 MiB 归档/64 MiB 解压/单资源 4 MiB/128 条目边界；只有测出超限后才附实测字节数据提交限额变更。
+已知 Media `hostReady` 代码会核对 `androidx.media3.ui.R$layout.exo_player_view`、`exo_player_control_view` 和 `androidx.media3.session.R$drawable.media3_notification_small_icon` 的非零编译 ID 是否等于实际 `Resources` ID；这三个**是最小预检项，不是完整运行时资源清单**。完整清单必须从 Media3 1.9.4 解析的实际 AAR 包、合并资源和 `aapt dump resources` 中产生，并检查其他 Media3 依赖资源及主题/通知。当前未取得 AAR/APK 构建工件，不能给出可信的体积增量、资源总数或运行数据。因此**没有请求放宽** Core 32 MiB 归档/64 MiB 解压/单资源 4 MiB/128 条目边界；只有测出超限后才附实测字节数据提交限额变更。
 
 M00 同时需要核对 `AppComponentFactory` 扩展 Media3 `DownloadService` / `MediaSessionService` / PlatformScheduler 是否有实际 ART 类加载、`onCreate`、通知和调度约束，包含 `GET`/FGS 新权限限制，不能仅凭 `hostReady` 自检视为系统组件可用。API24–27 对特殊系统组件始终拒绝。
 
