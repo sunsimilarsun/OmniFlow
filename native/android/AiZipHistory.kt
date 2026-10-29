@@ -209,7 +209,8 @@ internal class AiZipHistory(private val file: AiZipPersistence) {
                 }
             }
             if (requests.any { it in retired }) throw AiZipFailure("HISTORY_CORRUPT")
-            val active = root.optString("activeConversationId")
+            val active = if (root.isNull("activeConversationId")) "" else
+                root.getString("activeConversationId")
             if (active.isNotEmpty() && active !in conversations)
                 throw AiZipFailure("HISTORY_CORRUPT")
             return root
