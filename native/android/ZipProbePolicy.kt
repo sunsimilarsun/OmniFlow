@@ -33,7 +33,7 @@ object ZipProbePolicy {
     }
     fun expectedReply(id: String): String = when {
         id == "browser" -> "OMNIFLOW_BROWSER_OK"
-        id == "media" -> ZipMediaEntrypoint.SELF_TEST_REPLY
+        id == "media" -> "OMNIFLOW_MEDIA_ABI_V1"
         id == "home" -> "OMNIFLOW_HOME_ABI_V1"
         id in ModuleHostContractV1.genericIds -> "OMNIFLOW_HOSTED_V1:$id"
         else -> EXPECTED_REPLY
