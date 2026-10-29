@@ -15,7 +15,7 @@ class ZipProbePolicyTest {
     @Test fun acceptsOnlyMatchingProbeAbiAndCoreVersion() {
         assertNull(ZipProbePolicy.validateManifest(good, 9))
         assertEquals("INCOMPATIBLE_CORE", ZipProbePolicy.validateManifest(good, 8))
-        assertEquals("UNSUPPORTED_MODULE", ZipProbePolicy.validateManifest(
+        assertEquals("INCOMPATIBLE_CORE", ZipProbePolicy.validateManifest(
             good.copy(id = "media"), 9))
         assertEquals("INCOMPATIBLE_INTERFACE", ZipProbePolicy.validateManifest(
             good.copy(interfaceVersion = 2), 9))
@@ -23,6 +23,29 @@ class ZipProbePolicyTest {
             good.copy(entryClass = "com.attacker.Entry"), 9))
         assertEquals("INVALID_MODULE_VERSION", ZipProbePolicy.validateManifest(
             good.copy(versionCode = 0), 9))
+    }
+
+    @Test fun universalHostHasStableModuleIdentityAndVersionGate() {
+        for (id in ModuleHostContractV1.genericIds) {
+            val v11 = good.copy(
+                id = id, minCoreVersionCode = 11,
+                entryClass = ModuleHostContractV1.ENTRY_CLASS
+            )
+            assertNull(ZipProbePolicy.validateManifest(v11, 11))
+            assertEquals("INCOMPATIBLE_CORE",
+                ZipProbePolicy.validateManifest(v11, 10))
+            assertEquals("UNTRUSTED_ENTRY",
+                ZipProbePolicy.validateManifest(v11.copy(entryClass = "evil.Custom"), 11))
+        }
+        val media = good.copy(
+            id = "media", minCoreVersionCode = 11,
+            entryClass = "dev.omniflow.omniflow.MediaZipEntry"
+        )
+        assertNull(ZipProbePolicy.validateManifest(media, 11))
+        assertEquals("UNTRUSTED_ENTRY",
+            ZipProbePolicy.validateManifest(media.copy(entryClass = "evil.Exploit"), 11))
+        assertEquals("UNSUPPORTED_MODULE",
+            ZipProbePolicy.validateManifest(media.copy(id = "random_module"), 11))
     }
 
     @Test fun archiveNamesAreFailClosed() {
@@ -39,7 +62,9 @@ class ZipProbePolicyTest {
             ZipProbePolicy.validateEntries(signed + ("classes.dex" to false)))
         assertEquals("UNSAFE_ARCHIVE_ENTRY",
             ZipProbePolicy.validateEntries(signed + ("../bad.dex" to false)))
-        assertFalse(ZipProbePolicy.allowedEntryName("assets/run.sh", false))
+        assertTrue(ZipProbePolicy.allowedEntryName("assets/note/help.json", false))
+        assertFalse(ZipProbePolicy.allowedEntryName("assets/../secrets.txt", false))
+        assertFalse(ZipProbePolicy.allowedEntryName("assets/run.sh/../../", false))
         assertFalse(ZipProbePolicy.allowedEntryName("classes2.dex", false))
         assertFalse(ZipProbePolicy.allowedEntryName("META-INF/evil.SF", false))
         assertTrue(ZipProbePolicy.allowedEntryName("META-INF/", true))
