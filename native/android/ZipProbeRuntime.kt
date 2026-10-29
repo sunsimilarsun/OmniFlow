@@ -113,7 +113,12 @@ object ZipProbeRuntime {
             // external storage or a writable/stale temp file.
             verifySignedJar(context, target, moduleId)
             progress("LOADING_PROBE", "签名校验通过，正在加载 DEX 并运行 $moduleId 自检。")
-            probe(context, target, moduleId)
+            val verifiedEntry = probe(context, target, moduleId)
+            if (ModuleHostContractV1.needsSpecialSystemHost(moduleId)) {
+                val hosted = verifiedEntry as? ZipSystemHostedModuleEntrypointV1
+                    ?: throw Rejected("HOST_NOT_READY")
+                if (!hosted.hostReady(context)) throw Rejected("HOST_NOT_READY")
+            }
             progress("REGISTERING", "自检通过，正在保存模块登记。")
             val registration = prefs.edit().putString(ACTIVE, filename)
             if (!alreadyRegistered) registration.putString(PREVIOUS, active)
@@ -167,6 +172,7 @@ object ZipProbeRuntime {
         "EXISTING_FILE_CONFLICT" -> "已有模块文件与登记内容冲突，请保留当前状态并检查安装包"
         "READ_ONLY_REQUIRED", "UNSAFE_CODE_FILE" -> "无法建立只读的私有代码文件，拒绝加载"
         "REGISTRY_WRITE_FAILED" -> "模块登记写入失败"
+        "HOST_NOT_READY" -> "该模块尚未通过 Android 系统宿主资源和生命周期验证，请勿安装未完成的 ZIP"
         else -> "ZIP 未通过安全或兼容性检查（$code）"
     }
 
@@ -420,6 +426,21 @@ object ZipProbeRuntime {
             ?: throw Rejected("NOT_INSTALLED")
         return checkFileAndProbe(context, name, moduleId) as? ZipHostedModuleEntrypointV1
             ?: throw Rejected("BAD_HOST_INTERFACE")
+    }
+
+    /**
+     * A signed ZIP must explicitly satisfy the stable host readiness ABI
+     * before the predeclared system components are ever enabled. Verification
+     * still runs again for every component instantiation.
+     */
+    @Synchronized
+    fun verifiedSystemHostReady(context: Context, moduleId: String): Boolean {
+        if (Build.VERSION.SDK_INT < 28 ||
+            !ModuleHostContractV1.needsSpecialSystemHost(moduleId)) return false
+        val name = preferences(context, moduleId).getString(ACTIVE, null)
+            ?: return false
+        val entry = checkFileAndProbe(context, name, moduleId)
+        return (entry as? ZipSystemHostedModuleEntrypointV1)?.hostReady(context) == true
     }
 
     /**
