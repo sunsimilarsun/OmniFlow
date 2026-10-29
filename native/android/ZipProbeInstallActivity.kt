@@ -84,8 +84,9 @@ class ZipProbeInstallActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != 6159) return
-        val uri = if (resultCode == RESULT_OK) data?.data else null
-        if (uri?.scheme != "content") {
+        val uri = (if (resultCode == RESULT_OK) data?.data else null)
+            ?.takeIf { it.scheme == "content" }
+        if (uri == null) {
             status.text = "已取消，或者文件来源不是受支持的系统文档 URI。"
             return
         }
