@@ -17,6 +17,8 @@ object WorkspaceIntentContracts {
 enum class WorkspaceDestination(val wireValue: String) {
     SETTINGS("settings"),
     SEARCH_CONFIG("search_config"),
+    SEARCH_PERMISSIONS("search_permissions"),
+    MODULES("modules"),
     INFO_HUB("info_hub"),
     TODOS("todos"),
     ACTION_HUB("action_hub"),
@@ -27,6 +29,8 @@ enum class WorkspaceDestination(val wireValue: String) {
         fun fromWire(value: String?): WorkspaceDestination = when (value) {
             null, "", "settings" -> SETTINGS // Existing MainActivity entry.
             "search_config" -> SEARCH_CONFIG
+            "search_permissions" -> SEARCH_PERMISSIONS
+            "modules" -> MODULES
             "info_hub" -> INFO_HUB
             "todos" -> TODOS
             "action_hub" -> ACTION_HUB

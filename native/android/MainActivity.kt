@@ -236,6 +236,29 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                     }
+                    "getSourceIconSources", "listSourceIconPack", "getSourceIconPreview" -> {
+                        val app = applicationContext
+                        background({
+                            when (call.method) {
+                                "getSourceIconSources" -> NativeSearchIconResolver.listSources(app)
+                                "listSourceIconPack" -> NativeSearchIconResolver.listPackIcons(app,
+                                    call.argument<String>("packageName") ?: "",
+                                    call.argument<String>("query") ?: "",
+                                    call.argument<Int>("offset") ?: 0,
+                                    call.argument<Int>("limit") ?: 48)
+                                else -> NativeSearchIconResolver.loadPng(app,
+                                    call.argument<String>("value") ?: "",
+                                    call.argument<String>("targetPackage"),
+                                    call.argument<String>("targetActivity"),
+                                    call.argument<Int>("sizePx") ?: 64,
+                                    (call.argument<Number>("tint") ?: 0xff275c66L).toInt())
+                            }
+                        }) { outcome ->
+                            outcome.onSuccess { result.success(it) }.onFailure {
+                                result.error("ICON_UNAVAILABLE", "应用或图标包不可用，请刷新重试", null)
+                            }
+                        }
+                    }
                     "invokeMediaCapability" -> {
                         MediaCapabilityRouter.invoke(applicationContext, call.arguments) { receipt ->
                             runOnUiThread { result.success(receipt.toWire()) }

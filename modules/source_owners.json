@@ -287,6 +287,11 @@
     "native/android/ModuleHostContractV1.kt": "core",
     "native/android/ModuleSystemComponentSwitch.kt": "core",
     "native/android/OmniHostApplication.kt": "core",
-    "native/android/OmniHostComponentFactory.kt": "core"
+    "native/android/OmniHostComponentFactory.kt": "core",
+    "lib/src/pages/search_icon_picker.dart": "core",
+    "native/android/NativeSearchUtilities.kt": "core",
+    "native/android/NativeShortcutSearch.kt": "core",
+    "native/android/NativeSearchIconResolver.kt": "core",
+    "native/android/RouterInsetsPolicy.kt": "core"
   }
 }

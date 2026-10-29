@@ -3,6 +3,8 @@
 enum WorkspaceDestination {
   settings('settings', '/settings'),
   searchConfig('search_config', '/search-config'),
+  searchPermissions('search_permissions', '/search-permissions'),
+  modules('modules', '/modules'),
   infoHub('info_hub', '/info'),
   todos('todos', '/todos'),
   actionHub('action_hub', '/actions'),
@@ -16,6 +18,8 @@ enum WorkspaceDestination {
   static WorkspaceDestination fromWire(String? value) => switch (value) {
     null || '' || 'settings' => settings,
     'search_config' => searchConfig,
+    'search_permissions' => searchPermissions,
+    'modules' => modules,
     'info_hub' => infoHub,
     'todos' => todos,
     'action_hub' => actionHub,

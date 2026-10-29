@@ -17,9 +17,7 @@ class _SystemPermissionsPageState extends State<SystemPermissionsPage> {
 
   void _message(String text) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(text)),
-    );
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   Future<void> _requestPermission(LocalItemKind kind) async {
@@ -40,32 +38,41 @@ class _SystemPermissionsPageState extends State<SystemPermissionsPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('权限与系统交互')),
-    body: ListView(children: [
-      ListTile(
-        leading: const Icon(Icons.contacts_outlined),
-        title: const Text('授权搜索联系人'),
-        subtitle: const Text('仅在主动授权后读取匹配结果'),
-        enabled: !_busy,
-        onTap: () => _requestPermission(LocalItemKind.contact),
-      ),
-      ListTile(
-        leading: const Icon(Icons.calendar_month_outlined),
-        title: const Text('授权搜索日历'),
-        subtitle: const Text('仅在主动授权后读取匹配结果'),
-        enabled: !_busy,
-        onTap: () => _requestPermission(LocalItemKind.calendar),
-      ),
-      ListTile(
-        leading: const Icon(Icons.accessibility_new_outlined),
-        title: const Text('无障碍服务'),
-        subtitle: const Text('查看状态与打开 Android 系统授权界面'),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => const AccessibilitySettingsPage(),
+    body: ListView(
+      children: [
+        ListTile(
+          leading: const Icon(Icons.contacts_outlined),
+          title: const Text('授权搜索联系人'),
+          subtitle: const Text('仅在主动授权后读取匹配结果'),
+          enabled: !_busy,
+          onTap: () => _requestPermission(LocalItemKind.contact),
+        ),
+        ListTile(
+          leading: const Icon(Icons.calendar_month_outlined),
+          title: const Text('授权搜索日历'),
+          subtitle: const Text('仅在主动授权后读取匹配结果'),
+          enabled: !_busy,
+          onTap: () => _requestPermission(LocalItemKind.calendar),
+        ),
+        const ListTile(
+          leading: Icon(Icons.touch_app_outlined),
+          title: Text('应用快捷方式'),
+          subtitle: Text(
+            '可搜索自己配置的应用入口。Android 系统快捷方式仅在系统允许当前应用访问时显示；不需要为普通应用搜索开启无障碍。',
           ),
         ),
-      ),
-    ]),
+        ListTile(
+          leading: const Icon(Icons.accessibility_new_outlined),
+          title: const Text('无障碍服务'),
+          subtitle: const Text('查看状态与打开 Android 系统授权界面'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const AccessibilitySettingsPage(),
+            ),
+          ),
+        ),
+      ],
+    ),
   );
 }

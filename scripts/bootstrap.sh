@@ -124,6 +124,14 @@ cp "$root/native/android/test/ModuleCatalogTest.kt" "$test_dir/ModuleCatalogTest
 cp "$root/native/android/test/ModuleHostTestFixtures.kt" "$test_dir/ModuleHostTestFixtures.kt"
 cp "$root/native/android/test/ModuleHostLifecycleTest.kt" "$test_dir/ModuleHostLifecycleTest.kt"
 cp "$root/native/android/test/BrowserHostFailureTest.kt" "$test_dir/BrowserHostFailureTest.kt"
+cp "$root/native/android/test/NativeSearchUtilitiesTest.kt" "$test_dir/NativeSearchUtilitiesTest.kt"
+cp "$root/native/android/test/NativeShortcutSearchTest.kt" "$test_dir/NativeShortcutSearchTest.kt"
+cp "$root/native/android/test/NativeSearchProvidersTest.kt" "$test_dir/NativeSearchProvidersTest.kt"
+cp "$root/native/android/test/SystemSearchBridgeTest.kt" "$test_dir/SystemSearchBridgeTest.kt"
+cp "$root/native/android/test/NativeSearchIconResolverTest.kt" "$test_dir/NativeSearchIconResolverTest.kt"
+cp "$root/native/android/test/OmniUiPreferencesTest.kt" "$test_dir/OmniUiPreferencesTest.kt"
+cp "$root/native/android/test/FloatingSearchPanelTest.kt" "$test_dir/FloatingSearchPanelTest.kt"
+cp "$root/native/android/test/RouterInsetsPolicyTest.kt" "$test_dir/RouterInsetsPolicyTest.kt"
 cp "$root/native/android/test/CoreModuleProviderTest.kt" "$test_dir/CoreModuleProviderTest.kt"
 cp "$root/native/android/test/MediaCapabilityRouterTest.kt" "$test_dir/MediaCapabilityRouterTest.kt"
 cp "$root/native/android/test/ZipSignedProviderVerificationTest.kt" "$test_dir/ZipSignedProviderVerificationTest.kt"
@@ -220,6 +228,10 @@ cp "$root/native/android/NativeAppNameMatcher.kt" "$kotlin_dir/NativeAppNameMatc
 cp "$root/native/android/NativeTodoSuggestions.kt" "$kotlin_dir/NativeTodoSuggestions.kt"
 cp "$root/native/android/NativeTodoSearchPortAdapter.kt" "$kotlin_dir/NativeTodoSearchPortAdapter.kt"
 cp "$root/native/android/NativeLocalSearch.kt" "$kotlin_dir/NativeLocalSearch.kt"
+cp "$root/native/android/NativeSearchUtilities.kt" "$kotlin_dir/NativeSearchUtilities.kt"
+cp "$root/native/android/RouterInsetsPolicy.kt" "$kotlin_dir/RouterInsetsPolicy.kt"
+cp "$root/native/android/NativeShortcutSearch.kt" "$kotlin_dir/NativeShortcutSearch.kt"
+cp "$root/native/android/NativeSearchIconResolver.kt" "$kotlin_dir/NativeSearchIconResolver.kt"
 cp "$root/native/android/SystemSearchBridge.kt" "$kotlin_dir/SystemSearchBridge.kt"
 cp "$root/native/android/OmniFlowAccessibilityService.kt" "$kotlin_dir/OmniFlowAccessibilityService.kt"
 cp "$root/native/android/res/xml/omniflow_accessibility_service.xml" "$main_dir/res/xml/"
@@ -251,6 +263,15 @@ if 'android.intent.category.LAUNCHER' not in raw.split('<application')[0]:
       </intent>
     </queries>
     <application''',1)
+if 'org.adw.launcher.THEMES' not in raw:
+    raw=raw.replace('</queries>', '''      <intent><action android:name="org.adw.launcher.THEMES" /></intent>
+      <intent><action android:name="org.adw.ActivityStarter.THEMES" /></intent>
+      <intent><action android:name="com.novalauncher.THEME" /></intent>
+      <intent><action android:name="com.gau.go.launcherex.theme" /></intent>
+      <intent><action android:name="com.dlto.atom.launcher.THEME" /></intent>
+      <intent><action android:name="ch.deletescape.lawnchair.ICONPACK" /></intent>
+      <intent><action android:name="android.intent.action.MAIN" /><category android:name="com.anddoes.launcher.THEME" /></intent>
+    </queries>''',1)
 if 'android:name=".OmniFlowAccessibilityService"' not in raw:
     service='''        <service
             android:name=".OmniFlowAccessibilityService"

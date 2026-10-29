@@ -71,6 +71,7 @@ internal object SearchUiContractChecks {
             val s = SearchScopes(apps=false,contacts=false,calendar=true)
             check(!s.allows("app") && !s.allows("shortcut") && !s.allows("contact"))
             check(s.allows("calendar") && !s.allows("notes"))
+            check(!s.allows("setting") && s.allows("calculator"))
         }
         scenario("source icons typed and bounded") {
             rejects { SearchUiPreferences.parse(map().apply { put("sourceIcons", listOf("search")) }) }
@@ -80,6 +81,27 @@ internal object SearchUiContractChecks {
         scenario("custom icons and scopes round trip") {
             val p = SearchUiPreferences(OmniThemeMode.DARK,"bing",SearchScopes(false,true,false),mapOf("bing" to "app"))
             check(SearchUiPreferences.parse(p.toWire()) == p)
+        }
+        scenario("local app and icon-pack references preserve schema one") {
+            val valid = listOf("globe", "app:com.example.app", "pack:com.example.icons",
+                "pack:com.example.icons:custom_browser")
+            val value = SearchUiPreferences(sourceIcons = valid.withIndex().associate { "r${it.index}" to it.value })
+            check(SearchUiPreferences.parse(value.toWire()) == value)
+            for (bad in listOf("app:", "app:com.example/app", "pack:com.example:../icon",
+                "pack:com.example:@drawable/icon", "pack:com.example:icon:extra", "app:com.example:icon",
+                "https://remote.invalid/icon", "pack:com.example:" + "a".repeat(129))) {
+                check(SourceIconSpec.parse(bad) == null)
+                rejects { SearchUiPreferences.parse(map().apply { put("sourceIcons", mapOf("x" to bad)) }) }
+            }
+        }
+        scenario("Browser ZIP preference constructors retain their binary descriptors") {
+            val parameters = SearchUiPreferences::class.java.declaredConstructors.map { constructor ->
+                constructor.parameterTypes.map { it.name }
+            }
+            val old = listOf(OmniThemeMode::class.java.name, "java.lang.String", SearchScopes::class.java.name,
+                "java.util.Map", "boolean")
+            check(old in parameters)
+            check(old + listOf("int", "kotlin.jvm.internal.DefaultConstructorMarker") in parameters)
         }
         scenario("configured default wins over legacy temporary") {
             check(SearchSelectionPolicy.initial("google","bing",listOf("google","bing")) == "google")

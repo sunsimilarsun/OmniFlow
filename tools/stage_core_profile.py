@@ -271,6 +271,13 @@ def patch_manifest(path: Path) -> None:
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+      <intent><action android:name="org.adw.launcher.THEMES" /></intent>
+      <intent><action android:name="org.adw.ActivityStarter.THEMES" /></intent>
+      <intent><action android:name="com.novalauncher.THEME" /></intent>
+      <intent><action android:name="com.gau.go.launcherex.theme" /></intent>
+      <intent><action android:name="com.dlto.atom.launcher.THEME" /></intent>
+      <intent><action android:name="ch.deletescape.lawnchair.ICONPACK" /></intent>
+      <intent><action android:name="android.intent.action.MAIN" /><category android:name="com.anddoes.launcher.THEME" /></intent>
     </queries>
 """
     text = text.replace("<application", permissions + launcher_query + "    <application", 1)

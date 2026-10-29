@@ -62,7 +62,7 @@ class WorkspaceIntegrationTests(unittest.TestCase):
         self.assertIn('FloatingSearchPanel', source)
         self.assertIn('floatingPanel.finishSources', source)
         panel = read('native/android/FloatingSearchPanel.kt')
-        self.assertIn('sourceTile("设置","settings"', panel)
+        self.assertIn('sourceTile("菜单","menu"', panel)
         self.assertIn('切换本次搜索来源', panel)
         self.assertIn('WorkspaceDestination.SEARCH_CONFIG.wireValue', source)
         self.assertIn('SOFT_INPUT_ADJUST_RESIZE', source)

@@ -24,6 +24,15 @@ class SearchUiPreferences {
   /// Shared Router/Browser dock display; does not affect accessible labels.
   final bool showSourceLabels;
   static const iconNames = {'app','globe','search','compass','bookmark','chat','grid','rss','zap'};
+  static bool isValidSourceIcon(String value) {
+    if (iconNames.contains(value)) return true;
+    if (value.length > 335) return false;
+    final parts = value.split(':');
+    if (parts.length < 2 || parts.length > 3 || parts[1].length > 200 ||
+        !RegExp(r'^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$').hasMatch(parts[1])) return false;
+    return parts[0] == 'app' && parts.length == 2 || parts[0] == 'pack' &&
+      (parts.length == 2 || RegExp(r'^[a-z][a-z0-9_]{0,127}$').hasMatch(parts[2]));
+  }
   static const _wireFields = {
     'schemaVersion','theme','defaultRuleId','scopes','sourceIcons','showSourceLabels',
   };
@@ -61,7 +70,7 @@ class SearchUiPreferences {
     final parsed = <String,String>{};
     for (final item in icons.entries) {
       if (item.key is! String || (item.key as String).isEmpty || (item.key as String).length > 200 ||
-          item.value is! String || !iconNames.contains(item.value)) throw const FormatException('来源图标无效');
+          item.value is! String || !isValidSourceIcon(item.value as String)) throw const FormatException('来源图标无效');
       parsed[item.key as String] = item.value as String;
     }
     return SearchUiPreferences(theme: theme, defaultRuleId: id as String?, apps: scopes['apps'] as bool,

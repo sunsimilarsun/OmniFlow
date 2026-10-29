@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 
 import 'src/core/core_settings_page.dart';
 import 'src/pages/search_configuration_surface.dart';
+import 'src/pages/system_permissions_page.dart';
+import 'src/modules/module_center_page.dart';
 import 'src/services/route_repository.dart';
 import 'src/workspace/workspace_bridge.dart';
 import 'src/workspace/workspace_launch.dart';
@@ -93,7 +95,9 @@ class _OmniFlowCoreAppState extends State<OmniFlowCoreApp>
   Future<bool> _navigate(WorkspaceDestination destination) async {
     if (!mounted ||
         (destination != WorkspaceDestination.settings &&
-            destination != WorkspaceDestination.searchConfig))
+            destination != WorkspaceDestination.searchConfig &&
+            destination != WorkspaceDestination.searchPermissions &&
+            destination != WorkspaceDestination.modules))
       return false;
     final navigator = _navigator.currentState;
     if (navigator == null) return false;
@@ -144,9 +148,12 @@ class _OmniFlowCoreAppState extends State<OmniFlowCoreApp>
     ),
     onGenerateRoute: (settings) => MaterialPageRoute<void>(
       settings: settings,
-      builder: (_) => settings.name == WorkspaceDestination.searchConfig.route
-          ? SearchConfigurationSurface(repository: _repository)
-          : CoreSettingsPage(repository: widget.repository),
+      builder: (_) => switch (settings.name) {
+        '/search-config' => SearchConfigurationSurface(repository: _repository),
+        '/search-permissions' => const SystemPermissionsPage(),
+        '/modules' => const ModuleCenterPage(),
+        _ => CoreSettingsPage(repository: widget.repository),
+      },
     ),
   );
 }

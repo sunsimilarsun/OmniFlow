@@ -12,7 +12,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.*
 
-/** Values extracted from the FINAL v0.12 cascade, not the obsolete v0.7 blocks. */
+/** Native glass palette. Opaque-enough fallback remains readable without system blur. */
 data class OmniPalette(val dark: Boolean) {
     private fun c(light: String, night: String) = Color.parseColor(if (dark) night else light)
     val screen = c("#f7f8f5", "#1b2523")
@@ -25,7 +25,11 @@ data class OmniPalette(val dark: Boolean) {
     val accent = c("#214a45", "#d7e9de")
     val accentSoft = c("#e7efea", "#35483f")
     val wash = c("#edf2ee", "#23332d")
-    val glass = c("#edffffff", "#ee23302c") // readable fallback; no forced ROM blur flag
+    val glass = c("#f5ffffff", "#f523302c")
+    val glassHighlight = c("#ffffffff", "#ff33463e")
+    val glassBlur = c("#d9ffffff", "#df23302c")
+    val backdrop = c("#243d5a4a", "#66202d27")
+    val fallbackBackdrop = c("#493d5a4a", "#99202d27")
     companion object {
         fun current(context: Context, mode: OmniThemeMode = OmniUiPreferences.peek().theme): OmniPalette {
             val system = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
@@ -42,6 +46,15 @@ object OmniNativeUi {
             setColor(color); cornerRadius = dp(context, radius).toFloat()
             if (border != null) setStroke(dp(context, 1), border)
         }
+    fun glassBackground(context: Context, palette: OmniPalette, radius: Int,
+                        blurred: Boolean): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR,
+        intArrayOf(if (blurred) palette.glassBlur else palette.glassHighlight,
+            if (blurred) palette.glassBlur else palette.glass)
+    ).apply {
+        cornerRadius = dp(context, radius).toFloat()
+        setStroke(dp(context, 1), palette.strongLine)
+    }
     fun label(context: Context, text: String, size: Float, color: Int) = TextView(context).apply {
         this.text = text; textSize = size; setTextColor(color)
     }
@@ -49,7 +62,8 @@ object OmniNativeUi {
                    onClick: () -> Unit) = ImageButton(context).apply {
         contentDescription = label
         setImageDrawable(OmniGlyph(glyph, p.text))
-        setPadding(dp(context, 13), dp(context, 13), dp(context, 13), dp(context, 13))
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(dp(context, 12), dp(context, 12), dp(context, 12), dp(context, 12))
         background = OmniNativeUi.background(context, Color.TRANSPARENT, 13)
         minimumWidth = dp(context, 48); minimumHeight = dp(context, 48)
         setOnClickListener { onClick() }
@@ -64,8 +78,10 @@ class OmniGlyph(private val name: String, private val tint: Int): Drawable() {
     }
     override fun draw(canvas: Canvas) {
         val checkpoint = canvas.save()
-        canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
-        canvas.scale(bounds.width()/24f, bounds.height()/24f)
+        val side = minOf(bounds.width(), bounds.height()).toFloat()
+        canvas.translate(bounds.left + (bounds.width() - side) / 2f,
+            bounds.top + (bounds.height() - side) / 2f)
+        canvas.scale(side / 24f, side / 24f)
         fun line(x: Float, y: Float, a: Float, b: Float) = canvas.drawLine(x,y,a,b,pen)
         fun path(vararg v: Float) { val p=Path(); p.moveTo(v[0],v[1]); var i=2
             while(i<v.size){p.lineTo(v[i],v[i+1]);i+=2}; canvas.drawPath(p,pen) }
@@ -81,6 +97,14 @@ class OmniGlyph(private val name: String, private val tint: Int): Drawable() {
             "grid", "app" -> for(y in listOf(3f,14f))for(x in listOf(3f,14f))canvas.drawRoundRect(x,y,x+7f,y+7f,1.5f,1.5f,pen)
             "sliders" -> {for(y in listOf(6f,12f,18f))line(3f,y,21f,y)
                 canvas.drawCircle(8f,6f,2f,pen);canvas.drawCircle(16f,12f,2f,pen);canvas.drawCircle(10f,18f,2f,pen)}
+            "menu" -> for(y in listOf(5f,12f,19f)) line(4f,y,20f,y)
+            "calculator" -> {canvas.drawRoundRect(5f,2f,19f,22f,2f,2f,pen)
+                canvas.drawRect(8f,5f,16f,9f,pen)
+                for(y in listOf(13f,17f))for(x in listOf(9f,15f))canvas.drawCircle(x,y,.7f,pen)}
+            "shortcut" -> {path(4f,18f,4f,8f,15f,8f);path(11f,4f,16f,8f,11f,12f)
+                line(9f,20f,20f,20f)}
+            "theme" -> {canvas.drawCircle(12f,12f,9f,pen);canvas.drawArc(3f,3f,21f,21f,90f,180f,false,pen)
+                line(12f,3f,12f,21f)}
             "settings" -> {canvas.drawCircle(12f,12f,7f,pen);canvas.drawCircle(12f,12f,3f,pen)
                 for (angle in 0 until 360 step 45) { val t=canvas.save();canvas.rotate(angle.toFloat(),12f,12f);line(12f,1f,12f,4f);canvas.restoreToCount(t) }}
             "compass" -> {canvas.drawCircle(12f,12f,9f,pen);path(16f,8f,13f,13f,8f,16f,11f,11f,16f,8f)}

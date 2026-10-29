@@ -2,8 +2,9 @@
 
 Android 本地优先的信息助手。Core 负责搜索与路由，业务能力按模块提供。**业务模块只通过同签名 ZIP 安装；APK 模块安装方式已删除。** Core 应用本身仍通过 APK 安装。
 
-当前候选：Core `0.3.4+13` + Browser ZIP v1。Core 12 的 Release 压缩破坏了浏览器继承接口，请使用 Core 13 修复版。Z1 probe 仍保留为独立诊断，不与浏览器登记混用。其他模块 ZIP 待后续交付。
+当前候选：Core `0.3.5+14` + Browser ZIP v1。原生搜索提供玻璃页面、菜单、应用/联系人/快捷方式/日程/设置/计算及来源图标配置，保留 Core 13 的 ZIP 兼容修复。Z1 probe 仍保留为独立诊断，不与浏览器登记混用。其他模块 ZIP 待后续交付。
 
+- [Core 14 原生综合搜索](docs/SEARCH_SURFACE_20261030.md)：搜索范围、图标与玻璃界面，以及性能和设备验收边界。
 - [Core 13 浏览器兼容修复](docs/CORE_BROWSER_COMPATIBILITY_20261029.md)：压缩规则修复和实际二进制回归。
 - [Core 职责、优化构建与验收](docs/CORE_BASELINE_20261029.md)：基座收口范围和设备验证边界。
 - [ZIP 唯一交付与浏览器说明](docs/ZIP_ONLY_BROWSER_20261029.md)：当前实现、安装/更新/回退、构建和验证边界。

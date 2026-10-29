@@ -40,6 +40,16 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           switch (call.method) {
+            case 'getModuleStates':
+              return <Object>[];
+            case 'getZipProbeState':
+              return {
+                'eligible': false,
+                'busy': false,
+                'code': 'NOT_INSTALLED',
+                'message': '',
+                'registeredVersion': null,
+              };
             case 'getWorkspaceLaunch':
               return pending;
             case 'ackWorkspaceLaunch':
@@ -191,6 +201,34 @@ void main() {
         await tester.pumpWidget(const SizedBox());
       },
     );
+  }
+
+  for (final target in const {
+    'search_permissions': '权限与系统交互',
+    'modules': '模块中心',
+  }.entries) {
+    testWidgets('search menu opens ${target.key} before exact ACK', (
+      tester,
+    ) async {
+      pending = {
+        'schemaVersion': 1,
+        'requestId': 'menu:1',
+        'destination': target.key,
+      };
+      await tester.pumpWidget(
+        OmniFlowCoreApp(
+          repository: _Rules(),
+          workspaceBridge: WorkspaceBridge(channel),
+        ),
+      );
+      expect(acknowledgements, isEmpty);
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.text(target.value), findsOneWidget);
+      expect(acknowledgements, ['menu:1']);
+      expect(hostRequests, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
   }
 
   testWidgets('Core never acknowledges an unsupported native destination', (

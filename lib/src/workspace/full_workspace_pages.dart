@@ -9,6 +9,8 @@ import '../pages/action_hub_page.dart';
 import '../pages/ai_chat_page.dart';
 import '../pages/info_cards_page.dart';
 import '../pages/router_settings_page.dart';
+import '../pages/system_permissions_page.dart';
+import '../modules/module_center_page.dart';
 import '../security/ai_credential_adapter.dart';
 import '../todos/todos_page.dart';
 import '../widgets/media_mini_player.dart';
@@ -76,6 +78,8 @@ class FullWorkspacePages {
       WorkspaceDestination.settings => const RouterSettingsPage(),
       WorkspaceDestination.searchConfig =>
         const RouterSettingsPage(searchOnly: true),
+      WorkspaceDestination.searchPermissions => const SystemPermissionsPage(),
+      WorkspaceDestination.modules => const ModuleCenterPage(),
       WorkspaceDestination.infoHub => InfoCardsPage(onCreateNote: _createNote),
       WorkspaceDestination.todos =>
         TodosPage(initialItemId: launch?.todoItemId, onOpenNotes: _openNotes),

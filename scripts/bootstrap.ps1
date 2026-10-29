@@ -161,7 +161,7 @@ foreach ($batchBTest in @('BrowserOpenDataB1ContractTest.kt', 'BrowserOpenDataTe
 }
 
 Copy-Item (Join-Path $project 'native/android/test/BrowserAbpRulesTest.kt') (Join-Path $testDir 'BrowserAbpRulesTest.kt') -Force
-foreach ($moduleTest in @('ModuleCatalogChecks.kt', 'ModuleCatalogTest.kt', 'ModuleHostTestFixtures.kt', 'ModuleHostLifecycleTest.kt', 'BrowserHostFailureTest.kt', 'CoreModuleProviderTest.kt', 'MediaCapabilityRouterTest.kt', 'ZipSignedProviderVerificationTest.kt', 'ZipModuleRemovalTest.kt', 'ZipModuleUninstallUiTest.kt')) {
+foreach ($moduleTest in @('ModuleCatalogChecks.kt', 'ModuleCatalogTest.kt', 'ModuleHostTestFixtures.kt', 'ModuleHostLifecycleTest.kt', 'BrowserHostFailureTest.kt', 'NativeSearchUtilitiesTest.kt', 'NativeShortcutSearchTest.kt', 'NativeSearchProvidersTest.kt', 'SystemSearchBridgeTest.kt', 'NativeSearchIconResolverTest.kt', 'OmniUiPreferencesTest.kt', 'FloatingSearchPanelTest.kt', 'RouterInsetsPolicyTest.kt', 'CoreModuleProviderTest.kt', 'MediaCapabilityRouterTest.kt', 'ZipSignedProviderVerificationTest.kt', 'ZipModuleRemovalTest.kt', 'ZipModuleUninstallUiTest.kt')) {
   Copy-Item (Join-Path $project ('native/android/test/' + $moduleTest)) (Join-Path $testDir $moduleTest) -Force
 }
 Copy-Item (Join-Path $project 'native/android/test/ModulePreferencesTest.kt') (Join-Path $testDir 'ModulePreferencesTest.kt') -Force
@@ -257,6 +257,10 @@ Copy-Item (Join-Path $project 'native/android/NativeAppNameMatcher.kt') (Join-Pa
 Copy-Item (Join-Path $project 'native/android/NativeTodoSuggestions.kt') (Join-Path $kotlin 'NativeTodoSuggestions.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeTodoSearchPortAdapter.kt') (Join-Path $kotlin 'NativeTodoSearchPortAdapter.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeLocalSearch.kt') (Join-Path $kotlin 'NativeLocalSearch.kt') -Force
+Copy-Item (Join-Path $project 'native/android/NativeSearchUtilities.kt') (Join-Path $kotlin 'NativeSearchUtilities.kt') -Force
+Copy-Item (Join-Path $project 'native/android/RouterInsetsPolicy.kt') (Join-Path $kotlin 'RouterInsetsPolicy.kt') -Force
+Copy-Item (Join-Path $project 'native/android/NativeShortcutSearch.kt') (Join-Path $kotlin 'NativeShortcutSearch.kt') -Force
+Copy-Item (Join-Path $project 'native/android/NativeSearchIconResolver.kt') (Join-Path $kotlin 'NativeSearchIconResolver.kt') -Force
 Copy-Item (Join-Path $project 'native/android/SystemSearchBridge.kt') (Join-Path $kotlin 'SystemSearchBridge.kt') -Force
 Copy-Item (Join-Path $project 'native/android/OmniFlowAccessibilityService.kt') (Join-Path $kotlin 'OmniFlowAccessibilityService.kt') -Force
 Copy-Item (Join-Path $project 'native/android/res/xml/omniflow_accessibility_service.xml') (Join-Path $xml 'omniflow_accessibility_service.xml') -Force
@@ -290,6 +294,18 @@ if (-not $raw.Substring(0,$raw.IndexOf('<application')).Contains('android.intent
     </queries>
 '@
   $raw = $raw.Replace('<application', "$queries`r`n    <application")
+}
+if (-not $raw.Contains('org.adw.launcher.THEMES')) {
+  $iconQueries = @'
+      <intent><action android:name="org.adw.launcher.THEMES" /></intent>
+      <intent><action android:name="org.adw.ActivityStarter.THEMES" /></intent>
+      <intent><action android:name="com.novalauncher.THEME" /></intent>
+      <intent><action android:name="com.gau.go.launcherex.theme" /></intent>
+      <intent><action android:name="com.dlto.atom.launcher.THEME" /></intent>
+      <intent><action android:name="ch.deletescape.lawnchair.ICONPACK" /></intent>
+      <intent><action android:name="android.intent.action.MAIN" /><category android:name="com.anddoes.launcher.THEME" /></intent>
+'@
+  $raw = $raw.Replace('</queries>', $iconQueries + '</queries>')
 }
 if (-not $raw.Contains('android:name=".OmniFlowAccessibilityService"')) {
   $service = @'

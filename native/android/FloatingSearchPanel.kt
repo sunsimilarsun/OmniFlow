@@ -11,7 +11,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.*
 
-/** Native v0.12 search surface. No WebView, sample contacts, accounts or network.
+/** Native glass search surface. No WebView, sample contacts, accounts or network.
  * The host owns queries, source execution, permissions and lifecycle. */
 internal class FloatingSearchPanel(
     context: Context,
@@ -30,10 +30,17 @@ internal class FloatingSearchPanel(
     private val current: ImageButton = OmniNativeUi.iconButton(context,"globe","切换本次搜索来源",palette,onSourcePicker)
     private val sourceName = OmniNativeUi.label(context,"",12f,palette.secondary)
     private val ai = TextView(context)
-    private val dock = HorizontalScrollView(context)
+    private val dock = LinearLayout(context)
+    private val sourceScroll = HorizontalScrollView(context)
+    private val menuSlot = FrameLayout(context)
     private val hints = mutableListOf<TextView>()
     private var showSourceLabels = true
     private var selectedIcon: Drawable? = null
+    private var backgroundBlur = false
+    private var onMenu: () -> Unit = onConfigure
+    val selectedIconView: ImageView get() = current
+    fun setMenuAction(action: () -> Unit) { onMenu = action }
+    fun setSelectedIconDrawable(icon: Drawable) { selectedIcon = icon; current.setImageDrawable(icon) }
 
     init {
         setBackgroundColor(Color.TRANSPARENT)
@@ -42,10 +49,10 @@ internal class FloatingSearchPanel(
         surface.orientation=LinearLayout.HORIZONTAL;surface.gravity=Gravity.CENTER_VERTICAL
         surface.setPadding(dp(7),dp(6),dp(7),dp(6));surface.isClickable=true
         surface.elevation=dp(6).toFloat()
-        current.layoutParams=LinearLayout.LayoutParams(dp(44),dp(48))
+        current.layoutParams=LinearLayout.LayoutParams(dp(48),dp(48))
         surface.addView(current)
         input.apply {
-            hint="搜索内容或输入指令";contentDescription="综合搜索：应用、内容库、备忘录、联系人与日历"
+            hint="搜索应用、联系人或计算";contentDescription="本机搜索与搜索来源输入框"
             setSingleLine(true);textSize=15f;background=null
             setPadding(dp(6),0,dp(3),0);imeOptions=EditorInfo.IME_ACTION_SEARCH
         }
@@ -55,10 +62,10 @@ internal class FloatingSearchPanel(
         surface.addView(sourceName)
         ai.apply {
             text="AI 搜索";textSize=12f;gravity=Gravity.CENTER
-            setPadding(dp(9),0,dp(9),0);minimumHeight=dp(44)
+            setPadding(dp(10),0,dp(10),0);minimumHeight=dp(48);minimumWidth=dp(48)
             contentDescription="AI 搜索与指令";setOnClickListener { onAi() }
         }
-        surface.addView(ai,LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(44)))
+        surface.addView(ai,LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(48)))
         addView(surface,LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT,Gravity.TOP).apply {
             setMargins(dp(12),dp(17),dp(12),0)
         })
@@ -70,39 +77,64 @@ internal class FloatingSearchPanel(
             setMargins(dp(9),dp(91),dp(9),dp(102))
         })
         sources.orientation=LinearLayout.HORIZONTAL;sources.gravity=Gravity.CENTER_VERTICAL
-        sources.setPadding(dp(7),dp(7),dp(7),dp(7))
-        dock.apply{isHorizontalScrollBarEnabled=false;isFillViewport=false;clipToOutline=true;elevation=dp(6).toFloat()}
-        dock.addView(sources)
+        sources.setPadding(dp(2),0,dp(2),0)
+        sourceScroll.apply{isHorizontalScrollBarEnabled=false;isFillViewport=false}
+        sourceScroll.addView(sources,ViewGroup.LayoutParams(LayoutParams.WRAP_CONTENT,LayoutParams.MATCH_PARENT))
+        dock.apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
+            setPadding(dp(6),dp(7),dp(6),dp(7));clipToOutline=true;elevation=dp(6).toFloat()}
+        dock.addView(sourceScroll,LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,1f))
+        dock.addView(View(context).apply{setBackgroundColor(palette.strongLine)},
+            LinearLayout.LayoutParams(dp(1),dp(32)).apply{leftMargin=dp(5);rightMargin=dp(5)})
+        dock.addView(menuSlot,LinearLayout.LayoutParams(dp(58),LayoutParams.MATCH_PARENT))
         addView(dock,LayoutParams(LayoutParams.MATCH_PARENT,dp(79),Gravity.BOTTOM).apply{
             setMargins(dp(12),0,dp(12),dp(7))
         })
+        setSourceLabelVisibility(true)
         repaint()
     }
 
     fun setPalette(p: OmniPalette) {palette=p;repaint()}
+    fun setBackgroundBlurEnabled(enabled: Boolean) {
+        if (backgroundBlur == enabled) return
+        backgroundBlur = enabled
+        repaint()
+    }
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w,h,oldw,oldh)
+        val widthDp = (w / resources.displayMetrics.density).toInt()
+        sourceName.visibility = if(SourceDockPresentation.showTopName(showSourceLabels,widthDp)) View.VISIBLE else View.GONE
+        ai.text = if(widthDp < 360 || resources.configuration.fontScale > 1.2f) "AI" else "AI 搜索"
+    }
     /** Names can be hidden visually, without removing accessibility or changing route IDs. */
     fun setSourceLabelVisibility(visible: Boolean) {
         showSourceLabels = visible
         sourceName.visibility = if (SourceDockPresentation.showTopName(visible,
                 resources.configuration.screenWidthDp)) View.VISIBLE else View.GONE
+        val height = SourceDockPresentation.dockHeightDp(visible) + labelExtraDp(visible)
         (dock.layoutParams as? LayoutParams)?.let {
-            it.height = dp(SourceDockPresentation.dockHeightDp(visible))
+            it.height = dp(height)
             dock.layoutParams = it
         }
         (resultScroll.layoutParams as? LayoutParams)?.let {
-            it.bottomMargin = dp(if (visible) 102 else 88)
+            it.bottomMargin = dp(height + 23)
             resultScroll.layoutParams = it
         }
     }
+    private fun labelExtraDp(visible: Boolean) = if(visible)
+        ((resources.configuration.fontScale - 1f).coerceAtLeast(0f) * 16f + .5f).toInt() else 0
     private fun repaint() {
-        surface.background=OmniNativeUi.background(context,palette.glass,20,palette.strongLine)
-        dock.background=OmniNativeUi.background(context,palette.glass,16,palette.strongLine)
+        surface.background=OmniNativeUi.glassBackground(context,palette,20,backgroundBlur)
+        dock.background=OmniNativeUi.glassBackground(context,palette,18,backgroundBlur)
         input.setTextColor(palette.text);input.setHintTextColor(palette.muted)
         sourceName.setTextColor(palette.secondary)
         ai.setTextColor(palette.panel);ai.background=OmniNativeUi.background(context,palette.text,13)
         val aiGlyph = OmniGlyph("sparkle",palette.panel).apply { setBounds(0,0,dp(15),dp(15)) }
         ai.setCompoundDrawables(aiGlyph,null,null,null);ai.compoundDrawablePadding=dp(5)
         current.setImageDrawable(selectedIcon ?: OmniGlyph("globe",palette.accent))
+        for(i in 0 until results.childCount) {
+            val child=results.getChildAt(i)
+            if(child.tag == "glass_result") child.background=OmniNativeUi.glassBackground(context,palette,18,backgroundBlur)
+        }
         hints.forEach{it.setTextColor(palette.secondary)}
     }
     fun selected(name: String, glyph: String, appIcon: Drawable? = null) {
@@ -112,16 +144,24 @@ internal class FloatingSearchPanel(
         selectedIcon=appIcon ?: OmniGlyph(glyph,palette.accent);current.setImageDrawable(selectedIcon)
     }
     fun sourceTile(name: String,glyph: String,selected: Boolean,appIcon: Drawable? = null,
-                   showLabel: Boolean = true, onTap: () -> Unit,onLongPress: () -> Unit=onConfigure): View {
+                   showLabel: Boolean = true, onTap: () -> Unit,onLongPress: () -> Unit=onConfigure): View =
+        sourceTileWithIcon(name,glyph,selected,appIcon,showLabel,onTap,onLongPress,null)
+
+    fun sourceTileWithIcon(name: String,glyph: String,selected: Boolean,appIcon: Drawable? = null,
+                   showLabel: Boolean = true, onTap: () -> Unit,onLongPress: () -> Unit=onConfigure,
+                   bindIcon: ((ImageView) -> Unit)? = null): View {
         val tile=LinearLayout(context).apply{
             orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
             contentDescription="使用 $name 搜索";isSelected=selected
-            setPadding(dp(4),dp(5),dp(4),dp(3));minimumHeight=dp(if(showLabel)63 else 45)
+            setPadding(dp(4),dp(5),dp(4),dp(3));minimumHeight=dp((if(showLabel)63 else 48)+labelExtraDp(showLabel))
             background=OmniNativeUi.background(context,if(selected)palette.panel else Color.TRANSPARENT,13)
             setOnClickListener{onTap()};setOnLongClickListener{onLongPress();true}
         }
-        tile.addView(ImageView(context).apply{setImageDrawable(appIcon ?: OmniGlyph(glyph,palette.accent))},
-            LinearLayout.LayoutParams(dp(23),dp(23)))
+        val icon=ImageView(context).apply{scaleType=ImageView.ScaleType.FIT_CENTER
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setImageDrawable(appIcon ?: OmniGlyph(glyph,palette.accent))}
+        tile.addView(icon,LinearLayout.LayoutParams(dp(24),dp(24)))
+        bindIcon?.invoke(icon)
         if(showLabel)tile.addView(OmniNativeUi.label(context,name,12f,if(selected)palette.text else palette.secondary).apply{
             gravity=Gravity.CENTER;maxLines=1;ellipsize=TextUtils.TruncateAt.END
             if(selected)setTypeface(null,Typeface.BOLD)
@@ -130,23 +170,32 @@ internal class FloatingSearchPanel(
         return tile
     }
     fun finishSources(diagnostics: () -> Unit) {
-        sources.addView(View(context).apply{setBackgroundColor(palette.strongLine)},
-            LinearLayout.LayoutParams(dp(1),dp(35)).apply{leftMargin=dp(2);rightMargin=dp(8)})
-        sources.addView(sourceTile("设置","settings",false,showLabel=showSourceLabels,
-            onTap=onConfigure,onLongPress=diagnostics))
+        menuSlot.removeAllViews()
+        menuSlot.addView(sourceTile("菜单","menu",false,showLabel=showSourceLabels,
+            onTap=onMenu,onLongPress=diagnostics).apply{contentDescription="搜索菜单"},
+            FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))
     }
-    fun card(title: String,subtitle: String,kind: String,click: () -> Unit): View {
+    fun card(title: String,subtitle: String,kind: String,click: () -> Unit): View =
+        cardWithIcon(title,subtitle,kind,null,click)
+
+    fun cardWithIcon(title: String,subtitle: String,kind: String,
+             bindIcon: ((ImageView) -> Unit)? = null, click: () -> Unit): View {
         val row=LinearLayout(context).apply{
             orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
             minimumHeight=dp(72);setPadding(dp(12),dp(11),dp(12),dp(11))
-            background=OmniNativeUi.background(context,palette.glass,18,palette.line)
+            tag="glass_result"
+            background=OmniNativeUi.glassBackground(context,palette,18,backgroundBlur)
             elevation=dp(3).toFloat();setOnClickListener{click()}
             contentDescription="$title，$subtitle"
         }
-        row.addView(ImageView(context).apply{
+        val icon=ImageView(context).apply{
+            scaleType=ImageView.ScaleType.FIT_CENTER
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
             setImageDrawable(OmniGlyph(kind,palette.accent));setPadding(dp(8),dp(8),dp(8),dp(8))
             background=OmniNativeUi.background(context,palette.wash,12)
-        },LinearLayout.LayoutParams(dp(38),dp(38)))
+        }
+        row.addView(icon,LinearLayout.LayoutParams(dp(40),dp(40)))
+        bindIcon?.invoke(icon)
         val copy=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(10),0,dp(7),0)}
         copy.addView(OmniNativeUi.label(context,title,14f,palette.text).apply{
             setTypeface(null,Typeface.BOLD);maxLines=2;ellipsize=TextUtils.TruncateAt.END})

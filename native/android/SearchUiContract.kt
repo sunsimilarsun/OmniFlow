@@ -15,7 +15,8 @@ data class SearchScopes(
     val content: Boolean = true, val memos: Boolean = true, val todos: Boolean = true,
 ) {
     fun allows(kind: String) = when (kind) {
-        "app", "shortcut" -> apps
+        "app", "shortcut", "configured_shortcut", "setting" -> apps
+        "calculator" -> true
         "contact" -> contacts
         "calendar" -> calendar
         "content" -> content
@@ -70,13 +71,37 @@ data class SearchUiPreferences(
             require(icons.size <= 200)
             val checked = icons.entries.associate { (key, value) ->
                 require(key is String && key.isNotBlank() && key.length <= 200)
-                require(value is String && value in iconNames) { "无效来源图标" }
+                require(value is String && SourceIconSpec.parse(value) != null) { "无效来源图标" }
                 key to value
             }
             return SearchUiPreferences(theme, rawId as? String,
                 SearchScopes(flag("apps"), flag("contacts"), flag("calendar"),
                     newFlag("content"), newFlag("memos"), if (scopes.containsKey("todos")) flag("todos") else true),
                 checked, labelSetting as? Boolean ?: true)
+        }
+    }
+}
+
+/** Schema-v1 keeps its String map and the existing preferences JVM constructor. */
+data class SourceIconSpec(val kind: String, val packageName: String? = null,
+                          val resource: String? = null) {
+    companion object {
+        private val packagePattern = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
+        private val resourcePattern = Regex("[a-z][a-z0-9_]{0,127}")
+        fun validPackage(value: String) = value.length <= 200 && packagePattern.matches(value)
+        fun validResource(value: String) = resourcePattern.matches(value)
+        fun parse(value: String?): SourceIconSpec? {
+            if (value == null || value.length > 335) return null
+            if (value in SearchUiPreferences.iconNames) return SourceIconSpec("glyph", resource = value)
+            val parts = value.split(':')
+            if (parts.size !in 2..3 || !validPackage(parts[1])) return null
+            return when {
+                parts[0] == "app" && parts.size == 2 -> SourceIconSpec("app", parts[1])
+                parts[0] == "pack" && parts.size == 2 -> SourceIconSpec("pack", parts[1])
+                parts[0] == "pack" && parts.size == 3 && validResource(parts[2]) ->
+                    SourceIconSpec("pack", parts[1], parts[2])
+                else -> null
+            }
         }
     }
 }
