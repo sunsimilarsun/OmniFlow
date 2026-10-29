@@ -366,6 +366,7 @@ class RssNativeScreen(host: ModuleHostActivity, private val route: String) : Hos
         }
         val app = host.applicationContext
         worker.execute {
+            synchronized(noteLock) {
             val pref = app.getSharedPreferences("omniflow_rss_note_outbox_v1", Context.MODE_PRIVATE)
             val id: String
             val timestamp: Long
@@ -396,6 +397,7 @@ class RssNativeScreen(host: ModuleHostActivity, private val route: String) : Hos
             } catch (failure: ModulePortFailure) { failure.code }
               catch (_: Exception) { "SAVE_UNCERTAIN_CHECK_NOTES" }
             host.runOnUiThread { if (!isDestroyed) toast(result) }
+            }
         }
     }
 
