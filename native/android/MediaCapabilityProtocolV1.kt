@@ -245,6 +245,75 @@ object MediaCapabilityProtocolV1 {
         return null
     }
 
+    /**
+     * Strict success-payload allowlists. Media implementations must not return
+     * signed URLs, request headers, cache paths, tokens or arbitrary metadata.
+     * The gateway converts malformed provider receipts to MODULE_INCOMPATIBLE.
+     */
+    fun validReceiptData(capabilityId: String, data: Map<String, Any?>): Boolean {
+        if (data.size > 8) return false
+        fun safeText(value: Any?, max: Int): Boolean =
+            value is String && value.length in 1..max &&
+                value.none { it.code < 32 || it.code == 127 }
+        fun optionalId(key: String): Boolean =
+            !data.containsKey(key) || validOpaqueId(data[key])
+        fun optionalValue(key: String, values: Set<String>): Boolean =
+            !data.containsKey(key) || data[key] in values
+        fun optionalLong(key: String): Boolean {
+            if (!data.containsKey(key)) return true
+            val v = data[key] as? Number ?: return false
+            val n = v.toLong()
+            return n >= 0 && v.toDouble() == n.toDouble()
+        }
+        return when (capabilityId) {
+            Capability.PLAY -> data.keys.all {
+                it in setOf("operationId", "sessionId", "mediaRef", "state")
+            } && optionalId("operationId") && optionalId("sessionId") &&
+                optionalId("mediaRef") &&
+                optionalValue("state", setOf("queued", "opening", "playing", "unknown"))
+            Capability.DOWNLOAD -> data.keys.all {
+                it in setOf("taskId", "taskState", "cacheEvidence",
+                    "bytesDownloaded", "bytesTotal", "retryAfterMs")
+            } && optionalId("taskId") &&
+                optionalValue("taskState", setOf(
+                    "queued", "running", "paused", "completed", "failed", "unknown"
+                )) && optionalValue("cacheEvidence", setOf("complete", "partial", "unknown")) &&
+                optionalLong("bytesDownloaded") && optionalLong("bytesTotal") &&
+                optionalLong("retryAfterMs")
+            Capability.LIBRARY -> data.keys.all {
+                it in setOf("opened", "targetId")
+            } && (!data.containsKey("opened") || data["opened"] is Boolean) &&
+                optionalId("targetId")
+            Capability.SAVED_CANDIDATES -> {
+                if (data.keys.any { it !in setOf("matches", "nextCursor", "hasMore") } ||
+                    (data.containsKey("hasMore") && data["hasMore"] !is Boolean) ||
+                    (data.containsKey("nextCursor") && !safeText(data["nextCursor"], 256))) {
+                    false
+                } else {
+                    val matches = data["matches"]
+                    if (matches == null) !data.containsKey("matches")
+                    else matches is List<*> && matches.size <= 50 && matches.all { item ->
+                        val entry = item as? Map<*, *> ?: return@all false
+                        entry.keys.all {
+                            it in setOf("taskId", "matchType", "taskState",
+                                "cacheEvidence", "kind", "title")
+                        } &&
+                        validOpaqueId(entry["taskId"]) &&
+                        entry["matchType"] in setOf("exact", "possible") &&
+                        (!entry.containsKey("taskState") ||
+                            entry["taskState"] in setOf("queued", "running", "paused",
+                                "completed", "failed", "unknown")) &&
+                        (!entry.containsKey("cacheEvidence") ||
+                            entry["cacheEvidence"] in setOf("complete", "partial", "unknown")) &&
+                        (!entry.containsKey("kind") || entry["kind"] in mediaKinds) &&
+                        (!entry.containsKey("title") || safeText(entry["title"], 512))
+                    }
+                }
+            }
+            else -> false
+        }
+    }
+
     /** Stable fingerprint excluding per-attempt requestId and idempotencyKey. */
     fun fingerprint(request: Request): String {
         val error = validateRequest(request)
