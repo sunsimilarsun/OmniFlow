@@ -39,7 +39,7 @@ function Invoke-Checked([scriptblock]$Step) {
 }
 New-Item -ItemType Directory -Path $Output -Force | Out-Null
 $Output = (Resolve-Path -LiteralPath $Output).Path
-$home = Join-Path $Output 'home-project'
+$homeProject = Join-Path $Output 'home-project'
 $log = Join-Path $Output 'home-build.log'
 $buildSha = & git -C $root rev-parse HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Git checkout is required for source provenance' }
@@ -47,13 +47,13 @@ $expectedBase = '8a1781ce74066f1f2d061462d41196d21b39eaa6'
 & git -C $root merge-base --is-ancestor $expectedBase HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Home ZIP must descend from the fixed Core13 baseline' }
 Invoke-Checked {
-  & $Python (Join-Path $root 'tools/stage_module_profile.py') --root $root --module home --output $home
+  & $Python (Join-Path $root 'tools/stage_module_profile.py') --root $root --module home --output $homeProject
 }
-Push-Location $home
+Push-Location $homeProject
 try { Invoke-Checked { & flutter pub get } } finally { Pop-Location }
 
 if ($RunUnitTests) {
-  $featureGradle = Join-Path $home 'android/feature/build.gradle.kts'
+  $featureGradle = Join-Path $homeProject 'android/feature/build.gradle.kts'
   Add-Content -LiteralPath $featureGradle -Value @'
 dependencies {
   testImplementation("junit:junit:4.13.2")
@@ -61,12 +61,12 @@ dependencies {
 }
 android { testOptions { unitTests.isIncludeAndroidResources = true } }
 '@
-  $unit = Join-Path $home 'android/feature/src/test/kotlin/dev/omniflow/omniflow'
+  $unit = Join-Path $homeProject 'android/feature/src/test/kotlin/dev/omniflow/omniflow'
   New-Item -ItemType Directory -Path $unit -Force | Out-Null
   Copy-Item -LiteralPath (Join-Path $root 'native/android/test/HomeContractTest.kt') -Destination $unit
   Copy-Item -LiteralPath (Join-Path $root 'native/android/test/HomeContractChecks.kt') -Destination $unit
 }
-Push-Location (Join-Path $home 'android')
+Push-Location (Join-Path $homeProject 'android')
 try {
   if ($RunUnitTests) {
     Invoke-Checked { & .\gradlew.bat ':feature:testDebugUnitTest' '--no-daemon' '--console=plain' *> $log }
@@ -80,8 +80,8 @@ $artifacts = Join-Path $Output 'artifacts'
 New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
 $zip = Join-Path $artifacts 'OmniFlow-Home-Core13.zip'
 $packageArgs = @(
-  '--feature', (Join-Path $home 'build/feature/outputs/aar/feature-release.aar'),
-  '--core', (Join-Path $home 'build/core/outputs/aar/core-release.aar'),
+  '--feature', (Join-Path $homeProject 'build/feature/outputs/aar/feature-release.aar'),
+  '--core', (Join-Path $homeProject 'build/core/outputs/aar/core-release.aar'),
   '--android-jar', $androidJar, '--d8', $D8Jar,
   '--output', $zip, '--version', [string]$ModuleVersion
 )
