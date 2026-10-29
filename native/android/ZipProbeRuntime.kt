@@ -130,19 +130,27 @@ object ZipProbeRuntime {
             checkFileAndProbe(context, active)
             Result("PROBE_OK", "已安装 ZIP 验签并运行自检成功")
         } catch (_: Exception) {
-            try {
-                val previous = prefs.getString(PREVIOUS, null)
-                if (previous != null && VERSION_FILE.matches(previous)) {
-                    checkFileAndProbe(context, previous)
-                    if (prefs.edit().putString(ACTIVE, previous).remove(PREVIOUS).commit())
-                        Result("ROLLED_BACK", "当前 ZIP 失效，已恢复上一份通过验证的版本")
-                    else Result("REGISTRY_WRITE_FAILED", "恢复记录无法持久化，请勿加载模块")
-                } else Result("PROBE_FAILED", "当前 ZIP 验证失败；没有可用旧版本")
-            } catch (_: Exception) {
-                Result("PROBE_FAILED", "当前 ZIP 和上一版本均无法通过验证")
-            }
+            restorePrevious(context)
         } catch (_: LinkageError) {
-            Result("CODE_LINK_FAILED", "动态代码不兼容，未宣称模块可用")
+            restorePrevious(context)
+        }
+    }
+
+    /** Restore only a previously signed, re-verified version. */
+    private fun restorePrevious(context: Context): Result {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val previous = prefs.getString(PREVIOUS, null)
+        if (previous == null || !VERSION_FILE.matches(previous))
+            return Result("PROBE_FAILED", "当前 ZIP 无法加载；没有可用旧版本")
+        return try {
+            checkFileAndProbe(context, previous)
+            if (prefs.edit().putString(ACTIVE, previous).remove(PREVIOUS).commit())
+                Result("ROLLED_BACK", "已恢复上一份通过签名和代码自检的版本")
+            else Result("REGISTRY_WRITE_FAILED", "回退记录未持久化，请勿加载模块")
+        } catch (_: Exception) {
+            Result("PROBE_FAILED", "当前 ZIP 和上一版本均无法通过验证")
+        } catch (_: LinkageError) {
+            Result("PROBE_FAILED", "当前 ZIP 和上一版本的代码均不兼容")
         }
     }
 
