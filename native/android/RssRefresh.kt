@@ -216,7 +216,9 @@ internal object RssRefresh {
                     token.startsWith("auto_")) &&
                 (manual || source.refreshMinutes != 0) &&
                 (cache.status[source.id]?.let { status ->
-                    val interval = if (manual) 60_000L
+                    // Abandoned inFlight checkpoints may retry after a minute
+                    // rather than remaining blocked for the full source interval.
+                    val interval = if (manual || status.inFlight) 60_000L
                         else source.refreshMinutes * 60_000L
                     current >= status.attemptedAt + interval &&
                         current >= status.retryAt
