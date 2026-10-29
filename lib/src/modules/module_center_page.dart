@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// The Android host is the single authority for native module flags.
-/// No Dart preference shadow and no dynamic code downloading.
+/// Android PackageManager and the signed base profile own module presence.
+/// Dart never installs APKs or downloads executable code.
 class ModuleState {
   const ModuleState({
     required this.id,
@@ -30,8 +30,9 @@ class ModuleState {
         summary is! String || value['enabled'] is! bool ||
         value['installed'] is! bool || value['canDisable'] is! bool ||
         (value['delivery'] != 'built_in' &&
-         value['delivery'] != 'not_installed') ||
-        (value['installed'] == true) != (value['delivery'] == 'built_in')) {
+         value['delivery'] != 'not_installed' &&
+         value['delivery'] != 'dynamic_split') ||
+        (value['installed'] == true) == (value['delivery'] == 'not_installed')) {
       throw const FormatException('Invalid module descriptor from Android');
     }
     return ModuleState(
@@ -56,6 +57,12 @@ class ModuleControl {
     return result.map((item) => ModuleState.fromWire(item as Map)).toList();
   }
 
+  /// Opens the Core-owned native installer; does not report install success.
+  Future<void> installLocal(String moduleId) async {
+    await _channel.invokeMethod<void>('openModuleInstaller',
+        {'moduleId': moduleId});
+  }
+
   Future<List<ModuleState>> setEnabled(String id, bool enabled) async {
     final result = await _channel.invokeMethod<List<dynamic>>(
       'setModuleEnabled', {'id': id, 'enabled': enabled},
@@ -65,8 +72,8 @@ class ModuleControl {
   }
 }
 
-/// This is a settings UI, not an APK installer. Only fully gated modules
-/// expose a switch; all others remain active until their lifecycle is audited.
+/// Native installer handles SAF, user confirmation and PackageInstaller.
+/// This page never treats opening the installer as successful installation.
 class ModuleCenterPage extends StatefulWidget {
   const ModuleCenterPage({super.key, this.control = const ModuleControl()});
   final ModuleControl control;
@@ -75,7 +82,8 @@ class ModuleCenterPage extends StatefulWidget {
   State<ModuleCenterPage> createState() => _ModuleCenterPageState();
 }
 
-class _ModuleCenterPageState extends State<ModuleCenterPage> {
+class _ModuleCenterPageState extends State<ModuleCenterPage>
+    with WidgetsBindingObserver {
   List<ModuleState>? _modules;
   String? _error;
   bool _saving = false;
@@ -83,7 +91,35 @@ class _ModuleCenterPageState extends State<ModuleCenterPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _reload();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _reload();
+  }
+
+  Future<void> _install(ModuleState module) async {
+    if (_saving || module.installed) return;
+    setState(() => _saving = true);
+    try {
+      await widget.control.installLocal(module.id);
+      // A native Activity was opened, not a confirmation of installation.
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('无法启动模块安装：$error'),
+      ));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _reload() async {
@@ -135,7 +171,7 @@ class _ModuleCenterPageState extends State<ModuleCenterPage> {
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
           child: Text('Core 搜索与路由始终可用。关闭模块不删除笔记、规则、下载或其他文件。'
-              '模块是否安装以当前 APK 实际构建清单为准；模块下载安装尚在开发中。'),
+              '未安装的模块可以选择本地 Split APK。系统会核验版本、签名并要求确认；安装后请返回本页刷新。'),
         ),
         if (_error != null) ListTile(
           title: const Text('模块状态读取失败'),
@@ -151,9 +187,15 @@ class _ModuleCenterPageState extends State<ModuleCenterPage> {
             key: ValueKey('module-${module.id}'),
             title: Text(module.title),
             subtitle: Text('${module.summary}\n'
-                '${!module.installed ? "未安装 · 当前不提供下载安装" : module.canDisable ? "可停用 · 内置模块" : "暂未开放停用"}'),
+                '${!module.installed ? "未安装 · 可选择本地 Split APK" : module.delivery == "dynamic_split" ? "系统 Split 已安装 · 需验证功能" : module.canDisable ? "可停用 · 内置模块" : "暂未开放停用"}'),
             isThreeLine: true,
-            trailing: module.canDisable && module.installed
+            trailing: !module.installed
+                ? OutlinedButton(
+                    key: ValueKey('install-${module.id}'),
+                    onPressed: _saving ? null : () => _install(module),
+                    child: const Text('本地安装'),
+                  )
+                : module.canDisable
                 ? Switch.adaptive(
                     key: ValueKey('toggle-${module.id}'),
                     value: module.enabled,
