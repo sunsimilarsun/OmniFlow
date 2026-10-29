@@ -57,6 +57,9 @@ class AiZipDeliveryTests(unittest.TestCase):
         self.assertIn("if (!reservation.shouldDispatch)", screen)
         self.assertIn("明确重试", screen)
         self.assertIn("pendingFreshSend = false", screen)
+        self.assertIn("AiZipFreshNavigationGrant.take(", screen)
+        self.assertIn("clearAllConversations()", screen)
+        self.assertIn("vault.clearAll()", screen)
         self.assertIn('pendingRouterId = null', screen)
         self.assertIn("history.finish(reservation", screen)
         self.assertIn("conn.instanceFollowRedirects = false", transport)
@@ -72,7 +75,6 @@ class AiZipDeliveryTests(unittest.TestCase):
         self.assertIn("noBackupFilesDir", history)
         self.assertIn('validateOrigin(origin)', history)
         self.assertIn('ModuleBuildProfile.isInstalled(host, module)', screen)
-        self.assertIn('"notes" to "library"', screen) if False else None
         self.assertIn('openOptional("notes", "library")', screen)
         self.assertIn('openOptional("actions", "review")', screen)
         self.assertNotIn("ActionBridge(", screen)
@@ -106,8 +108,8 @@ class AiZipDeliveryTests(unittest.TestCase):
         packager = self.read("tools/package_ai_zip.py")
         self.assertIn('min_core=13', packager)
         self.assertIn('module="ai"', packager)
-        self.assertIn("Forbidden".lower(), "forbidden".lower()) # keep test intent explicit
         self.assertIn("Core ABI implementation was bundled", packager)
+        self.assertIn("FORBIDDEN", packager)
 
     def test_source_contains_no_actions_scheduler_or_auto_replay(self):
         for path in ("native/android/AiZipScreen.kt",
