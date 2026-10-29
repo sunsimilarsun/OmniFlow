@@ -150,6 +150,19 @@ internal object HomeLayoutPolicy {
             })
         }))
     }
+    /** Exact drop ordering, without assigning a new app, profile or shortcut identity. */
+    fun reorderPinBefore(s: HomeLayoutSnapshot, itemId: String, beforeId: String): HomeLayoutSnapshot {
+        val page = s.pages.firstOrNull { p -> p.pins.any { it.id == itemId } }
+            ?: throw HomeStateException("ITEM_MISSING")
+        demand(page.pins.any { it.id == beforeId }, "TARGET_MISSING")
+        if (itemId == beforeId) return s
+        return updatePage(s, page.id) { current ->
+            val pins = current.pins.toMutableList()
+            val item = pins.removeAt(pins.indexOfFirst { it.id == itemId })
+            pins.add(pins.indexOfFirst { it.id == beforeId }, item)
+            current.copy(pins = pins)
+        }
+    }
     fun movePin(s: HomeLayoutSnapshot, itemId: String, target: String, delta: Int = 0): HomeLayoutSnapshot {
         val source = s.pages.firstOrNull { it.pins.any { item -> item.id == itemId } }
             ?: throw HomeStateException("ITEM_MISSING")
