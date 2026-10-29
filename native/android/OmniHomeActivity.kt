@@ -12,6 +12,7 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -1046,6 +1047,37 @@ class OmniHomeActivity : Activity() {
                     mutate({ HomeLayoutPolicy.appearance(it, showClock = !s.showClock) })
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+            val pinned = s.page(s.activePageId)?.pins.orEmpty()
+            if (pinned.size > 1) {
+                body.addView(u.section("固定应用 · 长按拖动排序"))
+                body.addView(u.grid(pinned.map { pin ->
+                    u.tile(pin.label.ifBlank { pin.component.substringBefore('/') }, "app", onClick = {
+                        showPinMenu(pin, apps.firstOrNull { it.key == "${pin.userSerial}|${pin.component}" })
+                    }).apply {
+                        contentDescription = "${pin.label.ifBlank { pin.component.substringBefore('/') }}，长按拖动以排序"
+                        setOnLongClickListener {
+                            val drag = ClipData.newPlainText("omniflow.home.pin", pin.id)
+                            if (!startDragAndDrop(drag, View.DragShadowBuilder(this), pin.id, 0))
+                                toast("当前系统暂时无法开始拖动")
+                            true
+                        }
+                        setOnDragListener { _, event ->
+                            when (event.action) {
+                                android.view.DragEvent.ACTION_DRAG_STARTED ->
+                                    event.localState is String && pinned.any { it.id == event.localState }
+                                android.view.DragEvent.ACTION_DROP -> {
+                                    val from = event.localState as? String
+                                    if (from != null && from != pin.id)
+                                        mutate({ HomeLayoutPolicy.reorderPinBefore(it, from, pin.id) })
+                                    true
+                                }
+                                else -> true
+                            }
+                        }
+                    }
+                }, s.columns))
+                body.addView(u.text("将图标拖到目标图标前；跨页面移动请在项目管理中操作。", 12f, true))
+            }
             pendingBanner(body)
             body.addView(u.section("卡片与组件"))
             body.addView(u.listRow("添加今日待办卡", "本地只读摘要；不将下载任务算作待办", "list") {
