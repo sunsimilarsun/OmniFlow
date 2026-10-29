@@ -117,7 +117,7 @@ cp "$root/native/android/test/ModuleCatalogChecks.kt" "$test_dir/ModuleCatalogCh
 cp "$root/native/android/test/ModuleCatalogTest.kt" "$test_dir/ModuleCatalogTest.kt"
 cp "$root/native/android/test/ModulePreferencesTest.kt" "$test_dir/ModulePreferencesTest.kt"
 cp "$root/native/android/test/ModuleBuildProfileTest.kt" "$test_dir/ModuleBuildProfileTest.kt"
-for installer_test in ModuleSplitInstallPolicyTest.kt ModuleInstallJournalTest.kt; do
+for installer_test in ModuleSplitInstallPolicyTest.kt ModuleInstallJournalTest.kt ZipProbePolicyTest.kt; do
   cp "$root/native/android/test/$installer_test" "$test_dir/$installer_test"
 done
 for port_test in CoreTextPolicyChecks.kt CoreTextPolicyTest.kt OptionalFeaturePortsTest.kt TodoHomePortBoundaryTest.kt ModuleCapabilityProtocolChecks.kt ModuleCapabilityProtocolTest.kt MediaCapabilityProtocolChecks.kt MediaCapabilityProtocolTest.kt; do
