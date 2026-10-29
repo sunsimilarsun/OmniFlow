@@ -8,7 +8,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
-import java.time.Instant
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -133,7 +136,8 @@ internal class AiZipHistory(private val file: AiZipPersistence) {
         private val lock = Any()
         private val idPattern = Regex("[A-Za-z0-9._:-]{1,128}")
         private fun id() = "ai-" + UUID.randomUUID().toString()
-        private fun now() = Instant.now().toString()
+        private fun now() = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT)
+            .apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
 
         private fun initial(): JSONObject = JSONObject().apply {
             put("schemaVersion", 3)
