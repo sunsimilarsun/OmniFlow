@@ -23,7 +23,7 @@ import java.util.jar.JarFile
  */
 object ZipProbeRuntime {
     data class Result(val code: String, val message: String)
-    private class Rejected(val code: String) : IOException(code)
+    private class Rejected(val code: String, val detail: String? = null) : IOException(code)
 
     private const val PREFS = "omniflow_zip_probe_v1"
     private const val ACTIVE = "active"
@@ -107,7 +107,8 @@ object ZipProbeRuntime {
             return Result("PROBE_OK", "签名、完整性、动态 DEX 加载和自检均已通过")
         } catch (error: Rejected) {
             if (newFile) installedFile?.delete()
-            return Result(error.code, "ZIP 未启用；原版本保持不变")
+            return Result(error.code,
+                (error.detail?.let { "$it；" } ?: "") + "ZIP 未启用；原版本保持不变")
         } catch (_: Exception) {
             if (newFile) installedFile?.delete()
             return Result("INSTALL_FAILED", "无法验证或加载 ZIP；原版本保持不变")
@@ -274,8 +275,13 @@ object ZipProbeRuntime {
         @Suppress("DEPRECATION")
         val currentVersion = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode
             else info.versionCode.toLong()
-        ZipProbePolicy.validateManifest(contract, currentVersion)
-            ?.let { throw Rejected(it) }
+        ZipProbePolicy.validateManifest(contract, currentVersion)?.let { code ->
+            if (code == "INCOMPATIBLE_CORE") {
+                throw Rejected(code,
+                    "当前 Core versionCode=$currentVersion，ZIP 要求最低 versionCode=${contract.minCoreVersionCode}")
+            }
+            throw Rejected(code)
+        }
         return contract
     }
 
