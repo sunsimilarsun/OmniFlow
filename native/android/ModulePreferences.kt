@@ -25,9 +25,12 @@ object ModulePreferences {
         ModuleBuildProfile.invalidate() // user-visible discovery after a split install
         val disabled = current(context)
         val installed = ModuleBuildProfile.installedIds(context)
+        val builtIn = ModuleBuildProfile.builtInIds(context)
         return ModuleCatalog.modules.map {
             val present = it.id in installed
-            it.toWire(present && ModuleCatalog.isEnabled(it.id, disabled), present)
+            it.toWire(present && ModuleCatalog.isEnabled(it.id, disabled), present,
+                if (!present) "not_installed" else if (it.id in builtIn) "built_in"
+                else "dynamic_split")
         }
     }
 
