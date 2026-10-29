@@ -73,7 +73,7 @@ internal class TodoBridge(
         if (call.method !in setOf(
             "status", "setReminders", "list", "get", "lists", "create", "edit",
             "complete", "delete", "batch", "postpone", "createList", "deleteList", "snooze",
-            "exportJson", "restoreJson"
+            "exportJson", "restoreJson", "recoverCorruptJson"
         )) { result.notImplemented(); return }
         try {
             worker.execute {
@@ -106,6 +106,10 @@ internal class TodoBridge(
                         "restoreJson" -> store.restoreJson(
                             args["json"] as? String ?: throw TodoRejected("INVALID_JSON"),
                             args["expectedRevision"] as? String ?: throw TodoRejected("INVALID_REVISION"),
+                            args["confirmed"] == true
+                        ).also { resync() }
+                        "recoverCorruptJson" -> store.recoverCorruptJson(
+                            args["json"] as? String ?: throw TodoRejected("INVALID_JSON"),
                             args["confirmed"] == true
                         ).also { resync() }
                         "create" -> store.create(args).also {
