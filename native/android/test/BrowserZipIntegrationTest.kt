@@ -98,7 +98,7 @@ class BrowserZipIntegrationTest {
         val play = BrowserMediaHandoff.playRequest(
             "https://cdn.example.org/film.mp4", "VIDEO", "example",
             mapOf("Referer" to "https://example.org/private?token=secret",
-                "User-Agent" to "bad\\nheader", "Cookie" to "secret")
+                "User-Agent" to ("bad" + 10.toChar() + "header"), "Cookie" to "secret")
         )
         assertNull(MediaCapabilityProtocolV1.validateRequest(play))
         assertFalse(play.arguments.containsKey("refererOrigin"))
