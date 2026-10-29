@@ -318,41 +318,42 @@ internal class NotesHostedScreen(
     }
 
     private fun showEditConflict(request: EditRequest) {
-        io("正在读取当前文件版本供比较…", {
-            store().readPrimaryNote(request.id)
-        }, { remote ->
-            val current = remote["body"] as? String ?: ""
-            AlertDialog.Builder(host)
-                .setTitle("并发修改冲突：没有覆盖当前文件")
-                .setMessage("文件现有版本（节选）：\n" + current.take(700) +
-                    "\n\n待保存草稿（节选）：\n" + request.body.take(700) +
-                    "\n\n可以将草稿另存为独立 Markdown 笔记，保留两个版本。")
-                .setNegativeButton("保留草稿，稍后处理", null)
-                .setNeutralButton("查看当前版") { _, _ ->
-                    navigate("reader", request.id)
-                }
-                .setPositiveButton("草稿另存为新笔记") { _, _ ->
-                    preserveConflictingDraft(request)
-                }.show()
-        }, {
-            message("原稿尚未覆盖；当前文件无法核验，请先处理授权或文件损坏。")
-        })
-    }
-
-    private fun preserveConflictingDraft(request: EditRequest) {
+        // The user explicitly pressed Save. Preserve the rejected draft under
+        // an independent immutable file identity *before* showing a comparison.
+        // This avoids losing both versions if the dialog is dismissed.
         val independentId = forkId ?: UUID.randomUUID().toString().also { forkId = it }
         if (forkTime == 0L) forkTime = System.currentTimeMillis()
-        io("正在独立保存冲突草稿…", {
-            val saved = store().createPrimaryNote(independentId, forkTime,
+        io("当前文件版本有变化；正在独立保全未覆盖的草稿…", {
+            val result = store().createPrimaryNote(independentId, forkTime,
                 request.title + "（冲突副本）", request.body, request.tags)
-            checkedReceipt(saved, independentId)
+            checkedReceipt(result, independentId)
         }, { verified ->
             pending = null
-            message("两个版本均已保留。冲突副本 ID：" + independentId +
-                "；修订：" + verified.first + "；提交 SHA：" + verified.second)
+            message("冲突草稿已作为独立文件保全；ID：" + independentId +
+                "，修订 " + verified.first + "，SHA：" + verified.second)
+            io("正在读取原版本供比较…", {
+                store().readPrimaryNote(request.id)
+            }, { remote ->
+                val current = remote["body"] as? String ?: ""
+                AlertDialog.Builder(host)
+                    .setTitle("两个 Markdown 版本已独立保留")
+                    .setMessage("原文件（节选）：\n" + current.take(700) +
+                        "\n\n冲突副本（节选）：\n" + request.body.take(700) +
+                        "\n\n不会覆盖原文件；可分别打开后手工整理。")
+                    .setNegativeButton("保留两版", null)
+                    .setNeutralButton("查看原版本") { _, _ ->
+                        navigate("reader", request.id)
+                    }
+                    .setPositiveButton("查看冲突副本") { _, _ ->
+                        navigate("reader", independentId)
+                    }.show()
+            }, { code ->
+                message("冲突副本已保存；原文件核验失败：" + code +
+                    "。副本 ID：" + independentId + "，可从列表打开。")
+            })
         }, { code ->
-            message("冲突副本尚未持久保存：" + code +
-                "。草稿未覆盖原文件；请重试或复制草稿到其他安全位置。")
+            message("冲突副本未确认保存：" + code +
+                "。原文件没有被覆盖；请保留编辑器并按相同身份重试。")
         })
     }
 
