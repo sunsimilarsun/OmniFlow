@@ -26,7 +26,7 @@ object ZipProbeOperation {
         current?.let { return it }
         val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         operationModule = preferences.getString("module_id", "z1_probe")
-            ?.takeIf { it in (ModuleHostContractV1.genericIds + "z1_probe" + "browser") } ?: "z1_probe"
+            ?.takeIf { it in (ModuleHostContractV1.moduleIds + "z1_probe") } ?: "z1_probe"
         val interrupted = preferences.getBoolean("busy", false)
         val restored = if (interrupted) Snapshot(false, "OPERATION_INTERRUPTED",
             "上次操作因进程退出而中断，未确认成功；请验证已登记版本或重新选择 ZIP。")
@@ -91,7 +91,7 @@ object ZipProbeOperation {
     fun start(context: Context, actionName: String, action: () -> ZipProbeRuntime.Result): Boolean {
         val app = context.applicationContext
         if (snapshot(app).busy) return false
-        operationModule = actionName.substringBefore('/').takeIf { it in (ModuleHostContractV1.genericIds + "browser" + "z1_probe") } ?: "z1_probe"
+        operationModule = actionName.substringBefore('/').takeIf { it in (ModuleHostContractV1.moduleIds + "z1_probe") } ?: "z1_probe"
         val token = ++sequence
         if (!publish(app, Snapshot(true, actionName, "正在准备 ZIP 操作，请稍候。"))) {
             current = current!!.copy(busy = false)
