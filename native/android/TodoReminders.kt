@@ -89,7 +89,11 @@ internal object TodoReminders {
     private fun reconcileOne(context: Context, id: String) {
         val store = TodoStore.get(context)
         cancel(context, id)
-        val item = store.scheduleSnapshot(id) ?: return
+        val item = store.scheduleSnapshot(id) ?: run {
+            dismiss(context, id)
+            store.forgetSchedule(id)
+            return
+        }
         val revision = item["revision"] as Long
         fun mark(state: String, at: Long? = null, snooze: Long? = null) =
             store.scheduleMark(id, revision, at, state, snooze)
@@ -141,7 +145,10 @@ internal object TodoReminders {
     }
 
     fun reconcileAll(context: Context) {
-        val ids = TodoStore.get(context).pendingIds()
+        val store = TodoStore.get(context)
+        // Include old derived alarm entries: a deleted/completed/disabled task
+        // must not retain an alarm across reboot, permission change or upgrade.
+        val ids = (store.pendingIds() + store.knownScheduleIds()).distinct()
         for (id in ids) runCatching { reconcileOne(context, id) }
         runCatching { TodoHomeProjectionPublisher.publishTodos(context) }
     }
@@ -167,14 +174,20 @@ internal object TodoReminders {
         }
         val item = store.consumeAlarm(id, revision, trigger) ?: return
         createChannel(context)
-        val open = Intent(context, MainActivity::class.java).apply {
+        val open = if (ModuleBuildProfile.isCoreOnlyHost(context)) {
+            ModuleHostActivity.intentFor(context, "todo", "detail")
+                .putExtra(EXTRA_ITEM, id)
+        } else {
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_DESTINATION, "todos")
+                putExtra(EXTRA_ITEM, id)
+            }
+        }.apply {
             action = Intent.ACTION_VIEW
             data = Uri.parse("omniflow://todo/open/$id")
-            putExtra(MainActivity.EXTRA_DESTINATION, "todos")
-            putExtra(EXTRA_ITEM, id)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        val click = PendingIntent.getActivity(context, 0, open, FLAG)
+        val click = PendingIntent.getActivity(context, id.hashCode(), open, FLAG)
         val title = (item["title"] as? String).orEmpty().take(120)
         val note = Notification.Builder(context).apply {
             if (Build.VERSION.SDK_INT >= 26) setChannelId(CHANNEL)
