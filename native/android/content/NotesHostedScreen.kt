@@ -262,6 +262,15 @@ internal class NotesHostedScreen(
             tagsField?.setText(state.getString("notes.tags").orEmpty())
             bodyField?.setText(state.getString("notes.body").orEmpty())
             message("草稿已从页面状态恢复。保存仍检查文件版本与回执。")
+            val existingId = currentId
+            if (existingId != null && revision != null) {
+                io("核验已保存版本；不会覆盖恢复的草稿…", {
+                    store().readPrimaryNote(existingId)
+                }, { record ->
+                    latest = record
+                    message("当前文件已核验，草稿仍保留。保存会检查原修订与提交 SHA。")
+                })
+            }
         } else if (currentId != null) {
             io("读取并校验原笔记…", {
                 store().readPrimaryNote(currentId!!)
@@ -312,8 +321,15 @@ internal class NotesHostedScreen(
                     request.head ?: throw DocumentsFailure("PRIMARY_NO_BASE"),
                     request.stamp, request.title, request.body, request.tags, null)
             }
-            result to checkedReceipt(result, request.id)
-        }, { (receipt, verified) ->
+            val verified = checkedReceipt(result, request.id)
+            val current = store().readPrimaryNote(request.id)
+            if ((current["revision"] as? Number)?.toLong() != verified.first ||
+                current["commitSha256"] != verified.second) {
+                throw DocumentsFailure("PRIMARY_READBACK_CONFLICT")
+            }
+            Triple(result, verified, current)
+        }, { (receipt, verified, current) ->
+            latest = current
             revision = verified.first
             commitSha = verified.second
             pending = null
