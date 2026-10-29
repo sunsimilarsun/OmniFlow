@@ -48,7 +48,11 @@ def build(dex: Path, output: Path, *, version: int, min_core: int, module: str =
                 len(segment) in range(1, 65) and segment not in (".", "..") and
                 re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", segment)
                 for segment in name.removeprefix("assets/").split("/")
-            ) or len(name.removeprefix("assets/").split("/")) > 4
+            ) or len(name.removeprefix("assets/").split("/")) > 4 or
+            name.rsplit(".", 1)[-1] not in {
+                "json", "txt", "md", "html", "css", "png", "jpg",
+                "jpeg", "webp", "svg", "xml", "gz", "ttf", "otf", "woff2"
+            }
         ):
             raise BundleRejected("Unsafe or oversized module asset")
     if module == "browser" and min_core < 10:
