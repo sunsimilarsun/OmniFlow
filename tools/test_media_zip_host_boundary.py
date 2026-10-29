@@ -67,6 +67,8 @@ class MediaZipHostBoundaryTests(unittest.TestCase):
         self.assertIn("PackageManager.MATCH_DISABLED_COMPONENTS", source)
         self.assertIn("info.foregroundServiceType", source)
         self.assertIn("Manifest.permission.BIND_JOB_SERVICE", source)
+        self.assertIn("Manifest.permission.FOREGROUND_SERVICE_DATA_SYNC", source)
+        self.assertIn("PackageManager.GET_PERMISSIONS", source)
         self.assertIn("type.classLoader !== moduleLoader", source)
         self.assertIn("resourcesReady(context, moduleLoader)", source)
         self.assertIn("compiledId != hostId", source)
@@ -97,7 +99,16 @@ open class Context {
             (directory / "Manifest.kt").write_text("""
 package android
 object Manifest {
-    object permission { const val BIND_JOB_SERVICE = "android.permission.BIND_JOB_SERVICE" }
+    object permission {
+        const val BIND_JOB_SERVICE = "android.permission.BIND_JOB_SERVICE"
+        const val INTERNET = "android.permission.INTERNET"
+        const val ACCESS_NETWORK_STATE = "android.permission.ACCESS_NETWORK_STATE"
+        const val FOREGROUND_SERVICE = "android.permission.FOREGROUND_SERVICE"
+        const val FOREGROUND_SERVICE_MEDIA_PLAYBACK = "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+        const val FOREGROUND_SERVICE_DATA_SYNC = "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
+        const val WAKE_LOCK = "android.permission.WAKE_LOCK"
+        const val POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+    }
 }
 """, encoding="utf-8")
             (directory / "Annotation.kt").write_text("""
@@ -122,8 +133,13 @@ class ServiceInfo {
     var foregroundServiceType = 0
 }
 class ReceiverInfo { var exported = false }
+class PackageInfo { var requestedPermissions: Array<String>? = null }
 class PackageManager {
-    companion object { const val MATCH_DISABLED_COMPONENTS = 512 }
+    companion object {
+        const val MATCH_DISABLED_COMPONENTS = 512
+        const val GET_PERMISSIONS = 4096
+    }
+    fun getPackageInfo(name: String, flags: Int) = PackageInfo()
     fun getActivityInfo(name: android.content.ComponentName, flags: Int) = ActivityInfo()
     fun getServiceInfo(name: android.content.ComponentName, flags: Int) = ServiceInfo()
     fun getReceiverInfo(name: android.content.ComponentName, flags: Int) = ReceiverInfo()
