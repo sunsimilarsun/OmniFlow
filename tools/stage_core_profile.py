@@ -251,6 +251,9 @@ def patch_manifest(path: Path) -> None:
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <application android:usesCleartextTraffic="true"''', 1)
     # The generated Flutter template must have exactly one application placeholder.
     # No dynamic package may alter this Android entry or its own permissions.
