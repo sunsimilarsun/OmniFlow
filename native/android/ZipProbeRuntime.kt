@@ -419,7 +419,7 @@ object ZipProbeRuntime {
         val owner = ModuleHostContractV1.systemOwner(className)
             ?: throw Rejected("UNSUPPORTED_SYSTEM_COMPONENT")
         if (!ModuleBuildProfile.isCoreOnlyHost(context) ||
-            !ModulePreferences.isEnabled(context, owner))
+            ZipProbeRuntime.registeredVersion(context, owner) == null)
             throw Rejected("MODULE_NOT_INSTALLED")
         val name = preferences(context, owner).getString(ACTIVE, null)
             ?: throw Rejected("NOT_INSTALLED")
