@@ -53,12 +53,31 @@ $stage = Join-Path $Output 'ai-project'
 Invoke-Checked {
   & $Python (Join-Path $root 'tools/stage_module_profile.py') --root $root --module ai --output $stage
 }
+if ($RunTests) {
+  $featureGradle = Join-Path $stage 'android/feature/build.gradle.kts'
+  Add-Content -LiteralPath $featureGradle -Value @'
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
+}
+android { testOptions { unitTests.isIncludeAndroidResources = true } }
+'@
+  $testDest = Join-Path $stage 'android/feature/src/test/kotlin/dev/omniflow/omniflow'
+  New-Item -ItemType Directory -Path $testDest -Force | Out-Null
+  foreach ($testFile in @('AiZipHistoryTest.kt', 'AiZipEndpointTest.kt')) {
+    Copy-Item -LiteralPath (Join-Path $root ('native/android/test/' + $testFile)) -Destination $testDest
+  }
+}
 Push-Location $stage
 try { Invoke-Checked { & flutter pub get } }
 finally { Pop-Location }
 
 Push-Location (Join-Path $stage 'android')
 try {
+  if ($RunTests) {
+    Invoke-Checked { & .\gradlew.bat ':feature:testDebugUnitTest' '--no-daemon' }
+  }
   Invoke-Checked { & .\gradlew.bat ':feature:assembleRelease' ':core:assembleRelease' '--no-daemon' }
 }
 finally { Pop-Location }
