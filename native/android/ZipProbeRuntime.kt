@@ -49,6 +49,8 @@ object ZipProbeRuntime {
     @Synchronized
     fun install(context: Context, source: Uri, moduleId: String = "z1_probe"): Result {
         if (source.scheme != "content") return Result("INVALID_SOURCE", "只允许系统文件选择器提供的文件")
+        if (ModuleHostContractV1.needsSpecialSystemHost(moduleId) && Build.VERSION.SDK_INT < 28)
+            return Result("ANDROID_API_UNSUPPORTED", "此模块需要 Android 9 或更新系统的固定组件宿主")
         if (!ModuleBuildProfile.isCoreOnlyHost(context))
             return Result("NOT_CORE_ONLY", "当前安装包不支持 ZIP 模块，请使用 Core 构建")
         val directory = directory(context, moduleId)
@@ -251,10 +253,14 @@ object ZipProbeRuntime {
         val entry = implementation as? ZipProbeEntrypoint ?: throw Rejected("BAD_PROBE_INTERFACE")
         if (moduleId == "browser" && entry !is ZipBrowserEntrypoint)
             throw Rejected("BAD_BROWSER_INTERFACE")
-        if (moduleId in ModuleHostContractV1.genericIds) {
-            val hosted = entry as? ZipHostedModuleEntrypointV1
+        if (moduleId in ModuleHostContractV1.moduleIds - "browser") {
+            val signed = entry as? ZipSignedModuleEntrypointV1
                 ?: throw Rejected("BAD_HOST_INTERFACE")
-            if (hosted.moduleId != moduleId) throw Rejected("WRONG_MODULE")
+            if (signed.moduleId != moduleId) throw Rejected("WRONG_MODULE")
+            if (moduleId in ModuleHostContractV1.genericIds &&
+                entry !is ZipHostedModuleEntrypointV1) throw Rejected("BAD_HOST_INTERFACE")
+            if (moduleId == "media" && entry !is ZipMediaEntrypoint)
+                throw Rejected("BAD_MEDIA_INTERFACE")
         }
         if (entry.selfTest() != ZipProbePolicy.expectedReply(moduleId))
             throw Rejected("PROBE_SELF_TEST_FAILED")
@@ -370,8 +376,9 @@ object ZipProbeRuntime {
         }
 
     private fun checkedId(id: String): String {
-        require(id == "z1_probe" || id == "browser" ||
-            id in ModuleHostContractV1.genericIds) { "UNSUPPORTED_MODULE" }
+        require(id == "z1_probe" || id in ModuleHostContractV1.moduleIds) {
+            "UNSUPPORTED_MODULE"
+        }
         return id
     }
     private fun preferences(context: Context, id: String) = context.getSharedPreferences(
@@ -399,6 +406,26 @@ object ZipProbeRuntime {
             ?: throw Rejected("NOT_INSTALLED")
         return checkFileAndProbe(context, name, moduleId) as? ZipHostedModuleEntrypointV1
             ?: throw Rejected("BAD_HOST_INTERFACE")
+    }
+
+    /**
+     * Android API 28+ factory asks for an EXACT Core allowlisted system class.
+     * No Activity, Service or Receiver class name comes from a downloaded ZIP
+     * or an incoming Intent. The module archive is verified on each creation.
+     */
+    @Synchronized
+    fun loadSystemComponent(context: Context, className: String): Class<*> {
+        if (Build.VERSION.SDK_INT < 28) throw Rejected("ANDROID_API_UNSUPPORTED")
+        val owner = ModuleHostContractV1.systemOwner(className)
+            ?: throw Rejected("UNSUPPORTED_SYSTEM_COMPONENT")
+        if (!ModuleBuildProfile.isCoreOnlyHost(context) ||
+            !ModulePreferences.isEnabled(context, owner))
+            throw Rejected("MODULE_NOT_INSTALLED")
+        val name = preferences(context, owner).getString(ACTIVE, null)
+            ?: throw Rejected("NOT_INSTALLED")
+        val entry = checkFileAndProbe(context, name, owner)
+        return entry.javaClass.classLoader?.loadClass(className)
+            ?: throw Rejected("BAD_COMPONENT_CLASSLOADER")
     }
 
     private fun sha256(file: File): String {
