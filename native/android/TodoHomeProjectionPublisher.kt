@@ -38,7 +38,7 @@ internal object TodoHomeProjectionPublisher {
             "memos" to emptyList<Any>(),
         )
         TodoHomeCapture(journal.stamp, fence, raw)
-        } finally { db.endTransaction() }
+
     }
 
     internal fun publishTodoCapture(context: Context, store: TodoStore,
