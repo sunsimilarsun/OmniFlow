@@ -58,6 +58,12 @@ if ($RunTests) {
   Invoke-Checked {
     & $Python -m unittest discover -s (Join-Path $root 'tools') -p 'test_package_notes_zip.py' -v
   }
+  $sourceTests = Join-Path $stage 'android/feature/src/test/kotlin/dev/omniflow/modules'
+  New-Item -ItemType Directory -Force -Path $sourceTests | Out-Null
+  Copy-Item -LiteralPath (Join-Path $root 'native/android/test/NotesZipEntryTest.kt') -Destination (Join-Path $sourceTests 'NotesZipEntryTest.kt')
+  Add-Content -LiteralPath (Join-Path $stage 'android/feature/build.gradle.kts') -Value @'
+dependencies { testImplementation("junit:junit:4.13.2") }
+'@
 }
 Push-Location $stage
 try {
@@ -65,6 +71,9 @@ try {
 } finally { Pop-Location }
 Push-Location (Join-Path $stage 'android')
 try {
+  if ($RunTests) {
+    Invoke-Checked { & .\gradlew.bat ':feature:testDebugUnitTest' '--no-daemon' '--console=plain' }
+  }
   Invoke-Checked {
     & .\gradlew.bat ':feature:assembleRelease' ':core:assembleRelease' '--no-daemon' '--console=plain'
   }
