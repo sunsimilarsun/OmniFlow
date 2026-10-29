@@ -141,6 +141,36 @@ internal class TodoFileStoreTest {
         assertEquals(PortableTodoJson.decode(export).tasks, snapshot.tasks)
     }
 
+    @Test fun damagedPrimaryCanOnlyBeRecoveredWithEvidenceAndAnExplicitBackup() {
+        val item = create("原始事项")
+        val key = item["id"] as String
+        val exported = store.exportJson()
+        rejected("RECOVERY_REQUIRES_DAMAGED_FILE") {
+            store.recoverCorruptJson(exported, true)
+        }
+        val damaged = primary().readText().replace("原始事项", "被篡改事项")
+        primary().writeText(damaged)
+        rejected("CONFIRMATION_REQUIRED") { store.recoverCorruptJson(exported, false) }
+        val receipt = store.recoverCorruptJson(exported, true)
+        assertEquals(true, receipt["recovered"])
+        val name = receipt["evidenceName"] as String
+        assertEquals(damaged, File(app.filesDir, "Tasks/recovery/$name").readText())
+        assertEquals("原始事项", store.getItem(key)["title"])
+        assertNotEquals(PortableTodoJson.decode(exported).snapshotId, store.snapshot().snapshotId)
+        assertEquals("file_primary", store.snapshot().source.origin)
+    }
+
+    @Test fun cannotRestoreAnOlderSnapshotToReviveADeletedTask() {
+        val item = create("即将删除")
+        val backup = store.exportJson()
+        val id = item["id"] as String
+        store.delete(mapOf("id" to id, "expectedRevision" to 1L))
+        rejected("RESTORE_TOMBSTONE_RESURRECTION") {
+            store.restoreJson(backup, store.snapshot().source.revision, true)
+        }
+        assertNotNull(store.snapshot().tasks.first { it.id == id }.deletedAt)
+    }
+
     @Test fun homeAndSearchAreDerivedFromCommittedFile() {
         val item = create(extra = mapOf("dueDate" to TodoStore.localDay()))
         val journal = store.homeJournal()
