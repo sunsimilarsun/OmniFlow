@@ -34,7 +34,7 @@ internal object ModuleCatalog {
     val modules: List<ModuleDefinition> = listOf(
         ModuleDefinition(BROWSER, "浏览器", "网页浏览、正文阅读和网页脚本",
             setOf("web.open", "web.reader", "media.sniff"), canDisable = true),
-        ModuleDefinition("media", "媒体", "播放器与离线下载", setOf("media.play", "media.download", "media.library")),
+        ModuleDefinition("media", "媒体", "播放器与离线下载", setOf("media.play", "media.download", "media.library", "media.savedCandidates")),
         ModuleDefinition("rss", "RSS 与信息卡片", "订阅、阅读与信息卡片",
             setOf("feeds.read", "cards.view")),
         ModuleDefinition("notes", "文件笔记", "Markdown 笔记与文件检索",
