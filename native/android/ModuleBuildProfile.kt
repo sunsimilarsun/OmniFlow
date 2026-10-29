@@ -64,10 +64,13 @@ object ModuleBuildProfile {
 
     fun installedIds(context: Context): Set<String> {
         if (isCoreOnlyHost(context)) {
-            // Registration is only a discovery hint. Every executable entry
-            // is re-verified before execution by ZipProbeRuntime.
-            return (ModuleHostContractV1.genericIds + "browser").filterTo(linkedSetOf()) {
-                ZipProbeRuntime.registeredVersion(context, it) != null
+            // Only special platform components that were successfully enabled
+            // count as installed; other signed entries are always reverified
+            // by their Core host before execution.
+            return ModuleHostContractV1.moduleIds.filterTo(linkedSetOf()) { id ->
+                ZipProbeRuntime.registeredVersion(context, id) != null &&
+                    (!ModuleHostContractV1.needsSpecialSystemHost(id) ||
+                     ModuleSystemComponentSwitch.isActive(context, id))
             }
         }
         installedCache?.let { return it }
