@@ -166,6 +166,23 @@ internal object BrowserMediaHandoff {
             } == true
 }
 
+/** API 33+ dispatcher isolated from the minSdk24 BrowserScreen class verifier. */
+@android.annotation.TargetApi(33)
+private object BrowserSystemBack {
+    fun register(host: BrowserHostActivity, goBack: () -> Unit): Any {
+        val callback = android.window.OnBackInvokedCallback { goBack() }
+        host.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback
+        )
+        return callback
+    }
+    fun unregister(host: BrowserHostActivity, token: Any) {
+        host.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(
+            token as android.window.OnBackInvokedCallback
+        )
+    }
+}
+
 class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
     companion object {
         const val EXTRA_URL = "omniflow.browserUrl"
@@ -246,6 +263,7 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
     private var readerFontSp = 18f
     private var fullScreenView: View? = null
     private var fullScreenCallback: WebChromeClient.CustomViewCallback? = null
+    private var systemBackRegistration: Any? = null
 
     private fun dp(value: Int): Int = (resources.displayMetrics.density * value + .5f).toInt()
 
@@ -269,6 +287,13 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
         subscriptions.screenOpened()
         filterGeneration = subscriptions.snapshotGeneration()
         buildChrome()
+        if (Build.VERSION.SDK_INT >= 33) {
+            // Android 13+ predictive/system gesture backs go through the same
+            // Browser history/Reader/fullscreen decision as legacy onBackPressed.
+            systemBackRegistration = runCatching {
+                BrowserSystemBack.register(host) { onBackPressed() }
+            }.getOrNull()
+        }
 
         val restoredUrls = savedInstanceState?.getStringArrayList(STATE_URLS)
         val restoredTitles = savedInstanceState?.getStringArrayList(STATE_TITLES)
@@ -352,6 +377,12 @@ class BrowserScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            systemBackRegistration?.let { token ->
+                runCatching { BrowserSystemBack.unregister(host, token) }
+            }
+            systemBackRegistration = null
+        }
         browserSourceGeneration++
         browserQueryGeneration++
         browserSearchCancellation?.cancel()
