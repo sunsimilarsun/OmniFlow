@@ -69,6 +69,24 @@ if ($RunTests) {
   Invoke-Checked {
     & $Python -m unittest discover -s (Join-Path $root 'tools') -p 'test_verify_zip_release_pair.py' -v
   }
+  # Exercise the real Browser ZIP screen, not a simplified surrogate.
+  Add-Content -LiteralPath (Join-Path $browser 'android/feature/build.gradle.kts') -Value @'
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
+}
+android { testOptions { unitTests.isIncludeAndroidResources = true } }
+'@
+  $tests = Join-Path $browser 'android/feature/src/test'
+  $kotlin = Join-Path $tests 'kotlin/dev/omniflow/omniflow'
+  $assets = Join-Path $tests 'assets/omniflow'
+  $resources = Join-Path $tests 'res'
+  New-Item -ItemType Directory -Force $kotlin,$assets,$resources | Out-Null
+  Copy-Item (Join-Path $root 'native/android/test/ZipProbe*Test.kt') $kotlin
+  Copy-Item (Join-Path $root 'native/android/test/BrowserZipIntegrationTest.kt') $kotlin
+  Copy-Item (Join-Path $browser 'android/app/src/main/assets/omniflow/module_profile.json') $assets
+  Copy-Item (Join-Path $browser 'android/app/src/main/res/*') $resources -Recurse -Force
 }
 foreach ($project in @($core, $browser)) {
   Push-Location $project
@@ -76,6 +94,9 @@ foreach ($project in @($core, $browser)) {
 }
 Push-Location (Join-Path $browser 'android')
 try {
+  if ($RunTests) {
+    Invoke-Checked { & .\gradlew.bat ':feature:testReleaseUnitTest' '--no-daemon' }
+  }
   Invoke-Checked {
     & .\gradlew.bat ':feature:assembleRelease' ':core:assembleRelease' ':feature:exportZipRuntime' '--no-daemon'
   }
