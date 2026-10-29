@@ -23,7 +23,7 @@ internal class TodoBridge(
     private val channel = MethodChannel(messenger, "dev.omniflow/todos.v1")
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "omniflow-todo-db").apply { isDaemon = true }
+        Thread(r, "omniflow-todo-file").apply { isDaemon = true }
     }
     @Volatile private var closed = false
 
@@ -33,7 +33,7 @@ internal class TodoBridge(
 
     override fun onPermissionResult(requestCode: Int) = onNotificationPermissionResult(requestCode)
     // Scheduling is secondary to the committed task mutation. A scheduler error
-    // must never turn a successful SQLite write into a false save failure.
+    // must never turn a verified file commit into a false save failure.
     private fun rearm(id: String) { runCatching { TodoReminders.reconcile(app, id) } }
     private fun resync() { runCatching { TodoReminders.reconcileAll(app) } }
     private fun dismiss(id: String) { runCatching { TodoReminders.dismiss(app, id) } }
@@ -72,7 +72,8 @@ internal class TodoBridge(
         }
         if (call.method !in setOf(
             "status", "setReminders", "list", "get", "lists", "create", "edit",
-            "complete", "delete", "batch", "postpone", "createList", "deleteList", "snooze"
+            "complete", "delete", "batch", "postpone", "createList", "deleteList", "snooze",
+            "exportJson", "restoreJson"
         )) { result.notImplemented(); return }
         try {
             worker.execute {
@@ -98,6 +99,15 @@ internal class TodoBridge(
                         )
                         "get" -> store.getItem(TodoStore.validId(args["id"]))
                         "lists" -> store.lists()
+                        "exportJson" -> mapOf(
+                            "json" to store.exportJson(),
+                            "revision" to store.snapshot().source.revision
+                        )
+                        "restoreJson" -> store.restoreJson(
+                            args["json"] as? String ?: throw TodoRejected("INVALID_JSON"),
+                            args["expectedRevision"] as? String ?: throw TodoRejected("INVALID_REVISION"),
+                            args["confirmed"] == true
+                        ).also { resync() }
                         "create" -> store.create(args).also {
                             rearm(TodoStore.validId(args["id"]))
                         }
@@ -139,7 +149,7 @@ internal class TodoBridge(
                         runCatching { TodoHomeProjectionPublisher.publishTodos(app, store) }
                     Pair(data, null)
                 } catch (e: TodoRejected) { Pair(null, e.code) }
-                catch (_: Exception) { Pair(null, "TASK_DATABASE_UNAVAILABLE") }
+                catch (_: Exception) { Pair(null, "TASK_FILE_UNAVAILABLE") }
                 main.post {
                     if (!closed) {
                         if (out.second == null) result.success(out.first)
@@ -161,7 +171,7 @@ internal class TodoBridge(
     override fun close() {
         closed = true
         if (autoRegister) channel.setMethodCallHandler(null)
-        // In-flight SQLite commits survive detachment. Reopen and read to recover.
+        // In-flight AtomicFile commits survive detachment. Reopen and read to recover.
         worker.shutdown()
     }
 }
