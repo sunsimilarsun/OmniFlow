@@ -31,6 +31,7 @@ tasks.register<Copy>("exportZipRuntime") {
 '@
 Add-Content -LiteralPath (Join-Path $browser 'android/feature/build.gradle.kts') -Value $export
 if ($RunTests) {
+  Invoke-Checked { & $Python -m unittest discover -s (Join-Path $root 'tools') -p 'test_package_browser_core13.py' -v }
   Add-Content -LiteralPath (Join-Path $browser 'android/feature/build.gradle.kts') -Value @'
 dependencies {
  testImplementation("junit:junit:4.13.2")
