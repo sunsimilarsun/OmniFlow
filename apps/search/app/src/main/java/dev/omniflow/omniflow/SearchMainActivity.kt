@@ -297,7 +297,7 @@ class SearchMainActivity : Activity() {
         }
         if (items.isEmpty()) panel.message("没有匹配的本机结果；可以尝试下方的网页来源")
         if (status?.shortcutStatus == "host_permission_required")
-            panel.message("此 Search 不是系统默认桌面，无法枚举第三方动态快捷方式。" +
+            panel.message("Android 当前未授予 Shortcut Host 资格，无法枚举其他 App 的系统快捷方式。" +
                 " 可在设置中添加公开 Activity 或 App 直达链接（无需桌面权限）")
         if (status?.contactsStatus == "permission_denied" ||
             status?.calendarStatus == "permission_denied")
