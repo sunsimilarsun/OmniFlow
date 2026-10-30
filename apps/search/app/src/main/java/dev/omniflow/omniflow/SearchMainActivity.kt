@@ -297,10 +297,18 @@ class SearchMainActivity : Activity() {
         }
         if (items.isEmpty()) panel.message("没有匹配的本机结果；可以尝试下方的网页来源")
         if (status?.shortcutStatus == "host_permission_required")
-            panel.message("Android 未授予系统快捷方式访问资格；可以在设置中添加已知的公开入口")
+            panel.message("此 Search 不是系统默认桌面，无法枚举第三方动态快捷方式。" +
+                " 可在设置中添加公开 Activity 或 App 直达链接（无需桌面权限）")
         if (status?.contactsStatus == "permission_denied" ||
             status?.calendarStatus == "permission_denied")
             panel.message("联系人或日程未授权；可在 Search 设置中按需开启")
+        if (status?.contactsStatus == "disabled" && items.isEmpty() &&
+            raw.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }) {
+            panel.results.addView(panel.card("启用中文联系人搜索",
+                "联系人搜索尚未开启 · 点击前往设置并按需授权", "contact") {
+                startActivity(Intent(this, SearchSettingsActivity::class.java))
+            })
+        }
         if (status?.appDiscoveryStatus == "query_failed")
             panel.message("系统没有成功返回应用列表，不能将失败当成无匹配")
         val chosen = sourceRules.firstOrNull { it.id == parsed.sourceId } ?: selectedRule()
@@ -312,7 +320,9 @@ class SearchMainActivity : Activity() {
     private fun showLanding() {
         panel.clearResults()
         if (sourceRules.isEmpty()) panel.message("正在读取搜索来源，或尚未添加搜索来源")
-        sourceRules.filter { it.actionType == "activity" }.take(8).forEach { rule ->
+        sourceRules.filter {
+            it.actionType == "activity" || it.actionType == "deepLink"
+        }.take(8).forEach { rule ->
             panel.results.addView(panel.card(rule.name, "快捷入口 · " +
                 rule.packageName.orEmpty(), "shortcut") { executeRule(rule, "") })
         }
