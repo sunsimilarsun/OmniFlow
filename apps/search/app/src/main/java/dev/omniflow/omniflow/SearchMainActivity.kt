@@ -289,7 +289,7 @@ class SearchMainActivity : Activity() {
                 }
             })
         }
-        if (items.isEmpty()) panel.message("没有匹配的本机结果；可以尝试下方的网页来源")
+        if (items.isEmpty()) panel.message("没有匹配的本机结果；可以点击下方其他搜索来源")
         if (status?.shortcutStatus == "host_permission_required")
             panel.message("Android 未授予系统快捷方式访问资格；可以在设置中添加已知的公开入口")
         if (status?.contactsStatus == "permission_denied" ||
@@ -300,7 +300,7 @@ class SearchMainActivity : Activity() {
         val chosen = sourceRules.firstOrNull { it.id == parsed.sourceId && it.enabled && it.acceptsQuery }
             ?: defaultRule()
         if (chosen != null) panel.results.addView(panel.card(
-            "使用默认方式搜索 · " + chosen.name, raw, "search") { executeRule(chosen, raw) })
+            "使用 " + chosen.name + " 搜索", raw, "search") { executeRule(chosen, raw) })
         else panel.message("默认搜索来源不可用，请在来源与快捷入口管理中设置")
     }
 
@@ -311,7 +311,7 @@ class SearchMainActivity : Activity() {
             (it.actionType == "activity" ||
                 it.actionType == "app_search" && it.entryType == "open_only") }
             .take(8).forEach { rule ->
-            panel.results.addView(panel.card(rule.name, "快捷入口 · " +
+            panel.results.addView(panel.card(rule.name, "直接打开 · " +
                 rule.packageName.orEmpty(), "shortcut") { executeRule(rule, "") })
         }
     }
