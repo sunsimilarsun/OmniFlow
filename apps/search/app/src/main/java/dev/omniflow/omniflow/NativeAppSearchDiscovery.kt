@@ -110,10 +110,11 @@ internal object NativeAppSearchDiscovery {
                 partial = true
                 false
             }
+            val title = runCatching {
+                candidate.loadLabel(context.packageManager)?.toString()
+            }.getOrNull().orEmpty().ifBlank { label(context, component) }
             raw.add(Endpoint(component.packageName, component.className,
-                candidate.loadLabel(context.packageManager)?.toString().orEmpty()
-                    .ifBlank { label(context, component) },
-                if (searchable) Evidence.SEARCHABLE_INFO else Evidence.ACTION_SEARCH))
+                title, if (searchable) Evidence.SEARCHABLE_INFO else Evidence.ACTION_SEARCH))
         }
         val normalized = normalize(raw)
         return Scan(normalized.take(MAX_ENDPOINTS), partial,
