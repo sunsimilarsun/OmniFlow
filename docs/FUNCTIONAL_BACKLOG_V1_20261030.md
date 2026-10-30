@@ -319,3 +319,99 @@
 | AI-013 | Actions 草稿交接 | P1 | AI 只能建议动作草稿和参数；交给 Actions 审阅，AI 不直接执行系统动作 | B07/B09 |
 | AI-014 | 上下文删除/隐私清理 | P1 | 删除对话、追溯快照和缓存有明确范围；备份排除策略一致 | B07_TRACEABLE_CONTENT |
 | AI-015 | ChatGPT/Codex 登录与额度 | R | 不将内部 Cookie、非公开 backend API 或抓取会话令牌作为正式产品能力 | INFO_SOURCES_CODEX_DESIGN |
+
+
+---
+
+## 8. APP-08 Home 功能台账
+
+**定位：** 可选 Android 桌面、应用入口和只读信息 Widgets。  
+**唯一所有者：** Home。  
+**首发目标：** 不要求用户设置为默认桌面；用户主动授予 HOME 角色后才接管桌面。
+
+| ID | 功能 | 优先级 | 需求与验收要点 | 旧需求来源 |
+|---|---|---:|---|---|
+| HM-001 | 独立 Launcher | P0 | 独立 APK；系统 HOME 角色由用户主动选择；不替换 Search 的应用启动入口 | HOME_H0 |
+| HM-002 | 多桌面页 | P0 | 1–5 页、翻页、空页规则和页面状态持久化 | D12-058/059、BATCH04_HOME |
+| HM-003 | 网格与布局 | P0 | 3–6 列、图标排序、跨页移动、布局预览和保存回读 | D12-062 |
+| HM-004 | 应用抽屉 | P0 | 当前用户可见应用枚举、搜索/筛选和启动；权限范围遵循 Android | HOME_H0 |
+| HM-005 | 固定应用入口 | P0 | 添加、移除、移动、文件夹/常用区；目标包卸载时清理失效引用 | D12-061 |
+| HM-006 | 桌面快捷方式 | P1/C | 只展示系统允许访问或用户合法固定的 App Shortcuts；资格不足时降级 | HOME_H0 |
+| HM-007 | 手势导航 | P1 | 上滑搜索/打开抽屉、左右翻页等；手势区域可配置且不抢占 Widget 控件 | D12-058/059 |
+| HM-008 | 第三方 Widgets | P1/C | AppWidgetHost 绑定、配置、更新、移除和 ID 回收；系统授权真实回执 | D12-063、BATCH04_HOME |
+| HM-009 | 信息卡片/摘要 Widgets | P1 | 展示 RSS/Todo/Notes 的只读投影和更新时间；来源 App 未安装时不显示假数据 | D12-060 |
+| HM-010 | 时钟和桌面组件 | P1 | 时钟显示/隐藏、尺寸/布局配置；系统时间和时区变化正确 | D12-062 |
+| HM-011 | 主题和视觉 | P0 | 浅色/自动/深色、壁纸对比、图标与触控尺寸；不共享其他 App 的运行时偏好库 | D12-065/070 |
+| HM-012 | 锁屏隐私 | P1 | 锁屏/敏感内容隐藏；不在锁屏展示笔记正文、联系人信息或任务敏感详情 | Home 规格 |
+| HM-013 | 桌面备份/恢复 | P1 | 备份 Home 自己的布局和引用；恢复时重新校验 App、Widget 和权限状态 | Home/存储规格 |
+
+---
+
+## 9. APP-09 Actions 功能台账
+
+**定位：** 独立的动作草稿、权限审阅和受控执行中心。  
+**唯一所有者：** Actions。  
+**首发目标：** 即使 AI 未安装，用户也能创建、审阅和执行允许的动作。
+
+| ID | 功能 | 优先级 | 需求与验收要点 | 旧需求来源 |
+|---|---|---:|---|---|
+| AC-001 | 动作目录 | P0 | 展示受支持动作类型、能力说明、权限要求和不可用原因 | B09_CONTEXT_ACTIONS_R1 |
+| AC-002 | 动作草稿 CRUD | P0 | 用户可创建、编辑、复制、保存和删除草稿；草稿不等于已执行 | B09 |
+| AC-003 | 参数表单 | P0 | 按动作 schema 校验字段、长度、目标和必填项；拒绝任意 package/component | B09 |
+| AC-004 | 目标能力发现 | P0 | 查询系统实际可处理的目标；用户选择目标 App；执行前重新验证 | B09 |
+| AC-005 | 执行预览 | P0 | 展示动作、目标、参数、影响和权限；预览与最终执行绑定同一版本 | B09 |
+| AC-006 | 人工批准 | P0 | 用户明确确认后产生一次性 approval；草稿变化使旧批准失效 | B09 |
+| AC-007 | 白名单执行器 | P0 | 只执行明确注册的动作类型；不支持任意 Shell、任意 Intent URI 或代码执行 | B09 |
+| AC-008 | 幂等执行 | P0 | requestId/idempotencyKey 持久化；未知回执不得自动重放 | B09 |
+| AC-009 | 执行记录 | P0 | 记录 actionId、状态、目标、时间和回执；避免保存不必要的敏感上下文 | B09 |
+| AC-010 | 失败与恢复 | P0 | 区分失败、取消、目标打开、待用户完成和已确认完成；不把“已打开”伪报“已保存” | B09 |
+| AC-011 | 撤销/补偿 | P1 | 仅对动作本身支持的可逆操作提供撤销；不可逆动作明确标记不可撤销 | B09 |
+| AC-012 | 不依赖 AI | P0 | 手动创建和执行动作不需要 AI APK；AI 仅是可选草稿提供者 | 用户明确要求 |
+| AC-013 | 跨 App 动作适配 | P1 | 通过 Todo/Notes/Media 等公开接口执行受控动作；目标 App 自己校验权限并返回结果 | B09、IPC |
+
+---
+
+## 10. 跨 App 协作功能台账
+
+跨 App 协作不是共享业务实现。发起方只传递最小请求，接收方始终拥有业务数据、权限检查和执行结果。每项接口需要独立版本号、错误码和兼容测试。
+
+| ID | 发起 App | 提供 App | 协作能力 | 优先级 | 验收要求 |
+|---|---|---|---|---:|---|
+| XP-001 | Search | Browser | 打开用户选中的网页 URL | P1 | Browser 未安装时系统浏览器接管；URL 经校验 |
+| XP-002 | Search | Notes | 搜索笔记、打开笔记、新建预填笔记 | P1 | Notes 自己检索和写入；Search 不复制正文/索引 |
+| XP-003 | Search | Todo | 搜索任务并打开任务详情 | P1 | 只返回用户允许的最小字段；Todo 缺失时来源 unavailable |
+| XP-004 | Search | RSS | 搜索订阅/文章并打开文章 | P1 | RSS 持有阅读状态；Search 不写入 RSS 数据 |
+| XP-005 | Search | AI | 将用户当前查询交给 AI 页面 | P1 | 用户明确点击；不自动发送网络请求 |
+| XP-006 | Search/Browser | Media | 把用户选定的媒体 URI 交给 Media 播放/下载 | P1 | Media 独立会话和下载；无 Media 时用户选择第三方播放器 |
+| XP-007 | Browser | Notes | 保存网页、链接或用户确认的 Reader 正文 | P1 | Notes 回传稳定 noteId 和保存回执；不把 link-only 伪装全文 |
+| XP-008 | RSS | Browser | 打开订阅文章原文或 Reader 页面 | P1 | Browser 未安装时系统浏览器处理 |
+| XP-009 | RSS | Notes | 保存文章链接、摘要和来源 | P1 | 用户确认；保留 RSS 来源信息和正文覆盖状态 |
+| XP-010 | AI | Notes | 读取用户明确选定的笔记/摘录上下文 | P1 | Notes 单独授权；只传本次选择范围 |
+| XP-011 | AI | Notes | 将 AI 生成摘要/翻译另存为新笔记 | P1 | 用户确认；幂等回执；来源和模型处理记录可追溯 |
+| XP-012 | AI | Actions | 提交动作草稿供审阅 | P1 | AI 不调用执行器；Actions 独立预览和批准 |
+| XP-013 | Actions | Todo | 经用户批准创建/修改任务 | P1 | Todo 再次验证参数、权限和幂等键 |
+| XP-014 | Actions | Notes | 经用户批准创建笔记或追加内容 | P1 | Notes 负责最终写入和文件冲突处理 |
+| XP-015 | Home | RSS/Todo/Notes | 读取信息卡、任务计数和笔记摘要投影 | P1 | 只读最小数据；Home 不持有业务副本 |
+| XP-016 | Home | 系统 Launcher API | 获取可见应用、快捷方式和 Widget 状态 | P0/C | 遵守 Android 当前用户、系统资格和权限 |
+| XP-017 | 任意 App | 任意 App | 版本协商、签名校验、权限拒绝、超时和错误回执 | P0 | 未安装/不兼容/拒绝/超时分别表达；调用方不得崩溃 |
+| XP-018 | 任意 App | 任意 App | URI grant 与大内容传输 | P0 | 不传私有绝对路径；临时授权可撤销；MIME 和大小受限 |
+| XP-019 | 任意 App | 任意 App | 写操作幂等和 UNKNOWN_RESULT 恢复 | P0 | 回执未知先查询原 requestId，不自动重复执行 |
+| XP-020 | 任意 App | 任意 App | 可选能力降级 | P0 | 缺少协作 App 不影响发起 App 的独立核心功能 |
+
+### 10.1 首批接口候选
+
+| Contract ID | 提供方 | 方式建议 | 最小能力 |
+|---|---|---|---|
+| search-to-browser.open.v1 | Browser | 显式 ACTION_VIEW/Intent | 打开校验后的 URL |
+| notes.search.v1 | Notes | 受保护 ContentProvider.query | noteId/title/snippet/updatedAt/type |
+| notes.open.v1 | Notes | 显式 Intent | 打开 noteId |
+| notes.create.v1 | Notes | 显式 Intent | 打开预填笔记界面，由用户保存 |
+| tasks.search.v1 | Todo | 受保护 ContentProvider.query | taskId/title/status/dueAt |
+| feeds.search.v1 | RSS | 受保护 ContentProvider.query | feedItemId/title/snippet/updatedAt |
+| feeds.open.v1 | RSS | 显式 Intent | 打开订阅文章 |
+| media.play.v1 | Media | 显式 Intent/受保护服务 | 播放用户选定 URI |
+| media.download.v1 | Media | 显式 Intent/受保护服务 | 创建用户确认的下载任务 |
+| ai.open.v1 | AI | 显式 Intent | 打开 AI 并预填文本/上下文引用 |
+| actions.draft.v1 | Actions | 显式 Intent/受保护 Provider | 创建待审阅草稿，不直接执行 |
+
+以上为规划合同名称，不代表当前 main 已实现这些 IPC。实际 authority、权限名、DTO 和错误码应在架构规范中冻结后再编码。
