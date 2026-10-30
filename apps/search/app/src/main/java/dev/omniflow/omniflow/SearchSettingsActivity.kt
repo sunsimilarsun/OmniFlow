@@ -182,6 +182,144 @@ class SearchSettingsActivity : Activity() {
             " 直达链接是否可用取决于目标 App 的公开入口；不绕过授权或模拟点击。")
     }
 
+    private fun chooseShortcutProvider() {
+        if (loading || discoveringShortcutProviders) return
+        discoveringShortcutProviders = true
+        toast("正在读取可创建快捷方式的应用")
+        io.execute {
+            val outcome = runCatching { NativeShortcutPicker.discover(applicationContext) }
+            ui.post {
+                if (isFinishing || isDestroyed) return@post
+                discoveringShortcutProviders = false
+                outcome.onFailure {
+                    toast("读取快捷方式创建入口失败：" + (it.message ?: "系统暂不可用"))
+                }.onSuccess { providers ->
+                    if (providers.isEmpty()) {
+                        AlertDialog.Builder(this).setTitle("没有可选择的应用")
+                            .setMessage("目前没有应用公开 ACTION_CREATE_SHORTCUT 创建入口。" +
+                                " 可继续使用设置中的公开 Activity 或 App 直达链接。")
+                            .setPositiveButton("确定", null).show()
+                        return@onSuccess
+                    }
+                    val labels = providers.map { it.label + " · " + it.packageName }
+                        .toTypedArray()
+                    AlertDialog.Builder(this).setTitle("选择应用快捷方式来源")
+                        .setItems(labels) { _, index ->
+                            val provider = providers[index]
+                            pendingPicker = provider
+                            try {
+                                @Suppress("DEPRECATION")
+                                startActivityForResult(
+                                    NativeShortcutPicker.createIntent(provider), PICK_SHORTCUT_CODE)
+                            } catch (error: RuntimeException) {
+                                pendingPicker = null
+                                toast("无法打开目标应用的快捷方式选择器：" +
+                                    (error.message ?: error.javaClass.simpleName))
+                            }
+                        }.setNegativeButton("取消", null).show()
+                }
+            }
+        }
+    }
+
+    @Deprecated("Legacy ACTION_CREATE_SHORTCUT requires an Activity result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_SHORTCUT_CODE) return
+        val provider = pendingPicker
+        pendingPicker = null
+        if (resultCode != Activity.RESULT_OK) {
+            toast("已取消选择快捷方式")
+            return
+        }
+        if (provider == null) {
+            toast("快捷方式来源已失效，请重新选择应用")
+            return
+        }
+        val draft = runCatching {
+            NativePickedShortcutStore.fromResult(provider.packageName, data, provider.label)
+        }
+        draft.onFailure {
+            toast("无法导入此快捷方式：" + (it.message ?: "返回数据不受支持"))
+        }.onSuccess { showShortcutSaveDialog(it) }
+    }
+
+    private fun showShortcutSaveDialog(draft: NativePickedShortcutStore.Draft) {
+        val name = EditText(this).apply {
+            hint = "快捷方式名称"
+            setText(draft.label)
+            setSingleLine(true)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            selectAll()
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("保存到 OmniFlow Search")
+            .setMessage("该入口来自 " + draft.owner +
+                "。仅保存到 Search 私有存储，不添加桌面图标。")
+            .setView(name)
+            .setPositiveButton("保存", null)
+            .setNegativeButton("取消", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val label = name.text.toString().trim()
+                if (!NativePickedShortcutStore.validMetadata(label, draft.owner, draft.intentUri)) {
+                    toast("请输入 1–80 个字符的快捷方式名称")
+                    return@setOnClickListener
+                }
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                io.execute {
+                    val result = runCatching {
+                        NativePickedShortcutStore.add(applicationContext, draft, label)
+                    }
+                    ui.post {
+                        if (isFinishing || isDestroyed) return@post
+                        result.onSuccess {
+                            dialog.dismiss()
+                            toast("已保存快捷方式：" + it.label)
+                            reload()
+                        }.onFailure {
+                            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                            toast("保存失败：" + (it.message ?: "存储不可用"))
+                        }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showPickedShortcut(entry: NativePickedShortcutStore.Entry) {
+        val line = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(12), dp(4), dp(6), dp(4))
+        }
+        line.addView(TextView(this).apply {
+            text = entry.label + "\n" + entry.owner
+            textSize = 14f
+            setTextColor(Color.rgb(23, 49, 44))
+        }, LinearLayout.LayoutParams(0,
+            LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        line.addView(miniButton("删除") {
+            AlertDialog.Builder(this).setTitle("删除快捷方式？")
+                .setMessage("仅从 Search 删除“" + entry.label + "”，不影响原应用或桌面。")
+                .setPositiveButton("删除") { _, _ ->
+                    io.execute {
+                        val result = runCatching {
+                            NativePickedShortcutStore.delete(applicationContext, entry.id)
+                        }
+                        ui.post {
+                            if (isFinishing || isDestroyed) return@post
+                            result.onFailure {
+                                toast("删除失败：" + (it.message ?: "未知错误"))
+                            }.onSuccess { reload() }
+                        }
+                    }
+                }.setNegativeButton("取消", null).show()
+        }, LinearLayout.LayoutParams(dp(72), dp(46)))
+        rows.addView(line, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT))
+    }
+
     private fun showRule(rule: NativeRouteStore.Rule) {
         val block = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
