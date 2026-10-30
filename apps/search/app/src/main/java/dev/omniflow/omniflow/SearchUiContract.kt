@@ -41,7 +41,7 @@ data class SearchUiPreferences(
         "showSourceLabels" to showSourceLabels,
     )
     companion object {
-        val iconNames = setOf("app", "globe", "search", "compass", "bookmark", "chat", "grid", "rss", "zap")
+        val iconNames = setOf("app", "globe", "search", "compass", "bookmark", "chat", "grid", "rss", "zap", "google", "bing", "bilibili", "zhihu")
         fun parse(raw: Map<*, *>): SearchUiPreferences {
             require(raw["schemaVersion"] == 1) { "不支持的搜索外观版本" }
             require(raw.keys.all { it in setOf("schemaVersion", "theme", "defaultRuleId", "scopes", "sourceIcons", "showSourceLabels") })

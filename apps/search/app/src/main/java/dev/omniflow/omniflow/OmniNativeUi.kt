@@ -15,21 +15,21 @@ import android.widget.*
 /** Native glass palette. Opaque-enough fallback remains readable without system blur. */
 data class OmniPalette(val dark: Boolean) {
     private fun c(light: String, night: String) = Color.parseColor(if (dark) night else light)
-    val screen = c("#f7f8f5", "#1b2523")
-    val panel = c("#ffffff", "#1f2928")
-    val text = c("#1b2424", "#eff3ef")
-    val secondary = c("#536461", "#bac5bf")
-    val muted = c("#6d7e76", "#a3b5aa")
-    val line = c("#e4e9e5", "#33413d")
-    val strongLine = c("#cdd7d1", "#566960")
-    val accent = c("#214a45", "#d7e9de")
-    val accentSoft = c("#e7efea", "#35483f")
-    val wash = c("#edf2ee", "#23332d")
-    val glass = c("#f5ffffff", "#f523302c")
-    val glassHighlight = c("#ffffffff", "#ff33463e")
-    val glassBlur = c("#d9ffffff", "#df23302c")
-    val backdrop = c("#243d5a4a", "#66202d27")
-    val fallbackBackdrop = c("#493d5a4a", "#99202d27")
+    val screen = c("#f0f3f6", "#172026")
+    val panel = c("#ffffff", "#222d34")
+    val text = c("#1e2b35", "#eff4f6")
+    val secondary = c("#536673", "#bac8d0")
+    val muted = c("#758792", "#9eb1bc")
+    val line = c("#e2e9ef", "#39474f")
+    val strongLine = c("#cfdae3", "#52636b")
+    val accent = c("#2c5a4e", "#d4e9dd")
+    val accentSoft = c("#e7f2ed", "#334d43")
+    val wash = c("#eaf0f5", "#29383f")
+    val glass = c("#e8ffffff", "#dd25353d")
+    val glassHighlight = c("#f2ffffff", "#ec32434b")
+    val glassBlur = c("#c9ffffff", "#ce273a43")
+    val backdrop = c("#283b4a54", "#761c2a32")
+    val fallbackBackdrop = c("#48677783", "#c017262e")
     companion object {
         fun current(context: Context, mode: OmniThemeMode = OmniUiPreferences.peek().theme): OmniPalette {
             val system = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
@@ -86,6 +86,13 @@ class OmniGlyph(private val name: String, private val tint: Int): Drawable() {
         fun path(vararg v: Float) { val p=Path(); p.moveTo(v[0],v[1]); var i=2
             while(i<v.size){p.lineTo(v[i],v[i+1]);i+=2}; canvas.drawPath(p,pen) }
         when(name) {
+            "google" -> { pen.strokeWidth = 2.7f
+                canvas.drawArc(4.5f,4.5f,19f,19f,38f,305f,false,pen)
+                path(12f,12f,19.5f,12f,19.5f,17f) }
+            "bing", "bilibili", "zhihu" -> { pen.style = Paint.Style.FILL
+                pen.textSize = if (name == "zhihu") 17f else 18f
+                pen.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                canvas.drawText(if (name == "zhihu") "知" else "B", 5.2f, 18f, pen) }
             "search" -> { canvas.drawCircle(10.5f,10.5f,6.5f,pen);line(16f,16f,21f,21f) }
             "back" -> path(15f,4f,7f,12f,15f,20f)
             "forward" -> path(9f,4f,17f,12f,9f,20f)

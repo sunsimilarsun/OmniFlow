@@ -1,15 +1,20 @@
 package dev.omniflow.omniflow
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 
-/** Shared dispatch for Router and Browser. Resolve/validate with NativeRouteStore
- * first. Success means Android accepted the handoff, NOT task completion. */
+/** Search-owned explicit dispatch. Never inject text or silently change the chosen app.
+ * Success means Android accepted a handoff, not that the target performed a search. */
 object NativeRouteDispatch {
     fun execute(activity: Activity, route: NativeRouteStore.Resolved, openInternal: (String) -> Unit) {
         val rule=route.rule
+        if (rule.actionType == "app_search") {
+            executeAppSearch(activity, route)
+            return
+        }
         if(rule.mode=="internalBrowser"){
             require(rule.actionType=="url"){"内置浏览器仅支持 URL 规则"}
             openInternal(route.url);return
@@ -37,4 +42,42 @@ object NativeRouteDispatch {
         // No catch/retry/chooser or fallback. Caller reports the exact failure.
         activity.startActivity(target)
     }
+    private fun executeAppSearch(activity: Activity, route: NativeRouteStore.Resolved) {
+        val rule = route.rule
+        require(rule.enabled) { "应用搜索来源已停用" }
+        val pkg = rule.packageName ?: throw IllegalArgumentException("目标应用包名为空")
+        val pm = activity.packageManager
+        val target = when (rule.entryType) {
+            "open_only" -> pm.getLaunchIntentForPackage(pkg)
+                ?: throw IllegalArgumentException("目标 App 未安装或无可公开启动的入口")
+            "public_intent" -> Intent(rule.intentAction.ifBlank { Intent.ACTION_SEARCH })
+                .setPackage(pkg).putExtra(rule.queryKey, route.query)
+            "public_deeplink" -> Intent(Intent.ACTION_VIEW, Uri.parse(route.url)).setPackage(pkg)
+            "public_activity" -> {
+                val cls = rule.targetClass ?: throw IllegalArgumentException("缺少公开 Activity")
+                val info = pm.getActivityInfo(ComponentName(pkg, cls), 0)
+                require(info.exported && info.enabled) { "目标 Activity 不对外开放或已停用" }
+                Intent(rule.intentAction.ifBlank { Intent.ACTION_SEARCH })
+                    .setClassName(pkg, cls).putExtra(rule.queryKey, route.query)
+            }
+            "public_web" -> Intent(Intent.ACTION_VIEW, Uri.parse(route.url))
+            else -> throw IllegalArgumentException("不支持的应用内部搜索接口")
+        }
+        if (rule.entryType !in setOf("public_activity", "open_only")) {
+            val resolved = pm.resolveActivity(target, 0)?.activityInfo
+                ?: throw IllegalArgumentException("未发现可处理该公开搜索接口的应用")
+            if (rule.entryType != "public_web") {
+                require(resolved.packageName == pkg && resolved.exported && resolved.enabled) {
+                    "搜索接口未由指定 App 公开"
+                }
+            } else {
+                require(resolved.packageName != activity.packageName) {
+                    "网页搜索目标不能指向 Search 自身"
+                }
+            }
+        }
+        target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        activity.startActivity(target)
+    }
+
 }
