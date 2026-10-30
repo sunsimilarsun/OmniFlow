@@ -146,7 +146,7 @@ object NativeRouteStore {
         val action = rule.intentAction.ifBlank { "android.intent.action.SEARCH" }
         if (rule.entryType in setOf("public_intent", "public_activity")) {
             require(action == "android.intent.action.SEARCH" ||
-                (action.startsWith("$" + "{pkg}.") && action.endsWith("SEARCH"))) {
+                (action.startsWith(pkg + ".") && action.endsWith("SEARCH"))) {
                 "仅允许已确认的公开搜索 Action"
             }
             require(Regex("[A-Za-z_][A-Za-z0-9_.]{0,100}").matches(rule.queryKey)) {
