@@ -150,8 +150,8 @@ object NativeRouteStore {
                     "网页搜索规则只支持 HTTP/HTTPS"
                 }
             }
-            if (r.actionType == "activity") {
-                require(r.mode == "specifiedApp") { "Activity 快捷入口必须指定目标应用" }
+            if (r.actionType == "activity" || r.actionType == "deepLink") {
+                require(r.mode == "specifiedApp") { "应用快捷入口必须指定目标应用" }
             }
         }
     }
@@ -190,6 +190,13 @@ object NativeRouteStore {
         }
         require(rule.enabled) { "此搜索来源已停用" }
         if (rule.actionType == "activity") return Resolved(rule, "")
+        if (rule.actionType == "deepLink") {
+            // Fixed deep links do not consume search input, and remain package-scoped.
+            require(rule.mode == "specifiedApp" && !rule.packageName.isNullOrBlank()) {
+                "应用直达链接缺少目标应用"
+            }
+            return Resolved(rule, rule.urlTemplate)
+        }
         require(query.isNotBlank()) { "搜索关键词不能为空" }
         val direct = if (query.startsWith("www.", ignoreCase = true)) "https://" + query
             else query
