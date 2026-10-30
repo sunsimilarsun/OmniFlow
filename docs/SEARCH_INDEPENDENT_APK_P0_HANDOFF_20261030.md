@@ -1,5 +1,7 @@
 # Search 独立 APK P0 首批源码交接（2026-10-30）
 
+> 后续执行：独立 Search 已在 Windows 完成本地编译、API 兼容检查修复和验包，见 [本地构建报告](SEARCH_LOCAL_BUILD_20261030.md)。下文 SOURCE_ONLY 和未构建说明保留首次源码交接时的历史状态，不代表后续验证结果；设备验收仍未执行。
+
 **范围：** 仅 OmniFlow Search。其他八个 APK 不参与本轮构建。  
 **源码基线：** main Core 14 \`44bedd802663dfa4af48752bff594ad051cf113e\`。  
 **开发分支：** \`feature/search-independent-apk-p0-20261030\`。  
