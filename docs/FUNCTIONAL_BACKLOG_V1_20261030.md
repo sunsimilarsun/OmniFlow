@@ -80,6 +80,12 @@
 
 ---
 
+## 0.5 当前执行范围（2026-10-30）
+
+当前唯一优先开发应用为 APP-01 Search。Browser、Media、Notes、Todo、RSS、AI、Home、Actions 暂停业务功能开发，只保留必要的跨 App 接口约定；其他八个 APK 不进入本轮并行开发。
+
+Search 按 S0—S6 单线推进。Android App Shortcuts（SR-008）按本轮用户决定由 P1/C 提升为 P0/C：必须实现资格检测、状态说明和无资格降级；不承诺普通应用可读取全部系统快捷方式。
+
 ## 1. APP-01 Search 功能台账
 
 **定位：** Android 统一搜索、应用启动和跨 App 内容入口。  
@@ -95,7 +101,7 @@
 | SR-005 | 已安装应用搜索 | P0 | 按显示名称、包名查找当前用户可见且可启动的应用 | Native Search、D12-006 |
 | SR-006 | 应用别名/置顶/隐藏 | P0 | 用户可给应用配置别名、置顶或排除搜索；重启后保持 | D12-006、D12-007 |
 | SR-007 | 应用启动 | P0 | 点击结果启动准确 package；卸载、停用或入口失效时提示，不静默启动其他 App | Native Search |
-| SR-008 | Android App Shortcuts | P1/C | 查询并启动系统允许当前宿主访问的快捷方式；无 Shortcut Host 资格时如实降级 | D12-007、Home H0 |
+| SR-008 | Android App Shortcuts | P0/C | 查询并启动系统允许当前宿主访问的快捷方式；无 Shortcut Host 资格时如实降级 | D12-007、Home H0 |
 | SR-009 | 用户自定义快捷入口 | P0 | 用户可配置名称、别名、目标 App 和公开 Intent/Deep Link；启动目标必须合法且可验证 | NativeRouteStore、D12-007 |
 | SR-010 | 联系人搜索 | P0/C | 获得 READ_CONTACTS 后按姓名/号码查询；撤权立即停止查询；最小化展示个人信息 | Native Search、D12-006 |
 | SR-011 | 日程搜索 | P0/C | 获得 READ_CALENDAR 后按事件标题查询并打开准确事件；撤权和 Provider 失败有状态 | Native Search、D12-006 |
