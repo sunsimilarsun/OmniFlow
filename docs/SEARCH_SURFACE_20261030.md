@@ -25,6 +25,8 @@
 
 Android 系统快捷方式受 `LauncherApps.hasShortcutHostPermission()` 等条件约束；普通搜索应用无法读取其他启动器的所有固定入口。已配置快捷入口仍独立可用。[Android LauncherApps](https://developer.android.com/reference/android/content/pm/LauncherApps)
 
+快捷方式资格也可由当前启用的 `VoiceInteractionService` 获得，并非只能设为默认桌面。Core 14 尚未实现这类服务及默认数字助理接入流程，也未实现按应用、按单个快捷方式控制是否参与搜索；目前只有应用搜索范围总开关。这些是后续实现项，不能把 Core 14 描述为普通安装后即可自动搜索全部应用快捷方式。
+
 ## 性能与兼容
 
 - 输入去抖 180 ms，单执行任务及单待处理槽，取消旧 provider 请求并丢弃过期回执。联系人、日程和快捷方式均有返回上限；不建立全手机扫描索引。
