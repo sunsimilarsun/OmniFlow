@@ -54,6 +54,43 @@ class NativeSearchUtilitiesTest {
         }
     }
 
+    @Test fun configuredAppDeepLinksAreSearchableAndStaleResultsCannotSwitchTargets() {
+        val link = NativeRouteStore.Rule("scan", "扫一扫", "scan",
+            "demoapp://open/scan", "specifiedApp", "deepLink", "example.scan")
+        NativeRouteStore.validateAll(listOf(link))
+        val item = NativeLocalSearch.configuredShortcuts("扫一扫", listOf(link)).single()
+        assertEquals("configured_shortcut", item.kind)
+        assertEquals("demoapp://open/scan",
+            NativeLocalSearch.configuredRoute(listOf(link), item).url)
+        for (changed in listOf(
+            link.copy(urlTemplate = "demoapp://open/payment"),
+            link.copy(packageName = "example.other"),
+            link.copy(actionType = "activity", urlTemplate = "",
+                targetClass = "example.scan.Other"))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                NativeLocalSearch.configuredRoute(listOf(changed), item)
+            }
+        }
+    }
+
+    @Test fun unsafeAppDeepLinksAreNotAcceptedFromImportedRules() {
+        val base = NativeRouteStore.Rule("scan", "扫一扫", "scan",
+            "demoapp://open/scan", "specifiedApp", "deepLink", "example.scan")
+        val rejected = listOf(
+            base.copy(mode = "system"),
+            base.copy(packageName = null),
+            base.copy(targetClass = "example.scan.Hidden"),
+            base.copy(urlTemplate = "intent://scan"),
+            base.copy(urlTemplate = "file:///private/file"),
+            base.copy(urlTemplate = "https://host/path?access_token=private"),
+            base.copy(urlTemplate = "demoapp://open/{query}"))
+        for (rule in rejected) {
+            assertThrows(IllegalArgumentException::class.java) {
+                NativeRouteStore.validateAll(listOf(rule))
+            }
+        }
+    }
+
     @Test fun routerInputGateAdmitsDivisionButStillRejectsUrlsAndFilePaths() {
         for (formula in listOf("1/2", "8/2+1", "(1+2)/3", "1/0"))
             assertTrue(formula, NativeLocalSearch.shouldSearchLocal(formula))
