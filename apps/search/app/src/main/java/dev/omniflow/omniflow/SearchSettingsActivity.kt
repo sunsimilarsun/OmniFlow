@@ -132,7 +132,10 @@ class SearchSettingsActivity : Activity() {
         if (loading || ruleWriteInFlight)
             description("规则正在保存或刷新，请稍后再修改搜索来源。")
         actionButton("新增网页搜索引擎", mutatesRules = true) { showEditor(null, false) }
-        actionButton("新增 App 快捷入口", mutatesRules = true) { showEditor(null, true) }
+        actionButton("新增 App Activity 入口", mutatesRules = true) { showEditor(null, true) }
+        actionButton("新增 App 直达链接（无需桌面权限）", mutatesRules = true) {
+            showEditor(null, false, true)
+        }
         for (rule in rules) showRule(rule)
         heading("规则备份和维护")
         actionButton("复制规则 JSON") { exportRules() }
@@ -144,9 +147,9 @@ class SearchSettingsActivity : Activity() {
                     saveRules(NativeRouteStore.defaults())
                 }.setNegativeButton("取消", null).show()
         }
-        description("Android 应用快捷方式受系统 Shortcut Host 资格约束。" +
-            " 未获得资格时可以添加已知且公开的 Activity 或 Deep Link 入口。" +
-            " 不会绕过目标 App 权限或通过无障碍模拟点击。")
+        description("系统动态/固定快捷方式只有获授 Launcher Shortcut Host 资格后才能自动读取。" +
+            " 普通 Search APK 仍可搜索用户配置的公开 Activity 和 App 直达链接。" +
+            " 直达链接是否可用取决于目标 App 的公开入口；不绕过授权或模拟点击。")
     }
 
     private fun showRule(rule: NativeRouteStore.Rule) {
@@ -163,9 +166,13 @@ class SearchSettingsActivity : Activity() {
             setTextColor(Color.rgb(23, 49, 44))
         })
         block.addView(TextView(this).apply {
-            text = if (rule.actionType == "activity")
-                "应用入口 · " + rule.packageName.orEmpty() + "/" + rule.targetClass.orEmpty()
-            else "网页来源 · " + rule.urlTemplate.take(140)
+            text = when (rule.actionType) {
+                "activity" -> "应用 Activity · " + rule.packageName.orEmpty() +
+                    "/" + rule.targetClass.orEmpty()
+                "deepLink" -> "应用直达链接 · " + rule.packageName.orEmpty() +
+                    " · " + rule.urlTemplate.take(100)
+                else -> "网页来源 · " + rule.urlTemplate.take(140)
+            }
             textSize = 12f
             setTextColor(Color.DKGRAY)
         })
@@ -174,7 +181,8 @@ class SearchSettingsActivity : Activity() {
             p -> p.copy(defaultRuleId = rule.id)
         } }, LinearLayout.LayoutParams(0, dp(46), 1f))
         toolbar.addView(miniButton("编辑") {
-            showEditor(rule, rule.actionType == "activity")
+            showEditor(rule, rule.actionType == "activity",
+                rule.actionType == "deepLink")
         }, LinearLayout.LayoutParams(0, dp(46), 1f))
         toolbar.addView(miniButton("删除") { confirmDelete(rule) },
             LinearLayout.LayoutParams(0, dp(46), 1f))
@@ -191,7 +199,9 @@ class SearchSettingsActivity : Activity() {
         ).apply { bottomMargin = dp(10) })
     }
 
-    private fun showEditor(existing: NativeRouteStore.Rule?, activityEntry: Boolean) {
+    private fun showEditor(existing: NativeRouteStore.Rule?, activityEntry: Boolean,
+                           deepLinkEntry: Boolean = false) {
+        require(!activityEntry || !deepLinkEntry)
         val wrap = ScrollView(this)
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -210,8 +220,10 @@ class SearchSettingsActivity : Activity() {
         val name = field("显示名称", existing?.name.orEmpty())
         val alias = field("快捷别名（可留空）", existing?.alias.orEmpty())
         val template = if (!activityEntry)
-            field("https://example.com/search?q={query}",
-                existing?.urlTemplate ?: "https://www.google.com/search?q={query}")
+            field(if (deepLinkEntry) "App 直达链接，例如 myapp://scan"
+                else "https://example.com/search?q={query}",
+                existing?.urlTemplate ?: if (deepLinkEntry) ""
+                    else "https://www.google.com/search?q={query}")
             else null
         val targetPackage = field("目标包名（指定 App 时填写）",
             existing?.packageName.orEmpty())
@@ -223,9 +235,9 @@ class SearchSettingsActivity : Activity() {
             adapter = ArrayAdapter(this@SearchSettingsActivity,
                 android.R.layout.simple_spinner_dropdown_item,
                 listOf("系统浏览器", "指定 App", "OmniFlow Browser（可选）"))
-            setSelection(if (activityEntry) 1 else
+            setSelection(if (activityEntry || deepLinkEntry) 1 else
                 modeOptions.indexOf(existing?.mode ?: "system").coerceAtLeast(0))
-            isEnabled = !activityEntry
+            isEnabled = !activityEntry && !deepLinkEntry
         }
         fields.addView(mode, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(55)))
@@ -242,13 +254,21 @@ class SearchSettingsActivity : Activity() {
                     name = name.text.toString().trim(),
                     alias = alias.text.toString().trim(),
                     urlTemplate = template?.text?.toString()?.trim().orEmpty(),
-                    mode = if (activityEntry) "specifiedApp"
+                    mode = if (activityEntry || deepLinkEntry) "specifiedApp"
                         else modeOptions[mode.selectedItemPosition],
-                    actionType = if (activityEntry) "activity" else "url",
+                    actionType = when {
+                        activityEntry -> "activity"
+                        deepLinkEntry -> "deepLink"
+                        else -> "url"
+                    },
                     packageName = targetPackage.text.toString().trim().ifBlank { null },
                     targetClass = targetClass?.text?.toString()?.trim()?.ifBlank { null },
                     enabled = existing?.enabled ?: true,
-                    iconKey = existing?.iconKey ?: if (activityEntry) "app" else "globe"
+                    iconKey = existing?.iconKey ?: when {
+                        activityEntry -> "app"
+                        deepLinkEntry -> "link"
+                        else -> "globe"
+                    }
                 )
                 val next = if (existing == null) rules + result
                     else rules.map { if (it.id == existing.id) result else it }
