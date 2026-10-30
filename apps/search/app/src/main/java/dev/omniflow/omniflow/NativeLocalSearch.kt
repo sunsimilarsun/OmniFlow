@@ -256,7 +256,9 @@ object NativeLocalSearch {
                 componentName = app.componentName, matchType = match, rank = rank))
         }
         val shortcuts = if (!scopes.apps) NativeShortcutSearch.Snapshot(emptyList(), "disabled")
-            else if (term.length < 2) NativeShortcutSearch.Snapshot(emptyList(), "short_query")
+            else if (term.length < 2 && term.none {
+                Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN
+            }) NativeShortcutSearch.Snapshot(emptyList(), "short_query")
             else NativeShortcutSearch.snapshot(context, cancellation)
         val appNames = apps.associate { it.packageName to it.label }
         result += shortcuts.entries.mapNotNull { entry ->
