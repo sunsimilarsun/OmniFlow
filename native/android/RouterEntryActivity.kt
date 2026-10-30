@@ -451,6 +451,37 @@ class RouterEntryActivity : Activity() {
             if (this::floatingPanel.isInitialized) showSearchLanding(text)
             return
         }
+        // An existing source alias is an explicit command, not ordinary local search.
+        // Preview it without executing or changing the saved default source.
+        val aliases = loaded.asSequence().filter { it.enabled && it.alias.isNotBlank() }
+            .associate { it.alias to it.id }
+        val parsed = SearchQueryParser.parse(text, aliases, NativeSearchUtilities::looksLikeCalculation)
+        if (parsed.kind == SearchQueryParser.Kind.COMMAND ||
+            parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
+            ensureLocalPanel()
+            localPanel.visibility = View.VISIBLE
+            floatingPanel.clearResults()
+            localResults.removeAllViews()
+            val rule = loaded.firstOrNull { it.id == parsed.sourceId && it.enabled }
+            if (rule != null) {
+                localResultMessage("搜索命令", heading = true)
+                val commandTitle = if (parsed.kind == SearchQueryParser.Kind.COMMAND)
+                    "使用 ${rule.name}" else "选择 ${rule.name}"
+                val explanation = when {
+                    parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT -> "切换本次来源，不修改默认来源"
+                    rule.actionType == "activity" -> "启动已配置 Activity（不会传递关键词）"
+                    else -> parsed.text
+                }
+                localResults.addView(floatingPanel.card(commandTitle, explanation, "search") {
+                    if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
+                        selectedId = rule.id
+                        query.text.clear()
+                        paintShortcuts()
+                    } else execute(rule, honorAlias = true)
+                })
+            }
+            return
+        }
         ensureLocalPanel()
         val handler = localSearchHandler ?: Handler(Looper.getMainLooper()).also {
             localSearchHandler = it
@@ -503,33 +534,48 @@ class RouterEntryActivity : Activity() {
         })
     }
 
+    private fun localResultIdentity(item: NativeLocalSearch.Item): String = when (item.kind) {
+        "app" -> "app:${item.packageName}"
+        "shortcut" -> "shortcut:${item.packageName}:${item.shortcutId}"
+        "configured_shortcut" -> "route:${item.routeRuleId}"
+        "contact" -> "contact:${item.lookupKey ?: item.id}"
+        "calendar" -> "calendar:${item.id}"
+        "todo" -> "todo:${item.todoId}"
+        "setting" -> "setting:${item.settingId}"
+        "calculator" -> "calculator:${item.copyText}"
+        else -> "${item.kind}:${item.title}:${item.subtitle}"
+    }
+
     private fun showLocalResults(result: NativeLocalSearch.Result) {
         floatingPanel.clearResults()
-        val visible = result.items.filter { searchUi.scopes.allows(it.kind) }
-        val groups = listOf(
-            "calculator" to "计算结果 · 点按复制", "app" to "安装应用",
-            "configured_shortcut" to "已配置快捷入口", "shortcut" to "应用快捷方式",
-            "setting" to "系统设置", "memo" to "备忘录", "content" to "已保存内容",
-            "todo" to "待办事项", "contact" to "联系人", "calendar" to "日历"
+        // Cross-type relevance replaces the old fixed app/shortcut/contact groups.
+        // Keep the original per-provider item and its restricted open action.
+        val visible = UnifiedSearchRanking.order(
+            result.items.filter { searchUi.scopes.allows(it.kind) },
+            query.text.toString(),
+            identity = ::localResultIdentity,
+            kind = { it.kind },
+            title = { it.title },
+            subtitle = { it.subtitle },
+            providerRank = { it.rank }
         )
-        for ((kind, heading) in groups) {
-            val found = visible.filter { it.kind == kind }
-                .sortedWith(compareBy<NativeLocalSearch.Item>({ it.rank }, { it.title }))
-            if (found.isEmpty()) continue
-            localResultMessage(heading, heading = true)
-            found.forEach { item ->
-                val glyph = when(item.kind) { "memo" -> "bookmark"; "setting" -> "settings"
-                    "configured_shortcut" -> "shortcut"; else -> item.kind }
-                localResults.addView(floatingPanel.cardWithIcon(item.title, item.subtitle,glyph,
-                    bindIcon = { bindResultIcon(item,it) }) {
-                    if (!searchUi.scopes.allows(item.kind)) return@cardWithIcon
-                    NativeLocalSearch.openAsync(this,item) { outcome ->
-                        if(isFinishing || isDestroyed) return@openAsync
-                        outcome.onSuccess { if(item.kind != "calculator") finish() }
-                            .onFailure { showError(it.message ?: "无法打开所选结果；没有切换其他目标。") }
-                    }
-                })
+        if (visible.isNotEmpty()) localResultMessage("综合结果", heading = true)
+        visible.forEach { item ->
+            val glyph = when (item.kind) {
+                "memo" -> "bookmark"
+                "setting" -> "settings"
+                "configured_shortcut" -> "shortcut"
+                else -> item.kind
             }
+            localResults.addView(floatingPanel.cardWithIcon(item.title, item.subtitle, glyph,
+                bindIcon = { bindResultIcon(item, it) }) {
+                if (!searchUi.scopes.allows(item.kind)) return@cardWithIcon
+                NativeLocalSearch.openAsync(this, item) { outcome ->
+                    if (isFinishing || isDestroyed) return@openAsync
+                    outcome.onSuccess { if (item.kind != "calculator") finish() }
+                        .onFailure { showError(it.message ?: "无法打开所选结果；没有切换其他目标。") }
+                }
+            })
         }
         val calculationOnly = NativeSearchUtilities.looksLikeCalculation(query.text.toString())
         if (visible.isEmpty()) localResultMessage(if(calculationOnly)
