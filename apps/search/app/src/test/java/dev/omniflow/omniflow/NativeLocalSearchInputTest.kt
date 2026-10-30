@@ -39,6 +39,15 @@ class NativeLocalSearchInputTest {
         assertTrue(NativeLocalSearch.shouldSearchLocal("wx"))
     }
 
+    @Test fun singleHanQueryAlsoQualifiesForShortcutSearch() {
+        assertTrue(NativeLocalSearch.shortQueryAllowed("扫"))
+        assertTrue(NativeLocalSearch.shortQueryAllowed("张"))
+        assertTrue(NativeLocalSearch.shortQueryAllowed("wx"))
+        assertFalse(NativeLocalSearch.shortQueryAllowed("w"))
+        assertFalse(NativeLocalSearch.shortQueryAllowed("1"))
+        assertFalse(NativeLocalSearch.shortQueryAllowed(""))
+    }
+
     @Test fun singleHanSurnameIsAllowedForContactLookup() {
         assertEquals("available", NativeLocalSearch.providerState(true, true, "张"))
         assertEquals("available", NativeLocalSearch.providerState(true, true, "李"))
