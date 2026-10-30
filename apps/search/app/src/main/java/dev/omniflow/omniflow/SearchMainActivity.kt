@@ -348,17 +348,17 @@ class SearchMainActivity : Activity() {
     private fun executeDefault() {
         val rule = defaultRule()
         if (rule == null) showMessage("默认搜索来源不可用，请在统一管理页面设置")
-        else executeRule(rule, panel.input.text.toString())
+        else executeRule(rule, panel.input.text.toString(), directTarget = true)
     }
 
-    private fun executeRule(rule: NativeRouteStore.Rule, input: String) {
+    private fun executeRule(rule: NativeRouteStore.Rule, input: String, directTarget: Boolean = false) {
         if (rule.acceptsQuery && input.isBlank()) {
             panel.input.requestFocus()
             showMessage("请先输入要搜索的关键词")
             return
         }
         try {
-            val route = NativeRouteStore.resolve(input, rule, sourceRules, honorAlias = true)
+            val route = NativeRouteStore.resolve(input, rule, sourceRules, honorAlias = !directTarget)
             NativeRouteDispatch.execute(this, route) { url ->
                 AlertDialog.Builder(this).setTitle("打开 OmniFlow Browser")
                     .setMessage("Browser 属于独立 APK。若未安装，可以主动选择系统浏览器。")
@@ -390,7 +390,7 @@ class SearchMainActivity : Activity() {
             val tile = panel.sourceTileWithIcon(rule.name,
                 if (rule.packageName != null) "app" else rule.iconKey,
                 selected = false, showLabel = appearance.showSourceLabels,
-                onTap = { executeRule(rule, panel.input.text.toString()) },
+                onTap = { executeRule(rule, panel.input.text.toString(), directTarget = true) },
                 onLongPress = { openSettings() },
                 bindIcon = { image -> loadSourceIcon(rule, image, epoch) })
             panel.sources.addView(tile)
