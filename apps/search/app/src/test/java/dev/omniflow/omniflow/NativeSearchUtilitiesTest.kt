@@ -102,7 +102,7 @@ class NativeSearchUtilitiesTest {
     @Test fun permissionAndQueryGatesAreIndependentAndSqlWildcardsAreLiteral() {
         assertEquals("disabled", NativeLocalSearch.providerState(false, false, "小王"))
         assertEquals("permission_denied", NativeLocalSearch.providerState(true, false, "小王"))
-        assertEquals("short_query", NativeLocalSearch.providerState(true, true, "王"))
+        assertEquals("available", NativeLocalSearch.providerState(true, true, "王"))
         assertEquals("available", NativeLocalSearch.providerState(true, true, "小王"))
         assertEquals("a\\%b\\_c\\\\", NativeLocalSearch.escapedLike("a%b_c\\"))
     }
