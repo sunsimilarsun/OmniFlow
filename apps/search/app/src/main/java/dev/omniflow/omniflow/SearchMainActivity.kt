@@ -374,13 +374,25 @@ class SearchMainActivity : Activity() {
         }
     }
 
+    /** Legacy v1 rules may still carry a generic globe icon. Preserve their
+     * identity and show a recognizable source glyph without rewriting settings. */
+    private fun sourceGlyph(rule: NativeRouteStore.Rule): String =
+        if (rule.iconKey != "globe") rule.iconKey
+        else when (rule.id.lowercase(java.util.Locale.ROOT)) {
+            "google" -> "google"
+            "bing" -> "bing"
+            "bilibili" -> "bilibili"
+            "zhihu" -> "zhihu"
+            else -> rule.iconKey
+        }
+
     /** The upper-left glyph always represents the persisted default.
      * Dock buttons dispatch directly and never mutate selection/preferences. */
     private fun paintSources() {
         panel.setSourceLabelVisibility(appearance.showSourceLabels)
         panel.sources.removeAllViews()
         val chosen = defaultRule()
-        panel.selected(chosen?.name ?: "默认来源不可用", chosen?.iconKey ?: "search")
+        panel.selected(chosen?.name ?: "默认来源不可用", chosen?.let(::sourceGlyph) ?: "search")
         iconGeneration++
         val epoch = iconGeneration
         if (chosen != null) {
@@ -388,7 +400,7 @@ class SearchMainActivity : Activity() {
         }
         for (rule in sourceRules.filter { it.dockVisible }) {
             val tile = panel.sourceTileWithIcon(rule.name,
-                if (rule.packageName != null) "app" else rule.iconKey,
+                if (rule.packageName != null) "app" else sourceGlyph(rule),
                 selected = false, showLabel = appearance.showSourceLabels,
                 onTap = { executeRule(rule, panel.input.text.toString(), directTarget = true) },
                 onLongPress = { openSettings() },
