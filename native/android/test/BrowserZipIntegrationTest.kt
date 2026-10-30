@@ -37,6 +37,81 @@ class BrowserZipIntegrationTest {
             assertEquals("https://example.org/zip-test",shadowOf(restored!!).lastLoadedUrl)
         } finally { controller.pause().stop().destroy() }
     }
+
+    @Test fun core13MediaRequestsAreValidatedAndNeverCarryCookies() {
+        val headers = mapOf(
+            "Cookie" to "sid=secret",
+            "Authorization" to "Bearer secret",
+            "Referer" to "https://example.org/",
+            "User-Agent" to "OmniFlowWebView"
+        )
+        val url = "https://cdn.example.org/film.m3u8?token=private"
+        val play = BrowserMediaHandoff.playRequest(url, "HLS", "电影", headers)
+        assertEquals(MediaCapabilityProtocolV1.Capability.PLAY, play.capabilityId)
+        assertNull(MediaCapabilityProtocolV1.validateRequest(play))
+        assertEquals("https://example.org/", play.arguments["refererOrigin"])
+        assertEquals("OmniFlowWebView", play.arguments["userAgent"])
+        assertFalse(play.arguments.containsKey("Cookie"))
+        assertFalse(play.arguments.containsKey("Authorization"))
+        assertFalse(play.arguments.containsKey("safeReferer"))
+        val lookup = BrowserMediaHandoff.savedCandidatesRequest(url, "HLS")
+        assertEquals(MediaCapabilityProtocolV1.Capability.SAVED_CANDIDATES, lookup.capabilityId)
+        assertNull(lookup.idempotencyKey)
+        assertNull(MediaCapabilityProtocolV1.validateRequest(lookup))
+        val download = BrowserMediaHandoff.downloadRequest(url, "HLS", "电影", headers, "session-A")
+        val duplicate = BrowserMediaHandoff.downloadRequest(url, "HLS", "电影", headers, "session-A")
+        assertEquals(MediaCapabilityProtocolV1.Capability.DOWNLOAD, download.capabilityId)
+        assertEquals("start", download.arguments["action"])
+        assertEquals(true, download.arguments["confirmed"])
+        assertNull(MediaCapabilityProtocolV1.validateRequest(download))
+        assertEquals(download.idempotencyKey, duplicate.idempotencyKey)
+        assertNotEquals(download.requestId, duplicate.requestId)
+        assertNotEquals(download.idempotencyKey,
+            BrowserMediaHandoff.downloadRequest(url, "HLS", "电影", headers, "session-B").idempotencyKey)
+        assertNull(MediaCapabilityProtocolV1.validateRequest(BrowserMediaHandoff.libraryRequest()))
+    }
+
+    @Test fun mediaReceiptClassificationDoesNotInventCompletedDownloads() {
+        val request = BrowserMediaHandoff.savedCandidatesRequest(
+            "https://cdn.example.org/file.mp4", "VIDEO"
+        )
+        fun receipt(cache: String, state: String) = MediaCapabilityProtocolV1.Receipt(
+            request.requestId, request.capabilityId, null,
+            MediaCapabilityProtocolV1.Code.OK,
+            MediaCapabilityProtocolV1.Outcome.COMPLETED,
+            data = mapOf("matches" to listOf(
+                mapOf("taskId" to "task-1", "matchType" to "exact",
+                    "taskState" to state, "cacheEvidence" to cache)
+            ))
+        )
+        assertFalse(BrowserMediaHandoff.hasVerifiedSavedCopy(receipt("partial", "completed")))
+        assertFalse(BrowserMediaHandoff.hasVerifiedSavedCopy(receipt("complete", "running")))
+        assertTrue(BrowserMediaHandoff.hasExistingTask(receipt("partial", "running")))
+        assertTrue(BrowserMediaHandoff.hasVerifiedSavedCopy(receipt("complete", "completed")))
+        assertTrue(BrowserMediaHandoff.isUnavailable(
+            MediaCapabilityProtocolV1.Code.MODULE_NOT_INSTALLED))
+        assertFalse(BrowserMediaHandoff.isUnavailable(
+            MediaCapabilityProtocolV1.Code.STATUS_UNKNOWN))
+    }
+
+    @Test fun invalidPageHeaderIsNotPassedToMedia() {
+        val play = BrowserMediaHandoff.playRequest(
+            "https://cdn.example.org/film.mp4", "VIDEO", "example",
+            mapOf("Referer" to "https://example.org/private?token=secret",
+                "User-Agent" to ("bad" + 10.toChar() + "header"), "Cookie" to "secret")
+        )
+        assertNull(MediaCapabilityProtocolV1.validateRequest(play))
+        assertFalse(play.arguments.containsKey("refererOrigin"))
+        assertFalse(play.arguments.containsKey("userAgent"))
+        assertFalse(play.arguments.containsKey("Cookie"))
+        val http = BrowserMediaHandoff.playRequest(
+            "http://cdn.example.org/film.mp4", "VIDEO", "example",
+            mapOf("Referer" to "https://example.org/")
+        )
+        assertNull(MediaCapabilityProtocolV1.validateRequest(http))
+        assertFalse(http.arguments.containsKey("refererOrigin"))
+    }
+
     @Test fun signedEntrySelectsBrowserAndSubscriptionsScreens() {
         val controller=Robolectric.buildActivity(BrowserActivity::class.java).setup()
         try {

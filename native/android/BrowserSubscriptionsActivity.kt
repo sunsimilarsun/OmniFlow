@@ -32,6 +32,7 @@ class BrowserSubscriptionsScreen(host: BrowserHostActivity) : HostedBrowserScree
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         manager = BrowserSubscriptionManager.get(this)
+        manager.screenOpened()
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(248, 250, 249))
@@ -92,6 +93,11 @@ class BrowserSubscriptionsScreen(host: BrowserHostActivity) : HostedBrowserScree
     override fun onResume() {
         super.onResume()
         if (this::listing.isInitialized) refresh()
+    }
+
+    override fun onDestroy() {
+        if (this::manager.isInitialized) manager.screenClosed()
+        super.onDestroy()
     }
 
     private fun button(label: String, action: () -> Unit): Button =
