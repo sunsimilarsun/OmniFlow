@@ -119,17 +119,27 @@ internal data class RouterOpenRule(
                 name.length > 60 || iconKey.isBlank() || iconKey.length > 32 ||
                 (alias.isNotEmpty() && !ALIAS.matches(alias)) ||
                 mode !in setOf("system", "specifiedApp", "internalBrowser") ||
-                actionType !in setOf("url", "activity")) fail()
+                actionType !in setOf("url", "activity", "deepLink")) fail()
             if (packageName != null && !PACKAGE.matches(packageName)) fail()
             if (!targetClass.isNullOrEmpty() && (mode != "specifiedApp" ||
                 packageName == null || !CLASS.matches(targetClass))) fail()
             if (mode == "specifiedApp" && packageName.isNullOrBlank()) fail()
-            if (actionType == "activity") {
-                if (mode != "specifiedApp" || targetClass.isNullOrBlank() ||
+            when (actionType) {
+                "activity" -> if (mode != "specifiedApp" || targetClass.isNullOrBlank() ||
                     template.isNotBlank()) fail()
-            } else {
-                if (template.isBlank()) fail()
-                uriRuleIsSafe(template, mode)
+                "deepLink" -> {
+                    // A fixed, user-configured deep link is not a system Shortcut ID.
+                    // It works without shortcut-host privileges only if the target app
+                    // exposes a matching exported ACTION_VIEW entry.
+                    if (mode != "specifiedApp" || packageName.isNullOrBlank() ||
+                        !targetClass.isNullOrBlank() || template.isBlank() ||
+                        template.length > 2048 || "{query}" in template) fail()
+                    uriRuleIsSafe(template, mode)
+                }
+                else -> {
+                    if (template.isBlank()) fail()
+                    uriRuleIsSafe(template, mode)
+                }
             }
             return RouterOpenRule(
                 id, name, alias, template, mode, actionType,
