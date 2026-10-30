@@ -70,7 +70,7 @@ def inspect_todo_zip(path: Path, core_version: int) -> dict:
             "classCount": len(classes)}
 
 
-def verify(apk: Path, module_zip: Path, aapt: Path, apksigner: Path) -> dict:
+def verify(apk: Path, module_zip: Path, aapt: Path, apksigner: Path, signing_purpose: str = "production") -> dict:
     core = inspect_core_apk(apk)
     version = parse_badging(checked_command(str(aapt), "dump", "badging", str(apk)))
     module = inspect_todo_zip(module_zip, version)
@@ -84,7 +84,7 @@ def verify(apk: Path, module_zip: Path, aapt: Path, apksigner: Path) -> dict:
         raise ReleasePairRejected("Todo ZIP signer does not match the Core APK signer")
     return {"coreVersionCode": version, "coreSha256": sha256(apk),
             "todoSha256": sha256(module_zip), "certificateSha256": apk_cert,
-            "signingPurpose": "production", "buildMode": "release",
+            "signingPurpose": signing_purpose, "buildMode": "release",
             "deviceTested": False, **core, **module}
 
 
@@ -92,9 +92,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("apk", "module-zip", "aapt", "apksigner", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--signing-purpose", choices=("production", "local-test"), default="production")
     args = parser.parse_args()
     try:
-        result = verify(args.apk, args.module_zip, args.aapt, args.apksigner)
+        result = verify(args.apk, args.module_zip, args.aapt, args.apksigner, args.signing_purpose)
         args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n",
                                encoding="utf-8")
         print("TODO_RELEASE_PAIR_VERIFIED (device test NOT RUN)")

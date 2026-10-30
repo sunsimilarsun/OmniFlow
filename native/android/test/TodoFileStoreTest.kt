@@ -44,6 +44,20 @@ internal class TodoFileStoreTest {
         catch (error: TodoRejected) { assertEquals(code, error.code) }
     }
 
+    @Test fun recognizesLegacyBackupWithoutTreatingUncommittedNewFileAsAuthority() {
+        primary().parentFile!!.mkdirs()
+        File(primary().path + ".new").writeText("incomplete")
+        assertFalse(store.hasPrimaryFile())
+        File(primary().path + ".bak").writeText("recoverable")
+        assertTrue(store.hasPrimaryFile())
+    }
+
+    @Test fun acceptsCanonicalUuidAndRejectsMissingSegment() {
+        val uuid = "93c4dc59-65fb-4e51-b134-7157c7f11a9a"
+        assertEquals(uuid, TodoStore.validId(uuid.uppercase()))
+        rejected("INVALID_ID") { TodoStore.validId("93c4dc59-65fb-4e51-7157c7f11a9a") }
+    }
+
     @Test fun createsAndReadsRealJsonWithoutSQLiteOrNotes() {
         assertFalse(primary().exists())
         val item = create(extra = mapOf("priority" to 3, "tags" to listOf("几何"),
@@ -100,7 +114,8 @@ internal class TodoFileStoreTest {
     }
 
     @Test fun deletionIsTombstonedAndCannotResurrectOldAlarmOrIdentity() {
-        val first = create("删除再建")
+        val first = create("删除再建", mapOf("remind" to true,
+            "dueDate" to "2035-05-02", "dueTime" to "10:30", "zone" to "Asia/Shanghai"))
         val key = first["id"] as String
         val generation = store.scheduleMark(key, 1L, 998877665544L, "scheduled_exact")
         assertNull(store.consumeAlarm(key, 1L, 998877665544L, generation - 1))

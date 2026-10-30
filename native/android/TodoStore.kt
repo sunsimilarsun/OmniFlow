@@ -39,7 +39,7 @@ internal class TodoStore private constructor(context: Context) {
             instance ?: TodoStore(context).also { instance = it }
         }
         const val INBOX = "inbox"
-        private val uuid = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+        private val uuid = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
         private val date = Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")
         private val time = Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]")
         fun validId(raw: Any?): String {
@@ -87,7 +87,11 @@ internal class TodoStore private constructor(context: Context) {
         source = PortableTodoSource("file_primary", "0", "0".repeat(64), true),
         lists = emptyList(), tasks = emptyList()
     )
-    fun hasPrimaryFile(): Boolean = file.exists()
+    // AtomicFile.exists is not part of the public Android SDK. A legacy backup
+    // alone is still authoritative: AtomicFile.openRead restores it. A .new
+    // staging file alone is incomplete and must not be treated as committed.
+    fun hasPrimaryFile(): Boolean = primaryFile.exists() ||
+        File(primaryFile.path + ".bak").exists()
 
     private fun validateFileDigest(current: PortableTodoSnapshot) {
         val plain = current.copy(source = current.source.copy(sha256 = "0".repeat(64)))
@@ -96,7 +100,7 @@ internal class TodoStore private constructor(context: Context) {
     }
 
     @Synchronized fun snapshot(): PortableTodoSnapshot = try {
-        if (!file.exists()) empty()
+        if (!hasPrimaryFile()) empty()
         else PortableTodoJson.decodeUtf8(file.readFully()).also { current ->
             if (current.source.origin != "file_primary" || !current.source.complete ||
                 current.source.revision.toLongOrNull() == null ||
@@ -524,7 +528,7 @@ internal class TodoStore private constructor(context: Context) {
      */
     @Synchronized fun recoverCorruptJson(raw: String, confirmed: Boolean): Map<String, Any?> {
         if (!confirmed) fail("CONFIRMATION_REQUIRED")
-        if (!file.exists()) fail("RECOVERY_REQUIRES_DAMAGED_FILE")
+        if (!hasPrimaryFile()) fail("RECOVERY_REQUIRES_DAMAGED_FILE")
         val failure = runCatching { snapshot() }.exceptionOrNull()
             ?: fail("RECOVERY_REQUIRES_DAMAGED_FILE")
         if (failure !is TodoRejected ||
@@ -569,7 +573,8 @@ internal class TodoStore private constructor(context: Context) {
         for (id in knownScheduleIds()) runCatching { TodoReminders.cancel(app, id) }
         if (!ledger.edit().clear().commit()) fail("RECOVERY_ALARM_FENCE_FAILED")
         // Fresh aggregate identity + revision 1. No legacy authority is copied.
-        commit(empty(), imported.copy(snapshotId = initialIdentity), redact = true)
+        val recoveredBase = empty().copy(snapshotId = UUID.randomUUID().toString())
+        commit(recoveredBase, imported.copy(snapshotId = recoveredBase.snapshotId), redact = true)
         return mapOf("recovered" to true, "evidenceName" to name,
             "taskCount" to imported.tasks.count { it.deletedAt == null })
     }
