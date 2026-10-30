@@ -21,7 +21,13 @@ object NativeRouteDispatch {
         }else{
             val uri=Uri.parse(route.url)
             Intent(Intent.ACTION_VIEW,uri).apply{
-                if(rule.mode=="specifiedApp"){
+                if(rule.actionType=="deepLink") {
+                    require(rule.mode=="specifiedApp" && !rule.packageName.isNullOrBlank() &&
+                        rule.targetClass==null) { "Deep Link 必须绑定指定 App" }
+                    // Only exported BROWSABLE handlers inside this exact package may receive it.
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    setPackage(rule.packageName)
+                } else if(rule.mode=="specifiedApp"){
                     require(!rule.packageName.isNullOrBlank()){"指定目标包名为空"}
                     if(rule.targetClass.isNullOrBlank())setPackage(rule.packageName)
                     else setClassName(rule.packageName!!,rule.targetClass)

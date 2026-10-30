@@ -56,9 +56,15 @@ object NativeLocalSearch {
         // without that binding must be searched again before dispatch.
         internal var configuredRouteMode: String? = null
             private set
-        internal fun bindConfiguredRoute(mode: String): Item {
+        internal var configuredRouteAction: String? = null
+            private set
+        internal var configuredRouteTemplate: String? = null
+            private set
+        internal fun bindConfiguredRoute(rule: NativeRouteStore.Rule): Item {
             check(kind == "configured_shortcut" && configuredRouteMode == null)
-            configuredRouteMode = mode
+            configuredRouteMode = rule.mode
+            configuredRouteAction = rule.actionType
+            configuredRouteTemplate = rule.urlTemplate
             return this
         }
     }
@@ -304,16 +310,20 @@ object NativeLocalSearch {
     internal fun configuredShortcuts(term: String, rules: List<NativeRouteStore.Rule>,
                                      queryReading: String? = null,
                                      transcribe: (String) -> String? = { null }): List<Item> =
-        rules.asSequence().filter { it.enabled && it.actionType == "activity" }
+        rules.asSequence().filter {
+            it.enabled && it.actionType in setOf("activity", "deepLink")
+        }
             .mapNotNull { rule ->
                 val rank = NativeAppNameMatcher.rank(term, rule.name, rule.packageName.orEmpty(),
                     transcribe(rule.name), queryReading)
                     ?: rule.alias.takeIf { it.isNotEmpty() }?.let {
                         NativeAppNameMatcher.rank(term, it, "")
                     } ?: return@mapNotNull null
-                Item("configured_shortcut", rule.name, "已配置入口 · ${rule.packageName.orEmpty()}",
+                Item("configured_shortcut", rule.name,
+                    (if (rule.actionType == "deepLink") "Deep Link · " else "Activity · ") +
+                        rule.packageName.orEmpty(),
                     packageName = rule.packageName, componentName = rule.targetClass,
-                    routeRuleId = rule.id, rank = rank).bindConfiguredRoute(rule.mode)
+                    routeRuleId = rule.id, rank = rank).bindConfiguredRoute(rule)
             }.sortedWith(compareBy<Item>({ it.rank }, { it.title })).take(8).toList()
 
     internal fun providerState(enabled: Boolean, permission: Boolean, query: String): String = when {
@@ -392,14 +402,26 @@ object NativeLocalSearch {
     }
 
     internal fun configuredRoute(rules: List<NativeRouteStore.Rule>, selected: Item): NativeRouteStore.Resolved {
-        val rule = rules.firstOrNull { it.id == selected.routeRuleId && it.enabled && it.actionType == "activity" }
-            ?: throw IllegalArgumentException("此快捷入口已修改或停用，请重新搜索")
+        val rule = rules.firstOrNull {
+            it.id == selected.routeRuleId && it.enabled &&
+                it.actionType in setOf("activity", "deepLink")
+        } ?: throw IllegalArgumentException("此快捷入口已修改或停用，请重新搜索")
         require(selected.kind == "configured_shortcut" && rule.packageName == selected.packageName &&
-            rule.targetClass == selected.componentName && rule.mode == selected.configuredRouteMode) {
+            rule.targetClass == selected.componentName && rule.mode == selected.configuredRouteMode &&
+            rule.actionType == selected.configuredRouteAction &&
+            rule.urlTemplate == selected.configuredRouteTemplate) {
             "此快捷入口的目标已改变，请重新搜索"
         }
-        require(rule.mode != "internalBrowser" && !rule.packageName.isNullOrBlank() &&
-            !rule.targetClass.isNullOrBlank()) { "快捷入口缺少有效的应用 Activity" }
+        require(rule.mode == "specifiedApp" && !rule.packageName.isNullOrBlank()) {
+            "此快捷入口没有有效的目标 App"
+        }
+        if (rule.actionType == "activity") {
+            require(!rule.targetClass.isNullOrBlank()) { "快捷入口缺少公开 Activity" }
+        } else {
+            require(rule.targetClass == null && !rule.urlTemplate.contains("{query}")) {
+                "需要关键词的 Deep Link 请在输入框中明确执行"
+            }
+        }
         return NativeRouteStore.resolve("", rule, rules, false)
     }
 

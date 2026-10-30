@@ -1,7 +1,6 @@
 package dev.omniflow.omniflow
 
 import android.content.Context
-import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -153,6 +152,14 @@ object NativeRouteStore {
             if (r.actionType == "activity") {
                 require(r.mode == "specifiedApp") { "Activity 快捷入口必须指定目标应用" }
             }
+            if (r.actionType == "deepLink") {
+                require(r.mode == "specifiedApp" && !r.packageName.isNullOrBlank() &&
+                    r.targetClass == null) { "Deep Link 必须绑定目标 App，且不能指定 Activity" }
+                val uri = URI.create(r.urlTemplate.replace("{query}", "probe"))
+                require(!uri.scheme.isNullOrBlank() && uri.rawSchemeSpecificPart.isNotBlank()) {
+                    "Deep Link 缺少有效 URI"
+                }
+            }
         }
     }
 
@@ -190,12 +197,31 @@ object NativeRouteStore {
         }
         require(rule.enabled) { "此搜索来源已停用" }
         if (rule.actionType == "activity") return Resolved(rule, "")
+        if (rule.actionType == "deepLink") {
+            require(rule.mode == "specifiedApp" && !rule.packageName.isNullOrBlank() &&
+                rule.targetClass == null) { "Deep Link 必须指定一个合法的目标 App" }
+            if (rule.urlTemplate.contains("{query}"))
+                require(query.isNotBlank()) { "该快捷入口需要输入关键词" }
+            val url = rule.urlTemplate.replace("{query}", encodeQueryComponent(query))
+            val uri = URI.create(url)
+            // Revalidate the exact URI at execution, not just at configuration time.
+            RouterOpenRule.parse(mapOf("id" to rule.id, "name" to rule.name,
+                "alias" to rule.alias, "urlTemplate" to url,
+                "mode" to rule.mode, "actionType" to rule.actionType,
+                "packageName" to rule.packageName, "targetClass" to rule.targetClass,
+                "iconKey" to rule.iconKey, "enabled" to rule.enabled))
+            require(uri.userInfo == null && !uri.scheme.isNullOrBlank() &&
+                uri.rawSchemeSpecificPart.isNotBlank() && url.length <= 8192) {
+                "Deep Link 目标无效"
+            }
+            return Resolved(rule, url)
+        }
         require(query.isNotBlank()) { "搜索关键词不能为空" }
         val direct = if (query.startsWith("www.", ignoreCase = true)) "https://" + query
             else query
-        val directUri = Uri.parse(direct)
-        val url = if (directUri.scheme?.lowercase(Locale.ROOT) in setOf("https", "http") &&
-            !directUri.host.isNullOrBlank()) direct
+        val directUri = runCatching { URI.create(direct) }.getOrNull()
+        val url = if (directUri?.scheme?.lowercase(Locale.ROOT) in setOf("https", "http") &&
+            !directUri?.host.isNullOrBlank()) direct
             else rule.urlTemplate.replace("{query}", encodeQueryComponent(query))
         val target = URI.create(url)
         require(target.scheme?.lowercase(Locale.ROOT) in setOf("https", "http") &&

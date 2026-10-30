@@ -43,7 +43,10 @@ internal data class RouterOpenRule(
         private val ALIAS = Regex("[A-Za-z0-9_-]{1,20}")
         private val PACKAGE = Regex("""[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+""")
         private val CLASS = Regex("""[A-Za-z_.$][A-Za-z0-9_.$]*""")
-        private val FORBIDDEN = setOf("file", "javascript", "data", "content", "intent", "shell")
+        private val FORBIDDEN = setOf(
+            "file", "javascript", "vbscript", "data", "content", "intent", "shell",
+            "android-app", "tel", "sms", "smsto", "mailto", "market", "geo", "blob", "about"
+        )
         private val SECRET_KEYS = setOf(
             "token", "access_token", "refresh_token", "id_token",
             "api_key", "apikey", "key", "secret", "client_secret",
@@ -71,7 +74,9 @@ internal data class RouterOpenRule(
             }
             val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: fail()
             if (scheme in FORBIDDEN) fail()
-            if (uri.userInfo != null) fail()
+            if (uri.userInfo != null || raw.length > 8192 ||
+                uri.rawSchemeSpecificPart.isNullOrBlank()) fail()
+            if (raw.replace("{query}", "").any { it == '{' || it == '}' }) fail()
             if (scheme == "http" || scheme == "https") {
                 if (uri.host.isNullOrBlank()) fail()
             }
@@ -119,7 +124,7 @@ internal data class RouterOpenRule(
                 name.length > 60 || iconKey.isBlank() || iconKey.length > 32 ||
                 (alias.isNotEmpty() && !ALIAS.matches(alias)) ||
                 mode !in setOf("system", "specifiedApp", "internalBrowser") ||
-                actionType !in setOf("url", "activity")) fail()
+                actionType !in setOf("url", "activity", "deepLink")) fail()
             if (packageName != null && !PACKAGE.matches(packageName)) fail()
             if (!targetClass.isNullOrEmpty() && (mode != "specifiedApp" ||
                 packageName == null || !CLASS.matches(targetClass))) fail()
@@ -127,6 +132,12 @@ internal data class RouterOpenRule(
             if (actionType == "activity") {
                 if (mode != "specifiedApp" || targetClass.isNullOrBlank() ||
                     template.isNotBlank()) fail()
+            } else if (actionType == "deepLink") {
+                // A Search-created Deep Link always targets one explicitly chosen app.
+                // No arbitrary component, Intent URI, file/content URI, or implicit fallback.
+                if (mode != "specifiedApp" || packageName.isNullOrBlank() ||
+                    targetClass != null || template.isBlank()) fail()
+                uriRuleIsSafe(template, mode)
             } else {
                 if (template.isBlank()) fail()
                 uriRuleIsSafe(template, mode)
