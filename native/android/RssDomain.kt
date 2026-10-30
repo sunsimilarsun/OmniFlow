@@ -42,6 +42,7 @@ object RssDomain {
         val host = value.host ?: throw RssDomainFailure("INVALID_URL")
         if (!value.scheme.equals("https", true) || value.rawUserInfo != null ||
             value.rawFragment != null || host.isBlank() || value.port !in listOf(-1, 443) ||
+            host.equals("localhost", true) ||
             host.endsWith(".local", true) || host.endsWith(".localhost", true) ||
             host.endsWith(".internal", true) || host.indexOf('%') >= 0)
             throw RssDomainFailure("INVALID_URL")
@@ -102,8 +103,10 @@ object RssDomain {
             factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false)
             factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
             factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
-            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")
-            factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")
+            // Android's XMLConstants omits these JAXP constant fields. Keep the
+            // same property URIs and fail closed if the parser rejects them.
+            factory.setAttribute("http://javax.xml.XMLConstants/property/accessExternalDTD", "")
+            factory.setAttribute("http://javax.xml.XMLConstants/property/accessExternalSchema", "")
             val builder = factory.newDocumentBuilder()
             builder.setEntityResolver { _, _ -> InputSource(StringReader("")) }
             builder.setErrorHandler(object : org.xml.sax.helpers.DefaultHandler() {

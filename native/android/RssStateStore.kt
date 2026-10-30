@@ -115,6 +115,10 @@ internal class RssStateStore(context: Context) {
             file.failWrite(output)
             throw RssDomainFailure("STATE_WRITE_FAILED")
         }
+        // AtomicFile.finishWrite logs some sync/rename failures without throwing.
+        // Verify the authoritative bytes before acknowledging the mutation.
+        if (read(file, limit)?.contentEquals(data) != true)
+            throw RssDomainFailure("STATE_WRITE_UNCERTAIN")
     }
 
     fun config(): Config = synchronized(mutex) {
