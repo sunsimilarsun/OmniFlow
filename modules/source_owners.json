@@ -141,6 +141,8 @@
     "native/android/content/DocumentsWorkspace.kt": "notes",
     "native/android/content/DocumentsWorkspaceBridge.kt": "notes",
     "native/android/content/FreshNoteCapture.kt": "notes",
+    "native/android/content/NotesHostedScreen.kt": "notes",
+    "native/android/content/NotesZipEntry.kt": "notes",
     "native/android/content/OpenFileRevisionPolicy.kt": "core",
     "native/android/content/OpenNoteAttestation.kt": "notes",
     "native/android/content/OpenNoteCatalogPolicy.kt": "notes",

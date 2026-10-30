@@ -22,7 +22,10 @@ internal class DocumentsFailure(val code: String) : RuntimeException(code)
 internal class DocumentsWorkspace(private val context: Context) : WorkspaceFilePort {
     private val maxPortableBytes = 6 * 1024 * 1024
     // Existing S01 note-primary writer is serialized independently from legacy B05.
-    private val primaryNoteLock = Any()
+    // Shared across all Notes adapters/screens in this process. SAF providers may
+    // still lack cross-process CAS; immutable file/marker read-back remains mandatory.
+    private val primaryNoteLock = PRIMARY_NOTE_LOCK
+    companion object { private val PRIMARY_NOTE_LOCK = Any() }
     private val resolver get() = context.contentResolver
     private val prefs by lazy {
         context.getSharedPreferences("omniflow_documents_workspace_v1", Context.MODE_PRIVATE)
