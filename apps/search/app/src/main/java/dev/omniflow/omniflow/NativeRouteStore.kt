@@ -23,10 +23,18 @@ object NativeRouteStore {
         val packageName: String? = null,
         val targetClass: String? = null,
         val enabled: Boolean = true,
-        val iconKey: String = "globe"
-    )
+        val iconKey: String = "globe",
+        val entryType: String = "",
+        val intentAction: String = "",
+        val queryKey: String = "query",
+        val showInDock: Boolean = true
+    ) {
+        val acceptsQuery: Boolean get() = SearchSourcePolicy.acceptsQuery(actionType, entryType)
+        val dockVisible: Boolean get() = SearchSourcePolicy.showInDock(
+            actionType, entryType, enabled, showInDock)
+    }
 
-    data class Resolved(val rule: Rule, val url: String)
+    data class Resolved(val rule: Rule, val url: String, val query: String = "")
 
     @Volatile private var snapshot: List<Rule>? = null
     fun peekCached(): List<Rule>? = snapshot
@@ -51,13 +59,14 @@ object NativeRouteStore {
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "规则文件过大" }
         val root = JSONObject(raw)
         require(root.keys().asSequence().toSet() == setOf("schemaVersion", "rules") &&
-            root.optInt("schemaVersion", -1) == 1) { "规则文件格式或版本无效" }
+            root.optInt("schemaVersion", -1) in 1..2) { "规则文件格式或版本无效" }
         val rows = root.getJSONArray("rules")
         require(rows.length() in 1..200) { "规则数量必须为 1–200" }
         val rules = (0 until rows.length()).map { n ->
             val json = rows.getJSONObject(n)
             val allowed = setOf("id", "name", "alias", "urlTemplate", "mode",
-                "actionType", "packageName", "targetClass", "enabled", "iconKey")
+                "actionType", "packageName", "targetClass", "enabled", "iconKey",
+                "entryType", "intentAction", "queryKey", "showInDock")
             require(json.keys().asSequence().all { it in allowed }) { "含有未知规则字段" }
             fun optional(key: String): String? =
                 if (json.isNull(key) || !json.has(key)) null else json.getString(key)
@@ -71,7 +80,11 @@ object NativeRouteStore {
                 packageName = optional("packageName"),
                 targetClass = optional("targetClass"),
                 enabled = json.optBoolean("enabled", true),
-                iconKey = json.optString("iconKey", "globe")
+                iconKey = json.optString("iconKey", "globe"),
+                entryType = json.optString("entryType", ""),
+                intentAction = json.optString("intentAction", ""),
+                queryKey = json.optString("queryKey", "query"),
+                showInDock = json.optBoolean("showInDock", true)
             )
         }
         validateAll(rules)
@@ -82,16 +95,7 @@ object NativeRouteStore {
 
     @Synchronized fun save(context: Context, rules: List<Rule>) {
         validateAll(rules)
-        val array = JSONArray()
-        rules.forEach { r ->
-            array.put(JSONObject().put("id", r.id).put("name", r.name)
-                .put("alias", r.alias).put("urlTemplate", r.urlTemplate)
-                .put("mode", r.mode).put("actionType", r.actionType)
-                .put("packageName", r.packageName ?: JSONObject.NULL)
-                .put("targetClass", r.targetClass ?: JSONObject.NULL)
-                .put("enabled", r.enabled).put("iconKey", r.iconKey))
-        }
-        val raw = JSONObject().put("schemaVersion", 1).put("rules", array).toString()
+        val raw = encode(rules)
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "规则配置超过 512 KiB" }
         check(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
             .putString(KEY, raw).commit()) { "保存规则失败；原配置没有被确认覆盖" }
@@ -114,9 +118,11 @@ object NativeRouteStore {
                 .put("mode", r.mode).put("actionType", r.actionType)
                 .put("packageName", r.packageName ?: JSONObject.NULL)
                 .put("targetClass", r.targetClass ?: JSONObject.NULL)
-                .put("enabled", r.enabled).put("iconKey", r.iconKey))
+                .put("enabled", r.enabled).put("iconKey", r.iconKey)
+                .put("entryType", r.entryType).put("intentAction", r.intentAction)
+                .put("queryKey", r.queryKey).put("showInDock", r.showInDock))
         }
-        val raw = JSONObject().put("schemaVersion", 1).put("rules", rows).toString()
+        val raw = JSONObject().put("schemaVersion", 2).put("rules", rows).toString()
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)
         return raw
     }
@@ -128,18 +134,76 @@ object NativeRouteStore {
     }
 
 
+    /** Public app-search configuration is a separate, explicit source type.
+     * A saved configuration is not proof that the target app implements it. */
+    private fun validateAppSearch(rule: Rule) {
+        require(rule.id.isNotBlank() && rule.id.length <= 200 &&
+            rule.name.isNotBlank() && rule.name.length <= 60)
+        val pkg = rule.packageName ?: throw IllegalArgumentException("应用内部搜索缺少目标包名")
+        require(SourceIconSpec.validPackage(pkg)) { "应用包名格式无效" }
+        require(rule.entryType in setOf("public_intent", "public_deeplink",
+            "public_activity", "public_web", "open_only")) { "不支持的应用搜索接入方式" }
+        val action = rule.intentAction.ifBlank { "android.intent.action.SEARCH" }
+        if (rule.entryType in setOf("public_intent", "public_activity")) {
+            require(action == "android.intent.action.SEARCH" ||
+                (action.startsWith("$" + "{pkg}.") && action.endsWith("SEARCH"))) {
+                "仅允许已确认的公开搜索 Action"
+            }
+            require(Regex("[A-Za-z_][A-Za-z0-9_.]{0,100}").matches(rule.queryKey)) {
+                "关键词参数名无效"
+            }
+            require(!Regex("(?i)(token|secret|password|cookie|authorization)").containsMatchIn(rule.queryKey)) {
+                "不能将搜索词写入凭据字段"
+            }
+        }
+        if (rule.entryType == "public_activity") {
+            require(!rule.targetClass.isNullOrBlank()) { "公开 Activity 类名不能为空" }
+            RouterOpenRule.parse(mapOf("id" to rule.id, "name" to rule.name,
+                "alias" to rule.alias, "mode" to "specifiedApp", "actionType" to "activity",
+                "packageName" to pkg, "targetClass" to rule.targetClass, "urlTemplate" to "",
+                "enabled" to rule.enabled, "iconKey" to rule.iconKey))
+        }
+        if (rule.entryType in setOf("public_deeplink", "public_web")) {
+            require(rule.urlTemplate.contains("{query}")) { "应用搜索地址需要 {query}" }
+            RouterOpenRule.parse(mapOf("id" to rule.id, "name" to rule.name,
+                "alias" to rule.alias,
+                "mode" to if (rule.entryType == "public_web") "system" else "specifiedApp",
+                "actionType" to "url", "packageName" to pkg,
+                "urlTemplate" to rule.urlTemplate, "enabled" to rule.enabled,
+                "iconKey" to rule.iconKey))
+            if (rule.entryType == "public_web") {
+                val uri = URI.create(rule.urlTemplate.replace("{query}", "safe"))
+                require(uri.scheme?.lowercase(Locale.ROOT) in setOf("http", "https")) {
+                    "公开网页模板仅支持 HTTP/HTTPS"
+                }
+            }
+        } else require(rule.urlTemplate.isBlank()) { "此接入方式不需要网址模板" }
+        if (rule.entryType !in setOf("public_activity")) {
+            require(rule.targetClass.isNullOrBlank()) { "此接入方式不需要 Activity 类名" }
+        }
+        require(rule.mode == if (rule.entryType == "public_web") "system" else "specifiedApp") {
+            "应用搜索目标模式不匹配"
+        }
+    }
+
     fun validateAll(rules: List<Rule>) {
         require(rules.size in 1..200) { "至少保留 1 条且不超过 200 条规则" }
         val ids = HashSet<String>()
         val aliases = HashSet<String>()
         for (r in rules) {
-            val validation = RouterOpenRule.parse(mapOf(
-                "id" to r.id, "name" to r.name, "alias" to r.alias,
-                "urlTemplate" to r.urlTemplate, "mode" to r.mode,
-                "actionType" to r.actionType, "packageName" to r.packageName,
-                "targetClass" to r.targetClass, "enabled" to r.enabled, "iconKey" to r.iconKey
-            ))
-            require(ids.add(validation.id)) { "重复来源 ID：" + validation.id }
+            if (r.actionType == "app_search") validateAppSearch(r)
+            else {
+                require(r.entryType.isBlank() && r.intentAction.isBlank() &&
+                    r.queryKey == "query") { "旧规则不能包含应用内搜索参数" }
+                RouterOpenRule.parse(mapOf(
+                    "id" to r.id, "name" to r.name, "alias" to r.alias,
+                    "urlTemplate" to r.urlTemplate, "mode" to r.mode,
+                    "actionType" to r.actionType, "packageName" to r.packageName,
+                    "targetClass" to r.targetClass, "enabled" to r.enabled,
+                    "iconKey" to r.iconKey
+                ))
+            }
+            require(ids.add(r.id)) { "重复来源 ID：" + r.id }
             if (r.alias.isNotBlank()) require(aliases.add(r.alias.lowercase(Locale.ROOT))) {
                 "来源快捷别名重复：" + r.alias
             }
@@ -190,6 +254,22 @@ object NativeRouteStore {
         }
         require(rule.enabled) { "此搜索来源已停用" }
         if (rule.actionType == "activity") return Resolved(rule, "")
+        if (rule.actionType == "app_search") {
+            if (rule.entryType == "open_only") return Resolved(rule, "", "")
+            require(query.isNotBlank()) { "请输入应用内部搜索关键词" }
+            val url = if (rule.entryType in setOf("public_deeplink", "public_web"))
+                rule.urlTemplate.replace("{query}", encodeQueryComponent(query)) else ""
+            require(url.length <= 8192) { "生成的应用搜索地址过长" }
+            if (url.isNotEmpty()) {
+                val target = URI.create(url)
+                require(target.scheme != null && target.userInfo == null &&
+                    target.scheme.lowercase(Locale.ROOT) !in setOf(
+                        "intent", "file", "content", "data", "javascript", "shell")) {
+                    "应用搜索 URI 不安全"
+                }
+            }
+            return Resolved(rule, url, query)
+        }
         require(query.isNotBlank()) { "搜索关键词不能为空" }
         val direct = if (query.startsWith("www.", ignoreCase = true)) "https://" + query
             else query
