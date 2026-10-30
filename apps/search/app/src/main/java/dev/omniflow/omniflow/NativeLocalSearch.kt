@@ -345,14 +345,13 @@ object NativeLocalSearch {
     private fun searchContacts(context: Context, term: String, cancellation: CancellationSignal?,
                                output: MutableList<Item>) {
         val found = linkedMapOf<Long, Item>()
-        val names = ContactsContract.Contacts
-        val nameUri = names.CONTENT_FILTER_URI.buildUpon().appendPath(term)
+        val nameUri = ContactsContract.Contacts.CONTENT_FILTER_URI.buildUpon().appendPath(term)
             .appendQueryParameter(ContactsContract.DIRECTORY_PARAM_KEY, "0")
             .appendQueryParameter("limit", "12").build()
         // Query names first: the Phone table can contain several rows per contact
         // and would otherwise displace matching contacts without phone numbers.
         context.contentResolver.query(nameUri,
-            arrayOf(names._ID, names.DISPLAY_NAME_PRIMARY, names.LOOKUP_KEY),
+            arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY, ContactsContract.Contacts.LOOKUP_KEY),
             null, null, null, cancellation)?.use { cursor ->
             var scanned = 0
             while (found.size < 8 && scanned++ < 32 && cursor.moveToNext()) {
@@ -390,9 +389,9 @@ object NativeLocalSearch {
                 Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN
             }) {
             try {
-                val selection = names.DISPLAY_NAME_PRIMARY + " LIKE ? ESCAPE '\\'"
-                context.contentResolver.query(names.CONTENT_URI,
-                    arrayOf(names._ID, names.DISPLAY_NAME_PRIMARY, names.LOOKUP_KEY),
+                val selection = ContactsContract.Contacts.DISPLAY_NAME_PRIMARY + " LIKE ? ESCAPE '\\'"
+                context.contentResolver.query(ContactsContract.Contacts.CONTENT_URI,
+                    arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY, ContactsContract.Contacts.LOOKUP_KEY),
                     selection, arrayOf("%" + escapedLike(term) + "%"), null, cancellation)?.use { cursor ->
                     var scanned = 0
                     while (found.size < 8 && scanned++ < 32 && cursor.moveToNext()) {
