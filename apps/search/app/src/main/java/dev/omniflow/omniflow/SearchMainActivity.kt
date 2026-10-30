@@ -251,6 +251,7 @@ class SearchMainActivity : Activity() {
     private fun resultKey(item: NativeLocalSearch.Item): String = when (item.kind) {
         "app" -> "app:" + item.packageName.orEmpty()
         "shortcut" -> "shortcut:" + item.packageName + "/" + item.shortcutId
+        "picked_shortcut" -> "picked:" + item.shortcutId
         "configured_shortcut" -> "configured:" + item.routeRuleId
         "contact" -> "contact:" + item.id
         "calendar" -> "calendar:" + item.id
@@ -281,7 +282,7 @@ class SearchMainActivity : Activity() {
         }
         for (hit in items) {
             val glyph = when (hit.kind) {
-                "configured_shortcut" -> "shortcut"
+                "configured_shortcut", "picked_shortcut" -> "shortcut"
                 "setting" -> "settings"
                 "calculator" -> "calculator"
                 else -> hit.kind
@@ -298,7 +299,7 @@ class SearchMainActivity : Activity() {
         if (items.isEmpty()) panel.message("没有匹配的本机结果；可以尝试下方的网页来源")
         if (status?.shortcutStatus == "host_permission_required")
             panel.message("Android 当前未授予 Shortcut Host 资格，无法枚举其他 App 的系统快捷方式。" +
-                " 可在设置中添加公开 Activity 或 App 直达链接（无需桌面权限）")
+                " 可在设置中从支持的应用选择快捷方式，或配置公开 Activity / App 直达链接")
         if (status?.contactsStatus == "permission_denied" ||
             status?.calendarStatus == "permission_denied")
             panel.message("联系人或日程未授权；可在 Search 设置中按需开启")
@@ -311,6 +312,8 @@ class SearchMainActivity : Activity() {
         }
         if (status?.appDiscoveryStatus == "query_failed")
             panel.message("系统没有成功返回应用列表，不能将失败当成无匹配")
+        if (status?.pickedShortcutStatus == "query_failed")
+            panel.message("已选快捷方式存储无法读取，请到 Search 设置检查；原有数据没有被覆盖")
         val chosen = sourceRules.firstOrNull { it.id == parsed.sourceId } ?: selectedRule()
         if (chosen != null) panel.results.addView(panel.card(
             "使用 " + chosen.name + " 搜索", raw, "search") { executeRule(chosen, raw) })
