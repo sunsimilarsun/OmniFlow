@@ -45,6 +45,10 @@ internal object UnifiedSearchRanking {
             val name = fold(title(item))
             val description = fold(subtitle(item))
             val rank = providerRank(item)
+            // AND semantics for local multi-keyword queries: a high provider rank
+            // cannot let a partially matching result bypass another required term.
+            if (terms.size > 1 && !terms.all { it in name || it in description })
+                return@mapIndexedNotNull null
             val score = when {
                 needle.isNotEmpty() && name == needle -> 0
                 needle.isNotEmpty() && name.startsWith(needle) -> 10

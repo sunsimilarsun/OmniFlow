@@ -49,6 +49,7 @@ class SearchMainActivity : Activity() {
     private var appearance = SearchUiPreferences()
     private var selectedId: String? = null
     private var loading = true
+    private var loadGeneration = 0L
     private var requestGeneration = 0L
     private var pending: Runnable? = null
     private var active: Future<*>? = null
@@ -148,6 +149,7 @@ class SearchMainActivity : Activity() {
     }
 
     private fun loadSettingsAndSources() {
+        val loadId = ++loadGeneration
         Thread({
             val result = runCatching {
                 val prefs = OmniUiPreferences.read(applicationContext)
@@ -155,7 +157,7 @@ class SearchMainActivity : Activity() {
                 prefs to rules
             }
             ui.post {
-                if (isFinishing || isDestroyed) return@post
+                if (isFinishing || isDestroyed || loadGeneration != loadId) return@post
                 loading = false
                 result.onSuccess { (prefs, rules) ->
                     appearance = prefs
@@ -186,6 +188,7 @@ class SearchMainActivity : Activity() {
         panel.message("正在检索…")
         val generation = requestGeneration
         val signal = CancellationSignal()
+        val queryScopes = appearance.scopes
         cancellation = signal
         val task = Runnable {
             if (isFinishing || isDestroyed || requestGeneration != generation) return@Runnable
@@ -207,7 +210,7 @@ class SearchMainActivity : Activity() {
                             .map { variant ->
                                 signal.throwIfCanceled()
                                 NativeLocalSearch.search(applicationContext, variant,
-                                    signal, appearance.scopes)
+                                    signal, queryScopes)
                             }
                         val merged = results.flatMap { it.items }
                         val ordered = UnifiedSearchRanking.order(merged, actual,
