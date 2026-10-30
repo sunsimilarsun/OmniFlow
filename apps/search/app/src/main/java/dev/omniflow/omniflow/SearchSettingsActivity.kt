@@ -131,8 +131,13 @@ class SearchSettingsActivity : Activity() {
         heading("搜索来源（" + rules.size + "）")
         if (loading || ruleWriteInFlight)
             description("规则正在保存或刷新，请稍后再修改搜索来源。")
-        actionButton("新增网页搜索引擎", mutatesRules = true) { showEditor(null, false) }
-        actionButton("新增 App 快捷入口", mutatesRules = true) { showEditor(null, true) }
+        actionButton("新增网页搜索引擎", mutatesRules = true) { showEditor(null, "url") }
+        actionButton("新增 App Activity 快捷入口", mutatesRules = true) {
+            showEditor(null, "activity")
+        }
+        actionButton("新增 Deep Link 快捷入口", mutatesRules = true) {
+            showEditor(null, "deepLink")
+        }
         for (rule in rules) showRule(rule)
         heading("规则备份和维护")
         actionButton("复制规则 JSON") { exportRules() }
@@ -163,18 +168,22 @@ class SearchSettingsActivity : Activity() {
             setTextColor(Color.rgb(23, 49, 44))
         })
         block.addView(TextView(this).apply {
-            text = if (rule.actionType == "activity")
-                "应用入口 · " + rule.packageName.orEmpty() + "/" + rule.targetClass.orEmpty()
-            else "网页来源 · " + rule.urlTemplate.take(140)
+            text = when (rule.actionType) {
+                "activity" -> "Activity · " + rule.packageName.orEmpty() +
+                    "/" + rule.targetClass.orEmpty()
+                "deepLink" -> "Deep Link · " + rule.packageName.orEmpty() +
+                    " · " + rule.urlTemplate.take(120)
+                else -> "网页来源 · " + rule.urlTemplate.take(140)
+            }
             textSize = 12f
             setTextColor(Color.DKGRAY)
         })
         val toolbar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        toolbar.addView(miniButton("设为默认") { updatePrefs {
-            p -> p.copy(defaultRuleId = rule.id)
-        } }, LinearLayout.LayoutParams(0, dp(46), 1f))
+        if (rule.actionType == "url") toolbar.addView(miniButton("设为默认") {
+            updatePrefs { p -> p.copy(defaultRuleId = rule.id) }
+        }, LinearLayout.LayoutParams(0, dp(46), 1f))
         toolbar.addView(miniButton("编辑") {
-            showEditor(rule, rule.actionType == "activity")
+            showEditor(rule, rule.actionType)
         }, LinearLayout.LayoutParams(0, dp(46), 1f))
         toolbar.addView(miniButton("删除") { confirmDelete(rule) },
             LinearLayout.LayoutParams(0, dp(46), 1f))
@@ -191,7 +200,10 @@ class SearchSettingsActivity : Activity() {
         ).apply { bottomMargin = dp(10) })
     }
 
-    private fun showEditor(existing: NativeRouteStore.Rule?, activityEntry: Boolean) {
+    private fun showEditor(existing: NativeRouteStore.Rule?, actionType: String) {
+        require(actionType in setOf("url", "activity", "deepLink"))
+        val activityEntry = actionType == "activity"
+        val linkEntry = actionType == "deepLink"
         val wrap = ScrollView(this)
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -210,9 +222,19 @@ class SearchSettingsActivity : Activity() {
         val name = field("显示名称", existing?.name.orEmpty())
         val alias = field("快捷别名（可留空）", existing?.alias.orEmpty())
         val template = if (!activityEntry)
-            field("https://example.com/search?q={query}",
-                existing?.urlTemplate ?: "https://www.google.com/search?q={query}")
-            else null
+            field(
+                if (linkEntry) "例：obsidian://open?vault=工作笔记（具体格式以目标 App 为准）"
+                else "https://example.com/search?q={query}",
+                existing?.urlTemplate ?: if (linkEntry) "" else
+                    "https://www.google.com/search?q={query}"
+            ) else null
+        if (linkEntry) fields.addView(TextView(this).apply {
+            text = "只使用目标 App 公开支持的 URI；必须指定目标包名。" +
+                "静态链接可直接打开；需要词语的位置写 {query}。" +
+                "不支持 Intent URI、file/content URI、电话短信和自动支付。"
+            textSize = 12f
+            setPadding(0, dp(6), 0, dp(10))
+        })
         val targetPackage = field("目标包名（指定 App 时填写）",
             existing?.packageName.orEmpty())
         val targetClass = if (activityEntry)
@@ -223,14 +245,18 @@ class SearchSettingsActivity : Activity() {
             adapter = ArrayAdapter(this@SearchSettingsActivity,
                 android.R.layout.simple_spinner_dropdown_item,
                 listOf("系统浏览器", "指定 App", "OmniFlow Browser（可选）"))
-            setSelection(if (activityEntry) 1 else
+            setSelection(if (activityEntry || linkEntry) 1 else
                 modeOptions.indexOf(existing?.mode ?: "system").coerceAtLeast(0))
-            isEnabled = !activityEntry
+            isEnabled = !activityEntry && !linkEntry
         }
         fields.addView(mode, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(55)))
         val dialog = AlertDialog.Builder(this)
-            .setTitle(if (existing == null) "新增搜索来源" else "编辑搜索来源")
+            .setTitle(if (existing == null) when (actionType) {
+                "activity" -> "新增 Activity 快捷入口"
+                "deepLink" -> "新增 Deep Link 快捷入口"
+                else -> "新增网页搜索来源"
+            } else "编辑搜索来源")
             .setView(wrap)
             .setPositiveButton("保存", null)
             .setNegativeButton("取消", null)
@@ -242,13 +268,13 @@ class SearchSettingsActivity : Activity() {
                     name = name.text.toString().trim(),
                     alias = alias.text.toString().trim(),
                     urlTemplate = template?.text?.toString()?.trim().orEmpty(),
-                    mode = if (activityEntry) "specifiedApp"
+                    mode = if (activityEntry || linkEntry) "specifiedApp"
                         else modeOptions[mode.selectedItemPosition],
-                    actionType = if (activityEntry) "activity" else "url",
+                    actionType = actionType,
                     packageName = targetPackage.text.toString().trim().ifBlank { null },
                     targetClass = targetClass?.text?.toString()?.trim()?.ifBlank { null },
                     enabled = existing?.enabled ?: true,
-                    iconKey = existing?.iconKey ?: if (activityEntry) "app" else "globe"
+                    iconKey = existing?.iconKey ?: if (activityEntry || linkEntry) "app" else "globe"
                 )
                 val next = if (existing == null) rules + result
                     else rules.map { if (it.id == existing.id) result else it }

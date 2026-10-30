@@ -22,6 +22,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.Toast
@@ -265,9 +266,16 @@ class SearchMainActivity : Activity() {
         if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
             val target = sourceRules.firstOrNull { it.id == parsed.sourceId }
             if (target != null) {
-                selectedId = target.id
-                paintSources()
-                panel.message("已为本次查询选择 " + target.name + "。输入内容后再搜索。")
+                if (target.actionType == "url") {
+                    selectedId = target.id
+                    paintSources()
+                    panel.message("已为本次查询选择 " + target.name + "。输入内容后再搜索。")
+                } else {
+                    panel.results.addView(panel.card("打开 " + target.name,
+                        "已配置快捷入口 · " + target.packageName.orEmpty(), "shortcut") {
+                        openShortcut(target)
+                    })
+                }
                 return
             }
         }
@@ -288,10 +296,19 @@ class SearchMainActivity : Activity() {
             }
             panel.results.addView(panel.cardWithIcon(hit.title, hit.subtitle, glyph,
                 bindIcon = { image -> bindResultIcon(hit, image) }) {
-                NativeLocalSearch.openAsync(this, hit) { result ->
-                    if (isFinishing || isDestroyed) return@openAsync
-                    result.onSuccess { if (hit.kind != "calculator") finish() }
-                        .onFailure { showMessage(it.message ?: "所选结果已失效") }
+                val rule = if (hit.kind == "configured_shortcut")
+                    sourceRules.firstOrNull { it.id == hit.routeRuleId } else null
+                if (rule?.actionType == "deepLink" &&
+                    rule.urlTemplate.contains("{query}")) {
+                    // Explicitly ask for the missing parameter; typing a result name
+                    // never invokes an app or invents a keyword.
+                    requestShortcutQuery(rule)
+                } else {
+                    NativeLocalSearch.openAsync(this, hit) { result ->
+                        if (isFinishing || isDestroyed) return@openAsync
+                        result.onSuccess { if (hit.kind != "calculator") finish() }
+                            .onFailure { showMessage(it.message ?: "所选结果已失效") }
+                    }
                 }
             })
         }
@@ -305,16 +322,25 @@ class SearchMainActivity : Activity() {
             panel.message("系统没有成功返回应用列表，不能将失败当成无匹配")
         val chosen = sourceRules.firstOrNull { it.id == parsed.sourceId } ?: selectedRule()
         if (chosen != null) panel.results.addView(panel.card(
-            "使用 " + chosen.name + " 搜索", raw, "search") { executeRule(chosen, raw) })
+            if (chosen.actionType == "url") "使用 " + chosen.name + " 搜索"
+            else "打开 " + chosen.name,
+            raw, if (chosen.actionType == "url") "search" else "shortcut") {
+                if (chosen.actionType == "deepLink" &&
+                    chosen.urlTemplate.contains("{query}") &&
+                    parsed.kind != SearchQueryParser.Kind.COMMAND) {
+                    requestShortcutQuery(chosen)
+                } else executeRule(chosen, raw)
+            })
         else panel.message("当前没有可用网页搜索来源，请到 Search 设置添加")
     }
 
     private fun showLanding() {
         panel.clearResults()
         if (sourceRules.isEmpty()) panel.message("正在读取搜索来源，或尚未添加搜索来源")
-        sourceRules.filter { it.actionType == "activity" }.take(8).forEach { rule ->
+        sourceRules.filter { it.actionType in setOf("activity", "deepLink") }
+            .take(8).forEach { rule ->
             panel.results.addView(panel.card(rule.name, "快捷入口 · " +
-                rule.packageName.orEmpty(), "shortcut") { executeRule(rule, "") })
+                rule.packageName.orEmpty(), "shortcut") { openShortcut(rule) })
         }
     }
 
@@ -330,9 +356,11 @@ class SearchMainActivity : Activity() {
             cancelSearch()
             panel.clearResults()
             sourceRules.firstOrNull { it.id == parsed.sourceId }?.let { target ->
-                selectedId = target.id
-                paintSources()
-                panel.message("已为本次查询选择 " + target.name + "。输入内容后再搜索。")
+                if (target.actionType == "url") {
+                    selectedId = target.id
+                    paintSources()
+                    panel.message("已为本次查询选择 " + target.name + "。输入内容后再搜索。")
+                } else openShortcut(target)
             }
             return
         }
@@ -347,9 +375,10 @@ class SearchMainActivity : Activity() {
     private fun selectedRule(): NativeRouteStore.Rule? =
         sourceRules.firstOrNull { it.id == selectedId }
 
-    private fun executeRule(rule: NativeRouteStore.Rule, input: String) {
+    private fun executeRule(rule: NativeRouteStore.Rule, input: String,
+                            honorAlias: Boolean = true) {
         try {
-            val route = NativeRouteStore.resolve(input, rule, sourceRules, honorAlias = true)
+            val route = NativeRouteStore.resolve(input, rule, sourceRules, honorAlias)
             NativeRouteDispatch.execute(this, route) { url ->
                 AlertDialog.Builder(this).setTitle("打开 OmniFlow Browser")
                     .setMessage("Browser 属于独立 APK。若未安装，可以主动选择系统浏览器。")
@@ -365,6 +394,40 @@ class SearchMainActivity : Activity() {
         }
     }
 
+    private fun openShortcut(rule: NativeRouteStore.Rule) {
+        if (rule.actionType == "deepLink" && rule.urlTemplate.contains("{query}"))
+            requestShortcutQuery(rule)
+        else executeRule(rule, "", honorAlias = false)
+    }
+
+    private fun requestShortcutQuery(rule: NativeRouteStore.Rule) {
+        if (rule.actionType != "deepLink" || !rule.urlTemplate.contains("{query}")) return
+        val input = EditText(this).apply {
+            hint = "输入要交给 " + rule.name + " 的关键词"
+            setSingleLine(true)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("执行 " + rule.name)
+            .setMessage("目标 App：" + rule.packageName.orEmpty() +
+                "\n只向这个 App 发送已配置的 Deep Link，不保证目标功能完成。")
+            .setView(input)
+            .setPositiveButton("打开", null)
+            .setNegativeButton("取消", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = input.text.toString().trim()
+                if (value.isBlank()) showMessage("此快捷入口需要填写关键词")
+                else {
+                    dialog.dismiss()
+                    executeRule(rule, value, honorAlias = false)
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun paintSources() {
         panel.setSourceLabelVisibility(appearance.showSourceLabels)
         panel.sources.removeAllViews()
@@ -377,9 +440,13 @@ class SearchMainActivity : Activity() {
                 if (rule.packageName != null) "app" else rule.iconKey,
                 selected = rule.id == selectedId, showLabel = appearance.showSourceLabels,
                 onTap = {
-                    selectedId = rule.id
-                    paintSources()
-                    scheduleSearch(panel.input.text.toString())
+                    if (rule.actionType in setOf("activity", "deepLink")) {
+                        openShortcut(rule)
+                    } else {
+                        selectedId = rule.id
+                        paintSources()
+                        scheduleSearch(panel.input.text.toString())
+                    }
                 },
                 onLongPress = { openSettings() },
                 bindIcon = { image -> loadSourceIcon(rule, image, epoch) })
