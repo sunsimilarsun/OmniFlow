@@ -6,18 +6,23 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.Switch
@@ -237,6 +242,10 @@ class SearchSettingsActivity : Activity() {
         })
         val targetPackage = field("目标包名（指定 App 时填写）",
             existing?.packageName.orEmpty())
+        if (activityEntry || linkEntry) fields.addView(Button(this).apply {
+            text = "从已安装应用选择目标包名"
+            setOnClickListener { chooseTargetPackage(targetPackage) }
+        })
         val targetClass = if (activityEntry)
             field("公开 Activity 全限定类名", existing?.targetClass.orEmpty())
             else null
@@ -288,6 +297,76 @@ class SearchSettingsActivity : Activity() {
             }
         }
         dialog.show()
+    }
+
+    /** Installed launcher apps only; no QUERY_ALL_PACKAGES or private component enumeration. */
+    private fun chooseTargetPackage(target: EditText) {
+        io.execute {
+            val result = runCatching {
+                val intent = Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                val pm = packageManager
+                val found = if (Build.VERSION.SDK_INT >= 33)
+                    pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+                else @Suppress("DEPRECATION") pm.queryIntentActivities(intent, 0)
+                found.asSequence().mapNotNull { entry ->
+                    val pkg = entry.activityInfo?.packageName ?: return@mapNotNull null
+                    val label = entry.loadLabel(pm)?.toString()?.take(80) ?: pkg
+                    pkg to label
+                }.distinctBy { it.first }.take(512)
+                    .sortedWith(compareBy({ it.second }, { it.first })).toList()
+            }
+            ui.post {
+                if (isFinishing || isDestroyed || !target.isAttachedToWindow) return@post
+                result.onSuccess { apps ->
+                    if (apps.isEmpty()) {
+                        toast("系统未返回可选择的启动应用，请手动填写目标包名")
+                        return@onSuccess
+                    }
+                    val container = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(12), dp(10), dp(12), dp(6))
+                    }
+                    val search = EditText(this).apply {
+                        hint = "按应用名或包名筛选"
+                        setSingleLine(true)
+                    }
+                    val list = ListView(this)
+                    val adapter = ArrayAdapter<String>(
+                        this, android.R.layout.simple_list_item_1, mutableListOf())
+                    list.adapter = adapter
+                    var visible = apps
+                    fun filter(value: String) {
+                        visible = apps.filter { it.first.contains(value, ignoreCase = true) ||
+                            it.second.contains(value, ignoreCase = true) }
+                        adapter.clear()
+                        adapter.addAll(visible.map { it.second + "  ·  " + it.first })
+                        adapter.notifyDataSetChanged()
+                    }
+                    filter("")
+                    search.addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int,
+                                                       count: Int, after: Int) {}
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int,
+                                                   count: Int) { filter(s?.toString().orEmpty()) }
+                        override fun afterTextChanged(s: Editable?) {}
+                    })
+                    container.addView(search)
+                    container.addView(list, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(380)))
+                    val chooser = AlertDialog.Builder(this).setTitle("选择目标 App")
+                        .setView(container).setNegativeButton("取消", null).create()
+                    list.setOnItemClickListener { _, _, position, _ ->
+                        val selected = visible.getOrNull(position) ?: return@setOnItemClickListener
+                        target.setText(selected.first)
+                        chooser.dismiss()
+                    }
+                    chooser.show()
+                }.onFailure {
+                    toast("读取应用列表失败，请手动输入目标包名")
+                }
+            }
+        }
     }
 
     private fun confirmDelete(rule: NativeRouteStore.Rule) {
