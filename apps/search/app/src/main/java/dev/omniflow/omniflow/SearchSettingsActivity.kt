@@ -114,8 +114,8 @@ class SearchSettingsActivity : Activity() {
         val palette = OmniPalette.current(this, prefs.theme)
         rows.setBackgroundColor(palette.screen)
         (rows.parent as? ScrollView)?.setBackgroundColor(palette.screen)
-        heading("OmniFlow Search 设置")
-        description("此页面只修改 Search 自己的规则和权限，不依赖 Core 或其他 APK。")
+        heading("Search · 设置")
+        description("独立 Search APK · 所有配置与搜索入口均由 Search 管理。")
         heading("本机搜索范围")
         settingSwitch("已安装应用和系统入口", prefs.scopes.apps) { enable ->
             updatePrefs { p -> p.copy(scopes = p.scopes.copy(apps = enable)) }
@@ -633,43 +633,73 @@ class SearchSettingsActivity : Activity() {
     }
 
     private fun heading(label: String) {
+        val p = OmniPalette.current(this, prefs.theme)
         rows.addView(TextView(this).apply {
             text = label
-            textSize = 19f
-            setTextColor(Color.rgb(23, 59, 52))
-            setPadding(0, dp(17), 0, dp(9))
+            textSize = 17f
+            setTextColor(p.text)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(dp(3), dp(18), dp(3), dp(10))
         })
     }
 
     private fun description(label: String) {
+        val p = OmniPalette.current(this, prefs.theme)
         rows.addView(TextView(this).apply {
             text = label
-            textSize = 13f
-            setTextColor(Color.DKGRAY)
-            setPadding(0, dp(5), 0, dp(16))
+            textSize = 12f
+            setTextColor(p.secondary)
+            setPadding(dp(3), dp(5), dp(3), dp(16))
         })
     }
 
     private fun actionButton(label: String, mutatesRules: Boolean = false, action: () -> Unit) {
-        val button = Button(this).apply { text = label; setOnClickListener { action() } }
+        val p = OmniPalette.current(this, prefs.theme)
+        val button = Button(this).apply {
+            text = label
+            textSize = 13f
+            isAllCaps = false
+            setTextColor(p.text)
+            background = OmniNativeUi.glassBackground(this@SearchSettingsActivity, p, 14, false)
+            setOnClickListener { action() }
+        }
         rows.addView(if (mutatesRules) ruleControl(button) else button,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)))
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)).apply {
+                bottomMargin = dp(8)
+            })
     }
 
-    private fun miniButton(label: String, action: () -> Unit): Button =
-        ruleControl(Button(this).apply { text = label; textSize = 11f; setOnClickListener { action() } })
+    private fun miniButton(label: String, action: () -> Unit): Button {
+        val p = OmniPalette.current(this, prefs.theme)
+        return ruleControl(Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 11f
+            setTextColor(p.text)
+            background = OmniNativeUi.background(this@SearchSettingsActivity, p.wash, 10, p.line)
+            setOnClickListener { action() }
+            minWidth = 0
+            minimumWidth = 0
+        })
+    }
 
     private fun <T : View> ruleControl(view: T): T = view.also {
         it.isEnabled = !loading && !ruleWriteInFlight
     }
 
     private fun settingSwitch(label: String, selected: Boolean, action: (Boolean) -> Unit) {
+        val p = OmniPalette.current(this, prefs.theme)
         rows.addView(Switch(this).apply {
             text = label
             isChecked = selected
-            setPadding(0, dp(8), 0, dp(8))
+            textSize = 13f
+            setTextColor(p.text)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = OmniNativeUi.glassBackground(this@SearchSettingsActivity,p,14,false)
             setOnCheckedChangeListener { _, value -> action(value) }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)))
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply {
+            bottomMargin = dp(7)
+        })
     }
 
     private fun toast(text: String) {
