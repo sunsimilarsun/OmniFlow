@@ -34,6 +34,8 @@ class SearchCatalogActivity : Activity() {
     private lateinit var itemsView: LinearLayout
     private lateinit var query: EditText
     private lateinit var category: Spinner
+    private lateinit var scanButton: Button
+    private var protocolScan = NativeAppSearchDiscovery.Scan(emptyList(), false, false)
     private var catalog = emptyList<SearchEntryCatalog.Candidate>()
     private var savedRules = emptyList<NativeRouteStore.Rule>()
     private var loading = true
@@ -45,7 +47,7 @@ class SearchCatalogActivity : Activity() {
 
     companion object {
         private const val PENDING_TEST = "catalog_pending_test"
-        private val categories = listOf("全部", "网页搜索", "App 功能直达", "已安装应用")
+        private val categories = listOf("全部", "网页搜索", "应用内部搜索", "App 功能直达", "已安装应用")
     }
 
     override fun onCreate(state: Bundle?) {
@@ -57,7 +59,7 @@ class SearchCatalogActivity : Activity() {
             setBackgroundColor(Color.rgb(248, 250, 249))
         }
         root.addView(label("添加搜索与快捷入口", 21f, Color.rgb(19, 62, 56)))
-        root.addView(label("选择模板或本机公开入口即可添加；App 内部功能需先试运行。",
+        root.addView(label("自动扫描公开的应用内搜索协议；仅搜索声明，不读取目标 App 数据。",
             13f, Color.DKGRAY))
         query = EditText(this).apply {
             hint = "搜索名称、App、功能或关键词"
@@ -69,7 +71,14 @@ class SearchCatalogActivity : Activity() {
             adapter = ArrayAdapter(this@SearchCatalogActivity,
                 android.R.layout.simple_spinner_dropdown_item, categories)
         }
+        category.setSelection(intent.getIntExtra("catalog_category", 0)
+            .coerceIn(0, categories.lastIndex))
         root.addView(category, LinearLayout.LayoutParams(-1, dp(48)))
+        scanButton = Button(this).apply {
+            text = "重新扫描应用搜索协议"
+            setOnClickListener { if (!loading && !writing) fetch() }
+        }
+        root.addView(scanButton, LinearLayout.LayoutParams(-1, dp(46)))
         val scroll = ScrollView(this).apply { isFillViewport = true }
         itemsView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -123,6 +132,7 @@ class SearchCatalogActivity : Activity() {
 
     private fun fetch() {
         loading = true
+        if (::scanButton.isInitialized) scanButton.isEnabled = false
         render()
         val current = ++generation
         worker.execute {
@@ -133,9 +143,11 @@ class SearchCatalogActivity : Activity() {
             ui.post {
                 if (isFinishing || isDestroyed || current != generation) return@post
                 loading = false
+                scanButton.isEnabled = true
                 outcome.onSuccess { (rules, choices) ->
                     savedRules = rules
-                    catalog = choices
+                    catalog = choices.candidates
+                    protocolScan = choices.searchProtocols
                     render()
                     if (pendingTestId != null) showTestResult()
                 }.onFailure { error ->
@@ -152,8 +164,9 @@ class SearchCatalogActivity : Activity() {
         if (!SearchEntryCatalog.matches(entry, query.text.toString())) return false
         return when (category.selectedItemPosition) {
             1 -> entry.kind == SearchEntryCatalog.Kind.WEB
-            2 -> entry.kind == SearchEntryCatalog.Kind.APP_FUNCTION
-            3 -> entry.kind == SearchEntryCatalog.Kind.APP_LAUNCH
+            2 -> entry.kind == SearchEntryCatalog.Kind.APP_SEARCH
+            3 -> entry.kind == SearchEntryCatalog.Kind.APP_FUNCTION
+            4 -> entry.kind == SearchEntryCatalog.Kind.APP_LAUNCH
             else -> true
         }
     }
@@ -166,6 +179,15 @@ class SearchCatalogActivity : Activity() {
             itemsView.addView(label("正在读取入口目录和本机应用…", 14f, Color.DKGRAY))
             return
         }
+        val count = catalog.count { it.entry.kind == SearchEntryCatalog.Kind.APP_SEARCH }
+        val note = buildString {
+            append("系统发现 ")
+            append(count)
+            append(" 个公开应用搜索入口。只扫描当前可见应用；未出现不代表不支持。")
+            if (protocolScan.partial) append(" 部分系统查询失败，结果可能不完整。")
+            if (protocolScan.truncated) append(" 仅显示前 120 个已排序入口。")
+        }
+        itemsView.addView(label(note, 12f, Color.DKGRAY))
         val filtered = catalog.filter { visible(it.entry) }
         if (filtered.isEmpty()) {
             itemsView.addView(label("没有匹配的候选。部分 App 未公开创建或跳转接口；" +
@@ -236,6 +258,10 @@ class SearchCatalogActivity : Activity() {
             val outcome = runCatching {
                 when (entry.kind) {
                     SearchEntryCatalog.Kind.WEB -> Unit
+                    SearchEntryCatalog.Kind.APP_SEARCH -> require(
+                        NativeAppSearchDiscovery.isAvailable(applicationContext,
+                            entry.packageName.orEmpty(), entry.targetClass.orEmpty())
+                    ) { "目标应用已取消公开搜索协议，请重新扫描" }
                     SearchEntryCatalog.Kind.APP_FUNCTION -> require(
                         SearchEntryCatalog.appFunctionDetected(applicationContext, entry)
                     ) { "目标应用公开入口已消失，请重新检测" }
@@ -284,15 +310,21 @@ class SearchCatalogActivity : Activity() {
             showTestResult()
             return
         }
+        val explanation = if (entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
+            "将向公开的 Android ACTION_SEARCH Activity 发送测试关键词“测试”，" +
+                "不读取目标 App 数据，不会自动保存。返回后请确认是否进入搜索界面。"
+        else "此链接来自公开社区资料，可能因 App 版本或设备而失效。" +
+            " 仅尝试打开已安装的指定 App，返回后请确认功能是否正确。"
         AlertDialog.Builder(this).setTitle("试运行 " + entry.title)
-            .setMessage("此链接来自公开社区资料，可能因 App 版本或设备而失效。" +
-                " 将只尝试打开已安装的指定 App，不自动保存。" +
-                " 返回 Search 后请确认是否进入了正确的功能页面。")
+            .setMessage(explanation)
             .setPositiveButton("打开目标 App") { _, _ ->
-                val target = Intent(Intent.ACTION_VIEW, Uri.parse(entry.urlTemplate))
-                    .setPackage(entry.packageName)
                 pendingTestId = entry.key
                 try {
+                    val target = if (entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
+                        NativeAppSearchDiscovery.createIntent(
+                            entry.packageName.orEmpty(), entry.targetClass.orEmpty(), "测试")
+                    else Intent(Intent.ACTION_VIEW, Uri.parse(entry.urlTemplate))
+                        .setPackage(entry.packageName)
                     startActivity(target)
                 } catch (error: RuntimeException) {
                     pendingTestId = null
@@ -310,8 +342,11 @@ class SearchCatalogActivity : Activity() {
         val builder = AlertDialog.Builder(this)
             .setTitle(if (duplicate) "此入口已经存在" else "确认功能入口")
             .setMessage(if (duplicate) "当前规则列表已有“" + candidate.entry.title +
-                "”，不会重复添加。" else "刚才的“" + candidate.entry.title +
-                "”是否实际进入了正确的功能页面？\n只确认打开成功后才会加入 Search。")
+                "”，不会重复添加。" else if (candidate.entry.kind ==
+                SearchEntryCatalog.Kind.APP_SEARCH) "目标应用是否打开了搜索界面并接收“测试”关键词？\n" +
+                    "只有确认正常后才添加此搜索来源。"
+                else "刚才的“" + candidate.entry.title +
+                    "”是否实际进入了正确的功能页面？\n只确认打开成功后才会加入 Search。")
             .setPositiveButton(if (duplicate) "关闭" else "正常，添加") { _, _ ->
                 if (duplicate) pendingTestId = null else saveValidated(candidate.entry)
             }

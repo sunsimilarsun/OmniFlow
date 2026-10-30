@@ -49,6 +49,6 @@ Search 设置的**首选添加流程**现改为“从入口目录点击添加”
 - [Search S0—S6 执行计划](../../docs/SEARCH_S0_S6_EXECUTION_PLAN_V1_20261030.md)。
 - [P0 首批源码交接](../../docs/SEARCH_INDEPENDENT_APK_P0_HANDOFF_20261030.md)：保留首次源码交接时的证据等级，后续执行结果见本轮报告。
 
-Notes/Todo/RSS 跨应用搜索、AI 交接、应用内部搜索适配、二维码和 OCR 等按后续阶段实施。单元测试和 APK 检查不替代设备上独立安装/启动、权限撤销、Shortcut Host 资格、真实系统查询、输入法、大字体和系统窗口模糊验收。
+应用内部搜索已新增 Android 标准 ACTION_SEARCH / SearchableInfo 的公开入口发现与关键词交接，仍需真机验证；不保证扫描到所有第三方私有搜索页面。Notes/Todo/RSS 跨应用搜索、AI 交接、二维码和 OCR 等按后续阶段实施。单元测试和 APK 检查不替代设备上独立安装/启动、权限撤销、Shortcut Host 资格、真实系统查询、输入法、大字体和系统窗口模糊验收。
 
 旧 Core + ZIP 代码是历史及过渡工程；根目录 Flutter bootstrap 和 Core 构建脚本不是本 Search 工程的构建入口。本地脚本不调用 GitHub Actions，远端操作遵守 [仓库授权约束](../../AGENTS.md)。

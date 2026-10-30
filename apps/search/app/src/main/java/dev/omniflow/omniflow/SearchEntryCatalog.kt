@@ -14,7 +14,7 @@ import java.util.UUID
  * component names. Third-party deep links remain test-first and package scoped.
  */
 internal object SearchEntryCatalog {
-    enum class Kind { WEB, APP_FUNCTION, APP_LAUNCH }
+    enum class Kind { WEB, APP_SEARCH, APP_FUNCTION, APP_LAUNCH }
 
     data class Entry(
         val key: String,
@@ -24,12 +24,18 @@ internal object SearchEntryCatalog {
         val kind: Kind,
         val urlTemplate: String = "",
         val packageName: String? = null,
-        val targetClass: String? = null
+        val targetClass: String? = null,
+        val protocolEvidence: NativeAppSearchDiscovery.Evidence? = null
     ) {
-        val requiresTest: Boolean get() = kind == Kind.APP_FUNCTION
+        val requiresTest: Boolean get() = kind == Kind.APP_FUNCTION ||
+            (kind == Kind.APP_SEARCH &&
+                protocolEvidence != NativeAppSearchDiscovery.Evidence.SEARCHABLE_INFO)
     }
 
     data class Candidate(val entry: Entry, val detected: Boolean, val explanation: String)
+
+    data class Scan(val candidates: List<Candidate>,
+                    val searchProtocols: NativeAppSearchDiscovery.Scan)
 
     val web = listOf(
         Entry("google", "Google", "网页搜索", "谷歌 搜索 网络", Kind.WEB,
@@ -84,6 +90,10 @@ internal object SearchEntryCatalog {
             Kind.WEB -> NativeRouteStore.Rule(
                 UUID.randomUUID().toString(), entry.title, "", entry.urlTemplate,
                 "system", "url", iconKey = "globe")
+            Kind.APP_SEARCH -> NativeRouteStore.Rule(
+                UUID.randomUUID().toString(), entry.title, "", "", "specifiedApp",
+                "appSearch", packageName = entry.packageName,
+                targetClass = entry.targetClass, iconKey = "app")
             Kind.APP_FUNCTION -> NativeRouteStore.Rule(
                 UUID.randomUUID().toString(), entry.title, "", entry.urlTemplate,
                 "specifiedApp", "deepLink", packageName = entry.packageName, iconKey = "link")
@@ -100,6 +110,7 @@ internal object SearchEntryCatalog {
     fun alreadyAdded(entry: Entry, rules: List<NativeRouteStore.Rule>): Boolean {
         val kind = when (entry.kind) {
             Kind.WEB -> "url"
+            Kind.APP_SEARCH -> "appSearch"
             Kind.APP_FUNCTION -> "deepLink"
             Kind.APP_LAUNCH -> "activity"
         }
@@ -153,8 +164,25 @@ internal object SearchEntryCatalog {
             .take(120).toList()
     }
 
-    fun discover(context: Context): List<Candidate> {
+    fun discover(context: Context): Scan {
         val defaults = web.map { Candidate(it, true, "可直接添加") }
+        val protocolScan = NativeAppSearchDiscovery.discover(context)
+        val internalSearches = protocolScan.endpoints.map { endpoint ->
+            val entry = Entry(
+                key = "app-search:" + endpoint.packageName + ":" + endpoint.className,
+                title = endpoint.label.take(46) + " 搜索",
+                detail = "应用内部搜索 · Android ACTION_SEARCH",
+                keywords = endpoint.packageName + " 应用 搜索 关键词",
+                kind = Kind.APP_SEARCH,
+                packageName = endpoint.packageName,
+                targetClass = endpoint.className,
+                protocolEvidence = endpoint.evidence
+            )
+            Candidate(entry, true,
+                if (endpoint.evidence == NativeAppSearchDiscovery.Evidence.SEARCHABLE_INFO)
+                    "检测到标准 SearchableInfo；可添加（实际结果仍需真机验证）"
+                else "检测到公开 ACTION_SEARCH；需要先试运行确认")
+        }
         val functions = appFunctions.map {
             val available = appFunctionDetected(context, it)
             Candidate(it, available, if (available) "检测到公开处理入口；需试运行确认"
@@ -163,6 +191,6 @@ internal object SearchEntryCatalog {
         val installed = installedLaunchers(context).map {
             Candidate(it, true, "系统公开的应用启动 Activity")
         }
-        return defaults + functions + installed
+        return Scan(defaults + internalSearches + functions + installed, protocolScan)
     }
 }

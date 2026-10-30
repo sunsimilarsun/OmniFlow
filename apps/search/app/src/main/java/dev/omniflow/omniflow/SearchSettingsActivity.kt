@@ -200,10 +200,14 @@ class SearchSettingsActivity : Activity() {
         actionButton("从入口目录点击添加（推荐）", mutatesRules = true) {
             startActivity(Intent(this, SearchCatalogActivity::class.java))
         }
+        actionButton("自动发现应用内部搜索协议", mutatesRules = true) {
+            startActivity(Intent(this, SearchCatalogActivity::class.java)
+                .putExtra("catalog_category", 2))
+        }
         actionButton("由应用选择快捷功能（无需桌面权限）", mutatesRules = true) {
             chooseShortcutProvider()
         }
-        description("目录含搜索引擎、公开应用启动入口和待验证的 App 功能直达候选。" +
+        description("目录含搜索引擎、自动发现的 Android 搜索入口、公开启动入口和待验证的 App 功能直达候选。" +
             " 公开应用快捷方式由目标 App 自己提供；不要求更换默认桌面。")
         heading("从应用选择的快捷方式（" + pickedShortcuts.size + "）")
         pickedShortcuts.forEach(::showPickedShortcut)
@@ -429,6 +433,8 @@ class SearchSettingsActivity : Activity() {
             text = when (rule.actionType) {
                 "activity" -> "应用 Activity · " + rule.packageName.orEmpty() +
                     "/" + rule.targetClass.orEmpty()
+                "appSearch" -> "应用内部搜索（ACTION_SEARCH）· " +
+                    rule.packageName.orEmpty() + "/" + rule.targetClass.orEmpty()
                 "deepLink" -> "应用直达链接 · " + rule.packageName.orEmpty() +
                     " · " + rule.urlTemplate.take(100)
                 else -> "网页来源 · " + rule.urlTemplate.take(140)
@@ -442,7 +448,7 @@ class SearchSettingsActivity : Activity() {
         } }, LinearLayout.LayoutParams(0, dp(46), 1f))
         toolbar.addView(miniButton("编辑") {
             showEditor(rule, rule.actionType == "activity",
-                rule.actionType == "deepLink")
+                rule.actionType == "deepLink", rule.actionType == "appSearch")
         }, LinearLayout.LayoutParams(0, dp(46), 1f))
         toolbar.addView(miniButton("删除") { confirmDelete(rule) },
             LinearLayout.LayoutParams(0, dp(46), 1f))
@@ -460,8 +466,8 @@ class SearchSettingsActivity : Activity() {
     }
 
     private fun showEditor(existing: NativeRouteStore.Rule?, activityEntry: Boolean,
-                           deepLinkEntry: Boolean = false) {
-        require(!activityEntry || !deepLinkEntry)
+                           deepLinkEntry: Boolean = false, appSearchEntry: Boolean = false) {
+        require(listOf(activityEntry, deepLinkEntry, appSearchEntry).count { it } <= 1)
         val wrap = ScrollView(this)
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -479,7 +485,7 @@ class SearchSettingsActivity : Activity() {
             }
         val name = field("显示名称", existing?.name.orEmpty())
         val alias = field("快捷别名（可留空）", existing?.alias.orEmpty())
-        val template = if (!activityEntry)
+        val template = if (!activityEntry && !appSearchEntry)
             field(if (deepLinkEntry) "App 直达链接，例如 myapp://scan"
                 else "https://example.com/search?q={query}",
                 existing?.urlTemplate ?: if (deepLinkEntry) ""
@@ -487,7 +493,7 @@ class SearchSettingsActivity : Activity() {
             else null
         val targetPackage = field("目标包名（指定 App 时填写）",
             existing?.packageName.orEmpty())
-        val targetClass = if (activityEntry)
+        val targetClass = if (activityEntry || appSearchEntry)
             field("公开 Activity 全限定类名", existing?.targetClass.orEmpty())
             else null
         val modeOptions = listOf("system", "specifiedApp", "internalBrowser")
@@ -495,9 +501,9 @@ class SearchSettingsActivity : Activity() {
             adapter = ArrayAdapter(this@SearchSettingsActivity,
                 android.R.layout.simple_spinner_dropdown_item,
                 listOf("系统浏览器", "指定 App", "OmniFlow Browser（可选）"))
-            setSelection(if (activityEntry || deepLinkEntry) 1 else
+            setSelection(if (activityEntry || deepLinkEntry || appSearchEntry) 1 else
                 modeOptions.indexOf(existing?.mode ?: "system").coerceAtLeast(0))
-            isEnabled = !activityEntry && !deepLinkEntry
+            isEnabled = !activityEntry && !deepLinkEntry && !appSearchEntry
         }
         fields.addView(mode, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(55)))
@@ -514,10 +520,11 @@ class SearchSettingsActivity : Activity() {
                     name = name.text.toString().trim(),
                     alias = alias.text.toString().trim(),
                     urlTemplate = template?.text?.toString()?.trim().orEmpty(),
-                    mode = if (activityEntry || deepLinkEntry) "specifiedApp"
+                    mode = if (activityEntry || deepLinkEntry || appSearchEntry) "specifiedApp"
                         else modeOptions[mode.selectedItemPosition],
                     actionType = when {
                         activityEntry -> "activity"
+                        appSearchEntry -> "appSearch"
                         deepLinkEntry -> "deepLink"
                         else -> "url"
                     },
@@ -525,7 +532,7 @@ class SearchSettingsActivity : Activity() {
                     targetClass = targetClass?.text?.toString()?.trim()?.ifBlank { null },
                     enabled = existing?.enabled ?: true,
                     iconKey = existing?.iconKey ?: when {
-                        activityEntry -> "app"
+                        activityEntry || appSearchEntry -> "app"
                         deepLinkEntry -> "link"
                         else -> "globe"
                     }

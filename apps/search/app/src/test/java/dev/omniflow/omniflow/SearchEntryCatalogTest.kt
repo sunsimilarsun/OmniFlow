@@ -78,6 +78,26 @@ class SearchEntryCatalogTest {
         assertTrue(SearchEntryCatalog.matches(baidu, "中文"))
     }
 
+    @Test fun androidSearchEndpointCreatesDistinctQueryAwareRoute() {
+        val base = SearchEntryCatalog.Entry(
+            "app-search:org.example.search:org.example.search.Find",
+            "示例应用搜索", "应用内部搜索", "示例 搜索",
+            SearchEntryCatalog.Kind.APP_SEARCH,
+            packageName = "org.example.search",
+            targetClass = "org.example.search.Find",
+            protocolEvidence = NativeAppSearchDiscovery.Evidence.SEARCHABLE_INFO)
+        assertFalse(base.requiresTest)
+        val rule = SearchEntryCatalog.toRule(base)
+        assertEquals("appSearch", rule.actionType)
+        assertEquals("", rule.urlTemplate)
+        assertEquals("org.example.search.Find", rule.targetClass)
+        assertTrue(SearchEntryCatalog.alreadyAdded(base, listOf(rule)))
+        assertTrue(base.copy(protocolEvidence =
+            NativeAppSearchDiscovery.Evidence.ACTION_SEARCH).requiresTest)
+        assertFalse(SearchEntryCatalog.alreadyAdded(
+            base.copy(targetClass = "org.example.search.Other"), listOf(rule)))
+    }
+
     @Test fun unsafeCustomDataIsStillRejectedBySharedRuleValidator() {
         val invalid = SearchEntryCatalog.Entry(
             "bad", "危险入口", "bad", "bad", SearchEntryCatalog.Kind.APP_FUNCTION,
