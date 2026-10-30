@@ -47,7 +47,9 @@ class SearchAppSourceValidationTest {
         val bad = listOf(
             "javascript:alert({query})", "file:///secret/{query}",
             "intent://search?q={query}", "https://user:pass@example.com/?q={query}",
-            "https://example.com/?token={query}", "https://example.com/search"
+            "https://example.com/?token={query}", "https://example.com/search",
+            "tel://1555000/{query}", "smsto://123/{query}", "mailto://info@example.com/{query}",
+            "geo://0,0?q={query}"
         )
         for (url in bad) {
             assertThrows("Expected rejection for $url", IllegalArgumentException::class.java) {
