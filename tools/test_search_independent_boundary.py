@@ -42,7 +42,13 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
         names = {x.get(ns + "name") for x in activities}
         self.assertEqual(names, {
             "dev.omniflow.omniflow.SearchMainActivity",
-            "dev.omniflow.omniflow.SearchSettingsActivity"
+            "dev.omniflow.omniflow.SearchSettingsActivity",
+            "dev.omniflow.omniflow.SearchCatalogActivity"
+        })
+        self.assertEqual({x.get(ns + "name"): x.get(ns + "exported") for x in activities}, {
+            "dev.omniflow.omniflow.SearchMainActivity": "true",
+            "dev.omniflow.omniflow.SearchSettingsActivity": "false",
+            "dev.omniflow.omniflow.SearchCatalogActivity": "false",
         })
         self.assertFalse(application.findall("service"))
         self.assertFalse(application.findall("provider"))

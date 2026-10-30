@@ -40,6 +40,8 @@ class SearchCatalogActivity : Activity() {
     private var writing = false
     private var generation = 0L
     private var pendingTestId: String? = null
+    private var testResultDialog: AlertDialog? = null
+    private var resumed = false
 
     companion object {
         private const val PENDING_TEST = "catalog_pending_test"
@@ -98,12 +100,24 @@ class SearchCatalogActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         if (!loading && pendingTestId != null) ui.post { showTestResult() }
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
     }
 
     override fun onDestroy() {
         generation++
-        worker.shutdownNow()
+        // Confirmed writes continue across rotation; pending confirmation is
+        // restored separately and never triggers an automatic save.
+        worker.shutdown()
+        testResultDialog?.setOnDismissListener(null)
+        testResultDialog?.setOnCancelListener(null)
+        testResultDialog?.dismiss()
+        testResultDialog = null
         super.onDestroy()
     }
 
@@ -220,13 +234,6 @@ class SearchCatalogActivity : Activity() {
         render()
         worker.execute {
             val outcome = runCatching {
-                // Re-read the authoritative rules before appending; don't overwrite
-                // changes made by another Search screen while this Activity was away.
-                val latest = NativeRouteStore.loadAll(applicationContext)
-                require(!SearchEntryCatalog.alreadyAdded(entry, latest)) {
-                    "此入口已经添加"
-                }
-                require(latest.size < 200) { "搜索来源已达到 200 条上限" }
                 when (entry.kind) {
                     SearchEntryCatalog.Kind.WEB -> Unit
                     SearchEntryCatalog.Kind.APP_FUNCTION -> require(
@@ -239,20 +246,32 @@ class SearchCatalogActivity : Activity() {
                         }
                     ) { "目标应用启动入口已失效" }
                 }
-                val updated = latest + SearchEntryCatalog.toRule(entry)
-                NativeRouteStore.save(applicationContext, updated)
-                updated
+                // The append owns one store lock from re-read through commit.
+                // Existing settings screens retain their full-list save behavior.
+                NativeRouteStore.update(applicationContext) { latest ->
+                    require(!SearchEntryCatalog.alreadyAdded(entry, latest)) {
+                        "此入口已经添加"
+                    }
+                    require(latest.size < 200) { "搜索来源已达到 200 条上限" }
+                    latest + SearchEntryCatalog.toRule(entry)
+                }
             }
+            val refreshed = if (outcome.isFailure)
+                runCatching { NativeRouteStore.loadAll(applicationContext) }.getOrNull()
+                else null
             ui.post {
                 if (isFinishing || isDestroyed) return@post
                 writing = false
                 outcome.onSuccess { updated ->
                     savedRules = updated
+                    if (pendingTestId == entry.key) pendingTestId = null
                     toast("已添加：" + entry.title)
                     render()
                 }.onFailure { error ->
+                    if (refreshed != null) savedRules = refreshed
                     toast("添加失败：" + (error.message ?: "请稍后再试"))
                     render()
+                    if (pendingTestId != null) showTestResult()
                 }
             }
         }
@@ -261,6 +280,10 @@ class SearchCatalogActivity : Activity() {
     private fun explainTest(candidate: SearchEntryCatalog.Candidate) {
         val entry = candidate.entry
         if (loading || writing || !candidate.detected || !entry.requiresTest) return
+        if (pendingTestId != null) {
+            showTestResult()
+            return
+        }
         AlertDialog.Builder(this).setTitle("试运行 " + entry.title)
             .setMessage("此链接来自公开社区资料，可能因 App 版本或设备而失效。" +
                 " 将只尝试打开已安装的指定 App，不自动保存。" +
@@ -280,20 +303,28 @@ class SearchCatalogActivity : Activity() {
 
     private fun showTestResult() {
         val key = pendingTestId ?: return
-        pendingTestId = null
-        if (isFinishing || isDestroyed) return
+        if (!resumed || loading || writing || isFinishing || isDestroyed ||
+            testResultDialog?.isShowing == true) return
         val candidate = catalog.firstOrNull { it.entry.key == key } ?: return
-        if (SearchEntryCatalog.alreadyAdded(candidate.entry, savedRules)) {
-            toast("此入口已经添加")
-            return
+        val duplicate = SearchEntryCatalog.alreadyAdded(candidate.entry, savedRules)
+        val builder = AlertDialog.Builder(this)
+            .setTitle(if (duplicate) "此入口已经存在" else "确认功能入口")
+            .setMessage(if (duplicate) "当前规则列表已有“" + candidate.entry.title +
+                "”，不会重复添加。" else "刚才的“" + candidate.entry.title +
+                "”是否实际进入了正确的功能页面？\n只确认打开成功后才会加入 Search。")
+            .setPositiveButton(if (duplicate) "关闭" else "正常，添加") { _, _ ->
+                if (duplicate) pendingTestId = null else saveValidated(candidate.entry)
+            }
+        if (!duplicate) builder.setNegativeButton("未正常打开") { _, _ ->
+            pendingTestId = null
         }
-        AlertDialog.Builder(this).setTitle("确认功能入口")
-            .setMessage("刚才的“" + candidate.entry.title +
-                "”是否实际进入了正确的功能页面？\n" +
-                "只确认打开成功后才会加入 Search。")
-            .setPositiveButton("正常，添加") { _, _ ->
-                saveValidated(candidate.entry)
-            }.setNegativeButton("未正常打开", null).show()
+        val dialog = builder.create()
+        testResultDialog = dialog
+        dialog.setOnCancelListener { pendingTestId = null }
+        dialog.setOnDismissListener {
+            if (testResultDialog === dialog) testResultDialog = null
+        }
+        dialog.show()
     }
 
     private fun label(value: String, size: Float, color: Int): TextView =

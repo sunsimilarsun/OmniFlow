@@ -1,5 +1,7 @@
 # Search P0 · 一键添加搜索源与功能直达入口（2026-10-30）
 
+> 后续本地整合、修复与编译检查见 [本轮构建报告](SEARCH_CATALOG_LOCAL_BUILD_20261030.md)。本文 SOURCE_ONLY 说明保留首次源码交接时的状态；设备和第三方 App 功能仍需实际验收。
+
 ## 背景与基线
 
 用户反馈：SearchEVO 能在入口目录直接点击添加，而 OmniFlow Search 的直达链接要求填写包名、Activity、URI，操作成本太高。

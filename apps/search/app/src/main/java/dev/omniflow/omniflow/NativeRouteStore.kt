@@ -80,6 +80,13 @@ object NativeRouteStore {
 
     fun loadCached(context: Context): List<Rule> = loadAll(context).filter { it.enabled }
 
+    /** Atomic read/edit/write for callers appending to the current rules. */
+    @Synchronized fun update(context: Context, edit: (List<Rule>) -> List<Rule>): List<Rule> {
+        val updated = edit(loadAll(context)).toList()
+        save(context, updated)
+        return updated
+    }
+
     @Synchronized fun save(context: Context, rules: List<Rule>) {
         validateAll(rules)
         val array = JSONArray()

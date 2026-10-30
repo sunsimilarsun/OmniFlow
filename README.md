@@ -8,7 +8,8 @@ Android 本地优先的信息助手。当前架构采用**九个独立 APK**：S
 - [Search 产品规格](docs/SEARCH_PRODUCT_SPEC_V1_20261030.md)：功能范围与行为要求。
 - [统一功能台账](docs/FUNCTIONAL_BACKLOG_V1_20261030.md)：九个应用的功能归属、优先级与交付边界。
 - [Search S0—S6 执行计划](docs/SEARCH_S0_S6_EXECUTION_PLAN_V1_20261030.md)：当前 Search 优先实施路线及各阶段退出条件。
-- [Search 快捷方式选择器本地构建报告](docs/SEARCH_SHORTCUT_PICKER_LOCAL_BUILD_20261030.md)：新增应用快捷方式选择、确认状态恢复及本轮产物与验证。
+- [Search 一键目录本地构建报告](docs/SEARCH_CATALOG_LOCAL_BUILD_20261030.md)：一键添加目录、已有修复整合及本轮产物与检查结果。
+- [Search 快捷方式选择器构建报告](docs/SEARCH_SHORTCUT_PICKER_LOCAL_BUILD_20261030.md)：保留应用选择器和确认恢复的上一轮证据。
 - [Search 首版编译与修复报告](docs/SEARCH_LOCAL_BUILD_20261030.md)：保留首次独立 APK 构建证据。
 - [架构入口](docs/ARCHITECTURE.md)、[路线入口](docs/ROADMAP.md)、[Search 工程说明](apps/search/README.md)。
 
