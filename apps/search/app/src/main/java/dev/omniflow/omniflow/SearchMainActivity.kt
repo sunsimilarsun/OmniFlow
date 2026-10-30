@@ -47,7 +47,6 @@ class SearchMainActivity : Activity() {
     private lateinit var panel: FloatingSearchPanel
     private var sourceRules = emptyList<NativeRouteStore.Rule>()
     private var appearance = SearchUiPreferences()
-    private var selectedId: String? = null
     private var loading = true
     private var loadGeneration = 0L
     private var requestGeneration = 0L
@@ -63,7 +62,7 @@ class SearchMainActivity : Activity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         root = FrameLayout(this)
-        panel = FloatingSearchPanel(this, { finish() }, { chooseSource() },
+        panel = FloatingSearchPanel(this, { finish() }, { executeDefault() },
             { openSettings() }, { showMessage("AI 接口将在独立 AI APK 合同完成后开放") })
         panel.setAiVisible(false)
         panel.setMenuAction { showMenu() }
@@ -160,7 +159,7 @@ class SearchMainActivity : Activity() {
         Thread({
             val result = runCatching {
                 val prefs = OmniUiPreferences.read(applicationContext)
-                val rules = NativeRouteStore.loadCached(applicationContext)
+                val rules = NativeRouteStore.loadAll(applicationContext)
                 prefs to rules
             }
             ui.post {
@@ -169,8 +168,6 @@ class SearchMainActivity : Activity() {
                 result.onSuccess { (prefs, rules) ->
                     appearance = prefs
                     sourceRules = rules
-                    selectedId = SearchSelectionPolicy.initial(prefs.defaultRuleId, null,
-                        rules.map { it.id })
                     applyTheme()
                     paintSources()
                     scheduleSearch(panel.input.text.toString())
@@ -246,7 +243,7 @@ class SearchMainActivity : Activity() {
     }
 
     private fun sourceAliases(): Map<String, String> = sourceRules.asSequence()
-        .filter { it.alias.isNotBlank() }.associate { it.alias to it.id }
+        .filter { it.enabled && it.alias.isNotBlank() && it.acceptsQuery }.associate { it.alias to it.id }
 
     private fun resultKey(item: NativeLocalSearch.Item): String = when (item.kind) {
         "app" -> "app:" + item.packageName.orEmpty()
@@ -264,16 +261,13 @@ class SearchMainActivity : Activity() {
         panel.clearResults()
         if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
             val target = sourceRules.firstOrNull { it.id == parsed.sourceId }
-            if (target != null) {
-                selectedId = target.id
-                paintSources()
-                panel.message("已为本次查询选择 " + target.name + "。输入内容后再搜索。")
-                return
-            }
+            panel.message(if (target != null) "可输入别名后接关键词使用 " + target.name +
+                "；默认来源保持不变。" else "请在别名后输入搜索词")
+            return
         }
         if (parsed.kind == SearchQueryParser.Kind.URL) {
             panel.results.addView(panel.card("打开链接", raw, "globe") {
-                val chosen = selectedRule()
+                val chosen = defaultRule()
                 if (chosen == null) showMessage("请选择一个搜索来源")
                 else executeRule(chosen, raw)
             })
@@ -303,16 +297,20 @@ class SearchMainActivity : Activity() {
             panel.message("联系人或日程未授权；可在 Search 设置中按需开启")
         if (status?.appDiscoveryStatus == "query_failed")
             panel.message("系统没有成功返回应用列表，不能将失败当成无匹配")
-        val chosen = sourceRules.firstOrNull { it.id == parsed.sourceId } ?: selectedRule()
+        val chosen = sourceRules.firstOrNull { it.id == parsed.sourceId && it.enabled && it.acceptsQuery }
+            ?: defaultRule()
         if (chosen != null) panel.results.addView(panel.card(
-            "使用 " + chosen.name + " 搜索", raw, "search") { executeRule(chosen, raw) })
-        else panel.message("当前没有可用网页搜索来源，请到 Search 设置添加")
+            "使用默认方式搜索 · " + chosen.name, raw, "search") { executeRule(chosen, raw) })
+        else panel.message("默认搜索来源不可用，请在来源与快捷入口管理中设置")
     }
 
     private fun showLanding() {
         panel.clearResults()
         if (sourceRules.isEmpty()) panel.message("正在读取搜索来源，或尚未添加搜索来源")
-        sourceRules.filter { it.actionType == "activity" }.take(8).forEach { rule ->
+        sourceRules.filter { it.enabled &&
+            (it.actionType == "activity" ||
+                it.actionType == "app_search" && it.entryType == "open_only") }
+            .take(8).forEach { rule ->
             panel.results.addView(panel.card(rule.name, "快捷入口 · " +
                 rule.packageName.orEmpty(), "shortcut") { executeRule(rule, "") })
         }
@@ -327,27 +325,38 @@ class SearchMainActivity : Activity() {
         val parsed = SearchQueryParser.parse(input, sourceAliases(),
             NativeSearchUtilities::looksLikeCalculation)
         if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
-            cancelSearch()
             panel.clearResults()
-            sourceRules.firstOrNull { it.id == parsed.sourceId }?.let { target ->
-                selectedId = target.id
-                paintSources()
-                panel.message("已为本次查询选择 " + target.name + "。输入内容后再搜索。")
-            }
+            panel.message("请在来源别名后继续输入关键词；不会改变默认搜索方式。")
             return
         }
         if (parsed.kind == SearchQueryParser.Kind.FORMULA) {
             scheduleSearch(input); return
         }
-        val chosen = sourceRules.firstOrNull { it.id == parsed.sourceId } ?: selectedRule()
-        if (chosen == null) showMessage("没有可用搜索来源，请打开搜索设置")
+        val chosen = sourceRules.firstOrNull { it.id == parsed.sourceId && it.enabled && it.acceptsQuery }
+            ?: defaultRule()
+        if (chosen == null) showMessage("默认搜索来源不可用；请打开统一来源管理")
         else executeRule(chosen, input)
     }
 
-    private fun selectedRule(): NativeRouteStore.Rule? =
-        sourceRules.firstOrNull { it.id == selectedId }
+    private fun defaultRule(): NativeRouteStore.Rule? {
+        val id = SearchSourcePolicy.defaultId(appearance.defaultRuleId, sourceRules.map {
+            SearchSourcePolicy.Entry(it.id, it.actionType, it.entryType, it.enabled)
+        })
+        return sourceRules.firstOrNull { it.id == id }
+    }
+
+    private fun executeDefault() {
+        val rule = defaultRule()
+        if (rule == null) showMessage("默认搜索来源不可用，请在统一管理页面设置")
+        else executeRule(rule, panel.input.text.toString())
+    }
 
     private fun executeRule(rule: NativeRouteStore.Rule, input: String) {
+        if (rule.acceptsQuery && input.isBlank()) {
+            panel.input.requestFocus()
+            showMessage("请先输入要搜索的关键词")
+            return
+        }
         try {
             val route = NativeRouteStore.resolve(input, rule, sourceRules, honorAlias = true)
             NativeRouteDispatch.execute(this, route) { url ->
@@ -365,22 +374,23 @@ class SearchMainActivity : Activity() {
         }
     }
 
+    /** The upper-left glyph always represents the persisted default.
+     * Dock buttons dispatch directly and never mutate selection/preferences. */
     private fun paintSources() {
         panel.setSourceLabelVisibility(appearance.showSourceLabels)
         panel.sources.removeAllViews()
-        val chosen = selectedRule()
-        panel.selected(chosen?.name ?: "来源不可用", chosen?.iconKey ?: "globe")
+        val chosen = defaultRule()
+        panel.selected(chosen?.name ?: "默认来源不可用", chosen?.iconKey ?: "search")
         iconGeneration++
         val epoch = iconGeneration
-        for (rule in sourceRules) {
+        if (chosen != null) {
+            loadSourceIcon(chosen, panel.selectedIconView, epoch)
+        }
+        for (rule in sourceRules.filter { it.dockVisible }) {
             val tile = panel.sourceTileWithIcon(rule.name,
                 if (rule.packageName != null) "app" else rule.iconKey,
-                selected = rule.id == selectedId, showLabel = appearance.showSourceLabels,
-                onTap = {
-                    selectedId = rule.id
-                    paintSources()
-                    scheduleSearch(panel.input.text.toString())
-                },
+                selected = false, showLabel = appearance.showSourceLabels,
+                onTap = { executeRule(rule, panel.input.text.toString()) },
                 onLongPress = { openSettings() },
                 bindIcon = { image -> loadSourceIcon(rule, image, epoch) })
             panel.sources.addView(tile)
@@ -408,22 +418,8 @@ class SearchMainActivity : Activity() {
         }
     }
 
-    private fun chooseSource() {
-        if (loading) { showMessage("正在读取搜索来源"); return }
-        if (sourceRules.isEmpty()) { openSettings(); return }
-        AlertDialog.Builder(this).setTitle("选择本次搜索来源")
-            .setSingleChoiceItems(sourceRules.map { it.name }.toTypedArray(),
-                sourceRules.indexOfFirst { it.id == selectedId }) { dialog, index ->
-                selectedId = sourceRules[index].id
-                paintSources()
-                scheduleSearch(panel.input.text.toString())
-                dialog.dismiss()
-            }.setPositiveButton("管理来源") { _, _ -> openSettings() }
-            .setNegativeButton("取消", null).show()
-    }
-
     private fun showMenu() {
-        val items = arrayOf("搜索来源与权限", "刷新本机索引", "主题", "显示/隐藏来源名称", "启动诊断")
+        val items = arrayOf("搜索来源与快捷入口", "刷新本机索引", "主题", "显示/隐藏来源名称", "启动诊断")
         AlertDialog.Builder(this).setTitle("Search 菜单").setItems(items) { _, index ->
             when (index) {
                 0 -> openSettings()
