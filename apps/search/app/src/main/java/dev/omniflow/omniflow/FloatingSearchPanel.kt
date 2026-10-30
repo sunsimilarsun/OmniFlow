@@ -38,7 +38,8 @@ internal class FloatingSearchPanel(
     private val ai = TextView(context)
     private val dock = LinearLayout(context)
     private val sourceScroll = HorizontalScrollView(context)
-    private val menuSlot = FrameLayout(context)
+    private val menuButton = OmniNativeUi.iconButton(
+        context,"menu","搜索菜单",palette) { onMenu() }
     private val hints = mutableListOf<TextView>()
     private var showSourceLabels = true
     private var selectedIcon: Drawable? = null
@@ -83,6 +84,7 @@ internal class FloatingSearchPanel(
             contentDescription="AI 搜索与指令";setOnClickListener { onAi() }
         }
         surface.addView(ai,LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(48)))
+        surface.addView(menuButton,LinearLayout.LayoutParams(dp(43),dp(48)))
         addView(surface,LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT,Gravity.TOP).apply {
             setMargins(dp(12),dp(17),dp(12),0)
         })
@@ -99,10 +101,8 @@ internal class FloatingSearchPanel(
         sourceScroll.addView(sources,ViewGroup.LayoutParams(LayoutParams.WRAP_CONTENT,LayoutParams.MATCH_PARENT))
         dock.apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
             setPadding(dp(6),dp(7),dp(6),dp(7));clipToOutline=true;elevation=dp(6).toFloat()}
-        dock.addView(sourceScroll,LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,1f))
-        dock.addView(View(context).apply{setBackgroundColor(palette.strongLine)},
-            LinearLayout.LayoutParams(dp(1),dp(32)).apply{leftMargin=dp(5);rightMargin=dp(5)})
-        dock.addView(menuSlot,LinearLayout.LayoutParams(dp(58),LayoutParams.MATCH_PARENT))
+        dock.addView(sourceScroll,LinearLayout.LayoutParams(
+            LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))
         addView(dock,LayoutParams(LayoutParams.MATCH_PARENT,dp(79),Gravity.BOTTOM).apply{
             setMargins(dp(12),0,dp(12),dp(7))
         })
@@ -149,6 +149,7 @@ internal class FloatingSearchPanel(
         ai.setCompoundDrawables(aiGlyph,null,null,null);ai.compoundDrawablePadding=dp(5)
         current.setImageDrawable(selectedIcon ?: OmniGlyph("search",palette.accent))
         clear.setImageDrawable(OmniGlyph("close",palette.secondary))
+        menuButton.setImageDrawable(OmniGlyph("menu",palette.secondary))
         for(i in 0 until results.childCount) {
             val child=results.getChildAt(i)
             if(child.tag == "glass_result") child.background=OmniNativeUi.glassBackground(context,palette,18,backgroundBlur)
@@ -186,11 +187,9 @@ internal class FloatingSearchPanel(
         tile.layoutParams=LinearLayout.LayoutParams(dp(63),LayoutParams.MATCH_PARENT).apply{rightMargin=dp(6)}
         return tile
     }
+    /** Non-search controls stay beside the input, never in the search-action dock. */
     fun finishSources(diagnostics: () -> Unit) {
-        menuSlot.removeAllViews()
-        menuSlot.addView(sourceTile("菜单","menu",false,showLabel=showSourceLabels,
-            onTap=onMenu,onLongPress=diagnostics).apply{contentDescription="搜索菜单"},
-            FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))
+        menuButton.setOnLongClickListener { diagnostics(); true }
     }
     fun card(title: String,subtitle: String,kind: String,click: () -> Unit): View =
         cardWithIcon(title,subtitle,kind,null,click)
