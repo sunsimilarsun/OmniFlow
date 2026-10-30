@@ -311,7 +311,7 @@ class SearchSettingsActivity : Activity() {
                 else pm.queryIntentActivities(intent, 0)
                 found.asSequence().mapNotNull { entry ->
                     val pkg = entry.activityInfo?.packageName ?: return@mapNotNull null
-                    val label = entry.loadLabel(pm)?.toString()?.take(80) ?: pkg
+                    val label = runCatching { entry.loadLabel(pm)?.toString()?.take(80) }.getOrNull() ?: pkg
                     pkg to label
                 }.distinctBy { it.first }.take(512)
                     .sortedWith(compareBy({ it.second }, { it.first })).toList()
@@ -353,7 +353,7 @@ class SearchSettingsActivity : Activity() {
                     })
                     container.addView(search)
                     container.addView(list, LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, dp(380)))
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp((resources.configuration.screenHeightDp / 2).coerceIn(180, 380))))
                     val chooser = AlertDialog.Builder(this).setTitle("选择目标 App")
                         .setView(container).setNegativeButton("取消", null).create()
                     list.setOnItemClickListener { _, _, position, _ ->

@@ -105,7 +105,7 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
         self.assertIn("setPackage(rule.packageName)", dispatch)
         self.assertIn("require(live == rule)", activity)
         self.assertIn("private fun requestShortcutQuery(", activity)
-        self.assertIn("from已安装应用", settings.replace("从已安装应用", "from已安装应用"))
+        self.assertIn("从已安装应用选择目标包名", settings)
         self.assertIn("private fun chooseTargetPackage(", settings)
         self.assertIn("fun dangerousSchemesAndSensitiveParametersAreNotImportable()", tests)
         self.assertNotIn("QUERY_ALL_PACKAGES", dispatch)
