@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.text.TextUtils
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -27,8 +29,12 @@ internal class FloatingSearchPanel(
     val sources = LinearLayout(context)
     val results = LinearLayout(context)
     val resultScroll = FloatingResultScroll(context,onDismiss)
-    private val current: ImageButton = OmniNativeUi.iconButton(context,"globe","切换本次搜索来源",palette,onSourcePicker)
+    private val current: ImageButton = OmniNativeUi.iconButton(context,"search","使用默认搜索方式立即搜索",palette,onSourcePicker)
     private val sourceName = OmniNativeUi.label(context,"",12f,palette.secondary)
+    private val clear = OmniNativeUi.iconButton(context,"close","清空搜索词",palette) {
+        input.text.clear()
+        input.requestFocus()
+    }
     private val ai = TextView(context)
     private val dock = LinearLayout(context)
     private val sourceScroll = HorizontalScrollView(context)
@@ -53,7 +59,7 @@ internal class FloatingSearchPanel(
         current.layoutParams=LinearLayout.LayoutParams(dp(48),dp(48))
         surface.addView(current)
         input.apply {
-            hint="搜索应用、联系人或计算";contentDescription="本机搜索与搜索来源输入框"
+            hint="搜索应用、联系人、快捷入口…";contentDescription="搜索关键词输入框"
             setSingleLine(true);textSize=15f;background=null
             setPadding(dp(6),0,dp(3),0);imeOptions=EditorInfo.IME_ACTION_SEARCH
         }
@@ -61,6 +67,16 @@ internal class FloatingSearchPanel(
         sourceName.apply{maxLines=1;maxWidth=dp(58);ellipsize=TextUtils.TruncateAt.END
             setPadding(0,0,dp(6),0)}
         surface.addView(sourceName)
+        clear.visibility = View.GONE
+        clear.layoutParams = LinearLayout.LayoutParams(dp(40),dp(48))
+        surface.addView(clear)
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                clear.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
         ai.apply {
             text="AI 搜索";textSize=12f;gravity=Gravity.CENTER
             setPadding(dp(10),0,dp(10),0);minimumHeight=dp(48);minimumWidth=dp(48)
@@ -131,7 +147,8 @@ internal class FloatingSearchPanel(
         ai.setTextColor(palette.panel);ai.background=OmniNativeUi.background(context,palette.text,13)
         val aiGlyph = OmniGlyph("sparkle",palette.panel).apply { setBounds(0,0,dp(15),dp(15)) }
         ai.setCompoundDrawables(aiGlyph,null,null,null);ai.compoundDrawablePadding=dp(5)
-        current.setImageDrawable(selectedIcon ?: OmniGlyph("globe",palette.accent))
+        current.setImageDrawable(selectedIcon ?: OmniGlyph("search",palette.accent))
+        clear.setImageDrawable(OmniGlyph("close",palette.secondary))
         for(i in 0 until results.childCount) {
             val child=results.getChildAt(i)
             if(child.tag == "glass_result") child.background=OmniNativeUi.glassBackground(context,palette,18,backgroundBlur)
@@ -141,7 +158,7 @@ internal class FloatingSearchPanel(
     fun selected(name: String, glyph: String, appIcon: Drawable? = null) {
         sourceName.text=name;sourceName.visibility=if(SourceDockPresentation.showTopName(showSourceLabels,
             resources.configuration.screenWidthDp)) View.VISIBLE else View.GONE
-        current.contentDescription="当前来源 $name，点击切换"
+        current.contentDescription="默认搜索方式 $name，点击立即搜索"
         selectedIcon=appIcon ?: OmniGlyph(glyph,palette.accent);current.setImageDrawable(selectedIcon)
     }
     fun sourceTile(name: String,glyph: String,selected: Boolean,appIcon: Drawable? = null,
@@ -153,9 +170,9 @@ internal class FloatingSearchPanel(
                    bindIcon: ((ImageView) -> Unit)? = null): View {
         val tile=LinearLayout(context).apply{
             orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER
-            contentDescription="使用 $name 搜索";isSelected=selected
+            contentDescription="立即使用 $name 搜索";isSelected=false
             setPadding(dp(4),dp(5),dp(4),dp(3));minimumHeight=dp((if(showLabel)63 else 48)+labelExtraDp(showLabel))
-            background=OmniNativeUi.background(context,if(selected)palette.panel else Color.TRANSPARENT,13)
+            background=OmniNativeUi.background(context,Color.TRANSPARENT,13)
             setOnClickListener{onTap()};setOnLongClickListener{onLongPress();true}
         }
         val icon=ImageView(context).apply{scaleType=ImageView.ScaleType.FIT_CENTER
@@ -165,7 +182,6 @@ internal class FloatingSearchPanel(
         bindIcon?.invoke(icon)
         if(showLabel)tile.addView(OmniNativeUi.label(context,name,12f,if(selected)palette.text else palette.secondary).apply{
             gravity=Gravity.CENTER;maxLines=1;ellipsize=TextUtils.TruncateAt.END
-            if(selected)setTypeface(null,Typeface.BOLD)
         },LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT).apply{topMargin=dp(6)})
         tile.layoutParams=LinearLayout.LayoutParams(dp(63),LayoutParams.MATCH_PARENT).apply{rightMargin=dp(6)}
         return tile
