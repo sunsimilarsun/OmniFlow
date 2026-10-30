@@ -415,3 +415,204 @@
 | actions.draft.v1 | Actions | 显式 Intent/受保护 Provider | 创建待审阅草稿，不直接执行 |
 
 以上为规划合同名称，不代表当前 main 已实现这些 IPC。实际 authority、权限名、DTO 和错误码应在架构规范中冻结后再编码。
+
+
+---
+
+## 11. 全局工程与质量要求
+
+| ID | 约束 | 适用范围 | 优先级 | 验收要求 |
+|---|---|---|---:|---|
+| QL-001 | 独立安装身份 | 九 App | P0 | 每个 APK 唯一 applicationId、Manifest、启动入口、签名和版本 |
+| QL-002 | 独立生命周期 | 九 App | P0 | 任意 App 安装/卸载/崩溃不导致其他 App 无法启动 |
+| QL-003 | 依赖闭包 | 九 App | P0 | App 只能依赖自身业务和无状态 Shared；不得编译依赖其他 App 的业务实现 |
+| QL-004 | Shared 限定 | Shared libraries | P0 | 只包含 DTO、协议、无状态工具和设计 tokens；不包含数据库、账户、Service 或业务仓库 |
+| QL-005 | 独立数据所有权 | 九 App | P0 | 每类业务数据唯一写入者；跨 App 只读投影/显式命令 |
+| QL-006 | 新数据起点 | 九 App | P0 | 不迁移旧业务记录；不自动删除旧文件；新数据能正常创建和恢复 |
+| QL-007 | 存储与备份 | 各数据所有者 | P0 | 原子写入、读回校验、冲突保全、损坏恢复和用户可控备份 |
+| QL-008 | 权限最小化 | 九 App | P0 | 首次使用时按功能解释并申请；拒绝权限不影响无关功能 |
+| QL-009 | 签名与 IPC | 九 App | P0 | 官方 APK 使用受控一致签名身份；接收方校验调用者、权限、版本和参数 |
+| QL-010 | 主题/设计 tokens | 九 App | P1 | 可共享编译期颜色、尺寸、排版 tokens；各 App 自己保存偏好 |
+| QL-011 | 无障碍和可访问性 | 九 App | P1 | TalkBack、触控目标、大字体、对比度、键盘操作和焦点顺序可用 |
+| QL-012 | 诊断和日志 | 九 App | P0 | 日志去敏；不记录 API Key、Cookie、Authorization、完整签名 URL 和个人正文 |
+| QL-013 | 国际化/时间 | 九 App | P1 | 日期、时区、数字、语言和排序使用明确 Locale/ZoneId 策略 |
+| QL-014 | 性能预算 | 九 App | P0 | 冷启动、首帧、输入延迟、后台任务和内存有可测量指标；不初始化未使用模块 |
+| QL-015 | 设备兼容 | 九 App | P0 | API 24–36 分层测试；系统 API/厂商限制有真实降级 |
+| QL-016 | 更新与恢复 | 九 App | P0 | 覆盖升级、签名不匹配、降级、卸载和权限撤销有明确结果 |
+| QL-017 | 自动化/设备验收 | 九 App | P0 | 单测、集成测试、APK 身份/签名、真机测试分开记录 |
+| QL-018 | Actions 授权 | 仓库工程 | P0 | GitHub Actions 每次由用户对具体 workflow/commit 明确批准；不得由 push/PR 隐式触发 |
+| QL-019 | 无隐藏运行宿主 | 九 App | P0 | 不建立必装 Core、Search daemon、万能模块注册中心或共享后台服务 |
+| QL-020 | 系统安装卸载 | 九 App | P0 | APK 安装、升级、卸载由 Android PackageInstaller/系统设置处理；不做静默安装 |
+
+---
+
+## 12. 旧版 D12-001～D12-071 功能对照归口
+
+本表确保旧 v0.12 功能对照中的用户需求没有因架构改为九 APK 而被遗漏。旧表状态（候选已写/部分/待实现/外部前置/既有保留）只是当时的记录，不代表当前独立 APK 完成状态。
+
+| 旧 ID 范围 | 新归属 | 处理 |
+|---|---|---|
+| D12-001～012 | Search | 映射 SR-001～SR-035；AI 指令执行交给 AI/Actions，不留在 Search |
+| D12-013～022 | Browser | 映射 BR-001～BR-021；网页保存由 Notes 写入，媒体播放由 Media 执行 |
+| D12-023～029 | Media | 映射 MD-001～MD-021；播放器/下载状态统一归 Media |
+| D12-030～039 | RSS | 映射 RS-014～RS-020、RS-022；数据源、卡片、凭据和刷新由 RSS 管理 |
+| D12-040～042 | RSS | 映射 RS-001～RS-013；RSS 阅读与 OPML 由 RSS 所有 |
+| D12-043～046 | Notes | 映射 NT-001～NT-020；内容库/文章/摘录并入 Notes，不另设第十个 APK |
+| D12-047～052 | AI | 映射 AI-001～AI-015；系统动作交给 Actions，生成内容保存由 Notes 所有 |
+| D12-053～054 | 各任务所有者/后续只读聚合 | 下载状态归 Media、刷新归 RSS、AI 运行归 AI；不能再造中心任务数据库 |
+| D12-055～057 | 各 APK/系统能力 | 旧 Core 插件/模块中心取消；阅读翻译归 Browser/AI，OCR 归 Search，安装由 Android 系统负责 |
+| D12-058～064 | Home | 映射 HM-001～HM-013 |
+| D12-065～068 | 各 App 自己的设置 | 主题 tokens 可共享，运行时偏好不共享；权限设置由每个 App 自己管理 |
+| D12-069 | 已取消邮箱 | RETIRED；不纳入九 APK，不保留 OAuth/收件/发送入口 |
+| D12-070～071 | 全局质量 | 映射 QL-010/011/014/017 等；视觉/空态/加载态需九 App 分别验收 |
+
+### 12.1 v0.17.1 产品原型补充归口
+
+| 原型功能 | 唯一归属 | 说明 |
+|---|---|---|
+| 快速搜索 Router | Search | 搜索/路由，不是全局宿主 |
+| 内置浏览器、Reader、用户脚本 | Browser | 页面和站点状态由 Browser 持有 |
+| 媒体中心 | Media | 播放、下载、缓存和后台会话 |
+| 信息中心、RSS、数据卡片 | RSS | 信息源和卡片配置归 RSS |
+| 内容库、文章、摘录 | Notes | 不另设 Content Library APK |
+| Markdown 备忘录 | Notes | 新数据文件优先 |
+| 待办与提醒 | Todo | 提醒唯一调度者 |
+| AI 助手 | AI | 不直接执行系统动作 |
+| 动作中心 | Actions | 可不安装 AI 独立使用 |
+| 桌面和 Widgets | Home | 只读投影来自数据所有者 |
+| 用户文件/Storage Manager | 各数据所有者，Notes 优先承担通用工作区 UI | 不建立第十个 Storage APK；共享层只放无状态工具 |
+| 任务/模块管理 | 各 App 自己管理任务；Android 系统管理 APK 安装 | 旧 Core 模块中心/ZIP 插件管理取消 |
+
+---
+
+## 13. 取消项与明确不做的事项
+
+| 项目 | 决策 | 说明 |
+|---|---|---|
+| 必装 Core APK | RETIRED | 九个 APK 各自独立，不设全局运行宿主 |
+| Core + ZIP 业务模块 | RETIRED | 不再扩展 ZIP 宿主、模块 ABI 或 ZIP 安装器 |
+| Core + Dynamic Feature/Split APK | RETIRED | 不作为新架构交付方式；历史代码仅用于追溯 |
+| 邮箱 APK/邮箱客户端 | RETIRED | Gmail/Outlook OAuth、收件、发送和未读卡不纳入新产品 |
+| 旧 Room/SQLite 业务数据迁移 | RETIRED | 从新数据空间开始；旧数据不自动读取或清理 |
+| 第十个 Storage Manager APK | RETIRED | 存储 UI/文件能力由各业务所有者承担 |
+| Search 充当其他 App 后台服务 | RETIRED | Search 只做检索、展示和用户选择后的交接 |
+| Browser 作为 Media 后台代理 | RETIRED | Media 自己持有播放/下载服务；不依赖 Browser 常驻 |
+| 任意无障碍自动化/模拟点击 | RETIRED | 不用于绕过目标 App 的公开接口和系统权限 |
+| 非公开 Codex/ChatGPT 内部额度接口 | RETIRED/RESEARCH | 不抓 Cookie、不依赖非公开 backend API；只保留官方能力研究 |
+| 任意插件/脚本执行宿主 | OUT OF SCOPE | Browser 仅支持受限、用户管理的站点脚本；Actions 只执行白名单动作 |
+
+---
+
+## 14. 实施顺序建议
+
+| 阶段 | 目标 | 交付物 | 退出条件 |
+|---|---|---|---|
+| G0 | 冻结产品总纲和九 APK 功能台账 | 产品边界、功能 ID、归属、优先级、需求来源 | 用户确认本台账；争议项明确标记 REVIEW/RESEARCH |
+| G1 | 冻结独立 APK 架构和公共 IPC | 包名、Gradle 构建边界、签名、权限、首批 IPC | 九个空壳 APK 可独立构建/安装；不互相依赖 |
+| G2 | Search 独立 APK P0 | 搜索主页、应用/快捷入口、联系人日程、引擎、中文解析、结果排序 | 不安装其他 OmniFlow APK，Search P0 真机闭环通过 |
+| G3 | 其他原生 APK 独立化 | Browser、Media、Home | 独立构建、独立运行、无其他 App 业务依赖 |
+| G4 | Flutter APK 独立化 | Notes、Todo、RSS、AI、Actions | 各自 Flutter Host、数据和生命周期独立 |
+| G5 | 首批跨 App IPC | Search↔Browser/Notes/Todo/RSS；Browser↔Media/Notes | 目标缺失/权限拒绝/版本不兼容/超时均有正确降级 |
+| G6 | 高级功能 | OCR、扫码增强、AI 内容流程、Home 投影、Actions 扩展 | 权限、隐私、设备能力和可恢复性验收通过 |
+| G7 | 发布验收 | 九 APK Release、签名、安装/升级矩阵、文档 | 同一提交 SHA 的测试、APK、签名和设备证据完整 |
+
+**关键顺序约束：** 先证明九个独立 APK 的构建边界，再并行推进各 App 的业务功能。不要先把旧 Core 复制九份，也不要在独立骨架完成前批量搬动生产源码。
+
+---
+
+## 15. 需求来源索引
+
+本台账主要归并以下文档和原型。历史文档用于追溯功能来源，不自动成为当前实现规范：
+
+### 产品与 UI
+- docs/DEMO_V012_FEATURE_PARITY.md（D12-001～D12-071，71 项对照）
+- docs/product/OMNIFLOW_PRODUCT_AND_UI_DEMO_V0.17.1.md
+- docs/demos/OmniFlow_UI_Demo_v0.17.1_Compact_Search_AI_Fallback.html
+- docs/SEARCH_SURFACE_20261030.md
+- docs/SEARCH_PRODUCT_SPEC_V1_20261030.md（Search 独立规格，分支文档）
+
+### Browser
+- docs/NATIVE_BROWSER_B1.md
+- docs/NATIVE_BROWSER_B2.md
+- docs/NATIVE_BROWSER_B21.md
+- docs/B08_BROWSER_USERSCRIPTS_20261027.md
+
+### Media
+- docs/OMNIFLOW_MEDIA_DELIVERY_SPEC_20261022.md
+- docs/MEDIA_B3_MINIMAL.md
+- docs/MEDIA_B4_CACHE.md
+- docs/MEDIA_B41_DOWNLOAD_CONTROLS.md
+- docs/MEDIA_B42_STORAGE_HLS.md
+- docs/MEDIA_A2_BACKGROUND_SESSION_20261027.md
+- docs/MEDIA_REOPEN_SAVED_CACHE_FIX.md
+
+### Notes / Todo / RSS / AI / Home / Actions
+- docs/F0_F1_FRESH_PRIMARY_NOTES_20261028.md
+- docs/BATCH05_CONTENT_CONTRACT_20261026.md
+- docs/dev_handoffs/17_s01_markdown_catalog.md
+- docs/dev_handoffs/19_s02_articles_excerpts.md
+- docs/dev_handoffs/20_s04_todo_calendar.md
+- docs/INFO_CARDS_MVP_20261025.md
+- docs/INFO_SOURCES_CODEX_DESIGN_20261026.md
+- docs/B07_AI_CHAT_MVP_20261027.md
+- docs/B07_TRACEABLE_CONTENT_20261027.md
+- docs/HOME_H0_20261025.md
+- docs/BATCH04_HOME_20261026.md
+- docs/B09_CONTEXT_ACTIONS_R1_20261027.md
+
+### 架构/数据/治理
+- docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECTURE_V1.md（分支文档）
+- docs/batch_b/FRESH_DATA_DECISION_20261028.md
+- docs/batch_b/STORAGE_CONTRACT.md（只继承新数据安全约束，不恢复旧数据迁移）
+- AGENTS.md（GitHub Actions 逐次授权）
+
+---
+
+## 16. 当前完成度与后续维护规则
+
+### 16.1 本版完成情况
+
+- 九个 App 的功能归属已建立。
+- Search 38 项、Browser 21 项、Media 21 项、Notes 20 项、Todo 17 项、RSS 22 项、AI 15 项、Home 13 项、Actions 13 项已登记。
+- 跨 App 协作 20 项已登记。
+- 全局工程/质量约束 20 项已登记。
+- 旧 D12-001～071 已建立新归属映射。
+- v0.17.1 原型中的内容库、Storage、任务中心和模块管理等需求已重新归口。
+- 邮箱、必装 Core、ZIP 模块和旧数据迁移明确标记为取消。
+
+**上述数字是需求条目数量，不是已实现功能数量。** 所有功能的当前源码、测试、APK 和真机状态仍需按证据等级逐项审计。
+
+### 16.2 每条需求后续必须补充的字段
+
+| 字段 | 说明 |
+|---|---|
+| requirement_id | 本文稳定 ID；不得因重排而改变 |
+| owner_app | 唯一业务所有者 |
+| priority | P0/P1/P2/R |
+| requirement_state | IN_SCOPE/REVIEW/CONDITIONAL/RESEARCH/RETIRED |
+| source_documents | 原始需求来源 |
+| source_files | 当前实现源码路径 |
+| test_files | 自动化测试源码 |
+| implementation_sha | 功能实现所在提交 SHA |
+| apk_identity | applicationId/versionCode/build variant |
+| artifact_sha256 | 实际 APK SHA-256 |
+| device_evidence | 设备型号、Android API、操作步骤、结果 |
+| dependency_contracts | 所需跨 App IPC 合同 |
+| known_gaps | 未实现、未验证和系统限制 |
+
+### 16.3 更新规则
+
+1. 新需求先分配稳定 ID 和唯一 owner，再进入具体 App 规格。
+2. 变更归属必须记录原因，不能让两个 App 同时成为同一业务数据的 owner。
+3. 取消功能标记 RETIRED，不物理删除历史记录。
+4. 每次功能验收更新证据字段；不能仅修改“已完成”文字。
+5. 产品规格、工程实现、测试证据分开维护。
+6. 本台账 v1.0-rc1 经用户确认后才冻结为 v1.0；冻结后变更通过版本记录进行。
+
+---
+
+## 17. 变更记录
+
+| 版本 | 日期 | 内容 |
+|---|---|---|
+| v1.0-rc1 | 2026-10-30 | 首次统一九 APK 功能归属、跨 App 协作、工程质量要求、D12 旧需求映射和取消项；待用户评审 |
