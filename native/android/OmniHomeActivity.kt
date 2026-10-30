@@ -2,6 +2,7 @@ package dev.omniflow.omniflow
 
 import android.app.Activity
 import android.app.Dialog
+import android.app.AlertDialog
 import android.app.NotificationManager
 import android.app.role.RoleManager
 import android.appwidget.AppWidgetHost
@@ -11,6 +12,7 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -226,7 +228,8 @@ class OmniHomeActivity : Activity() {
         widgetCoordinator?.detach()
         if (widgetListening) runCatching { widgetHost.stopListening() }
         widgetListening = false
-        hosted.clear(); widgetSizeListeners.clear(); iconCache.evictAll(); loader.shutdownNow()
+        hosted.keys.toList().forEach(::detachHostedWidget)
+        widgetSizeListeners.clear(); iconCache.evictAll(); loader.shutdownNow()
         super.onDestroy()
     }
     override fun onSaveInstanceState(outState: Bundle) {
@@ -387,9 +390,35 @@ class OmniHomeActivity : Activity() {
         // Do not finish HOME; its page, scroll and existing hosted views remain owned here.
     }
     private fun openInfoHub() {
-        try { startActivity(Intent(this, MainActivity::class.java).apply {
-            putExtra(MainActivity.EXTRA_DESTINATION, "info_hub")
-        }) } catch (_: Exception) { toast("无法打开 RSS 信息面板") }
+        val found = ModulePreferences.resolveCapability(this, "feeds.read", ModuleCapabilityProtocolV1.VERSION)
+        if (!found.available || found.moduleId != "rss") {
+            toast("RSS 模块未安装、已停用或不兼容，请从模块中心检查")
+            return
+        }
+        try {
+            if (ModuleBuildProfile.isCoreOnlyHost(this))
+                startActivity(ModuleHostActivity.intentFor(this, "rss", "feeds"))
+            else startActivity(Intent(this, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_DESTINATION, "info_hub")
+            })
+        } catch (_: Exception) { toast("无法打开 RSS 信息面板") }
+    }
+    /** Core owns route allowlists and capability readiness. No optional code is imported here. */
+    private fun openOptionalWorkspace(moduleId: String, capability: String, route: String, destination: String?) {
+        val found = ModulePreferences.resolveCapability(this, capability, ModuleCapabilityProtocolV1.VERSION)
+        if (!found.available || found.moduleId != moduleId) {
+            toast("模块未安装、已停用或接口不兼容，请从模块中心检查")
+            return
+        }
+        try {
+            if (ModuleBuildProfile.isCoreOnlyHost(this))
+                startActivity(ModuleHostActivity.intentFor(this, moduleId, route))
+            else if (destination != null)
+                startActivity(Intent(this, MainActivity::class.java).apply {
+                    putExtra(MainActivity.EXTRA_DESTINATION, destination)
+                })
+            else toast("该模块当前没有独立页面入口")
+        } catch (_: Exception) { toast("模块页面暂时无法打开") }
     }
     private fun openSettings() {
         try { startActivity(Intent(this, MainActivity::class.java).apply { putExtra(MainActivity.EXTRA_DESTINATION, "settings") }) }
@@ -443,7 +472,7 @@ class OmniHomeActivity : Activity() {
         } else if (s == null) body.addView(u.text("正在读取本地桌面配置…", 13f, true))
         else {
             pendingBanner(body)
-            if (s.activePageId == s.pages.first().id) body.addView(u.row().apply {
+            if (s.activePageId == s.pages.first().id && ModulePreferences.isEnabled(this, "rss")) body.addView(u.row().apply {
                 gravity = Gravity.TOP
                 addView(u.card().apply {
                     minimumHeight = dp(132)
@@ -561,11 +590,24 @@ class OmniHomeActivity : Activity() {
     }
     private fun moduleTiles(): List<View> {
         val u = ui
-        return listOf(u.tile("浏览器", "globe", onClick = ::openBrowser), u.tile("信息中心", "rss", onClick = ::openInfoHub),
-            u.tile("内容库", "folder", false) {}, u.tile("AI 助手", "sparkle", false) {},
-            u.tile("任务中心", "list", false) {}, u.tile("插件", "puzzle", false) {},
+        return listOf(
+            u.tile("浏览器", "globe", onClick = ::openBrowser),
+            u.tile("信息中心", "rss", onClick = ::openInfoHub),
+            u.tile("文件笔记", "folder", onClick = {
+                openOptionalWorkspace("notes", "notes.edit", "library", null)
+            }),
+            u.tile("AI 助手", "sparkle", onClick = {
+                openOptionalWorkspace("ai", "ai.chat", "chat", "ai_handoff")
+            }),
+            u.tile("任务中心", "list", onClick = {
+                openOptionalWorkspace("todo", "tasks.manage", "list", "todos")
+            }),
+            u.tile("动作中心", "puzzle", onClick = {
+                openOptionalWorkspace("actions", "actions.review", "review", "action_hub")
+            }),
             u.tile("桌面定制", "sliders") { rememberScroll(); screen = Screen.CUSTOMIZE; render() },
-            u.tile("设置", "settings", onClick = ::openSettings))
+            u.tile("设置", "settings", onClick = ::openSettings)
+        )
     }
     /** Native Home only reads an already-written, bounded projection.
      * Card taps only manage placement until exact-item workspace routes exist.
@@ -821,9 +863,30 @@ class OmniHomeActivity : Activity() {
         rows += "向前移动" to { mutate({ HomeLayoutPolicy.movePin(it, pin.id, page.id, -1) }) }
         rows += "向后移动" to { mutate({ HomeLayoutPolicy.movePin(it, pin.id, page.id, 1) }) }
         rows += "移动到其他页面" to { choosePage { target -> mutate({ HomeLayoutPolicy.movePin(it, pin.id, target) }) } }
+        rows += "修改显示名称" to { renamePinnedApp(pin) }
         rows += "从桌面移除" to { confirm("移除此应用入口？", "只移除固定入口，不卸载应用。") { mutate({ HomeLayoutPolicy.unpin(it, pin.id) }) } }
         if (app != null) rows += "查看公开快捷方式" to { showShortcuts(app) }
         showSheet(pin.label.ifBlank { app?.label ?: "固定入口" }, rows)
+    }
+    private fun renamePinnedApp(pin: HomePin) {
+        val editor = EditText(this).apply {
+            setSingleLine(true)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(120))
+            setText(pin.label)
+            hint = "留空使用应用原名"
+            selectAll()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("应用图标名称")
+            .setView(editor)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存") { _, _ ->
+                val label = editor.text.toString().trim()
+                if (label.length > 120 || label.any(Char::isISOControl))
+                    toast("名称含有不支持的字符")
+                else mutate({ HomeLayoutPolicy.renamePin(it, pin.id, label) })
+            }
+            .show()
     }
     private fun choosePage(selected: (String) -> Unit) {
         val s = state ?: return
@@ -984,6 +1047,37 @@ class OmniHomeActivity : Activity() {
                     mutate({ HomeLayoutPolicy.appearance(it, showClock = !s.showClock) })
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
+            val pinned = s.page(s.activePageId)?.pins.orEmpty()
+            if (pinned.size > 1) {
+                body.addView(u.section("固定应用 · 长按拖动排序"))
+                body.addView(u.grid(pinned.map { pin ->
+                    u.tile(pin.label.ifBlank { pin.component.substringBefore('/') }, "app", onClick = {
+                        showPinMenu(pin, apps.firstOrNull { it.key == "${pin.userSerial}|${pin.component}" })
+                    }).apply {
+                        contentDescription = "${pin.label.ifBlank { pin.component.substringBefore('/') }}，长按拖动以排序"
+                        setOnLongClickListener {
+                            val drag = ClipData.newPlainText("omniflow.home.pin", pin.id)
+                            if (!startDragAndDrop(drag, View.DragShadowBuilder(this), pin.id, 0))
+                                toast("当前系统暂时无法开始拖动")
+                            true
+                        }
+                        setOnDragListener { _, event ->
+                            when (event.action) {
+                                android.view.DragEvent.ACTION_DRAG_STARTED ->
+                                    event.localState is String && pinned.any { it.id == event.localState }
+                                android.view.DragEvent.ACTION_DROP -> {
+                                    val from = event.localState as? String
+                                    if (from != null && from != pin.id)
+                                        mutate({ HomeLayoutPolicy.reorderPinBefore(it, from, pin.id) })
+                                    true
+                                }
+                                else -> true
+                            }
+                        }
+                    }
+                }, s.columns))
+                body.addView(u.text("将图标拖到目标图标前；跨页面移动请在项目管理中操作。", 12f, true))
+            }
             pendingBanner(body)
             body.addView(u.section("卡片与组件"))
             body.addView(u.listRow("添加今日待办卡", "本地只读摘要；不将下载任务算作待办", "list") {
