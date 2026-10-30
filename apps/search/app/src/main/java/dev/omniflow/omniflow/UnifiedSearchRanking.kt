@@ -17,7 +17,8 @@ internal object UnifiedSearchRanking {
     )
 
     private val kindOrder = mapOf(
-        "calculator" to 0, "shortcut" to 1, "configured_shortcut" to 2,
+        "calculator" to 0, "shortcut" to 1, "picked_shortcut" to 1,
+        "configured_shortcut" to 2,
         "app" to 3, "contact" to 4, "todo" to 5,
         "setting" to 6, "calendar" to 7, "web" to 8
     )
