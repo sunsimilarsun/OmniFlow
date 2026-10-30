@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-10-29",
+  "type": "source-only static audit",
+  "baseline": "8a1781ce74066f1f2d061462d41196d21b39eaa6",
+  "branch": "feature/todo-zip-v1-20261029",
+  "checksPassed": 19,
+  "checksFailed": 0,
+  "checks": [
+    "Core versionCode 13",
+    "Todo ZIP/Screen exclusive source ownership",
+    "AtomicFile source authority",
+    "SHA256 verified backup import",
+    "corrupt evidence recovery",
+    "no SQLite in authoritative store",
+    "three fixed ZIP routes",
+    "Core predeclared receiver identity",
+    "API 28+ special host gate",
+    "alarm generation replay fence",
+    "no direct full shell MainActivity class dependency",
+    "typed Core Todo ports",
+    "bounded 128-entry maintenance job",
+    "ZIP Core13 minimum",
+    "Flutter bridge and old capture excluded from ZIP DEX staging",
+    "release certificate matching gate",
+    "tombstone restore regression test included",
+    "local-only signing no GitHub workflow",
+    "M00 handoff written"
+  ],
+  "diff": {
+    "aheadBy": 39,
+    "modifiedFiles": 17,
+    "addedFiles": 8,
+    "coreAbiFilesChanged": 0,
+    "githubWorkflowsChanged": 0
+  },
+  "notExecuted": [
+    "Android/Gradle compile",
+    "Kotlin Robolectric tests",
+    "Dart analyzer/Flutter tests",
+    "D8 binary compilation",
+    "JAR/APK signature verification",
+    "physical device alarm/broadcast testing"
+  ],
+  "buildArtifactStatus": "NOT BUILT; ZIP and APK SHA256 unavailable",
+  "explanation": "These checks examined current branch source content via GitHub connector, not Android binary behavior."
+}

@@ -20,12 +20,14 @@ internal class NativeTodoSearchTest {
     @Before fun isolateStore() {
         context = ApplicationProvider.getApplicationContext()
         TodoStoreTestIsolation.reset()
-        context.deleteDatabase("omniflow_tasks.db")
+        java.io.File(context.filesDir, "Tasks").deleteRecursively()
+        context.getSharedPreferences("omniflow_todo_schedule_cache_v1", Context.MODE_PRIVATE)
+            .edit().clear().commit()
     }
 
     @After fun closeStore() {
         try { TodoStoreTestIsolation.reset() }
-        finally { if (::context.isInitialized) context.deleteDatabase("omniflow_tasks.db") }
+        finally { if (::context.isInitialized) java.io.File(context.filesDir, "Tasks").deleteRecursively() }
     }
 
     @Test fun titleProjectionQueriesRealStoreWithoutReadingDetailsOrFakeItems() {

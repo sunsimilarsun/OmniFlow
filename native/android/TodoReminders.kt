@@ -28,6 +28,7 @@ internal object TodoReminders {
     const val EXTRA_ITEM = WorkspaceIntentContracts.TODO_ITEM
     const val EXTRA_REVISION = "dev.omniflow.todos.REVISION"
     const val EXTRA_TRIGGER = "dev.omniflow.todos.TRIGGER"
+    const val EXTRA_GENERATION = "dev.omniflow.todos.GENERATION"
     const val NOTIFICATION_REQUEST = 3907
     private const val FLAG = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
@@ -89,7 +90,11 @@ internal object TodoReminders {
     private fun reconcileOne(context: Context, id: String) {
         val store = TodoStore.get(context)
         cancel(context, id)
-        val item = store.scheduleSnapshot(id) ?: return
+        val item = store.scheduleSnapshot(id) ?: run {
+            dismiss(context, id)
+            store.forgetSchedule(id)
+            return
+        }
         val revision = item["revision"] as Long
         fun mark(state: String, at: Long? = null, snooze: Long? = null) =
             store.scheduleMark(id, revision, at, state, snooze)
@@ -110,15 +115,18 @@ internal object TodoReminders {
         createChannel(context)
         val exact = exactAllowed(context)
         val desired = if (exact) "scheduled_exact" else "scheduled_inexact"
-        mark(desired, trigger, snooze)
-        val pi = PendingIntent.getBroadcast(context, 0,
+        val generation = mark(desired, trigger, snooze)
+        if (generation <= 0L) return
+        fun pendingFor(epoch: Long) = PendingIntent.getBroadcast(context, 0,
             Intent(context, TodoAlarmReceiver::class.java).apply {
                 action = ACTION_FIRE
                 data = Uri.parse("omniflow://todo/alarm/$id")
                 putExtra(EXTRA_ITEM, id)
                 putExtra(EXTRA_REVISION, revision)
                 putExtra(EXTRA_TRIGGER, trigger)
+                putExtra(EXTRA_GENERATION, epoch)
             }, FLAG)
+        val pi = pendingFor(generation)
         try {
             val alarms = alarmManager(context)
             if (exact) {
@@ -132,16 +140,39 @@ internal object TodoReminders {
             }
         } catch (_: SecurityException) {
             try {
+                val inexactGeneration = mark("scheduled_inexact", trigger, snooze)
+                if (inexactGeneration <= 0L) return
+                val inexactPi = pendingFor(inexactGeneration)
                 if (Build.VERSION.SDK_INT >= 23) alarmManager(context).setAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP, trigger, pi
-                ) else alarmManager(context).set(AlarmManager.RTC_WAKEUP, trigger, pi)
-                mark("scheduled_inexact", trigger, snooze)
+                    AlarmManager.RTC_WAKEUP, trigger, inexactPi
+                ) else alarmManager(context).set(AlarmManager.RTC_WAKEUP, trigger, inexactPi)
             } catch (_: Exception) { mark("error", null, snooze) }
         } catch (_: Exception) { mark("error", null, snooze) }
     }
 
+    /**
+     * Explicit short maintenance job for the generic ZIP host. An opaque
+     * offset is a cursor for that one pass, NOT a durable alarm trigger.
+     * System boot/time events retain the full Todo-owned reconciliation.
+     */
+    fun reconcileBounded(context: Context, offset: Int, limit: Int): Int {
+        require(offset in 0..50000 && limit in 1..128) { "INVALID_RECONCILE_WINDOW" }
+        val store = TodoStore.get(context)
+        val ids = (store.pendingIds() + store.knownScheduleIds()).distinct().sorted()
+        val page = ids.drop(offset).take(limit)
+        for (id in page) {
+            if (Thread.currentThread().isInterrupted) break
+            runCatching { reconcileOne(context, id) }
+        }
+        runCatching { TodoHomeProjectionPublisher.publishTodos(context) }
+        return page.size
+    }
+
     fun reconcileAll(context: Context) {
-        val ids = TodoStore.get(context).pendingIds()
+        val store = TodoStore.get(context)
+        // Include old derived alarm entries: a deleted/completed/disabled task
+        // must not retain an alarm across reboot, permission change or upgrade.
+        val ids = (store.pendingIds() + store.knownScheduleIds()).distinct()
         for (id in ids) runCatching { reconcileOne(context, id) }
         runCatching { TodoHomeProjectionPublisher.publishTodos(context) }
     }
@@ -154,27 +185,38 @@ internal object TodoReminders {
         }
     }
 
-    fun notifyIfCurrent(context: Context, id: String, revision: Long, trigger: Long) {
-        try { notifyCurrent(context, id, revision, trigger) }
+    fun notifyIfCurrent(context: Context, id: String, revision: Long, trigger: Long, generation: Long) {
+        try { notifyCurrent(context, id, revision, trigger, generation) }
         finally { runCatching { TodoHomeProjectionPublisher.publishTodos(context) } }
     }
 
-    private fun notifyCurrent(context: Context, id: String, revision: Long, trigger: Long) {
+    private fun notifyCurrent(context: Context, id: String, revision: Long, trigger: Long,
+        generation: Long) {
         val store = TodoStore.get(context)
         if (!optedIn(context) || !granted(context)) {
             reconcile(context, id)
             return
         }
-        val item = store.consumeAlarm(id, revision, trigger) ?: return
+        val item = store.consumeAlarm(id, revision, trigger, generation) ?: return
         createChannel(context)
-        val open = Intent(context, MainActivity::class.java).apply {
+        val open = if (ModuleBuildProfile.isCoreOnlyHost(context)) {
+            ModuleHostActivity.intentFor(context, "todo", "detail")
+                .putExtra(EXTRA_ITEM, id)
+        } else {
+            // Full shell MainActivity is NOT linked into the independent Core
+            // library. Use its frozen explicit component name without a
+            // Kotlin class dependency in Todo's separately compiled AAR.
+            Intent().setClassName(context.packageName,
+                "dev.omniflow.omniflow.MainActivity").apply {
+                putExtra("dev.omniflow.workspace.destination", "todos")
+                putExtra(EXTRA_ITEM, id)
+            }
+        }.apply {
             action = Intent.ACTION_VIEW
             data = Uri.parse("omniflow://todo/open/$id")
-            putExtra(MainActivity.EXTRA_DESTINATION, "todos")
-            putExtra(EXTRA_ITEM, id)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        val click = PendingIntent.getActivity(context, 0, open, FLAG)
+        val click = PendingIntent.getActivity(context, id.hashCode(), open, FLAG)
         val title = (item["title"] as? String).orEmpty().take(120)
         val note = Notification.Builder(context).apply {
             if (Build.VERSION.SDK_INT >= 26) setChannelId(CHANNEL)
@@ -214,8 +256,10 @@ class TodoAlarmReceiver : BroadcastReceiver() {
                     val id = intent.getStringExtra(TodoReminders.EXTRA_ITEM)
                     val revision = intent.getLongExtra(TodoReminders.EXTRA_REVISION, -1)
                     val trigger = intent.getLongExtra(TodoReminders.EXTRA_TRIGGER, -1)
-                    if (id != null && revision > 0 && trigger > 0) {
-                        runCatching { TodoReminders.notifyIfCurrent(app, TodoStore.validId(id), revision, trigger) }
+                    val generation = intent.getLongExtra(TodoReminders.EXTRA_GENERATION, -1)
+                    if (id != null && revision > 0 && trigger > 0 && generation > 0) {
+                        runCatching { TodoReminders.notifyIfCurrent(
+                            app, TodoStore.validId(id), revision, trigger, generation) }
                     }
                 } else {
                     runCatching { TodoReminders.reconcileAll(app) }
