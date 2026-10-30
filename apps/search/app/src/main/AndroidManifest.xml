@@ -5,6 +5,10 @@
 
     <!-- Bounded launcher visibility; no QUERY_ALL_PACKAGES permission. -->
     <queries>
+        <!-- App-owned shortcut creation activities; no HOME role required. -->
+        <intent>
+            <action android:name="android.intent.action.CREATE_SHORTCUT" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
