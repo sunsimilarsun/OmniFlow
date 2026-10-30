@@ -996,3 +996,180 @@ Search 可调用 Notes 提供的只读搜索能力：
 - 历史开关、删除单条、清空全部和敏感查询排除策略有效。
 - 权限状态与 Android 系统实际状态一致；从系统设置撤权后 Search 能检测并更新。
 - 诊断报告不包含联系人详情、完整应用列表、笔记正文、Cookie、Token 或屏幕截图。
+
+
+---
+
+## 20. Android 权限与系统能力矩阵
+
+| 能力 | Android 权限/资格 | 授权方式 | 拒绝后的降级 |
+|---|---|---|---|
+| 可启动应用枚举 | Package visibility 查询声明 | 安装时声明可见性范围 | 诊断可见性限制；不伪造结果 |
+| App Shortcuts | LauncherApps Shortcut Host 资格 | 系统角色/用户在系统设置授予 | 使用用户配置快捷入口 |
+| 联系人 | READ_CONTACTS | 运行时授权 | 联系人来源停用 |
+| 日程 | READ_CALENDAR | 运行时授权 | 日程来源停用 |
+| 相机扫码 | CAMERA | 运行时授权 | 可从图片选择入口（用户主动选择） |
+| 无障碍文字提取 | AccessibilityService 用户启用 | Android 辅助功能设置 | ACTION_PROCESS_TEXT 入口仍可用 |
+| 屏幕 OCR | MediaProjection | Android 系统逐次授权 | 不读取屏幕；允许手动粘贴/分享 |
+| 网页打开 | 无特殊权限 | Android Intent | 系统浏览器处理 |
+| Notes/Todo/RSS 查询 | 目标 App 声明的 signature 级读取权限及用户单独允许开关 | 目标 App 设置 + 包签名校验 | 其他来源继续工作 |
+
+### 20.1 权限实现规则
+
+- 权限按来源分开申请，不在首次启动时一次性请求全部权限。
+- 用户第一次启用某来源时，先解释用途，再触发 Android 权限请求。
+- 用户拒绝后仍可使用其他来源。
+- 用户在系统设置撤权后，Search 必须在恢复前台或下一次查询时重新检查。
+- 不使用 QUERY_ALL_PACKAGES 作为默认应用枚举方案。
+- 不使用 sharedUserId，不共享 UID，不读取其他 App 私有目录。
+- 九个官方 App 使用架构规范约定的同一生产签名身份，以便 signature 权限生效；调试签名和生产签名隔离。
+
+---
+
+## 21. 数据所有权与本地存储
+
+### 21.1 Search 自己拥有的数据
+
+- 搜索引擎配置。
+- 应用别名、置顶和隐藏偏好。
+- 快捷入口配置。
+- 搜索来源顺序和启停状态。
+- UI 主题、来源标签、键盘偏好。
+- 用户选择保留的搜索历史。
+- 本机应用图标缓存、快捷方式缓存和诊断摘要。
+
+### 21.2 不属于 Search 的数据
+
+- 联系人和日程原始记录：Android Provider。
+- 笔记正文和索引：Notes。
+- 任务、提醒和重复规则：Todo。
+- RSS 订阅、文章和阅读状态：RSS。
+- 网页历史、书签和 Cookie：Browser。
+- 媒体库、下载和播放状态：Media。
+- AI 对话、模型密钥和草稿：AI。
+- 桌面布局和 Widget 配置：Home。
+- 动作定义和执行记录：Actions。
+
+### 21.3 存储建议
+
+- 小型设置和来源配置使用 Search 自己的 DataStore 或等价原生持久化实现。
+- 搜索历史如果启用，可使用独立小型本地表；不与其他 App 共用数据库。
+- 图标、应用列表和 Shortcut 快照均为可重建缓存，不作为权威数据。
+- 配置采用带 schemaVersion 的 JSON/结构化数据；写入必须原子化并校验。
+- 不为跨 App 查询建立第二套业务全文索引。
+- 新 Search 安装后创建全新存储，不自动读取旧 Core 的 SharedPreferences、DataStore、Room 或私有文件。
+
+---
+
+## 22. 跨 App IPC 合同
+
+### 22.1 总体约束
+
+- 静态应用目录只描述已知包名、Provider authority 和协议版本，不是运行时服务注册中心。
+- Search 只连接明确列入白名单的 OmniFlow App。
+- 每个目标 App 自己声明 exported 组件、权限和数据范围。
+- 读取接口只返回必要字段；写入接口必须有幂等键和用户确认。
+- 不使用跨 App 私有文件绝对路径；大内容通过受限 Content URI 和临时 URI grant 传递。
+- 不传递 Cookie、Authorization、API Key、密码、Session ID 或任意网页 Header。
+
+### 22.2 建议的首批合同
+
+| 能力 ID | 提供方 | 方式 | 返回/行为 |
+|---|---|---|---|
+| notes.search.v1 | Notes | 受保护 ContentProvider query | noteId、title、snippet、updatedAt、type |
+| notes.open.v1 | Notes | 显式 Intent | 打开指定 noteId |
+| notes.create.v1 | Notes | 显式 Intent | 打开预填新建界面，用户确认保存 |
+| tasks.search.v1 | Todo | 受保护 ContentProvider query | taskId、title、snippet、updatedAt、status |
+| tasks.open.v1 | Todo | 显式 Intent | 打开指定 taskId |
+| feeds.search.v1 | RSS | 受保护 ContentProvider query | feedItemId、title、snippet、updatedAt |
+| feeds.open.v1 | RSS | 显式 Intent | 打开指定文章 |
+| web.open.v1 | Browser | ACTION_VIEW / 显式 Intent | 打开经过校验的 URL |
+| media.play.v1 | Media | 显式 Intent | 交接用户选中的媒体 URI 和受限元数据 |
+
+### 22.3 Notes 查询建议
+
+建议 authority：
+
+- 查询：content://dev.omniflow.notes.index/v1/search
+- 条目：content://dev.omniflow.notes.index/v1/items/{id}
+- 读取权限：dev.omniflow.notes.permission.READ_INDEX
+- 写入权限：dev.omniflow.notes.permission.WRITE_NOTES
+
+以上为新合同建议，不代表 Core 14 已经实现。Notes 是数据所有者，必须在自己的设置中允许 Search 检索标题和摘要。搜索 Provider 不得提供任意更新/删除能力。
+
+### 22.4 通用回执状态
+
+- OK
+- APP_NOT_INSTALLED
+- UNSUPPORTED_VERSION
+- PERMISSION_DENIED
+- INVALID_REQUEST
+- USER_CANCELLED
+- UNAVAILABLE
+- TIMEOUT
+- UNKNOWN_RESULT
+
+所有查询请求应携带 requestId、query、schemaVersion、limit 和允许的字段投影。修改请求额外携带 idempotencyKey。发生 UNKNOWN_RESULT 时，调用方必须先查询原请求结果，不得自动重复写入。
+
+---
+
+## 23. 安全与隐私要求
+
+1. Search 的默认搜索行为全部在本机完成；只有用户主动选择网页引擎或目标网络服务时才发起外部跳转。
+2. 联系人、日程、屏幕文字和二维码原文不上传 Search 服务端。
+3. 无障碍服务只在用户明确触发的会话中读取当前可访问节点，不持续记录屏幕。
+4. MediaProjection 只在系统授权后启动；不保存屏幕录像或截图。
+5. 所有外部 Intent、Deep Link、URI 和 Provider 返回值都必须进行字段长度、Scheme、包名、组件和 MIME 校验。
+6. 不允许任意脚本、Shell、JavaScript Scheme 或 Intent URI 直接执行。
+7. 结果卡片的点击动作必须由 Search 自己的白名单 Dispatcher 处理，不直接执行 Provider 返回的任意命令。
+8. 目标 App 的 packageName、componentName、Shortcut ID 和业务 ID 在执行前重新校验。
+9. 搜索历史默认只在本机；用户可以关闭或清除。诊断导出必须由用户主动触发。
+10. 不将 Search 作为无障碍自动化工具，不记录键盘输入，不读取密码字段。
+11. 不为应用搜索或快捷方式搜索申请不必要的系统权限。
+12. 所有写操作都应由目标 App 执行，并在目标 App 中保留自己的权限校验、幂等和用户确认。
+
+---
+
+## 24. Core 14 现有实现盘点
+
+本节以 main 的实际源码和文档为准，用于防止重复开发。现有代码即使功能可复用，也不代表它已经成为独立 Search APK。
+
+| 功能 | Core 14 当前证据 | 当前结论 |
+|---|---|---|
+| 原生搜索主页 | RouterEntryActivity、FloatingSearchPanel、SEARCH_SURFACE 文档 | 已有；仍属于旧 Core 工程 |
+| 玻璃 UI、主题、来源栏 | OmniPalette、FloatingSearchPanel、SearchUiPreferences | 已有；需迁移存储所有权 |
+| 应用名称/包名搜索 | NativeLocalSearch、NativeAppNameMatcher | 已有；需真机兼容验收 |
+| 中文拼音 | Android ICU Han-Latin，API 29+ 且 ROM 提供规则时启用 | 部分已有；旧版本需明确降级 |
+| 应用启动 | PackageManager/LauncherApps 启动路径 | 已有；需独立 APK 验收 |
+| 用户配置 Activity 快捷入口 | NativeRouteStore / configured shortcut | 已有基础；需独立配置仓库 |
+| Android App Shortcuts | NativeShortcutSearch | 部分已有；受 Shortcut Host 资格约束 |
+| 联系人 | NativeLocalSearch Contacts Provider 查询 | 已有；需权限和真机回归 |
+| 日程 | NativeLocalSearch Calendar Provider 查询 | 已有；目前以事件标题为主 |
+| 系统设置入口 | NativeSearchUtilities 固定 13 项 | 已有 |
+| 即时计算 | NativeSearchUtilities 受限 Parser | 已有 |
+| 搜索引擎 CRUD | RouteRepository、RuleManagerPage、RuleEditorPage | 已有基础；当前设置仍在旧 Flutter/Core |
+| URL 模板和别名 | NativeRouteStore / RouteEngine | 已有基础；需安全规则统一 |
+| 来源快速切换 | FloatingSearchPanel 来源 Dock | 已有 |
+| 图标和图标包 | NativeSearchIconResolver、SearchIconPicker | 已有；需保留缓存边界 |
+| Todo 搜索 | NativeTodoSearchPortAdapter / 旧模块端口 | 旧宿主接线；不等于独立 Todo IPC |
+| Notes 搜索 | NativeLocalSearch 当前 savedIndexStatus 为 disabled | 未接入独立 Notes Provider |
+| RSS 搜索 | 无 Search→RSS 独立 Provider 合同 | 未实现 |
+| 应用内部搜索 | 当前 URL 引擎和 Activity 入口不能等同于通用 App Search Adapter | 未实现 |
+| 多关键词统一解析 | main 当前没有独立 SearchQueryParser | 需要实现 |
+| 跨来源统一相关性排序 | main 当前没有独立 UnifiedSearchRanking | 需要实现 |
+| 屏幕文字提取 | OmniFlowAccessibilityService 目前是注册型空服务 | 未实现 |
+| 屏幕 OCR | 无 MediaProjection/OCR 流程 | 未实现 |
+| 二维码/条码扫描 | 未发现 Search 扫码闭环 | 未实现 |
+| 搜索历史 | 未发现完整历史功能 | 未实现 |
+| 独立 Search APK | main 当前仍是 Core 14 工程 | 未实现 |
+
+### 24.1 不应误判的事项
+
+- Android App Shortcuts 不等于所有 App 内部入口都可搜索；目标 App 必须公开 Shortcut 或用户配置可合法启动的入口。
+- ACTION_PROCESS_TEXT 只接收其他 App 主动交给 Search 的文本，不等于 Search 已能读取任意当前屏幕。
+- 无障碍服务当前只有注册实现，不具备屏幕读取能力。
+- Todo 旧模块端口不等于独立 Todo APK 的公开 IPC。
+- 搜索引擎 URL 模板不等于已经实现应用内部搜索。
+- Core 14 测试通过不等于独立 Search APK 已构建或真机验收。
+- feature/search-core14-p0 分支中的查询解析/统一排序候选代码不在本次 main 基线内；后续应先审查并决定是否复用，不得直接当作 main 已有功能。
+
