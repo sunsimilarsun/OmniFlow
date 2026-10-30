@@ -88,6 +88,28 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
         self.assertIn("requestPermissions(", settings)
         self.assertIn("fun showEditor(", settings)
 
+    def test_configured_deep_links_never_escape_selected_app(self):
+        rule = (SRC / "NativeRouteStore.kt").read_text(encoding="utf-8")
+        policy = (SRC / "RouterOpenConfig.kt").read_text(encoding="utf-8")
+        dispatch = (SRC / "NativeRouteDispatch.kt").read_text(encoding="utf-8")
+        native_search = (SRC / "NativeLocalSearch.kt").read_text(encoding="utf-8")
+        settings = (SRC / "SearchSettingsActivity.kt").read_text(encoding="utf-8")
+        activity = (SRC / "SearchMainActivity.kt").read_text(encoding="utf-8")
+        tests = (ROOT / "apps/search/app/src/test/java/dev/omniflow/omniflow"
+                 / "SearchDeepLinkShortcutTest.kt").read_text(encoding="utf-8")
+        self.assertIn('actionType in setOf("activity", "deepLink")', native_search)
+        self.assertIn('actionType !in setOf("url", "activity", "deepLink")', policy)
+        self.assertIn('r.actionType == "deepLink"', rule)
+        self.assertIn('rule.actionType=="deepLink"', dispatch)
+        self.assertIn('addCategory(Intent.CATEGORY_BROWSABLE)', dispatch)
+        self.assertIn("setPackage(rule.packageName)", dispatch)
+        self.assertIn("require(live == rule)", activity)
+        self.assertIn("private fun requestShortcutQuery(", activity)
+        self.assertIn("from已安装应用", settings.replace("从已安装应用", "from已安装应用"))
+        self.assertIn("private fun chooseTargetPackage(", settings)
+        self.assertIn("fun dangerousSchemesAndSensitiveParametersAreNotImportable()", tests)
+        self.assertNotIn("QUERY_ALL_PACKAGES", dispatch)
+
     def test_explicit_build_does_not_start_actions(self):
         for name in ("build_search.sh", "build_search.ps1"):
             script = (ROOT / "scripts" / name).read_text(encoding="utf-8").lower()
