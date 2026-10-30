@@ -248,7 +248,8 @@ object NativeRouteStore {
             if (match != null) {
                 val prefix = match.groupValues[1]
                 val found = rules.firstOrNull {
-                    it.enabled && it.alias.isNotBlank() && it.alias.equals(prefix, ignoreCase = true)
+                    it.enabled && it.acceptsQuery && it.alias.isNotBlank() &&
+                    it.alias.equals(prefix, ignoreCase = true)
                 }
                 if (found != null) {
                     rule = found
