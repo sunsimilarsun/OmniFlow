@@ -1173,3 +1173,205 @@ Search 可调用 Notes 提供的只读搜索能力：
 - Core 14 测试通过不等于独立 Search APK 已构建或真机验收。
 - feature/search-core14-p0 分支中的查询解析/统一排序候选代码不在本次 main 基线内；后续应先审查并决定是否复用，不得直接当作 main 已有功能。
 
+
+
+---
+
+## 25. 独立 APK 拆分要求
+
+### 25.1 应用身份
+
+- applicationId：dev.omniflow.search。
+- 独立 Android Application 模块和 Manifest。
+- Search 自己声明 Launcher Activity、权限、Provider 查询范围、图标、名称和版本。
+- Kotlin 源码 package 可以在迁移初期保留历史命名，但安装身份和 Provider authority 必须明确使用新应用身份。
+- Search 不依赖旧 Core APK 已安装，不要求用户设置为默认桌面。
+
+### 25.2 代码迁移范围
+
+优先复用以下已存在业务实现，并逐项清除 Core 依赖：
+
+- RouterEntryActivity 的首帧、输入、来源选择和搜索调度。
+- FloatingSearchPanel 和玻璃 UI。
+- NativeLocalSearch、NativeAppNameMatcher。
+- NativeShortcutSearch。
+- NativeSearchUtilities。
+- NativeSearchIconResolver。
+- 路由规则、搜索引擎和 Search UI 偏好模型。
+- 联系人、日历和应用启动的系统适配代码。
+
+迁移时需要重构的依赖：
+
+- NativeRouteStore 不再读取旧 Core 的 FlutterSharedPreferences 文件。
+- Search 配置必须有 Search 自己的唯一持久化仓库。
+- 不依赖 MainActivity、WorkspaceDestination、WorkspaceFeatureHost、OptionalFeaturePorts 或 ZipProbeRuntime。
+- 不依赖旧 Core 的 CoreTextPolicy；通用输入校验只有在确认无业务状态后才可进入 Shared。
+- 不依赖 Browser、Media、Notes、Todo 的业务类；只能使用公开 IPC。
+- 不把整个 Core 源码复制到 Search APK。
+
+### 25.3 目标工程边界
+
+建议目标目录：
+
+- apps/search：独立 Android Application。
+- domains/search：Search 自己的查询、排序、路由和配置业务。
+- shared/android-contracts：仅放跨 App 合同、DTO、错误码和能力 ID。
+- shared/android-common：仅放无状态通用工具。
+- interop：应用目录、IPC 示例和兼容测试。
+- tools：构建边界检查、APK 身份验证和 IPC 合同测试。
+
+允许 Search 编译依赖 shared 合同库；禁止 Search 编译依赖 Browser、Media、Notes、Todo、RSS、AI、Home 或 Actions 的业务实现。
+
+### 25.4 构建与安装
+
+- 单独构建 Search Debug 和 Release APK。
+- 首发 Release 以 ARM64 为目标，是否同时提供其他 ABI 由设备覆盖和包体积数据决定。
+- 九个官方 App 使用架构规范约定的同一生产签名身份；每个 APK 有独立 applicationId 和版本号。
+- Search 必须能够与旧 Core 14 同时安装，不覆盖旧 Core。
+- Search 必须在其他八个 OmniFlow App 全部未安装时独立运行。
+- 不通过 ZIP 插件、动态 DEX 或隐藏宿主加载业务模块。
+- 安装和更新由 Android 系统 PackageInstaller 完成，不静默安装。
+
+---
+
+## 26. Search 独立化实施阶段
+
+### S0：产品规格冻结
+
+交付：
+
+- 本产品规格说明书。
+- 搜索结果模型和查询语法。
+- 权限矩阵和 IPC 版本合同。
+- P0/P1/P2 优先级与验收用例。
+
+退出条件：产品边界、功能范围和首发优先级经用户确认。
+
+### S1：独立 APK 骨架
+
+- 新建 Search Application 模块和 Manifest。
+- 新包名 dev.omniflow.search。
+- 建立 Search 自己的启动入口、设置和本地存储。
+- Search-only 构建不得包含旧 Core 的 MainActivity、FlutterEngine、ZIP 宿主或其他业务 APK。
+- 验证可与旧 Core 同时安装、独立启动和卸载。
+
+退出条件：生成真正独立的 Search APK，而不是 Core + Search 的验证包。
+
+### S2：P0 搜索能力迁移
+
+- 迁移搜索 UI、应用搜索、应用启动、配置快捷入口。
+- 迁移联系人、日程、系统设置和即时计算。
+- 迁移搜索引擎 CRUD、URL 模板、别名、来源切换和图标。
+- 建立 Search 自己的偏好存储和历史管理。
+- 完成查询解析、统一排序、结果状态和取消机制。
+- 完成权限和包可见性回归。
+
+退出条件：不安装其他 OmniFlow App 时，P0 功能闭环可用。
+
+### S3：P1 跨 App 搜索和快捷能力
+
+- Android App Shortcuts 的真实设备资格验证。
+- 应用内部搜索 Adapter 和用户配置。
+- Notes/Todo/RSS 搜索 Provider 接线。
+- Browser 网页打开和 Media 显式交接。
+- QR/条码扫描及安全预览。
+
+退出条件：目标 App 安装、未安装、未授权、超时和版本不兼容均有正确行为。
+
+### S4：P2 上下文搜索
+
+- 无障碍节点文字提取。
+- MediaProjection + 本地 OCR。
+- 多级文字选择。
+- 隐私说明、系统授权、临时数据清理和设备兼容测试。
+
+退出条件：只有用户明确触发和授权时才访问屏幕内容；不具备权限时基础 Search 不受影响。
+
+### S5：发行验收
+
+- ARM64 Release 构建、签名和 SHA-256。
+- 设备安装、覆盖升级、卸载和并存测试。
+- Android API 24–36 兼容矩阵。
+- 真实联系人、日历、快捷方式、第三方 App 和 OmniFlow App 集成测试。
+- 性能、权限、隐私和异常测试。
+- 更新 README、应用目录、源码所有权表和独立构建说明。
+
+退出条件：独立安装、独立运行、跨 App 可选协作和所有 P0 验收项通过。
+
+---
+
+## 27. 验收测试矩阵
+
+| 类别 | 测试场景 | 预期结果 |
+|---|---|---|
+| 安装身份 | Search 与旧 Core 同时安装 | 包名不同，不覆盖旧应用 |
+| 独立性 | 只安装 Search | 可以启动和使用全部本机 P0 能力 |
+| 独立性 | 卸载 Browser/Media/Notes/Todo | Search 不崩溃，相关来源显示不可用 |
+| 应用搜索 | 中文、英文、拼音、包名、别名 | 正确匹配并打开准确包 |
+| 应用搜索 | 应用卸载、停用、工作资料隔离 | 状态准确，不启动错误目标 |
+| 快捷方式 | 有/无 Shortcut Host 资格 | 能力和降级状态准确 |
+| 联系人 | 授权、拒绝、撤权、空号码联系人 | 结果和权限状态准确 |
+| 日程 | 有事件、无事件、撤权、Provider 失败 | 不影响其他来源 |
+| 引擎 | 新增、编辑、删除、导入、导出 | 配置完整、版本校验正确 |
+| URL | 特殊字符、危险 Scheme、凭据参数 | 安全编码，危险目标拒绝 |
+| 查询解析 | 多关键词、中文标点、引号、别名 | 按规则分类，不误执行 |
+| 排序 | 多来源相同标题和重复对象 | 排序稳定，结果去重 |
+| 并发 | 连续快速输入、旧请求晚返回 | 旧结果不覆盖新结果 |
+| 跨 App | Notes/Todo/RSS 未安装或未授权 | 其他来源正常 |
+| 跨 App | Provider 超时、崩溃、版本不兼容 | 隔离失败，不崩 Search |
+| OCR | 无障碍关闭、MediaProjection 拒绝 | 不读取屏幕，基础搜索正常 |
+| OCR | 用户授权后选择文本 | 只在当前会话处理，用户确认后搜索 |
+| QR | URL、文本、Wi-Fi、vCard、支付码 | 分类预览，不自动执行敏感动作 |
+| 隐私 | 历史关闭、清除、敏感查询 | 不残留历史数据 |
+| 诊断 | 复制诊断报告 | 不包含联系人明细、笔记正文、密钥和屏幕截图 |
+| 性能 | 冷启动、输入延迟、缓存命中 | 首帧不等待重型服务；记录真实设备指标 |
+| 设备 | API 24、29、31、35/36 | 系统能力差异可解释，降级路径有效 |
+| 视觉 | 浅色、深色、模糊回退、大字体 | 不遮挡输入框和结果，不出现空白背景 |
+| 构建隔离 | APK DEX/Manifest/依赖检查 | 不包含其他 App 业务实现和旧 Core 宿主 |
+
+---
+
+## 28. 首发验收门槛
+
+Search 首个独立 APK 至少满足：
+
+1. 独立 applicationId、签名、Manifest、存储和 Launcher Activity。
+2. 不安装其他 OmniFlow App 仍可启动。
+3. 应用搜索、应用启动、搜索引擎管理、来源切换、URL 打开、基础中文查询可用。
+4. 联系人和日程权限按需申请，拒绝后不影响其他来源。
+5. 系统设置入口和受限计算可用。
+6. 查询取消、结果去重、排序和来源错误隔离有效。
+7. 不依赖旧 Core、FlutterEngine、ZIP Host 或其他业务 APK。
+8. P0 自动化测试、静态依赖守卫和实际 Android 安装验收通过。
+9. 没有执行过的测试不得写成通过；CI 未运行不得描述为 CI 通过。
+10. 未经用户本轮明确授权，不触发 GitHub Actions，不创建会触发自动工作流的 PR，不合并 main。
+
+---
+
+## 29. 待产品确认的默认决策
+
+以下是本规格提出的默认方案，用户确认后才视为冻结：
+
+| 决策项 | 建议默认值 | 原因 |
+|---|---|---|
+| Search UI | 保留 Core 14 玻璃风格，原生 Kotlin | 延续已验证 UI，避免 Flutter 运行时 |
+| 默认搜索 | 本机来源与当前网页来源并行/按范围设置 | 减少用户先选类别的成本 |
+| 应用搜索 | 默认开启 | 属于 Search 核心能力 |
+| 联系人/日程 | 默认关闭查询，用户首次启用后授权 | 个人数据最小权限 |
+| App Shortcuts | 不要求默认桌面；无资格时支持手动入口 | 避免强制系统角色 |
+| 多关键词 | 本地 AND；网页引擎传完整原文 | 语义明确且不破坏外部搜索 |
+| 历史 | 本机最多 100 条/30 天，可关闭；敏感查询排除 | 兼顾效率和隐私 |
+| QR 扫描 | P1，本地识别，识别后预览 | 不把扫码变成自动执行 |
+| 屏幕 OCR | P2，明确用户触发 + 系统授权 | 屏幕内容属于高敏感信息 |
+| 旧数据 | 不自动迁移 | 遵循独立 APK 新身份原则 |
+| 应用内搜索 | 仅公开 Intent/Deep Link/用户配置入口 | 不依赖模拟点击和私有 API |
+
+---
+
+## 30. 本文档变更记录
+
+| 版本 | 日期 | 说明 |
+|---|---|---|
+| v1.0-rc1 | 2026-10-30 | 建立产品边界、15 个功能域、权限/IPC、拆分要求和验收矩阵；待用户评审 |
+
+**冻结规则：** 用户确认本文档后，将状态改为 v1.0 Frozen。此后功能增删通过版本变更记录进行，不在拆分过程中随意扩大或缩减范围。
