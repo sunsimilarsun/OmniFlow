@@ -22,7 +22,8 @@ assert 'requestPermissions(arrayOf(permission), requestCode)' in content
 assert 'checkSelfPermission(permission)' in content
 assert 'searchLocalContent' in content
 assert 'openLocalResult' in content
-assert 'getLaunchIntentForPackage' in content
+assert 'NativeLocalSearch.openAsync' in content
+assert 'getLaunchIntentForPackage' in (native/'NativeLocalSearch.kt').read_text(encoding='utf-8')
 assert 'onPermissionsResult' in content
 assert 'SystemSearchBridge(this)' in (native/'MainActivity.kt').read_text(encoding="utf-8")
 print('On-device search, limited permissions and native bridge verified.')

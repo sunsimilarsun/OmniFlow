@@ -15,6 +15,7 @@ import org.robolectric.annotation.Config
 class OptionalFeaturePortsTest {
     @Test fun onlyTrustedFeatureAdaptersImplementExpectedContracts() {
         val cases: List<Pair<String, Class<*>>> = listOf(
+            "dev.omniflow.omniflow.MediaCapabilityPortAdapter" to MediaCapabilityPort::class.java,
             "dev.omniflow.omniflow.RouterAiDraftPortAdapter" to RouterAiDraftPort::class.java,
             "dev.omniflow.omniflow.content.RouterNoteCaptureAdapter" to RouterNoteCapturePort::class.java,
             "dev.omniflow.omniflow.HomeProjectionPortAdapter" to HomeProjectionPort::class.java,

@@ -34,6 +34,7 @@ object FeatureEntryPoints {
     )
 
     fun isAvailable(context: Context, moduleId: String): Boolean {
+        if (moduleId == BROWSER && ModuleBuildProfile.isCoreOnlyHost(context)) return ModulePreferences.isEnabled(context, BROWSER)
         val className = activityByModule[moduleId] ?: return false
         return try {
             @Suppress("DEPRECATION")
@@ -49,7 +50,8 @@ object FeatureEntryPoints {
 
     fun browser(context: Context, url: String? = null, reader: Boolean = false,
                 newDocument: Boolean = true): Intent =
-        Intent(Intent.ACTION_VIEW).setClassName(context.packageName, BROWSER_ACTIVITY).apply {
+        Intent(Intent.ACTION_VIEW).setClassName(context.packageName,
+            if (ModuleBuildProfile.isCoreOnlyHost(context)) "dev.omniflow.omniflow.BrowserHostActivity" else BROWSER_ACTIVITY).apply {
             url?.let {
                 data = android.net.Uri.parse(it)
                 putExtra(BROWSER_URL, it)

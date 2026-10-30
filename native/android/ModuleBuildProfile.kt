@@ -1,68 +1,94 @@
 package dev.omniflow.omniflow
 
 import android.content.Context
+import android.content.res.AssetManager
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
 
-/**
- * The signed APK owns this membership manifest, not SharedPreferences or
- * an untrusted downloaded module index. A Core-only APK declares no optional
- * feature implementations until verified Android split delivery is available.
- *
- * Legacy full APKs have no manifest and keep the previous built-in semantics.
- * A PRESENT but corrupt manifest fails closed (no optional modules installed).
- */
+/** Signed APK membership is immutable within a process; ZIP metadata is not. */
 object ModuleBuildProfile {
     const val ASSET_NAME = "omniflow/module_profile.json"
     private const val MAX_BYTES = 64 * 1024
+    internal data class Declaration(val coreOnly: Boolean, val builtIn: Set<String>)
+    private data class Cached(val assets: AssetManager, val source: String?, val value: Declaration)
+    @Volatile private var declaration: Cached? = null
 
-    @Volatile private var installedCache: Set<String>? = null
+    /** Explicit host refresh invalidates only the small signed-asset cache. */
+    fun invalidate() { synchronized(this) { declaration = null } }
 
-    fun installedIds(context: Context): Set<String> {
-        installedCache?.let { return it }
+    internal fun declaredIds(profile: String, declared: Set<String>): Set<String> =
+        if (profile == "core") emptySet() else declared
+
+    private fun profile(context: Context): Declaration {
+        val assets = context.assets
+        val source = context.applicationInfo.sourceDir
+        declaration?.takeIf { it.assets === assets && it.source == source }?.let { return it.value }
         return synchronized(this) {
-            installedCache ?: load(context.applicationContext).also { installedCache = it }
+            declaration?.takeIf { it.assets === assets && it.source == source }?.value
+                ?: load(assets).also { declaration = Cached(assets, source, it) }
         }
     }
 
-    private fun load(context: Context): Set<String> {
+    fun isCoreOnlyHost(context: Context): Boolean = profile(context).coreOnly
+    fun builtInIds(context: Context): Set<String> = profile(context).builtIn.toSet()
+    fun isInstalled(context: Context, moduleId: String): Boolean {
+        val value = profile(context)
+        return if (value.coreOnly) moduleId in ModuleHostContractV1.moduleIds &&
+            ZipProbeRuntime.registeredVersion(context, moduleId) != null
+        else moduleId in value.builtIn
+    }
+
+    fun installedIds(context: Context): Set<String> {
+        val value = profile(context)
+        if (!value.coreOnly) return value.builtIn.toSet()
+        // Registration is metadata, not trust or enablement. Disabled modules
+        // remain listed so the user can enable them. Every execution re-verifies.
+        return ModuleHostContractV1.moduleIds.filterTo(linkedSetOf()) {
+            ZipProbeRuntime.registeredVersion(context, it) != null
+        }
+    }
+
+    private fun load(assets: AssetManager): Declaration {
         val bytes = try {
-            context.assets.open(ASSET_NAME).use { stream ->
+            assets.open(ASSET_NAME).use { stream ->
                 val output = ByteArrayOutputStream()
                 val buffer = ByteArray(4096)
                 while (true) {
                     val length = stream.read(buffer)
                     if (length < 0) break
                     if (length == 0) continue
-                    if (output.size() + length > MAX_BYTES) return emptySet()
+                    if (output.size() + length > MAX_BYTES) return Declaration(false, emptySet())
                     output.write(buffer, 0, length)
                 }
                 output.toByteArray()
             }
         } catch (_: FileNotFoundException) {
-            // Existing B10/R4 APKs predate this asset; their optional features
-            // were genuinely compiled into the single base APK.
-            return ModuleCatalog.modules.mapTo(linkedSetOf()) { it.id }
-        } catch (_: Exception) {
-            return emptySet()
-        }
-
-        return try {
-            val value = JSONObject(bytes.toString(Charsets.UTF_8))
-            if (value.optInt("schemaVersion") != 1) return emptySet()
-            val profile = value.optString("profile")
-            if (profile.isEmpty() || profile.length > 64) return emptySet()
-            val raw = value.optJSONArray("installedModules") ?: return emptySet()
-            val available = ModuleCatalog.modules.mapTo(hashSetOf()) { it.id }
-            val ids = linkedSetOf<String>()
-            for (index in 0 until raw.length()) {
-                val id = raw.optString(index)
-                if (id !in available || !ids.add(id)) return emptySet()
-            }
-            ids
-        } catch (_: Exception) {
-            emptySet()
-        }
+            // Full development APKs that predate the asset keep built-in semantics.
+            return Declaration(false, ModuleCatalog.modules.mapTo(linkedSetOf()) { it.id })
+        } catch (_: Exception) { return Declaration(false, emptySet()) }
+        return parse(bytes.toString(Charsets.UTF_8))
     }
+
+    internal fun parse(raw: String): Declaration = try {
+        if (raw.toByteArray(Charsets.UTF_8).size > MAX_BYTES) Declaration(false, emptySet())
+        else {
+            val value = JSONObject(raw)
+            val profile = value.optString("profile")
+            val modules = value.optJSONArray("installedModules")
+            if (value.optInt("schemaVersion") != 1 || profile.isBlank() || profile.length > 64 || modules == null)
+                Declaration(false, emptySet())
+            else {
+                val known = ModuleCatalog.modules.mapTo(hashSetOf()) { it.id }
+                val ids = linkedSetOf<String>()
+                var valid = true
+                for (index in 0 until modules.length()) {
+                    val id = modules.opt(index)
+                    if (id !is String || id !in known || !ids.add(id)) valid = false
+                }
+                if (!valid || (profile == "core" && ids.isNotEmpty())) Declaration(false, emptySet())
+                else Declaration(profile == "core", declaredIds(profile, ids).toSet())
+            }
+        }
+    } catch (_: Exception) { Declaration(false, emptySet()) }
 }

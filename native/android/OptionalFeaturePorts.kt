@@ -2,6 +2,11 @@ package dev.omniflow.omniflow
 
 import android.content.Context
 import android.os.CancellationSignal
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Future
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * Stable Core-owned capabilities implemented only by trusted optional modules.
@@ -47,19 +52,45 @@ interface NativeTodoSearchPort {
 
 class ModulePortFailure(val code: String) : IllegalStateException(code)
 
+/** Created on first use; idle threads expire. ZIP verification never runs on the caller's UI thread. */
+internal object ModuleCapabilityWorker {
+    private val executor = ThreadPoolExecutor(2, 2, 30L, TimeUnit.SECONDS,
+        ArrayBlockingQueue<Runnable>(16), { work ->
+            Thread(work, "omniflow-module-capability").apply { isDaemon = true }
+        }).apply { allowCoreThreadTimeOut(true) }
+    fun submit(action: () -> Unit): Future<*>? = try { executor.submit(action) }
+        catch (_: RejectedExecutionException) { null }
+}
+
 /**
- * The class names below are hardcoded in signed Core code. No network/index,
- * user supplied class names, DexClassLoader, downloaded code or ServiceLoader.
- * This object does not resolve or initialize any module at Core startup.
+ * ZIP exports come only from Runtime's fully verified fixed entry. Full APKs
+ * retain their hardcoded built-in provider constructors. Never resolve at
+ * startup; ZIP verification is blocking and belongs on an action worker.
  */
 object OptionalFeaturePorts {
     private fun <T : Any> resolve(
-        context: Context, moduleId: String, providerName: String, contract: Class<T>
+        context: Context, moduleId: String, providerName: String, contract: Class<T>,
+        zipExport: (ZipModuleProviderEntrypointV1) -> T?
     ): T {
-        if (moduleId !in ModuleBuildProfile.installedIds(context))
+        if (!ModuleBuildProfile.isInstalled(context, moduleId))
             throw ModulePortFailure("MODULE_NOT_INSTALLED")
-        if (!ModulePreferences.isEnabled(context, moduleId))
+        if (!ModulePreferences.isRequestedEnabled(context, moduleId))
             throw ModulePortFailure("MODULE_DISABLED")
+        if (!ModulePreferences.isEnabled(context, moduleId))
+            throw ModulePortFailure("MODULE_INCOMPATIBLE")
+        if (ModuleBuildProfile.isCoreOnlyHost(context)) {
+            val verified = ZipProbeRuntime.loadProvider(context, moduleId)
+            val exported = try { exportFromVerified(moduleId, verified.entry, zipExport) }
+                catch (failure: ModulePortFailure) { throw failure }
+                catch (_: Exception) { throw ModulePortFailure("MODULE_INIT_FAILED") }
+                catch (_: LinkageError) { throw ModulePortFailure("MODULE_INCOMPATIBLE") }
+                catch (_: AssertionError) { throw ModulePortFailure("MODULE_INIT_FAILED") }
+            if (ZipProbeRuntime.registrationIdentity(context, moduleId) != verified.registration)
+                throw ModulePortFailure("MODULE_CHANGED")
+            if (!ModulePreferences.isEnabled(context, moduleId))
+                throw ModulePortFailure("MODULE_DISABLED")
+            return exported
+        }
         val instance = try {
             Class.forName(providerName, true, context.classLoader)
                 .getDeclaredConstructor().newInstance()
@@ -77,6 +108,12 @@ object OptionalFeaturePorts {
         return contract.cast(instance)
     }
 
+    internal fun <T : Any> exportFromVerified(
+        moduleId: String, entry: ZipProbeEntrypoint,
+        select: (ZipModuleProviderEntrypointV1) -> T?
+    ): T = select(ZipProbeRuntime.providerFromVerifiedEntry(moduleId, entry))
+        ?: throw ModulePortFailure("MODULE_CAPABILITY_UNAVAILABLE")
+
     /**
      * A compiled-but-obsolete Media provider has no MediaCapabilityPortAdapter;
      * report an ABI mismatch, never pretend Media is uninstalled or dispatch to
@@ -85,11 +122,11 @@ object OptionalFeaturePorts {
     fun media(context: Context): MediaCapabilityPort = try {
         resolve(
             context, "media", "dev.omniflow.omniflow.MediaCapabilityPortAdapter",
-            MediaCapabilityPort::class.java
+            MediaCapabilityPort::class.java, { it.createMediaCapabilityPort() }
         )
     } catch (failure: ModulePortFailure) {
         if (failure.code == "MODULE_NOT_INSTALLED" &&
-            "media" in ModuleBuildProfile.installedIds(context)) {
+            ModuleBuildProfile.isInstalled(context, "media")) {
             throw ModulePortFailure("MODULE_INCOMPATIBLE")
         }
         throw failure
@@ -97,12 +134,12 @@ object OptionalFeaturePorts {
 
     fun ai(context: Context): RouterAiDraftPort = resolve(
         context, "ai", "dev.omniflow.omniflow.RouterAiDraftPortAdapter",
-        RouterAiDraftPort::class.java
+        RouterAiDraftPort::class.java, { it.createAiDraftPort() }
     )
 
     fun notes(context: Context): RouterNoteCapturePort = resolve(
         context, "notes", "dev.omniflow.omniflow.content.RouterNoteCaptureAdapter",
-        RouterNoteCapturePort::class.java
+        RouterNoteCapturePort::class.java, { it.createNoteCapturePort() }
     )
 
     fun homeOrNull(context: Context): HomeProjectionPort? {
@@ -111,7 +148,7 @@ object OptionalFeaturePorts {
         if (!ModulePreferences.isEnabled(context, "home")) return null
         return resolve(
             context, "home", "dev.omniflow.omniflow.HomeProjectionPortAdapter",
-            HomeProjectionPort::class.java
+            HomeProjectionPort::class.java, { it.createHomeProjectionPort() }
         )
     }
 
@@ -119,16 +156,16 @@ object OptionalFeaturePorts {
         if (!ModulePreferences.isEnabled(context, "todo")) return null
         return resolve(
             context, "todo", "dev.omniflow.omniflow.NativeTodoSearchPortAdapter",
-            NativeTodoSearchPort::class.java
+            NativeTodoSearchPort::class.java, { it.createTodoSearchPort() }
         )
     }
 
     fun todoHomeOrNull(context: Context): TodoHomeSourcePort? {
-        if ("todo" !in ModuleBuildProfile.installedIds(context) ||
+        if (!ModuleBuildProfile.isInstalled(context, "todo") ||
             !ModulePreferences.isEnabled(context, "todo")) return null
         return resolve(
             context, "todo", "dev.omniflow.omniflow.TodoHomeSourcePortAdapter",
-            TodoHomeSourcePort::class.java
+            TodoHomeSourcePort::class.java, { it.createTodoHomePort() }
         )
     }
 }

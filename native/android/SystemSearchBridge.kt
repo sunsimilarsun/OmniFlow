@@ -2,196 +2,171 @@ package dev.omniflow.omniflow
 
 import android.Manifest
 import android.app.Activity
-import android.content.ContentUris
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
-import android.provider.CalendarContract
-import android.provider.ContactsContract
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
-/**
- * User-initiated local search only. No persistent index, no telemetry, no
- * background scan, no READ_* permission requests until the user taps Enable.
- */
+/** One native search implementation; this compatibility channel only transports its results. */
 class SystemSearchBridge(private val activity: Activity) {
-    private val requestCode = 3047
-    private var pending: MethodChannel.Result? = null
-    private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor { command ->
-        Thread(command, "omniflow-legacy-local-search").apply { isDaemon = true }
+    companion object {
+        fun supports(method: String): Boolean = method == "searchLocalContent" ||
+            method == "requestLocalPermission" || method == "openLocalResult"
     }
+    private val requestCode = 3047
+    private var pendingPermission: MethodChannel.Result? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = ThreadPoolExecutor(1, 1, 30L, TimeUnit.SECONDS,
+        ArrayBlockingQueue<Runnable>(1), { command ->
+            Thread(command, "omniflow-local-search").apply { isDaemon = true }
+        }).apply { allowCoreThreadTimeOut(true) }
+    private data class Request(val id: Long, val reply: MethodChannel.Result,
+                               val cancellation: CancellationSignal = CancellationSignal(),
+                               var delayed: Runnable? = null, var task: Future<*>? = null)
+    private var sequence = 0L
+    private var pendingSearch: Request? = null
+    private var delivered = emptyMap<String, NativeLocalSearch.Item>()
     @Volatile private var closed = false
+
+    private fun cancelSearch(code: String, message: String) {
+        val request = pendingSearch ?: return
+        pendingSearch = null
+        request.delayed?.let(main::removeCallbacks)
+        request.cancellation.cancel()
+        request.task?.cancel(true)
+        worker.purge()
+        request.reply.error(code, message, null)
+    }
 
     fun close() {
         closed = true
+        cancelSearch("HOST_CLOSED", "本机搜索工作区已关闭")
         worker.shutdownNow()
-        pending?.error("HOST_CLOSED", "本机搜索工作区已关闭", null)
-        pending = null
+        delivered = emptyMap()
+        pendingPermission?.error("HOST_CLOSED", "本机搜索工作区已关闭", null)
+        pendingPermission = null
     }
 
     fun handle(call: MethodCall, result: MethodChannel.Result): Boolean {
+        if (!supports(call.method)) return false
+        if (closed) { result.error("HOST_CLOSED", "工作区已关闭", null); return true }
         when (call.method) {
             "searchLocalContent" -> {
-                val query = (call.argument<String>("query") ?: "").trim().take(120)
-                if (closed) {
-                    result.error("HOST_CLOSED", "工作区已关闭", null)
-                    return true
-                }
-                if (query.isEmpty()) {
-                    result.success(mapOf("items" to emptyList<Any>(),
-                        "contactsGranted" to granted(Manifest.permission.READ_CONTACTS),
-                        "calendarGranted" to granted(Manifest.permission.READ_CALENDAR)))
-                    return true
-                }
-                // Compatibility MethodChannel is NOT a second search engine. Use
-                // the same native app matcher and user-enabled scopes as Router,
-                // keeping B05 content/detail routes owned by the Router surface.
-                try {
-                    worker.execute {
-                        val outcome = runCatching {
-                            val scopes = OmniUiPreferences.read(activity.applicationContext)
-                                .scopes.copy(content = false, memos = false, todos = false)
-                            val native = NativeLocalSearch.search(
-                                activity.applicationContext, query, scopes = scopes)
-                            mapOf("items" to native.items.mapNotNull { item ->
-                                if (item.kind !in setOf("app", "contact", "calendar"))
-                                    return@mapNotNull null
-                                buildMap<String, Any> {
-                                    put("kind", item.kind)
-                                    put("title", item.title)
-                                    put("subtitle", item.subtitle)
-                                    item.packageName?.let { put("packageName", it) }
-                                    item.id?.let { put("id", it) }
+                val query = (call.argument<String>("query") ?: "").trim()
+                cancelSearch("SEARCH_CANCELLED", "已被新的搜索替代")
+                delivered = emptyMap()
+                val request = Request(++sequence, result)
+                pendingSearch = request
+                val dispatch = Runnable {
+                    if (pendingSearch !== request || closed) return@Runnable
+                    try {
+                        request.task = worker.submit {
+                            val outcome = runCatching {
+                                request.cancellation.throwIfCanceled()
+                                val scopes = OmniUiPreferences.read(activity.applicationContext).scopes
+                                NativeLocalSearch.search(activity.applicationContext, query,
+                                    request.cancellation, scopes)
+                            }
+                            main.post {
+                                if (pendingSearch !== request) return@post
+                                pendingSearch = null
+                                if (closed || activity.isFinishing || activity.isDestroyed) {
+                                    result.error("HOST_CLOSED", "工作区已关闭", null)
+                                } else outcome.onSuccess { native ->
+                                    // The existing Dart LocalItemKind contract has only
+                                    // these three variants. Native Router uses the full
+                                    // result directly; hidden variants receive no token.
+                                    delivered = native.items.filter {
+                                        it.kind in setOf("app", "contact", "calendar")
+                                    }.mapIndexed { index, item ->
+                                        "${request.id}:$index" to item
+                                    }.toMap()
+                                    result.success(toWire(native, delivered))
+                                }.onFailure {
+                                    result.error("LOCAL_SEARCH_FAILED", "本机搜索暂不可用，请重试", null)
                                 }
-                            }, "contactsGranted" to native.contactsGranted,
-                                "calendarGranted" to native.calendarGranted,
-                                "appsDiscovered" to native.appsDiscovered,
-                                "appsEnabled" to native.appsEnabled,
-                                "appDiscoveryStatus" to native.appDiscoveryStatus)
+                            }
                         }
-                        main.post {
-                            if (closed || activity.isFinishing || activity.isDestroyed) return@post
-                            outcome.onSuccess { result.success(it) }
-                                .onFailure { result.error("LOCAL_SEARCH_FAILED",
-                                    "本机搜索暂不可用，请重试", null) }
+                    } catch (_: RejectedExecutionException) {
+                        if (pendingSearch === request) {
+                            pendingSearch = null
+                            result.error("SEARCH_BUSY", "上一次搜索尚未结束，请稍后重试", null)
                         }
                     }
-                } catch (_: RejectedExecutionException) {
-                    result.error("HOST_CLOSED", "本机搜索工作区已关闭", null)
                 }
-                return true
+                request.delayed = dispatch
+                // Collapse typing bursts before touching package or personal providers.
+                main.postDelayed(dispatch, 180L)
             }
             "requestLocalPermission" -> {
-                val kind = call.argument<String>("kind")
-                val permission = when (kind) {
+                val permission = when (call.argument<String>("kind")) {
                     "contact" -> Manifest.permission.READ_CONTACTS
                     "calendar" -> Manifest.permission.READ_CALENDAR
-                    else -> {
-                        result.error("INVALID_PERMISSION", "仅支持联系人和日历授权", null)
-                        return true
+                    else -> { result.error("INVALID_PERMISSION", "仅支持联系人和日历授权；系统快捷方式不是普通运行时权限", null); return true }
+                }
+                if (granted(permission)) result.success(true)
+                else if (pendingPermission != null) result.error("REQUEST_PENDING", "已有授权请求等待处理", null)
+                else {
+                    pendingPermission = result
+                    try { activity.requestPermissions(arrayOf(permission), requestCode) }
+                    catch (_: RuntimeException) {
+                        pendingPermission = null
+                        result.error("PERMISSION_UNAVAILABLE", "系统暂不能显示授权页面", null)
                     }
                 }
-                if (granted(permission)) {
-                    result.success(true)
-                } else if (pending != null) {
-                    result.error("REQUEST_PENDING", "已有授权请求等待处理", null)
-                } else {
-                    pending = result
-                    activity.requestPermissions(arrayOf(permission), requestCode)
-                }
-                return true
             }
             "openLocalResult" -> {
-                val kind = call.argument<String>("kind")
-                val id = call.argument<Number>("id")?.toLong()
-                val pkg = call.argument<String>("packageName")
-                try {
-                    val intent = when (kind) {
-                        "app" -> {
-                            if (pkg.isNullOrBlank() || !isLaunchable(pkg)) {
-                                result.error("NO_HANDLER", "应用不可用或已卸载", null)
-                                return true
-                            }
-                            activity.packageManager.getLaunchIntentForPackage(pkg)
-                                ?: throw IllegalArgumentException("应用没有可用启动入口")
-                        }
-                        "contact" -> {
-                            if (!granted(Manifest.permission.READ_CONTACTS) ||
-                                id == null || id <= 0) {
-                                result.error("PERMISSION_REQUIRED", "请先授权联系人访问", null)
-                                return true
-                            }
-                            Intent(Intent.ACTION_VIEW,
-                                ContentUris.withAppendedId(
-                                    ContactsContract.Contacts.CONTENT_URI, id))
-                        }
-                        "calendar" -> {
-                            if (!granted(Manifest.permission.READ_CALENDAR) ||
-                                id == null || id <= 0) {
-                                result.error("PERMISSION_REQUIRED", "请先授权日历访问", null)
-                                return true
-                            }
-                            Intent(Intent.ACTION_VIEW,
-                                ContentUris.withAppendedId(
-                                    CalendarContract.Events.CONTENT_URI, id))
-                        }
-                        else -> {
-                            result.error("INVALID_RESULT", "不支持的搜索结果类型", null)
-                            return true
-                        }
-                    }
-                    activity.startActivity(intent)
-                    result.success(null)
-                } catch (e: SecurityException) {
-                    result.error("SECURITY", "系统拒绝打开此项目", null)
-                } catch (e: Exception) {
-                    result.error("NO_HANDLER", e.message ?: "无法打开此项目", null)
+                val token = call.argument<String>("resultId")
+                val item = if (token != null) delivered[token] else delivered.values.firstOrNull {
+                    // Old channel clients send these three identity fields.
+                    it.kind in setOf("app", "contact", "calendar") &&
+                        it.kind == call.argument<String>("kind") &&
+                        it.packageName == call.argument<String>("packageName") &&
+                        it.id == call.argument<Number>("id")?.toLong()
                 }
-                return true
+                if (item == null) result.error("RESULT_STALE", "搜索结果已更新，请重新选择", null)
+                else NativeLocalSearch.openAsync(activity, item) { outcome ->
+                    outcome.onSuccess { result.success(null) }
+                        .onFailure { result.error("NO_HANDLER", "此结果暂不能打开，请检查权限或入口配置", null) }
+                }
             }
         }
-        return false
-    }
-
-    fun onPermissionsResult(code: Int, permissions: Array<out String>,
-                            grants: IntArray): Boolean {
-        if (code != requestCode) return false
-        val callback = pending
-        pending = null
-        callback?.success(grants.isNotEmpty() && grants[0] == PackageManager.PERMISSION_GRANTED)
         return true
     }
 
+    private fun toWire(native: NativeLocalSearch.Result, items: Map<String, NativeLocalSearch.Item>): Map<String, Any> =
+        mapOf("items" to items.map { (token, item) -> buildMap<String, Any> {
+            put("resultId", token); put("kind", item.kind); put("title", item.title); put("subtitle", item.subtitle)
+            item.packageName?.let { put("packageName", it) }
+            item.componentName?.let { put("componentName", it) }
+            item.id?.let { put("id", it) }
+            item.todoId?.let { put("todoId", it) }
+            item.shortcutId?.let { put("shortcutId", it) }
+            item.settingId?.let { put("settingId", it) }
+            item.routeRuleId?.let { put("routeRuleId", it) }
+            item.copyText?.let { put("copyText", it) }
+        } }, "contactsGranted" to native.contactsGranted, "calendarGranted" to native.calendarGranted,
+            "appsDiscovered" to native.appsDiscovered, "appsEnabled" to native.appsEnabled,
+            "appDiscoveryStatus" to native.appDiscoveryStatus, "shortcutStatus" to native.shortcutStatus,
+            "shortcutsDiscovered" to native.shortcutsDiscovered, "contactsStatus" to native.contactsStatus,
+            "calendarStatus" to native.calendarStatus, "todoStatus" to native.todoStatus,
+            "contentIndexStatus" to native.contentIndexStatus,
+            "configuredShortcutsStatus" to native.configuredShortcutsStatus)
+
+    fun onPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray): Boolean {
+        if (code != requestCode) return false
+        val callback = pendingPermission
+        pendingPermission = null
+        callback?.success(grants.isNotEmpty() && grants[0] == PackageManager.PERMISSION_GRANTED)
+        return true
+    }
     private fun granted(permission: String) =
         activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-
-    private fun launchableApps(): Map<String, String> {
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val matches = if (Build.VERSION.SDK_INT >= 33) {
-            activity.packageManager.queryIntentActivities(
-                launcher, PackageManager.ResolveInfoFlags.of(0L))
-        } else {
-            @Suppress("DEPRECATION")
-            activity.packageManager.queryIntentActivities(launcher, 0)
-        }
-        val unique = linkedMapOf<String, String>()
-        for (entry in matches) {
-            val pkg = entry.activityInfo?.packageName ?: continue
-            if (pkg == activity.packageName) continue
-            val label = entry.loadLabel(activity.packageManager)?.toString()
-                ?.takeIf { it.isNotBlank() } ?: pkg
-            unique.putIfAbsent(pkg, label)
-        }
-        return unique
-    }
-
-    private fun isLaunchable(pkg: String): Boolean = launchableApps().containsKey(pkg)
-
 }

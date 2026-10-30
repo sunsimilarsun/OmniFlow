@@ -87,7 +87,7 @@ object ModuleCapabilityProtocolV1 {
             ?: return Discovery(id, null, Code.UNKNOWN_CAPABILITY)
         val code = when {
             provider.id !in installedModules -> Code.MODULE_NOT_INSTALLED
-            provider.canDisable && provider.id in disabledModules -> Code.MODULE_DISABLED
+            provider.id in disabledModules -> Code.MODULE_DISABLED
             requestedVersion != VERSION -> Code.MODULE_INCOMPATIBLE
             else -> Code.AVAILABLE
         }

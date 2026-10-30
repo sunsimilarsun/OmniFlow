@@ -25,6 +25,7 @@ object OmniUiPreferences {
     }
 
     @Synchronized fun write(context: Context, value: SearchUiPreferences) {
+        SearchUiPreferences.parse(value.toWire())
         val json = JSONObject().put("schemaVersion", 1).put("theme", value.theme.wire)
             .put("defaultRuleId", value.defaultRuleId ?: JSONObject.NULL)
             .put("scopes", JSONObject(mapOf("apps" to value.scopes.apps,
@@ -33,8 +34,17 @@ object OmniUiPreferences {
                 "todos" to value.scopes.todos)))
             .put("sourceIcons", JSONObject(value.sourceIcons))
             .put("showSourceLabels", value.showSourceLabels)
+        require(json.toString().length <= 65536) { "搜索外观配置过大，未覆盖原数据" }
         check(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
             .putString(KEY, json.toString()).commit()) { "搜索外观未保存" }
         snapshot = value
+    }
+
+    /** Native menu mutations merge with the newest saved preferences atomically. */
+    @Synchronized fun update(context: Context,
+        transform: (SearchUiPreferences) -> SearchUiPreferences): SearchUiPreferences {
+        val updated = transform(read(context))
+        write(context, updated)
+        return updated
     }
 }

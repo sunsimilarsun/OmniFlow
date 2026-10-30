@@ -61,8 +61,8 @@ class ModuleCapabilityContractTest(unittest.TestCase):
                        "HOST_DETACHED"):
             self.assertIn('const val ' + status + ' = "' + status + '"', code)
         self.assertLess(code.index("provider.id !in installedModules"),
-                        code.index("provider.canDisable && provider.id in disabledModules"))
-        self.assertLess(code.index("provider.canDisable && provider.id in disabledModules"),
+                        code.index("provider.id in disabledModules"))
+        self.assertLess(code.index("provider.id in disabledModules"),
                         code.index("requestedVersion != VERSION"))
         self.assertIn('"ok" to (code == Code.AVAILABLE)', code)
         self.assertIn('if (code == Code.AVAILABLE) data else emptyMap', code)

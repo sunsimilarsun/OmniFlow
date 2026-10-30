@@ -27,7 +27,8 @@ internal object ModuleCapabilityProtocolChecks {
         }
         checkCase(ModuleCapabilityProtocolV1.resolve("web.open", installed, setOf("browser")).code ==
             ModuleCapabilityProtocolV1.Code.MODULE_DISABLED)
-        checkCase(ModuleCapabilityProtocolV1.resolve("media.play", installed, setOf("media")).available)
+        checkCase(ModuleCapabilityProtocolV1.resolve("media.play", installed, setOf("media")).code ==
+            ModuleCapabilityProtocolV1.Code.MODULE_DISABLED)
         checkCase(ModuleCapabilityProtocolV1.resolve("unregistered.operation", installed, emptySet()).code ==
             ModuleCapabilityProtocolV1.Code.UNKNOWN_CAPABILITY)
         val request = ModuleCapabilityProtocolV1.Request("req-17", "web.open", 1,

@@ -55,7 +55,10 @@ class ModuleGateWiringTest(unittest.TestCase):
         flutter = source("lib/src/modules/module_center_page.dart")
         self.assertIn("'getModuleStates'", flutter)
         self.assertIn("'setModuleEnabled'", flutter)
-        self.assertIn("module.canDisable && module.installed", flutter)
+        self.assertIn("if (_saving || !module.canDisable || !module.installed) return;", flutter)
+        # Missing modules now show the installer before the switch branch.
+        self.assertIn("trailing: !module.installed", flutter)
+        self.assertRegex(flutter, r"if \(module\.canDisable\)\s*Switch\.adaptive\(")
         settings = source("lib/src/pages/router_settings_page.dart")
         self.assertIn("ModuleCenterPage()", settings)
         self.assertNotIn("ModulePreferences", source("lib/main.dart"))

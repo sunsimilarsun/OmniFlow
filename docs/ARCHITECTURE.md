@@ -1,3 +1,27 @@
+> **Core 13 兼容修复**：[修复记录](CORE_BROWSER_COMPATIBILITY_20261029.md) 说明外部 ABI 禁止优化的原因；基座职责仍见 [Core 基线](CORE_BASELINE_20261029.md)。下文 Browser/Core 10 图保留其阶段事实。
+
+# 当前架构：Core + 签名 ZIP
+
+用户已确定业务模块只使用 ZIP。详见 [浏览器 ZIP](ZIP_ONLY_BROWSER_20261029.md)。Core 提供固定系统组件与 ABI；浏览器界面、逻辑和私有 HTTP 依赖归 Browser ZIP。完整开发验证包仍可静态组合业务源，不是模块安装交付物。
+
+```mermaid
+flowchart TD
+  Router[Core 搜索 / 模块中心] --> Installer[ZIP 选择 / 验签 / 自检 / 独立登记]
+  Installer --> Registry[按模块 active / previous]
+  Router --> Host[Core BrowserHostActivity]
+  Host --> Verify[重新验签 / 哈希 / ABI 检查]
+  Registry --> Verify
+  Verify --> Screen[Browser ZIP: BrowserScreen / SubscriptionsScreen]
+  Screen --> Web[WebView / 阅读 / 嗅探 / 脚本 / 订阅]
+```
+
+`ZipProbeOperation` 保留全应用单任务和可回读结果；`ZipProbeRuntime` 按模块隔离登记。Core APK 不含浏览器业务定义，不声明安装 APK 权限；没有 PackageInstaller 路径。状态中的登记元数据不跳过每次执行前的签名检查。Home/Media/Notes 等尚未接入 ZIP，不能由浏览器成功推断它们已可动态交付。
+
+<details>
+<summary>历史 B10 架构及阶段目标（非当前实现图）</summary>
+
+以下保留原 B10 正文供追溯，其中 Room、ContentRepository、迁移和“单 APK 不拆独立包”等说明对应旧阶段。旧图不代表当前源码，未实现目标也不能作为已存在的接口使用。
+
 # OmniFlow 当前架构与目标设计 · B10
 
 > **R2 候选事实（尚未集成）**：`MainActivity → DocumentsWorkspaceBridge → SAF` 已取代 `MainActivity → ContentBridge/Room → SAF`；旧 Room 生产源码与构建插件退出，Home/Todo 用独立 SQLite，Media3 独立运行。残余纯迁移工具尚待清理。详见 [R2 交接](MODULE_REFACTOR_R2_ROOM_DECOUPLING_20261028.md)；本次不运行 GitHub Actions。
@@ -206,3 +230,5 @@ API凭据始终按origin隔离；诊断/通知/备份不含明文秘密和签名
 - 行为测试验证入口→真实store→回执/投影；codec测试不替代业务接线，Robolectric不替代真实Provider/Alarm/媒体后台与覆盖升级。
 - 每个工作包的故障恢复测试与成功路径同批完成；真实旧数据authority切换受声明范围的恢复/设备门禁约束。
 - 架构新契约由[路线图](ROADMAP.md)对应owner实现和验收后，才从“目标”更新为“当前”。
+
+</details>

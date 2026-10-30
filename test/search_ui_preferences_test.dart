@@ -25,6 +25,22 @@ void main(){
    final m=const SearchUiPreferences().toWire()..['sourceIcons']={'x':'remote'};
    expect(()=>SearchUiPreferences.fromWire(m),throwsFormatException);
  });
+ test('schema one accepts bounded local app and icon pack choices', () {
+   const icons = {'old': 'globe', 'app': 'app:com.example.app',
+     'auto': 'pack:com.example.icons', 'selected': 'pack:com.example.icons:browser_icon'};
+   const value = SearchUiPreferences(sourceIcons: icons);
+   expect(SearchUiPreferences.fromWire(value.toWire()).sourceIcons, icons);
+   expect(value.toWire()['schemaVersion'], 1);
+ });
+ test('icon references cannot encode paths URLs or malformed package names', () {
+   for (final icon in ['app:', 'app:com.example/app', 'pack:com.example:../icon',
+     'pack:com.example:@drawable/icon', 'pack:com.example:icon:extra',
+     'app:com.example:icon', 'app:com.example\n', 'https://remote.invalid/icon',
+     'pack:com.example:${'a' * 129}']) {
+     final raw = const SearchUiPreferences().toWire()..['sourceIcons'] = {'x': icon};
+     expect(() => SearchUiPreferences.fromWire(raw), throwsFormatException, reason: icon);
+   }
+ });
  test('scope booleans are not permissions',(){
    final p=SearchUiPreferences.fromWire(const SearchUiPreferences(contacts:false).toWire());
    expect(p.contacts,isFalse);expect(p.apps,isTrue);

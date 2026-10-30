@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "Source ownership and contract for extensible optional OmniFlow modules. Current APK still bundles features; entries are not installable.",
+  "description": "Source ownership and capabilities. Core-only installs signed ZIP modules; built-in profiles are development verification hosts.",
   "core": {
     "id": "core",
     "capabilities": [
@@ -27,8 +27,7 @@
       "required": [
         "core"
       ],
-      "delivery": "built_in",
-      "splitState": "not_built"
+      "delivery": "signed_zip"
     },
     {
       "id": "media",
@@ -46,8 +45,7 @@
       "required": [
         "core"
       ],
-      "delivery": "built_in",
-      "splitState": "not_built"
+      "delivery": "pending_zip"
     },
     {
       "id": "rss",
@@ -63,8 +61,7 @@
       "required": [
         "core"
       ],
-      "delivery": "built_in",
-      "splitState": "not_built"
+      "delivery": "pending_zip"
     },
     {
       "id": "notes",
@@ -80,8 +77,7 @@
       "required": [
         "core"
       ],
-      "delivery": "built_in",
-      "splitState": "not_built"
+      "delivery": "pending_zip"
     },
     {
       "id": "todo",
@@ -96,8 +92,7 @@
       "required": [
         "core"
       ],
-      "delivery": "built_in",
-      "splitState": "not_built"
+      "delivery": "pending_zip"
     },
     {
       "id": "ai",
@@ -114,8 +109,7 @@
       "required": [
         "core"
       ],
-      "delivery": "built_in",
-      "splitState": "not_built"
+      "delivery": "pending_zip"
     },
     {
       "id": "home",
@@ -135,8 +129,7 @@
       "required": [
         "core"
       ],
-      "delivery": "built_in",
-      "splitState": "not_built"
+      "delivery": "pending_zip"
     },
     {
       "id": "actions",
@@ -153,8 +146,7 @@
       "required": [
         "core"
       ],
-      "delivery": "built_in",
-      "splitState": "not_built"
+      "delivery": "pending_zip"
     }
   ],
   "capabilityProtocolVersion": 1,

@@ -15,7 +15,11 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /** Native B2.1 UI, accessible only after an explicit Browser launch. */
-class BrowserSubscriptionsActivity : Activity() {
+class BrowserSubscriptionsActivity : BrowserHostActivity() {
+    override fun builtInScreen(): HostedBrowserScreen = BrowserSubscriptionsScreen(this)
+}
+
+class BrowserSubscriptionsScreen(host: BrowserHostActivity) : HostedBrowserScreen(host) {
     companion object { private const val PICK_TXT = 1417 }
 
     private lateinit var manager: BrowserSubscriptionManager

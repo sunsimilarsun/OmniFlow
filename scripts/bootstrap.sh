@@ -19,6 +19,12 @@ python3 "$root/scripts/sync_content_sources.py" --project "$root"
 main_dir="$root/android/app/src/main"
 kotlin_dir="$main_dir/kotlin/dev/omniflow/omniflow"
 mkdir -p "$kotlin_dir" "$main_dir/res/xml" "$main_dir/res/values"
+for retired in ModuleInstallActivity.kt ModuleSplitApkInspector.kt ModuleSplitInstallPolicy.kt BrowserSplitInstallPolicy.kt; do
+  rm -f -- "$kotlin_dir/$retired"
+done
+for retired in ModuleInstallJournalTest.kt ModuleSplitInstallPolicyTest.kt BrowserSplitInstallPolicyTest.kt BrowserSplitInstallChecks.kt; do
+  rm -f -- "$root/android/app/src/test/kotlin/dev/omniflow/omniflow/$retired"
+done
 python3 "$root/tools/module_build_profile.py" --repo "$root" --profile full   --output "$main_dir/assets/omniflow/module_profile.json"
 cp "$root/native/android/MainActivity.kt" "$kotlin_dir/MainActivity.kt"
 cp "$root/native/android/ModuleCatalog.kt" "$kotlin_dir/ModuleCatalog.kt"
@@ -26,10 +32,9 @@ cp "$root/native/android/ModulePreferences.kt" "$kotlin_dir/ModulePreferences.kt
 for host_source in ModuleBuildProfile.kt WorkspaceFeatureBridge.kt WorkspaceFeatureHost.kt; do
   cp "$root/native/android/$host_source" "$kotlin_dir/$host_source"
 done
-for core_port in FeatureEntryPoints.kt OptionalFeaturePorts.kt HomeProjectionContracts.kt TodoHomeProjectionPublisher.kt ModuleCapabilityProtocolV1.kt MediaCapabilityProtocolV1.kt MediaCapabilityRouter.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
+for core_port in ZipProbePolicy.kt ZipProbeRuntime.kt ZipProbeInstallActivity.kt ZipProbeOperation.kt HostedBrowserScreen.kt ZipMediaEntrypoint.kt ModuleHostContractV1.kt HostedModuleScreen.kt ModuleHostActivity.kt ModuleHostService.kt ModuleSystemComponentSwitch.kt OmniHostApplication.kt OmniHostComponentFactory.kt BrowserHostActivity.kt FeatureEntryPoints.kt OptionalFeaturePorts.kt HomeProjectionContracts.kt TodoHomeProjectionPublisher.kt ModuleCapabilityProtocolV1.kt MediaCapabilityProtocolV1.kt MediaCapabilityRouter.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
   cp "$root/native/android/$core_port" "$kotlin_dir/$core_port"
 done
-cp "$root/native/android/BrowserSplitInstallPolicy.kt" "$kotlin_dir/BrowserSplitInstallPolicy.kt"
 for task_source in TodoStore.kt TodoReminders.kt TodoBridge.kt; do
   cp "$root/native/android/$task_source" "$kotlin_dir/$task_source"
 done
@@ -81,6 +86,8 @@ cp "$root/native/android/PlayerModeController.kt" "$kotlin_dir/PlayerModeControl
 cp "$root/native/android/PlayerPipActionReceiver.kt" "$kotlin_dir/PlayerPipActionReceiver.kt"
 cp "$root/native/android/MediaPlaybackCache.kt" "$kotlin_dir/MediaPlaybackCache.kt"
 cp "$root/native/android/MediaOfflineDownloads.kt" "$kotlin_dir/MediaOfflineDownloads.kt"
+cp "$root/native/android/MediaCapabilityPortAdapter.kt" "$kotlin_dir/MediaCapabilityPortAdapter.kt"
+cp "$root/native/android/MediaZipEntry.kt" "$kotlin_dir/MediaZipEntry.kt"
 cp "$root/native/android/MediaRecentItems.kt" "$kotlin_dir/MediaRecentItems.kt"
 cp "$root/native/android/MediaDownloadPresentation.kt" "$kotlin_dir/MediaDownloadPresentation.kt"
 cp "$root/native/android/MediaOfflinePolicy.kt" "$kotlin_dir/MediaOfflinePolicy.kt"
@@ -114,18 +121,36 @@ done
 cp "$root/native/android/test/BrowserAbpRulesTest.kt" "$test_dir/BrowserAbpRulesTest.kt"
 cp "$root/native/android/test/ModuleCatalogChecks.kt" "$test_dir/ModuleCatalogChecks.kt"
 cp "$root/native/android/test/ModuleCatalogTest.kt" "$test_dir/ModuleCatalogTest.kt"
+cp "$root/native/android/test/ModuleHostTestFixtures.kt" "$test_dir/ModuleHostTestFixtures.kt"
+cp "$root/native/android/test/ModuleHostLifecycleTest.kt" "$test_dir/ModuleHostLifecycleTest.kt"
+cp "$root/native/android/test/BrowserHostFailureTest.kt" "$test_dir/BrowserHostFailureTest.kt"
+cp "$root/native/android/test/NativeSearchUtilitiesTest.kt" "$test_dir/NativeSearchUtilitiesTest.kt"
+cp "$root/native/android/test/NativeShortcutSearchTest.kt" "$test_dir/NativeShortcutSearchTest.kt"
+cp "$root/native/android/test/NativeSearchProvidersTest.kt" "$test_dir/NativeSearchProvidersTest.kt"
+cp "$root/native/android/test/SystemSearchBridgeTest.kt" "$test_dir/SystemSearchBridgeTest.kt"
+cp "$root/native/android/test/NativeSearchIconResolverTest.kt" "$test_dir/NativeSearchIconResolverTest.kt"
+cp "$root/native/android/test/OmniUiPreferencesTest.kt" "$test_dir/OmniUiPreferencesTest.kt"
+cp "$root/native/android/test/FloatingSearchPanelTest.kt" "$test_dir/FloatingSearchPanelTest.kt"
+cp "$root/native/android/test/RouterInsetsPolicyTest.kt" "$test_dir/RouterInsetsPolicyTest.kt"
+cp "$root/native/android/test/CoreModuleProviderTest.kt" "$test_dir/CoreModuleProviderTest.kt"
+cp "$root/native/android/test/MediaCapabilityRouterTest.kt" "$test_dir/MediaCapabilityRouterTest.kt"
+cp "$root/native/android/test/ZipSignedProviderVerificationTest.kt" "$test_dir/ZipSignedProviderVerificationTest.kt"
+cp "$root/native/android/test/ZipModuleRemovalTest.kt" "$test_dir/ZipModuleRemovalTest.kt"
+cp "$root/native/android/test/ZipModuleUninstallUiTest.kt" "$test_dir/ZipModuleUninstallUiTest.kt"
 cp "$root/native/android/test/ModulePreferencesTest.kt" "$test_dir/ModulePreferencesTest.kt"
 cp "$root/native/android/test/ModuleBuildProfileTest.kt" "$test_dir/ModuleBuildProfileTest.kt"
+for installer_test in ZipProbePolicyTest.kt ZipProbeInstallActivityTest.kt ZipProbeOperationTest.kt; do
+  cp "$root/native/android/test/$installer_test" "$test_dir/$installer_test"
+done
 for port_test in CoreTextPolicyChecks.kt CoreTextPolicyTest.kt OptionalFeaturePortsTest.kt TodoHomePortBoundaryTest.kt ModuleCapabilityProtocolChecks.kt ModuleCapabilityProtocolTest.kt MediaCapabilityProtocolChecks.kt MediaCapabilityProtocolTest.kt; do
   cp "$root/native/android/test/$port_test" "$test_dir/$port_test"
 done
 cp "$root/native/android/test/WorkspaceFeatureContractsTest.kt" "$test_dir/WorkspaceFeatureContractsTest.kt"
+cp "$root/native/android/test/BrowserZipIntegrationTest.kt" "$test_dir/BrowserZipIntegrationTest.kt"
 cp "$root/native/android/test/FeatureEntryPointsTest.kt" "$test_dir/FeatureEntryPointsTest.kt"
 for core_test in ExternalMediaRouteChecks.kt ExternalMediaRoutePolicyTest.kt; do
   cp "$root/native/android/test/$core_test" "$test_dir/$core_test"
 done
-cp "$root/native/android/test/BrowserSplitInstallChecks.kt" "$test_dir/BrowserSplitInstallChecks.kt"
-cp "$root/native/android/test/BrowserSplitInstallPolicyTest.kt" "$test_dir/BrowserSplitInstallPolicyTest.kt"
 cp "$root/native/android/test/WorkspaceContractTest.kt" "$test_dir/WorkspaceContractTest.kt"
 cp "$root/native/android/test/RouterAiDraftStoreTest.kt" "$test_dir/RouterAiDraftStoreTest.kt"
 cp "$root/native/android/test/WorkspaceContractChecks.kt" "$test_dir/WorkspaceContractChecks.kt"
@@ -143,6 +168,7 @@ cp "$root/native/android/test/HomeFocusFileFirstTest.kt" "$test_dir/HomeFocusFil
 cp "$root/native/android/test/PlaybackUiContractChecks.kt" "$test_dir/PlaybackUiContractChecks.kt"
 cp "$root/native/android/test/PlaybackUiContractTest.kt" "$test_dir/PlaybackUiContractTest.kt"
 cp "$root/native/android/test/MediaOfflineDownloadsTest.kt" "$test_dir/MediaOfflineDownloadsTest.kt"
+cp "$root/native/android/test/MediaCapabilityPortAdapterTest.kt" "$test_dir/MediaCapabilityPortAdapterTest.kt"
 cp "$root/native/android/test/MediaRecentItemsTest.kt" "$test_dir/MediaRecentItemsTest.kt"
 cp "$root/native/android/test/MediaDownloadPresentationTest.kt" "$test_dir/MediaDownloadPresentationTest.kt"
 cp "$root/native/android/test/MediaOfflinePolicyTest.kt" "$test_dir/MediaOfflinePolicyTest.kt"
@@ -202,6 +228,10 @@ cp "$root/native/android/NativeAppNameMatcher.kt" "$kotlin_dir/NativeAppNameMatc
 cp "$root/native/android/NativeTodoSuggestions.kt" "$kotlin_dir/NativeTodoSuggestions.kt"
 cp "$root/native/android/NativeTodoSearchPortAdapter.kt" "$kotlin_dir/NativeTodoSearchPortAdapter.kt"
 cp "$root/native/android/NativeLocalSearch.kt" "$kotlin_dir/NativeLocalSearch.kt"
+cp "$root/native/android/NativeSearchUtilities.kt" "$kotlin_dir/NativeSearchUtilities.kt"
+cp "$root/native/android/RouterInsetsPolicy.kt" "$kotlin_dir/RouterInsetsPolicy.kt"
+cp "$root/native/android/NativeShortcutSearch.kt" "$kotlin_dir/NativeShortcutSearch.kt"
+cp "$root/native/android/NativeSearchIconResolver.kt" "$kotlin_dir/NativeSearchIconResolver.kt"
 cp "$root/native/android/SystemSearchBridge.kt" "$kotlin_dir/SystemSearchBridge.kt"
 cp "$root/native/android/OmniFlowAccessibilityService.kt" "$kotlin_dir/OmniFlowAccessibilityService.kt"
 cp "$root/native/android/res/xml/omniflow_accessibility_service.xml" "$main_dir/res/xml/"
@@ -233,6 +263,15 @@ if 'android.intent.category.LAUNCHER' not in raw.split('<application')[0]:
       </intent>
     </queries>
     <application''',1)
+if 'org.adw.launcher.THEMES' not in raw:
+    raw=raw.replace('</queries>', '''      <intent><action android:name="org.adw.launcher.THEMES" /></intent>
+      <intent><action android:name="org.adw.ActivityStarter.THEMES" /></intent>
+      <intent><action android:name="com.novalauncher.THEME" /></intent>
+      <intent><action android:name="com.gau.go.launcherex.theme" /></intent>
+      <intent><action android:name="com.dlto.atom.launcher.THEME" /></intent>
+      <intent><action android:name="ch.deletescape.lawnchair.ICONPACK" /></intent>
+      <intent><action android:name="android.intent.action.MAIN" /><category android:name="com.anddoes.launcher.THEME" /></intent>
+    </queries>''',1)
 if 'android:name=".OmniFlowAccessibilityService"' not in raw:
     service='''        <service
             android:name=".OmniFlowAccessibilityService"

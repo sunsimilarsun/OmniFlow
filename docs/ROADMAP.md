@@ -1,3 +1,21 @@
+> **当前优先级：验收 Core 14 搜索页。** 见 [原生综合搜索](SEARCH_SURFACE_20261030.md)、[兼容修复](CORE_BROWSER_COMPATIBILITY_20261029.md) 与 [Core 基线](CORE_BASELINE_20261029.md)。先核对优化产物、输入与图标表现，再实现 Media 及其他业务 ZIP；不把接口预留或历史验证 APK 计作 ZIP 交付。
+
+# 当前实施路线
+
+用户已确定删除 APK 模块安装，业务模块只交付 ZIP。当前主入口：[浏览器 ZIP 与验收边界](ZIP_ONLY_BROWSER_20261029.md)。
+
+1. 已实现：安装反馈闭环、移除 APK 模块安装、浏览器固定宿主和签名 ZIP 构建；本地自动验证见交付记录。
+2. 下一门槛：设备上安装新 Core/Browser ZIP，验证打开网页、订阅管理、关闭重开、系统重启、错误包、更新和回退。
+3. 浏览器设备验收后接 Media ZIP，先设计预声明后台服务宿主、播放/下载和前后台生命周期。
+4. Notes/Todo/RSS/AI/Actions/Home 逐域推进；Flutter 页面交付另行验证，不以空 ZIP 充数。
+
+产品和数据分层继续遵循 [功能设计](PRODUCT_IMPLEMENTATION_PLAN_20261029.md)，其中旧 Split 选择已被本轮 ZIP-only 决定替代。
+
+<details>
+<summary>历史 B10 / F / R 阶段路线及当时审计依据</summary>
+
+以下是原路线正文。里面的“唯一执行入口”“下一轮”“当前基线”和分支/测试结论均属于历史阶段，不再驱动本轮操作，也不表示当前实现仍使用 Room。
+
 > **R5 第二阶段（2026-10-29）Core-only 依赖收口**：Router→AI/Notes、Main→Home/Todo、NativeLocalSearch→Todo 已改为稳定可选 Port，保持 AI 一次性发送许可与 Notes 同身份 SAF 回执；Native Core 共享 Unicode/UUID/SHA-256，Notes 文件业务退出 Core-only。当前 263 个生产源唯一归属，Core 76；逐文件的 GitHub 静态依赖审计 0 项跨模块候选，构建配置 core.json 不内置功能模块。精确源码 JVM 16/16 与 Android 桩 12/12；**Core-only/完整版 Flutter/Gradle、APK 与真机尚未运行**。交接：[R5 Ports](MODULE_REFACTOR_R5_PORTS_20261029.md)。
 
 > **R5 Core 按需桥接与独立 Flutter 构建配置（2026-10-29）**：MainActivity 不再直接实例化 Notes、Todo、Actions、AI 或控制 Media3 会话；用户首次调用时由 allowlisted WorkspaceFeatureHost 装配模块桥，已有全功能版 MethodChannel 名称保持不变。新增 Core-only main_core.dart、full_workspace_pages.dart 和可验证的 full/core build profile，隔离打包遇未解依赖必须拒绝。Kotlin Stub 30/30、Python 模块/构建测试 25/25 定向通过。Router 对 AI/Notes、Main 对 Home/Todo 等尚未消除；本分支不是已生成独立 Core APK。见 [R5 交接](MODULE_REFACTOR_R5_CORE_20261029.md)。
@@ -279,3 +297,5 @@ I1先在**当前聊天权威存储**实现持久契约，便可与D1并行；不
 - 存储依据：[S00 v1](storage/S00_WORKSPACE_PORT_V1.md)、[ledger](../native/android/content/WorkspaceFileLedger.kt)、[S01快照](../native/android/content/S01LegacyNoteRoomSnapshot.kt)、[S02快照](../native/android/content/S02LegacyRoomSnapshot.kt)、[S03适配器](../lib/src/storage/backup_s00_adapter.dart)、[S09](../lib/src/storage/storage_manager_page.dart)。
 - 当前验证：[B2报告](B10_B2_INTEGRATION_AND_TESTING_20261028.md)、[合并PR #112](https://github.com/sunsimilarsun/OmniFlow/pull/112)、[发布构建说明](https://github.com/sunsimilarsun/OmniFlow/releases/download/omniflow-b10-debug-20261028-7018c90/build-info.json)。
 - 本文替代之前ROADMAP中的当前排期；旧文可从Git历史 `7018c90:docs/ROADMAP.md` 查询。v0.1 PRD/API及2026-10-22/26规划保留作历史，不重新成为执行入口。
+
+</details>

@@ -41,7 +41,7 @@ class FeatureLaunchWiringGuard(unittest.TestCase):
     def test_browser_offers_third_party_player_without_media_reference(self):
         code = read("native/android/BrowserActivity.kt")
         self.assertIn("confirmExternalMediaPlayer(chosen)", code)
-        self.assertIn("ExternalMediaLauncher.launch(this, request.url, candidate.kind)", code)
+        self.assertIn("ExternalMediaLauncher.launch(host, request.url, candidate.kind)", code)
         launcher = read("native/android/ExternalMediaLauncher.kt")
         self.assertIn("Intent.ACTION_VIEW", launcher)
         self.assertIn("Intent.createChooser", launcher)

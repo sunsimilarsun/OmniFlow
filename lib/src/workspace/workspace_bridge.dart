@@ -13,7 +13,7 @@ import 'workspace_launch.dart';
 /// fallback `getWorkspaceDestination` RPC and no background initialization.
 class WorkspaceBridge {
   WorkspaceBridge(this.channel)
-      : _transport = ChannelWorkspaceLaunchTransport(channel);
+    : _transport = ChannelWorkspaceLaunchTransport(channel);
 
   static const wakeMethod = 'workspaceLaunchUpdated';
 
@@ -48,6 +48,7 @@ class WorkspaceBridge {
     required Future<bool> Function(WorkspaceDestination) navigate,
     Future<bool> Function(WorkspaceLaunch)? navigateLaunch,
     required void Function() onFailure,
+    bool initialAlreadyRendered = true,
   }) async {
     if (_disposed || _attached) return;
     _attached = true;
@@ -58,7 +59,7 @@ class WorkspaceBridge {
       navigateLaunch: navigateLaunch,
       onFailure: onFailure,
     );
-    await _pump!.start(_initial);
+    await _pump!.start(initialAlreadyRendered ? _initial : null);
   }
 
   Future<void> retry() async {

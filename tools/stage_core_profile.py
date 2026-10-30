@@ -16,10 +16,12 @@ import subprocess
 import sys
 import tempfile
 
-from module_boundary_guard import BoundaryError, load, report
+from module_boundary_guard import (BoundaryError, KOTLIN_NONCODE, load, report,
+                                   kotlin_code_tokens, kotlin_top_level_symbols)
 from module_build_profile import ProfileRejected, load_profile, write_asset
 
 ANDROID_PACKAGE = "dev.omniflow.omniflow"
+ZIP_HOST_KEEP_RULES = "modules/proguard/omniflow_zip_host_v1.pro"
 ANDROID_DIR = "android/app/src/main"
 NATIVE_TARGET = "kotlin/dev/omniflow/omniflow"
 CORE_RESOURCES = (
@@ -27,6 +29,99 @@ CORE_RESOURCES = (
     "native/android/res/values/omniflow_accessibility_strings.xml",
     "native/android/res/values/omniflow_glass_theme.xml",
 )
+
+
+def zip_abi_plan(root: Path, owners: dict[str, str]) -> list[dict]:
+    """Conservative source ABI inventory, not a claim of runtime verification.
+
+    Signed feature DEX links Core without going through R8 with the APK. Keep
+    the public/protected API of Core types mentioned by feature sources, plus
+    nested Kotlin classes. Included descriptor classes preserve signature types.
+    Kotlin top-level helpers need their generated file facade as well.
+    """
+    consumers = {name: kotlin_code_tokens((root / name).read_text(encoding="utf-8"))
+                 for name, owner in owners.items()
+                 if owner not in {"core", "full_shell"} and name.endswith(".kt")}
+    result = []
+    for source, owner in sorted(owners.items()):
+        if owner != "core" or not source.endswith(".kt"):
+            continue
+        raw = (root / source).read_text(encoding="utf-8")
+        package = re.search(r"(?m)^\s*package\s+([A-Za-z0-9_.]+)", raw)
+        if package is None:
+            raise CoreStageRejected("Core Kotlin package missing: " + source)
+        code = KOTLIN_NONCODE.sub(lambda match: " " * len(match.group(0)), raw)
+        symbols = kotlin_top_level_symbols(raw)
+        for symbol in sorted(symbols):
+            references = sorted(name for name, tokens in consumers.items() if symbol in tokens)
+            if references:
+                result.append({"class": package.group(1) + "." + symbol,
+                               "source": source, "referencedBy": references})
+        # Top-level functions/properties compile into <filename>Kt, not a class
+        # matching the source token. Preserve only facades used by a feature.
+        functions = set(re.findall(r"(?m)^(?:(?:public|internal|inline|suspend|tailrec|operator|infix|const)\s+)*(?:fun|val|var)\s+(\w+)", code))
+        references = sorted(name for name, tokens in consumers.items() if functions & tokens)
+        if references:
+            jvm_name = re.search(r'@file:JvmName\("([A-Za-z0-9_]+)"\)', raw)
+            facade = jvm_name.group(1) if jvm_name else Path(source).stem + "Kt"
+            result.append({"class": package.group(1) + "." + facade,
+                           "source": source, "referencedBy": references})
+    return result
+
+
+def write_zip_abi_rules(root: Path, destination: Path) -> list[dict]:
+    _, owners = load(root)
+    inventory = zip_abi_plan(root, owners)
+    lines = ["# Generated from Core symbols referenced by optional module sources.",
+             "# Preserve external inheritance; private implementation remains eligible for R8."]
+    for item in inventory:
+        lines.append("# " + item["source"])
+        for suffix in ("", "$*"):
+            lines.append("-keep,includedescriptorclasses class " +
+                         item["class"] + suffix + " { public *; protected *; }")
+    destination.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return inventory
+
+
+def configure_core_gradle(path: Path, *, release_signing: str) -> None:
+    if release_signing not in {"local-test", "production"}:
+        raise CoreStageRejected("Unknown release signing purpose")
+    text = path.read_text(encoding="utf-8")
+    if text.count("minSdk = flutter.minSdkVersion") != 1:
+        raise CoreStageRejected("Unexpected generated minSdk configuration")
+    text = text.replace("minSdk = flutter.minSdkVersion", "minSdk = 24", 1)
+    signing = '''
+    signingConfigs.getByName("debug") {
+        System.getenv("OMNIFLOW_TEST_KEYSTORE")?.let { storeFile = file(it) }
+    }
+''' if release_signing == "local-test" else '''
+    signingConfigs.create("omniflowProduction") {
+        storeFile = file(requireNotNull(System.getenv("OMNIFLOW_RELEASE_KEYSTORE")))
+        keyAlias = requireNotNull(System.getenv("OMNIFLOW_RELEASE_KEY_ALIAS"))
+        storePassword = requireNotNull(System.getenv("OMNIFLOW_RELEASE_STORE_PASSWORD"))
+        keyPassword = requireNotNull(System.getenv("OMNIFLOW_RELEASE_KEY_PASSWORD"))
+    }
+'''
+    signing_name = "debug" if release_signing == "local-test" else "omniflowProduction"
+    path.write_text(text + "\n// OmniFlow isolated Core release configuration.\nandroid {\n" +
+        signing + '''    buildTypes.configureEach {
+        ndk {
+            // Flutter sets per-build-type filters; override those for plugin JNI too.
+            abiFilters.clear()
+            abiFilters.add("arm64-v8a")
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles("omniflow_zip_host_v1.pro")
+            proguardFiles("omniflow_zip_references.pro")
+            signingConfig = signingConfigs.getByName("''' + signing_name + '''")
+        }
+    }
+}
+''', encoding="utf-8")
 
 
 class CoreStageRejected(ValueError):
@@ -71,6 +166,8 @@ def plan(root: Path) -> dict:
         file = root / resource
         if not file.is_file() or file.is_symlink():
             raise CoreStageRejected("Missing or unsafe Core resource: " + resource)
+    if not (root / ZIP_HOST_KEEP_RULES).is_file():
+        raise CoreStageRejected("Missing R8 keep rules for stable ZIP host ABI")
     profile = load_profile(root, "core")
     return {
         "profile": "core",
@@ -174,13 +271,117 @@ def patch_manifest(path: Path) -> None:
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+      <intent><action android:name="org.adw.launcher.THEMES" /></intent>
+      <intent><action android:name="org.adw.ActivityStarter.THEMES" /></intent>
+      <intent><action android:name="com.novalauncher.THEME" /></intent>
+      <intent><action android:name="com.gau.go.launcherex.theme" /></intent>
+      <intent><action android:name="com.dlto.atom.launcher.THEME" /></intent>
+      <intent><action android:name="ch.deletescape.lawnchair.ICONPACK" /></intent>
+      <intent><action android:name="android.intent.action.MAIN" /><category android:name="com.anddoes.launcher.THEME" /></intent>
     </queries>
 """
     text = text.replace("<application", permissions + launcher_query + "    <application", 1)
+    # ZIP proof-of-concept is a private Core Activity; unlike Split installs it
+    # never invokes PackageInstaller or requests unknown-app-install permission.
+    zip_probe = """        <activity
+            android:name=".BrowserHostActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity android:name=".ZipProbeInstallActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <!-- Generic native screens and non-foreground short jobs. -->
+        <activity android:name=".ModuleHostActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <service android:name=".ModuleHostService" android:exported="false" />
+
+        <!-- Media3 components are declared but DISABLED until a signed
+             Media ZIP passes complete ABI verification. The API 28+ factory
+             resolves exact class names; no Media3 implementation is in Core. -->
+        <activity android:name=".MediaPlayerActivity" android:enabled="false"
+            android:exported="false" android:supportsPictureInPicture="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
+        <activity android:name=".MediaDownloadsActivity" android:enabled="false"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity android:name=".MediaShareActivity" android:enabled="false"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <service android:name=".MediaPlaybackService" android:enabled="false"
+            android:exported="false" android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+        <service android:name=".MediaDownloadService" android:enabled="false"
+            android:exported="false" android:foregroundServiceType="dataSync">
+            <intent-filter>
+                <action android:name="androidx.media3.exoplayer.downloadService.action.RESTART" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </service>
+        <service android:name="androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:enabled="false" android:exported="true" />
+        <receiver android:name=".PlayerPipActionReceiver"
+            android:enabled="false" android:exported="false" />
+        <receiver android:name=".TodoAlarmReceiver"
+            android:enabled="false" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <!-- The launcher role appears in system settings only after Home
+             passes signed ZIP verification and the component is enabled. -->
+        <activity android:name=".OmniHomeActivity"
+            android:enabled="false" android:exported="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+"""
+    text = text.replace("</application>", zip_probe + "    </application>", 1)
+    text = text.replace('<application', '''<uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <application android:usesCleartextTraffic="true"''', 1)
+    # The generated Flutter template must have exactly one application placeholder.
+    # No dynamic package may alter this Android entry or its own permissions.
+    if text.count('android:name="${applicationName}"') != 1:
+        raise CoreStageRejected("Expected one generated Application placeholder")
+    text = text.replace('android:name="${applicationName}"',
+                        'android:name=".OmniHostApplication"', 1)
+    if text.count('<application android:usesCleartextTraffic="true"') != 1:
+        raise CoreStageRejected("Core-only application manifest ambiguity")
+    text = text.replace('<application android:usesCleartextTraffic="true"',
+        '<application android:usesCleartextTraffic="true" android:appComponentFactory=".OmniHostComponentFactory" tools:replace="android:appComponentFactory"', 1)
+    if 'xmlns:tools=' not in text:
+        text = text.replace('<manifest ', '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
     path.write_text(text, encoding="utf-8")
 
 
-def stage(root: Path, destination: Path, *, flutter: str = "flutter") -> dict:
+def stage(root: Path, destination: Path, *, flutter: str = "flutter",
+          release_signing: str = "local-test") -> dict:
     plan_data = plan(root)
     if plan_data["referenceBlockers"]:
         raise CoreStageRejected(
@@ -244,6 +445,30 @@ def stage(root: Path, destination: Path, *, flutter: str = "flutter") -> dict:
         version = re.search(r"^version:\s*([0-9][^\s]*)\s*$", pubspec, re.M)
         if version is None:
             raise CoreStageRejected("Original pubspec version is missing")
+        # Direct Gradle builds read versionCode/versionName from Android
+        # local.properties, NOT from the staged pubspec alone. flutter create
+        # may default these to 1/1.0 despite OmniFlow's 0.3.0+9 pubspec.
+        explicit_version = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)\+([1-9][0-9]*)",
+                                        version.group(1))
+        if explicit_version is None:
+            raise CoreStageRejected("Core requires explicit X.Y.Z+positiveVersionCode")
+        android_version_name, android_version_code = explicit_version.groups()
+        android_local = temporary / "android/local.properties"
+        local_text = android_local.read_text(encoding="utf-8") if android_local.exists() else ""
+        # Refuse duplicates rather than leaving conflicting version properties.
+        for key, value in (
+            ("flutter.versionCode", android_version_code),
+            ("flutter.versionName", android_version_name),
+        ):
+            matches = re.findall(r"^" + re.escape(key) + r"\s*=.*$", local_text, re.M)
+            if len(matches) > 1:
+                raise CoreStageRejected("Duplicate Android local version property: " + key)
+            if matches:
+                local_text = re.sub(r"^" + re.escape(key) + r"\s*=.*$",
+                                    key + "=" + value, local_text, count=1, flags=re.M)
+            else:
+                local_text += ("\n" if local_text and not local_text.endswith("\n") else "") + key + "=" + value + "\n"
+        android_local.write_text(local_text, encoding="utf-8")
         dependencies = core_dependencies(root, plan_data["sourcePaths"])
         package_lines = "".join("  " + name + ": " + version + "\n"
                                 for name, version in dependencies.items())
@@ -272,6 +497,14 @@ def stage(root: Path, destination: Path, *, flutter: str = "flutter") -> dict:
                            "kotlin.compiler.execution.strategy=in-process\n")
             gradle_properties.write_text(properties, encoding="utf-8")
         patch_manifest(temporary / ANDROID_DIR / "AndroidManifest.xml")
+        # Separate signed ZIPs depend on stable Core class/member names under
+        # R8. Keep only the public host ABI and known entry identities.
+        rules = temporary / "android/app/omniflow_zip_host_v1.pro"
+        shutil.copyfile(root / ZIP_HOST_KEEP_RULES, rules)
+        abi = write_zip_abi_rules(root, temporary / "android/app/omniflow_zip_references.pro")
+        (temporary / "CORE_ZIP_ABI.json").write_text(json.dumps(abi, indent=2) + "\n", encoding="utf-8")
+        configure_core_gradle(temporary / "android/app/build.gradle.kts",
+                              release_signing=release_signing)
         write_asset(
             temporary / ANDROID_DIR / "assets/omniflow/module_profile.json",
             load_profile(root, "core"),
@@ -282,6 +515,12 @@ def stage(root: Path, destination: Path, *, flutter: str = "flutter") -> dict:
             "sourceCount": plan_data["coreSourceCount"],
             "excludedSources": plan_data["excludedModuleSources"],
             "flutterTarget": plan_data["flutterTarget"],
+            "androidVersionName": android_version_name,
+            "androidVersionCode": int(android_version_code),
+            "releaseSigningPurpose": release_signing,
+            "releaseMinifyEnabled": True,
+            "releaseShrinkResources": True,
+            "zipAbiClassCount": len(abi),
             "androidGradleCompiled": False,
             "apkGenerated": False,
         }, indent=2) + "\n", encoding="utf-8")
@@ -298,6 +537,7 @@ def main() -> int:
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--flutter", default="flutter")
+    parser.add_argument("--release-signing", choices=("local-test", "production"), default="local-test")
     args = parser.parse_args()
     try:
         root = args.root.resolve()
@@ -307,7 +547,8 @@ def main() -> int:
             return 3 if data["referenceBlockers"] else 0
         if args.output is None:
             raise CoreStageRejected("--output is required unless --preflight")
-        stage(root, args.output.absolute(), flutter=args.flutter)
+        stage(root, args.output.absolute(), flutter=args.flutter,
+              release_signing=args.release_signing)
         print("Core-only project staged; run Flutter/Gradle tests before using an APK")
         return 0
     except (CoreStageRejected, BoundaryError, ProfileRejected, OSError,

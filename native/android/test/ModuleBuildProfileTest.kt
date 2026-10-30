@@ -13,6 +13,12 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class ModuleBuildProfileTest {
+    @Test fun coreDeclarationCannotBundleBusinessModules() {
+        assertEquals(emptySet<String>(), ModuleBuildProfile.declaredIds("core", emptySet()))
+        assertEquals(emptySet<String>(), ModuleBuildProfile.declaredIds("core", setOf("browser")))
+        assertEquals(setOf("browser"), ModuleBuildProfile.declaredIds("full", setOf("browser")))
+    }
+
     @Test fun fullHostEmbedsHonestSignedApkModuleMembership() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val manifest = context.assets.open(ModuleBuildProfile.ASSET_NAME).use {

@@ -253,5 +253,18 @@ if xml.count('android.intent.category.LAUNCHER') < 2:
     # One LAUNCHER is the query-visibility declaration; one is the actual activity.
     raise SystemExit("Missing launcher entry or package visibility query")
 
+# Remove the retired APK module installer from older generated hosts.
+xml = re.sub(r'<activity\b[^>]*android:name="\.ModuleInstallActivity"[^>]*/>', '', xml)
+xml = re.sub(r'<uses-permission\b[^>]*android:name="android.permission.REQUEST_INSTALL_PACKAGES"[^>]*/>', '', xml)
+# Fixed private hosts: migrate each declaration independently, without duplicates.
+for name in ('.BrowserHostActivity', '.ZipProbeInstallActivity'):
+    marker = f'android:name="{name}"'
+    if marker not in xml:
+        activity = f'<activity {marker} android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" />'
+        xml = xml.replace('</application>', activity + '\n    </application>', 1)
+    else:
+        declarations = re.findall(r'<activity\b[^>]*android:name="' + re.escape(name) + r'"[^>]*/>', xml, re.S)
+        if len(declarations) != 1 or 'android:exported="false"' not in declarations[0]:
+            raise SystemExit(f"Unsafe ZIP host declaration: {name}")
 manifest.write_text(xml, encoding="utf-8")
 print("Android host split: native RouterEntryActivity launcher + on-demand Flutter MainActivity")

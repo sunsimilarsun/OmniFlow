@@ -137,7 +137,8 @@ class _RouterSettingsPageState extends State<RouterSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.searchOnly) return SearchConfigurationSurface(repository: _repository);
+    if (widget.searchOnly) return SearchConfigurationSurface(repository: _repository,
+      settingsBuilder: (_) => RouterSettingsPage(repository: _repository));
     final rules = _rules;
     final enabled = rules?.where((rule) => rule.enabled).length ?? 0;
     return Scaffold(

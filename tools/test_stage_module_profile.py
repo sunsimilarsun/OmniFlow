@@ -55,8 +55,8 @@ class IndependentModuleStagingTest(unittest.TestCase):
             "lib/src/notes/notes_page.dart": "import 'package:xml/xml.dart';\nclass NotesPage {}\n",
             "lib/src/browser/browser_page.dart":
                 "import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';\n",
-            "native/android/MainActivity.kt": "class MainActivity {}\n",
-            "native/android/RouterEntryActivity.kt": "class RouterEntryActivity {}\n",
+            "native/android/MainActivity.kt": "package dev.omniflow.omniflow\nclass MainActivity {}\n",
+            "native/android/RouterEntryActivity.kt": "package dev.omniflow.omniflow\nclass RouterEntryActivity {}\n",
             "native/android/content/DocumentsWorkspace.kt": "class DocumentsWorkspace {}\n",
             "native/android/BrowserActivity.kt": "class BrowserActivity {}\n",
             "native/android/res/xml/omniflow_accessibility_service.xml": "<accessibility-service />",
@@ -74,6 +74,7 @@ class IndependentModuleStagingTest(unittest.TestCase):
             "modules/flutter_entries/notes.dart":
                 "import 'package:omniflow/src/notes/notes_page.dart';\nvoid main() {}\n",
             "modules/android_manifests/notes.xml": NOTES_MANIFEST,
+            "modules/proguard/omniflow_zip_host_v1.pro": "# fixture host ABI\n",
         }
         for relative, content in files.items():
             self.put(relative, content)
