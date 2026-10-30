@@ -86,6 +86,13 @@ class OmniGlyph(private val name: String, private val tint: Int): Drawable() {
         fun path(vararg v: Float) { val p=Path(); p.moveTo(v[0],v[1]); var i=2
             while(i<v.size){p.lineTo(v[i],v[i+1]);i+=2}; canvas.drawPath(p,pen) }
         when(name) {
+            "google" -> { pen.strokeWidth = 2.7f
+                canvas.drawArc(4.5f,4.5f,19f,19f,38f,305f,false,pen)
+                path(12f,12f,19.5f,12f,19.5f,17f) }
+            "bing", "bilibili", "zhihu" -> { pen.style = Paint.Style.FILL
+                pen.textSize = if (name == "zhihu") 17f else 18f
+                pen.typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                canvas.drawText(if (name == "zhihu") "知" else "B", 5.2f, 18f, pen) }
             "search" -> { canvas.drawCircle(10.5f,10.5f,6.5f,pen);line(16f,16f,21f,21f) }
             "back" -> path(15f,4f,7f,12f,15f,20f)
             "forward" -> path(9f,4f,17f,12f,9f,20f)
