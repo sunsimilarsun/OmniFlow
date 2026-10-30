@@ -65,7 +65,8 @@ internal object NativeShortcutSearch {
         val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
         val source = object : Source {
             override val supported = Build.VERSION.SDK_INT >= 25
-            override fun permitted(): Boolean = launcher?.hasShortcutHostPermission() == true
+            override fun permitted(): Boolean = Build.VERSION.SDK_INT >= 25 &&
+                launcher?.hasShortcutHostPermission() == true
             override fun read(): List<Entry> {
                 if (Build.VERSION.SDK_INT < 25 || launcher == null) return emptyList()
                 val query = LauncherApps.ShortcutQuery().setQueryFlags(
@@ -87,7 +88,8 @@ internal object NativeShortcutSearch {
     }
 
     fun open(activity: Activity, packageName: String, shortcutId: String) {
-        require(Build.VERSION.SDK_INT >= 25) { "此系统不支持应用快捷方式" }
+        if (Build.VERSION.SDK_INT < 25)
+            throw IllegalArgumentException("此系统不支持应用快捷方式")
         require(packageName.isNotBlank() && shortcutId.length in 1..1024) { "快捷方式标识无效" }
         val launcher = activity.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
             ?: throw IllegalArgumentException("快捷方式服务不可用")

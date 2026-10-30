@@ -36,6 +36,7 @@ class SearchSettingsActivity : Activity() {
     private var rules = emptyList<NativeRouteStore.Rule>()
     private var prefs = SearchUiPreferences()
     private var loading = true
+    private var ruleWriteInFlight = false
     private var generation = 0L
     private var pendingScope: String? = null
 
@@ -69,6 +70,7 @@ class SearchSettingsActivity : Activity() {
     private fun reload() {
         val id = ++generation
         loading = true
+        if (rules.isEmpty()) renderLoading() else render()
         io.execute {
             val result = runCatching {
                 NativeRouteStore.loadAll(applicationContext) to
@@ -77,6 +79,7 @@ class SearchSettingsActivity : Activity() {
             ui.post {
                 if (isFinishing || isDestroyed || generation != id) return@post
                 loading = false
+                ruleWriteInFlight = false
                 result.onSuccess { (r, p) ->
                     rules = r
                     prefs = p
@@ -86,7 +89,7 @@ class SearchSettingsActivity : Activity() {
                     heading("搜索配置读取失败")
                     description("现有配置未覆盖：" + (error.message ?: "未知错误"))
                     actionButton("重试") { reload() }
-                    actionButton("明确恢复默认规则") {
+                    actionButton("明确恢复默认规则", mutatesRules = true) {
                         AlertDialog.Builder(this).setTitle("覆盖当前搜索规则？")
                             .setMessage("仅重置 Search 的搜索来源；不读取或迁移旧 Core 数据。")
                             .setPositiveButton("确认重置") { _, _ ->
@@ -126,13 +129,15 @@ class SearchSettingsActivity : Activity() {
         }
         actionButton("选择浅色 / 深色 / 跟随系统") { showThemePicker() }
         heading("搜索来源（" + rules.size + "）")
-        actionButton("新增网页搜索引擎") { showEditor(null, false) }
-        actionButton("新增 App 快捷入口") { showEditor(null, true) }
+        if (loading || ruleWriteInFlight)
+            description("规则正在保存或刷新，请稍后再修改搜索来源。")
+        actionButton("新增网页搜索引擎", mutatesRules = true) { showEditor(null, false) }
+        actionButton("新增 App 快捷入口", mutatesRules = true) { showEditor(null, true) }
         for (rule in rules) showRule(rule)
         heading("规则备份和维护")
         actionButton("复制规则 JSON") { exportRules() }
-        actionButton("从 JSON 导入（会覆盖）") { showImportDialog() }
-        actionButton("恢复默认网页来源") {
+        actionButton("从 JSON 导入（会覆盖）", mutatesRules = true) { showImportDialog() }
+        actionButton("恢复默认网页来源", mutatesRules = true) {
             AlertDialog.Builder(this).setTitle("恢复默认来源？")
                 .setMessage("此操作将覆盖全部现有来源；请先复制 JSON 备份。")
                 .setPositiveButton("确认覆盖") { _, _ ->
@@ -174,13 +179,13 @@ class SearchSettingsActivity : Activity() {
         toolbar.addView(miniButton("删除") { confirmDelete(rule) },
             LinearLayout.LayoutParams(0, dp(46), 1f))
         block.addView(toolbar)
-        block.addView(Switch(this).apply {
+        block.addView(ruleControl(Switch(this).apply {
             text = if (rule.enabled) "参与搜索" else "已停用"
             isChecked = rule.enabled
             setOnCheckedChangeListener { _, checked ->
                 saveRules(rules.map { if (it.id == rule.id) it.copy(enabled = checked) else it })
             }
-        })
+        }))
         rows.addView(block, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(10) })
@@ -269,12 +274,18 @@ class SearchSettingsActivity : Activity() {
     }
 
     private fun saveRules(updated: List<NativeRouteStore.Rule>) {
+        if (loading || ruleWriteInFlight) {
+            toast("规则正在保存或刷新，请稍后重试")
+            return
+        }
+        ruleWriteInFlight = true
+        render()
         io.execute {
             val result = runCatching { NativeRouteStore.save(applicationContext, updated) }
             ui.post {
                 if (isFinishing || isDestroyed) return@post
-                result.onSuccess { reload() }
-                    .onFailure { toast("保存失败：" + (it.message ?: "未确认写入")) }
+                result.onFailure { toast("保存失败：" + (it.message ?: "未确认写入")) }
+                reload()
             }
         }
     }
@@ -362,16 +373,7 @@ class SearchSettingsActivity : Activity() {
                             .setMessage("将以 " + items.size + " 条导入规则覆盖当前 " +
                                 rules.size + " 条规则。建议先复制 JSON 备份。")
                             .setPositiveButton("确认导入") { _, _ ->
-                                io.execute {
-                                    val outcome = runCatching {
-                                        NativeRouteStore.importJson(applicationContext, raw)
-                                    }
-                                    ui.post {
-                                        outcome.onSuccess { if (!isFinishing) reload() }
-                                            .onFailure { toast("导入失败：" +
-                                                (it.message ?: "未知错误")) }
-                                    }
-                                }
+                                saveRules(items)
                             }.setNegativeButton("取消", null).show()
                     }
             }
@@ -407,13 +409,18 @@ class SearchSettingsActivity : Activity() {
         })
     }
 
-    private fun actionButton(label: String, action: () -> Unit) {
-        rows.addView(Button(this).apply { text = label; setOnClickListener { action() } },
+    private fun actionButton(label: String, mutatesRules: Boolean = false, action: () -> Unit) {
+        val button = Button(this).apply { text = label; setOnClickListener { action() } }
+        rows.addView(if (mutatesRules) ruleControl(button) else button,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)))
     }
 
     private fun miniButton(label: String, action: () -> Unit): Button =
-        Button(this).apply { text = label; textSize = 11f; setOnClickListener { action() } }
+        ruleControl(Button(this).apply { text = label; textSize = 11f; setOnClickListener { action() } })
+
+    private fun <T : View> ruleControl(view: T): T = view.also {
+        it.isEnabled = !loading && !ruleWriteInFlight
+    }
 
     private fun settingSwitch(label: String, selected: Boolean, action: (Boolean) -> Unit) {
         rows.addView(Switch(this).apply {

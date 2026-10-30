@@ -78,10 +78,17 @@ class SearchMainActivity : Activity() {
             override fun afterTextChanged(s: Editable?) {}
         })
         panel.input.setOnEditorActionListener { _, action, event ->
-            if (action == EditorInfo.IME_ACTION_SEARCH ||
-                event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER) {
-                submitSearch(); true
-            } else false
+            when {
+                event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER -> {
+                    if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0)
+                        submitSearch()
+                    true
+                }
+                event == null && action == EditorInfo.IME_ACTION_SEARCH -> {
+                    submitSearch(); true
+                }
+                else -> false
+            }
         }
         installInsets()
         installBlur()
@@ -319,6 +326,16 @@ class SearchMainActivity : Activity() {
         }
         val parsed = SearchQueryParser.parse(input, sourceAliases(),
             NativeSearchUtilities::looksLikeCalculation)
+        if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
+            cancelSearch()
+            panel.clearResults()
+            sourceRules.firstOrNull { it.id == parsed.sourceId }?.let { target ->
+                selectedId = target.id
+                paintSources()
+                panel.message("已为本次查询选择 " + target.name + "。输入内容后再搜索。")
+            }
+            return
+        }
         if (parsed.kind == SearchQueryParser.Kind.FORMULA) {
             scheduleSearch(input); return
         }

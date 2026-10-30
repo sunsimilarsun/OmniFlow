@@ -1,16 +1,32 @@
 # OmniFlow
 
-Android 本地优先的信息助手。Core 负责搜索与路由，业务能力按模块提供。**业务模块只通过同签名 ZIP 安装；APK 模块安装方式已删除。** Core 应用本身仍通过 APK 安装。
+Android 本地优先的信息助手。当前架构采用**九个独立 APK**：Search、Browser、Media、Notes、Todo、RSS、AI、Home、Actions。每个应用拥有自己的安装身份、数据与生命周期，可以独立安装和使用；没有必装 Core 或 Search 宿主。应用间协作通过明确、版本化的 Android IPC 按需提供。
 
-当前候选：Core `0.3.5+14` + Browser ZIP v1。原生搜索提供玻璃页面、菜单、应用/联系人/快捷方式/日程/设置/计算及来源图标配置，保留 Core 13 的 ZIP 兼容修复。Z1 probe 仍保留为独立诊断，不与浏览器登记混用。其他模块 ZIP 待后续交付。
+**本轮只构建 OmniFlow Search。** `apps/search/` 是原生 Kotlin Android 工程，安装包名为 `dev.omniflow.search`，拥有自己的搜索规则、设置和权限。其他八个独立应用尚未在本轮开发或构建；仓库中的旧业务源码和历史 APK/ZIP 记录不代表它们已经完成独立交付。
 
-- [Core 14 原生综合搜索](docs/SEARCH_SURFACE_20261030.md)：搜索范围、图标与玻璃界面，以及性能和设备验收边界。
-- [Core 13 浏览器兼容修复](docs/CORE_BROWSER_COMPATIBILITY_20261029.md)：压缩规则修复和实际二进制回归。
-- [Core 职责、优化构建与验收](docs/CORE_BASELINE_20261029.md)：基座收口范围和设备验证边界。
-- [ZIP 唯一交付与浏览器说明](docs/ZIP_ONLY_BROWSER_20261029.md)：当前实现、安装/更新/回退、构建和验证边界。
-- [当前架构](docs/ARCHITECTURE.md)、[实施路线](docs/ROADMAP.md)、[产品功能设计](docs/PRODUCT_IMPLEMENTATION_PLAN_20261029.md)。
-- [GitHub Actions 约束](AGENTS.md)：逐次批准；本轮仅本地构建，不触发 Actions、不合 main。
+- [九独立 APK 架构规范](docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECTURE_V1.md)：应用边界、安装身份、数据所有权和 IPC 约束。
+- [Search 产品规格](docs/SEARCH_PRODUCT_SPEC_V1_20261030.md)：功能范围与行为要求。
+- [统一功能台账](docs/FUNCTIONAL_BACKLOG_V1_20261030.md)：九个应用的功能归属、优先级与交付边界。
+- [Search S0—S6 执行计划](docs/SEARCH_S0_S6_EXECUTION_PLAN_V1_20261030.md)：当前 Search 优先实施路线及各阶段退出条件。
+- [Search 本地编译与修复报告](docs/SEARCH_LOCAL_BUILD_20261030.md)：本轮源码、构建、测试、产物和未验收项以此报告为准。
+- [架构入口](docs/ARCHITECTURE.md)、[路线入口](docs/ROADMAP.md)、[Search 工程说明](apps/search/README.md)。
 
-使用顺序：安装新 Core → 模块中心 → 浏览器「安装 ZIP」→ 选择配套签名 Browser ZIP →「打开」。已安装后「管理 ZIP」用于更新、验证或回退；更新后关闭旧浏览器页再重新打开。
+在仓库根目录执行 `powershell -File scripts/build_search.ps1` 或 `bash scripts/build_search.sh`。构建需要 JDK 17、Android SDK API 36 及工程配置要求的 Gradle；脚本执行 Search 的本地单元测试和 Debug APK 构建。输出路径为 `apps/search/app/build/outputs/apk/debug/app-debug.apk`，实际执行结果和签名信息见本轮报告。
 
-Core 优化构建入口 `scripts/build_core_only.ps1`，默认 ARM64 Release 测试签名；浏览器 ZIP 构建入口 `scripts/build_browser_zip.ps1`。测试和签名校验不替代真机联网、ART 动态加载、后台和站点兼容验收。旧 Split 记录保留在历史文档中，不再作为安装方案。
+Search 当前源码提供原生搜索界面、应用和可用快捷方式查询、按需授权的联系人/日程、搜索来源配置、网页跳转、系统设置与计算。跨应用业务搜索、AI、二维码与 OCR 等按规格后续推进；编译或自动测试不能替代设备安装、权限、输入法、模糊效果和真实系统查询验收。
+
+GitHub Actions 受 [AGENTS.md](AGENTS.md) 的逐次明确授权约束。本地构建不调用 Actions；上传、PR 和合并前仍需核对工作流触发条件。
+
+<details>
+<summary>历史 Core + ZIP 路线与过渡源码</summary>
+
+旧 Core 14 搜索、同签名 ZIP 模块宿主、独立模块验证 APK 和 Split 实验保留在仓库中供追溯。它们不再是九独立应用的交付路线，也不是 Search 的必装依赖。
+
+- [Core 14 原生综合搜索](docs/SEARCH_SURFACE_20261030.md)。
+- [Core 13 浏览器兼容修复](docs/CORE_BROWSER_COMPATIBILITY_20261029.md)。
+- [历史 Core 基线](docs/CORE_BASELINE_20261029.md)。
+- [历史 ZIP 浏览器交付](docs/ZIP_ONLY_BROWSER_20261029.md)。
+
+旧 `scripts/build_core_only.ps1`、`scripts/build_browser_zip.ps1` 及根目录 Flutter bootstrap 服务于这些过渡工程，不作为当前独立 Search 的构建入口。旧版数据不自动读取、迁移或清理。
+
+</details>

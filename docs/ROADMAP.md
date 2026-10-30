@@ -1,6 +1,25 @@
-> **当前优先级：验收 Core 14 搜索页。** 见 [原生综合搜索](SEARCH_SURFACE_20261030.md)、[兼容修复](CORE_BROWSER_COMPATIBILITY_20261029.md) 与 [Core 基线](CORE_BASELINE_20261029.md)。先核对优化产物、输入与图标表现，再实现 Media 及其他业务 ZIP；不把接口预留或历史验证 APK 计作 ZIP 交付。
+# 当前实施路线：Search 独立 APK 优先
 
-# 当前实施路线
+当前采用 [九独立 APK 架构](OMNIFLOW_INDEPENDENT_APPS_ARCHITECTURE_V1.md)，实施范围以 [Search 产品规格](SEARCH_PRODUCT_SPEC_V1_20261030.md)、[统一功能台账](FUNCTIONAL_BACKLOG_V1_20261030.md) 及 [Search S0—S6 执行计划](SEARCH_S0_S6_EXECUTION_PLAN_V1_20261030.md) 为依据。S0—S6 是 Search 当前执行路线；规格文档的草案或评审状态应按其自身标记读取，不能据本入口推断所有需求已经冻结。
+
+**本轮只编译、修复和集成 Search。** Browser、Media、Notes、Todo、RSS、AI、Home、Actions 的独立应用业务开发暂停，本轮不构建这八个 APK。必要接口约定可以保留，尚未实现的业务端或 IPC 不计为可用功能。
+
+1. 核对 S0 的应用边界、查询语义、权限和验收条件；保留功能稳定 ID 与未决项。
+2. 在 `apps/search/` 落实 S1 独立工程，执行本地编译、单元测试和 APK 身份/依赖隔离核验；本轮真实结果见 [本地编译与修复报告](SEARCH_LOCAL_BUILD_20261030.md)。
+3. 按 S2/S3 补齐本机搜索、中文与多关键词、来源配置、快捷方式、联系人/日程及稳定排序。首批源码存在不等于阶段退出条件全部通过。
+4. 按 S4/S5 逐项实施 Search 侧公开应用适配、二维码、IPC、屏幕文字及 OCR；缺失应用、拒绝授权、超时和取消必须保留独立状态。
+5. S6 完成性能、权限、兼容性与发行验收。设备安装、与旧 Core 共存、独立运行、真实 Provider、输入法和系统模糊验证单独记录，不能由本地编译推断。
+
+本地构建使用仓库根目录 `scripts/build_search.ps1` 或 `scripts/build_search.sh`。上传、PR、合并与分支清理保留真实源码和验证交接，并遵守 [AGENTS.md](../AGENTS.md) 的 Actions 逐次授权约束。
+
+旧 Core + ZIP、Split 和 B10 路线保留作历史证据，不再决定新应用交付顺序。旧用户数据不自动迁移或清理。
+
+<details>
+<summary>历史 Core + ZIP 实施路线</summary>
+
+> **历史优先级：验收 Core 14 搜索页。** 见 [原生综合搜索](SEARCH_SURFACE_20261030.md)、[兼容修复](CORE_BROWSER_COMPATIBILITY_20261029.md) 与 [Core 基线](CORE_BASELINE_20261029.md)。以下描述对应旧阶段。
+
+# 历史实施路线
 
 用户已确定删除 APK 模块安装，业务模块只交付 ZIP。当前主入口：[浏览器 ZIP 与验收边界](ZIP_ONLY_BROWSER_20261029.md)。
 
@@ -297,5 +316,7 @@ I1先在**当前聊天权威存储**实现持久契约，便可与D1并行；不
 - 存储依据：[S00 v1](storage/S00_WORKSPACE_PORT_V1.md)、[ledger](../native/android/content/WorkspaceFileLedger.kt)、[S01快照](../native/android/content/S01LegacyNoteRoomSnapshot.kt)、[S02快照](../native/android/content/S02LegacyRoomSnapshot.kt)、[S03适配器](../lib/src/storage/backup_s00_adapter.dart)、[S09](../lib/src/storage/storage_manager_page.dart)。
 - 当前验证：[B2报告](B10_B2_INTEGRATION_AND_TESTING_20261028.md)、[合并PR #112](https://github.com/sunsimilarsun/OmniFlow/pull/112)、[发布构建说明](https://github.com/sunsimilarsun/OmniFlow/releases/download/omniflow-b10-debug-20261028-7018c90/build-info.json)。
 - 本文替代之前ROADMAP中的当前排期；旧文可从Git历史 `7018c90:docs/ROADMAP.md` 查询。v0.1 PRD/API及2026-10-22/26规划保留作历史，不重新成为执行入口。
+
+</details>
 
 </details>

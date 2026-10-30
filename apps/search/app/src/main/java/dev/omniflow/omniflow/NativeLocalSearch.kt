@@ -125,6 +125,7 @@ object NativeLocalSearch {
     }
 
     private fun reading(label: String): String? {
+        if (Build.VERSION.SDK_INT < 29) return null
         if (!label.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN })
             return null
         val transformer = pinyin ?: return null

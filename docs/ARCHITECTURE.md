@@ -1,6 +1,22 @@
-> **Core 13 兼容修复**：[修复记录](CORE_BROWSER_COMPATIBILITY_20261029.md) 说明外部 ABI 禁止优化的原因；基座职责仍见 [Core 基线](CORE_BASELINE_20261029.md)。下文 Browser/Core 10 图保留其阶段事实。
+# 当前架构入口：九个独立 APK
 
-# 当前架构：Core + 签名 ZIP
+2026-10-30 起采用 [OmniFlow Independent Apps 架构规范](OMNIFLOW_INDEPENDENT_APPS_ARCHITECTURE_V1.md)。Search、Browser、Media、Notes、Todo、RSS、AI、Home、Actions 各自拥有安装身份、数据、组件与生命周期，没有必装 Core 或 Search 宿主。共享内容限于编译时无状态工具与合同；可选跨应用协作使用明确、版本化的 Android IPC，不共享私有数据库或运行时实例。
+
+**当前实现与目标分开记录：本轮只构建 Search。** 独立原生工程位于 `apps/search/`，`applicationId` 为 `dev.omniflow.search`；Kotlin 源码暂保留 `dev.omniflow.omniflow` 包名。Search 拥有自己的规则与设置，不加载 Flutter、ZIP 模块或其他业务实现。其余八个应用保留设计、接口约定及历史业务源码，本轮没有开发或构建它们的独立 APK；IPC 目标合同不等于接口已经实现。
+
+- [Search 产品规格](SEARCH_PRODUCT_SPEC_V1_20261030.md)、[统一功能台账](FUNCTIONAL_BACKLOG_V1_20261030.md)：功能和数据所有权依据。
+- [Search S0—S6 执行计划](SEARCH_S0_S6_EXECUTION_PLAN_V1_20261030.md)：阶段范围和验收条件。
+- [本轮本地编译与修复报告](SEARCH_LOCAL_BUILD_20261030.md)：实际构建、测试、APK 身份及未验收项。
+- [实施路线](ROADMAP.md)：Search 优先顺序与历史路线边界。
+
+旧 Core + ZIP 是历史及过渡源码，不再作为新应用架构要求。旧版用户数据不自动读取、迁移或清理。下文中的旧“当前”“下一步”和验证计数只描述对应阶段，不覆盖九独立 APK 规范或本轮报告。
+
+<details>
+<summary>历史 Core + ZIP 架构与过渡实现</summary>
+
+> **历史 Core 13 兼容修复**：[修复记录](CORE_BROWSER_COMPATIBILITY_20261029.md) 说明外部 ABI 禁止优化的原因；当时的基座职责见 [Core 基线](CORE_BASELINE_20261029.md)。下文 Browser/Core 10 图保留其阶段事实。
+
+# 历史架构：Core + 签名 ZIP
 
 用户已确定业务模块只使用 ZIP。详见 [浏览器 ZIP](ZIP_ONLY_BROWSER_20261029.md)。Core 提供固定系统组件与 ABI；浏览器界面、逻辑和私有 HTTP 依赖归 Browser ZIP。完整开发验证包仍可静态组合业务源，不是模块安装交付物。
 
@@ -230,5 +246,7 @@ API凭据始终按origin隔离；诊断/通知/备份不含明文秘密和签名
 - 行为测试验证入口→真实store→回执/投影；codec测试不替代业务接线，Robolectric不替代真实Provider/Alarm/媒体后台与覆盖升级。
 - 每个工作包的故障恢复测试与成功路径同批完成；真实旧数据authority切换受声明范围的恢复/设备门禁约束。
 - 架构新契约由[路线图](ROADMAP.md)对应owner实现和验收后，才从“目标”更新为“当前”。
+
+</details>
 
 </details>

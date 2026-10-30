@@ -9,6 +9,9 @@ build/
 .vscode/
 android/local.properties
 android/.gradle/
+apps/search/.gradle/
+apps/search/.kotlin/
+apps/search/local.properties
 *.iml
 
 # Python test/inspection artifacts
