@@ -377,8 +377,42 @@ class SearchMainActivity : Activity() {
 
     private fun executeRule(rule: NativeRouteStore.Rule, input: String,
                             honorAlias: Boolean = true) {
+        if (rule.actionType in setOf("activity", "deepLink")) {
+            // User-edited shortcuts must be read back and revalidated on a worker.
+            // A stale card or an open parameter dialog cannot launch a changed target.
+            val worker = SearchAsyncWorker.submit {
+                val prepared = runCatching {
+                    val current = NativeRouteStore.loadAll(applicationContext)
+                    val live = current.firstOrNull { it.id == rule.id && it.enabled }
+                        ?: throw IllegalArgumentException("快捷入口已删除或禁用，请重新搜索")
+                    require(live == rule) {
+                        "快捷入口设置已修改，原选择已失效；请重新搜索或打开设置"
+                    }
+                    NativeRouteStore.resolve(input, live, current, honorAlias)
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    prepared.onSuccess { dispatchRoute(it) }
+                        .onFailure {
+                            showMessage("无法打开所选快捷入口：" +
+                                (it.message ?: "目标配置无效") + "；没有切换其他应用")
+                        }
+                }
+            }
+            if (worker == null) showMessage("快捷入口仍在检查，请稍后再试")
+            return
+        }
+        val prepared = runCatching {
+            NativeRouteStore.resolve(input, rule, sourceRules, honorAlias)
+        }
+        prepared.onSuccess { dispatchRoute(it) }.onFailure {
+            showMessage("无法打开所选来源：" + (it.message ?: "目标不可用") +
+                "；没有自动切换目标")
+        }
+    }
+
+    private fun dispatchRoute(route: NativeRouteStore.Resolved) {
         try {
-            val route = NativeRouteStore.resolve(input, rule, sourceRules, honorAlias)
             NativeRouteDispatch.execute(this, route) { url ->
                 AlertDialog.Builder(this).setTitle("打开 OmniFlow Browser")
                     .setMessage("Browser 属于独立 APK。若未安装，可以主动选择系统浏览器。")
