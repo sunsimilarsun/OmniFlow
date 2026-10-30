@@ -97,6 +97,20 @@ class AiZipDeliveryTests(unittest.TestCase):
             with self.assertRaises(BundleRejected):
                 build(dex, Path(tmp) / "old.zip", version=1, min_core=11, module="ai")
 
+    def test_manifest_minimum_allows_core14_but_rejects_core12(self):
+        # Structural preflight only: real JAR signature validation remains in verify().
+        with tempfile.TemporaryDirectory() as tmp:
+            dex = Path(tmp) / "classes.dex"
+            dex.write_bytes(DEX_FIXTURE)
+            zip_path = Path(tmp) / "ai.zip"
+            build(dex, zip_path, version=1, min_core=13, module="ai")
+            with zipfile.ZipFile(zip_path, "a") as archive:
+                archive.writestr("META-INF/TEST.SF", "fixture")
+                archive.writestr("META-INF/TEST.RSA", "fixture")
+            self.assertEqual(13, inspect_ai_zip(zip_path, 14)["minCoreVersionCode"])
+            with self.assertRaises(ReleasePairRejected):
+                inspect_ai_zip(zip_path, 12)
+
     def test_build_requires_existing_core13_signing_and_cross_dex_checks(self):
         script = self.read("scripts/build_ai_zip_release.ps1")
         self.assertIn("CoreApk", script)

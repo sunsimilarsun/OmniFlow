@@ -1,5 +1,6 @@
 param(
   [Parameter(Mandatory)][string]$CoreApk,
+  [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedCoreSha256,
   [Parameter(Mandatory)][string]$Output,
   [Parameter(Mandatory)][string]$D8Jar,
   [string]$Python = 'python',
@@ -13,6 +14,9 @@ $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $CoreApk = [IO.Path]::GetFullPath($CoreApk)
 if (-not (Test-Path -LiteralPath $CoreApk -PathType Leaf)) { throw 'Core13 APK is missing' }
+if ((Get-FileHash -LiteralPath $CoreApk -Algorithm SHA256).Hash -ine $ExpectedCoreSha256) {
+  throw 'Core APK does not match the explicitly selected baseline SHA-256'
+}
 if (-not (Test-Path -LiteralPath $D8Jar -PathType Leaf)) { throw 'D8 jar/executable is missing' }
 $androidJar = Join-Path $AndroidSdk 'platforms/android-36/android.jar'
 if (-not (Test-Path -LiteralPath $androidJar -PathType Leaf)) { throw 'Android SDK API36 is required' }
