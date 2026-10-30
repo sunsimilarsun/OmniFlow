@@ -8,7 +8,8 @@ Android 本地优先的信息助手。当前架构采用**九个独立 APK**：S
 - [Search 产品规格](docs/SEARCH_PRODUCT_SPEC_V1_20261030.md)：功能范围与行为要求。
 - [统一功能台账](docs/FUNCTIONAL_BACKLOG_V1_20261030.md)：九个应用的功能归属、优先级与交付边界。
 - [Search S0—S6 执行计划](docs/SEARCH_S0_S6_EXECUTION_PLAN_V1_20261030.md)：当前 Search 优先实施路线及各阶段退出条件。
-- [Search 本地编译与修复报告](docs/SEARCH_LOCAL_BUILD_20261030.md)：本轮源码、构建、测试、产物和未验收项以此报告为准。
+- [Search 快捷方式选择器本地构建报告](docs/SEARCH_SHORTCUT_PICKER_LOCAL_BUILD_20261030.md)：新增应用快捷方式选择、确认状态恢复及本轮产物与验证。
+- [Search 首版编译与修复报告](docs/SEARCH_LOCAL_BUILD_20261030.md)：保留首次独立 APK 构建证据。
 - [架构入口](docs/ARCHITECTURE.md)、[路线入口](docs/ROADMAP.md)、[Search 工程说明](apps/search/README.md)。
 
 在仓库根目录执行 `powershell -File scripts/build_search.ps1` 或 `bash scripts/build_search.sh`。构建需要 JDK 17、Android SDK API 36 及工程配置要求的 Gradle；脚本执行 Search 的本地单元测试和 Debug APK 构建。输出路径为 `apps/search/app/build/outputs/apk/debug/app-debug.apk`，实际执行结果和签名信息见本轮报告。

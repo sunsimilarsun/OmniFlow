@@ -1,5 +1,7 @@
 # Search：应用快捷方式用户选择模式（P0，2026-10-30）
 
+> 后续本地构建与确认状态修复见 [本轮构建报告](SEARCH_SHORTCUT_PICKER_LOCAL_BUILD_20261030.md)。下方“没有执行 Gradle”等说明保留首次源码交接时的状态；设备验收仍以实际记录为准。
+
 ## 目标与系统边界
 
 用户选择第二种方案：保持 OmniFlow Search 独立 APK，不设置为默认桌面，不通过无障碍/Root/Shizuku 伪装 Shortcut Host 资格。参考 SearchEVO 的“搜索应用功能入口”体验，但不导入其配置，也不猜测目标 App 的内部 Activity 或 URI。

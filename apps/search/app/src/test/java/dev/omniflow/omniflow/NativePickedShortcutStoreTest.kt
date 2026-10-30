@@ -5,6 +5,31 @@ import org.junit.Test
 
 /** Pure policy tests. Platform Intent parceling needs an Android device test. */
 class NativePickedShortcutStoreTest {
+    @Test fun retryOfTheSameSaveRequestReturnsTheExistingEntry() {
+        val id = "43bb4332-58a4-4e84-8e6d-e1a32c799e60"
+        val draft = NativePickedShortcutStore.Draft("扫一扫", "example.app", "intent:scan")
+        val row = NativePickedShortcutStore.Entry(id, "我的扫一扫", draft.owner, draft.intentUri)
+        assertSame(row, NativePickedShortcutStore.existingRequest(listOf(row), id,
+            draft, "我的扫一扫"))
+        assertNull(NativePickedShortcutStore.existingRequest(emptyList(), id,
+            draft, "我的扫一扫"))
+    }
+
+    @Test fun saveRequestCannotBeReusedForDifferentShortcutData() {
+        val id = "43bb4332-58a4-4e84-8e6d-e1a32c799e60"
+        val draft = NativePickedShortcutStore.Draft("扫一扫", "example.app", "intent:scan")
+        val row = NativePickedShortcutStore.Entry(id, "扫一扫", draft.owner, draft.intentUri)
+        for (changed in listOf(draft.copy(owner = "other.app"),
+                draft.copy(intentUri = "intent:other"))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                NativePickedShortcutStore.existingRequest(listOf(row), id, changed, "扫一扫")
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            NativePickedShortcutStore.existingRequest(listOf(row), id, draft, "另一名称")
+        }
+    }
+
     @Test fun metadataMustStayLocalAndBounded() {
         val ok = "intent:#Intent;action=android.intent.action.VIEW;package=example.app;end"
         assertTrue(NativePickedShortcutStore.validMetadata("扫一扫", "example.app", ok))

@@ -25,6 +25,24 @@ internal object NativePickedShortcutStore {
     data class Entry(val id: String, val label: String, val owner: String, val intentUri: String)
     data class Draft(val label: String, val owner: String, val intentUri: String)
 
+    internal fun validateDraft(draft: Draft) {
+        require(validMetadata(draft.label, draft.owner, draft.intentUri)) {
+            "快捷方式草稿无效"
+        }
+        restore(draft.owner, draft.intentUri)
+    }
+
+    internal fun existingRequest(entries: List<Entry>, requestId: String,
+                                 draft: Draft, name: String): Entry? {
+        require(runCatching { UUID.fromString(requestId).toString() == requestId }
+            .getOrDefault(false)) { "快捷方式保存请求无效" }
+        val existing = entries.firstOrNull { it.id == requestId } ?: return null
+        require(existing == Entry(requestId, name, draft.owner, draft.intentUri)) {
+            "此保存请求已用于其他快捷方式，请重新选择"
+        }
+        return existing
+    }
+
     internal fun validMetadata(label: String, owner: String, intentUri: String): Boolean =
         label.isNotBlank() && label.length <= 80 &&
             label.none { Character.isISOControl(it) } &&
@@ -159,16 +177,24 @@ internal object NativePickedShortcutStore {
         val raw = JSONObject().put("version", 1).put("entries", items).toString()
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)
         check(context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-            .edit().putString(KEY, raw).commit()) { "保存快捷方式失败" }
+            // Force a disk write even when retrying an unchanged in-memory value
+            // after an earlier commit failed or its receipt was lost.
+            .edit().putString(KEY, raw).putString("write_nonce", UUID.randomUUID().toString())
+            .commit()) { "保存快捷方式失败" }
     }
 
     @Synchronized
-    fun add(context: Context, draft: Draft, name: String): Entry {
+    fun add(context: Context, draft: Draft, name: String,
+            requestId: String = UUID.randomUUID().toString()): Entry {
         require(validMetadata(name, draft.owner, draft.intentUri)) { "快捷方式名称无效" }
-        restore(draft.owner, draft.intentUri)
+        validateDraft(draft)
         val rows = load(context)
+        existingRequest(rows, requestId, draft, name)?.let { existing ->
+            persist(context, rows)
+            return existing
+        }
         require(rows.size < LIMIT) { "最多保存 64 个快捷方式" }
-        val result = Entry(UUID.randomUUID().toString(), name, draft.owner, draft.intentUri)
+        val result = Entry(requestId, name, draft.owner, draft.intentUri)
         persist(context, rows + result)
         return result
     }

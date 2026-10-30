@@ -43,6 +43,13 @@ class SearchSettingsActivity : Activity() {
     private var pickedShortcuts = emptyList<NativePickedShortcutStore.Entry>()
     private var pendingPicker: NativeShortcutPicker.Provider? = null
     private var discoveringShortcutProviders = false
+    private var pendingShortcutDraft: NativePickedShortcutStore.Draft? = null
+    private var pendingShortcutRequestId: String? = null
+    private var pendingShortcutName = ""
+    private var pendingShortcutWasSaving = false
+    private var shortcutSaveInFlight = false
+    private var shortcutConfirmation: AlertDialog? = null
+    private var shortcutNameInput: EditText? = null
 
     companion object {
         private const val PERMISSION_CODE = 3171
@@ -50,6 +57,12 @@ class SearchSettingsActivity : Activity() {
         private const val PICK_PACKAGE = "shortcut_picker_package"
         private const val PICK_CLASS = "shortcut_picker_class"
         private const val PICK_LABEL = "shortcut_picker_label"
+        private const val DRAFT_LABEL = "shortcut_draft_label"
+        private const val DRAFT_OWNER = "shortcut_draft_owner"
+        private const val DRAFT_URI = "shortcut_draft_uri"
+        private const val DRAFT_REQUEST = "shortcut_draft_request"
+        private const val DRAFT_NAME = "shortcut_draft_name"
+        private const val DRAFT_SAVING = "shortcut_draft_saving"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,6 +82,21 @@ class SearchSettingsActivity : Activity() {
                 pendingPicker = NativeShortcutPicker.Provider(pkg, cls, title)
         }
         renderLoading()
+        if (savedInstanceState?.containsKey(DRAFT_URI) == true) {
+            runCatching {
+                val draft = NativePickedShortcutStore.Draft(
+                    savedInstanceState.getString(DRAFT_LABEL).orEmpty(),
+                    savedInstanceState.getString(DRAFT_OWNER).orEmpty(),
+                    savedInstanceState.getString(DRAFT_URI).orEmpty())
+                val requestId = savedInstanceState.getString(DRAFT_REQUEST).orEmpty()
+                val name = savedInstanceState.getString(DRAFT_NAME).orEmpty()
+                NativePickedShortcutStore.validateDraft(draft)
+                require(name.length <= 80) { "快捷方式名称过长" }
+                NativePickedShortcutStore.existingRequest(emptyList(), requestId, draft, name)
+                showShortcutSaveDialog(draft, requestId, name,
+                    savedInstanceState.getBoolean(DRAFT_SAVING))
+            }.onFailure { toast("快捷方式草稿无法恢复，请重新选择：" + it.message.orEmpty()) }
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -77,6 +105,15 @@ class SearchSettingsActivity : Activity() {
             outState.putString(PICK_PACKAGE, provider.packageName)
             outState.putString(PICK_CLASS, provider.className)
             outState.putString(PICK_LABEL, provider.label)
+        }
+        pendingShortcutDraft?.let { draft ->
+            outState.putString(DRAFT_LABEL, draft.label)
+            outState.putString(DRAFT_OWNER, draft.owner)
+            outState.putString(DRAFT_URI, draft.intentUri)
+            outState.putString(DRAFT_REQUEST, pendingShortcutRequestId)
+            outState.putString(DRAFT_NAME,
+                shortcutNameInput?.text?.toString() ?: pendingShortcutName)
+            outState.putBoolean(DRAFT_SAVING, pendingShortcutWasSaving)
         }
     }
 
@@ -87,7 +124,12 @@ class SearchSettingsActivity : Activity() {
 
     override fun onDestroy() {
         generation++
-        io.shutdownNow()
+        // Already confirmed writes must finish across configuration changes.
+        io.shutdown()
+        shortcutConfirmation?.setOnDismissListener(null)
+        shortcutConfirmation?.dismiss()
+        shortcutConfirmation = null
+        shortcutNameInput = null
         super.onDestroy()
     }
 
@@ -185,6 +227,10 @@ class SearchSettingsActivity : Activity() {
 
     private fun chooseShortcutProvider() {
         if (loading || discoveringShortcutProviders) return
+        if (pendingShortcutDraft != null || pendingPicker != null) {
+            toast("请先完成或关闭当前快捷方式选择")
+            return
+        }
         discoveringShortcutProviders = true
         toast("正在读取可创建快捷方式的应用")
         io.execute {
@@ -245,20 +291,43 @@ class SearchSettingsActivity : Activity() {
         }.onSuccess { showShortcutSaveDialog(it) }
     }
 
-    private fun showShortcutSaveDialog(draft: NativePickedShortcutStore.Draft) {
+    private fun clearShortcutDraft() {
+        pendingShortcutDraft = null
+        pendingShortcutRequestId = null
+        pendingShortcutName = ""
+        pendingShortcutWasSaving = false
+        shortcutNameInput = null
+        shortcutConfirmation = null
+    }
+
+    private fun showShortcutSaveDialog(draft: NativePickedShortcutStore.Draft,
+                                      requestId: String = UUID.randomUUID().toString(),
+                                      editedName: String = draft.label,
+                                      wasSaving: Boolean = false) {
+        pendingShortcutDraft = draft
+        pendingShortcutRequestId = requestId
+        pendingShortcutName = editedName
+        pendingShortcutWasSaving = wasSaving
         val name = EditText(this).apply {
             hint = "快捷方式名称"
-            setText(draft.label)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(80))
+            setText(editedName)
             setSingleLine(true)
+            isEnabled = !wasSaving
             setPadding(dp(16), dp(8), dp(16), dp(8))
             selectAll()
         }
         val dialog = AlertDialog.Builder(this).setTitle("保存到 OmniFlow Search")
             .setMessage("该入口来自 " + draft.owner +
-                "。仅保存到 Search 私有存储，不添加桌面图标。")
+                "。仅保存到 Search 私有存储，不添加桌面图标。" +
+                if (wasSaving) "\n上次保存已提交，结果待确认；点击核对使用原请求，不会重复新增。关闭不会撤销已提交的保存。"
+                else "")
             .setView(name)
-            .setPositiveButton("保存", null)
-            .setNegativeButton("取消", null).create()
+            .setPositiveButton(if (wasSaving) "核对并完成保存" else "保存", null)
+            .setNegativeButton(if (wasSaving) "关闭" else "取消", null).create()
+        shortcutConfirmation = dialog
+        shortcutNameInput = name
+        dialog.setOnDismissListener { if (!shortcutSaveInFlight) clearShortcutDraft() }
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val label = name.text.toString().trim()
@@ -266,18 +335,32 @@ class SearchSettingsActivity : Activity() {
                     toast("请输入 1–80 个字符的快捷方式名称")
                     return@setOnClickListener
                 }
+                pendingShortcutName = label
+                pendingShortcutWasSaving = true
+                shortcutSaveInFlight = true
+                name.isEnabled = false
+                dialog.setCancelable(false)
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = false
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
                 io.execute {
                     val result = runCatching {
-                        NativePickedShortcutStore.add(applicationContext, draft, label)
+                        NativePickedShortcutStore.add(applicationContext, draft, label, requestId)
                     }
                     ui.post {
                         if (isFinishing || isDestroyed) return@post
+                        shortcutSaveInFlight = false
                         result.onSuccess {
+                            clearShortcutDraft()
                             dialog.dismiss()
                             toast("已保存快捷方式：" + it.label)
                             reload()
                         }.onFailure {
+                            dialog.setCancelable(true)
+                            dialog.setMessage("保存结果未确认。重试使用同一请求，不会重复新增；关闭不会撤销已提交的保存。")
+                            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).apply {
+                                isEnabled = true
+                                text = "关闭"
+                            }
                             dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
                             toast("保存失败：" + (it.message ?: "存储不可用"))
                         }

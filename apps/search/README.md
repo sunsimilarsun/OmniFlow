@@ -9,7 +9,7 @@ Search 是 [九独立 APK 架构](../../docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECT
 
 在仓库根目录执行 `powershell -File scripts/build_search.ps1` 或 `bash scripts/build_search.sh`。需要 Android SDK API 36、JDK 17 及 Gradle 构建配置指定的工具版本；可用 `GRADLE_BIN` 指定本地 Gradle。脚本执行 `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`，输出目标为 `apps/search/app/build/outputs/apk/debug/app-debug.apk`。
 
-**实际构建、修复、测试、签名、产物与设备验收状态以 [本轮本地编译报告](../../docs/SEARCH_LOCAL_BUILD_20261030.md) 为准。** 输出路径或源码存在本身不表示编译或安装已经通过。
+**当前候选版本为 `0.1.1-p0+2`，本轮构建、修复、测试、签名与设备验收状态见 [快捷方式选择器本地构建报告](../../docs/SEARCH_SHORTCUT_PICKER_LOCAL_BUILD_20261030.md)。** [首版报告](../../docs/SEARCH_LOCAL_BUILD_20261030.md) 保留此前证据；输出路径或源码存在本身不表示安装已验收。
 
 ## 范围与路线
 
@@ -21,7 +21,7 @@ Search 是 [九独立 APK 架构](../../docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECT
 - 所选入口使用 Search 私有记录，按名称参与统一搜索；点击前重查身份与 Intent。可从设置中删除，不创建桌面图标，也不需要系统 Shortcut Host 权限。
 - 旧式可执行 `EXTRA_SHORTCUT_INTENT` 会经过包名、URI、参数、序列化回读验证。仅返回现代 Launcher 专用结果或未公开创建入口的 App 无法通过此模式导入；原公开 Activity、Deep Link 可作为备选。
 - 已选快捷方式**不包含在规则 JSON 导出中**，且应用当前 `allowBackup=false`，卸载 Search 将丢失这类记录；后续如加入明确备份需单独设计安全导出协议。
-- **这是尚待 Gradle / Lint / APK 和真机验证的源码分支，不是已成功编译的新 APK。** [实施与设备验收](../../docs/SEARCH_APP_SHORTCUT_PICKER_P0_20261030.md)。
+- 初始源码交接与设备场景见 [实施与设备验收](../../docs/SEARCH_APP_SHORTCUT_PICKER_P0_20261030.md)，后续本地编译证据见 [本轮构建报告](../../docs/SEARCH_SHORTCUT_PICKER_LOCAL_BUILD_20261030.md)；真实目标 App 的选择、保存、搜索和启动仍需设备验收。
 
 ### 2026-10-30 P0 定向修复（独立分支，尚未设备验收）
 
