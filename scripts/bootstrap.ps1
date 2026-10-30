@@ -161,7 +161,7 @@ foreach ($batchBTest in @('BrowserOpenDataB1ContractTest.kt', 'BrowserOpenDataTe
 }
 
 Copy-Item (Join-Path $project 'native/android/test/BrowserAbpRulesTest.kt') (Join-Path $testDir 'BrowserAbpRulesTest.kt') -Force
-foreach ($moduleTest in @('ModuleCatalogChecks.kt', 'ModuleCatalogTest.kt', 'ModuleHostTestFixtures.kt', 'ModuleHostLifecycleTest.kt', 'BrowserHostFailureTest.kt', 'NativeSearchUtilitiesTest.kt', 'NativeShortcutSearchTest.kt', 'NativeSearchProvidersTest.kt', 'SystemSearchBridgeTest.kt', 'NativeSearchIconResolverTest.kt', 'OmniUiPreferencesTest.kt', 'FloatingSearchPanelTest.kt', 'RouterInsetsPolicyTest.kt', 'CoreModuleProviderTest.kt', 'MediaCapabilityRouterTest.kt', 'ZipSignedProviderVerificationTest.kt', 'ZipModuleRemovalTest.kt', 'ZipModuleUninstallUiTest.kt')) {
+foreach ($moduleTest in @('ModuleCatalogChecks.kt', 'ModuleCatalogTest.kt', 'ModuleHostTestFixtures.kt', 'ModuleHostLifecycleTest.kt', 'BrowserHostFailureTest.kt', 'NativeSearchUtilitiesTest.kt', 'SearchCorePipelineTest.kt', 'NativeShortcutSearchTest.kt', 'NativeSearchProvidersTest.kt', 'SystemSearchBridgeTest.kt', 'NativeSearchIconResolverTest.kt', 'OmniUiPreferencesTest.kt', 'FloatingSearchPanelTest.kt', 'RouterInsetsPolicyTest.kt', 'CoreModuleProviderTest.kt', 'MediaCapabilityRouterTest.kt', 'ZipSignedProviderVerificationTest.kt', 'ZipModuleRemovalTest.kt', 'ZipModuleUninstallUiTest.kt')) {
   Copy-Item (Join-Path $project ('native/android/test/' + $moduleTest)) (Join-Path $testDir $moduleTest) -Force
 }
 Copy-Item (Join-Path $project 'native/android/test/ModulePreferencesTest.kt') (Join-Path $testDir 'ModulePreferencesTest.kt') -Force
@@ -258,6 +258,8 @@ Copy-Item (Join-Path $project 'native/android/NativeTodoSuggestions.kt') (Join-P
 Copy-Item (Join-Path $project 'native/android/NativeTodoSearchPortAdapter.kt') (Join-Path $kotlin 'NativeTodoSearchPortAdapter.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeLocalSearch.kt') (Join-Path $kotlin 'NativeLocalSearch.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeSearchUtilities.kt') (Join-Path $kotlin 'NativeSearchUtilities.kt') -Force
+Copy-Item (Join-Path $project 'native/android/SearchQueryParser.kt') (Join-Path $kotlin 'SearchQueryParser.kt') -Force
+Copy-Item (Join-Path $project 'native/android/UnifiedSearchRanking.kt') (Join-Path $kotlin 'UnifiedSearchRanking.kt') -Force
 Copy-Item (Join-Path $project 'native/android/RouterInsetsPolicy.kt') (Join-Path $kotlin 'RouterInsetsPolicy.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeShortcutSearch.kt') (Join-Path $kotlin 'NativeShortcutSearch.kt') -Force
 Copy-Item (Join-Path $project 'native/android/NativeSearchIconResolver.kt') (Join-Path $kotlin 'NativeSearchIconResolver.kt') -Force
