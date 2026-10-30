@@ -180,6 +180,12 @@ object NativeRouteStore {
         }
         if (rule.entryType in setOf("public_deeplink", "public_web")) {
             require(rule.urlTemplate.contains("{query}")) { "应用搜索地址需要 {query}" }
+            val scheme = URI.create(rule.urlTemplate.replace("{query}", "safe")).scheme
+                ?.lowercase(Locale.ROOT)
+            require(scheme !in setOf("tel", "sms", "smsto", "mms", "mmsto",
+                "mailto", "market", "callto", "geo")) {
+                "电话、短信、邮件与其他非搜索 Scheme 不能作为应用内部搜索"
+            }
             RouterOpenRule.parse(mapOf("id" to rule.id, "name" to rule.name,
                 "alias" to rule.alias,
                 "mode" to if (rule.entryType == "public_web") "system" else "specifiedApp",
