@@ -367,9 +367,10 @@ object NativeLocalSearch {
             val phoneUri = Phone.CONTENT_FILTER_URI.buildUpon().appendPath(term)
                 .appendQueryParameter(ContactsContract.DIRECTORY_PARAM_KEY, "0")
                 .appendQueryParameter("limit", "12").build()
-            context.contentResolver.query(phoneUri,
-                arrayOf(Phone.CONTACT_ID, Phone.DISPLAY_NAME_PRIMARY, Phone.NUMBER, Phone.LOOKUP_KEY),
-                null, null, null, cancellation)?.use { cursor ->
+            try {
+                context.contentResolver.query(phoneUri,
+                    arrayOf(Phone.CONTACT_ID, Phone.DISPLAY_NAME_PRIMARY, Phone.NUMBER, Phone.LOOKUP_KEY),
+                    null, null, null, cancellation)?.use { cursor ->
                 var scanned = 0
                 while (found.size < 8 && scanned++ < 32 && cursor.moveToNext()) {
                     checkCancellation(cancellation)
@@ -380,7 +381,14 @@ object NativeLocalSearch {
                         id = id, lookupKey = cursor.getString(3),
                         rank = NativeAppNameMatcher.rank(term, title, "") ?: 10))
                 }
-            } ?: throw IllegalStateException("Phone provider unavailable")
+                } ?: if (found.isEmpty()) {
+                    throw IllegalStateException("Phone provider unavailable")
+                } else Unit
+            } catch (error: OperationCanceledException) { throw error }
+            catch (error: SecurityException) { throw error }
+            catch (error: RuntimeException) {
+                if (found.isEmpty()) throw error
+            }
         }
         // Some OEM filter providers only index name prefixes. On an explicit Han
         // query, run a bounded server-side substring selection as a fallback.
