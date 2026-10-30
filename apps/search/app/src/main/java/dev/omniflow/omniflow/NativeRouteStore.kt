@@ -176,13 +176,16 @@ object NativeRouteStore {
         var rule = selected
         require(query.length <= 4096 && !query.contains('\u0000')) { "查询过长或含非法字符" }
         if (honorAlias) {
-            val prefix = query.substringBefore(' ')
-            val found = rules.firstOrNull {
-                it.enabled && it.alias.isNotBlank() && it.alias.equals(prefix, ignoreCase = true)
-            }
-            if (found != null && query.length > prefix.length) {
-                rule = found
-                query = query.substring(prefix.length).trim()
+            val match = Regex("^([A-Za-z0-9_-]{1,20})\\s+([\\s\\S]+)$").find(query)
+            if (match != null) {
+                val prefix = match.groupValues[1]
+                val found = rules.firstOrNull {
+                    it.enabled && it.alias.isNotBlank() && it.alias.equals(prefix, ignoreCase = true)
+                }
+                if (found != null) {
+                    rule = found
+                    query = match.groupValues[2].trim()
+                }
             }
         }
         require(rule.enabled) { "此搜索来源已停用" }
