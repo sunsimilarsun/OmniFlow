@@ -296,6 +296,10 @@
     "native/android/NativeSearchUtilities.kt": "core",
     "native/android/NativeShortcutSearch.kt": "core",
     "native/android/NativeSearchIconResolver.kt": "core",
-    "native/android/RouterInsetsPolicy.kt": "core"
+    "native/android/RouterInsetsPolicy.kt": "core",
+    "native/android/AiZipEntry.kt": "ai",
+    "native/android/AiZipHistory.kt": "ai",
+    "native/android/AiZipScreen.kt": "ai",
+    "native/android/AiZipTransport.kt": "ai"
   }
 }
