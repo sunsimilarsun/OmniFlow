@@ -115,8 +115,9 @@ internal object NativePickedShortcutStore {
         require(target != null) {
             "此应用返回的是系统桌面专用快捷方式，没有可供 Search 执行的 Intent"
         }
-        val name = data.getStringExtra(Intent.EXTRA_SHORTCUT_NAME)
-            ?.trim()?.takeIf(String::isNotEmpty) ?: fallbackName.take(80)
+        val name = data.getStringExtra(Intent.EXTRA_SHORTCUT_NAME).orEmpty()
+            .filterNot { Character.isISOControl(it) }.trim().take(80)
+            .ifBlank { fallbackName.filterNot { Character.isISOControl(it) }.take(80) }
         val encoded = capture(owner, target)
         require(validMetadata(name, owner, encoded)) { "快捷方式名称或数据无效" }
         return Draft(name, owner, encoded)
