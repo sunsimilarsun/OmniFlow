@@ -19,6 +19,14 @@ $project = Join-Path $Output 'media-project'
 Invoke-Checked {
   & $Python (Join-Path $root 'tools/stage_module_profile.py') --root $root --module media --output $project
 }
+# Standalone library resource verification needs the unchanged host theme
+# referenced by its manifest. This does not provide Media3 runtime resources.
+$featureValues = Join-Path $project 'android/feature/src/main/res/values'
+New-Item -ItemType Directory -Force -Path $featureValues | Out-Null
+[xml]$hostThemes = Get-Content -LiteralPath (Join-Path $project 'android/app/src/main/res/values/omniflow_glass_theme.xml') -Raw
+$browserTheme = $hostThemes.resources.style | Where-Object { $_.name -eq 'OmniFlowBrowserTheme' }
+if (-not $browserTheme) { throw 'Host Browser theme missing' }
+('<resources>' + $browserTheme.OuterXml + '</resources>') | Set-Content -LiteralPath (Join-Path $featureValues 'omniflow_host_theme.xml') -Encoding utf8
 if ($RunTests) {
   foreach ($pattern in @('test_media_zip_host_boundary.py', 'test_verify_media_release_aar.py')) {
     Invoke-Checked {
