@@ -7,7 +7,9 @@ package dev.omniflow.omniflow
  */
 internal object SearchSourcePolicy {
     fun acceptsQuery(actionType: String, entryType: String = ""): Boolean =
-        actionType == "url" || (actionType == "app_search" && entryType != "open_only")
+        actionType == "url" || (actionType == "app_search" &&
+            entryType in setOf("public_intent", "public_deeplink",
+                "public_activity", "public_web"))
 
     fun showInDock(actionType: String, entryType: String, enabled: Boolean,
                    showInDock: Boolean): Boolean =
