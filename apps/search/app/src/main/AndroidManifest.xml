@@ -9,6 +9,10 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- Public app-search actions are discoverable without QUERY_ALL_PACKAGES. -->
+        <intent>
+            <action android:name="android.intent.action.SEARCH" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
