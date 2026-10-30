@@ -256,9 +256,8 @@ object NativeLocalSearch {
                 componentName = app.componentName, matchType = match, rank = rank))
         }
         val shortcuts = if (!scopes.apps) NativeShortcutSearch.Snapshot(emptyList(), "disabled")
-            else if (term.length < 2 && term.none {
-                Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN
-            }) NativeShortcutSearch.Snapshot(emptyList(), "short_query")
+            else if (!shortQueryAllowed(term))
+                NativeShortcutSearch.Snapshot(emptyList(), "short_query")
             else NativeShortcutSearch.snapshot(context, cancellation)
         val appNames = apps.associate { it.packageName to it.label }
         result += shortcuts.entries.mapNotNull { entry ->
@@ -327,14 +326,17 @@ object NativeLocalSearch {
                     .bindConfiguredRoute(rule.mode, rule.actionType, rule.urlTemplate)
             }.sortedWith(compareBy<Item>({ it.rank }, { it.title })).take(8).toList()
 
+    /** One Han character is useful in both contact and shortcut searches. */
+    internal fun shortQueryAllowed(query: String): Boolean =
+        query.length >= 2 || query.any {
+            Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN
+        }
+
     internal fun providerState(enabled: Boolean, permission: Boolean, query: String): String = when {
         !enabled -> "disabled"
         !permission -> "permission_denied"
-        // One Han character is a useful surname search; keep the single Latin
-        // character guard to avoid broad address-book scans while typing.
-        query.length < 2 && query.none {
-            Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN
-        } -> "short_query"
+        // Keep the single Latin character guard to avoid broad address-book scans.
+        !shortQueryAllowed(query) -> "short_query"
         else -> "available"
     }
 
