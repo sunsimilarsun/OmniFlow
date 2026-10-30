@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
@@ -15,6 +16,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.ArrayAdapter
+import android.widget.AdapterView
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -111,6 +113,7 @@ class SearchSettingsActivity : Activity() {
         rows.removeAllViews()
         val palette = OmniPalette.current(this, prefs.theme)
         rows.setBackgroundColor(palette.screen)
+        (rows.parent as? ScrollView)?.setBackgroundColor(palette.screen)
         heading("OmniFlow Search 设置")
         description("此页面只修改 Search 自己的规则和权限，不依赖 Core 或其他 APK。")
         heading("本机搜索范围")
@@ -128,12 +131,13 @@ class SearchSettingsActivity : Activity() {
             updatePrefs { p -> p.copy(showSourceLabels = enable) }
         }
         actionButton("选择浅色 / 深色 / 跟随系统") { showThemePicker() }
-        heading("搜索来源（" + rules.size + "）")
+        heading("搜索来源与快捷入口（" + rules.size + "）")
+        description("网页搜索、应用内部搜索与一键快捷动作使用同一份有序列表。" +
+            "悬浮栏只显示能接收关键词的来源，点击立即搜索；左侧始终是默认来源。")
         if (loading || ruleWriteInFlight)
-            description("规则正在保存或刷新，请稍后再修改搜索来源。")
-        actionButton("新增网页搜索引擎", mutatesRules = true) { showEditor(null, false) }
-        actionButton("新增 App 快捷入口", mutatesRules = true) { showEditor(null, true) }
-        for (rule in rules) showRule(rule)
+            description("规则正在保存或刷新，暂时不能修改。")
+        actionButton("＋ 添加搜索来源或快捷入口", mutatesRules = true) { showAddEntry() }
+        rules.forEachIndexed { index, rule -> showRule(rule, index) }
         heading("规则备份和维护")
         actionButton("复制规则 JSON") { exportRules() }
         actionButton("从 JSON 导入（会覆盖）", mutatesRules = true) { showImportDialog() }
@@ -149,46 +153,114 @@ class SearchSettingsActivity : Activity() {
             " 不会绕过目标 App 权限或通过无障碍模拟点击。")
     }
 
-    private fun showRule(rule: NativeRouteStore.Rule) {
+    private fun showAddEntry() {
+        AlertDialog.Builder(this).setTitle("添加搜索来源或快捷入口")
+            .setItems(arrayOf("网页搜索引擎", "应用内部搜索", "一键快捷入口")) { _, index ->
+                when (index) {
+                    0 -> showEditor(null, false)
+                    1 -> showAppSearchEditor(null)
+                    2 -> showEditor(null, true)
+                }
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun showRule(rule: NativeRouteStore.Rule, position: Int) {
+        val palette = OmniPalette.current(this, prefs.theme)
         val block = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(11), dp(12), dp(11))
-            setBackgroundColor(if (rule.enabled) Color.rgb(232, 240, 236)
-                else Color.rgb(227, 229, 228))
+            setPadding(dp(13), dp(12), dp(13), dp(11))
+            background = OmniNativeUi.glassBackground(this@SearchSettingsActivity,
+                palette, 17, false)
+            alpha = if (rule.enabled) 1f else .72f
         }
-        val defaultText = if (prefs.defaultRuleId == rule.id) "（默认）" else ""
+        val type = when (rule.actionType) {
+            "app_search" -> when (rule.entryType) {
+                "public_web" -> "应用公开网页搜索"
+                "open_only" -> "打开应用（无关键词）"
+                else -> "应用内部搜索"
+            }
+            "activity" -> "一键快捷入口"
+            else -> "网页搜索引擎"
+        }
+        val name = TextView(this).apply {
+            text = rule.name + if (prefs.defaultRuleId == rule.id) "  · 默认" else ""
+            textSize = 15f
+            setTextColor(palette.text)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        }
+        block.addView(name)
         block.addView(TextView(this).apply {
-            text = rule.name + " " + defaultText
-            textSize = 17f
-            setTextColor(Color.rgb(23, 49, 44))
-        })
-        block.addView(TextView(this).apply {
-            text = if (rule.actionType == "activity")
-                "应用入口 · " + rule.packageName.orEmpty() + "/" + rule.targetClass.orEmpty()
-            else "网页来源 · " + rule.urlTemplate.take(140)
+            text = type + " · " + if (rule.enabled) "已启用" else "已停用"
             textSize = 12f
-            setTextColor(Color.DKGRAY)
+            setTextColor(palette.secondary)
+            setPadding(0, dp(4), 0, dp(4))
         })
-        val toolbar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        toolbar.addView(miniButton("设为默认") { updatePrefs {
-            p -> p.copy(defaultRuleId = rule.id)
-        } }, LinearLayout.LayoutParams(0, dp(46), 1f))
-        toolbar.addView(miniButton("编辑") {
-            showEditor(rule, rule.actionType == "activity")
-        }, LinearLayout.LayoutParams(0, dp(46), 1f))
-        toolbar.addView(miniButton("删除") { confirmDelete(rule) },
-            LinearLayout.LayoutParams(0, dp(46), 1f))
-        block.addView(toolbar)
+        block.addView(TextView(this).apply {
+            text = when (rule.actionType) {
+                "activity" -> rule.packageName.orEmpty() + " / " + rule.targetClass.orEmpty()
+                "app_search" -> rule.packageName.orEmpty() + " · " + rule.entryType
+                else -> rule.urlTemplate.take(100)
+            }
+            textSize = 11f
+            setTextColor(palette.muted)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        fun actionRow(vararg actions: Pair<String, () -> Unit>) {
+            val toolbar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(9), 0, 0)
+            }
+            for ((label, handler) in actions) toolbar.addView(
+                miniButton(label, handler), LinearLayout.LayoutParams(0, dp(42), 1f))
+            block.addView(toolbar)
+        }
+        val canDefault = rule.acceptsQuery
+        if (canDefault) {
+            actionRow(
+                (if (prefs.defaultRuleId == rule.id) "默认方式" else "设为默认") to {
+                    if (rule.enabled) updatePrefs { it.copy(defaultRuleId = rule.id) }
+                    else toast("请先启用这个搜索来源")
+                },
+                "编辑" to { editRule(rule) },
+                "删除" to { confirmDelete(rule) })
+        } else actionRow("编辑" to { editRule(rule) }, "删除" to { confirmDelete(rule) })
+        actionRow("↑ 上移" to { moveRule(position, -1) },
+            "↓ 下移" to { moveRule(position, 1) })
         block.addView(ruleControl(Switch(this).apply {
-            text = if (rule.enabled) "参与搜索" else "已停用"
+            text = if (rule.enabled) "已启用" else "已停用"
             isChecked = rule.enabled
-            setOnCheckedChangeListener { _, checked ->
-                saveRules(rules.map { if (it.id == rule.id) it.copy(enabled = checked) else it })
+            setTextColor(palette.text)
+            setOnCheckedChangeListener { _, enabled ->
+                saveRules(rules.map { if (it.id == rule.id) it.copy(enabled = enabled) else it })
+            }
+        }))
+        if (rule.acceptsQuery) block.addView(ruleControl(Switch(this).apply {
+            text = "显示在悬浮搜索栏 · 点击直接搜索"
+            textSize = 12f
+            setTextColor(palette.secondary)
+            isChecked = rule.showInDock
+            setOnCheckedChangeListener { _, show ->
+                saveRules(rules.map { if (it.id == rule.id) it.copy(showInDock = show) else it })
             }
         }))
         rows.addView(block, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(10) })
+        ).apply { bottomMargin = dp(9) })
+    }
+
+    private fun editRule(rule: NativeRouteStore.Rule) {
+        if (rule.actionType == "app_search") showAppSearchEditor(rule)
+        else showEditor(rule, rule.actionType == "activity")
+    }
+
+    private fun moveRule(index: Int, delta: Int) {
+        val target = index + delta
+        if (target !in rules.indices) return
+        val next = rules.toMutableList()
+        val moved = next.removeAt(index)
+        next.add(target, moved)
+        saveRules(next)
     }
 
     private fun showEditor(existing: NativeRouteStore.Rule?, activityEntry: Boolean) {
@@ -248,7 +320,8 @@ class SearchSettingsActivity : Activity() {
                     packageName = targetPackage.text.toString().trim().ifBlank { null },
                     targetClass = targetClass?.text?.toString()?.trim()?.ifBlank { null },
                     enabled = existing?.enabled ?: true,
-                    iconKey = existing?.iconKey ?: if (activityEntry) "app" else "globe"
+                    iconKey = existing?.iconKey ?: if (activityEntry) "app" else "globe",
+                    showInDock = existing?.showInDock ?: !activityEntry
                 )
                 val next = if (existing == null) rules + result
                     else rules.map { if (it.id == existing.id) result else it }
