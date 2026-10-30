@@ -98,8 +98,10 @@ class SearchUpgradeCompatibilityTest {
         val rule = NativeRouteStore.upgradeLegacyRule(legacySearch()).copy(
             entryType = "public_intent", targetClass = null)
         for (type in listOf("public_intent", "open_only")) {
-            for (bad in listOf(rule.copy(entryType = type, alias = "bad alias"),
-                rule.copy(entryType = type, iconKey = "x".repeat(33)))) {
+            val entry = rule.copy(entryType = type,
+                intentAction = if (type == "open_only") "" else rule.intentAction)
+            for (bad in listOf(entry.copy(alias = "bad alias"),
+                entry.copy(iconKey = "x".repeat(33)))) {
                 assertThrows(IllegalArgumentException::class.java) { NativeRouteStore.validateAll(listOf(bad)) }
             }
         }

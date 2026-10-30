@@ -1,6 +1,6 @@
 # Search v0.21 本地构建与升级修复（2026-10-31）
 
-构建基线为 `feature/search-v021-direct-sources-ui-20261030` 的 `6279705d37ec76c8ff7f6c14733e8c5b152c315d`。本轮只构建独立 `apps/search`；本地 Debug 构建及自动检查通过，设备验收 NOT RUN。未调用 GitHub Actions。
+初始基线为 `feature/search-v021-direct-sources-ui-20261030` 的 `6279705d37ec76c8ff7f6c14733e8c5b152c315d`；构建期间远端更新至 `531abcef4535db61491e36c7eda8135731394b9f`，本轮正常合入其搜索来源校验、应用选择和标签修复后重新编译。本轮只构建独立 `apps/search`；本地 Debug 构建及自动检查通过，设备验收 NOT RUN。未调用 GitHub Actions。
 
 ## 本轮修复
 
@@ -17,17 +17,17 @@
 
 环境：JDK 17.0.20.1、Gradle 8.13、AGP 8.13.2、Kotlin 2.3.0、Android SDK 36。
 
-运行 `scripts/build_search.ps1`，包含 `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`。最终构建用时 1m08s。
+运行 `scripts/build_search.ps1`，包含 `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`。最终构建用时 1m11s。
 
 | 项目 | 实际结果 |
 | --- | --- |
 | Debug APK | PASS |
-| JUnit | 36/36，0 失败/错误/跳过 |
+| JUnit | 40/40，0 失败/错误/跳过 |
 | Python 独立 Search 边界 | 6/6 |
-| Lint | 0 错误、16 警告，未屏蔽 |
+| Lint | 0 错误、17 警告，未屏蔽 |
 | 包名、版本、min24/target36 | PASS |
 | APK v2 签名 | PASS，与此前本地测试证书一致 |
-| DEX/资源隔离 | PASS，1316 个定义类；无 Flutter、旧 Core 宿主、其他业务或测试 JSON 实现 |
+| DEX/资源隔离 | PASS；无 Flutter、旧 Core 宿主、其他业务或测试 JSON 实现；定义类数量见 build-info |
 | 真机/模拟器安装与功能 | NOT RUN；无连接 ADB 设备 |
 | 根 Flutter / 其他八个独立应用 | NOT RUN |
 
@@ -35,7 +35,7 @@
 
 ## 交付与边界
 
-APK 为 `OmniFlow-Search-0.21.0-debug.apk`，1,228,087 字节；SHA-256：`a03e283d9b043bdfbe40b4e2e170344c4b7b50135323a90ac0d86002592e3d0e`。
+APK 为 `OmniFlow-Search-0.21.0-debug.apk`，1,229,390 字节；SHA-256：`a8d5b60810b91fbbdb795024ea57122f72414d6b4a2dcde83c4a053ed2338336`。
 
 本地证据目录：`D:/Android/Builds/OmniFlow-search-v021-20261031/`。最终提交、逐文件构建输入哈希、APK 与测试结果由 `build-info.json` 绑定；发布后的 `release-published-verified.json` 记录 GitHub 附件服务端大小、digest 和下载地址。
 

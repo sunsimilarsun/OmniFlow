@@ -155,13 +155,6 @@ object NativeRouteStore {
     private fun validateAppSearch(rule: Rule) {
         require(rule.id.isNotBlank() && rule.id.length <= 200 &&
             rule.name.isNotBlank() && rule.name.length <= 60)
-        require(rule.alias.isBlank() ||
-            Regex("[A-Za-z0-9_-]{1,20}").matches(rule.alias)) {
-            "应用搜索别名格式无效"
-        }
-        require(rule.iconKey.isNotBlank() && rule.iconKey.length <= 32) {
-            "应用搜索图标标识无效"
-        }
         val pkg = rule.packageName ?: throw IllegalArgumentException("应用内部搜索缺少目标包名")
         require(SourceIconSpec.validPackage(pkg)) { "应用包名格式无效" }
         // All entry methods share the same ID/name/alias/icon validation.
