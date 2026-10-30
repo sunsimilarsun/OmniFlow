@@ -57,14 +57,14 @@ class BrowserCore13PackageTests(unittest.TestCase):
                     self.root / "android.jar", self.root / "d8.jar", output, version)
         return output
 
-    def test_new_browser_zip_requires_core13_and_keeps_private_http_resource(self):
+    def test_new_browser_zip_requires_fixed_core15_and_keeps_private_http_resource(self):
         output = self.invoke()
         with zipfile.ZipFile(output) as bundle:
             manifest = json.loads(bundle.read("module.json"))
             self.assertEqual(manifest["schemaVersion"], 1)
             self.assertEqual(manifest["id"], "browser")
             self.assertEqual(manifest["entryClass"], "dev.omniflow.omniflow.BrowserZipEntry")
-            self.assertEqual(manifest["minCoreVersionCode"], 13)
+            self.assertEqual(manifest["minCoreVersionCode"], 15)
             self.assertEqual(manifest["versionCode"], 2)
             self.assertIn("okhttp3/internal/publicsuffix/publicsuffixes.gz",
                           bundle.namelist())

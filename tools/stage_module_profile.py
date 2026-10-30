@@ -58,6 +58,10 @@ def module_main(root: Path, module: str) -> str:
 
 
 def library_gradle(module: str, engine: str) -> str:
+    # Stable class-based callbacks keep Media's original member inventory
+    # comparable through D8/R8; Kotlin SAM helpers may lack ACC_SYNTHETIC.
+    callback_flags = ('; freeCompilerArgs += listOf("-Xsam-conversions=class", "-Xlambdas=class")'
+                      if module == 'media' else '')
     deps = ['    compileOnly("io.flutter:flutter_embedding_debug:1.0.0-' + engine + '")']
     if module != 'core':
         deps.append('    implementation(project(":core"))')
@@ -84,7 +88,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = JavaVersion.VERSION_17.toString() }
+    kotlinOptions { jvmTarget = JavaVersion.VERSION_17.toString()''' + callback_flags + ''' }
 }
 dependencies {
 ''' + '\n'.join(deps) + '\n}\n'
@@ -148,6 +152,23 @@ def generate(root: Path, output: Path, module: str) -> dict:
             manifest.write_text('<manifest xmlns:android="http://schemas.android.com/apk/res/android" />\n', encoding='utf-8')
         else:
             shutil.copyfile(root / 'modules/android_manifests' / (module + '.xml'), manifest)
+            # Library resource verification runs independently of :app. Copy
+            # only the unchanged Core themes referenced by this manifest; the
+            # other glass themes depend on Flutter's app-only template styles.
+            theme_names = {value.removeprefix('@style/')
+                           for node in ET.parse(manifest).iter()
+                           for value in node.attrib.values() if value.startswith('@style/')}
+            if theme_names:
+                styles = {node.attrib['name']: node for node in ET.parse(
+                    root / 'native/android/res/values/omniflow_glass_theme.xml').getroot().findall('style')}
+                if theme_names - styles.keys():
+                    raise CoreStageRejected('Unknown Core theme in module manifest')
+                resources = ET.Element('resources')
+                for name in sorted(theme_names):
+                    resources.append(styles[name])
+                values = directory / 'src/main/res/values/omniflow_host_theme.xml'
+                values.parent.mkdir(parents=True, exist_ok=True)
+                values.write_bytes(ET.tostring(resources, encoding='utf-8', xml_declaration=True))
             for rel, source_owner in owners.items():
                 if source_owner != module or not rel.endswith('.kt'):
                     continue

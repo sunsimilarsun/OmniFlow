@@ -142,6 +142,7 @@ class CoreStagingTest(unittest.TestCase):
             "android.permission.POST_NOTIFICATIONS", "android.permission.WAKE_LOCK",
             "android.permission.ACCESS_NETWORK_STATE", "android.permission.RECEIVE_BOOT_COMPLETED",
             "android.permission.SCHEDULE_EXACT_ALARM",
+            "com.android.alarm.permission.SET_ALARM",
         })
         alarm = tree.find("application/receiver[@" + attr + "name='.TodoAlarmReceiver']")
         self.assertEqual(alarm.get(attr + "enabled"), "false")

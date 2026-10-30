@@ -32,7 +32,7 @@ cp "$root/native/android/ModulePreferences.kt" "$kotlin_dir/ModulePreferences.kt
 for host_source in ModuleBuildProfile.kt WorkspaceFeatureBridge.kt WorkspaceFeatureHost.kt; do
   cp "$root/native/android/$host_source" "$kotlin_dir/$host_source"
 done
-for core_port in ZipProbePolicy.kt ZipProbeRuntime.kt ZipProbeInstallActivity.kt ZipProbeOperation.kt HostedBrowserScreen.kt ZipMediaEntrypoint.kt ModuleHostContractV1.kt HostedModuleScreen.kt ModuleHostActivity.kt ModuleHostService.kt ModuleSystemComponentSwitch.kt OmniHostApplication.kt OmniHostComponentFactory.kt BrowserHostActivity.kt FeatureEntryPoints.kt OptionalFeaturePorts.kt HomeProjectionContracts.kt TodoHomeProjectionPublisher.kt ModuleCapabilityProtocolV1.kt MediaCapabilityProtocolV1.kt MediaCapabilityRouter.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
+for core_port in ZipProbePolicy.kt ZipProbeRuntime.kt ZipProbeInstallActivity.kt ZipProbeOperation.kt HostedBrowserScreen.kt ZipMediaEntrypoint.kt ModuleHostContractV1.kt HostedModuleScreen.kt ModuleHostActivity.kt ModuleHostService.kt ModuleSystemComponentSwitch.kt HomeModuleMutationGuard.kt OmniHostApplication.kt OmniHostComponentFactory.kt BrowserHostActivity.kt FeatureEntryPoints.kt OptionalFeaturePorts.kt HomeProjectionContracts.kt TodoHomeProjectionPublisher.kt ModuleCapabilityProtocolV1.kt MediaCapabilityProtocolV1.kt MediaCapabilityRouter.kt ExternalMediaRoutePolicy.kt ExternalMediaLauncher.kt; do
   cp "$root/native/android/$core_port" "$kotlin_dir/$core_port"
 done
 for task_source in TodoStore.kt TodoReminders.kt TodoBridge.kt; do

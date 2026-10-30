@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Verify Core 13 Release APK and the *signed* Media ZIP candidate.
+"""Verify a Core Release APK and the signed Media ZIP candidate.
 
 Static identity, signed-JAR entry and DEX checks are mandatory, but none is
 proof of resource inflation, Media3 service creation or successful Android
-installation. Resource names in aapt are diagnostic only. Never set hostReady
-or installedModules from this report.
+installation. Media v2 checks every bound scalar ID and styleable against
+the actual APK table. Never set hostReady or installedModules from this report.
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ import sys
 import zipfile
 
 from verify_module_artifact import dex_class_definitions
+from media_resource_bridge import verify_apk_mapping
 from verify_zip_release_pair import (
     ReleasePairRejected, checked_command, inspect_core_apk, parse_apk_signer,
     parse_badging, parse_jar_signer, require_signed_jar_payload, sha256,
@@ -115,6 +116,11 @@ def inspect_media_zip(path: Path, core_version: int) -> dict:
         raise ReleasePairRejected("Media ZIP DEX lacks player/service/private dependency")
     if FORBIDDEN & definitions:
         raise ReleasePairRejected("Media ZIP DEX includes Core implementation")
+    if manifest["versionCode"] >= 2:
+        if manifest["minCoreVersionCode"] < 15 or \
+                "Ldev/omniflow/omniflow/MediaResourceContract;" not in definitions or \
+                "assets/media/host-resource-contract.json" not in names:
+            raise ReleasePairRejected("Media v2 requires Core15 resource binding and runtime verifier")
     return {
         "moduleId": "media", "moduleVersion": manifest["versionCode"],
         "minCoreVersionCode": manifest["minCoreVersionCode"],
@@ -123,7 +129,7 @@ def inspect_media_zip(path: Path, core_version: int) -> dict:
 
 
 def verify(apk: Path, module_zip: Path, *, aapt: Path, apksigner: Path,
-           signing_purpose: str) -> dict:
+           signing_purpose: str, aapt2: Path | None = None) -> dict:
     core = inspect_core_apk(apk)
     version = parse_badging(checked_command(str(aapt), "dump", "badging", str(apk)))
     if version < CORE_13_VERSION:
@@ -141,6 +147,18 @@ def verify(apk: Path, module_zip: Path, *, aapt: Path, apksigner: Path,
     resources = checked_command(str(aapt), "dump", "resources", str(apk))
     resource_hits = {name: bool(re.search(r"\b" + re.escape(name) + r"\b", resources))
                      for name in RESOURCE_NAMES}
+    mapping = {"resourceIdMappingVerified": False}
+    if media["moduleVersion"] >= 2:
+        if aapt2 is None:
+            raise ReleasePairRejected("Media v2 requires aapt2 resource mapping verification")
+        with zipfile.ZipFile(module_zip) as archive:
+            contract = json.loads(archive.read("assets/media/host-resource-contract.json"))
+            definitions = dex_class_definitions(archive.read("classes.dex"))
+        owners = {row["owner"] for b in contract["bindings"] for row in b["scalars"]}
+        owners |= {b["package"] + ".R$styleable" for b in contract["bindings"] if b["arrays"]}
+        if any("L" + owner.replace(".", "/") + ";" not in definitions for owner in owners):
+            raise ReleasePairRejected("Bound resource classes missing from signed DEX")
+        mapping = verify_apk_mapping(contract, apk, aapt2)
     return {
         "schemaVersion": 1, "coreVersionCode": version,
         "coreSha256": sha256(apk), "coreBytes": apk.stat().st_size,
@@ -148,6 +166,7 @@ def verify(apk: Path, module_zip: Path, *, aapt: Path, apksigner: Path,
         "certificateSha256": apk_cert, "abi": core["abi"], **media,
         "coreResourceNamesPresent": resource_hits,
         "runtimeResourceIdMappingVerified": False,
+        **mapping,
         "binaryCompatVerified": False,
         "androidArtTested": False, "mediaZipInstallable": False,
         "signingPurpose": signing_purpose,
@@ -161,15 +180,16 @@ def main() -> int:
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--signing-purpose",
                         choices=("local-test", "production"), required=True)
+    parser.add_argument("--aapt2", type=Path)
     args = parser.parse_args()
     try:
         result = verify(args.apk, args.module_zip,
                         aapt=args.aapt, apksigner=args.apksigner,
-                        signing_purpose=args.signing_purpose)
+                        signing_purpose=args.signing_purpose, aapt2=args.aapt2)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n",
                                encoding="utf-8")
-        print("MEDIA_SIGNED_PAIR_STATIC_VERIFIED (resource/ART/device NOT RUN)")
+        print("MEDIA_SIGNED_PAIR_STATIC_VERIFIED (ART/device NOT RUN)")
         return 0
     except (ReleasePairRejected, OSError, ValueError) as exc:
         print("MEDIA_SIGNED_PAIR_REFUSED: " + str(exc), file=sys.stderr)

@@ -93,4 +93,16 @@ class ZipProbePolicyTest {
         }
         assertFalse(ZipProbePolicy.isPrivateDependency("z1_probe", "okio.Buffer"))
     }
+
+    @Test fun mediaOwnsItsCompleteAndroidxRuntimeWithoutShadowingAndroidOrCore() {
+        for (name in listOf("androidx.media3.ui.PlayerView", "androidx.recyclerview.widget.RecyclerView",
+                "androidx.core.app.NotificationCompat", "android.support.v4.media.session.MediaSessionCompat",
+                "com.google.thirdparty.publicsuffix.PublicSuffixPatterns")) {
+            assertTrue(ZipProbePolicy.isPrivateDependency("media", name))
+            assertFalse(ZipProbePolicy.isPrivateDependency("browser", name))
+        }
+        for (name in listOf("android.app.Activity", "android.media.MediaCodec", "kotlin.Unit",
+                "dev.omniflow.omniflow.MediaCapabilityRouter", "androidxFake.View"))
+            assertFalse(ZipProbePolicy.isPrivateDependency("media", name))
+    }
 }

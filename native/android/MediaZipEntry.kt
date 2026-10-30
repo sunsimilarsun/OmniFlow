@@ -153,6 +153,13 @@ internal object MediaZipHostReadiness {
     }
 
     private fun resourcesReady(context: Context, moduleLoader: ClassLoader): Boolean {
+        // The package builder derives every Media3 R field/styleable from the
+        // actual signed Core APK. Verify that complete mapping at registration,
+        // not just the three representative resources checked below.
+        val contract = moduleLoader.loadClass("dev.omniflow.omniflow.MediaResourceContract")
+        if (contract.classLoader !== moduleLoader ||
+            contract.getMethod("verify", Context::class.java, ClassLoader::class.java)
+                .invoke(null, context, moduleLoader) != true) return false
         // PlayerView inflates Android layouts and MediaSessionService builds a
         // notification. Class files in a DEX do not make these APK resources
         // available. Compare both the generated R field and the actual host

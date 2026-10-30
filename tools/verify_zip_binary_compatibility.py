@@ -19,8 +19,14 @@ import sys
 import zipfile
 
 PUBLIC, PRIVATE, PROTECTED, STATIC, FINAL, INTERFACE = 1, 2, 4, 8, 16, 512
-SHARED = ("Ldev/omniflow/", "Lkotlin/", "Lio/flutter/")
+SHARED = ("Ldev/omniflow/", "Lkotlin/", "Lio/flutter/", "Landroidx/", "Landroid/support/")
 PLATFORM = ("Ljava/", "Ljavax/", "Landroid/", "Lorg/json/")
+
+
+def is_platform(name: str) -> bool:
+    # androidx.media ships legacy android.support Binder compatibility classes;
+    # those belong to the module, never to the Android framework bootclasspath.
+    return name.startswith(PLATFORM) and not name.startswith("Landroid/support/")
 Member = tuple[str, str, str]
 
 
@@ -330,7 +336,7 @@ def inspect_pair(core: DexImage, module: DexImage, *, check_host_contract: bool 
             found = resolve(member, definitions)
             if found:
                 resolved.add((kind, member))
-            elif any(parent.startswith(PLATFORM) for parent in ancestors(member[0])):
+            elif any(is_platform(parent) for parent in ancestors(member[0])):
                 deferred.add((kind, member))
             else:
                 issues.append({"code": "MISSING_SHARED_MEMBER", "member": member})

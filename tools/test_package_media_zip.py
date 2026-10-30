@@ -129,6 +129,44 @@ class MediaZipPackageTests(unittest.TestCase):
                     self.d8, self.output, 1)
         self.assertEqual(self.output.read_bytes(), b"do-not-delete")
 
+    def test_v2_requires_complete_resource_binding(self):
+        with self.assertRaisesRegex(MediaZipRejected, "APK-bound"):
+            package(self.media, self.core, self.jars, self.android, self.d8, self.output, 2)
+        with self.assertRaisesRegex(MediaZipRejected, "Incomplete"):
+            package(self.media, self.core, self.jars, self.android, self.d8, self.output, 2,
+                    core_apk=self.core)
+
+    def test_v2_replaces_private_r_classes_and_requires_core15(self):
+        self.runtime(classes=REQUIRED_RUNTIME | {"androidx/core/R$styleable.class"})
+        bound_jar = self.jars.parent / "bound.jar"
+        write_jar(bound_jar, {"androidx/core/R$styleable.class",
+                             NS + "MediaResourceContract.class"})
+        contract = self.jars.parent / "contract.json"
+        contract.write_bytes(b"signed resource contract")
+        defs = {"L" + NS + name + ";" for name in OWNED}
+        defs |= {"L" + name.removesuffix(".class") + ";" for name in REQUIRED_RUNTIME}
+        defs.add("L" + NS + "MediaResourceContract;")
+        def compile_fixture(args, check):
+            runtime = next(Path(p) for p in args if str(p).endswith("runtime.jar"))
+            with zipfile.ZipFile(runtime) as jar:
+                self.assertNotIn("androidx/core/R$styleable.class", jar.namelist())
+            folder = Path(args[args.index("--output") + 1])
+            (folder / "classes.dex").write_bytes(b"dex\n035\0" + bytes(128))
+        def bundled(dex, output, **kwargs):
+            self.assertEqual(15, kwargs["min_core"])
+            self.assertEqual(contract.read_bytes(), kwargs["resources"]["assets/media/host-resource-contract.json"])
+            return {"unsigned": True}
+        with (mock.patch("package_media_zip.verify_binding", return_value={"bindings": [{"package": "androidx.core"}]}),
+              mock.patch("package_media_zip.verify_runtime_inputs") as proof,
+              mock.patch("package_media_zip.subprocess.run", side_effect=compile_fixture),
+              mock.patch("package_media_zip.dex_class_definitions", return_value=defs),
+              mock.patch("package_media_zip.build_zip", side_effect=bundled)):
+            result = package(self.media, self.core, self.jars, self.android, self.d8, self.output, 2,
+                             core_apk=self.core, resource_jar=bound_jar, resource_contract=contract)
+        proof.assert_called_once()
+        self.assertTrue(result["resourceIdMappingBound"])
+        self.assertFalse(result["deviceTested"])
+
 
 if __name__ == "__main__":
     unittest.main()

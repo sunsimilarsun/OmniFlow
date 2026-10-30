@@ -15,6 +15,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
 
 from module_boundary_guard import (BoundaryError, KOTLIN_NONCODE, load, report,
                                    kotlin_code_tokens, kotlin_top_level_symbols)
@@ -29,6 +31,54 @@ CORE_RESOURCES = (
     "native/android/res/values/omniflow_accessibility_strings.xml",
     "native/android/res/values/omniflow_glass_theme.xml",
 )
+
+
+def stage_media_resources(bridge: Path, project: Path) -> dict:
+    """Prelink the pinned resource closure, without adding a Media engine."""
+    from media_resource_bridge import load_inputs
+    manifest, symbols = load_inputs(bridge / "resource-inputs.json")
+    target = project / "android/app/media-resource-bridge"
+    target.mkdir(parents=True)
+    shutil.copyfile(bridge / "resource-inputs.json", target / "resource-inputs.json")
+    keep = set()
+    dependencies = []
+    # Older AndroidX AARs publish transitive R symbols. Resolve resource names
+    # across the whole pinned closure, not just the AAR declaring each field.
+    styles = {}
+    for record in manifest["inputs"]:
+        with zipfile.ZipFile(bridge / record["resourceAar"]) as aar:
+            for name in aar.namelist():
+                if name.startswith("res/values") and name.endswith(".xml"):
+                    for style in ET.fromstring(aar.read(name)).findall("style"):
+                        original = style.attrib["name"]
+                        styles[original.replace(".", "_")] = original
+    for record, (_, parsed) in zip(manifest["inputs"], symbols, strict=True):
+        for key in ("resourceAar", "symbols"):
+            destination = target / record[key]
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(bridge / record[key], destination)
+        for kind, field in parsed["scalars"]:
+            if kind == "style" and field not in styles:
+                raise CoreStageRejected("Media style resource name unresolved: " + field)
+            keep.add("@" + kind + "/" + (styles[field] if kind == "style" else field))
+            if kind == "style":
+                # AGP's resource shrinker indexes style names by their R field
+                # spelling; XML's dotted names alone miss otherwise-unused styles.
+                keep.add("@style/" + field)
+        dependencies.append('    implementation(files("media-resource-bridge/' + record["resourceAar"] + '"))')
+    resource = project / ANDROID_DIR / "res/raw/omniflow_media_keep.xml"
+    resource.parent.mkdir(parents=True, exist_ok=True)
+    element = ET.Element("resources", {"xmlns:tools": "http://schemas.android.com/tools",
+                                      "tools:keep": ",".join(sorted(keep))})
+    resource.write_bytes(ET.tostring(element, encoding="utf-8", xml_declaration=True))
+    with (project / "android/app/build.gradle.kts").open("a", encoding="utf-8") as stream:
+        stream.write("\n// Signed ZIP resources; AARs contain zero implementation classes.\ndependencies {\n" +
+                     "\n".join(dependencies) + "\n}\n")
+    return {"media3Version": manifest["media3Version"],
+            "resourceCount": len({key for _, parsed in symbols for key in parsed["scalars"]}),
+            "implementationClasses": 0, "inputs": [
+                {key: record[key] for key in ("artifact", "sourceSha256", "resourceAarSha256", "symbolsSha256")}
+                for record in manifest["inputs"]]}
 
 
 def zip_abi_plan(root: Path, owners: dict[str, str]) -> list[dict]:
@@ -120,6 +170,11 @@ def configure_core_gradle(path: Path, *, release_signing: str) -> None:
             signingConfig = signingConfigs.getByName("''' + signing_name + '''")
         }
     }
+}
+// ZIP dependencies carry Kotlin's JVM migration annotation in DEX metadata.
+// Keep the shared definition in Core, alongside the existing Kotlin ABI.
+dependencies {
+    implementation("org.jetbrains.kotlin:kotlin-annotations-jvm:2.1.0")
 }
 ''', encoding="utf-8")
 
@@ -272,6 +327,7 @@ def patch_manifest(path: Path) -> None:
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
       <intent><action android:name="org.adw.launcher.THEMES" /></intent>
+      <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.HOME" /></intent>
       <intent><action android:name="org.adw.ActivityStarter.THEMES" /></intent>
       <intent><action android:name="com.novalauncher.THEME" /></intent>
       <intent><action android:name="com.gau.go.launcherex.theme" /></intent>
@@ -364,6 +420,7 @@ def patch_manifest(path: Path) -> None:
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <application android:usesCleartextTraffic="true"''', 1)
     # The generated Flutter template must have exactly one application placeholder.
     # No dynamic package may alter this Android entry or its own permissions.
@@ -381,7 +438,7 @@ def patch_manifest(path: Path) -> None:
 
 
 def stage(root: Path, destination: Path, *, flutter: str = "flutter",
-          release_signing: str = "local-test") -> dict:
+          release_signing: str = "local-test", media_resource_bridge: Path | None = None) -> dict:
     plan_data = plan(root)
     if plan_data["referenceBlockers"]:
         raise CoreStageRejected(
@@ -505,6 +562,8 @@ def stage(root: Path, destination: Path, *, flutter: str = "flutter",
         (temporary / "CORE_ZIP_ABI.json").write_text(json.dumps(abi, indent=2) + "\n", encoding="utf-8")
         configure_core_gradle(temporary / "android/app/build.gradle.kts",
                               release_signing=release_signing)
+        media_resources = (stage_media_resources(media_resource_bridge, temporary)
+                           if media_resource_bridge is not None else None)
         write_asset(
             temporary / ANDROID_DIR / "assets/omniflow/module_profile.json",
             load_profile(root, "core"),
@@ -521,6 +580,7 @@ def stage(root: Path, destination: Path, *, flutter: str = "flutter",
             "releaseMinifyEnabled": True,
             "releaseShrinkResources": True,
             "zipAbiClassCount": len(abi),
+            "mediaResourceBridge": media_resources,
             "androidGradleCompiled": False,
             "apkGenerated": False,
         }, indent=2) + "\n", encoding="utf-8")
@@ -538,6 +598,7 @@ def main() -> int:
     parser.add_argument("--output", type=Path)
     parser.add_argument("--flutter", default="flutter")
     parser.add_argument("--release-signing", choices=("local-test", "production"), default="local-test")
+    parser.add_argument("--media-resource-bridge", type=Path)
     args = parser.parse_args()
     try:
         root = args.root.resolve()
@@ -547,8 +608,12 @@ def main() -> int:
             return 3 if data["referenceBlockers"] else 0
         if args.output is None:
             raise CoreStageRejected("--output is required unless --preflight")
+        version = re.search(r"(?m)^version:\s*[^\s+]+\+([0-9]+)",
+                            (root / "pubspec.yaml").read_text(encoding="utf-8"))
+        if version and int(version.group(1)) >= 15 and args.media_resource_bridge is None:
+            raise CoreStageRejected("Core 15+ requires --media-resource-bridge from the resolved Media runtime")
         stage(root, args.output.absolute(), flutter=args.flutter,
-              release_signing=args.release_signing)
+              release_signing=args.release_signing, media_resource_bridge=args.media_resource_bridge)
         print("Core-only project staged; run Flutter/Gradle tests before using an APK")
         return 0
     except (CoreStageRejected, BoundaryError, ProfileRejected, OSError,

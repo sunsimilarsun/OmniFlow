@@ -107,6 +107,13 @@ object ModulePreferences {
         val moduleId = id
         val special = ModuleBuildProfile.isCoreOnlyHost(context) &&
             ModuleHostContractV1.needsSpecialSystemHost(moduleId)
+        // Check before any preference write, including activation failure paths.
+        // A currently default HOME must retain both its toggle and code identity.
+        if (special) HomeModuleMutationGuard.requireAllowed(context, moduleId)
+        // Role selection may change between the preflight and component update.
+        // Finish Home deactivation before persisting a disabled preference.
+        val homeDeactivated = special && moduleId == "home" && enabled == false
+        if (homeDeactivated) ModuleSystemComponentSwitch.deactivate(context, moduleId)
         var saved = true
         if (updated != original) {
             saved = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -119,7 +126,7 @@ object ModulePreferences {
                 context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
                     .putStringSet(DISABLED, original + moduleId).commit()
             }
-            try { if (special) ModuleSystemComponentSwitch.deactivate(context, moduleId) }
+            try { if (special && !homeDeactivated) ModuleSystemComponentSwitch.deactivate(context, moduleId) }
             finally { notifyChanged(moduleId) }
             if (!saved) throw IllegalStateException("MODULE_STATE_NOT_SAVED")
         } else if (special && !ModuleSystemComponentSwitch.activateVerified(context, moduleId)) {

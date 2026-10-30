@@ -42,10 +42,12 @@ class BrowserR6BoundaryTests(unittest.TestCase):
         self.assertIn("saveUserConfirmed(", self.core_ports)
 
     def test_media_is_optional_and_user_initiated(self):
-        self.assertIn('ModuleBuildProfile.installedIds(this)', self.browser)
-        self.assertIn('ModulePreferences.isEnabled(this, FeatureEntryPoints.MEDIA)', self.browser)
-        self.assertIn("FeatureEntryPoints.isAvailable(this, FeatureEntryPoints.MEDIA)", self.browser)
-        self.assertIn("FeatureEntryPoints.MEDIA_PLAYER_ACTIVITY", self.browser)
+        self.assertIn('ModulePreferences.isEnabled(this, "media")', self.browser)
+        self.assertIn("MediaCapabilityRouter.invoke(applicationContext, request)", self.browser)
+        invocation = self.browser.split('private fun invokeMedia(', 1)[1].split('private fun mediaFailure(', 1)[0]
+        self.assertLess(invocation.index('validateRequest(request)'), invocation.index('MediaCapabilityRouter.invoke'))
+        self.assertIn('if (invalid != null)', invocation)
+        self.assertIn('return', invocation.split('if (invalid != null)', 1)[1].split('MediaCapabilityRouter.invoke', 1)[0])
         self.assertIn('const val MEDIA = "media"', self.core_entry)
         self.assertRegex(self.browser, r"private fun openMediaPlayer[\s\S]*?if \(!mediaReady\(\)\)")
 
@@ -65,22 +67,43 @@ class BrowserR6BoundaryTests(unittest.TestCase):
         self.assertNotIn("MediaOfflineDownloads", startup)
 
     def test_media_library_uses_core_entry_only(self):
-        self.assertIn("FeatureEntryPoints.mediaResume(this)", self.browser)
-        self.assertIn("Core 尚未提供 media.library", self.browser)
+        self.assertIn("invokeMedia(BrowserMediaHandoff.libraryRequest())", self.browser)
+        self.assertIn('request(capability.LIBRARY, mapOf("action" to "open")', self.browser)
+        self.assertIn('Media 已接收打开媒体库的请求', self.browser)
+        self.assertIn('else -> mediaFailure(receipt)', self.browser)
         self.assertNotIn("MediaDownloadsActivity", self.browser)
 
-    def test_internal_media_extra_compatibility(self):
-        for name in ("url", "kind", "title", "safeReferer", "safeUserAgent", "error"):
-            with self.subTest(extra=name):
-                self.assertIn('"omniflow.media.' + name + '"', self.browser)
-                self.assertIn('"omniflow.media.' + name + '"', self.media_player)
+    def test_typed_media_fields_are_mapped_by_media_owned_adapter(self):
+        adapter = (ROOT / 'native/android/MediaCapabilityPortAdapter.kt').read_text(encoding='utf-8')
+        protocol = (ROOT / 'native/android/MediaCapabilityProtocolV1.kt').read_text(encoding='utf-8')
+        for key, extra, wire in (("url", "URL", "url"), ("kind", "KIND", "kind"),
+                                ("title", "TITLE", "title"), ("refererOrigin", "REFERER", "safeReferer"),
+                                ("userAgent", "USER_AGENT", "safeUserAgent")):
+            with self.subTest(field=key):
+                self.assertIn('"' + key + '"', self.browser)
+                self.assertIn('"' + key + '"', protocol)
+                self.assertIn('"' + key + '"', adapter)
+                self.assertIn('putExtra(MediaPlayerActivity.EXTRA_' + extra, adapter)
+                self.assertIn('"omniflow.media.' + wire + '"', self.media_player)
+        self.assertNotIn('"omniflow.media.', self.browser)
+        self.assertIn('MediaCapabilityProtocolV1.Outcome.UNKNOWN', self.browser)
+        self.assertIn('不要自动重复操作', self.browser)
 
     def test_reuse_remains_media_owned(self):
         self.assertIn("MediaOfflineDownloads.reuseModeForState", self.media_player)
         self.assertIn("Download.STATE_COMPLETED", self.media_player)
         self.assertIn("MediaOfflineDownloads.enqueue(", self.media_player)
         self.assertNotIn("MediaOfflineDownloads.enqueue(", self.browser)
-        self.assertIn("不会直接创建下载任务", self.browser)
+        self.assertIn('"confirmed" to true', self.browser)
+        confirmation = self.browser.split('private fun confirmMediaSave(', 1)[1].split(
+            'private fun startMediaDownload(', 1)[0]
+        self.assertIn('.setNegativeButton("取消", null)', confirmation)
+        self.assertIn('.setPositiveButton(if (verified)', confirmation)
+        self.assertEqual(confirmation.count('startMediaDownload('), 1)
+        self.assertLess(confirmation.index('.setPositiveButton('),
+                        confirmation.index('startMediaDownload('))
+        self.assertIn('"cacheEvidence"] == "complete"', self.browser)
+        self.assertIn('不会自动下载', self.browser)
 
     def test_external_player_is_user_approved(self):
         self.assertIn("confirmExternalMediaPlayer", self.browser)

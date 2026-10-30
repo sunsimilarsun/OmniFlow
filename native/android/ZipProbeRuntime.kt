@@ -71,6 +71,7 @@ object ZipProbeRuntime {
             return Result("ANDROID_API_UNSUPPORTED", "此模块需要 Android 9 或更新系统的固定组件宿主")
         if (!ModuleBuildProfile.isCoreOnlyHost(context))
             return Result("NOT_CORE_ONLY", "当前安装包不支持 ZIP 模块，请使用 Core 构建")
+        homeMutationRejection(context, moduleId, allowFreshInstall = true)?.let { return it }
         val directory = directory(context, moduleId)
         val pending = File.createTempFile(".incoming-", ".jar", directory)
         var installedFile: File? = null
@@ -139,6 +140,9 @@ object ZipProbeRuntime {
                 if (!hosted.hostReady(context)) throw Rejected("HOST_NOT_READY")
             }
             progress("REGISTERING", "自检通过，正在保存模块登记。")
+            prepareHomeCodeMutation(context, moduleId, allowFreshInstall = true)?.let {
+                throw Rejected(it.code, it.message)
+            }
             val registration = prefs.edit().putString(ACTIVE, filename)
             if (!alreadyRegistered) registration.putString(PREVIOUS, active)
             if (!runCatching { registration.commit() }.getOrDefault(false)) {
@@ -230,6 +234,7 @@ object ZipProbeRuntime {
 
     /** Restore only a previously signed, re-verified version. */
     private fun restorePrevious(context: Context, moduleId: String = "z1_probe"): Result {
+        homeMutationRejection(context, moduleId)?.let { return it }
         val prefs = preferences(context, moduleId)
         val previous = prefs.getString(PREVIOUS, null)
         if (previous == null || !VERSION_FILE.matches(previous)) {
@@ -238,6 +243,7 @@ object ZipProbeRuntime {
         }
         return try {
             checkFileAndProbe(context, previous, moduleId)
+            prepareHomeCodeMutation(context, moduleId)?.let { return it }
             val saved = runCatching { prefs.edit().putString(ACTIVE, previous).remove(PREVIOUS).commit() }.getOrDefault(false)
             notifyRegistration(moduleId)
             if (saved) pruneCode(directory(context, moduleId), setOf(previous))
@@ -263,12 +269,14 @@ object ZipProbeRuntime {
         }
 
     private fun rollbackLocked(context: Context, moduleId: String): Result {
+        homeMutationRejection(context, moduleId)?.let { return it }
         val prefs = preferences(context, moduleId)
         val previous = prefs.getString(PREVIOUS, null)
         if (previous == null || !VERSION_FILE.matches(previous))
             return Result("NO_PREVIOUS_VERSION", "没有可回退的旧版本")
         return try {
             checkFileAndProbe(context, previous, moduleId)
+            prepareHomeCodeMutation(context, moduleId)?.let { return it }
             val saved = runCatching { prefs.edit().putString(ACTIVE, previous).remove(PREVIOUS).commit() }.getOrDefault(false)
             notifyRegistration(moduleId)
             if (saved) pruneCode(directory(context, moduleId), setOf(previous))
@@ -296,6 +304,8 @@ object ZipProbeRuntime {
         if (moduleId != "z1_probe" && moduleId !in ModuleHostContractV1.moduleIds)
             return Result("UNSUPPORTED_MODULE", "未知模块，未删除任何文件。")
         return synchronized(mutationLocks.getOrPut(storageIdentity(context, moduleId)) { Any() }) {
+            homeMutationRejection(context, moduleId)?.let { return@synchronized it }
+            prepareHomeCodeMutation(context, moduleId)?.let { return@synchronized it }
             val prefs = preferences(context, moduleId)
             val directory = File(context.noBackupFilesDir,
                 if (moduleId == "z1_probe") DIRECTORY else "${DIRECTORY}_$moduleId")
@@ -307,12 +317,39 @@ object ZipProbeRuntime {
                     loaders.remove(moduleId, it)
                 }
                 val disabled = runCatching {
-                    if (ModuleHostContractV1.needsSpecialSystemHost(moduleId))
+                    if (moduleId != "home" && ModuleHostContractV1.needsSpecialSystemHost(moduleId))
                         ModuleSystemComponentSwitch.deactivate(context, moduleId)
                 }.isSuccess
                 notifyRegistration(moduleId)
                 disabled
             }
+        }
+    }
+
+    private fun homeMutationRejection(context: Context, moduleId: String, allowFreshInstall: Boolean = false): Result? {
+        val fresh = allowFreshInstall && moduleId == "home" && preferences(context, moduleId).let {
+            !it.contains(ACTIVE) && !it.contains(PREVIOUS)
+        }
+        return HomeModuleMutationGuard.rejection(context, moduleId, fresh)?.let { Result(it.code, it.explanation) }
+    }
+
+    /** Deactivate before changing registration or pruning code, not after commit.
+     * A second role check can reject a newly selected default without changing
+     * the old registration. Once disabled, this component is not a HOME candidate.
+     */
+    private fun prepareHomeCodeMutation(context: Context, moduleId: String, allowFreshInstall: Boolean = false): Result? {
+        if (moduleId != "home") return null
+        val fresh = allowFreshInstall && preferences(context, moduleId).let {
+            !it.contains(ACTIVE) && !it.contains(PREVIOUS)
+        }
+        if (fresh) return homeMutationRejection(context, moduleId, allowFreshInstall = true)
+        return try {
+            ModuleSystemComponentSwitch.deactivate(context, moduleId)
+            null
+        } catch (error: HomeModuleMutationGuard.Blocked) {
+            Result(error.code, error.explanation)
+        } catch (_: Exception) {
+            Result("MODULE_COMPONENT_STATE_FAILED", "Home 系统入口未能安全停用；未更改模块登记或删除代码，请重试。")
         }
     }
 

@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Build an unsigned Media DEX ZIP candidate from isolated Release AARs.
+"""Build an unsigned Media DEX ZIP from isolated AARs and the actual Core APK.
 
-No Media3/Guava bytecode is copied to Core. Core 13 accepts one classes.dex
-and a strict asset allowlist: reject multidex, absent runtime dependencies or
-Core-owned types rather than silently expanding those immutable limits.
-
-The result is a CODE candidate. Media3 AAR Android resources are not usable
-merely because their classes are in this ZIP; hostReady and device tests are
-separate mandatory gates. Sign only with the installed Core APK certificate.
+Media v2 binds every private AndroidX R class to Core 15's resource table.
+Implementation bytecode stays in the ZIP; its complete resolved closure is
+checked against the same pinned inputs that produced Core's resource AARs.
+Reject multidex, missing dependencies and Core-owned types. Sign only with
+the installed Core certificate; hostReady and device acceptance remain gates.
 """
 from __future__ import annotations
 
 import argparse
+import json
 from io import BytesIO
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -21,6 +21,7 @@ import zipfile
 
 from verify_module_artifact import dex_class_definitions
 from zip_probe_bundle import build as build_zip
+from media_resource_bridge import verify_binding, verify_runtime_inputs, CONTRACT_CLASS
 
 NS = "dev/omniflow/omniflow/"
 OWNED = (
@@ -105,8 +106,8 @@ def dependency_inventory(folder: Path, core: set[str], feature: set[str]) -> tup
     missing = REQUIRED_RUNTIME - runtime
     if missing:
         raise MediaZipRejected("Media3/Guava runtime closure missing: " + ", ".join(sorted(missing)))
-    # The only non-DEX resource permitted by Core 13 here is OkHttp's public
-    # suffix database. Media3 Android res/ needs a separate host resource fix.
+    # Android resources live in Core. Keep only OkHttp's private Java resource;
+    # the signed host-resource mapping is added by the v2 packaging path.
     assets = {SUFFIX_RESOURCE: public_suffix} if public_suffix is not None else {}
     if public_suffix is not None and len(public_suffix) > 65536:
         raise MediaZipRejected("Oversized OkHttp public suffix database")
@@ -114,11 +115,22 @@ def dependency_inventory(folder: Path, core: set[str], feature: set[str]) -> tup
 
 
 def package(feature: Path, core: Path, dependencies: Path, android_jar: Path,
-            d8: Path, output: Path, version: int) -> dict:
+            d8: Path, output: Path, version: int, *, core_apk: Path | None = None,
+            resource_jar: Path | None = None, resource_contract: Path | None = None,
+            shared_libraries: list[Path] | None = None, optional_proof: Path | None = None,
+            shrink_evidence: Path | None = None, annotation_libraries: list[Path] | None = None) -> dict:
     if version < 1 or not android_jar.is_file() or not d8.is_file():
         raise MediaZipRejected("Invalid Media version, Android SDK or D8 compiler")
     if output.exists() or output.is_symlink():
         raise MediaZipRejected("Output already exists")
+    bound = any(p is not None for p in (core_apk, resource_jar, resource_contract))
+    if version >= 2 and not bound:
+        raise MediaZipRejected("Media v2 requires APK-bound resource bridge")
+    if bound and (version < 2 or not all(p is not None for p in (core_apk, resource_jar, resource_contract))):
+        raise MediaZipRejected("Incomplete resource bridge or invalid Media version")
+    resource_info = verify_binding(resource_contract, resource_jar, core_apk) if bound else None
+    if bound:
+        verify_runtime_inputs(resource_info, dependencies)
     media_bytes, media_classes = aar_classes(feature)
     core_bytes, core_classes = aar_classes(core)
     if not all(NS + name + ".class" in media_classes for name in OWNED):
@@ -129,9 +141,29 @@ def package(feature: Path, core: Path, dependencies: Path, android_jar: Path,
         any(NS + name + ".class" in media_classes for name in CORE_ONLY) or
         any(NS + name + ".class" in core_classes for name in OWNED)):
         raise MediaZipRejected("Media/Core AAR class ownership violated")
-    jars, assets = dependency_inventory(dependencies, core_classes, media_classes)
+    shrinking = None
     with tempfile.TemporaryDirectory(prefix="omniflow-media-dex-") as folder:
         temp = Path(folder)
+        if bound:
+            # Gradle-generated R values belong to the isolated build, not Core.
+            # Replace resource classes throughout the exact private closure.
+            filtered = temp / "runtime"
+            filtered.mkdir()
+            r_prefixes = {b["package"].replace(".", "/") + "/R" for b in resource_info["bindings"]}
+            for source in sorted(dependencies.glob("*.jar")):
+                with zipfile.ZipFile(source) as original, zipfile.ZipFile(filtered / source.name, "w") as dest:
+                    for item in original.infolist():
+                        if any(item.filename == prefix + ".class" or
+                               (item.filename.startswith(prefix + "$") and item.filename.endswith(".class"))
+                               for prefix in r_prefixes):
+                            continue
+                        dest.writestr(item, original.read(item))
+            import shutil
+            shutil.copyfile(resource_jar, filtered / "omniflow-bound-media-r.jar")
+            dependencies = filtered
+        jars, assets = dependency_inventory(dependencies, core_classes, media_classes)
+        if bound:
+            assets["assets/media/host-resource-contract.json"] = resource_contract.read_bytes()
         feature_jar, core_jar = temp / "feature.jar", temp / "core.jar"
         feature_jar.write_bytes(media_bytes)
         core_jar.write_bytes(core_bytes)
@@ -143,6 +175,13 @@ def package(feature: Path, core: Path, dependencies: Path, android_jar: Path,
                         "--classpath", str(core_jar), "--output", str(dex_folder),
                         str(feature_jar), *map(str, jars)], check=True)
         produced = sorted(p.name for p in dex_folder.iterdir())
+        if produced != ["classes.dex"] and bound and shared_libraries and optional_proof and shrink_evidence:
+            from shrink_media_zip import shrink
+            reduced = temp / "single-dex"
+            shrinking = shrink(feature_jar, jars, core_jar, android_jar, d8, dex_folder, reduced,
+                               shrink_evidence, shared_libraries, optional_proof, resource_info, annotation_libraries)
+            dex_folder = reduced
+            produced = sorted(p.name for p in dex_folder.iterdir())
         if produced != ["classes.dex"]:
             raise MediaZipRejected("Core 13 ZIP format does not support Media multidex: M00 required")
         classes = dex_class_definitions((dex_folder / "classes.dex").read_bytes())
@@ -150,16 +189,20 @@ def package(feature: Path, core: Path, dependencies: Path, android_jar: Path,
             "L" + path.removesuffix(".class") + ";" for path in REQUIRED_RUNTIME
         }
         missing = required - classes
+        if bound and "L" + CONTRACT_CLASS.replace(".", "/") + ";" not in classes:
+            raise MediaZipRejected("Generated resource verifier absent from DEX")
         if missing:
             raise MediaZipRejected("Media ZIP DEX missing classes: " + ", ".join(sorted(missing)))
         if any(f"L{NS}{name};" in classes for name in CORE_ONLY):
             raise MediaZipRejected("Core ABI implementation copied into Media ZIP")
         result = build_zip(dex_folder / "classes.dex", output, version=version,
-                           min_core=13, module="media", resources=assets)
+                           min_core=15 if bound else 13, module="media", resources=assets)
     return {
         **result, "mediaZipInstallable": False, "deviceTested": False,
         "dependencyJars": len(jars), "runtimeClasses": len(classes),
-        "pendingGate": "Core Android Media3 resources + API28 service/ART acceptance",
+        "resourceIdMappingBound": bound,
+        "reachabilityShrinking": shrinking is not None,
+        "pendingGate": "API28 service/ART acceptance" if bound else "Core Android Media3 resources + API28 service/ART acceptance",
     }
 
 
@@ -167,11 +210,24 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("feature", "core", "dependencies", "android-jar", "d8", "output"):
         p.add_argument("--" + key, type=Path, required=True)
-    p.add_argument("--version", type=int, default=1)
+    p.add_argument("--version", type=int, default=2)
+    p.add_argument("--report", type=Path)
+    p.add_argument("--shared-library", type=Path, action="append", default=[])
+    p.add_argument("--annotation-library", type=Path, action="append", default=[])
+    p.add_argument("--optional-proof", type=Path)
+    p.add_argument("--shrink-evidence", type=Path)
+    for key in ("core-apk", "resource-jar", "resource-contract"):
+        p.add_argument("--" + key, type=Path)
     args = p.parse_args()
     try:
-        print(package(args.feature, args.core, args.dependencies, args.android_jar,
-                      args.d8, args.output, args.version))
+        result = package(args.feature, args.core, args.dependencies, args.android_jar,
+                      args.d8, args.output, args.version, core_apk=args.core_apk,
+                      resource_jar=args.resource_jar, resource_contract=args.resource_contract,
+                      shared_libraries=args.shared_library, optional_proof=args.optional_proof,
+                      shrink_evidence=args.shrink_evidence, annotation_libraries=args.annotation_library)
+        if args.report:
+            args.report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(result))
         return 0
     except (MediaZipRejected, ValueError, OSError, subprocess.CalledProcessError) as exc:
         print("MEDIA_ZIP_CANDIDATE_REJECTED: " + str(exc), file=sys.stderr)

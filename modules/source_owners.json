@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "purpose": "Auditable exclusive production-source ownership. File ownership does not mean independent compilation or Split APK delivery.",
   "sources": {
+    "native/android/HomeModuleMutationGuard.kt": "core",
     "native/android/actions_zip/ActionsZipExecutor.kt": "actions",
     "native/android/actions_zip/ActionsZipPolicy.kt": "actions",
     "native/android/actions_zip/ActionsZipScreen.kt": "actions",

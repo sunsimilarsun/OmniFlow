@@ -51,7 +51,13 @@ internal class MediaPlayerPanel(
         setPadding(dp(13), dp(13), dp(13), dp(13)); background = round(panel, 13, line)
         minimumWidth = dp(48); minimumHeight = dp(48); setOnClickListener { callback() }
     }
-    val videoView = PlayerView(context).apply { useController = false; setBackgroundColor(Color.BLACK) }
+    // XML custom Media3 views must resolve through the signed module loader;
+    // Android's Activity base context still belongs to Core's APK classloader.
+    // ContextThemeWrapper clones its inflater into this context and inherits
+    // the actual host Resources/theme; no alternate resource table is invented.
+    private val mediaViewContext = MediaModuleViewContext(context,
+        requireNotNull(PlayerView::class.java.classLoader))
+    val videoView = PlayerView(mediaViewContext).apply { useController = false; setBackgroundColor(Color.BLACK) }
     private val stage = FrameLayout(context)
     private val header = LinearLayout(context)
     private val heading = label("媒体播放器", 16f)
@@ -261,6 +267,12 @@ internal class MediaPlayerPanel(
         return dialog
     }
     override fun onDetachedFromWindow() { removeCallbacks(hideControls); super.onDetachedFromWindow() }
+}
+
+/** Host resources/theme with only class lookup delegated to the signed module. */
+internal class MediaModuleViewContext(base: Context, private val moduleLoader: ClassLoader) :
+    android.view.ContextThemeWrapper(base, base.theme) {
+    override fun getClassLoader(): ClassLoader = moduleLoader
 }
 
 internal class PlayerGlyph(private val key: String, color: Int) : Drawable() {

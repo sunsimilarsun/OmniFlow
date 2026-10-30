@@ -137,6 +137,20 @@ def verify(root: Path, project: Path, apk: Path, *, aapt: Path, apksigner: Path)
     extension_abi = verify_core_host_extensibility(apk)
     version = parse_badging(checked_command(str(aapt), "dump", "badging", str(apk)))
     verify_version(version, status, (root / "pubspec.yaml").read_text(encoding="utf-8"))
+    media_resources = None
+    if version >= 15:
+        from media_resource_bridge import load_inputs, parse_resource_dump, bind_symbols
+        if not status.get("mediaResourceBridge"):
+            raise CoreReleaseRejected("Core 15 requires the pinned Media resource bridge")
+        bridge = project / "android/app/media-resource-bridge/resource-inputs.json"
+        resource_inputs, symbols = load_inputs(bridge)
+        resource_table = parse_resource_dump(checked_command(str(aapt.with_name("aapt2.exe" if sys.platform == "win32" else "aapt2")),
+                                                            "dump", "resources", str(apk)))
+        bindings = [bind_symbols(package, parsed, resource_table) for package, parsed in symbols]
+        media_resources = {"media3Version": resource_inputs["media3Version"],
+                           "resourceFieldsChecked": sum(len(b["scalars"]) for b in bindings),
+                           "styleableArraysChecked": sum(len(b["arrays"]) for b in bindings),
+                           "implementationClasses": 0}
     certificate = parse_apk_signer(checked_command(str(apksigner), "verify", "--print-certs", str(apk)))
     purpose = status.get("releaseSigningPurpose")
     if purpose not in {"local-test", "production"}:
@@ -146,7 +160,8 @@ def verify(root: Path, project: Path, apk: Path, *, aapt: Path, apksigner: Path)
             "versionCode": version, "certificateSha256": certificate,
             "buildMode": "release", "signingPurpose": purpose,
             "productionRelease": purpose == "production", "r8Mapping": str(mapping_path),
-            "stagedSourcesMatch": True, "deviceTested": False, **archive, **extension_abi}
+            "stagedSourcesMatch": True, "mediaResourceBridge": media_resources,
+            "deviceTested": False, **archive, **extension_abi}
 
 
 def main() -> int:
