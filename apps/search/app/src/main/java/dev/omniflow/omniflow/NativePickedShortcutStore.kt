@@ -18,7 +18,7 @@ internal object NativePickedShortcutStore {
     private val PACKAGE = Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+")
     private val BLOCKED = setOf("file", "content", "javascript", "intent",
         "data", "blob", "about", "android-app")
-    private const val SAFE_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK or
+    private val SAFE_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK or
         Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP or
         Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
 
