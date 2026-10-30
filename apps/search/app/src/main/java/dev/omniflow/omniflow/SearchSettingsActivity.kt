@@ -65,7 +65,8 @@ class SearchSettingsActivity : Activity() {
 
     override fun onDestroy() {
         generation++
-        io.shutdownNow()
+        // Confirmed saves must finish even when the settings page is closed.
+        io.shutdown()
         super.onDestroy()
     }
 
@@ -179,7 +180,7 @@ class SearchSettingsActivity : Activity() {
                 "open_only" -> "打开应用（无关键词）"
                 else -> "应用内部搜索"
             }
-            "activity" -> "一键快捷入口"
+            "activity", "deepLink" -> "一键快捷入口"
             else -> "网页搜索引擎"
         }
         val name = TextView(this).apply {
@@ -264,6 +265,7 @@ class SearchSettingsActivity : Activity() {
     }
 
     private fun showEditor(existing: NativeRouteStore.Rule?, activityEntry: Boolean) {
+        val deepLinkEntry = existing?.actionType == "deepLink"
         val wrap = ScrollView(this)
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -282,12 +284,12 @@ class SearchSettingsActivity : Activity() {
         val name = field("显示名称", existing?.name.orEmpty())
         val alias = field("快捷别名（可留空）", existing?.alias.orEmpty())
         val template = if (!activityEntry)
-            field("https://example.com/search?q={query}",
+            field(if (deepLinkEntry) "已确认的公开链接（不传关键词）" else "https://example.com/search?q={query}",
                 existing?.urlTemplate ?: "https://www.google.com/search?q={query}")
             else null
         val targetPackage = field("目标包名（指定 App 时填写）",
             existing?.packageName.orEmpty())
-        val targetClass = if (activityEntry)
+        val targetClass = if (activityEntry || deepLinkEntry)
             field("公开 Activity 全限定类名", existing?.targetClass.orEmpty())
             else null
         val modeOptions = listOf("system", "specifiedApp", "internalBrowser")
@@ -295,9 +297,9 @@ class SearchSettingsActivity : Activity() {
             adapter = ArrayAdapter(this@SearchSettingsActivity,
                 android.R.layout.simple_spinner_dropdown_item,
                 listOf("系统浏览器", "指定 App", "OmniFlow Browser（可选）"))
-            setSelection(if (activityEntry) 1 else
+            setSelection(if (activityEntry || deepLinkEntry) 1 else
                 modeOptions.indexOf(existing?.mode ?: "system").coerceAtLeast(0))
-            isEnabled = !activityEntry
+            isEnabled = !activityEntry && !deepLinkEntry
         }
         fields.addView(mode, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(55)))
@@ -314,9 +316,9 @@ class SearchSettingsActivity : Activity() {
                     name = name.text.toString().trim(),
                     alias = alias.text.toString().trim(),
                     urlTemplate = template?.text?.toString()?.trim().orEmpty(),
-                    mode = if (activityEntry) "specifiedApp"
+                    mode = if (activityEntry || deepLinkEntry) "specifiedApp"
                         else modeOptions[mode.selectedItemPosition],
-                    actionType = if (activityEntry) "activity" else "url",
+                    actionType = if (deepLinkEntry) "deepLink" else if (activityEntry) "activity" else "url",
                     packageName = targetPackage.text.toString().trim().ifBlank { null },
                     targetClass = targetClass?.text?.toString()?.trim()?.ifBlank { null },
                     enabled = existing?.enabled ?: true,

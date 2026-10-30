@@ -51,6 +51,11 @@ internal data class RouterOpenRule(
             "password", "passwd", "credential", "session_id"
         )
         private fun fail(): Nothing = throw RouterOpenFailure(RouterOpenError.INVALID_RULE)
+        internal fun validateIdentity(id: String, name: String, alias: String, iconKey: String) {
+            if (id.isBlank() || id.length > 200 || name.isBlank() || name.length > 60 ||
+                iconKey.isBlank() || iconKey.length > 32 ||
+                (alias.isNotEmpty() && !ALIAS.matches(alias))) fail()
+        }
         private val CREDENTIAL_VALUE = Regex(
             """(sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{30,}|Bearer\s+[A-Za-z0-9._~-]{16,})""",
             RegexOption.IGNORE_CASE
@@ -115,11 +120,9 @@ internal data class RouterOpenRule(
             val iconKey = string("iconKey", "search")
             val enabled = if (!raw.containsKey("enabled")) true
                 else raw["enabled"] as? Boolean ?: fail()
-            if (id.isBlank() || id.length > 200 || name.isBlank() ||
-                name.length > 60 || iconKey.isBlank() || iconKey.length > 32 ||
-                (alias.isNotEmpty() && !ALIAS.matches(alias)) ||
-                mode !in setOf("system", "specifiedApp", "internalBrowser") ||
-                actionType !in setOf("url", "activity")) fail()
+            validateIdentity(id, name, alias, iconKey)
+            if (mode !in setOf("system", "specifiedApp", "internalBrowser") ||
+                actionType !in setOf("url", "activity", "deepLink")) fail()
             if (packageName != null && !PACKAGE.matches(packageName)) fail()
             if (!targetClass.isNullOrEmpty() && (mode != "specifiedApp" ||
                 packageName == null || !CLASS.matches(targetClass))) fail()
@@ -128,6 +131,8 @@ internal data class RouterOpenRule(
                 if (mode != "specifiedApp" || targetClass.isNullOrBlank() ||
                     template.isNotBlank()) fail()
             } else {
+                if (actionType == "deepLink" && (mode != "specifiedApp" ||
+                    template.contains("{query}") || template.length > 4096)) fail()
                 if (template.isBlank()) fail()
                 uriRuleIsSafe(template, mode)
             }

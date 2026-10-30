@@ -74,7 +74,7 @@ object NativeRouteStore {
             require(json.keys().asSequence().all { it in allowed }) { "含有未知规则字段" }
             fun optional(key: String): String? =
                 if (json.isNull(key) || !json.has(key)) null else json.getString(key)
-            Rule(
+            upgradeLegacyRule(Rule(
                 id = json.getString("id"),
                 name = json.getString("name"),
                 alias = json.optString("alias", ""),
@@ -89,10 +89,22 @@ object NativeRouteStore {
                 intentAction = json.optString("intentAction", ""),
                 queryKey = json.optString("queryKey", "query"),
                 showInDock = json.optBoolean("showInDock", true)
-            )
+            ))
         }
         validateAll(rules)
         return rules.toList()
+    }
+
+    /** Read old Search rules without changing the saved file or discarding a row. */
+    internal fun upgradeLegacyRule(rule: Rule): Rule {
+        if (rule.actionType != "appSearch") return rule
+        require(rule.entryType.isBlank() && rule.intentAction.isBlank() &&
+            rule.queryKey == "query" && rule.urlTemplate.isBlank() &&
+            rule.mode == "specifiedApp" && !rule.targetClass.isNullOrBlank()) {
+            "旧应用搜索规则格式无效"
+        }
+        return rule.copy(actionType = "app_search", entryType = "public_activity",
+            intentAction = "android.intent.action.SEARCH")
     }
 
     fun loadCached(context: Context): List<Rule> = loadAll(context).filter { it.enabled }
@@ -145,6 +157,8 @@ object NativeRouteStore {
             rule.name.isNotBlank() && rule.name.length <= 60)
         val pkg = rule.packageName ?: throw IllegalArgumentException("应用内部搜索缺少目标包名")
         require(SourceIconSpec.validPackage(pkg)) { "应用包名格式无效" }
+        // All entry methods share the same ID/name/alias/icon validation.
+        RouterOpenRule.validateIdentity(rule.id, rule.name, rule.alias, rule.iconKey)
         require(rule.entryType in setOf("public_intent", "public_deeplink",
             "public_activity", "public_web", "open_only")) { "不支持的应用搜索接入方式" }
         val action = rule.intentAction.ifBlank { "android.intent.action.SEARCH" }
@@ -259,6 +273,10 @@ object NativeRouteStore {
         }
         require(rule.enabled) { "此搜索来源已停用" }
         if (rule.actionType == "activity") return Resolved(rule, "")
+        if (rule.actionType == "deepLink") {
+            validateAll(listOf(rule))
+            return Resolved(rule, rule.urlTemplate)
+        }
         if (rule.actionType == "app_search") {
             if (rule.entryType == "open_only") return Resolved(rule, "", "")
             require(query.isNotBlank()) { "请输入应用内部搜索关键词" }

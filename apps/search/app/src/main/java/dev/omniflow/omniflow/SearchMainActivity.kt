@@ -308,7 +308,7 @@ class SearchMainActivity : Activity() {
         panel.clearResults()
         if (sourceRules.isEmpty()) panel.message("正在读取搜索来源，或尚未添加搜索来源")
         sourceRules.filter { it.enabled &&
-            (it.actionType == "activity" ||
+            (it.actionType in setOf("activity", "deepLink") ||
                 it.actionType == "app_search" && it.entryType == "open_only") }
             .take(8).forEach { rule ->
             panel.results.addView(panel.card(rule.name, "快捷入口 · " +

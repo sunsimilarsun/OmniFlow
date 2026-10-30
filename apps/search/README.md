@@ -9,7 +9,7 @@ Search 是 [九独立 APK 架构](../../docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECT
 
 在仓库根目录执行 `powershell -File scripts/build_search.ps1` 或 `bash scripts/build_search.sh`。需要 Android SDK API 36、JDK 17 及 Gradle 构建配置指定的工具版本；可用 `GRADLE_BIN` 指定本地 Gradle。脚本执行 `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`，输出目标为 `apps/search/app/build/outputs/apk/debug/app-debug.apk`。
 
-**实际构建、修复、测试、签名、产物与设备验收状态以 [本轮本地编译报告](../../docs/SEARCH_LOCAL_BUILD_20261030.md) 为准。** 输出路径或源码存在本身不表示编译或安装已经通过。
+**v0.21 的实际构建、升级修复、测试、签名和设备验收边界见 [本地编译报告](../../docs/SEARCH_V021_LOCAL_BUILD_20261031.md)。** 输出路径或源码存在本身不表示编译或安装已经通过。
 
 ## 范围与路线
 

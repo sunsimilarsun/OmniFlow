@@ -56,9 +56,12 @@ object NativeLocalSearch {
         // without that binding must be searched again before dispatch.
         internal var configuredRouteMode: String? = null
             private set
-        internal fun bindConfiguredRoute(mode: String): Item {
+        internal var configuredRule: NativeRouteStore.Rule? = null
+            private set
+        internal fun bindConfiguredRoute(rule: NativeRouteStore.Rule): Item {
             check(kind == "configured_shortcut" && configuredRouteMode == null)
-            configuredRouteMode = mode
+            configuredRouteMode = rule.mode
+            configuredRule = rule
             return this
         }
     }
@@ -250,7 +253,7 @@ object NativeLocalSearch {
                 componentName = app.componentName, matchType = match, rank = rank))
         }
         val shortcuts = if (!scopes.apps) NativeShortcutSearch.Snapshot(emptyList(), "disabled")
-            else if (term.length < 2) NativeShortcutSearch.Snapshot(emptyList(), "short_query")
+            else if (!shortQueryAllowed(term)) NativeShortcutSearch.Snapshot(emptyList(), "short_query")
             else NativeShortcutSearch.snapshot(context, cancellation)
         val appNames = apps.associate { it.packageName to it.label }
         result += shortcuts.entries.mapNotNull { entry ->
@@ -304,7 +307,7 @@ object NativeLocalSearch {
     internal fun configuredShortcuts(term: String, rules: List<NativeRouteStore.Rule>,
                                      queryReading: String? = null,
                                      transcribe: (String) -> String? = { null }): List<Item> =
-        rules.asSequence().filter { it.enabled && it.actionType == "activity" }
+        rules.asSequence().filter { it.enabled && isConfiguredShortcut(it) }
             .mapNotNull { rule ->
                 val rank = NativeAppNameMatcher.rank(term, rule.name, rule.packageName.orEmpty(),
                     transcribe(rule.name), queryReading)
@@ -313,13 +316,18 @@ object NativeLocalSearch {
                     } ?: return@mapNotNull null
                 Item("configured_shortcut", rule.name, "已配置入口 · ${rule.packageName.orEmpty()}",
                     packageName = rule.packageName, componentName = rule.targetClass,
-                    routeRuleId = rule.id, rank = rank).bindConfiguredRoute(rule.mode)
+                    routeRuleId = rule.id, rank = rank).bindConfiguredRoute(rule)
             }.sortedWith(compareBy<Item>({ it.rank }, { it.title })).take(8).toList()
+
+    internal fun shortQueryAllowed(query: String): Boolean =
+        query.length >= 2 || query.any {
+            Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN
+        }
 
     internal fun providerState(enabled: Boolean, permission: Boolean, query: String): String = when {
         !enabled -> "disabled"
         !permission -> "permission_denied"
-        query.length < 2 -> "short_query"
+        !shortQueryAllowed(query) -> "short_query"
         else -> "available"
     }
 
@@ -391,15 +399,22 @@ object NativeLocalSearch {
         } ?: throw IllegalStateException("Calendar provider unavailable")
     }
 
+    private fun isConfiguredShortcut(rule: NativeRouteStore.Rule): Boolean =
+        rule.actionType in setOf("activity", "deepLink") ||
+            rule.actionType == "app_search" && rule.entryType == "open_only"
+
     internal fun configuredRoute(rules: List<NativeRouteStore.Rule>, selected: Item): NativeRouteStore.Resolved {
-        val rule = rules.firstOrNull { it.id == selected.routeRuleId && it.enabled && it.actionType == "activity" }
+        val rule = rules.firstOrNull { it.id == selected.routeRuleId && it.enabled && isConfiguredShortcut(it) }
             ?: throw IllegalArgumentException("此快捷入口已修改或停用，请重新搜索")
         require(selected.kind == "configured_shortcut" && rule.packageName == selected.packageName &&
-            rule.targetClass == selected.componentName && rule.mode == selected.configuredRouteMode) {
+            rule.targetClass == selected.componentName && rule.mode == selected.configuredRouteMode &&
+            rule == selected.configuredRule) {
             "此快捷入口的目标已改变，请重新搜索"
         }
-        require(rule.mode != "internalBrowser" && !rule.packageName.isNullOrBlank() &&
-            !rule.targetClass.isNullOrBlank()) { "快捷入口缺少有效的应用 Activity" }
+        require(rule.mode == "specifiedApp" && !rule.packageName.isNullOrBlank()) {
+            "快捷入口缺少有效的目标应用"
+        }
+        NativeRouteStore.validateAll(listOf(rule))
         return NativeRouteStore.resolve("", rule, rules, false)
     }
 

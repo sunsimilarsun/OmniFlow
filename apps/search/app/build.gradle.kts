@@ -11,8 +11,8 @@ android {
         applicationId = "dev.omniflow.search"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-p0"
+        versionCode = 4
+        versionName = "0.21.0"
     }
     buildTypes {
         getByName("release") {
@@ -31,4 +31,5 @@ kotlin {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
