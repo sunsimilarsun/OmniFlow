@@ -308,7 +308,7 @@ class SearchSettingsActivity : Activity() {
                 val pm = packageManager
                 val found = if (Build.VERSION.SDK_INT >= 33)
                     pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
-                else @Suppress("DEPRECATION") pm.queryIntentActivities(intent, 0)
+                else pm.queryIntentActivities(intent, 0)
                 found.asSequence().mapNotNull { entry ->
                     val pkg = entry.activityInfo?.packageName ?: return@mapNotNull null
                     val label = entry.loadLabel(pm)?.toString()?.take(80) ?: pkg
@@ -333,7 +333,7 @@ class SearchSettingsActivity : Activity() {
                     }
                     val list = ListView(this)
                     val adapter = ArrayAdapter<String>(
-                        this, android.R.layout.simple_list_item_1, mutableListOf())
+                        this, android.R.layout.simple_list_item_1, mutableListOf<String>())
                     list.adapter = adapter
                     var visible = apps
                     fun filter(value: String) {

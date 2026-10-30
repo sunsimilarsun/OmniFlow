@@ -15,6 +15,8 @@ Search 是 [九独立 APK 架构](../../docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECT
 
 首批源码包括原生玻璃搜索、应用名称/包名/可用拼音、具备资格时的系统快捷方式、用户配置的 Activity 入口、按需授权的联系人/日程、搜索来源 CRUD、网页路由、系统设置与受限计算。
 
+在 `feature/search-deeplink-shortcuts-20261030` 分支上新增 SearchEVO 式自定义 Deep Link 快捷入口：可按名称/别名搜索、固定 URI 一键打开、`{query}` 模板弹窗输入、从已安装应用选择目标包名；采用 package-limited `ACTION_VIEW`，不会改为任意应用接管。参见 [补充设计](../../docs/SEARCH_SHORTCUT_DEEPLINK_DESIGN_20261030.md)。该增强分支尚未做本轮编译或真机验收。
+
 完整范围与验收依据：
 
 - [Search 产品规格](../../docs/SEARCH_PRODUCT_SPEC_V1_20261030.md)。

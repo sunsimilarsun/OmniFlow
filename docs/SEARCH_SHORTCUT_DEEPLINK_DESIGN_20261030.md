@@ -56,7 +56,7 @@ Deep Link 必须满足：
 - NativeRouteStore.kt：静态及模板 URI 规则校验与解析
 - NativeRouteDispatch.kt：限定目标包的 ACTION_VIEW/BROWSABLE
 - NativeLocalSearch.kt：Deep Link 搜索结果和目标变化时的拒绝
-- SearchSettingsActivity.kt：三种规则的创建、编辑、删除、启停
+- SearchSettingsActivity.kt：三种规则的创建、编辑、删除、启停，并提供可搜索的已安装应用包名选择器
 - SearchMainActivity.kt：来源 Dock、结果卡、参数输入弹窗
 - SearchDeepLinkShortcutTest.kt：9 个 JUnit 测试方法，覆盖有效/无效/变更后的快捷方式
 
