@@ -39,6 +39,16 @@ class NativeLocalSearchInputTest {
         assertTrue(NativeLocalSearch.shouldSearchLocal("wx"))
     }
 
+    @Test fun singleHanSurnameIsAllowedForContactLookup() {
+        assertEquals("available", NativeLocalSearch.providerState(true, true, "张"))
+        assertEquals("available", NativeLocalSearch.providerState(true, true, "李"))
+        assertEquals("available", NativeLocalSearch.providerState(true, true, "张三"))
+        assertEquals("short_query", NativeLocalSearch.providerState(true, true, "a"))
+        assertEquals("short_query", NativeLocalSearch.providerState(true, true, "1"))
+        assertEquals("disabled", NativeLocalSearch.providerState(false, true, "张"))
+        assertEquals("permission_denied", NativeLocalSearch.providerState(true, false, "张"))
+    }
+
     @Test fun remoteInputsSkipLocalProviders() {
         assertFalse(NativeLocalSearch.shouldSearchLocal("https://example.com/video"))
         assertFalse(NativeLocalSearch.shouldSearchLocal("http://example.org"))
