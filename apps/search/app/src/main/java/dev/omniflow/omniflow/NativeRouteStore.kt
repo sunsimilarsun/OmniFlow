@@ -43,6 +43,12 @@ object NativeRouteStore {
         val raw = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null)
         if (raw == null) return defaults().also { snapshot = it }
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "规则文件过大" }
+        return decode(raw).also { snapshot = it }
+    }
+
+    /** Validate user-imported JSON without mutating current saved rules. */
+    fun decode(raw: String): List<Rule> {
+        require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "规则文件过大" }
         val root = JSONObject(raw)
         require(root.keys().asSequence().toSet() == setOf("schemaVersion", "rules") &&
             root.optInt("schemaVersion", -1) == 1) { "规则文件格式或版本无效" }
@@ -69,7 +75,7 @@ object NativeRouteStore {
             )
         }
         validateAll(rules)
-        return rules.toList().also { snapshot = it }
+        return rules.toList()
     }
 
     fun loadCached(context: Context): List<Rule> = loadAll(context).filter { it.enabled }
@@ -91,6 +97,36 @@ object NativeRouteStore {
             .putString(KEY, raw).commit()) { "保存规则失败；原配置没有被确认覆盖" }
         snapshot = rules.toList()
     }
+
+
+    /** Export stays inside Search-owned data; secrets are not accepted in rules. */
+    fun exportJson(context: Context): String {
+        val raw = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null)
+        return raw ?: encode(defaults())
+    }
+
+    fun encode(rules: List<Rule>): String {
+        validateAll(rules)
+        val rows = JSONArray()
+        rules.forEach { r ->
+            rows.put(JSONObject().put("id", r.id).put("name", r.name)
+                .put("alias", r.alias).put("urlTemplate", r.urlTemplate)
+                .put("mode", r.mode).put("actionType", r.actionType)
+                .put("packageName", r.packageName ?: JSONObject.NULL)
+                .put("targetClass", r.targetClass ?: JSONObject.NULL)
+                .put("enabled", r.enabled).put("iconKey", r.iconKey))
+        }
+        val raw = JSONObject().put("schemaVersion", 1).put("rules", rows).toString()
+        require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)
+        return raw
+    }
+
+    /** The UI must ask for user confirmation before replacing all rules. */
+    fun importJson(context: Context, raw: String) {
+        val decoded = decode(raw)
+        save(context, decoded)
+    }
+
 
     fun validateAll(rules: List<Rule>) {
         require(rules.size in 1..200) { "至少保留 1 条且不超过 200 条规则" }
