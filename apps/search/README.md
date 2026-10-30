@@ -15,6 +15,14 @@ Search 是 [九独立 APK 架构](../../docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECT
 
 首批源码包括原生玻璃搜索、应用名称/包名/可用拼音、具备资格时的系统快捷方式、用户配置的 Activity 入口、按需授权的联系人/日程、搜索来源 CRUD、网页路由、系统设置与受限计算。
 
+### 应用快捷方式选择器（第二种方案，代码候选）
+
+- Search → 设置 → **从应用选择快捷方式（无需默认桌面）**。系统只列出声明了 `ACTION_CREATE_SHORTCUT` 且公开可用的应用，用户在目标 App 内选择功能，返回 Search 确认名称后保存。
+- 所选入口使用 Search 私有记录，按名称参与统一搜索；点击前重查身份与 Intent。可从设置中删除，不创建桌面图标，也不需要系统 Shortcut Host 权限。
+- 旧式可执行 `EXTRA_SHORTCUT_INTENT` 会经过包名、URI、参数、序列化回读验证。仅返回现代 Launcher 专用结果或未公开创建入口的 App 无法通过此模式导入；原公开 Activity、Deep Link 可作为备选。
+- 已选快捷方式**不包含在规则 JSON 导出中**，且应用当前 `allowBackup=false`，卸载 Search 将丢失这类记录；后续如加入明确备份需单独设计安全导出协议。
+- **这是尚待 Gradle / Lint / APK 和真机验证的源码分支，不是已成功编译的新 APK。** [实施与设备验收](../../docs/SEARCH_APP_SHORTCUT_PICKER_P0_20261030.md)。
+
 ### 2026-10-30 P0 定向修复（独立分支，尚未设备验收）
 
 - **中文联系人**：在 Search 设置手动开启“联系人搜索”并授权 `READ_CONTACTS`，支持单个汉字（例如“张”）和完整/部分中文姓名检索。优先通过本机 Contacts Provider 按姓名查询，按联系人 ID 去重，并使用有界的姓名子串条件兼容部分 ROM；未授权时不扫描个人数据，不缓存通讯录到磁盘。
