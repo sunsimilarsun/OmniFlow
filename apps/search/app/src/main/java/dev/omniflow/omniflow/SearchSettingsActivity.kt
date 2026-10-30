@@ -292,6 +292,29 @@ class SearchSettingsActivity : Activity() {
         val targetClass = if (activityEntry || deepLinkEntry)
             field("公开 Activity 全限定类名", existing?.targetClass.orEmpty())
             else null
+        if (activityEntry) {
+            fields.addView(Button(this).apply {
+                isAllCaps = false
+                text = "选择已安装应用（自动填入公开启动入口）"
+                setOnClickListener {
+                    pickInstalledSearchApp { pkg, appName ->
+                        val activity = packageManager.getLaunchIntentForPackage(pkg)?.component
+                        if (activity == null) toast("该应用未提供公开的启动入口")
+                        else {
+                            targetPackage.setText(pkg)
+                            targetClass?.setText(activity.className)
+                            if (name.text.isBlank()) name.setText(appName)
+                        }
+                    }
+                }
+            })
+            fields.addView(TextView(this).apply {
+                text = "仅能自动选择系统公开的应用主页入口；二级快捷方式受 Android Shortcut Host 资格限制，不能推断隐藏 Activity。"
+                textSize = 12f
+                setPadding(0, dp(5), 0, dp(7))
+                setTextColor(OmniPalette.current(this@SearchSettingsActivity, prefs.theme).secondary)
+            })
+        }
         val modeOptions = listOf("system", "specifiedApp", "internalBrowser")
         val mode = Spinner(this).apply {
             adapter = ArrayAdapter(this@SearchSettingsActivity,

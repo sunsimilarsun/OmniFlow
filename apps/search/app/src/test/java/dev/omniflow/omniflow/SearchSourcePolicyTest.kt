@@ -35,5 +35,6 @@ class SearchSourcePolicyTest {
         assertFalse(SearchSourcePolicy.acceptsQuery("app_search", "open_only"))
         assertTrue(SearchSourcePolicy.acceptsQuery("app_search", "public_activity"))
         assertFalse(SearchSourcePolicy.acceptsQuery("activity", ""))
+        assertFalse(SearchSourcePolicy.acceptsQuery("app_search", "unknown"))
     }
 }
