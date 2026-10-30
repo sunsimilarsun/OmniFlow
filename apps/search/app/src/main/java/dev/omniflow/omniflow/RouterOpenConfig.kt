@@ -119,7 +119,7 @@ internal data class RouterOpenRule(
                 name.length > 60 || iconKey.isBlank() || iconKey.length > 32 ||
                 (alias.isNotEmpty() && !ALIAS.matches(alias)) ||
                 mode !in setOf("system", "specifiedApp", "internalBrowser") ||
-                actionType !in setOf("url", "activity", "deepLink")) fail()
+                actionType !in setOf("url", "activity", "deepLink", "appSearch")) fail()
             if (packageName != null && !PACKAGE.matches(packageName)) fail()
             if (!targetClass.isNullOrEmpty() && (mode != "specifiedApp" ||
                 packageName == null || !CLASS.matches(targetClass))) fail()
@@ -127,6 +127,11 @@ internal data class RouterOpenRule(
             when (actionType) {
                 "activity" -> if (mode != "specifiedApp" || targetClass.isNullOrBlank() ||
                     template.isNotBlank()) fail()
+                "appSearch" -> {
+                    // Query is transported in SearchManager.QUERY, never via URI.
+                    if (mode != "specifiedApp" || packageName.isNullOrBlank() ||
+                        targetClass.isNullOrBlank() || template.isNotBlank()) fail()
+                }
                 "deepLink" -> {
                     // A fixed, user-configured deep link is not a system Shortcut ID.
                     // It works without shortcut-host privileges only if the target app

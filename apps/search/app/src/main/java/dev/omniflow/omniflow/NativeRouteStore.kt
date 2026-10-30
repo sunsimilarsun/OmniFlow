@@ -26,7 +26,7 @@ object NativeRouteStore {
         val iconKey: String = "globe"
     )
 
-    data class Resolved(val rule: Rule, val url: String)
+    data class Resolved(val rule: Rule, val url: String, val query: String = "")
 
     @Volatile private var snapshot: List<Rule>? = null
     fun peekCached(): List<Rule>? = snapshot
@@ -157,7 +157,7 @@ object NativeRouteStore {
                     "网页搜索规则只支持 HTTP/HTTPS"
                 }
             }
-            if (r.actionType == "activity" || r.actionType == "deepLink") {
+            if (r.actionType in setOf("activity", "deepLink", "appSearch")) {
                 require(r.mode == "specifiedApp") { "应用快捷入口必须指定目标应用" }
             }
         }
@@ -205,6 +205,10 @@ object NativeRouteStore {
             return Resolved(rule, rule.urlTemplate)
         }
         require(query.isNotBlank()) { "搜索关键词不能为空" }
+        if (rule.actionType == "appSearch") {
+            // Keep the query separate from URL; it is sent via SearchManager.QUERY.
+            return Resolved(rule, "", query)
+        }
         val direct = if (query.startsWith("www.", ignoreCase = true)) "https://" + query
             else query
         val directUri = Uri.parse(direct)
