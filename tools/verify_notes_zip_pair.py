@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify a signed Notes ZIP against an actual Core 13 APK, not source metadata.
+"""Verify a signed Notes ZIP against an actual compatible Core APK.
 
 This is artifact/signature/ABI preflight; it does not execute Android ART, SAF
 providers or the generic host lifecycle. Reuses the existing signature helper
@@ -56,10 +56,10 @@ def inspect_notes_zip(path: Path, core_version: int) -> dict:
             or type(manifest["versionCode"]) is not int or manifest["versionCode"] < 1
             or type(manifest["minCoreVersionCode"]) is not int
             or manifest["minCoreVersionCode"] != 13
-            or core_version != 13
+            or core_version < manifest["minCoreVersionCode"]
             or manifest["interfaceVersion"] != 1
             or manifest["entryClass"] != "dev.omniflow.modules.HostedModuleEntry"):
-        raise ReleasePairRejected("Notes ZIP is not pinned to Core 13")
+        raise ReleasePairRejected("Notes ZIP requires Core 13 or newer with ZIP ABI v1")
     return {"moduleId": "notes", "moduleVersion": manifest["versionCode"],
             "minCoreVersionCode": 13, "entryClass": manifest["entryClass"]}
 
@@ -71,7 +71,7 @@ def verify(core_apk: Path, notes_zip: Path, *, aapt: Path, apksigner: Path,
     notes = inspect_notes_zip(notes_zip, core_version)
     actual_apk_sha = hashlib.sha256(core_apk.read_bytes()).hexdigest()
     if expected_core_sha256 and actual_apk_sha != expected_core_sha256:
-        raise ReleasePairRejected("Core 13 APK bytes do not match expected SHA-256")
+            raise ReleasePairRejected("Core APK bytes do not match expected SHA-256")
     apk_cert = parse_apk_signer(
         checked_command(str(apksigner), "verify", "--print-certs", str(core_apk))
     )
@@ -109,10 +109,10 @@ def main() -> int:
                       expected_core_sha256=args.expected_core_sha256)
         args.output.write_text(json.dumps(info, ensure_ascii=False, indent=2) + "\n",
                                encoding="utf-8")
-        print("NOTES_CORE13_PAIR_VERIFIED; ART / SAF NOT EXECUTED")
+        print("NOTES_CORE_PAIR_VERIFIED; ART / SAF NOT EXECUTED")
         return 0
     except (ReleasePairRejected, OSError) as exc:
-        print("NOTES_CORE13_PAIR_REFUSED: " + str(exc), file=sys.stderr)
+        print("NOTES_CORE_PAIR_REFUSED: " + str(exc), file=sys.stderr)
         return 2
 
 

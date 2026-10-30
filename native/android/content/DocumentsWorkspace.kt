@@ -25,7 +25,6 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
     // Shared across all Notes adapters/screens in this process. SAF providers may
     // still lack cross-process CAS; immutable file/marker read-back remains mandatory.
     private val primaryNoteLock = PRIMARY_NOTE_LOCK
-    companion object { private val PRIMARY_NOTE_LOCK = Any() }
     private val resolver get() = context.contentResolver
     private val prefs by lazy {
         context.getSharedPreferences("omniflow_documents_workspace_v1", Context.MODE_PRIVATE)
@@ -1127,6 +1126,7 @@ internal class DocumentsWorkspace(private val context: Context) : WorkspaceFileP
 
 
     companion object {
+        private val PRIMARY_NOTE_LOCK = Any()
         // SAF bridge instances are short-lived; per-instance @Synchronized
         // cannot serialize commits across them. This only protects one process.
         private val candidateCommitLock = Any()
