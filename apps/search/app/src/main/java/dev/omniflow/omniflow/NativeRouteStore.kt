@@ -143,12 +143,23 @@ object NativeRouteStore {
     private fun validateAppSearch(rule: Rule) {
         require(rule.id.isNotBlank() && rule.id.length <= 200 &&
             rule.name.isNotBlank() && rule.name.length <= 60)
+        require(rule.alias.isBlank() ||
+            Regex("[A-Za-z0-9_-]{1,20}").matches(rule.alias)) {
+            "应用搜索别名格式无效"
+        }
+        require(rule.iconKey.isNotBlank() && rule.iconKey.length <= 32) {
+            "应用搜索图标标识无效"
+        }
         val pkg = rule.packageName ?: throw IllegalArgumentException("应用内部搜索缺少目标包名")
         require(SourceIconSpec.validPackage(pkg)) { "应用包名格式无效" }
         require(rule.entryType in setOf("public_intent", "public_deeplink",
             "public_activity", "public_web", "open_only")) { "不支持的应用搜索接入方式" }
+        val intentBased = rule.entryType in setOf("public_intent", "public_activity")
+        if (!intentBased) require(rule.intentAction.isEmpty() && rule.queryKey == "query") {
+            "非 Intent 接口不允许附加关键词 Extras"
+        }
         val action = rule.intentAction.ifBlank { "android.intent.action.SEARCH" }
-        if (rule.entryType in setOf("public_intent", "public_activity")) {
+        if (intentBased) {
             require(action == "android.intent.action.SEARCH" ||
                 (action.startsWith(pkg + ".") && action.endsWith("SEARCH"))) {
                 "仅允许已确认的公开搜索 Action"
