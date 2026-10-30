@@ -40,10 +40,14 @@ object NativeRouteStore {
     fun peekCached(): List<Rule>? = snapshot
 
     fun defaults() = listOf(
-        Rule("google", "Google", "g", "https://www.google.com/search?q={query}", "system"),
-        Rule("bing", "Bing", "bing", "https://www.bing.com/search?q={query}", "system"),
-        Rule("bilibili", "B站", "b", "https://search.bilibili.com/all?keyword={query}", "system"),
-        Rule("zhihu", "知乎", "zh", "https://www.zhihu.com/search?type=content&q={query}", "system")
+        Rule("google", "Google", "g", "https://www.google.com/search?q={query}",
+            "system", iconKey = "google"),
+        Rule("bing", "Bing", "bing", "https://www.bing.com/search?q={query}",
+            "system", iconKey = "bing"),
+        Rule("bilibili", "B站", "b", "https://search.bilibili.com/all?keyword={query}",
+            "system", iconKey = "bilibili"),
+        Rule("zhihu", "知乎", "zh", "https://www.zhihu.com/search?type=content&q={query}",
+            "system", iconKey = "zhihu")
     )
 
     /** Use on a worker when loading the search UI; does not erase invalid saved data. */
