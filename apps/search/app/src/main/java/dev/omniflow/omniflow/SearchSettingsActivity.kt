@@ -61,10 +61,11 @@ class SearchSettingsActivity : Activity() {
         }
         scroll.addView(rows)
         setContentView(scroll)
-        savedInstanceState?.getString(PICK_PACKAGE)?.let { pkg ->
-            val cls = savedInstanceState.getString(PICK_CLASS)
-            val title = savedInstanceState.getString(PICK_LABEL)
-            if (!cls.isNullOrBlank() && !title.isNullOrBlank())
+        savedInstanceState?.let { state ->
+            val pkg = state.getString(PICK_PACKAGE)
+            val cls = state.getString(PICK_CLASS)
+            val title = state.getString(PICK_LABEL)
+            if (!pkg.isNullOrBlank() && !cls.isNullOrBlank() && !title.isNullOrBlank())
                 pendingPicker = NativeShortcutPicker.Provider(pkg, cls, title)
         }
         renderLoading()
