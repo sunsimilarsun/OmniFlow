@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
@@ -39,9 +40,16 @@ class SearchSettingsActivity : Activity() {
     private var ruleWriteInFlight = false
     private var generation = 0L
     private var pendingScope: String? = null
+    private var pickedShortcuts = emptyList<NativePickedShortcutStore.Entry>()
+    private var pendingPicker: NativeShortcutPicker.Provider? = null
+    private var discoveringShortcutProviders = false
 
     companion object {
         private const val PERMISSION_CODE = 3171
+        private const val PICK_SHORTCUT_CODE = 3172
+        private const val PICK_PACKAGE = "shortcut_picker_package"
+        private const val PICK_CLASS = "shortcut_picker_class"
+        private const val PICK_LABEL = "shortcut_picker_label"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,7 +61,22 @@ class SearchSettingsActivity : Activity() {
         }
         scroll.addView(rows)
         setContentView(scroll)
+        savedInstanceState?.getString(PICK_PACKAGE)?.let { pkg ->
+            val cls = savedInstanceState.getString(PICK_CLASS)
+            val title = savedInstanceState.getString(PICK_LABEL)
+            if (!cls.isNullOrBlank() && !title.isNullOrBlank())
+                pendingPicker = NativeShortcutPicker.Provider(pkg, cls, title)
+        }
         renderLoading()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingPicker?.let { provider ->
+            outState.putString(PICK_PACKAGE, provider.packageName)
+            outState.putString(PICK_CLASS, provider.className)
+            outState.putString(PICK_LABEL, provider.label)
+        }
     }
 
     override fun onResume() {
@@ -73,16 +96,18 @@ class SearchSettingsActivity : Activity() {
         if (rules.isEmpty()) renderLoading() else render()
         io.execute {
             val result = runCatching {
-                NativeRouteStore.loadAll(applicationContext) to
-                    OmniUiPreferences.read(applicationContext)
+                Triple(NativeRouteStore.loadAll(applicationContext),
+                    OmniUiPreferences.read(applicationContext),
+                    NativePickedShortcutStore.load(applicationContext))
             }
             ui.post {
                 if (isFinishing || isDestroyed || generation != id) return@post
                 loading = false
                 ruleWriteInFlight = false
-                result.onSuccess { (r, p) ->
+                result.onSuccess { (r, p, selected) ->
                     rules = r
                     prefs = p
+                    pickedShortcuts = selected
                     render()
                 }.onFailure { error ->
                     rows.removeAllViews()
@@ -128,6 +153,11 @@ class SearchSettingsActivity : Activity() {
             updatePrefs { p -> p.copy(showSourceLabels = enable) }
         }
         actionButton("选择浅色 / 深色 / 跟随系统") { showThemePicker() }
+        heading("从应用选择的快捷方式（" + pickedShortcuts.size + "）")
+        actionButton("从应用选择快捷方式（无需默认桌面）") { chooseShortcutProvider() }
+        description("仅显示提供快捷方式创建接口的应用；由目标 App 让你选择具体功能。" +
+            " 仅能保存返回可执行 Intent 的入口，不能读取所有系统动态快捷方式。")
+        pickedShortcuts.forEach(::showPickedShortcut)
         heading("搜索来源（" + rules.size + "）")
         if (loading || ruleWriteInFlight)
             description("规则正在保存或刷新，请稍后再修改搜索来源。")
