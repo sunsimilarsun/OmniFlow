@@ -337,6 +337,174 @@ class SearchSettingsActivity : Activity() {
         dialog.show()
     }
 
+    /** Configure only public/documented search entry points.
+     * No target-app private data, click automation, or inferred magic Extras. */
+    private fun showAppSearchEditor(existing: NativeRouteStore.Rule?) {
+        val wrap = ScrollView(this)
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(17), dp(7), dp(17), dp(9))
+        }
+        wrap.addView(fields)
+        fun input(hint: String, value: String = ""): EditText = EditText(this).apply {
+            this.hint = hint
+            setSingleLine(true)
+            textSize = 14f
+            setText(value)
+            fields.addView(this, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(54)))
+        }
+        val name = input("显示名称，例如 地图搜索", existing?.name.orEmpty())
+        val alias = input("搜索别名（可选，例如 map）", existing?.alias.orEmpty())
+        val packageName = input("目标包名，例如 com.example.maps",
+            existing?.packageName.orEmpty())
+        val pick = Button(this).apply {
+            text = "从已安装应用中选择"
+            setOnClickListener {
+                pickInstalledSearchApp { pkg, title ->
+                    packageName.setText(pkg)
+                    if (name.text.isBlank()) name.setText(title + " 搜索")
+                }
+            }
+        }
+        fields.addView(pick)
+        fields.addView(TextView(this).apply {
+            text = "仅配置目标 App 已公开且支持的搜索接口；不能把任意 Activity 当作搜索入口。"
+            textSize = 12f
+            setPadding(0, dp(9), 0, dp(9))
+            setTextColor(OmniPalette.current(this@SearchSettingsActivity, prefs.theme).secondary)
+        })
+        val types = listOf("public_intent", "public_deeplink",
+            "public_activity", "public_web", "open_only")
+        val titles = listOf("公开搜索 Intent", "公开 Deep Link",
+            "公开 Activity + Extras", "公开网页搜索", "仅打开 App（不传关键词）")
+        val method = Spinner(this).apply {
+            adapter = ArrayAdapter(this@SearchSettingsActivity,
+                android.R.layout.simple_spinner_dropdown_item, titles)
+            setSelection(types.indexOf(existing?.entryType ?: "public_intent").coerceAtLeast(0))
+        }
+        fields.addView(method)
+        val url = input("公开 URI/HTTPS 模板，使用 {query}",
+            existing?.urlTemplate.orEmpty())
+        val action = input("公开搜索 Action（默认 ACTION_SEARCH）",
+            existing?.intentAction.orEmpty())
+        val extraKey = input("关键词 Extra 名称（例如 query）",
+            existing?.queryKey ?: "query")
+        val activityClass = input("公开 Activity 全限定类名",
+            existing?.targetClass.orEmpty())
+        val dockSwitch = Switch(this).apply {
+            text = "显示在悬浮搜索栏 · 点击立即搜索"
+            isChecked = existing?.showInDock ?: true
+        }
+        fields.addView(dockSwitch)
+        fun updateFields() {
+            val type = types[method.selectedItemPosition.coerceIn(types.indices)]
+            url.visibility = if (type in setOf("public_deeplink", "public_web")) View.VISIBLE else View.GONE
+            action.visibility = if (type in setOf("public_intent", "public_activity")) View.VISIBLE else View.GONE
+            extraKey.visibility = action.visibility
+            activityClass.visibility = if (type == "public_activity") View.VISIBLE else View.GONE
+            dockSwitch.visibility = if (type == "open_only") View.GONE else View.VISIBLE
+        }
+        method.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?,
+                                        position: Int, id: Long) { updateFields() }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        updateFields()
+        fun draft(): NativeRouteStore.Rule {
+            val type = types[method.selectedItemPosition.coerceIn(types.indices)]
+            return NativeRouteStore.Rule(
+                id = existing?.id ?: UUID.randomUUID().toString(),
+                name = name.text.toString().trim(),
+                alias = alias.text.toString().trim(),
+                urlTemplate = if (type in setOf("public_deeplink", "public_web"))
+                    url.text.toString().trim() else "",
+                mode = if (type == "public_web") "system" else "specifiedApp",
+                actionType = "app_search",
+                packageName = packageName.text.toString().trim().ifBlank { null },
+                targetClass = if (type == "public_activity")
+                    activityClass.text.toString().trim().ifBlank { null } else null,
+                enabled = existing?.enabled ?: true,
+                iconKey = existing?.iconKey ?: "app",
+                entryType = type,
+                intentAction = if (type in setOf("public_intent", "public_activity"))
+                    action.text.toString().trim() else "",
+                queryKey = if (type in setOf("public_intent", "public_activity"))
+                    extraKey.text.toString().trim() else "query",
+                showInDock = type != "open_only" && dockSwitch.isChecked)
+        }
+        fun nextRules(rule: NativeRouteStore.Rule) = if (existing == null) rules + rule
+            else rules.map { if (it.id == existing.id) rule else it }
+        val preview = Button(this).apply {
+            text = "验证配置并预览传参（不启动 App）"
+            setOnClickListener {
+                runCatching {
+                    val rule = draft()
+                    NativeRouteStore.validateAll(nextRules(rule))
+                    val result = NativeRouteStore.resolve("中文 搜索 & 空格",
+                        rule, nextRules(rule), honorAlias = false)
+                    val payload = if (rule.entryType in setOf("public_deeplink", "public_web"))
+                        "生成地址：" + result.url
+                    else if (rule.entryType == "open_only") "只打开目标应用主页；不传关键词"
+                    else "Action：" + rule.intentAction.ifBlank { "android.intent.action.SEARCH" } +
+                        "\nExtra " + rule.queryKey + "：中文 搜索 & 空格"
+                    "目标：" + rule.packageName + "\n方式：" + rule.entryType +
+                        "\n" + payload + "\n此预览不代表目标 App 已验证支持。"
+                }.onSuccess { explanation ->
+                    AlertDialog.Builder(this@SearchSettingsActivity)
+                        .setTitle("应用内部搜索预览")
+                        .setMessage(explanation).setPositiveButton("关闭", null).show()
+                }.onFailure { error ->
+                    toast("配置校验失败：" + (error.message ?: "格式不正确"))
+                }
+            }
+        }
+        fields.addView(preview)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (existing == null) "新增应用内部搜索" else "编辑应用内部搜索")
+            .setView(wrap).setPositiveButton("保存", null)
+            .setNegativeButton("取消", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val rule = draft()
+                val next = nextRules(rule)
+                runCatching { NativeRouteStore.validateAll(next) }
+                    .onFailure { toast("配置无效：" + (it.message ?: "请检查输入")) }
+                    .onSuccess {
+                        dialog.dismiss()
+                        saveRules(next)
+                    }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun pickInstalledSearchApp(onPick: (String, String) -> Unit) {
+        io.execute {
+            val outcome = runCatching {
+                val pm = packageManager
+                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                @Suppress("DEPRECATION")
+                val visible = pm.queryIntentActivities(intent, 0)
+                visible.filter { it.activityInfo != null && it.activityInfo.enabled }
+                    .distinctBy { it.activityInfo.packageName }.take(250)
+                    .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+                    .sortedBy { it.second }
+            }
+            ui.post {
+                if (isFinishing || isDestroyed) return@post
+                outcome.onFailure { toast("读取可见应用失败：" + it.javaClass.simpleName) }
+                    .onSuccess { apps ->
+                        if (apps.isEmpty()) { toast("没有可枚举的应用，请手动输入包名"); return@onSuccess }
+                        AlertDialog.Builder(this).setTitle("选择目标应用")
+                            .setItems(apps.map { it.second + " · " + it.first }.toTypedArray()) { _, index ->
+                                onPick(apps[index].first, apps[index].second)
+                            }.setNegativeButton("取消", null).show()
+                    }
+            }
+        }
+    }
+
     private fun confirmDelete(rule: NativeRouteStore.Rule) {
         if (rules.size <= 1) { toast("至少保留一条来源"); return }
         AlertDialog.Builder(this).setTitle("删除来源？")
