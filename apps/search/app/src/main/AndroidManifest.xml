@@ -21,6 +21,9 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="http" />
         </intent>
+        <!-- Only vetted candidate app-link packages; no QUERY_ALL_PACKAGES. -->
+        <package android:name="com.eg.android.AlipayGphone" />
+        <package android:name="com.tencent.mm" />
         <package android:name="dev.omniflow.ai" />
         <package android:name="dev.omniflow.browser" />
         <package android:name="dev.omniflow.notes" />
@@ -34,6 +37,11 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <activity
+            android:name="dev.omniflow.omniflow.SearchCatalogActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name="dev.omniflow.omniflow.SearchSettingsActivity"

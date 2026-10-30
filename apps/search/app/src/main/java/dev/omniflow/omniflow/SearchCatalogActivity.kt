@@ -1,0 +1,314 @@
+package dev.omniflow.omniflow
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import java.util.concurrent.Executors
+
+/**
+ * Search-owned searchable catalog. No Core dependency or default launcher role.
+ * App-function schemes are test-first and are never saved from detection alone.
+ */
+class SearchCatalogActivity : Activity() {
+    private val ui = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "search-entry-catalog").apply { isDaemon = true }
+    }
+    private lateinit var itemsView: LinearLayout
+    private lateinit var query: EditText
+    private lateinit var category: Spinner
+    private var catalog = emptyList<SearchEntryCatalog.Candidate>()
+    private var savedRules = emptyList<NativeRouteStore.Rule>()
+    private var loading = true
+    private var writing = false
+    private var generation = 0L
+    private var pendingTestId: String? = null
+
+    companion object {
+        private const val PENDING_TEST = "catalog_pending_test"
+        private val categories = listOf("全部", "网页搜索", "App 功能直达", "已安装应用")
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        pendingTestId = state?.getString(PENDING_TEST)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(15), dp(16), dp(10))
+            setBackgroundColor(Color.rgb(248, 250, 249))
+        }
+        root.addView(label("添加搜索与快捷入口", 21f, Color.rgb(19, 62, 56)))
+        root.addView(label("选择模板或本机公开入口即可添加；App 内部功能需先试运行。",
+            13f, Color.DKGRAY))
+        query = EditText(this).apply {
+            hint = "搜索名称、App、功能或关键词"
+            setSingleLine(true)
+            textSize = 16f
+        }
+        root.addView(query, LinearLayout.LayoutParams(-1, dp(54)))
+        category = Spinner(this).apply {
+            adapter = ArrayAdapter(this@SearchCatalogActivity,
+                android.R.layout.simple_spinner_dropdown_item, categories)
+        }
+        root.addView(category, LinearLayout.LayoutParams(-1, dp(48)))
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        itemsView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(7), 0, dp(20))
+        }
+        scroll.addView(itemsView)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+        query.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                render()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        category.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?,
+                                        position: Int, id: Long) { render() }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        fetch()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingTestId?.let { outState.putString(PENDING_TEST, it) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!loading && pendingTestId != null) ui.post { showTestResult() }
+    }
+
+    override fun onDestroy() {
+        generation++
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun fetch() {
+        loading = true
+        render()
+        val current = ++generation
+        worker.execute {
+            val outcome = runCatching {
+                Pair(NativeRouteStore.loadAll(applicationContext),
+                    SearchEntryCatalog.discover(applicationContext))
+            }
+            ui.post {
+                if (isFinishing || isDestroyed || current != generation) return@post
+                loading = false
+                outcome.onSuccess { (rules, choices) ->
+                    savedRules = rules
+                    catalog = choices
+                    render()
+                    if (pendingTestId != null) showTestResult()
+                }.onFailure { error ->
+                    itemsView.removeAllViews()
+                    itemsView.addView(label("目录读取失败：" +
+                        (error.message ?: "未知错误") + "。当前配置未被覆盖。",
+                        14f, Color.DKGRAY))
+                }
+            }
+        }
+    }
+
+    private fun visible(entry: SearchEntryCatalog.Entry): Boolean {
+        if (!SearchEntryCatalog.matches(entry, query.text.toString())) return false
+        return when (category.selectedItemPosition) {
+            1 -> entry.kind == SearchEntryCatalog.Kind.WEB
+            2 -> entry.kind == SearchEntryCatalog.Kind.APP_FUNCTION
+            3 -> entry.kind == SearchEntryCatalog.Kind.APP_LAUNCH
+            else -> true
+        }
+    }
+
+    private fun render() {
+        if (!::itemsView.isInitialized || !::query.isInitialized ||
+            !::category.isInitialized) return
+        itemsView.removeAllViews()
+        if (loading) {
+            itemsView.addView(label("正在读取入口目录和本机应用…", 14f, Color.DKGRAY))
+            return
+        }
+        val filtered = catalog.filter { visible(it.entry) }
+        if (filtered.isEmpty()) {
+            itemsView.addView(label("没有匹配的候选。部分 App 未公开创建或跳转接口；" +
+                "可返回设置使用“从应用选择快捷方式”或高级手动添加。",
+                14f, Color.DKGRAY))
+            return
+        }
+        filtered.take(80).forEach(::addRow)
+        if (filtered.size > 80) {
+            itemsView.addView(label("仅显示前 80 项，请输入应用名称继续筛选。",
+                13f, Color.DKGRAY))
+        }
+    }
+
+    private fun addRow(candidate: SearchEntryCatalog.Candidate) {
+        val entry = candidate.entry
+        val duplicate = SearchEntryCatalog.alreadyAdded(entry, savedRules)
+        val ready = candidate.detected && !duplicate && !writing
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            setBackgroundColor(Color.rgb(233, 240, 237))
+        }
+        val heading = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        heading.addView(label(entry.title, 16f, Color.rgb(17, 58, 52)),
+            LinearLayout.LayoutParams(0, -2, 1f))
+        val action = Button(this).apply {
+            text = when {
+                duplicate -> "已添加"
+                !candidate.detected -> "不可添加"
+                entry.requiresTest -> "试运行"
+                else -> "添加"
+            }
+            textSize = 12f
+            isEnabled = ready
+            setOnClickListener {
+                if (entry.requiresTest) explainTest(candidate) else save(candidate)
+            }
+        }
+        heading.addView(action, LinearLayout.LayoutParams(dp(88), dp(45)))
+        card.addView(heading)
+        card.addView(label(entry.detail + " · " + candidate.explanation,
+            12f, Color.DKGRAY))
+        if (entry.packageName != null)
+            card.addView(label(entry.packageName, 11f, Color.GRAY))
+        card.setOnClickListener {
+            if (ready) {
+                if (entry.requiresTest) explainTest(candidate) else save(candidate)
+            }
+        }
+        itemsView.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(8)
+        })
+    }
+
+    private fun save(candidate: SearchEntryCatalog.Candidate) {
+        if (loading || writing || !candidate.detected) return
+        val entry = candidate.entry
+        if (entry.requiresTest) return // Only explicit post-test confirmation can save.
+        saveValidated(entry)
+    }
+
+    private fun saveValidated(entry: SearchEntryCatalog.Entry) {
+        if (loading || writing) return
+        writing = true
+        render()
+        worker.execute {
+            val outcome = runCatching {
+                // Re-read the authoritative rules before appending; don't overwrite
+                // changes made by another Search screen while this Activity was away.
+                val latest = NativeRouteStore.loadAll(applicationContext)
+                require(!SearchEntryCatalog.alreadyAdded(entry, latest)) {
+                    "此入口已经添加"
+                }
+                require(latest.size < 200) { "搜索来源已达到 200 条上限" }
+                when (entry.kind) {
+                    SearchEntryCatalog.Kind.WEB -> Unit
+                    SearchEntryCatalog.Kind.APP_FUNCTION -> require(
+                        SearchEntryCatalog.appFunctionDetected(applicationContext, entry)
+                    ) { "目标应用公开入口已消失，请重新检测" }
+                    SearchEntryCatalog.Kind.APP_LAUNCH -> require(
+                        SearchEntryCatalog.installedLaunchers(applicationContext).any {
+                            it.packageName == entry.packageName &&
+                                it.targetClass == entry.targetClass
+                        }
+                    ) { "目标应用启动入口已失效" }
+                }
+                val updated = latest + SearchEntryCatalog.toRule(entry)
+                NativeRouteStore.save(applicationContext, updated)
+                updated
+            }
+            ui.post {
+                if (isFinishing || isDestroyed) return@post
+                writing = false
+                outcome.onSuccess { updated ->
+                    savedRules = updated
+                    toast("已添加：" + entry.title)
+                    render()
+                }.onFailure { error ->
+                    toast("添加失败：" + (error.message ?: "请稍后再试"))
+                    render()
+                }
+            }
+        }
+    }
+
+    private fun explainTest(candidate: SearchEntryCatalog.Candidate) {
+        val entry = candidate.entry
+        if (loading || writing || !candidate.detected || !entry.requiresTest) return
+        AlertDialog.Builder(this).setTitle("试运行 " + entry.title)
+            .setMessage("此链接来自公开社区资料，可能因 App 版本或设备而失效。" +
+                " 将只尝试打开已安装的指定 App，不自动保存。" +
+                " 返回 Search 后请确认是否进入了正确的功能页面。")
+            .setPositiveButton("打开目标 App") { _, _ ->
+                val target = Intent(Intent.ACTION_VIEW, Uri.parse(entry.urlTemplate))
+                    .setPackage(entry.packageName)
+                pendingTestId = entry.key
+                try {
+                    startActivity(target)
+                } catch (error: RuntimeException) {
+                    pendingTestId = null
+                    toast("无法打开此入口：" + (error.message ?: "目标不可用"))
+                }
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun showTestResult() {
+        val key = pendingTestId ?: return
+        pendingTestId = null
+        if (isFinishing || isDestroyed) return
+        val candidate = catalog.firstOrNull { it.entry.key == key } ?: return
+        if (SearchEntryCatalog.alreadyAdded(candidate.entry, savedRules)) {
+            toast("此入口已经添加")
+            return
+        }
+        AlertDialog.Builder(this).setTitle("确认功能入口")
+            .setMessage("刚才的“" + candidate.entry.title +
+                "”是否实际进入了正确的功能页面？\n" +
+                "只确认打开成功后才会加入 Search。")
+            .setPositiveButton("正常，添加") { _, _ ->
+                saveValidated(candidate.entry)
+            }.setNegativeButton("未正常打开", null).show()
+    }
+
+    private fun label(value: String, size: Float, color: Int): TextView =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            setPadding(0, dp(3), 0, dp(5))
+        }
+
+    private fun toast(message: String) {
+        if (!isFinishing && !isDestroyed)
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun dp(value: Int) =
+        (resources.displayMetrics.density * value + 0.5f).toInt()
+}

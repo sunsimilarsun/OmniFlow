@@ -196,20 +196,28 @@ class SearchSettingsActivity : Activity() {
             updatePrefs { p -> p.copy(showSourceLabels = enable) }
         }
         actionButton("选择浅色 / 深色 / 跟随系统") { showThemePicker() }
+        heading("快速添加")
+        actionButton("从入口目录点击添加（推荐）", mutatesRules = true) {
+            startActivity(Intent(this, SearchCatalogActivity::class.java))
+        }
+        actionButton("由应用选择快捷功能（无需桌面权限）", mutatesRules = true) {
+            chooseShortcutProvider()
+        }
+        description("目录含搜索引擎、公开应用启动入口和待验证的 App 功能直达候选。" +
+            " 公开应用快捷方式由目标 App 自己提供；不要求更换默认桌面。")
         heading("从应用选择的快捷方式（" + pickedShortcuts.size + "）")
-        actionButton("从应用选择快捷方式（无需默认桌面）") { chooseShortcutProvider() }
-        description("仅显示提供快捷方式创建接口的应用；由目标 App 让你选择具体功能。" +
-            " 仅能保存返回可执行 Intent 的入口，不能读取所有系统动态快捷方式。")
         pickedShortcuts.forEach(::showPickedShortcut)
-        heading("搜索来源（" + rules.size + "）")
+        heading("已添加搜索来源（" + rules.size + "）")
         if (loading || ruleWriteInFlight)
             description("规则正在保存或刷新，请稍后再修改搜索来源。")
-        actionButton("新增网页搜索引擎", mutatesRules = true) { showEditor(null, false) }
-        actionButton("新增 App Activity 入口", mutatesRules = true) { showEditor(null, true) }
-        actionButton("新增 App 直达链接（无需桌面权限）", mutatesRules = true) {
+        for (rule in rules) showRule(rule)
+        heading("高级自定义（手动填写）")
+        description("目录中找不到或尚未适配的入口，才需要手动输入包名、Activity 或 URL。")
+        actionButton("手动新增网页搜索引擎", mutatesRules = true) { showEditor(null, false) }
+        actionButton("手动新增 App Activity 入口", mutatesRules = true) { showEditor(null, true) }
+        actionButton("手动新增 App 直达链接", mutatesRules = true) {
             showEditor(null, false, true)
         }
-        for (rule in rules) showRule(rule)
         heading("规则备份和维护")
         actionButton("复制规则 JSON") { exportRules() }
         actionButton("从 JSON 导入（会覆盖）", mutatesRules = true) { showImportDialog() }
