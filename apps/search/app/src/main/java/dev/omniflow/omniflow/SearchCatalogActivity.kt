@@ -38,6 +38,9 @@ class SearchCatalogActivity : Activity() {
     private val categoryChips = mutableListOf<TextView>()
     private lateinit var scanButton: Button
     private var protocolScan = NativeAppSearchDiscovery.Scan(emptyList(), false, false)
+    private var adapterCount = 0
+    private var adapterHandlerCount = 0
+    private var adapterWarning: String? = null
     private var catalog = emptyList<SearchEntryCatalog.Candidate>()
     private var savedRules = emptyList<NativeRouteStore.Rule>()
     private var loading = true
@@ -260,6 +263,9 @@ class SearchCatalogActivity : Activity() {
                     savedRules = rules
                     catalog = choices.candidates
                     protocolScan = choices.searchProtocols
+                    adapterCount = choices.adapterCandidates
+                    adapterHandlerCount = choices.adapterHandlers
+                    adapterWarning = choices.adapterWarning
                     render()
                     if (pendingTestId != null) showTestResult()
                 }.onFailure { error ->
@@ -298,8 +304,16 @@ class SearchCatalogActivity : Activity() {
             append(" 个公开应用搜索入口。只扫描当前可见应用；未出现不代表不支持。")
             if (protocolScan.partial) append(" 部分系统查询失败，结果可能不完整。")
             if (protocolScan.truncated) append(" 仅显示前 120 个已排序入口。")
+            append(" 适配规则候选 ")
+            append(adapterCount)
+            append(" 条；目标 App 可见处理入口 ")
+            append(adapterHandlerCount)
+            append(" 条，均需用户试运行确认，不能据此认定关键词搜索成功。")
         }
         itemsView.addView(label(note, 12f, palette.secondary))
+        adapterWarning?.let {
+            itemsView.addView(label(it, 12f, palette.secondary))
+        }
         val filtered = catalog.filter { visible(it.entry) }
         if (filtered.isEmpty()) {
             itemsView.addView(label("没有匹配的候选。部分 App 未公开创建或跳转接口；" +
@@ -383,10 +397,15 @@ class SearchCatalogActivity : Activity() {
             val outcome = runCatching {
                 when (entry.kind) {
                     SearchEntryCatalog.Kind.WEB -> Unit
-                    SearchEntryCatalog.Kind.APP_SEARCH -> require(
-                        NativeAppSearchDiscovery.isAvailable(applicationContext,
-                            entry.packageName.orEmpty(), entry.targetClass.orEmpty())
-                    ) { "目标应用已取消公开搜索协议，请重新扫描" }
+                    SearchEntryCatalog.Kind.APP_SEARCH -> {
+                        if (entry.adapterId != null) {
+                            SearchAppAdapterRegistry.requireCurrentHandler(applicationContext,
+                                entry.adapterId, entry.packageName.orEmpty(), entry.urlTemplate)
+                        } else require(
+                            NativeAppSearchDiscovery.isAvailable(applicationContext,
+                                entry.packageName.orEmpty(), entry.targetClass.orEmpty())
+                        ) { "目标应用已取消公开搜索协议，请重新扫描" }
+                    }
                     SearchEntryCatalog.Kind.APP_FUNCTION -> require(
                         SearchEntryCatalog.appFunctionDetected(applicationContext, entry)
                     ) { "目标应用公开入口已消失，请重新检测" }
@@ -435,7 +454,11 @@ class SearchCatalogActivity : Activity() {
             showTestResult()
             return
         }
-        val explanation = if (entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
+        val explanation = if (entry.adapterId != null)
+            "将通过已检测的公开 HTTPS VIEW 链接向指定 App 发送“测试”关键词。" +
+                " 处理入口存在不等于搜索成功。请确认显示了目标 App 的搜索结果，" +
+                "而非浏览器页面或仅打开 App。不会自动保存。"
+        else if (entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
             "将向公开的 Android ACTION_SEARCH Activity 发送测试关键词“测试”，" +
                 "不读取目标 App 数据，不会自动保存。返回后请确认是否进入搜索界面。"
         else "此链接来自公开社区资料，可能因 App 版本或设备而失效。" +
@@ -445,12 +468,24 @@ class SearchCatalogActivity : Activity() {
             .setPositiveButton("打开目标 App") { _, _ ->
                 pendingTestId = entry.key
                 try {
-                    val target = if (entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
-                        NativeAppSearchDiscovery.createIntent(
-                            entry.packageName.orEmpty(), entry.targetClass.orEmpty(), "测试")
-                    else Intent(Intent.ACTION_VIEW, Uri.parse(entry.urlTemplate))
-                        .setPackage(entry.packageName)
-                    startActivity(target)
+                    if (entry.adapterId != null) {
+                        // Use exactly the same validated route as normal
+                        // search execution; never let a trial silently fall
+                        // through to a browser or different installed App.
+                        val rule = SearchEntryCatalog.toRule(entry)
+                        val route = NativeRouteStore.resolve("测试", rule,
+                            listOf(rule), honorAlias = false)
+                        NativeRouteDispatch.execute(this, route) {
+                            throw IllegalStateException("适配器不能使用内部浏览器")
+                        }
+                    } else {
+                        val target = if (entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
+                            NativeAppSearchDiscovery.createIntent(
+                                entry.packageName.orEmpty(), entry.targetClass.orEmpty(), "测试")
+                        else Intent(Intent.ACTION_VIEW, Uri.parse(entry.urlTemplate))
+                            .setPackage(entry.packageName)
+                        startActivity(target)
+                    }
                 } catch (error: RuntimeException) {
                     pendingTestId = null
                     toast("无法打开此入口：" + (error.message ?: "目标不可用"))
@@ -468,8 +503,13 @@ class SearchCatalogActivity : Activity() {
             .setTitle(if (duplicate) "此入口已经存在" else "确认功能入口")
             .setMessage(if (duplicate) "当前规则列表已有“" + candidate.entry.title +
                 "”，不会重复添加。" else if (candidate.entry.kind ==
-                SearchEntryCatalog.Kind.APP_SEARCH) "目标应用是否打开了搜索界面并接收“测试”关键词？\n" +
-                    "只有确认正常后才添加此搜索来源。"
+                SearchEntryCatalog.Kind.APP_SEARCH)
+                    if (candidate.entry.adapterId != null)
+                        "目标 App 是否真正展示了关键词“测试”的应用内搜索结果？\n" +
+                            "只打开 App、打开浏览器或进入错误页面都不能确认。" +
+                            " 只有你亲自确认成功后才添加此来源。"
+                    else "目标应用是否打开了搜索界面并接收“测试”关键词？\n" +
+                        "只有确认正常后才添加此搜索来源。" 
                 else "刚才的“" + candidate.entry.title +
                     "”是否实际进入了正确的功能页面？\n只确认打开成功后才会加入 Search。")
             .setPositiveButton(if (duplicate) "关闭" else "正常，添加") { _, _ ->
