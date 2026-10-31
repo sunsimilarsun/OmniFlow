@@ -65,7 +65,8 @@ class SearchV0227DemoParityTest(unittest.TestCase):
         self.assertIn("category.visibility = View.GONE", catalog)
         self.assertIn("return when (selectedCategory)", catalog)
         self.assertIn("SearchEntryCatalog.discover(applicationContext)", catalog)
-        self.assertIn("SearchSourcePagePolicy.count(visibleLimit, filtered.size)", catalog)
+        self.assertIn("SearchSourcePagePolicy.count(visibleLimit, filtered.size,", catalog)
+        self.assertIn("SearchSourcePagePolicy.MAX_CATALOG_CANDIDATES", catalog)
 
     def test_main_menu_is_bottom_sheet_but_has_safe_platform_fallback(self):
         menu = self.source("SearchGlassMenu.kt")
