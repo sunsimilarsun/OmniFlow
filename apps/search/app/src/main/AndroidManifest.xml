@@ -54,6 +54,7 @@
 
         <activity
             android:name="dev.omniflow.omniflow.SearchMainActivity"
+            android:theme="@style/Theme.OmniFlowSearch.Frosted"
             android:exported="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">

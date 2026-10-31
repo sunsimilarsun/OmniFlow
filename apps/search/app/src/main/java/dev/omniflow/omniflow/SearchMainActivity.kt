@@ -60,8 +60,15 @@ class SearchMainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        // The translucent Activity theme exposes the launcher / previous app.
+        // Never let Android's default dim or an opaque decor fill turn it black.
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.setDimAmount(0f)
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        root = FrameLayout(this)
+        root = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
         panel = FloatingSearchPanel(this, { finish() }, { executeDefault() },
             { openSettings() }, { showMessage("AI 接口将在独立 AI APK 合同完成后开放") })
         panel.setAiVisible(false)
@@ -492,27 +499,50 @@ class SearchMainActivity : Activity() {
     private fun applyTheme() {
         val palette = OmniPalette.current(this, appearance.theme)
         panel.setPalette(palette)
+        // Both colors have real alpha. Do not render a near-black fullscreen scrim.
         window.setBackgroundDrawable(ColorDrawable(
             if (blurEnabled) palette.backdrop else palette.fallbackBackdrop))
         panel.setBackgroundBlurEnabled(blurEnabled)
     }
 
+    /** Search occupies the whole translucent window, not a floating dialog.
+     * Blur BEHIND is required here; background blur alone does not blur an
+     * entire non-floating Activity on all Android 12+ devices. */
+    @android.annotation.TargetApi(31)
+    private fun configureSystemBlur(enabled: Boolean): Boolean = runCatching {
+        if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        val params = window.attributes
+        params.setBlurBehindRadius(if (enabled) dp(38) else 0)
+        window.attributes = params
+        true
+    }.getOrElse {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        false
+    }
+
+    private fun updateWindowBlur(enabled: Boolean) {
+        val applied = if (Build.VERSION.SDK_INT >= 31) configureSystemBlur(enabled) else false
+        blurEnabled = enabled && applied
+        applyTheme()
+    }
+
     private fun installBlur() {
-        if (Build.VERSION.SDK_INT < 31) { applyTheme(); return }
+        // API 24–30 and OEMs with blur disabled still show the prior window,
+        // covered only by an understated translucent contrast tint.
+        if (Build.VERSION.SDK_INT < 31) {
+            updateWindowBlur(false)
+            return
+        }
         val listener = Consumer<Boolean> { enabled ->
-            if (!isFinishing && !isDestroyed) {
-                blurEnabled = enabled
-                runCatching { window.setBackgroundBlurRadius(if (enabled) dp(20) else 0) }
-                applyTheme()
-            }
+            if (!isFinishing && !isDestroyed) updateWindowBlur(enabled)
         }
         blurListener = listener
-        runCatching {
+        val available = runCatching {
             windowManager.addCrossWindowBlurEnabledListener(mainExecutor, listener)
-            blurEnabled = windowManager.isCrossWindowBlurEnabled
-            window.setBackgroundBlurRadius(if (blurEnabled) dp(20) else 0)
-        }.onFailure { blurEnabled = false }
-        applyTheme()
+            windowManager.isCrossWindowBlurEnabled
+        }.getOrDefault(false)
+        updateWindowBlur(available)
     }
 
     private fun installInsets() {

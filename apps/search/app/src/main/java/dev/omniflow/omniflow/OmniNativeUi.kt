@@ -12,7 +12,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.*
 
-/** Native glass palette. Opaque-enough fallback remains readable without system blur. */
+/** Search glass: translucent over the previous window; fallback stays legible without blur. */
 data class OmniPalette(val dark: Boolean) {
     private fun c(light: String, night: String) = Color.parseColor(if (dark) night else light)
     val screen = c("#f0f3f6", "#172026")
@@ -25,11 +25,13 @@ data class OmniPalette(val dark: Boolean) {
     val accent = c("#2c5a4e", "#d4e9dd")
     val accentSoft = c("#e7f2ed", "#334d43")
     val wash = c("#eaf0f5", "#29383f")
-    val glass = c("#e8ffffff", "#dd25353d")
-    val glassHighlight = c("#f2ffffff", "#ec32434b")
-    val glassBlur = c("#c9ffffff", "#ce273a43")
-    val backdrop = c("#283b4a54", "#761c2a32")
-    val fallbackBackdrop = c("#48677783", "#c017262e")
+    // Frosted surfaces are translucent in BOTH themes, instead of dark solid cards.
+    val glass = c("#ccffffff", "#b6455866")
+    val glassHighlight = c("#e8ffffff", "#cc4f6270")
+    val glassBlur = c("#9cffffff", "#92465562")
+    // Very light window tint when system blur works; stronger but still transparent fallback.
+    val backdrop = c("#16ffffff", "#20313d49")
+    val fallbackBackdrop = c("#66f5f8fc", "#7044515d")
     companion object {
         fun current(context: Context, mode: OmniThemeMode = OmniUiPreferences.peek().theme): OmniPalette {
             val system = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
@@ -50,7 +52,7 @@ object OmniNativeUi {
                         blurred: Boolean): GradientDrawable = GradientDrawable(
         GradientDrawable.Orientation.TL_BR,
         intArrayOf(if (blurred) palette.glassBlur else palette.glassHighlight,
-            if (blurred) palette.glassBlur else palette.glass)
+            palette.glass)
     ).apply {
         cornerRadius = dp(context, radius).toFloat()
         setStroke(dp(context, 1), palette.strongLine)
