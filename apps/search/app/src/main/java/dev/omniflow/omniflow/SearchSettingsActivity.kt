@@ -634,7 +634,8 @@ class SearchSettingsActivity : Activity() {
                         result.onSuccess {
                             clearShortcutDraft()
                             dialog.dismiss()
-                            toast("已保存快捷方式：" + it.label)
+                            toast((if (it.id == requestId) "已保存快捷方式：" else
+                                "相同快捷入口已经存在，未重复添加：") + it.label)
                             reload()
                         }.onFailure {
                             dialog.setCancelable(true)
