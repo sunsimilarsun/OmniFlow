@@ -1282,7 +1282,7 @@ class SearchSettingsActivity : Activity() {
             setTextColor(p.text)
             setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(dp(3), dp(18), dp(3), dp(10))
-        }.also(rows::addView)
+        }.also { rows.addView(it) }
     }
 
     private fun description(label: String) {
