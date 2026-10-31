@@ -93,6 +93,20 @@ class SearchU3DataSafetyTest {
         assertEquals("available", NativeLocalSearch.providerState(true, true, "王"))
     }
 
+    @Test fun staleShortcutDeletionDoesNotRemoveAnotherIdentity() {
+        val before = NativePickedShortcutStore.Entry(
+            "request-a", "扫一扫", "example.app", "intent:scan")
+        val changed = before.copy(label = "付款码")
+        assertEquals(before, NativePickedShortcutStore.requireSameEntry(
+            listOf(before), before))
+        assertThrows(IllegalArgumentException::class.java) {
+            NativePickedShortcutStore.requireSameEntry(listOf(changed), before)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            NativePickedShortcutStore.requireSameEntry(emptyList(), before)
+        }
+    }
+
     @Test fun defaultIsNotSilentlyChangedAfterDeletingOrDisablingItsSource() {
         val entries = old.map { SearchSourcePolicy.Entry(
             it.id, it.actionType, it.entryType, it.enabled) }
