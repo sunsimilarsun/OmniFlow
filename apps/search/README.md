@@ -27,3 +27,5 @@ Search 是 [九独立 APK 架构](../../docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECT
 当前 v0.22-dev 集成候选新增公开 App 搜索协议发现、一键入口目录、应用快捷方式选择器和中文联系人改进；功能已提交独立集成分支，但尚未为这一版本运行 Gradle 或真机验证。Notes/Todo/RSS 跨应用搜索、AI 交接、二维码和 OCR 等仍属后续阶段。单元测试和 APK 检查不替代设备上独立安装/启动、权限撤销、Shortcut Host 资格、真实系统查询、输入法、大字体和系统窗口模糊验收。
 
 旧 Core + ZIP 代码是历史及过渡工程；根目录 Flutter bootstrap 和 Core 构建脚本不是本 Search 工程的构建入口。本地脚本不调用 GitHub Actions，远端操作遵守 [仓库授权约束](../../AGENTS.md)。
+
+**搜索主窗口磨砂透明修复（源码候选）**：`0.22.1-dev+6` 为 `fix/search-frosted-transparent-window-20261031` 独立分支上的透明 Activity/系统模糊回退修复，参考 [窗口修改与设备验收清单](../../docs/SEARCH_FROSTED_WINDOW_20261031.md)。该分支尚未编译 APK 或完成真机验收，不能用旧的 v0.22 构建报告作为证明。
