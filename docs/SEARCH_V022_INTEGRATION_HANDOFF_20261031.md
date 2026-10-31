@@ -1,5 +1,7 @@
 # OmniFlow Search v0.22-dev · 功能集成交接（2026-10-31）
 
+> 本文保留提交源码时的 NOT RUN 状态。后续已完成的本地 APK/JUnit/Lint、签名与交付证据见 [v0.22 本地构建报告](SEARCH_V022_LOCAL_BUILD_20261031.md)；设备验收仍未执行。
+
 ## 基线与范围
 
 - 仓库：`sunsimilarsun/OmniFlow`
