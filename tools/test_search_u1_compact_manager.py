@@ -73,7 +73,7 @@ class SearchCompactSourceManagerTest(unittest.TestCase):
                        "private fun confirmDelete(", "private fun saveRules(",
                        "private fun updatePrefs(", "private fun showAppSearchEditor("):
             self.assertIn(symbol, settings)
-        self.assertIn("NativeRouteStore.save(applicationContext, updated)", settings)
+        self.assertIn("NativeRouteStore.update(applicationContext)", settings)
         self.assertIn("NativeRouteStore.loadAll(applicationContext)", settings)
         self.assertIn("NativePickedShortcutStore.load(applicationContext)", settings)
         main = self.read("SearchMainActivity.kt")
@@ -82,8 +82,8 @@ class SearchCompactSourceManagerTest(unittest.TestCase):
 
     def test_version_and_permissions_are_unchanged_except_upgrade(self):
         build = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 9", build)
-        self.assertIn('versionName = "0.22.4-dev"', build)
+        self.assertIn("versionCode = 10", build)
+        self.assertIn('versionName = "0.22.5-dev"', build)
         self.assertIn('applicationId = "dev.omniflow.search"', build)
         root = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         permissions = {x.get(ANDROID + "name") for x in root.findall("uses-permission")}
