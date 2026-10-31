@@ -329,6 +329,8 @@ class SearchSettingsActivity : Activity() {
         actionButton("浅色 / 深色 / 跟随系统") { showThemePicker() }
 
         heading("备份与维护")
+        description("规则 JSON 只备份搜索来源，不包含从应用选择的快捷方式、" +
+            "敏感授权或外观偏好。快捷方式仍留在 Search 私有存储。")
         actionButton("复制规则 JSON") { exportRules() }
         actionButton("从 JSON 导入（会覆盖）", mutatesRules = true) { showImportDialog() }
         actionButton("恢复默认网页来源", mutatesRules = true) {
