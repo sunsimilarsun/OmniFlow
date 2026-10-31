@@ -238,6 +238,7 @@ internal class FloatingSearchPanel(
             setPadding(dp(12), dp(12), dp(12), dp(12))
             background = OmniNativeUi.glassBackground(context, palette, 14, backgroundBlur)
             tag = "glass_result"
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             layoutParams = LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(8)
