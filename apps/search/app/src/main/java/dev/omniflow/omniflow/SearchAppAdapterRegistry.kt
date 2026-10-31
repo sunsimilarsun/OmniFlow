@@ -135,7 +135,12 @@ internal object SearchAppAdapterRegistry {
         val base = bundled(context)
         val raw = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .getString(KEY, null) ?: return Load(base, null)
-        return runCatching { Load(combined(base, parse(raw)), null) }
+        return runCatching {
+            // Imported metadata is user-supplied even if JSON claims to be
+            // an official app protocol; never elevate it to verified status.
+            val custom = parse(raw).map { it.copy(evidence = "user_supplied") }
+            Load(combined(base, custom), null)
+        }
             .getOrElse { error ->
                 // The invalid original remains in SharedPreferences. Never
                 // destroy it or silently substitute fake working entries.
