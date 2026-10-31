@@ -77,6 +77,7 @@ class SearchSettingsActivity : Activity() {
     companion object {
         private const val PERMISSION_CODE = 3171
         private const val PICK_SHORTCUT_CODE = 3172
+        private const val CATALOG_CODE = 3173
         private const val PICK_PACKAGE = "shortcut_picker_package"
         private const val PICK_CLASS = "shortcut_picker_class"
         private const val PICK_LABEL = "shortcut_picker_label"
@@ -314,11 +315,10 @@ class SearchSettingsActivity : Activity() {
 
         heading("快速添加")
         actionButton("从入口目录添加", mutatesRules = true) {
-            startActivity(Intent(this, SearchCatalogActivity::class.java))
+            openCatalog(0)
         }
         actionButton("自动发现应用内部搜索协议", mutatesRules = true) {
-            startActivity(Intent(this, SearchCatalogActivity::class.java)
-                .putExtra("catalog_category", 2))
+            openCatalog(2)
         }
         actionButton("由应用选择快捷功能", mutatesRules = true) {
             chooseShortcutProvider()
@@ -620,8 +620,14 @@ class SearchSettingsActivity : Activity() {
             }.setNegativeButton("取消", null).show()
     }
 
-    private fun chooseShortcutProvider() {
-        if (loading || discoveringShortcutProviders) return
+    @Suppress("DEPRECATION")
+    private fun openCatalog(category: Int) {
+        startActivityForResult(Intent(this, SearchCatalogActivity::class.java)
+            .putExtra("catalog_category", category), CATALOG_CODE)
+    }
+
+    private fun chooseShortcutProvider(selectedPackage: String? = null, selectedClass: String? = null) {
+        if (discoveringShortcutProviders || (loading && selectedPackage == null)) return
         if (pendingShortcutDraft != null || pendingPicker != null) {
             toast("请先完成或关闭当前快捷方式选择")
             return
@@ -636,6 +642,13 @@ class SearchSettingsActivity : Activity() {
                 outcome.onFailure {
                     toast("读取快捷方式创建入口失败：" + (it.message ?: "系统暂不可用"))
                 }.onSuccess { providers ->
+                    if (selectedPackage != null) {
+                        val provider = providers.firstOrNull { it.packageName == selectedPackage &&
+                            it.className == selectedClass }
+                        if (provider == null) toast("该应用已不再提供此选择器，请重新扫描")
+                        else launchShortcutProvider(provider)
+                        return@onSuccess
+                    }
                     if (providers.isEmpty()) {
                         AlertDialog.Builder(this).setTitle("没有可选择的应用")
                             .setMessage("目前没有应用公开 ACTION_CREATE_SHORTCUT 创建入口。" +
@@ -647,26 +660,35 @@ class SearchSettingsActivity : Activity() {
                         .toTypedArray()
                     AlertDialog.Builder(this).setTitle("选择应用快捷方式来源")
                         .setItems(labels) { _, index ->
-                            val provider = providers[index]
-                            pendingPicker = provider
-                            try {
-                                @Suppress("DEPRECATION")
-                                startActivityForResult(
-                                    NativeShortcutPicker.createIntent(provider), PICK_SHORTCUT_CODE)
-                            } catch (error: RuntimeException) {
-                                pendingPicker = null
-                                toast("无法打开目标应用的快捷方式选择器：" +
-                                    (error.message ?: error.javaClass.simpleName))
-                            }
+                            launchShortcutProvider(providers[index])
                         }.setNegativeButton("取消", null).show()
                 }
             }
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun launchShortcutProvider(provider: NativeShortcutPicker.Provider) {
+        pendingPicker = provider
+        try {
+            startActivityForResult(NativeShortcutPicker.createIntent(provider), PICK_SHORTCUT_CODE)
+        } catch (error: RuntimeException) {
+            pendingPicker = null
+            toast("无法打开目标应用的快捷方式选择器：" + (error.message ?: error.javaClass.simpleName))
+        }
+    }
+
     @Deprecated("Legacy ACTION_CREATE_SHORTCUT requires an Activity result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == CATALOG_CODE) {
+            if (resultCode == Activity.RESULT_OK) {
+                val pkg = data?.getStringExtra(SearchCatalogActivity.PICK_PROVIDER_PACKAGE)
+                val cls = data?.getStringExtra(SearchCatalogActivity.PICK_PROVIDER_CLASS)
+                if (!pkg.isNullOrBlank() && !cls.isNullOrBlank()) chooseShortcutProvider(pkg, cls)
+            }
+            return
+        }
         if (requestCode != PICK_SHORTCUT_CODE) return
         val provider = pendingPicker
         pendingPicker = null

@@ -31,11 +31,17 @@ class S1S2AppAdapterTest(unittest.TestCase):
             self.assertEqual(set(row), {
                 "id", "name", "packageName", "urlTemplate", "evidence", "referenceUrl"
             })
-            self.assertTrue(row["urlTemplate"].startswith("https://"))
             self.assertEqual(row["urlTemplate"].count("{query}"), 1)
-            self.assertIn(row["evidence"], {"official_web_url", "web_template_only"})
+            if row["id"] == "amap-poi-search":
+                self.assertEqual(row["packageName"], "com.autonavi.minimap")
+                self.assertEqual(row["urlTemplate"],
+                                 "androidamap://poi?sourceApplication=OmniFlow&keywords={query}&dev=0")
+                self.assertEqual(row["evidence"], "official_app_uri")
+            else:
+                self.assertTrue(row["urlTemplate"].startswith("https://"))
+                self.assertIn(row["evidence"], {"official_web_url", "web_template_only"})
             self.assertNotIn("verified", row)
-        self.assertIn("maps-search-url", ids)
+        self.assertTrue({"maps-search-url", "amap-poi-search", "google-play-app-search"} <= ids)
 
     def test_only_named_packages_are_declared_without_all_packages_permission(self):
         root = ET.parse(APP / "src/main/AndroidManifest.xml").getroot()
@@ -124,8 +130,8 @@ class S1S2AppAdapterTest(unittest.TestCase):
 
     def test_version_is_new_candidate_not_old_build(self):
         build = (APP / "build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 15", build)
-        self.assertIn('versionName = "0.22.10-dev"', build)
+        self.assertIn("versionCode = 16", build)
+        self.assertIn('versionName = "0.22.11-dev"', build)
         junit = (APP / "src/test/java/dev/omniflow/omniflow/"
                  "SearchAppAdapterRegistryTest.kt").read_text(encoding="utf-8")
         self.assertIn("class SearchAppAdapterRegistryTest", junit)

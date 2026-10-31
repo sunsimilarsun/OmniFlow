@@ -64,7 +64,7 @@ class SearchV0227DemoParityTest(unittest.TestCase):
         self.assertIn("private fun refreshCategoryChips()", catalog)
         self.assertIn("category.visibility = View.GONE", catalog)
         self.assertIn("return when (selectedCategory)", catalog)
-        self.assertIn("SearchEntryCatalog.discover(applicationContext)", catalog)
+        self.assertIn("SearchEntryCatalog.discover(applicationContext, rules)", catalog)
         self.assertIn("SearchSourcePagePolicy.count(visibleLimit, filtered.size,", catalog)
         self.assertIn("SearchSourcePagePolicy.MAX_CATALOG_CANDIDATES", catalog)
 
@@ -99,8 +99,8 @@ class SearchV0227DemoParityTest(unittest.TestCase):
 
     def test_version_and_unit_test_are_new_candidate_not_old_release(self):
         gradle = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 15", gradle)
-        self.assertIn('versionName = "0.22.10-dev"', gradle)
+        self.assertIn("versionCode = 16", gradle)
+        self.assertIn('versionName = "0.22.11-dev"', gradle)
         unit = (ROOT / "apps/search/app/src/test/java/dev/omniflow/omniflow/"
                 "SearchResultScopeTest.kt").read_text(encoding="utf-8")
         self.assertIn("class SearchResultScopeTest", unit)

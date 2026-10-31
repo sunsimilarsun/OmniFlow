@@ -2,6 +2,22 @@
   "schemaVersion": 1,
   "adapters": [
     {
+      "id": "amap-poi-search",
+      "name": "高德地图 · 地点搜索",
+      "packageName": "com.autonavi.minimap",
+      "urlTemplate": "androidamap://poi?sourceApplication=OmniFlow&keywords={query}&dev=0",
+      "evidence": "official_app_uri",
+      "referenceUrl": "https://lbs.amap.com/api/amap-mobile/guide/android/search"
+    },
+    {
+      "id": "google-play-app-search",
+      "name": "Google Play · 应用搜索",
+      "packageName": "com.android.vending",
+      "urlTemplate": "https://play.google.com/store/search?q={query}&c=apps",
+      "evidence": "official_web_url",
+      "referenceUrl": "https://developer.android.com/distribute/marketing-tools/linking-to-google-play"
+    },
+    {
       "id": "maps-search-url",
       "name": "Google 地图 · 地点搜索",
       "packageName": "com.google.android.apps.maps",

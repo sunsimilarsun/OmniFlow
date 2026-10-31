@@ -90,8 +90,8 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
         self.assertIn("class SearchSourcePagePolicyTest",
                       (junit_dir / "SearchSourcePagePolicyTest.kt").read_text(encoding="utf-8"))
         build = (APP / "build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 15", build)
-        self.assertIn('versionName = "0.22.10-dev"', build)
+        self.assertIn("versionCode = 16", build)
+        self.assertIn('versionName = "0.22.11-dev"', build)
 
 
 if __name__ == "__main__":

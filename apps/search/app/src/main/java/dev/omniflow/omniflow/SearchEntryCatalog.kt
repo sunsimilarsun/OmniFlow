@@ -28,13 +28,17 @@ internal object SearchEntryCatalog {
         val protocolEvidence: NativeAppSearchDiscovery.Evidence? = null,
         val adapterId: String? = null
     ) {
-        val requiresTest: Boolean get() = adapterId != null || kind == Kind.APP_FUNCTION ||
-            (kind == Kind.APP_SEARCH &&
-                protocolEvidence != NativeAppSearchDiscovery.Evidence.SEARCHABLE_INFO)
+        val requiresTest: Boolean get() = kind == Kind.APP_SEARCH || kind == Kind.APP_FUNCTION
+    }
+
+    sealed interface FunctionAction {
+        data class Choose(val provider: NativeShortcutPicker.Provider) : FunctionAction
+        data class Open(val item: NativeLocalSearch.Item) : FunctionAction
+        data class Public(val target: SearchPublicAppActions.Entry) : FunctionAction
     }
 
     data class Candidate(val entry: Entry, val detected: Boolean, val explanation: String,
-                         val testable: Boolean = detected)
+                         val testable: Boolean = detected, val action: FunctionAction? = null)
 
     data class Scan(val candidates: List<Candidate>,
                     val searchProtocols: NativeAppSearchDiscovery.Scan,
@@ -42,7 +46,8 @@ internal object SearchEntryCatalog {
                     val adapterCandidates: Int = 0,
                     val adapterHandlers: Int = 0,
                     val visibleLauncherApps: Int = 0,
-                    val appsWithPublicSearchEvidence: Int = 0)
+                    val appsWithPublicSearchEvidence: Int = 0,
+                    val functionSummary: String = "")
 
     val web = listOf(
         Entry("google", "Google", "网页搜索", "谷歌 搜索 网络", Kind.WEB,
@@ -85,13 +90,20 @@ internal object SearchEntryCatalog {
     private fun fold(value: String) =
         Normalizer.normalize(value, Normalizer.Form.NFKC).trim().lowercase(Locale.ROOT)
 
+    private val filterSeparator = Regex("\\s+")
+
     fun matches(entry: Entry, search: String): Boolean {
-        val term = fold(search)
-        return term.isEmpty() || listOf(entry.title, entry.detail, entry.key,
-            entry.keywords, entry.packageName.orEmpty()).any { fold(it).contains(term) }
+        if (search.isBlank()) return true
+        val terms = fold(search).split(filterSeparator).filter(String::isNotEmpty)
+        val fields = listOf(entry.title, entry.detail, entry.key, entry.keywords,
+            entry.packageName.orEmpty()).map(::fold)
+        return terms.all { term -> fields.any { term in it } }
     }
 
     fun toRule(entry: Entry): NativeRouteStore.Rule {
+        require(entry.kind != Kind.APP_FUNCTION || entry.urlTemplate.isNotBlank()) {
+            "设备功能应通过目录的选择器或打开按钮执行"
+        }
         require(entry.title.isNotBlank() && entry.title.length <= 60)
         val rule = when (entry.kind) {
             Kind.WEB -> NativeRouteStore.Rule(
@@ -132,6 +144,9 @@ internal object SearchEntryCatalog {
             it.actionType == kind && (entry.kind != Kind.APP_SEARCH ||
                 it.entryType == (if (entry.adapterId != null)
                     "public_deeplink" else "public_activity")) &&
+                (entry.kind != Kind.APP_SEARCH || entry.adapterId != null ||
+                    (it.intentAction.ifBlank { Intent.ACTION_SEARCH } == Intent.ACTION_SEARCH &&
+                        it.queryKey == "query")) &&
                 it.urlTemplate == entry.urlTemplate &&
                 it.packageName == entry.packageName &&
                 it.targetClass == entry.targetClass &&
@@ -161,8 +176,10 @@ internal object SearchEntryCatalog {
     }
 
     /** Select actual exported launcher entry points, not internal activity lists. */
+    fun installedLaunchers(context: Context): List<Entry> = visibleLaunchers(context).take(120)
+
     @Suppress("DEPRECATION")
-    fun installedLaunchers(context: Context): List<Entry> {
+    private fun visibleLaunchers(context: Context): List<Entry> {
         val pm = context.packageManager
         val request = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         return pm.queryIntentActivities(request, 0).asSequence().mapNotNull {
@@ -178,10 +195,61 @@ internal object SearchEntryCatalog {
                 Kind.APP_LAUNCH, packageName = info.packageName, targetClass = info.name)
         }.distinctBy { it.packageName to it.targetClass }
             .sortedWith(compareBy({ it.title.lowercase(Locale.ROOT) }, { it.packageName }))
-            .take(120).toList()
+            .toList()
     }
 
-    fun discover(context: Context): Scan {
+    internal fun deviceFunctions(appNames: Map<String, String>,
+        providers: List<NativeShortcutPicker.Provider>, shortcuts: List<NativeShortcutSearch.Entry>,
+        picked: List<NativePickedShortcutStore.Entry>, rules: List<NativeRouteStore.Rule>,
+        launchers: List<Entry>, publicActions: List<SearchPublicAppActions.Entry>): List<Candidate> {
+        val entries = mutableListOf<Candidate>()
+        fun add(key: String, owner: String, title: String, detail: String, explanation: String,
+                action: FunctionAction, keywords: String = "") {
+            val app = appNames[owner] ?: owner
+            val entry = Entry(key, title, "$app · $detail", keywords, Kind.APP_FUNCTION,
+                packageName = owner)
+            entries.add(Candidate(entry, true, explanation, action = action))
+        }
+        for (provider in providers) {
+            add("creator:" + provider.packageName + "/" + provider.className,
+                provider.packageName, provider.label, "应用公开的功能选择器",
+                "进入应用选择后，可确认保存到 Search", FunctionAction.Choose(provider))
+        }
+        for (target in publicActions) {
+            add("public:" + target.action + "/" + target.packageName + "/" + target.className,
+                target.packageName, target.label, "Android 公开功能", "可直接打开，也可添加到搜索",
+                FunctionAction.Public(target), target.appLabel)
+        }
+        for (shortcut in shortcuts) {
+            val owner = shortcut.packageName
+            val item = NativeLocalSearch.Item("shortcut", shortcut.label, "", packageName = owner,
+                shortcutId = shortcut.id)
+            add("system:" + owner + "/" + shortcut.id, owner, shortcut.label, "系统快捷方式",
+                "可从本机搜索直接打开", FunctionAction.Open(item))
+        }
+        for (saved in picked) {
+            val item = NativeLocalSearch.Item("picked_shortcut", saved.label, "",
+                packageName = saved.owner, shortcutId = saved.id)
+            add("picked:" + saved.id, saved.owner, saved.label, "已保存的快捷方式",
+                "可直接打开", FunctionAction.Open(item))
+        }
+        val launchComponents = launchers.map { it.packageName to it.targetClass }.toSet()
+        val launcherOwners = launchers.mapNotNull { it.packageName }.toSet()
+        for (rule in rules) {
+            val owner = rule.packageName ?: continue
+            if (!rule.enabled || rule.mode != "specifiedApp") continue
+            if (rule.actionType != "deepLink" && (rule.actionType != "activity" ||
+                owner !in launcherOwners || (owner to rule.targetClass) in launchComponents)) continue
+            val item = NativeLocalSearch.Item("configured_shortcut", rule.name, "",
+                packageName = owner, componentName = rule.targetClass,
+                routeRuleId = rule.id).bindConfiguredRoute(rule)
+            add("configured:" + rule.id, owner, rule.name, "已保存的功能入口",
+                "可直接打开", FunctionAction.Open(item), rule.alias)
+        }
+        return entries.distinctBy { it.entry.key }
+    }
+
+    fun discover(context: Context, savedRules: List<NativeRouteStore.Rule>): Scan {
         val defaults = web.map { Candidate(it, true, "可直接添加") }
         val protocolScan = NativeAppSearchDiscovery.discover(context)
         val internalSearches = protocolScan.endpoints.map { endpoint ->
@@ -197,7 +265,7 @@ internal object SearchEntryCatalog {
             )
             Candidate(entry, true,
                 if (endpoint.evidence == NativeAppSearchDiscovery.Evidence.SEARCHABLE_INFO)
-                    "检测到标准 SearchableInfo；可添加（实际结果仍需真机验证）"
+                    "检测到标准搜索组件；需试运行确认关键词结果"
                 else "检测到公开 ACTION_SEARCH；需要先试运行确认")
         }
         val adapterLoad = runCatching { SearchAppAdapterRegistry.load(context) }
@@ -212,7 +280,7 @@ internal object SearchEntryCatalog {
             val state = probe?.state ?: SearchAppAdapterRegistry.State.QUERY_FAILED
             val description = when (state) {
                 SearchAppAdapterRegistry.State.HANDLER_FOUND ->
-                    "发现目标 App 的公开 HTTPS VIEW 入口；必须试运行确认关键词"
+                    "发现目标 App 的公开搜索链接；需试运行确认关键词结果"
                 SearchAppAdapterRegistry.State.NO_PUBLIC_HANDLER ->
                     "App 可见，但没有发现此搜索 URL 的处理入口"
                 SearchAppAdapterRegistry.State.NOT_VISIBLE_OR_MISSING ->
@@ -221,6 +289,7 @@ internal object SearchEntryCatalog {
                     "协议查询失败，无法判断此设备是否支持"
             }
             val origin = when (spec.evidence) {
+                "official_app_uri" -> "官方 Android 搜索协议 · 待试运行"
                 "official_web_url" -> "官方网页搜索格式 · App 接管待验证"
                 "web_template_only" -> "网页搜索格式候选 · App 接管待验证"
                 else -> "用户导入的公开链接 · 待设备验证"
@@ -232,20 +301,65 @@ internal object SearchEntryCatalog {
                 state == SearchAppAdapterRegistry.State.HANDLER_FOUND,
                 description + "；未经设备验证", testable = true)
         }
-        val functions = appFunctions.map {
+        val enabledRules = savedRules.filter { it.enabled }
+        val templates = appFunctions.filterNot { alreadyAdded(it, enabledRules) }.map {
             val available = appFunctionDetected(context, it)
             Candidate(it, available, if (available) "检测到公开处理入口；需试运行确认"
                 else "此设备未检测到公开处理入口，不能一键添加")
         }
-        val installed = installedLaunchers(context).map {
+        val launchers = runCatching { visibleLaunchers(context) }
+        val visibleLaunchers = launchers.getOrDefault(emptyList())
+        val installed = visibleLaunchers.take(120).map {
             Candidate(it, true, "系统公开的应用启动 Activity")
         }
-        val installedPackages = installed.mapNotNull { it.entry.packageName }.toSet()
+        // Each source has a different permission and failure boundary. A denied
+        // launcher role must never hide app-owned pickers or previously saved actions.
+        val pickerScan = runCatching { NativeShortcutPicker.discover(context) }
+        val publicScan = runCatching { SearchPublicAppActions.discover(context) }
+        val pickedScan = runCatching { NativePickedShortcutStore.load(context) }
+        val shortcutScan = runCatching { NativeShortcutSearch.snapshot(context, null) }
+            .getOrElse { NativeShortcutSearch.Snapshot(emptyList(), "query_failed") }
+        val providers = pickerScan.getOrDefault(emptyList())
+        val picked = pickedScan.getOrDefault(emptyList())
+        val publicActions = publicScan.getOrDefault(emptyList())
+        val appNames = visibleLaunchers.associate { it.packageName.orEmpty() to it.title }.toMutableMap()
+        publicActions.forEach { appNames[it.packageName] = it.appLabel }
+        val actionOwners = providers.map { it.packageName } + shortcutScan.entries.map { it.packageName } +
+            picked.map { it.owner } + savedRules.filter { it.enabled &&
+                it.actionType in setOf("deepLink", "activity") }.mapNotNull { it.packageName }
+        val pm = context.packageManager
+        for (owner in actionOwners.toSet() - appNames.keys) {
+            @Suppress("DEPRECATION")
+            val name = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(owner, 0)).toString() }
+                .getOrNull()?.filterNot(Char::isISOControl)?.trim()?.take(80)
+            if (!name.isNullOrBlank()) appNames[owner] = name
+        }
+        val unsavedPublicActions = publicActions.filterNot { SearchPublicAppActions.isSaved(it, picked) }
+        val device = deviceFunctions(appNames, providers, shortcutScan.entries, picked, savedRules,
+            visibleLaunchers, unsavedPublicActions)
+        val functionSummary = buildString {
+            append("公开功能 ").append(publicActions.size).append(" 个，应用选择器 ")
+            append(providers.size).append(" 个，系统快捷方式 ")
+            append(shortcutScan.entries.size).append(" 个，已保存功能 ")
+            append(device.count { it.entry.key.startsWith("picked:") || it.entry.key.startsWith("configured:") })
+            append(" 个。内置链接候选 ").append(templates.size).append(" 个，需试运行。")
+            when (shortcutScan.status) {
+                "host_permission_required" -> append(" 当前桌面未授予系统快捷方式访问资格。")
+                "unsupported" -> append(" 此 Android 版本不提供系统快捷方式查询。")
+                "query_failed" -> append(" 系统快捷方式查询失败。")
+            }
+            if (pickerScan.isFailure) append(" 应用选择器查询失败。")
+            if (publicScan.isFailure) append(" 公开功能查询失败。")
+            if (pickedScan.isFailure) append(" 已选快捷方式读取失败，原记录保留。")
+            if (launchers.isFailure) append(" 应用启动器列表读取失败。")
+            append(" 应用未公开的内部功能无法自动列出。")
+        }
+        val installedPackages = visibleLaunchers.mapNotNull { it.packageName }.toSet()
         val publicSearchPackages = protocolScan.endpoints.map { it.packageName }.toSet() +
             templateCandidates.filter { it.detected }.mapNotNull { it.entry.packageName }
-        return Scan(defaults + internalSearches + templateCandidates + functions + installed,
+        return Scan(defaults + internalSearches + templateCandidates + device + templates + installed,
             protocolScan, adapterWarning, templateCandidates.size,
             templateCandidates.count { it.detected },
-            installedPackages.size, installedPackages.count { it in publicSearchPackages })
+            installedPackages.size, installedPackages.count { it in publicSearchPackages }, functionSummary)
     }
 }

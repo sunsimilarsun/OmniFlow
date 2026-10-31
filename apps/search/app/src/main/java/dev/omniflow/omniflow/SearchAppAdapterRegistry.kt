@@ -49,7 +49,11 @@ internal object SearchAppAdapterRegistry {
         obj.keys().asSequence().toSet()
 
     /** Pure parsing, safe to run in local JVM unit tests with org.json. */
-    fun parse(raw: String): List<Adapter> {
+    fun parse(raw: String): List<Adapter> = parseRegistry(raw, bundled = false)
+
+    internal fun parseBundled(raw: String): List<Adapter> = parseRegistry(raw, bundled = true)
+
+    private fun parseRegistry(raw: String, bundled: Boolean): List<Adapter> {
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) {
             "适配器规则文件过大"
         }
@@ -75,7 +79,7 @@ internal object SearchAppAdapterRegistry {
             val adapter = Adapter(row.getString("id"), row.getString("name"),
                 row.getString("packageName"), row.getString("urlTemplate"),
                 row.getString("evidence"), row.getString("referenceUrl"))
-            validate(adapter)
+            validate(adapter, bundled)
             require(seenIds.add(adapter.id)) { "重复适配器 ID" }
             require(seenTargets.add(adapter.packageName.lowercase(Locale.ROOT) + "|" +
                 adapter.urlTemplate)) { "重复应用搜索模板" }
@@ -83,26 +87,34 @@ internal object SearchAppAdapterRegistry {
         }
     }
 
-    private fun validate(value: Adapter) {
+    private fun validate(value: Adapter, bundled: Boolean) {
         require(ID.matches(value.id)) { "适配器 ID 无效" }
         require(value.name.length in 1..60 &&
             value.name.none { Character.isISOControl(it) }) { "适配器名称无效" }
         require(PACKAGE.matches(value.packageName) && value.packageName.length <= 200) {
             "适配器包名无效"
         }
-        require(value.evidence in setOf("official_web_url", "web_template_only",
+        // This is the only non-HTTPS registry endpoint. Imported JSON cannot
+        // opt into native schemes by copying a bundled ID or evidence label.
+        val officialPoi = bundled && value.id == "amap-poi-search" &&
+            value.packageName == "com.autonavi.minimap" && value.evidence == "official_app_uri" &&
+            value.urlTemplate == "androidamap://poi?sourceApplication=OmniFlow&keywords={query}&dev=0" &&
+            value.referenceUrl == "https://lbs.amap.com/api/amap-mobile/guide/android/search"
+        require(officialPoi || value.evidence in setOf("official_web_url", "web_template_only",
             "user_supplied")) { "适配器证据分类无效" }
         require(value.urlTemplate.length in 20..2048 &&
-            value.urlTemplate.startsWith("https://") &&
+            (officialPoi || value.urlTemplate.startsWith("https://")) &&
             value.urlTemplate.split("{query}").size == 2) {
-            "仅允许恰好一个 {query} 的 HTTPS 搜索链接模板"
+            "导入的适配器仅允许含一个 {query} 的 HTTPS 搜索链接"
         }
         val url = URI.create(value.urlTemplate.replace("{query}", "OmniFlowProbe"))
-        require(url.scheme.equals("https", ignoreCase = true) &&
-            !url.host.isNullOrBlank() && url.userInfo == null &&
-            url.fragment == null && url.port == -1 &&
-            url.rawQuery?.contains("OmniFlowProbe") == true) {
-            "搜索词必须位于 HTTPS URL 的查询参数中"
+        val queryField = value.urlTemplate.substringAfter('?', "").substringBefore('#')
+            .split('&').singleOrNull { part ->
+                part.substringBefore('=').isNotBlank() && "{query}" in part.substringAfter('=', "")
+            }
+        require(!url.host.isNullOrBlank() && url.userInfo == null &&
+            url.fragment == null && url.port == -1 && queryField != null) {
+            "搜索词必须位于公开搜索链接的查询参数值中"
         }
         require(!KEYWORDS.containsMatchIn(url.rawQuery?.substringBefore("OmniFlowProbe")
             .orEmpty())) { "不能把搜索词插入疑似凭据参数" }
@@ -116,7 +128,7 @@ internal object SearchAppAdapterRegistry {
 
     /** No runtime App queries while loading the versioned data registry. */
     private fun bundled(context: Context): List<Adapter> =
-        context.assets.open(ASSET).bufferedReader(Charsets.UTF_8).use { parse(it.readText()) }
+        context.assets.open(ASSET).bufferedReader(Charsets.UTF_8).use { parseBundled(it.readText()) }
 
     private fun combined(base: List<Adapter>, custom: List<Adapter>): List<Adapter> {
         val ids = base.map { it.id }.toHashSet()
@@ -164,7 +176,7 @@ internal object SearchAppAdapterRegistry {
             ?: "{\"schemaVersion\":1,\"adapters\":[]}"
 
     fun intentFor(adapter: Adapter, keyword: String): Intent {
-        validate(adapter)
+        validate(adapter, bundled = true)
         val trimmed = keyword.trim()
         require(trimmed.isNotEmpty() && trimmed.length <= 512 &&
             '\u0000' !in trimmed) { "试运行关键词无效" }
@@ -193,7 +205,7 @@ internal object SearchAppAdapterRegistry {
                             PackageManager.PERMISSION_GRANTED)
             }) {
             return Probe(adapter, State.HANDLER_FOUND,
-                "检测到指定 App 的公开 HTTPS VIEW 处理入口；尚未验证关键词搜索")
+                "检测到指定 App 的公开搜索链接入口；尚未验证关键词搜索")
         }
         val visible = try {
             pm.getPackageInfo(adapter.packageName, 0).applicationInfo?.enabled == true

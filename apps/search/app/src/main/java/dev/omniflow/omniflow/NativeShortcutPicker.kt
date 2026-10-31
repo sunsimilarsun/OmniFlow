@@ -19,11 +19,15 @@ internal object NativeShortcutPicker {
             .asSequence()
             .filter { row -> row.activityInfo?.exported == true &&
                 row.activityInfo?.enabled == true &&
+                row.activityInfo?.applicationInfo?.enabled == true &&
+                row.activityInfo?.permission.let { it.isNullOrBlank() ||
+                    context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED } &&
                 row.activityInfo?.packageName != context.packageName }
             .mapNotNull { row ->
                 val info = row.activityInfo ?: return@mapNotNull null
                 val title = runCatching { row.loadLabel(pm)?.toString() }
-                    .getOrNull()?.takeIf(String::isNotBlank) ?: info.packageName
+                    .getOrNull()?.filterNot(Char::isISOControl)?.trim()?.takeIf(String::isNotBlank)
+                    ?: info.packageName
                 Provider(info.packageName, info.name, title.take(80))
             }
             .distinctBy { it.packageName to it.className }

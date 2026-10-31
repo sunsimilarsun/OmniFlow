@@ -55,6 +55,8 @@ class SearchAppAdapterRegistryTest {
             spec(template = "http://example.org/?q={query}"),
             spec(template = "javascript:alert({query})"),
             spec(template = "https://example.org/path/{query}"),
+            spec(template = "https://example.org/path/{query}?q=OmniFlowProbe"),
+            spec(template = "https://example.org/search?{query}=irrelevant"),
             spec(template = "https://example.org/?token={query}"),
             spec(template = "https://example.org/?q={query}#{query}"),
             spec(template = "https://user:password@example.org/?q={query}"),
@@ -65,6 +67,37 @@ class SearchAppAdapterRegistryTest {
         )) {
             assertThrows(IllegalArgumentException::class.java) {
                 SearchAppAdapterRegistry.parse(json(bad))
+            }
+        }
+    }
+
+    @Test fun nativePoiIsConfinedToBundledTargetAndKeywordIsEncodedExactlyOnce() {
+        val amap = spec(id = "amap-poi-search", pkg = "com.autonavi.minimap",
+            template = "androidamap://poi?sourceApplication=OmniFlow&keywords={query}&dev=0",
+            evidence = "official_app_uri").copy(referenceUrl =
+            "https://lbs.amap.com/api/amap-mobile/guide/android/search")
+        val play = spec(id = "google-play-app-search", pkg = "com.android.vending",
+            template = "https://play.google.com/store/search?q={query}&c=apps")
+        val bundled = SearchAppAdapterRegistry.parseBundled(json(amap, play))
+        val typed = "咖啡 A+B & 50%#? 🎵"
+        for ((candidate, field) in bundled.zip(listOf("keywords", "q"))) {
+            val entry = SearchEntryCatalog.Entry(candidate.id, candidate.name, "", "",
+                SearchEntryCatalog.Kind.APP_SEARCH, candidate.urlTemplate,
+                packageName = candidate.packageName, adapterId = candidate.id)
+            val saved = NativeRouteStore.decode(NativeRouteStore.encode(
+                listOf(SearchEntryCatalog.toRule(entry)))).single()
+            val resolved = NativeRouteStore.resolve(typed, saved, listOf(saved), false)
+            val params = java.net.URI(resolved.url).rawQuery.split('&').associate {
+                it.substringBefore('=') to java.net.URLDecoder.decode(it.substringAfter('='), "UTF-8")
+            }
+            assertEquals(typed, params[field])
+            assertEquals(candidate.packageName, resolved.rule.packageName)
+        }
+        assertThrows(IllegalArgumentException::class.java) { SearchAppAdapterRegistry.parse(json(amap)) }
+        for (changed in listOf(amap.copy(packageName = "org.other.app"),
+                amap.copy(urlTemplate = amap.urlTemplate.replace("://poi", "://nav")))) {
+            assertThrows(IllegalArgumentException::class.java) {
+                SearchAppAdapterRegistry.parseBundled(json(changed))
             }
         }
     }

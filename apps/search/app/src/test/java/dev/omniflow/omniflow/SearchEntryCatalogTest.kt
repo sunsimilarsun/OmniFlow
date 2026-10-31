@@ -35,7 +35,7 @@ class SearchEntryCatalogTest {
             once.map { if (it.name == newItem.title) it.copy(enabled = false) else it }))
     }
 
-    @Test fun appFunctionCandidatesAreTestFirstAndPackageBound() {
+    @Test fun builtInCommunityLinksAreTestFirstAndPackageBound() {
         assertEquals(3, SearchEntryCatalog.appFunctions.size)
         for (entry in SearchEntryCatalog.appFunctions) {
             assertTrue(entry.requiresTest)
@@ -47,6 +47,51 @@ class SearchEntryCatalogTest {
             assertEquals(entry.packageName, rule.packageName)
             assertEquals(entry.urlTemplate, rule.urlTemplate)
         }
+    }
+
+    @Test fun deviceFunctionsKeepDistinctRealActionsAndExcludePlainLaunches() {
+        val owner = "org.example.maps"
+        val launcher = SearchEntryCatalog.Entry("installed:maps", "浦江地图", "", "",
+            SearchEntryCatalog.Kind.APP_LAUNCH, packageName = owner, targetClass = owner + ".Main")
+        val launchRule = SearchEntryCatalog.toRule(launcher)
+        val actionRule = launchRule.copy(id = "navigate", name = "路线规划", alias = "导航",
+            targetClass = owner + ".Route")
+        val picker = NativeShortcutPicker.Provider(owner, owner + ".Pick", "选择常用地点")
+        val shortcut = NativeShortcutSearch.Entry(owner, "work", "通勤", true, false)
+        val saved = NativePickedShortcutStore.Entry("home", "回家", owner, "private-target-data")
+        val camera = SearchPublicAppActions.Entry("android.media.action.STILL_IMAGE_CAMERA",
+            "org.example.camera", "org.example.camera.Camera", "相机", "拍照")
+        val device = SearchEntryCatalog.deviceFunctions(mapOf(owner to "浦江地图"),
+            listOf(picker, picker), listOf(shortcut), listOf(saved),
+            listOf(launchRule, actionRule, actionRule.copy(id = "off", enabled = false)),
+            listOf(launcher), listOf(camera))
+        assertEquals(5, device.size)
+        assertTrue(device.all { it.entry.kind == SearchEntryCatalog.Kind.APP_FUNCTION && it.detected })
+        assertEquals(picker, (device.single { it.entry.title == picker.label }.action as
+            SearchEntryCatalog.FunctionAction.Choose).provider)
+        assertEquals(camera, (device.single { it.entry.title == camera.label }.action as
+            SearchEntryCatalog.FunctionAction.Public).target)
+        val system = device.single { SearchEntryCatalog.matches(it.entry, "浦江地图 通勤") }
+        assertEquals("work", (system.action as SearchEntryCatalog.FunctionAction.Open).item.shortcutId)
+        val owned = device.single { SearchEntryCatalog.matches(it.entry, "回家 地图") }
+        assertEquals("picked_shortcut", (owned.action as SearchEntryCatalog.FunctionAction.Open).item.kind)
+        assertFalse(SearchEntryCatalog.matches(owned.entry, "通勤 回家"))
+        assertFalse(SearchEntryCatalog.matches(owned.entry, saved.intentUri))
+        val configured = device.single { SearchEntryCatalog.matches(it.entry, "地图 导航") }
+        assertEquals(actionRule, (configured.action as SearchEntryCatalog.FunctionAction.Open).item.configuredRule)
+        assertThrows(IllegalArgumentException::class.java) { SearchEntryCatalog.toRule(owned.entry) }
+    }
+
+    @Test fun missingLauncherRoleStillLeavesOwnedAndPublicActionsSearchable() {
+        val owner = "org.example.alarm"
+        val picked = NativePickedShortcutStore.Entry("morning", "早班闹钟", owner, "private-data")
+        val public = SearchPublicAppActions.Entry("android.intent.action.SHOW_ALARMS", owner,
+            owner + ".AlarmList", "时钟", "查看闹钟")
+        val functions = SearchEntryCatalog.deviceFunctions(mapOf(owner to "时钟"), emptyList(),
+            emptyList(), listOf(picked), emptyList(), emptyList(), listOf(public))
+        assertEquals(2, functions.size)
+        assertEquals(2, functions.count { SearchEntryCatalog.matches(it.entry, "时钟 闹钟") })
+        assertFalse(functions.any { it.entry.key.startsWith("system:") })
     }
 
     @Test fun publicLauncherEntryUsesExportedComponentWithoutGuessedUri() {
@@ -86,7 +131,7 @@ class SearchEntryCatalogTest {
             packageName = "org.example.search",
             targetClass = "org.example.search.Find",
             protocolEvidence = NativeAppSearchDiscovery.Evidence.SEARCHABLE_INFO)
-        assertFalse(base.requiresTest)
+        assertTrue(base.requiresTest)
         val rule = SearchEntryCatalog.toRule(base)
         assertEquals("app_search", rule.actionType)
         assertEquals("public_activity", rule.entryType)
@@ -95,6 +140,8 @@ class SearchEntryCatalogTest {
         assertEquals("", rule.urlTemplate)
         assertEquals("org.example.search.Find", rule.targetClass)
         assertTrue(SearchEntryCatalog.alreadyAdded(base, listOf(rule)))
+        assertTrue(SearchEntryCatalog.alreadyAdded(base, listOf(rule.copy(intentAction = ""))))
+        assertFalse(SearchEntryCatalog.alreadyAdded(base, listOf(rule.copy(queryKey = "custom"))))
         assertTrue(base.copy(protocolEvidence =
             NativeAppSearchDiscovery.Evidence.ACTION_SEARCH).requiresTest)
         assertFalse(SearchEntryCatalog.alreadyAdded(

@@ -105,16 +105,20 @@ internal object NativeAppSearchDiscovery {
             val component = ComponentName(activity.packageName, activity.name)
             if (!accessible(context, component)) continue
             val searchable = try {
-                search?.getSearchableInfo(component)?.searchActivity == component
+                declaredSearchTarget(context, search, component)
             } catch (_: RuntimeException) {
                 partial = true
-                false
+                continue
             }
+            // A matching activity may point at its app's actual search receiver
+            // through android.app.default_searchable. The framework follows this
+            // declaration when it submits SearchView queries.
+            val target = searchable ?: component
             val title = runCatching {
                 candidate.loadLabel(context.packageManager)?.toString()
             }.getOrNull().orEmpty().ifBlank { label(context, component) }
-            raw.add(Endpoint(component.packageName, component.className,
-                title, if (searchable) Evidence.SEARCHABLE_INFO else Evidence.ACTION_SEARCH))
+            raw.add(Endpoint(target.packageName, target.className,
+                title, if (searchable != null) Evidence.SEARCHABLE_INFO else Evidence.ACTION_SEARCH))
         }
         val normalized = normalize(raw)
         return Scan(normalized.take(MAX_ENDPOINTS), partial,
@@ -129,11 +133,11 @@ internal object NativeAppSearchDiscovery {
         if (!accessible(context, component)) return false
         val search = context.getSystemService(Context.SEARCH_SERVICE) as? SearchManager
         val searchable = try {
-            search?.getSearchableInfo(component)?.searchActivity == component
+            declaredSearchTarget(context, search, component)
         } catch (_: RuntimeException) {
-            false
+            return false
         }
-        if (searchable) return true
+        if (searchable != null) return true
         return try {
             context.packageManager.queryIntentActivities(
                 Intent(Intent.ACTION_SEARCH).setPackage(packageName), 0).any {
@@ -145,15 +149,29 @@ internal object NativeAppSearchDiscovery {
         }
     }
 
-    fun createIntent(packageName: String, className: String, rawQuery: String): Intent {
-        require(PACKAGE.matches(packageName) && CLASS.matches(className)) {
-            "搜索目标不合法"
-        }
+    /** Match SearchView's public contract while keeping handoffs inside the chosen app. */
+    private fun declaredSearchTarget(context: Context, search: SearchManager?,
+                                     component: ComponentName): ComponentName? {
+        val target = search?.getSearchableInfo(component)?.searchActivity ?: return null
+        require(target.packageName == component.packageName) { "搜索协议指向其他应用" }
+        require(accessible(context, target)) { "应用声明的搜索页面未公开、已停用或无权访问" }
+        return target
+    }
+
+    fun standardTarget(context: Context, component: ComponentName): ComponentName {
+        val search = context.getSystemService(Context.SEARCH_SERVICE) as? SearchManager
+        return declaredSearchTarget(context, search, component) ?: component
+    }
+
+    /** SearchView sends both documented fields for a typed standard query.
+     * A user-configured custom contract only receives its configured field. */
+    internal fun keywordExtras(action: String, queryKey: String, rawQuery: String): Map<String, String> {
         val query = rawQuery.trim()
         require(query.isNotEmpty() && query.length <= 4096 && '\u0000' !in query) {
             "搜索关键词为空或不合法"
         }
-        return Intent(Intent.ACTION_SEARCH).setClassName(packageName, className)
-            .putExtra(SearchManager.QUERY, query)
+        return if (action == Intent.ACTION_SEARCH && queryKey == SearchManager.QUERY)
+            mapOf(SearchManager.QUERY to query, SearchManager.USER_QUERY to query)
+        else mapOf(queryKey to query)
     }
 }

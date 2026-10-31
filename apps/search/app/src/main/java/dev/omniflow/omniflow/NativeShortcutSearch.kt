@@ -61,12 +61,18 @@ internal object NativeShortcutSearch {
     private val cache = Cache()
     fun invalidate() = cache.invalidate()
 
+    private fun hostPermitted(launcher: LauncherApps?) = Build.VERSION.SDK_INT >= 25 &&
+        launcher?.hasShortcutHostPermission() == true
+
+    fun hasHostAccess(context: Context): Boolean = runCatching {
+        hostPermitted(context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps)
+    }.getOrDefault(false)
+
     fun snapshot(context: Context, cancellation: CancellationSignal?): Snapshot {
         val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
         val source = object : Source {
             override val supported = Build.VERSION.SDK_INT >= 25
-            override fun permitted(): Boolean = Build.VERSION.SDK_INT >= 25 &&
-                launcher?.hasShortcutHostPermission() == true
+            override fun permitted(): Boolean = hostPermitted(launcher)
             override fun read(): List<Entry> {
                 if (Build.VERSION.SDK_INT < 25 || launcher == null) return emptyList()
                 val query = LauncherApps.ShortcutQuery().setQueryFlags(

@@ -63,7 +63,12 @@ class SearchUnifiedIntegrationTest(unittest.TestCase):
         self.assertIn("isAvailable(", protocol)
         self.assertIn("SearchManager", protocol)
         self.assertIn('"public_activity"', dispatch)
-        self.assertIn("setClassName(pkg, cls)", dispatch)
+        self.assertIn("NativeAppSearchDiscovery.standardTarget(activity, requested)", dispatch)
+        self.assertIn("intent.setComponent(receiver)", dispatch)
+        self.assertIn("require(target.packageName == component.packageName)", protocol)
+        self.assertIn("require(accessible(context, target))", protocol)
+        self.assertIn('rule.entryType == "public_intent" && standardQuery', dispatch)
+        self.assertIn("bindKeywordReceiver(activity, target, ComponentName(pkg, resolved.name), true)", dispatch)
 
     def test_source_dock_remains_immediate_search_only(self):
         policy = self.read("SearchSourcePolicy.kt")
