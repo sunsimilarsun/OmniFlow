@@ -25,9 +25,10 @@ internal object SearchEntryCatalog {
         val urlTemplate: String = "",
         val packageName: String? = null,
         val targetClass: String? = null,
-        val protocolEvidence: NativeAppSearchDiscovery.Evidence? = null
+        val protocolEvidence: NativeAppSearchDiscovery.Evidence? = null,
+        val adapterId: String? = null
     ) {
-        val requiresTest: Boolean get() = kind == Kind.APP_FUNCTION ||
+        val requiresTest: Boolean get() = adapterId != null || kind == Kind.APP_FUNCTION ||
             (kind == Kind.APP_SEARCH &&
                 protocolEvidence != NativeAppSearchDiscovery.Evidence.SEARCHABLE_INFO)
     }
@@ -35,7 +36,10 @@ internal object SearchEntryCatalog {
     data class Candidate(val entry: Entry, val detected: Boolean, val explanation: String)
 
     data class Scan(val candidates: List<Candidate>,
-                    val searchProtocols: NativeAppSearchDiscovery.Scan)
+                    val searchProtocols: NativeAppSearchDiscovery.Scan,
+                    val adapterWarning: String? = null,
+                    val adapterCandidates: Int = 0,
+                    val adapterHandlers: Int = 0)
 
     val web = listOf(
         Entry("google", "Google", "网页搜索", "谷歌 搜索 网络", Kind.WEB,
@@ -90,7 +94,11 @@ internal object SearchEntryCatalog {
             Kind.WEB -> NativeRouteStore.Rule(
                 UUID.randomUUID().toString(), entry.title, "", entry.urlTemplate,
                 "system", "url", iconKey = "globe")
-            Kind.APP_SEARCH -> NativeRouteStore.Rule(
+            Kind.APP_SEARCH -> if (entry.adapterId != null) NativeRouteStore.Rule(
+                UUID.randomUUID().toString(), entry.title, "", entry.urlTemplate,
+                "specifiedApp", "app_search", packageName = entry.packageName,
+                iconKey = "app", entryType = "public_deeplink", showInDock = true)
+            else NativeRouteStore.Rule(
                 UUID.randomUUID().toString(), entry.title, "", "", "specifiedApp",
                 "app_search", packageName = entry.packageName,
                 targetClass = entry.targetClass, iconKey = "app",
@@ -119,7 +127,8 @@ internal object SearchEntryCatalog {
         }
         return rules.any {
             it.actionType == kind && (entry.kind != Kind.APP_SEARCH ||
-                it.entryType == "public_activity") &&
+                it.entryType == if (entry.adapterId != null)
+                    "public_deeplink" else "public_activity") &&
                 it.urlTemplate == entry.urlTemplate &&
                 it.packageName == entry.packageName &&
                 it.targetClass == entry.targetClass &&
@@ -188,6 +197,33 @@ internal object SearchEntryCatalog {
                     "检测到标准 SearchableInfo；可添加（实际结果仍需真机验证）"
                 else "检测到公开 ACTION_SEARCH；需要先试运行确认")
         }
+        val adapterLoad = runCatching { SearchAppAdapterRegistry.load(context) }
+        val loaded = adapterLoad.getOrNull()
+        val adapterWarning = loaded?.warning ?: adapterLoad.exceptionOrNull()?.let {
+            "适配规则文件加载失败；没有覆盖原始数据：" +
+                (it.message ?: it.javaClass.simpleName)
+        }
+        val templateCandidates = loaded?.adapters.orEmpty().map { spec ->
+            val probe = runCatching { SearchAppAdapterRegistry.probe(context, spec) }
+                .getOrNull()
+            val state = probe?.state ?: SearchAppAdapterRegistry.State.QUERY_FAILED
+            val description = when (state) {
+                SearchAppAdapterRegistry.State.HANDLER_FOUND ->
+                    "发现目标 App 的公开 HTTPS VIEW 入口；必须试运行确认关键词"
+                SearchAppAdapterRegistry.State.NO_PUBLIC_HANDLER ->
+                    "App 可见，但没有发现此搜索 URL 的处理入口"
+                SearchAppAdapterRegistry.State.NOT_VISIBLE_OR_MISSING ->
+                    "App 不可见或未安装；不代表不支持"
+                SearchAppAdapterRegistry.State.QUERY_FAILED ->
+                    "协议查询失败，无法判断此设备是否支持"
+            }
+            Candidate(Entry("adapter:" + spec.id, spec.name,
+                "应用搜索适配器 · " + spec.evidence, spec.packageName + " " + spec.name,
+                Kind.APP_SEARCH, urlTemplate = spec.urlTemplate,
+                packageName = spec.packageName, adapterId = spec.id),
+                state == SearchAppAdapterRegistry.State.HANDLER_FOUND,
+                description + "；未经设备验证")
+        }
         val functions = appFunctions.map {
             val available = appFunctionDetected(context, it)
             Candidate(it, available, if (available) "检测到公开处理入口；需试运行确认"
@@ -196,6 +232,8 @@ internal object SearchEntryCatalog {
         val installed = installedLaunchers(context).map {
             Candidate(it, true, "系统公开的应用启动 Activity")
         }
-        return Scan(defaults + internalSearches + functions + installed, protocolScan)
+        return Scan(defaults + internalSearches + templateCandidates + functions + installed,
+            protocolScan, adapterWarning, templateCandidates.size,
+            templateCandidates.count { it.detected })
     }
 }
