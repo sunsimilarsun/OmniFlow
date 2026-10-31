@@ -212,10 +212,22 @@ internal object NativePickedShortcutStore {
         return result
     }
 
+    /** Reject a deletion when its confirmation card describes stale data. */
+    internal fun requireSameEntry(entries: List<Entry>, expected: Entry): Entry {
+        val current = entries.firstOrNull { it.id == expected.id }
+            ?: throw IllegalArgumentException("快捷方式已删除，请重新读取")
+        require(current == expected) { "快捷方式已变化，请重新确认删除" }
+        return current
+    }
+
     @Synchronized
-    fun delete(context: Context, id: String) {
+    fun delete(context: Context, id: String, expected: Entry? = null) {
         val rows = load(context)
         require(rows.any { it.id == id }) { "快捷方式已删除" }
+        if (expected != null) {
+            require(expected.id == id) { "删除目标身份不一致" }
+            requireSameEntry(rows, expected)
+        }
         persist(context, rows.filterNot { it.id == id })
     }
 
