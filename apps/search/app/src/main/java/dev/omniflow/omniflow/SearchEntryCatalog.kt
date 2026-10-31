@@ -33,7 +33,8 @@ internal object SearchEntryCatalog {
                 protocolEvidence != NativeAppSearchDiscovery.Evidence.SEARCHABLE_INFO)
     }
 
-    data class Candidate(val entry: Entry, val detected: Boolean, val explanation: String)
+    data class Candidate(val entry: Entry, val detected: Boolean, val explanation: String,
+                         val testable: Boolean = detected)
 
     data class Scan(val candidates: List<Candidate>,
                     val searchProtocols: NativeAppSearchDiscovery.Scan,
@@ -222,7 +223,7 @@ internal object SearchEntryCatalog {
                 Kind.APP_SEARCH, urlTemplate = spec.urlTemplate,
                 packageName = spec.packageName, adapterId = spec.id),
                 state == SearchAppAdapterRegistry.State.HANDLER_FOUND,
-                description + "；未经设备验证")
+                description + "；未经设备验证", testable = true)
         }
         val functions = appFunctions.map {
             val available = appFunctionDetected(context, it)
