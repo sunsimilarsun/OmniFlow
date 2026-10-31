@@ -340,6 +340,14 @@ class SearchSettingsActivity : Activity() {
         actionButton("浅色 / 深色 / 跟随系统") { showThemePicker() }
 
         heading("备份与维护")
+        actionButton("导入应用搜索适配器 JSON（候选规则）") {
+            showAdapterImportDialog()
+        }
+        actionButton("复制自定义适配器 JSON") {
+            exportCustomAdapters()
+        }
+        description("适配器 JSON 仅保存待验证的 HTTPS 搜索链接模板；" +
+            "不会直接修改已启用来源、快捷入口或默认搜索方式。")
         description("规则 JSON 只备份搜索来源，不包含从应用选择的快捷方式、" +
             "敏感授权或外观偏好。快捷方式仍留在 Search 私有存储。")
         actionButton("复制规则 JSON") { exportRules() }
@@ -1397,6 +1405,78 @@ class SearchSettingsActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun exportCustomAdapters() {
+        io.execute {
+            val result = runCatching {
+                SearchAppAdapterRegistry.exportCustom(applicationContext)
+            }
+            ui.post {
+                if (isFinishing || isDestroyed) return@post
+                result.onSuccess { raw ->
+                    runCatching {
+                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText(
+                            "OmniFlow Search adapter candidates", raw))
+                    }.onSuccess { toast("自定义适配器已复制（不含快捷 Intent）") }
+                        .onFailure { toast("复制失败：" + (it.message ?: "系统剪贴板不可用")) }
+                }.onFailure { toast("读取适配器失败：" + (it.message ?: "数据不可用")) }
+            }
+        }
+    }
+
+    private fun showAdapterImportDialog() {
+        val field = EditText(this).apply {
+            hint = "{\"schemaVersion\":1,\"adapters\":[...]}"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            filters = arrayOf(InputFilter.LengthFilter(128 * 1024))
+            minLines = 5
+            maxLines = 9
+            OmniNativeUi.styleGlassInput(this@SearchSettingsActivity, this,
+                OmniPalette.current(this@SearchSettingsActivity, prefs.theme))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("导入应用搜索适配器候选")
+            .setMessage("仅接受经校验的 HTTPS 搜索模板。" +
+                "导入会替换自定义适配器清单，不影响内置模板和已保存的搜索来源。" +
+                "所有新候选必须在目标 App 上手动试运行，不能直接认定兼容。")
+            .setView(field)
+            .setPositiveButton("检查 JSON", null)
+            .setNegativeButton("取消", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val raw = field.text.toString()
+                val parsed = runCatching { SearchAppAdapterRegistry.parse(raw) }
+                parsed.onFailure { toast("适配器格式无效：" + (it.message ?: "解析失败")) }
+                    .onSuccess { entries ->
+                        dialog.dismiss()
+                        AlertDialog.Builder(this)
+                            .setTitle("确认替换自定义适配器候选？")
+                            .setMessage("将保存 " + entries.size + " 条待验证模板。" +
+                                " 不会覆盖现有搜索来源。建议先复制原自定义 JSON。")
+                            .setPositiveButton("确认导入") { _, _ ->
+                                io.execute {
+                                    val result = runCatching {
+                                        SearchAppAdapterRegistry.replaceCustom(
+                                            applicationContext, raw)
+                                    }
+                                    ui.post {
+                                        if (isFinishing || isDestroyed) return@post
+                                        result.onSuccess { count ->
+                                            toast("已导入 " + count +
+                                                " 条候选，请进入入口目录试运行")
+                                        }.onFailure {
+                                            toast("适配器未确认保存：" +
+                                                (it.message ?: "请核对后重试"))
+                                        }
+                                    }
+                                }
+                            }.setNegativeButton("取消", null).show()
+                    }
+            }
+        }
+        dialog.show()
     }
 
     private fun showImportDialog() {
