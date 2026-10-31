@@ -41,6 +41,7 @@ internal class FloatingSearchPanel(
     private val menuButton = OmniNativeUi.iconButton(
         context,"menu","搜索菜单",palette) { onMenu() }
     private val hints = mutableListOf<TextView>()
+    private var noticeView: TextView? = null
     private var showSourceLabels = true
     private var selectedIcon: Drawable? = null
     private var backgroundBlur = false
@@ -69,7 +70,7 @@ internal class FloatingSearchPanel(
             setPadding(0,0,dp(6),0)}
         surface.addView(sourceName)
         clear.visibility = View.GONE
-        clear.layoutParams = LinearLayout.LayoutParams(dp(40),dp(48))
+        clear.layoutParams = LinearLayout.LayoutParams(dp(48),dp(48))
         surface.addView(clear)
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -84,7 +85,7 @@ internal class FloatingSearchPanel(
             contentDescription="AI 搜索与指令";setOnClickListener { onAi() }
         }
         surface.addView(ai,LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,dp(48)))
-        surface.addView(menuButton,LinearLayout.LayoutParams(dp(43),dp(48)))
+        surface.addView(menuButton,LinearLayout.LayoutParams(dp(48),dp(48)))
         addView(surface,LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT,Gravity.TOP).apply {
             setMargins(dp(12),dp(17),dp(12),0)
         })
@@ -223,7 +224,32 @@ internal class FloatingSearchPanel(
         row.layoutParams=LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT).apply{bottomMargin=dp(10)}
         return row
     }
-    fun clearResults() {results.removeAllViews();hints.clear();resultScroll.visibility=View.VISIBLE}
+    fun clearResults() {
+        results.removeAllViews()
+        hints.clear()
+        noticeView = null
+        resultScroll.visibility = View.VISIBLE
+    }
+
+    /** Reuse a non-modal status card instead of obstructing the search input. */
+    fun notice(text: String) {
+        val notice = noticeView?.takeIf { it.parent === results } ?: OmniNativeUi.label(
+            context, "", 13f, palette.secondary).apply {
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = OmniNativeUi.glassBackground(context, palette, 14, backgroundBlur)
+            tag = "glass_result"
+            layoutParams = LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+            results.addView(this, 0)
+            noticeView = this
+        }
+        notice.text = text
+        notice.setTextColor(palette.secondary)
+        notice.background = OmniNativeUi.glassBackground(context, palette, 14, backgroundBlur)
+    }
+
     fun message(text: String) {
         val label=OmniNativeUi.label(context,text,13f,palette.secondary).apply{setPadding(dp(12),dp(15),dp(12),dp(15))}
         hints.add(label);results.addView(label)
