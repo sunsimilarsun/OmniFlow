@@ -45,6 +45,7 @@ class SearchCatalogActivity : Activity() {
     private var testResultDialog: AlertDialog? = null
     private var resumed = false
     private lateinit var glassWindow: SearchGlassPageWindow
+    private var pendingFilter: Runnable? = null
     private val palette by lazy {
         OmniPalette.current(this, OmniUiPreferences.peek().theme)
     }
@@ -114,13 +115,20 @@ class SearchCatalogActivity : Activity() {
         query.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                render()
+                pendingFilter?.let(ui::removeCallbacks)
+                val job = Runnable { if (!isFinishing && !isDestroyed) render() }
+                pendingFilter = job
+                ui.postDelayed(job, 140L)
             }
             override fun afterTextChanged(s: Editable?) {}
         })
         category.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?,
-                                        position: Int, id: Long) { render() }
+                                        position: Int, id: Long) {
+                pendingFilter?.let(ui::removeCallbacks)
+                pendingFilter = null
+                render()
+            }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
         fetch()
@@ -144,6 +152,8 @@ class SearchCatalogActivity : Activity() {
 
     override fun onDestroy() {
         generation++
+        pendingFilter?.let(ui::removeCallbacks)
+        pendingFilter = null
         // Confirmed writes continue across rotation; pending confirmation is
         // restored separately and never triggers an automatic save.
         worker.shutdown()
