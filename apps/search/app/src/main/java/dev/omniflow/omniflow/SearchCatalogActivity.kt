@@ -342,7 +342,8 @@ class SearchCatalogActivity : Activity() {
     private fun addRow(candidate: SearchEntryCatalog.Candidate) {
         val entry = candidate.entry
         val duplicate = SearchEntryCatalog.alreadyAdded(entry, savedRules)
-        val ready = candidate.detected && !duplicate && !writing
+        val ready = (candidate.detected || candidate.testable) &&
+            !duplicate && !writing
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(9), dp(12), dp(9))
@@ -355,6 +356,7 @@ class SearchCatalogActivity : Activity() {
         val action = Button(this).apply {
             text = when {
                 duplicate -> "已添加"
+                entry.requiresTest && candidate.testable -> "试运行"
                 !candidate.detected -> "不可添加"
                 entry.requiresTest -> "试运行"
                 else -> "添加"
@@ -391,6 +393,11 @@ class SearchCatalogActivity : Activity() {
 
     private fun saveValidated(entry: SearchEntryCatalog.Entry) {
         if (loading || writing) return
+        // Adapter candidates must be tested and manually confirmed on-device.
+        if (entry.adapterId != null && pendingTestId != entry.key) {
+            toast("请先试运行并确认实际应用内搜索结果")
+            return
+        }
         writing = true
         render()
         worker.execute {
@@ -399,7 +406,7 @@ class SearchCatalogActivity : Activity() {
                     SearchEntryCatalog.Kind.WEB -> Unit
                     SearchEntryCatalog.Kind.APP_SEARCH -> {
                         if (entry.adapterId != null) {
-                            SearchAppAdapterRegistry.requireCurrentHandler(applicationContext,
+                            SearchAppAdapterRegistry.requireCurrentSpec(applicationContext,
                                 entry.adapterId, entry.packageName.orEmpty(), entry.urlTemplate)
                         } else require(
                             NativeAppSearchDiscovery.isAvailable(applicationContext,
@@ -449,7 +456,8 @@ class SearchCatalogActivity : Activity() {
 
     private fun explainTest(candidate: SearchEntryCatalog.Candidate) {
         val entry = candidate.entry
-        if (loading || writing || !candidate.detected || !entry.requiresTest) return
+        if (loading || writing || (!candidate.detected && !candidate.testable) ||
+            !entry.requiresTest) return
         if (pendingTestId != null) {
             showTestResult()
             return
