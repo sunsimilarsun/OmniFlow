@@ -20,7 +20,7 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
         store = self.source("NativeRouteStore.kt")
         policy = self.source("SearchRuleEditPolicy.kt")
         self.assertIn("NativeRouteStore.update(applicationContext)", settings)
-        self.assertIn("SearchRuleEditPolicy.reconcile(observed, updated, latest)", settings)
+        self.assertIn("SearchRuleEditPolicy.reconcile(observed, updated, latest, operation)", settings)
         self.assertIn("@Synchronized fun update(context: Context", store)
         self.assertNotIn("NativeRouteStore.save(applicationContext, updated)", settings)
         self.assertIn("currentById[id] != before[id]", policy)
@@ -89,8 +89,8 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
         self.assertIn("class SearchSourcePagePolicyTest",
                       (junit_dir / "SearchSourcePagePolicyTest.kt").read_text(encoding="utf-8"))
         build = (APP / "build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 10", build)
-        self.assertIn('versionName = "0.22.5-dev"', build)
+        self.assertIn("versionCode = 11", build)
+        self.assertIn('versionName = "0.22.6-dev"', build)
 
 
 if __name__ == "__main__":
