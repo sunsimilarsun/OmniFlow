@@ -40,7 +40,9 @@ internal object SearchEntryCatalog {
                     val searchProtocols: NativeAppSearchDiscovery.Scan,
                     val adapterWarning: String? = null,
                     val adapterCandidates: Int = 0,
-                    val adapterHandlers: Int = 0)
+                    val adapterHandlers: Int = 0,
+                    val visibleLauncherApps: Int = 0,
+                    val appsWithPublicSearchEvidence: Int = 0)
 
     val web = listOf(
         Entry("google", "Google", "网页搜索", "谷歌 搜索 网络", Kind.WEB,
@@ -233,8 +235,12 @@ internal object SearchEntryCatalog {
         val installed = installedLaunchers(context).map {
             Candidate(it, true, "系统公开的应用启动 Activity")
         }
+        val installedPackages = installed.mapNotNull { it.entry.packageName }.toSet()
+        val publicSearchPackages = protocolScan.endpoints.map { it.packageName }.toSet() +
+            templateCandidates.filter { it.detected }.mapNotNull { it.entry.packageName }
         return Scan(defaults + internalSearches + templateCandidates + functions + installed,
             protocolScan, adapterWarning, templateCandidates.size,
-            templateCandidates.count { it.detected })
+            templateCandidates.count { it.detected },
+            installedPackages.size, installedPackages.count { it in publicSearchPackages })
     }
 }
