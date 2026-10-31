@@ -43,6 +43,16 @@ internal object NativePickedShortcutStore {
         return existing
     }
 
+    /**
+     * Re-selecting the exact same app-provided action must not create a second
+     * card just because the confirmation dialog has a fresh request UUID.
+     * Preserve the earlier identity/label and all other saved shortcuts.
+     */
+    internal fun existingTarget(entries: List<Entry>, draft: Draft): Entry? =
+        entries.firstOrNull {
+            it.owner == draft.owner && it.intentUri == draft.intentUri
+        }
+
     internal fun validMetadata(label: String, owner: String, intentUri: String): Boolean =
         label.isNotBlank() && label.length <= 80 &&
             label.none { Character.isISOControl(it) } &&
@@ -193,6 +203,9 @@ internal object NativePickedShortcutStore {
             persist(context, rows)
             return existing
         }
+        // Identical targets selected at separate times share one stored row.
+        // Different targets under the same app still remain distinct.
+        existingTarget(rows, draft)?.let { return it }
         require(rows.size < LIMIT) { "最多保存 64 个快捷方式" }
         val result = Entry(requestId, name, draft.owner, draft.intentUri)
         persist(context, rows + result)
