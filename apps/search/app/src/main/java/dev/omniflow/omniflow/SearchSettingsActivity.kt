@@ -68,6 +68,8 @@ class SearchSettingsActivity : Activity() {
     private var sourceQuery = ""
     private var sourceCategory = SearchSourceViewPolicy.ALL
     private var sourceRows: LinearLayout? = null
+    private var sourceTitle: TextView? = null
+    private var sourceVisibleLimit = SearchSourcePagePolicy.CHUNK_SIZE
     private var pendingSourceFilter: Runnable? = null
 
     companion object {
@@ -84,6 +86,7 @@ class SearchSettingsActivity : Activity() {
         private const val DRAFT_SAVING = "shortcut_draft_saving"
         private const val SOURCE_QUERY = "source_manager_filter_query"
         private const val SOURCE_CATEGORY = "source_manager_filter_category"
+        private const val SOURCE_VISIBLE_LIMIT = "source_manager_visible_limit"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -105,6 +108,10 @@ class SearchSettingsActivity : Activity() {
         sourceCategory = (savedInstanceState?.getInt(
             SOURCE_CATEGORY, SearchSourceViewPolicy.ALL) ?: SearchSourceViewPolicy.ALL)
             .coerceIn(SearchSourceViewPolicy.ALL, SearchSourceViewPolicy.SHORTCUT)
+        sourceVisibleLimit = (savedInstanceState?.getInt(
+            SOURCE_VISIBLE_LIMIT, SearchSourcePagePolicy.CHUNK_SIZE)
+            ?: SearchSourcePagePolicy.CHUNK_SIZE).coerceIn(
+                SearchSourcePagePolicy.CHUNK_SIZE, SearchSourcePagePolicy.MAX_SOURCES)
         savedInstanceState?.let { state ->
             val pkg = state.getString(PICK_PACKAGE)
             val cls = state.getString(PICK_CLASS)
@@ -134,6 +141,7 @@ class SearchSettingsActivity : Activity() {
         super.onSaveInstanceState(outState)
         outState.putString(SOURCE_QUERY, sourceQuery)
         outState.putInt(SOURCE_CATEGORY, sourceCategory)
+        outState.putInt(SOURCE_VISIBLE_LIMIT, sourceVisibleLimit)
         pendingPicker?.let { provider ->
             outState.putString(PICK_PACKAGE, provider.packageName)
             outState.putString(PICK_CLASS, provider.className)
@@ -160,6 +168,7 @@ class SearchSettingsActivity : Activity() {
         pendingSourceFilter?.let(ui::removeCallbacks)
         pendingSourceFilter = null
         sourceRows = null
+        sourceTitle = null
         // Confirmed saves must finish even when the settings page is closed.
         io.shutdown()
         shortcutConfirmation?.setOnDismissListener(null)
@@ -173,7 +182,9 @@ class SearchSettingsActivity : Activity() {
     private fun reload() {
         val id = ++generation
         loading = true
-        if (rules.isEmpty()) renderLoading() else render()
+        if (sourceRows != null) renderSourceRows()
+        else if (rules.isEmpty()) renderLoading()
+        else render()
         io.execute {
             val result = runCatching {
                 Triple(NativeRouteStore.loadAll(applicationContext),
@@ -185,6 +196,7 @@ class SearchSettingsActivity : Activity() {
                 loading = false
                 ruleWriteInFlight = false
                 result.onSuccess { (r, p, selected) ->
+                    val preserveList = sourceRows != null && prefs == p
                     rules = r
                     prefs = p
                     shortcutLoadProblem = null
@@ -192,8 +204,14 @@ class SearchSettingsActivity : Activity() {
                         shortcutLoadProblem = error.message ?: error.javaClass.simpleName
                         emptyList()
                     }
-                    render()
+                    if (preserveList) {
+                        sourceTitle?.text = "搜索来源与快捷入口（" +
+                            (rules.size + pickedShortcuts.size) + "）"
+                        renderSourceRows()
+                    } else render()
                 }.onFailure { error ->
+                    sourceTitle = null
+                    sourceRows = null
                     rows.removeAllViews()
                     heading("搜索配置读取失败")
                     description("现有配置未覆盖：" + (error.message ?: "未知错误"))
@@ -212,6 +230,7 @@ class SearchSettingsActivity : Activity() {
 
     private fun renderLoading() {
         sourceRows = null
+        sourceTitle = null
         rows.removeAllViews()
         heading("OmniFlow Search 设置")
         description("正在读取独立 Search APK 的规则与偏好")
@@ -232,6 +251,8 @@ class SearchSettingsActivity : Activity() {
     }
 
     private fun renderMinimalRecovery(error: RuntimeException) {
+        sourceRows = null
+        sourceTitle = null
         rows.removeAllViews()
         val message = TextView(this).apply {
             text = "搜索来源页面的显示组件出现异常，已切换到安全视图。" +
@@ -255,13 +276,15 @@ class SearchSettingsActivity : Activity() {
         pendingSourceFilter?.let(ui::removeCallbacks)
         pendingSourceFilter = null
         sourceRows = null
+        sourceTitle = null
         rows.removeAllViews()
         val palette = OmniPalette.current(this, prefs.theme)
         glassWindow.refresh()
         rows.setBackgroundColor(Color.TRANSPARENT)
         (rows.parent as? ScrollView)?.setBackgroundColor(Color.TRANSPARENT)
 
-        heading("搜索来源与快捷入口（" + (rules.size + pickedShortcuts.size) + "）")
+        sourceTitle = heading("搜索来源与快捷入口（" +
+            (rules.size + pickedShortcuts.size) + "）")
         description("点击条目编辑；右侧管理菜单可设置默认方式、调整顺序或删除。")
         actionButton("＋ 添加搜索来源或快捷入口", mutatesRules = true) { showAddEntry() }
         showSourceFilters(palette)
@@ -329,6 +352,7 @@ class SearchSettingsActivity : Activity() {
                     val next = s?.toString().orEmpty()
                     if (sourceQuery == next) return
                     sourceQuery = next
+                    sourceVisibleLimit = SearchSourcePagePolicy.CHUNK_SIZE
                     pendingSourceFilter?.let(ui::removeCallbacks)
                     val task = Runnable {
                         if (!isFinishing && !isDestroyed) renderSourceRows()
@@ -370,6 +394,7 @@ class SearchSettingsActivity : Activity() {
                                             position: Int, id: Long) {
                     if (sourceCategory != position) {
                         sourceCategory = position
+                        sourceVisibleLimit = SearchSourcePagePolicy.CHUNK_SIZE
                         pendingSourceFilter?.let(ui::removeCallbacks)
                         pendingSourceFilter = null
                         renderSourceRows()
@@ -1224,15 +1249,15 @@ class SearchSettingsActivity : Activity() {
             }.setNegativeButton("取消", null).show()
     }
 
-    private fun heading(label: String) {
+    private fun heading(label: String): TextView {
         val p = OmniPalette.current(this, prefs.theme)
-        rows.addView(TextView(this).apply {
+        return TextView(this).apply {
             text = label
             textSize = 17f
             setTextColor(p.text)
             setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(dp(3), dp(18), dp(3), dp(10))
-        })
+        }.also(rows::addView)
     }
 
     private fun description(label: String) {
