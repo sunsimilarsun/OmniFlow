@@ -40,6 +40,8 @@ class SearchCatalogActivity : Activity() {
     private var protocolScan = NativeAppSearchDiscovery.Scan(emptyList(), false, false)
     private var adapterCount = 0
     private var adapterHandlerCount = 0
+    private var visibleLauncherApps = 0
+    private var appsWithPublicSearchEvidence = 0
     private var adapterWarning: String? = null
     private var catalog = emptyList<SearchEntryCatalog.Candidate>()
     private var savedRules = emptyList<NativeRouteStore.Rule>()
@@ -265,6 +267,8 @@ class SearchCatalogActivity : Activity() {
                     protocolScan = choices.searchProtocols
                     adapterCount = choices.adapterCandidates
                     adapterHandlerCount = choices.adapterHandlers
+                    visibleLauncherApps = choices.visibleLauncherApps
+                    appsWithPublicSearchEvidence = choices.appsWithPublicSearchEvidence
                     adapterWarning = choices.adapterWarning
                     render()
                     if (pendingTestId != null) showTestResult()
@@ -309,6 +313,11 @@ class SearchCatalogActivity : Activity() {
             append(" 条；目标 App 可见处理入口 ")
             append(adapterHandlerCount)
             append(" 条，均需用户试运行确认，不能据此认定关键词搜索成功。")
+            append(" 可见可启动 App ")
+            append(visibleLauncherApps)
+            append(" 个，其中 ")
+            append(appsWithPublicSearchEvidence)
+            append(" 个有公开搜索证据。其余仅表示本次未发现，不能认定不支持。")
         }
         itemsView.addView(label(note, 12f, palette.secondary))
         adapterWarning?.let {
