@@ -230,8 +230,9 @@ class SearchMainActivity : Activity() {
                             parsed.text else raw.trim()
                         val variants = when {
                             parsed.kind == SearchQueryParser.Kind.URL ||
-                            parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT -> emptyList()
-                            parsed.terms.size > 1 -> parsed.terms.take(4)
+                            parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT ||
+                            !NativeLocalSearch.shouldSearchLocal(actual) -> emptyList()
+                            parsed.terms.size > 1 -> parsed.terms.distinct().take(4)
                             else -> listOf(actual)
                         }
                         val results = variants.filter { NativeLocalSearch.shouldSearchLocal(it) }
@@ -240,10 +241,14 @@ class SearchMainActivity : Activity() {
                                 NativeLocalSearch.search(applicationContext, variant,
                                     signal, queryScopes)
                             }
-                        val merged = results.flatMap { it.items }
+                        val fullQueryAppHits = if (queryScopes.apps && results.isNotEmpty() &&
+                            parsed.terms.size > 1) {
+                            NativeLocalSearch.searchSpacedAppName(applicationContext, actual, signal).toSet()
+                        } else emptySet()
+                        val merged = results.flatMap { it.items } + fullQueryAppHits
                         val ordered = UnifiedSearchRanking.order(merged, actual,
                             { resultKey(it) }, { it.kind }, { it.title },
-                            { it.subtitle }, { it.rank }, limit = 56)
+                            { it.subtitle }, { it.rank }, limit = 56, fullQueryAppHits = fullQueryAppHits)
                         Triple(parsed, ordered, results.firstOrNull())
                     }
                     ui.post {

@@ -48,4 +48,12 @@ class NativeLocalSearchInputTest {
         assertFalse(NativeLocalSearch.shouldSearchLocal("a".repeat(81)))
         assertFalse(NativeLocalSearch.shouldSearchLocal("   "))
     }
+
+    @Test fun onlyWhitespaceMaySeparateFragmentsOfSpacedAppName() {
+        assertTrue(NativeAppNameMatcher.isSpacedNameQuery("ＷＥＩ　ＸＩＮ"))
+        assertTrue(NativeAppNameMatcher.isSpacedNameQuery("wei 信"))
+        for (input in listOf("wei !!!", "\"wei xin\"", "wei,xin", "   ", "wei " + "x".repeat(80))) {
+            assertFalse(input, NativeAppNameMatcher.isSpacedNameQuery(input))
+        }
+    }
 }
