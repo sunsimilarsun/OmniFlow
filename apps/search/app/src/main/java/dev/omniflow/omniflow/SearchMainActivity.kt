@@ -293,6 +293,8 @@ class SearchMainActivity : Activity() {
         if (items.isEmpty()) panel.message("没有匹配的本机结果；可以点击下方其他搜索来源")
         if (status?.shortcutStatus == "host_permission_required")
             panel.message("Android 未授予系统快捷方式访问资格；可以在设置中添加已知的公开入口")
+        if (status?.pickedShortcutStatus == "query_failed")
+            panel.message("已选择的快捷方式读取失败，原数据未覆盖；请到来源与快捷入口管理中检查")
         if (status?.contactsStatus == "permission_denied" ||
             status?.calendarStatus == "permission_denied")
             panel.message("联系人或日程未授权；可在 Search 设置中按需开启")
