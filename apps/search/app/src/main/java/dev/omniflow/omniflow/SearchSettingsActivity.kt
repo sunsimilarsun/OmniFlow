@@ -1247,20 +1247,6 @@ class SearchSettingsActivity : Activity() {
             })
     }
 
-    private fun miniButton(label: String, action: () -> Unit): Button {
-        val p = OmniPalette.current(this, prefs.theme)
-        return ruleControl(Button(this).apply {
-            text = label
-            isAllCaps = false
-            textSize = 11f
-            setTextColor(p.text)
-            background = OmniNativeUi.glassBackground(this@SearchSettingsActivity, p, 10, false)
-            setOnClickListener { action() }
-            minWidth = 0
-            minimumWidth = 0
-        })
-    }
-
     private fun <T : View> ruleControl(view: T): T = view.also {
         it.isEnabled = !loading && !ruleWriteInFlight
     }
