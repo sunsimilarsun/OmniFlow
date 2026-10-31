@@ -12,6 +12,8 @@ package dev.omniflow.omniflow
  * Pure policy: caller owns synchronization, Android IO and full rule validation.
  */
 internal object SearchRuleEditPolicy {
+    enum class Operation { INCREMENTAL, REORDER, REPLACE_ALL }
+
     private fun conflict(): Nothing = throw IllegalStateException(
         "搜索来源已在其他页面改变，未覆盖新数据；请刷新来源后重试"
     )
@@ -19,8 +21,16 @@ internal object SearchRuleEditPolicy {
     fun reconcile(
         observed: List<NativeRouteStore.Rule>,
         requested: List<NativeRouteStore.Rule>,
-        latest: List<NativeRouteStore.Rule>
+        latest: List<NativeRouteStore.Rule>,
+        operation: Operation = Operation.INCREMENTAL
     ): List<NativeRouteStore.Rule> {
+        // Bulk import/reset and explicit sorting are strict compare-and-swap,
+        // not inferred from the shape of the resulting diff. A bulk import
+        // changing only one row must never be silently rebased.
+        if (operation != Operation.INCREMENTAL) {
+            if (latest != observed) conflict()
+            return requested
+        }
         if (latest == observed) return requested
         if (requested == observed) return latest
 
