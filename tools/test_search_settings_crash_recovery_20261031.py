@@ -70,7 +70,7 @@ class SearchSourcesCrashRecoveryTest(unittest.TestCase):
         self.assertIn("重新加载来源管理", settings)
         self.assertIn("NativeRouteStore.loadAll(applicationContext)", settings)
         self.assertIn("NativePickedShortcutStore.load(applicationContext)", settings)
-        self.assertIn("NativeRouteStore.save(applicationContext", settings)
+        self.assertIn("NativeRouteStore.update(applicationContext", settings)
 
     def test_search_shortcuts_and_permissions_are_unchanged(self):
         main = self.source("SearchMainActivity.kt")
@@ -84,8 +84,8 @@ class SearchSourcesCrashRecoveryTest(unittest.TestCase):
 
     def test_version_is_upgradeable(self):
         gradle = (APP / "build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 9", gradle)
-        self.assertIn('versionName = "0.22.4-dev"', gradle)
+        self.assertIn("versionCode = 10", gradle)
+        self.assertIn('versionName = "0.22.5-dev"', gradle)
 
 if __name__ == "__main__":
     unittest.main()
