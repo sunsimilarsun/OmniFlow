@@ -84,6 +84,15 @@ class SearchU3DataSafetyTest {
             draft.copy(owner = "other.app")))
     }
 
+    @Test fun revokingRuntimePermissionsCannotEnableContactOrCalendarSearch() {
+        assertFalse(SearchScopes().contacts)
+        assertFalse(SearchScopes().calendar)
+        assertEquals("permission_denied", NativeLocalSearch.providerState(true, false, "王"))
+        assertEquals("permission_denied", NativeLocalSearch.providerState(true, false, "数学"))
+        assertEquals("disabled", NativeLocalSearch.providerState(false, true, "王"))
+        assertEquals("available", NativeLocalSearch.providerState(true, true, "王"))
+    }
+
     @Test fun defaultIsNotSilentlyChangedAfterDeletingOrDisablingItsSource() {
         val entries = old.map { SearchSourcePolicy.Entry(
             it.id, it.actionType, it.entryType, it.enabled) }
