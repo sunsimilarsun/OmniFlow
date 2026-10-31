@@ -216,12 +216,15 @@ class SearchSettingsActivity : Activity() {
                     heading("搜索配置读取失败")
                     description("现有配置未覆盖：" + (error.message ?: "未知错误"))
                     actionButton("重试") { reload() }
-                    actionButton("明确恢复默认规则", mutatesRules = true) {
-                        AlertDialog.Builder(this).setTitle("覆盖当前搜索规则？")
-                            .setMessage("仅重置 Search 的搜索来源；不读取或迁移旧 Core 数据。")
-                            .setPositiveButton("确认重置") { _, _ ->
-                                saveRules(NativeRouteStore.defaults(),
-                                    operation = SearchRuleEditPolicy.Operation.REPLACE_ALL)
+                    actionButton("复制当前原始规则 JSON") { exportRules() }
+                    actionButton("复制此前隔离的损坏规则备份") { exportCorruptBackup() }
+                    actionButton("备份损坏规则后恢复默认", mutatesRules = true) {
+                        AlertDialog.Builder(this).setTitle("备份并恢复损坏的规则？")
+                            .setMessage("仅在规则文件已损坏时执行。原始 JSON 会先保留在" +
+                                " Search 私有存储中，再写入默认规则；已有隔离备份" +
+                                "不会被覆盖。建议先复制当前原始 JSON。")
+                            .setPositiveButton("确认备份并恢复") { _, _ ->
+                                recoverCorruptedRules()
                             }.setNegativeButton("取消", null).show()
                     }
                 }
@@ -1242,10 +1245,58 @@ class SearchSettingsActivity : Activity() {
             ui.post {
                 if (isFinishing || isDestroyed) return@post
                 result.onSuccess { raw ->
-                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("OmniFlow Search JSON", raw))
-                    toast("规则已复制，请妥善保管")
+                    runCatching {
+                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("OmniFlow Search JSON", raw))
+                    }.onSuccess {
+                        toast("规则已复制，请妥善保管并注意剪贴板隐私")
+                    }.onFailure { toast("复制失败：" + (it.message ?: "剪贴板不可用")) }
                 }.onFailure { toast("导出失败：" + (it.message ?: "未知错误")) }
+            }
+        }
+    }
+
+    private fun exportCorruptBackup() {
+        io.execute {
+            val result = runCatching {
+                NativeRouteStore.exportCorruptBackup(applicationContext)
+            }
+            ui.post {
+                if (isFinishing || isDestroyed) return@post
+                result.onSuccess { backup ->
+                    if (backup == null) {
+                        toast("没有隔离备份")
+                        return@onSuccess
+                    }
+                    runCatching {
+                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText(
+                            "OmniFlow Search recovery backup", backup))
+                    }.onSuccess {
+                        toast("隔离备份已复制，请妥善保管并注意剪贴板隐私")
+                    }.onFailure { toast("复制失败：" + (it.message ?: "系统剪贴板不可用")) }
+                }.onFailure { toast("读取隔离备份失败：" + (it.message ?: "无法读取")) }
+            }
+        }
+    }
+
+    private fun recoverCorruptedRules() {
+        if (ruleWriteInFlight) return
+        ruleWriteInFlight = true
+        io.execute {
+            val result = runCatching {
+                NativeRouteStore.recoverCorruptedWithBackup(applicationContext)
+            }
+            ui.post {
+                if (isFinishing || isDestroyed) return@post
+                ruleWriteInFlight = false
+                result.onSuccess {
+                    toast("损坏规则已隔离备份，默认来源已恢复")
+                    reload()
+                }.onFailure {
+                    toast("未执行恢复：" + (it.message ?: "请先复制原始规则"))
+                    reload()
+                }
             }
         }
     }
