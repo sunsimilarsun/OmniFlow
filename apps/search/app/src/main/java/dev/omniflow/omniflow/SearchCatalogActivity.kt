@@ -472,7 +472,7 @@ class SearchCatalogActivity : Activity() {
             return
         }
         val explanation = if (entry.adapterId != null)
-            "将通过已检测的公开 HTTPS VIEW 链接向指定 App 发送“测试”关键词。" +
+            "将尝试通过指定的公开 HTTPS VIEW 链接向目标 App 传递“测试”关键词。" +
                 " 处理入口存在不等于搜索成功。请确认显示了目标 App 的搜索结果，" +
                 "而非浏览器页面或仅打开 App。不会自动保存。"
         else if (entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
@@ -516,19 +516,23 @@ class SearchCatalogActivity : Activity() {
             testResultDialog?.isShowing == true) return
         val candidate = catalog.firstOrNull { it.entry.key == key } ?: return
         val duplicate = SearchEntryCatalog.alreadyAdded(candidate.entry, savedRules)
+        val confirmationMessage = when {
+            duplicate -> "当前规则列表已有“" + candidate.entry.title +
+                "”，不会重复添加。"
+            candidate.entry.adapterId != null ->
+                "目标 App 是否真正展示了关键词“测试”的应用内搜索结果？\n" +
+                    "只打开 App、打开浏览器或进入错误页面都不能确认。" +
+                    " 只有你亲自确认成功后才添加此来源。"
+            candidate.entry.kind == SearchEntryCatalog.Kind.APP_SEARCH ->
+                "目标应用是否打开了搜索界面并接收“测试”关键词？\n" +
+                    "只有确认正常后才添加此搜索来源。"
+            else -> "刚才的“" + candidate.entry.title +
+                "”是否实际进入了正确的功能页面？\n" +
+                "只确认打开成功后才会加入 Search。"
+        }
         val builder = AlertDialog.Builder(this)
             .setTitle(if (duplicate) "此入口已经存在" else "确认功能入口")
-            .setMessage(if (duplicate) "当前规则列表已有“" + candidate.entry.title +
-                "”，不会重复添加。" else if (candidate.entry.kind ==
-                SearchEntryCatalog.Kind.APP_SEARCH)
-                    if (candidate.entry.adapterId != null)
-                        "目标 App 是否真正展示了关键词“测试”的应用内搜索结果？\n" +
-                            "只打开 App、打开浏览器或进入错误页面都不能确认。" +
-                            " 只有你亲自确认成功后才添加此来源。"
-                    else "目标应用是否打开了搜索界面并接收“测试”关键词？\n" +
-                        "只有确认正常后才添加此搜索来源。" 
-                else "刚才的“" + candidate.entry.title +
-                    "”是否实际进入了正确的功能页面？\n只确认打开成功后才会加入 Search。")
+            .setMessage(confirmationMessage)
             .setPositiveButton(if (duplicate) "关闭" else "正常，添加") { _, _ ->
                 if (duplicate) pendingTestId = null else saveValidated(candidate.entry)
             }
