@@ -1186,8 +1186,13 @@ class SearchSettingsActivity : Activity() {
             val result = runCatching { OmniUiPreferences.update(applicationContext, change) }
             ui.post {
                 if (isFinishing || isDestroyed) return@post
-                result.onSuccess { prefs = it; render() }
-                    .onFailure { toast("偏好未保存：" + (it.message ?: "未知错误")) }
+                result.onSuccess { updated ->
+                    val defaultOnly = sourceRows != null &&
+                        prefs.copy(defaultRuleId = updated.defaultRuleId) == updated
+                    prefs = updated
+                    // Setting the default changes only source row badges.
+                    if (defaultOnly) renderSourceRows() else render()
+                }.onFailure { toast("偏好未保存：" + (it.message ?: "未知错误")) }
             }
         }
     }
