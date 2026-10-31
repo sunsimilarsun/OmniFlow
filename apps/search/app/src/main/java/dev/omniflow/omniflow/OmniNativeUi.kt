@@ -82,12 +82,16 @@ object OmniNativeUi {
     }
 
     fun tintGlassSwitch(toggle: Switch, palette: OmniPalette) {
-        toggle.thumbTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(palette.accent, palette.muted))
-        toggle.trackTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(palette.accentSoft, palette.glass))
+        // Vendor Switch drawables can throw during dynamic tinting.
+        // Keep the platform control functional even if the glass tint fails.
+        runCatching {
+            toggle.thumbTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(palette.accent, palette.muted))
+            toggle.trackTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(palette.accentSoft, palette.glass))
+        }
     }
 
     fun dp(context: Context, value: Int) = (value * context.resources.displayMetrics.density + .5f).toInt()
