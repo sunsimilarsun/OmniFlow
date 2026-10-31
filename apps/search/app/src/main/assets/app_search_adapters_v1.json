@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "adapters": [
+    {
+      "id": "maps-search-url",
+      "name": "Google 地图 · 地点搜索",
+      "packageName": "com.google.android.apps.maps",
+      "urlTemplate": "https://www.google.com/maps/search/?api=1&query={query}",
+      "evidence": "official_web_url",
+      "referenceUrl": "https://developers.google.com/maps/documentation/urls/get-started"
+    },
+    {
+      "id": "youtube-web-search",
+      "name": "YouTube · 视频搜索",
+      "packageName": "com.google.android.youtube",
+      "urlTemplate": "https://www.youtube.com/results?search_query={query}",
+      "evidence": "web_template_only",
+      "referenceUrl": ""
+    },
+    {
+      "id": "bilibili-web-search",
+      "name": "哔哩哔哩 · 视频搜索",
+      "packageName": "tv.danmaku.bili",
+      "urlTemplate": "https://search.bilibili.com/all?keyword={query}",
+      "evidence": "web_template_only",
+      "referenceUrl": ""
+    },
+    {
+      "id": "zhihu-web-search",
+      "name": "知乎 · 内容搜索",
+      "packageName": "com.zhihu.android",
+      "urlTemplate": "https://www.zhihu.com/search?type=content&q={query}",
+      "evidence": "web_template_only",
+      "referenceUrl": ""
+    }
+  ]
+}
