@@ -107,7 +107,16 @@ class SearchU3DataSafetyTest(unittest.TestCase):
         self.assertIn("choosingAnIdenticalShortcutTwiceReusesTheExistingIdentity", junit)
         self.assertIn("staleShortcutDeletionDoesNotRemoveAnotherIdentity", junit)
         self.assertIn("revokingRuntimePermissionsCannotEnableContactOrCalendarSearch", junit)
-        assert (JUNIT / "SearchRuleEditPolicyTest.kt").exists()
+        self.assertTrue((JUNIT / "SearchRuleEditPolicyTest.kt").exists())
+        build = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
+        self.assertIn("versionCode = 11", build)
+        self.assertIn('versionName = "0.22.6-dev"', build)
+        collector = (ROOT / "scripts/collect_search_u3_device_evidence.ps1").read_text(
+            encoding="utf-8")
+        self.assertIn("adb", collector)
+        self.assertNotIn("adb install", collector)
+        self.assertNotIn("pm clear", collector)
+        self.assertNotIn("workflow_dispatch", collector)
 
 if __name__ == "__main__":
     unittest.main()
