@@ -16,6 +16,12 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- Narrow visibility for bundled, explicitly named search adapter candidates.
+             No QUERY_ALL_PACKAGES and no attempt to inspect target private data. -->
+        <package android:name="com.google.android.apps.maps" />
+        <package android:name="com.google.android.youtube" />
+        <package android:name="tv.danmaku.bili" />
+        <package android:name="com.zhihu.android" />
         <!-- Public app-search actions are discoverable without QUERY_ALL_PACKAGES. -->
         <intent>
             <action android:name="android.intent.action.SEARCH" />
