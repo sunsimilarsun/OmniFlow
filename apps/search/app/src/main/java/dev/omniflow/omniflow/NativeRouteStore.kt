@@ -6,11 +6,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 import java.util.Locale
+import java.util.UUID
 
 /** Search-only authoritative rule store. Never reads Core/Flutter DataStore. */
 object NativeRouteStore {
     private const val FILE = "search_rules_v1"
     private const val KEY = "rules"
+    private const val WRITE_NONCE = "write_nonce"
+    private const val CORRUPT_BACKUP = "corrupt_raw_backup_v1"
     private const val MAX_BYTES = 512 * 1024
 
     data class Rule(
@@ -63,6 +66,7 @@ object NativeRouteStore {
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "规则文件过大" }
         val root = JSONObject(raw)
         require(root.keys().asSequence().toSet() == setOf("schemaVersion", "rules") &&
+            root.opt("schemaVersion") is Int &&
             root.optInt("schemaVersion", -1) in 1..2) { "规则文件格式或版本无效" }
         val rows = root.getJSONArray("rules")
         require(rows.length() in 1..200) { "规则数量必须为 1–200" }
@@ -72,6 +76,20 @@ object NativeRouteStore {
                 "actionType", "packageName", "targetClass", "enabled", "iconKey",
                 "entryType", "intentAction", "queryKey", "showInDock")
             require(json.keys().asSequence().all { it in allowed }) { "含有未知规则字段" }
+            // Reject incorrect types rather than letting optBoolean/optString
+            // silently turn corrupt exported data into different user choices.
+            for (key in listOf("id", "name", "mode")) {
+                require(json.opt(key) is String) { "规则 $key 必须是文本" }
+            }
+            for (key in listOf("alias", "urlTemplate", "actionType", "iconKey",
+                "entryType", "intentAction", "queryKey", "packageName", "targetClass")) {
+                if (json.has(key) && !json.isNull(key))
+                    require(json.opt(key) is String) { "规则 $key 类型无效" }
+            }
+            for (key in listOf("enabled", "showInDock")) {
+                if (json.has(key))
+                    require(json.opt(key) is Boolean) { "规则 $key 必须为布尔值" }
+            }
             fun optional(key: String): String? =
                 if (json.isNull(key) || !json.has(key)) null else json.getString(key)
             upgradeLegacyRule(Rule(
@@ -114,7 +132,10 @@ object NativeRouteStore {
         val raw = encode(rules)
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "规则配置超过 512 KiB" }
         check(context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit()
-            .putString(KEY, raw).commit()) { "保存规则失败；原配置没有被确认覆盖" }
+            // Retrying an equal value must still force a disk write after an
+            // earlier ambiguous commit result or app-process interruption.
+            .putString(KEY, raw).putString(WRITE_NONCE, UUID.randomUUID().toString())
+            .commit()) { "保存规则结果未确认；请重新读取并核对" }
         snapshot = rules.toList()
     }
 
@@ -127,6 +148,40 @@ object NativeRouteStore {
         save(context, updated)
         return updated
     }
+
+    /**
+     * Recover only from a malformed stored rule JSON after explicit user
+     * confirmation. Preserve the exact raw data in a separate private key in
+     * the same synchronous commit, before writing defaults. Never erase a
+     * previous corruption backup without another user-visible workflow.
+     */
+    @Synchronized fun recoverCorruptedWithBackup(context: Context) {
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val damaged = prefs.getString(KEY, null)
+            ?: throw IllegalStateException("当前没有已保存的损坏规则")
+        require(damaged.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) {
+            "损坏规则过大，请先复制原始 JSON 后人工处理"
+        }
+        require(runCatching { decode(damaged) }.isFailure) {
+            "当前规则仍然有效，请使用普通恢复默认功能"
+        }
+        require(prefs.getString(CORRUPT_BACKUP, null) == null) {
+            "已有一份未导出的损坏规则备份，不会覆盖它"
+        }
+        val fresh = defaults()
+        val replacement = encode(fresh)
+        check(prefs.edit()
+            .putString(CORRUPT_BACKUP, damaged)
+            .putString(KEY, replacement)
+            .putString(WRITE_NONCE, UUID.randomUUID().toString())
+            .commit()) { "恢复结果未确认，原始规则和备份请重新核对" }
+        snapshot = fresh
+    }
+
+    /** A user-requested copy, never an automatic clipboard disclosure. */
+    @Synchronized fun exportCorruptBackup(context: Context): String? =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            .getString(CORRUPT_BACKUP, null)
 
     /** Export stays inside Search-owned data; secrets are not accepted in rules. */
     fun exportJson(context: Context): String {
