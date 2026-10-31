@@ -74,14 +74,23 @@ object NativeRouteDispatch {
         }
         if (rule.entryType !in setOf("public_activity", "open_only")) {
             val resolved = pm.resolveActivity(target, 0)?.activityInfo
-                ?: throw IllegalArgumentException("未发现可处理该公开搜索接口的应用")
-            if (rule.entryType != "public_web") {
-                require(resolved.packageName == pkg && resolved.exported && resolved.enabled) {
-                    "搜索接口未由指定 App 公开"
-                }
+            if (rule.entryType == "public_deeplink" && resolved == null) {
+                // Android 11+ package visibility may filter resolveActivity even
+                // though an explicit package-bound startActivity can work.
+                // No implicit browser or other-app fallback is permitted.
+                // The caller catches ActivityNotFoundException if it is absent.
+                require(target.getPackage() == pkg) { "搜索链接必须绑定指定 App" }
             } else {
-                require(resolved.packageName != activity.packageName) {
-                    "网页搜索目标不能指向 Search 自身"
+                require(resolved != null) { "未发现可处理该公开搜索接口的应用" }
+                if (rule.entryType != "public_web") {
+                    require(resolved.packageName == pkg &&
+                        resolved.exported && resolved.enabled) {
+                        "搜索接口未由指定 App 公开"
+                    }
+                } else {
+                    require(resolved.packageName != activity.packageName) {
+                        "网页搜索目标不能指向 Search 自身"
+                    }
                 }
             }
         }
