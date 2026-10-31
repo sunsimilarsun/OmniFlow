@@ -191,7 +191,41 @@ class SearchSettingsActivity : Activity() {
         description("正在读取独立 Search APK 的规则与偏好")
     }
 
+    /**
+     * Keep the manager reachable even when an OEM View implementation fails
+     * while styling the full source list. Do not change stored rules here.
+     * The original stack trace remains available in AndroidRuntime/logcat.
+     */
     private fun render() {
+        try {
+            renderFullPage()
+        } catch (error: RuntimeException) {
+            android.util.Log.e("OmniFlowSearch", "SearchSettings render failed", error)
+            renderMinimalRecovery(error)
+        }
+    }
+
+    private fun renderMinimalRecovery(error: RuntimeException) {
+        rows.removeAllViews()
+        val message = TextView(this).apply {
+            text = "搜索来源页面的显示组件出现异常，已切换到安全视图。" +
+                "\n原有规则和快捷方式没有被删除。" +
+                "\n错误类型：" + error.javaClass.simpleName
+            textSize = 15f
+            setPadding(dp(14), dp(20), dp(14), dp(20))
+        }
+        rows.addView(message)
+        rows.addView(Button(this).apply {
+            text = "复制现有来源规则备份"
+            setOnClickListener { exportRules() }
+        })
+        rows.addView(Button(this).apply {
+            text = "重新加载来源管理"
+            setOnClickListener { reload() }
+        })
+    }
+
+    private fun renderFullPage() {
         rows.removeAllViews()
         val palette = OmniPalette.current(this, prefs.theme)
         glassWindow.refresh()
