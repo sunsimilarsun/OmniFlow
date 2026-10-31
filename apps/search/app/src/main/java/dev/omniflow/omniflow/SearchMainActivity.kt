@@ -493,7 +493,7 @@ class SearchMainActivity : Activity() {
 
     private fun showMessage(text: String) {
         if (!this::panel.isInitialized) Toast.makeText(this, text, Toast.LENGTH_LONG).show()
-        else AlertDialog.Builder(this).setMessage(text).setPositiveButton("确定", null).show()
+        else panel.notice(text)
     }
 
     private fun applyTheme() {
