@@ -1091,18 +1091,31 @@ class SearchSettingsActivity : Activity() {
             }.setNegativeButton("取消", null).show()
     }
 
+    /**
+     * Compare against the snapshot which produced this edit, but commit through
+     * the store's synchronized update. Unrelated catalog additions survive.
+     * A stale edit to the same rule or stale bulk import fails without writing.
+     */
     private fun saveRules(updated: List<NativeRouteStore.Rule>) {
         if (loading || ruleWriteInFlight) {
             toast("规则正在保存或刷新，请稍后重试")
             return
         }
+        val observed = rules.toList()
         ruleWriteInFlight = true
-        render()
+        // Keep the filter EditText and scroll position; do not rebuild the page.
+        if (sourceRows != null) renderSourceRows() else render()
         io.execute {
-            val result = runCatching { NativeRouteStore.save(applicationContext, updated) }
+            val outcome = runCatching {
+                NativeRouteStore.update(applicationContext) { latest ->
+                    SearchRuleEditPolicy.reconcile(observed, updated, latest)
+                }
+            }
             ui.post {
                 if (isFinishing || isDestroyed) return@post
-                result.onFailure { toast("保存失败：" + (it.message ?: "未确认写入")) }
+                outcome.onFailure {
+                    toast("保存未覆盖现有来源：" + (it.message ?: "请刷新后重试"))
+                }
                 reload()
             }
         }
