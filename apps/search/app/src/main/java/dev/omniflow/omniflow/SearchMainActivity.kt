@@ -56,6 +56,14 @@ class SearchMainActivity : Activity() {
     private var blurEnabled = false
     private var blurListener: Consumer<Boolean>? = null
     private var iconGeneration = 0L
+    private var resultScope = SearchResultScope.ALL
+    private data class PresentedResult(
+        val raw: String,
+        val parsed: SearchQueryParser.Parsed,
+        val items: List<NativeLocalSearch.Item>,
+        val status: NativeLocalSearch.Result?
+    )
+    private var lastPresented: PresentedResult? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,6 +81,14 @@ class SearchMainActivity : Activity() {
             { openSettings() }, { showMessage("AI 接口将在独立 AI APK 合同完成后开放") })
         panel.setAiVisible(false)
         panel.setMenuAction { showMenu() }
+        panel.setResultScope(resultScope) { selected ->
+            resultScope = selected
+            val cached = lastPresented
+            val query = panel.input.text.toString()
+            if (cached != null && cached.raw == query)
+                renderResults(cached.raw, cached.parsed, cached.items, cached.status)
+            else scheduleSearch(query)
+        }
         root.addView(panel, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         setContentView(root)
@@ -191,6 +207,7 @@ class SearchMainActivity : Activity() {
 
     private fun scheduleSearch(raw: String) {
         cancelSearch()
+        lastPresented = null
         panel.clearResults()
         if (raw.isBlank()) {
             showLanding()
@@ -233,6 +250,7 @@ class SearchMainActivity : Activity() {
                         if (isFinishing || isDestroyed || requestGeneration != generation)
                             return@post
                         outcome.onSuccess { (parsed, items, status) ->
+                            lastPresented = PresentedResult(raw, parsed, items, status)
                             renderResults(raw, parsed, items, status)
                         }.onFailure { error ->
                             if (error !is OperationCanceledException)
@@ -281,7 +299,9 @@ class SearchMainActivity : Activity() {
             })
             return
         }
-        for (hit in items) {
+        val visible = items.filter { SearchResultScope.accepts(resultScope, it.kind) }
+        panel.resultHeading("匹配结果 · " + visible.size, "本机结果")
+        for (hit in visible) {
             val glyph = when (hit.kind) {
                 "configured_shortcut", "picked_shortcut" -> "shortcut"
                 "setting" -> "settings"
@@ -297,7 +317,9 @@ class SearchMainActivity : Activity() {
                 }
             })
         }
-        if (items.isEmpty()) panel.message("没有匹配的本机结果；可以点击下方其他搜索来源")
+        if (visible.isEmpty()) panel.message(
+            if (items.isEmpty()) "没有匹配的本机结果；可以点击下方其他搜索来源"
+            else "当前类别没有匹配项；可切换为“全部”查看其他结果")
         if (status?.shortcutStatus == "host_permission_required")
             panel.message("Android 未授予系统快捷方式访问资格；可以在设置中添加已知的公开入口")
         if (status?.pickedShortcutStatus == "query_failed")
@@ -309,18 +331,36 @@ class SearchMainActivity : Activity() {
             panel.message("系统没有成功返回应用列表，不能将失败当成无匹配")
         val chosen = sourceRules.firstOrNull { it.id == parsed.sourceId && it.enabled && it.acceptsQuery }
             ?: defaultRule()
-        if (chosen != null) panel.results.addView(panel.card(
-            "使用 " + chosen.name + " 搜索", raw, "search") { executeRule(chosen, raw) })
-        else panel.message("默认搜索来源不可用，请在来源与快捷入口管理中设置")
+        // Web routing is distinct from a local-result filter; show the action
+        // only in the complete view, just as the Demo keeps Dock targets direct.
+        if (resultScope == SearchResultScope.ALL) {
+            if (chosen != null) panel.results.addView(panel.card(
+                "使用 " + chosen.name + " 搜索", raw, "search") { executeRule(chosen, raw) })
+            else panel.message("默认搜索来源不可用，请在来源与快捷入口管理中设置")
+        }
     }
 
     private fun showLanding() {
         panel.clearResults()
-        if (sourceRules.isEmpty()) panel.message("正在读取搜索来源，或尚未添加搜索来源")
-        sourceRules.filter { it.enabled &&
+        if (sourceRules.isEmpty()) {
+            panel.message("正在读取搜索来源，或尚未添加搜索来源")
+            return
+        }
+        val directEntries = sourceRules.filter { it.enabled &&
             (it.actionType in setOf("activity", "deepLink") ||
                 it.actionType == "app_search" && it.entryType == "open_only") }
-            .take(8).forEach { rule ->
+        panel.resultHeading(if (resultScope == SearchResultScope.SHORTCUT ||
+            resultScope == SearchResultScope.ALL) "快捷入口" else "本机搜索",
+            if (directEntries.isEmpty()) "" else "直接打开")
+        if (resultScope !in setOf(SearchResultScope.ALL, SearchResultScope.SHORTCUT)) {
+            panel.message("输入关键词后查看该类别的本机搜索结果")
+            return
+        }
+        if (directEntries.isEmpty()) {
+            panel.message("输入关键词搜索本机内容；可从菜单添加快捷入口")
+            return
+        }
+        directEntries.take(8).forEach { rule ->
             panel.results.addView(panel.card(rule.name, "直接打开 · " +
                 rule.packageName.orEmpty(), "shortcut") { executeRule(rule, "") })
         }
