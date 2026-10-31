@@ -5,6 +5,13 @@
 
     <!-- Bounded launcher visibility; no QUERY_ALL_PACKAGES permission. -->
     <queries>
+        <!-- Only public shortcut-creation providers; Search does not request HOME role. -->
+        <intent>
+            <action android:name="android.intent.action.CREATE_SHORTCUT" />
+        </intent>
+        <!-- These packages only enable validation of optional community candidates. -->
+        <package android:name="com.eg.android.AlipayGphone" />
+        <package android:name="com.tencent.mm" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -34,6 +41,11 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <activity
+            android:name="dev.omniflow.omniflow.SearchCatalogActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name="dev.omniflow.omniflow.SearchSettingsActivity"

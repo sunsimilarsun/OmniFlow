@@ -248,6 +248,7 @@ class SearchMainActivity : Activity() {
     private fun resultKey(item: NativeLocalSearch.Item): String = when (item.kind) {
         "app" -> "app:" + item.packageName.orEmpty()
         "shortcut" -> "shortcut:" + item.packageName + "/" + item.shortcutId
+        "picked_shortcut" -> "picked:" + item.packageName + "/" + item.shortcutId
         "configured_shortcut" -> "configured:" + item.routeRuleId
         "contact" -> "contact:" + item.id
         "calendar" -> "calendar:" + item.id
@@ -275,7 +276,7 @@ class SearchMainActivity : Activity() {
         }
         for (hit in items) {
             val glyph = when (hit.kind) {
-                "configured_shortcut" -> "shortcut"
+                "configured_shortcut", "picked_shortcut" -> "shortcut"
                 "setting" -> "settings"
                 "calculator" -> "calculator"
                 else -> hit.kind
@@ -292,6 +293,8 @@ class SearchMainActivity : Activity() {
         if (items.isEmpty()) panel.message("没有匹配的本机结果；可以点击下方其他搜索来源")
         if (status?.shortcutStatus == "host_permission_required")
             panel.message("Android 未授予系统快捷方式访问资格；可以在设置中添加已知的公开入口")
+        if (status?.pickedShortcutStatus == "query_failed")
+            panel.message("已选择的快捷方式读取失败，原数据未覆盖；请到来源与快捷入口管理中检查")
         if (status?.contactsStatus == "permission_denied" ||
             status?.calendarStatus == "permission_denied")
             panel.message("联系人或日程未授权；可在 Search 设置中按需开启")
@@ -308,7 +311,7 @@ class SearchMainActivity : Activity() {
         panel.clearResults()
         if (sourceRules.isEmpty()) panel.message("正在读取搜索来源，或尚未添加搜索来源")
         sourceRules.filter { it.enabled &&
-            (it.actionType == "activity" ||
+            (it.actionType in setOf("activity", "deepLink") ||
                 it.actionType == "app_search" && it.entryType == "open_only") }
             .take(8).forEach { rule ->
             panel.results.addView(panel.card(rule.name, "直接打开 · " +

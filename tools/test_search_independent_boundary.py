@@ -42,13 +42,17 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
         names = {x.get(ns + "name") for x in activities}
         self.assertEqual(names, {
             "dev.omniflow.omniflow.SearchMainActivity",
-            "dev.omniflow.omniflow.SearchSettingsActivity"
+            "dev.omniflow.omniflow.SearchSettingsActivity",
+            "dev.omniflow.omniflow.SearchCatalogActivity"
         })
         self.assertFalse(application.findall("service"))
         self.assertFalse(application.findall("provider"))
         self.assertFalse(application.findall("receiver"))
-        self.assertTrue(any(x.get(ns + "exported") == "true" for x in activities))
-        self.assertTrue(any(x.get(ns + "exported") == "false" for x in activities))
+        self.assertEqual(sum(x.get(ns + "exported") == "true" for x in activities), 1)
+        self.assertEqual(sum(x.get(ns + "exported") == "false" for x in activities), 2)
+        self.assertEqual(next(x for x in activities if
+            x.get(ns + "name") == "dev.omniflow.omniflow.SearchCatalogActivity"
+        ).get(ns + "exported"), "false")
 
     def test_no_core_or_optional_module_business_symbols(self):
         forbidden = [

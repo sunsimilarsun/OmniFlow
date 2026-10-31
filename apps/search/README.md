@@ -9,9 +9,11 @@ Search 是 [九独立 APK 架构](../../docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECT
 
 在仓库根目录执行 `powershell -File scripts/build_search.ps1` 或 `bash scripts/build_search.sh`。需要 Android SDK API 36、JDK 17 及 Gradle 构建配置指定的工具版本；可用 `GRADLE_BIN` 指定本地 Gradle。脚本执行 `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`，输出目标为 `apps/search/app/build/outputs/apk/debug/app-debug.apk`。
 
-**实际构建、修复、测试、签名、产物与设备验收状态以 [本轮本地编译报告](../../docs/SEARCH_LOCAL_BUILD_20261030.md) 为准。** 输出路径或源码存在本身不表示编译或安装已经通过。
+**v0.22 的实际构建、测试、签名和设备验收边界见 [本地编译报告](../../docs/SEARCH_V022_LOCAL_BUILD_20261031.md)。** 输出路径或源码存在本身不表示编译或安装已经通过。
 
 ## 范围与路线
+
+- [v0.22 集成源码与未验收项目](../../docs/SEARCH_V022_INTEGRATION_HANDOFF_20261031.md)：以该文档作为集成分支的阶段状态；不可混用此前 v0.21 已编译证据。
 
 首批源码包括原生玻璃搜索、应用名称/包名/可用拼音、具备资格时的系统快捷方式、用户配置的 Activity 入口、按需授权的联系人/日程、搜索来源 CRUD、网页路由、系统设置与受限计算。
 
@@ -22,6 +24,6 @@ Search 是 [九独立 APK 架构](../../docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECT
 - [Search S0—S6 执行计划](../../docs/SEARCH_S0_S6_EXECUTION_PLAN_V1_20261030.md)。
 - [P0 首批源码交接](../../docs/SEARCH_INDEPENDENT_APK_P0_HANDOFF_20261030.md)：保留首次源码交接时的证据等级，后续执行结果见本轮报告。
 
-Notes/Todo/RSS 跨应用搜索、AI 交接、应用内部搜索适配、二维码和 OCR 等按后续阶段实施。单元测试和 APK 检查不替代设备上独立安装/启动、权限撤销、Shortcut Host 资格、真实系统查询、输入法、大字体和系统窗口模糊验收。
+当前 v0.22-dev 集成候选新增公开 App 搜索协议发现、一键入口目录、应用快捷方式选择器和中文联系人改进；功能已提交独立集成分支，但尚未为这一版本运行 Gradle 或真机验证。Notes/Todo/RSS 跨应用搜索、AI 交接、二维码和 OCR 等仍属后续阶段。单元测试和 APK 检查不替代设备上独立安装/启动、权限撤销、Shortcut Host 资格、真实系统查询、输入法、大字体和系统窗口模糊验收。
 
 旧 Core + ZIP 代码是历史及过渡工程；根目录 Flutter bootstrap 和 Core 构建脚本不是本 Search 工程的构建入口。本地脚本不调用 GitHub Actions，远端操作遵守 [仓库授权约束](../../AGENTS.md)。

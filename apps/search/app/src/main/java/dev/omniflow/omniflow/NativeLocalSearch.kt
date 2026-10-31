@@ -56,9 +56,12 @@ object NativeLocalSearch {
         // without that binding must be searched again before dispatch.
         internal var configuredRouteMode: String? = null
             private set
-        internal fun bindConfiguredRoute(mode: String): Item {
+        internal var configuredRule: NativeRouteStore.Rule? = null
+            private set
+        internal fun bindConfiguredRoute(rule: NativeRouteStore.Rule): Item {
             check(kind == "configured_shortcut" && configuredRouteMode == null)
-            configuredRouteMode = mode
+            configuredRouteMode = rule.mode
+            configuredRule = rule
             return this
         }
     }
@@ -76,7 +79,8 @@ object NativeLocalSearch {
         val shortcutsDiscovered: Int = 0,
         val contactsStatus: String = "not_searched",
         val calendarStatus: String = "not_searched",
-        val configuredShortcutsStatus: String = "not_searched"
+        val configuredShortcutsStatus: String = "not_searched",
+        val pickedShortcutStatus: String = "not_searched"
     )
 
     /** Do not scan contacts, calendars or launcher apps for long text and URLs. */
@@ -250,7 +254,7 @@ object NativeLocalSearch {
                 componentName = app.componentName, matchType = match, rank = rank))
         }
         val shortcuts = if (!scopes.apps) NativeShortcutSearch.Snapshot(emptyList(), "disabled")
-            else if (term.length < 2) NativeShortcutSearch.Snapshot(emptyList(), "short_query")
+            else if (!shortQueryAllowed(term)) NativeShortcutSearch.Snapshot(emptyList(), "short_query")
             else NativeShortcutSearch.snapshot(context, cancellation)
         val appNames = apps.associate { it.packageName to it.label }
         result += shortcuts.entries.mapNotNull { entry ->
@@ -265,6 +269,15 @@ object NativeLocalSearch {
                 shortcutId = entry.id, rank = rank)
         }.sortedWith(compareBy<Item>({ it.rank }, { it.title })).take(8)
 
+        var pickedStatus = if (scopes.apps) "empty" else "disabled"
+        if (scopes.apps) {
+            try {
+                val picked = NativePickedShortcutStore.load(context)
+                pickedStatus = if (picked.isEmpty()) "empty" else "available"
+                result += pickedShortcuts(term, picked, queryReading, ::reading, appNames)
+            } catch (error: OperationCanceledException) { throw error }
+            catch (_: RuntimeException) { pickedStatus = "query_failed" }
+        }
         var configuredStatus = if (scopes.apps) "available" else "disabled"
         if (scopes.apps) {
             try {
@@ -298,13 +311,29 @@ object NativeLocalSearch {
             appDiscoveryStatus = appsSnapshot.status, contentIndexStatus = savedIndexStatus,
             todoStatus = todoStatus, shortcutStatus = shortcuts.status,
             shortcutsDiscovered = shortcuts.entries.size, contactsStatus = contactsStatus,
-            calendarStatus = calendarStatus, configuredShortcutsStatus = configuredStatus)
+            calendarStatus = calendarStatus, configuredShortcutsStatus = configuredStatus,
+            pickedShortcutStatus = pickedStatus)
     }
+
+    internal fun pickedShortcuts(term: String, entries: List<NativePickedShortcutStore.Entry>,
+                                  queryReading: String? = null,
+                                  transcribe: (String) -> String? = { null },
+                                  appNames: Map<String, String> = emptyMap()): List<Item> =
+        entries.asSequence().mapNotNull { item ->
+            val appName = appNames[item.owner] ?: item.owner
+            val rank = NativeAppNameMatcher.rank(term, item.label, item.owner,
+                transcribe(item.label), queryReading)
+                ?: NativeAppNameMatcher.rank(term, appName, item.owner,
+                    transcribe(appName), queryReading)
+                ?: return@mapNotNull null
+            Item("picked_shortcut", item.label, "已选择的快捷方式 · " + appName,
+                packageName = item.owner, shortcutId = item.id, rank = rank)
+        }.sortedWith(compareBy<Item>({ it.rank }, { it.title })).take(8).toList()
 
     internal fun configuredShortcuts(term: String, rules: List<NativeRouteStore.Rule>,
                                      queryReading: String? = null,
                                      transcribe: (String) -> String? = { null }): List<Item> =
-        rules.asSequence().filter { it.enabled && it.actionType == "activity" }
+        rules.asSequence().filter { it.enabled && isConfiguredShortcut(it) }
             .mapNotNull { rule ->
                 val rank = NativeAppNameMatcher.rank(term, rule.name, rule.packageName.orEmpty(),
                     transcribe(rule.name), queryReading)
@@ -313,13 +342,18 @@ object NativeLocalSearch {
                     } ?: return@mapNotNull null
                 Item("configured_shortcut", rule.name, "已配置入口 · ${rule.packageName.orEmpty()}",
                     packageName = rule.packageName, componentName = rule.targetClass,
-                    routeRuleId = rule.id, rank = rank).bindConfiguredRoute(rule.mode)
+                    routeRuleId = rule.id, rank = rank).bindConfiguredRoute(rule)
             }.sortedWith(compareBy<Item>({ it.rank }, { it.title })).take(8).toList()
+
+    internal fun shortQueryAllowed(query: String): Boolean =
+        query.length >= 2 || query.any {
+            Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN
+        }
 
     internal fun providerState(enabled: Boolean, permission: Boolean, query: String): String = when {
         !enabled -> "disabled"
         !permission -> "permission_denied"
-        query.length < 2 -> "short_query"
+        !shortQueryAllowed(query) -> "short_query"
         else -> "available"
     }
 
@@ -332,42 +366,79 @@ object NativeLocalSearch {
     private fun searchContacts(context: Context, term: String, cancellation: CancellationSignal?,
                                output: MutableList<Item>) {
         val found = linkedMapOf<Long, Item>()
-        val phoneUri = Phone.CONTENT_FILTER_URI.buildUpon().appendPath(term)
+        val nameUri = ContactsContract.Contacts.CONTENT_FILTER_URI.buildUpon().appendPath(term)
             .appendQueryParameter(ContactsContract.DIRECTORY_PARAM_KEY, "0")
-            .appendQueryParameter("limit", "8").build()
-        context.contentResolver.query(phoneUri,
-            arrayOf(Phone.CONTACT_ID, Phone.DISPLAY_NAME_PRIMARY, Phone.NUMBER, Phone.LOOKUP_KEY),
+            .appendQueryParameter("limit", "12").build()
+        // Query names first: the Phone table can contain several rows per contact
+        // and would otherwise displace matching contacts without phone numbers.
+        context.contentResolver.query(nameUri,
+            arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY, ContactsContract.Contacts.LOOKUP_KEY),
             null, null, null, cancellation)?.use { cursor ->
             var scanned = 0
             while (found.size < 8 && scanned++ < 32 && cursor.moveToNext()) {
                 checkCancellation(cancellation)
                 val id = cursor.getLong(0)
                 val title = cursor.getString(1)?.takeIf { it.isNotBlank() }?.take(200) ?: continue
-                found.putIfAbsent(id, Item("contact", title,
-                    cursor.getString(2)?.take(80)?.let { "联系人 · $it" } ?: "联系人", id = id,
-                    lookupKey = cursor.getString(3)))
+                found.putIfAbsent(id, Item("contact", title, "联系人", id = id,
+                    lookupKey = cursor.getString(2),
+                    rank = NativeAppNameMatcher.rank(term, title, "") ?: 10))
             }
         } ?: throw IllegalStateException("Contact provider unavailable")
-        // Include contacts without phone numbers as well. Both filter URIs use
-        // the local directory; no remote/account directory or address book scan.
         if (found.size < 8) {
-            val uri = ContactsContract.Contacts.CONTENT_FILTER_URI.buildUpon().appendPath(term)
+            val phoneUri = Phone.CONTENT_FILTER_URI.buildUpon().appendPath(term)
                 .appendQueryParameter(ContactsContract.DIRECTORY_PARAM_KEY, "0")
-                .appendQueryParameter("limit", "8").build()
-            context.contentResolver.query(uri, arrayOf(ContactsContract.Contacts._ID,
-                ContactsContract.Contacts.DISPLAY_NAME_PRIMARY, ContactsContract.Contacts.LOOKUP_KEY),
-                null, null, null, cancellation)?.use { cursor ->
+                .appendQueryParameter("limit", "12").build()
+            try {
+                context.contentResolver.query(phoneUri,
+                    arrayOf(Phone.CONTACT_ID, Phone.DISPLAY_NAME_PRIMARY, Phone.NUMBER, Phone.LOOKUP_KEY),
+                    null, null, null, cancellation)?.use { cursor ->
                 var scanned = 0
-                while (found.size < 8 && scanned++ < 16 && cursor.moveToNext()) {
+                while (found.size < 8 && scanned++ < 32 && cursor.moveToNext()) {
                     checkCancellation(cancellation)
                     val id = cursor.getLong(0)
                     val title = cursor.getString(1)?.takeIf { it.isNotBlank() }?.take(200) ?: continue
-                    found.putIfAbsent(id, Item("contact", title, "联系人", id = id,
-                        lookupKey = cursor.getString(2)))
+                    found.putIfAbsent(id, Item("contact", title,
+                        cursor.getString(2)?.take(80)?.let { "联系人 · $it" } ?: "联系人",
+                        id = id, lookupKey = cursor.getString(3),
+                        rank = NativeAppNameMatcher.rank(term, title, "") ?: 10))
                 }
-            } ?: throw IllegalStateException("Contact provider unavailable")
+                } ?: if (found.isEmpty()) {
+                    throw IllegalStateException("Phone provider unavailable")
+                } else Unit
+            } catch (error: OperationCanceledException) { throw error }
+            catch (error: SecurityException) { throw error }
+            catch (error: RuntimeException) {
+                if (found.isEmpty()) throw error
+            }
         }
-        output.addAll(found.values)
+        // Some OEM filter providers only index name prefixes. On an explicit Han
+        // query, run a bounded server-side substring selection as a fallback.
+        // This does not read the whole address book or maintain an index.
+        if (found.size < 8 && term.any {
+                Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN
+            }) {
+            try {
+                val selection = ContactsContract.Contacts.DISPLAY_NAME_PRIMARY + " LIKE ? ESCAPE '\\'"
+                context.contentResolver.query(ContactsContract.Contacts.CONTENT_URI,
+                    arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY, ContactsContract.Contacts.LOOKUP_KEY),
+                    selection, arrayOf("%" + escapedLike(term) + "%"), null, cancellation)?.use { cursor ->
+                    var scanned = 0
+                    while (found.size < 8 && scanned++ < 32 && cursor.moveToNext()) {
+                        checkCancellation(cancellation)
+                        val id = cursor.getLong(0)
+                        val title = cursor.getString(1)?.takeIf { it.isNotBlank() }?.take(200) ?: continue
+                        found.putIfAbsent(id, Item("contact", title, "联系人", id = id,
+                            lookupKey = cursor.getString(2),
+                            rank = NativeAppNameMatcher.rank(term, title, "") ?: 10))
+                    }
+                }
+            } catch (error: OperationCanceledException) { throw error }
+            catch (error: SecurityException) { throw error }
+            catch (_: RuntimeException) {
+                // Optional OEM fallback failed; preserve valid primary results.
+            }
+        }
+        output.addAll(found.values.sortedWith(compareBy<Item>({ it.rank }, { it.title })).take(8))
     }
 
     internal fun escapedLike(term: String): String = term.replace("\\", "\\\\")
@@ -391,20 +462,48 @@ object NativeLocalSearch {
         } ?: throw IllegalStateException("Calendar provider unavailable")
     }
 
+    private fun isConfiguredShortcut(rule: NativeRouteStore.Rule): Boolean =
+        rule.actionType in setOf("activity", "deepLink") ||
+            rule.actionType == "app_search" && rule.entryType == "open_only"
+
     internal fun configuredRoute(rules: List<NativeRouteStore.Rule>, selected: Item): NativeRouteStore.Resolved {
-        val rule = rules.firstOrNull { it.id == selected.routeRuleId && it.enabled && it.actionType == "activity" }
+        val rule = rules.firstOrNull { it.id == selected.routeRuleId && it.enabled && isConfiguredShortcut(it) }
             ?: throw IllegalArgumentException("此快捷入口已修改或停用，请重新搜索")
         require(selected.kind == "configured_shortcut" && rule.packageName == selected.packageName &&
-            rule.targetClass == selected.componentName && rule.mode == selected.configuredRouteMode) {
+            rule.targetClass == selected.componentName && rule.mode == selected.configuredRouteMode &&
+            rule == selected.configuredRule) {
             "此快捷入口的目标已改变，请重新搜索"
         }
-        require(rule.mode != "internalBrowser" && !rule.packageName.isNullOrBlank() &&
-            !rule.targetClass.isNullOrBlank()) { "快捷入口缺少有效的应用 Activity" }
+        require(rule.mode == "specifiedApp" && !rule.packageName.isNullOrBlank()) {
+            "快捷入口缺少有效的目标应用"
+        }
+        NativeRouteStore.validateAll(listOf(rule))
         return NativeRouteStore.resolve("", rule, rules, false)
     }
 
     /** Revalidate user-configured routes on a worker; Android handoff and receipt stay on main. */
     fun openAsync(activity: Activity, item: Item, completed: (kotlin.Result<Unit>) -> Unit) {
+        if (item.kind == "picked_shortcut") {
+            val main = Handler(Looper.getMainLooper())
+            val app = activity.applicationContext
+            val job = SearchAsyncWorker.submit {
+                val result = runCatching {
+                    NativePickedShortcutStore.resolve(app, item.shortcutId.orEmpty(),
+                        item.title, item.packageName.orEmpty())
+                }
+                main.post {
+                    if (activity.isFinishing || activity.isDestroyed) {
+                        completed(kotlin.Result.failure(IllegalStateException("搜索页面已关闭")))
+                    } else completed(result.fold({ target -> runCatching {
+                        target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        activity.startActivity(target)
+                    } }, { kotlin.Result.failure(it) }))
+                }
+            }
+            if (job == null)
+                completed(kotlin.Result.failure(IllegalStateException("快捷方式正在处理，请重试")))
+            return
+        }
         if (item.kind != "configured_shortcut") { completed(runCatching { open(activity, item) }); return }
         val main = Handler(Looper.getMainLooper())
         val app = activity.applicationContext
@@ -434,6 +533,8 @@ object NativeLocalSearch {
                 NativeShortcutSearch.open(activity, item.packageName.orEmpty(), item.shortcutId.orEmpty())
                 return
             }
+            "picked_shortcut" -> throw IllegalArgumentException(
+                "请通过 Search 安全验证后打开已选快捷方式")
             "calculator" -> {
                 val text = item.copyText?.takeIf { it.length <= 64 && it.matches(Regex("-?[0-9]+(\\.[0-9]+)?")) }
                     ?: throw IllegalArgumentException("计算结果无效")
