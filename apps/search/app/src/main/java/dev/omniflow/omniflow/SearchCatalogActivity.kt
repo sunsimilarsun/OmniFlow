@@ -141,6 +141,7 @@ class SearchCatalogActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        glassWindow.refresh() // Reapply status/nav icon contrast after the window attaches.
         resumed = true
         if (!loading && pendingTestId != null) ui.post { showTestResult() }
     }
