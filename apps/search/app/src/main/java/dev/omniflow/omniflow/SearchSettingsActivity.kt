@@ -252,6 +252,8 @@ class SearchSettingsActivity : Activity() {
     }
 
     private fun renderFullPage() {
+        pendingSourceFilter?.let(ui::removeCallbacks)
+        pendingSourceFilter = null
         sourceRows = null
         rows.removeAllViews()
         val palette = OmniPalette.current(this, prefs.theme)
@@ -760,7 +762,8 @@ class SearchSettingsActivity : Activity() {
     private fun showRuleMenu(rule: NativeRouteStore.Rule,
                              renderedPosition: Int, anchor: View) {
         if (loading || ruleWriteInFlight) return
-        val index = rules.indexOfFirst { it.id == rule.id }
+        val index = if (rules.getOrNull(renderedPosition)?.id == rule.id)
+            renderedPosition else rules.indexOfFirst { it.id == rule.id }
         if (index == -1 || rules[index] != rule) {
             toast("来源已变化，请重新加载")
             return
