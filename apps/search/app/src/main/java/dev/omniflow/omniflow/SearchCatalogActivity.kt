@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.InputFilter
 import android.text.TextWatcher
 import android.view.View
 import android.widget.AdapterView
@@ -46,12 +47,17 @@ class SearchCatalogActivity : Activity() {
     private var resumed = false
     private lateinit var glassWindow: SearchGlassPageWindow
     private var pendingFilter: Runnable? = null
+    private var visibleLimit = SearchSourcePagePolicy.CHUNK_SIZE
+    private var selectedCategory = 0
     private val palette by lazy {
         OmniPalette.current(this, OmniUiPreferences.peek().theme)
     }
 
     companion object {
         private const val PENDING_TEST = "catalog_pending_test"
+        private const val FILTER_QUERY = "catalog_filter_query"
+        private const val FILTER_CATEGORY = "catalog_filter_category"
+        private const val FILTER_LIMIT = "catalog_filter_limit"
         private val categories = listOf("全部", "网页搜索", "应用内部搜索", "App 功能直达", "已安装应用")
     }
 
@@ -60,6 +66,12 @@ class SearchCatalogActivity : Activity() {
         glassWindow = SearchGlassPageWindow(this) { palette }
         glassWindow.attach()
         pendingTestId = state?.getString(PENDING_TEST)
+        selectedCategory = (state?.getInt(FILTER_CATEGORY,
+            intent.getIntExtra("catalog_category", 0)) ?: intent.getIntExtra(
+                "catalog_category", 0)).coerceIn(0, categories.lastIndex)
+        visibleLimit = (state?.getInt(FILTER_LIMIT, SearchSourcePagePolicy.CHUNK_SIZE)
+            ?: SearchSourcePagePolicy.CHUNK_SIZE).coerceIn(
+                SearchSourcePagePolicy.CHUNK_SIZE, SearchSourcePagePolicy.MAX_SOURCES)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(15), dp(16), dp(10))
@@ -72,7 +84,9 @@ class SearchCatalogActivity : Activity() {
             hint = "搜索名称、App、功能或关键词"
             setSingleLine(true)
             textSize = 16f
+            filters = arrayOf(InputFilter.LengthFilter(120))
             OmniNativeUi.styleGlassInput(this@SearchCatalogActivity, this, palette)
+            setText(state?.getString(FILTER_QUERY)?.take(120).orEmpty())
         }
         root.addView(query, LinearLayout.LayoutParams(-1, dp(54)))
         category = Spinner(this).apply {
@@ -95,8 +109,7 @@ class SearchCatalogActivity : Activity() {
             background = OmniNativeUi.glassBackground(this@SearchCatalogActivity,
                 palette, 14, false)
         }
-        category.setSelection(intent.getIntExtra("catalog_category", 0)
-            .coerceIn(0, categories.lastIndex))
+        category.setSelection(selectedCategory)
         root.addView(category, LinearLayout.LayoutParams(-1, dp(48)))
         scanButton = Button(this).apply {
             text = "重新扫描应用搜索协议"
@@ -115,6 +128,7 @@ class SearchCatalogActivity : Activity() {
         query.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                visibleLimit = SearchSourcePagePolicy.CHUNK_SIZE
                 pendingFilter?.let(ui::removeCallbacks)
                 val job = Runnable { if (!isFinishing && !isDestroyed) render() }
                 pendingFilter = job
@@ -125,6 +139,9 @@ class SearchCatalogActivity : Activity() {
         category.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?,
                                         position: Int, id: Long) {
+                if (selectedCategory == position) return
+                selectedCategory = position
+                visibleLimit = SearchSourcePagePolicy.CHUNK_SIZE
                 pendingFilter?.let(ui::removeCallbacks)
                 pendingFilter = null
                 render()
@@ -137,6 +154,9 @@ class SearchCatalogActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         pendingTestId?.let { outState.putString(PENDING_TEST, it) }
+        outState.putString(FILTER_QUERY, query.text.toString().take(120))
+        outState.putInt(FILTER_CATEGORY, selectedCategory)
+        outState.putInt(FILTER_LIMIT, visibleLimit)
     }
 
     override fun onResume() {
@@ -231,10 +251,21 @@ class SearchCatalogActivity : Activity() {
                 14f, palette.secondary))
             return
         }
-        filtered.take(80).forEach(::addRow)
-        if (filtered.size > 80) {
-            itemsView.addView(label("仅显示前 80 项，请输入应用名称继续筛选。",
-                13f, palette.secondary))
+        val shown = SearchSourcePagePolicy.count(visibleLimit, filtered.size)
+        filtered.take(shown).forEach(::addRow)
+        if (shown < filtered.size) {
+            val more = Button(this).apply {
+                text = "继续显示（已显示 " + shown + " / " + filtered.size + "）"
+                textSize = 13f
+                OmniNativeUi.styleGlassButton(this@SearchCatalogActivity, this, palette)
+                setOnClickListener {
+                    visibleLimit = SearchSourcePagePolicy.next(visibleLimit, filtered.size)
+                    render()
+                }
+            }
+            itemsView.addView(more, LinearLayout.LayoutParams(-1, dp(48)).apply {
+                bottomMargin = dp(9)
+            })
         }
     }
 
