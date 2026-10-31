@@ -438,7 +438,7 @@ class SearchSettingsActivity : Activity() {
                         }
                     }
                 }.setNegativeButton("取消", null).show()
-        }, LinearLayout.LayoutParams(dp(72), dp(46)))
+        }, LinearLayout.LayoutParams(dp(80), dp(48)))
         rows.addView(line, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(9) })
@@ -492,7 +492,7 @@ class SearchSettingsActivity : Activity() {
                 setPadding(0, dp(9), 0, 0)
             }
             for ((label, handler) in actions) toolbar.addView(
-                miniButton(label, handler), LinearLayout.LayoutParams(0, dp(42), 1f))
+                miniButton(label, handler), LinearLayout.LayoutParams(0, dp(48), 1f))
             block.addView(toolbar)
         }
         val canDefault = rule.acceptsQuery
