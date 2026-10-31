@@ -47,6 +47,8 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
         self.assertIn("if (sourceRows != null) renderSourceRows()", s)
         self.assertIn("val preserveList = sourceRows != null && prefs == p", s)
         self.assertIn("sourceTitle?.text", s)
+        self.assertIn("prefs.copy(defaultRuleId = updated.defaultRuleId) == updated", s)
+        self.assertIn("if (defaultOnly) renderSourceRows() else render()", s)
         self.assertIn("sourceVisibleLimit = SearchSourcePagePolicy.CHUNK_SIZE", s)
         self.assertIn("outState.putInt(SOURCE_VISIBLE_LIMIT, sourceVisibleLimit)", s)
         self.assertIn("sourceRows = null", s)
