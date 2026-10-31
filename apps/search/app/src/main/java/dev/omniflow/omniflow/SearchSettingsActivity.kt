@@ -409,52 +409,77 @@ class SearchSettingsActivity : Activity() {
         })
     }
 
-    /** Re-render only the source collection; preserve filter focus and full rule order. */
+    /**
+     * Render at most 24 glass cards at first. Users may expand in 24-row
+     * increments, avoiding 200+ nested View objects on every search keystroke.
+     * The source list is display-only: original indices and IDs are preserved.
+     */
     private fun renderSourceRows() {
         val list = sourceRows ?: return
         if (list.parent == null) return
         list.removeAllViews()
+        val palette = OmniPalette.current(this, prefs.theme)
         if (loading || ruleWriteInFlight) {
             list.addView(TextView(this).apply {
                 text = "来源正在读取或保存，请稍候"
                 textSize = 12f
-                setTextColor(OmniPalette.current(this@SearchSettingsActivity, prefs.theme).secondary)
+                setTextColor(palette.secondary)
                 setPadding(dp(10), dp(8), dp(10), dp(12))
             })
         }
-        var visible = 0
+
+        val matches = rules.withIndex().filter { (_, rule) ->
+            SearchSourceViewPolicy.visible(sourceCategory, sourceQuery,
+                SearchSourceViewPolicy.group(rule.actionType), rule.name,
+                rule.alias, rule.packageName, rule.urlTemplate)
+        }
+        val matchingShortcuts = pickedShortcuts.filter { shortcut ->
+            SearchSourceViewPolicy.visible(sourceCategory, sourceQuery,
+                SearchSourceViewPolicy.SHORTCUT, shortcut.label,
+                packageName = shortcut.owner)
+        }
+        val total = matches.size + matchingShortcuts.size
+        val visibleCount = SearchSourcePagePolicy.count(sourceVisibleLimit, total)
         val effectiveDefault = SearchSourcePolicy.defaultId(prefs.defaultRuleId,
             rules.map { SearchSourcePolicy.Entry(it.id, it.actionType, it.entryType, it.enabled) })
-        for ((index, rule) in rules.withIndex()) {
-            if (SearchSourceViewPolicy.visible(sourceCategory, sourceQuery,
-                    SearchSourceViewPolicy.group(rule.actionType),
-                    rule.name, rule.alias, rule.packageName, rule.urlTemplate)) {
-                showRule(rule, index, list, effectiveDefault)
-                visible++
-            }
+
+        matches.take(visibleCount).forEach { (index, rule) ->
+            showRule(rule, index, list, effectiveDefault)
         }
-        for (shortcut in pickedShortcuts) {
-            if (SearchSourceViewPolicy.visible(sourceCategory, sourceQuery,
-                    SearchSourceViewPolicy.SHORTCUT, shortcut.label,
-                    packageName = shortcut.owner)) {
-                showPickedShortcut(shortcut, list)
-                visible++
+        val shortcutSlots = (visibleCount - matches.size).coerceAtLeast(0)
+        matchingShortcuts.take(shortcutSlots).forEach { showPickedShortcut(it, list) }
+
+        if (visibleCount < total) {
+            val more = Button(this).apply {
+                text = "继续显示（已显示 " + visibleCount + " / " + total + "）"
+                textSize = 13f
+                OmniNativeUi.styleGlassButton(this@SearchSettingsActivity, this, palette)
+                setOnClickListener {
+                    sourceVisibleLimit = SearchSourcePagePolicy.next(sourceVisibleLimit, total)
+                    renderSourceRows()
+                }
             }
+            list.addView(ruleControl(more), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
+                bottomMargin = dp(8)
+            })
         }
+
         if (shortcutLoadProblem != null) {
             list.addView(TextView(this).apply {
                 text = "部分已选快捷方式无法读取，原数据未被覆盖：" + shortcutLoadProblem
                 textSize = 12f
-                setTextColor(OmniPalette.current(this@SearchSettingsActivity, prefs.theme).secondary)
+                setTextColor(palette.secondary)
                 setPadding(dp(10), dp(10), dp(10), dp(12))
             })
         }
-        if (visible == 0) {
+        if (total == 0) {
             list.addView(TextView(this).apply {
-                text = if (sourceQuery.isBlank() && sourceCategory == SearchSourceViewPolicy.ALL)
+                text = if (sourceQuery.isBlank() &&
+                    sourceCategory == SearchSourceViewPolicy.ALL)
                     "还没有来源，可点击上方添加" else "没有符合当前筛选条件的来源"
                 textSize = 13f
-                setTextColor(OmniPalette.current(this@SearchSettingsActivity, prefs.theme).secondary)
+                setTextColor(palette.secondary)
                 setPadding(dp(12), dp(16), dp(12), dp(18))
             })
         }
