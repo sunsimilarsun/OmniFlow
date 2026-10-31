@@ -88,7 +88,7 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
         self.assertIn("SearchQueryParser.parse(", main)
         self.assertIn("UnifiedSearchRanking.order(", main)
         self.assertIn("NativeRouteDispatch.execute(", main)
-        self.assertIn("NativeRouteStore.save(", settings)
+        self.assertIn("NativeRouteStore.update(", settings)
         self.assertIn("requestPermissions(", settings)
         self.assertIn("fun showEditor(", settings)
 
