@@ -51,6 +51,8 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
         self.assertIn("outState.putInt(SOURCE_VISIBLE_LIMIT, sourceVisibleLimit)", s)
         self.assertIn("sourceRows = null", s)
         self.assertIn("private fun renderMinimalRecovery(", s)
+        self.assertIn("private fun drawSourceRows()", s)
+        self.assertIn('Log.e("OmniFlowSearch", "SearchSettings list render failed"', s)
         self.assertIn("复制现有来源规则备份", s)
 
     def test_catalog_query_page_state_restores_without_scanning_again(self):
