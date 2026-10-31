@@ -43,3 +43,9 @@ Search v0.22.0-dev 已集成公开 App 搜索协议发现、一键入口目录�
 从已验证能进入菜单的 `0.22.3-dev` Hotfix 分支继续开发；不重新引入不稳定的 Settings/Catalog 全屏透明模糊。来源管理使用统一紧凑行、启停开关与右侧“更多”菜单；规则仍可设默认、显隐 Dock、编辑、上移下移和删除；已选择快捷方式保留单独安全存储。名称/别名/包名筛选仅作用于显示，不修改规则 JSON 与原始顺序。
 
 候选版本 `0.22.4-dev+9`，分支 `feature/search-u1-compact-source-manager-20261031`。参见 [U1 交接与 Windows 验收](../../docs/SEARCH_U1_COMPACT_SOURCE_MANAGER_20261031.md)。**本轮源码已提交但 Android 编译、JUnit、Lint、APK 打包及真机验收尚未执行，不能把旧版构建结果视为本版结果。** GitHub Actions 保持逐次人工授权。
+
+## v0.22.5-dev U2 · 分页来源管理与原子保存（源码候选）
+
+在 U1 紧凑来源列表上新增 24 条/批的来源与入口目录分页，首屏不再直接创建全部匹配条目。设置页变更通过同步 `NativeRouteStore.update` 和稳定规则 ID 进行无冲突合并：保留其他页面新增/修改的不同来源，针对同规则冲突、陈旧排序和整份覆盖拒绝静默写入。保存后的刷新优先保留筛选框焦点及滚动位置。主窗口的透明毛玻璃以及 Settings/Catalog 的 SafePage 稳定窗口继续保持不变。
+
+本轮候选版本 `0.22.5-dev+10`，分支 `feature/search-u2-paged-atomic-rules-20261031`，完整验收见 [U2 交接](../../docs/SEARCH_U2_PAGED_ATOMIC_SOURCES_20261031.md)。**这份源码尚未在 Windows/Android 构建、运行 JUnit、Lint、真机或签名验收；并非已经发布 APK。** 未触发 GitHub Actions，未合入 main。
