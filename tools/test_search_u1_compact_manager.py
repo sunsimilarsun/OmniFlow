@@ -48,7 +48,7 @@ class SearchCompactSourceManagerTest(unittest.TestCase):
         settings = self.read("SearchSettingsActivity.kt")
         policy = self.read("SearchSourceViewPolicy.kt")
         self.assertIn("rules.withIndex()", settings)
-        self.assertIn("showRule(rule, index, list)", settings)
+        self.assertIn("showRule(rule, index, list, effectiveDefault)", settings)
         self.assertIn("sourceQuery = next", settings)
         self.assertIn("ui.postDelayed(task, 120L)", settings)
         self.assertIn("pendingSourceFilter?.let(ui::removeCallbacks)", settings)
@@ -60,7 +60,7 @@ class SearchCompactSourceManagerTest(unittest.TestCase):
 
     def test_picked_shortcuts_and_sources_remain_in_one_manager(self):
         settings = self.read("SearchSettingsActivity.kt")
-        self.assertIn("showRule(rule, index, list)", settings)
+        self.assertIn("showRule(rule, index, list, effectiveDefault)", settings)
         self.assertIn("showPickedShortcut(shortcut, list)", settings)
         self.assertIn("NativePickedShortcutStore.delete(applicationContext, entry.id)", settings)
         self.assertIn("confirmPickedShortcutDeletion(entry)", settings)
