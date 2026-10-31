@@ -62,7 +62,7 @@ class SearchCompactSourceManagerTest(unittest.TestCase):
         settings = self.read("SearchSettingsActivity.kt")
         self.assertIn("showRule(rule, index, list, effectiveDefault)", settings)
         self.assertIn("showPickedShortcut(shortcut, list)", settings)
-        self.assertIn("NativePickedShortcutStore.delete(applicationContext, entry.id)", settings)
+        self.assertIn("NativePickedShortcutStore.delete(applicationContext, entry.id, entry)", settings)
         self.assertIn("confirmPickedShortcutDeletion(entry)", settings)
         self.assertIn("private fun renderMinimalRecovery(", settings)
         self.assertIn("复制现有来源规则备份", settings)
