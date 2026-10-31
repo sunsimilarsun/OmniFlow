@@ -398,11 +398,13 @@ class SearchSettingsActivity : Activity() {
             })
         }
         var visible = 0
+        val effectiveDefault = SearchSourcePolicy.defaultId(prefs.defaultRuleId,
+            rules.map { SearchSourcePolicy.Entry(it.id, it.actionType, it.entryType, it.enabled) })
         for ((index, rule) in rules.withIndex()) {
             if (SearchSourceViewPolicy.visible(sourceCategory, sourceQuery,
                     SearchSourceViewPolicy.group(rule.actionType),
                     rule.name, rule.alias, rule.packageName, rule.urlTemplate)) {
-                showRule(rule, index, list)
+                showRule(rule, index, list, effectiveDefault)
                 visible++
             }
         }
@@ -724,18 +726,14 @@ class SearchSettingsActivity : Activity() {
     }
 
     private fun showRule(rule: NativeRouteStore.Rule, position: Int,
-                         container: LinearLayout) {
+                         container: LinearLayout, effectiveDefault: String?) {
         val type = when (rule.actionType) {
             "url" -> "网页搜索"
             "app_search" -> if (rule.entryType == "open_only")
                 "应用启动" else "应用内部搜索"
             else -> "快捷入口"
         }
-        val currentDefault = SearchSourcePolicy.defaultId(prefs.defaultRuleId,
-            rules.map {
-                SearchSourcePolicy.Entry(it.id, it.actionType, it.entryType, it.enabled)
-            })
-        val label = rule.name + if (currentDefault == rule.id) " · 默认" else ""
+        val label = rule.name + if (effectiveDefault == rule.id) " · 默认" else ""
         val subtitle = buildString {
             append(type)
             if (!rule.enabled) append(" · 已停用")
