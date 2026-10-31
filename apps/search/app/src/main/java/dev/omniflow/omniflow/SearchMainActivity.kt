@@ -479,7 +479,14 @@ class SearchMainActivity : Activity() {
     }
 
     private fun openSettings() {
-        startActivity(Intent(this, SearchSettingsActivity::class.java))
+        // A package/ROM launch failure should not take down the active Search UI.
+        // Target-Activity lifecycle failures are handled inside its own startup.
+        try {
+            startActivity(Intent(this, SearchSettingsActivity::class.java))
+        } catch (error: RuntimeException) {
+            android.util.Log.e("OmniFlowSearch", "Open source manager failed", error)
+            showMessage("暂时无法打开搜索来源与快捷入口，请查看 Search 启动诊断")
+        }
     }
 
     private fun showDiagnostics() {
