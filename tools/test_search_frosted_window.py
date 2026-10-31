@@ -19,7 +19,7 @@ class FrostedSearchWindowTest(unittest.TestCase):
     def read(self, filename):
         return (SRC / filename).read_text(encoding="utf-8")
 
-    def test_only_search_launcher_gets_translucent_theme(self):
+    def test_all_search_pages_share_the_frosted_window_theme(self):
         root = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         app = root.find("application")
         self.assertEqual(app.get(ANDROID + "theme"),
@@ -29,14 +29,16 @@ class FrostedSearchWindowTest(unittest.TestCase):
             for activity in app.findall("activity")
         }
         self.assertEqual(len(activities), 3)
-        launcher = activities["dev.omniflow.omniflow.SearchMainActivity"]
-        self.assertEqual(launcher.get(ANDROID + "theme"),
-                         "@style/Theme.OmniFlowSearch.Frosted")
-        for other in ("SearchSettingsActivity", "SearchCatalogActivity"):
-            self.assertIsNone(
-                activities["dev.omniflow.omniflow." + other].get(ANDROID + "theme")
-            )
-        self.assertEqual(launcher.get(ANDROID + "windowSoftInputMode"), "adjustResize")
+        for page in ("SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity"):
+            activity = activities["dev.omniflow.omniflow." + page]
+            self.assertEqual(activity.get(ANDROID + "theme"),
+                             "@style/Theme.OmniFlowSearch.Frosted")
+            self.assertEqual(activity.get(ANDROID + "windowSoftInputMode"), "adjustResize")
+        self.assertEqual(activities["dev.omniflow.omniflow.SearchMainActivity"].get(
+            ANDROID + "exported"), "true")
+        for page in ("SearchSettingsActivity", "SearchCatalogActivity"):
+            self.assertEqual(activities["dev.omniflow.omniflow." + page].get(
+                ANDROID + "exported"), "false")
 
     def test_translucent_theme_does_not_dim_the_underlying_app(self):
         root = ET.parse(MAIN / "res/values/styles.xml").getroot()
