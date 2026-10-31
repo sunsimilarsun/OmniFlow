@@ -10,7 +10,6 @@ internal object SearchSourcePagePolicy {
             currentLimit.coerceIn(CHUNK_SIZE, MAX_SOURCES))
 
     fun next(currentLimit: Int, total: Int): Int =
-        minOf(MAX_SOURCES, maxOf(CHUNK_SIZE, currentLimit) + CHUNK_SIZE)
-            .coerceAtMost(total.coerceIn(0, MAX_SOURCES))
-            .coerceAtLeast(CHUNK_SIZE)
+        minOf(total.coerceIn(0, MAX_SOURCES),
+            currentLimit.coerceIn(CHUNK_SIZE, MAX_SOURCES) + CHUNK_SIZE)
 }
