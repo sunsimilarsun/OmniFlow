@@ -1164,7 +1164,8 @@ class SearchSettingsActivity : Activity() {
             ui.post {
                 if (isFinishing || isDestroyed) return@post
                 outcome.onFailure {
-                    toast("保存未覆盖现有来源：" + (it.message ?: "请刷新后重试"))
+                    toast("保存结果未确认，已重新读取来源：" +
+                        (it.message ?: "请核对后重试"))
                 }
                 reload()
             }
