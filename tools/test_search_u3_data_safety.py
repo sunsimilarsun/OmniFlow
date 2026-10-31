@@ -110,8 +110,8 @@ class SearchU3DataSafetyTest(unittest.TestCase):
         self.assertIn("revokingRuntimePermissionsCannotEnableContactOrCalendarSearch", junit)
         self.assertTrue((JUNIT / "SearchRuleEditPolicyTest.kt").exists())
         build = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 12", build)
-        self.assertIn('versionName = "0.22.7-dev"', build)
+        self.assertIn("versionCode = 13", build)
+        self.assertIn('versionName = "0.22.8-dev"', build)
         collector = (ROOT / "scripts/collect_search_u3_device_evidence.ps1").read_text(
             encoding="utf-8")
         self.assertIn("adb", collector)
