@@ -119,6 +119,15 @@ object NativeRouteStore {
     }
 
 
+    /** Atomic catalog addition against the latest saved v2 rules.
+     * Preserve enabled/order/default flags; settings and discovery share one authority. */
+    @Synchronized fun update(context: Context, change: (List<Rule>) -> List<Rule>): List<Rule> {
+        val latest = loadAll(context)
+        val updated = change(latest)
+        save(context, updated)
+        return updated
+    }
+
     /** Export stays inside Search-owned data; secrets are not accepted in rules. */
     fun exportJson(context: Context): String {
         val raw = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null)

@@ -1,0 +1,384 @@
+package dev.omniflow.omniflow
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import java.util.concurrent.Executors
+
+/**
+ * Search-owned searchable catalog. No Core dependency or default launcher role.
+ * App-function schemes are test-first and are never saved from detection alone.
+ */
+class SearchCatalogActivity : Activity() {
+    private val ui = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "search-entry-catalog").apply { isDaemon = true }
+    }
+    private lateinit var itemsView: LinearLayout
+    private lateinit var query: EditText
+    private lateinit var category: Spinner
+    private lateinit var scanButton: Button
+    private var protocolScan = NativeAppSearchDiscovery.Scan(emptyList(), false, false)
+    private var catalog = emptyList<SearchEntryCatalog.Candidate>()
+    private var savedRules = emptyList<NativeRouteStore.Rule>()
+    private var loading = true
+    private var writing = false
+    private var generation = 0L
+    private var pendingTestId: String? = null
+    private var testResultDialog: AlertDialog? = null
+    private var resumed = false
+    private val palette by lazy {
+        OmniPalette.current(this, OmniUiPreferences.peek().theme)
+    }
+
+    companion object {
+        private const val PENDING_TEST = "catalog_pending_test"
+        private val categories = listOf("全部", "网页搜索", "应用内部搜索", "App 功能直达", "已安装应用")
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        pendingTestId = state?.getString(PENDING_TEST)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(15), dp(16), dp(10))
+            setBackgroundColor(palette.screen)
+        }
+        root.addView(label("添加搜索与快捷入口", 21f, palette.text))
+        root.addView(label("自动扫描公开的应用内搜索协议；仅搜索声明，不读取目标 App 数据。",
+            13f, palette.secondary))
+        query = EditText(this).apply {
+            hint = "搜索名称、App、功能或关键词"
+            setSingleLine(true)
+            textSize = 16f
+        }
+        root.addView(query, LinearLayout.LayoutParams(-1, dp(54)))
+        category = Spinner(this).apply {
+            adapter = ArrayAdapter(this@SearchCatalogActivity,
+                android.R.layout.simple_spinner_dropdown_item, categories)
+        }
+        category.setSelection(intent.getIntExtra("catalog_category", 0)
+            .coerceIn(0, categories.lastIndex))
+        root.addView(category, LinearLayout.LayoutParams(-1, dp(48)))
+        scanButton = Button(this).apply {
+            text = "重新扫描应用搜索协议"
+            setOnClickListener { if (!loading && !writing) fetch() }
+        }
+        root.addView(scanButton, LinearLayout.LayoutParams(-1, dp(46)))
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        itemsView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(7), 0, dp(20))
+        }
+        scroll.addView(itemsView)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+        query.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                render()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        category.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?,
+                                        position: Int, id: Long) { render() }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        fetch()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingTestId?.let { outState.putString(PENDING_TEST, it) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        if (!loading && pendingTestId != null) ui.post { showTestResult() }
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        generation++
+        // Confirmed writes continue across rotation; pending confirmation is
+        // restored separately and never triggers an automatic save.
+        worker.shutdown()
+        testResultDialog?.setOnDismissListener(null)
+        testResultDialog?.setOnCancelListener(null)
+        testResultDialog?.dismiss()
+        testResultDialog = null
+        super.onDestroy()
+    }
+
+    private fun fetch() {
+        loading = true
+        if (::scanButton.isInitialized) scanButton.isEnabled = false
+        render()
+        val current = ++generation
+        worker.execute {
+            val outcome = runCatching {
+                Pair(NativeRouteStore.loadAll(applicationContext),
+                    SearchEntryCatalog.discover(applicationContext))
+            }
+            ui.post {
+                if (isFinishing || isDestroyed || current != generation) return@post
+                loading = false
+                scanButton.isEnabled = true
+                outcome.onSuccess { (rules, choices) ->
+                    savedRules = rules
+                    catalog = choices.candidates
+                    protocolScan = choices.searchProtocols
+                    render()
+                    if (pendingTestId != null) showTestResult()
+                }.onFailure { error ->
+                    itemsView.removeAllViews()
+                    itemsView.addView(label("目录读取失败：" +
+                        (error.message ?: "未知错误") + "。当前配置未被覆盖。",
+                        14f, palette.secondary))
+                }
+            }
+        }
+    }
+
+    private fun visible(entry: SearchEntryCatalog.Entry): Boolean {
+        if (!SearchEntryCatalog.matches(entry, query.text.toString())) return false
+        return when (category.selectedItemPosition) {
+            1 -> entry.kind == SearchEntryCatalog.Kind.WEB
+            2 -> entry.kind == SearchEntryCatalog.Kind.APP_SEARCH
+            3 -> entry.kind == SearchEntryCatalog.Kind.APP_FUNCTION
+            4 -> entry.kind == SearchEntryCatalog.Kind.APP_LAUNCH
+            else -> true
+        }
+    }
+
+    private fun render() {
+        if (!::itemsView.isInitialized || !::query.isInitialized ||
+            !::category.isInitialized) return
+        itemsView.removeAllViews()
+        if (loading) {
+            itemsView.addView(label("正在读取入口目录和本机应用…", 14f, palette.secondary))
+            return
+        }
+        val count = catalog.count { it.entry.kind == SearchEntryCatalog.Kind.APP_SEARCH }
+        val note = buildString {
+            append("系统发现 ")
+            append(count)
+            append(" 个公开应用搜索入口。只扫描当前可见应用；未出现不代表不支持。")
+            if (protocolScan.partial) append(" 部分系统查询失败，结果可能不完整。")
+            if (protocolScan.truncated) append(" 仅显示前 120 个已排序入口。")
+        }
+        itemsView.addView(label(note, 12f, palette.secondary))
+        val filtered = catalog.filter { visible(it.entry) }
+        if (filtered.isEmpty()) {
+            itemsView.addView(label("没有匹配的候选。部分 App 未公开创建或跳转接口；" +
+                "可返回设置使用“从应用选择快捷方式”或高级手动添加。",
+                14f, palette.secondary))
+            return
+        }
+        filtered.take(80).forEach(::addRow)
+        if (filtered.size > 80) {
+            itemsView.addView(label("仅显示前 80 项，请输入应用名称继续筛选。",
+                13f, palette.secondary))
+        }
+    }
+
+    private fun addRow(candidate: SearchEntryCatalog.Candidate) {
+        val entry = candidate.entry
+        val duplicate = SearchEntryCatalog.alreadyAdded(entry, savedRules)
+        val ready = candidate.detected && !duplicate && !writing
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = OmniNativeUi.glassBackground(this@SearchCatalogActivity,
+                palette, 16, false)
+        }
+        val heading = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        heading.addView(label(entry.title, 16f, palette.text),
+            LinearLayout.LayoutParams(0, -2, 1f))
+        val action = Button(this).apply {
+            text = when {
+                duplicate -> "已添加"
+                !candidate.detected -> "不可添加"
+                entry.requiresTest -> "试运行"
+                else -> "添加"
+            }
+            textSize = 12f
+            isEnabled = ready
+            setOnClickListener {
+                if (entry.requiresTest) explainTest(candidate) else save(candidate)
+            }
+        }
+        heading.addView(action, LinearLayout.LayoutParams(dp(88), dp(45)))
+        card.addView(heading)
+        card.addView(label(entry.detail + " · " + candidate.explanation,
+            12f, palette.secondary))
+        if (entry.packageName != null)
+            card.addView(label(entry.packageName, 11f, palette.muted))
+        card.setOnClickListener {
+            if (ready) {
+                if (entry.requiresTest) explainTest(candidate) else save(candidate)
+            }
+        }
+        itemsView.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(8)
+        })
+    }
+
+    private fun save(candidate: SearchEntryCatalog.Candidate) {
+        if (loading || writing || !candidate.detected) return
+        val entry = candidate.entry
+        if (entry.requiresTest) return // Only explicit post-test confirmation can save.
+        saveValidated(entry)
+    }
+
+    private fun saveValidated(entry: SearchEntryCatalog.Entry) {
+        if (loading || writing) return
+        writing = true
+        render()
+        worker.execute {
+            val outcome = runCatching {
+                when (entry.kind) {
+                    SearchEntryCatalog.Kind.WEB -> Unit
+                    SearchEntryCatalog.Kind.APP_SEARCH -> require(
+                        NativeAppSearchDiscovery.isAvailable(applicationContext,
+                            entry.packageName.orEmpty(), entry.targetClass.orEmpty())
+                    ) { "目标应用已取消公开搜索协议，请重新扫描" }
+                    SearchEntryCatalog.Kind.APP_FUNCTION -> require(
+                        SearchEntryCatalog.appFunctionDetected(applicationContext, entry)
+                    ) { "目标应用公开入口已消失，请重新检测" }
+                    SearchEntryCatalog.Kind.APP_LAUNCH -> require(
+                        SearchEntryCatalog.installedLaunchers(applicationContext).any {
+                            it.packageName == entry.packageName &&
+                                it.targetClass == entry.targetClass
+                        }
+                    ) { "目标应用启动入口已失效" }
+                }
+                // The append owns one store lock from re-read through commit.
+                // Existing settings screens retain their full-list save behavior.
+                NativeRouteStore.update(applicationContext) { latest ->
+                    require(!SearchEntryCatalog.alreadyAdded(entry, latest)) {
+                        "此入口已经添加"
+                    }
+                    require(latest.size < 200) { "搜索来源已达到 200 条上限" }
+                    latest + SearchEntryCatalog.toRule(entry)
+                }
+            }
+            val refreshed = if (outcome.isFailure)
+                runCatching { NativeRouteStore.loadAll(applicationContext) }.getOrNull()
+                else null
+            ui.post {
+                if (isFinishing || isDestroyed) return@post
+                writing = false
+                outcome.onSuccess { updated ->
+                    savedRules = updated
+                    if (pendingTestId == entry.key) pendingTestId = null
+                    toast("已添加：" + entry.title)
+                    render()
+                }.onFailure { error ->
+                    if (refreshed != null) savedRules = refreshed
+                    toast("添加失败：" + (error.message ?: "请稍后再试"))
+                    render()
+                    if (pendingTestId != null) showTestResult()
+                }
+            }
+        }
+    }
+
+    private fun explainTest(candidate: SearchEntryCatalog.Candidate) {
+        val entry = candidate.entry
+        if (loading || writing || !candidate.detected || !entry.requiresTest) return
+        if (pendingTestId != null) {
+            showTestResult()
+            return
+        }
+        val explanation = if (entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
+            "将向公开的 Android ACTION_SEARCH Activity 发送测试关键词“测试”，" +
+                "不读取目标 App 数据，不会自动保存。返回后请确认是否进入搜索界面。"
+        else "此链接来自公开社区资料，可能因 App 版本或设备而失效。" +
+            " 仅尝试打开已安装的指定 App，返回后请确认功能是否正确。"
+        AlertDialog.Builder(this).setTitle("试运行 " + entry.title)
+            .setMessage(explanation)
+            .setPositiveButton("打开目标 App") { _, _ ->
+                pendingTestId = entry.key
+                try {
+                    val target = if (entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
+                        NativeAppSearchDiscovery.createIntent(
+                            entry.packageName.orEmpty(), entry.targetClass.orEmpty(), "测试")
+                    else Intent(Intent.ACTION_VIEW, Uri.parse(entry.urlTemplate))
+                        .setPackage(entry.packageName)
+                    startActivity(target)
+                } catch (error: RuntimeException) {
+                    pendingTestId = null
+                    toast("无法打开此入口：" + (error.message ?: "目标不可用"))
+                }
+            }.setNegativeButton("取消", null).show()
+    }
+
+    private fun showTestResult() {
+        val key = pendingTestId ?: return
+        if (!resumed || loading || writing || isFinishing || isDestroyed ||
+            testResultDialog?.isShowing == true) return
+        val candidate = catalog.firstOrNull { it.entry.key == key } ?: return
+        val duplicate = SearchEntryCatalog.alreadyAdded(candidate.entry, savedRules)
+        val builder = AlertDialog.Builder(this)
+            .setTitle(if (duplicate) "此入口已经存在" else "确认功能入口")
+            .setMessage(if (duplicate) "当前规则列表已有“" + candidate.entry.title +
+                "”，不会重复添加。" else if (candidate.entry.kind ==
+                SearchEntryCatalog.Kind.APP_SEARCH) "目标应用是否打开了搜索界面并接收“测试”关键词？\n" +
+                    "只有确认正常后才添加此搜索来源。"
+                else "刚才的“" + candidate.entry.title +
+                    "”是否实际进入了正确的功能页面？\n只确认打开成功后才会加入 Search。")
+            .setPositiveButton(if (duplicate) "关闭" else "正常，添加") { _, _ ->
+                if (duplicate) pendingTestId = null else saveValidated(candidate.entry)
+            }
+        if (!duplicate) builder.setNegativeButton("未正常打开") { _, _ ->
+            pendingTestId = null
+        }
+        val dialog = builder.create()
+        testResultDialog = dialog
+        dialog.setOnCancelListener { pendingTestId = null }
+        dialog.setOnDismissListener {
+            if (testResultDialog === dialog) testResultDialog = null
+        }
+        dialog.show()
+    }
+
+    private fun label(value: String, size: Float, color: Int): TextView =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            setPadding(0, dp(3), 0, dp(5))
+        }
+
+    private fun toast(message: String) {
+        if (!isFinishing && !isDestroyed)
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun dp(value: Int) =
+        (resources.displayMetrics.density * value + 0.5f).toInt()
+}
