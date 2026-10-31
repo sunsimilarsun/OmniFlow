@@ -248,6 +248,7 @@ class SearchMainActivity : Activity() {
     private fun resultKey(item: NativeLocalSearch.Item): String = when (item.kind) {
         "app" -> "app:" + item.packageName.orEmpty()
         "shortcut" -> "shortcut:" + item.packageName + "/" + item.shortcutId
+        "picked_shortcut" -> "picked:" + item.packageName + "/" + item.shortcutId
         "configured_shortcut" -> "configured:" + item.routeRuleId
         "contact" -> "contact:" + item.id
         "calendar" -> "calendar:" + item.id
@@ -275,7 +276,7 @@ class SearchMainActivity : Activity() {
         }
         for (hit in items) {
             val glyph = when (hit.kind) {
-                "configured_shortcut" -> "shortcut"
+                "configured_shortcut", "picked_shortcut" -> "shortcut"
                 "setting" -> "settings"
                 "calculator" -> "calculator"
                 else -> hit.kind
