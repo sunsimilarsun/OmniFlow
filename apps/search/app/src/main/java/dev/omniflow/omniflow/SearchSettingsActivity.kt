@@ -220,7 +220,8 @@ class SearchSettingsActivity : Activity() {
                         AlertDialog.Builder(this).setTitle("覆盖当前搜索规则？")
                             .setMessage("仅重置 Search 的搜索来源；不读取或迁移旧 Core 数据。")
                             .setPositiveButton("确认重置") { _, _ ->
-                                saveRules(NativeRouteStore.defaults())
+                                saveRules(NativeRouteStore.defaults(),
+                                    operation = SearchRuleEditPolicy.Operation.REPLACE_ALL)
                             }.setNegativeButton("取消", null).show()
                     }
                 }
@@ -331,7 +332,8 @@ class SearchSettingsActivity : Activity() {
             AlertDialog.Builder(this).setTitle("恢复默认来源？")
                 .setMessage("这将覆盖全部现有来源，请先复制 JSON 备份。")
                 .setPositiveButton("确认覆盖") { _, _ ->
-                    saveRules(NativeRouteStore.defaults())
+                    saveRules(NativeRouteStore.defaults(),
+                                    operation = SearchRuleEditPolicy.Operation.REPLACE_ALL)
                 }.setNegativeButton("取消", null).show()
         }
         description("Android 的动态/固定快捷方式受 Shortcut Host 资格限制。" +
@@ -868,7 +870,7 @@ class SearchSettingsActivity : Activity() {
         val next = rules.toMutableList()
         val moved = next.removeAt(index)
         next.add(target, moved)
-        saveRules(next)
+        saveRules(next, operation = SearchRuleEditPolicy.Operation.REORDER)
     }
 
     private fun showEditor(existing: NativeRouteStore.Rule?, activityEntry: Boolean) {
@@ -1155,7 +1157,10 @@ class SearchSettingsActivity : Activity() {
      * the store's synchronized update. Unrelated catalog additions survive.
      * A stale edit to the same rule or stale bulk import fails without writing.
      */
-    private fun saveRules(updated: List<NativeRouteStore.Rule>) {
+    private fun saveRules(
+        updated: List<NativeRouteStore.Rule>,
+        operation: SearchRuleEditPolicy.Operation = SearchRuleEditPolicy.Operation.INCREMENTAL
+    ) {
         if (loading || ruleWriteInFlight) {
             toast("规则正在保存或刷新，请稍后重试")
             return
@@ -1167,7 +1172,7 @@ class SearchSettingsActivity : Activity() {
         io.execute {
             val outcome = runCatching {
                 NativeRouteStore.update(applicationContext) { latest ->
-                    SearchRuleEditPolicy.reconcile(observed, updated, latest)
+                    SearchRuleEditPolicy.reconcile(observed, updated, latest, operation)
                 }
             }
             ui.post {
@@ -1271,7 +1276,7 @@ class SearchSettingsActivity : Activity() {
                             .setMessage("将以 " + items.size + " 条导入规则覆盖当前 " +
                                 rules.size + " 条规则。建议先复制 JSON 备份。")
                             .setPositiveButton("确认导入") { _, _ ->
-                                saveRules(items)
+                                saveRules(items, operation = SearchRuleEditPolicy.Operation.REPLACE_ALL)
                             }.setNegativeButton("取消", null).show()
                     }
             }
