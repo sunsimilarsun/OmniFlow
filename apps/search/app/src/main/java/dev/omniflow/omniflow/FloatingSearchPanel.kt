@@ -232,7 +232,8 @@ internal class FloatingSearchPanel(
         ai.setCompoundDrawables(aiGlyph,null,null,null);ai.compoundDrawablePadding=dp(5)
         current.setImageDrawable(selectedIcon ?: OmniGlyph("search",palette.accent))
         clear.setImageDrawable(OmniGlyph("close",palette.secondary))
-        menuButton.setImageDrawable(OmniGlyph("menu",palette.secondary))
+        // Demo v0.21 uses a quiet overflow menu rather than a hamburger.
+        menuButton.setImageDrawable(OmniGlyph("more",palette.secondary))
         for(i in 0 until results.childCount) {
             val child=results.getChildAt(i)
             if(child.tag == "glass_result") child.background=OmniNativeUi.glassBackground(context,palette,18,backgroundBlur)
