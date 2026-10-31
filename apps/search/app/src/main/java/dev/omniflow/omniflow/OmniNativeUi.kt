@@ -162,7 +162,7 @@ class OmniGlyph(private val name: String, private val tint: Int): Drawable() {
             "layers" -> {path(12f,3f,21f,8f,12f,13f,3f,8f,12f,3f)
                 path(3f,13f,12f,18f,21f,13f);path(3f,18f,12f,23f,21f,18f)}
             "more" -> { pen.style = Paint.Style.FILL
-                for (y in listOf(5f,12f,19f)) canvas.drawCircle(12f,y,1.6f,pen) }
+                for (x in listOf(5f,12f,19f)) canvas.drawCircle(x,12f,1.6f,pen) }
             "calculator" -> {canvas.drawRoundRect(5f,2f,19f,22f,2f,2f,pen)
                 canvas.drawRect(8f,5f,16f,9f,pen)
                 for(y in listOf(13f,17f))for(x in listOf(9f,15f))canvas.drawCircle(x,y,.7f,pen)}
