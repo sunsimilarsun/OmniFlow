@@ -481,7 +481,7 @@ class SearchMainActivity : Activity() {
     }
 
     private fun showMenu() {
-        SearchGlassMenu.show(this, "Search 菜单", listOf(
+        val actions = listOf(
             SearchGlassMenu.Item("搜索来源与快捷入口",
                 "网页搜索、应用内部搜索、快捷动作统一管理", "layers") {
                 openSettings()
@@ -499,7 +499,16 @@ class SearchMainActivity : Activity() {
             },
             SearchGlassMenu.Item("启动诊断",
                 "查看已连接来源与系统权限限制", "shield") { showDiagnostics() }
-        ))
+        )
+        // OEM dialog drawing is cosmetic: retain a standard platform fallback.
+        runCatching { SearchGlassMenu.show(this, "Search 菜单", actions) }
+            .onFailure { error ->
+                android.util.Log.e("OmniFlowSearch", "Glass menu fallback", error)
+                AlertDialog.Builder(this).setTitle("Search 菜单")
+                    .setItems(actions.map { it.label }.toTypedArray()) { _, index ->
+                        actions.getOrNull(index)?.onSelect?.invoke()
+                    }.show()
+            }
     }
 
     private fun showThemeChooser() {
