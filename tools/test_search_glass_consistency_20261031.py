@@ -103,8 +103,8 @@ class SearchVisualConsistencyTest(unittest.TestCase):
         self.assertEqual(permissions, {"android.permission.READ_CONTACTS",
                                        "android.permission.READ_CALENDAR"})
         gradle = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn('versionCode = 10', gradle)
-        self.assertIn('versionName = "0.22.5-dev"', gradle)
+        self.assertIn('versionCode = 11', gradle)
+        self.assertIn('versionName = "0.22.6-dev"', gradle)
 
 
 if __name__ == "__main__":
