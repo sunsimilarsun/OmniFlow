@@ -220,8 +220,13 @@ internal object SearchEntryCatalog {
                 SearchAppAdapterRegistry.State.QUERY_FAILED ->
                     "协议查询失败，无法判断此设备是否支持"
             }
+            val origin = when (spec.evidence) {
+                "official_web_url" -> "官方网页搜索格式 · App 接管待验证"
+                "web_template_only" -> "网页搜索格式候选 · App 接管待验证"
+                else -> "用户导入的公开链接 · 待设备验证"
+            }
             Candidate(Entry("adapter:" + spec.id, spec.name,
-                "应用搜索适配器 · " + spec.evidence, spec.packageName + " " + spec.name,
+                origin, spec.packageName + " " + spec.name,
                 Kind.APP_SEARCH, urlTemplate = spec.urlTemplate,
                 packageName = spec.packageName, adapterId = spec.id),
                 state == SearchAppAdapterRegistry.State.HANDLER_FOUND,
