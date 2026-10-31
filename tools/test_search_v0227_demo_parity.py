@@ -98,8 +98,8 @@ class SearchV0227DemoParityTest(unittest.TestCase):
 
     def test_version_and_unit_test_are_new_candidate_not_old_release(self):
         gradle = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 12", gradle)
-        self.assertIn('versionName = "0.22.7-dev"', gradle)
+        self.assertIn("versionCode = 13", gradle)
+        self.assertIn('versionName = "0.22.8-dev"', gradle)
         unit = (ROOT / "apps/search/app/src/test/java/dev/omniflow/omniflow/"
                 "SearchResultScopeTest.kt").read_text(encoding="utf-8")
         self.assertIn("class SearchResultScopeTest", unit)
