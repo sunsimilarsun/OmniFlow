@@ -19,26 +19,35 @@ internal class SearchGlassPageWindow(
     private val palette: () -> OmniPalette
 ) {
     fun attach() {
-        val window = activity.window
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        window.clearFlags(
-            WindowManager.LayoutParams.FLAG_DIM_BEHIND or
-                WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-        )
-        window.setDimAmount(0f)
+        // Window effects are cosmetic. Never let an OEM WindowManager failure
+        // prevent access to the source manager or its locally stored rules.
+        runCatching {
+            val window = activity.window
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            window.clearFlags(
+                WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+                    WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            )
+            window.setDimAmount(0f)
+        }.onFailure { android.util.Log.e("OmniFlowSearch", "Safe page window setup", it) }
         refresh()
     }
 
     fun refresh() {
-        val appearance = palette()
-        // An opaque window must own a real backing color. An alpha-only decor
-        // would composite against a black surface on some ROMs.
+        val appearance = runCatching { palette() }.getOrElse {
+            android.util.Log.e("OmniFlowSearch", "Safe page palette", it)
+            OmniPalette(false)
+        }
+        // The native window itself is opaque. The child glass cards remain
+        // translucent over this predictable background instead of black.
         val surface = appearance.screen
-        val window = activity.window
-        window.setBackgroundDrawable(ColorDrawable(surface))
-        window.statusBarColor = surface
-        window.navigationBarColor = surface
-        OmniNativeUi.applySystemBarContrast(window, appearance.dark)
+        runCatching {
+            val window = activity.window
+            window.setBackgroundDrawable(ColorDrawable(surface))
+            window.statusBarColor = surface
+            window.navigationBarColor = surface
+            OmniNativeUi.applySystemBarContrast(window, appearance.dark)
+        }.onFailure { android.util.Log.e("OmniFlowSearch", "Safe page appearance", it) }
     }
 
     fun detach() {
