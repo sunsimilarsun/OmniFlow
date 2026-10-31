@@ -1,0 +1,112 @@
+package dev.omniflow.omniflow
+
+import org.junit.Assert.*
+import org.junit.Test
+
+/** No Android device, network or installed apps needed for deterministic policy. */
+class SearchEntryCatalogTest {
+    @Test fun webTemplatesValidateAgainstTheRealRouteStore() {
+        val items = SearchEntryCatalog.web
+        assertTrue(items.size >= 8)
+        assertEquals(items.size, items.map { it.key }.toSet().size)
+        for (entry in items) {
+            assertEquals(SearchEntryCatalog.Kind.WEB, entry.kind)
+            assertTrue(entry.urlTemplate.startsWith("https://"))
+            assertTrue(entry.urlTemplate.contains("{query}"))
+            val rule = SearchEntryCatalog.toRule(entry)
+            assertEquals("url", rule.actionType)
+            assertEquals("system", rule.mode)
+            assertTrue(rule.alias.isBlank())
+        }
+    }
+
+    @Test fun originalSearchSourcesAreNotAddedAgain() {
+        val defaults = NativeRouteStore.defaults()
+        for (key in listOf("google", "bing", "bilibili", "zhihu")) {
+            val item = SearchEntryCatalog.web.single { it.key == key }
+            assertTrue(key, SearchEntryCatalog.alreadyAdded(item, defaults))
+        }
+        val newItem = SearchEntryCatalog.web.single { it.key == "baidu" }
+        assertFalse(SearchEntryCatalog.alreadyAdded(newItem, defaults))
+        val once = defaults + SearchEntryCatalog.toRule(newItem)
+        assertTrue(SearchEntryCatalog.alreadyAdded(newItem, once))
+        // Disabling a source does not silently add a duplicate.
+        assertTrue(SearchEntryCatalog.alreadyAdded(newItem,
+            once.map { if (it.name == newItem.title) it.copy(enabled = false) else it }))
+    }
+
+    @Test fun appFunctionCandidatesAreTestFirstAndPackageBound() {
+        assertEquals(3, SearchEntryCatalog.appFunctions.size)
+        for (entry in SearchEntryCatalog.appFunctions) {
+            assertTrue(entry.requiresTest)
+            assertEquals(SearchEntryCatalog.Kind.APP_FUNCTION, entry.kind)
+            assertNotNull(entry.packageName)
+            val rule = SearchEntryCatalog.toRule(entry)
+            assertEquals("deepLink", rule.actionType)
+            assertEquals("specifiedApp", rule.mode)
+            assertEquals(entry.packageName, rule.packageName)
+            assertEquals(entry.urlTemplate, rule.urlTemplate)
+        }
+    }
+
+    @Test fun publicLauncherEntryUsesExportedComponentWithoutGuessedUri() {
+        val entry = SearchEntryCatalog.Entry(
+            "installed:org.example.app:org.example.app.Launcher",
+            "示例应用", "已安装应用", "org.example.app",
+            SearchEntryCatalog.Kind.APP_LAUNCH, packageName = "org.example.app",
+            targetClass = "org.example.app.Launcher")
+        val route = SearchEntryCatalog.toRule(entry)
+        assertEquals("activity", route.actionType)
+        assertEquals("", route.urlTemplate)
+        assertEquals("org.example.app", route.packageName)
+        assertEquals("org.example.app.Launcher", route.targetClass)
+        assertFalse(SearchEntryCatalog.alreadyAdded(entry, emptyList()))
+        assertTrue(SearchEntryCatalog.alreadyAdded(entry, listOf(route)))
+        assertFalse(SearchEntryCatalog.alreadyAdded(
+            entry.copy(targetClass = "org.example.app.Other"), listOf(route)))
+    }
+
+    @Test fun catalogSearchMatchesChineseNamesAndFunctionKeywords() {
+        val scan = SearchEntryCatalog.appFunctions.single { it.key == "wechat-scan" }
+        assertTrue(SearchEntryCatalog.matches(scan, "微信"))
+        assertTrue(SearchEntryCatalog.matches(scan, "扫一扫"))
+        assertTrue(SearchEntryCatalog.matches(scan, "WECHAT"))
+        assertFalse(SearchEntryCatalog.matches(scan, "不相关"))
+        val baidu = SearchEntryCatalog.web.single { it.key == "baidu" }
+        assertTrue(SearchEntryCatalog.matches(baidu, "百度"))
+        assertTrue(SearchEntryCatalog.matches(baidu, "baidu"))
+        assertTrue(SearchEntryCatalog.matches(baidu, "中文"))
+    }
+
+    @Test fun androidSearchEndpointCreatesDistinctQueryAwareRoute() {
+        val base = SearchEntryCatalog.Entry(
+            "app-search:org.example.search:org.example.search.Find",
+            "示例应用搜索", "应用内部搜索", "示例 搜索",
+            SearchEntryCatalog.Kind.APP_SEARCH,
+            packageName = "org.example.search",
+            targetClass = "org.example.search.Find",
+            protocolEvidence = NativeAppSearchDiscovery.Evidence.SEARCHABLE_INFO)
+        assertFalse(base.requiresTest)
+        val rule = SearchEntryCatalog.toRule(base)
+        assertEquals("app_search", rule.actionType)
+        assertEquals("public_activity", rule.entryType)
+        assertTrue(rule.acceptsQuery)
+        assertTrue(rule.dockVisible)
+        assertEquals("", rule.urlTemplate)
+        assertEquals("org.example.search.Find", rule.targetClass)
+        assertTrue(SearchEntryCatalog.alreadyAdded(base, listOf(rule)))
+        assertTrue(base.copy(protocolEvidence =
+            NativeAppSearchDiscovery.Evidence.ACTION_SEARCH).requiresTest)
+        assertFalse(SearchEntryCatalog.alreadyAdded(
+            base.copy(targetClass = "org.example.search.Other"), listOf(rule)))
+    }
+
+    @Test fun unsafeCustomDataIsStillRejectedBySharedRuleValidator() {
+        val invalid = SearchEntryCatalog.Entry(
+            "bad", "危险入口", "bad", "bad", SearchEntryCatalog.Kind.APP_FUNCTION,
+            "file:///etc/secret", "com.example.app")
+        assertThrows(IllegalArgumentException::class.java) {
+            SearchEntryCatalog.toRule(invalid)
+        }
+    }
+}

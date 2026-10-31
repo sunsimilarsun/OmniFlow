@@ -218,17 +218,16 @@ class SearchSettingsActivity : Activity() {
         }
         description("目录仅使用公开搜索协议和可启动组件，功能入口需要测试确认。" +
             " 未获 Shortcut Host 资格不影响手工选择。")
-        heading("从应用选择的快捷方式（" + pickedShortcuts.size + "）")
-        if (shortcutLoadProblem != null)
-            description("已保存的快捷方式读取失败，原始数据未覆盖：" + shortcutLoadProblem)
-        pickedShortcuts.forEach(::showPickedShortcut)
-        heading("搜索来源与快捷入口（" + rules.size + "）")
-        description("网页搜索、应用内部搜索与一键快捷动作使用同一份有序列表。" +
-            "悬浮栏只显示能接收关键词的来源，点击立即搜索；左侧始终是默认来源。")
+        heading("搜索来源与快捷入口（" + (rules.size + pickedShortcuts.size) + "）")
+        description("网页搜索、应用内部搜索和应用选择的快捷动作统一展示。" +
+            "悬浮栏仅显示能接收关键词的来源，点击直接搜索；默认来源不变。")
         if (loading || ruleWriteInFlight)
             description("规则正在保存或刷新，暂时不能修改。")
         actionButton("＋ 添加搜索来源或快捷入口", mutatesRules = true) { showAddEntry() }
         rules.forEachIndexed { index, rule -> showRule(rule, index) }
+        if (shortcutLoadProblem != null)
+            description("部分已选快捷方式读取失败，原始数据未覆盖：" + shortcutLoadProblem)
+        pickedShortcuts.forEach(::showPickedShortcut)
         heading("规则备份和维护")
         actionButton("复制规则 JSON") { exportRules() }
         actionButton("从 JSON 导入（会覆盖）", mutatesRules = true) { showImportDialog() }
@@ -404,10 +403,12 @@ class SearchSettingsActivity : Activity() {
     private fun showPickedShortcut(entry: NativePickedShortcutStore.Entry) {
         val line = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(12), dp(4), dp(6), dp(4))
+            setPadding(dp(12), dp(10), dp(6), dp(10))
+            background = OmniNativeUi.glassBackground(this@SearchSettingsActivity,
+                OmniPalette.current(this@SearchSettingsActivity, prefs.theme), 17, false)
         }
         line.addView(TextView(this).apply {
-            text = entry.label + "\n" + entry.owner
+            text = entry.label + "\n已选择的应用快捷动作 · " + entry.owner
             textSize = 14f
             setTextColor(OmniPalette.current(this@SearchSettingsActivity, prefs.theme).text)
         }, LinearLayout.LayoutParams(0,
@@ -431,7 +432,7 @@ class SearchSettingsActivity : Activity() {
         }, LinearLayout.LayoutParams(dp(72), dp(46)))
         rows.addView(line, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT))
+            LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(9) })
     }
 
     private fun showRule(rule: NativeRouteStore.Rule, position: Int) {
