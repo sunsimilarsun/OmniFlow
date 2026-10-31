@@ -69,6 +69,8 @@ class SearchSettingsActivity : Activity() {
     private var sourceCategory = SearchSourceViewPolicy.ALL
     private var sourceRows: LinearLayout? = null
     private var sourceTitle: TextView? = null
+    private val sourceSummaryNumbers = mutableListOf<TextView>()
+    private val sourceFilterButtons = mutableListOf<Button>()
     private var sourceVisibleLimit = SearchSourcePagePolicy.CHUNK_SIZE
     private var pendingSourceFilter: Runnable? = null
 
@@ -169,6 +171,8 @@ class SearchSettingsActivity : Activity() {
         pendingSourceFilter = null
         sourceRows = null
         sourceTitle = null
+        sourceSummaryNumbers.clear()
+        sourceFilterButtons.clear()
         // Confirmed saves must finish even when the settings page is closed.
         io.shutdown()
         shortcutConfirmation?.setOnDismissListener(null)
@@ -207,6 +211,7 @@ class SearchSettingsActivity : Activity() {
                     if (preserveList) {
                         sourceTitle?.text = "搜索来源与快捷入口（" +
                             (rules.size + pickedShortcuts.size) + "）"
+                        refreshSourceSummary()
                         renderSourceRows()
                     } else render()
                 }.onFailure { error ->
@@ -235,6 +240,8 @@ class SearchSettingsActivity : Activity() {
     private fun renderLoading() {
         sourceRows = null
         sourceTitle = null
+        sourceSummaryNumbers.clear()
+        sourceFilterButtons.clear()
         rows.removeAllViews()
         heading("OmniFlow Search 设置")
         description("正在读取独立 Search APK 的规则与偏好")
@@ -257,6 +264,8 @@ class SearchSettingsActivity : Activity() {
     private fun renderMinimalRecovery(error: RuntimeException) {
         sourceRows = null
         sourceTitle = null
+        sourceSummaryNumbers.clear()
+        sourceFilterButtons.clear()
         rows.removeAllViews()
         val message = TextView(this).apply {
             text = "搜索来源页面的显示组件出现异常，已切换到安全视图。" +
@@ -281,6 +290,8 @@ class SearchSettingsActivity : Activity() {
         pendingSourceFilter = null
         sourceRows = null
         sourceTitle = null
+        sourceSummaryNumbers.clear()
+        sourceFilterButtons.clear()
         rows.removeAllViews()
         val palette = OmniPalette.current(this, prefs.theme)
         glassWindow.refresh()
@@ -289,7 +300,7 @@ class SearchSettingsActivity : Activity() {
 
         sourceTitle = heading("搜索来源与快捷入口（" +
             (rules.size + pickedShortcuts.size) + "）")
-        description("点击条目编辑；右侧管理菜单可设置默认方式、调整顺序或删除。")
+        showSourceSummary(palette)
         actionButton("＋ 添加搜索来源或快捷入口", mutatesRules = true) { showAddEntry() }
         showSourceFilters(palette)
         val list = LinearLayout(this).apply {
@@ -345,6 +356,90 @@ class SearchSettingsActivity : Activity() {
             " 仍可使用应用主动公开的快捷方式创建入口；不会绕过权限。")
     }
 
+    private fun refreshSourceSummary() {
+        if (sourceSummaryNumbers.size != 3) return
+        val counts = intArrayOf(
+            rules.count { it.actionType == "url" },
+            rules.count { it.actionType == "app_search" },
+            rules.count { it.actionType !in setOf("url", "app_search") } +
+                pickedShortcuts.size
+        )
+        counts.forEachIndexed { index, count ->
+            sourceSummaryNumbers[index].text = count.toString()
+        }
+    }
+
+    /** v0.21 Demo: a single glass summary with web/app/shortcut metrics. */
+    private fun showSourceSummary(palette: OmniPalette) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = OmniNativeUi.glassBackground(
+                this@SearchSettingsActivity, palette, 19, false)
+        }
+        card.addView(TextView(this).apply {
+            text = "统一入口列表"
+            setTypeface(null, Typeface.BOLD)
+            textSize = 14f
+            setTextColor(palette.text)
+        })
+        card.addView(TextView(this).apply {
+            text = "网页搜索传入关键词，应用内搜索调用公开接口，快捷入口直接打开目标。"
+            textSize = 11f
+            setTextColor(palette.secondary)
+            setPadding(0, dp(5), 0, dp(10))
+        })
+        val metrics = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val types = listOf("网页搜索", "应用内搜索", "快捷入口")
+        for (type in types) {
+            val metric = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(3), dp(8), dp(3), dp(8))
+                background = OmniNativeUi.background(
+                    this@SearchSettingsActivity, palette.wash, 11, palette.line)
+            }
+            val amount = TextView(this).apply {
+                textSize = 19f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.text)
+                gravity = Gravity.CENTER
+            }
+            sourceSummaryNumbers.add(amount)
+            metric.addView(amount)
+            metric.addView(TextView(this).apply {
+                text = type
+                textSize = 10f
+                setTextColor(palette.secondary)
+                gravity = Gravity.CENTER
+            })
+            metrics.addView(metric, LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = if (type == types.last()) 0 else dp(6)
+            })
+        }
+        card.addView(metrics)
+        rows.addView(card, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(12) })
+        refreshSourceSummary()
+    }
+
+    private fun updateSourceFilterChips() {
+        val palette = OmniPalette.current(this, prefs.theme)
+        sourceFilterButtons.forEachIndexed { index, button ->
+            val selected = index == sourceCategory
+            button.setTextColor(if (selected) palette.accent else palette.secondary)
+            button.background = OmniNativeUi.background(this,
+                if (selected) palette.accentSoft else palette.glass, 12,
+                if (selected) palette.strongLine else palette.line)
+            button.isSelected = selected
+        }
+    }
+
     private fun showSourceFilters(palette: OmniPalette) {
         val search = EditText(this).apply {
             hint = "搜索名称、别名或应用"
@@ -375,45 +470,46 @@ class SearchSettingsActivity : Activity() {
             bottomMargin = dp(8)
         })
 
-        val labels = listOf("全部", "网页搜索", "应用内部搜索", "快捷入口")
-        val category = Spinner(this).apply {
-            adapter = object : ArrayAdapter<String>(this@SearchSettingsActivity,
-                android.R.layout.simple_spinner_dropdown_item, labels) {
-                override fun getView(position: Int, convertView: View?,
-                                     parent: android.view.ViewGroup): View {
-                    return super.getView(position, convertView, parent).also {
-                        (it as? TextView)?.setTextColor(palette.text)
-                    }
-                }
-                override fun getDropDownView(position: Int, convertView: View?,
-                                             parent: android.view.ViewGroup): View {
-                    return super.getDropDownView(position, convertView, parent).also {
-                        (it as? TextView)?.setTextColor(palette.text)
-                        it.setBackgroundColor(palette.panel)
-                    }
-                }
-            }
-            background = OmniNativeUi.glassBackground(this@SearchSettingsActivity,
-                palette, 14, false)
-            setSelection(sourceCategory)
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?,
-                                            position: Int, id: Long) {
+        val labels = listOf("全部", "网页搜索", "应用内搜索", "快捷入口")
+        val filterScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = false
+        }
+        val strip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        labels.forEachIndexed { position, label ->
+            val chip = Button(this).apply {
+                text = label
+                textSize = 12f
+                isAllCaps = false
+                minimumHeight = dp(44)
+                minWidth = dp(48)
+                contentDescription = "入口筛选：" + label
+                setOnClickListener {
                     if (sourceCategory != position) {
                         sourceCategory = position
                         sourceVisibleLimit = SearchSourcePagePolicy.CHUNK_SIZE
                         pendingSourceFilter?.let(ui::removeCallbacks)
                         pendingSourceFilter = null
+                        updateSourceFilterChips()
                         renderSourceRows()
                     }
                 }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
             }
+            sourceFilterButtons.add(chip)
+            strip.addView(chip, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)).apply {
+                rightMargin = dp(7)
+            })
         }
-        rows.addView(category, LinearLayout.LayoutParams(
+        filterScroll.addView(strip)
+        rows.addView(filterScroll, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
-            bottomMargin = dp(10)
+            bottomMargin = dp(9)
         })
+        updateSourceFilterChips()
     }
 
     /**
