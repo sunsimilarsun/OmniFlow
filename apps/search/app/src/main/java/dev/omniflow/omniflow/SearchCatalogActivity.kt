@@ -44,6 +44,7 @@ class SearchCatalogActivity : Activity() {
     private var pendingTestId: String? = null
     private var testResultDialog: AlertDialog? = null
     private var resumed = false
+    private lateinit var glassWindow: SearchGlassPageWindow
     private val palette by lazy {
         OmniPalette.current(this, OmniUiPreferences.peek().theme)
     }
@@ -55,11 +56,13 @@ class SearchCatalogActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        glassWindow = SearchGlassPageWindow(this) { palette }
+        glassWindow.attach()
         pendingTestId = state?.getString(PENDING_TEST)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(15), dp(16), dp(10))
-            setBackgroundColor(palette.screen)
+            setBackgroundColor(Color.TRANSPARENT)
         }
         root.addView(label("添加搜索与快捷入口", 21f, palette.text))
         root.addView(label("自动扫描公开的应用内搜索协议；仅搜索声明，不读取目标 App 数据。",
@@ -68,20 +71,38 @@ class SearchCatalogActivity : Activity() {
             hint = "搜索名称、App、功能或关键词"
             setSingleLine(true)
             textSize = 16f
+            OmniNativeUi.styleGlassInput(this@SearchCatalogActivity, this, palette)
         }
         root.addView(query, LinearLayout.LayoutParams(-1, dp(54)))
         category = Spinner(this).apply {
-            adapter = ArrayAdapter(this@SearchCatalogActivity,
-                android.R.layout.simple_spinner_dropdown_item, categories)
+            adapter = object : ArrayAdapter<String>(this@SearchCatalogActivity,
+                android.R.layout.simple_spinner_dropdown_item, categories) {
+                override fun getView(position: Int, convertView: View?,
+                    parent: android.view.ViewGroup): View {
+                    return super.getView(position, convertView, parent).also {
+                        (it as? TextView)?.setTextColor(palette.text)
+                    }
+                }
+                override fun getDropDownView(position: Int, convertView: View?,
+                    parent: android.view.ViewGroup): View {
+                    return super.getDropDownView(position, convertView, parent).also {
+                        (it as? TextView)?.setTextColor(palette.text)
+                        it.setBackgroundColor(palette.panel)
+                    }
+                }
+            }
+            background = OmniNativeUi.glassBackground(this@SearchCatalogActivity,
+                palette, 14, false)
         }
         category.setSelection(intent.getIntExtra("catalog_category", 0)
             .coerceIn(0, categories.lastIndex))
         root.addView(category, LinearLayout.LayoutParams(-1, dp(48)))
         scanButton = Button(this).apply {
             text = "重新扫描应用搜索协议"
+            OmniNativeUi.styleGlassButton(this@SearchCatalogActivity, this, palette)
             setOnClickListener { if (!loading && !writing) fetch() }
         }
-        root.addView(scanButton, LinearLayout.LayoutParams(-1, dp(46)))
+        root.addView(scanButton, LinearLayout.LayoutParams(-1, dp(48)))
         val scroll = ScrollView(this).apply { isFillViewport = true }
         itemsView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -130,6 +151,7 @@ class SearchCatalogActivity : Activity() {
         testResultDialog?.setOnCancelListener(null)
         testResultDialog?.dismiss()
         testResultDialog = null
+        glassWindow.detach()
         super.onDestroy()
     }
 
@@ -226,12 +248,13 @@ class SearchCatalogActivity : Activity() {
                 else -> "添加"
             }
             textSize = 12f
+            OmniNativeUi.styleGlassButton(this@SearchCatalogActivity, this, palette)
             isEnabled = ready
             setOnClickListener {
                 if (entry.requiresTest) explainTest(candidate) else save(candidate)
             }
         }
-        heading.addView(action, LinearLayout.LayoutParams(dp(88), dp(45)))
+        heading.addView(action, LinearLayout.LayoutParams(dp(92), dp(48)))
         card.addView(heading)
         card.addView(label(entry.detail + " · " + candidate.explanation,
             12f, palette.secondary))

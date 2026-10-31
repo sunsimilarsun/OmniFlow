@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The Search launcher floats over the previous app / desktop.
-         An opaque Activity theme produces a black fullscreen rectangle,
-         even if the content view is transparent. Keep settings/catalog opaque. -->
+    <!-- All three Search surfaces share one translucent window contract:
+         transparent decor, no system dim, and native frosted glass content.
+         Each Activity owns its own safe fallback and blur lifecycle. -->
     <style name="Theme.OmniFlowSearch.Frosted"
         parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>

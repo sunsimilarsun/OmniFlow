@@ -498,6 +498,7 @@ class SearchMainActivity : Activity() {
 
     private fun applyTheme() {
         val palette = OmniPalette.current(this, appearance.theme)
+        OmniNativeUi.applySystemBarContrast(window, palette.dark)
         panel.setPalette(palette)
         // Both colors have real alpha. Do not render a near-black fullscreen scrim.
         window.setBackgroundDrawable(ColorDrawable(

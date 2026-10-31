@@ -2,10 +2,14 @@ package dev.omniflow.omniflow
 
 import android.content.Context
 import android.content.res.Configuration
+import android.content.res.ColorStateList
+import android.os.Build
 import android.graphics.*
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.Window
+import android.view.WindowInsetsController
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -32,6 +36,10 @@ data class OmniPalette(val dark: Boolean) {
     // Very light window tint when system blur works; stronger but still transparent fallback.
     val backdrop = c("#16ffffff", "#20313d49")
     val fallbackBackdrop = c("#66f5f8fc", "#7044515d")
+    // Long-form Settings and Catalog need a stronger tint than the Search launcher.
+    // Both remain truly translucent; avoid near-black opaque fullscreen fills.
+    val pageBackdrop = c("#85f7f9fd", "#96415160")
+    val pageFallbackBackdrop = c("#d9f7f9fd", "#d93b4b59")
     companion object {
         fun current(context: Context, mode: OmniThemeMode = OmniUiPreferences.peek().theme): OmniPalette {
             val system = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
@@ -42,6 +50,45 @@ data class OmniPalette(val dark: Boolean) {
 }
 
 object OmniNativeUi {
+    /** Match system status/navigation icon contrast to the Search appearance. */
+    fun applySystemBarContrast(window: Window, dark: Boolean) {
+        val lightAppearance = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.setSystemBarsAppearance(
+                if (dark) 0 else lightAppearance, lightAppearance)
+        } else {
+            var mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            if (Build.VERSION.SDK_INT >= 26) mask = mask or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            window.decorView.systemUiVisibility =
+                (window.decorView.systemUiVisibility and mask.inv()) or if (dark) 0 else mask
+        }
+    }
+
+    fun styleGlassInput(context: Context, field: EditText, palette: OmniPalette) {
+        field.setTextColor(palette.text)
+        field.setHintTextColor(palette.muted)
+        field.background = glassBackground(context, palette, 14, false)
+        field.setPadding(dp(context, 14), dp(context, 8),
+            dp(context, 14), dp(context, 8))
+    }
+
+    fun styleGlassButton(context: Context, button: Button, palette: OmniPalette) {
+        button.isAllCaps = false
+        button.setTextColor(palette.text)
+        button.background = glassBackground(context, palette, 14, false)
+        button.minimumHeight = dp(context, 48)
+    }
+
+    fun tintGlassSwitch(toggle: Switch, palette: OmniPalette) {
+        toggle.thumbTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(palette.accent, palette.muted))
+        toggle.trackTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(palette.accentSoft, palette.glass))
+    }
+
     fun dp(context: Context, value: Int) = (value * context.resources.displayMetrics.density + .5f).toInt()
     fun background(context: Context, color: Int, radius: Int, border: Int? = null): GradientDrawable =
         GradientDrawable().apply {

@@ -44,11 +44,13 @@
 
         <activity
             android:name="dev.omniflow.omniflow.SearchCatalogActivity"
+            android:theme="@style/Theme.OmniFlowSearch.Frosted"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name="dev.omniflow.omniflow.SearchSettingsActivity"
+            android:theme="@style/Theme.OmniFlowSearch.Frosted"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 

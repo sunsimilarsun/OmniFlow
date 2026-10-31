@@ -41,6 +41,7 @@ class SearchSettingsActivity : Activity() {
     private var ruleWriteInFlight = false
     private var generation = 0L
     private var pendingScope: String? = null
+    private lateinit var glassWindow: SearchGlassPageWindow
 
     private var pickedShortcuts = emptyList<NativePickedShortcutStore.Entry>()
     private var pendingPicker: NativeShortcutPicker.Provider? = null
@@ -71,10 +72,16 @@ class SearchSettingsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val scroll = ScrollView(this).apply { isFillViewport = true }
+        glassWindow = SearchGlassPageWindow(this) { OmniPalette.current(this, prefs.theme) }
+        glassWindow.attach()
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.TRANSPARENT)
+        }
         rows = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(20), dp(16), dp(36))
+            setBackgroundColor(Color.TRANSPARENT)
         }
         scroll.addView(rows)
         setContentView(scroll)
@@ -134,6 +141,7 @@ class SearchSettingsActivity : Activity() {
         shortcutConfirmation?.dismiss()
         shortcutConfirmation = null
         shortcutNameInput = null
+        glassWindow.detach()
         super.onDestroy()
     }
 
@@ -186,8 +194,9 @@ class SearchSettingsActivity : Activity() {
     private fun render() {
         rows.removeAllViews()
         val palette = OmniPalette.current(this, prefs.theme)
-        rows.setBackgroundColor(palette.screen)
-        (rows.parent as? ScrollView)?.setBackgroundColor(palette.screen)
+        glassWindow.refresh()
+        rows.setBackgroundColor(Color.TRANSPARENT)
+        (rows.parent as? ScrollView)?.setBackgroundColor(Color.TRANSPARENT)
         heading("Search · 设置")
         description("独立 Search APK · 所有配置与搜索入口均由 Search 管理。")
         heading("本机搜索范围")
@@ -548,6 +557,8 @@ class SearchSettingsActivity : Activity() {
                 setText(value)
                 setSingleLine(true)
                 textSize = 14f
+                OmniNativeUi.styleGlassInput(this@SearchSettingsActivity, this,
+                    OmniPalette.current(this@SearchSettingsActivity, prefs.theme))
                 fields.addView(this, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dp(56)))
             }
@@ -646,6 +657,8 @@ class SearchSettingsActivity : Activity() {
             setSingleLine(true)
             textSize = 14f
             setText(value)
+            OmniNativeUi.styleGlassInput(this@SearchSettingsActivity, this,
+                OmniPalette.current(this@SearchSettingsActivity, prefs.theme))
             fields.addView(this, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(54)))
         }
@@ -888,6 +901,8 @@ class SearchSettingsActivity : Activity() {
         val field = EditText(this).apply {
             hint = "粘贴 Search 规则 JSON"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            OmniNativeUi.styleGlassInput(this@SearchSettingsActivity, this,
+                OmniPalette.current(this@SearchSettingsActivity, prefs.theme))
             minLines = 5
             maxLines = 10
             setPadding(dp(16), dp(16), dp(16), dp(16))
@@ -954,8 +969,7 @@ class SearchSettingsActivity : Activity() {
             text = label
             textSize = 13f
             isAllCaps = false
-            setTextColor(p.text)
-            background = OmniNativeUi.glassBackground(this@SearchSettingsActivity, p, 14, false)
+            OmniNativeUi.styleGlassButton(this@SearchSettingsActivity, this, p)
             setOnClickListener { action() }
         }
         rows.addView(if (mutatesRules) ruleControl(button) else button,
@@ -971,7 +985,7 @@ class SearchSettingsActivity : Activity() {
             isAllCaps = false
             textSize = 11f
             setTextColor(p.text)
-            background = OmniNativeUi.background(this@SearchSettingsActivity, p.wash, 10, p.line)
+            background = OmniNativeUi.glassBackground(this@SearchSettingsActivity, p, 10, false)
             setOnClickListener { action() }
             minWidth = 0
             minimumWidth = 0
@@ -991,6 +1005,7 @@ class SearchSettingsActivity : Activity() {
             setTextColor(p.text)
             setPadding(dp(10), dp(8), dp(10), dp(8))
             background = OmniNativeUi.glassBackground(this@SearchSettingsActivity,p,14,false)
+            OmniNativeUi.tintGlassSwitch(this, p)
             setOnCheckedChangeListener { _, value -> action(value) }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply {
             bottomMargin = dp(7)
