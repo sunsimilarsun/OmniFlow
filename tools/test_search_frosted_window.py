@@ -116,7 +116,8 @@ class FrostedSearchWindowTest(unittest.TestCase):
                     self.assertLessEqual(alpha, 0x35)
                 if key == "fallbackBackdrop":
                     self.assertGreaterEqual(alpha, 0x35)
-                    self.assertLessEqual(alpha, 0x80)
+                    # Stronger mineral tint preserves contrast when system blur is off.
+                    self.assertLessEqual(alpha, 0xC0)
         self.assertIn("palette.glassBlur else palette.glassHighlight", code)
         self.assertIn("palette.glass)", code)
         self.assertIn("setBackgroundColor(Color.TRANSPARENT)",

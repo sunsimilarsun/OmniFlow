@@ -124,8 +124,8 @@ class S1S2AppAdapterTest(unittest.TestCase):
 
     def test_version_is_new_candidate_not_old_build(self):
         build = (APP / "build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 13", build)
-        self.assertIn('versionName = "0.22.8-dev"', build)
+        self.assertIn("versionCode = 14", build)
+        self.assertIn('versionName = "0.22.9-dev"', build)
         junit = (APP / "src/test/java/dev/omniflow/omniflow/"
                  "SearchAppAdapterRegistryTest.kt").read_text(encoding="utf-8")
         self.assertIn("class SearchAppAdapterRegistryTest", junit)

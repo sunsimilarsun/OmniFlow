@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Dark but not black, matching OmniPalette.screen in dark mode. -->
-    <color name="search_safe_page_background">#172026</color>
+    <!-- Mineral charcoal, matching OmniPalette.screen in dark mode. -->
+    <color name="search_safe_page_background">#161E22</color>
 </resources>

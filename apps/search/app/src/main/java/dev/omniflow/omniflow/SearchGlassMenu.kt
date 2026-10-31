@@ -7,9 +7,12 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.View
+import android.view.Window
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 /**
@@ -30,30 +33,52 @@ internal object SearchGlassMenu {
         val p = OmniPalette.current(activity, OmniUiPreferences.peek().theme)
         fun dp(value: Int) = OmniNativeUi.dp(activity, value)
         val dialog = Dialog(activity)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val availableWidth = activity.window.decorView.width.takeIf { it > 0 }
+            ?: activity.resources.displayMetrics.widthPixels
+        val availableHeight = activity.window.decorView.height.takeIf { it > 0 }
+            ?: activity.resources.displayMetrics.heightPixels
+        val heightLimit = ((availableHeight * .85f).toInt() - dp(32)).coerceAtLeast(1)
+        val scroll = object : ScrollView(activity) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val parentLimit = View.MeasureSpec.getSize(heightMeasureSpec)
+                val limit = if (View.MeasureSpec.getMode(heightMeasureSpec) ==
+                    View.MeasureSpec.UNSPECIFIED) heightLimit else minOf(heightLimit, parentLimit)
+                super.onMeasure(widthMeasureSpec,
+                    View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST))
+            }
+        }.apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = true
+            clipToPadding = false
+        }
         val sheet = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(10), dp(16), dp(22))
-            background = OmniNativeUi.glassBackground(activity, p, 25, false)
+            setPadding(dp(12), dp(10), dp(12), dp(12))
+            background = OmniNativeUi.glassBackground(activity, p, 26, false)
         }
-        sheet.addView(View(activity).apply {
-            background = OmniNativeUi.background(activity, p.muted, 4)
-        }, LinearLayout.LayoutParams(dp(42), dp(4)).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(14)
-        })
-        sheet.addView(TextView(activity).apply {
+        val header = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, 0, dp(6))
+        }
+        header.addView(TextView(activity).apply {
             text = heading
-            textSize = 18f
-            setTypeface(null, Typeface.BOLD)
+            textSize = 20f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(p.text)
-            setPadding(dp(2), 0, dp(2), dp(8))
-        })
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(OmniNativeUi.iconButton(activity, "close", "关闭菜单", p) {
+            dialog.dismiss()
+        }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        sheet.addView(header)
         for (item in items) {
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(64)
-                setPadding(dp(5), dp(8), dp(5), dp(8))
+                minimumHeight = dp(72)
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+                background = OmniNativeUi.touchFeedback(activity, p, 16)
                 isClickable = true
                 isFocusable = true
                 contentDescription = item.label + "，" + item.detail
@@ -64,24 +89,26 @@ internal object SearchGlassMenu {
             }
             row.addView(ImageView(activity).apply {
                 setImageDrawable(OmniGlyph(item.glyph, p.accent))
-                setPadding(dp(9), dp(9), dp(9), dp(9))
-                background = OmniNativeUi.background(activity, p.wash, 13, p.line)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                background = OmniNativeUi.background(activity, p.accentSoft, 14)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(dp(42), dp(42)).apply {
+            }, LinearLayout.LayoutParams(dp(44), dp(44)).apply {
                 rightMargin = dp(12)
             })
-            val body = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+            val body = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
             body.addView(TextView(activity).apply {
                 text = item.label
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
+                textSize = 16f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 setTextColor(p.text)
             })
             body.addView(TextView(activity).apply {
                 text = item.detail
-                textSize = 11f
+                textSize = 12f
                 setTextColor(p.secondary)
-                maxLines = 2
                 setPadding(0, dp(3), 0, 0)
             })
             row.addView(body, LinearLayout.LayoutParams(
@@ -89,18 +116,27 @@ internal object SearchGlassMenu {
             row.addView(ImageView(activity).apply {
                 setImageDrawable(OmniGlyph("forward", p.muted))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(dp(17), dp(17)))
+            }, LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+                leftMargin = dp(8)
+            })
             sheet.addView(row)
         }
-        dialog.setContentView(sheet)
+        scroll.addView(sheet)
+        val frame = FrameLayout(activity).apply {
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            addView(scroll, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        }
+        dialog.setContentView(frame)
+        dialog.setCanceledOnTouchOutside(true)
         dialog.show()
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.BOTTOM)
-            setLayout(WindowManager.LayoutParams.MATCH_PARENT,
+            setLayout(minOf(availableWidth, dp(600)),
                 WindowManager.LayoutParams.WRAP_CONTENT)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(.34f)
+            setDimAmount(.22f)
         }
     }
 }

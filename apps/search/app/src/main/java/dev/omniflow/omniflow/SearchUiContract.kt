@@ -127,9 +127,9 @@ object SourceDockPresentation {
 }
 object SearchLayoutPolicy {
     const val BAR_HEIGHT_DP = 60
-    const val BAR_RADIUS_DP = 20
-    const val RESULT_RADIUS_DP = 18
-    const val RESULT_GAP_DP = 10
+    const val BAR_RADIUS_DP = 24
+    const val RESULT_RADIUS_DP = 20
+    const val RESULT_GAP_DP = 8
     const val SOURCE_HEIGHT_DP = 79
     const val TOUCH_DP = 48
     fun consumesTap(dx: Float, dy: Float, slop: Float): Boolean =

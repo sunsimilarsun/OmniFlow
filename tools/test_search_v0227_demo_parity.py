@@ -20,11 +20,11 @@ class SearchV0227DemoParityTest(unittest.TestCase):
 
     def test_search_has_demo_style_helper_and_local_result_filter_chips(self):
         panel = self.source("FloatingSearchPanel.kt")
-        self.assertIn("本机优先 · 多来源搜索", panel)
+        self.assertIn("本机搜索", panel)
         self.assertIn("范围与权限", panel)
         self.assertIn("private fun renderResultScopeChips()", panel)
         self.assertIn("SearchResultScope.choices", panel)
-        self.assertIn("minimumHeight = dp(44)", panel)
+        self.assertIn("minimumHeight = dp(48)", panel)
         self.assertIn("fun resultHeading(", panel)
         self.assertIn('OmniGlyph("more",palette.secondary)', panel)
         self.assertIn("sourceName.visibility = View.GONE", panel)
@@ -99,8 +99,8 @@ class SearchV0227DemoParityTest(unittest.TestCase):
 
     def test_version_and_unit_test_are_new_candidate_not_old_release(self):
         gradle = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 13", gradle)
-        self.assertIn('versionName = "0.22.8-dev"', gradle)
+        self.assertIn("versionCode = 14", gradle)
+        self.assertIn('versionName = "0.22.9-dev"', gradle)
         unit = (ROOT / "apps/search/app/src/test/java/dev/omniflow/omniflow/"
                 "SearchResultScopeTest.kt").read_text(encoding="utf-8")
         self.assertIn("class SearchResultScopeTest", unit)

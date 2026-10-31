@@ -98,10 +98,11 @@ class SearchSettingsActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(Color.TRANSPARENT)
+            clipToPadding = false
         }
         rows = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(20), dp(16), dp(36))
+            setPadding(dp(20), dp(12), dp(20), dp(36))
             setBackgroundColor(Color.TRANSPARENT)
         }
         scroll.addView(rows)
@@ -381,21 +382,21 @@ class SearchSettingsActivity : Activity() {
     private fun showSourceSummary(palette: OmniPalette) {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(16), dp(16), dp(16), dp(16))
             background = OmniNativeUi.glassBackground(
-                this@SearchSettingsActivity, palette, 19, false)
+                this@SearchSettingsActivity, palette, 22, false)
         }
         card.addView(TextView(this).apply {
             text = "统一入口列表"
-            setTypeface(null, Typeface.BOLD)
-            textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            textSize = 16f
             setTextColor(palette.text)
         })
         card.addView(TextView(this).apply {
             text = "网页搜索传入关键词，应用内搜索调用公开接口，快捷入口直接打开目标。"
-            textSize = 11f
+            textSize = 12f
             setTextColor(palette.secondary)
-            setPadding(0, dp(5), 0, dp(10))
+            setPadding(0, dp(6), 0, dp(14))
         })
         val metrics = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -406,21 +407,21 @@ class SearchSettingsActivity : Activity() {
             val metric = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(3), dp(8), dp(3), dp(8))
+                setPadding(dp(4), dp(10), dp(4), dp(10))
                 background = OmniNativeUi.background(
-                    this@SearchSettingsActivity, palette.wash, 11, palette.line)
+                    this@SearchSettingsActivity, palette.wash, 14)
             }
             val amount = TextView(this).apply {
-                textSize = 19f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(palette.text)
+                textSize = 22f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(palette.accent)
                 gravity = Gravity.CENTER
             }
             sourceSummaryNumbers.add(amount)
             metric.addView(amount)
             metric.addView(TextView(this).apply {
                 text = type
-                textSize = 10f
+                textSize = 12f
                 setTextColor(palette.secondary)
                 gravity = Gravity.CENTER
             })
@@ -442,8 +443,9 @@ class SearchSettingsActivity : Activity() {
             val selected = index == sourceCategory
             button.setTextColor(if (selected) palette.accent else palette.secondary)
             button.background = OmniNativeUi.background(this,
-                if (selected) palette.accentSoft else palette.glass, 12,
+                if (selected) palette.accentSoft else palette.glass, 16,
                 if (selected) palette.strongLine else palette.line)
+            button.foreground = OmniNativeUi.touchFeedback(this, palette, 16)
             button.isSelected = selected
         }
     }
@@ -452,7 +454,8 @@ class SearchSettingsActivity : Activity() {
         val search = EditText(this).apply {
             hint = "搜索名称、别名或应用"
             setSingleLine(true)
-            textSize = 14f
+            textSize = 16f
+            minimumHeight = dp(52)
             filters = arrayOf(InputFilter.LengthFilter(120))
             OmniNativeUi.styleGlassInput(this@SearchSettingsActivity, this, palette)
             setText(sourceQuery)
@@ -474,7 +477,7 @@ class SearchSettingsActivity : Activity() {
             })
         }
         rows.addView(search, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(52)).apply {
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(8)
         })
 
@@ -490,10 +493,11 @@ class SearchSettingsActivity : Activity() {
         labels.forEachIndexed { position, label ->
             val chip = Button(this).apply {
                 text = label
-                textSize = 12f
+                textSize = 13f
                 isAllCaps = false
-                minimumHeight = dp(44)
+                minimumHeight = dp(48)
                 minWidth = dp(48)
+                setPadding(dp(14), dp(8), dp(14), dp(8))
                 contentDescription = "入口筛选：" + label
                 setOnClickListener {
                     if (sourceCategory != position) {
@@ -508,14 +512,14 @@ class SearchSettingsActivity : Activity() {
             }
             sourceFilterButtons.add(chip)
             strip.addView(chip, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)).apply {
-                rightMargin = dp(7)
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                rightMargin = dp(8)
             })
         }
         filterScroll.addView(strip)
         rows.addView(filterScroll, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
-            bottomMargin = dp(9)
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(12)
         })
         updateSourceFilterChips()
     }
@@ -572,7 +576,7 @@ class SearchSettingsActivity : Activity() {
         if (visibleCount < total) {
             val more = Button(this).apply {
                 text = "继续显示（已显示 " + visibleCount + " / " + total + "）"
-                textSize = 13f
+                textSize = 14f
                 OmniNativeUi.styleGlassButton(this@SearchSettingsActivity, this, palette)
                 setOnClickListener {
                     sourceVisibleLimit = SearchSourcePagePolicy.next(sourceVisibleLimit, total)
@@ -580,7 +584,7 @@ class SearchSettingsActivity : Activity() {
                 }
             }
             list.addView(ruleControl(more), LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(8)
             })
         }
@@ -763,7 +767,7 @@ class SearchSettingsActivity : Activity() {
         dialog.show()
     }
 
-    /** Single-line identities, short metadata and one accessible 48dp menu target. */
+    /** Compact identities, short metadata and independent accessible controls. */
     private fun compactSourceRow(
         container: LinearLayout, title: String, subtitle: String, glyph: String,
         enabled: Boolean?, onToggle: ((Boolean) -> Unit)?,
@@ -774,17 +778,16 @@ class SearchSettingsActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(68)
-            setPadding(dp(10), dp(7), dp(5), dp(7))
+            setPadding(dp(12), dp(10), dp(6), dp(10))
             background = OmniNativeUi.glassBackground(this@SearchSettingsActivity,
-                palette, 16, false)
-            alpha = if (enabled == false) .74f else 1f
+                palette, 18, false)
         }
         val glyphView = ImageView(this).apply {
             setImageDrawable(OmniGlyph(glyph, palette.accent))
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(8), dp(8), dp(8), dp(8))
             background = OmniNativeUi.background(this@SearchSettingsActivity,
-                palette.wash, 11)
+                palette.wash, 13)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         card.addView(glyphView, LinearLayout.LayoutParams(dp(40), dp(40)).apply {
@@ -794,6 +797,8 @@ class SearchSettingsActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(48)
+            setPadding(0, dp(3), dp(4), dp(3))
+            background = OmniNativeUi.touchFeedback(this@SearchSettingsActivity, palette, 12)
             isClickable = true
             isFocusable = true
             contentDescription = title + "，" + subtitle + "，点击查看"
@@ -803,16 +808,17 @@ class SearchSettingsActivity : Activity() {
         }
         textArea.addView(TextView(this).apply {
             text = title
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
+            textSize = 16f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(palette.text)
-            maxLines = 1
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         })
         textArea.addView(TextView(this).apply {
             text = subtitle
             textSize = 12f
             setTextColor(palette.secondary)
+            setPadding(0, dp(3), 0, 0)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         })
@@ -838,8 +844,8 @@ class SearchSettingsActivity : Activity() {
             setImageDrawable(OmniGlyph("more", palette.secondary))
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = OmniNativeUi.background(this@SearchSettingsActivity,
-                Color.TRANSPARENT, 12)
+            background = OmniNativeUi.touchFeedback(this@SearchSettingsActivity,
+                palette, 14)
             minimumWidth = dp(48)
             minimumHeight = dp(48)
             setOnClickListener { if (!loading && !ruleWriteInFlight) onMenu(this) }
@@ -1526,13 +1532,27 @@ class SearchSettingsActivity : Activity() {
 
     private fun heading(label: String): TextView {
         val p = OmniPalette.current(this, prefs.theme)
-        return TextView(this).apply {
+        val pageTitle = rows.childCount == 0
+        val title = TextView(this).apply {
             text = label
-            textSize = 17f
-            setTextColor(p.text)
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setPadding(dp(3), dp(18), dp(3), dp(10))
-        }.also { rows.addView(it) }
+            textSize = if (pageTitle) 22f else 14f
+            setTextColor(if (pageTitle) p.text else p.secondary)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setPadding(dp(2), if (pageTitle) dp(8) else dp(24), dp(2), dp(12))
+        }
+        if (pageTitle) {
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            header.addView(OmniNativeUi.iconButton(this, "back", "返回搜索", p) {
+                finish()
+            }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { rightMargin = dp(4) })
+            header.addView(title, LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            rows.addView(header)
+        } else rows.addView(title)
+        return title
     }
 
     private fun description(label: String) {
@@ -1541,6 +1561,7 @@ class SearchSettingsActivity : Activity() {
             text = label
             textSize = 12f
             setTextColor(p.secondary)
+            setLineSpacing(dp(2).toFloat(), 1f)
             setPadding(dp(3), dp(5), dp(3), dp(16))
         })
     }
@@ -1549,13 +1570,16 @@ class SearchSettingsActivity : Activity() {
         val p = OmniPalette.current(this, prefs.theme)
         val button = Button(this).apply {
             text = label
-            textSize = 13f
+            textSize = 14f
             isAllCaps = false
             OmniNativeUi.styleGlassButton(this@SearchSettingsActivity, this, p)
+            minimumHeight = dp(52)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
             setOnClickListener { action() }
         }
         rows.addView(if (mutatesRules) ruleControl(button) else button,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)).apply {
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(8)
             })
     }
@@ -1569,13 +1593,16 @@ class SearchSettingsActivity : Activity() {
         rows.addView(Switch(this).apply {
             text = label
             isChecked = selected
-            textSize = 13f
+            textSize = 16f
             setTextColor(p.text)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = OmniNativeUi.glassBackground(this@SearchSettingsActivity,p,14,false)
+            minimumHeight = dp(60)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = OmniNativeUi.interactiveGlassBackground(
+                this@SearchSettingsActivity, p, 16, false)
             OmniNativeUi.tintGlassSwitch(this, p)
             setOnCheckedChangeListener { _, value -> action(value) }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply {
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(7)
         })
     }

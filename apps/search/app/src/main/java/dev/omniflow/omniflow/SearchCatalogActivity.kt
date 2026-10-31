@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -11,11 +12,13 @@ import android.os.Looper
 import android.text.Editable
 import android.text.InputFilter
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -81,21 +84,35 @@ class SearchCatalogActivity : Activity() {
                 SearchSourcePagePolicy.MAX_CATALOG_CANDIDATES)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(15), dp(16), dp(10))
+            setPadding(dp(20), dp(12), dp(20), dp(28))
             setBackgroundColor(Color.TRANSPARENT)
         }
-        root.addView(label("添加搜索与快捷入口", 21f, palette.text))
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(8))
+        }
+        header.addView(OmniNativeUi.iconButton(this, "back", "返回来源管理", palette) {
+            finish()
+        }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { rightMargin = dp(4) })
+        header.addView(label("入口目录", 22f, palette.text).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(header)
         root.addView(label("自动扫描公开的应用内搜索协议；仅搜索声明，不读取目标 App 数据。",
-            13f, palette.secondary))
+            12f, palette.secondary).apply { setPadding(dp(2), 0, dp(2), dp(16)) })
         query = EditText(this).apply {
             hint = "搜索名称、App、功能或关键词"
             setSingleLine(true)
             textSize = 16f
+            minimumHeight = dp(54)
             filters = arrayOf(InputFilter.LengthFilter(120))
             OmniNativeUi.styleGlassInput(this@SearchCatalogActivity, this, palette)
             setText(state?.getString(FILTER_QUERY)?.take(120).orEmpty())
         }
-        root.addView(query, LinearLayout.LayoutParams(-1, dp(54)))
+        root.addView(query, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(10)
+        })
         category = Spinner(this).apply {
             adapter = object : ArrayAdapter<String>(this@SearchCatalogActivity,
                 android.R.layout.simple_spinner_dropdown_item, categories) {
@@ -131,11 +148,11 @@ class SearchCatalogActivity : Activity() {
         categories.forEachIndexed { index, label ->
             val chip = TextView(this).apply {
                 text = label
-                textSize = 12f
+                textSize = 13f
                 gravity = Gravity.CENTER
                 minimumWidth = dp(48)
-                minimumHeight = dp(44)
-                setPadding(dp(12), 0, dp(12), 0)
+                minimumHeight = dp(48)
+                setPadding(dp(14), dp(8), dp(14), dp(8))
                 isClickable = true
                 isFocusable = true
                 contentDescription = "入口目录筛选：" + label
@@ -153,27 +170,37 @@ class SearchCatalogActivity : Activity() {
             }
             categoryChips.add(chip)
             chipStrip.addView(chip, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)).apply {
-                rightMargin = dp(7)
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                rightMargin = dp(8)
             })
         }
         chipScroll.addView(chipStrip)
-        root.addView(chipScroll, LinearLayout.LayoutParams(-1, dp(48)))
+        root.addView(chipScroll, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(10)
+        })
         refreshCategoryChips()
         scanButton = Button(this).apply {
             text = "重新扫描应用搜索协议"
+            textSize = 14f
             OmniNativeUi.styleGlassButton(this@SearchCatalogActivity, this, palette)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
             setOnClickListener { if (!loading && !writing) fetch() }
         }
-        root.addView(scanButton, LinearLayout.LayoutParams(-1, dp(48)))
-        val scroll = ScrollView(this).apply { isFillViewport = true }
+        root.addView(scanButton, LinearLayout.LayoutParams(-1, -2))
+        // The whole page scrolls so headers and filters cannot consume all
+        // available height in split-screen, with the IME or at large font sizes.
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setBackgroundColor(Color.TRANSPARENT)
+        }
         itemsView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(7), 0, dp(20))
+            setPadding(0, dp(12), 0, dp(8))
         }
-        scroll.addView(itemsView)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(root)
+        root.addView(itemsView, LinearLayout.LayoutParams(-1, -2))
+        scroll.addView(root)
+        setContentView(scroll)
         query.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -221,8 +248,9 @@ class SearchCatalogActivity : Activity() {
             val active = index == selectedCategory
             chip.setTextColor(if (active) palette.accent else palette.secondary)
             chip.background = OmniNativeUi.background(this,
-                if (active) palette.accentSoft else palette.glass, 12,
+                if (active) palette.accentSoft else palette.glass, 16,
                 if (active) palette.strongLine else palette.line)
+            chip.foreground = OmniNativeUi.touchFeedback(this, palette, 16)
             chip.isSelected = active
         }
     }
@@ -304,9 +332,9 @@ class SearchCatalogActivity : Activity() {
         }
         val count = catalog.count { it.entry.kind == SearchEntryCatalog.Kind.APP_SEARCH }
         val note = buildString {
-            append("系统发现 ")
+            append("目录列出 ")
             append(count)
-            append(" 个公开应用搜索入口。只扫描当前可见应用；未出现不代表不支持。")
+            append(" 个应用搜索候选。公开协议与链接模板均需试运行确认；未出现不代表不支持。")
             if (protocolScan.partial) append(" 部分系统查询失败，结果可能不完整。")
             if (protocolScan.truncated) append(" 仅显示前 120 个已排序入口。")
             append(" 适配规则候选 ")
@@ -320,7 +348,41 @@ class SearchCatalogActivity : Activity() {
             append(appsWithPublicSearchEvidence)
             append(" 个有公开搜索证据。其余仅表示本次未发现，不能认定不支持。")
         }
-        itemsView.addView(label(note, 12f, palette.secondary))
+        val scanSummary = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            minimumHeight = dp(72)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = OmniNativeUi.background(this@SearchCatalogActivity, palette.wash, 16)
+            foreground = OmniNativeUi.touchFeedback(this@SearchCatalogActivity, palette, 16)
+            isFocusable = true
+            setOnClickListener {
+                AlertDialog.Builder(this@SearchCatalogActivity)
+                    .setTitle("扫描详情").setMessage(note)
+                    .setPositiveButton("关闭", null).show()
+            }
+        }
+        val summaryHeading = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        summaryHeading.addView(label("应用搜索候选 · " + count, 16f, palette.text).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        summaryHeading.addView(ImageView(this).apply {
+            setImageDrawable(OmniGlyph("forward", palette.secondary))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(dp(18), dp(18)).apply { leftMargin = dp(8) })
+        scanSummary.addView(summaryHeading)
+        scanSummary.addView(label("需试运行确认 · 点击查看扫描详情", 12f, palette.secondary))
+        if (protocolScan.partial || protocolScan.truncated) {
+            scanSummary.addView(label(buildString {
+                if (protocolScan.partial) append("部分查询失败，结果可能不完整。")
+                if (protocolScan.truncated) append("结果已达到显示上限。")
+            }, 12f, palette.secondary))
+        }
+        itemsView.addView(scanSummary, LinearLayout.LayoutParams(-1, -2).apply {
+            bottomMargin = dp(12)
+        })
         adapterWarning?.let {
             itemsView.addView(label(it, 12f, palette.secondary))
         }
@@ -337,7 +399,7 @@ class SearchCatalogActivity : Activity() {
         if (shown < filtered.size) {
             val more = Button(this).apply {
                 text = "继续显示（已显示 " + shown + " / " + filtered.size + "）"
-                textSize = 13f
+                textSize = 14f
                 OmniNativeUi.styleGlassButton(this@SearchCatalogActivity, this, palette)
                 setOnClickListener {
                     visibleLimit = SearchSourcePagePolicy.next(visibleLimit, filtered.size,
@@ -345,7 +407,7 @@ class SearchCatalogActivity : Activity() {
                     render()
                 }
             }
-            itemsView.addView(more, LinearLayout.LayoutParams(-1, dp(48)).apply {
+            itemsView.addView(more, LinearLayout.LayoutParams(-1, -2).apply {
                 bottomMargin = dp(9)
             })
         }
@@ -358,13 +420,30 @@ class SearchCatalogActivity : Activity() {
             !duplicate && !writing
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(9), dp(12), dp(9))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             background = OmniNativeUi.glassBackground(this@SearchCatalogActivity,
-                palette, 16, false)
+                palette, 20, false)
+            foreground = OmniNativeUi.touchFeedback(this@SearchCatalogActivity, palette, 20)
         }
-        val heading = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        heading.addView(label(entry.title, 16f, palette.text),
-            LinearLayout.LayoutParams(0, -2, 1f))
+        val heading = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val glyph = when (entry.kind) {
+            SearchEntryCatalog.Kind.WEB -> "search"
+            SearchEntryCatalog.Kind.APP_SEARCH -> "search"
+            SearchEntryCatalog.Kind.APP_FUNCTION -> "shortcut"
+            SearchEntryCatalog.Kind.APP_LAUNCH -> "app"
+        }
+        heading.addView(ImageView(this).apply {
+            setImageDrawable(OmniGlyph(glyph, palette.accent))
+            setPadding(dp(9), dp(9), dp(9), dp(9))
+            background = OmniNativeUi.background(this@SearchCatalogActivity, palette.wash, 13)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(12) })
+        heading.addView(label(entry.title, 16f, palette.text).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
         val action = Button(this).apply {
             text = when {
                 duplicate -> "已添加"
@@ -373,26 +452,29 @@ class SearchCatalogActivity : Activity() {
                 entry.requiresTest -> "试运行"
                 else -> "添加"
             }
-            textSize = 12f
+            textSize = 14f
             OmniNativeUi.styleGlassButton(this@SearchCatalogActivity, this, palette)
+            setPadding(dp(8), dp(10), dp(8), dp(10))
             isEnabled = ready
             setOnClickListener {
                 if (entry.requiresTest) explainTest(candidate) else save(candidate)
             }
         }
-        heading.addView(action, LinearLayout.LayoutParams(dp(92), dp(48)))
+        heading.addView(action, LinearLayout.LayoutParams(dp(92), -2))
         card.addView(heading)
         card.addView(label(entry.detail + " · " + candidate.explanation,
             12f, palette.secondary))
         if (entry.packageName != null)
-            card.addView(label(entry.packageName, 11f, palette.muted))
+            card.addView(label(entry.packageName, 12f, palette.muted))
         card.setOnClickListener {
             if (ready) {
                 if (entry.requiresTest) explainTest(candidate) else save(candidate)
             }
         }
+        card.isClickable = ready
+        card.isFocusable = ready
         itemsView.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
-            bottomMargin = dp(8)
+            bottomMargin = dp(10)
         })
     }
 
@@ -556,6 +638,7 @@ class SearchCatalogActivity : Activity() {
             text = value
             textSize = size
             setTextColor(color)
+            setLineSpacing(dp(2).toFloat(), 1f)
             setPadding(0, dp(3), 0, dp(5))
         }
 

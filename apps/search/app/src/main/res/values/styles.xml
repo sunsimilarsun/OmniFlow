@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- All three Search surfaces share one translucent window contract:
+    <!-- Only the main Search surface uses a translucent window:
          transparent decor, no system dim, and native frosted glass content.
-         Each Activity owns its own safe fallback and blur lifecycle. -->
+         Its Activity owns the safe fallback and blur lifecycle. -->
     <style name="Theme.OmniFlowSearch.Frosted"
         parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>

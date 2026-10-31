@@ -52,11 +52,8 @@ class SearchVisualConsistencyTest(unittest.TestCase):
         self.assertIn("setBackgroundColor(Color.TRANSPARENT)", catalog)
         ui = self.source("OmniNativeUi.kt")
         for key in ("pageBackdrop", "pageFallbackBackdrop"):
-            match = re.search(r'val\s+' + key +
-                r'\s*=\s*c\("(#[0-9a-fA-F]{8})",\s*"(#[0-9a-fA-F]{8})"\)', ui)
-            self.assertIsNotNone(match)
-            for color in match.groups():
-                self.assertLess(int(color[1:3], 16), 255)
+            # SafePage is intentionally opaque; only the launcher is translucent.
+            self.assertRegex(ui, r'val\s+' + key + r'\s*=\s*screen\b')
 
     def test_shared_control_palette_and_bar_icons(self):
         ui = self.source("OmniNativeUi.kt")
@@ -103,8 +100,8 @@ class SearchVisualConsistencyTest(unittest.TestCase):
         self.assertEqual(permissions, {"android.permission.READ_CONTACTS",
                                        "android.permission.READ_CALENDAR"})
         gradle = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn('versionCode = 13', gradle)
-        self.assertIn('versionName = "0.22.8-dev"', gradle)
+        self.assertIn('versionCode = 14', gradle)
+        self.assertIn('versionName = "0.22.9-dev"', gradle)
 
 
 if __name__ == "__main__":
