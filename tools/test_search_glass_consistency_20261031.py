@@ -82,7 +82,8 @@ class SearchVisualConsistencyTest(unittest.TestCase):
         self.assertIn("else panel.notice(text)", main)
         self.assertIn("LinearLayout.LayoutParams(dp(48),dp(48))", panel)
         self.assertIn("LinearLayout.LayoutParams(dp(48),dp(48)))", panel)
-        self.assertIn("LayoutParams(0, dp(48), 1f)", settings)
+        self.assertIn("LinearLayout.LayoutParams(dp(48), dp(48))", settings)
+        self.assertIn('contentDescription = "更多操作：" + title', settings)
 
     def test_catalog_filter_coalesces_text_updates_and_cleans_up(self):
         catalog = self.source("SearchCatalogActivity.kt")
