@@ -77,7 +77,8 @@ class SearchCatalogActivity : Activity() {
                 "catalog_category", 0)).coerceIn(0, categories.lastIndex)
         visibleLimit = (state?.getInt(FILTER_LIMIT, SearchSourcePagePolicy.CHUNK_SIZE)
             ?: SearchSourcePagePolicy.CHUNK_SIZE).coerceIn(
-                SearchSourcePagePolicy.CHUNK_SIZE, SearchSourcePagePolicy.MAX_SOURCES)
+                SearchSourcePagePolicy.CHUNK_SIZE,
+                SearchSourcePagePolicy.MAX_CATALOG_CANDIDATES)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(15), dp(16), dp(10))
@@ -330,7 +331,8 @@ class SearchCatalogActivity : Activity() {
                 14f, palette.secondary))
             return
         }
-        val shown = SearchSourcePagePolicy.count(visibleLimit, filtered.size)
+        val shown = SearchSourcePagePolicy.count(visibleLimit, filtered.size,
+            SearchSourcePagePolicy.MAX_CATALOG_CANDIDATES)
         filtered.take(shown).forEach(::addRow)
         if (shown < filtered.size) {
             val more = Button(this).apply {
@@ -338,7 +340,8 @@ class SearchCatalogActivity : Activity() {
                 textSize = 13f
                 OmniNativeUi.styleGlassButton(this@SearchCatalogActivity, this, palette)
                 setOnClickListener {
-                    visibleLimit = SearchSourcePagePolicy.next(visibleLimit, filtered.size)
+                    visibleLimit = SearchSourcePagePolicy.next(visibleLimit, filtered.size,
+                        SearchSourcePagePolicy.MAX_CATALOG_CANDIDATES)
                     render()
                 }
             }
