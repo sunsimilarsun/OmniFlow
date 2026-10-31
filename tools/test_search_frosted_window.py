@@ -19,7 +19,7 @@ class FrostedSearchWindowTest(unittest.TestCase):
     def read(self, filename):
         return (SRC / filename).read_text(encoding="utf-8")
 
-    def test_all_search_pages_share_the_frosted_window_theme(self):
+    def test_only_search_launcher_keeps_translucency_and_manager_pages_are_safe(self):
         root = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         app = root.find("application")
         self.assertEqual(app.get(ANDROID + "theme"),
@@ -29,16 +29,38 @@ class FrostedSearchWindowTest(unittest.TestCase):
             for activity in app.findall("activity")
         }
         self.assertEqual(len(activities), 3)
-        for page in ("SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity"):
+        launcher = activities["dev.omniflow.omniflow.SearchMainActivity"]
+        self.assertEqual(launcher.get(ANDROID + "theme"),
+                         "@style/Theme.OmniFlowSearch.Frosted")
+        self.assertEqual(launcher.get(ANDROID + "exported"), "true")
+        for page in ("SearchSettingsActivity", "SearchCatalogActivity"):
             activity = activities["dev.omniflow.omniflow." + page]
             self.assertEqual(activity.get(ANDROID + "theme"),
-                             "@style/Theme.OmniFlowSearch.Frosted")
-            self.assertEqual(activity.get(ANDROID + "windowSoftInputMode"), "adjustResize")
-        self.assertEqual(activities["dev.omniflow.omniflow.SearchMainActivity"].get(
-            ANDROID + "exported"), "true")
-        for page in ("SearchSettingsActivity", "SearchCatalogActivity"):
-            self.assertEqual(activities["dev.omniflow.omniflow." + page].get(
-                ANDROID + "exported"), "false")
+                             "@style/Theme.OmniFlowSearch.SafePage")
+            self.assertEqual(activity.get(ANDROID + "exported"), "false")
+        for activity in activities.values():
+            self.assertEqual(activity.get(ANDROID + "windowSoftInputMode"),
+                             "adjustResize")
+
+    def test_safe_pages_are_opaque_with_nonblack_window_background(self):
+        root = ET.parse(MAIN / "res/values/styles.xml").getroot()
+        theme = root.find("./style[@name='Theme.OmniFlowSearch.SafePage']")
+        self.assertIsNotNone(theme)
+        values = {
+            item.get("name"): (item.text or "").strip()
+            for item in theme.findall("item")
+        }
+        self.assertEqual(values["android:windowIsTranslucent"], "false")
+        self.assertEqual(values["android:backgroundDimEnabled"], "false")
+        self.assertEqual(values["android:windowBackground"],
+                         "@color/search_safe_page_background")
+        day = ET.parse(MAIN / "res/values/colors.xml").getroot()
+        night = ET.parse(MAIN / "res/values-night/colors.xml").getroot()
+        for root in (day, night):
+            color = root.find("./color[@name='search_safe_page_background']")
+            self.assertIsNotNone(color)
+            value = (color.text or "").lower().strip()
+            self.assertNotEqual(value, "#000000")
 
     def test_translucent_theme_does_not_dim_the_underlying_app(self):
         root = ET.parse(MAIN / "res/values/styles.xml").getroot()
