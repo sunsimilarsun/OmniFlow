@@ -199,9 +199,21 @@ internal class FloatingSearchPanel(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w,h,oldw,oldh)
         val widthDp = (w / resources.displayMetrics.density).toInt()
-        // v0.21 Demo: upper search bar is icon + keyword only.
+        // The visual default source name is deliberately omitted, as in the Demo.
         sourceName.visibility = View.GONE
         ai.text = if(widthDp < 360 || resources.configuration.fontScale > 1.2f) "AI" else "AI 搜索"
+        // A short viewport (landscape/IME) retains the filter row but drops
+        // the secondary helper line so results never sit under the keyboard.
+        val compact = h in 1 until dp(420)
+        helperRow.visibility = if (compact) View.GONE else View.VISIBLE
+        (scopeScroll.layoutParams as? LayoutParams)?.let {
+            it.topMargin = dp(if (compact) 78 else 120)
+            scopeScroll.layoutParams = it
+        }
+        (resultScroll.layoutParams as? LayoutParams)?.let {
+            it.topMargin = dp(if (compact) 130 else 172)
+            resultScroll.layoutParams = it
+        }
     }
     /** Names can be hidden visually, without removing accessibility or changing route IDs. */
     fun setSourceLabelVisibility(visible: Boolean) {
