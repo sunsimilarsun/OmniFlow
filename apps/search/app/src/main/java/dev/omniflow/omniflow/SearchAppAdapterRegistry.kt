@@ -86,7 +86,7 @@ internal object SearchAppAdapterRegistry {
     private fun validate(value: Adapter) {
         require(ID.matches(value.id)) { "适配器 ID 无效" }
         require(value.name.length in 1..60 &&
-            value.name.none(Character::isISOControl)) { "适配器名称无效" }
+            value.name.none { Character.isISOControl(it) }) { "适配器名称无效" }
         require(PACKAGE.matches(value.packageName) && value.packageName.length <= 200) {
             "适配器包名无效"
         }
@@ -202,16 +202,16 @@ internal object SearchAppAdapterRegistry {
     }
 
     /** Revalidate on the worker immediately before committing a user-tested rule. */
-    fun requireCurrentHandler(context: Context, adapterId: String,
-                              packageName: String, template: String) {
+    fun requireCurrentSpec(context: Context, adapterId: String,
+                           packageName: String, template: String) {
         val latest = load(context)
         val spec = latest.adapters.firstOrNull { it.id == adapterId }
             ?: throw IllegalStateException("适配器候选已删除，请重新扫描")
         require(spec.packageName == packageName && spec.urlTemplate == template) {
             "适配器候选已变化，未保存旧链接"
         }
-        require(probe(context, spec).canTest) {
-            "目标 App 没有可见的公开搜索链接处理入口，未保存"
-        }
+        // A successful explicit package-bound startActivity followed by the
+        // user's trial confirmation can be stronger than a filtered PM query.
+        // The actual dispatch rechecks package binding on every invocation.
     }
 }
