@@ -58,7 +58,7 @@ class S1S2AppAdapterTest(unittest.TestCase):
         self.assertIn("private fun combined(base:", source)
         self.assertIn('value.urlTemplate.startsWith("https://")', source)
         self.assertIn('value.urlTemplate.split("{query}").size == 2', source)
-        self.assertIn('require(json', source) if False else None
+        self.assertIn('require(row.opt(key) is String)', source)
         self.assertIn("value.referenceUrl.isNotBlank()", source)
         self.assertIn(".putString(KEY, raw).putString(NONCE, UUID.randomUUID().toString())",
                       source)
@@ -73,7 +73,7 @@ class S1S2AppAdapterTest(unittest.TestCase):
                       source)
         self.assertIn("Intent(Intent.ACTION_VIEW, uri).setPackage(adapter.packageName)",
                       source)
-        self.assertIn("source", source)
+        self.assertIn("State.NOT_VISIBLE_OR_MISSING", source)
         self.assertIn("不代表不支持", self.source("SearchCatalogActivity.kt"))
         self.assertIn("不能据此认定关键词搜索成功",
                       self.source("SearchCatalogActivity.kt"))
@@ -93,7 +93,7 @@ class S1S2AppAdapterTest(unittest.TestCase):
         self.assertIn("pendingTestId != entry.key", ui)
         self.assertIn("NativeRouteDispatch.execute(this, route)", ui)
         self.assertIn("SearchAppAdapterRegistry.requireCurrentSpec(", ui)
-        self.assertIn("在目标 App", ui)
+        self.assertIn("目标 App 是否真正展示了关键词", ui)
         self.assertIn("只打开 App", ui)
 
     def test_dispatch_is_package_bound_without_implicit_browser_fallback(self):
