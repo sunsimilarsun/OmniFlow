@@ -49,3 +49,9 @@ Search v0.22.0-dev 已集成公开 App 搜索协议发现、一键入口目录�
 在 U1 紧凑来源列表上新增 24 条/批的来源与入口目录分页，首屏不再直接创建全部匹配条目。设置页变更通过同步 `NativeRouteStore.update` 和稳定规则 ID 进行无冲突合并：保留其他页面新增/修改的不同来源，针对同规则冲突、陈旧排序和整份覆盖拒绝静默写入。保存后的刷新优先保留筛选框焦点及滚动位置。主窗口的透明毛玻璃以及 Settings/Catalog 的 SafePage 稳定窗口继续保持不变。
 
 本轮候选版本 `0.22.5-dev+10`，分支 `feature/search-u2-paged-atomic-rules-20261031`，完整验收见 [U2 交接](../../docs/SEARCH_U2_PAGED_ATOMIC_SOURCES_20261031.md)。**这份源码尚未在 Windows/Android 构建、运行 JUnit、Lint、真机或签名验收；并非已经发布 APK。** 未触发 GitHub Actions，未合入 main。
+
+## v0.22.6-dev U3 · 数据安全与回归验收（源码候选）
+
+以 U2 的来源分批展示与同步规则存储为基线，新增明确的 `REPLACE_ALL`/`REORDER` 严格快照比较，修复整份 JSON 导入只修改一条规则时可能误做局部合并的问题；重复选择相同应用快捷动作不再新增相同记录，删除前要求已保存快捷入口身份完全一致；规则文件执行类型校验，损坏恢复前先保存原始 JSON 到私有隔离槽且必须由用户确认。所有规则和已选择快捷动作仍归独立 Search 所有，SafePage 稳定窗口和 Dock 即搜交互保持。
+
+候选分支：`feature/search-u3-data-safety-regression-20261031`，版本 `0.22.6-dev+11`。请参阅 [U3 数据安全回归与 Windows 真机验收](../../docs/SEARCH_U3_DATA_SAFETY_REGRESSION_20261031.md)。**本候选尚未执行 Android Gradle/JUnit/Lint、生成/签名 APK 或完成真实设备覆盖升级；不能沿用旧版本的通过结论。** 未运行 GitHub Actions、未合并 main。
