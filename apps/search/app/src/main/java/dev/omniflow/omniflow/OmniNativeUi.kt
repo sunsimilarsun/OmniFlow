@@ -159,6 +159,8 @@ class OmniGlyph(private val name: String, private val tint: Int): Drawable() {
             "sliders" -> {for(y in listOf(6f,12f,18f))line(3f,y,21f,y)
                 canvas.drawCircle(8f,6f,2f,pen);canvas.drawCircle(16f,12f,2f,pen);canvas.drawCircle(10f,18f,2f,pen)}
             "menu" -> for(y in listOf(5f,12f,19f)) line(4f,y,20f,y)
+            "layers" -> {path(12f,3f,21f,8f,12f,13f,3f,8f,12f,3f)
+                path(3f,13f,12f,18f,21f,13f);path(3f,18f,12f,23f,21f,18f)}
             "more" -> { pen.style = Paint.Style.FILL
                 for (y in listOf(5f,12f,19f)) canvas.drawCircle(12f,y,1.6f,pen) }
             "calculator" -> {canvas.drawRoundRect(5f,2f,19f,22f,2f,2f,pen)
