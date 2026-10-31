@@ -61,7 +61,7 @@ class SearchCompactSourceManagerTest(unittest.TestCase):
     def test_picked_shortcuts_and_sources_remain_in_one_manager(self):
         settings = self.read("SearchSettingsActivity.kt")
         self.assertIn("showRule(rule, index, list, effectiveDefault)", settings)
-        self.assertIn("showPickedShortcut(shortcut, list)", settings)
+        self.assertIn("matchingShortcuts.take(shortcutSlots).forEach { showPickedShortcut(it, list) }", settings)
         self.assertIn("NativePickedShortcutStore.delete(applicationContext, entry.id, entry)", settings)
         self.assertIn("confirmPickedShortcutDeletion(entry)", settings)
         self.assertIn("private fun renderMinimalRecovery(", settings)

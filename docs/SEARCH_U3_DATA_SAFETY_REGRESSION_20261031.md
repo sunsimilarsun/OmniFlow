@@ -1,5 +1,7 @@
 # OmniFlow Search U3 · 数据安全与回归验收交接
 
+> 本文保留源码交接时的验证状态。后续 Windows 本地编译、保存回执修正和实际测试结果见 [v0.22.6 本地构建报告](SEARCH_V0226_LOCAL_BUILD_20261031.md)；设备数据安全矩阵仍未执行。
+
 日期：2026-10-31  
 仓库：`sunsimilarsun/OmniFlow`  
 基线：`feature/search-u2-paged-atomic-rules-20261031` @ `0f7c984aec83c9e2d6857bfe5e351ecc820c9019`  

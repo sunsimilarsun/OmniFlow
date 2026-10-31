@@ -33,7 +33,9 @@ class SearchU3DataSafetyTest {
 
     @Test fun unrelatedIncrementalChangeStillMergesWithoutDroppingTheCatalogEntry() {
         val requested = old.map { if (it.id == "google") it.copy(enabled = false) else it }
-        assertEquals(requested + appended, SearchRuleEditPolicy.reconcile(old, requested, appended))
+        val merged = SearchRuleEditPolicy.reconcile(old, requested, appended)
+        assertEquals(requested + appended.last(), merged)
+        assertEquals(appended.map { it.id }, merged.map { it.id })
     }
 
     @Test fun savedJsonRejectsInvalidBooleanTypesInsteadOfSilentlyConverting() {
