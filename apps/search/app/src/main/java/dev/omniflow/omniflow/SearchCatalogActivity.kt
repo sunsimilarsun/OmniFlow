@@ -35,6 +35,7 @@ class SearchCatalogActivity : Activity() {
     private lateinit var itemsView: LinearLayout
     private lateinit var query: EditText
     private lateinit var category: Spinner
+    private val categoryChips = mutableListOf<TextView>()
     private lateinit var scanButton: Button
     private var protocolScan = NativeAppSearchDiscovery.Scan(emptyList(), false, false)
     private var catalog = emptyList<SearchEntryCatalog.Candidate>()
@@ -110,7 +111,49 @@ class SearchCatalogActivity : Activity() {
                 palette, 14, false)
         }
         category.setSelection(selectedCategory)
-        root.addView(category, LinearLayout.LayoutParams(-1, dp(48)))
+        // Keep the existing Spinner as an internal accessibility/category adapter,
+        // but present the same horizontally-scrolling chips as the Search Demo.
+        category.visibility = View.GONE
+        root.addView(category, LinearLayout.LayoutParams(-1, 0))
+        val chipScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        val chipStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        categories.forEachIndexed { index, label ->
+            val chip = TextView(this).apply {
+                text = label
+                textSize = 12f
+                gravity = Gravity.CENTER
+                minimumWidth = dp(48)
+                minimumHeight = dp(44)
+                setPadding(dp(12), 0, dp(12), 0)
+                isClickable = true
+                isFocusable = true
+                contentDescription = "入口目录筛选：" + label
+                setOnClickListener {
+                    if (selectedCategory != index) {
+                        selectedCategory = index
+                        category.setSelection(index)
+                        visibleLimit = SearchSourcePagePolicy.CHUNK_SIZE
+                        pendingFilter?.let(ui::removeCallbacks)
+                        pendingFilter = null
+                        refreshCategoryChips()
+                        render()
+                    }
+                }
+            }
+            categoryChips.add(chip)
+            chipStrip.addView(chip, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)).apply {
+                rightMargin = dp(7)
+            })
+        }
+        chipScroll.addView(chipStrip)
+        root.addView(chipScroll, LinearLayout.LayoutParams(-1, dp(48)))
+        refreshCategoryChips()
         scanButton = Button(this).apply {
             text = "重新扫描应用搜索协议"
             OmniNativeUi.styleGlassButton(this@SearchCatalogActivity, this, palette)
@@ -141,6 +184,7 @@ class SearchCatalogActivity : Activity() {
                                         position: Int, id: Long) {
                 if (selectedCategory == position) return
                 selectedCategory = position
+                refreshCategoryChips()
                 visibleLimit = SearchSourcePagePolicy.CHUNK_SIZE
                 pendingFilter?.let(ui::removeCallbacks)
                 pendingFilter = null
@@ -166,6 +210,17 @@ class SearchCatalogActivity : Activity() {
         if (!loading && pendingTestId != null) ui.post { showTestResult() }
     }
 
+    private fun refreshCategoryChips() {
+        categoryChips.forEachIndexed { index, chip ->
+            val active = index == selectedCategory
+            chip.setTextColor(if (active) palette.accent else palette.secondary)
+            chip.background = OmniNativeUi.background(this,
+                if (active) palette.accentSoft else palette.glass, 12,
+                if (active) palette.strongLine else palette.line)
+            chip.isSelected = active
+        }
+    }
+
     override fun onPause() {
         resumed = false
         super.onPause()
@@ -175,6 +230,7 @@ class SearchCatalogActivity : Activity() {
         generation++
         pendingFilter?.let(ui::removeCallbacks)
         pendingFilter = null
+        categoryChips.clear()
         // Confirmed writes continue across rotation; pending confirmation is
         // restored separately and never triggers an automatic save.
         worker.shutdown()
@@ -218,7 +274,7 @@ class SearchCatalogActivity : Activity() {
 
     private fun visible(entry: SearchEntryCatalog.Entry): Boolean {
         if (!SearchEntryCatalog.matches(entry, query.text.toString())) return false
-        return when (category.selectedItemPosition) {
+        return when (selectedCategory) {
             1 -> entry.kind == SearchEntryCatalog.Kind.WEB
             2 -> entry.kind == SearchEntryCatalog.Kind.APP_SEARCH
             3 -> entry.kind == SearchEntryCatalog.Kind.APP_FUNCTION
