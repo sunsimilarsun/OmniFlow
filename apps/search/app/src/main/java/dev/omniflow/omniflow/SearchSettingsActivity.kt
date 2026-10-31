@@ -415,6 +415,15 @@ class SearchSettingsActivity : Activity() {
      * The source list is display-only: original indices and IDs are preserved.
      */
     private fun renderSourceRows() {
+        try {
+            drawSourceRows()
+        } catch (error: RuntimeException) {
+            android.util.Log.e("OmniFlowSearch", "SearchSettings list render failed", error)
+            renderMinimalRecovery(error)
+        }
+    }
+
+    private fun drawSourceRows() {
         val list = sourceRows ?: return
         if (list.parent == null) return
         list.removeAllViews()
