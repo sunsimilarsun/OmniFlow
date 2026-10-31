@@ -130,8 +130,8 @@ internal object SearchEntryCatalog {
         }
         return rules.any {
             it.actionType == kind && (entry.kind != Kind.APP_SEARCH ||
-                it.entryType == if (entry.adapterId != null)
-                    "public_deeplink" else "public_activity") &&
+                it.entryType == (if (entry.adapterId != null)
+                    "public_deeplink" else "public_activity")) &&
                 it.urlTemplate == entry.urlTemplate &&
                 it.packageName == entry.packageName &&
                 it.targetClass == entry.targetClass &&
