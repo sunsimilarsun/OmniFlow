@@ -16,29 +16,28 @@ class SearchVisualConsistencyTest(unittest.TestCase):
     def source(self, name):
         return (SRC / name).read_text(encoding="utf-8")
 
-    def test_all_three_pages_use_one_frosted_theme(self):
+    def test_main_is_frosted_and_managers_use_safe_theme(self):
         tree = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         activities = tree.findall("./application/activity")
         self.assertEqual(len(activities), 3)
-        names = {
-            x.get(ANDROID + "name"): x for x in activities
-        }
-        for name in ("SearchMainActivity", "SearchSettingsActivity",
-                     "SearchCatalogActivity"):
+        names = {x.get(ANDROID + "name"): x for x in activities}
+        self.assertEqual(names["dev.omniflow.omniflow.SearchMainActivity"].get(
+            ANDROID + "theme"), "@style/Theme.OmniFlowSearch.Frosted")
+        for name in ("SearchSettingsActivity", "SearchCatalogActivity"):
             self.assertEqual(names["dev.omniflow.omniflow." + name].get(
-                ANDROID + "theme"), "@style/Theme.OmniFlowSearch.Frosted")
+                ANDROID + "theme"), "@style/Theme.OmniFlowSearch.SafePage")
         self.assertEqual(sum(x.get(ANDROID + "exported") == "true"
                              for x in activities), 1)
 
-    def test_page_glass_has_runtime_blur_fallback(self):
+    def test_page_glass_preserves_controls_but_disables_fullscreen_blur(self):
         page = self.source("SearchGlassPageWindow.kt")
-        for required in ("FLAG_BLUR_BEHIND", "setBlurBehindRadius",
-                         "Build.VERSION.SDK_INT >= 31",
-                         "addCrossWindowBlurEnabledListener",
-                         "removeCrossWindowBlurEnabledListener",
-                         "pageBackdrop", "pageFallbackBackdrop",
-                         "FLAG_DIM_BEHIND", "setDimAmount(0f)"):
-            self.assertIn(required, page)
+        self.assertIn("FLAG_BLUR_BEHIND", page)
+        self.assertIn("FLAG_DIM_BEHIND", page)
+        self.assertIn("window.setBackgroundDrawable(ColorDrawable(surface))", page)
+        self.assertIn("appearance.screen", page)
+        self.assertNotIn("setBlurBehindRadius(", page)
+        self.assertNotIn("addCrossWindowBlurEnabledListener", page)
+        self.assertNotIn("removeCrossWindowBlurEnabledListener", page)
         self.assertIn("glassWindow.attach()", self.source("SearchSettingsActivity.kt"))
         self.assertIn("glassWindow.detach()", self.source("SearchSettingsActivity.kt"))
         self.assertIn("glassWindow.attach()", self.source("SearchCatalogActivity.kt"))
@@ -103,8 +102,8 @@ class SearchVisualConsistencyTest(unittest.TestCase):
         self.assertEqual(permissions, {"android.permission.READ_CONTACTS",
                                        "android.permission.READ_CALENDAR"})
         gradle = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn('versionCode = 7', gradle)
-        self.assertIn('versionName = "0.22.2-dev"', gradle)
+        self.assertIn('versionCode = 8', gradle)
+        self.assertIn('versionName = "0.22.3-dev"', gradle)
 
 
 if __name__ == "__main__":
