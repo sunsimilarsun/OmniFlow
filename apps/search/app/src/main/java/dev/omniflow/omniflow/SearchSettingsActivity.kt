@@ -779,7 +779,7 @@ class SearchSettingsActivity : Activity() {
             .setPositiveButton("删除") { _, _ ->
                 io.execute {
                     val result = runCatching {
-                        NativePickedShortcutStore.delete(applicationContext, entry.id)
+                        NativePickedShortcutStore.delete(applicationContext, entry.id, entry)
                     }
                     ui.post {
                         if (isFinishing || isDestroyed) return@post
