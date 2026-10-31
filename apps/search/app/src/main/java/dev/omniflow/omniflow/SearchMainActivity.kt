@@ -481,19 +481,25 @@ class SearchMainActivity : Activity() {
     }
 
     private fun showMenu() {
-        val items = arrayOf("搜索来源与快捷入口", "刷新本机索引", "主题", "显示/隐藏来源名称", "启动诊断")
-        AlertDialog.Builder(this).setTitle("Search 菜单").setItems(items) { _, index ->
-            when (index) {
-                0 -> openSettings()
-                1 -> {
-                    NativeLocalSearch.invalidateCaches()
-                    scheduleSearch(panel.input.text.toString())
-                }
-                2 -> showThemeChooser()
-                3 -> updateAppearance { p -> p.copy(showSourceLabels = !p.showSourceLabels) }
-                4 -> showDiagnostics()
-            }
-        }.show()
+        SearchGlassMenu.show(this, "Search 菜单", listOf(
+            SearchGlassMenu.Item("搜索来源与快捷入口",
+                "网页搜索、应用内部搜索、快捷动作统一管理", "layers") {
+                openSettings()
+            },
+            SearchGlassMenu.Item("刷新本机搜索",
+                "重新读取应用和系统快捷入口", "refresh") {
+                NativeLocalSearch.invalidateCaches()
+                scheduleSearch(panel.input.text.toString())
+            },
+            SearchGlassMenu.Item("主题",
+                "浅色、深色或跟随系统", "theme") { showThemeChooser() },
+            SearchGlassMenu.Item("显示/隐藏来源名称",
+                "仅影响底部搜索来源 Dock", "settings") {
+                updateAppearance { p -> p.copy(showSourceLabels = !p.showSourceLabels) }
+            },
+            SearchGlassMenu.Item("启动诊断",
+                "查看已连接来源与系统权限限制", "shield") { showDiagnostics() }
+        ))
     }
 
     private fun showThemeChooser() {
