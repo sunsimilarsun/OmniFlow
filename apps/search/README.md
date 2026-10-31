@@ -55,3 +55,9 @@ Search v0.22.0-dev 已集成公开 App 搜索协议发现、一键入口目录�
 以 U2 的来源分批展示与同步规则存储为基线，新增明确的 `REPLACE_ALL`/`REORDER` 严格快照比较，修复整份 JSON 导入只修改一条规则时可能误做局部合并的问题；重复选择相同应用快捷动作不再新增相同记录，删除前要求已保存快捷入口身份完全一致；规则文件执行类型校验，损坏恢复前先保存原始 JSON 到私有隔离槽且必须由用户确认。所有规则和已选择快捷动作仍归独立 Search 所有，SafePage 稳定窗口和 Dock 即搜交互保持。
 
 候选分支：`feature/search-u3-data-safety-regression-20261031`，版本 `0.22.6-dev+11`。请参阅 [U3 数据安全回归与 Windows 真机验收](../../docs/SEARCH_U3_DATA_SAFETY_REGRESSION_20261031.md)。**本候选尚未执行 Android Gradle/JUnit/Lint、生成/签名 APK 或完成真实设备覆盖升级；不能沿用旧版本的通过结论。** 未运行 GitHub Actions、未合并 main。
+
+## v0.22.7-dev · Demo / 实际 UI 双向对齐（源码候选）
+
+以真正发布并通过 **Windows 本地编译** 的 `codex/search-v0226-build-20261031` 为基线，而不是落后于其快捷方式保存回执修复的原 U3 分支。新版本 `0.22.7-dev+12` 将用户提供的 `OmniFlow_Search_UI_v0.21_Direct_Search_Glass.html` 作为视觉参考：主搜索页补充本机优先辅助信息和结果类别标签、匹配数量标题；来源统一管理页增加三类真实统计与横向筛选、入口目录采用相同玻璃 Chips；Search 菜单采用原生玻璃底部面板，厂商不支持时回退平台菜单。保留主 Search 透明 Frosted / Settings-Catalog 安全 SafePage 窗口、持久默认来源、Dock 点击即搜和原有存储安全。
+
+**演示也同步调整**：不把浏览器原型的历史记录/常用应用/虚构 Shortcut 当作 Android 已实现功能；快捷入口不作为 Dock 搜索来源；默认来源无效时不静默切换。更新的 HTML 单文件在对话中提供，仓库内的 [v0.22.7 视觉/功能对齐记录](../../docs/SEARCH_V0227_UI_DEMO_PARITY_20261031.md) 描述变更及 Windows 验收步骤。**本版本源码尚未进行 Android Gradle、完整 JUnit、Lint、APK 构建、签名或真机验收。** GitHub Actions 没有运行，main 未变更。
