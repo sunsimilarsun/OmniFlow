@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.CancellationSignal
 import java.text.Normalizer
 import java.util.Locale
 import java.util.UUID
@@ -25,7 +26,8 @@ internal object SearchEntryCatalog {
         val urlTemplate: String = "",
         val packageName: String? = null,
         val targetClass: String? = null,
-        val protocolEvidence: NativeAppSearchDiscovery.Evidence? = null
+        val protocolEvidence: NativeAppSearchDiscovery.Evidence? = null,
+        val staticRef: StaticShortcutPolicy.Ref? = null
     ) {
         val requiresTest: Boolean get() = kind == Kind.APP_FUNCTION ||
             (kind == Kind.APP_SEARCH &&
@@ -35,7 +37,8 @@ internal object SearchEntryCatalog {
     data class Candidate(val entry: Entry, val detected: Boolean, val explanation: String)
 
     data class Scan(val candidates: List<Candidate>,
-                    val searchProtocols: NativeAppSearchDiscovery.Scan)
+                    val searchProtocols: NativeAppSearchDiscovery.Scan,
+                    val staticShortcuts: NativeStaticShortcuts.Scan = NativeStaticShortcuts.Scan())
 
     val web = listOf(
         Entry("google", "Google", "网页搜索", "谷歌 搜索 网络", Kind.WEB,
@@ -85,6 +88,7 @@ internal object SearchEntryCatalog {
     }
 
     fun toRule(entry: Entry): NativeRouteStore.Rule {
+        require(entry.staticRef == null) { "静态声明保存为受版本约束的引用，不转换成丢失参数的 URL" }
         require(entry.title.isNotBlank() && entry.title.length <= 60)
         val rule = when (entry.kind) {
             Kind.WEB -> NativeRouteStore.Rule(
@@ -111,6 +115,7 @@ internal object SearchEntryCatalog {
     }
 
     fun alreadyAdded(entry: Entry, rules: List<NativeRouteStore.Rule>): Boolean {
+        if (entry.staticRef != null) return false // The separate reference store owns these selections.
         val kind = when (entry.kind) {
             Kind.WEB -> "url"
             Kind.APP_SEARCH -> "app_search"
@@ -169,7 +174,7 @@ internal object SearchEntryCatalog {
             .take(120).toList()
     }
 
-    fun discover(context: Context): Scan {
+    fun discover(context: Context, cancellation: CancellationSignal? = null): Scan {
         val defaults = web.map { Candidate(it, true, "可直接添加") }
         val protocolScan = NativeAppSearchDiscovery.discover(context)
         val internalSearches = protocolScan.endpoints.map { endpoint ->
@@ -196,6 +201,18 @@ internal object SearchEntryCatalog {
         val installed = installedLaunchers(context).map {
             Candidate(it, true, "系统公开的应用启动 Activity")
         }
-        return Scan(defaults + internalSearches + functions + installed, protocolScan)
+        cancellation?.throwIfCanceled()
+        val statics = if (OmniUiPreferences.read(context).scopes.apps)
+            NativeStaticShortcuts.scan(context, cancellation)
+        else NativeStaticShortcuts.Scan(warnings = listOf("本机应用搜索已关闭，未扫描静态快捷方式。"))
+        val staticEntries = statics.candidates.map { candidate ->
+            val ref = candidate.ref
+            Candidate(Entry("static:" + ref.key, ref.label,
+                "应用静态声明 · ${ref.appLabel} · ${candidate.steps} 步 Intent",
+                "${ref.appLabel} ${ref.owner} ${ref.shortcutId}", Kind.APP_FUNCTION,
+                packageName = ref.owner, targetClass = ref.launcher, staticRef = ref),
+                candidate.runnable, candidate.problem ?: "普通模式可试运行；无需助手、Launcher 或 Root")
+        }
+        return Scan(defaults + internalSearches + functions + staticEntries + installed, protocolScan, statics)
     }
 }

@@ -42,7 +42,7 @@ class SearchAccessSourceTest(unittest.TestCase):
 
     def test_user_entrypoints_remain_bounded(self):
         activities = ET.parse(APP / "AndroidManifest.xml").findall("application/activity")
-        self.assertEqual(len(activities), 5)
+        self.assertEqual(len(activities), 6)
         self.assertEqual([x.get(NS + "name") for x in activities if x.get(NS + "exported") == "true"],
             ["dev.omniflow.omniflow.SearchMainActivity"])
 
@@ -121,7 +121,8 @@ class SearchAccessSourceTest(unittest.TestCase):
         self.assertIn("if (!prefs.scopes.apps)", code)
         ui = self.read("SearchShortcutsActivity.kt")
         self.assertIn("OmniUiPreferences.read(applicationContext).scopes.apps", ui)
-        self.assertIn("NativeLocalSearch.openAsync", ui)
+        self.assertIn("NativeStaticShortcutStore.openAsync", ui)
+        self.assertIn("NativeLocalSearch.openAsync", self.read("NativeStaticShortcutStore.kt"))
 
     def test_directory_changes_and_cancellation(self):
         code = self.read("SearchShortcutsActivity.kt")
@@ -147,7 +148,7 @@ class SearchAccessSourceTest(unittest.TestCase):
 
     def test_version_advanced(self):
         build = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", build).group(1)), 13)
+        self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", build).group(1)), 14)
         self.assertRegex(build, r'versionName = "[0-9]+\.[0-9]+\.[0-9]+-dev"')
 
 

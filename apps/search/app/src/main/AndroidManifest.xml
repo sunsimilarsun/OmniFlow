@@ -42,6 +42,12 @@
         android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
+        <activity
+            android:name="dev.omniflow.omniflow.SearchProductActivity"
+            android:theme="@style/Theme.OmniFlowSearch.SafePage"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- User-invoked permission diagnostics and a paged shortcut browser. -->
         <activity
             android:name="dev.omniflow.omniflow.SearchAccessActivity"

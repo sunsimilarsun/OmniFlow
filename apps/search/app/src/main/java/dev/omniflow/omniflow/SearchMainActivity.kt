@@ -2,8 +2,8 @@ package dev.omniflow.omniflow
 
 import android.app.Activity
 import android.app.ActivityManager
-import android.app.AlertDialog
 import android.app.Dialog
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -57,26 +57,28 @@ class SearchMainActivity : Activity() {
     private var blurEnabled = false
     private lateinit var componentGlass: SearchComponentGlass
     private var iconGeneration = 0L
+    private data class QueryBatch(val parsed: SearchQueryParser.Parsed,
+        val items: List<NativeLocalSearch.Item>, val status: NativeLocalSearch.Result?,
+        val staticReadFailed: Boolean)
+
     private var resultScope = SearchResultScope.ALL
     private var transientDialog: Dialog? = null
     private var resumedForInput = false
     private var launchKeyboardPending = false
+    private var presentationLoaded = false
     private var keyboardAttemptsRemaining = 0
+    private var product = SearchProductPreferences()
+    private var landingItems = emptyList<NativeLocalSearch.Item>()
+    private var landingProblems = emptyList<String>()
+    private data class LandingRead(val items: List<NativeLocalSearch.Item>, val problems: List<String>)
     private val showLaunchKeyboard = Runnable { showPendingLaunchKeyboard() }
     private data class ConfigurationSearchState(val query: String, val scope: String)
-    private data class PresentedResult(
-        val raw: String,
-        val parsed: SearchQueryParser.Parsed,
-        val items: List<NativeLocalSearch.Item>,
-        val status: NativeLocalSearch.Result?
-    )
+    private data class PresentedResult(val raw: String, val batch: QueryBatch)
     private var lastPresented: PresentedResult? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        // The translucent Activity theme exposes the launcher / previous app.
-        // Never let Android's default dim or an opaque decor fill turn it black.
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window.setDimAmount(0f)
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
@@ -85,40 +87,35 @@ class SearchMainActivity : Activity() {
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         root = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }
         panel = FloatingSearchPanel(this, { finish() }, { executeDefault() },
-            { openSettings() }, { showMessage("AI 接口将在独立 AI APK 合同完成后开放") })
+            { openSettings() }, { showMessage("AI 交接尚未接入，本版不发送此查询") })
         panel.setAiVisible(false)
         panel.setMenuAction { showMenu() }
+        panel.setPermissionsAction { openProduct("preferences") }
         panel.setResultScope(resultScope, ::selectResultScope)
-        root.addView(panel, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        root.addView(panel, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         panel.input.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 scheduleSearch(s?.toString().orEmpty())
             }
-            override fun afterTextChanged(s: Editable?) {}
+            override fun afterTextChanged(s: Editable?) = Unit
         })
         panel.input.setOnEditorActionListener { _, action, event ->
             when {
                 event?.keyCode == android.view.KeyEvent.KEYCODE_ENTER -> {
-                    if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0)
-                        submitSearch()
+                    if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) submitSearch()
                     true
                 }
-                event == null && action == EditorInfo.IME_ACTION_SEARCH -> {
-                    submitSearch(); true
-                }
+                event == null && action == EditorInfo.IME_ACTION_SEARCH -> { submitSearch(); true }
                 else -> false
             }
         }
         installInsets()
         installBlur()
         val retained = lastNonConfigurationInstance as? ConfigurationSearchState
-        if (retained == null) openSearchSession(intent)
-        else restoreConfigurationSearch(retained)
+        if (retained == null) openSearchSession(intent) else restoreConfigurationSearch(retained)
     }
-
     override fun onResume() {
         super.onResume()
         resumedForInput = true
@@ -127,7 +124,6 @@ class SearchMainActivity : Activity() {
         loadSettingsAndSources()
         scheduleLaunchKeyboard()
     }
-
     override fun onPause() {
         resumedForInput = false
         launchKeyboardPending = false
@@ -137,146 +133,91 @@ class SearchMainActivity : Activity() {
         componentGlass.stop()
         super.onPause()
     }
-
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        openSearchSession(intent)
+        super.onNewIntent(intent); setIntent(intent); openSearchSession(intent)
     }
-
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) scheduleLaunchKeyboard()
     }
-
     @Suppress("DEPRECATION")
     override fun onRetainNonConfigurationInstance(): Any? =
-        if (this::panel.isInitialized)
-            ConfigurationSearchState(panel.input.text.toString(), resultScope)
-        else null
-
+        if (this::panel.isInitialized) ConfigurationSearchState(panel.input.text.toString(), resultScope) else null
     override fun onDestroy() {
         launchKeyboardPending = false
         ui.removeCallbacks(showLaunchKeyboard)
         dismissTransientDialog()
-        cancelSearch()
-        queryWorker.shutdownNow()
-        componentGlass.stop()
+        cancelSearch(); queryWorker.shutdownNow(); componentGlass.stop()
         if (Build.VERSION.SDK_INT >= 35) root.setOnApplyWindowInsetsListener(null)
         super.onDestroy()
     }
-
-    /** A new launch starts a search session. Activity/result resumes deliberately
-     * do not call this, so permission and file/shortcut picker returns keep their flow. */
+    // Only a new entry resets the session. Permission and trial returns use onResume instead.
     private fun openSearchSession(incoming: Intent?) {
-        hideCurrentTaskFromRecents()
-        dismissTransientDialog()
-        cancelSearch()
-        lastPresented = null
-        resultScope = SearchResultScope.ALL
+        presentationLoaded = false
+        hideCurrentTaskFromRecents(); dismissTransientDialog(); cancelSearch()
+        lastPresented = null; resultScope = SearchResultScope.ALL
         panel.setResultScope(resultScope, ::selectResultScope)
-        panel.input.setText("")
-        panel.clearResults()
-        panel.resultScroll.scrollTo(0, 0)
-        showLanding()
-        readIncoming(incoming)
-        launchKeyboardPending = true
-        keyboardAttemptsRemaining = 3
-        panel.input.requestFocus()
-        scheduleLaunchKeyboard()
+        panel.input.setText(""); panel.clearResults(); panel.resultScroll.scrollTo(0, 0)
+        showLanding(); readIncoming(incoming)
+        launchKeyboardPending = true; keyboardAttemptsRemaining = 3
+        panel.input.requestFocus(); scheduleLaunchKeyboard()
     }
-
-    /** Rotation/theme recreation continues the visible search, without replaying
-     * an old share Intent. This in-memory state cannot survive process death or
-     * turn an ordinary new app launch into restoration of an old session. */
     private fun restoreConfigurationSearch(state: ConfigurationSearchState) {
         hideCurrentTaskFromRecents()
         resultScope = state.scope.takeIf(SearchResultScope::valid) ?: SearchResultScope.ALL
         panel.setResultScope(resultScope, ::selectResultScope)
-        panel.input.setText(state.query)
-        panel.input.setSelection(state.query.length)
+        panel.input.setText(state.query); panel.input.setSelection(state.query.length)
         panel.input.requestFocus()
     }
-
     private fun selectResultScope(selected: String) {
         resultScope = selected
         val cached = lastPresented
-        val query = panel.input.text.toString()
-        if (cached != null && cached.raw == query)
-            renderResults(cached.raw, cached.parsed, cached.items, cached.status)
-        else scheduleSearch(query)
+        if (cached != null && cached.raw == panel.input.text.toString()) cached.batch.let {
+            renderResults(cached.raw, it.parsed, it.items, it.status, it.staticReadFailed)
+        } else scheduleSearch(panel.input.text.toString())
     }
-
-    /** Apply the manifest rule to an already existing task after an upgrade too.
-     * Never change a caller's task or finish pending permission/picker activities. */
     @Suppress("DEPRECATION")
     private fun hideCurrentTaskFromRecents() {
         val manager = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
         runCatching {
-            manager.appTasks.firstOrNull { appTask ->
-                val info = appTask.taskInfo
-                info.id == taskId && info.baseIntent.component?.packageName == packageName
+            manager.appTasks.firstOrNull {
+                it.taskInfo.id == taskId && it.taskInfo.baseIntent.component?.packageName == packageName
             }?.setExcludeFromRecents(true)
-        }.onFailure {
-            android.util.Log.w("OmniFlowSearch", "Current task visibility update unavailable", it)
-        }
+        }.onFailure { android.util.Log.w("OmniFlowSearch", "Current task visibility update unavailable", it) }
     }
-
     private fun scheduleLaunchKeyboard() {
-        if (!launchKeyboardPending || !resumedForInput || !hasWindowFocus() ||
+        if (!presentationLoaded || !launchKeyboardPending || !resumedForInput || !hasWindowFocus() ||
             isFinishing || isDestroyed || !this::panel.isInitialized) return
-        ui.removeCallbacks(showLaunchKeyboard)
-        ui.post(showLaunchKeyboard)
+        if (!product.keyboard) { launchKeyboardPending = false; return }
+        ui.removeCallbacks(showLaunchKeyboard); ui.post(showLaunchKeyboard)
     }
-
     private fun showPendingLaunchKeyboard() {
-        if (!launchKeyboardPending || !resumedForInput || !hasWindowFocus() ||
+        if (!launchKeyboardPending || !resumedForInput || !hasWindowFocus() || !product.keyboard ||
             isFinishing || isDestroyed || !panel.input.isAttachedToWindow) return
         panel.input.requestFocus()
         val ime = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
-        if (ime.showSoftInput(panel.input, InputMethodManager.SHOW_IMPLICIT)) {
-            launchKeyboardPending = false
-        } else if (--keyboardAttemptsRemaining > 0) {
-            // Some IMEs register the served view on the frame after window focus.
-            ui.postDelayed(showLaunchKeyboard, 80L)
-        } else {
-            launchKeyboardPending = false
-        }
+        if (ime.showSoftInput(panel.input, InputMethodManager.SHOW_IMPLICIT)) launchKeyboardPending = false
+        else if (--keyboardAttemptsRemaining > 0) ui.postDelayed(showLaunchKeyboard, 80L)
+        else launchKeyboardPending = false
     }
-
     private fun trackTransientDialog(dialog: Dialog?) {
-        dismissTransientDialog()
-        transientDialog = dialog
-        dialog?.setOnDismissListener {
-            if (transientDialog === dialog) transientDialog = null
-        }
+        dismissTransientDialog(); transientDialog = dialog
+        dialog?.setOnDismissListener { if (transientDialog === dialog) transientDialog = null }
     }
-
-    private fun dismissTransientDialog() {
-        val dialog = transientDialog
-        transientDialog = null
-        dialog?.dismiss()
-    }
+    private fun dismissTransientDialog() { val dialog = transientDialog; transientDialog = null; dialog?.dismiss() }
 
     private fun readIncoming(intent: Intent?) {
         val data = try {
             when (intent?.action) {
-                Intent.ACTION_SEND -> if (intent.type == "text/plain")
-                    intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() else null
-                Intent.ACTION_PROCESS_TEXT ->
-                    intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+                Intent.ACTION_SEND -> if (intent.type == "text/plain") intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() else null
+                Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
                 else -> null
             }
-        } catch (_: RuntimeException) {
-            showMessage("外部文本格式无效；未自动搜索和发送")
-            return
-        } ?: return
-        if (data.length > 8192 || data.contains('\u0000')) {
-            showMessage("外部文本过长或格式无效；未自动搜索和发送")
-            return
+        } catch (_: RuntimeException) { showMessage("外部文本格式无效；未自动搜索和发送"); return } ?: return
+        if (data.length > SearchProductPolicy.MAX_SEARCH_TEXT || data.contains('\u0000')) {
+            showMessage("外部文本过长或格式无效；未自动搜索和发送"); return
         }
-        panel.input.setText(data)
-        panel.input.setSelection(data.length)
+        panel.input.setText(data); panel.input.setSelection(data.length)
     }
 
     private fun cancelSearch() {
@@ -291,29 +232,44 @@ class SearchMainActivity : Activity() {
     }
 
     private fun loadSettingsAndSources() {
+        presentationLoaded = false
         val loadId = ++loadGeneration
         Thread({
+            val display = runCatching { SearchProductPreferencesStore.read(applicationContext) }
             val result = runCatching {
                 val prefs = OmniUiPreferences.read(applicationContext)
                 val rules = NativeRouteStore.loadAll(applicationContext)
-                prefs to rules
+                val staticEntries = if (prefs.scopes.apps) runCatching {
+                    NativeStaticShortcutStore.load(applicationContext).take(8).map { NativeStaticShortcutStore.item(it) }
+                } else kotlin.Result.success(emptyList())
+                val pickedEntries = if (prefs.scopes.apps) runCatching {
+                    NativePickedShortcutStore.load(applicationContext).take(8).map {
+                        NativeLocalSearch.Item("picked_shortcut", it.label, "应用提供 · " + it.owner,
+                            packageName = it.owner, shortcutId = it.id)
+                    }
+                } else kotlin.Result.success(emptyList())
+                val errors = buildList {
+                    if (staticEntries.isFailure) add("已保存静态入口读取失败；原数据未覆盖")
+                    if (pickedEntries.isFailure) add("应用提供入口读取失败；原数据未覆盖")
+                }
+                Triple(prefs, rules, LandingRead(staticEntries.getOrDefault(emptyList()) +
+                    pickedEntries.getOrDefault(emptyList()), errors))
             }
             ui.post {
                 if (isFinishing || isDestroyed || loadGeneration != loadId) return@post
-                loading = false
-                result.onSuccess { (prefs, rules) ->
-                    appearance = prefs
-                    sourceRules = rules
-                    applyTheme()
-                    paintSources()
-                    scheduleSearch(panel.input.text.toString())
+                loading = false; presentationLoaded = true
+                display.onSuccess { product = it }
+                panel.setProductPreferences(product)
+                result.onSuccess { (prefs, rules, pinned) ->
+                    appearance = prefs; sourceRules = rules; landingItems = pinned.items; landingProblems = pinned.problems
+                    applyTheme(); paintSources(); scheduleSearch(panel.input.text.toString())
                 }.onFailure { error ->
-                    sourceRules = emptyList()
-                    panel.clearResults()
-                    panel.message("搜索配置读取失败：" + (error.message ?: "未知错误") +
-                        "。原有配置未被覆盖，请到 Search 设置中检查。")
+                    sourceRules = emptyList(); landingItems = emptyList(); landingProblems = emptyList(); panel.clearResults()
+                    panel.message("搜索配置读取失败：" + (error.message ?: "未知错误") + "。原有配置未被覆盖，请到设置中检查。")
                     paintSources()
                 }
+                display.onFailure { showMessage("外观配置读取失败；使用本次安全回退，原数据未覆盖") }
+                scheduleLaunchKeyboard()
             }
         }, "search-load-rules").start()
     }
@@ -337,8 +293,7 @@ class SearchMainActivity : Activity() {
                 active = queryWorker.submit {
                     val outcome = runCatching {
                         signal.throwIfCanceled()
-                        val parsed = SearchQueryParser.parse(raw, sourceAliases(),
-                            NativeSearchUtilities::looksLikeCalculation)
+                        val parsed = parseQuery(raw)
                         val actual = if (parsed.kind == SearchQueryParser.Kind.COMMAND)
                             parsed.text else raw.trim()
                         val variants = when {
@@ -353,18 +308,24 @@ class SearchMainActivity : Activity() {
                                 NativeLocalSearch.search(applicationContext, variant,
                                     signal, queryScopes)
                             }
-                        val merged = results.flatMap { it.items }
+                        val staticResult = if (queryScopes.apps &&
+                            parsed.kind in setOf(SearchQueryParser.Kind.TEXT, SearchQueryParser.Kind.COMMAND) &&
+                            NativeLocalSearch.shouldSearchLocal(actual))
+                            runCatching { NativeStaticShortcutStore.search(applicationContext, actual) }
+                        else kotlin.Result.success(emptyList<NativeLocalSearch.Item>())
+                        signal.throwIfCanceled()
+                        val merged = results.flatMap { it.items } + staticResult.getOrDefault(emptyList())
                         val ordered = UnifiedSearchRanking.order(merged, actual,
                             { resultKey(it) }, { it.kind }, { it.title },
                             { it.subtitle }, { it.rank }, limit = 56)
-                        Triple(parsed, ordered, results.firstOrNull())
+                        QueryBatch(parsed, ordered, results.firstOrNull(), staticResult.isFailure)
                     }
                     ui.post {
                         if (isFinishing || isDestroyed || requestGeneration != generation)
                             return@post
-                        outcome.onSuccess { (parsed, items, status) ->
-                            lastPresented = PresentedResult(raw, parsed, items, status)
-                            renderResults(raw, parsed, items, status)
+                        outcome.onSuccess { (parsed, items, status, staticReadFailed) ->
+                            lastPresented = PresentedResult(raw, QueryBatch(parsed, items, status, staticReadFailed))
+                            renderResults(raw, parsed, items, status, staticReadFailed)
                         }.onFailure { error ->
                             if (error !is OperationCanceledException)
                                 showMessage("搜索暂不可用；" +
@@ -388,6 +349,7 @@ class SearchMainActivity : Activity() {
         "shortcut" -> "shortcut:" + item.packageName + "/" + item.shortcutId
         "picked_shortcut" -> "picked:" + item.packageName + "/" + item.shortcutId
         "configured_shortcut" -> "configured:" + item.routeRuleId
+        "static_shortcut" -> "shortcut:" + item.packageName + "/" + item.shortcutId
         "contact" -> "contact:" + item.id
         "calendar" -> "calendar:" + item.id
         "setting" -> "setting:" + item.settingId
@@ -396,7 +358,8 @@ class SearchMainActivity : Activity() {
     }
 
     private fun renderResults(raw: String, parsed: SearchQueryParser.Parsed,
-                              items: List<NativeLocalSearch.Item>, status: NativeLocalSearch.Result?) {
+                              items: List<NativeLocalSearch.Item>, status: NativeLocalSearch.Result?,
+                              staticReadFailed: Boolean = false) {
         panel.clearResults()
         if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
             val target = sourceRules.firstOrNull { it.id == parsed.sourceId }
@@ -413,36 +376,36 @@ class SearchMainActivity : Activity() {
             return
         }
         val visible = items.filter { SearchResultScope.accepts(resultScope, it.kind) }
-        panel.resultHeading("匹配结果 · " + visible.size, "本机结果")
+        panel.resultHeading("本机结果", "${visible.size} 项匹配")
         for (hit in visible) {
             val glyph = when (hit.kind) {
-                "configured_shortcut", "picked_shortcut" -> "shortcut"
+                "configured_shortcut", "picked_shortcut", "static_shortcut" -> "shortcut"
                 "setting" -> "settings"
                 "calculator" -> "calculator"
                 else -> hit.kind
             }
             panel.results.addView(panel.cardWithIcon(hit.title, hit.subtitle, glyph,
                 bindIcon = { image -> bindResultIcon(hit, image) }) {
-                NativeLocalSearch.openAsync(this, hit) { result ->
+                NativeStaticShortcutStore.openAsync(this, hit) { result ->
                     if (isFinishing || isDestroyed) return@openAsync
                     result.onSuccess { if (hit.kind != "calculator") finish() }
                         .onFailure { showMessage(it.message ?: "所选结果已失效") }
                 }
             })
         }
-        if (visible.isEmpty()) panel.message(
-            if (items.isEmpty()) "没有匹配的本机结果；可以点击下方其他搜索来源"
-            else "当前类别没有匹配项；可切换为“全部”查看其他结果")
-        if (status?.shortcutStatus == "host_permission_required")
+        if (visible.isEmpty()) panel.message("当前类别暂无匹配；可以切换类别或点击下方来源搜索")
+        if (resultScope == SearchResultScope.SHORTCUT && status?.shortcutStatus == "host_permission_required")
             panel.results.addView(panel.card("系统快捷方式尚未获得访问资格",
                 "打开权限模式，设置默认助手后重新核验；不需要更换桌面", "settings") {
                 openAccessModes()
             })
-        if (appearance.scopes.apps && parsed.kind != SearchQueryParser.Kind.FORMULA)
+        if (appearance.scopes.apps && resultScope in setOf(SearchResultScope.ALL, SearchResultScope.SHORTCUT) && parsed.kind != SearchQueryParser.Kind.FORMULA)
             panel.results.addView(panel.card("查看全部快捷方式",
                 "首页每类最多预览 8 条；完整目录显示来源数量、分页和截断原因", "shortcut") {
                 openShortcuts(parsed.text)
             })
+        if (staticReadFailed)
+            panel.message("已保存静态入口读取失败，原数据未覆盖；其他搜索来源仍可用")
         if (status?.pickedShortcutStatus == "query_failed")
             panel.message("已选择的快捷方式读取失败，原数据未覆盖；请到来源与快捷入口管理中检查")
         if (status?.contactsStatus == "permission_denied" ||
@@ -452,39 +415,51 @@ class SearchMainActivity : Activity() {
             panel.message("系统没有成功返回应用列表，不能将失败当成无匹配")
         val chosen = sourceRules.firstOrNull { it.id == parsed.sourceId && it.enabled && it.acceptsQuery }
             ?: defaultRule()
-        // Web routing is distinct from a local-result filter; show the action
-        // only in the complete view, just as the Demo keeps Dock targets direct.
-        if (resultScope == SearchResultScope.ALL) {
-            if (chosen != null) panel.results.addView(panel.card(
-                "使用 " + chosen.name + " 搜索", raw, "search") { executeRule(chosen, raw) })
-            else panel.message("默认搜索来源不可用，请在来源与快捷入口管理中设置")
-        }
+        if (chosen != null) panel.results.addView(panel.card(
+            "用 " + chosen.name + " 搜索", "仅在执行时提交关键词 · " + raw, "search") { executeRule(chosen, raw) })
+        else panel.message("默认搜索来源不可用，请在来源与快捷入口管理中设置")
     }
 
     private fun showLanding() {
         panel.clearResults()
-        if (sourceRules.isEmpty()) {
-            panel.message("正在读取搜索来源，或尚未添加搜索来源")
-            return
-        }
-        val directEntries = sourceRules.filter { it.enabled &&
-            (it.actionType in setOf("activity", "deepLink") ||
-                it.actionType == "app_search" && it.entryType == "open_only") }
-        panel.resultHeading(if (resultScope == SearchResultScope.SHORTCUT ||
-            resultScope == SearchResultScope.ALL) "快捷入口" else "本机搜索",
-            if (directEntries.isEmpty()) "" else "直接打开")
+        if (loading) { panel.message("正在读取本机搜索配置…"); return }
         if (resultScope !in setOf(SearchResultScope.ALL, SearchResultScope.SHORTCUT)) {
-            panel.message("输入关键词后查看该类别的本机搜索结果")
-            return
+            panel.message("输入关键词后查看该类别的本机搜索结果"); return
         }
-        if (directEntries.isEmpty()) {
-            panel.message("输入关键词搜索本机内容；可从菜单添加快捷入口")
-            return
+        panel.resultHeading("快捷入口", "已保存 · 点击打开")
+        landingProblems.forEach(panel::message)
+        if (!appearance.scopes.apps) { panel.message("本机应用搜索已关闭；网页搜索仍可使用"); return }
+        landingItems.take(4).forEach { hit ->
+            panel.results.addView(panel.cardWithIcon(hit.title, hit.subtitle, "shortcut",
+                bindIcon = { bindResultIcon(hit, it) }) {
+                NativeStaticShortcutStore.openAsync(this, hit) { result ->
+                    if (isFinishing || isDestroyed) return@openAsync
+                    result.onSuccess { finish() }.onFailure { showMessage(it.message ?: "入口不可用") }
+                }
+            })
         }
-        directEntries.take(8).forEach { rule ->
-            panel.results.addView(panel.card(rule.name, "直接打开 · " +
-                rule.packageName.orEmpty(), "shortcut") { executeRule(rule, "") })
+        val direct = sourceRules.filter { it.enabled && (it.actionType in setOf("activity", "deepLink") ||
+            it.actionType == "app_search" && it.entryType == "open_only") }
+        direct.take((4 - landingItems.size).coerceAtLeast(0)).forEach { rule ->
+            panel.results.addView(panel.card(rule.name, "已保存 · 快捷动作", "shortcut") { executeRule(rule, "") })
         }
+        if (landingItems.isEmpty() && direct.isEmpty()) panel.message("还没有已保存快捷入口。可先发现本机应用提供的功能。")
+        panel.results.addView(panel.card("发现入口", "静态声明与公开搜索方式 · 扫描不执行动作", "search") { openCatalog() })
+    }
+
+    private fun sourceNames(): Map<String, String> = sourceRules.filter { it.enabled && it.acceptsQuery }
+        .flatMap { rule -> listOf(rule.name, rule.alias).filter(String::isNotBlank).map { it to rule.id } }
+        .groupBy { it.first.lowercase(java.util.Locale.ROOT) }
+        .filterValues { rows -> rows.map { it.second }.distinct().size == 1 }
+        .mapValues { it.value.first().second }
+    private fun parseQuery(raw: String): SearchQueryParser.Parsed {
+        if (raw.trim().startsWith("@")) {
+            val qualified = SearchProductPolicy.qualified(raw, sourceNames())
+                ?: return SearchQueryParser.Parsed(SearchQueryParser.Kind.SOURCE_SELECT, "")
+            val parsed = SearchQueryParser.parse(qualified.query)
+            return parsed.copy(kind = SearchQueryParser.Kind.COMMAND, sourceId = qualified.target)
+        }
+        return SearchQueryParser.parse(raw, sourceAliases(), NativeSearchUtilities::looksLikeCalculation)
     }
 
     private fun submitSearch() {
@@ -493,8 +468,7 @@ class SearchMainActivity : Activity() {
             showMessage("请输入关键词")
             return
         }
-        val parsed = SearchQueryParser.parse(input, sourceAliases(),
-            NativeSearchUtilities::looksLikeCalculation)
+        val parsed = parseQuery(input)
         if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
             panel.clearResults()
             panel.message("请在来源别名后继续输入关键词；不会改变默认搜索方式。")
@@ -529,7 +503,9 @@ class SearchMainActivity : Activity() {
             return
         }
         try {
-            val route = NativeRouteStore.resolve(input, rule, sourceRules, honorAlias = !directTarget)
+            val qualified = SearchProductPolicy.qualified(input, sourceNames())
+            val payload = qualified?.query ?: input
+            val route = NativeRouteStore.resolve(payload, rule, sourceRules, honorAlias = !directTarget && qualified == null)
             NativeRouteDispatch.execute(this, route) { url ->
                 trackTransientDialog(AlertDialog.Builder(this).setTitle("打开 OmniFlow Browser")
                     .setMessage("Browser 属于独立 APK。若未安装，可以主动选择系统浏览器。")
@@ -603,38 +579,26 @@ class SearchMainActivity : Activity() {
 
     private fun showMenu() {
         val actions = listOf(
-            SearchGlassMenu.Item("搜索来源与快捷入口",
-                "网页搜索、应用内部搜索、快捷动作统一管理", "layers") {
-                openSettings()
-            },
-            SearchGlassMenu.Item("刷新本机搜索",
-                "重新读取应用和系统快捷入口", "refresh") {
-                NativeLocalSearch.invalidateCaches()
-                scheduleSearch(panel.input.text.toString())
-            },
-            SearchGlassMenu.Item("主题",
-                "浅色、深色或跟随系统", "theme") { showThemeChooser() },
-            SearchGlassMenu.Item("显示/隐藏来源名称",
-                "仅影响底部搜索来源 Dock", "settings") {
-                updateAppearance { p -> p.copy(showSourceLabels = !p.showSourceLabels) }
-            },
-            SearchGlassMenu.Item("启动诊断",
-                "查看已连接来源与系统权限限制", "shield") { showDiagnostics() },
-            SearchGlassMenu.Item("权限与工作模式",
-                "普通模式、系统助手与权限状态", "shield") { openAccessModes() },
-            SearchGlassMenu.Item("全部快捷方式与诊断",
-                "系统快捷方式、已保存入口与直达规则", "layers") { openShortcuts("") }
+            SearchGlassMenu.Item("来源与快捷入口", "管理搜索来源与已保存动作", "globe") { openSettings() },
+            SearchGlassMenu.Item("发现入口", "扫描静态声明与公开搜索方式", "search") { openCatalog() },
+            SearchGlassMenu.Item("全部快捷方式", "浏览、筛选和移除已保存入口", "shortcut") { openShortcuts("") },
+            SearchGlassMenu.Item("权限与能力", "按需核验系统角色与增强能力", "shield") { openAccessModes() },
+            SearchGlassMenu.Item("设置", "外观、启动、搜索偏好与诊断", "settings") { openProduct("settings") }
         )
-        // OEM dialog drawing is cosmetic: retain a standard platform fallback.
-        runCatching { SearchGlassMenu.show(this, "Search 菜单", actions) }
-            .onSuccess(::trackTransientDialog)
+        runCatching { SearchGlassMenu.show(this, "Search", actions) }.onSuccess(::trackTransientDialog)
             .onFailure { error ->
                 android.util.Log.e("OmniFlowSearch", "Glass menu fallback", error)
-                trackTransientDialog(AlertDialog.Builder(this).setTitle("Search 菜单")
-                    .setItems(actions.map { it.label }.toTypedArray()) { _, index ->
-                        actions.getOrNull(index)?.onSelect?.invoke()
-                    }.show())
+                trackTransientDialog(AlertDialog.Builder(this).setTitle("Search")
+                    .setItems(actions.map { it.label }.toTypedArray()) { _, index -> actions.getOrNull(index)?.onSelect?.invoke() }.show())
             }
+    }
+    private fun openProduct(section: String) {
+        runCatching { startActivity(Intent(this, SearchProductActivity::class.java).putExtra("section", section)) }
+            .onFailure { showMessage("设置页面无法打开：" + it.javaClass.simpleName) }
+    }
+    private fun openCatalog() {
+        runCatching { startActivity(Intent(this, SearchCatalogActivity::class.java)) }
+            .onFailure { showMessage("发现入口无法打开：" + it.javaClass.simpleName) }
     }
 
     private fun showThemeChooser() {
@@ -660,14 +624,8 @@ class SearchMainActivity : Activity() {
     }
 
     private fun openSettings() {
-        // A package/ROM launch failure should not take down the active Search UI.
-        // Target-Activity lifecycle failures are handled inside its own startup.
-        try {
-            startActivity(Intent(this, SearchSettingsActivity::class.java))
-        } catch (error: RuntimeException) {
-            android.util.Log.e("OmniFlowSearch", "Open source manager failed", error)
-            showMessage("暂时无法打开搜索来源与快捷入口，请查看 Search 启动诊断")
-        }
+        runCatching { startActivity(Intent(this, SearchSettingsActivity::class.java)) }
+            .onFailure { showMessage("来源管理暂时无法打开；当前查询已保留") }
     }
 
     private fun openAccessModes() {

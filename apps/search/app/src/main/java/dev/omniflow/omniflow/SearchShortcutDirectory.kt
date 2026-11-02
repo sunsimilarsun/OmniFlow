@@ -7,14 +7,15 @@ import android.os.CancellationSignal
 /** Full bounded directory, separate from the main screen's eight-result preview. */
 internal object SearchShortcutDirectory {
     data class Row(val key: String, val title: String, val appName: String,
-                   val source: String, val item: NativeLocalSearch.Item) {
+                   val source: String, val item: NativeLocalSearch.Item,
+                   val staticRef: StaticShortcutPolicy.Ref? = null) {
         val fields get() = listOf(title, appName, source, item.packageName.orEmpty())
     }
     data class Data(val access: SearchAssistantAccess.State,
                     val system: NativeShortcutSearch.Snapshot,
                     val rows: List<Row>, val creatorCount: Int?,
                     val pickedCount: Int, val configuredCount: Int,
-                    val warnings: List<String>)
+                    val warnings: List<String>, val staticCount: Int = 0)
 
     @Suppress("DEPRECATION")
     fun load(context: Context, cancellation: CancellationSignal): Data {
@@ -77,6 +78,20 @@ internal object SearchShortcutDirectory {
             }
         } catch (error: android.os.OperationCanceledException) { throw error }
           catch (_: RuntimeException) { warnings += "配置入口读取失败；其他来源仍保留，原数据未覆盖。" }
+        var staticCount = 0
+        try {
+            val statics = NativeStaticShortcutStore.load(context)
+            staticCount = statics.size
+            statics.forEach { ref ->
+                cancellation.throwIfCanceled()
+                val systemIndex = rows.indexOfFirst { it.key == "system:${ref.owner}/${ref.shortcutId}" }
+                if (systemIndex >= 0) rows[systemIndex] = rows[systemIndex].copy(
+                    source = rows[systemIndex].source + " · 静态引用已保存", staticRef = ref)
+                else rows += Row("static:${ref.key}", ref.label, appName(ref.owner),
+                    "应用静态声明 · 已保存，执行前复核", NativeStaticShortcutStore.item(ref), ref)
+            }
+        } catch (error: android.os.OperationCanceledException) { throw error }
+          catch (_: RuntimeException) { warnings += "已保存静态入口读取失败；原数据未覆盖，其他来源仍保留。" }
         val creators = try {
             context.packageManager.queryIntentActivities(Intent(Intent.ACTION_CREATE_SHORTCUT), 0)
                 .count { info -> info.activityInfo?.let { it.exported && it.enabled &&
@@ -87,6 +102,6 @@ internal object SearchShortcutDirectory {
         cancellation.throwIfCanceled()
         return Data(access, system, rows.distinctBy { it.key }.sortedWith(
             compareBy({ SearchAccessPolicy.fold(it.title) }, { it.key })),
-            creators, pickedCount, configuredCount, warnings)
+            creators, pickedCount, configuredCount, warnings, staticCount)
     }
 }
