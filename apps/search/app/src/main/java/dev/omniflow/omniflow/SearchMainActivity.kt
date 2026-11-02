@@ -30,7 +30,6 @@ import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.function.Consumer
 
 /**
  * Standalone Search launcher. The Core14 glass panel is reused, but nothing
@@ -54,7 +53,7 @@ class SearchMainActivity : Activity() {
     private var active: Future<*>? = null
     private var cancellation: CancellationSignal? = null
     private var blurEnabled = false
-    private var blurListener: Consumer<Boolean>? = null
+    private lateinit var componentGlass: SearchComponentGlass
     private var iconGeneration = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -105,7 +104,16 @@ class SearchMainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        NativeShortcutSearch.invalidate()
+        componentGlass.start()
         loadSettingsAndSources()
+    }
+
+    override fun onPause() {
+        loadGeneration++
+        cancelSearch()
+        componentGlass.stop()
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -117,12 +125,7 @@ class SearchMainActivity : Activity() {
     override fun onDestroy() {
         cancelSearch()
         queryWorker.shutdownNow()
-        if (Build.VERSION.SDK_INT >= 31) {
-            blurListener?.let { listener ->
-                runCatching { windowManager.removeCrossWindowBlurEnabledListener(listener) }
-            }
-        }
-        blurListener = null
+        componentGlass.stop()
         if (Build.VERSION.SDK_INT >= 35) root.setOnApplyWindowInsetsListener(null)
         super.onDestroy()
     }
@@ -292,7 +295,15 @@ class SearchMainActivity : Activity() {
         }
         if (items.isEmpty()) panel.message("没有匹配的本机结果；可以点击下方其他搜索来源")
         if (status?.shortcutStatus == "host_permission_required")
-            panel.message("Android 未授予系统快捷方式访问资格；可以在设置中添加已知的公开入口")
+            panel.results.addView(panel.card("系统快捷方式尚未获得访问资格",
+                "打开权限模式，设置默认助手后重新核验；不需要更换桌面", "settings") {
+                openAccessModes()
+            })
+        if (appearance.scopes.apps && parsed.kind != SearchQueryParser.Kind.FORMULA)
+            panel.results.addView(panel.card("查看全部快捷方式",
+                "首页每类最多预览 8 条；完整目录显示来源数量、分页和截断原因", "shortcut") {
+                openShortcuts(parsed.text)
+            })
         if (status?.pickedShortcutStatus == "query_failed")
             panel.message("已选择的快捷方式读取失败，原数据未覆盖；请到来源与快捷入口管理中检查")
         if (status?.contactsStatus == "permission_denied" ||
@@ -434,7 +445,8 @@ class SearchMainActivity : Activity() {
     }
 
     private fun showMenu() {
-        val items = arrayOf("搜索来源与快捷入口", "刷新本机索引", "主题", "显示/隐藏来源名称", "启动诊断")
+        val items = arrayOf("搜索来源与快捷入口", "刷新本机索引", "主题", "显示/隐藏来源名称", "启动诊断",
+            "权限与工作模式", "全部快捷方式与诊断")
         AlertDialog.Builder(this).setTitle("Search 菜单").setItems(items) { _, index ->
             when (index) {
                 0 -> openSettings()
@@ -445,6 +457,8 @@ class SearchMainActivity : Activity() {
                 2 -> showThemeChooser()
                 3 -> updateAppearance { p -> p.copy(showSourceLabels = !p.showSourceLabels) }
                 4 -> showDiagnostics()
+                5 -> openAccessModes()
+                6 -> openShortcuts("")
             }
         }.show()
     }
@@ -475,12 +489,21 @@ class SearchMainActivity : Activity() {
         startActivity(Intent(this, SearchSettingsActivity::class.java))
     }
 
+    private fun openAccessModes() {
+        startActivity(Intent(this, SearchAccessActivity::class.java))
+    }
+
+    private fun openShortcuts(query: String) {
+        startActivity(Intent(this, SearchShortcutsActivity::class.java)
+            .putExtra("query", query.take(200)))
+    }
+
     private fun showDiagnostics() {
         AlertDialog.Builder(this).setTitle("Search 独立 APK 诊断")
             .setMessage("包名：" + packageName + "\n系统 API：" + Build.VERSION.SDK_INT +
                 "\n来源数量：" + sourceRules.size +
                 "\n应用查询：按输入后异步执行\n联系人/日程：需单独授权\n" +
-                "其他 OmniFlow APK 不参与启动")
+                "其他 OmniFlow APK 不参与启动\n背景：透明\n组件：" + componentGlass.status)
             .setPositiveButton("关闭", null).show()
     }
 
@@ -492,26 +515,25 @@ class SearchMainActivity : Activity() {
     private fun applyTheme() {
         val palette = OmniPalette.current(this, appearance.theme)
         panel.setPalette(palette)
-        window.setBackgroundDrawable(ColorDrawable(
-            if (blurEnabled) palette.backdrop else palette.fallbackBackdrop))
+        // The host is transparent; blur belongs to the component subwindows only.
+        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+            WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        window.setDimAmount(0f)
+        if (Build.VERSION.SDK_INT >= 31) window.setBackgroundBlurRadius(0)
         panel.setBackgroundBlurEnabled(blurEnabled)
     }
 
     private fun installBlur() {
-        if (Build.VERSION.SDK_INT < 31) { applyTheme(); return }
-        val listener = Consumer<Boolean> { enabled ->
-            if (!isFinishing && !isDestroyed) {
-                blurEnabled = enabled
-                runCatching { window.setBackgroundBlurRadius(if (enabled) dp(20) else 0) }
-                applyTheme()
-            }
+        componentGlass = SearchComponentGlass(this, root, {
+            (0 until panel.childCount).map(panel::getChildAt)
+                .filter { it !== panel.resultScroll } +
+                (0 until panel.results.childCount).map(panel.results::getChildAt)
+                    .filter { it.tag == "glass_result" }
+        }) { enabled ->
+            blurEnabled = enabled
+            panel.setBackgroundBlurEnabled(enabled)
         }
-        blurListener = listener
-        runCatching {
-            windowManager.addCrossWindowBlurEnabledListener(mainExecutor, listener)
-            blurEnabled = windowManager.isCrossWindowBlurEnabled
-            window.setBackgroundBlurRadius(if (blurEnabled) dp(20) else 0)
-        }.onFailure { blurEnabled = false }
         applyTheme()
     }
 

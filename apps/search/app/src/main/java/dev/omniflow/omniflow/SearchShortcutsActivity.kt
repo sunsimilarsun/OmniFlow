@@ -1,0 +1,239 @@
+package dev.omniflow.omniflow
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.LauncherApps
+import android.content.pm.ShortcutInfo
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.os.UserHandle
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.View
+import android.view.WindowInsets
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+
+/** Explicit directory: no keyword gate, no eight-result truncation, no automatic launch. */
+class SearchShortcutsActivity : Activity() {
+    private val ui = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
+    private lateinit var root: LinearLayout
+    private lateinit var header: LinearLayout
+    private lateinit var rows: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var query: EditText
+    private lateinit var status: TextView
+    private lateinit var previous: Button
+    private lateinit var next: Button
+    private lateinit var glass: SearchComponentGlass
+    private var data: SearchShortcutDirectory.Data? = null
+    private var page = 0
+    private var generation = 0L
+    private var pending: Future<*>? = null
+    private var signal: CancellationSignal? = null
+    private var opening = false
+    private var resumed = false
+    private var callbackRegistered = false
+    private var callbackProblem = false
+    private val changeRefresh = Runnable { if (resumed) reload() }
+    private val packageCallback = object : LauncherApps.Callback() {
+        private fun changed(user: UserHandle) {
+            if (user != Process.myUserHandle()) return
+            NativeShortcutSearch.invalidate()
+            ui.removeCallbacks(changeRefresh)
+            ui.postDelayed(changeRefresh, 250L)
+        }
+        override fun onPackageAdded(packageName: String, user: UserHandle) = changed(user)
+        override fun onPackageRemoved(packageName: String, user: UserHandle) = changed(user)
+        override fun onPackageChanged(packageName: String, user: UserHandle) = changed(user)
+        override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = changed(user)
+        override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = changed(user)
+        override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) = changed(user)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val palette = OmniPalette.current(this)
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+        header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = OmniNativeUi.glassBackground(this@SearchShortcutsActivity, palette, 18, false)
+        }
+        header.addView(TextView(this).apply {
+            text = "全部快捷方式 · 当前资料"; textSize = 18f; setTextColor(palette.text)
+        })
+        query = EditText(this).apply {
+            hint = "搜索应用名、快捷功能或包名"; setSingleLine(true); textSize = 15f
+            filters = arrayOf(android.text.InputFilter.LengthFilter(200))
+            setTextColor(palette.text); setHintTextColor(palette.secondary)
+            setText(savedInstanceState?.getString("query") ?: intent.getStringExtra("query").orEmpty().take(200))
+        }
+        header.addView(query, LinearLayout.LayoutParams(-1, dp(50)))
+        val controls = LinearLayout(this)
+        controls.addView(Button(this).apply { text = "权限模式"; setOnClickListener {
+            startActivity(Intent(this@SearchShortcutsActivity, SearchAccessActivity::class.java))
+        } }, LinearLayout.LayoutParams(0, -2, 1f))
+        controls.addView(Button(this).apply { text = "刷新"; setOnClickListener { reload() } }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(controls)
+        status = TextView(this).apply { textSize = 12f; setTextColor(palette.secondary) }
+        header.addView(status)
+        root.addView(header)
+        rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(10), 0, 0) }
+        scroll = ScrollView(this).apply { addView(rows) }
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val pager = LinearLayout(this).apply {
+            background = OmniNativeUi.glassBackground(this@SearchShortcutsActivity, palette, 18, false)
+        }
+        previous = Button(this).apply { text = "上一页"; setOnClickListener { page--; render(); scroll.scrollTo(0, 0) } }
+        next = Button(this).apply { text = "下一页"; setOnClickListener { page++; render(); scroll.scrollTo(0, 0) } }
+        pager.addView(previous, LinearLayout.LayoutParams(0, -2, 1f))
+        pager.addView(next, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(pager)
+        setContentView(root)
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            root.setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                val ime = insets.getInsets(WindowInsets.Type.ime())
+                view.setPadding(dp(12) + bars.left, dp(12) + bars.top, dp(12) + bars.right,
+                    dp(12) + maxOf(bars.bottom, ime.bottom))
+                WindowInsets.CONSUMED
+            }
+        }
+        glass = SearchComponentGlass(this, root, {
+            listOf<View>(header, pager) + (0 until rows.childCount).map(rows::getChildAt)
+        }) { }
+        page = savedInstanceState?.getInt("page") ?: 0
+        query.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { page = 0; render() }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("query", query.text.toString()); outState.putInt("page", page)
+        super.onSaveInstanceState(outState)
+    }
+    override fun onResume() {
+        super.onResume(); resumed = true; opening = false; glass.start()
+        try {
+            (getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps)?.let {
+                it.registerCallback(packageCallback, ui); callbackRegistered = true
+            }
+        } catch (_: RuntimeException) { callbackProblem = true }
+        reload()
+    }
+    override fun onPause() {
+        resumed = false; generation++; signal?.cancel(); pending?.cancel(true)
+        ui.removeCallbacks(changeRefresh)
+        if (callbackRegistered) {
+            runCatching { (getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps)?.unregisterCallback(packageCallback) }
+            callbackRegistered = false
+        }
+        glass.stop(); super.onPause()
+    }
+    override fun onDestroy() { worker.shutdownNow(); ui.removeCallbacksAndMessages(null); super.onDestroy() }
+    private fun reload() {
+        if (!resumed) return
+        signal?.cancel(); pending?.cancel(true)
+        val current = ++generation
+        val cancellation = CancellationSignal().also { signal = it }
+        NativeShortcutSearch.invalidate()
+        data = null; rows.removeAllViews(); previous.isEnabled = false; next.isEnabled = false
+        status.text = "正在读取公开快捷方式与本机保存入口…"
+        pending = worker.submit {
+            val result = runCatching { SearchShortcutDirectory.load(applicationContext, cancellation) }
+            ui.post {
+                if (!resumed || isFinishing || isDestroyed || generation != current) return@post
+                result.onSuccess { data = it; render() }.onFailure {
+                    status.text = "目录读取失败；原始数据未修改。可重试或打开权限模式检查。"
+                }
+            }
+        }
+    }
+    private fun render() {
+        if (!::rows.isInitialized) return
+        val loaded = data ?: return
+        val filtered = loaded.rows.filter { SearchAccessPolicy.matches(query.text.toString(), it.fields) }
+        val window = SearchAccessPolicy.page(filtered, page)
+        page = window.page
+        status.text = buildString {
+            append("系统状态：${loaded.system.status}；资格：${loaded.access.hostStatus}\n")
+            append("系统返回 ${loaded.system.returnedCount}，有效去重 ${loaded.system.usableCount}，载入 ${loaded.system.entries.size}\n")
+            append("应用选择器保存 ${loaded.pickedCount}，手动/目录入口 ${loaded.configuredCount}；")
+            append("创建器 ${loaded.creatorCount?.toString() ?: "未知"}（不是快捷方式总数）\n")
+            append("匹配 ${window.total}，显示 ${window.from}–${window.to}；第 ${window.page + 1}/${window.pages} 页\n")
+            append("首页每类仅预览 8 条；此目录 40 条/页。仅查询当前用户资料。")
+            if (loaded.system.truncated) append("\n系统有效项超过 ${SearchAccessPolicy.MAX_SNAPSHOT}，本次目录仍有截断；不是全量扫描。")
+            loaded.system.fallbackReason?.let { append("\n$it") }
+            loaded.warnings.forEach { append("\n$it") }
+            if (callbackProblem) append("\n系统变更监听不可用，请手动刷新。")
+            if (loaded.system.status == "host_permission_required")
+                append("\n系统快捷方式未读取；可先设置默认助手。其他保存入口仍可用。")
+        }
+        rows.removeAllViews()
+        val palette = OmniPalette.current(this)
+        window.items.forEach { row ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                minimumHeight = dp(68); setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = OmniNativeUi.glassBackground(this@SearchShortcutsActivity, palette, 18, false)
+                addView(TextView(this@SearchShortcutsActivity).apply { text = row.title; textSize = 15f; setTextColor(palette.text) })
+                addView(TextView(this@SearchShortcutsActivity).apply {
+                    text = "${row.appName} · ${row.source}"; textSize = 12f; setTextColor(palette.secondary)
+                })
+                contentDescription = "${row.title}，${row.appName}，${row.source}，点击打开"
+                setOnClickListener { open(row) }
+            }
+            rows.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
+        }
+        if (window.total == 0) rows.addView(TextView(this).apply {
+            text = "没有匹配的已载入入口；请检查上方权限状态、来源数量或清空关键词。"
+            setTextColor(palette.text); setPadding(dp(12), dp(16), dp(12), dp(16))
+        })
+        previous.isEnabled = page > 0
+        next.isEnabled = page + 1 < window.pages
+    }
+    private fun open(row: SearchShortcutDirectory.Row) {
+        if (opening || !resumed) return
+        opening = true
+        val epoch = generation
+        worker.execute {
+            val allowed = runCatching { OmniUiPreferences.read(applicationContext).scopes.apps }
+            ui.post {
+                if (!resumed || isDestroyed || isFinishing || epoch != generation) { opening = false; return@post }
+                if (allowed.getOrDefault(false)) {
+                    NativeLocalSearch.openAsync(this, row.item) { result ->
+                        opening = false
+                        if (isDestroyed || isFinishing) return@openAsync
+                        result.onSuccess { finish() }.onFailure {
+                            Toast.makeText(this, it.message ?: "该入口已失效，请刷新后重试", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                } else {
+                    opening = false
+                    Toast.makeText(this, "本机应用搜索已关闭或配置无法读取；未执行入口", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+    private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
+}
