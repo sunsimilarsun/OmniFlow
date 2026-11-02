@@ -22,11 +22,11 @@ class SearchUnifiedIntegrationTest(unittest.TestCase):
         self.assertIn("android.intent.action.CREATE_SHORTCUT", actions)
         self.assertIn("android.intent.action.SEARCH", actions)
         activities = root.findall("./application/activity")
-        self.assertEqual(len(activities), 3)
+        self.assertEqual(len(activities), 5)
         self.assertEqual(sum(a.get(ns+"exported") == "true"
             for a in activities), 1)
         self.assertEqual(sum(a.get(ns+"exported") == "false"
-            for a in activities), 2)
+            for a in activities), 4)
 
     def test_catalog_uses_v2_query_sources(self):
         catalog = self.read("SearchEntryCatalog.kt")

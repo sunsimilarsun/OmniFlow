@@ -43,13 +43,25 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
         self.assertEqual(names, {
             "dev.omniflow.omniflow.SearchMainActivity",
             "dev.omniflow.omniflow.SearchSettingsActivity",
-            "dev.omniflow.omniflow.SearchCatalogActivity"
+            "dev.omniflow.omniflow.SearchCatalogActivity",
+            "dev.omniflow.omniflow.SearchAccessActivity",
+            "dev.omniflow.omniflow.SearchShortcutsActivity"
         })
-        self.assertFalse(application.findall("service"))
+        services = {item.get(ns + "name"): item for item in application.findall("service")}
+        self.assertEqual(set(services), {
+            "dev.omniflow.omniflow.SearchVoiceInteractionService",
+            "dev.omniflow.omniflow.SearchVoiceSessionService",
+            "dev.omniflow.omniflow.SearchRecognitionService",
+        })
+        for name, item in services.items():
+            permission = ("android.permission.BIND_SPEECH_RECOGNITION"
+                if name.endswith("SearchRecognitionService") else "android.permission.BIND_VOICE_INTERACTION")
+            self.assertEqual(item.get(ns + "permission"), permission)
+            self.assertEqual(item.get(ns + "exported"), "true")
         self.assertFalse(application.findall("provider"))
         self.assertFalse(application.findall("receiver"))
         self.assertEqual(sum(x.get(ns + "exported") == "true" for x in activities), 1)
-        self.assertEqual(sum(x.get(ns + "exported") == "false" for x in activities), 2)
+        self.assertEqual(sum(x.get(ns + "exported") == "false" for x in activities), 4)
         self.assertEqual(next(x for x in activities if
             x.get(ns + "name") == "dev.omniflow.omniflow.SearchCatalogActivity"
         ).get(ns + "exported"), "false")

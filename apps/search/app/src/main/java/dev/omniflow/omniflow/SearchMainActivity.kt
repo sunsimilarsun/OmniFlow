@@ -1,7 +1,9 @@
 package dev.omniflow.omniflow
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -30,7 +32,6 @@ import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.function.Consumer
 
 /**
  * Standalone Search launcher. The Core14 glass panel is reused, but nothing
@@ -54,9 +55,15 @@ class SearchMainActivity : Activity() {
     private var active: Future<*>? = null
     private var cancellation: CancellationSignal? = null
     private var blurEnabled = false
-    private var blurListener: Consumer<Boolean>? = null
+    private lateinit var componentGlass: SearchComponentGlass
     private var iconGeneration = 0L
     private var resultScope = SearchResultScope.ALL
+    private var transientDialog: Dialog? = null
+    private var resumedForInput = false
+    private var launchKeyboardPending = false
+    private var keyboardAttemptsRemaining = 0
+    private val showLaunchKeyboard = Runnable { showPendingLaunchKeyboard() }
+    private data class ConfigurationSearchState(val query: String, val scope: String)
     private data class PresentedResult(
         val raw: String,
         val parsed: SearchQueryParser.Parsed,
@@ -81,14 +88,7 @@ class SearchMainActivity : Activity() {
             { openSettings() }, { showMessage("AI 接口将在独立 AI APK 合同完成后开放") })
         panel.setAiVisible(false)
         panel.setMenuAction { showMenu() }
-        panel.setResultScope(resultScope) { selected ->
-            resultScope = selected
-            val cached = lastPresented
-            val query = panel.input.text.toString()
-            if (cached != null && cached.raw == query)
-                renderResults(cached.raw, cached.parsed, cached.items, cached.status)
-            else scheduleSearch(query)
-        }
+        panel.setResultScope(resultScope, ::selectResultScope)
         root.addView(panel, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         setContentView(root)
@@ -114,49 +114,162 @@ class SearchMainActivity : Activity() {
         }
         installInsets()
         installBlur()
-        readIncoming(intent)
-        panel.clearResults()
-        panel.message("输入关键词，搜索应用、快捷方式、系统设置或选择网页搜索来源")
-        panel.input.requestFocus()
-        ui.post {
-            if (!isFinishing) {
-                val ime = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                ime.showSoftInput(panel.input, InputMethodManager.SHOW_IMPLICIT)
-            }
-        }
+        val retained = lastNonConfigurationInstance as? ConfigurationSearchState
+        if (retained == null) openSearchSession(intent)
+        else restoreConfigurationSearch(retained)
     }
 
     override fun onResume() {
         super.onResume()
+        resumedForInput = true
+        NativeShortcutSearch.invalidate()
+        componentGlass.start()
         loadSettingsAndSources()
+        scheduleLaunchKeyboard()
+    }
+
+    override fun onPause() {
+        resumedForInput = false
+        launchKeyboardPending = false
+        ui.removeCallbacks(showLaunchKeyboard)
+        loadGeneration++
+        cancelSearch()
+        componentGlass.stop()
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        readIncoming(intent)
+        openSearchSession(intent)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) scheduleLaunchKeyboard()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onRetainNonConfigurationInstance(): Any? =
+        if (this::panel.isInitialized)
+            ConfigurationSearchState(panel.input.text.toString(), resultScope)
+        else null
+
     override fun onDestroy() {
+        launchKeyboardPending = false
+        ui.removeCallbacks(showLaunchKeyboard)
+        dismissTransientDialog()
         cancelSearch()
         queryWorker.shutdownNow()
-        if (Build.VERSION.SDK_INT >= 31) {
-            blurListener?.let { listener ->
-                runCatching { windowManager.removeCrossWindowBlurEnabledListener(listener) }
-            }
-        }
-        blurListener = null
+        componentGlass.stop()
         if (Build.VERSION.SDK_INT >= 35) root.setOnApplyWindowInsetsListener(null)
         super.onDestroy()
     }
 
+    /** A new launch starts a search session. Activity/result resumes deliberately
+     * do not call this, so permission and file/shortcut picker returns keep their flow. */
+    private fun openSearchSession(incoming: Intent?) {
+        hideCurrentTaskFromRecents()
+        dismissTransientDialog()
+        cancelSearch()
+        lastPresented = null
+        resultScope = SearchResultScope.ALL
+        panel.setResultScope(resultScope, ::selectResultScope)
+        panel.input.setText("")
+        panel.clearResults()
+        panel.resultScroll.scrollTo(0, 0)
+        showLanding()
+        readIncoming(incoming)
+        launchKeyboardPending = true
+        keyboardAttemptsRemaining = 3
+        panel.input.requestFocus()
+        scheduleLaunchKeyboard()
+    }
+
+    /** Rotation/theme recreation continues the visible search, without replaying
+     * an old share Intent. This in-memory state cannot survive process death or
+     * turn an ordinary new app launch into restoration of an old session. */
+    private fun restoreConfigurationSearch(state: ConfigurationSearchState) {
+        hideCurrentTaskFromRecents()
+        resultScope = state.scope.takeIf(SearchResultScope::valid) ?: SearchResultScope.ALL
+        panel.setResultScope(resultScope, ::selectResultScope)
+        panel.input.setText(state.query)
+        panel.input.setSelection(state.query.length)
+        panel.input.requestFocus()
+    }
+
+    private fun selectResultScope(selected: String) {
+        resultScope = selected
+        val cached = lastPresented
+        val query = panel.input.text.toString()
+        if (cached != null && cached.raw == query)
+            renderResults(cached.raw, cached.parsed, cached.items, cached.status)
+        else scheduleSearch(query)
+    }
+
+    /** Apply the manifest rule to an already existing task after an upgrade too.
+     * Never change a caller's task or finish pending permission/picker activities. */
+    @Suppress("DEPRECATION")
+    private fun hideCurrentTaskFromRecents() {
+        val manager = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+        runCatching {
+            manager.appTasks.firstOrNull { appTask ->
+                val info = appTask.taskInfo
+                info.id == taskId && info.baseIntent.component?.packageName == packageName
+            }?.setExcludeFromRecents(true)
+        }.onFailure {
+            android.util.Log.w("OmniFlowSearch", "Current task visibility update unavailable", it)
+        }
+    }
+
+    private fun scheduleLaunchKeyboard() {
+        if (!launchKeyboardPending || !resumedForInput || !hasWindowFocus() ||
+            isFinishing || isDestroyed || !this::panel.isInitialized) return
+        ui.removeCallbacks(showLaunchKeyboard)
+        ui.post(showLaunchKeyboard)
+    }
+
+    private fun showPendingLaunchKeyboard() {
+        if (!launchKeyboardPending || !resumedForInput || !hasWindowFocus() ||
+            isFinishing || isDestroyed || !panel.input.isAttachedToWindow) return
+        panel.input.requestFocus()
+        val ime = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        if (ime.showSoftInput(panel.input, InputMethodManager.SHOW_IMPLICIT)) {
+            launchKeyboardPending = false
+        } else if (--keyboardAttemptsRemaining > 0) {
+            // Some IMEs register the served view on the frame after window focus.
+            ui.postDelayed(showLaunchKeyboard, 80L)
+        } else {
+            launchKeyboardPending = false
+        }
+    }
+
+    private fun trackTransientDialog(dialog: Dialog?) {
+        dismissTransientDialog()
+        transientDialog = dialog
+        dialog?.setOnDismissListener {
+            if (transientDialog === dialog) transientDialog = null
+        }
+    }
+
+    private fun dismissTransientDialog() {
+        val dialog = transientDialog
+        transientDialog = null
+        dialog?.dismiss()
+    }
+
     private fun readIncoming(intent: Intent?) {
-        val data = when (intent?.action) {
-            Intent.ACTION_SEND -> if (intent.type == "text/plain")
-                intent.getStringExtra(Intent.EXTRA_TEXT) else null
-            Intent.ACTION_PROCESS_TEXT ->
-                intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
-            else -> null
+        val data = try {
+            when (intent?.action) {
+                Intent.ACTION_SEND -> if (intent.type == "text/plain")
+                    intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() else null
+                Intent.ACTION_PROCESS_TEXT ->
+                    intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+                else -> null
+            }
+        } catch (_: RuntimeException) {
+            showMessage("外部文本格式无效；未自动搜索和发送")
+            return
         } ?: return
         if (data.length > 8192 || data.contains('\u0000')) {
             showMessage("外部文本过长或格式无效；未自动搜索和发送")
@@ -321,7 +434,15 @@ class SearchMainActivity : Activity() {
             if (items.isEmpty()) "没有匹配的本机结果；可以点击下方其他搜索来源"
             else "当前类别没有匹配项；可切换为“全部”查看其他结果")
         if (status?.shortcutStatus == "host_permission_required")
-            panel.message("Android 未授予系统快捷方式访问资格；可以在设置中添加已知的公开入口")
+            panel.results.addView(panel.card("系统快捷方式尚未获得访问资格",
+                "打开权限模式，设置默认助手后重新核验；不需要更换桌面", "settings") {
+                openAccessModes()
+            })
+        if (appearance.scopes.apps && parsed.kind != SearchQueryParser.Kind.FORMULA)
+            panel.results.addView(panel.card("查看全部快捷方式",
+                "首页每类最多预览 8 条；完整目录显示来源数量、分页和截断原因", "shortcut") {
+                openShortcuts(parsed.text)
+            })
         if (status?.pickedShortcutStatus == "query_failed")
             panel.message("已选择的快捷方式读取失败，原数据未覆盖；请到来源与快捷入口管理中检查")
         if (status?.contactsStatus == "permission_denied" ||
@@ -410,13 +531,13 @@ class SearchMainActivity : Activity() {
         try {
             val route = NativeRouteStore.resolve(input, rule, sourceRules, honorAlias = !directTarget)
             NativeRouteDispatch.execute(this, route) { url ->
-                AlertDialog.Builder(this).setTitle("打开 OmniFlow Browser")
+                trackTransientDialog(AlertDialog.Builder(this).setTitle("打开 OmniFlow Browser")
                     .setMessage("Browser 属于独立 APK。若未安装，可以主动选择系统浏览器。")
                     .setPositiveButton("使用系统浏览器") { _, _ ->
                         runCatching {
                             startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
                         }.onFailure { showMessage("系统浏览器无法打开：" + it.javaClass.simpleName) }
-                    }.setNegativeButton("取消", null).show()
+                    }.setNegativeButton("取消", null).show())
             }
         } catch (error: Exception) {
             showMessage("无法打开所选来源：" + (error.message ?: "目标不可用") +
@@ -498,28 +619,33 @@ class SearchMainActivity : Activity() {
                 updateAppearance { p -> p.copy(showSourceLabels = !p.showSourceLabels) }
             },
             SearchGlassMenu.Item("启动诊断",
-                "查看已连接来源与系统权限限制", "shield") { showDiagnostics() }
+                "查看已连接来源与系统权限限制", "shield") { showDiagnostics() },
+            SearchGlassMenu.Item("权限与工作模式",
+                "普通模式、系统助手与权限状态", "shield") { openAccessModes() },
+            SearchGlassMenu.Item("全部快捷方式与诊断",
+                "系统快捷方式、已保存入口与直达规则", "layers") { openShortcuts("") }
         )
         // OEM dialog drawing is cosmetic: retain a standard platform fallback.
         runCatching { SearchGlassMenu.show(this, "Search 菜单", actions) }
+            .onSuccess(::trackTransientDialog)
             .onFailure { error ->
                 android.util.Log.e("OmniFlowSearch", "Glass menu fallback", error)
-                AlertDialog.Builder(this).setTitle("Search 菜单")
+                trackTransientDialog(AlertDialog.Builder(this).setTitle("Search 菜单")
                     .setItems(actions.map { it.label }.toTypedArray()) { _, index ->
                         actions.getOrNull(index)?.onSelect?.invoke()
-                    }.show()
+                    }.show())
             }
     }
 
     private fun showThemeChooser() {
-        AlertDialog.Builder(this).setTitle("界面主题")
+        trackTransientDialog(AlertDialog.Builder(this).setTitle("界面主题")
             .setSingleChoiceItems(arrayOf("跟随系统", "浅色", "深色"),
                 listOf(OmniThemeMode.AUTO, OmniThemeMode.LIGHT, OmniThemeMode.DARK)
                     .indexOf(appearance.theme)) { dialog, index ->
                 val chosen = listOf(OmniThemeMode.AUTO, OmniThemeMode.LIGHT, OmniThemeMode.DARK)[index]
                 updateAppearance { it.copy(theme = chosen) }
                 dialog.dismiss()
-            }.setNegativeButton("取消", null).show()
+            }.setNegativeButton("取消", null).show())
     }
 
     private fun updateAppearance(transform: (SearchUiPreferences) -> SearchUiPreferences) {
@@ -544,13 +670,22 @@ class SearchMainActivity : Activity() {
         }
     }
 
+    private fun openAccessModes() {
+        startActivity(Intent(this, SearchAccessActivity::class.java))
+    }
+
+    private fun openShortcuts(query: String) {
+        startActivity(Intent(this, SearchShortcutsActivity::class.java)
+            .putExtra("query", query.take(200)))
+    }
+
     private fun showDiagnostics() {
-        AlertDialog.Builder(this).setTitle("Search 独立 APK 诊断")
+        trackTransientDialog(AlertDialog.Builder(this).setTitle("Search 独立 APK 诊断")
             .setMessage("包名：" + packageName + "\n系统 API：" + Build.VERSION.SDK_INT +
                 "\n来源数量：" + sourceRules.size +
                 "\n应用查询：按输入后异步执行\n联系人/日程：需单独授权\n" +
-                "其他 OmniFlow APK 不参与启动")
-            .setPositiveButton("关闭", null).show()
+                "其他 OmniFlow APK 不参与启动\n背景：透明\n组件：" + componentGlass.status)
+            .setPositiveButton("关闭", null).show())
     }
 
     private fun showMessage(text: String) {
@@ -562,50 +697,21 @@ class SearchMainActivity : Activity() {
         val palette = OmniPalette.current(this, appearance.theme)
         OmniNativeUi.applySystemBarContrast(window, palette.dark)
         panel.setPalette(palette)
-        // Both colors have real alpha. Do not render a near-black fullscreen scrim.
-        window.setBackgroundDrawable(ColorDrawable(
-            if (blurEnabled) palette.backdrop else palette.fallbackBackdrop))
+        // The host is transparent; blur belongs to the component subwindows only.
+        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND or
+            WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        window.setDimAmount(0f)
+        if (Build.VERSION.SDK_INT >= 31) window.setBackgroundBlurRadius(0)
         panel.setBackgroundBlurEnabled(blurEnabled)
     }
 
-    /** Search occupies the whole translucent window, not a floating dialog.
-     * Blur BEHIND is required here; background blur alone does not blur an
-     * entire non-floating Activity on all Android 12+ devices. */
-    @android.annotation.TargetApi(31)
-    private fun configureSystemBlur(enabled: Boolean): Boolean = runCatching {
-        if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-        val params = window.attributes
-        params.setBlurBehindRadius(if (enabled) dp(38) else 0)
-        window.attributes = params
-        true
-    }.getOrElse {
-        window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-        false
-    }
-
-    private fun updateWindowBlur(enabled: Boolean) {
-        val applied = if (Build.VERSION.SDK_INT >= 31) configureSystemBlur(enabled) else false
-        blurEnabled = enabled && applied
-        applyTheme()
-    }
-
     private fun installBlur() {
-        // API 24–30 and OEMs with blur disabled still show the prior window,
-        // covered only by an understated translucent contrast tint.
-        if (Build.VERSION.SDK_INT < 31) {
-            updateWindowBlur(false)
-            return
+        componentGlass = SearchComponentGlass(this, root, { panel.glassSurfaces() }) { enabled ->
+            blurEnabled = enabled
+            panel.setBackgroundBlurEnabled(enabled)
         }
-        val listener = Consumer<Boolean> { enabled ->
-            if (!isFinishing && !isDestroyed) updateWindowBlur(enabled)
-        }
-        blurListener = listener
-        val available = runCatching {
-            windowManager.addCrossWindowBlurEnabledListener(mainExecutor, listener)
-            windowManager.isCrossWindowBlurEnabled
-        }.getOrDefault(false)
-        updateWindowBlur(available)
+        applyTheme()
     }
 
     private fun installInsets() {

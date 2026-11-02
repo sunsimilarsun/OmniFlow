@@ -5,6 +5,7 @@ These checks inspect Android Kotlin source and Manifest. They do not render
 a screenshot or substitute for the Windows Gradle build / on-device UI review.
 """
 from pathlib import Path
+import re
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -39,7 +40,7 @@ class SearchV0227DemoParityTest(unittest.TestCase):
         self.assertIn("private var resultScope = SearchResultScope.ALL", main)
         self.assertIn("lastPresented = PresentedResult(", main)
         self.assertIn("SearchResultScope.accepts(resultScope, it.kind)", main)
-        self.assertIn("panel.setResultScope(resultScope)", main)
+        self.assertIn("panel.setResultScope(resultScope", main)
         self.assertIn("panel.resultHeading(", main)
         self.assertIn("directTarget = true", main)
         self.assertIn("selected = false", main)
@@ -86,7 +87,7 @@ class SearchV0227DemoParityTest(unittest.TestCase):
             for item in manifest.findall("./application/activity")
         }
         self.assertEqual(activities["dev.omniflow.omniflow.SearchMainActivity"],
-                         "@style/Theme.OmniFlowSearch.Frosted")
+                         "@style/SearchTransparentWindow")
         for name in ("SearchSettingsActivity", "SearchCatalogActivity"):
             self.assertEqual(activities["dev.omniflow.omniflow." + name],
                              "@style/Theme.OmniFlowSearch.SafePage")
@@ -98,8 +99,8 @@ class SearchV0227DemoParityTest(unittest.TestCase):
 
     def test_version_and_unit_test_are_new_candidate_not_old_release(self):
         gradle = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 12", gradle)
-        self.assertIn('versionName = "0.22.7-dev"', gradle)
+        self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", gradle).group(1)), 13)
+        self.assertRegex(gradle, r'versionName = "[0-9]+\.[0-9]+\.[0-9]+-dev"')
         unit = (ROOT / "apps/search/app/src/test/java/dev/omniflow/omniflow/"
                 "SearchResultScopeTest.kt").read_text(encoding="utf-8")
         self.assertIn("class SearchResultScopeTest", unit)

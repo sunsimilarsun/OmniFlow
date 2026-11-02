@@ -4,6 +4,7 @@
 These checks are not a substitute for Android compilation or Activity UI tests.
 """
 from pathlib import Path
+import re
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -22,7 +23,7 @@ class SearchCompactSourceManagerTest(unittest.TestCase):
         pages = {x.get(ANDROID + "name"): x.get(ANDROID + "theme")
                  for x in root.findall("./application/activity")}
         self.assertEqual(pages["dev.omniflow.omniflow.SearchMainActivity"],
-                         "@style/Theme.OmniFlowSearch.Frosted")
+                         "@style/SearchTransparentWindow")
         for page in ("SearchSettingsActivity", "SearchCatalogActivity"):
             self.assertEqual(pages["dev.omniflow.omniflow." + page],
                              "@style/Theme.OmniFlowSearch.SafePage")
@@ -82,8 +83,8 @@ class SearchCompactSourceManagerTest(unittest.TestCase):
 
     def test_version_and_permissions_are_unchanged_except_upgrade(self):
         build = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 12", build)
-        self.assertIn('versionName = "0.22.7-dev"', build)
+        self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", build).group(1)), 13)
+        self.assertRegex(build, r'versionName = "[0-9]+\.[0-9]+\.[0-9]+-dev"')
         self.assertIn('applicationId = "dev.omniflow.search"', build)
         root = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         permissions = {x.get(ANDROID + "name") for x in root.findall("uses-permission")}

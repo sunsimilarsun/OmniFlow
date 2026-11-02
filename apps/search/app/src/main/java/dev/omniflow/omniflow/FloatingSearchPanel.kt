@@ -58,6 +58,12 @@ internal class FloatingSearchPanel(
     fun setMenuAction(action: () -> Unit) { onMenu = action }
     fun setSelectedIconDrawable(icon: Drawable) { selectedIcon = icon; current.setImageDrawable(icon) }
 
+    /** Blur only painted components. Helper text, gaps and scroll containers stay clear. */
+    fun glassSurfaces(): List<View> = listOf<View>(surface, dock) +
+        (0 until scopeItems.childCount).map(scopeItems::getChildAt) +
+        (0 until results.childCount).map(results::getChildAt)
+            .filter { it.tag == "glass_result" }
+
     init {
         setBackgroundColor(Color.TRANSPARENT)
         isFocusable = true; isFocusableInTouchMode = true

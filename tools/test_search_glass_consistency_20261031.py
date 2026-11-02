@@ -19,10 +19,10 @@ class SearchVisualConsistencyTest(unittest.TestCase):
     def test_main_is_frosted_and_managers_use_safe_theme(self):
         tree = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         activities = tree.findall("./application/activity")
-        self.assertEqual(len(activities), 3)
+        self.assertEqual(len(activities), 5)
         names = {x.get(ANDROID + "name"): x for x in activities}
         self.assertEqual(names["dev.omniflow.omniflow.SearchMainActivity"].get(
-            ANDROID + "theme"), "@style/Theme.OmniFlowSearch.Frosted")
+            ANDROID + "theme"), "@style/SearchTransparentWindow")
         for name in ("SearchSettingsActivity", "SearchCatalogActivity"):
             self.assertEqual(names["dev.omniflow.omniflow." + name].get(
                 ANDROID + "theme"), "@style/Theme.OmniFlowSearch.SafePage")
@@ -103,8 +103,8 @@ class SearchVisualConsistencyTest(unittest.TestCase):
         self.assertEqual(permissions, {"android.permission.READ_CONTACTS",
                                        "android.permission.READ_CALENDAR"})
         gradle = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn('versionCode = 12', gradle)
-        self.assertIn('versionName = "0.22.7-dev"', gradle)
+        self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", gradle).group(1)), 13)
+        self.assertRegex(gradle, r'versionName = "[0-9]+\.[0-9]+\.[0-9]+-dev"')
 
 
 if __name__ == "__main__":

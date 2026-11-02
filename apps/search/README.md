@@ -11,6 +11,17 @@ Search 是 [九独立 APK 架构](../../docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECT
 
 **v0.22.6 的实际构建、修正、测试、签名和设备验收边界见 [本地编译报告](../../docs/SEARCH_V0226_LOCAL_BUILD_20261031.md)。** 输出路径或源码存在本身不表示编译或安装已经通过。
 
+## 当前源码候选：v0.23.1-dev / versionCode 13
+
+本候选整合 `672789ff` 的 v0.22.7 UI/U1–U3 成果与 `cdda74e3` 的 v0.23 透明组件、助手资格和完整快捷目录，避免从旧 main 开发的权限分支覆盖较新的 UI 与数据安全修复。
+
+- Search 任务从最近任务列表排除；桌面、助手或分享重新进入统一回主搜索页，普通重新打开从空查询开始。
+- 权限、文件选择器、快捷方式创建等正常返回保留原页面；配置重建保留当前查询和筛选。
+- 搜索窗口保持透明，局部模糊只覆盖具体组件；权限页和完整快捷目录统一玻璃控件，底部菜单支持短屏滚动。
+- 最新可见发布 APK 仍是 v0.22.6。本候选未生成 APK，未完成 Android Gradle/JUnit/Lint 或真机验收；GitHub Actions 未运行。
+
+详见 [入口行为、发布版/Demo 对照与验收报告](../../docs/SEARCH_V0231_ENTRY_UI_REVIEW_20261103.md)。具备本地构建与设备后，可执行 `python3 tools/verify_search_launch_on_device.py --serial DEVICE_SERIAL` 检查实际入口行为；它不替代权限回调、输入法和视觉验收。
+
 ## 范围与路线
 
 - [v0.22 集成源码与未验收项目](../../docs/SEARCH_V022_INTEGRATION_HANDOFF_20261031.md)：以该文档作为集成分支的阶段状态；不可混用此前 v0.21 已编译证据。
@@ -30,7 +41,7 @@ Search v0.22.0-dev 已集成公开 App 搜索协议发现、一键入口目录�
 
 **搜索主窗口磨砂透明修复（源码候选）**：`0.22.1-dev+6` 为 `fix/search-frosted-transparent-window-20261031` 独立分支上的透明 Activity/系统模糊回退修复，参考 [窗口修改与设备验收清单](../../docs/SEARCH_FROSTED_WINDOW_20261031.md)。该分支尚未编译 APK 或完成真机验收，不能用旧的 v0.22 构建报告作为证明。
 
-**最新视觉与效率候选（源码，未编译）**：`0.22.2-dev+7` 在 `feature/search-glass-consistency-efficiency-20261031` 统一主页、设置页、入口目录的透明磨砂背景与系统栏图标，增大触控区域，普通提示改为非模态，目录输入合并刷新；不引入新搜索能力。详见 [v0.22.2 UI 交接](../../docs/SEARCH_V0222_UI_CONSISTENCY_20261031.md)。本候选的 APK、Lint、JUnit、真机验收均 **NOT RUN**，不能引用历史 APK 作为本版产物。
+**历史视觉与效率候选（源码，未编译）**：`0.22.2-dev+7` 在 `feature/search-glass-consistency-efficiency-20261031` 统一主页、设置页、入口目录的透明磨砂背景与系统栏图标，增大触控区域，普通提示改为非模态，目录输入合并刷新；不引入新搜索能力。详见 [v0.22.2 UI 交接](../../docs/SEARCH_V0222_UI_CONSISTENCY_20261031.md)。本候选的 APK、Lint、JUnit、真机验收均 **NOT RUN**，不能引用历史 APK 作为本版产物。
 
 ## v0.22.3-dev 来源管理闪退修复候选
 

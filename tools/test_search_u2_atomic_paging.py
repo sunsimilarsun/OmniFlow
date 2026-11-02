@@ -2,6 +2,7 @@
 """U2 source and contract guards; not a substitute for Android/JVM testing."""
 
 from pathlib import Path
+import re
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -70,7 +71,7 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
         root = ET.parse(APP / "src/main/AndroidManifest.xml").getroot()
         pages = {x.get(ANDROID + "name"): x for x in
                  root.findall("./application/activity")}
-        self.assertEqual(len(pages), 3)
+        self.assertEqual(len(pages), 5)
         for name in ("SearchSettingsActivity", "SearchCatalogActivity"):
             self.assertEqual(pages["dev.omniflow.omniflow." + name].get(
                 ANDROID + "theme"), "@style/Theme.OmniFlowSearch.SafePage")
@@ -89,8 +90,8 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
         self.assertIn("class SearchSourcePagePolicyTest",
                       (junit_dir / "SearchSourcePagePolicyTest.kt").read_text(encoding="utf-8"))
         build = (APP / "build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 12", build)
-        self.assertIn('versionName = "0.22.7-dev"', build)
+        self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", build).group(1)), 13)
+        self.assertRegex(build, r'versionName = "[0-9]+\.[0-9]+\.[0-9]+-dev"')
 
 
 if __name__ == "__main__":

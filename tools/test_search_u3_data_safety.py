@@ -5,6 +5,7 @@ Static guards only; real Android instrumentation, APK and on-device
 upgrade/rotation/permission checks must be reported separately.
 """
 from pathlib import Path
+import re
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -92,7 +93,7 @@ class SearchU3DataSafetyTest(unittest.TestCase):
         activity = {x.get(ANDROID+"name"): x.get(ANDROID+"theme")
                     for x in root.findall("./application/activity")}
         self.assertEqual(activity["dev.omniflow.omniflow.SearchMainActivity"],
-                         "@style/Theme.OmniFlowSearch.Frosted")
+                         "@style/SearchTransparentWindow")
         for page in ("SearchSettingsActivity", "SearchCatalogActivity"):
             self.assertEqual(activity["dev.omniflow.omniflow."+page],
                              "@style/Theme.OmniFlowSearch.SafePage")
@@ -110,8 +111,8 @@ class SearchU3DataSafetyTest(unittest.TestCase):
         self.assertIn("revokingRuntimePermissionsCannotEnableContactOrCalendarSearch", junit)
         self.assertTrue((JUNIT / "SearchRuleEditPolicyTest.kt").exists())
         build = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 12", build)
-        self.assertIn('versionName = "0.22.7-dev"', build)
+        self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", build).group(1)), 13)
+        self.assertRegex(build, r'versionName = "[0-9]+\.[0-9]+\.[0-9]+-dev"')
         collector = (ROOT / "scripts/collect_search_u3_device_evidence.ps1").read_text(
             encoding="utf-8")
         self.assertIn("adb", collector)

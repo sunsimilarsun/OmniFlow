@@ -5,6 +5,7 @@ This does not prove that an installed APK launches on a specific Android ROM.
 A real Activity start + logcat check remains mandatory before release.
 """
 from pathlib import Path
+import re
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -33,7 +34,7 @@ class SearchSourcesCrashRecoveryTest(unittest.TestCase):
         self.assertEqual(catalog.get(ANDROID + "theme"),
                          "@style/Theme.OmniFlowSearch.SafePage")
         self.assertEqual(pages["dev.omniflow.omniflow.SearchMainActivity"].get(
-            ANDROID + "theme"), "@style/Theme.OmniFlowSearch.Frosted")
+            ANDROID + "theme"), "@style/SearchTransparentWindow")
 
     def test_manager_theme_is_opaque_and_safe_on_black_wallpapers(self):
         tree = ET.parse(MAIN / "res/values/styles.xml").getroot()
@@ -84,8 +85,8 @@ class SearchSourcesCrashRecoveryTest(unittest.TestCase):
 
     def test_version_is_upgradeable(self):
         gradle = (APP / "build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 12", gradle)
-        self.assertIn('versionName = "0.22.7-dev"', gradle)
+        self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", gradle).group(1)), 13)
+        self.assertRegex(gradle, r'versionName = "[0-9]+\.[0-9]+\.[0-9]+-dev"')
 
 if __name__ == "__main__":
     unittest.main()

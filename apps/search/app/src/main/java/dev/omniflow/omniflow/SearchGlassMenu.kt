@@ -3,6 +3,7 @@ package dev.omniflow.omniflow
 import android.app.Activity
 import android.app.Dialog
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
@@ -10,6 +11,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 /**
@@ -25,8 +27,8 @@ internal object SearchGlassMenu {
         val onSelect: () -> Unit
     )
 
-    fun show(activity: Activity, heading: String, items: List<Item>) {
-        if (activity.isFinishing || activity.isDestroyed || items.isEmpty()) return
+    fun show(activity: Activity, heading: String, items: List<Item>): Dialog? {
+        if (activity.isFinishing || activity.isDestroyed || items.isEmpty()) return null
         val p = OmniPalette.current(activity, OmniUiPreferences.peek().theme)
         fun dp(value: Int) = OmniNativeUi.dp(activity, value)
         val dialog = Dialog(activity)
@@ -92,15 +94,41 @@ internal object SearchGlassMenu {
             }, LinearLayout.LayoutParams(dp(17), dp(17)))
             sheet.addView(row)
         }
-        dialog.setContentView(sheet)
-        dialog.show()
-        dialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setGravity(Gravity.BOTTOM)
-            setLayout(WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.WRAP_CONTENT)
-            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(.34f)
+        // A short screen or visible IME must not make the last menu actions unreachable.
+        val scroll = object : ScrollView(activity) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val visible = Rect()
+                activity.window.decorView.getWindowVisibleDisplayFrame(visible)
+                val available = visible.height().takeIf { it > 0 }
+                    ?: resources.displayMetrics.heightPixels
+                val limit = (available - dp(24)).coerceAtLeast(1)
+                val size = MeasureSpec.getSize(heightMeasureSpec)
+                val bounded = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED)
+                    limit else minOf(limit, size)
+                super.onMeasure(widthMeasureSpec,
+                    MeasureSpec.makeMeasureSpec(bounded, MeasureSpec.AT_MOST))
+            }
+        }.apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = true
+            addView(sheet)
         }
+        dialog.setContentView(scroll)
+        try {
+            dialog.show()
+            dialog.window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setGravity(Gravity.BOTTOM)
+                setLayout(WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT)
+                addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                setDimAmount(.34f)
+            }
+        } catch (error: RuntimeException) {
+            // A partially shown OEM window must not remain behind the platform fallback.
+            runCatching { dialog.dismiss() }
+            throw error
+        }
+        return dialog
     }
 }

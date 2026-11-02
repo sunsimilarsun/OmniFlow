@@ -19,7 +19,7 @@ class FrostedSearchWindowTest(unittest.TestCase):
     def read(self, filename):
         return (SRC / filename).read_text(encoding="utf-8")
 
-    def test_only_search_launcher_keeps_translucency_and_manager_pages_are_safe(self):
+    def test_search_host_is_translucent_and_manager_pages_are_safe(self):
         root = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         app = root.find("application")
         self.assertEqual(app.get(ANDROID + "theme"),
@@ -28,17 +28,20 @@ class FrostedSearchWindowTest(unittest.TestCase):
             activity.get(ANDROID + "name"): activity
             for activity in app.findall("activity")
         }
-        self.assertEqual(len(activities), 3)
+        self.assertEqual(len(activities), 5)
         launcher = activities["dev.omniflow.omniflow.SearchMainActivity"]
         self.assertEqual(launcher.get(ANDROID + "theme"),
-                         "@style/Theme.OmniFlowSearch.Frosted")
+                         "@style/SearchTransparentWindow")
         self.assertEqual(launcher.get(ANDROID + "exported"), "true")
         for page in ("SearchSettingsActivity", "SearchCatalogActivity"):
             activity = activities["dev.omniflow.omniflow." + page]
             self.assertEqual(activity.get(ANDROID + "theme"),
                              "@style/Theme.OmniFlowSearch.SafePage")
             self.assertEqual(activity.get(ANDROID + "exported"), "false")
-        for activity in activities.values():
+        # Access diagnostics has no text input; resize is a contract of search/edit pages.
+        for page in ("SearchMainActivity", "SearchSettingsActivity",
+                     "SearchCatalogActivity", "SearchShortcutsActivity"):
+            activity = activities["dev.omniflow.omniflow." + page]
             self.assertEqual(activity.get(ANDROID + "windowSoftInputMode"),
                              "adjustResize")
 
@@ -80,22 +83,20 @@ class FrostedSearchWindowTest(unittest.TestCase):
         self.assertEqual(values["android:navigationBarColor"],
                          "@android:color/transparent")
 
-    def test_system_blur_behind_and_runtime_fallback_are_wired(self):
+    def test_component_blur_does_not_reintroduce_a_fullscreen_scrim(self):
         code = self.read("SearchMainActivity.kt")
-        self.assertIn("FLAG_BLUR_BEHIND", code)
-        self.assertIn("params.setBlurBehindRadius", code)
-        self.assertIn("@android.annotation.TargetApi(31)", code)
-        self.assertIn("Build.VERSION.SDK_INT >= 31", code)
-        self.assertIn("addCrossWindowBlurEnabledListener", code)
-        self.assertIn("removeCrossWindowBlurEnabledListener", code)
-        self.assertIn("updateWindowBlur(false)", code)
-        self.assertIn("window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)", code)
+        component = self.read("SearchComponentGlass.kt")
+        self.assertNotIn("setBlurBehindRadius(", code)
+        self.assertNotIn("palette.backdrop", code)
+        self.assertNotIn("palette.fallbackBackdrop", code)
+        self.assertIn("window.setBackgroundBlurRadius(0)", code)
         self.assertIn("window.setDimAmount(0f)", code)
-        self.assertIn("if (blurEnabled) palette.backdrop else palette.fallbackBackdrop", code)
         self.assertIn("root = FrameLayout(this).apply { setBackgroundColor(Color.TRANSPARENT) }", code)
-        # A fullscreen non-floating Activity must not rely exclusively on
-        # setBackgroundBlurRadius, which only affects a window's bounds.
-        self.assertNotIn("window.setBackgroundBlurRadius(", code)
+        self.assertIn("SearchComponentGlass(this, root", code)
+        self.assertIn("panel.glassSurfaces()", code)
+        for token in ("addCrossWindowBlurEnabledListener", "removeCrossWindowBlurEnabledListener",
+                      "TYPE_APPLICATION_MEDIA", "FLAG_NOT_TOUCHABLE", "notify(false)"):
+            self.assertIn(token, component)
 
     def test_backdrops_remain_transparent_in_both_themes(self):
         code = self.read("OmniNativeUi.kt")
