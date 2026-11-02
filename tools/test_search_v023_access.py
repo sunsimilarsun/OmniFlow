@@ -121,7 +121,8 @@ class SearchAccessSourceTest(unittest.TestCase):
         self.assertIn("if (!prefs.scopes.apps)", code)
         ui = self.read("SearchShortcutsActivity.kt")
         self.assertIn("OmniUiPreferences.read(applicationContext).scopes.apps", ui)
-        self.assertIn("NativeLocalSearch.openAsync", ui)
+        self.assertIn("NativeStaticShortcutStore.openAsync", ui)
+        self.assertIn("NativeLocalSearch.openAsync", self.read("NativeStaticShortcutStore.kt"))
 
     def test_directory_changes_and_cancellation(self):
         code = self.read("SearchShortcutsActivity.kt")
@@ -147,8 +148,8 @@ class SearchAccessSourceTest(unittest.TestCase):
 
     def test_version_advanced(self):
         build = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("versionCode = 6", build)
-        self.assertIn('versionName = "0.23.0-dev"', build)
+        self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", build).group(1)), 6)
+        self.assertRegex(build, r'versionName = "0\.(?:23|24)\.0-dev"')
 
 
 if __name__ == "__main__":

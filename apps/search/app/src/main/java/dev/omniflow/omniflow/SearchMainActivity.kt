@@ -55,6 +55,9 @@ class SearchMainActivity : Activity() {
     private var blurEnabled = false
     private lateinit var componentGlass: SearchComponentGlass
     private var iconGeneration = 0L
+    private data class QueryBatch(val parsed: SearchQueryParser.Parsed,
+        val items: List<NativeLocalSearch.Item>, val status: NativeLocalSearch.Result?,
+        val staticReadFailed: Boolean)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -219,17 +222,23 @@ class SearchMainActivity : Activity() {
                                 NativeLocalSearch.search(applicationContext, variant,
                                     signal, queryScopes)
                             }
-                        val merged = results.flatMap { it.items }
+                        val staticResult = if (queryScopes.apps &&
+                            parsed.kind in setOf(SearchQueryParser.Kind.TEXT, SearchQueryParser.Kind.COMMAND) &&
+                            NativeLocalSearch.shouldSearchLocal(actual))
+                            runCatching { NativeStaticShortcutStore.search(applicationContext, actual) }
+                        else kotlin.Result.success(emptyList<NativeLocalSearch.Item>())
+                        signal.throwIfCanceled()
+                        val merged = results.flatMap { it.items } + staticResult.getOrDefault(emptyList())
                         val ordered = UnifiedSearchRanking.order(merged, actual,
                             { resultKey(it) }, { it.kind }, { it.title },
                             { it.subtitle }, { it.rank }, limit = 56)
-                        Triple(parsed, ordered, results.firstOrNull())
+                        QueryBatch(parsed, ordered, results.firstOrNull(), staticResult.isFailure)
                     }
                     ui.post {
                         if (isFinishing || isDestroyed || requestGeneration != generation)
                             return@post
-                        outcome.onSuccess { (parsed, items, status) ->
-                            renderResults(raw, parsed, items, status)
+                        outcome.onSuccess { (parsed, items, status, staticReadFailed) ->
+                            renderResults(raw, parsed, items, status, staticReadFailed)
                         }.onFailure { error ->
                             if (error !is OperationCanceledException)
                                 showMessage("搜索暂不可用；" +
@@ -253,6 +262,7 @@ class SearchMainActivity : Activity() {
         "shortcut" -> "shortcut:" + item.packageName + "/" + item.shortcutId
         "picked_shortcut" -> "picked:" + item.packageName + "/" + item.shortcutId
         "configured_shortcut" -> "configured:" + item.routeRuleId
+        "static_shortcut" -> "shortcut:" + item.packageName + "/" + item.shortcutId
         "contact" -> "contact:" + item.id
         "calendar" -> "calendar:" + item.id
         "setting" -> "setting:" + item.settingId
@@ -261,7 +271,8 @@ class SearchMainActivity : Activity() {
     }
 
     private fun renderResults(raw: String, parsed: SearchQueryParser.Parsed,
-                              items: List<NativeLocalSearch.Item>, status: NativeLocalSearch.Result?) {
+                              items: List<NativeLocalSearch.Item>, status: NativeLocalSearch.Result?,
+                              staticReadFailed: Boolean = false) {
         panel.clearResults()
         if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
             val target = sourceRules.firstOrNull { it.id == parsed.sourceId }
@@ -279,14 +290,14 @@ class SearchMainActivity : Activity() {
         }
         for (hit in items) {
             val glyph = when (hit.kind) {
-                "configured_shortcut", "picked_shortcut" -> "shortcut"
+                "configured_shortcut", "picked_shortcut", "static_shortcut" -> "shortcut"
                 "setting" -> "settings"
                 "calculator" -> "calculator"
                 else -> hit.kind
             }
             panel.results.addView(panel.cardWithIcon(hit.title, hit.subtitle, glyph,
                 bindIcon = { image -> bindResultIcon(hit, image) }) {
-                NativeLocalSearch.openAsync(this, hit) { result ->
+                NativeStaticShortcutStore.openAsync(this, hit) { result ->
                     if (isFinishing || isDestroyed) return@openAsync
                     result.onSuccess { if (hit.kind != "calculator") finish() }
                         .onFailure { showMessage(it.message ?: "所选结果已失效") }
@@ -304,6 +315,8 @@ class SearchMainActivity : Activity() {
                 "首页每类最多预览 8 条；完整目录显示来源数量、分页和截断原因", "shortcut") {
                 openShortcuts(parsed.text)
             })
+        if (staticReadFailed)
+            panel.message("已保存静态入口读取失败，原数据未覆盖；其他搜索来源仍可用")
         if (status?.pickedShortcutStatus == "query_failed")
             panel.message("已选择的快捷方式读取失败，原数据未覆盖；请到来源与快捷入口管理中检查")
         if (status?.contactsStatus == "permission_denied" ||

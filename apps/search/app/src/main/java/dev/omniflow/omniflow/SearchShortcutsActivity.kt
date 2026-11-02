@@ -1,6 +1,7 @@
 package dev.omniflow.omniflow
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
@@ -91,6 +92,10 @@ class SearchShortcutsActivity : Activity() {
         controls.addView(Button(this).apply { text = "权限模式"; setOnClickListener {
             startActivity(Intent(this@SearchShortcutsActivity, SearchAccessActivity::class.java))
         } }, LinearLayout.LayoutParams(0, -2, 1f))
+        controls.addView(Button(this).apply { text = "添加入口"; setOnClickListener {
+            startActivity(Intent(this@SearchShortcutsActivity, SearchCatalogActivity::class.java)
+                .putExtra("catalog_category", 3))
+        } }, LinearLayout.LayoutParams(0, -2, 1f))
         controls.addView(Button(this).apply { text = "刷新"; setOnClickListener { reload() } }, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(controls)
         status = TextView(this).apply { textSize = 12f; setTextColor(palette.secondary) }
@@ -178,7 +183,7 @@ class SearchShortcutsActivity : Activity() {
         status.text = buildString {
             append("系统状态：${loaded.system.status}；资格：${loaded.access.hostStatus}\n")
             append("系统返回 ${loaded.system.returnedCount}，有效去重 ${loaded.system.usableCount}，载入 ${loaded.system.entries.size}\n")
-            append("应用选择器保存 ${loaded.pickedCount}，手动/目录入口 ${loaded.configuredCount}；")
+            append("静态声明保存 ${loaded.staticCount}，应用选择器保存 ${loaded.pickedCount}，手动/目录入口 ${loaded.configuredCount}；")
             append("创建器 ${loaded.creatorCount?.toString() ?: "未知"}（不是快捷方式总数）\n")
             append("匹配 ${window.total}，显示 ${window.from}–${window.to}；第 ${window.page + 1}/${window.pages} 页\n")
             append("首页每类仅预览 8 条；此目录 40 条/页。仅查询当前用户资料。")
@@ -202,6 +207,11 @@ class SearchShortcutsActivity : Activity() {
                 })
                 contentDescription = "${row.title}，${row.appName}，${row.source}，点击打开"
                 setOnClickListener { open(row) }
+                if (row.staticRef != null) addView(Button(this@SearchShortcutsActivity).apply {
+                    text = "移除保存入口"
+                    contentDescription = "移除 ${row.title}，不影响目标应用"
+                    setOnClickListener { removeStatic(row.staticRef) }
+                })
             }
             rows.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(9) })
         }
@@ -221,7 +231,7 @@ class SearchShortcutsActivity : Activity() {
             ui.post {
                 if (!resumed || isDestroyed || isFinishing || epoch != generation) { opening = false; return@post }
                 if (allowed.getOrDefault(false)) {
-                    NativeLocalSearch.openAsync(this, row.item) { result ->
+                    NativeStaticShortcutStore.openAsync(this, row.item) { result ->
                         opening = false
                         if (isDestroyed || isFinishing) return@openAsync
                         result.onSuccess { finish() }.onFailure {
@@ -234,6 +244,24 @@ class SearchShortcutsActivity : Activity() {
                 }
             }
         }
+    }
+    private fun removeStatic(ref: StaticShortcutPolicy.Ref) {
+        if (!resumed || opening) return
+        AlertDialog.Builder(this).setTitle("移除 ${ref.label}？")
+            .setMessage("仅移除 Search 保存的静态入口，不修改目标应用。可从添加目录重新试运行。")
+            .setPositiveButton("移除") { _, _ ->
+                opening = true
+                worker.execute {
+                    val result = runCatching { NativeStaticShortcutStore.remove(applicationContext, ref) }
+                    ui.post {
+                        opening = false
+                        if (isDestroyed || isFinishing) return@post
+                        result.onSuccess { reload() }.onFailure {
+                            Toast.makeText(this, it.message ?: "移除失败", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }.setNegativeButton("取消", null).show()
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density + .5f).toInt()
 }
