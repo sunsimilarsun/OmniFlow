@@ -87,4 +87,3 @@ python3 -m unittest \
 - 静态快捷方式任务栈行为：https://developer.android.com/develop/ui/compose/system/shortcuts/managing-shortcuts
 - PackageItemInfo.loadXmlMetaData：https://developer.android.com/reference/android/content/pm/PackageItemInfo
 - Resources.parseBundleExtra：https://developer.android.com/reference/android/content/res/Resources
-
