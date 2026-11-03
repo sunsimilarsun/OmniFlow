@@ -37,8 +37,10 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
         self.assertIn("const val MAX_SOURCES = 264", paging)
         self.assertIn("SearchSourcePagePolicy.count(sourceVisibleLimit, total)", settings)
         self.assertIn("SearchSourcePagePolicy.next(sourceVisibleLimit, total)", settings)
-        self.assertIn("SearchSourcePagePolicy.count(visibleLimit, filtered.size)", catalog)
-        self.assertIn("SearchSourcePagePolicy.next(visibleLimit, filtered.size)", catalog)
+        self.assertIn("val window = SearchAccessPolicy.page(filtered, page)", catalog)
+        self.assertIn("rows.submit(window.items,", catalog)
+        self.assertIn("nextPage.isEnabled = page + 1 < window.pages", catalog)
+        self.assertIn("previousPage.isEnabled = page > 0", catalog)
         self.assertNotIn("filtered.take(80)", catalog)
         self.assertIn("matches.take(visibleCount)", settings)
         self.assertIn("matchingShortcuts.take(shortcutSlots)", settings)
@@ -60,19 +62,24 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
 
     def test_catalog_query_page_state_restores_without_scanning_again(self):
         catalog = self.source("SearchCatalogActivity.kt")
-        for field in ("FILTER_QUERY", "FILTER_CATEGORY", "FILTER_LIMIT"):
-            self.assertIn("outState.put", catalog)
-            self.assertIn(field, catalog)
-        self.assertIn("InputFilter.LengthFilter(120)", catalog)
-        self.assertIn("ui.postDelayed(job, 140L)", catalog)
-        self.assertIn("pendingFilter?.let(ui::removeCallbacks)", catalog)
+        for key, value_type in (("catalog_query", "String"), ("catalog_group", "String"),
+                                ("${id}_category", "Int"), ("${id}_origin", "String"),
+                                ("${id}_page", "Int"), ("${id}_scroll", "Int")):
+            self.assertIn(f'outState.put{value_type}("{key}"', catalog)
+            self.assertIn(f'state?.get{value_type}("{key}"', catalog)
+        self.assertIn('query = style.input("搜索应用或功能", state?.getString("catalog_query").orEmpty(), 200)', catalog)
+        self.assertIn("InputFilter.LengthFilter(limit)", self.source("SearchProductStyle.kt"))
+        switch = catalog.split("private fun selectGroup", 1)[1].split("private fun renderFilters", 1)[0]
+        switch = re.sub(r"//[^\n]*", "", switch)
+        self.assertIn("loadPanel()", switch)
+        self.assertNotIn("fetch()", switch)
 
     def test_stable_safe_window_and_direct_search_unchanged(self):
         root = ET.parse(APP / "src/main/AndroidManifest.xml").getroot()
         pages = {x.get(ANDROID + "name"): x for x in
                  root.findall("./application/activity")}
-        self.assertEqual(len(pages), 5)
-        for name in ("SearchSettingsActivity", "SearchCatalogActivity"):
+        self.assertEqual(len(pages), 6)
+        for name in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity"):
             self.assertEqual(pages["dev.omniflow.omniflow." + name].get(
                 ANDROID + "theme"), "@style/Theme.OmniFlowSearch.SafePage")
         main = self.source("SearchMainActivity.kt")

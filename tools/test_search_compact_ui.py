@@ -50,7 +50,7 @@ class SearchCompactSourceTest(unittest.TestCase):
         body = function(code("SearchMainActivity.kt"), "selectResultScope")
         for token in ["scheduleSearch(", "NativeLocalSearch.search(", "cancelSearch()"]:
             self.assertNotIn(token, body)
-        self.assertIn("lastPresented", body)
+        self.assertIn("presentCurrentResults()", body)
         self.assertIn("resultBinder.cancel()", body)
         self.assertIn("panel.setResultScope(selected", body)
 
@@ -78,6 +78,18 @@ class SearchCompactSourceTest(unittest.TestCase):
                       "isFinishing || isDestroyed", "picker.dismiss()"]:
             self.assertIn(token, picker)
         self.assertNotIn('panel.input.setText("")', picker)
+
+    def test_picker_success_updates_same_query_and_conflicts_reload_configuration(self):
+        main = code("SearchMainActivity.kt")
+        picker = function(main, "showDefaultSourcePicker")
+        result = picker.split("result.onSuccess { (prefs, rules) ->", 1)[1]
+        success, failure = result.split("}.onFailure", 1)
+        self.assertLess(success.index("sourceRules = rules"), success.index("presentCurrentResults()"))
+        self.assertIn("loadSettingsAndSources()", failure)
+        present = function(main, "presentCurrentResults")
+        self.assertIn("cached.raw == query", present)
+        self.assertIn("renderResults(query,", present)
+        self.assertNotIn("scheduleSearch(", present)
 
     def test_dock_rectangles_and_query_only_identity(self):
         panel = code("FloatingSearchPanel.kt")

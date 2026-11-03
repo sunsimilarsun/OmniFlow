@@ -18,7 +18,7 @@ private class SearchVoiceSession(private val owner: Context) : VoiceInteractionS
     override fun onPrepareShow(args: Bundle?, showFlags: Int) {
         super.onPrepareShow(args, showFlags)
         setDisabledShowContext(SHOW_WITH_ASSIST or SHOW_WITH_SCREENSHOT)
-        setUiEnabled(false)
+        if (Build.VERSION.SDK_INT >= 26) setUiEnabled(false)
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
@@ -40,7 +40,8 @@ private class SearchVoiceSession(private val owner: Context) : VoiceInteractionS
             }
         } catch (_: RuntimeException) {
             // Keep a visible retry/cancel surface rather than a silent failed gesture.
-            setUiEnabled(true)
+            // Before API 26 the session UI is already visible after a failed handoff.
+            if (Build.VERSION.SDK_INT >= 26) setUiEnabled(true)
         }
     }
 

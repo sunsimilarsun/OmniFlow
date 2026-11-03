@@ -37,6 +37,7 @@
 
     <application
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="true"
         android:label="OmniFlow Search"
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"

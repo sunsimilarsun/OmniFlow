@@ -17,11 +17,13 @@ internal class SearchSwipeHost(context: Context, private val onStep: (Int) -> Un
             MotionEvent.ACTION_DOWN -> {
                 ownsGesture = false
                 val fallback = OmniNativeUi.dp(context, 24)
-                val gestures = if (Build.VERSION.SDK_INT >= 29) rootWindowInsets?.systemGestureInsets else null
                 rootView.getLocationOnScreen(rootPosition)
                 val rootX = event.rawX - rootPosition[0]
-                val edge = rootX <= maxOf(fallback, gestures?.left ?: 0) ||
-                    rootX >= rootView.width - maxOf(fallback, gestures?.right ?: 0)
+                val rightDistance = rootView.width - rootX
+                val edge = rootX <= fallback || rightDistance <= fallback ||
+                    (Build.VERSION.SDK_INT >= 29 && rootWindowInsets?.systemGestureInsets?.let {
+                        rootX <= it.left || rightDistance <= it.right
+                    } == true)
                 policy.start(event.x, event.y, event.eventTime, edge)
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP,

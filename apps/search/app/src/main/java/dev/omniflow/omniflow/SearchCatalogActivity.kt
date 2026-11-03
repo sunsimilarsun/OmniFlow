@@ -50,6 +50,7 @@ class SearchCatalogActivity : Activity() {
     private var pendingScroll: Int? = 0
     private var renderEpoch = 0L
     private var renderComplete = false
+    private val renderFilter = Runnable { render() }
     private val rows = SearchFrameBatcher({ catalogRoot.postOnAnimation(it) }, { catalogRoot.removeCallbacks(it) })
     private var showTechnical = false
     private var viewStyle: SearchProductStyle? = null
@@ -171,7 +172,10 @@ class SearchCatalogActivity : Activity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 panels.values.forEach { it.page = 0; it.scroll = 0 }
-                page = 0; pendingScroll = 0; render()
+                page = 0; pendingScroll = 0
+                renderComplete = false
+                catalogRoot.removeCallbacks(renderFilter)
+                catalogRoot.postOnAnimation(renderFilter)
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -237,6 +241,7 @@ class SearchCatalogActivity : Activity() {
     }
     override fun onResume() { super.onResume(); resumed = true; if (!writing) fetch() }
     override fun onPause() {
+        catalogRoot.removeCallbacks(renderFilter)
         rememberPanel(); rows.cancel(); renderEpoch++
         resumed = false
         generation++; scanSignal?.cancel(); scanTask?.cancel(true); testing = false
@@ -285,9 +290,9 @@ class SearchCatalogActivity : Activity() {
             }
         }
     }
-    private fun visible(entry: SearchEntryCatalog.Entry): Boolean {
+    private fun visible(entry: SearchEntryCatalog.Entry, keyword: String): Boolean {
         if (SearchCompactPolicy.group(entry.kind.name, entry.staticRef != null) != group) return false
-        if (!SearchEntryCatalog.matches(entry, query.text.toString())) return false
+        if (!SearchEntryCatalog.matches(entry, keyword)) return false
         val originMatches = when (originFilter) {
             "static" -> entry.staticRef != null
             "protocol" -> entry.kind == SearchEntryCatalog.Kind.APP_SEARCH && entry.staticRef == null
@@ -306,6 +311,7 @@ class SearchCatalogActivity : Activity() {
     }
     private fun render() {
         if (!resumed || !::itemsView.isInitialized || !::query.isInitialized || !::filterStrip.isInitialized) return
+        catalogRoot.removeCallbacks(renderFilter)
         val targetScroll = pendingScroll ?: if (renderComplete) scroll.scrollY else panels.getValue(group).scroll
         pendingScroll = null
         rows.cancel(); val epoch = ++renderEpoch; renderComplete = false
@@ -340,7 +346,8 @@ class SearchCatalogActivity : Activity() {
         if (showTechnical) itemsView.addView(label(note, 12f, palette.secondary))
         // Keep alternate discovery reachable on short screens, inside the scrollable body.
         if (compact && group == SearchCompactPolicy.SHORTCUTS) itemsView.addView(textAction("系统快捷方式 / 应用创建器  ›") { shortcuts.performClick() })
-        val filtered = catalog.filter { visible(it.entry) }
+        val keyword = query.text.toString()
+        val filtered = catalog.filter { visible(it.entry, keyword) }
         val window = SearchAccessPolicy.page(filtered, page)
         if (!loading || catalog.isNotEmpty()) {
             page = window.page; panels.getValue(group).page = page
@@ -500,8 +507,11 @@ class SearchCatalogActivity : Activity() {
     private fun showTestResult() {
         val key = pendingTestId ?: return
         if (!resumed || loading || writing || isFinishing || isDestroyed || testResultDialog?.isShowing == true) return
-        val candidate = catalog.firstOrNull { it.entry.key == key } ?: run {
-            clearPendingTest(); toast("试运行入口已消失，请重新扫描"); return
+        val candidate = catalog.firstOrNull { it.entry.key == key }
+        if (candidate == null) {
+            clearPendingTest()
+            toast("试运行入口已消失，请重新扫描")
+            return
         }
         val staticRef = pendingStaticRef
         if (key.startsWith("static:") && (staticRef == null || candidate.entry.staticRef?.fingerprint != staticRef.fingerprint)) {

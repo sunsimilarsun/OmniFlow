@@ -85,7 +85,8 @@ class ProductUiSourceTest(unittest.TestCase):
         self.contains('SearchEntryPresentation.kt','NativeStaticShortcutStore.remove(context, row.staticRef)')
         self.contains('SearchProductActivity.kt','NativeStaticShortcutStore.openAsync', 'NativeLocalSearch.openAsync', 'NativeRouteDispatch.execute')
     def test_dirty_editor_has_discard_confirmation(self):
-        self.contains('SearchProductActivity.kt','private fun discardEditor', '放弃未保存修改', 'requestClose =', 'setCanceledOnTouchOutside(false)', 'setOnKeyListener', 'syncDraft()')
+        self.contains('SearchProductActivity.kt','private fun discardEditor', '放弃未保存修改', 'requestClose = ::discardEditor', 'setCanceledOnTouchOutside(false)', 'syncDraft()')
+        self.contains('SearchProductStyle.kt','override fun cancel()', 'else requestClose(this)', 'dialog.cancel()')
     def test_editor_fields_survive_configuration(self):
         self.contains('SearchProductActivity.kt','editor_seed', 'editor_expected', 'editor_name', 'editor_alias', 'editor_template', 'onSaveInstanceState')
     def test_display_settings_separate_from_data_authorities(self):

@@ -192,6 +192,9 @@ class SearchMainActivity : Activity() {
         presentationGeneration++
         resultScope = selected
         panel.setResultScope(selected, ::selectResultScope)
+        presentCurrentResults()
+    }
+    private fun presentCurrentResults() {
         val cached = lastPresented
         val query = panel.input.text.toString()
         if (cached != null && cached.raw == query) {
@@ -200,8 +203,7 @@ class SearchMainActivity : Activity() {
         } else if (query.isBlank()) {
             showLanding()
         }
-        // An in-flight query continues unchanged and renders the latest selected scope.
-        // Switching a tab must never start a new Provider query or cancel that query.
+        // An in-flight query will render with the current scope and default source.
     }
     private fun restoreScopeScroll(epoch: Long) {
         panel.resultScroll.postOnAnimation {
@@ -626,9 +628,18 @@ class SearchMainActivity : Activity() {
                     }
                     if (!resumedForInput) return@post
                     result.onSuccess { (prefs, rules) ->
-                        appearance = prefs; sourceRules = rules; paintSources()
+                        val searchInputsChanged = appearance.scopes != prefs.scopes || sourceRules != rules
+                        if (presentationComplete) scopeScrolls[resultScope] = panel.resultScroll.scrollY
+                        appearance = prefs
+                        sourceRules = rules
+                        paintSources()
+                        if (searchInputsChanged) scheduleSearch(panel.input.text.toString())
+                        else presentCurrentResults()
                         showMessage("已设为默认：${selected.name}；未发送搜索内容")
-                    }.onFailure { showMessage("默认来源未确认保存：" + (it.message ?: "请重新读取")) }
+                    }.onFailure {
+                        loadSettingsAndSources()
+                        Toast.makeText(this, "默认来源未确认保存：" + (it.message ?: "请重试"), Toast.LENGTH_LONG).show()
+                    }
                 }
             }, "search-default-source-write").start()
         }
