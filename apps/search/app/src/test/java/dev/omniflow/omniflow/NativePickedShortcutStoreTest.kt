@@ -5,6 +5,56 @@ import org.junit.Test
 
 /** Pure policy tests. Platform Intent parceling needs an Android device test. */
 class NativePickedShortcutStoreTest {
+    @Test fun newRequestForAnAmbiguousSaveRequiresAFreshWriteBeforeSuccess() {
+        val firstId = "43bb4332-58a4-4e84-8e6d-e1a32c799e60"
+        val retryId = "7b2dd88d-d27f-43ce-bc70-466c6199d916"
+        val draft = NativePickedShortcutStore.Draft("扫一扫", "example.app", "intent:scan")
+        val untouched = NativePickedShortcutStore.Entry("other", "其他入口",
+            "other.app", "intent:other")
+        var memory = listOf(untouched)
+        var disk = memory
+        var writes = 0
+        val write: (List<NativePickedShortcutStore.Entry>) -> Unit = { rows ->
+            writes++
+            memory = rows
+            if (writes == 1) throw IllegalStateException("disk write not confirmed")
+            disk = rows
+        }
+        assertThrows(IllegalStateException::class.java) {
+            NativePickedShortcutStore.persistSelection(memory, draft, "我的扫一扫", firstId, write)
+        }
+        assertEquals(listOf(untouched), disk)
+        assertEquals(2, memory.size)
+
+        val saved = NativePickedShortcutStore.persistSelection(memory, draft,
+            "再次选择的名称", retryId, write)
+        assertEquals(2, writes)
+        assertEquals(firstId, saved.id)
+        assertEquals("我的扫一扫", saved.label)
+        assertEquals(listOf(untouched, saved), disk)
+        assertFalse(disk.any { it.id == retryId })
+    }
+
+    @Test fun deduplicatedSelectionPropagatesWriteFailureAndLeavesOtherEntriesUntouched() {
+        val id = "43bb4332-58a4-4e84-8e6d-e1a32c799e60"
+        val retryId = "7b2dd88d-d27f-43ce-bc70-466c6199d916"
+        val draft = NativePickedShortcutStore.Draft("扫一扫", "example.app", "intent:scan")
+        val saved = NativePickedShortcutStore.Entry(id, "原名称", draft.owner, draft.intentUri)
+        val rows = listOf(saved)
+        var attempts = 0
+        for (request in listOf(id, retryId)) {
+            assertThrows(IllegalStateException::class.java) {
+                NativePickedShortcutStore.persistSelection(rows, draft, "原名称", request) { attempted ->
+                    attempts++
+                    assertEquals(rows, attempted)
+                    throw IllegalStateException("disk unavailable")
+                }
+            }
+        }
+        assertEquals(2, attempts)
+        assertEquals(listOf(saved), rows)
+    }
+
     @Test fun retryOfTheSameSaveRequestReturnsTheExistingEntry() {
         val id = "43bb4332-58a4-4e84-8e6d-e1a32c799e60"
         val draft = NativePickedShortcutStore.Draft("扫一扫", "example.app", "intent:scan")

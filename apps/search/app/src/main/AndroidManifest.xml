@@ -42,20 +42,67 @@
         android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
+        <activity android:name="dev.omniflow.omniflow.SearchProductActivity"
+            android:exported="false" android:theme="@style/Theme.OmniFlowSearch.SafePage"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- User-invoked permission diagnostics and a paged shortcut browser. -->
+        <activity
+            android:name="dev.omniflow.omniflow.SearchAccessActivity"
+            android:exported="false"
+            android:theme="@style/SearchTransparentWindow" />
+        <activity
+            android:name="dev.omniflow.omniflow.SearchShortcutsActivity"
+            android:exported="false"
+            android:theme="@style/SearchTransparentWindow"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Only Android can bind these services; no recording permission. -->
+        <service
+            android:name="dev.omniflow.omniflow.SearchVoiceInteractionService"
+            android:exported="true"
+            android:process=":assistant"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+            <meta-data android:name="android.voice_interaction"
+                android:resource="@xml/search_voice_interaction" />
+        </service>
+        <service
+            android:name="dev.omniflow.omniflow.SearchVoiceSessionService"
+            android:exported="true"
+            android:process=":assistant"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service
+            android:name="dev.omniflow.omniflow.SearchRecognitionService"
+            android:exported="true"
+            android:process=":assistant"
+            android:permission="android.permission.BIND_SPEECH_RECOGNITION">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+        </service>
+
         <activity
             android:name="dev.omniflow.omniflow.SearchCatalogActivity"
+            android:theme="@style/Theme.OmniFlowSearch.SafePage"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name="dev.omniflow.omniflow.SearchSettingsActivity"
+            android:theme="@style/Theme.OmniFlowSearch.SafePage"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name="dev.omniflow.omniflow.SearchMainActivity"
+            android:theme="@style/SearchTransparentWindow"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:clearTaskOnLaunch="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

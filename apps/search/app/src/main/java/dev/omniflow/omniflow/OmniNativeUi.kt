@@ -2,17 +2,21 @@ package dev.omniflow.omniflow
 
 import android.content.Context
 import android.content.res.Configuration
+import android.content.res.ColorStateList
+import android.os.Build
 import android.graphics.*
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.Window
+import android.view.WindowInsetsController
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.*
 
-/** Native glass palette. Opaque-enough fallback remains readable without system blur. */
+/** Search glass: translucent over the previous window; fallback stays legible without blur. */
 data class OmniPalette(val dark: Boolean) {
     private fun c(light: String, night: String) = Color.parseColor(if (dark) night else light)
     val screen = c("#f0f3f6", "#172026")
@@ -25,11 +29,17 @@ data class OmniPalette(val dark: Boolean) {
     val accent = c("#2c5a4e", "#d4e9dd")
     val accentSoft = c("#e7f2ed", "#334d43")
     val wash = c("#eaf0f5", "#29383f")
-    val glass = c("#e8ffffff", "#dd25353d")
-    val glassHighlight = c("#f2ffffff", "#ec32434b")
-    val glassBlur = c("#c9ffffff", "#ce273a43")
-    val backdrop = c("#283b4a54", "#761c2a32")
-    val fallbackBackdrop = c("#48677783", "#c017262e")
+    // Frosted surfaces are translucent in BOTH themes, instead of dark solid cards.
+    val glass = c("#ccffffff", "#b6455866")
+    val glassHighlight = c("#e8ffffff", "#cc4f6270")
+    val glassBlur = c("#9cffffff", "#92465562")
+    // Very light window tint when system blur works; stronger but still transparent fallback.
+    val backdrop = c("#16ffffff", "#20313d49")
+    val fallbackBackdrop = c("#66f5f8fc", "#7044515d")
+    // Long-form Settings and Catalog need a stronger tint than the Search launcher.
+    // Both remain truly translucent; avoid near-black opaque fullscreen fills.
+    val pageBackdrop = c("#85f7f9fd", "#96415160")
+    val pageFallbackBackdrop = c("#d9f7f9fd", "#d93b4b59")
     companion object {
         fun current(context: Context, mode: OmniThemeMode = OmniUiPreferences.peek().theme): OmniPalette {
             val system = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
@@ -40,6 +50,50 @@ data class OmniPalette(val dark: Boolean) {
 }
 
 object OmniNativeUi {
+    /** Match system status/navigation icon contrast to the Search appearance. */
+    fun applySystemBarContrast(window: Window, dark: Boolean) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val lightAppearance = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(
+                if (dark) 0 else lightAppearance, lightAppearance)
+        } else {
+            var mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+            if (Build.VERSION.SDK_INT >= 26) mask = mask or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            window.decorView.systemUiVisibility =
+                (window.decorView.systemUiVisibility and mask.inv()) or
+                    (if (dark) 0 else mask)
+        }
+    }
+
+    fun styleGlassInput(context: Context, field: EditText, palette: OmniPalette) {
+        field.setTextColor(palette.text)
+        field.setHintTextColor(palette.muted)
+        field.background = glassBackground(context, palette, 14, false)
+        field.setPadding(dp(context, 14), dp(context, 8),
+            dp(context, 14), dp(context, 8))
+    }
+
+    fun styleGlassButton(context: Context, button: Button, palette: OmniPalette) {
+        button.isAllCaps = false
+        button.setTextColor(palette.text)
+        button.background = glassBackground(context, palette, 14, false)
+        button.minimumHeight = dp(context, 48)
+    }
+
+    fun tintGlassSwitch(toggle: Switch, palette: OmniPalette) {
+        // Vendor Switch drawables can throw during dynamic tinting.
+        // Keep the platform control functional even if the glass tint fails.
+        runCatching {
+            toggle.thumbTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(palette.accent, palette.muted))
+            toggle.trackTintList = ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                intArrayOf(palette.accentSoft, palette.glass))
+        }
+    }
+
     fun dp(context: Context, value: Int) = (value * context.resources.displayMetrics.density + .5f).toInt()
     fun background(context: Context, color: Int, radius: Int, border: Int? = null): GradientDrawable =
         GradientDrawable().apply {
@@ -50,7 +104,7 @@ object OmniNativeUi {
                         blurred: Boolean): GradientDrawable = GradientDrawable(
         GradientDrawable.Orientation.TL_BR,
         intArrayOf(if (blurred) palette.glassBlur else palette.glassHighlight,
-            if (blurred) palette.glassBlur else palette.glass)
+            palette.glass)
     ).apply {
         cornerRadius = dp(context, radius).toFloat()
         setStroke(dp(context, 1), palette.strongLine)
@@ -105,6 +159,10 @@ class OmniGlyph(private val name: String, private val tint: Int): Drawable() {
             "sliders" -> {for(y in listOf(6f,12f,18f))line(3f,y,21f,y)
                 canvas.drawCircle(8f,6f,2f,pen);canvas.drawCircle(16f,12f,2f,pen);canvas.drawCircle(10f,18f,2f,pen)}
             "menu" -> for(y in listOf(5f,12f,19f)) line(4f,y,20f,y)
+            "layers" -> {path(12f,3f,21f,8f,12f,13f,3f,8f,12f,3f)
+                path(3f,13f,12f,18f,21f,13f);path(3f,18f,12f,23f,21f,18f)}
+            "more" -> { pen.style = Paint.Style.FILL
+                for (x in listOf(5f,12f,19f)) canvas.drawCircle(x,12f,1.6f,pen) }
             "calculator" -> {canvas.drawRoundRect(5f,2f,19f,22f,2f,2f,pen)
                 canvas.drawRect(8f,5f,16f,9f,pen)
                 for(y in listOf(13f,17f))for(x in listOf(9f,15f))canvas.drawCircle(x,y,.7f,pen)}

@@ -43,6 +43,16 @@ internal object NativePickedShortcutStore {
         return existing
     }
 
+    /**
+     * Re-selecting the exact same app-provided action must not create a second
+     * card just because the confirmation dialog has a fresh request UUID.
+     * Preserve the earlier identity/label and all other saved shortcuts.
+     */
+    internal fun existingTarget(entries: List<Entry>, draft: Draft): Entry? =
+        entries.firstOrNull {
+            it.owner == draft.owner && it.intentUri == draft.intentUri
+        }
+
     internal fun validMetadata(label: String, owner: String, intentUri: String): Boolean =
         label.isNotBlank() && label.length <= 80 &&
             label.none { Character.isISOControl(it) } &&
@@ -188,21 +198,43 @@ internal object NativePickedShortcutStore {
             requestId: String = UUID.randomUUID().toString()): Entry {
         require(validMetadata(name, draft.owner, draft.intentUri)) { "快捷方式名称无效" }
         validateDraft(draft)
-        val rows = load(context)
-        existingRequest(rows, requestId, draft, name)?.let { existing ->
+        return persistSelection(load(context), draft, name, requestId) { rows ->
             persist(context, rows)
-            return existing
         }
-        require(rows.size < LIMIT) { "最多保存 64 个快捷方式" }
-        val result = Entry(requestId, name, draft.owner, draft.intentUri)
-        persist(context, rows + result)
+    }
+
+    /** Platform validation precedes this persistence boundary. Even a deduplicated
+     * row needs a fresh write receipt: a previous failed commit may have changed
+     * only the in-memory snapshot. Return the identity only after the write succeeds. */
+    internal fun persistSelection(rows: List<Entry>, draft: Draft, name: String,
+                                  requestId: String, write: (List<Entry>) -> Unit): Entry {
+        require(validMetadata(name, draft.owner, draft.intentUri)) { "快捷方式名称无效" }
+        val existing = existingRequest(rows, requestId, draft, name)
+            ?: existingTarget(rows, draft)
+        val result = existing ?: run {
+            require(rows.size < LIMIT) { "最多保存 64 个快捷方式" }
+            Entry(requestId, name, draft.owner, draft.intentUri)
+        }
+        write(if (existing == null) rows + result else rows)
         return result
     }
 
+    /** Reject a deletion when its confirmation card describes stale data. */
+    internal fun requireSameEntry(entries: List<Entry>, expected: Entry): Entry {
+        val current = entries.firstOrNull { it.id == expected.id }
+            ?: throw IllegalArgumentException("快捷方式已删除，请重新读取")
+        require(current == expected) { "快捷方式已变化，请重新确认删除" }
+        return current
+    }
+
     @Synchronized
-    fun delete(context: Context, id: String) {
+    fun delete(context: Context, id: String, expected: Entry? = null) {
         val rows = load(context)
         require(rows.any { it.id == id }) { "快捷方式已删除" }
+        if (expected != null) {
+            require(expected.id == id) { "删除目标身份不一致" }
+            requireSameEntry(rows, expected)
+        }
         persist(context, rows.filterNot { it.id == id })
     }
 

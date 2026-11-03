@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- All three Search surfaces share one translucent window contract:
+         transparent decor, no system dim, and native frosted glass content.
+         Each Activity owns its own safe fallback and blur lifecycle. -->
+    <style name="Theme.OmniFlowSearch.Frosted"
+        parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <!-- Source manager and catalog use a stable opaque Activity window.
+         Glass cards are retained; the main search surface remains truly translucent.
+         This avoids stacking multiple full-window blur layers on OEM devices. -->
+    <style name="Theme.OmniFlowSearch.SafePage"
+        parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowBackground">@color/search_safe_page_background</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@color/search_safe_page_background</item>
+        <item name="android:navigationBarColor">@color/search_safe_page_background</item>
+    </style>
+</resources>
