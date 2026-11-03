@@ -341,6 +341,7 @@ class SearchMainActivity : Activity() {
         val signal = CancellationSignal()
         val queryScopes = appearance.scopes
         val aliases = sourceAliases()
+        val rules = sourceRules
         cancellation = signal
         val task = Runnable {
             if (isFinishing || isDestroyed || requestGeneration != generation) return@Runnable
@@ -348,14 +349,18 @@ class SearchMainActivity : Activity() {
                 active = queryWorker.submit {
                     val outcome = runCatching {
                         signal.throwIfCanceled()
-                        val parsed = SearchQueryParser.parse(raw, aliases,
-                            NativeSearchUtilities::looksLikeCalculation)
+                        val parsed = parseInput(raw, aliases, rules)
                         val actual = if (parsed.kind == SearchQueryParser.Kind.COMMAND)
                             parsed.text else raw.trim()
+                        val shortcutCommand = parsed.sourceId != null && rules.any {
+                            it.id == parsed.sourceId && NativeLocalSearch.isConfiguredShortcut(it)
+                        }
                         val variants = when {
+                            shortcutCommand -> emptyList()
                             parsed.kind == SearchQueryParser.Kind.URL ||
-                            parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT -> emptyList()
-                            parsed.terms.size > 1 -> parsed.terms.take(4)
+                            parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT ||
+                            !NativeLocalSearch.shouldSearchLocal(actual) -> emptyList()
+                            parsed.terms.size > 1 -> parsed.terms.distinct().take(4)
                             else -> listOf(actual)
                         }
                         val results = variants.filter { NativeLocalSearch.shouldSearchLocal(it) }
@@ -364,16 +369,20 @@ class SearchMainActivity : Activity() {
                                 NativeLocalSearch.search(applicationContext, variant,
                                     signal, queryScopes)
                             }
-                        val staticResult = if (queryScopes.apps &&
+                        val staticResult = if (!shortcutCommand && queryScopes.apps &&
                             parsed.kind in setOf(SearchQueryParser.Kind.TEXT, SearchQueryParser.Kind.COMMAND) &&
                             NativeLocalSearch.shouldSearchLocal(actual))
                             runCatching { NativeStaticShortcutStore.search(applicationContext, actual) }
                         else kotlin.Result.success(emptyList<NativeLocalSearch.Item>())
+                        val fullQueryAppHits = if (queryScopes.apps && results.isNotEmpty() &&
+                            parsed.terms.size > 1) {
+                            NativeLocalSearch.searchSpacedAppName(applicationContext, actual, signal).toSet()
+                        } else emptySet()
                         signal.throwIfCanceled()
-                        val merged = results.flatMap { it.items } + staticResult.getOrDefault(emptyList())
+                        val merged = results.flatMap { it.items } + staticResult.getOrDefault(emptyList()) + fullQueryAppHits
                         val ordered = UnifiedSearchRanking.order(merged, actual,
                             { resultKey(it) }, { it.kind }, { it.title },
-                            { it.subtitle }, { it.rank }, limit = 56)
+                            { it.subtitle }, { it.rank }, limit = 56, fullQueryAppHits = fullQueryAppHits)
                         QueryBatch(parsed, ordered, results.firstOrNull(), staticResult.isFailure)
                     }
                     ui.post {
@@ -399,7 +408,17 @@ class SearchMainActivity : Activity() {
     }
 
     private fun sourceAliases(): Map<String, String> = sourceRules.asSequence()
-        .filter { it.enabled && it.alias.isNotBlank() && it.acceptsQuery }.associate { it.alias to it.id }
+        .filter { it.enabled && it.alias.isNotBlank() }.associate { it.alias to it.id }
+
+    private fun parseInput(raw: String, aliases: Map<String, String>, rules: List<NativeRouteStore.Rule>): SearchQueryParser.Parsed {
+        if (raw.trimStart().startsWith("@")) {
+            val names = rules.asSequence().filter { it.enabled && it.acceptsQuery }.flatMap { rule ->
+                sequenceOf(rule.name.trim() to rule.id, rule.alias to rule.id)
+            }
+            return SearchQueryParser.parseNamed(raw, names)
+        }
+        return SearchQueryParser.parse(raw, aliases, NativeSearchUtilities::looksLikeCalculation)
+    }
 
     private fun resultKey(item: NativeLocalSearch.Item): String = when (item.kind) {
         "app" -> "app:" + item.packageName.orEmpty()
@@ -421,10 +440,20 @@ class SearchMainActivity : Activity() {
         presentationComplete = false
         resultBinder.cancel()
         panel.clearResults()
+        val shortcut = shortcutFor(parsed)
+        if (shortcut != null) {
+            if (appearance.scopes.apps) {
+                panel.results.addView(panel.card(shortcut.name, "快捷别名 · " + shortcut.packageName.orEmpty(), "shortcut") {
+                    openShortcut(shortcut, parsed.text)
+                })
+            } else panel.message("应用与快捷入口搜索已关闭")
+            restoreScopeScroll(presentation)
+            return
+        }
         if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
             val target = sourceRules.firstOrNull { it.id == parsed.sourceId }
-            panel.message(if (target != null) "可输入别名后接关键词使用 " + target.name +
-                "；默认来源保持不变。" else "请在别名后输入搜索词")
+            panel.message(if (target != null) "请输入要用 ${target.name} 搜索的关键词"
+                else "请使用唯一的来源名称或别名，例如 @百度 关键词")
             restoreScopeScroll(presentation)
             return
         }
@@ -448,7 +477,9 @@ class SearchMainActivity : Activity() {
             }
             panel.results.addView(panel.cardWithIcon(hit.title, hit.subtitle, glyph,
                 bindIcon = { image -> bindResultIcon(hit, image) }) {
-                NativeStaticShortcutStore.openAsync(this, hit) { result ->
+                val configured = hit.configuredRule
+                if (configured != null) openShortcut(configured, finishOnSuccess = true)
+                else NativeStaticShortcutStore.openAsync(this, hit) { result ->
                     if (isFinishing || isDestroyed) return@openAsync
                     result.onSuccess { if (hit.kind != "calculator") finish() }
                         .onFailure { showMessage(it.message ?: "所选结果已失效") }
@@ -491,10 +522,11 @@ class SearchMainActivity : Activity() {
         }
         if (status?.appDiscoveryStatus == "query_failed")
             panel.message("系统没有成功返回应用列表，不能将失败当成无匹配")
-        val chosen = sourceRules.firstOrNull { it.id == parsed.sourceId && it.enabled && it.acceptsQuery }
-            ?: defaultRule()
+        val chosen = targetFor(parsed)
         if (chosen != null) panel.results.addView(panel.card(
-            "使用 " + chosen.name + " 搜索", raw, "search") { executeRule(chosen, raw) })
+            "使用 " + chosen.name + " 搜索", parsed.text, "search") {
+                executeRule(chosen, parsed.text, directTarget = true)
+            })
         else panel.message("默认搜索来源不可用，请在来源与快捷入口管理中设置")
     }
 
@@ -515,7 +547,7 @@ class SearchMainActivity : Activity() {
         panel.resultHeading("快捷入口", if (directEntries.isEmpty()) "尚未添加" else "已保存")
         directEntries.take(8).forEach { rule ->
             panel.results.addView(panel.card(rule.name, "已保存 · " + rule.packageName.orEmpty(), "shortcut") {
-                executeRule(rule, "")
+                openShortcut(rule)
             })
         }
         if (directEntries.isEmpty()) panel.message("输入后检索应用与已保存入口，或从本机发现更多功能。")
@@ -527,27 +559,47 @@ class SearchMainActivity : Activity() {
         // No invented usage history, contacts or 'frequent apps' copied from the HTML demo.
     }
 
+    private fun shortcutFor(parsed: SearchQueryParser.Parsed): NativeRouteStore.Rule? =
+        parsed.sourceId?.let { id -> sourceRules.firstOrNull { it.id == id && it.enabled && NativeLocalSearch.isConfiguredShortcut(it) } }
+
+    private fun openShortcut(rule: NativeRouteStore.Rule, query: String = "", finishOnSuccess: Boolean = false) {
+        val item = NativeLocalSearch.Item("configured_shortcut", rule.name, "已保存",
+            packageName = rule.packageName, componentName = rule.targetClass, routeRuleId = rule.id).bindConfiguredRoute(rule)
+        NativeLocalSearch.openConfigured(this, item, query, onPrompt = { trackTransientDialog(it) }) { result ->
+            if (isFinishing || isDestroyed) return@openConfigured
+            result.onSuccess { if (finishOnSuccess) finish() }.onFailure { showMessage(it.message ?: "入口已失效") }
+        }
+    }
+
     private fun submitSearch() {
         val input = panel.input.text.toString().trim()
         if (input.isEmpty()) {
             showMessage("请输入关键词")
             return
         }
-        val parsed = SearchQueryParser.parse(input, sourceAliases(),
-            NativeSearchUtilities::looksLikeCalculation)
+        val parsed = parseInput(input, sourceAliases(), sourceRules)
+        shortcutFor(parsed)?.let { rule ->
+            if (appearance.scopes.apps) openShortcut(rule, parsed.text) else showMessage("应用与快捷入口搜索已关闭")
+            return
+        }
         if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
             panel.clearResults()
-            panel.message("请在来源别名后继续输入关键词；不会改变默认搜索方式。")
+            panel.message(if (parsed.sourceId == null) "来源不存在或名称不唯一，请检查 @名称 或使用唯一别名"
+                else "请在来源名称或别名后输入关键词")
             return
         }
         if (parsed.kind == SearchQueryParser.Kind.FORMULA) {
             scheduleSearch(input); return
         }
-        val chosen = sourceRules.firstOrNull { it.id == parsed.sourceId && it.enabled && it.acceptsQuery }
-            ?: defaultRule()
+        val chosen = targetFor(parsed)
         if (chosen == null) showMessage("默认搜索来源不可用；请打开统一来源管理")
-        else executeRule(chosen, input)
+        else executeRule(chosen, parsed.text, directTarget = true)
     }
+
+    private fun targetFor(parsed: SearchQueryParser.Parsed): NativeRouteStore.Rule? =
+        if (parsed.sourceId == null) defaultRule() else sourceRules.firstOrNull {
+            it.id == parsed.sourceId && it.enabled && it.acceptsQuery
+        }
 
     private fun defaultRule(): NativeRouteStore.Rule? {
         val id = SearchSourcePolicy.defaultId(appearance.defaultRuleId, sourceRules.map {
@@ -818,8 +870,11 @@ class SearchMainActivity : Activity() {
         panel.setPalette(palette)
         if (Build.VERSION.SDK_INT >= 35) {
             // A View vote, not a forced display mode: idle screens create no frame loop.
-            val rate = if (displayOptions.reduceMotion) View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
-                else View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            val rate = if (displayOptions.reduceMotion) {
+                View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+            } else {
+                View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            }
             panel.resultScroll.setRequestedFrameRate(rate)
             panel.sources.setRequestedFrameRate(rate)
         }

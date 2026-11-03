@@ -99,6 +99,16 @@ internal data class RouterOpenRule(
             }
         }
 
+        internal fun validateBrowsable(raw: String) {
+            require(raw.indexOf("{query}") == raw.lastIndexOf("{query}")) { "快捷链接只允许一个 {query}" }
+            uriRuleIsSafe(raw, "specifiedApp")
+            val uri = URI.create(raw.replace("{query}", "probe"))
+            val other = URI.create(raw.replace("{query}", "second"))
+            if (uri.scheme != other.scheme || uri.rawAuthority != other.rawAuthority ||
+                uri.scheme.lowercase(Locale.ROOT) in setOf("android-app", "tel", "sms", "smsto",
+                    "mms", "mmsto", "mailto", "geo", "market", "callto", "blob")) fail()
+        }
+
         fun parse(raw: Map<*, *>): RouterOpenRule {
             if (raw.keys.any { it !is String || it !in FIELDS }) fail()
             fun string(key: String, fallback: String? = null): String {
@@ -132,7 +142,7 @@ internal data class RouterOpenRule(
                     template.isNotBlank()) fail()
             } else {
                 if (actionType == "deepLink" && (mode != "specifiedApp" ||
-                    template.contains("{query}") || template.length > 4096)) fail()
+                    template.length > 4096 || ("{query}" in template && targetClass != null))) fail()
                 if (template.isBlank()) fail()
                 uriRuleIsSafe(template, mode)
             }

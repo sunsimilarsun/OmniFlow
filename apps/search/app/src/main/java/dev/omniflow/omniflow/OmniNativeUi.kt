@@ -7,6 +7,7 @@ import android.os.Build
 import android.graphics.*
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.Window
 import android.view.WindowInsetsController
@@ -69,7 +70,7 @@ object OmniNativeUi {
     fun styleGlassInput(context: Context, field: EditText, palette: OmniPalette) {
         field.setTextColor(palette.text)
         field.setHintTextColor(palette.muted)
-        field.background = glassBackground(context, palette, 14, false)
+        field.background = glassBackground(context, palette, 16, false)
         field.setPadding(dp(context, 14), dp(context, 8),
             dp(context, 14), dp(context, 8))
     }
@@ -77,7 +78,7 @@ object OmniNativeUi {
     fun styleGlassButton(context: Context, button: Button, palette: OmniPalette) {
         button.isAllCaps = false
         button.setTextColor(palette.text)
-        button.background = glassBackground(context, palette, 14, false)
+        button.background = interactiveGlassBackground(context, palette, 16, false)
         button.minimumHeight = dp(context, 48)
     }
 
@@ -107,8 +108,24 @@ object OmniNativeUi {
             palette.glass)
     ).apply {
         cornerRadius = dp(context, radius).toFloat()
-        setStroke(dp(context, 1), palette.strongLine)
+        setStroke(dp(context, 1), if (palette.dark) Color.argb(28, 255, 255, 255)
+            else Color.argb(196, 255, 255, 255))
     }
+
+    /** Rounded press/focus feedback with the same glass as surrounding cards. */
+    fun interactiveGlassBackground(context: Context, palette: OmniPalette, radius: Int,
+                                   blurred: Boolean): Drawable = RippleDrawable(
+        feedbackColor(palette), glassBackground(context, palette, radius, blurred),
+        background(context, Color.WHITE, radius))
+
+    /** Transparent at rest, so Dock and icon actions never acquire a selected fill. */
+    fun touchFeedback(context: Context, palette: OmniPalette, radius: Int): Drawable =
+        RippleDrawable(feedbackColor(palette), null, background(context, Color.WHITE, radius))
+
+    private fun feedbackColor(palette: OmniPalette): ColorStateList = ColorStateList.valueOf(
+        Color.argb(if (palette.dark) 40 else 28, Color.red(palette.accent),
+            Color.green(palette.accent), Color.blue(palette.accent)))
+
     fun label(context: Context, text: String, size: Float, color: Int) = TextView(context).apply {
         this.text = text; textSize = size; setTextColor(color)
     }
@@ -118,7 +135,7 @@ object OmniNativeUi {
         setImageDrawable(OmniGlyph(glyph, p.text))
         scaleType = ImageView.ScaleType.FIT_CENTER
         setPadding(dp(context, 12), dp(context, 12), dp(context, 12), dp(context, 12))
-        background = OmniNativeUi.background(context, Color.TRANSPARENT, 13)
+        background = touchFeedback(context, p, 16)
         minimumWidth = dp(context, 48); minimumHeight = dp(context, 48)
         setOnClickListener { onClick() }
     }

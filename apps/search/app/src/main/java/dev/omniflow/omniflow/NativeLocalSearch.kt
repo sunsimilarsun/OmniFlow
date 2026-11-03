@@ -203,6 +203,34 @@ object NativeLocalSearch {
         }
     }
 
+    internal fun searchSpacedAppName(context: Context, query: String,
+                                     cancellation: CancellationSignal): List<Item> {
+        if (!NativeAppNameMatcher.isSpacedNameQuery(query)) return emptyList()
+        checkCancellation(cancellation)
+        return rankedApps(launcherApps(context, cancellation).items, query, reading(query), cancellation)
+    }
+
+    private fun rankedApps(apps: List<LauncherEntry>, term: String, queryReading: String?,
+                           cancellation: CancellationSignal?): List<Item> {
+        return apps.mapNotNull { app ->
+            checkCancellation(cancellation)
+            val rank = NativeAppNameMatcher.rank(term, app.label, app.packageName,
+                app.reading, queryReading) ?: return@mapNotNull null
+            rank to app
+        }.sortedWith(compareBy<Pair<Int, LauncherEntry>>(
+            { it.first }, { it.second.label.lowercase() }, { it.second.packageName }
+        )).take(12).map { (rank, app) ->
+            val match = when (rank) {
+                0 -> "名称精确"; 1 -> "名称前缀"; 2 -> "名称包含"
+                3 -> "包名精确"; 4 -> "全拼精确"; 5 -> "全拼前缀"
+                6 -> "拼音首字母"; 7 -> "首字母前缀"; 8 -> "拼音包含"
+                else -> "包名包含"
+            }
+            Item("app", app.label, "应用 · $match", packageName = app.packageName,
+                componentName = app.componentName, matchType = match, rank = rank)
+        }
+    }
+
     private fun granted(context: Context, permission: String): Boolean =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
@@ -235,24 +263,7 @@ object NativeLocalSearch {
         val apps = appsSnapshot.items
         checkCancellation(cancellation)
         val queryReading = reading(term)
-        val ranked = apps.mapNotNull { app ->
-            checkCancellation(cancellation)
-            val rank = NativeAppNameMatcher.rank(term, app.label, app.packageName,
-                app.reading, queryReading) ?: return@mapNotNull null
-            rank to app
-        }.sortedWith(compareBy<Pair<Int, LauncherEntry>>(
-            { it.first }, { it.second.label.lowercase() }, { it.second.packageName }
-        )).take(12)
-        for ((rank, app) in ranked) {
-            val match = when (rank) {
-                0 -> "名称精确"; 1 -> "名称前缀"; 2 -> "名称包含"
-                3 -> "包名精确"; 4 -> "全拼精确"; 5 -> "全拼前缀"
-                6 -> "拼音首字母"; 7 -> "首字母前缀"; 8 -> "拼音包含"
-                else -> "包名包含"
-            }
-            result.add(Item("app", app.label, "应用 · $match", packageName = app.packageName,
-                componentName = app.componentName, matchType = match, rank = rank))
-        }
+        result += rankedApps(apps, term, queryReading, cancellation)
         val shortcuts = if (!scopes.apps) NativeShortcutSearch.Snapshot(emptyList(), "disabled")
             else if (!shortQueryAllowed(term)) NativeShortcutSearch.Snapshot(emptyList(), "short_query")
             else NativeShortcutSearch.snapshot(context, cancellation)
@@ -462,11 +473,11 @@ object NativeLocalSearch {
         } ?: throw IllegalStateException("Calendar provider unavailable")
     }
 
-    private fun isConfiguredShortcut(rule: NativeRouteStore.Rule): Boolean =
+    internal fun isConfiguredShortcut(rule: NativeRouteStore.Rule): Boolean =
         rule.actionType in setOf("activity", "deepLink") ||
             rule.actionType == "app_search" && rule.entryType == "open_only"
 
-    internal fun configuredRoute(rules: List<NativeRouteStore.Rule>, selected: Item): NativeRouteStore.Resolved {
+    internal fun configuredRoute(rules: List<NativeRouteStore.Rule>, selected: Item, query: String = ""): NativeRouteStore.Resolved {
         val rule = rules.firstOrNull { it.id == selected.routeRuleId && it.enabled && isConfiguredShortcut(it) }
             ?: throw IllegalArgumentException("此快捷入口已修改或停用，请重新搜索")
         require(selected.kind == "configured_shortcut" && rule.packageName == selected.packageName &&
@@ -478,7 +489,7 @@ object NativeLocalSearch {
             "快捷入口缺少有效的目标应用"
         }
         NativeRouteStore.validateAll(listOf(rule))
-        return NativeRouteStore.resolve("", rule, rules, false)
+        return NativeRouteStore.resolve(query, rule, rules, false)
     }
 
     /** Revalidate user-configured routes on a worker; Android handoff and receipt stay on main. */
@@ -505,10 +516,44 @@ object NativeLocalSearch {
             return
         }
         if (item.kind != "configured_shortcut") { completed(runCatching { open(activity, item) }); return }
+        openConfigured(activity, item, "", completed = completed)
+    }
+
+    private fun requestShortcutQuery(activity: Activity, item: Item, completed: (kotlin.Result<Unit>) -> Unit): android.app.Dialog {
+        val input = android.widget.EditText(activity).apply {
+            hint = "输入本次打开所需的关键词"
+            setSingleLine(true)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(4096))
+        }
+        val prompt = android.app.AlertDialog.Builder(activity)
+            .setTitle(item.title).setView(input)
+            .setPositiveButton("打开", null)
+            .setNegativeButton("取消") { dialog, _ -> dialog.cancel() }
+            .setOnCancelListener { completed(kotlin.Result.failure(IllegalStateException("已取消打开快捷入口"))) }
+            .create()
+        prompt.setOnShowListener {
+            prompt.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val query = input.text.toString().trim()
+                if (query.isEmpty()) input.error = "请输入关键词" else {
+                    prompt.dismiss()
+                    openConfigured(activity, item, query, completed = completed)
+                }
+            }
+        }
+        prompt.show()
+        return prompt
+    }
+
+    internal fun openConfigured(activity: Activity, item: Item, query: String,
+                                onPrompt: (android.app.Dialog) -> Unit = {}, completed: (kotlin.Result<Unit>) -> Unit) {
+        if (item.configuredRule?.needsShortcutInput == true && query.isBlank()) {
+            onPrompt(requestShortcutQuery(activity, item, completed))
+            return
+        }
         val main = Handler(Looper.getMainLooper())
         val app = activity.applicationContext
         val job = SearchAsyncWorker.submit {
-            val prepared = runCatching { configuredRoute(NativeRouteStore.loadCached(app), item) }
+            val prepared = runCatching { configuredRoute(NativeRouteStore.loadCached(app), item, query) }
             main.post {
                 if (activity.isFinishing || activity.isDestroyed) {
                     completed(kotlin.Result.failure(IllegalStateException("搜索页面已关闭")))

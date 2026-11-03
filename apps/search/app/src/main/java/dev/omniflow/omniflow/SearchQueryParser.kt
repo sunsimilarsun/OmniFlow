@@ -54,6 +54,21 @@ internal object SearchQueryParser {
         return Parsed(Kind.TEXT, input, splitTerms(input))
     }
 
+    /** Resolve the longest complete source name (or alias), never guess between equal names. */
+    fun parseNamed(raw: String, sources: Sequence<Pair<String, String>>): Parsed {
+        val input = raw.trim().removePrefix("@")
+        val matches = sources.filter { (name, _) ->
+            name.isNotBlank() && input.startsWith(name, ignoreCase = true) &&
+                (input.length == name.length || input[name.length].isWhitespace())
+        }.toList()
+        val length = matches.maxOfOrNull { it.first.length } ?: return Parsed(Kind.SOURCE_SELECT, "")
+        val id = matches.filter { it.first.length == length }.map { it.second }.distinct().singleOrNull()
+            ?: return Parsed(Kind.SOURCE_SELECT, "")
+        val payload = input.substring(length).trim()
+        return if (payload.isEmpty()) Parsed(Kind.SOURCE_SELECT, "", sourceId = id)
+            else Parsed(Kind.COMMAND, payload, splitTerms(payload), id)
+    }
+
     private fun splitTerms(input: String): List<String> =
         input.split(termSeparators).asSequence().filter(String::isNotBlank)
             .take(16).toList()

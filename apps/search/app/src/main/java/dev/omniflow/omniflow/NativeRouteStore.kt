@@ -1,7 +1,6 @@
 package dev.omniflow.omniflow
 
 import android.content.Context
-import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -33,6 +32,8 @@ object NativeRouteStore {
         val showInDock: Boolean = true
     ) {
         val acceptsQuery: Boolean get() = SearchSourcePolicy.acceptsQuery(actionType, entryType)
+        val needsShortcutInput: Boolean get() = actionType == "deepLink" && "{query}" in urlTemplate
+        val browsableShortcut: Boolean get() = actionType == "deepLink" && entryType == "browsable"
         val dockVisible: Boolean get() = SearchSourcePolicy.showInDock(
             actionType, entryType, enabled, showInDock)
     }
@@ -115,6 +116,7 @@ object NativeRouteStore {
 
     /** Read old Search rules without changing the saved file or discarding a row. */
     internal fun upgradeLegacyRule(rule: Rule): Rule {
+        if (rule.needsShortcutInput && rule.entryType.isEmpty()) return rule.copy(entryType = "browsable")
         if (rule.actionType != "appSearch") return rule
         require(rule.entryType.isBlank() && rule.intentAction.isBlank() &&
             rule.queryKey == "query" && rule.urlTemplate.isBlank() &&
@@ -285,8 +287,14 @@ object NativeRouteStore {
         for (r in rules) {
             if (r.actionType == "app_search") validateAppSearch(r)
             else {
-                require(r.entryType.isBlank() && r.intentAction.isBlank() &&
+                require((r.entryType.isBlank() || r.actionType == "deepLink" && r.entryType == "browsable") &&
+                    r.intentAction.isBlank() &&
                     r.queryKey == "query") { "旧规则不能包含应用内搜索参数" }
+                require(!r.needsShortcutInput || r.browsableShortcut) { "带参数的快捷链接必须使用显式的浏览入口" }
+                if (r.browsableShortcut) {
+                    require(r.targetClass == null) { "自定义链接只绑定目标 App" }
+                    RouterOpenRule.validateBrowsable(r.urlTemplate)
+                }
                 RouterOpenRule.parse(mapOf(
                     "id" to r.id, "name" to r.name, "alias" to r.alias,
                     "urlTemplate" to r.urlTemplate, "mode" to r.mode,
@@ -349,7 +357,12 @@ object NativeRouteStore {
         if (rule.actionType == "activity") return Resolved(rule, "")
         if (rule.actionType == "deepLink") {
             validateAll(listOf(rule))
-            return Resolved(rule, rule.urlTemplate)
+            if (!rule.needsShortcutInput) return Resolved(rule, rule.urlTemplate)
+            require(query.isNotBlank()) { "该快捷入口需要输入关键词" }
+            val url = rule.urlTemplate.replace("{query}", encodeQueryComponent(query))
+            require(url.length <= 8192) { "生成的快捷链接过长" }
+            RouterOpenRule.validateBrowsable(url)
+            return Resolved(rule, url, query)
         }
         if (rule.actionType == "app_search") {
             if (rule.entryType == "open_only") return Resolved(rule, "", "")
@@ -370,10 +383,9 @@ object NativeRouteStore {
         require(query.isNotBlank()) { "搜索关键词不能为空" }
         val direct = if (query.startsWith("www.", ignoreCase = true)) "https://" + query
             else query
-        val directUri = Uri.parse(direct)
-        val url = if (directUri.scheme?.lowercase(Locale.ROOT) in setOf("https", "http") &&
-            !directUri.host.isNullOrBlank()) direct
-            else rule.urlTemplate.replace("{query}", encodeQueryComponent(query))
+        val isWebAddress = direct.startsWith("https://", ignoreCase = true) ||
+            direct.startsWith("http://", ignoreCase = true)
+        val url = if (isWebAddress) direct else rule.urlTemplate.replace("{query}", encodeQueryComponent(query))
         val target = URI.create(url)
         require(target.scheme?.lowercase(Locale.ROOT) in setOf("https", "http") &&
             !target.host.isNullOrBlank() && target.userInfo == null) { "URL 目标无效" }

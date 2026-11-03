@@ -6,6 +6,17 @@ import org.junit.Test
 class SearchCorePipelineTest {
     private val aliases = mapOf("g" to "google", "wx" to "wechat", "yt" to "youtube")
 
+    @Test fun namedSourcesPreservePayloadAndRefuseAmbiguousTargets() {
+        val names = sequenceOf("Maps" to "maps", "Maps CN" to "cn", "地图" to "cn", "地图" to "other")
+        val command = SearchQueryParser.parseNamed("@maps CN  g 上海 & 虹桥", names)
+        assertEquals(SearchQueryParser.Kind.COMMAND, command.kind)
+        assertEquals("cn", command.sourceId)
+        assertEquals("g 上海 & 虹桥", command.text)
+        assertNull(SearchQueryParser.parseNamed("@地图 上海", names).sourceId)
+        assertNull(SearchQueryParser.parseNamed("@MapsX 上海", names).sourceId)
+        assertEquals(SearchQueryParser.Kind.SOURCE_SELECT, SearchQueryParser.parseNamed("@Maps", names).kind)
+    }
+
     @Test fun commandAliasesAreExplicitAndCaseInsensitive() {
         val parsed = SearchQueryParser.parse("WX   扫一扫", aliases)
         assertEquals(SearchQueryParser.Kind.COMMAND, parsed.kind)
@@ -72,5 +83,17 @@ class SearchCorePipelineTest {
             UnifiedSearchRanking.order(hits, "x", { it.id }, { it.kind },
                 { it.title }, { it.subtitle }, { it.rank }, limit = 0)
         }
+    }
+
+    @Test fun spacedPinyinKeepsFullAppMatchButRejectsPartialOrUnrelatedHits() {
+        val full = Hit("wechat", "app", "微信", "应用 · 全拼精确",
+            NativeAppNameMatcher.rank("wei xin", "微信", "com.example.msg", "wei xin")!!)
+        val partial = Hit("weituan", "app", "微团", "应用 · 全拼前缀", 5)
+        val contact = Hit("contact", "contact", "微", "联系人", 0)
+        val result = UnifiedSearchRanking.order(listOf(partial, contact, full, full), "wei xin",
+            { it.id }, { it.kind }, { it.title }, { it.subtitle }, { it.rank },
+            fullQueryAppHits = setOf(full))
+        assertEquals(listOf(full), result)
+        assertTrue(order("wei missing", listOf(partial)).isEmpty())
     }
 }

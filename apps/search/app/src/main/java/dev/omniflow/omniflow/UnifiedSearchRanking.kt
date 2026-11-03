@@ -33,7 +33,8 @@ internal object UnifiedSearchRanking {
         title: (T) -> String,
         subtitle: (T) -> String,
         providerRank: (T) -> Int,
-        limit: Int = 56
+        limit: Int = 56,
+        fullQueryAppHits: Set<T> = emptySet()
     ): List<T> {
         require(limit in 1..256) { "SEARCH_RESULT_LIMIT_INVALID" }
         val parsed = SearchQueryParser.parse(query)
@@ -45,15 +46,17 @@ internal object UnifiedSearchRanking {
             val name = fold(title(item))
             val description = fold(subtitle(item))
             val rank = providerRank(item)
-            // AND semantics for local multi-keyword queries: a high provider rank
-            // cannot let a partially matching result bypass another required term.
-            if (terms.size > 1 && !terms.all { it in name || it in description })
+            val visibleTermsMatch = terms.size > 1 && terms.all { it in name || it in description }
+            // Only the launcher pass over the complete input can vouch for
+            // a phonetic match that is absent from the displayed Chinese text.
+            if (terms.size > 1 && !visibleTermsMatch &&
+                !(kind(item) == "app" && item in fullQueryAppHits))
                 return@mapIndexedNotNull null
             val score = when {
                 needle.isNotEmpty() && name == needle -> 0
                 needle.isNotEmpty() && name.startsWith(needle) -> 10
                 needle.isNotEmpty() && name.contains(needle) -> 20
-                terms.size > 1 && terms.all { it in name || it in description } -> 24
+                visibleTermsMatch -> 24
                 rank in 0..9 -> 30 + rank * 2
                 needle.isNotEmpty() && needle in description -> 60
                 terms.isNotEmpty() && terms.any { it in name || it in description } -> 70
