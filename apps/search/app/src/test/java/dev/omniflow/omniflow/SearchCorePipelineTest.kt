@@ -6,6 +6,17 @@ import org.junit.Test
 class SearchCorePipelineTest {
     private val aliases = mapOf("g" to "google", "wx" to "wechat", "yt" to "youtube")
 
+    @Test fun namedSourcesPreservePayloadAndRefuseAmbiguousTargets() {
+        val names = sequenceOf("Maps" to "maps", "Maps CN" to "cn", "地图" to "cn", "地图" to "other")
+        val command = SearchQueryParser.parseNamed("@maps CN  g 上海 & 虹桥", names)
+        assertEquals(SearchQueryParser.Kind.COMMAND, command.kind)
+        assertEquals("cn", command.sourceId)
+        assertEquals("g 上海 & 虹桥", command.text)
+        assertNull(SearchQueryParser.parseNamed("@地图 上海", names).sourceId)
+        assertNull(SearchQueryParser.parseNamed("@MapsX 上海", names).sourceId)
+        assertEquals(SearchQueryParser.Kind.SOURCE_SELECT, SearchQueryParser.parseNamed("@Maps", names).kind)
+    }
+
     @Test fun commandAliasesAreExplicitAndCaseInsensitive() {
         val parsed = SearchQueryParser.parse("WX   扫一扫", aliases)
         assertEquals(SearchQueryParser.Kind.COMMAND, parsed.kind)

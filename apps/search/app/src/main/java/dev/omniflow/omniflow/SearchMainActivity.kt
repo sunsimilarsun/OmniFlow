@@ -341,6 +341,7 @@ class SearchMainActivity : Activity() {
         val signal = CancellationSignal()
         val queryScopes = appearance.scopes
         val aliases = sourceAliases()
+        val rules = sourceRules
         cancellation = signal
         val task = Runnable {
             if (isFinishing || isDestroyed || requestGeneration != generation) return@Runnable
@@ -348,8 +349,7 @@ class SearchMainActivity : Activity() {
                 active = queryWorker.submit {
                     val outcome = runCatching {
                         signal.throwIfCanceled()
-                        val parsed = SearchQueryParser.parse(raw, aliases,
-                            NativeSearchUtilities::looksLikeCalculation)
+                        val parsed = parseInput(raw, aliases, rules)
                         val actual = if (parsed.kind == SearchQueryParser.Kind.COMMAND)
                             parsed.text else raw.trim()
                         val variants = when {
@@ -401,6 +401,16 @@ class SearchMainActivity : Activity() {
     private fun sourceAliases(): Map<String, String> = sourceRules.asSequence()
         .filter { it.enabled && it.alias.isNotBlank() && it.acceptsQuery }.associate { it.alias to it.id }
 
+    private fun parseInput(raw: String, aliases: Map<String, String>, rules: List<NativeRouteStore.Rule>): SearchQueryParser.Parsed {
+        if (raw.trimStart().startsWith("@")) {
+            val names = rules.asSequence().filter { it.enabled && it.acceptsQuery }.flatMap { rule ->
+                sequenceOf(rule.name.trim() to rule.id, rule.alias to rule.id)
+            }
+            return SearchQueryParser.parseNamed(raw, names)
+        }
+        return SearchQueryParser.parse(raw, aliases, NativeSearchUtilities::looksLikeCalculation)
+    }
+
     private fun resultKey(item: NativeLocalSearch.Item): String = when (item.kind) {
         "app" -> "app:" + item.packageName.orEmpty()
         "shortcut" -> "shortcut:" + item.packageName + "/" + item.shortcutId
@@ -423,8 +433,8 @@ class SearchMainActivity : Activity() {
         panel.clearResults()
         if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
             val target = sourceRules.firstOrNull { it.id == parsed.sourceId }
-            panel.message(if (target != null) "可输入别名后接关键词使用 " + target.name +
-                "；默认来源保持不变。" else "请在别名后输入搜索词")
+            panel.message(if (target != null) "请输入要用 ${target.name} 搜索的关键词"
+                else "请使用唯一的来源名称或别名，例如 @百度 关键词")
             restoreScopeScroll(presentation)
             return
         }
@@ -491,10 +501,11 @@ class SearchMainActivity : Activity() {
         }
         if (status?.appDiscoveryStatus == "query_failed")
             panel.message("系统没有成功返回应用列表，不能将失败当成无匹配")
-        val chosen = sourceRules.firstOrNull { it.id == parsed.sourceId && it.enabled && it.acceptsQuery }
-            ?: defaultRule()
+        val chosen = targetFor(parsed)
         if (chosen != null) panel.results.addView(panel.card(
-            "使用 " + chosen.name + " 搜索", raw, "search") { executeRule(chosen, raw) })
+            "使用 " + chosen.name + " 搜索", parsed.text, "search") {
+                executeRule(chosen, parsed.text, directTarget = true)
+            })
         else panel.message("默认搜索来源不可用，请在来源与快捷入口管理中设置")
     }
 
@@ -533,21 +544,25 @@ class SearchMainActivity : Activity() {
             showMessage("请输入关键词")
             return
         }
-        val parsed = SearchQueryParser.parse(input, sourceAliases(),
-            NativeSearchUtilities::looksLikeCalculation)
+        val parsed = parseInput(input, sourceAliases(), sourceRules)
         if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
             panel.clearResults()
-            panel.message("请在来源别名后继续输入关键词；不会改变默认搜索方式。")
+            panel.message(if (parsed.sourceId == null) "来源不存在或名称不唯一，请检查 @名称 或使用唯一别名"
+                else "请在来源名称或别名后输入关键词")
             return
         }
         if (parsed.kind == SearchQueryParser.Kind.FORMULA) {
             scheduleSearch(input); return
         }
-        val chosen = sourceRules.firstOrNull { it.id == parsed.sourceId && it.enabled && it.acceptsQuery }
-            ?: defaultRule()
+        val chosen = targetFor(parsed)
         if (chosen == null) showMessage("默认搜索来源不可用；请打开统一来源管理")
-        else executeRule(chosen, input)
+        else executeRule(chosen, parsed.text, directTarget = true)
     }
+
+    private fun targetFor(parsed: SearchQueryParser.Parsed): NativeRouteStore.Rule? =
+        if (parsed.sourceId == null) defaultRule() else sourceRules.firstOrNull {
+            it.id == parsed.sourceId && it.enabled && it.acceptsQuery
+        }
 
     private fun defaultRule(): NativeRouteStore.Rule? {
         val id = SearchSourcePolicy.defaultId(appearance.defaultRuleId, sourceRules.map {

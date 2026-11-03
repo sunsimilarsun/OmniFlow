@@ -6,6 +6,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -214,7 +216,7 @@ class SearchProductActivity : Activity() {
             "appearance" -> appearance(data)
             "launch" -> launch(data)
             "permissions" -> permissions(data)
-            "data" -> dataPage()
+            "data" -> dataPage(data)
         }
     }
     private fun section(text: String) { body.addView(style.label(text, 11f, style.sub).apply { setPadding(3, style.dp(16), 3, style.dp(9)) }) }
@@ -545,9 +547,17 @@ class SearchProductActivity : Activity() {
         val allowed = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
         if (allowed) updateScope(key, true) else { notice = "未授权；其他搜索功能不受影响。"; reload() }
     }
-    private fun dataPage() {
+    private fun dataPage(data: SearchEntryPresentation.Snapshot) {
         textNotice("普通规则 JSON 不包含设备绑定的静态引用、应用私有快捷回执、权限或 Root 身份。Demo 的导出格式不是 Android 配置格式。")
         navigation("规则备份与恢复", "使用既有校验、冲突保护与损坏隔离流程", "download", ::legacy)
+        navigation("复制诊断摘要", "仅包含运行环境、配置数量和显示选项", "copy") {
+            val summary = listOf("OmniFlow Search", "package=$packageName", "api=${Build.VERSION.SDK_INT}",
+                "rules=${data.rules.size}", "static_refs=${data.rows.count { it.staticRef != null }}",
+                "material=${data.options.material}", "keyboard=${data.options.keyboard}",
+                "configuration_read_errors=${data.warnings.size}").joinToString("\n")
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Search 诊断", summary))
+            toast("诊断摘要已复制")
+        }
         textNotice("差异预览、配置合并和删除撤销尚未接入此页面；不会用提示成功代替实际保存。")
     }
     private fun write(onSuccess: () -> Unit = {}, onFailure: (String) -> Unit = {}, action: () -> Unit) {
