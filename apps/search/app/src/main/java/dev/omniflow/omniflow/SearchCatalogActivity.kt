@@ -8,6 +8,7 @@ import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.net.Uri
+import android.text.InputFilter
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -60,6 +61,7 @@ class SearchCatalogActivity : Activity() {
     private var staticReadProblem: String? = null
     private var pendingStaticRef: StaticShortcutPolicy.Ref? = null
     private var testing = false
+    private var lastScan: SearchEntryCatalog.Scan? = null
     private var scanSignal: CancellationSignal? = null
     private var scanTask: Future<*>? = null
     private var protocolScan = NativeAppSearchDiscovery.Scan(emptyList(), false, false)
@@ -69,11 +71,16 @@ class SearchCatalogActivity : Activity() {
     private var writing = false
     private var generation = 0L
     private var pendingTestId: String? = null
+    private var pendingTestQuery = ""
+    private var pendingTestTemplate = ""
+    private var pendingTestOwner: String? = null
     private var testResultDialog: AlertDialog? = null
     private var resumed = false
     private val palette by lazy { OmniPalette.current(this, OmniUiPreferences.peek().theme) }
 
     companion object {
+        const val PICK_PROVIDER_PACKAGE = "catalog_picker_package"
+        const val PICK_PROVIDER_CLASS = "catalog_picker_class"
         private const val PENDING_TEST = "catalog_pending_test"
         private val categories = listOf("全部", "网页搜索", "应用内部搜索", "功能直达", "打开应用")
     }
@@ -81,6 +88,9 @@ class SearchCatalogActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         pendingTestId = state?.getString(PENDING_TEST)
+        pendingTestQuery = state?.getString("catalog_trial_query").orEmpty()
+        pendingTestTemplate = state?.getString("catalog_trial_template").orEmpty()
+        pendingTestOwner = state?.getString("catalog_trial_package")
         pendingStaticRef = state?.getString("pending_static_ref")?.let {
             runCatching { NativeStaticShortcutStore.decodeRef(it) }.getOrNull()
         }
@@ -229,7 +239,12 @@ class SearchCatalogActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         rememberPanel()
-        pendingTestId?.let { outState.putString(PENDING_TEST, it) }
+        pendingTestId?.let {
+            outState.putString(PENDING_TEST, it)
+            outState.putString("catalog_trial_query", pendingTestQuery)
+            outState.putString("catalog_trial_template", pendingTestTemplate)
+            outState.putString("catalog_trial_package", pendingTestOwner)
+        }
         pendingStaticRef?.let { outState.putString("pending_static_ref", NativeStaticShortcutStore.encodeRef(it)) }
         outState.putString("catalog_query", query.text.toString())
         outState.putString("catalog_group", group)
@@ -265,8 +280,8 @@ class SearchCatalogActivity : Activity() {
         val current = ++generation
         scanTask = worker.submit {
             val outcome = runCatching {
-                Triple(NativeRouteStore.loadAll(applicationContext),
-                    SearchEntryCatalog.discover(applicationContext, cancellation),
+                val rules = NativeRouteStore.loadAll(applicationContext)
+                Triple(rules, SearchEntryCatalog.discover(applicationContext, rules, cancellation),
                     runCatching { NativeStaticShortcutStore.load(applicationContext) })
             }
             ui.post {
@@ -276,6 +291,7 @@ class SearchCatalogActivity : Activity() {
                 outcome.onSuccess { (rules, choices, statics) ->
                     savedRules = rules
                     catalog = choices.candidates.distinctBy { it.entry.key }
+                    lastScan = choices
                     protocolScan = choices.searchProtocols
                     staticScan = choices.staticShortcuts
                     staticReadProblem = statics.exceptionOrNull()?.message
@@ -295,8 +311,10 @@ class SearchCatalogActivity : Activity() {
         if (!SearchEntryCatalog.matches(entry, keyword)) return false
         val originMatches = when (originFilter) {
             "static" -> entry.staticRef != null
-            "protocol" -> entry.kind == SearchEntryCatalog.Kind.APP_SEARCH && entry.staticRef == null
-            "builtin" -> entry.staticRef == null && entry.kind in setOf(SearchEntryCatalog.Kind.APP_FUNCTION, SearchEntryCatalog.Kind.WEB)
+            "protocol" -> entry.protocolEvidence != null
+            "device" -> entry.kind == SearchEntryCatalog.Kind.APP_FUNCTION && entry.staticRef == null && entry.urlTemplate.isEmpty()
+            "builtin" -> entry.adapterId != null || entry.kind == SearchEntryCatalog.Kind.WEB ||
+                (entry.kind == SearchEntryCatalog.Kind.APP_FUNCTION && entry.urlTemplate.isNotBlank())
             "launcher" -> entry.kind == SearchEntryCatalog.Kind.APP_LAUNCH
             else -> true
         }
@@ -325,11 +343,18 @@ class SearchCatalogActivity : Activity() {
         scanButton.isEnabled = !writing && !testing
         val note = buildString {
             if (group == SearchCompactPolicy.SEARCH) {
-                val count = catalog.count { it.entry.kind == SearchEntryCatalog.Kind.APP_SEARCH }
+                val count = protocolScan.endpoints.size
                 append("公开应用内搜索 $count 个（不是功能直达数量）。")
+                lastScan?.let {
+                    append("\n可见应用 ${it.visibleLauncherApps}，其中有公开搜索证据 ${it.appsWithPublicSearchEvidence}。")
+                    append("适配候选 ${it.adapterCandidates}，匹配处理器 ${it.adapterHandlers}。")
+                    append("未检出不代表不支持；仅打开 App 不能据此认定关键词搜索成功。")
+                    it.adapterWarning?.let { warning -> append("\n$warning") }
+                }
                 if (protocolScan.partial) append(" 搜索协议查询部分失败。")
                 if (protocolScan.truncated) append(" 搜索协议扫描被截断。")
             } else {
+                lastScan?.let { append(it.functionSummary).append("\n") }
                 append("预置功能 ${SearchEntryCatalog.appFunctions.size} 条；应用静态声明 ${staticScan.candidates.size} 条，")
                 append("其中普通权限可试运行 ${staticScan.candidates.count { it.runnable }} 条。\n")
                 append("可见启动入口 ${staticScan.visibleLaunchers}，声明文件 ${staticScan.metadataFiles}，异常/重复 ${staticScan.rejected}。")
@@ -367,8 +392,9 @@ class SearchCatalogActivity : Activity() {
 
     private fun addRow(candidate: SearchEntryCatalog.Candidate) {
         val entry = candidate.entry
-        val duplicate = alreadyAdded(entry)
-        val ready = candidate.detected && !duplicate && !loading && !writing && !testing &&
+        val duplicate = candidate.action == null && alreadyAdded(entry)
+        val retest = duplicate && entry.kind == SearchEntryCatalog.Kind.APP_SEARCH
+        val ready = (candidate.detected || candidate.testable) && (!duplicate || retest) && !loading && !writing && !testing &&
             (entry.staticRef == null || staticReadProblem == null)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -396,29 +422,84 @@ class SearchCatalogActivity : Activity() {
         heading.addView(label(entry.title, 13f, palette.text), LinearLayout.LayoutParams(0, -2, 1f))
         val action = productStyle.button("", primary = true) {}.apply {
             text = when {
+                candidate.action is SearchEntryCatalog.FunctionAction.Choose -> "选择功能"
+                candidate.action is SearchEntryCatalog.FunctionAction.Open -> "打开"
+                candidate.action is SearchEntryCatalog.FunctionAction.Public -> "打开 / 添加"
+                retest -> "复测"
                 duplicate -> "已添加"
+                entry.adapterId != null && candidate.testable -> "试运行"
                 !candidate.detected -> "不可添加"
                 entry.staticRef != null && savedStatics.any { it.key == entry.staticRef.key } -> "重新验证"
                 entry.requiresTest -> "试运行"
                 else -> "添加"
             }
             textSize = 12f; isEnabled = ready
-            setOnClickListener { if (entry.requiresTest) explainTest(candidate) else save(candidate) }
+            setOnClickListener { activate(candidate) }
         }
         heading.addView(action, LinearLayout.LayoutParams(dp(88), dp(48)))
         card.addView(heading)
         card.addView(label(if (entry.staticRef != null) "应用安装包 · 静态声明" else when (entry.kind) {
-            SearchEntryCatalog.Kind.APP_SEARCH -> "应用内部搜索 · 公开搜索协议"
+            SearchEntryCatalog.Kind.APP_SEARCH -> if (entry.adapterId == null) "应用内部搜索 · 公开搜索协议" else "应用内部搜索 · 适配候选"
             SearchEntryCatalog.Kind.APP_LAUNCH -> "打开应用 · 不是二级功能"
             SearchEntryCatalog.Kind.WEB -> "网页搜索 · 适配规则库"
-            SearchEntryCatalog.Kind.APP_FUNCTION -> "功能直达 · 适配规则库"
+            SearchEntryCatalog.Kind.APP_FUNCTION -> if (candidate.action == null) "功能直达 · 适配规则库" else "功能直达 · 本机入口"
         }, 10f, palette.secondary))
         card.addView(label(entry.detail + " · " + candidate.explanation, 12f, palette.secondary))
         if (entry.packageName != null) card.addView(label(entry.packageName, 11f, palette.muted))
-        card.setOnClickListener { if (ready) {
-            if (entry.requiresTest) explainTest(candidate) else save(candidate)
-        } }
+        card.setOnClickListener { if (ready) activate(candidate) }
         itemsView.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+    }
+
+    private fun activate(candidate: SearchEntryCatalog.Candidate) {
+        if (!resumed || loading || writing || testing) return
+        when (val action = candidate.action) {
+            is SearchEntryCatalog.FunctionAction.Choose -> {
+                val selection = Intent().putExtra(PICK_PROVIDER_PACKAGE, action.provider.packageName)
+                    .putExtra(PICK_PROVIDER_CLASS, action.provider.className)
+                if (callingActivity?.className == SearchSettingsActivity::class.java.name) {
+                    setResult(RESULT_OK, selection)
+                    finish()
+                } else {
+                    startActivity(selection.setClass(this, SearchSettingsActivity::class.java))
+                }
+            }
+            is SearchEntryCatalog.FunctionAction.Open ->
+                NativeLocalSearch.openAsync(this, action.item) { result ->
+                    result.onFailure { toast("功能入口未能打开：" + (it.message ?: "请重新扫描")) }
+                }
+            is SearchEntryCatalog.FunctionAction.Public -> publicActionOptions(action.target)
+            null -> if (candidate.entry.requiresTest) explainTest(candidate) else save(candidate)
+        }
+    }
+
+    private fun publicActionOptions(target: SearchPublicAppActions.Entry) {
+        AlertDialog.Builder(this)
+            .setTitle(target.appLabel + " · " + target.label)
+            .setItems(arrayOf("打开", "添加到搜索")) { _, which ->
+                if (which == 0) {
+                    runCatching { SearchPublicAppActions.open(this, target) }
+                        .onFailure { toast("功能入口未能打开：" + (it.message ?: "请重新扫描")) }
+                } else if (!loading && !writing) {
+                    writing = true
+                    render()
+                    worker.execute {
+                        val saved = runCatching { SearchPublicAppActions.save(applicationContext, target) }
+                        ui.post {
+                            if (isFinishing || isDestroyed) return@post
+                            writing = false
+                            saved.onSuccess {
+                                toast("已添加到搜索")
+                                fetch()
+                            }.onFailure {
+                                toast("添加失败：" + (it.message ?: "请重新扫描"))
+                                render()
+                            }
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun save(candidate: SearchEntryCatalog.Candidate) {
@@ -431,16 +512,25 @@ class SearchCatalogActivity : Activity() {
     private fun saveValidated(entry: SearchEntryCatalog.Entry) {
         if (loading || writing || testing) return
         if (entry.staticRef != null) { saveStatic(entry); return }
+        if (entry.requiresTest && (pendingTestId != entry.key || !matchesTrial(entry))) {
+            toast("入口已变化，请重新试运行")
+            return
+        }
         writing = true
         render()
         worker.execute {
             val outcome = runCatching {
                 when (entry.kind) {
                     SearchEntryCatalog.Kind.WEB -> Unit
-                    SearchEntryCatalog.Kind.APP_SEARCH -> require(
-                        NativeAppSearchDiscovery.isAvailable(applicationContext,
-                            entry.packageName.orEmpty(), entry.targetClass.orEmpty())
-                    ) { "目标应用已取消公开搜索协议，请重新扫描" }
+                    SearchEntryCatalog.Kind.APP_SEARCH -> {
+                        if (entry.adapterId != null) {
+                            SearchAppAdapterRegistry.requireCurrentSpec(applicationContext,
+                                entry.adapterId, entry.packageName.orEmpty(), entry.urlTemplate)
+                        } else require(
+                            NativeAppSearchDiscovery.isAvailable(applicationContext,
+                                entry.packageName.orEmpty(), entry.targetClass.orEmpty())
+                        ) { "目标应用已取消公开搜索协议，请重新扫描" }
+                    }
                     SearchEntryCatalog.Kind.APP_FUNCTION -> require(
                         SearchEntryCatalog.appFunctionDetected(applicationContext, entry)
                     ) { "目标应用公开入口已消失，请重新检测" }
@@ -464,7 +554,7 @@ class SearchCatalogActivity : Activity() {
                 writing = false
                 outcome.onSuccess { updated ->
                     savedRules = updated
-                    if (pendingTestId == entry.key) pendingTestId = null
+                    if (pendingTestId == entry.key) clearPendingTest()
                     toast("已添加：" + entry.title); render()
                 }.onFailure { error ->
                     if (refreshed != null) savedRules = refreshed
@@ -477,31 +567,64 @@ class SearchCatalogActivity : Activity() {
 
     private fun explainTest(candidate: SearchEntryCatalog.Candidate) {
         val entry = candidate.entry
-        if (loading || writing || testing || !candidate.detected || !entry.requiresTest) return
-        if (pendingTestId != null) { showTestResult(); return }
-        val explanation = if (entry.staticRef != null)
-            "将按应用静态声明启动完整页面栈；首个页面遵循静态快捷方式的新任务/清理原任务语义。" +
-                " 只打开原发布应用，不读取私有数据。返回后需要你确认功能正确，才会保存。"
-        else if (entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
-            "将向公开的 Android ACTION_SEARCH Activity 发送测试关键词“测试”，" +
-                "不读取目标 App 数据，不会自动保存。返回后请确认是否进入搜索界面。"
-        else "此链接来自公开社区资料，可能因 App 版本或设备而失效。" +
-            " 仅尝试打开已安装的指定 App，返回后请确认功能是否正确。"
-        AlertDialog.Builder(this).setTitle("试运行 " + entry.title)
-            .setMessage(explanation)
-            .setPositiveButton("打开目标 App") { _, _ ->
-                if (entry.staticRef != null) { launchStaticTrial(entry); return@setPositiveButton }
-                pendingTestId = entry.key
+        if (!resumed || loading || writing || testing || (!candidate.detected && !candidate.testable) ||
+            !entry.requiresTest) return
+        if (pendingTestId != null) {
+            showTestResult()
+            return
+        }
+        if (entry.staticRef != null) {
+            AlertDialog.Builder(this).setTitle("试运行 " + entry.title)
+                .setMessage("将按应用的静态声明打开页面。返回后确认功能正确才会保存。")
+                .setPositiveButton("打开目标 App") { _, _ -> launchStaticTrial(entry) }
+                .setNegativeButton("取消", null).show()
+            return
+        }
+        val isSearch = entry.kind == SearchEntryCatalog.Kind.APP_SEARCH
+        val dialog = AlertDialog.Builder(this).setTitle("试运行 " + entry.title)
+        val input = if (isSearch) EditText(this).apply {
+            hint = "输入一个容易辨认的关键词"
+            setSingleLine(true)
+            filters = arrayOf(InputFilter.LengthFilter(120))
+            setText("咖啡")
+            selectAll()
+        } else null
+        if (input != null) {
+            dialog.setMessage("输入平时会搜的词。打开目标 App 后，请查看显示的结果是否对应这个词。")
+            dialog.setView(LinearLayout(this).apply {
+                setPadding(dp(24), dp(8), dp(24), 0)
+                addView(input, LinearLayout.LayoutParams(-1, -2))
+            })
+        } else dialog.setMessage("请在目标 App 确认是否进入了正确的功能页面。")
+        val trial = dialog.setPositiveButton("打开目标 App", null)
+            .setNegativeButton("取消", null).create()
+        trial.setOnShowListener {
+            trial.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val term = input?.text?.toString()?.trim().orEmpty()
+                if (input != null && term.isEmpty()) {
+                    input.error = "请输入关键词"
+                    return@setOnClickListener
+                }
                 try {
-                    val target = if (entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
-                        NativeAppSearchDiscovery.createIntent(entry.packageName.orEmpty(), entry.targetClass.orEmpty(), "测试")
-                    else Intent(Intent.ACTION_VIEW, Uri.parse(entry.urlTemplate)).setPackage(entry.packageName)
-                    startActivity(target)
+                    if (isSearch) {
+                        val rule = SearchEntryCatalog.toRule(entry)
+                        val route = NativeRouteStore.resolve(term, rule, listOf(rule), honorAlias = false)
+                        NativeRouteDispatch.execute(this, route) {
+                            throw IllegalStateException("应用搜索必须在指定 App 中打开")
+                        }
+                    } else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(entry.urlTemplate))
+                        .setPackage(entry.packageName))
+                    pendingTestId = entry.key
+                    pendingTestQuery = term
+                    pendingTestTemplate = entry.urlTemplate
+                    pendingTestOwner = entry.packageName
+                    trial.dismiss()
                 } catch (error: RuntimeException) {
-                    pendingTestId = null
                     toast("无法打开此入口：" + (error.message ?: "目标不可用"))
                 }
-            }.setNegativeButton("取消", null).show()
+            }
+        }
+        trial.show()
     }
 
     private fun showTestResult() {
@@ -517,17 +640,34 @@ class SearchCatalogActivity : Activity() {
         if (key.startsWith("static:") && (staticRef == null || candidate.entry.staticRef?.fingerprint != staticRef.fingerprint)) {
             clearPendingTest(); toast("入口在试运行期间发生变化，请重新验证"); return
         }
+        if (candidate.entry.staticRef == null && !matchesTrial(candidate.entry)) {
+            clearPendingTest()
+            toast("入口在试运行期间发生变化，请重新验证")
+            return
+        }
         val duplicate = alreadyAdded(candidate.entry)
+        val confirmationMessage = when {
+            candidate.entry.kind == SearchEntryCatalog.Kind.APP_SEARCH ->
+                "目标 App 是否真正展示了关键词“" + pendingTestQuery + "”的搜索结果？\n" +
+                    "只打开 App 首页、空搜索框或浏览器，都请选择“未显示结果”。"
+            duplicate -> "这个功能入口已经添加。"
+            else -> "刚才的“" + candidate.entry.title +
+                "”是否实际进入了正确的功能页面？\n" +
+                "只确认打开成功后才会加入 Search。"
+        }
         val builder = AlertDialog.Builder(this)
-            .setTitle(if (duplicate) "此入口已经存在" else "确认功能入口")
-            .setMessage(if (duplicate) "当前规则列表已有“" + candidate.entry.title + "”，不会重复添加。"
-                else if (candidate.entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
-                    "目标应用是否打开了搜索界面并接收“测试”关键词？\n只有确认正常后才添加此搜索来源。"
-                else "刚才的“" + candidate.entry.title + "”是否实际进入了正确的功能页面？\n只确认打开成功后才会加入 Search。")
-            .setPositiveButton(if (duplicate) "关闭" else "正常，添加") { _, _ ->
+            .setTitle(if (candidate.entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
+                "核对搜索结果" else "确认功能入口")
+            .setMessage(confirmationMessage)
+            .setPositiveButton(if (duplicate) "已确认" else "正常，添加") { _, _ ->
                 if (duplicate) clearPendingTest() else saveValidated(candidate.entry)
             }
-        if (!duplicate) builder.setNegativeButton("未正常打开") { _, _ -> clearPendingTest() }
+        if (!duplicate || candidate.entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
+            builder.setNegativeButton(if (candidate.entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
+                "未显示结果" else "未正常打开") { _, _ ->
+                clearPendingTest()
+                if (duplicate) offerDisableFailedSource(candidate.entry)
+            }
         val dialog = builder.create()
         testResultDialog = dialog
         dialog.setOnCancelListener { clearPendingTest() }
@@ -535,11 +675,53 @@ class SearchCatalogActivity : Activity() {
         dialog.show()
     }
 
+    private fun offerDisableFailedSource(entry: SearchEntryCatalog.Entry) {
+        val rule = savedRules.singleOrNull { it.enabled && SearchEntryCatalog.alreadyAdded(entry, listOf(it)) }
+        if (rule == null) {
+            toast("可在来源管理中查看已添加的规则")
+            return
+        }
+        AlertDialog.Builder(this).setTitle("停用这个搜索来源？")
+            .setMessage("“" + rule.name + "”没有显示对应结果。停用后会从搜索栏移除，随时可以在来源管理中重新启用。")
+            .setNegativeButton("保留", null)
+            .setPositiveButton("停用来源") { _, _ ->
+                writing = true
+                render()
+                worker.execute {
+                    val outcome = runCatching {
+                        NativeRouteStore.update(applicationContext) { current ->
+                            require(current.firstOrNull { it.id == rule.id } == rule) {
+                                "规则已修改，请重新扫描"
+                            }
+                            current.map { if (it.id == rule.id) it.copy(enabled = false) else it }
+                        }
+                    }
+                    ui.post {
+                        if (isFinishing || isDestroyed) return@post
+                        writing = false
+                        outcome.onSuccess { savedRules = it; toast("已停用来源") }
+                            .onFailure { toast(it.message ?: "停用失败，请重新扫描") }
+                        render()
+                    }
+                }
+            }.show()
+    }
+
     private fun alreadyAdded(entry: SearchEntryCatalog.Entry): Boolean {
         val ref = entry.staticRef ?: return SearchEntryCatalog.alreadyAdded(entry, savedRules)
         return savedStatics.any { it.key == ref.key && it.fingerprint == ref.fingerprint }
     }
-    private fun clearPendingTest() { pendingTestId = null; pendingStaticRef = null }
+    private fun matchesTrial(entry: SearchEntryCatalog.Entry): Boolean =
+        entry.packageName == pendingTestOwner && entry.urlTemplate == pendingTestTemplate &&
+            (entry.kind != SearchEntryCatalog.Kind.APP_SEARCH || pendingTestQuery.isNotBlank())
+
+    private fun clearPendingTest() {
+        pendingTestId = null
+        pendingStaticRef = null
+        pendingTestQuery = ""
+        pendingTestTemplate = ""
+        pendingTestOwner = null
+    }
     private fun launchStaticTrial(entry: SearchEntryCatalog.Entry) {
         val ref = entry.staticRef ?: return
         if (testing || writing || !resumed) return

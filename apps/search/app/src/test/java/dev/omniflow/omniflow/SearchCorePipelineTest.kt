@@ -84,4 +84,16 @@ class SearchCorePipelineTest {
                 { it.title }, { it.subtitle }, { it.rank }, limit = 0)
         }
     }
+
+    @Test fun spacedPinyinKeepsFullAppMatchButRejectsPartialOrUnrelatedHits() {
+        val full = Hit("wechat", "app", "微信", "应用 · 全拼精确",
+            NativeAppNameMatcher.rank("wei xin", "微信", "com.example.msg", "wei xin")!!)
+        val partial = Hit("weituan", "app", "微团", "应用 · 全拼前缀", 5)
+        val contact = Hit("contact", "contact", "微", "联系人", 0)
+        val result = UnifiedSearchRanking.order(listOf(partial, contact, full, full), "wei xin",
+            { it.id }, { it.kind }, { it.title }, { it.subtitle }, { it.rank },
+            fullQueryAppHits = setOf(full))
+        assertEquals(listOf(full), result)
+        assertTrue(order("wei missing", listOf(partial)).isEmpty())
+    }
 }

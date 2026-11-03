@@ -4,6 +4,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeAppSearchDiscoveryTest {
+    @Test fun typedStandardQuerySurvivesRuleRoundTripAndUsesSearchViewFields() {
+        val selected = NativeRouteStore.Rule("apps", "应用", "in", "", "specifiedApp",
+            "app_search", "org.example.search", "org.example.search.FindActivity", iconKey = "app",
+            entryType = "public_activity", intentAction = android.content.Intent.ACTION_SEARCH)
+        val rule = NativeRouteStore.decode(NativeRouteStore.encode(listOf(selected))).single()
+        val typed = "咖啡 A+B & 50%#? 🎵"
+        val direct = NativeRouteStore.resolve(typed, rule, listOf(rule), false)
+        val alias = NativeRouteStore.resolve("in $typed", rule, listOf(rule), true)
+        for (route in listOf(direct, alias)) {
+            assertEquals(mapOf("query" to typed, "user_query" to typed),
+                NativeAppSearchDiscovery.keywordExtras(rule.intentAction, rule.queryKey, route.query))
+        }
+    }
+
+    @Test fun customContractSendsOnlyItsDeclaredKeywordField() {
+        val typed = "二次搜索 胶片"
+        assertEquals(mapOf("term" to typed),
+            NativeAppSearchDiscovery.keywordExtras("org.example.search.SEARCH", "term", typed))
+        assertEquals(mapOf("q" to typed),
+            NativeAppSearchDiscovery.keywordExtras(android.content.Intent.ACTION_SEARCH, "q", typed))
+    }
+
     @Test fun normalizerDeduplicatesAndPrefersSearchableMetadata() {
         val p = "org.example.search"
         val c = "org.example.search.FindActivity"

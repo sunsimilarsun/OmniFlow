@@ -203,6 +203,34 @@ object NativeLocalSearch {
         }
     }
 
+    internal fun searchSpacedAppName(context: Context, query: String,
+                                     cancellation: CancellationSignal): List<Item> {
+        if (!NativeAppNameMatcher.isSpacedNameQuery(query)) return emptyList()
+        checkCancellation(cancellation)
+        return rankedApps(launcherApps(context, cancellation).items, query, reading(query), cancellation)
+    }
+
+    private fun rankedApps(apps: List<LauncherEntry>, term: String, queryReading: String?,
+                           cancellation: CancellationSignal?): List<Item> {
+        return apps.mapNotNull { app ->
+            checkCancellation(cancellation)
+            val rank = NativeAppNameMatcher.rank(term, app.label, app.packageName,
+                app.reading, queryReading) ?: return@mapNotNull null
+            rank to app
+        }.sortedWith(compareBy<Pair<Int, LauncherEntry>>(
+            { it.first }, { it.second.label.lowercase() }, { it.second.packageName }
+        )).take(12).map { (rank, app) ->
+            val match = when (rank) {
+                0 -> "名称精确"; 1 -> "名称前缀"; 2 -> "名称包含"
+                3 -> "包名精确"; 4 -> "全拼精确"; 5 -> "全拼前缀"
+                6 -> "拼音首字母"; 7 -> "首字母前缀"; 8 -> "拼音包含"
+                else -> "包名包含"
+            }
+            Item("app", app.label, "应用 · $match", packageName = app.packageName,
+                componentName = app.componentName, matchType = match, rank = rank)
+        }
+    }
+
     private fun granted(context: Context, permission: String): Boolean =
         context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
@@ -235,24 +263,7 @@ object NativeLocalSearch {
         val apps = appsSnapshot.items
         checkCancellation(cancellation)
         val queryReading = reading(term)
-        val ranked = apps.mapNotNull { app ->
-            checkCancellation(cancellation)
-            val rank = NativeAppNameMatcher.rank(term, app.label, app.packageName,
-                app.reading, queryReading) ?: return@mapNotNull null
-            rank to app
-        }.sortedWith(compareBy<Pair<Int, LauncherEntry>>(
-            { it.first }, { it.second.label.lowercase() }, { it.second.packageName }
-        )).take(12)
-        for ((rank, app) in ranked) {
-            val match = when (rank) {
-                0 -> "名称精确"; 1 -> "名称前缀"; 2 -> "名称包含"
-                3 -> "包名精确"; 4 -> "全拼精确"; 5 -> "全拼前缀"
-                6 -> "拼音首字母"; 7 -> "首字母前缀"; 8 -> "拼音包含"
-                else -> "包名包含"
-            }
-            result.add(Item("app", app.label, "应用 · $match", packageName = app.packageName,
-                componentName = app.componentName, matchType = match, rank = rank))
-        }
+        result += rankedApps(apps, term, queryReading, cancellation)
         val shortcuts = if (!scopes.apps) NativeShortcutSearch.Snapshot(emptyList(), "disabled")
             else if (!shortQueryAllowed(term)) NativeShortcutSearch.Snapshot(emptyList(), "short_query")
             else NativeShortcutSearch.snapshot(context, cancellation)

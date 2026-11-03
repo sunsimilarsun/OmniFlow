@@ -11,7 +11,7 @@ internal object SearchProductPolicy {
     const val ACTION = "action"
     val kinds = listOf("all" to "全部", WEB to "网页搜索", APP_SEARCH to "应用内搜索", ACTION to "快捷入口")
     val origins = listOf("all" to "全部", "static" to "静态声明", "protocol" to "搜索协议",
-        "builtin" to "适配库", "launcher" to "应用启动")
+        "builtin" to "适配库", "device" to "设备功能", "launcher" to "应用启动")
     fun kind(action: String, entry: String): String = when {
         action == "url" -> WEB
         action == "app_search" && entry != "open_only" -> APP_SEARCH

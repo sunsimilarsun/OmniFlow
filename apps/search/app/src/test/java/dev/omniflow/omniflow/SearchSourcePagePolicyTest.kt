@@ -23,5 +23,11 @@ class SearchSourcePagePolicyTest {
         assertEquals(264, SearchSourcePagePolicy.count(500, 999))
         assertEquals(264, SearchSourcePagePolicy.next(240, 264))
         assertEquals(264, SearchSourcePagePolicy.next(264, 264))
+        val max = SearchSourcePagePolicy.MAX_CATALOG_CANDIDATES
+        assertEquals(24, SearchSourcePagePolicy.count(24, 321, max))
+        assertEquals(321, SearchSourcePagePolicy.count(400, 321, max))
+        assertEquals(321, SearchSourcePagePolicy.next(312, 321, max))
+        assertEquals(400, SearchSourcePagePolicy.count(1000, 1000, max))
+        assertEquals(400, SearchSourcePagePolicy.next(400, 1000, max))
     }
 }

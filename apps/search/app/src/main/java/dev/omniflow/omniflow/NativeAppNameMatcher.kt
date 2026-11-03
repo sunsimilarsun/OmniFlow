@@ -12,6 +12,16 @@ object NativeAppNameMatcher {
         for (char in fold(value)) if (char.isLetterOrDigit()) append(char)
     }
 
+    // Only join name fragments separated by whitespace. The ranker's compact
+    // representation deliberately removes punctuation and cannot prove that
+    // a required literal such as "!!!" was matched.
+    internal fun isSpacedNameQuery(query: String): Boolean {
+        val text = fold(query)
+        return text.length in 1..80 && text.any(Char::isWhitespace) &&
+            text.any { it in 'a'..'z' } &&
+            text.all { it.isLetterOrDigit() || it.isWhitespace() }
+    }
+
     /**
      * Lower scores are better. A Han-character match always takes precedence
      * over a phonetic match; package-name substrings remain a last resort.

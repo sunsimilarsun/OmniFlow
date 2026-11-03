@@ -67,7 +67,7 @@ class SearchV0227DemoParityTest(unittest.TestCase):
         self.assertIn("private fun renderFilters()", catalog)
         self.assertNotIn("private lateinit var category: Spinner", catalog)
         self.assertIn("return when (categoryIndex)", catalog)
-        self.assertIn("SearchEntryCatalog.discover(applicationContext, cancellation)", catalog)
+        self.assertIn("SearchEntryCatalog.discover(applicationContext, rules, cancellation)", catalog)
         self.assertIn("SearchAccessPolicy.page(filtered, page)", catalog)
 
     def test_main_menu_is_bottom_sheet_but_has_safe_platform_fallback(self):

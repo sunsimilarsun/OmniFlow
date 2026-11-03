@@ -77,6 +77,7 @@ class SearchSettingsActivity : Activity() {
     companion object {
         private const val PERMISSION_CODE = 3171
         private const val PICK_SHORTCUT_CODE = 3172
+        private const val CATALOG_CODE = 3173
         private const val PICK_PACKAGE = "shortcut_picker_package"
         private const val PICK_CLASS = "shortcut_picker_class"
         private const val PICK_LABEL = "shortcut_picker_label"
@@ -98,14 +99,20 @@ class SearchSettingsActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(Color.TRANSPARENT)
+            clipToPadding = false
         }
         rows = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(20), dp(16), dp(36))
+            setPadding(dp(20), dp(12), dp(20), dp(36))
             setBackgroundColor(Color.TRANSPARENT)
         }
         scroll.addView(rows)
         setContentView(scroll)
+        if (savedInstanceState == null) {
+            val pkg = intent.getStringExtra(SearchCatalogActivity.PICK_PROVIDER_PACKAGE)
+            val cls = intent.getStringExtra(SearchCatalogActivity.PICK_PROVIDER_CLASS)
+            if (!pkg.isNullOrBlank() && !cls.isNullOrBlank()) chooseShortcutProvider(pkg, cls)
+        }
         sourceQuery = savedInstanceState?.getString(SOURCE_QUERY)?.take(120).orEmpty()
         sourceCategory = (savedInstanceState?.getInt(
             SOURCE_CATEGORY, SearchSourceViewPolicy.ALL) ?: SearchSourceViewPolicy.ALL)
@@ -313,11 +320,10 @@ class SearchSettingsActivity : Activity() {
 
         heading("快速添加")
         actionButton("从入口目录添加", mutatesRules = true) {
-            startActivity(Intent(this, SearchCatalogActivity::class.java))
+            openCatalog(0)
         }
         actionButton("自动发现应用内部搜索协议", mutatesRules = true) {
-            startActivity(Intent(this, SearchCatalogActivity::class.java)
-                .putExtra("catalog_category", 2))
+            openCatalog(2)
         }
         actionButton("由应用选择快捷功能", mutatesRules = true) {
             chooseShortcutProvider()
@@ -340,6 +346,14 @@ class SearchSettingsActivity : Activity() {
         actionButton("浅色 / 深色 / 跟随系统") { showThemePicker() }
 
         heading("备份与维护")
+        actionButton("导入应用搜索适配器 JSON（候选规则）") {
+            showAdapterImportDialog()
+        }
+        actionButton("复制自定义适配器 JSON") {
+            exportCustomAdapters()
+        }
+        description("适配器 JSON 仅保存待验证的 HTTPS 搜索链接模板；" +
+            "不会直接修改已启用来源、快捷入口或默认搜索方式。")
         description("规则 JSON 只备份搜索来源，不包含从应用选择的快捷方式、" +
             "敏感授权或外观偏好。快捷方式仍留在 Search 私有存储。")
         actionButton("复制规则 JSON") { exportRules() }
@@ -373,21 +387,21 @@ class SearchSettingsActivity : Activity() {
     private fun showSourceSummary(palette: OmniPalette) {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(16), dp(16), dp(16), dp(16))
             background = OmniNativeUi.glassBackground(
-                this@SearchSettingsActivity, palette, 19, false)
+                this@SearchSettingsActivity, palette, 22, false)
         }
         card.addView(TextView(this).apply {
             text = "统一入口列表"
-            setTypeface(null, Typeface.BOLD)
-            textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            textSize = 16f
             setTextColor(palette.text)
         })
         card.addView(TextView(this).apply {
             text = "网页搜索传入关键词，应用内搜索调用公开接口，快捷入口直接打开目标。"
-            textSize = 11f
+            textSize = 12f
             setTextColor(palette.secondary)
-            setPadding(0, dp(5), 0, dp(10))
+            setPadding(0, dp(6), 0, dp(14))
         })
         val metrics = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -398,21 +412,21 @@ class SearchSettingsActivity : Activity() {
             val metric = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(3), dp(8), dp(3), dp(8))
+                setPadding(dp(4), dp(10), dp(4), dp(10))
                 background = OmniNativeUi.background(
-                    this@SearchSettingsActivity, palette.wash, 11, palette.line)
+                    this@SearchSettingsActivity, palette.wash, 14)
             }
             val amount = TextView(this).apply {
-                textSize = 19f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(palette.text)
+                textSize = 22f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(palette.accent)
                 gravity = Gravity.CENTER
             }
             sourceSummaryNumbers.add(amount)
             metric.addView(amount)
             metric.addView(TextView(this).apply {
                 text = type
-                textSize = 10f
+                textSize = 12f
                 setTextColor(palette.secondary)
                 gravity = Gravity.CENTER
             })
@@ -434,8 +448,9 @@ class SearchSettingsActivity : Activity() {
             val selected = index == sourceCategory
             button.setTextColor(if (selected) palette.accent else palette.secondary)
             button.background = OmniNativeUi.background(this,
-                if (selected) palette.accentSoft else palette.glass, 12,
+                if (selected) palette.accentSoft else palette.glass, 16,
                 if (selected) palette.strongLine else palette.line)
+            button.foreground = OmniNativeUi.touchFeedback(this, palette, 16)
             button.isSelected = selected
         }
     }
@@ -444,7 +459,8 @@ class SearchSettingsActivity : Activity() {
         val search = EditText(this).apply {
             hint = "搜索名称、别名或应用"
             setSingleLine(true)
-            textSize = 14f
+            textSize = 16f
+            minimumHeight = dp(52)
             filters = arrayOf(InputFilter.LengthFilter(120))
             OmniNativeUi.styleGlassInput(this@SearchSettingsActivity, this, palette)
             setText(sourceQuery)
@@ -466,7 +482,7 @@ class SearchSettingsActivity : Activity() {
             })
         }
         rows.addView(search, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(52)).apply {
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(8)
         })
 
@@ -482,10 +498,11 @@ class SearchSettingsActivity : Activity() {
         labels.forEachIndexed { position, label ->
             val chip = Button(this).apply {
                 text = label
-                textSize = 12f
+                textSize = 13f
                 isAllCaps = false
-                minimumHeight = dp(44)
+                minimumHeight = dp(48)
                 minWidth = dp(48)
+                setPadding(dp(14), dp(8), dp(14), dp(8))
                 contentDescription = "入口筛选：" + label
                 setOnClickListener {
                     if (sourceCategory != position) {
@@ -500,14 +517,14 @@ class SearchSettingsActivity : Activity() {
             }
             sourceFilterButtons.add(chip)
             strip.addView(chip, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)).apply {
-                rightMargin = dp(7)
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                rightMargin = dp(8)
             })
         }
         filterScroll.addView(strip)
         rows.addView(filterScroll, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
-            bottomMargin = dp(9)
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(12)
         })
         updateSourceFilterChips()
     }
@@ -564,7 +581,7 @@ class SearchSettingsActivity : Activity() {
         if (visibleCount < total) {
             val more = Button(this).apply {
                 text = "继续显示（已显示 " + visibleCount + " / " + total + "）"
-                textSize = 13f
+                textSize = 14f
                 OmniNativeUi.styleGlassButton(this@SearchSettingsActivity, this, palette)
                 setOnClickListener {
                     sourceVisibleLimit = SearchSourcePagePolicy.next(sourceVisibleLimit, total)
@@ -572,7 +589,7 @@ class SearchSettingsActivity : Activity() {
                 }
             }
             list.addView(ruleControl(more), LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(8)
             })
         }
@@ -608,8 +625,14 @@ class SearchSettingsActivity : Activity() {
             }.setNegativeButton("取消", null).show()
     }
 
-    private fun chooseShortcutProvider() {
-        if (loading || discoveringShortcutProviders) return
+    @Suppress("DEPRECATION")
+    private fun openCatalog(category: Int) {
+        startActivityForResult(Intent(this, SearchCatalogActivity::class.java)
+            .putExtra("catalog_category", category), CATALOG_CODE)
+    }
+
+    private fun chooseShortcutProvider(selectedPackage: String? = null, selectedClass: String? = null) {
+        if (discoveringShortcutProviders || (loading && selectedPackage == null)) return
         if (pendingShortcutDraft != null || pendingPicker != null) {
             toast("请先完成或关闭当前快捷方式选择")
             return
@@ -624,6 +647,13 @@ class SearchSettingsActivity : Activity() {
                 outcome.onFailure {
                     toast("读取快捷方式创建入口失败：" + (it.message ?: "系统暂不可用"))
                 }.onSuccess { providers ->
+                    if (selectedPackage != null) {
+                        val provider = providers.firstOrNull { it.packageName == selectedPackage &&
+                            it.className == selectedClass }
+                        if (provider == null) toast("该应用已不再提供此选择器，请重新扫描")
+                        else launchShortcutProvider(provider)
+                        return@onSuccess
+                    }
                     if (providers.isEmpty()) {
                         AlertDialog.Builder(this).setTitle("没有可选择的应用")
                             .setMessage("目前没有应用公开 ACTION_CREATE_SHORTCUT 创建入口。" +
@@ -635,26 +665,35 @@ class SearchSettingsActivity : Activity() {
                         .toTypedArray()
                     AlertDialog.Builder(this).setTitle("选择应用快捷方式来源")
                         .setItems(labels) { _, index ->
-                            val provider = providers[index]
-                            pendingPicker = provider
-                            try {
-                                @Suppress("DEPRECATION")
-                                startActivityForResult(
-                                    NativeShortcutPicker.createIntent(provider), PICK_SHORTCUT_CODE)
-                            } catch (error: RuntimeException) {
-                                pendingPicker = null
-                                toast("无法打开目标应用的快捷方式选择器：" +
-                                    (error.message ?: error.javaClass.simpleName))
-                            }
+                            launchShortcutProvider(providers[index])
                         }.setNegativeButton("取消", null).show()
                 }
             }
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun launchShortcutProvider(provider: NativeShortcutPicker.Provider) {
+        pendingPicker = provider
+        try {
+            startActivityForResult(NativeShortcutPicker.createIntent(provider), PICK_SHORTCUT_CODE)
+        } catch (error: RuntimeException) {
+            pendingPicker = null
+            toast("无法打开目标应用的快捷方式选择器：" + (error.message ?: error.javaClass.simpleName))
+        }
+    }
+
     @Deprecated("Legacy ACTION_CREATE_SHORTCUT requires an Activity result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == CATALOG_CODE) {
+            if (resultCode == Activity.RESULT_OK) {
+                val pkg = data?.getStringExtra(SearchCatalogActivity.PICK_PROVIDER_PACKAGE)
+                val cls = data?.getStringExtra(SearchCatalogActivity.PICK_PROVIDER_CLASS)
+                if (!pkg.isNullOrBlank() && !cls.isNullOrBlank()) chooseShortcutProvider(pkg, cls)
+            }
+            return
+        }
         if (requestCode != PICK_SHORTCUT_CODE) return
         val provider = pendingPicker
         pendingPicker = null
@@ -755,7 +794,7 @@ class SearchSettingsActivity : Activity() {
         dialog.show()
     }
 
-    /** Single-line identities, short metadata and one accessible 48dp menu target. */
+    /** Compact identities, short metadata and independent accessible controls. */
     private fun compactSourceRow(
         container: LinearLayout, title: String, subtitle: String, glyph: String,
         enabled: Boolean?, onToggle: ((Boolean) -> Unit)?,
@@ -766,17 +805,16 @@ class SearchSettingsActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(68)
-            setPadding(dp(10), dp(7), dp(5), dp(7))
+            setPadding(dp(12), dp(10), dp(6), dp(10))
             background = OmniNativeUi.glassBackground(this@SearchSettingsActivity,
-                palette, 16, false)
-            alpha = if (enabled == false) .74f else 1f
+                palette, 18, false)
         }
         val glyphView = ImageView(this).apply {
             setImageDrawable(OmniGlyph(glyph, palette.accent))
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(8), dp(8), dp(8), dp(8))
             background = OmniNativeUi.background(this@SearchSettingsActivity,
-                palette.wash, 11)
+                palette.wash, 13)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         card.addView(glyphView, LinearLayout.LayoutParams(dp(40), dp(40)).apply {
@@ -786,6 +824,8 @@ class SearchSettingsActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(48)
+            setPadding(0, dp(3), dp(4), dp(3))
+            background = OmniNativeUi.touchFeedback(this@SearchSettingsActivity, palette, 12)
             isClickable = true
             isFocusable = true
             contentDescription = title + "，" + subtitle + "，点击查看"
@@ -795,16 +835,17 @@ class SearchSettingsActivity : Activity() {
         }
         textArea.addView(TextView(this).apply {
             text = title
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
+            textSize = 16f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(palette.text)
-            maxLines = 1
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         })
         textArea.addView(TextView(this).apply {
             text = subtitle
             textSize = 12f
             setTextColor(palette.secondary)
+            setPadding(0, dp(3), 0, 0)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         })
@@ -830,8 +871,8 @@ class SearchSettingsActivity : Activity() {
             setImageDrawable(OmniGlyph("more", palette.secondary))
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = OmniNativeUi.background(this@SearchSettingsActivity,
-                Color.TRANSPARENT, 12)
+            background = OmniNativeUi.touchFeedback(this@SearchSettingsActivity,
+                palette, 14)
             minimumWidth = dp(48)
             minimumHeight = dp(48)
             setOnClickListener { if (!loading && !ruleWriteInFlight) onMenu(this) }
@@ -1399,6 +1440,78 @@ class SearchSettingsActivity : Activity() {
         }
     }
 
+    private fun exportCustomAdapters() {
+        io.execute {
+            val result = runCatching {
+                SearchAppAdapterRegistry.exportCustom(applicationContext)
+            }
+            ui.post {
+                if (isFinishing || isDestroyed) return@post
+                result.onSuccess { raw ->
+                    runCatching {
+                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText(
+                            "OmniFlow Search adapter candidates", raw))
+                    }.onSuccess { toast("自定义适配器已复制（不含快捷 Intent）") }
+                        .onFailure { toast("复制失败：" + (it.message ?: "系统剪贴板不可用")) }
+                }.onFailure { toast("读取适配器失败：" + (it.message ?: "数据不可用")) }
+            }
+        }
+    }
+
+    private fun showAdapterImportDialog() {
+        val field = EditText(this).apply {
+            hint = "{\"schemaVersion\":1,\"adapters\":[...]}"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            filters = arrayOf(InputFilter.LengthFilter(128 * 1024))
+            minLines = 5
+            maxLines = 9
+            OmniNativeUi.styleGlassInput(this@SearchSettingsActivity, this,
+                OmniPalette.current(this@SearchSettingsActivity, prefs.theme))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("导入应用搜索适配器候选")
+            .setMessage("仅接受经校验的 HTTPS 搜索模板。" +
+                "导入会替换自定义适配器清单，不影响内置模板和已保存的搜索来源。" +
+                "所有新候选必须在目标 App 上手动试运行，不能直接认定兼容。")
+            .setView(field)
+            .setPositiveButton("检查 JSON", null)
+            .setNegativeButton("取消", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val raw = field.text.toString()
+                val parsed = runCatching { SearchAppAdapterRegistry.parse(raw) }
+                parsed.onFailure { toast("适配器格式无效：" + (it.message ?: "解析失败")) }
+                    .onSuccess { entries ->
+                        dialog.dismiss()
+                        AlertDialog.Builder(this)
+                            .setTitle("确认替换自定义适配器候选？")
+                            .setMessage("将保存 " + entries.size + " 条待验证模板。" +
+                                " 不会覆盖现有搜索来源。建议先复制原自定义 JSON。")
+                            .setPositiveButton("确认导入") { _, _ ->
+                                io.execute {
+                                    val result = runCatching {
+                                        SearchAppAdapterRegistry.replaceCustom(
+                                            applicationContext, raw)
+                                    }
+                                    ui.post {
+                                        if (isFinishing || isDestroyed) return@post
+                                        result.onSuccess { count ->
+                                            toast("已导入 " + count +
+                                                " 条候选，请进入入口目录试运行")
+                                        }.onFailure {
+                                            toast("适配器未确认保存：" +
+                                                (it.message ?: "请核对后重试"))
+                                        }
+                                    }
+                                }
+                            }.setNegativeButton("取消", null).show()
+                    }
+            }
+        }
+        dialog.show()
+    }
+
     private fun showImportDialog() {
         val field = EditText(this).apply {
             hint = "粘贴 Search 规则 JSON"
@@ -1446,13 +1559,27 @@ class SearchSettingsActivity : Activity() {
 
     private fun heading(label: String): TextView {
         val p = OmniPalette.current(this, prefs.theme)
-        return TextView(this).apply {
+        val pageTitle = rows.childCount == 0
+        val title = TextView(this).apply {
             text = label
-            textSize = 17f
-            setTextColor(p.text)
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setPadding(dp(3), dp(18), dp(3), dp(10))
-        }.also { rows.addView(it) }
+            textSize = if (pageTitle) 22f else 14f
+            setTextColor(if (pageTitle) p.text else p.secondary)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setPadding(dp(2), if (pageTitle) dp(8) else dp(24), dp(2), dp(12))
+        }
+        if (pageTitle) {
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            header.addView(OmniNativeUi.iconButton(this, "back", "返回搜索", p) {
+                finish()
+            }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { rightMargin = dp(4) })
+            header.addView(title, LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            rows.addView(header)
+        } else rows.addView(title)
+        return title
     }
 
     private fun description(label: String) {
@@ -1461,6 +1588,7 @@ class SearchSettingsActivity : Activity() {
             text = label
             textSize = 12f
             setTextColor(p.secondary)
+            setLineSpacing(dp(2).toFloat(), 1f)
             setPadding(dp(3), dp(5), dp(3), dp(16))
         })
     }
@@ -1469,13 +1597,16 @@ class SearchSettingsActivity : Activity() {
         val p = OmniPalette.current(this, prefs.theme)
         val button = Button(this).apply {
             text = label
-            textSize = 13f
+            textSize = 14f
             isAllCaps = false
             OmniNativeUi.styleGlassButton(this@SearchSettingsActivity, this, p)
+            minimumHeight = dp(52)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
             setOnClickListener { action() }
         }
         rows.addView(if (mutatesRules) ruleControl(button) else button,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)).apply {
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(8)
             })
     }
@@ -1489,13 +1620,16 @@ class SearchSettingsActivity : Activity() {
         rows.addView(Switch(this).apply {
             text = label
             isChecked = selected
-            textSize = 13f
+            textSize = 16f
             setTextColor(p.text)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = OmniNativeUi.glassBackground(this@SearchSettingsActivity,p,14,false)
+            minimumHeight = dp(60)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = OmniNativeUi.interactiveGlassBackground(
+                this@SearchSettingsActivity, p, 16, false)
             OmniNativeUi.tintGlassSwitch(this, p)
             setOnCheckedChangeListener { _, value -> action(value) }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply {
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(7)
         })
     }

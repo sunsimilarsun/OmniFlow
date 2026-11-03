@@ -354,8 +354,9 @@ class SearchMainActivity : Activity() {
                             parsed.text else raw.trim()
                         val variants = when {
                             parsed.kind == SearchQueryParser.Kind.URL ||
-                            parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT -> emptyList()
-                            parsed.terms.size > 1 -> parsed.terms.take(4)
+                            parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT ||
+                            !NativeLocalSearch.shouldSearchLocal(actual) -> emptyList()
+                            parsed.terms.size > 1 -> parsed.terms.distinct().take(4)
                             else -> listOf(actual)
                         }
                         val results = variants.filter { NativeLocalSearch.shouldSearchLocal(it) }
@@ -369,11 +370,15 @@ class SearchMainActivity : Activity() {
                             NativeLocalSearch.shouldSearchLocal(actual))
                             runCatching { NativeStaticShortcutStore.search(applicationContext, actual) }
                         else kotlin.Result.success(emptyList<NativeLocalSearch.Item>())
+                        val fullQueryAppHits = if (queryScopes.apps && results.isNotEmpty() &&
+                            parsed.terms.size > 1) {
+                            NativeLocalSearch.searchSpacedAppName(applicationContext, actual, signal).toSet()
+                        } else emptySet()
                         signal.throwIfCanceled()
-                        val merged = results.flatMap { it.items } + staticResult.getOrDefault(emptyList())
+                        val merged = results.flatMap { it.items } + staticResult.getOrDefault(emptyList()) + fullQueryAppHits
                         val ordered = UnifiedSearchRanking.order(merged, actual,
                             { resultKey(it) }, { it.kind }, { it.title },
-                            { it.subtitle }, { it.rank }, limit = 56)
+                            { it.subtitle }, { it.rank }, limit = 56, fullQueryAppHits = fullQueryAppHits)
                         QueryBatch(parsed, ordered, results.firstOrNull(), staticResult.isFailure)
                     }
                     ui.post {

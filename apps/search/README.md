@@ -72,3 +72,14 @@ Search v0.22.0-dev 已集成公开 App 搜索协议发现、一键入口目录�
 以真正发布并通过 **Windows 本地编译** 的 `codex/search-v0226-build-20261031` 为基线，而不是落后于其快捷方式保存回执修复的原 U3 分支。新版本 `0.22.7-dev+12` 将用户提供的 `OmniFlow_Search_UI_v0.21_Direct_Search_Glass.html` 作为视觉参考：主搜索页补充本机优先辅助信息和结果类别标签、匹配数量标题；来源统一管理页增加三类真实统计与横向筛选、入口目录采用相同玻璃 Chips；Search 菜单采用原生玻璃底部面板，厂商不支持时回退平台菜单。保留主 Search 透明 Frosted / Settings-Catalog 安全 SafePage 窗口、持久默认来源、Dock 点击即搜和原有存储安全。
 
 **演示也同步调整**：不把浏览器原型的历史记录/常用应用/虚构 Shortcut 当作 Android 已实现功能；快捷入口不作为 Dock 搜索来源；默认来源无效时不静默切换。更新的 HTML 单文件在对话中提供，仓库内的 [v0.22.7 视觉/功能对齐记录](../../docs/SEARCH_V0227_UI_DEMO_PARITY_20261031.md) 描述变更及 Windows 验收步骤。**本版本源码尚未进行 Android Gradle、完整 JUnit、Lint、APK 构建、签名或真机验收。** GitHub Actions 没有运行，main 未变更。
+
+## v0.22.8-dev · S1/S2 应用内搜索适配器（源码候选）
+
+继续保留 Search 现有的标准 `ACTION_SEARCH` / `SearchableInfo` 发现。新增数据驱动的 **包名限定 HTTPS 搜索模板适配库**（`app_search_adapters_v1.json`），四个初始条目仅是 **需真机试运行的候选**，即使 App 已对 VIEW URL 提供处理器，也不算已验证搜索；已安装应用是否出现在查询结果受 Android 包可见性影响。自定义模板可通过 Search 设置页手动导入/导出完整 JSON，独立保存，不改变已启用来源和快捷方式。
+
+新版来源目录新增“公开入口证据、未检测到或不可见”的差异诊断；用户可主动尝试包名限定链接，必须确实在目标 App 看到测试词的搜索结果后才确认添加。失败时不会静默切换 App 或浏览器。入口目录容量上限扩至 400 个候选，正式持久来源上限保持 200。主页面 Frosted、设置/目录 SafePage、v0.22.7 视觉和 U1-U3 数据安全机制继续保留。
+
+**S1/S2 源码候选版本 `0.22.8-dev+13`，分支 `feature/search-s1-s2-app-adapters-20261031`。** 详见 [完整设计与 Windows 验收](../../docs/SEARCH_S1_S2_APP_SEARCH_ADAPTERS_20261031.md)。本版本尚未进行 Android Gradle/JUnit/Lint、本地 APK 打包或真机验收；不可沿用已发布 v0.22.6 的通过结论。未调用 GitHub Actions，也未修改 main。
+## v0.22.9-dev · 搜索界面磨砂精修（Windows 本地测试包）
+
+搜索主页、结果、Dock、主菜单和两个管理页面统一了日夜配色、点击反馈与大字体布局。主窗口保留系统模糊及回退，SafePage 保持不透明。参见[界面变更与验证记录](../../docs/SEARCH_V0229_GLASS_20261031.md)。
