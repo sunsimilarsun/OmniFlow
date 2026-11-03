@@ -100,13 +100,23 @@ class SearchCompactSourceTest(unittest.TestCase):
         self.assertIn("sourceRules.filter { it.dockVisible }", code("SearchMainActivity.kt"))
         self.assertNotIn("sources.addView(manage", panel)
 
-    def test_no_new_blur_windows_for_tabs_or_tiles(self):
+    def test_category_strip_has_one_stationary_glass_surface(self):
         panel = code("FloatingSearchPanel.kt")
         surfaces = panel.split("fun glassSurfaces()", 1)[1].split("fun selected", 1)[0]
-        self.assertIn("surface, dock", surfaces)
+        self.assertIn("surface, dock, scopeSurface", surfaces)
+        self.assertIn("scopeSurface.addView(scopeTabs", panel)
+        self.assertIn("scopeSurface.background = style.glass(17, backgroundBlur)", panel)
         self.assertNotIn("scopeTabs", surfaces)
         self.assertNotIn("sources", surfaces)
         self.assertNotIn("translationX", panel)
+
+    def test_landing_has_shortcut_cards_without_a_section_heading(self):
+        main = code("SearchMainActivity.kt")
+        landing = function(main, "showLanding")
+        self.assertNotIn("resultHeading(", landing)
+        self.assertIn("panel.card(rule.name,", landing)
+        self.assertIn('panel.card("发现入口",', landing)
+        self.assertIn('panel.resultHeading("本机结果",', main)
 
     def test_catalog_grouping_uses_actual_types(self):
         catalog = code("SearchCatalogActivity.kt")

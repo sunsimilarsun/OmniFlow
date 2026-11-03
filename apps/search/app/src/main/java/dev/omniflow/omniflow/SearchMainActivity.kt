@@ -48,6 +48,8 @@ class SearchMainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var panel: FloatingSearchPanel
     private var sourceRules = emptyList<NativeRouteStore.Rule>()
+    private var savedSystemShortcuts = emptyMap<String, NativeSystemShortcutStore.Ref>()
+    private val savingSystemShortcuts = mutableSetOf<String>()
     private var appearance = SearchUiPreferences()
     private var loading = true
     private var preferencesLoaded = false
@@ -298,17 +300,21 @@ class SearchMainActivity : Activity() {
                     applyTheme()
                     scheduleLaunchKeyboard()
                 }
-                NativeRouteStore.loadAll(applicationContext)
+                val rules = NativeRouteStore.loadAll(applicationContext)
+                val shortcuts = runCatching { NativeSystemShortcutStore.load(applicationContext) }
+                rules to shortcuts
             }
             ui.post {
                 if (isFinishing || isDestroyed || loadGeneration != loadId) return@post
                 loading = false
-                result.onSuccess { rules ->
+                result.onSuccess { (rules, shortcuts) ->
                     configurationReady = true
                     sourceRules = rules
+                    savedSystemShortcuts = shortcuts.getOrDefault(emptyList()).associateBy { it.key }
                     paintSources()
                     lastInputAtMs = null
                     scheduleSearch(panel.input.text.toString())
+                    shortcuts.onFailure { showMessage("已添加的系统快捷方式读取失败，请进入清单核对") }
                 }.onFailure { error ->
                     sourceRules = emptyList()
                     panel.clearResults()
@@ -475,12 +481,24 @@ class SearchMainActivity : Activity() {
                 "calculator" -> "calculator"
                 else -> hit.kind
             }
+            val ref = if (hit.kind == "shortcut" && hit.packageName != null && hit.shortcutId != null)
+                NativeSystemShortcutStore.Ref(hit.packageName, hit.shortcutId, hit.title) else null
+            val previous = savedSystemShortcuts[ref?.key]
+            val saveLabel = when {
+                ref == null -> null
+                ref == previous -> "已添加"
+                previous != null -> "更新清单"
+                else -> "添加到清单"
+            }
             panel.results.addView(panel.cardWithIcon(hit.title, hit.subtitle, glyph,
-                bindIcon = { image -> bindResultIcon(hit, image) }) {
+                bindIcon = { image -> bindResultIcon(hit, image) },
+                saveLabel = saveLabel,
+                onSave = if (ref != null && ref != previous) { { saveSystemShortcut(ref) } } else null) {
                 val configured = hit.configuredRule
+                val session = sessionGeneration
                 if (configured != null) openShortcut(configured, finishOnSuccess = true)
-                else NativeStaticShortcutStore.openAsync(this, hit) { result ->
-                    if (isFinishing || isDestroyed) return@openAsync
+                else NativeStaticShortcutStore.openAsync(this, hit, { resumedForInput && session == sessionGeneration }) { result ->
+                    if (!resumedForInput || session != sessionGeneration || isFinishing || isDestroyed) return@openAsync
                     result.onSuccess { if (hit.kind != "calculator") finish() }
                         .onFailure { showMessage(it.message ?: "所选结果已失效") }
                 }
@@ -544,13 +562,21 @@ class SearchMainActivity : Activity() {
         val directEntries = if (appearance.scopes.apps) sourceRules.filter { it.enabled &&
             (it.actionType in setOf("activity", "deepLink") ||
                 it.actionType == "app_search" && it.entryType == "open_only") } else emptyList()
-        panel.resultHeading("快捷入口", if (directEntries.isEmpty()) "尚未添加" else "已保存")
-        directEntries.take(8).forEach { rule ->
+        val saved = if (appearance.scopes.apps) savedSystemShortcuts.values.take(8) else emptyList()
+        saved.forEach { ref ->
+            panel.results.addView(panel.card(ref.label, "系统快捷方式 · " + ref.owner, "shortcut") {
+                val session = sessionGeneration
+                NativeSystemShortcutStore.openAsync(this, ref, { resumedForInput && session == sessionGeneration }) { result ->
+                    result.onFailure { if (session == sessionGeneration) showMessage(it.message ?: "系统快捷方式不可用") }
+                }
+            })
+        }
+        directEntries.take(8 - saved.size).forEach { rule ->
             panel.results.addView(panel.card(rule.name, "已保存 · " + rule.packageName.orEmpty(), "shortcut") {
                 openShortcut(rule)
             })
         }
-        if (directEntries.isEmpty()) panel.message("输入后检索应用与已保存入口，或从本机发现更多功能。")
+        if (directEntries.isEmpty() && saved.isEmpty()) panel.message("输入后检索应用与已保存入口，或从本机发现更多功能。")
         panel.results.addView(panel.card("发现入口", "静态声明、公开协议与已维护的适配规则", "search") {
             startActivity(Intent(this, SearchCatalogActivity::class.java))
         })
@@ -561,6 +587,35 @@ class SearchMainActivity : Activity() {
 
     private fun shortcutFor(parsed: SearchQueryParser.Parsed): NativeRouteStore.Rule? =
         parsed.sourceId?.let { id -> sourceRules.firstOrNull { it.id == id && it.enabled && NativeLocalSearch.isConfiguredShortcut(it) } }
+
+    private fun saveSystemShortcut(ref: NativeSystemShortcutStore.Ref) {
+        if (!savingSystemShortcuts.add(ref.key)) return
+        val loadId = loadGeneration
+        val job = SearchAsyncWorker.submit {
+            val result = runCatching {
+                NativeSystemShortcutStore.save(applicationContext, ref)
+                NativeSystemShortcutStore.load(applicationContext).associateBy { it.key }
+            }
+            ui.post {
+                savingSystemShortcuts.remove(ref.key)
+                if (!resumedForInput || isFinishing || isDestroyed) return@post
+                result.onSuccess {
+                    if (loadId != loadGeneration) {
+                        loadSettingsAndSources()
+                    } else {
+                        savedSystemShortcuts = it
+                        if (presentationComplete) scopeScrolls[resultScope] = panel.resultScroll.scrollY
+                        presentCurrentResults()
+                    }
+                    showMessage("已添加到清单：" + ref.label)
+                }.onFailure { showMessage(it.message ?: "添加失败，请重新打开清单核对") }
+            }
+        }
+        if (job == null) {
+            savingSystemShortcuts.remove(ref.key)
+            showMessage("正在处理其他入口，请稍后再试")
+        }
+    }
 
     private fun openShortcut(rule: NativeRouteStore.Rule, query: String = "", finishOnSuccess: Boolean = false) {
         val item = NativeLocalSearch.Item("configured_shortcut", rule.name, "已保存",

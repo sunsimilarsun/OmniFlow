@@ -5,6 +5,25 @@ import org.junit.Test
 
 /** No Android device, network or installed apps needed for deterministic policy. */
 class SearchEntryCatalogTest {
+    @Test fun matchingSystemAndStaticEntriesShareOneRowAndRetainBothOpenMethods() {
+        val owner = "org.example.app"
+        val staticRef = StaticShortcutPolicy.Ref(owner, "$owner.Main", "compose", "a".repeat(64), "写作", "应用")
+        val staticRow = SearchEntryCatalog.Candidate(SearchEntryCatalog.Entry("static:" + staticRef.key,
+            "写作", "", "", SearchEntryCatalog.Kind.APP_FUNCTION, packageName = owner, staticRef = staticRef),
+            true, "静态声明")
+        val system = NativeShortcutSearch.Entry(owner, "compose", "写作", false, false, manifest = true)
+        val dynamic = system.copy(id = "dynamic", label = "导航", dynamic = true, manifest = false)
+        val device = SearchEntryCatalog.deviceFunctions(emptyMap(), emptyList(), listOf(system, dynamic),
+            emptyList(), emptyList(), emptyList(), emptyList())
+        val combined = SearchEntryCatalog.combineDeviceEntries(listOf(staticRow), device)
+        assertEquals(2, combined.size)
+        val hybrid = combined.single { it.entry.staticRef != null }
+        assertEquals(staticRef, hybrid.entry.staticRef)
+        assertEquals("compose", (hybrid.action as SearchEntryCatalog.FunctionAction.System).ref.id)
+        assertEquals("dynamic", (combined.last().action as SearchEntryCatalog.FunctionAction.System).ref.id)
+        assertEquals(listOf(staticRow), SearchEntryCatalog.combineDeviceEntries(listOf(staticRow), emptyList()))
+    }
+
     @Test fun webTemplatesValidateAgainstTheRealRouteStore() {
         val items = SearchEntryCatalog.web
         assertTrue(items.size >= 8)
@@ -72,7 +91,7 @@ class SearchEntryCatalogTest {
         assertEquals(camera, (device.single { it.entry.title == camera.label }.action as
             SearchEntryCatalog.FunctionAction.Public).target)
         val system = device.single { SearchEntryCatalog.matches(it.entry, "浦江地图 通勤") }
-        assertEquals("work", (system.action as SearchEntryCatalog.FunctionAction.Open).item.shortcutId)
+        assertEquals("work", (system.action as SearchEntryCatalog.FunctionAction.System).ref.id)
         val owned = device.single { SearchEntryCatalog.matches(it.entry, "回家 地图") }
         assertEquals("picked_shortcut", (owned.action as SearchEntryCatalog.FunctionAction.Open).item.kind)
         assertFalse(SearchEntryCatalog.matches(owned.entry, "通勤 回家"))

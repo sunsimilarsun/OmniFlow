@@ -87,6 +87,7 @@ internal object NativeStaticShortcutStore {
 
     /** Shared by the main result list and the full directory. Other kinds retain the original path. */
     fun openAsync(activity: Activity, item: NativeLocalSearch.Item,
+                  isCurrentSession: () -> Boolean,
                   completed: (kotlin.Result<Unit>) -> Unit) {
         if (item.kind != "static_shortcut") { NativeLocalSearch.openAsync(activity, item, completed); return }
         val ui = Handler(Looper.getMainLooper())
@@ -100,12 +101,10 @@ internal object NativeStaticShortcutStore {
                 prepared to epoch
             }
             ui.post {
-                if (activity.isFinishing || activity.isDestroyed || !activity.hasWindowFocus()) {
-                    completed(kotlin.Result.failure(IllegalStateException("搜索页面不在前台；未执行入口")))
-                } else completed(result.fold({ (prepared, epoch) -> runCatching {
+                completed(result.mapCatching { (prepared, epoch) ->
                     require(epoch == revision) { "静态入口在执行前已改变，请重新搜索" }
-                    NativeStaticShortcuts.launch(activity, prepared)
-                } }, { kotlin.Result.failure(it) }))
+                    NativeStaticShortcuts.launch(activity, prepared, isCurrentSession())
+                })
             }
         }
         if (job == null) completed(kotlin.Result.failure(IllegalStateException("入口处理繁忙，请重试")))

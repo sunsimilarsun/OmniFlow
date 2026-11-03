@@ -306,13 +306,16 @@ class SearchCatalogActivity : Activity() {
             }
         }
     }
-    private fun visible(entry: SearchEntryCatalog.Entry, keyword: String): Boolean {
+    private fun visible(candidate: SearchEntryCatalog.Candidate, keyword: String): Boolean {
+        val entry = candidate.entry
         if (SearchCompactPolicy.group(entry.kind.name, entry.staticRef != null) != group) return false
-        if (!SearchEntryCatalog.matches(entry, keyword)) return false
+        val system = candidate.action as? SearchEntryCatalog.FunctionAction.System
+        if (!SearchEntryCatalog.matches(entry, keyword) &&
+            (system == null || !SearchAccessPolicy.matches(keyword, listOf(system.ref.label, system.ref.owner)))) return false
         val originMatches = when (originFilter) {
             "static" -> entry.staticRef != null
             "protocol" -> entry.protocolEvidence != null
-            "device" -> entry.kind == SearchEntryCatalog.Kind.APP_FUNCTION && entry.staticRef == null && entry.urlTemplate.isEmpty()
+            "device" -> system != null || entry.kind == SearchEntryCatalog.Kind.APP_FUNCTION && entry.staticRef == null && entry.urlTemplate.isEmpty()
             "builtin" -> entry.adapterId != null || entry.kind == SearchEntryCatalog.Kind.WEB ||
                 (entry.kind == SearchEntryCatalog.Kind.APP_FUNCTION && entry.urlTemplate.isNotBlank())
             "launcher" -> entry.kind == SearchEntryCatalog.Kind.APP_LAUNCH
@@ -355,6 +358,8 @@ class SearchCatalogActivity : Activity() {
                 if (protocolScan.truncated) append(" 搜索协议扫描被截断。")
             } else {
                 lastScan?.let { append(it.functionSummary).append("\n") }
+                if (lastScan?.systemBookmarks == null && !loading)
+                    append("系统快捷方式保存清单读取失败，请重试或检查清单。\n")
                 append("预置功能 ${SearchEntryCatalog.appFunctions.size} 条；应用静态声明 ${staticScan.candidates.size} 条，")
                 append("其中普通权限可试运行 ${staticScan.candidates.count { it.runnable }} 条。\n")
                 append("可见启动入口 ${staticScan.visibleLaunchers}，声明文件 ${staticScan.metadataFiles}，异常/重复 ${staticScan.rejected}。")
@@ -372,7 +377,7 @@ class SearchCatalogActivity : Activity() {
         // Keep alternate discovery reachable on short screens, inside the scrollable body.
         if (compact && group == SearchCompactPolicy.SHORTCUTS) itemsView.addView(textAction("系统快捷方式 / 应用创建器  ›") { shortcuts.performClick() })
         val keyword = query.text.toString()
-        val filtered = catalog.filter { visible(it.entry, keyword) }
+        val filtered = catalog.filter { visible(it, keyword) }
         val window = SearchAccessPolicy.page(filtered, page)
         if (!loading || catalog.isNotEmpty()) {
             page = window.page; panels.getValue(group).page = page
@@ -394,8 +399,10 @@ class SearchCatalogActivity : Activity() {
         val entry = candidate.entry
         val duplicate = candidate.action == null && alreadyAdded(entry)
         val retest = duplicate && entry.kind == SearchEntryCatalog.Kind.APP_SEARCH
-        val ready = (candidate.detected || candidate.testable) && (!duplicate || retest) && !loading && !writing && !testing &&
-            (entry.staticRef == null || staticReadProblem == null)
+        val system = candidate.action as? SearchEntryCatalog.FunctionAction.System
+        val ready = !loading && !writing && !testing && (system != null ||
+            ((candidate.detected || candidate.testable) && (!duplicate || retest) &&
+                (entry.staticRef == null || staticReadProblem == null)))
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(9), dp(12), dp(9))
@@ -422,6 +429,11 @@ class SearchCatalogActivity : Activity() {
         heading.addView(label(entry.title, 13f, palette.text), LinearLayout.LayoutParams(0, -2, 1f))
         val action = productStyle.button("", primary = true) {}.apply {
             text = when {
+                system != null -> when {
+                    lastScan?.systemBookmarks == null -> "打开"
+                    system.ref in lastScan?.systemBookmarks.orEmpty() -> "打开 / 已保存"
+                    else -> "打开 / 添加"
+                }
                 candidate.action is SearchEntryCatalog.FunctionAction.Choose -> "选择功能"
                 candidate.action is SearchEntryCatalog.FunctionAction.Open -> "打开"
                 candidate.action is SearchEntryCatalog.FunctionAction.Public -> "打开 / 添加"
@@ -438,13 +450,17 @@ class SearchCatalogActivity : Activity() {
         }
         heading.addView(action, LinearLayout.LayoutParams(dp(88), dp(48)))
         card.addView(heading)
-        card.addView(label(if (entry.staticRef != null) "应用安装包 · 静态声明" else when (entry.kind) {
+        card.addView(label(if (system != null) {
+            if (entry.staticRef == null) "设备功能 · 系统快捷方式" else "设备功能 · 系统快捷方式 / 静态声明"
+        } else if (entry.staticRef != null) "应用安装包 · 静态声明" else when (entry.kind) {
             SearchEntryCatalog.Kind.APP_SEARCH -> if (entry.adapterId == null) "应用内部搜索 · 公开搜索协议" else "应用内部搜索 · 适配候选"
             SearchEntryCatalog.Kind.APP_LAUNCH -> "打开应用 · 不是二级功能"
             SearchEntryCatalog.Kind.WEB -> "网页搜索 · 适配规则库"
             SearchEntryCatalog.Kind.APP_FUNCTION -> if (candidate.action == null) "功能直达 · 适配规则库" else "功能直达 · 本机入口"
         }, 10f, palette.secondary))
         card.addView(label(entry.detail + " · " + candidate.explanation, 12f, palette.secondary))
+        if (system != null && system.ref.label != entry.title)
+            card.addView(label("系统快捷方式：" + system.ref.label, 12f, palette.secondary))
         if (entry.packageName != null) card.addView(label(entry.packageName, 11f, palette.muted))
         card.setOnClickListener { if (ready) activate(candidate) }
         itemsView.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
@@ -467,8 +483,42 @@ class SearchCatalogActivity : Activity() {
                 NativeLocalSearch.openAsync(this, action.item) { result ->
                     result.onFailure { toast("功能入口未能打开：" + (it.message ?: "请重新扫描")) }
                 }
+            is SearchEntryCatalog.FunctionAction.System -> systemOptions(candidate, action.ref)
             is SearchEntryCatalog.FunctionAction.Public -> publicActionOptions(action.target)
             null -> if (candidate.entry.requiresTest) explainTest(candidate) else save(candidate)
+        }
+    }
+
+    private fun systemOptions(candidate: SearchEntryCatalog.Candidate, ref: NativeSystemShortcutStore.Ref) {
+        val saved = lastScan?.systemBookmarks
+        val options = mutableListOf("通过系统打开" to {
+            runCatching { NativeShortcutSearch.open(this, ref.owner, ref.id) }
+                .onFailure { toast(it.message ?: "系统快捷方式已不可用") }
+            Unit
+        })
+        if (saved != null && ref !in saved) {
+            val label = if (saved.any { it.key == ref.key }) "更新清单名称" else "添加到清单"
+            options += label to { saveSystem(ref) }
+        }
+        if (candidate.entry.staticRef != null && candidate.detected && staticReadProblem == null)
+            options += "试运行静态声明" to { explainTest(candidate) }
+        AlertDialog.Builder(this).setTitle(ref.label)
+            .setItems(options.map { it.first }.toTypedArray()) { _, which -> options[which].second() }
+            .setNegativeButton("取消", null).show()
+    }
+
+    private fun saveSystem(ref: NativeSystemShortcutStore.Ref) {
+        if (!resumed || writing || loading || testing) return
+        writing = true
+        render()
+        worker.execute {
+            val result = runCatching { NativeSystemShortcutStore.save(applicationContext, ref) }
+            ui.post {
+                if (isFinishing || isDestroyed) return@post
+                writing = false
+                result.onSuccess { toast("已添加到清单") }.onFailure { toast(it.message ?: "保存失败") }
+                fetch()
+            }
         }
     }
 
@@ -733,8 +783,7 @@ class SearchCatalogActivity : Activity() {
                 if (!resumed || isFinishing || isDestroyed || generation != epoch) return@post
                 testing = false
                 result.fold({ prepared -> runCatching {
-                    require(hasWindowFocus()) { "页面不在前台，未执行入口" }
-                    NativeStaticShortcuts.launch(this, prepared)
+                    NativeStaticShortcuts.launch(this, prepared, resumed && generation == epoch)
                 }.onSuccess {
                     pendingTestId = entry.key; pendingStaticRef = ref
                 }.onFailure { clearPendingTest(); toast(it.message ?: "试运行失败") } },

@@ -8,14 +8,16 @@ import android.os.CancellationSignal
 internal object SearchShortcutDirectory {
     data class Row(val key: String, val title: String, val appName: String,
                    val source: String, val item: NativeLocalSearch.Item,
-                   val staticRef: StaticShortcutPolicy.Ref? = null) {
+                   val staticRef: StaticShortcutPolicy.Ref? = null,
+                   val systemRef: NativeSystemShortcutStore.Ref? = null) {
         val fields get() = listOf(title, appName, source, item.packageName.orEmpty())
     }
     data class Data(val access: SearchAssistantAccess.State,
                     val system: NativeShortcutSearch.Snapshot,
                     val rows: List<Row>, val creatorCount: Int?,
                     val pickedCount: Int, val configuredCount: Int,
-                    val warnings: List<String>, val staticCount: Int = 0)
+                    val warnings: List<String>, val staticCount: Int = 0,
+                    val systemBookmarks: List<NativeSystemShortcutStore.Ref>? = emptyList())
 
     @Suppress("DEPRECATION")
     fun load(context: Context, cancellation: CancellationSignal): Data {
@@ -42,9 +44,10 @@ internal object SearchShortcutDirectory {
             if (entry.pinned) types += "固定"
             if (entry.cached) types += "缓存"
             val source = "系统快捷方式 · " + types.joinToString(" / ").ifBlank { "其他" }
-            Row("system:${entry.packageName}/${entry.id}", entry.label, appName(entry.packageName), source,
+            val ref = NativeSystemShortcutStore.Ref(entry.packageName, entry.id, entry.label)
+            Row(ref.key, entry.label, appName(entry.packageName), source,
                 NativeLocalSearch.Item("shortcut", entry.label, source,
-                    packageName = entry.packageName, shortcutId = entry.id))
+                    packageName = entry.packageName, shortcutId = entry.id), systemRef = ref)
         }.toMutableList()
         cancellation.throwIfCanceled()
         var pickedCount = 0
@@ -92,6 +95,17 @@ internal object SearchShortcutDirectory {
             }
         } catch (error: android.os.OperationCanceledException) { throw error }
           catch (_: RuntimeException) { warnings += "已保存静态入口读取失败；原数据未覆盖，其他来源仍保留。" }
+        val bookmarks = runCatching { NativeSystemShortcutStore.load(context) }.onFailure {
+            warnings += "已保存系统快捷方式清单读取失败，原数据保留。"
+        }.getOrNull()
+        // A bookmark stays removable when the role is lost or the publisher withdraws its ID.
+        val liveKeys = rows.mapTo(mutableSetOf()) { it.key }
+        bookmarks.orEmpty().filterNot { it.key in liveKeys }.forEach { ref ->
+            val staticIndex = rows.indexOfFirst { it.staticRef?.owner == ref.owner && it.staticRef.shortcutId == ref.id }
+            if (staticIndex >= 0) rows[staticIndex] = rows[staticIndex].copy(systemRef = ref)
+            else rows += Row(ref.key, ref.label, appName(ref.owner), "清单中的系统快捷方式 · 当前快照未返回",
+                NativeLocalSearch.Item("shortcut", ref.label, "", packageName = ref.owner, shortcutId = ref.id), systemRef = ref)
+        }
         val creators = try {
             context.packageManager.queryIntentActivities(Intent(Intent.ACTION_CREATE_SHORTCUT), 0)
                 .count { info -> info.activityInfo?.let { it.exported && it.enabled &&
@@ -102,6 +116,6 @@ internal object SearchShortcutDirectory {
         cancellation.throwIfCanceled()
         return Data(access, system, rows.distinctBy { it.key }.sortedWith(
             compareBy({ SearchAccessPolicy.fold(it.title) }, { it.key })),
-            creators, pickedCount, configuredCount, warnings, staticCount)
+            creators, pickedCount, configuredCount, warnings, staticCount, bookmarks)
     }
 }
