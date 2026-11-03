@@ -10,7 +10,7 @@ import android.os.Build
 import android.provider.Settings
 import android.service.voice.VoiceInteractionService
 
-/** Uses the actual system role/service/host checks; never writes secure settings. */
+/** Requests a system role; never writes secure settings or assumes a grant on return. */
 internal object SearchAssistantAccess {
     const val REQUEST_ROLE = 3180
     data class State(val roleHeld: Boolean, val voiceActive: Boolean,
@@ -44,22 +44,29 @@ internal object SearchAssistantAccess {
 
     fun request(activity: Activity) {
         if (Build.VERSION.SDK_INT >= 29) {
-            val role = activity.getSystemService(RoleManager::class.java)
-            if (role != null && role.isRoleAvailable(RoleManager.ROLE_ASSISTANT) &&
-                !role.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
-                activity.startActivityForResult(role.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT),
-                    REQUEST_ROLE)
-                return
-            }
+            // OEM role controllers can fail even when the role is advertised as available.
+            val launched = runCatching {
+                val role = activity.getSystemService(RoleManager::class.java)
+                if (role != null && role.isRoleAvailable(RoleManager.ROLE_ASSISTANT) &&
+                    !role.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
+                    activity.startActivityForResult(role.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT),
+                        REQUEST_ROLE)
+                    true
+                } else false
+            }.getOrDefault(false)
+            if (launched) return
         }
         openSettings(activity)
     }
 
     fun openSettings(activity: Activity) {
-        // The user still chooses the provider; returning is not proof of a grant.
-        try { activity.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)) }
-        catch (_: android.content.ActivityNotFoundException) {
-            activity.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+        // No resolveActivity preflight: a filtered query is not proof the system cannot open it.
+        val actions = listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+        for (action in actions) {
+            try { activity.startActivity(Intent(action)); return }
+            catch (_: android.content.ActivityNotFoundException) { }
+            catch (_: SecurityException) { }
         }
+        throw IllegalStateException("系统未提供可用的助手设置入口，请手动打开系统默认应用设置")
     }
 }

@@ -54,6 +54,14 @@
         android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
+        <activity android:name="dev.omniflow.omniflow.SearchPersonalActivity"
+            android:exported="false" android:theme="@style/Theme.OmniFlowSearch.SafePage"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity android:name="dev.omniflow.omniflow.SearchBackupActivity"
+            android:exported="false" android:theme="@style/Theme.OmniFlowSearch.SafePage"
+            android:windowSoftInputMode="adjustResize" />
+
         <activity android:name="dev.omniflow.omniflow.SearchProductActivity"
             android:exported="false" android:theme="@style/Theme.OmniFlowSearch.SafePage"
             android:windowSoftInputMode="adjustResize" />

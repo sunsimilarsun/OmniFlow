@@ -8,7 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-/** Device-local bookmarks in the current Android user. The OS still owns and launches the shortcut. */
+/** Bookmarks and separate receipts of explicit system pinning. The OS owns every launch grant. */
 internal object NativeSystemShortcutStore {
     private const val FILE = "search_system_shortcuts_v1"
     private const val LIMIT = 128
@@ -16,6 +16,9 @@ internal object NativeSystemShortcutStore {
 
     data class Ref(val owner: String, val id: String, val label: String) {
         init {
+            require(!owner.any(Char::isISOControl) && !id.any(Char::isISOControl) && !label.any(Char::isISOControl)) {
+                "快捷方式引用含无效字符"
+            }
             require(owner.isNotBlank() && owner.length <= 255 && '/' !in owner &&
                 id.length in 1..1024 && label.isNotBlank() && label.length <= 200) {
                 "系统快捷方式引用无效"
@@ -23,9 +26,9 @@ internal object NativeSystemShortcutStore {
         }
         val key get() = "system:$owner/$id"
     }
-
+    private fun background() { check(Looper.myLooper() != Looper.getMainLooper()) { "请在后台读取保存清单" } }
     @Synchronized fun load(context: Context): List<Ref> {
-        check(Looper.myLooper() != Looper.getMainLooper()) { "请在后台读取保存清单" }
+        background()
         val raw = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString("list", null) ?: return emptyList()
         require(raw.toByteArray(Charsets.UTF_8).size <= 1024 * 1024) { "保存清单过大" }
         val rows = JSONArray(raw)
@@ -37,42 +40,134 @@ internal object NativeSystemShortcutStore {
         require(refs.distinctBy { it.key }.size == refs.size) { "系统快捷方式清单含重复条目" }
         return refs
     }
-
-    private fun write(context: Context, refs: List<Ref>) {
+    @Synchronized fun receipts(context: Context): Map<String, SearchPinnedShortcuts.Receipt> {
+        background()
+        val raw = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString("pin_receipts", null) ?: return emptyMap()
+        require(raw.toByteArray(Charsets.UTF_8).size <= 128 * 1024) { "固定记录过大" }
+        val rows = JSONArray(raw)
+        require(rows.length() <= LIMIT)
+        val values = (0 until rows.length()).map { index ->
+            val entry = rows.getJSONObject(index)
+            val ref = Ref(SearchValuePolicy.text(entry.get("package"), "应用包名", 255),
+                SearchValuePolicy.text(entry.get("id"), "快捷方式 ID", 1024),
+                SearchValuePolicy.text(entry.get("label"), "快捷方式名称", 200))
+            ref.key to SearchPinnedShortcuts.Receipt(SearchValuePolicy.text(entry.get("signer"), "签名", 64),
+                SearchValuePolicy.nonNegativeLong(entry.get("userSerial"), "用户资料"))
+        }
+        require(values.distinctBy { it.first }.size == values.size) { "固定记录含重复条目" }
+        return values.toMap()
+    }
+    private fun write(context: Context, refs: List<Ref>, pins: Map<String, SearchPinnedShortcuts.Receipt>) {
         val json = JSONArray()
+        val receipts = JSONArray()
         refs.forEach { ref ->
             json.put(JSONObject().put("package", ref.owner).put("id", ref.id).put("label", ref.label))
+            pins[ref.key]?.let { proof -> receipts.put(JSONObject().put("package", ref.owner).put("id", ref.id)
+                .put("label", ref.label).put("signer", proof.signer).put("userSerial", proof.userSerial)) }
         }
         val raw = json.toString()
-        require(raw.toByteArray(Charsets.UTF_8).size <= 1024 * 1024) { "系统快捷方式清单过大" }
+        val pinRaw = receipts.toString()
+        require(raw.toByteArray(Charsets.UTF_8).size <= 1024 * 1024)
+        require(pinRaw.toByteArray(Charsets.UTF_8).size <= 128 * 1024)
         val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         val before = prefs.getString("list", null)
-        val confirmed = prefs.edit().putString("list", raw)
+        val beforePins = prefs.getString("pin_receipts", null)
+        val confirmed = prefs.edit().putString("list", raw).putString("pin_receipts", pinRaw)
             .putString("write_nonce", UUID.randomUUID().toString()).commit()
-        if (!confirmed || prefs.getString("list", null) != raw) {
-            // commit() can update the process cache even when disk persistence fails.
-            // Restore the last observed list so that a retry is not mistaken for a duplicate.
-            prefs.edit().putString("list", before).putString("write_nonce", UUID.randomUUID().toString()).commit()
-            throw IllegalStateException("系统快捷方式清单写入未确认，请重试")
+        if (!confirmed || prefs.getString("list", null) != raw || prefs.getString("pin_receipts", null) != pinRaw) {
+            prefs.edit().putString("list", before).putString("pin_receipts", beforePins)
+                .putString("write_nonce", UUID.randomUUID().toString()).commit()
+            throw IllegalStateException("清单写入未确认；系统固定状态可能已改变，请重新核对，未自动清空数据")
         }
         revision++
     }
-
     @Synchronized fun save(context: Context, ref: Ref) {
         val current = load(context)
         require(OmniUiPreferences.read(context).scopes.apps) { "本机应用搜索已关闭" }
         NativeShortcutSearch.requireCurrent(context, ref)
         if (ref in current) return
+        val pins = receipts(context)
         val exists = current.any { it.key == ref.key }
         require(exists || current.size < LIMIT) { "已保存的系统快捷方式达到上限" }
-        write(context, if (exists) current.map { if (it.key == ref.key) ref else it } else current + ref)
+        // A label refresh must not silently lose management of an existing OS pin.
+        // Preserve only after verifying the current exact ID, signer and profile.
+        pins[ref.key]?.let { SearchPinnedShortcuts.validate(context, ref, it) }
+        write(context, if (exists) current.map { if (it.key == ref.key) ref else it } else current + ref, pins)
     }
-
+    @Synchronized fun pin(context: Context, ref: Ref) {
+        val current = load(context)
+        require(ref in current) { "请先添加到清单，并刷新当前入口" }
+        require(OmniUiPreferences.read(context).scopes.apps) { "本机应用搜索已关闭" }
+        val pins = receipts(context)
+        val receipt = SearchPinnedShortcuts.pin(context, ref)
+        write(context, current, pins + (ref.key to receipt))
+    }
+    @Synchronized fun unpin(context: Context, ref: Ref) {
+        val current = load(context)
+        require(ref in current) { "清单已变化，请刷新" }
+        val pins = receipts(context)
+        SearchPinnedShortcuts.unpin(context, ref)
+        write(context, current, pins - ref.key)
+    }
     @Synchronized fun remove(context: Context, ref: Ref) {
         val current = load(context)
         val stored = current.firstOrNull { it.key == ref.key } ?: return
         require(stored == ref) { "保存的快捷方式已改变，请刷新后移除" }
-        write(context, current - ref)
+        val pins = receipts(context)
+        // Never orphan the only local handle to a known system pin. Unpin is a separate explicit action.
+        SearchPinPolicy.requireRemovable(ref.key in pins)
+        write(context, current - ref, pins - ref.key)
+    }
+    @Synchronized fun importReferences(context: Context, expected: List<Ref>, incoming: List<Ref>,
+                                        mode: SearchImportPolicy.Mode) {
+        val current = load(context)
+        SearchImportPolicy.requireUnchanged(expected, current)
+        require(OmniUiPreferences.read(context).scopes.apps) { "本机应用搜索已关闭" }
+        val currentPins = receipts(context)
+        require(currentPins.keys.all { key -> current.any { it.key == key } }) { "本机回执缺少引用，先核对恢复，未进行导入" }
+        val plan = SearchImportPolicy.plan(current, incoming, { it.key }, mode, LIMIT)
+        val changed = plan.merged.filter { it !in current }
+        // Validate every addition/change before the one local write. Never import or create OS grants.
+        changed.forEach { ref ->
+            NativeShortcutSearch.requireCurrent(context, ref)
+            currentPins[ref.key]?.let { SearchPinnedShortcuts.validate(context, ref, it) }
+        }
+        write(context, plan.merged, currentPins)
+    }
+
+    data class Audit(val refs: List<Ref>, val pins: Map<String, SearchPinnedShortcuts.Receipt>,
+                     val observed: List<SearchPinnedShortcuts.ObservedPin>) {
+        private fun proof(value: SearchPinnedShortcuts.Receipt) = "${value.signer}:${value.userSerial}"
+        fun rows(): List<SearchPinAuditPolicy.Row> = SearchPinAuditPolicy.inspect(
+            refs.map { SearchPinAuditPolicy.Local(it.key, it.label, pins[it.key]?.let(::proof)) },
+            observed.map { SearchPinAuditPolicy.SystemPin(it.ref.key, it.ref.label, proof(it.receipt), it.enabled) })
+    }
+    @Synchronized fun audit(context: Context): Audit {
+        background()
+        val refs = load(context); val proofs = receipts(context)
+        require(proofs.keys.all { key -> refs.any { it.key == key } }) { "回执缺少对应引用，请先保留原数据再人工核对" }
+        return Audit(refs, proofs, SearchPinnedShortcuts.inspectOwnPins(context))
+    }
+    /** Explicit repair after preview. Does not call pinShortcuts, launch, or import authorization. */
+    @Synchronized fun repair(context: Context, expected: Audit, key: String) {
+        require(OmniUiPreferences.read(context).scopes.apps) { "本机应用搜索已关闭" }
+        val latest = audit(context)
+        require(latest == expected) { "清单或系统固定状态已变化，请重新核对并确认" }
+        val row = latest.rows().singleOrNull { it.key == key } ?: error("待修复入口已不存在")
+        if (SearchPinAuditPolicy.mayRecover(row)) {
+            val observed = latest.observed.single { it.ref.key == key }
+            val existing = latest.refs.any { it.key == key }
+            require(existing || latest.refs.size < LIMIT) { "保存清单已满，请先整理" }
+            val refs = if (existing) latest.refs.map { if (it.key == key) observed.ref else it }
+                else latest.refs + observed.ref
+            // A second read narrows the race; Android and local storage are not a shared transaction.
+            require(SearchPinnedShortcuts.inspectOwnPins(context) == latest.observed) { "系统固定状态再次变化，未保存修复" }
+            write(context, refs, latest.pins + (key to observed.receipt))
+        } else {
+            require(SearchPinAuditPolicy.mayClearProof(row)) { "此状态不允许修复；停用入口请先到目标应用处理" }
+            require(SearchPinnedShortcuts.inspectOwnPins(context) == latest.observed) { "系统状态已变化，未清理回执" }
+            write(context, latest.refs, latest.pins - key)
+        }
     }
 
     fun openAsync(activity: Activity, ref: Ref, isCurrentSession: () -> Boolean, completed: (Result<Unit>) -> Unit) {
@@ -83,15 +178,18 @@ internal object NativeSystemShortcutStore {
                 val epoch = revision
                 require(ref in load(app)) { "收藏已变更或移除，请刷新清单" }
                 require(OmniUiPreferences.read(app).scopes.apps) { "本机应用搜索已关闭" }
-                NativeShortcutSearch.requireCurrent(app, ref)
-                epoch
+                val proof = receipts(app)[ref.key]
+                if (proof == null) NativeShortcutSearch.requireCurrent(app, ref)
+                else SearchPinnedShortcuts.validate(app, ref, proof)
+                epoch to (proof != null)
             }
             ui.post {
-                completed(prepared.mapCatching { epoch ->
+                completed(prepared.mapCatching { (epoch, pinned) ->
                     require(epoch == revision && isCurrentSession() && SearchShortcutHost.isVisible(activity)) {
                         "清单或页面已改变，请重新选择快捷方式"
                     }
-                    NativeShortcutSearch.open(activity, ref.owner, ref.id)
+                    if (pinned) SearchPinnedShortcuts.launch(activity, ref)
+                    else NativeShortcutSearch.open(activity, ref.owner, ref.id)
                 })
             }
         }

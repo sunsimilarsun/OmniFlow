@@ -89,7 +89,10 @@ internal object NativeStaticShortcutStore {
     fun openAsync(activity: Activity, item: NativeLocalSearch.Item,
                   isCurrentSession: () -> Boolean,
                   completed: (kotlin.Result<Unit>) -> Unit) {
-        if (item.kind != "static_shortcut") { NativeLocalSearch.openAsync(activity, item, completed); return }
+        if (item.kind != "static_shortcut") {
+            NativeLocalSearch.openInSession(activity, item, isCurrentSession, completed)
+            return
+        }
         val ui = Handler(Looper.getMainLooper())
         val app = activity.applicationContext
         val job = SearchAsyncWorker.submit {
