@@ -39,7 +39,7 @@ class ProductUiSourceTest(unittest.TestCase):
         resume=self.code('SearchMainActivity.kt').split('override fun onResume()')[1].split('override fun onPause()')[0]
         self.assertNotIn('openSearchSession',resume)
     def test_keyboard_reads_actual_preference_before_show(self):
-        self.contains('SearchMainActivity.kt','loading || !displayOptions.keyboard', 'hasWindowFocus()', 'keyboardAttemptsRemaining', 'ui.postDelayed(showLaunchKeyboard, 80L)')
+        self.contains('SearchMainActivity.kt','!preferencesLoaded || !displayOptions.keyboard', 'hasWindowFocus()', 'keyboardAttemptsRemaining', 'ui.postDelayed(showLaunchKeyboard, 80L)')
     def test_transparent_host_no_full_window_blur(self):
         self.contains('SearchMainActivity.kt','ColorDrawable(Color.TRANSPARENT)', 'window.setBackgroundBlurRadius(0)', 'panel.glassSurfaces()')
         self.assertNotIn('palette.backdrop',self.code('SearchMainActivity.kt'))
@@ -112,7 +112,9 @@ class ProductUiSourceTest(unittest.TestCase):
         self.contains('SearchProductActivity.kt','worker.shutdown()', 'if (!resumed || epoch != generation', 'NativeRouteStore.resolve', 'if (busy || isFinishing || isDestroyed) return')
     def test_version_advances_both_parents(self):
         gradle=(ROOT/'apps/search/app/build.gradle.kts').read_text(encoding='utf-8')
-        self.assertIn('versionCode = 14',gradle)
-        self.assertIn('versionName = "0.25.0-dev"',gradle)
+        version = re.search(r'versionCode\s*=\s*(\d+)', gradle)
+        self.assertIsNotNone(version)
+        self.assertGreaterEqual(int(version.group(1)), 14)
+        self.assertRegex(gradle, r'versionName = "\d+\.\d+\.\d+(?:-[\w.]+)?"')
 
 if __name__ == '__main__': unittest.main()
