@@ -19,17 +19,18 @@ class SearchV0227DemoParityTest(unittest.TestCase):
     def source(self, filename):
         return (SRC / filename).read_text(encoding="utf-8")
 
-    def test_search_has_demo_style_helper_and_local_result_filter_chips(self):
+    def test_search_has_compact_line_tabs_without_helper_row(self):
         panel = self.source("FloatingSearchPanel.kt")
-        self.assertIn("本机优先 · 按需联网", panel)
-        self.assertIn("范围与权限", panel)
-        self.assertIn("private fun renderResultScopeChips()", panel)
-        self.assertIn("SearchResultScope.choices", panel)
+        self.assertNotIn("本机优先", panel)
+        self.assertNotIn("范围与权限", panel)
+        self.assertNotIn("private val helper", panel)
+        self.assertIn("SearchLineTabs(context, SearchResultScope.choices)", panel)
         self.assertIn("minimumHeight = dp(48)", panel)
         self.assertIn("fun resultHeading(", panel)
         self.assertIn('OmniGlyph("more", style.sub)', panel)
         self.assertNotIn("private val sourceName", panel)
         self.assertIn("默认搜索方式", panel)
+        self.assertIn('SearchGlassMenu.Item("权限与能力"', self.source("SearchMainActivity.kt"))
 
     def test_scope_filters_existing_results_not_provider_permissions(self):
         scope = self.source("SearchResultScope.kt")

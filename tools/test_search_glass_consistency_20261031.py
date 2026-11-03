@@ -19,11 +19,11 @@ class SearchVisualConsistencyTest(unittest.TestCase):
     def test_main_is_frosted_and_managers_use_safe_theme(self):
         tree = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         activities = tree.findall("./application/activity")
-        self.assertEqual(len(activities), 5)
+        self.assertEqual(len(activities), 6)
         names = {x.get(ANDROID + "name"): x for x in activities}
         self.assertEqual(names["dev.omniflow.omniflow.SearchMainActivity"].get(
             ANDROID + "theme"), "@style/SearchTransparentWindow")
-        for name in ("SearchSettingsActivity", "SearchCatalogActivity"):
+        for name in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity"):
             self.assertEqual(names["dev.omniflow.omniflow." + name].get(
                 ANDROID + "theme"), "@style/Theme.OmniFlowSearch.SafePage")
         self.assertEqual(sum(x.get(ANDROID + "exported") == "true"
@@ -40,16 +40,20 @@ class SearchVisualConsistencyTest(unittest.TestCase):
         self.assertNotIn("removeCrossWindowBlurEnabledListener", page)
         self.assertIn("glassWindow.attach()", self.source("SearchSettingsActivity.kt"))
         self.assertIn("glassWindow.detach()", self.source("SearchSettingsActivity.kt"))
-        self.assertIn("glassWindow.attach()", self.source("SearchCatalogActivity.kt"))
-        self.assertIn("glassWindow.detach()", self.source("SearchCatalogActivity.kt"))
+        catalog = self.source("SearchCatalogActivity.kt")
+        self.assertIn("background = productStyle.glass(", catalog)
+        self.assertNotIn("SearchComponentGlass(", catalog)
+        self.assertNotIn("setBlurBehindRadius(", catalog)
 
-    def test_themed_pages_do_not_repaint_opaque_root(self):
+    def test_settings_and_catalog_use_their_themed_surfaces(self):
         settings = self.source("SearchSettingsActivity.kt")
         catalog = self.source("SearchCatalogActivity.kt")
         self.assertNotIn("setBackgroundColor(palette.screen)", settings)
         self.assertNotIn("setBackgroundColor(palette.screen)", catalog)
         self.assertIn("setBackgroundColor(Color.TRANSPARENT)", settings)
-        self.assertIn("setBackgroundColor(Color.TRANSPARENT)", catalog)
+        self.assertIn("setBackgroundColor(style.screen)", catalog)
+        self.assertRegex(self.source("SearchProductStyle.kt"),
+                         r'val screen = color\("#[\da-fA-F]{6}", "#[\da-fA-F]{6}"\)')
         ui = self.source("OmniNativeUi.kt")
         for key in ("pageBackdrop", "pageFallbackBackdrop"):
             match = re.search(r'val\s+' + key +
@@ -71,8 +75,9 @@ class SearchVisualConsistencyTest(unittest.TestCase):
         self.assertIn("OmniNativeUi.styleGlassInput", settings)
         self.assertIn("OmniNativeUi.styleGlassButton", settings)
         self.assertIn("OmniNativeUi.tintGlassSwitch", settings)
-        self.assertIn("OmniNativeUi.styleGlassInput", catalog)
-        self.assertIn("OmniNativeUi.styleGlassButton", catalog)
+        self.assertIn("query = style.input(", catalog)
+        self.assertIn("scanButton = style.button(", catalog)
+        self.assertIn("OmniNativeUi.applySystemBarContrast(window, palette.dark)", catalog)
 
     def test_inline_feedback_and_48dp_touch_targets(self):
         panel = self.source("FloatingSearchPanel.kt")
@@ -80,17 +85,20 @@ class SearchVisualConsistencyTest(unittest.TestCase):
         settings = self.source("SearchSettingsActivity.kt")
         self.assertIn("fun notice(text: String)", panel)
         self.assertIn("else panel.notice(text)", main)
-        self.assertIn("LinearLayout.LayoutParams(dp(48),dp(48))", panel)
-        self.assertIn("LinearLayout.LayoutParams(dp(48),dp(48)))", panel)
+        for control in ("current", "clear", "ai", "menu"):
+            self.assertIn(f"addView({control}, LinearLayout.LayoutParams(dp(48), dp(48)))", panel)
         self.assertIn("LinearLayout.LayoutParams(dp(48), dp(48))", settings)
         self.assertIn('contentDescription = "更多操作：" + title', settings)
 
     def test_catalog_filter_coalesces_text_updates_and_cleans_up(self):
         catalog = self.source("SearchCatalogActivity.kt")
-        self.assertIn("private var pendingFilter: Runnable?", catalog)
-        self.assertIn("ui.postDelayed(job, 140L)", catalog)
-        self.assertGreaterEqual(catalog.count("pendingFilter?.let(ui::removeCallbacks)"), 2)
-        self.assertIn("pendingFilter = null", catalog)
+        changed = catalog.split("override fun onTextChanged", 1)[1].split("override fun afterTextChanged", 1)[0]
+        self.assertIn("private val renderFilter = Runnable { render() }", catalog)
+        self.assertIn("removeCallbacks(renderFilter)", changed)
+        self.assertIn("postOnAnimation(renderFilter)", changed)
+        self.assertNotIn("render()", changed)
+        pause = catalog.split("override fun onPause()", 1)[1].split("override fun onDestroy()", 1)[0]
+        self.assertIn("removeCallbacks(renderFilter)", pause)
 
     def test_search_behavior_and_permissions_remain_unchanged(self):
         main = self.source("SearchMainActivity.kt")

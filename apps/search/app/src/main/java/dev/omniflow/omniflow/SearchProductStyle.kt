@@ -112,14 +112,19 @@ internal class SearchProductStyle(val context: Context, val dark: Boolean,
     }
     /** Real modal. A bounded scroll region preserves access to actions with IME/large text. */
     fun sheet(activity: Activity, title: String, content: LinearLayout,
-              requestClose: ((Dialog) -> Unit)? = null, onDismiss: (() -> Unit)? = null): Dialog {
-        val dialog = Dialog(activity)
+              requestClose: ((Dialog) -> Unit)? = null, onDismiss: ((Dialog) -> Unit)? = null): Dialog {
+        val dialog = object : Dialog(activity) {
+            // Both platform back dispatchers cancel the focused dialog after the IME has closed.
+            override fun cancel() {
+                if (requestClose == null) super.cancel() else requestClose(this)
+            }
+        }
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val outer = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL; background = glass(24)
             setPadding(dp(14), dp(8), dp(14), dp(14))
         }
-        val close = OmniNativeUi.iconButton(context, "close", "关闭弹层", OmniPalette(dark)) { if (requestClose == null) dialog.dismiss() else requestClose(dialog) }
+        val close = OmniNativeUi.iconButton(context, "close", "关闭弹层", OmniPalette(dark)) { dialog.cancel() }
         val header = LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(label(title, 18f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
@@ -134,7 +139,7 @@ internal class SearchProductStyle(val context: Context, val dark: Boolean,
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             setGravity(Gravity.BOTTOM); setDimAmount(.12f)
         }
-        dialog.setOnDismissListener { onDismiss?.invoke() }
+        dialog.setOnDismissListener { onDismiss?.invoke(dialog) }
         dialog.show()
         val bounds = android.graphics.Rect()
         activity.window.decorView.getWindowVisibleDisplayFrame(bounds)

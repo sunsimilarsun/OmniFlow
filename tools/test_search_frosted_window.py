@@ -28,19 +28,19 @@ class FrostedSearchWindowTest(unittest.TestCase):
             activity.get(ANDROID + "name"): activity
             for activity in app.findall("activity")
         }
-        self.assertEqual(len(activities), 5)
+        self.assertEqual(len(activities), 6)
         launcher = activities["dev.omniflow.omniflow.SearchMainActivity"]
         self.assertEqual(launcher.get(ANDROID + "theme"),
                          "@style/SearchTransparentWindow")
         self.assertEqual(launcher.get(ANDROID + "exported"), "true")
-        for page in ("SearchSettingsActivity", "SearchCatalogActivity"):
+        for page in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity"):
             activity = activities["dev.omniflow.omniflow." + page]
             self.assertEqual(activity.get(ANDROID + "theme"),
                              "@style/Theme.OmniFlowSearch.SafePage")
             self.assertEqual(activity.get(ANDROID + "exported"), "false")
         # Access diagnostics has no text input; resize is a contract of search/edit pages.
         for page in ("SearchMainActivity", "SearchSettingsActivity",
-                     "SearchCatalogActivity", "SearchShortcutsActivity"):
+                     "SearchCatalogActivity", "SearchShortcutsActivity", "SearchProductActivity"):
             activity = activities["dev.omniflow.omniflow." + page]
             self.assertEqual(activity.get(ANDROID + "windowSoftInputMode"),
                              "adjustResize")

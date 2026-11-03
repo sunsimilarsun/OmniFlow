@@ -25,7 +25,12 @@ class SearchSourcesCrashRecoveryTest(unittest.TestCase):
         root = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         pages = {entry.get(ANDROID + "name"): entry for entry in
                  root.findall("./application/activity")}
-        self.assertIn("startActivity(Intent(this, SearchSettingsActivity::class.java))", main)
+        self.assertIn('SearchProductActivity.open(this, "sources")', main)
+        product = self.source("SearchProductActivity.kt")
+        self.assertIn("Intent(context, SearchProductActivity::class.java)", product)
+        self.assertIn("Intent(this, SearchSettingsActivity::class.java)", product)
+        self.assertEqual(pages["dev.omniflow.omniflow.SearchProductActivity"].get(
+            ANDROID + "exported"), "false")
         settings = pages["dev.omniflow.omniflow.SearchSettingsActivity"]
         self.assertEqual(settings.get(ANDROID + "exported"), "false")
         self.assertEqual(settings.get(ANDROID + "theme"),

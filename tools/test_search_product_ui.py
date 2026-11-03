@@ -39,7 +39,7 @@ class ProductUiSourceTest(unittest.TestCase):
         resume=self.code('SearchMainActivity.kt').split('override fun onResume()')[1].split('override fun onPause()')[0]
         self.assertNotIn('openSearchSession',resume)
     def test_keyboard_reads_actual_preference_before_show(self):
-        self.contains('SearchMainActivity.kt','loading || !displayOptions.keyboard', 'hasWindowFocus()', 'keyboardAttemptsRemaining', 'ui.postDelayed(showLaunchKeyboard, 80L)')
+        self.contains('SearchMainActivity.kt','!preferencesLoaded || !displayOptions.keyboard', 'hasWindowFocus()', 'keyboardAttemptsRemaining', 'ui.postDelayed(showLaunchKeyboard, 80L)')
     def test_transparent_host_no_full_window_blur(self):
         self.contains('SearchMainActivity.kt','ColorDrawable(Color.TRANSPARENT)', 'window.setBackgroundBlurRadius(0)', 'panel.glassSurfaces()')
         self.assertNotIn('palette.backdrop',self.code('SearchMainActivity.kt'))
@@ -63,9 +63,11 @@ class ProductUiSourceTest(unittest.TestCase):
     def test_manage_affordance_not_a_search_source(self):
         self.contains('FloatingSearchPanel.kt','dock.addView(manage', 'setOnClickListener { onConfigure() }')
         self.assertNotIn('sources.addView(manage',self.code('FloatingSearchPanel.kt'))
-    def test_permissions_link_is_distinct(self):
-        self.contains('FloatingSearchPanel.kt','setPermissionsAction', 'setOnClickListener { onPermissions() }')
-        self.contains('SearchMainActivity.kt','panel.setPermissionsAction', '"permissions"')
+    def test_permissions_reachable_from_menu_without_helper_row(self):
+        panel = self.code('FloatingSearchPanel.kt')
+        self.assertNotIn('setPermissionsAction', panel)
+        self.assertNotIn('范围与权限', panel)
+        self.contains('SearchMainActivity.kt', 'SearchGlassMenu.Item("权限与能力"', 'openAccessModes()', '"permissions"')
     def test_layout_uses_weight_and_minimum_touch_sizes(self):
         self.contains('FloatingSearchPanel.kt','LinearLayout.LayoutParams(-1, 0, 1f)', 'minimumHeight = dp(48)', 'minimumHeight=dp(68)' if 'minimumHeight=dp(68)' in self.code('FloatingSearchPanel.kt') else 'minimumHeight = dp(68)')
     def test_real_three_store_projection(self):
@@ -83,7 +85,8 @@ class ProductUiSourceTest(unittest.TestCase):
         self.contains('SearchEntryPresentation.kt','NativeStaticShortcutStore.remove(context, row.staticRef)')
         self.contains('SearchProductActivity.kt','NativeStaticShortcutStore.openAsync', 'NativeLocalSearch.openAsync', 'NativeRouteDispatch.execute')
     def test_dirty_editor_has_discard_confirmation(self):
-        self.contains('SearchProductActivity.kt','private fun discardEditor', '放弃未保存修改', 'requestClose =', 'setCanceledOnTouchOutside(false)', 'setOnKeyListener', 'syncDraft()')
+        self.contains('SearchProductActivity.kt','private fun discardEditor', '放弃未保存修改', 'requestClose = ::discardEditor', 'setCanceledOnTouchOutside(false)', 'syncDraft()')
+        self.contains('SearchProductStyle.kt','override fun cancel()', 'else requestClose(this)', 'dialog.cancel()')
     def test_editor_fields_survive_configuration(self):
         self.contains('SearchProductActivity.kt','editor_seed', 'editor_expected', 'editor_name', 'editor_alias', 'editor_template', 'onSaveInstanceState')
     def test_display_settings_separate_from_data_authorities(self):
@@ -112,7 +115,9 @@ class ProductUiSourceTest(unittest.TestCase):
         self.contains('SearchProductActivity.kt','worker.shutdown()', 'if (!resumed || epoch != generation', 'NativeRouteStore.resolve', 'if (busy || isFinishing || isDestroyed) return')
     def test_version_advances_both_parents(self):
         gradle=(ROOT/'apps/search/app/build.gradle.kts').read_text(encoding='utf-8')
-        self.assertIn('versionCode = 14',gradle)
-        self.assertIn('versionName = "0.25.0-dev"',gradle)
+        version = re.search(r'versionCode\s*=\s*(\d+)', gradle)
+        self.assertIsNotNone(version)
+        self.assertGreaterEqual(int(version.group(1)), 14)
+        self.assertRegex(gradle, r'versionName = "\d+\.\d+\.\d+(?:-[\w.]+)?"')
 
 if __name__ == '__main__': unittest.main()

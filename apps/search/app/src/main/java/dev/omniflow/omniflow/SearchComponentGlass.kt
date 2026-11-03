@@ -14,10 +14,10 @@ import dev.omniflow.search.R
 import java.util.function.Consumer
 
 /**
- * Bounded blur-only application subwindows BELOW the transparent, interactive host.
- * Unlike RenderEffect on a card, this uses cross-window background blur without
- * blurring text. No screenshot, hidden API, overlay permission or full-screen scrim.
- * OEM rendering/IME/compositor acceptance still needs device verification.
+ * Bounded blur-only subwindows below the transparent interactive host. Geometry
+ * is dirty only after layout, scrolling or a system blur-state change. A caret
+ * blink/icon repaint no longer allocates rectangles/maps or queries every card.
+ * No screenshot, hidden API, overlay permission or full-screen scrim.
  */
 internal class SearchComponentGlass(
     private val owner: Activity,
@@ -25,25 +25,52 @@ internal class SearchComponentGlass(
     private val surfaces: () -> List<View>,
     private val onAvailability: (Boolean) -> Unit
 ) {
-    private data class Layer(val dialog: Dialog, var bounds: Rect)
+    private data class Layer(val dialog: Dialog, val bounds: Rect)
     private val layers = linkedMapOf<View, Layer>()
+    private val desired = ArrayList<View>(SearchAccessPolicy.MAX_GLASS_WINDOWS)
+    private val desiredBounds = Array(SearchAccessPolicy.MAX_GLASS_WINDOWS) { Rect() }
+    private val scratchBounds = Rect()
+    private val location = IntArray(2)
     private var started = false
     private var enabled = false
     private var failed = false
+    private var dirty = true
+    private var firstDraw = true
+    private var syncPosted = false
+    private var reportedCount = -1
     private var notified: Boolean? = null
     private var listener: Consumer<Boolean>? = null
-    private val preDraw = ViewTreeObserver.OnPreDrawListener { sync(); true }
+    private val layoutChanged = ViewTreeObserver.OnGlobalLayoutListener { dirty = true }
+    private val scrollChanged = ViewTreeObserver.OnScrollChangedListener { dirty = true }
+    private val deferredSync = Runnable {
+        syncPosted = false
+        if (started) { dirty = true; root.invalidate() }
+    }
+    private val preDraw = ViewTreeObserver.OnPreDrawListener {
+        if (firstDraw) {
+            // Draw the usable translucent UI before creating compositor subwindows.
+            firstDraw = false
+            requestNextSync()
+        } else if (dirty) sync()
+        true
+    }
     var status: String = "半透明组件回退"
         private set
 
     fun start() {
         if (started) return
         started = true
-        root.viewTreeObserver.addOnPreDrawListener(preDraw)
+        dirty = true
+        firstDraw = true
         if (Build.VERSION.SDK_INT < 31) { notify(false); return }
+        root.viewTreeObserver.addOnPreDrawListener(preDraw)
+        root.viewTreeObserver.addOnGlobalLayoutListener(layoutChanged)
+        root.viewTreeObserver.addOnScrollChangedListener(scrollChanged)
         val changed = Consumer<Boolean> { available ->
+            if (!started) return@Consumer
             enabled = available
-            if (!available) clear()
+            dirty = true
+            if (!available) { clear(); notify(false) }
             root.invalidate()
         }
         listener = changed
@@ -57,7 +84,13 @@ internal class SearchComponentGlass(
     fun stop() {
         if (!started) return
         started = false
-        if (root.viewTreeObserver.isAlive) root.viewTreeObserver.removeOnPreDrawListener(preDraw)
+        root.removeCallbacks(deferredSync)
+        syncPosted = false
+        if (root.viewTreeObserver.isAlive) {
+            root.viewTreeObserver.removeOnPreDrawListener(preDraw)
+            root.viewTreeObserver.removeOnGlobalLayoutListener(layoutChanged)
+            root.viewTreeObserver.removeOnScrollChangedListener(scrollChanged)
+        }
         if (Build.VERSION.SDK_INT >= 31) listener?.let {
             runCatching { owner.windowManager.removeCrossWindowBlurEnabledListener(it) }
         }
@@ -66,40 +99,64 @@ internal class SearchComponentGlass(
         notify(false)
     }
 
+    private fun requestNextSync() {
+        if (started && !syncPosted) {
+            syncPosted = true
+            root.postOnAnimation(deferredSync)
+        }
+    }
     private fun notify(value: Boolean) {
         if (notified != value) { notified = value; onAvailability(value) }
     }
     private fun clear() {
         layers.values.forEach { runCatching { it.dialog.dismiss() } }
         layers.clear()
+        desired.clear()
+        reportedCount = -1
     }
-    private fun visibleBounds(view: View): Rect? {
-        if (!view.isShown || !view.isAttachedToWindow) return null
-        val rect = Rect()
-        if (!view.getLocalVisibleRect(rect) || rect.isEmpty) return null
-        val location = IntArray(2)
+    private fun visibleBounds(view: View): Boolean {
+        if (!view.isShown || !view.isAttachedToWindow) return false
+        if (!view.getLocalVisibleRect(scratchBounds) || scratchBounds.isEmpty) return false
         view.getLocationOnScreen(location)
-        rect.offset(location[0], location[1])
-        return rect
+        scratchBounds.offset(location[0], location[1])
+        return true
     }
     private fun sync() {
         if (!started || owner.isFinishing || owner.isDestroyed) return
+        dirty = false
         if (Build.VERSION.SDK_INT < 31 || !enabled || failed) {
-            clear()
+            if (layers.isNotEmpty()) clear()
             status = if (failed) "局部模糊被系统拒绝；组件使用半透明回退" else "系统模糊不可用；组件使用半透明回退"
             notify(false)
             return
         }
-        val token = owner.window.decorView.windowToken ?: return
-        val desired = surfaces().mapNotNull { view -> visibleBounds(view)?.let { view to it } }
-            .take(SearchAccessPolicy.MAX_GLASS_WINDOWS).toMap()
-        layers.keys.filter { it !in desired }.forEach { stale ->
-            layers.remove(stale)?.let { runCatching { it.dialog.dismiss() } }
-        }
+        val token = owner.window.decorView.windowToken ?: run { dirty = true; return }
+        desired.clear()
+        var created = 0
+        var needsMore = false
         try {
-            for ((view, bounds) in desired) {
+            for (view in surfaces()) {
+                if (desired.size >= SearchAccessPolicy.MAX_GLASS_WINDOWS) break
+                if (!visibleBounds(view)) continue
+                desiredBounds[desired.size].set(scratchBounds)
+                desired.add(view)
+            }
+            // Dismiss stale windows BEFORE creating replacements; the cap is never exceeded.
+            val iterator = layers.iterator()
+            while (iterator.hasNext()) {
+                val entry = iterator.next()
+                if (entry.key !in desired) {
+                    runCatching { entry.value.dialog.dismiss() }
+                    iterator.remove()
+                }
+            }
+            for (index in desired.indices) {
+                val view = desired[index]
+                val bounds = desiredBounds[index]
                 var layer = layers[view]
                 if (layer == null) {
+                    // Only missing layers are staged; existing geometry stays in the current frame.
+                    if (created >= 2) { needsMore = true; continue }
                     val dialog = Dialog(owner, R.style.SearchGlassComponentWindow)
                     dialog.setCancelable(false)
                     dialog.setContentView(View(owner).apply {
@@ -116,7 +173,6 @@ internal class SearchComponentGlass(
                     window.decorView.setPadding(0, 0, 0, 0)
                     window.setBackgroundDrawable(GradientDrawable().apply {
                         setColor(Color.argb(1, 128, 128, 128))
-                        // Follow each painted surface, including the smaller scope chips.
                         cornerRadius = (view.background as? GradientDrawable)?.cornerRadius
                             ?: dp(18).toFloat()
                     })
@@ -129,21 +185,25 @@ internal class SearchComponentGlass(
                         dimAmount = 0f; windowAnimations = 0
                         setFitInsetsTypes(0)
                     }
-                    // Register before show so a failed show is also cleaned up.
                     layer = Layer(dialog, Rect(bounds))
                     layers[view] = layer
                     dialog.show()
+                    created++
                 } else if (layer.bounds != bounds) {
                     val window = requireNotNull(layer.dialog.window)
                     window.attributes = window.attributes.apply {
                         x = bounds.left; y = bounds.top
                         width = bounds.width(); height = bounds.height()
                     }
-                    layer.bounds = Rect(bounds)
+                    layer.bounds.set(bounds)
                 }
             }
-            status = "已提交 ${layers.size} 个局部模糊表面；实际效果依设备支持"
+            if (reportedCount != layers.size) {
+                reportedCount = layers.size
+                status = "已提交 ${layers.size} 个局部模糊表面；实际效果依设备支持"
+            }
             notify(layers.isNotEmpty())
+            if (needsMore) requestNextSync()
         } catch (_: RuntimeException) {
             failed = true
             clear()

@@ -1,6 +1,7 @@
 package dev.omniflow.omniflow
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
@@ -20,6 +21,8 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.*
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -46,6 +49,7 @@ class SearchProductActivity : Activity() {
     private var query = ""
     private var listPage = 0
     private val backStack = mutableListOf<String>()
+    private var unregisterPageBack: (() -> Unit)? = null
     private var pendingPermission: String? = null
     private var notice = ""
     private var editor: Editor? = null
@@ -71,6 +75,7 @@ class SearchProductActivity : Activity() {
         pendingPermission = state?.getString("permission").takeIf { it in setOf("contacts", "calendar") }
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         setContentView(root)
+        updatePageBackCallback()
         installInsets()
         state?.getString("editor_seed")?.let { serialized ->
             runCatching {
@@ -85,6 +90,7 @@ class SearchProductActivity : Activity() {
     override fun onResume() { super.onResume(); resumed = true; reload() }
     override fun onPause() { resumed = false; generation++; reader?.cancel(true); super.onPause() }
     override fun onDestroy() {
+        unregisterPageBack?.invoke()
         generation++; reader?.cancel(true); worker.shutdown()
         sheet?.setOnDismissListener(null); sheet?.dismiss(); sheet = null
         confirmation?.dismiss(); confirmation = null
@@ -144,6 +150,7 @@ class SearchProductActivity : Activity() {
     private fun go(target: String) {
         if (target !in pages || busy) return
         if (page != target) backStack += page
+        updatePageBackCallback()
         page = target; notice = ""; render()
     }
     private fun goBack() {
@@ -151,8 +158,28 @@ class SearchProductActivity : Activity() {
             sheet?.let { if (editor != null) discardEditor(it) else it.dismiss() }
             return
         }
-        if (backStack.isEmpty()) finish() else { page = backStack.removeAt(backStack.lastIndex); render() }
+        if (backStack.isEmpty()) {
+            finish()
+        } else {
+            page = backStack.removeAt(backStack.lastIndex)
+            updatePageBackCallback()
+            render()
+        }
     }
+    private fun updatePageBackCallback() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (backStack.isEmpty()) {
+            unregisterPageBack?.invoke()
+            unregisterPageBack = null
+        } else if (unregisterPageBack == null) {
+            val dispatcher = onBackInvokedDispatcher
+            val callback = OnBackInvokedCallback { goBack() }
+            dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+            unregisterPageBack = { dispatcher.unregisterOnBackInvokedCallback(callback) }
+        }
+    }
+    // API 24–32 and devices using legacy back dispatch still call Activity.onBackPressed().
+    @SuppressLint("GestureBackNavigation")
     @Deprecated("Platform back compatibility")
     override fun onBackPressed() = goBack()
     private fun legacy() { startActivity(Intent(this, SearchSettingsActivity::class.java)) }
@@ -307,7 +334,7 @@ class SearchProductActivity : Activity() {
     }
     private fun modal(title: String, content: LinearLayout) {
         sheet?.dismiss()
-        sheet = style.sheet(this, title, content) { sheet = null }
+        sheet = style.sheet(this, title, content) { closed -> if (sheet === closed) sheet = null }
     }
     private fun vertical() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     private fun details(entry: SearchEntryPresentation.Row) {
@@ -400,16 +427,10 @@ class SearchProductActivity : Activity() {
         content.addView(style.button("取消编辑") { sheet?.let(::discardEditor) })
         sheet?.dismiss()
         sheet = style.sheet(this, if (e.expected == null) "新建来源" else "编辑入口", content,
-            requestClose = { dialog -> discardEditor(dialog) }) {
-            syncDraft(); sheet = null
+            requestClose = ::discardEditor) { closed ->
+            if (sheet === closed) { syncDraft(); sheet = null }
         }
         sheet?.setCanceledOnTouchOutside(false)
-        sheet?.setOnKeyListener { dialog, key, event ->
-            if (key == android.view.KeyEvent.KEYCODE_BACK) {
-                if (event.action == android.view.KeyEvent.ACTION_UP) discardEditor(dialog as Dialog)
-                true
-            } else false
-        }
     }
     private fun discardEditor(dialog: Dialog) {
         syncDraft()

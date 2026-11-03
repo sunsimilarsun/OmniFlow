@@ -23,8 +23,8 @@ from pathlib import Path
 
 PACKAGE = "dev.omniflow.search"
 COMPONENT = PACKAGE + "/dev.omniflow.omniflow.SearchMainActivity"
-INPUT_DESCRIPTION = "搜索关键词输入框"
-EMPTY_HINT = "搜索应用、联系人、快捷入口…"
+INPUT_DESCRIPTION = "搜索内容"
+EMPTY_HINT = "应用、联系人、快捷入口…"
 EXCLUDE_FROM_RECENTS = 0x00800000
 
 
@@ -41,7 +41,7 @@ def main() -> None:
     def adb(*command: str) -> str:
         return subprocess.run(
             [args.adb, "-s", args.serial, *command], check=True,
-            text=True, capture_output=True, timeout=30,
+            text=True, encoding="utf-8", capture_output=True, timeout=30,
         ).stdout
 
     def hierarchy() -> ET.Element:
@@ -53,6 +53,8 @@ def main() -> None:
     def find_node(root: ET.Element, *, description: str | None = None,
                   text: str | None = None) -> ET.Element | None:
         for node in root.iter("node"):
+            if node.get("package") != PACKAGE:
+                continue
             if description is not None and node.get("content-desc") == description:
                 return node
             if text is not None and node.get("text") == text:
@@ -77,12 +79,12 @@ def main() -> None:
         assert entry is not None
         visible_text = entry.get("text", "")
         accepted = {expected} if expected else {"", EMPTY_HINT}
-        assert visible_text in accepted, f"Unexpected Search input: {visible_text!r}"
+        assert visible_text in accepted, "Search input differs from the expected test query"
         assert entry.get("focused") == "true", "Search input did not regain focus"
-        all_scope = find_node(root, description="本机结果筛选：全部")
+        all_scope = find_node(root, description="分类：全部")
         assert all_scope is not None and all_scope.get("selected") == "true", \
             "Fresh entry did not reset result scope to 全部"
-        assert find_node(root, text="Search 菜单") is None, "Old menu survived a new entry"
+        assert find_node(root, text="Search") is None, "Old menu survived a new entry"
 
     def launch() -> None:
         # Standard launcher flags, deliberately without CLEAR_TOP/SINGLE_TOP.
@@ -109,11 +111,11 @@ def main() -> None:
         assert_search()
         record("launcher enters focused empty Search")
 
-        adb("shell", "input", "text", "omniflow_launch_probe")
+        adb("shell", "input", "text", "launchprobe")
         assert find_node(wait_search(), description=INPUT_DESCRIPTION).get("text") == \
-            "omniflow_launch_probe"
-        tap(description="本机结果筛选：应用")
-        selected_scope = find_node(hierarchy(), description="本机结果筛选：应用")
+            "launchprobe"
+        tap(description="分类：应用")
+        selected_scope = find_node(hierarchy(), description="分类：应用")
         assert selected_scope is not None and selected_scope.get("selected") == "true", \
             "Application scope was not selected; reset test would be invalid"
         adb("shell", "input", "keyevent", "KEYCODE_HOME")
@@ -122,17 +124,17 @@ def main() -> None:
         record("Home plus launcher clears old query and result filter")
 
         tap(description="搜索菜单")
-        assert find_node(hierarchy(), text="Search 菜单") is not None
+        assert find_node(hierarchy(), text="Search") is not None
         launch()
         assert_search()
         record("new launcher entry dismisses an open menu")
 
         tap(description="搜索菜单")
-        tap(text="搜索来源与快捷入口")
+        tap(description="来源与快捷入口，管理搜索来源与已保存动作")
         settings_visible = False
         for _ in range(5):
             settings_tree = hierarchy()
-            if (find_node(settings_tree, text="统一入口列表") is not None and
+            if (find_node(settings_tree, text="来源与快捷入口") is not None and
                     find_node(settings_tree, description=INPUT_DESCRIPTION) is None):
                 settings_visible = True
                 break
@@ -174,7 +176,7 @@ def main() -> None:
                 flag = re.search(r"flg=0x([0-9a-fA-F]+)", line)
                 assert flag and int(flag.group(1), 16) & EXCLUDE_FROM_RECENTS, \
                     "Search root task lacks FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS"
-                root_evidence.append(line.strip())
+                root_evidence.append(f"cmp={COMPONENT} flg=0x{flag.group(1)}")
         # Save only Search-owned task records, not other apps' task/Intent data.
         (args.output / "search-task-records.txt").write_text(
             "\n".join(root_evidence) + "\n", encoding="utf-8")

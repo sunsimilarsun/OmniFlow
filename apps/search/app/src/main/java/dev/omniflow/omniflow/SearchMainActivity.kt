@@ -17,6 +17,7 @@ import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.OperationCanceledException
+import android.os.SystemClock
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
@@ -49,6 +50,13 @@ class SearchMainActivity : Activity() {
     private var sourceRules = emptyList<NativeRouteStore.Rule>()
     private var appearance = SearchUiPreferences()
     private var loading = true
+    private var preferencesLoaded = false
+    private var configurationReady = false
+    private var lastInputAtMs: Long? = null
+    private val resultBinder = SearchFrameBatcher(
+        { root.postOnAnimation(it) }, { root.removeCallbacks(it) })
+    private val sourceBinder = SearchFrameBatcher(
+        { root.postOnAnimation(it) }, { root.removeCallbacks(it) })
     private var loadGeneration = 0L
     private var requestGeneration = 0L
     private var pending: Runnable? = null
@@ -64,9 +72,15 @@ class SearchMainActivity : Activity() {
     private var launchKeyboardPending = false
     private var keyboardAttemptsRemaining = 0
     private val showLaunchKeyboard = Runnable { showPendingLaunchKeyboard() }
-    private data class ConfigurationSearchState(val query: String, val scope: String)
+    private data class ConfigurationSearchState(val query: String, val scope: String, val scrolls: Map<String, Int>)
     private data class PresentedResult(val raw: String, val batch: QueryBatch)
     private var lastPresented: PresentedResult? = null
+    private var scrollQuery = ""
+    private val scopeScrolls = mutableMapOf<String, Int>()
+    private var presentationGeneration = 0L
+    private var presentationComplete = false
+    private var defaultSelectionBusy = false
+    private var sessionGeneration = 0L
     private data class QueryBatch(val parsed: SearchQueryParser.Parsed,
         val items: List<NativeLocalSearch.Item>, val status: NativeLocalSearch.Result?,
         val staticReadFailed: Boolean)
@@ -85,7 +99,7 @@ class SearchMainActivity : Activity() {
             { openSettings() }, { showMessage("AI 接口尚未接入") })
         panel.setAiVisible(false)
         panel.setMenuAction { showMenu() }
-        panel.setPermissionsAction { openAccessModes() }
+        panel.setSourceLongPressAction { openSettings() }
         panel.setResultScope(resultScope, ::selectResultScope)
         root.addView(panel, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
@@ -120,10 +134,14 @@ class SearchMainActivity : Activity() {
     }
     override fun onPause() {
         resumedForInput = false
+        sessionGeneration++
+        if (presentationComplete) scopeScrolls[resultScope] = panel.resultScroll.scrollY
+        dismissTransientDialog()
         launchKeyboardPending = false
         ui.removeCallbacks(showLaunchKeyboard)
         loadGeneration++
         cancelSearch()
+        sourceBinder.cancel()
         componentGlass.stop()
         super.onPause()
     }
@@ -136,19 +154,22 @@ class SearchMainActivity : Activity() {
     }
     @Suppress("DEPRECATION")
     override fun onRetainNonConfigurationInstance(): Any? = if (this::panel.isInitialized)
-        ConfigurationSearchState(panel.input.text.toString(), resultScope) else null
+        ConfigurationSearchState(panel.input.text.toString(), resultScope, scopeScrolls.toMap()) else null
     override fun onDestroy() {
         launchKeyboardPending = false
         ui.removeCallbacks(showLaunchKeyboard)
         dismissTransientDialog()
-        cancelSearch(); queryWorker.shutdownNow(); componentGlass.stop()
+        cancelSearch(); sourceBinder.cancel(); queryWorker.shutdownNow(); componentGlass.stop()
         if (Build.VERSION.SDK_INT >= 35) root.setOnApplyWindowInsetsListener(null)
         super.onDestroy()
     }
     /** New launch ONLY: permission/picker returns must not reset the current flow. */
     private fun openSearchSession(incoming: Intent?) {
+        sessionGeneration++
+        scopeScrolls.clear(); scrollQuery = ""
         hideCurrentTaskFromRecents(); dismissTransientDialog(); cancelSearch()
         lastPresented = null
+        lastInputAtMs = null
         resultScope = SearchResultScope.ALL
         panel.setResultScope(resultScope, ::selectResultScope)
         panel.input.setText(""); panel.clearResults(); panel.resultScroll.scrollTo(0, 0)
@@ -158,19 +179,38 @@ class SearchMainActivity : Activity() {
     }
     private fun restoreConfigurationSearch(state: ConfigurationSearchState) {
         hideCurrentTaskFromRecents()
+        scrollQuery = state.query; scopeScrolls.putAll(state.scrolls)
         resultScope = state.scope.takeIf(SearchResultScope::valid) ?: SearchResultScope.ALL
         panel.setResultScope(resultScope, ::selectResultScope)
         panel.input.setText(state.query); panel.input.setSelection(state.query.length)
         panel.input.requestFocus()
     }
     private fun selectResultScope(selected: String) {
+        if (!SearchResultScope.valid(selected) || selected == resultScope) return
+        if (presentationComplete) scopeScrolls[resultScope] = panel.resultScroll.scrollY
+        resultBinder.cancel()
+        presentationGeneration++
         resultScope = selected
+        panel.setResultScope(selected, ::selectResultScope)
+        presentCurrentResults()
+    }
+    private fun presentCurrentResults() {
         val cached = lastPresented
         val query = panel.input.text.toString()
         if (cached != null && cached.raw == query) {
             val b = cached.batch
             renderResults(query, b.parsed, b.items, b.status, b.staticReadFailed)
-        } else scheduleSearch(query)
+        } else if (query.isBlank()) {
+            showLanding()
+        }
+        // An in-flight query will render with the current scope and default source.
+    }
+    private fun restoreScopeScroll(epoch: Long) {
+        panel.resultScroll.postOnAnimation {
+            if (!resumedForInput || isDestroyed || isFinishing || epoch != presentationGeneration) return@postOnAnimation
+            panel.resultScroll.scrollTo(0, scopeScrolls[resultScope] ?: 0)
+            presentationComplete = true
+        }
     }
     @Suppress("DEPRECATION")
     private fun hideCurrentTaskFromRecents() {
@@ -184,7 +224,7 @@ class SearchMainActivity : Activity() {
     }
     private fun scheduleLaunchKeyboard() {
         // The first asynchronous preference read decides keyboard behavior; never flash it when disabled.
-        if (loading || !displayOptions.keyboard || !launchKeyboardPending || !resumedForInput ||
+        if (!preferencesLoaded || !displayOptions.keyboard || !launchKeyboardPending || !resumedForInput ||
             !hasWindowFocus() || isFinishing || isDestroyed || !this::panel.isInitialized) return
         ui.removeCallbacks(showLaunchKeyboard); ui.post(showLaunchKeyboard)
     }
@@ -197,9 +237,12 @@ class SearchMainActivity : Activity() {
         else if (--keyboardAttemptsRemaining > 0) ui.postDelayed(showLaunchKeyboard, 80L)
         else launchKeyboardPending = false
     }
-    private fun trackTransientDialog(dialog: Dialog?) {
+    private fun trackTransientDialog(dialog: Dialog?, onDismiss: () -> Unit = {}) {
         dismissTransientDialog(); transientDialog = dialog
-        dialog?.setOnDismissListener { if (transientDialog === dialog) transientDialog = null }
+        dialog?.setOnDismissListener {
+            if (transientDialog === dialog) transientDialog = null
+            onDismiss()
+        }
     }
     private fun dismissTransientDialog() {
         val dialog = transientDialog; transientDialog = null; dialog?.dismiss()
@@ -221,6 +264,9 @@ class SearchMainActivity : Activity() {
     }
 
     private fun cancelSearch() {
+        presentationGeneration++
+        presentationComplete = false
+        resultBinder.cancel()
         requestGeneration++
         pending?.let(ui::removeCallbacks)
         pending = null
@@ -233,23 +279,35 @@ class SearchMainActivity : Activity() {
 
     private fun loadSettingsAndSources() {
         val loadId = ++loadGeneration
+        loading = true
+        configurationReady = false
+        preferencesLoaded = false
+        cancelSearch()
         Thread({
             val result = runCatching {
                 val prefs = OmniUiPreferences.read(applicationContext)
-                val rules = NativeRouteStore.loadAll(applicationContext)
-                Triple(prefs, rules, runCatching { SearchDisplayOptions.read(applicationContext) }
-                    .getOrDefault(SearchDisplayOptions(keyboard = false, material = "highcontrast")))
+                val options = runCatching { SearchDisplayOptions.read(applicationContext) }
+                    .getOrDefault(SearchDisplayOptions(keyboard = false, material = "highcontrast"))
+                // Keyboard readiness must not wait for parsing/validating up to 200 rules.
+                // This post precedes the rules post on the same main-thread Handler.
+                ui.post {
+                    if (isFinishing || isDestroyed || loadGeneration != loadId) return@post
+                    appearance = prefs
+                    displayOptions = options
+                    preferencesLoaded = true
+                    applyTheme()
+                    scheduleLaunchKeyboard()
+                }
+                NativeRouteStore.loadAll(applicationContext)
             }
             ui.post {
                 if (isFinishing || isDestroyed || loadGeneration != loadId) return@post
                 loading = false
-                result.onSuccess { (prefs, rules, options) ->
-                    appearance = prefs
-                    displayOptions = options
+                result.onSuccess { rules ->
+                    configurationReady = true
                     sourceRules = rules
-                    applyTheme()
                     paintSources()
-                    scheduleLaunchKeyboard()
+                    lastInputAtMs = null
                     scheduleSearch(panel.input.text.toString())
                 }.onFailure { error ->
                     sourceRules = emptyList()
@@ -263,17 +321,26 @@ class SearchMainActivity : Activity() {
     }
 
     private fun scheduleSearch(raw: String) {
+        if (scrollQuery != raw) { scrollQuery = raw; scopeScrolls.clear() }
         cancelSearch()
         lastPresented = null
         panel.clearResults()
         if (raw.isBlank()) {
+            lastInputAtMs = null
             showLanding()
             return
         }
+        // Do not query with default scopes/aliases before the saved configuration arrives.
+        if (loading) { panel.message("正在读取搜索配置…"); return }
+        if (!configurationReady) { panel.message("搜索配置尚不可用；请到设置中检查"); return }
+        val inputAt = SystemClock.uptimeMillis()
+        val delayMs = SearchPerformancePolicy.queryDelayMs(lastInputAtMs, inputAt)
+        lastInputAtMs = inputAt
         panel.message("正在检索…")
         val generation = requestGeneration
         val signal = CancellationSignal()
         val queryScopes = appearance.scopes
+        val aliases = sourceAliases()
         cancellation = signal
         val task = Runnable {
             if (isFinishing || isDestroyed || requestGeneration != generation) return@Runnable
@@ -281,7 +348,7 @@ class SearchMainActivity : Activity() {
                 active = queryWorker.submit {
                     val outcome = runCatching {
                         signal.throwIfCanceled()
-                        val parsed = SearchQueryParser.parse(raw, sourceAliases(),
+                        val parsed = SearchQueryParser.parse(raw, aliases,
                             NativeSearchUtilities::looksLikeCalculation)
                         val actual = if (parsed.kind == SearchQueryParser.Kind.COMMAND)
                             parsed.text else raw.trim()
@@ -328,7 +395,7 @@ class SearchMainActivity : Activity() {
             }
         }
         pending = task
-        ui.postDelayed(task, 180L)
+        ui.postDelayed(task, delayMs)
     }
 
     private fun sourceAliases(): Map<String, String> = sourceRules.asSequence()
@@ -350,11 +417,15 @@ class SearchMainActivity : Activity() {
     private fun renderResults(raw: String, parsed: SearchQueryParser.Parsed,
                               items: List<NativeLocalSearch.Item>, status: NativeLocalSearch.Result?,
                               staticReadFailed: Boolean = false) {
+        val presentation = ++presentationGeneration
+        presentationComplete = false
+        resultBinder.cancel()
         panel.clearResults()
         if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
             val target = sourceRules.firstOrNull { it.id == parsed.sourceId }
             panel.message(if (target != null) "可输入别名后接关键词使用 " + target.name +
                 "；默认来源保持不变。" else "请在别名后输入搜索词")
+            restoreScopeScroll(presentation)
             return
         }
         if (parsed.kind == SearchQueryParser.Kind.URL) {
@@ -363,11 +434,12 @@ class SearchMainActivity : Activity() {
                 if (chosen == null) showMessage("请选择一个搜索来源")
                 else executeRule(chosen, raw)
             })
+            restoreScopeScroll(presentation)
             return
         }
         val visible = items.filter { SearchResultScope.accepts(resultScope, it.kind) }
         panel.resultHeading("本机结果", "${visible.size} 项匹配")
-        for (hit in visible) {
+        resultBinder.submit(visible, bind = { hit ->
             val glyph = when (hit.kind) {
                 "configured_shortcut", "picked_shortcut", "static_shortcut" -> "shortcut"
                 "setting" -> "settings"
@@ -382,8 +454,16 @@ class SearchMainActivity : Activity() {
                         .onFailure { showMessage(it.message ?: "所选结果已失效") }
                 }
             })
-        }
-        if (visible.isEmpty()) panel.message(if (items.isEmpty())
+        }, complete = {
+            renderResultFooter(raw, parsed, items, status, staticReadFailed, visible.isEmpty())
+            restoreScopeScroll(presentation)
+        })
+    }
+
+    private fun renderResultFooter(raw: String, parsed: SearchQueryParser.Parsed,
+                                   items: List<NativeLocalSearch.Item>, status: NativeLocalSearch.Result?,
+                                   staticReadFailed: Boolean, visibleEmpty: Boolean) {
+        if (visibleEmpty) panel.message(if (items.isEmpty())
             "暂时没有本机结果；更换关键词或点击下方来源继续搜索"
             else "此类别暂无匹配；切换为全部可查看其他结果")
         if (resultScope == SearchResultScope.SHORTCUT && status?.shortcutStatus == "host_permission_required")
@@ -419,10 +499,14 @@ class SearchMainActivity : Activity() {
     }
 
     private fun showLanding() {
+        val presentation = ++presentationGeneration
+        presentationComplete = false
+        resultBinder.cancel()
         panel.clearResults()
         if (loading) { panel.message("正在读取搜索配置…"); return }
         if (resultScope !in setOf(SearchResultScope.ALL, SearchResultScope.SHORTCUT)) {
             panel.message("输入关键词查看此类别；筛选不会改变默认搜索来源")
+            restoreScopeScroll(presentation)
             return
         }
         val directEntries = if (appearance.scopes.apps) sourceRules.filter { it.enabled &&
@@ -439,6 +523,7 @@ class SearchMainActivity : Activity() {
             startActivity(Intent(this, SearchCatalogActivity::class.java))
         })
         panel.results.addView(panel.card("来源与快捷入口", "统一管理搜索来源和已保存动作", "layers") { openSettings() })
+        restoreScopeScroll(presentation)
         // No invented usage history, contacts or 'frequent apps' copied from the HTML demo.
     }
 
@@ -472,9 +557,104 @@ class SearchMainActivity : Activity() {
     }
 
     private fun executeDefault() {
+        val text = panel.input.text.toString()
         val rule = defaultRule()
-        if (rule == null) showMessage("默认搜索来源不可用，请在统一管理页面设置")
-        else executeRule(rule, panel.input.text.toString(), directTarget = true)
+        when (SearchCompactPolicy.leftAction(loading || defaultSelectionBusy, configurationReady, text, rule != null)) {
+            SearchCompactPolicy.LeftAction.LOADING -> showMessage("正在读取或保存搜索配置…")
+            SearchCompactPolicy.LeftAction.UNAVAILABLE -> showMessage("搜索配置尚不可用；请从菜单打开设置检查")
+            SearchCompactPolicy.LeftAction.CHOOSE -> {
+                if (rule == null && text.isNotBlank()) showMessage("默认来源不可用；选择后请再次点击搜索")
+                showDefaultSourcePicker()
+            }
+            SearchCompactPolicy.LeftAction.SEARCH -> executeRule(requireNotNull(rule), text, directTarget = true)
+        }
+    }
+
+    private fun showDefaultSourcePicker() {
+        if (loading || !configurationReady || defaultSelectionBusy) return
+        val choices = sourceRules.filter { SearchCompactPolicy.canChoose(it.enabled, it.acceptsQuery) }
+        val session = sessionGeneration
+        val expectedDefault = appearance.defaultRuleId
+        val currentDefault = defaultRule()?.id
+        val text = panel.input.text.toString()
+        val selectionStart = panel.input.selectionStart
+        val selectionEnd = panel.input.selectionEnd
+        val imeVisible = if (Build.VERSION.SDK_INT >= 30)
+            root.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+        else android.graphics.Rect().let { bounds ->
+            root.getWindowVisibleDisplayFrame(bounds)
+            root.rootView.height - bounds.bottom > dp(100)
+        }
+        val builder = AlertDialog.Builder(this).setTitle("默认搜索方式")
+            .setNegativeButton("取消", null)
+            .setNeutralButton(if (choices.isEmpty()) "添加搜索来源" else "管理搜索来源") { _, _ ->
+                if (choices.isEmpty()) startActivity(Intent(this, SearchCatalogActivity::class.java)
+                    .putExtra("catalog_group", SearchCompactPolicy.SEARCH)) else openSettings()
+            }
+        if (choices.isEmpty()) builder.setMessage("暂无已启用的搜索来源；快捷动作不能设为默认搜索。")
+        else builder.setSingleChoiceItems(choices.map { it.name }.toTypedArray(),
+            choices.indexOfFirst { it.id == currentDefault }) { dialog, index ->
+            if (defaultSelectionBusy) return@setSingleChoiceItems
+            val selected = choices.getOrNull(index) ?: return@setSingleChoiceItems
+            defaultSelectionBusy = true
+            val picker = dialog as AlertDialog
+            picker.listView.isEnabled = false
+            picker.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = false
+            picker.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = false
+            picker.setCancelable(false)
+            val context = applicationContext
+            Thread({
+                val result = runCatching {
+                    // Same lock order as source editing: routes, then UI preferences.
+                    synchronized(NativeRouteStore) {
+                        val latest = NativeRouteStore.loadAll(context)
+                        require(latest.any { it == selected && it.enabled && it.acceptsQuery }) {
+                            "所选来源已变化或停用，请重新选择"
+                        }
+                        val updated = OmniUiPreferences.update(context) { current ->
+                            require(current.defaultRuleId == expectedDefault) { "默认来源已变化，请刷新后重试" }
+                            current.copy(defaultRuleId = selected.id)
+                        }
+                        updated to latest
+                    }
+                }
+                ui.post {
+                    defaultSelectionBusy = false
+                    runCatching { picker.dismiss() }
+                    if (isFinishing || isDestroyed) return@post
+                    if (session != sessionGeneration) {
+                        if (resumedForInput) loadSettingsAndSources()
+                        return@post
+                    }
+                    if (!resumedForInput) return@post
+                    result.onSuccess { (prefs, rules) ->
+                        val searchInputsChanged = appearance.scopes != prefs.scopes || sourceRules != rules
+                        if (presentationComplete) scopeScrolls[resultScope] = panel.resultScroll.scrollY
+                        appearance = prefs
+                        sourceRules = rules
+                        paintSources()
+                        if (searchInputsChanged) scheduleSearch(panel.input.text.toString())
+                        else presentCurrentResults()
+                        showMessage("已设为默认：${selected.name}；未发送搜索内容")
+                    }.onFailure {
+                        loadSettingsAndSources()
+                        Toast.makeText(this, "默认来源未确认保存：" + (it.message ?: "请重试"), Toast.LENGTH_LONG).show()
+                    }
+                }
+            }, "search-default-source-write").start()
+        }
+        val dialog = builder.create()
+        trackTransientDialog(dialog) {
+            if (resumedForInput && !isFinishing && !isDestroyed && session == sessionGeneration) {
+                panel.input.requestFocus()
+                if (panel.input.text.toString() == text) panel.input.setSelection(
+                    selectionStart.coerceIn(0, text.length), selectionEnd.coerceIn(0, text.length))
+                if (imeVisible && displayOptions.keyboard) {
+                    launchKeyboardPending = true; keyboardAttemptsRemaining = 3; scheduleLaunchKeyboard()
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun executeRule(rule: NativeRouteStore.Rule, input: String, directTarget: Boolean = false) {
@@ -524,7 +704,7 @@ class SearchMainActivity : Activity() {
         if (chosen != null) {
             loadSourceIcon(chosen, panel.selectedIconView, epoch)
         }
-        for (rule in sourceRules.filter { it.dockVisible }) {
+        sourceBinder.submit(sourceRules.filter { it.dockVisible }, bind = { rule ->
             val tile = panel.sourceTileWithIcon(rule.name,
                 if (rule.packageName != null) "app" else sourceGlyph(rule),
                 selected = false, showLabel = appearance.showSourceLabels,
@@ -532,7 +712,7 @@ class SearchMainActivity : Activity() {
                 onLongPress = { openSettings() },
                 bindIcon = { image -> loadSourceIcon(rule, image, epoch) })
             panel.sources.addView(tile)
-        }
+        })
         panel.finishSources { showDiagnostics() }
     }
 
@@ -549,9 +729,10 @@ class SearchMainActivity : Activity() {
 
     private fun bindResultIcon(item: NativeLocalSearch.Item, image: ImageView) {
         val pkg = item.packageName ?: return
+        val epoch = presentationGeneration
         NativeSearchIconResolver.load(applicationContext, "app:" + pkg, pkg,
             item.componentName, dp(32), OmniPalette.current(this, appearance.theme).accent) { bmp ->
-            if (bmp != null && image.isAttachedToWindow)
+            if (bmp != null && epoch == presentationGeneration && image.isAttachedToWindow)
                 image.setImageDrawable(BitmapDrawable(resources, bmp))
         }
     }
@@ -635,6 +816,13 @@ class SearchMainActivity : Activity() {
         OmniNativeUi.applySystemBarContrast(window, palette.dark)
         panel.setDisplayOptions(displayOptions)
         panel.setPalette(palette)
+        if (Build.VERSION.SDK_INT >= 35) {
+            // A View vote, not a forced display mode: idle screens create no frame loop.
+            val rate = if (displayOptions.reduceMotion) View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+                else View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            panel.resultScroll.setRequestedFrameRate(rate)
+            panel.sources.setRequestedFrameRate(rate)
+        }
         // The host is transparent; blur belongs to the component subwindows only.
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND or
@@ -649,7 +837,6 @@ class SearchMainActivity : Activity() {
             blurEnabled = enabled
             panel.setBackgroundBlurEnabled(enabled)
         }
-        applyTheme()
     }
 
     private fun installInsets() {
