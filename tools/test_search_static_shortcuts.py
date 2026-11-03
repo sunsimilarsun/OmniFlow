@@ -111,7 +111,7 @@ class StaticShortcutIntegrationTest(unittest.TestCase):
         self.assertIn('NativeStaticShortcutStore.search', code)
         self.assertIn('queryScopes.apps', code)
         self.assertIn('staticReadFailed', code)
-        self.assertIn('NativeStaticShortcutStore.openAsync(this, hit)', code)
+        self.assertIn('NativeStaticShortcutStore.openAsync(this, hit, { resumedForInput && session == sessionGeneration })', code)
         self.assertIn('"static_shortcut" -> "shortcut:"', code)
 
     def test_full_directory_has_management_and_deduplication(self):
@@ -129,8 +129,15 @@ class StaticShortcutIntegrationTest(unittest.TestCase):
         self.assertIn('scanSignal?.cancel()', code)
         self.assertIn('scanTask?.cancel(true)', code)
         self.assertIn('generation != epoch', code)
-        self.assertIn('hasWindowFocus()', code)
-        self.assertIn('hasWindowFocus()', self.read('NativeStaticShortcutStore.kt'))
+        self.assertIn('NativeStaticShortcuts.launch(this, prepared, resumed && generation == epoch)', code)
+        self.assertIn('NativeStaticShortcuts.launch(activity, prepared, isCurrentSession())',
+                      self.read('NativeStaticShortcutStore.kt'))
+        self.assertIn('isCurrentSession && SearchShortcutHost.isVisible(activity)', self.read('NativeStaticShortcuts.kt'))
+        visible = self.read('SearchShortcutHost.kt')
+        for guard in ('!activity.isFinishing', '!activity.isDestroyed', 'isAttachedToWindow',
+                      'decor.isShown', 'decor.windowToken != null'):
+            self.assertIn(guard, visible)
+        self.assertNotIn('hasWindowFocus()', visible + self.read('NativeStaticShortcutStore.kt') + code)
 
     def test_limits_are_reported(self):
         code = self.read('NativeStaticShortcuts.kt')

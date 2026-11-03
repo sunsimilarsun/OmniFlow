@@ -8,11 +8,13 @@ internal object SearchEntryPresentation {
                    val owner: String, val enabled: Boolean,
                    val rule: NativeRouteStore.Rule? = null,
                    val picked: NativePickedShortcutStore.Entry? = null,
-                   val staticRef: StaticShortcutPolicy.Ref? = null) {
+                   val staticRef: StaticShortcutPolicy.Ref? = null,
+                   val systemRef: NativeSystemShortcutStore.Ref? = null) {
         val fields get() = listOf(name, owner, rule?.alias.orEmpty(), origin)
         val kindLabel get() = SearchProductPolicy.kinds.first { it.first == kind }.second
         val stateLabel get() = when {
             !enabled -> "已停用"
+            systemRef != null -> "已添加 · 打开时核验系统访问资格"
             staticRef != null -> "已保存 · 执行前复验"
             picked != null -> "已保存 · 执行前校验"
             kind == SearchProductPolicy.WEB -> "已配置"
@@ -47,6 +49,10 @@ internal object SearchEntryPresentation {
             rows += entries.map { r -> Row(SearchProductPolicy.staticKey(r.key), r.label,
                 SearchProductPolicy.ACTION, "应用静态声明", r.owner, true, staticRef = r) }
         }.onFailure { warnings += "静态入口引用读取失败；其他来源仍保留，原数据未覆盖。" }
+        runCatching { NativeSystemShortcutStore.load(context) }.onSuccess { entries ->
+            rows += entries.map { ref -> Row(ref.key, ref.label, SearchProductPolicy.ACTION,
+                "系统快捷方式", ref.owner, true, systemRef = ref) }
+        }.onFailure { warnings += "已添加的系统快捷方式读取失败，请重新进入清单查看。" }
         return Snapshot(prefs, options, rules, rows, warnings)
     }
     /** Never save a stale whole list over changes made by the discovery/editor screen. */
@@ -87,6 +93,7 @@ internal object SearchEntryPresentation {
             }
             row.picked != null -> NativePickedShortcutStore.delete(context, row.picked.id, row.picked)
             row.staticRef != null -> NativeStaticShortcutStore.remove(context, row.staticRef)
+            row.systemRef != null -> NativeSystemShortcutStore.remove(context, row.systemRef)
         }
         // Do not silently change a default ID. A removed default remains visibly unavailable.
     }

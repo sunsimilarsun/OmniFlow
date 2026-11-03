@@ -50,6 +50,7 @@ internal class FloatingSearchPanel(
     }
     private val ai = OmniNativeUi.iconButton(context, "sparkle", "交给已配置的 AI", palette, onAi)
     private val menu = OmniNativeUi.iconButton(context, "more", "搜索菜单", palette) { onMenu() }
+    private val scopeSurface = FrameLayout(context)
     private val scopeTabs = SearchLineTabs(context, SearchResultScope.choices) { onScopeChanged(it) }
     private val dock = LinearLayout(context)
     private val sourceScroll = HorizontalScrollView(context)
@@ -87,8 +88,12 @@ internal class FloatingSearchPanel(
         surface.addView(ai, LinearLayout.LayoutParams(dp(48), dp(48)))
         surface.addView(menu, LinearLayout.LayoutParams(dp(48), dp(48)))
         header.addView(surface, LinearLayout.LayoutParams(-1, -2))
-        // Tabs immediately follow the input: no helper row or retained empty space.
-        header.addView(scopeTabs, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(6) })
+        // Anchor the blur to the viewport while the category labels scroll inside it.
+        scopeSurface.clipToOutline = true
+        scopeSurface.addView(scopeTabs, LayoutParams(-1, -1))
+        header.addView(scopeSurface, LinearLayout.LayoutParams(-1, dp(48)).apply {
+            topMargin = dp(4); bottomMargin = dp(6)
+        })
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -152,6 +157,7 @@ internal class FloatingSearchPanel(
     private fun repaint() {
         style = SearchProductStyle(context, palette.dark, options)
         surface.background = style.glass(21, backgroundBlur)
+        scopeSurface.background = style.glass(17, backgroundBlur)
         dock.background = style.glass(21, backgroundBlur)
         manage.background = style.glass(12, backgroundBlur)
         input.setTextColor(style.ink); input.setHintTextColor(style.quiet); input.textSize = style.sp(14f)
@@ -169,8 +175,8 @@ internal class FloatingSearchPanel(
         for (i in 0 until sources.childCount) sources.getChildAt(i).background = style.glass(12, backgroundBlur)
         hints.forEach { it.setTextColor(style.sub) }
     }
-    /** Tabs and individual source buttons do not create compositor windows. */
-    fun glassSurfaces(): List<View> = listOf<View>(surface, dock) +
+    /** The category strip and Dock each share one blur layer across all their buttons. */
+    fun glassSurfaces(): List<View> = listOf<View>(surface, dock, scopeSurface) +
         (0 until results.childCount).map(results::getChildAt).filter { it.tag == "glass_result" }
     fun selected(name: String, glyph: String, appIcon: Drawable? = null) {
         current.contentDescription = "默认搜索方式 $name；有词时搜索，空输入选择默认，长按管理"
@@ -207,9 +213,10 @@ internal class FloatingSearchPanel(
     }
     fun finishSources(diagnostics: () -> Unit) { menu.setOnLongClickListener { diagnostics(); true } }
     fun card(title: String, subtitle: String, kind: String, click: () -> Unit): View =
-        cardWithIcon(title, subtitle, kind, null, click)
+        cardWithIcon(title, subtitle, kind, click = click)
     fun cardWithIcon(title: String, subtitle: String, kind: String,
-                     bindIcon: ((ImageView) -> Unit)? = null, click: () -> Unit): View {
+                     bindIcon: ((ImageView) -> Unit)? = null, saveLabel: String? = null,
+                     onSave: (() -> Unit)? = null, click: () -> Unit): View {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(68); setPadding(dp(11), dp(10), dp(11), dp(10))
@@ -230,8 +237,15 @@ internal class FloatingSearchPanel(
             maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(3), 0, 0)
         })
         row.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(ImageView(context).apply { setImageDrawable(SearchProductGlyph(if (kind == "calculator") "copy" else "forward", style.quiet)) },
-            LinearLayout.LayoutParams(dp(15), dp(15)))
+        if (saveLabel != null) {
+            row.addView(style.button(saveLabel) { onSave?.invoke() }.apply {
+                isEnabled = onSave != null
+                contentDescription = "$title，$saveLabel"
+            })
+        } else {
+            row.addView(ImageView(context).apply { setImageDrawable(SearchProductGlyph(if (kind == "calculator") "copy" else "forward", style.quiet)) },
+                LinearLayout.LayoutParams(dp(15), dp(15)))
+        }
         row.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
         return row
     }

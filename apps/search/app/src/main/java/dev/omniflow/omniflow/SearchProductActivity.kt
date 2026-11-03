@@ -455,12 +455,24 @@ class SearchProductActivity : Activity() {
         } else confirm("试运行 ${entry.name}？", "将打开已绑定的目标功能，不会切换到其他应用兜底。") { launchEntry(entry, "") }
     }
     private fun launchEntry(entry: SearchEntryPresentation.Row, query: String) {
+        entry.systemRef?.let { ref ->
+            val session = generation
+            NativeSystemShortcutStore.openAsync(this, ref, isCurrentSession = { resumed && generation == session }) { result ->
+                result.onFailure { toast(it.message ?: "系统快捷方式不可用") }
+            }
+            return
+        }
+        val epoch = generation
         val static = entry.staticRef
-        if (static != null) { NativeStaticShortcutStore.openAsync(this, NativeStaticShortcutStore.item(static)) { it.onFailure { error -> toast(error.message ?: "入口失效") } }; return }
+        if (static != null) {
+            NativeStaticShortcutStore.openAsync(this, NativeStaticShortcutStore.item(static), { resumed && epoch == generation }) {
+                if (resumed && epoch == generation) it.onFailure { error -> toast(error.message ?: "入口失效") }
+            }
+            return
+        }
         val picked = entry.picked
         if (picked != null) { NativeLocalSearch.openAsync(this, NativeLocalSearch.Item("picked_shortcut", picked.label, "应用提供", packageName = picked.owner, shortcutId = picked.id)) { it.onFailure { error -> toast(error.message ?: "入口失效") } }; return }
         val expected = entry.rule ?: return
-        val epoch = generation
         worker.execute {
             val prepared = runCatching {
                 val rules = NativeRouteStore.loadAll(applicationContext)

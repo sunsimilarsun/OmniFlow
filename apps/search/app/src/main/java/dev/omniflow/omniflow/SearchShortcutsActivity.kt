@@ -160,6 +160,7 @@ class SearchShortcutsActivity : Activity() {
     override fun onDestroy() { worker.shutdownNow(); ui.removeCallbacksAndMessages(null); super.onDestroy() }
     private fun reload() {
         if (!resumed) return
+        opening = false
         signal?.cancel(); pending?.cancel(true)
         val current = ++generation
         val cancellation = CancellationSignal().also { signal = it }
@@ -185,6 +186,7 @@ class SearchShortcutsActivity : Activity() {
         status.text = buildString {
             append("系统状态：${loaded.system.status}；资格：${loaded.access.hostStatus}\n")
             append("系统返回 ${loaded.system.returnedCount}，有效去重 ${loaded.system.usableCount}，载入 ${loaded.system.entries.size}\n")
+            append("系统快捷方式清单 ${loaded.systemBookmarks?.size ?: "读取失败"}，")
             append("静态声明保存 ${loaded.staticCount}，应用选择器保存 ${loaded.pickedCount}，手动/目录入口 ${loaded.configuredCount}；")
             append("创建器 ${loaded.creatorCount?.toString() ?: "未知"}（不是快捷方式总数）\n")
             append("匹配 ${window.total}，显示 ${window.from}–${window.to}；第 ${window.page + 1}/${window.pages} 页\n")
@@ -209,6 +211,14 @@ class SearchShortcutsActivity : Activity() {
                 })
                 contentDescription = "${row.title}，${row.appName}，${row.source}，点击打开"
                 setOnClickListener { open(row) }
+                val system = row.systemRef
+                if (system != null && loaded.systemBookmarks != null) {
+                    val saved = loaded.systemBookmarks.firstOrNull { it.key == system.key }
+                    addView(Button(this@SearchShortcutsActivity).apply {
+                        text = when (saved) { system -> "从清单移除"; null -> "添加到清单"; else -> "更新清单名称" }
+                        setOnClickListener { changeSystemBookmark(system, remove = saved == system) }
+                    })
+                }
                 if (row.staticRef != null) addView(Button(this@SearchShortcutsActivity).apply {
                     text = "移除保存入口"
                     contentDescription = "移除 ${row.title}，不影响目标应用"
@@ -228,14 +238,24 @@ class SearchShortcutsActivity : Activity() {
         if (opening || !resumed) return
         opening = true
         val epoch = generation
+        val saved = row.systemRef
+        if (row.item.kind == "shortcut" && saved != null && data?.systemBookmarks?.contains(saved) == true) {
+            NativeSystemShortcutStore.openAsync(this, saved, { resumed && epoch == generation }) { result ->
+                opening = false
+                if (resumed && epoch == generation) result.onSuccess { finish() }.onFailure {
+                    Toast.makeText(this, it.message ?: "系统快捷方式已不可用", Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
         worker.execute {
             val allowed = runCatching { OmniUiPreferences.read(applicationContext).scopes.apps }
             ui.post {
-                if (!resumed || isDestroyed || isFinishing || epoch != generation) { opening = false; return@post }
+                if (!resumed || isDestroyed || isFinishing || epoch != generation) return@post
                 if (allowed.getOrDefault(false)) {
-                    NativeStaticShortcutStore.openAsync(this, row.item) { result ->
+                    NativeStaticShortcutStore.openAsync(this, row.item, { resumed && generation == epoch }) { result ->
+                        if (!resumed || generation != epoch || isDestroyed || isFinishing) return@openAsync
                         opening = false
-                        if (isDestroyed || isFinishing) return@openAsync
                         result.onSuccess { finish() }.onFailure {
                             Toast.makeText(this, it.message ?: "该入口已失效，请刷新后重试", Toast.LENGTH_LONG).show()
                         }
@@ -247,6 +267,24 @@ class SearchShortcutsActivity : Activity() {
             }
         }
     }
+    private fun changeSystemBookmark(ref: NativeSystemShortcutStore.Ref, remove: Boolean) {
+        if (!resumed || opening) return
+        opening = true
+        worker.execute {
+            val result = runCatching {
+                if (remove) NativeSystemShortcutStore.remove(applicationContext, ref)
+                else NativeSystemShortcutStore.save(applicationContext, ref)
+            }
+            ui.post {
+                opening = false
+                if (!resumed || isFinishing || isDestroyed) return@post
+                result.onSuccess { Toast.makeText(this, if (remove) "已从清单移除" else "已添加到清单", Toast.LENGTH_SHORT).show() }
+                    .onFailure { Toast.makeText(this, it.message ?: "清单更新失败", Toast.LENGTH_LONG).show() }
+                reload()
+            }
+        }
+    }
+
     private fun removeStatic(ref: StaticShortcutPolicy.Ref) {
         if (!resumed || opening) return
         AlertDialog.Builder(this).setTitle("移除 ${ref.label}？")

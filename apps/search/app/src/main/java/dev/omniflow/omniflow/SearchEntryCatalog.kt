@@ -36,6 +36,7 @@ internal object SearchEntryCatalog {
     sealed interface FunctionAction {
         data class Choose(val provider: NativeShortcutPicker.Provider) : FunctionAction
         data class Open(val item: NativeLocalSearch.Item) : FunctionAction
+        data class System(val ref: NativeSystemShortcutStore.Ref) : FunctionAction
         data class Public(val target: SearchPublicAppActions.Entry) : FunctionAction
     }
 
@@ -50,7 +51,8 @@ internal object SearchEntryCatalog {
                     val visibleLauncherApps: Int = 0,
                     val appsWithPublicSearchEvidence: Int = 0,
                     val functionSummary: String = "",
-                    val staticShortcuts: NativeStaticShortcuts.Scan = NativeStaticShortcuts.Scan())
+                    val staticShortcuts: NativeStaticShortcuts.Scan = NativeStaticShortcuts.Scan(),
+                    val systemBookmarks: List<NativeSystemShortcutStore.Ref>? = emptyList())
 
     val web = listOf(
         Entry("google", "Google", "网页搜索", "谷歌 搜索 网络", Kind.WEB,
@@ -226,10 +228,9 @@ internal object SearchEntryCatalog {
         }
         for (shortcut in shortcuts) {
             val owner = shortcut.packageName
-            val item = NativeLocalSearch.Item("shortcut", shortcut.label, "", packageName = owner,
-                shortcutId = shortcut.id)
-            add("system:" + owner + "/" + shortcut.id, owner, shortcut.label, "系统快捷方式",
-                "可从本机搜索直接打开", FunctionAction.Open(item))
+            val ref = NativeSystemShortcutStore.Ref(owner, shortcut.id, shortcut.label)
+            add(ref.key, owner, shortcut.label, "系统快捷方式",
+                "可用当前系统资格打开或添加到清单", FunctionAction.System(ref))
         }
         for (saved in picked) {
             val item = NativeLocalSearch.Item("picked_shortcut", saved.label, "",
@@ -251,6 +252,19 @@ internal object SearchEntryCatalog {
                 "可直接打开", FunctionAction.Open(item), rule.alias)
         }
         return entries.distinctBy { it.entry.key }
+    }
+
+    /** A shortcut published through both APIs keeps the two independent execution choices. */
+    internal fun combineDeviceEntries(statics: List<Candidate>, device: List<Candidate>): List<Candidate> {
+        val systemById = device.mapNotNull { it.action as? FunctionAction.System }.associateBy { it.ref.owner to it.ref.id }
+        val combined = mutableSetOf<FunctionAction.System>()
+        val staticRows = statics.map { candidate ->
+            val ref = candidate.entry.staticRef ?: return@map candidate
+            val system = systemById[ref.owner to ref.shortcutId] ?: return@map candidate
+            combined += system
+            candidate.copy(action = system)
+        }
+        return staticRows + device.filterNot { it.action is FunctionAction.System && it.action in combined }
     }
 
     fun discover(context: Context, savedRules: List<NativeRouteStore.Rule>, cancellation: CancellationSignal? = null): Scan {
@@ -323,8 +337,6 @@ internal object SearchEntryCatalog {
                 packageName = ref.owner, targetClass = ref.launcher, staticRef = ref),
                 candidate.runnable, candidate.problem ?: "普通模式可试运行；无需助手、Launcher 或 Root")
         }
-        val runnableStatics = statics.candidates.filter { it.runnable }
-            .map { it.ref.owner to it.ref.shortcutId }.toSet()
         // Each source has a different permission and failure boundary. A denied
         // launcher role must never hide app-owned pickers or previously saved actions.
         val pickerScan = runCatching { NativeShortcutPicker.discover(context) }
@@ -349,8 +361,7 @@ internal object SearchEntryCatalog {
             if (!name.isNullOrBlank()) appNames[owner] = name
         }
         val unsavedPublicActions = publicActions.filterNot { SearchPublicAppActions.isSaved(it, picked) }
-        val systemOnly = shortcutScan.entries.filterNot { it.packageName to it.id in runnableStatics }
-        val device = deviceFunctions(appNames, providers, systemOnly, picked, savedRules,
+        val device = deviceFunctions(appNames, providers, shortcutScan.entries, picked, savedRules,
             visibleLaunchers, unsavedPublicActions)
         val functionSummary = buildString {
             append("公开功能 ").append(publicActions.size).append(" 个，应用选择器 ")
@@ -372,9 +383,10 @@ internal object SearchEntryCatalog {
         val installedPackages = visibleLaunchers.mapNotNull { it.packageName }.toSet()
         val publicSearchPackages = protocolScan.endpoints.map { it.packageName }.toSet() +
             templateCandidates.filter { it.detected }.mapNotNull { it.entry.packageName }
-        return Scan(defaults + internalSearches + templateCandidates + staticEntries + device + templates + installed,
+        return Scan(defaults + internalSearches + templateCandidates + combineDeviceEntries(staticEntries, device) + templates + installed,
             protocolScan, adapterWarning, templateCandidates.size,
             templateCandidates.count { it.detected },
-            installedPackages.size, installedPackages.count { it in publicSearchPackages }, functionSummary, statics)
+            installedPackages.size, installedPackages.count { it in publicSearchPackages }, functionSummary, statics,
+            runCatching { NativeSystemShortcutStore.load(context) }.getOrNull())
     }
 }

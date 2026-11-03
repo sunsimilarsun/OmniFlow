@@ -150,8 +150,8 @@ internal object NativeStaticShortcuts {
     }
 
     /** Called on the UI thread only after every intent was prepared successfully. */
-    fun launch(activity: Activity, prepared: Prepared) {
-        require(!activity.isFinishing && !activity.isDestroyed) { "搜索页面已关闭" }
+    fun launch(activity: Activity, prepared: Prepared, isCurrentSession: Boolean) {
+        require(isCurrentSession && SearchShortcutHost.isVisible(activity)) { "搜索页面已离开；未执行入口" }
         require(OmniUiPreferences.peek().scopes.apps) { "本机应用搜索已关闭，未执行入口" }
         require(packageStamp(activity, prepared.ref.owner) == prepared.stamp) { "应用已更新，请重新扫描" }
         // Recheck export, enablement and required permission; never fall back to another app.
