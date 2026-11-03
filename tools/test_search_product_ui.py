@@ -63,9 +63,11 @@ class ProductUiSourceTest(unittest.TestCase):
     def test_manage_affordance_not_a_search_source(self):
         self.contains('FloatingSearchPanel.kt','dock.addView(manage', 'setOnClickListener { onConfigure() }')
         self.assertNotIn('sources.addView(manage',self.code('FloatingSearchPanel.kt'))
-    def test_permissions_link_is_distinct(self):
-        self.contains('FloatingSearchPanel.kt','setPermissionsAction', 'setOnClickListener { onPermissions() }')
-        self.contains('SearchMainActivity.kt','panel.setPermissionsAction', '"permissions"')
+    def test_permissions_reachable_from_menu_without_helper_row(self):
+        panel = self.code('FloatingSearchPanel.kt')
+        self.assertNotIn('setPermissionsAction', panel)
+        self.assertNotIn('范围与权限', panel)
+        self.contains('SearchMainActivity.kt', 'SearchGlassMenu.Item("权限与能力"', 'openAccessModes()', '"permissions"')
     def test_layout_uses_weight_and_minimum_touch_sizes(self):
         self.contains('FloatingSearchPanel.kt','LinearLayout.LayoutParams(-1, 0, 1f)', 'minimumHeight = dp(48)', 'minimumHeight=dp(68)' if 'minimumHeight=dp(68)' in self.code('FloatingSearchPanel.kt') else 'minimumHeight = dp(68)')
     def test_real_three_store_projection(self):

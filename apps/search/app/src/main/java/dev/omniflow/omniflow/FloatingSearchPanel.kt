@@ -2,7 +2,6 @@ package dev.omniflow.omniflow
 
 import android.content.Context
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.text.Editable
 import android.text.TextUtils
@@ -13,9 +12,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.*
 
-/** Product UI 1.0: transparent host; native input, local filters and independent glass surfaces.
- * No simulated wallpaper/keyboard/favorites, no network and no execution decisions in this view.
- */
+/** Transparent host, compact line tabs and query-only rectangular source buttons. */
 internal class FloatingSearchPanel(
     context: Context,
     private val onDismiss: () -> Unit,
@@ -32,7 +29,6 @@ internal class FloatingSearchPanel(
     private var activeResultScope = SearchResultScope.ALL
     private var onScopeChanged: (String) -> Unit = {}
     private var onMenu: () -> Unit = onConfigure
-    private var onPermissions: () -> Unit = onConfigure
     private var selectedIcon: Drawable? = null
     private var noticeView: TextView? = null
     private val hints = mutableListOf<TextView>()
@@ -43,17 +39,18 @@ internal class FloatingSearchPanel(
     val sources = LinearLayout(context)
     val results = LinearLayout(context)
     val resultScroll = FloatingResultScroll(context, onDismiss)
-    private val current: ImageButton = OmniNativeUi.iconButton(context, "search", "使用默认来源搜索", palette, onSourcePicker)
+    private val resultHost = SearchSwipeHost(context) { delta ->
+        val index = SearchResultScope.choices.indexOfFirst { it.first == activeResultScope }
+        val next = SearchCompactPolicy.nextIndex(index, delta, SearchResultScope.choices.size)
+        if (next != index) onScopeChanged(SearchResultScope.choices[next].first)
+    }
+    private val current: ImageButton = OmniNativeUi.iconButton(context, "search", "默认搜索方式", palette, onSourcePicker)
     private val clear = OmniNativeUi.iconButton(context, "close", "清空输入", palette) {
         input.text.clear(); input.requestFocus()
     }
     private val ai = OmniNativeUi.iconButton(context, "sparkle", "交给已配置的 AI", palette, onAi)
     private val menu = OmniNativeUi.iconButton(context, "more", "搜索菜单", palette) { onMenu() }
-    private val helper = LinearLayout(context)
-    private val helperText = TextView(context)
-    private val permissions = TextView(context)
-    private val scopeScroll = HorizontalScrollView(context)
-    private val scopeItems = LinearLayout(context)
+    private val scopeTabs = SearchLineTabs(context, SearchResultScope.choices) { onScopeChanged(it) }
     private val dock = LinearLayout(context)
     private val sourceScroll = HorizontalScrollView(context)
     private val manage = LinearLayout(context)
@@ -90,6 +87,8 @@ internal class FloatingSearchPanel(
         surface.addView(ai, LinearLayout.LayoutParams(dp(48), dp(48)))
         surface.addView(menu, LinearLayout.LayoutParams(dp(48), dp(48)))
         header.addView(surface, LinearLayout.LayoutParams(-1, -2))
+        // Tabs immediately follow the input: no helper row or retained empty space.
+        header.addView(scopeTabs, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(6) })
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
@@ -97,29 +96,12 @@ internal class FloatingSearchPanel(
             }
             override fun afterTextChanged(s: Editable?) {}
         })
-        helper.apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(3), 0, 0, 0)
-        }
-        helperText.text = "本机优先 · 按需联网"
-        helper.addView(helperText, LinearLayout.LayoutParams(0, -2, 1f))
-        permissions.apply {
-            text = "范围与权限  ›"; minimumHeight = dp(48); gravity = Gravity.CENTER
-            setPadding(dp(6), 0, 0, 0); isClickable = true; isFocusable = true
-            contentDescription = "范围与权限"
-            setOnClickListener { onPermissions() }
-        }
-        helper.addView(permissions, LinearLayout.LayoutParams(-2, -2))
-        header.addView(helper, LinearLayout.LayoutParams(-1, -2))
-        scopeItems.orientation = LinearLayout.HORIZONTAL
-        scopeScroll.apply { isHorizontalScrollBarEnabled = false; isFillViewport = false }
-        scopeScroll.addView(scopeItems, ViewGroup.LayoutParams(-2, -2))
-        header.addView(scopeScroll, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         results.orientation = LinearLayout.VERTICAL
         results.setPadding(dp(13), 0, dp(13), dp(6))
         resultScroll.apply { isVerticalScrollBarEnabled = false; isFillViewport = false; clipToPadding = false }
         resultScroll.addView(results)
-        column.addView(resultScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        resultHost.addView(resultScroll, LayoutParams(-1, -1))
+        column.addView(resultHost, LinearLayout.LayoutParams(-1, 0, 1f))
         sources.apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         sourceScroll.apply { isHorizontalScrollBarEnabled = false; isFillViewport = false }
         sourceScroll.addView(sources, ViewGroup.LayoutParams(-2, -2))
@@ -131,44 +113,32 @@ internal class FloatingSearchPanel(
         manage.apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             minimumWidth = dp(48); minimumHeight = dp(48)
-            setPadding(dp(3), dp(5), dp(3), dp(5))
+            setPadding(dp(3), dp(3), dp(3), dp(3))
             contentDescription = "管理搜索来源与快捷入口"; isClickable = true; isFocusable = true
             setOnClickListener { onConfigure() }
         }
-        manageIcon.setImageDrawable(SearchProductGlyph("plus", style.sub))
         manage.addView(manageIcon, LinearLayout.LayoutParams(dp(22), dp(22)))
         manageLabel.text = "管理"; manageLabel.gravity = Gravity.CENTER
-        manage.addView(manageLabel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        // Latest demo has a management affordance. It is NOT a source and never gains selection.
-        dock.addView(manage, LinearLayout.LayoutParams(dp(48), -2))
+        manage.addView(manageLabel, LinearLayout.LayoutParams(-1, -2))
+        // Management is not a query source and can never become the default.
+        dock.addView(manage, LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(8) })
         column.addView(dock, LinearLayout.LayoutParams(-1, -2).apply {
             setMargins(dp(13), dp(7), dp(13), dp(8))
         })
         repaint()
     }
     fun setMenuAction(action: () -> Unit) { onMenu = action }
-    fun setPermissionsAction(action: () -> Unit) { onPermissions = action }
+    fun setSourceLongPressAction(action: () -> Unit) {
+        current.setOnLongClickListener { action(); true }
+    }
     fun setAiVisible(visible: Boolean) { ai.visibility = if (visible) View.VISIBLE else View.GONE }
     fun setSelectedIconDrawable(icon: Drawable) { selectedIcon = icon; current.setImageDrawable(icon) }
-    fun setPalette(value: OmniPalette) { palette = value; repaint() }
-    fun setDisplayOptions(value: SearchDisplayOptions) { options = value; repaint() }
+    fun setPalette(value: OmniPalette) { if (palette != value) { palette = value; repaint() } }
+    fun setDisplayOptions(value: SearchDisplayOptions) { if (options != value) { options = value; repaint() } }
     fun setResultScope(scope: String, handler: (String) -> Unit) {
         activeResultScope = scope.takeIf(SearchResultScope::valid) ?: SearchResultScope.ALL
-        onScopeChanged = handler; renderResultScopeChips()
-    }
-    private fun renderResultScopeChips() {
-        val previousX = scopeScroll.scrollX
-        scopeItems.removeAllViews()
-        for ((key, name) in SearchResultScope.choices) {
-            val chip = style.chip(name, key == activeResultScope) {
-                if (activeResultScope != key) {
-                    activeResultScope = key; renderResultScopeChips(); onScopeChanged(key)
-                }
-            }
-            chip.contentDescription = "本机结果筛选：$name"
-            scopeItems.addView(chip)
-        }
-        scopeScroll.post { scopeScroll.scrollTo(previousX, 0) }
+        onScopeChanged = handler
+        scopeTabs.select(activeResultScope)
     }
     fun setBackgroundBlurEnabled(enabled: Boolean) {
         if (backgroundBlur == enabled) return
@@ -177,37 +147,33 @@ internal class FloatingSearchPanel(
     fun setSourceLabelVisibility(visible: Boolean) {
         showSourceLabels = visible
         manageLabel.visibility = if (visible) View.VISIBLE else View.GONE
-        dock.minimumHeight = dp(if (visible) 75 else 57)
-    }
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        helper.visibility = if (h in 1 until dp(360)) View.GONE else View.VISIBLE
+        dock.minimumHeight = dp(62)
     }
     private fun repaint() {
         style = SearchProductStyle(context, palette.dark, options)
         surface.background = style.glass(21, backgroundBlur)
         dock.background = style.glass(21, backgroundBlur)
+        manage.background = style.glass(12, backgroundBlur)
         input.setTextColor(style.ink); input.setHintTextColor(style.quiet); input.textSize = style.sp(14f)
-        helperText.setTextColor(style.sub); helperText.textSize = style.sp(10f)
-        permissions.setTextColor(style.sub); permissions.textSize = style.sp(10f)
         manageLabel.setTextColor(style.sub); manageLabel.textSize = style.sp(10f)
         manageIcon.setImageDrawable(SearchProductGlyph("plus", style.sub))
         clear.setImageDrawable(OmniGlyph("close", style.sub))
         menu.setImageDrawable(OmniGlyph("more", style.sub))
         ai.setImageDrawable(OmniGlyph("sparkle", style.sub))
         current.setImageDrawable(selectedIcon ?: OmniGlyph("search", style.accent))
-        renderResultScopeChips(); setSourceLabelVisibility(showSourceLabels)
+        scopeTabs.applyStyle(style, options.reduceMotion)
+        setSourceLabelVisibility(showSourceLabels)
         for (i in 0 until results.childCount) {
             results.getChildAt(i).takeIf { it.tag == "glass_result" }?.background = style.glass(17, backgroundBlur)
         }
+        for (i in 0 until sources.childCount) sources.getChildAt(i).background = style.glass(12, backgroundBlur)
         hints.forEach { it.setTextColor(style.sub) }
     }
-    /** Only painted regions; neither the helper text nor the full-screen container is blurred. */
+    /** Tabs and individual source buttons do not create compositor windows. */
     fun glassSurfaces(): List<View> = listOf<View>(surface, dock) +
-        (0 until scopeItems.childCount).map(scopeItems::getChildAt) +
         (0 until results.childCount).map(results::getChildAt).filter { it.tag == "glass_result" }
     fun selected(name: String, glyph: String, appIcon: Drawable? = null) {
-        current.contentDescription = "默认搜索方式 $name，点击立即搜索"
+        current.contentDescription = "默认搜索方式 $name；有词时搜索，空输入选择默认，长按管理"
         selectedIcon = appIcon ?: OmniGlyph(glyph, style.accent)
         current.setImageDrawable(selectedIcon)
     }
@@ -219,10 +185,12 @@ internal class FloatingSearchPanel(
                           showLabel: Boolean = true, onTap: () -> Unit, onLongPress: () -> Unit = onConfigure,
                           bindIcon: ((ImageView) -> Unit)? = null): View {
         val tile = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            minimumHeight = dp(if (showLabel) 61 else 48); minimumWidth = dp(54)
-            setPadding(dp(3), dp(3), dp(3), dp(3)); isSelected = false
-            isClickable = true; isFocusable = true; contentDescription = "立即使用 $name 搜索"
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            minimumHeight = dp(48); minimumWidth = dp(if (showLabel) 64 else 48)
+            setPadding(dp(if (showLabel) 10 else 12), 0, dp(if (showLabel) 10 else 12), 0)
+            background = style.glass(12, backgroundBlur)
+            isSelected = false; isClickable = true; isFocusable = true
+            contentDescription = "立即使用 $name 搜索"
             setOnClickListener { onTap() }; setOnLongClickListener { onLongPress(); true }
         }
         val icon = ImageView(context).apply {
@@ -230,11 +198,11 @@ internal class FloatingSearchPanel(
             setImageDrawable(appIcon ?: OmniGlyph(glyph, style.accent))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        tile.addView(icon, LinearLayout.LayoutParams(dp(29), dp(29))); bindIcon?.invoke(icon)
-        if (showLabel) tile.addView(style.label(name, 10f, style.sub).apply {
-            gravity = Gravity.CENTER; maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        tile.layoutParams = LinearLayout.LayoutParams(dp(58), -2).apply { rightMargin = dp(2) }
+        tile.addView(icon, LinearLayout.LayoutParams(dp(24), dp(24))); bindIcon?.invoke(icon)
+        if (showLabel) tile.addView(style.label(name, 11f, style.sub).apply {
+            gravity = Gravity.CENTER; maxLines = 1; maxWidth = dp(62); ellipsize = TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
+        tile.layoutParams = LinearLayout.LayoutParams(if (showLabel) -2 else dp(48), dp(48)).apply { rightMargin = dp(8) }
         return tile
     }
     fun finishSources(diagnostics: () -> Unit) { menu.setOnLongClickListener { diagnostics(); true } }
