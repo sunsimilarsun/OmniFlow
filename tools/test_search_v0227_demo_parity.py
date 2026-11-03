@@ -21,14 +21,15 @@ class SearchV0227DemoParityTest(unittest.TestCase):
 
     def test_search_has_demo_style_helper_and_local_result_filter_chips(self):
         panel = self.source("FloatingSearchPanel.kt")
-        self.assertIn("本机优先 · 多来源搜索", panel)
+        self.assertIn("本机优先 · 按需联网", panel)
         self.assertIn("范围与权限", panel)
         self.assertIn("private fun renderResultScopeChips()", panel)
         self.assertIn("SearchResultScope.choices", panel)
-        self.assertIn("minimumHeight = dp(44)", panel)
+        self.assertIn("minimumHeight = dp(48)", panel)
         self.assertIn("fun resultHeading(", panel)
-        self.assertIn('OmniGlyph("more",palette.secondary)', panel)
-        self.assertIn("sourceName.visibility = View.GONE", panel)
+        self.assertIn('OmniGlyph("more", style.sub)', panel)
+        self.assertNotIn("private val sourceName", panel)
+        self.assertIn("默认搜索方式", panel)
 
     def test_scope_filters_existing_results_not_provider_permissions(self):
         scope = self.source("SearchResultScope.kt")
@@ -61,12 +62,12 @@ class SearchV0227DemoParityTest(unittest.TestCase):
 
     def test_catalog_filter_is_visual_not_a_new_discovery_protocol(self):
         catalog = self.source("SearchCatalogActivity.kt")
-        self.assertIn("private val categoryChips", catalog)
-        self.assertIn("private fun refreshCategoryChips()", catalog)
-        self.assertIn("category.visibility = View.GONE", catalog)
-        self.assertIn("return when (selectedCategory)", catalog)
-        self.assertIn("SearchEntryCatalog.discover(applicationContext)", catalog)
-        self.assertIn("SearchSourcePagePolicy.count(visibleLimit, filtered.size)", catalog)
+        self.assertIn("private var originFilter", catalog)
+        self.assertIn("private fun renderFilters()", catalog)
+        self.assertNotIn("private lateinit var category: Spinner", catalog)
+        self.assertIn("return when (categoryIndex)", catalog)
+        self.assertIn("SearchEntryCatalog.discover(applicationContext, cancellation)", catalog)
+        self.assertIn("SearchAccessPolicy.page(filtered, page)", catalog)
 
     def test_main_menu_is_bottom_sheet_but_has_safe_platform_fallback(self):
         menu = self.source("SearchGlassMenu.kt")
@@ -88,7 +89,7 @@ class SearchV0227DemoParityTest(unittest.TestCase):
         }
         self.assertEqual(activities["dev.omniflow.omniflow.SearchMainActivity"],
                          "@style/SearchTransparentWindow")
-        for name in ("SearchSettingsActivity", "SearchCatalogActivity"):
+        for name in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity"):
             self.assertEqual(activities["dev.omniflow.omniflow." + name],
                              "@style/Theme.OmniFlowSearch.SafePage")
         perms = {item.get(ANDROID + "name") for item in manifest.findall("uses-permission")}
@@ -99,7 +100,7 @@ class SearchV0227DemoParityTest(unittest.TestCase):
 
     def test_version_and_unit_test_are_new_candidate_not_old_release(self):
         gradle = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", gradle).group(1)), 13)
+        self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", gradle).group(1)), 14)
         self.assertRegex(gradle, r'versionName = "[0-9]+\.[0-9]+\.[0-9]+-dev"')
         unit = (ROOT / "apps/search/app/src/test/java/dev/omniflow/omniflow/"
                 "SearchResultScopeTest.kt").read_text(encoding="utf-8")
