@@ -1,24 +1,18 @@
 package dev.omniflow.omniflow
 
-/** Bounded incremental rendering; catalog size is NOT saved-rule capacity. */
+/** Bounded incremental source display. Does not change stored rules or search. */
 internal object SearchSourcePagePolicy {
     const val CHUNK_SIZE = 24
-    const val MAX_SOURCES = 264 // max 200 saved rules + 64 picked shortcuts
-    const val MAX_CATALOG_CANDIDATES = 400 // bounded discovery across all entry types
+    const val MAX_SOURCES = 264 // max 200 rules + 64 user-picked shortcuts
 
-    fun count(currentLimit: Int, total: Int,
-              maxEntries: Int = MAX_SOURCES): Int {
-        val cap = maxEntries.coerceIn(CHUNK_SIZE, MAX_CATALOG_CANDIDATES)
-        return minOf(total.coerceIn(0, cap),
-            currentLimit.coerceIn(CHUNK_SIZE, cap))
-    }
+    fun count(currentLimit: Int, total: Int): Int =
+        minOf(total.coerceIn(0, MAX_SOURCES),
+            currentLimit.coerceIn(CHUNK_SIZE, MAX_SOURCES))
 
-    fun next(currentLimit: Int, total: Int,
-             maxEntries: Int = MAX_SOURCES): Int {
-        val cap = maxEntries.coerceIn(CHUNK_SIZE, MAX_CATALOG_CANDIDATES)
-        val current = currentLimit.coerceIn(0, cap)
-        val expanded = if (current < CHUNK_SIZE) CHUNK_SIZE
-            else minOf(cap, current + CHUNK_SIZE)
-        return minOf(total.coerceIn(0, cap), expanded)
+    fun next(currentLimit: Int, total: Int): Int {
+        val capped = currentLimit.coerceIn(0, MAX_SOURCES)
+        val expanded = if (capped < CHUNK_SIZE) CHUNK_SIZE
+            else minOf(MAX_SOURCES, capped + CHUNK_SIZE)
+        return minOf(total.coerceIn(0, MAX_SOURCES), expanded)
     }
 }

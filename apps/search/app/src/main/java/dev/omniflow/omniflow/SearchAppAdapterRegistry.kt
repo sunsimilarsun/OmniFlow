@@ -42,7 +42,7 @@ internal object SearchAppAdapterRegistry {
     enum class State { HANDLER_FOUND, NOT_VISIBLE_OR_MISSING, NO_PUBLIC_HANDLER, QUERY_FAILED }
     data class Probe(val adapter: Adapter, val state: State, val explanation: String) {
         /** Handler resolution is only evidence, never a completed search test. */
-        val canTest: Boolean get() = state == State.HANDLER_FOUND
+        val handlerFound: Boolean get() = state == State.HANDLER_FOUND
     }
 
     private fun objectKeys(obj: JSONObject): Set<String> =

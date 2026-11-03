@@ -288,17 +288,7 @@ internal object SearchEntryCatalog {
             cancellation?.throwIfCanceled()
             val probe = runCatching { SearchAppAdapterRegistry.probe(context, spec) }
                 .getOrNull()
-            val state = probe?.state ?: SearchAppAdapterRegistry.State.QUERY_FAILED
-            val description = when (state) {
-                SearchAppAdapterRegistry.State.HANDLER_FOUND ->
-                    "发现目标 App 的公开搜索链接；需试运行确认关键词结果"
-                SearchAppAdapterRegistry.State.NO_PUBLIC_HANDLER ->
-                    "App 可见，但没有发现此搜索 URL 的处理入口"
-                SearchAppAdapterRegistry.State.NOT_VISIBLE_OR_MISSING ->
-                    "App 不可见或未安装；不代表不支持"
-                SearchAppAdapterRegistry.State.QUERY_FAILED ->
-                    "协议查询失败，无法判断此设备是否支持"
-            }
+            val description = probe?.explanation ?: "协议查询失败，无法判断此设备是否支持"
             val origin = when (spec.evidence) {
                 "official_app_uri" -> "官方 Android 搜索协议 · 待试运行"
                 "official_web_url" -> "官方网页搜索格式 · App 接管待验证"
@@ -309,7 +299,7 @@ internal object SearchEntryCatalog {
                 origin, spec.packageName + " " + spec.name,
                 Kind.APP_SEARCH, urlTemplate = spec.urlTemplate,
                 packageName = spec.packageName, adapterId = spec.id),
-                state == SearchAppAdapterRegistry.State.HANDLER_FOUND,
+                probe?.handlerFound == true,
                 description + "；未经设备验证", testable = true)
         }
         val enabledRules = savedRules.filter { it.enabled }

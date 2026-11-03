@@ -115,6 +115,9 @@ class SearchDeepLinkShortcutTest {
     @Test fun webSearchAndActivityRulesRetainOriginalSemantics() {
         val google = NativeRouteStore.defaults().first()
         accepted(google)
+        assertEquals("https://www.example.org/path?q=a%20b", NativeRouteStore.resolve(
+            "www.example.org/path?q=a%20b",
+            google, listOf(google), false).url)
         assertEquals("https://www.google.com/search?q=" +
             NativeRouteStore.encodeQueryComponent("高考 数学"),
             NativeRouteStore.resolve("g 高考 数学", google, listOf(google), true).url)

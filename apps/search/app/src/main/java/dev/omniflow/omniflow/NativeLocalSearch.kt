@@ -473,7 +473,7 @@ object NativeLocalSearch {
         } ?: throw IllegalStateException("Calendar provider unavailable")
     }
 
-    private fun isConfiguredShortcut(rule: NativeRouteStore.Rule): Boolean =
+    internal fun isConfiguredShortcut(rule: NativeRouteStore.Rule): Boolean =
         rule.actionType in setOf("activity", "deepLink") ||
             rule.actionType == "app_search" && rule.entryType == "open_only"
 
@@ -516,12 +516,10 @@ object NativeLocalSearch {
             return
         }
         if (item.kind != "configured_shortcut") { completed(runCatching { open(activity, item) }); return }
-        if (item.configuredRule?.needsShortcutInput == true) {
-            requestShortcutQuery(activity, item, completed)
-        } else openConfigured(activity, item, "", completed)
+        openConfigured(activity, item, "", completed = completed)
     }
 
-    private fun requestShortcutQuery(activity: Activity, item: Item, completed: (kotlin.Result<Unit>) -> Unit) {
+    private fun requestShortcutQuery(activity: Activity, item: Item, completed: (kotlin.Result<Unit>) -> Unit): android.app.Dialog {
         val input = android.widget.EditText(activity).apply {
             hint = "输入本次打开所需的关键词"
             setSingleLine(true)
@@ -538,14 +536,20 @@ object NativeLocalSearch {
                 val query = input.text.toString().trim()
                 if (query.isEmpty()) input.error = "请输入关键词" else {
                     prompt.dismiss()
-                    openConfigured(activity, item, query, completed)
+                    openConfigured(activity, item, query, completed = completed)
                 }
             }
         }
         prompt.show()
+        return prompt
     }
 
-    private fun openConfigured(activity: Activity, item: Item, query: String, completed: (kotlin.Result<Unit>) -> Unit) {
+    internal fun openConfigured(activity: Activity, item: Item, query: String,
+                                onPrompt: (android.app.Dialog) -> Unit = {}, completed: (kotlin.Result<Unit>) -> Unit) {
+        if (item.configuredRule?.needsShortcutInput == true && query.isBlank()) {
+            onPrompt(requestShortcutQuery(activity, item, completed))
+            return
+        }
         val main = Handler(Looper.getMainLooper())
         val app = activity.applicationContext
         val job = SearchAsyncWorker.submit {

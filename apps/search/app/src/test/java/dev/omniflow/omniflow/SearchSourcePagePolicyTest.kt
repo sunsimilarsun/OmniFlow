@@ -23,11 +23,10 @@ class SearchSourcePagePolicyTest {
         assertEquals(264, SearchSourcePagePolicy.count(500, 999))
         assertEquals(264, SearchSourcePagePolicy.next(240, 264))
         assertEquals(264, SearchSourcePagePolicy.next(264, 264))
-        val max = SearchSourcePagePolicy.MAX_CATALOG_CANDIDATES
-        assertEquals(24, SearchSourcePagePolicy.count(24, 321, max))
-        assertEquals(321, SearchSourcePagePolicy.count(400, 321, max))
-        assertEquals(321, SearchSourcePagePolicy.next(312, 321, max))
-        assertEquals(400, SearchSourcePagePolicy.count(1000, 1000, max))
-        assertEquals(400, SearchSourcePagePolicy.next(400, 1000, max))
+        // The discovery catalog pages the whole scan independently of saved-rule capacity.
+        val entries = (0..320).toList()
+        val last = SearchAccessPolicy.page(entries, 8)
+        assertEquals(listOf(320), last.items)
+        assertEquals(321, last.total)
     }
 }

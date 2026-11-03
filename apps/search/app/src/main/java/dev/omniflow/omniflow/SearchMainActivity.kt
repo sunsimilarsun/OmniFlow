@@ -352,7 +352,11 @@ class SearchMainActivity : Activity() {
                         val parsed = parseInput(raw, aliases, rules)
                         val actual = if (parsed.kind == SearchQueryParser.Kind.COMMAND)
                             parsed.text else raw.trim()
+                        val shortcutCommand = parsed.sourceId != null && rules.any {
+                            it.id == parsed.sourceId && NativeLocalSearch.isConfiguredShortcut(it)
+                        }
                         val variants = when {
+                            shortcutCommand -> emptyList()
                             parsed.kind == SearchQueryParser.Kind.URL ||
                             parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT ||
                             !NativeLocalSearch.shouldSearchLocal(actual) -> emptyList()
@@ -365,7 +369,7 @@ class SearchMainActivity : Activity() {
                                 NativeLocalSearch.search(applicationContext, variant,
                                     signal, queryScopes)
                             }
-                        val staticResult = if (queryScopes.apps &&
+                        val staticResult = if (!shortcutCommand && queryScopes.apps &&
                             parsed.kind in setOf(SearchQueryParser.Kind.TEXT, SearchQueryParser.Kind.COMMAND) &&
                             NativeLocalSearch.shouldSearchLocal(actual))
                             runCatching { NativeStaticShortcutStore.search(applicationContext, actual) }
@@ -404,7 +408,7 @@ class SearchMainActivity : Activity() {
     }
 
     private fun sourceAliases(): Map<String, String> = sourceRules.asSequence()
-        .filter { it.enabled && it.alias.isNotBlank() && it.acceptsQuery }.associate { it.alias to it.id }
+        .filter { it.enabled && it.alias.isNotBlank() }.associate { it.alias to it.id }
 
     private fun parseInput(raw: String, aliases: Map<String, String>, rules: List<NativeRouteStore.Rule>): SearchQueryParser.Parsed {
         if (raw.trimStart().startsWith("@")) {
@@ -436,6 +440,16 @@ class SearchMainActivity : Activity() {
         presentationComplete = false
         resultBinder.cancel()
         panel.clearResults()
+        val shortcut = shortcutFor(parsed)
+        if (shortcut != null) {
+            if (appearance.scopes.apps) {
+                panel.results.addView(panel.card(shortcut.name, "快捷别名 · " + shortcut.packageName.orEmpty(), "shortcut") {
+                    openShortcut(shortcut, parsed.text)
+                })
+            } else panel.message("应用与快捷入口搜索已关闭")
+            restoreScopeScroll(presentation)
+            return
+        }
         if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
             val target = sourceRules.firstOrNull { it.id == parsed.sourceId }
             panel.message(if (target != null) "请输入要用 ${target.name} 搜索的关键词"
@@ -463,7 +477,9 @@ class SearchMainActivity : Activity() {
             }
             panel.results.addView(panel.cardWithIcon(hit.title, hit.subtitle, glyph,
                 bindIcon = { image -> bindResultIcon(hit, image) }) {
-                NativeStaticShortcutStore.openAsync(this, hit) { result ->
+                val configured = hit.configuredRule
+                if (configured != null) openShortcut(configured, finishOnSuccess = true)
+                else NativeStaticShortcutStore.openAsync(this, hit) { result ->
                     if (isFinishing || isDestroyed) return@openAsync
                     result.onSuccess { if (hit.kind != "calculator") finish() }
                         .onFailure { showMessage(it.message ?: "所选结果已失效") }
@@ -531,12 +547,7 @@ class SearchMainActivity : Activity() {
         panel.resultHeading("快捷入口", if (directEntries.isEmpty()) "尚未添加" else "已保存")
         directEntries.take(8).forEach { rule ->
             panel.results.addView(panel.card(rule.name, "已保存 · " + rule.packageName.orEmpty(), "shortcut") {
-                val item = NativeLocalSearch.Item("configured_shortcut", rule.name, "已保存",
-                    packageName = rule.packageName, componentName = rule.targetClass,
-                    routeRuleId = rule.id).bindConfiguredRoute(rule)
-                NativeLocalSearch.openAsync(this, item) { result ->
-                    result.onFailure { showMessage(it.message ?: "入口已失效") }
-                }
+                openShortcut(rule)
             })
         }
         if (directEntries.isEmpty()) panel.message("输入后检索应用与已保存入口，或从本机发现更多功能。")
@@ -548,6 +559,18 @@ class SearchMainActivity : Activity() {
         // No invented usage history, contacts or 'frequent apps' copied from the HTML demo.
     }
 
+    private fun shortcutFor(parsed: SearchQueryParser.Parsed): NativeRouteStore.Rule? =
+        parsed.sourceId?.let { id -> sourceRules.firstOrNull { it.id == id && it.enabled && NativeLocalSearch.isConfiguredShortcut(it) } }
+
+    private fun openShortcut(rule: NativeRouteStore.Rule, query: String = "", finishOnSuccess: Boolean = false) {
+        val item = NativeLocalSearch.Item("configured_shortcut", rule.name, "已保存",
+            packageName = rule.packageName, componentName = rule.targetClass, routeRuleId = rule.id).bindConfiguredRoute(rule)
+        NativeLocalSearch.openConfigured(this, item, query, onPrompt = { trackTransientDialog(it) }) { result ->
+            if (isFinishing || isDestroyed) return@openConfigured
+            result.onSuccess { if (finishOnSuccess) finish() }.onFailure { showMessage(it.message ?: "入口已失效") }
+        }
+    }
+
     private fun submitSearch() {
         val input = panel.input.text.toString().trim()
         if (input.isEmpty()) {
@@ -555,6 +578,10 @@ class SearchMainActivity : Activity() {
             return
         }
         val parsed = parseInput(input, sourceAliases(), sourceRules)
+        shortcutFor(parsed)?.let { rule ->
+            if (appearance.scopes.apps) openShortcut(rule, parsed.text) else showMessage("应用与快捷入口搜索已关闭")
+            return
+        }
         if (parsed.kind == SearchQueryParser.Kind.SOURCE_SELECT) {
             panel.clearResults()
             panel.message(if (parsed.sourceId == null) "来源不存在或名称不唯一，请检查 @名称 或使用唯一别名"
@@ -843,8 +870,11 @@ class SearchMainActivity : Activity() {
         panel.setPalette(palette)
         if (Build.VERSION.SDK_INT >= 35) {
             // A View vote, not a forced display mode: idle screens create no frame loop.
-            val rate = if (displayOptions.reduceMotion) View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
-                else View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            val rate = if (displayOptions.reduceMotion) {
+                View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+            } else {
+                View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            }
             panel.resultScroll.setRequestedFrameRate(rate)
             panel.sources.setRequestedFrameRate(rate)
         }

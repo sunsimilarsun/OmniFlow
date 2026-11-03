@@ -28,7 +28,7 @@ class SearchAppAdapterRegistryTest {
         assertEquals("official_web_url", loaded.evidence)
         val probe = SearchAppAdapterRegistry.Probe(
             loaded, SearchAppAdapterRegistry.State.NO_PUBLIC_HANDLER, "unknown")
-        assertFalse(probe.canTest)
+        assertFalse(probe.handlerFound)
         val entry = SearchEntryCatalog.Entry(
             "adapter:" + loaded.id, loaded.name, "待验证的搜索链接", loaded.packageName,
             SearchEntryCatalog.Kind.APP_SEARCH, loaded.urlTemplate,
@@ -130,10 +130,10 @@ class SearchAppAdapterRegistryTest {
     @Test fun emptyUserOverrideAllowedAndNoImplicitAppActivation() {
         assertTrue(SearchAppAdapterRegistry.parse(json()).isEmpty())
         assertFalse(SearchAppAdapterRegistry.Probe(
-            spec(), SearchAppAdapterRegistry.State.NOT_VISIBLE_OR_MISSING, "unknown").canTest)
+            spec(), SearchAppAdapterRegistry.State.NOT_VISIBLE_OR_MISSING, "unknown").handlerFound)
         assertFalse(SearchAppAdapterRegistry.Probe(
-            spec(), SearchAppAdapterRegistry.State.QUERY_FAILED, "unknown").canTest)
+            spec(), SearchAppAdapterRegistry.State.QUERY_FAILED, "unknown").handlerFound)
         assertTrue(SearchAppAdapterRegistry.Probe(
-            spec(), SearchAppAdapterRegistry.State.HANDLER_FOUND, "unverified").canTest)
+            spec(), SearchAppAdapterRegistry.State.HANDLER_FOUND, "unverified").handlerFound)
     }
 }

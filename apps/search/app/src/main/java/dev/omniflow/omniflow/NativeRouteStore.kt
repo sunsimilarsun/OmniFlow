@@ -1,7 +1,6 @@
 package dev.omniflow.omniflow
 
 import android.content.Context
-import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
@@ -384,10 +383,9 @@ object NativeRouteStore {
         require(query.isNotBlank()) { "搜索关键词不能为空" }
         val direct = if (query.startsWith("www.", ignoreCase = true)) "https://" + query
             else query
-        val directUri = Uri.parse(direct)
-        val url = if (directUri.scheme?.lowercase(Locale.ROOT) in setOf("https", "http") &&
-            !directUri.host.isNullOrBlank()) direct
-            else rule.urlTemplate.replace("{query}", encodeQueryComponent(query))
+        val isWebAddress = direct.startsWith("https://", ignoreCase = true) ||
+            direct.startsWith("http://", ignoreCase = true)
+        val url = if (isWebAddress) direct else rule.urlTemplate.replace("{query}", encodeQueryComponent(query))
         val target = URI.create(url)
         require(target.scheme?.lowercase(Locale.ROOT) in setOf("https", "http") &&
             !target.host.isNullOrBlank() && target.userInfo == null) { "URL 目标无效" }
