@@ -418,7 +418,8 @@ class SearchProductActivity : Activity() {
             if (busy) return@button
             syncDraft()
             val next = e.seed.copy(name = e.name.trim(), alias = e.alias.trim(),
-                urlTemplate = if (hasTemplate) e.template.trim() else e.seed.urlTemplate)
+                urlTemplate = if (hasTemplate) e.template.trim() else e.seed.urlTemplate
+            ).let(NativeRouteStore::upgradeLegacyRule)
             runCatching { NativeRouteStore.validateAll(listOf(next)) }.onFailure {
                 error.text = it.message ?: "字段格式无效"
             }.onSuccess {
@@ -445,7 +446,7 @@ class SearchProductActivity : Activity() {
     }
     private fun test(entry: SearchEntryPresentation.Row) {
         if (!entry.enabled || busy) { toast("入口已停用或正在保存"); return }
-        if (entry.rule?.acceptsQuery == true) {
+        if (entry.rule?.let { it.acceptsQuery || it.needsShortcutInput } == true) {
             val content = vertical(); val field = style.input("本次测试关键词", "")
             content.addView(field)
             content.addView(style.label("仅在点击后向该来源提交；系统接受请求不等于功能可用。", 11f, style.sub))

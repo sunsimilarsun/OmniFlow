@@ -11,7 +11,14 @@ Search 是 [九独立 APK 架构](../../docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECT
 
 **v0.22.6 的实际构建、修正、测试、签名和设备验收边界见 [本地编译报告](../../docs/SEARCH_V0226_LOCAL_BUILD_20261031.md)。** 输出路径或源码存在本身不表示编译或安装已经通过。
 
-## 当前源码候选：v0.23.1-dev / versionCode 13
+## 当前版本 0.25.3-dev（versionCode 17）
+
+- 紧凑分类、滑动切换、默认来源选择与 R8 构建延续自 0.25.2。输入 `@来源名 关键词` 可定向提交。重名时需使用唯一别名。
+- 应用内搜索支持标准 Android 搜索和包名限定的适配规则。发现页可用自选关键词试运行，返回后确认、复测或停用。高级管理可导入、导出自定义候选。详见[适配规则格式](../../docs/SEARCH_S1_S2_APP_SEARCH_ADAPTERS_20261031.md)。
+- 多词拼音先匹配完整应用名，再与分词结果合并排序。自定义 Deep Link 支持固定地址或点击后输入参数，保留目标绑定及旧结果复验。
+- 本地运行 `scripts/build_search.ps1` 验证 Debug，运行 `scripts/build_search_performance.ps1` 验证优化包。实际第三方应用是否接收关键词，需在相应应用版本上确认。
+
+## 历史候选 v0.23.1-dev / versionCode 13
 
 本候选整合 `672789ff` 的 v0.22.7 UI/U1–U3 成果与 `cdda74e3` 的 v0.23 透明组件、助手资格和完整快捷目录，避免从旧 main 开发的权限分支覆盖较新的 UI 与数据安全修复。
 
@@ -27,6 +34,8 @@ Search 是 [九独立 APK 架构](../../docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECT
 - [v0.22 集成源码与未验收项目](../../docs/SEARCH_V022_INTEGRATION_HANDOFF_20261031.md)：以该文档作为集成分支的阶段状态；不可混用此前 v0.21 已编译证据。
 
 首批源码包括原生玻璃搜索、应用名称/包名/可用拼音、具备资格时的系统快捷方式、用户配置的 Activity 入口、按需授权的联系人/日程、搜索来源 CRUD、网页路由、系统设置与受限计算。
+
+在 `feature/search-deeplink-shortcuts-20261030` 分支上新增 SearchEVO 式自定义 Deep Link 快捷入口：可按名称/别名搜索、固定 URI 一键打开、`{query}` 模板弹窗输入、从已安装应用选择目标包名；采用 package-limited `ACTION_VIEW`，不会改为任意应用接管。参见 [补充设计](../../docs/SEARCH_SHORTCUT_DEEPLINK_DESIGN_20261030.md)。该增强分支尚未做本轮编译或真机验收。
 
 完整范围与验收依据：
 

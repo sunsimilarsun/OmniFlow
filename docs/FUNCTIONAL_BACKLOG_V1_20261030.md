@@ -102,7 +102,7 @@ Search 按 S0—S6 单线推进。Android App Shortcuts（SR-008）按本轮用�
 | SR-006 | 应用别名/置顶/隐藏 | P0 | 用户可给应用配置别名、置顶或排除搜索；重启后保持 | D12-006、D12-007 |
 | SR-007 | 应用启动 | P0 | 点击结果启动准确 package；卸载、停用或入口失效时提示，不静默启动其他 App | Native Search |
 | SR-008 | Android App Shortcuts | P0/C | 查询并启动系统允许当前宿主访问的快捷方式；无 Shortcut Host 资格时如实降级 | D12-007、Home H0 |
-| SR-009 | 用户自定义快捷入口 | P0 | 用户可配置名称、别名、目标 App 和公开 Intent/Deep Link；启动目标必须合法且可验证 | NativeRouteStore、D12-007 |
+| SR-009 | 用户自定义快捷入口 | P0 | 支持 Activity 和 Deep Link 两种自定义动作：名称/别名/目标包名、固定 URI 或 {query} 模板、已安装应用包名选择、首页与搜索结果中的快捷入口、启停、导入导出、旧结果重验；严格限定目标且禁危险 Scheme | NativeRouteStore、D12-007 |
 | SR-010 | 联系人搜索 | P0/C | 获得 READ_CONTACTS 后按姓名/号码查询；撤权立即停止查询；最小化展示个人信息 | Native Search、D12-006 |
 | SR-011 | 日程搜索 | P0/C | 获得 READ_CALENDAR 后按事件标题查询并打开准确事件；撤权和 Provider 失败有状态 | Native Search、D12-006 |
 | SR-012 | 自定义搜索引擎 CRUD | P0 | 新增、编辑、删除、启停、排序、图标、别名和默认引擎设置 | D12-005、PRD |

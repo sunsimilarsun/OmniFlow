@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -27,6 +28,7 @@ import android.widget.ArrayAdapter
 import android.widget.AdapterView
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ListView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -616,11 +618,12 @@ class SearchSettingsActivity : Activity() {
 
     private fun showAddEntry() {
         AlertDialog.Builder(this).setTitle("添加搜索来源或快捷入口")
-            .setItems(arrayOf("网页搜索引擎", "应用内部搜索", "一键快捷入口")) { _, index ->
+            .setItems(arrayOf("网页搜索引擎", "应用内部搜索", "Activity 快捷入口", "自定义 Deep Link")) { _, index ->
                 when (index) {
                     0 -> showEditor(null, false)
                     1 -> showAppSearchEditor(null)
                     2 -> showEditor(null, true)
+                    3 -> showEditor(null, false, deepLinkEntry = true)
                 }
             }.setNegativeButton("取消", null).show()
     }
@@ -1016,8 +1019,8 @@ class SearchSettingsActivity : Activity() {
         saveRules(next, operation = SearchRuleEditPolicy.Operation.REORDER)
     }
 
-    private fun showEditor(existing: NativeRouteStore.Rule?, activityEntry: Boolean) {
-        val deepLinkEntry = existing?.actionType == "deepLink"
+    private fun showEditor(existing: NativeRouteStore.Rule?, activityEntry: Boolean,
+                           deepLinkEntry: Boolean = existing?.actionType == "deepLink") {
         val wrap = ScrollView(this)
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1038,12 +1041,16 @@ class SearchSettingsActivity : Activity() {
         val name = field("显示名称", existing?.name.orEmpty())
         val alias = field("快捷别名（可留空）", existing?.alias.orEmpty())
         val template = if (!activityEntry)
-            field(if (deepLinkEntry) "已确认的公开链接（不传关键词）" else "https://example.com/search?q={query}",
-                existing?.urlTemplate ?: "https://www.google.com/search?q={query}")
+            field(if (deepLinkEntry) "公开链接，可用 {query} 请求输入" else "https://example.com/search?q={query}",
+                existing?.urlTemplate ?: if (deepLinkEntry) "" else "https://www.google.com/search?q={query}")
             else null
         val targetPackage = field("目标包名（指定 App 时填写）",
             existing?.packageName.orEmpty())
-        val targetClass = if (activityEntry || deepLinkEntry)
+        if (deepLinkEntry) fields.addView(Button(this).apply {
+            text = "从已安装应用选择目标包名"
+            setOnClickListener { pickInstalledSearchApp(targetPackage) { pkg, _ -> targetPackage.setText(pkg) } }
+        })
+        val targetClass = if (activityEntry || deepLinkEntry && existing?.targetClass != null)
             field("公开 Activity 全限定类名", existing?.targetClass.orEmpty())
             else null
         if (activityEntry) {
@@ -1051,7 +1058,7 @@ class SearchSettingsActivity : Activity() {
                 isAllCaps = false
                 text = "选择已安装应用（自动填入公开启动入口）"
                 setOnClickListener {
-                    pickInstalledSearchApp { pkg, appName ->
+                    pickInstalledSearchApp(targetPackage) { pkg, appName ->
                         val activity = packageManager.getLaunchIntentForPackage(pkg)?.component
                         if (activity == null) toast("该应用未提供公开的启动入口")
                         else {
@@ -1100,7 +1107,9 @@ class SearchSettingsActivity : Activity() {
                     targetClass = targetClass?.text?.toString()?.trim()?.ifBlank { null },
                     enabled = existing?.enabled ?: true,
                     iconKey = existing?.iconKey ?: if (activityEntry) "app" else "globe",
-                    showInDock = existing?.showInDock ?: !activityEntry
+                    entryType = if (deepLinkEntry && (existing == null || template?.text.toString().contains("{query}")))
+                        "browsable" else existing?.entryType.orEmpty(),
+                    showInDock = existing?.showInDock ?: (!activityEntry && !deepLinkEntry)
                 )
                 val next = if (existing == null) rules + result
                     else rules.map { if (it.id == existing.id) result else it }
@@ -1142,7 +1151,7 @@ class SearchSettingsActivity : Activity() {
         val pick = Button(this).apply {
             text = "从已安装应用中选择"
             setOnClickListener {
-                pickInstalledSearchApp { pkg, title ->
+                pickInstalledSearchApp(packageName) { pkg, title ->
                     packageName.setText(pkg)
                     if (name.text.isBlank()) name.setText(title + " 搜索")
                 }
@@ -1260,28 +1269,71 @@ class SearchSettingsActivity : Activity() {
         dialog.show()
     }
 
-    private fun pickInstalledSearchApp(onPick: (String, String) -> Unit) {
+    private fun pickInstalledSearchApp(target: EditText, onPick: (String, String) -> Unit) {
         io.execute {
-            val outcome = runCatching {
+            val result = runCatching {
+                val intent = Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
                 val pm = packageManager
-                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                @Suppress("DEPRECATION")
-                val visible = pm.queryIntentActivities(intent, 0)
-                visible.filter { it.activityInfo != null && it.activityInfo.enabled }
-                    .distinctBy { it.activityInfo.packageName }.take(250)
-                    .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-                    .sortedBy { it.second }
+                val found = if (Build.VERSION.SDK_INT >= 33)
+                    pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+                else pm.queryIntentActivities(intent, 0)
+                found.asSequence().mapNotNull { entry ->
+                    val pkg = entry.activityInfo?.packageName ?: return@mapNotNull null
+                    val label = runCatching { entry.loadLabel(pm)?.toString()?.take(80) }.getOrNull() ?: pkg
+                    pkg to label
+                }.distinctBy { it.first }.take(512)
+                    .sortedWith(compareBy({ it.second }, { it.first })).toList()
             }
             ui.post {
-                if (isFinishing || isDestroyed) return@post
-                outcome.onFailure { toast("读取可见应用失败：" + it.javaClass.simpleName) }
-                    .onSuccess { apps ->
-                        if (apps.isEmpty()) { toast("没有可枚举的应用，请手动输入包名"); return@onSuccess }
-                        AlertDialog.Builder(this).setTitle("选择目标应用")
-                            .setItems(apps.map { it.second + " · " + it.first }.toTypedArray()) { _, index ->
-                                onPick(apps[index].first, apps[index].second)
-                            }.setNegativeButton("取消", null).show()
+                if (isFinishing || isDestroyed || !target.isAttachedToWindow) return@post
+                result.onSuccess { apps ->
+                    if (apps.isEmpty()) {
+                        toast("系统未返回可选择的启动应用，请手动填写目标包名")
+                        return@onSuccess
                     }
+                    val container = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(12), dp(10), dp(12), dp(6))
+                    }
+                    val search = EditText(this).apply {
+                        hint = "按应用名或包名筛选"
+                        setSingleLine(true)
+                    }
+                    val list = ListView(this)
+                    val adapter = ArrayAdapter<String>(
+                        this, android.R.layout.simple_list_item_1, mutableListOf<String>())
+                    list.adapter = adapter
+                    var visible = apps
+                    fun filter(value: String) {
+                        visible = apps.filter { it.first.contains(value, ignoreCase = true) ||
+                            it.second.contains(value, ignoreCase = true) }
+                        adapter.clear()
+                        adapter.addAll(visible.map { it.second + "  ·  " + it.first })
+                        adapter.notifyDataSetChanged()
+                    }
+                    filter("")
+                    search.addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int,
+                                                       count: Int, after: Int) {}
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int,
+                                                   count: Int) { filter(s?.toString().orEmpty()) }
+                        override fun afterTextChanged(s: Editable?) {}
+                    })
+                    container.addView(search)
+                    container.addView(list, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp((resources.configuration.screenHeightDp / 2).coerceIn(180, 380))))
+                    val chooser = AlertDialog.Builder(this).setTitle("选择目标 App")
+                        .setView(container).setNegativeButton("取消", null).create()
+                    list.setOnItemClickListener { _, _, position, _ ->
+                        val selected = visible.getOrNull(position) ?: return@setOnItemClickListener
+                        onPick(selected.first, selected.second)
+                        chooser.dismiss()
+                    }
+                    chooser.show()
+                }.onFailure {
+                    toast("读取应用列表失败，请手动输入目标包名")
+                }
             }
         }
     }

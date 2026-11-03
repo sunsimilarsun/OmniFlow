@@ -477,7 +477,7 @@ object NativeLocalSearch {
         rule.actionType in setOf("activity", "deepLink") ||
             rule.actionType == "app_search" && rule.entryType == "open_only"
 
-    internal fun configuredRoute(rules: List<NativeRouteStore.Rule>, selected: Item): NativeRouteStore.Resolved {
+    internal fun configuredRoute(rules: List<NativeRouteStore.Rule>, selected: Item, query: String = ""): NativeRouteStore.Resolved {
         val rule = rules.firstOrNull { it.id == selected.routeRuleId && it.enabled && isConfiguredShortcut(it) }
             ?: throw IllegalArgumentException("此快捷入口已修改或停用，请重新搜索")
         require(selected.kind == "configured_shortcut" && rule.packageName == selected.packageName &&
@@ -489,7 +489,7 @@ object NativeLocalSearch {
             "快捷入口缺少有效的目标应用"
         }
         NativeRouteStore.validateAll(listOf(rule))
-        return NativeRouteStore.resolve("", rule, rules, false)
+        return NativeRouteStore.resolve(query, rule, rules, false)
     }
 
     /** Revalidate user-configured routes on a worker; Android handoff and receipt stay on main. */
@@ -516,10 +516,40 @@ object NativeLocalSearch {
             return
         }
         if (item.kind != "configured_shortcut") { completed(runCatching { open(activity, item) }); return }
+        if (item.configuredRule?.needsShortcutInput == true) {
+            requestShortcutQuery(activity, item, completed)
+        } else openConfigured(activity, item, "", completed)
+    }
+
+    private fun requestShortcutQuery(activity: Activity, item: Item, completed: (kotlin.Result<Unit>) -> Unit) {
+        val input = android.widget.EditText(activity).apply {
+            hint = "输入本次打开所需的关键词"
+            setSingleLine(true)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(4096))
+        }
+        val prompt = android.app.AlertDialog.Builder(activity)
+            .setTitle(item.title).setView(input)
+            .setPositiveButton("打开", null)
+            .setNegativeButton("取消") { dialog, _ -> dialog.cancel() }
+            .setOnCancelListener { completed(kotlin.Result.failure(IllegalStateException("已取消打开快捷入口"))) }
+            .create()
+        prompt.setOnShowListener {
+            prompt.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val query = input.text.toString().trim()
+                if (query.isEmpty()) input.error = "请输入关键词" else {
+                    prompt.dismiss()
+                    openConfigured(activity, item, query, completed)
+                }
+            }
+        }
+        prompt.show()
+    }
+
+    private fun openConfigured(activity: Activity, item: Item, query: String, completed: (kotlin.Result<Unit>) -> Unit) {
         val main = Handler(Looper.getMainLooper())
         val app = activity.applicationContext
         val job = SearchAsyncWorker.submit {
-            val prepared = runCatching { configuredRoute(NativeRouteStore.loadCached(app), item) }
+            val prepared = runCatching { configuredRoute(NativeRouteStore.loadCached(app), item, query) }
             main.post {
                 if (activity.isFinishing || activity.isDestroyed) {
                     completed(kotlin.Result.failure(IllegalStateException("搜索页面已关闭")))

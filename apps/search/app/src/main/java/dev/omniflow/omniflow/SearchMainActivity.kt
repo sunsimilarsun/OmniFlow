@@ -531,7 +531,12 @@ class SearchMainActivity : Activity() {
         panel.resultHeading("快捷入口", if (directEntries.isEmpty()) "尚未添加" else "已保存")
         directEntries.take(8).forEach { rule ->
             panel.results.addView(panel.card(rule.name, "已保存 · " + rule.packageName.orEmpty(), "shortcut") {
-                executeRule(rule, "")
+                val item = NativeLocalSearch.Item("configured_shortcut", rule.name, "已保存",
+                    packageName = rule.packageName, componentName = rule.targetClass,
+                    routeRuleId = rule.id).bindConfiguredRoute(rule)
+                NativeLocalSearch.openAsync(this, item) { result ->
+                    result.onFailure { showMessage(it.message ?: "入口已失效") }
+                }
             })
         }
         if (directEntries.isEmpty()) panel.message("输入后检索应用与已保存入口，或从本机发现更多功能。")
