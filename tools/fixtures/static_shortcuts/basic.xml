@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut android:shortcutId="compose" android:shortcutShortLabel="@string/compose"
+      android:shortcutLongLabel="@string/compose_long" android:icon="@drawable/compose">
+    <intent android:action="android.intent.action.MAIN" android:targetPackage="dev.test.publisher"
+        android:targetClass=".HomeActivity" />
+    <intent android:action="dev.test.publisher.COMPOSE" android:targetPackage="dev.test.publisher"
+        android:targetClass="dev.test.publisher.EditorActivity" android:data="sample://compose?label=中文"
+        android:mimeType="text/plain">
+      <category android:name="android.intent.category.DEFAULT" />
+      <extra android:name="draft" android:value="true" />
+      <extra android:name="count" android:value="7" />
+      <extra android:name="scale" android:value="1.5" />
+      <extra android:name="title" android:value="@string/title" />
+    </intent>
+    <capability-binding android:key="actions.intent.CREATE_MESSAGE"><parameter-binding android:key="text" /></capability-binding>
+  </shortcut>
+  <shortcut android:shortcutId="disabled" android:shortcutShortLabel="暂不可用" android:enabled="false">
+    <intent android:action="android.intent.action.VIEW" android:targetClass=".Disabled" android:targetPackage="dev.test.publisher" />
+  </shortcut>
+  <share-target android:targetClass=".Share"><data android:mimeType="text/plain" /></share-target>
+</shortcuts>
