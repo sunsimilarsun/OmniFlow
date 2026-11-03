@@ -6,10 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
-import android.util.AtomicFile
-import java.io.File
-import java.io.FileNotFoundException
-import java.io.IOException
+import java.util.UUID
 
 /** Device-local bookmarks in the current Android user. The OS still owns and launches the shortcut. */
 internal object NativeSystemShortcutStore {
@@ -27,20 +24,10 @@ internal object NativeSystemShortcutStore {
         val key get() = "system:$owner/$id"
     }
 
-    private fun file(context: Context) = AtomicFile(File(context.filesDir, "$FILE.json"))
-
     @Synchronized fun load(context: Context): List<Ref> {
         check(Looper.myLooper() != Looper.getMainLooper()) { "请在后台读取保存清单" }
-        val store = file(context)
-        val raw = try {
-            store.openRead().use { input ->
-                require(input.channel.size() <= 1024 * 1024) { "保存清单过大" }
-                input.readBytes().toString(Charsets.UTF_8)
-            }
-        } catch (error: FileNotFoundException) {
-            if (store.baseFile.exists()) throw error
-            return emptyList()
-        }
+        val raw = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString("list", null) ?: return emptyList()
+        require(raw.toByteArray(Charsets.UTF_8).size <= 1024 * 1024) { "保存清单过大" }
         val rows = JSONArray(raw)
         require(rows.length() <= LIMIT) { "系统快捷方式清单超过上限" }
         val refs = (0 until rows.length()).map { index ->
@@ -56,19 +43,19 @@ internal object NativeSystemShortcutStore {
         refs.forEach { ref ->
             json.put(JSONObject().put("package", ref.owner).put("id", ref.id).put("label", ref.label))
         }
-        val bytes = json.toString().toByteArray(Charsets.UTF_8)
-        require(bytes.size <= 1024 * 1024) { "系统快捷方式清单过大" }
-        val store = file(context)
-        val output = store.startWrite()
-        try {
-            output.write(bytes)
-            store.finishWrite(output)
-        } catch (error: IOException) {
-            store.failWrite(output)
-            throw error
+        val raw = json.toString()
+        require(raw.toByteArray(Charsets.UTF_8).size <= 1024 * 1024) { "系统快捷方式清单过大" }
+        val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val before = prefs.getString("list", null)
+        val confirmed = prefs.edit().putString("list", raw)
+            .putString("write_nonce", UUID.randomUUID().toString()).commit()
+        if (!confirmed || prefs.getString("list", null) != raw) {
+            // commit() can update the process cache even when disk persistence fails.
+            // Restore the last observed list so that a retry is not mistaken for a duplicate.
+            prefs.edit().putString("list", before).putString("write_nonce", UUID.randomUUID().toString()).commit()
+            throw IllegalStateException("系统快捷方式清单写入未确认，请重试")
         }
         revision++
-        check(load(context) == refs) { "系统快捷方式清单写入未确认，请重试" }
     }
 
     @Synchronized fun save(context: Context, ref: Ref) {
