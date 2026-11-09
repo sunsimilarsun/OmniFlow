@@ -16,7 +16,8 @@ import android.provider.Settings
 internal class SearchPermissionStateMonitor(
     context: Context,
     private val changed: (Snapshot) -> Unit,
-    private val read: () -> Snapshot = { inspect(context.applicationContext) }
+    private val read: () -> Snapshot = { inspect(context.applicationContext) },
+    private val invalidateShortcuts: () -> Unit = { NativeShortcutSearch.invalidate() }
 ) {
     data class Snapshot(val assistant: SearchAssistantAccess.State, val contacts: Boolean, val calendar: Boolean,
                         val error: String? = null)
@@ -28,9 +29,12 @@ internal class SearchPermissionStateMonitor(
     private var receiverRegistered = false
     private var observerRegistered = false
     private var previous: Snapshot? = null
-    private val observer = object : ContentObserver(ui) { override fun onChange(selfChange: Boolean) = refresh() }
+    private var confirmationPending = false
+    private val observer = object : ContentObserver(ui) {
+        override fun onChange(selfChange: Boolean) = refresh(forceDelivery = false)
+    }
     private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) { refresh() }
+        override fun onReceive(context: Context?, intent: Intent?) { refresh(forceDelivery = false) }
     }
 
     fun start() {
@@ -50,8 +54,11 @@ internal class SearchPermissionStateMonitor(
         refresh()
     }
 
-    fun refresh() {
+    fun refresh(forceDelivery: Boolean = true) {
         if (!active) return
+        // A manual refresh or a resumed page needs one completion even if state is unchanged.
+        // Observer events cannot cancel that pending confirmation by starting a newer read.
+        confirmationPending = confirmationPending || forceDelivery
         val token = ++generation
         ui.removeCallbacksAndMessages(null)
         // Role assignment and service readiness are separate asynchronous platform events.
@@ -62,22 +69,24 @@ internal class SearchPermissionStateMonitor(
                 val result = runCatching(read)
                 ui.post {
                     if (!active || generation != token || !current()) return@post
-                    result.onSuccess { latest ->
-                        if (latest != previous) NativeShortcutSearch.invalidate()
-                        previous = latest
-                        changed(latest)
-                    }.onFailure {
-                        changed(Snapshot(SearchAssistantAccess.State(false, false, "query_failed", true,
+                    val latest = result.getOrElse {
+                        Snapshot(SearchAssistantAccess.State(false, false, "query_failed", true,
                             voiceQueryFailed = true),
-                            false, false, "权限状态检查失败，请刷新重试。"))
+                            false, false, "权限状态检查失败，请刷新重试。")
                     }
+                    val notify = confirmationPending || latest != previous
+                    if (latest.assistant != previous?.assistant) invalidateShortcuts()
+                    previous = latest
+                    confirmationPending = false
+                    if (notify) changed(latest)
                 }
             }
         }, delay)
     }
 
     fun stop() {
-        active = false; generation++; ui.removeCallbacksAndMessages(null); reader.cancel()
+        active = false; confirmationPending = false; generation++
+        ui.removeCallbacksAndMessages(null); reader.cancel()
         if (receiverRegistered) runCatching { app.unregisterReceiver(receiver) }
         if (observerRegistered) runCatching { app.contentResolver.unregisterContentObserver(observer) }
         receiverRegistered = false; observerRegistered = false

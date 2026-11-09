@@ -50,6 +50,10 @@ class SearchShortcutsActivity : Activity() {
     private var resumed = false
     private var callbackRegistered = false
     private var callbackProblem = false
+    private val permissionMonitor by lazy { SearchPermissionStateMonitor(this, ::permissionStateChanged) }
+    private var observedAccess: SearchAssistantAccess.State? = null
+    private var permissionObservation = 0L
+    private var loadPermissionObservation = 0L
     private val changeRefresh = Runnable { if (resumed) reload() }
     private val packageCallback = object : LauncherApps.Callback() {
         private fun changed(user: UserHandle) {
@@ -159,9 +163,11 @@ class SearchShortcutsActivity : Activity() {
             }
         } catch (_: RuntimeException) { callbackProblem = true }
         reload()
+        permissionMonitor.start()
     }
     override fun onPause() {
         resumed = false; generation++; signal?.cancel(); pending?.cancel(true)
+        permissionMonitor.stop(); observedAccess = null
         ui.removeCallbacks(changeRefresh)
         if (callbackRegistered) {
             runCatching { (getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps)?.unregisterCallback(packageCallback) }
@@ -169,9 +175,13 @@ class SearchShortcutsActivity : Activity() {
         }
         glass.detach(); super.onPause()
     }
-    override fun onDestroy() { worker.shutdownNow(); ui.removeCallbacksAndMessages(null); super.onDestroy() }
+    override fun onDestroy() {
+        permissionMonitor.close(); worker.shutdownNow(); ui.removeCallbacksAndMessages(null); super.onDestroy()
+    }
     private fun reload() {
         if (!resumed) return
+        ui.removeCallbacks(changeRefresh)
+        loadPermissionObservation = permissionObservation
         opening = false
         signal?.cancel(); pending?.cancel(true)
         val current = ++generation
@@ -183,11 +193,58 @@ class SearchShortcutsActivity : Activity() {
             val result = runCatching { SearchShortcutDirectory.load(applicationContext, cancellation) }
             ui.post {
                 if (!resumed || isFinishing || isDestroyed || generation != current) return@post
-                result.onSuccess { data = it; render() }.onFailure {
+                result.onSuccess {
+                    data = it
+                    reconcileInitialPermissionRead()
+                    render()
+                }.onFailure {
                     status.text = "目录读取失败；原始数据未修改。可重试或打开权限模式检查。"
                 }
             }
         }
+    }
+
+    private fun permissionStateChanged(latest: SearchPermissionStateMonitor.Snapshot) {
+        if (!resumed) return
+        val previous = observedAccess
+        if (previous == latest.assistant) return // Contacts/calendar do not change this directory.
+        observedAccess = latest.assistant
+        permissionObservation++
+        if (previous != null && (previous.hostStatus != latest.assistant.hostStatus ||
+                previous.voiceActive != latest.assistant.voiceActive ||
+                previous.voiceQueryFailed != latest.assistant.voiceQueryFailed)) {
+            queuePermissionRefresh()
+        } else if (previous == null) reconcileInitialPermissionRead()
+        // Role-only changes affect the diagnostic label, not the shortcut query itself.
+        data = data?.copy(access = latest.assistant)
+        if (data != null) render()
+    }
+
+    private fun reconcileInitialPermissionRead() {
+        if (permissionObservation <= loadPermissionObservation) return
+        val observed = observedAccess ?: return
+        val loaded = data ?: return
+        val actualHost = when (observed.hostStatus) {
+            "available" -> "granted"
+            "host_permission_required" -> "denied"
+            else -> null
+        }
+        val loadedHost = loaded.system.diagnostics.hostPermission.takeIf { it in setOf("granted", "denied") }
+        val voice = loaded.system.diagnostics.activeAssistant
+        if ((actualHost != null && loadedHost != null && actualHost != loadedHost) ||
+            (!observed.voiceQueryFailed && voice != null && voice != observed.voiceActive)) queuePermissionRefresh()
+    }
+
+    private fun queuePermissionRefresh() {
+        if (!resumed) return
+        loadPermissionObservation = permissionObservation
+        // Revoke old rows immediately; coalesce observer, service-ready and shortcut callbacks.
+        data = null; rows.removeAllViews(); previous.isEnabled = false; next.isEnabled = false
+        opening = false
+        signal?.cancel(); pending?.cancel(true); generation++
+        status.text = "读取资格已变化，正在更新快捷方式…"
+        ui.removeCallbacks(changeRefresh)
+        ui.postDelayed(changeRefresh, 100L)
     }
     private fun render() {
         if (!::rows.isInitialized) return

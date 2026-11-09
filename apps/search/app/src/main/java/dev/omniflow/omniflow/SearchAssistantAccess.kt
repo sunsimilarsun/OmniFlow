@@ -18,6 +18,7 @@ internal object SearchAssistantAccess {
                      val voiceQueryFailed: Boolean = false) {
         val hostGranted get() = hostStatus == "available"
         val effectiveMode get() = SearchAccessPolicy.effectiveMode(voiceActive, hostGranted)
+        val needsReselection get() = roleHeld && !roleQueryFailed && !voiceQueryFailed && !voiceActive
     }
 
     fun active(context: Context): Boolean = activeOrNull(context) == true
@@ -61,6 +62,9 @@ internal object SearchAssistantAccess {
         }
         openSettings(activity)
     }
+
+    /** Explicit recovery action: Android's settings remain responsible for the user's selection. */
+    fun reselect(activity: Activity) = openSettings(activity)
 
     fun openSettings(activity: Activity) {
         // No resolveActivity preflight: a filtered query is not proof the system cannot open it.

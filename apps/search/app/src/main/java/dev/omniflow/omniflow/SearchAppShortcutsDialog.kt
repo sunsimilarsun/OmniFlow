@@ -42,6 +42,8 @@ internal class SearchAppShortcutsDialog(
     private var rows = emptyList<SearchAppShortcuts.Row>()
     private var saving = false
     private var opening = false
+    private var permissionRefreshPending = false
+    private var initialPermissionState: SearchAssistantAccess.State? = null
     private var inputPrompt: Dialog? = null
     private var latestData: SearchAppShortcuts.Data? = null
     private var loadProblem: String? = null
@@ -129,6 +131,7 @@ internal class SearchAppShortcutsDialog(
                 opening = false; list.isEnabled = true; updateButtons()
                 result.onSuccess { dialog.dismiss() }
                     .onFailure { status.text = it.message ?: "快捷入口未能打开，请重新读取" }
+                if (permissionRefreshPending) refreshPermissions()
             }
         }
         list.setOnItemLongClickListener { _, _, position, _ ->
@@ -149,6 +152,8 @@ internal class SearchAppShortcutsDialog(
     }
 
     private fun reload() {
+        initialPermissionState = null
+        permissionRefreshPending = false
         cancellation.cancel()
         val requestCancellation = CancellationSignal().also { cancellation = it }
         ui.removeCallbacks(timedOut)
@@ -189,8 +194,8 @@ internal class SearchAppShortcutsDialog(
         rows = data.rows
         adapter.notifyDataSetChanged()
         updateDetails()
-        if (opening || saving) return
-        status.text = SearchShortcutDiagnostics.summary(data)
+        if (!opening && !saving) status.text = SearchShortcutDiagnostics.summary(data)
+        initialPermissionState?.let(::reconcilePermissions)
     }
 
     private fun updateDetails() {
@@ -207,6 +212,34 @@ internal class SearchAppShortcutsDialog(
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.isEnabled = enabled
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = enabled
         copyDiagnostics.isEnabled = enabled
+    }
+
+    /** Main's foreground monitor owns observation; the menu never starts a second poller. */
+    fun reconcilePermissions(state: SearchAssistantAccess.State) {
+        val source = latestData?.diagnostics?.system
+        if (source == null || source.status == "pending") {
+            initialPermissionState = state
+            return // Compare once evidence arrives, instead of duplicating the initial load.
+        }
+        initialPermissionState = null
+        refreshPermissions(state)
+    }
+
+    fun refreshPermissions(state: SearchAssistantAccess.State? = null) {
+        if (!current()) return
+        if (state != null) initialPermissionState = null
+        val data = latestData
+        val evidence = data?.diagnostics?.system?.diagnostics
+        val host = when (state?.hostStatus) {
+            "available" -> "granted"
+            "host_permission_required" -> "denied"
+            else -> null
+        }
+        // An explicit reread may already have observed this grant before the monitor did.
+        if (data?.standardPending == false && host != null && evidence?.hostPermission == host &&
+            state?.voiceQueryFailed == false && evidence.activeAssistant == state.voiceActive) return
+        if (opening || saving) { permissionRefreshPending = true; return }
+        reload()
     }
 
     private fun save(row: SearchAppShortcuts.Row) {
@@ -227,6 +260,7 @@ internal class SearchAppShortcutsDialog(
                     onSaved()
                     onMessage("已添加到快捷入口，可直接搜索")
                 }.onFailure { status.text = it.message ?: "添加失败，原有入口未覆盖" }
+                if (permissionRefreshPending) refreshPermissions()
             }
         }
         if (job == null) {

@@ -37,11 +37,22 @@ internal class SearchComponentGlass(
     private var dirty = true
     private var firstDraw = true
     private var syncPosted = false
+    private var scrolling = false
     private var reportedCount = -1
     private var notified: Boolean? = null
     private var listener: Consumer<Boolean>? = null
+    var onScrollMotionChanged: (Boolean) -> Unit = {}
     private val layoutChanged = ViewTreeObserver.OnGlobalLayoutListener { dirty = true }
-    private val scrollChanged = ViewTreeObserver.OnScrollChangedListener { dirty = true }
+    private val scrollSettled = Runnable { if (started) setScrolling(false) }
+    private val scrollChanged = ViewTreeObserver.OnScrollChangedListener {
+        if (started) {
+            dirty = true
+            setScrolling(true)
+            root.removeCallbacks(scrollSettled)
+            // Fling frames keep postponing restoration; ACTION_UP alone is not scroll completion.
+            root.postDelayed(scrollSettled, 140L)
+        }
+    }
     private val deferredSync = Runnable {
         syncPosted = false
         if (started) { dirty = true; root.invalidate() }
@@ -85,6 +96,7 @@ internal class SearchComponentGlass(
         if (!started) return
         started = false
         root.removeCallbacks(deferredSync)
+        root.removeCallbacks(scrollSettled)
         syncPosted = false
         if (root.viewTreeObserver.isAlive) {
             root.viewTreeObserver.removeOnPreDrawListener(preDraw)
@@ -97,6 +109,14 @@ internal class SearchComponentGlass(
         listener = null
         clear()
         notify(false)
+        setScrolling(false)
+    }
+
+    private fun setScrolling(value: Boolean) {
+        if (scrolling == value) return
+        scrolling = value
+        onScrollMotionChanged(value)
+        if (started) { dirty = true; root.invalidate() }
     }
 
     private fun requestNextSync() {

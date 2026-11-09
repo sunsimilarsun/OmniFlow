@@ -93,6 +93,15 @@ class SearchMainActivity : Activity() {
     private var transientDialog: Dialog? = null
     private var appSearchDialog: AlertDialog? = null
     private var appShortcutMenu: SearchAppShortcutsDialog? = null
+    private val permissionMonitor by lazy { SearchPermissionStateMonitor(this, ::permissionStateChanged) }
+    private var observedPermissions: SearchPermissionStateMonitor.Snapshot? = null
+    private var permissionObservation = 0L
+    private var queryPermissionObservation = 0L
+    private var permissionRefreshPending = false
+    private val refreshForPermissions = Runnable {
+        if (resumedForInput && configurationReady && permissionRefreshPending && appShortcutMenu == null)
+            scheduleSearch(panel.input.text.toString())
+    }
     private var resumedForInput = false
     private var launchKeyboardPending = false
     private var keyboardAttemptsRemaining = 0
@@ -165,10 +174,15 @@ class SearchMainActivity : Activity() {
         SearchShortcutIcons.clear()
         componentGlass.start()
         loadSettingsAndSources()
+        permissionMonitor.start()
         scheduleLaunchKeyboard()
     }
     override fun onPause() {
         resumedForInput = false
+        permissionMonitor.stop()
+        observedPermissions = null
+        permissionRefreshPending = false
+        ui.removeCallbacks(refreshForPermissions)
         sessionGeneration++
         if (presentationComplete) scopeScrolls[resultScope] = panel.resultScroll.scrollY
         dismissTransientDialog()
@@ -216,6 +230,7 @@ class SearchMainActivity : Activity() {
         cancelSearch(); sourceBinder.cancel(); queryWorker.shutdownNow(); componentGlass.stop()
         panel.cancelIconLoads()
         configurationLoader.close(); personalLoader.close(); mergeWorker.close(); appShortcutLoader.close(); providers.close()
+        permissionMonitor.close()
         ui.removeCallbacksAndMessages(null)
         if (Build.VERSION.SDK_INT >= 35) root.setOnApplyWindowInsetsListener(null)
         super.onDestroy()
@@ -431,6 +446,9 @@ class SearchMainActivity : Activity() {
     }
 
     private fun scheduleSearch(raw: String) {
+        ui.removeCallbacks(refreshForPermissions)
+        permissionRefreshPending = false
+        queryPermissionObservation = permissionObservation
         if (scrollQuery != raw) { scrollQuery = raw; scopeScrolls.clear() }
         cancelSearch()
         lastPresented = null
@@ -677,6 +695,74 @@ class SearchMainActivity : Activity() {
         lastPresented = PresentedResult(raw, safe)
         renderResults(raw, safe.parsed, safe.items, safe.status, safe.staticReadFailed,
             safe.issues, safe.windows, safe.pendingSources)
+        reconcileInitialPermissionRead()
+    }
+
+    /** The resume path already reloads configuration once. Only later capability changes rerun
+     * the current query; an assistant-role label alone does not cause another package scan. */
+    private fun permissionStateChanged(latest: SearchPermissionStateMonitor.Snapshot) {
+        if (!resumedForInput) return
+        val previous = observedPermissions
+        observedPermissions = latest
+        permissionObservation++
+        if (previous == null) {
+            appShortcutMenu?.let { menu ->
+                // The menu can finish before Main has any comparable query batch.
+                menu.reconcilePermissions(latest.assistant)
+                permissionRefreshPending = true
+                queryPermissionObservation = permissionObservation
+                return
+            }
+            reconcileInitialPermissionRead()
+            return
+        }
+        val shortcutChanged = appearance.scopes.apps &&
+            (previous.assistant.hostStatus != latest.assistant.hostStatus ||
+                previous.assistant.voiceActive != latest.assistant.voiceActive ||
+                previous.assistant.voiceQueryFailed != latest.assistant.voiceQueryFailed)
+        val personalChanged = (appearance.scopes.contacts && previous.contacts != latest.contacts) ||
+            (appearance.scopes.calendar && previous.calendar != latest.calendar)
+        if (shortcutChanged || personalChanged) requestPermissionRefresh(refreshMenu = shortcutChanged)
+    }
+
+    /** A first monitor response can arrive after a query used the old grant. Compare actual
+     * completed source evidence, not pending/failed sources, and never retry the same observation. */
+    private fun reconcileInitialPermissionRead() {
+        if (permissionObservation <= queryPermissionObservation || !configurationReady) return
+        val observed = observedPermissions ?: return
+        if (observed.error != null) return
+        val status = lastPresented?.batch?.status ?: return
+        val reportedHost = when (status.shortcutStatus) {
+            "available", "empty" -> true
+            "host_permission_required" -> false
+            else -> null
+        }
+        val currentHost = when (observed.assistant.hostStatus) {
+            "available" -> true
+            "host_permission_required" -> false
+            else -> null
+        }
+        val shortcutMismatch = appearance.scopes.apps && reportedHost != null && currentHost != null && reportedHost != currentHost
+        val personalMismatch = (appearance.scopes.contacts && status.contactsStatus !in setOf("not_searched", "disabled", "pending") &&
+                status.contactsGranted != observed.contacts) ||
+            (appearance.scopes.calendar && status.calendarStatus !in setOf("not_searched", "disabled", "pending") &&
+                status.calendarGranted != observed.calendar)
+        if (shortcutMismatch || personalMismatch) requestPermissionRefresh(refreshMenu = shortcutMismatch)
+    }
+
+    private fun requestPermissionRefresh(refreshMenu: Boolean) {
+        if (!resumedForInput || !configurationReady) return // The pending configuration load will use fresh grants.
+        permissionRefreshPending = true
+        queryPermissionObservation = permissionObservation
+        val menu = appShortcutMenu
+        if (menu != null) {
+            if (refreshMenu) menu.refreshPermissions(observedPermissions?.assistant)
+            return // Preserve this menu's query/session token until it is dismissed.
+        }
+        cancelSearch()
+        setResultsEnabled(false)
+        ui.removeCallbacks(refreshForPermissions)
+        ui.post(refreshForPermissions)
     }
 
     private fun mergedQueryStatus(results: List<NativeLocalSearch.Result>): NativeLocalSearch.Result? {
@@ -1050,6 +1136,10 @@ class SearchMainActivity : Activity() {
         trackTransientDialog(menu.dialog) {
             menu.dismissed()
             if (appShortcutMenu === menu) appShortcutMenu = null
+            if (permissionRefreshPending && resumedForInput) {
+                ui.removeCallbacks(refreshForPermissions)
+                ui.post(refreshForPermissions)
+            }
         }
         menu.show()
     }
@@ -1507,6 +1597,7 @@ class SearchMainActivity : Activity() {
             blurEnabled = enabled
             panel.setBackgroundBlurEnabled(enabled)
         }
+        componentGlass.onScrollMotionChanged = panel::setResultMotion
     }
 
     private fun installInsets() {

@@ -31,7 +31,7 @@ class SearchAccessActivity : Activity() {
     }
     private lateinit var root: ScrollView
     private lateinit var rows: LinearLayout
-    private lateinit var glass: SearchComponentGlass
+    private lateinit var glass: SearchGlassPageWindow
     private var resumed = false
     private lateinit var monitor: SearchPermissionStateMonitor
     private lateinit var rootSession: SearchRootAuthorizationSession
@@ -78,13 +78,7 @@ class SearchAccessActivity : Activity() {
         monitor = SearchPermissionStateMonitor(this, { latest ->
             state = latest.assistant
             if (assistantPending) assistantPending = false
-            assistantNote = latest.error ?: when {
-                latest.assistant.roleQueryFailed || latest.assistant.voiceQueryFailed ||
-                    latest.assistant.hostStatus == "query_failed" -> "系统状态检查失败，请刷新重试。"
-                latest.assistant.voiceActive && latest.assistant.hostGranted -> "助手服务与快捷方式访问均已获得。"
-                latest.assistant.roleHeld || latest.assistant.voiceActive -> "已选择助手；服务和快捷方式访问资格仍分别核验。"
-                else -> "尚未选择 Search 为助手，普通搜索仍可使用。"
-            }
+            assistantNote = latest.error ?: SearchAssistantRecoveryPolicy.describe(latest.assistant).message
             if (resumed) render()
         })
         restoreScroll = retained?.scroll ?: savedInstanceState?.getInt("scroll", 0)
@@ -104,9 +98,8 @@ class SearchAccessActivity : Activity() {
                 WindowInsets.CONSUMED
             }
         }
-        glass = SearchComponentGlass(this, root, {
-            (0 until rows.childCount).map(rows::getChildAt)
-        }) { }
+        glass = SearchGlassPageWindow(this) { OmniPalette.current(this) }
+        glass.attach()
         render()
     }
     override fun onNewIntent(incoming: Intent) {
@@ -119,7 +112,7 @@ class SearchAccessActivity : Activity() {
         if (resumed) consumeAuthorizationRequest()
     }
     override fun onResume() {
-        super.onResume(); resumed = true; glass.start()
+        super.onResume(); resumed = true; glass.refresh()
         rootSession.attach { if (resumed) render() }
         monitor.start(); reloadPreferences()
         consumeAuthorizationRequest()
@@ -132,7 +125,7 @@ class SearchAccessActivity : Activity() {
         resumed = false; dataGeneration++; monitor.stop(); rootSession.detach()
         managerGeneration++; managerJob?.cancel(true); managerJob = null; managerBusy = false
         modal?.dismiss(); modal = null
-        glass.stop(); super.onPause()
+        glass.detach(); super.onPause()
     }
     override fun onDestroy() {
         dataGeneration++; monitor.close(); managerGeneration++; managerJob?.cancel(true)
@@ -177,10 +170,13 @@ class SearchAccessActivity : Activity() {
         }
     }
 
-    private fun requestAssistant() {
+    private fun requestAssistant(reselect: Boolean = false) {
         if (!resumed || assistantPending) return
         beginAssistantRequest()
-        runCatching { SearchAssistantAccess.request(this) }.onFailure {
+        render()
+        runCatching {
+            if (reselect) SearchAssistantAccess.reselect(this) else SearchAssistantAccess.request(this)
+        }.onFailure {
             assistantPending = false
             assistantNote = it.message ?: "无法打开系统授权入口"
             monitor.start()
@@ -381,10 +377,12 @@ class SearchAccessActivity : Activity() {
         section("普通模式 · 可用", "应用、公开搜索和手动入口不要求 Root 或默认助手。系统快捷方式、联系人和日程各有独立授权条件。")
         dataPermissions()
         val current = state
+        val guidance = SearchAssistantRecoveryPolicy.describe(current)
         section("助手权限", buildString {
             append("选择 Search 会替换原默认助手，现有桌面保持不变。\n")
             if (current == null) append("正在检查系统状态…")
             else {
+                append(guidance.title).append('\n')
                 append("助手角色：")
                 append(if (Build.VERSION.SDK_INT < 29) "旧系统按服务判断" else if (current.roleQueryFailed)
                     "查询失败" else if (current.roleHeld) "已选择" else "未选择")
@@ -396,9 +394,14 @@ class SearchAccessActivity : Activity() {
                 append("\n快捷方式资格：${hostLabel(current.hostStatus)}")
             }
             if (assistantNote.isNotEmpty()) append("\n$assistantNote")
+            if (current?.needsReselection == true) append("\n\n${guidance.reselectionSteps}")
         }) {
-            button(this, if (assistantPending) "等待系统授权返回…" else if (current?.roleHeld == true || current?.voiceActive == true)
-                "更改默认助手" else "获取助手权限") { requestAssistant() }
+            button(this, when {
+                assistantPending -> "等待系统设置返回…"
+                current?.needsReselection == true -> "重新选择 Search"
+                current?.roleHeld == true || current?.voiceActive == true -> "更改默认助手"
+                else -> "获取助手权限"
+            }) { requestAssistant(reselect = current?.needsReselection == true) }
                 .isEnabled = !assistantPending
             button(this, "系统助手设置 / 恢复原助手") {
                 beginAssistantRequest()

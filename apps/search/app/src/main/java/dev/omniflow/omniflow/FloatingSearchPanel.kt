@@ -25,6 +25,7 @@ internal class FloatingSearchPanel(
     private var options = SearchDisplayOptions()
     private var style = SearchProductStyle(context, palette.dark, options)
     private var backgroundBlur = false
+    private var resultMotion = false
     private var showSourceLabels = true
     private var activeResultScope = SearchResultScope.ALL
     private var onScopeChanged: (String) -> Unit = {}
@@ -166,6 +167,21 @@ internal class FloatingSearchPanel(
         if (backgroundBlur == enabled) return
         backgroundBlur = enabled; repaint()
     }
+    /** Keep the fixed controls blurred; moving rows use their existing translucent background.
+     * This transition never rebinds icons or rebuilds the result views.
+     */
+    fun setResultMotion(moving: Boolean) {
+        if (resultMotion == moving) return
+        resultMotion = moving
+        repaintResultBackgrounds()
+    }
+    private fun repaintResultBackgrounds() {
+        for (i in 0 until results.childCount) {
+            val row = results.getChildAt(i)
+            if (row.tag == "glass_result") row.background =
+                style.glass(if (row === noticeView) 14 else 17, backgroundBlur && !resultMotion)
+        }
+    }
     fun setSourceLabelVisibility(visible: Boolean) {
         showSourceLabels = visible
         manageLabel.visibility = if (visible) View.VISIBLE else View.GONE
@@ -187,16 +203,22 @@ internal class FloatingSearchPanel(
         current.setImageDrawable(selectedIcon ?: OmniGlyph("search", style.accent))
         scopeTabs.applyStyle(style, options.reduceMotion)
         setSourceLabelVisibility(showSourceLabels)
-        for (i in 0 until results.childCount) {
-            results.getChildAt(i).takeIf { it.tag == "glass_result" }?.background = style.glass(17, backgroundBlur)
-        }
+        repaintResultBackgrounds()
         for (i in 0 until sources.childCount) sources.getChildAt(i).background = style.glass(12, backgroundBlur)
         hints.forEach { it.setTextColor(style.sub) }
         bindButtonIcons()
     }
     /** Search surfaces only; permission management belongs to settings. */
-    fun glassSurfaces(): List<View> = listOf<View>(surface, dock) + scopeTabs.glassSurfaces() +
-        (0 until results.childCount).map(results::getChildAt).filter { it.tag == "glass_result" }
+    fun glassSurfaces(): List<View> {
+        val fixed = listOf<View>(surface, dock) + scopeTabs.glassSurfaces()
+        if (resultMotion) return fixed
+        return buildList {
+            addAll(fixed)
+            for (i in 0 until results.childCount) {
+                results.getChildAt(i).takeIf { it.tag == "glass_result" }?.let(::add)
+            }
+        }
+    }
     fun selected(name: String, glyph: String, appIcon: Drawable? = null) {
         current.contentDescription = "默认搜索方式 $name；有词时搜索，空输入选择默认，长按管理"
         selectedIcon = appIcon ?: OmniGlyph(glyph, style.accent)
@@ -239,7 +261,7 @@ internal class FloatingSearchPanel(
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(68); setPadding(dp(11), dp(10), dp(11), dp(10))
-            tag = "glass_result"; background = style.glass(17, backgroundBlur)
+            tag = "glass_result"; background = style.glass(17, backgroundBlur && !resultMotion)
             isClickable = true; isFocusable = true; contentDescription = "$title，$subtitle"
             setOnClickListener { click() }
         }
@@ -285,7 +307,7 @@ internal class FloatingSearchPanel(
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
             results.addView(this, 0); noticeView = this
         }
-        notice.text = text; notice.background = style.glass(14, backgroundBlur)
+        notice.text = text; notice.background = style.glass(14, backgroundBlur && !resultMotion)
     }
     fun message(text: String) {
         val label = style.label(text, 12f, style.sub).apply { setPadding(dp(12), dp(15), dp(12), dp(15)) }
