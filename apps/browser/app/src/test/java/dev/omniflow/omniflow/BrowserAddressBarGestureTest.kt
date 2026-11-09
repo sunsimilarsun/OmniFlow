@@ -27,14 +27,7 @@ class BrowserAddressBarGestureTest {
         val gestures=BrowserGestureController(activity)
         val commands=mutableListOf<String>()
         val panel=BrowserChromePanel(activity,commands::add,{_,_->},{},{})
-        // Robolectric has no Chromium layout provider; give its WebView the
-        // viewport requested by the fixture while retaining real View bounds.
-        val page=object:WebView(activity){
-            override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int){
-                setMeasuredDimension(View.MeasureSpec.getSize(widthMeasureSpec),
-                    View.MeasureSpec.getSize(heightMeasureSpec))
-            }
-        }
+        val page=WebView(activity)
         private val root=FrameLayout(activity)
         var cancellations=0
         private val downTime=SystemClock.uptimeMillis()
@@ -55,8 +48,21 @@ class BrowserAddressBarGestureTest {
             root.measure(View.MeasureSpec.makeMeasureSpec(360,View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(800,View.MeasureSpec.EXACTLY))
             root.layout(0,0,360,800)
+            // ShadowWebView's proxy ViewDelegate does not apply setFrame.
+            // Supply only the fixture viewport; visibility and hit testing
+            // still use the real View bounds and attached parent hierarchy.
+            page.left=0;page.top=0;page.right=360;page.bottom=740
         }
-        fun bounds(view:View)=Rect().also { assertTrue(view.getGlobalVisibleRect(it)) }
+        private fun describeHierarchy(view:View)=generateSequence(view){it.parent as? View}.joinToString("\n"){item->
+            val position=IntArray(2);item.getLocationOnScreen(position)
+            "${item.javaClass.name}: bounds=(${item.left},${item.top},${item.right},${item.bottom}) " +
+                "measured=${item.measuredWidth}x${item.measuredHeight} visibility=${item.visibility} " +
+                "windowVisibility=${item.windowVisibility} shown=${item.isShown} attached=${item.isAttachedToWindow} " +
+                "alpha=${item.alpha} screen=(${position[0]},${position[1]})"
+        }
+        fun bounds(view:View)=Rect().also {
+            assertTrue("Expected visible bounds for:\n${describeHierarchy(view)}",view.getGlobalVisibleRect(it))
+        }
         fun bar()=Rect(panel.footerBounds())
         fun event(action:Int,x:Float,y:Float):MotionEvent {
             val time=SystemClock.uptimeMillis()
