@@ -9,6 +9,7 @@ internal object SearchPerformancePolicy {
     // Per optional Provider, including queued time. A deadline is a partial-result boundary,
     // never evidence that the Provider contains no matches or that Binder has stopped running.
     const val PROVIDER_BUDGET_MS = 1200L
+    const val APP_SEARCH_BUDGET_MS = 1200L
 
     fun queryDelayMs(previousAtMs: Long?, nowMs: Long): Long = when {
         previousAtMs == null || nowMs < previousAtMs -> 0L

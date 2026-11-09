@@ -66,6 +66,9 @@ object NativeLocalSearch {
         }
     }
 
+    /** A public search destination, not a claim that the app contains matching content. */
+    data class AppSearchEndpoint(val packageName: String, val className: String, val label: String)
+
     data class Result(
         val items: List<Item>,
         val contactsGranted: Boolean,
@@ -80,7 +83,9 @@ object NativeLocalSearch {
         val contactsStatus: String = "not_searched",
         val calendarStatus: String = "not_searched",
         val configuredShortcutsStatus: String = "not_searched",
-        val pickedShortcutStatus: String = "not_searched"
+        val pickedShortcutStatus: String = "not_searched",
+        val appSearchEndpoints: List<AppSearchEndpoint> = emptyList(),
+        val appSearchStatus: String = "not_searched"
     )
 
     /** Do not scan contacts, calendars or launcher apps for long text and URLs. */
@@ -113,6 +118,7 @@ object NativeLocalSearch {
         launcherGeneration.incrementAndGet()
         launcherSnapshot = null
         NativeShortcutSearch.invalidate()
+        NativeAppSearchDiscovery.invalidate()
     }
 
     // ICU transliteration was exposed by Android API 29. Some ROMs omit the
@@ -329,7 +335,28 @@ object NativeLocalSearch {
 
     internal data class JointResult(val result: Result, val verifiedMatches: Set<Item>, val warnings: List<String>)
 
-    internal enum class JointSource { ALL, FAST, SYSTEM_SHORTCUTS, CONTACTS, CALENDAR }
+    internal enum class JointSource { ALL, FAST, SYSTEM_SHORTCUTS, CONTACTS, CALENDAR, APP_SEARCH }
+
+    /** Discovery receives no query. Its own bounded lane must never delay local matches. */
+    private fun searchAppEndpoints(context: Context, cancellation: CancellationSignal,
+                                   scopes: SearchScopes): JointResult {
+        var scan: NativeAppSearchDiscovery.Scan? = null
+        val readStatus = if (!scopes.apps) "disabled" else guardedProvider {
+            scan = NativeAppSearchDiscovery.snapshot(context, cancellation)
+        }
+        checkCancellation(cancellation)
+        val status = if (readStatus != "available") readStatus else when {
+            scan?.partial == true -> "partial"
+            scan?.truncated == true -> "truncated"
+            scan?.endpoints.isNullOrEmpty() -> "empty"
+            else -> "available"
+        }
+        return JointResult(Result(emptyList(), granted(context, Manifest.permission.READ_CONTACTS),
+            granted(context, Manifest.permission.READ_CALENDAR), appsEnabled = scopes.apps,
+            appSearchEndpoints = scan?.endpoints.orEmpty().map {
+                AppSearchEndpoint(it.packageName, it.className, it.label)
+            }, appSearchStatus = status), emptySet(), emptyList())
+    }
 
     /** Query each app/shortcut snapshot once, matching ALL terms before any display cap.
      * Personal Providers stay bounded and cancellable; no private index is constructed.
@@ -338,6 +365,7 @@ object NativeLocalSearch {
                              scopes: SearchScopes, source: JointSource = JointSource.ALL): JointResult {
         check(Looper.myLooper() != Looper.getMainLooper()) { "本机搜索必须在后台执行" }
         checkCancellation(cancellation)
+        if (source == JointSource.APP_SEARCH) return searchAppEndpoints(context, cancellation, scopes)
         if (NativeSearchUtilities.looksLikeCalculation(text) || !shouldSearchLocal(text))
             return JointResult(search(context, text, cancellation, scopes), emptySet(), emptyList())
         val plan = SearchCandidatePolicy.plan(text)

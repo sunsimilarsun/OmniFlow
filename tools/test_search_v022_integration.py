@@ -67,9 +67,14 @@ class SearchUnifiedIntegrationTest(unittest.TestCase):
         self.assertIn("NativeAppSearchDiscovery.standardTarget(activity, requested)", dispatch)
         self.assertIn("intent.setComponent(receiver)", dispatch)
         self.assertIn("require(target.packageName == component.packageName)", protocol)
-        self.assertIn("require(accessible(context, target))", protocol)
+        self.assertIn("require(canAccess(target))", protocol)
+        self.assertIn("canAccess: (ComponentName) -> Boolean = { accessible(context, it) }", protocol)
+        self.assertIn("declaredSearchTarget(context, search, component) { readPublic(it) != null }", protocol)
+        self.assertIn("it.exported && it.enabled", protocol)
+        self.assertIn("it.applicationInfo?.enabled == true", protocol)
         self.assertIn('rule.entryType == "public_intent" && standardQuery', dispatch)
-        self.assertIn("bindKeywordReceiver(activity, target, ComponentName(pkg, resolved.name), true)", dispatch)
+        self.assertIn("bindKeywordReceiver(activity, target, ComponentName(pkg, resolved.name), true,", dispatch)
+        self.assertIn("standardQuery && requireDeclaredStandard", dispatch)
 
     def test_source_dock_remains_immediate_search_only(self):
         policy = self.read("SearchSourcePolicy.kt")

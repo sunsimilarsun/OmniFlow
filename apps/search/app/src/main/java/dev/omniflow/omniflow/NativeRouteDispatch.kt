@@ -10,16 +10,26 @@ import android.net.Uri
 /** Search-owned explicit dispatch. Never inject text or silently change the chosen app.
  * Success means Android accepted a handoff, not that the target performed a search. */
 object NativeRouteDispatch {
-    fun execute(activity: Activity, route: NativeRouteStore.Resolved, openInternal: (String) -> Unit) {
+    fun execute(activity: Activity, route: NativeRouteStore.Resolved, openInternal: (String) -> Unit) =
+        executeChecked(activity, route, { true }, false, openInternal)
+
+    fun executeInSession(activity: Activity, route: NativeRouteStore.Resolved,
+                         currentSession: () -> Boolean, openInternal: (String) -> Unit) =
+        executeChecked(activity, route, currentSession, true, openInternal)
+
+    private fun executeChecked(activity: Activity, route: NativeRouteStore.Resolved,
+                               currentSession: () -> Boolean, requireDeclaredStandard: Boolean,
+                               openInternal: (String) -> Unit) {
         val rule=route.rule
         NativeRouteStore.validateAll(listOf(rule))
         require(rule.enabled) { "此搜索来源已停用" }
         if (rule.actionType == "app_search") {
-            executeAppSearch(activity, route)
+            executeAppSearch(activity, route, currentSession, requireDeclaredStandard)
             return
         }
         if(rule.mode=="internalBrowser"){
             require(rule.actionType=="url"){"内置浏览器仅支持 URL 规则"}
+            require(currentSession()) { "页面或应用偏好已改变，未执行搜索" }
             openInternal(route.url);return
         }
         val target=if(rule.actionType=="activity"){
@@ -64,12 +74,15 @@ object NativeRouteDispatch {
             }
         }
         // No catch/retry/chooser or fallback. Caller reports the exact failure.
+        require(currentSession()) { "页面或应用偏好已改变，未执行搜索" }
         activity.startActivity(target)
     }
-    private fun executeAppSearch(activity: Activity, route: NativeRouteStore.Resolved) {
+    private fun executeAppSearch(activity: Activity, route: NativeRouteStore.Resolved,
+                                 currentSession: () -> Boolean, requireDeclaredStandard: Boolean) {
         val rule = route.rule
         require(rule.enabled) { "应用搜索来源已停用" }
         val pkg = rule.packageName ?: throw IllegalArgumentException("目标应用包名为空")
+        require(pkg != activity.packageName) { "应用搜索目标不能指向 Search 自身" }
         val pm = activity.packageManager
         val standardQuery = rule.intentAction.ifBlank { Intent.ACTION_SEARCH } == Intent.ACTION_SEARCH &&
             rule.queryKey == SearchManager.QUERY
@@ -81,7 +94,8 @@ object NativeRouteDispatch {
             "public_activity" -> {
                 val cls = rule.targetClass ?: throw IllegalArgumentException("缺少公开 Activity")
                 val requested = ComponentName(pkg, cls)
-                bindKeywordReceiver(activity, keywordIntent(rule, route.query), requested, standardQuery)
+                bindKeywordReceiver(activity, keywordIntent(rule, route.query), requested, standardQuery,
+                    requireDeclaredStandard)
             }
             "public_web" -> Intent(Intent.ACTION_VIEW, Uri.parse(route.url))
             else -> throw IllegalArgumentException("不支持的应用内部搜索接口")
@@ -93,16 +107,20 @@ object NativeRouteDispatch {
                 // though an explicit package-bound startActivity can work.
                 // No implicit browser or other-app fallback is permitted.
                 // The caller catches ActivityNotFoundException if it is absent.
-                require(target.getPackage() == pkg) { "搜索链接必须绑定指定 App" }
+                require(target.component == null && target.getPackage() == pkg) { "搜索链接必须绑定指定 App" }
             } else {
                 require(resolved != null) { "未发现可处理该公开搜索接口的应用" }
+                require(resolved.packageName != activity.packageName && resolved.exported && resolved.enabled &&
+                    resolved.applicationInfo?.enabled != false &&
+                    (resolved.permission.isNullOrBlank() || activity.checkSelfPermission(resolved.permission) ==
+                        PackageManager.PERMISSION_GRANTED)) { "搜索入口未公开、已停用或当前无权访问" }
                 if (rule.entryType != "public_web") {
-                    require(resolved.packageName == pkg &&
-                        resolved.exported && resolved.enabled) {
+                    require(resolved.packageName == pkg) {
                         "搜索接口未由指定 App 公开"
                     }
                     if (rule.entryType == "public_intent" && standardQuery) {
-                        bindKeywordReceiver(activity, target, ComponentName(pkg, resolved.name), true)
+                        bindKeywordReceiver(activity, target, ComponentName(pkg, resolved.name), true,
+                            requireDeclaredStandard)
                     }
                 } else {
                     require(resolved.packageName != activity.packageName) {
@@ -112,11 +130,14 @@ object NativeRouteDispatch {
             }
         }
         target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        require(currentSession()) { "页面或应用偏好已改变，未执行搜索" }
         activity.startActivity(target)
     }
 
     private fun bindKeywordReceiver(activity: Activity, intent: Intent, requested: ComponentName,
-                                    standardQuery: Boolean): Intent {
+                                    standardQuery: Boolean, requireDeclaredStandard: Boolean): Intent {
+        if (standardQuery && requireDeclaredStandard) require(NativeAppSearchDiscovery.isAvailable(activity,
+            requested.packageName, requested.className)) { "应用已撤销公开搜索声明，请重新搜索" }
         val receiver = if (standardQuery)
             NativeAppSearchDiscovery.standardTarget(activity, requested) else requested
         val info = activity.packageManager.getActivityInfo(receiver, 0)

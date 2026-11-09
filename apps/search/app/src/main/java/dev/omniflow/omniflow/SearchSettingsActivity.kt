@@ -354,7 +354,7 @@ class SearchSettingsActivity : Activity() {
         actionButton("复制自定义适配器 JSON") {
             exportCustomAdapters()
         }
-        description("适配器 JSON 仅保存待验证的 HTTPS 搜索链接模板；" +
+        description("适配器 JSON 保存待验证的网页链接或公开应用搜索 URI；" +
             "不会直接修改已启用来源、快捷入口或默认搜索方式。")
         description("规则 JSON 只备份搜索来源，不包含从应用选择的快捷方式、" +
             "敏感授权或外观偏好。快捷方式仍留在 Search 私有存储。")
@@ -1523,7 +1523,7 @@ class SearchSettingsActivity : Activity() {
         }
         val dialog = AlertDialog.Builder(this)
             .setTitle("导入应用搜索适配器候选")
-            .setMessage("仅接受经校验的 HTTPS 搜索模板。" +
+            .setMessage("接受经校验的 HTTPS 模板，或标为 user_supplied 的公开应用搜索 URI。" +
                 "导入会替换自定义适配器清单，不影响内置模板和已保存的搜索来源。" +
                 "所有新候选必须在目标 App 上手动试运行，不能直接认定兼容。")
             .setView(field)

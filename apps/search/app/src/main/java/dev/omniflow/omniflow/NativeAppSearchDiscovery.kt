@@ -4,7 +4,11 @@ import android.app.SearchManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
+import android.os.Process
 import java.util.Locale
 
 /**
@@ -28,8 +32,30 @@ internal object NativeAppSearchDiscovery {
     data class Scan(val endpoints: List<Endpoint>, val partial: Boolean, val truncated: Boolean)
 
     private const val MAX_ENDPOINTS = 120
+    private const val MAX_INPUT_COMPONENTS = 256
+    private val snapshots = SearchAppSearchSnapshotCache<Scan>()
     private val PACKAGE = Regex("""[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+""")
     private val CLASS = Regex("""[A-Za-z_.$][A-Za-z0-9_.$]*""")
+
+    /** No personal queries are cached or sent to other apps. Caller runs this on a worker. */
+    fun snapshot(context: Context, cancellation: CancellationSignal? = null): Scan {
+        val app = context.applicationContext
+        val identity = "${Process.myUid()}:${app.packageName}:${app.applicationInfo.dataDir}"
+        return snapshots.get(identity, { checkCancellation(cancellation) }) { discover(app, cancellation) }
+    }
+
+    /** Package changes and explicit refresh invalidate metadata; no Binder call occurs here. */
+    fun invalidate() = snapshots.invalidate()
+
+    private fun checkCancellation(cancellation: CancellationSignal?) {
+        cancellation?.throwIfCanceled()
+        if (Thread.currentThread().isInterrupted) throw OperationCanceledException()
+    }
+
+    private fun checkReadFailure(error: RuntimeException, cancellation: CancellationSignal?) {
+        if (error is OperationCanceledException) throw error
+        checkCancellation(cancellation)
+    }
 
     /** Pure deduplication and deterministic ordering, independently unit-testable. */
     fun normalize(entries: List<Endpoint>): List<Endpoint> {
@@ -66,47 +92,81 @@ internal object NativeAppSearchDiscovery {
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun label(context: Context, component: ComponentName): String {
-        return runCatching {
-            context.packageManager.getActivityInfo(component, 0)
-                .loadLabel(context.packageManager)?.toString()
-        }.getOrNull().orEmpty().ifBlank { component.packageName }
-    }
-
     /** No user's query is sent to target applications during discovery. */
     @Suppress("DEPRECATION")
-    fun discover(context: Context): Scan {
+    @JvmOverloads
+    fun discover(context: Context, cancellation: CancellationSignal? = null): Scan {
+        checkCancellation(cancellation)
         val raw = mutableListOf<Endpoint>()
+        val pm = context.packageManager
         val search = context.getSystemService(Context.SEARCH_SERVICE) as? SearchManager
         var partial = search == null
+        var truncated = false
+        var scanned = 0
+        val metadata = HashMap<ComponentName, ActivityInfo?>()
+        fun readPublic(component: ComponentName): ActivityInfo? {
+            checkCancellation(cancellation)
+            if (component.packageName == context.packageName) return null
+            if (metadata.containsKey(component)) return metadata[component]
+            val info = try { pm.getActivityInfo(component, 0) }
+            catch (_: PackageManager.NameNotFoundException) { partial = true; null }
+            catch (error: RuntimeException) { checkReadFailure(error, cancellation); partial = true; null }
+            checkCancellation(cancellation)
+            val allowed = info?.takeIf { it.packageName == component.packageName && it.exported && it.enabled &&
+                it.applicationInfo?.enabled == true && (it.permission.isNullOrBlank() ||
+                    context.checkSelfPermission(it.permission) == PackageManager.PERMISSION_GRANTED) }
+            if (info != null && info.applicationInfo == null) partial = true
+            metadata[component] = allowed
+            return allowed
+        }
+        fun title(component: ComponentName): String = runCatching {
+            readPublic(component)?.loadLabel(pm)?.toString()
+        }.getOrElse { error ->
+            if (error is RuntimeException) checkReadFailure(error, cancellation)
+            null
+        }.orEmpty().ifBlank { component.packageName }
+        fun takeInput(): Boolean {
+            checkCancellation(cancellation)
+            if (scanned >= MAX_INPUT_COMPONENTS) { truncated = true; return false }
+            scanned++
+            return true
+        }
         val global = try {
             search?.searchablesInGlobalSearch.orEmpty()
-        } catch (_: RuntimeException) {
+        } catch (error: RuntimeException) {
+            checkReadFailure(error, cancellation)
             partial = true
             emptyList()
         }
         for (info in global) {
+            if (!takeInput()) break
             val component = info.searchActivity ?: continue
-            if (!accessible(context, component)) continue
+            if (readPublic(component) == null) continue
             raw.add(Endpoint(component.packageName, component.className,
-                label(context, component), Evidence.SEARCHABLE_INFO))
+                title(component), Evidence.SEARCHABLE_INFO))
         }
         // ACTION_SEARCH is often declared without CATEGORY_DEFAULT; do not use
         // MATCH_DEFAULT_ONLY or assume a target's launcher is its searchable Activity.
-        val candidates = try {
-            context.packageManager.queryIntentActivities(Intent(Intent.ACTION_SEARCH), 0)
-        } catch (_: RuntimeException) {
+        checkCancellation(cancellation)
+        val candidates = if (scanned >= MAX_INPUT_COMPONENTS) {
+            truncated = true
+            emptyList()
+        } else try {
+            pm.queryIntentActivities(Intent(Intent.ACTION_SEARCH), 0)
+        } catch (error: RuntimeException) {
+            checkReadFailure(error, cancellation)
             partial = true
             emptyList()
         }
         for (candidate in candidates) {
+            if (!takeInput()) break
             val activity = candidate.activityInfo ?: continue
             val component = ComponentName(activity.packageName, activity.name)
-            if (!accessible(context, component)) continue
+            if (readPublic(component) == null) continue
             val searchable = try {
-                declaredSearchTarget(context, search, component)
-            } catch (_: RuntimeException) {
+                declaredSearchTarget(context, search, component) { readPublic(it) != null }
+            } catch (error: RuntimeException) {
+                checkReadFailure(error, cancellation)
                 partial = true
                 continue
             }
@@ -114,15 +174,13 @@ internal object NativeAppSearchDiscovery {
             // through android.app.default_searchable. The framework follows this
             // declaration when it submits SearchView queries.
             val target = searchable ?: component
-            val title = runCatching {
-                candidate.loadLabel(context.packageManager)?.toString()
-            }.getOrNull().orEmpty().ifBlank { label(context, component) }
             raw.add(Endpoint(target.packageName, target.className,
-                title, if (searchable != null) Evidence.SEARCHABLE_INFO else Evidence.ACTION_SEARCH))
+                title(component), if (searchable != null) Evidence.SEARCHABLE_INFO else Evidence.ACTION_SEARCH))
         }
+        checkCancellation(cancellation)
         val normalized = normalize(raw)
         return Scan(normalized.take(MAX_ENDPOINTS), partial,
-            normalized.size > MAX_ENDPOINTS)
+            truncated || normalized.size > MAX_ENDPOINTS)
     }
 
     /** Recheck before save and before launching; never trust a cached scan alone. */
@@ -151,10 +209,11 @@ internal object NativeAppSearchDiscovery {
 
     /** Match SearchView's public contract while keeping handoffs inside the chosen app. */
     private fun declaredSearchTarget(context: Context, search: SearchManager?,
-                                     component: ComponentName): ComponentName? {
+                                     component: ComponentName,
+                                     canAccess: (ComponentName) -> Boolean = { accessible(context, it) }): ComponentName? {
         val target = search?.getSearchableInfo(component)?.searchActivity ?: return null
         require(target.packageName == component.packageName) { "搜索协议指向其他应用" }
-        require(accessible(context, target)) { "应用声明的搜索页面未公开、已停用或无权访问" }
+        require(canAccess(target)) { "应用声明的搜索页面未公开、已停用或无权访问" }
         return target
     }
 

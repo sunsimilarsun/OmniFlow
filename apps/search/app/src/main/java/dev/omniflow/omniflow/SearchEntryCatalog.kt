@@ -366,6 +366,15 @@ internal object SearchEntryCatalog {
     }
 
     /** Fixed, bounded candidates plus saved references. No device-wide enumeration on entry/resume. */
+    private fun standardSearches(scan: NativeAppSearchDiscovery.Scan): List<Candidate> = scan.endpoints.map { endpoint ->
+        Candidate(Entry("app-search:" + endpoint.packageName + ":" + endpoint.className,
+            endpoint.label.take(46) + " 搜索", "应用内部搜索 · Android ACTION_SEARCH",
+            endpoint.packageName + " 应用 搜索 关键词", Kind.APP_SEARCH,
+            packageName = endpoint.packageName, targetClass = endpoint.className,
+            protocolEvidence = endpoint.evidence), true,
+            "应用提供的标准搜索接口；可试运行后保存为常用来源")
+    }
+
     fun curated(context: Context, savedRules: List<NativeRouteStore.Rule>,
         cancellation: CancellationSignal? = null): Scan {
         val defaults = web.map { Candidate(it, true, "可直接添加") }
@@ -385,7 +394,13 @@ internal object SearchEntryCatalog {
         }
         val adapterLoad = runCatching { SearchAppAdapterRegistry.load(context) }
         val loaded = adapterLoad.getOrNull()
-        val adapters = loaded?.adapters.orEmpty().map { spec ->
+        // Ordinary website templates are experimental App handoffs. Keep any saved target visible.
+        val adapters = loaded?.adapters.orEmpty().filter { spec ->
+            spec.evidence != "web_template_only" || savedRules.any { rule ->
+                rule.actionType == "app_search" && rule.entryType == "public_deeplink" &&
+                    rule.packageName == spec.packageName && rule.urlTemplate == spec.urlTemplate
+            }
+        }.map { spec ->
             cancellation?.throwIfCanceled()
             val probe = runCatching { SearchAppAdapterRegistry.probe(context, spec) }.getOrNull()
             val origin = when (spec.evidence) {
@@ -397,17 +412,19 @@ internal object SearchEntryCatalog {
             Candidate(Entry("adapter:" + spec.id, spec.name, origin,
                 spec.packageName + " " + spec.name, Kind.APP_SEARCH, spec.urlTemplate,
                 spec.packageName, adapterId = spec.id, referenceUrl = spec.referenceUrl), probe?.handlerFound == true,
-                probe?.explanation ?: "未检测到处理入口；仍须试运行", testable = true)
+                probe?.explanation ?: "未检测到处理入口；仍须试运行", testable = probe?.testable ?: true)
         }
+        val protocolScan = NativeAppSearchDiscovery.snapshot(context, cancellation)
         val warnings = buildString {
-            append("仅加载固定候选和已保存入口；本机广泛发现尚未运行。")
+            append("已读取标准应用搜索与已保存入口；更广泛的入口扫描需点击实验发现。")
+            if (protocolScan.partial) append(" 标准应用搜索读取不完整，可稍后刷新。")
             if (picked.isFailure) append(" 应用创建器保存项读取失败，原记录保留。")
             if (statics.isFailure) append(" 静态入口保存项读取失败，原记录保留。")
             if (systems.isFailure) append(" 系统入口保存项读取失败，原记录保留。")
         }
         cancellation?.throwIfCanceled()
-        return Scan(saved + templates + defaults + adapters,
-            NativeAppSearchDiscovery.Scan(emptyList(), false, false),
+        return Scan(saved + templates + standardSearches(protocolScan) + adapters + defaults,
+            protocolScan,
             adapterWarning = loaded?.warning ?: adapterLoad.exceptionOrNull()?.let { "适配规则读取失败，原数据保留" },
             adapterCandidates = adapters.size, adapterHandlers = adapters.count { it.detected },
             functionSummary = warnings, systemBookmarks = systems.getOrNull())
@@ -421,23 +438,8 @@ internal object SearchEntryCatalog {
                 functionSummary = reason, staticShortcuts = NativeStaticShortcuts.Scan(warnings = listOf(reason)))
         }
         cancellation?.throwIfCanceled()
-        val protocolScan = NativeAppSearchDiscovery.discover(context)
-        val internalSearches = protocolScan.endpoints.map { endpoint ->
-            val entry = Entry(
-                key = "app-search:" + endpoint.packageName + ":" + endpoint.className,
-                title = endpoint.label.take(46) + " 搜索",
-                detail = "应用内部搜索 · Android ACTION_SEARCH",
-                keywords = endpoint.packageName + " 应用 搜索 关键词",
-                kind = Kind.APP_SEARCH,
-                packageName = endpoint.packageName,
-                targetClass = endpoint.className,
-                protocolEvidence = endpoint.evidence
-            )
-            Candidate(entry, true,
-                if (endpoint.evidence == NativeAppSearchDiscovery.Evidence.SEARCHABLE_INFO)
-                    "检测到标准搜索组件；需试运行确认关键词结果"
-                else "检测到公开 ACTION_SEARCH；需要先试运行确认")
-        }
+        val protocolScan = NativeAppSearchDiscovery.discover(context, cancellation)
+        val internalSearches = standardSearches(protocolScan)
         val adapterLoad = runCatching { SearchAppAdapterRegistry.load(context) }
         val loaded = adapterLoad.getOrNull()
         val adapterWarning = loaded?.warning ?: adapterLoad.exceptionOrNull()?.let {
@@ -460,7 +462,7 @@ internal object SearchEntryCatalog {
                 Kind.APP_SEARCH, urlTemplate = spec.urlTemplate,
                 packageName = spec.packageName, adapterId = spec.id, referenceUrl = spec.referenceUrl),
                 probe?.handlerFound == true,
-                description + "；未经设备验证", testable = true)
+                description + "；未经设备验证", testable = probe?.testable ?: true)
         }
         val enabledRules = savedRules.filter { it.enabled }
         val templates = appFunctions.filterNot { alreadyAdded(it, enabledRules) }.map {

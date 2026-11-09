@@ -76,7 +76,7 @@ class S1S2AppAdapterTest(unittest.TestCase):
     def test_probe_preserves_visibility_uncertainty_and_always_binds_package(self):
         source = self.source("SearchAppAdapterRegistry.kt")
         self.assertIn("enum class State { HANDLER_FOUND, NOT_VISIBLE_OR_MISSING", source)
-        self.assertIn("queryIntentActivities(target, PackageManager.MATCH_DEFAULT_ONLY)",
+        self.assertIn("queryIntentActivities(target, PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_DISABLED_COMPONENTS)",
                       source)
         self.assertIn("Intent(Intent.ACTION_VIEW, uri).setPackage(adapter.packageName)",
                       source)
@@ -93,7 +93,7 @@ class S1S2AppAdapterTest(unittest.TestCase):
         self.assertIn("val testable: Boolean = detected", catalog)
         self.assertIn("SearchAppAdapterRegistry.load(context)", catalog)
         self.assertIn("SearchAppAdapterRegistry.probe(context, spec)", catalog)
-        self.assertIn("testable = true", catalog)
+        self.assertIn("testable = probe?.testable ?: true", catalog)
         self.assertIn('"public_deeplink"', catalog)
         self.assertIn("entry.adapterId != null", ui)
         self.assertIn("candidate.detected || candidate.testable", ui)
@@ -106,7 +106,7 @@ class S1S2AppAdapterTest(unittest.TestCase):
     def test_dispatch_is_package_bound_without_implicit_browser_fallback(self):
         dispatch = self.source("NativeRouteDispatch.kt")
         self.assertIn('rule.entryType == "public_deeplink" && resolved == null', dispatch)
-        self.assertIn("require(target.getPackage() == pkg)", dispatch)
+        self.assertIn("require(target.component == null && target.getPackage() == pkg)", dispatch)
         self.assertIn("activity.startActivity(target)", dispatch)
         self.assertNotIn("startActivity(chooser", dispatch)
         root = ET.parse(APP / "src/main/AndroidManifest.xml").getroot()

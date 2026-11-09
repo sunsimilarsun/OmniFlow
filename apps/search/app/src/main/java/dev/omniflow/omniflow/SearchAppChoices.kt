@@ -119,6 +119,38 @@ internal object SearchAppChoices {
         if (job == null) failed(IllegalStateException("入口正在处理，请重试"))
     }
 
+    /** Recheck a selected standard destination off the UI thread, including current privacy policy. */
+    fun withVisibleAppSearch(activity: Activity, endpoint: NativeLocalSearch.AppSearchEndpoint,
+                             currentSession: () -> Boolean, action: (() -> Boolean) -> Unit,
+                             failed: (Throwable) -> Unit) {
+        val app = activity.applicationContext
+        val ui = Handler(Looper.getMainLooper())
+        val job = SearchAsyncWorker.submit {
+            val check = runCatching {
+                val expected = synchronized(this) {
+                    require(OmniUiPreferences.read(app).scopes.apps) { "应用搜索已关闭" }
+                    require(SearchPersonalPolicy.visible(load(app)[endpoint.packageName], "app")) {
+                        "此应用已隐藏，未发送搜索内容"
+                    }
+                    revision
+                }
+                require(NativeAppSearchDiscovery.isAvailable(app, endpoint.packageName, endpoint.className)) {
+                    "此应用的公开搜索入口已失效或当前无权访问"
+                }
+                expected
+            }
+            ui.post {
+                if (!currentSession() || !SearchShortcutHost.isVisible(activity)) return@post
+                check.onSuccess { expected ->
+                    val valid = { currentSession() && revision == expected && OmniUiPreferences.peek().scopes.apps &&
+                        SearchShortcutHost.isVisible(activity) }
+                    if (valid()) action(valid) else failed(IllegalStateException("应用偏好已改变，请重新选择"))
+                }.onFailure(failed)
+            }
+        }
+        if (job == null) failed(IllegalStateException("搜索入口正在处理，请重试"))
+    }
+
     /** Only explicitly customized targets are resolved; never enumerate all apps on each input. */
     fun candidates(context: Context, choices: Collection<SearchPersonalPolicy.AppChoice>, query: String?,
                    cancellation: CancellationSignal? = null): List<NativeLocalSearch.Item> = choices.asSequence()

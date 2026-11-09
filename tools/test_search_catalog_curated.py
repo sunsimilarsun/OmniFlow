@@ -18,7 +18,9 @@ class SearchCuratedCatalogTest(unittest.TestCase):
             self.assertIn(saved, curated)
         self.assertIn("probeFunction(context, it)", curated)
         self.assertIn("testable = probe.testable", curated)
-        self.assertIn("testable = true", curated)
+        self.assertIn("testable = probe?.testable ?: true", curated)
+        self.assertIn("NativeAppSearchDiscovery.snapshot(context, cancellation)", curated)
+        self.assertIn('spec.evidence != "web_template_only"', curated)
 
     def test_scan_requires_explicit_action_and_resume_keeps_trial_identity(self):
         source = (SRC / "SearchCatalogActivity.kt").read_text(encoding="utf-8")

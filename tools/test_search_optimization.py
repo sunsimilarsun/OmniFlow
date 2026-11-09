@@ -38,8 +38,8 @@ class SearchOptimizationSourceTest(unittest.TestCase):
         self.assertIn('calendarStatus = merge { it.calendarStatus }',s)
     def test_revoked_private_results_removed(self):
         s=text('SearchMainActivity')
-        self.assertIn('status?.contactsGranted == true && hasPermission(Manifest.permission.READ_CONTACTS)',s)
-        self.assertIn('status?.calendarGranted == true && hasPermission(Manifest.permission.READ_CALENDAR)',s)
+        self.assertIn('status.contactsGranted && hasPermission(Manifest.permission.READ_CONTACTS)',s)
+        self.assertIn('status.calendarGranted && hasPermission(Manifest.permission.READ_CALENDAR)',s)
         delivery=s[s.index('private fun presentBatch'):s.index('private fun mergedQueryStatus')]
         self.assertIn('hasPermission(Manifest.permission.READ_CONTACTS)',delivery)
         self.assertIn('hasPermission(Manifest.permission.READ_CALENDAR)',delivery)

@@ -58,6 +58,7 @@ object NativeSearchIconResolver {
     private val packageChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             intent.data?.schemeSpecificPart?.let(::invalidatePackage)
+            NativeLocalSearch.invalidateCaches()
         }
     }
 
@@ -329,7 +330,7 @@ object NativeSearchIconResolver {
         "${info.lastUpdateTime}:${if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()}:${info.applicationInfo?.sourceDir}"
     } catch (_: PackageManager.NameNotFoundException) { null }
 
-    private fun observePackages(context: Context) {
+    internal fun observePackages(context: Context) {
         if (!observingPackages.compareAndSet(false, true)) return
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED); addAction(Intent.ACTION_PACKAGE_REMOVED)

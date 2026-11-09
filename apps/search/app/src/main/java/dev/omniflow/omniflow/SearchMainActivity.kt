@@ -47,7 +47,7 @@ class SearchMainActivity : Activity() {
     private val personalLoader = SearchLoadCoordinator("search-personal-extras")
     private val mergeWorker = SearchLoadCoordinator("search-result-merge")
     private val providers = SearchProviderCoordinator<NativeLocalSearch.JointResult>(
-        setOf("shortcuts", "contacts", "calendar"))
+        setOf("shortcuts", "contacts", "calendar", "app_search"))
     private val queryWorker = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
         ArrayBlockingQueue<Runnable>(1), { task ->
             Thread(task, "omniflow-search-query").apply { isDaemon = true }
@@ -90,6 +90,7 @@ class SearchMainActivity : Activity() {
     private var resultScope = SearchResultScope.ALL
     private var displayOptions = SearchDisplayOptions()
     private var transientDialog: Dialog? = null
+    private var appSearchDialog: AlertDialog? = null
     private var resumedForInput = false
     private var launchKeyboardPending = false
     private var keyboardAttemptsRemaining = 0
@@ -317,6 +318,7 @@ class SearchMainActivity : Activity() {
     }
 
     private fun cancelSearch() {
+        appSearchDialog?.dismiss(); appSearchDialog = null
         presentationGeneration++
         presentationComplete = false
         resultBinder.cancel()
@@ -344,6 +346,7 @@ class SearchMainActivity : Activity() {
         val accepted = configurationLoader.submit { current ->
             val result = runCatching {
                 val prefs = OmniUiPreferences.read(app)
+                if (prefs.scopes.apps) NativeSearchIconResolver.observePackages(app)
                 val options = runCatching { SearchDisplayOptions.read(app) }
                     .getOrDefault(SearchDisplayOptions(keyboard = false, material = "highcontrast"))
                 if (!current()) throw OperationCanceledException()
@@ -515,9 +518,10 @@ class SearchMainActivity : Activity() {
                                 shortcutId = ref.id, rank = 5)
                         } else emptyList()
                         val slow = mutableListOf<SearchProviderCoordinator.Work<NativeLocalSearch.JointResult>>()
-                        fun provider(key: String, source: NativeLocalSearch.JointSource) {
+                        fun provider(key: String, source: NativeLocalSearch.JointSource,
+                                     budget: Long = SearchPerformancePolicy.PROVIDER_BUDGET_MS) {
                             val providerSignal = CancellationSignal()
-                            slow += SearchProviderCoordinator.Work(key, SearchPerformancePolicy.PROVIDER_BUDGET_MS,
+                            slow += SearchProviderCoordinator.Work(key, budget,
                                 { providerSignal.cancel() }, {
                                     NativeLocalSearch.searchJoint(applicationContext, actual, providerSignal, queryScopes, source)
                                 })
@@ -529,6 +533,11 @@ class SearchMainActivity : Activity() {
                             if (queryScopes.calendar && hasPermission(Manifest.permission.READ_CALENDAR))
                                 provider("calendar", NativeLocalSearch.JointSource.CALENDAR)
                         }
+                        if (queryScopes.apps && choicesReady && parsed.kind == SearchQueryParser.Kind.TEXT &&
+                            parsed.text.length in 1..4096) {
+                            provider("app_search", NativeLocalSearch.JointSource.APP_SEARCH,
+                                SearchPerformancePolicy.APP_SEARCH_BUDGET_MS)
+                        }
                         fun assemble(update: SearchProviderCoordinator.Snapshot<NativeLocalSearch.JointResult>?): QueryBatch {
                             checkCancelled()
                             val allLocal = local.values + update?.values.orEmpty().values
@@ -539,7 +548,9 @@ class SearchMainActivity : Activity() {
                             val merged = (results.flatMap { it.items } + staticItems + aliasHits + savedHits).filter { hit ->
                                 SearchPersonalPolicy.visible(selectedApps[hit.packageName], hit.kind, choicesReady)
                             }
-                            var status = mergedQueryStatus(results)
+                            var status = mergedQueryStatus(results) ?: NativeLocalSearch.Result(emptyList(),
+                                hasPermission(Manifest.permission.READ_CONTACTS),
+                                hasPermission(Manifest.permission.READ_CALENDAR), appsEnabled = queryScopes.apps)
                             val states = update?.states ?: slow.associate { it.key to SearchProviderCoordinator.State.PENDING }
                             fun sourceState(key: String, previous: String) = when (states[key]) {
                                 SearchProviderCoordinator.State.PENDING -> "pending"
@@ -547,12 +558,16 @@ class SearchMainActivity : Activity() {
                                 SearchProviderCoordinator.State.FAILED -> "query_failed"
                                 else -> previous
                             }
-                            status = status?.copy(shortcutStatus = sourceState("shortcuts", status.shortcutStatus),
+                            status = status.copy(shortcutStatus = sourceState("shortcuts", status.shortcutStatus),
                                 contactsStatus = sourceState("contacts", status.contactsStatus),
-                                calendarStatus = sourceState("calendar", status.calendarStatus))
-                            val contactsAllowed = status?.contactsGranted == true && hasPermission(Manifest.permission.READ_CONTACTS)
-                            val calendarAllowed = status?.calendarGranted == true && hasPermission(Manifest.permission.READ_CALENDAR)
-                            status = status?.copy(contactsGranted = contactsAllowed, calendarGranted = calendarAllowed)
+                                calendarStatus = sourceState("calendar", status.calendarStatus),
+                                appSearchStatus = sourceState("app_search", status.appSearchStatus),
+                                appSearchEndpoints = status.appSearchEndpoints.filter {
+                                    SearchPersonalPolicy.visible(selectedApps[it.packageName], "app", choicesReady)
+                                })
+                            val contactsAllowed = status.contactsGranted && hasPermission(Manifest.permission.READ_CONTACTS)
+                            val calendarAllowed = status.calendarGranted && hasPermission(Manifest.permission.READ_CALENDAR)
+                            status = status.copy(contactsGranted = contactsAllowed, calendarGranted = calendarAllowed)
                             val permitted = merged.filter { item ->
                                 when (item.kind) {
                                     "contact" -> contactsAllowed
@@ -627,6 +642,7 @@ class SearchMainActivity : Activity() {
         "shortcuts" -> "系统快捷方式"
         "contacts" -> "联系人"
         "calendar" -> "日程"
+        "app_search" -> "应用搜索入口"
         else -> key
     }
 
@@ -650,7 +666,10 @@ class SearchMainActivity : Activity() {
         val permitted = batch.items.filter { SearchResultAccess.permitted(it.kind, contacts, calendar) }
         val windows = batch.windows?.let { SearchResultWindow.withPersonalAccess(it, contacts, calendar) { item -> item.kind } }
         val safe = batch.copy(items = permitted, windows = windows, status = batch.status?.copy(
-            contactsGranted = contacts, calendarGranted = calendar))
+            contactsGranted = contacts, calendarGranted = calendar,
+            appSearchEndpoints = batch.status.appSearchEndpoints.filter {
+                appearance.scopes.apps && SearchPersonalPolicy.visible(appChoices[it.packageName], "app", appChoicesReady)
+            }))
         lastPresented = PresentedResult(raw, safe)
         renderResults(raw, safe.parsed, safe.items, safe.status, safe.staticReadFailed,
             safe.issues, safe.windows, safe.pendingSources)
@@ -664,7 +683,10 @@ class SearchMainActivity : Activity() {
             appsDiscovered = results.maxOf { it.appsDiscovered }, shortcutsDiscovered = results.maxOf { it.shortcutsDiscovered },
             appDiscoveryStatus = merge { it.appDiscoveryStatus }, shortcutStatus = merge { it.shortcutStatus },
             pickedShortcutStatus = merge { it.pickedShortcutStatus }, configuredShortcutsStatus = merge { it.configuredShortcutsStatus },
-            contactsStatus = merge { it.contactsStatus }, calendarStatus = merge { it.calendarStatus })
+            contactsStatus = merge { it.contactsStatus }, calendarStatus = merge { it.calendarStatus },
+            appSearchStatus = merge { it.appSearchStatus },
+            appSearchEndpoints = results.flatMap { it.appSearchEndpoints }
+                .distinctBy { it.packageName to it.className }.take(120))
     }
 
     private fun sourceAliases(): Map<String, String> = sourceRules.asSequence()
@@ -828,7 +850,7 @@ class SearchMainActivity : Activity() {
             else SearchQueryBatchPolicy.problem(label, code)
         val incomplete = staticReadFailed || issues.isNotEmpty() || listOf(status?.appDiscoveryStatus,
             status?.shortcutStatus, status?.pickedShortcutStatus, status?.configuredShortcutsStatus,
-            status?.contactsStatus, status?.calendarStatus).any { problem("来源", it) != null }
+            status?.contactsStatus, status?.calendarStatus, status?.appSearchStatus).any { problem("来源", it) != null }
         if (visibleEmpty) panel.message(if (pendingSources.isNotEmpty()) "正在补充本机结果…"
             else if (items.isEmpty() && incomplete)
             "本次检索未完整返回；请检查下方来源状态，不能据此认定没有匹配"
@@ -849,10 +871,12 @@ class SearchMainActivity : Activity() {
             "创建器快捷入口" to status?.pickedShortcutStatus,
             "自定义入口" to status?.configuredShortcutsStatus,
             "联系人" to status?.contactsStatus,
-            "日程" to status?.calendarStatus
+            "日程" to status?.calendarStatus,
+            "应用搜索入口" to status?.appSearchStatus
         ).mapNotNull { (label, code) -> problem(label, code) }
         (issues + problems).distinct().forEach(panel::message)
         personalWarning?.let(panel::message)
+        renderStandardAppSearch(raw, parsed, status?.appSearchEndpoints.orEmpty(), queryGeneration)
         renderCommonFunctionSuggestion(raw, parsed, queryGeneration)
         val chosen = targetFor(parsed)
         if (chosen != null) panel.results.addView(panel.card(
@@ -860,6 +884,53 @@ class SearchMainActivity : Activity() {
                 if (currentResult(raw, queryGeneration)) executeRule(chosen, parsed.text, directTarget = true)
             })
         else panel.message("默认搜索来源不可用，请在来源与快捷入口管理中设置")
+    }
+
+    /** Standard endpoints are destinations to choose, never keyword-matched local content. */
+    private fun renderStandardAppSearch(raw: String, parsed: SearchQueryParser.Parsed,
+                                        endpoints: List<NativeLocalSearch.AppSearchEndpoint>, generation: Long) {
+        if (!appearance.scopes.apps || !appChoicesReady || parsed.kind != SearchQueryParser.Kind.TEXT ||
+            parsed.text.length !in 1..4096 || resultScope !in setOf(SearchResultScope.ALL, SearchResultScope.APP)) return
+        val visible = endpoints.filter {
+            SearchPersonalPolicy.visible(appChoices[it.packageName], "app", appChoicesReady)
+        }.take(120)
+        if (visible.isEmpty()) return
+        val summary = visible.map { it.label }.distinct().take(3).joinToString("、") +
+            " · ${visible.size} 个公开搜索入口，选择后发送当前关键词"
+        panel.results.addView(panel.card("在应用中搜索", summary, "search") {
+            if (!currentResult(raw, generation)) return@card
+            val session = sessionGeneration
+            val validQuery = { currentResult(raw, generation) && sessionGeneration == session &&
+                appearance.scopes.apps && appChoicesReady }
+            val choices = visible.filter { SearchPersonalPolicy.visible(appChoices[it.packageName], "app", appChoicesReady) }
+            if (choices.isEmpty()) return@card
+            val names = choices.map { endpoint ->
+                if (choices.count { it.label == endpoint.label } == 1) endpoint.label
+                else if (choices.count { it.packageName == endpoint.packageName } == 1)
+                    "${endpoint.label} · ${endpoint.packageName}"
+                else "${endpoint.label} · ${endpoint.className}"
+            }.toTypedArray()
+            val dialog = AlertDialog.Builder(this).setTitle("在应用中搜索")
+                .setItems(names) { _, index ->
+                    val endpoint = choices.getOrNull(index) ?: return@setItems
+                    if (!validQuery()) return@setItems
+                    SearchAppChoices.withVisibleAppSearch(this, endpoint, validQuery,
+                        action = launch@{ current ->
+                            if (!current()) return@launch
+                            runCatching {
+                                val rule = NativeRouteStore.Rule("standard-app-search", endpoint.label, "", "",
+                                    "specifiedApp", "app_search", endpoint.packageName, endpoint.className,
+                                    iconKey = "app", entryType = "public_activity", intentAction = Intent.ACTION_SEARCH,
+                                    showInDock = false)
+                                val route = NativeRouteStore.resolve(parsed.text, rule, listOf(rule), honorAlias = false)
+                                NativeRouteDispatch.executeInSession(this, route, current) { error("公开搜索不能切换浏览器") }
+                            }.onFailure { showMessage("无法打开此应用搜索：" + (it.message ?: "入口不可用")) }
+                        }, failed = { showMessage(it.message ?: "应用搜索入口未能核验，未发送关键词") })
+                }.setNegativeButton("取消", null).create()
+            trackTransientDialog(dialog) { if (appSearchDialog === dialog) appSearchDialog = null }
+            appSearchDialog = dialog
+            dialog.show()
+        })
     }
 
     /** Pure, bounded catalog metadata only. An unsaved candidate is never a runnable result. */
