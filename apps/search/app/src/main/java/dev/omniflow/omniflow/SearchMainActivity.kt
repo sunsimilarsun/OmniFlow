@@ -46,6 +46,7 @@ class SearchMainActivity : Activity() {
     private val configurationLoader = SearchLoadCoordinator("search-configuration")
     private val personalLoader = SearchLoadCoordinator("search-personal-extras")
     private val mergeWorker = SearchLoadCoordinator("search-result-merge")
+    private val appShortcutLoader = SearchLoadCoordinator("search-app-shortcut-menu")
     private val providers = SearchProviderCoordinator<NativeLocalSearch.JointResult>(
         setOf("shortcuts", "contacts", "calendar", "app_search"))
     private val queryWorker = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
@@ -91,6 +92,7 @@ class SearchMainActivity : Activity() {
     private var displayOptions = SearchDisplayOptions()
     private var transientDialog: Dialog? = null
     private var appSearchDialog: AlertDialog? = null
+    private var appShortcutMenu: SearchAppShortcutsDialog? = null
     private var resumedForInput = false
     private var launchKeyboardPending = false
     private var keyboardAttemptsRemaining = 0
@@ -213,7 +215,7 @@ class SearchMainActivity : Activity() {
         dismissTransientDialog()
         cancelSearch(); sourceBinder.cancel(); queryWorker.shutdownNow(); componentGlass.stop()
         panel.cancelIconLoads()
-        configurationLoader.close(); personalLoader.close(); mergeWorker.close(); providers.close()
+        configurationLoader.close(); personalLoader.close(); mergeWorker.close(); appShortcutLoader.close(); providers.close()
         ui.removeCallbacksAndMessages(null)
         if (Build.VERSION.SDK_INT >= 35) root.setOnApplyWindowInsetsListener(null)
         super.onDestroy()
@@ -242,6 +244,7 @@ class SearchMainActivity : Activity() {
     }
     private fun selectResultScope(selected: String) {
         if (!SearchResultScope.valid(selected) || selected == resultScope) return
+        appShortcutMenu?.cancel(); appShortcutMenu = null
         if (presentationComplete) scopeScrolls[resultScope] = panel.resultScroll.scrollY
         resultBinder.cancel()
         presentationGeneration++
@@ -319,6 +322,7 @@ class SearchMainActivity : Activity() {
 
     private fun cancelSearch() {
         appSearchDialog?.dismiss(); appSearchDialog = null
+        appShortcutMenu?.cancel(); appShortcutMenu = null
         presentationGeneration++
         presentationComplete = false
         resultBinder.cancel()
@@ -786,6 +790,7 @@ class SearchMainActivity : Activity() {
                 NativeSystemShortcutStore.Ref(hit.packageName, hit.shortcutId, hit.title) else null
             val previous = savedSystemShortcuts[ref?.key]
             val saveLabel = when {
+                hit.kind == "app" && hit.packageName != null -> "快捷入口"
                 ref == null -> null
                 ref == previous -> "已添加"
                 previous != null -> "更新清单"
@@ -794,7 +799,9 @@ class SearchMainActivity : Activity() {
             panel.results.addView(panel.cardWithIcon(hit.title, hit.subtitle, glyph,
                 bindIcon = { image -> bindResultIcon(hit, image) },
                 saveLabel = saveLabel,
-                onSave = if (ref != null && ref != previous) { {
+                onSave = if (hit.kind == "app" && hit.packageName != null) { {
+                    if (currentResult(raw, queryGeneration)) showAppShortcuts(hit, raw, queryGeneration)
+                } } else if (ref != null && ref != previous) { {
                     if (currentResult(raw, queryGeneration)) saveSystemShortcut(ref)
                 } } else null) resultClick@{
                 if (!currentResult(raw, queryGeneration)) return@resultClick
@@ -1025,6 +1032,27 @@ class SearchMainActivity : Activity() {
 
     private fun shortcutFor(parsed: SearchQueryParser.Parsed): NativeRouteStore.Rule? =
         parsed.sourceId?.let { id -> sourceRules.firstOrNull { it.id == id && it.enabled && NativeLocalSearch.isConfiguredShortcut(it) } }
+
+    private fun showAppShortcuts(hit: NativeLocalSearch.Item, raw: String, generation: Long) {
+        val owner = hit.packageName ?: return
+        if (!currentResult(raw, generation) || !appearance.scopes.apps ||
+            !SearchPersonalPolicy.visible(appChoices[owner], "app", appChoicesReady)) return
+        val session = sessionGeneration
+        appShortcutMenu?.cancel()
+        val menu = SearchAppShortcutsDialog(this, owner, hit.title, appShortcutLoader,
+            currentSelection = {
+                currentResult(raw, generation) && session == sessionGeneration && appearance.scopes.apps &&
+                    OmniUiPreferences.peek().scopes.apps &&
+                    SearchPersonalPolicy.visible(appChoices[owner], "app", appChoicesReady)
+            }, onSaved = { loadSettingsAndSources() },
+            onMessage = { Toast.makeText(this, it, Toast.LENGTH_SHORT).show() })
+        appShortcutMenu = menu
+        trackTransientDialog(menu.dialog) {
+            menu.dismissed()
+            if (appShortcutMenu === menu) appShortcutMenu = null
+        }
+        menu.show()
+    }
 
     private fun saveSystemShortcut(ref: NativeSystemShortcutStore.Ref) {
         if (!savingSystemShortcuts.add(ref.key)) return

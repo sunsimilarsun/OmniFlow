@@ -244,4 +244,10 @@ internal object NativePickedShortcutStore {
         } ?: throw IllegalArgumentException("此快捷方式已删除或修改，请重新搜索")
         return restore(row.owner, row.intentUri)
     }
+
+    /** App-menu cards bind the entire selected Intent, including primitive parameters and safe flags. */
+    fun resolveSelected(context: Context, expected: Entry): Intent {
+        val row = requireSameEntry(load(context), expected)
+        return restore(row.owner, row.intentUri)
+    }
 }

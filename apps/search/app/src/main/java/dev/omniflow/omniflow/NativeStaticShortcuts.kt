@@ -42,13 +42,18 @@ internal object NativeStaticShortcuts {
     }
 
     @Suppress("DEPRECATION")
-    fun scan(context: Context, cancellation: CancellationSignal? = null): Scan {
+    @JvmOverloads
+    fun scan(context: Context, cancellation: CancellationSignal? = null, packageName: String? = null): Scan {
         workerOnly(); checkpoint(cancellation)
+        require(packageName == null || StaticShortcutPolicy.validPackage(packageName) && packageName != context.packageName) {
+            "快捷入口目标应用无效"
+        }
         val pm = context.packageManager
         val launchers = try {
-            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .apply { if (packageName != null) setPackage(packageName) },
                 PackageManager.GET_META_DATA).mapNotNull { it.activityInfo }
-                .filter { it.packageName != context.packageName && it.enabled &&
+                .filter { it.packageName != context.packageName && (packageName == null || it.packageName == packageName) && it.enabled &&
                     it.applicationInfo.enabled && it.exported }
                 .distinctBy { it.packageName to it.name }
                 .sortedWith(compareBy({ it.packageName }, { it.name }))
@@ -150,14 +155,20 @@ internal object NativeStaticShortcuts {
     }
 
     /** Called on the UI thread only after every intent was prepared successfully. */
-    fun launch(activity: Activity, prepared: Prepared, isCurrentSession: Boolean) {
-        require(isCurrentSession && SearchShortcutHost.isVisible(activity)) { "搜索页面已离开；未执行入口" }
+    fun launch(activity: Activity, prepared: Prepared, isCurrentSession: Boolean) =
+        launchInSession(activity, prepared) { isCurrentSession }
+
+    fun launchInSession(activity: Activity, prepared: Prepared, currentSession: () -> Boolean) {
+        require(currentSession() && SearchShortcutHost.isVisible(activity)) { "搜索页面已离开；未执行入口" }
         require(OmniUiPreferences.peek().scopes.apps) { "本机应用搜索已关闭，未执行入口" }
         require(packageStamp(activity, prepared.ref.owner) == prepared.stamp) { "应用已更新，请重新扫描" }
         // Recheck export, enablement and required permission; never fall back to another app.
         prepared.intents.forEach { target ->
             requireNotNull(target.component) { "快捷方式目标未确定" }
             validateComponent(activity, prepared.ref.owner, target.component!!)
+        }
+        require(currentSession() && SearchShortcutHost.isVisible(activity) && OmniUiPreferences.peek().scopes.apps) {
+            "页面或应用偏好已改变，未执行入口"
         }
         activity.startActivities(prepared.intents.map(::Intent).toTypedArray())
     }

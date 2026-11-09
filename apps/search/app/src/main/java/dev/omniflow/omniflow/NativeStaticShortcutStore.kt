@@ -61,10 +61,17 @@ internal object NativeStaticShortcutStore {
         revision++
     }
     /** Called only after an explicit post-trial confirmation. Re-read before mutation. */
-    @Synchronized fun saveConfirmed(context: Context, ref: StaticShortcutPolicy.Ref): List<StaticShortcutPolicy.Ref> {
+    @Synchronized fun saveConfirmed(context: Context, ref: StaticShortcutPolicy.Ref): List<StaticShortcutPolicy.Ref> =
+        saveSelected(context, ref)
+
+    /** An explicit app-menu long press may select a public declaration without a trial handoff. */
+    @JvmOverloads
+    @Synchronized fun saveSelected(context: Context, ref: StaticShortcutPolicy.Ref,
+                                    beforeCommit: () -> Unit = {}): List<StaticShortcutPolicy.Ref> {
         NativeStaticShortcuts.prepare(context, ref) // Detect changes while the target app was open.
         val latest = load(context)
         val old = latest.firstOrNull { it.key == ref.key }
+        beforeCommit()
         if (old != null && StaticShortcutPolicy.sameSelection(old, ref)) return latest // idempotent rotation/retry
         require(old != null || latest.size < StaticShortcutPolicy.MAX_SELECTED) { "已保存静态入口达到上限" }
         return (latest.filterNot { it.key == ref.key } + ref).also { write(context, it) }
@@ -106,7 +113,7 @@ internal object NativeStaticShortcutStore {
             ui.post {
                 completed(result.mapCatching { (prepared, epoch) ->
                     require(epoch == revision) { "静态入口在执行前已改变，请重新搜索" }
-                    NativeStaticShortcuts.launch(activity, prepared, isCurrentSession())
+                    NativeStaticShortcuts.launchInSession(activity, prepared) { epoch == revision && isCurrentSession() }
                 })
             }
         }

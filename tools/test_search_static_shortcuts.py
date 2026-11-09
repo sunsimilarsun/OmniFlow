@@ -132,9 +132,9 @@ class StaticShortcutIntegrationTest(unittest.TestCase):
         self.assertIn('scanTask?.cancel(true)', code)
         self.assertIn('generation != epoch', code)
         self.assertIn('NativeStaticShortcuts.launch(this, prepared, resumed && generation == epoch)', code)
-        self.assertIn('NativeStaticShortcuts.launch(activity, prepared, isCurrentSession())',
+        self.assertIn('NativeStaticShortcuts.launchInSession(activity, prepared) { epoch == revision && isCurrentSession() }',
                       self.read('NativeStaticShortcutStore.kt'))
-        self.assertIn('isCurrentSession && SearchShortcutHost.isVisible(activity)', self.read('NativeStaticShortcuts.kt'))
+        self.assertIn('currentSession() && SearchShortcutHost.isVisible(activity)', self.read('NativeStaticShortcuts.kt'))
         visible = self.read('SearchShortcutHost.kt')
         for guard in ('!activity.isFinishing', '!activity.isDestroyed', 'isAttachedToWindow',
                       'decor.isShown', 'decor.windowToken != null'):

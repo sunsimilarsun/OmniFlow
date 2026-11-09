@@ -83,13 +83,27 @@ internal object NativeShortcutSearch {
         }
     }
     private val cache = Cache()
-    fun invalidate() = cache.invalidate()
+    private val packageCache = Cache()
+    fun invalidate() { cache.invalidate(); packageCache.invalidate() }
 
     fun snapshot(context: Context, cancellation: CancellationSignal?): Snapshot {
         val activeAssistant = SearchAssistantAccess.active(context)
         val source = source(context, activeAssistant, cancellation, null)
         // A changed assistant identity changes query visibility, even without a process restart.
         return cache.read("${Process.myUid()}:${context.packageName}:${context.applicationInfo.dataDir}:$activeAssistant",
+            source, SystemClock.elapsedRealtime(), cancellation)
+    }
+
+    /** An app's menu must query that package before the platform result is capped. */
+    fun snapshotForPackage(context: Context, packageName: String,
+                           cancellation: CancellationSignal? = null): Snapshot {
+        require(StaticShortcutPolicy.validPackage(packageName) && packageName != context.packageName) {
+            "快捷入口目标应用无效"
+        }
+        val activeAssistant = SearchAssistantAccess.active(context)
+        val source = source(context, activeAssistant, cancellation, null, packageName)
+        return packageCache.read(
+            "${Process.myUid()}:${context.packageName}:${context.applicationInfo.dataDir}:$activeAssistant:$packageName",
             source, SystemClock.elapsedRealtime(), cancellation)
     }
 
@@ -104,7 +118,7 @@ internal object NativeShortcutSearch {
     }
 
     private fun source(context: Context, activeAssistant: Boolean, cancellation: CancellationSignal?,
-                       target: NativeSystemShortcutStore.Ref?): Source {
+                       target: NativeSystemShortcutStore.Ref?, packageName: String? = target?.owner): Source {
         val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
         return object : Source {
             override val supported = Build.VERSION.SDK_INT >= 25
@@ -128,7 +142,8 @@ internal object NativeShortcutSearch {
                 queryFlags = flags
                 fun query(mask: Int): List<android.content.pm.ShortcutInfo> {
                     val query = LauncherApps.ShortcutQuery().setQueryFlags(mask)
-                    if (target != null) query.setPackage(target.owner).setShortcutIds(listOf(target.id))
+                    if (packageName != null) query.setPackage(packageName)
+                    if (target != null) query.setShortcutIds(listOf(target.id))
                     return launcher.getShortcuts(query, Process.myUserHandle()).orEmpty()
                 }
                 val values = try { query(flags) }
@@ -145,7 +160,7 @@ internal object NativeShortcutSearch {
                 }
                 returnedCount = values.size
                 // Do not silently cut the platform list before the cache records counts.
-                return values.asSequence().filter { it.isEnabled }.map {
+                return values.asSequence().filter { it.isEnabled && (packageName == null || it.`package` == packageName) }.map {
                     cancellation?.throwIfCanceled()
                     Entry(it.`package`, it.id,
                         (it.shortLabel ?: it.longLabel ?: it.id).toString().take(200),
@@ -156,13 +171,18 @@ internal object NativeShortcutSearch {
         }
     }
 
-    fun open(activity: Activity, packageName: String, shortcutId: String) {
+    fun open(activity: Activity, packageName: String, shortcutId: String) =
+        openInSession(activity, packageName, shortcutId) { true }
+
+    fun openInSession(activity: Activity, packageName: String, shortcutId: String,
+                      currentSession: () -> Boolean) {
         if (Build.VERSION.SDK_INT < 25)
             throw IllegalArgumentException("此系统不支持应用快捷方式")
         require(packageName.isNotBlank() && shortcutId.length in 1..1024) { "快捷方式标识无效" }
         val launcher = activity.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
             ?: throw IllegalArgumentException("快捷方式服务不可用")
         require(launcher.hasShortcutHostPermission()) { "需要系统授予桌面或助手快捷方式访问资格" }
+        require(currentSession()) { "页面或应用偏好已改变，未执行入口" }
         launcher.startShortcut(packageName, shortcutId, null, null, Process.myUserHandle())
     }
 }

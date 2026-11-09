@@ -805,7 +805,7 @@ object NativeLocalSearch {
                 if (!currentSession() || activity.isFinishing || activity.isDestroyed) {
                     completed(kotlin.Result.failure(IllegalStateException("搜索页面已关闭")))
                 } else completed(prepared.fold({ route -> runCatching {
-                    NativeRouteDispatch.execute(activity, route) { error("快捷入口不是浏览器规则") }
+                    NativeRouteDispatch.executeInSession(activity, route, currentSession) { error("快捷入口不是浏览器规则") }
                 } }, { kotlin.Result.failure(it) }))
             }
         }
