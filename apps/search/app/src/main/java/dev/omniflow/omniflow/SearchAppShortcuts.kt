@@ -15,7 +15,8 @@ internal object SearchAppShortcuts {
                    val systemRef: NativeSystemShortcutStore.Ref? = null,
                    val staticRef: StaticShortcutPolicy.Ref? = null,
                    val saved: Boolean = false,
-                   val pickedEntry: NativePickedShortcutStore.Entry? = null)
+                   val pickedEntry: NativePickedShortcutStore.Entry? = null,
+                   val catalogEntry: SearchEntryCatalog.Entry? = null)
     data class Data(val rows: List<Row>, val systemStatus: String,
                     val warnings: List<String>, val truncated: Boolean)
 
@@ -37,7 +38,9 @@ internal object SearchAppShortcuts {
         require(currentSession()) { "页面已改变，请重新选择快捷入口" }
     }
 
-    fun load(context: Context, packageName: String, cancellation: CancellationSignal): Data {
+    @JvmOverloads
+    fun load(context: Context, packageName: String, cancellation: CancellationSignal,
+             onPreview: ((Data) -> Unit)? = null): Data {
         background(); checkpoint(cancellation); requireOwner(context, packageName)
         if (!OmniUiPreferences.read(context).scopes.apps)
             return Data(emptyList(), "disabled", listOf("本机应用搜索已关闭；未读取快捷入口。"), false)
@@ -51,6 +54,27 @@ internal object SearchAppShortcuts {
             warnings += "$label 读取失败；原数据保留，其他来源仍可使用。"
             fallback
         }
+        val configured = read<List<NativeRouteStore.Rule>?>("已配置快捷入口", null) { NativeRouteStore.loadAll(context) }
+        val builtIns = mutableListOf<Row>()
+        // This phase is local-only. A platform query cannot delay the small built-in list.
+        // Never bypass an unreadable store: it may contain a deliberately disabled matching rule.
+        if (configured != null) SearchAppFunctionShortcuts.entriesFor(packageName).forEach { entry ->
+            checkpoint(cancellation)
+            val matching = SearchAppFunctionShortcuts.matching(entry, configured)
+            if (matching.isNotEmpty()) {
+                if (matching.any { !it.enabled }) warnings += "${entry.title}已有停用入口；请到来源管理恢复。"
+                return@forEach
+            }
+            val rule = SearchEntryCatalog.toRule(entry)
+            builtIns += Row("catalog:${entry.key}", entry.title, SearchAppFunctionShortcuts.SOURCE,
+                NativeLocalSearch.Item("configured_shortcut", entry.title, SearchAppFunctionShortcuts.SOURCE,
+                    packageName = packageName, routeRuleId = rule.id).bindConfiguredRoute(rule), catalogEntry = entry)
+        }
+        val preview = composeRows(packageName, emptyList(), emptyList(), emptyList(), emptyList(),
+            emptyList(), configured.orEmpty()) + builtIns
+        requireVisible(context, packageName) { !cancellation.isCanceled }
+        onPreview?.invoke(Data(sorted(preview), "pending", warnings.toList(), false))
+        checkpoint(cancellation)
         val system = read("系统快捷方式", NativeShortcutSearch.Snapshot(emptyList(), "query_failed")) {
             NativeShortcutSearch.snapshotForPackage(context, packageName, cancellation)
         }
@@ -69,13 +93,26 @@ internal object SearchAppShortcuts {
         val picked = read("已选择快捷方式", emptyList<NativePickedShortcutStore.Entry>()) {
             NativePickedShortcutStore.load(context)
         }
-        val configured = read("已配置快捷入口", emptyList<NativeRouteStore.Rule>()) { NativeRouteStore.loadAll(context) }
+        val rows = composeRows(packageName, system.entries, statics.candidates, systemSaved,
+            staticSaved, picked, configured.orEmpty()).toMutableList()
+        builtIns.forEach { row ->
+            checkpoint(cancellation)
+            val entry = requireNotNull(row.catalogEntry)
+            val probe = SearchEntryCatalog.probeFunction(context, entry)
+            if (!probe.testable) {
+                warnings += "${entry.title}：${probe.explanation}"
+                return@forEach
+            }
+            rows += row
+        }
         checkpoint(cancellation)
         // A slow metadata read may outlive a preference change. Do not publish a now-hidden snapshot.
         requireVisible(context, packageName) { !cancellation.isCanceled }
-        return Data(composeRows(packageName, system.entries, statics.candidates, systemSaved,
-            staticSaved, picked, configured), system.status, warnings.distinct(), system.truncated || statics.truncated)
+        return Data(sorted(rows),
+            system.status, warnings.distinct(), system.truncated || statics.truncated)
     }
+
+    private fun sorted(rows: List<Row>) = rows.sortedWith(compareBy({ SearchAccessPolicy.fold(it.title) }, { it.key }))
 
     /** System and manifest declarations share publisher + shortcut ID; labels never establish identity. */
     internal fun composeRows(owner: String, system: List<NativeShortcutSearch.Entry>,
@@ -120,7 +157,9 @@ internal object SearchAppShortcuts {
         configured.filter { it.enabled && it.mode == "specifiedApp" && it.packageName == owner &&
             NativeLocalSearch.isConfiguredShortcut(it) }.forEach { rule ->
             val key = "configured:${rule.id}"
-            rows[key] = Row(key, rule.name, "已配置快捷入口",
+            val source = if (SearchAppFunctionShortcuts.entriesFor(owner).any { SearchAppFunctionShortcuts.sameTarget(rule, it) })
+                SearchAppFunctionShortcuts.SOURCE else "已配置快捷入口"
+            rows[key] = Row(key, rule.name, source,
                 NativeLocalSearch.Item("configured_shortcut", rule.name, "", packageName = owner,
                     componentName = rule.targetClass, routeRuleId = rule.id).bindConfiguredRoute(rule), saved = true)
         }
@@ -131,6 +170,17 @@ internal object SearchAppShortcuts {
         val owner = row.item.packageName.orEmpty()
         requireOwner(context, owner)
         require(row.title == row.item.title) { "快捷入口名称已改变，请刷新" }
+        row.catalogEntry?.let { entry ->
+            SearchAppFunctionShortcuts.requireCurrent(entry)
+            require(entry.packageName == owner && row.title == entry.title && row.key == "catalog:${entry.key}" &&
+                row.item.kind == "configured_shortcut" && row.item.configuredRule?.let {
+                    it.id == row.item.routeRuleId && it.targetClass == row.item.componentName &&
+                        it.mode == row.item.configuredRouteMode && SearchAppFunctionShortcuts.sameTarget(it, entry)
+                } == true && row.systemRef == null && row.staticRef == null && row.pickedEntry == null) {
+                "内置快捷入口身份不一致，请刷新"
+            }
+            return owner
+        }
         when (row.item.kind) {
             "shortcut" -> require(row.systemRef?.let { it.owner == owner && it.id == row.item.shortcutId &&
                 it.label == row.title && it.key == row.key } == true) { "系统快捷方式身份不一致" }
@@ -153,6 +203,7 @@ internal object SearchAppShortcuts {
         val owner = validateRow(context, row)
         val beforeCommit = { requireVisible(context, owner, currentSession) }
         beforeCommit()
+        row.catalogEntry?.let { SearchAppFunctionShortcuts.save(context, it, beforeCommit); return }
         when (row.item.kind) {
             "shortcut" -> NativeSystemShortcutStore.save(context, requireNotNull(row.systemRef), beforeCommit)
             "static_shortcut" -> NativeStaticShortcutStore.saveSelected(context, requireNotNull(row.staticRef), beforeCommit)
@@ -180,6 +231,7 @@ internal object SearchAppShortcuts {
         val current = { currentSession() && OmniUiPreferences.peek().scopes.apps }
         SearchAppChoices.withVisibleShortcut(activity, row.item, current, { valid ->
             when {
+                row.catalogEntry != null -> prepareAndOpen(activity, row, valid, completed)
                 row.item.kind == "shortcut" && row.saved -> NativeSystemShortcutStore.openAsync(activity,
                     requireNotNull(row.systemRef), valid, completed)
                 row.item.kind == "configured_shortcut" -> NativeLocalSearch.openConfiguredInSession(activity, row.item, "",
@@ -195,6 +247,14 @@ internal object SearchAppShortcuts {
         val job = SearchAsyncWorker.submit {
             val prepared = runCatching<() -> Unit> {
                 when (row.item.kind) {
+                    "configured_shortcut" -> {
+                        val prepared = SearchAppFunctionShortcuts.prepare(app, requireNotNull(row.catalogEntry))
+                        val launch: () -> Unit = {
+                            NativeRouteDispatch.executeInSession(activity, prepared.route,
+                                { current() && prepared.stillCurrent() }) { error("内置功能不是浏览器规则") }
+                        }
+                        launch
+                    }
                     "shortcut" -> {
                         val ref = requireNotNull(row.systemRef)
                         NativeShortcutSearch.requireCurrent(app, ref)

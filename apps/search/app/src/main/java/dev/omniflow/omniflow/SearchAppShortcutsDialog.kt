@@ -68,7 +68,9 @@ internal class SearchAppShortcutsDialog(
     private val timedOut = Runnable {
         if (current()) {
             loader.cancel(); cancellation.cancel()
-            status.text = "读取超时，请关闭后重试；不能据此判断应用没有快捷入口。"
+            if (!opening && !saving) status.text = if (rows.isEmpty())
+                "读取超时，请关闭后重试；不能据此判断应用没有快捷入口。"
+            else "系统入口读取超时，已列出的入口仍可尝试打开。"
         }
     }
 
@@ -100,32 +102,45 @@ internal class SearchAppShortcutsDialog(
         dialog.show()
         ui.postDelayed(timedOut, 1800L)
         val accepted = loader.submit { latest ->
-            val result = runCatching { SearchAppShortcuts.load(activity.applicationContext, owner, cancellation) }
+            val result = runCatching {
+                SearchAppShortcuts.load(activity.applicationContext, owner, cancellation, onPreview = { data ->
+                    ui.post { if (latest() && current()) showData(data) }
+                })
+            }
             ui.post {
                 if (!latest() || !current()) return@post
                 ui.removeCallbacks(timedOut)
-                result.onSuccess { data ->
-                    rows = data.rows
-                    adapter.notifyDataSetChanged()
-                    list.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
-                    val availability = when (data.systemStatus) {
-                        "available", "empty", "not_searched", "disabled" -> null
-                        "host_permission_required", "permission_denied", "permission_required" ->
-                            "系统快捷方式当前不可读取，其他可用入口仍会显示。"
-                        else -> "系统快捷方式读取未完整返回。"
-                    }
-                    status.text = (listOfNotNull(
-                        if (rows.isEmpty()) "未发现当前可用的快捷入口。" else "共 ${rows.size} 个入口",
-                        availability,
-                        if (data.truncated) "入口数量达到上限，当前列表可能不完整。" else null
-                    ) + data.warnings).distinct().joinToString("\n")
-                }.onFailure { status.text = "读取失败：" + (it.message ?: "请关闭后重试") }
+                result.onSuccess(::showData).onFailure {
+                    // A late privacy or configuration failure must not leave an old preview usable.
+                    rows = emptyList(); adapter.notifyDataSetChanged(); list.visibility = View.GONE
+                    if (!opening && !saving) status.text = "读取失败：" + (it.message ?: "请关闭后重试")
+                }
             }
         }
         if (!accepted) {
             ui.removeCallbacks(timedOut)
             status.text = "入口读取繁忙，请关闭后重试。"
         }
+    }
+
+    private fun showData(data: SearchAppShortcuts.Data) {
+        rows = data.rows
+        adapter.notifyDataSetChanged()
+        list.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
+        if (opening || saving) return
+        val availability = when (data.systemStatus) {
+            "pending" -> "正在补充系统与应用公开的入口…"
+            "available", "empty", "not_searched", "disabled" -> null
+            "host_permission_required", "permission_denied", "permission_required" ->
+                "系统快捷方式当前不可读取，其他可用入口仍会显示。"
+            else -> "系统快捷方式读取未完整返回。"
+        }
+        val count = if (rows.isNotEmpty()) "共 ${rows.size} 个入口"
+            else if (data.systemStatus == "pending") "正在读取此应用的快捷入口…"
+            else "未发现当前可用的快捷入口。"
+        status.text = (listOfNotNull(count, availability,
+            if (data.truncated) "入口数量达到上限，当前列表可能不完整。" else null
+        ) + data.warnings).distinct().joinToString("\n")
     }
 
     private fun save(row: SearchAppShortcuts.Row) {
