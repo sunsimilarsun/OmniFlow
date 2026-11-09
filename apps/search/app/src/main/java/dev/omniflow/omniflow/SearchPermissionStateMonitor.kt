@@ -67,7 +67,8 @@ internal class SearchPermissionStateMonitor(
                         previous = latest
                         changed(latest)
                     }.onFailure {
-                        changed(Snapshot(SearchAssistantAccess.State(false, false, "query_failed", true),
+                        changed(Snapshot(SearchAssistantAccess.State(false, false, "query_failed", true,
+                            voiceQueryFailed = true),
                             false, false, "权限状态检查失败，请刷新重试。"))
                     }
                 }

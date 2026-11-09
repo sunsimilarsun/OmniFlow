@@ -25,7 +25,8 @@ internal object SearchAppShortcuts {
                    val importedEntry: SearchImportedShortcutRegistry.Entry? = null)
     data class Data(val rows: List<Row>, val systemStatus: String,
                     val warnings: List<String>, val truncated: Boolean,
-                    val standardPending: Boolean = false)
+                    val standardPending: Boolean = false,
+                    val diagnostics: SearchShortcutDiagnostics.Report? = null)
 
     // Separate, fixed-size lanes: a stuck Binder in one standard source cannot hold the other hostage.
     private fun sourceLane(name: String) = ThreadPoolExecutor(1, 1, 15, TimeUnit.SECONDS,
@@ -64,29 +65,35 @@ internal object SearchAppShortcuts {
     fun load(context: Context, packageName: String, cancellation: CancellationSignal,
              onPreview: ((Data) -> Unit)? = null): Data {
         background(); checkpoint(cancellation); requireOwner(context, packageName)
+        fun notRead(status: String, message: String) = Data(emptyList(), status, listOf(message), false,
+            diagnostics = SearchShortcutDiagnostics.Report(packageName,
+                NativeShortcutSearch.Snapshot(emptyList(), status), NativeStaticShortcuts.Scan(
+                    diagnostics = NativeStaticShortcuts.Diagnostics(status = status)), emptyList()))
         if (!OmniUiPreferences.read(context).scopes.apps)
-            return Data(emptyList(), "disabled", listOf("本机应用搜索已关闭；未读取快捷入口。"), false)
+            return notRead("disabled", "本机应用搜索已关闭；未读取快捷入口。")
         if (!SearchPersonalPolicy.visible(SearchAppChoices.load(context)[packageName], "shortcut"))
-            return Data(emptyList(), "hidden", listOf("此应用的快捷入口已隐藏。"), false)
+            return notRead("hidden", "此应用的快捷入口已隐藏。")
         val warnings = mutableListOf<String>()
-        fun <T> read(label: String, fallback: T, block: () -> T): T = try {
+        val failedStores = mutableSetOf<String>()
+        fun <T> read(key: String, label: String, fallback: T, block: () -> T): T = try {
             checkpoint(cancellation); block()
         } catch (error: OperationCanceledException) { throw error }
           catch (_: Exception) {
+            failedStores += key
             warnings += "$label 读取失败；原数据保留，其他来源仍可使用。"
             fallback
         }
-        val configured = read<List<NativeRouteStore.Rule>?>("已配置快捷入口", null) { NativeRouteStore.loadAll(context) }
-        val imported = read<SearchImportedShortcutRegistry.Snapshot?>("导入候选", null) {
+        val configured = read<List<NativeRouteStore.Rule>?>("configured", "已配置快捷入口", null) { NativeRouteStore.loadAll(context) }
+        val imported = read<SearchImportedShortcutRegistry.Snapshot?>("imported", "导入候选", null) {
             SearchImportedShortcutRegistry.load(context)
         }
-        val systemSaved = read("已保存系统快捷方式", emptyList<NativeSystemShortcutStore.Ref>()) {
+        val systemSaved = read("system_saved", "已保存系统快捷方式", emptyList<NativeSystemShortcutStore.Ref>()) {
             NativeSystemShortcutStore.load(context)
         }
-        val staticSaved = read("已保存静态入口", emptyList<StaticShortcutPolicy.Ref>()) {
+        val staticSaved = read("static_saved", "已保存静态入口", emptyList<StaticShortcutPolicy.Ref>()) {
             NativeStaticShortcutStore.load(context)
         }
-        val picked = read("已选择快捷方式", emptyList<NativePickedShortcutStore.Entry>()) {
+        val picked = read("picked", "已选择快捷方式", emptyList<NativePickedShortcutStore.Entry>()) {
             NativePickedShortcutStore.load(context)
         }
         val importedRows = mutableListOf<Row>()
@@ -103,8 +110,22 @@ internal object SearchAppShortcuts {
                 NativeLocalSearch.Item("configured_shortcut", entry.name, SearchImportedShortcuts.SOURCE,
                     packageName = packageName, routeRuleId = rule.id).bindConfiguredRoute(rule), importedEntry = entry)
         }
+        fun local(key: String, matched: Int, eligible: Int = matched, blocked: Boolean = false) =
+            if (key in failedStores) SearchShortcutDiagnostics.Local(key, "read_failed")
+            else SearchShortcutDiagnostics.Local(key, if (blocked) "blocked" else "completed", matched,
+                if (blocked) null else eligible)
+        val configuredForApp = configured.orEmpty().filter { it.mode == "specifiedApp" &&
+            it.packageName == packageName && NativeLocalSearch.isConfiguredShortcut(it) }
+        val locals = listOf(
+            local("system_saved", systemSaved.count { it.owner == packageName }),
+            local("static_saved", staticSaved.count { it.owner == packageName }),
+            local("picked", picked.count { it.owner == packageName }),
+            local("configured", configuredForApp.size, configuredForApp.count { it.enabled }),
+            local("imported", imported?.entries.orEmpty().count { it.packageName == packageName },
+                importedRows.size, blocked = configured == null))
         var system = NativeShortcutSearch.Snapshot(emptyList(), "pending")
-        var statics = NativeStaticShortcuts.Scan()
+        var statics = NativeStaticShortcuts.Scan(diagnostics = NativeStaticShortcuts.Diagnostics(status = "pending"))
+        val startedAt = System.currentTimeMillis()
         fun snapshot(pending: Boolean): Data {
             checkpoint(cancellation)
             requireVisible(context, packageName) { !cancellation.isCanceled }
@@ -114,7 +135,8 @@ internal object SearchAppShortcuts {
                 listOfNotNull(statics.candidates.count { !it.runnable }.takeIf { it > 0 }?.let {
                     "$it 个静态入口受限或目标不明确，未列为新发现的可执行入口。"
                 })
-            return Data(sorted(rows), system.status, messages.distinct(), system.truncated || statics.truncated, pending)
+            return Data(sorted(rows), system.status, messages.distinct(), system.truncated || statics.truncated, pending,
+                SearchShortcutDiagnostics.Report(packageName, system, statics, locals, startedAt))
         }
         onPreview?.invoke(snapshot(true))
         checkpoint(cancellation)
@@ -127,7 +149,10 @@ internal object SearchAppShortcuts {
             system = NativeShortcutSearch.Snapshot(emptyList(), "busy")
             warnings += "系统快捷方式读取繁忙；已保存入口保留，请稍后重试。"
         }
-        if (!staticPending) warnings += "静态快捷方式读取繁忙；其他来源仍保留，请稍后重试。"
+        if (!staticPending) {
+            statics = NativeStaticShortcuts.Scan(diagnostics = NativeStaticShortcuts.Diagnostics(status = "busy"))
+            warnings += "静态快捷方式读取繁忙；其他来源仍保留，请稍后重试。"
+        }
         fun <T> result(job: Future<T>, label: String, fallback: T): T = try { job.get() }
             catch (error: InterruptedException) { Thread.currentThread().interrupt(); throw OperationCanceledException() }
             catch (error: ExecutionException) {
@@ -146,7 +171,8 @@ internal object SearchAppShortcuts {
                     systemPending = false; changed = true
                 }
                 if (staticPending && staticJob!!.isDone) {
-                    statics = result(staticJob, "静态快捷方式", NativeStaticShortcuts.Scan())
+                    statics = result(staticJob, "静态快捷方式", NativeStaticShortcuts.Scan(
+                        diagnostics = NativeStaticShortcuts.Diagnostics(status = "failed")))
                     staticPending = false; changed = true
                 }
                 if (changed) onPreview?.invoke(snapshot(systemPending || staticPending))
@@ -156,7 +182,10 @@ internal object SearchAppShortcuts {
                         system = NativeShortcutSearch.Snapshot(emptyList(), "timeout")
                         warnings += "系统快捷方式读取超时；其他来源和已保存入口仍保留。"
                     }
-                    if (staticPending) warnings += "静态快捷方式读取超时；其他来源和已保存入口仍保留。"
+                    if (staticPending) {
+                        statics = NativeStaticShortcuts.Scan(diagnostics = NativeStaticShortcuts.Diagnostics(status = "timeout"))
+                        warnings += "静态快捷方式读取超时；其他来源和已保存入口仍保留。"
+                    }
                     break
                 }
                 try { Thread.sleep(12) } catch (_: InterruptedException) {

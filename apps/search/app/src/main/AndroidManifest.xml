@@ -96,7 +96,7 @@
             android:taskAffinity="dev.omniflow.search.settings" android:excludeFromRecents="false"
             android:label="Search 设置"
             android:exported="false"
-            android:theme="@style/SearchTransparentWindow"
+            android:theme="@style/Theme.OmniFlowSearch.SafePage"
             android:windowSoftInputMode="adjustResize" />
 
         <!-- Only Android can bind these services; no recording permission. -->

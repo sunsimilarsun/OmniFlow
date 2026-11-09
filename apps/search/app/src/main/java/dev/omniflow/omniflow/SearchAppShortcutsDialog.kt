@@ -3,14 +3,20 @@ package dev.omniflow.omniflow
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ScrollView
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** An on-demand, package-scoped menu. Loading has its own bounded lane and never joins typing. */
@@ -25,7 +31,7 @@ internal class SearchAppShortcutsDialog(
 ) {
     private val ui = Handler(Looper.getMainLooper())
     private val active = AtomicBoolean(true)
-    private val cancellation = CancellationSignal()
+    private var cancellation = CancellationSignal()
     private val style = SearchProductStyle(activity, OmniPalette.current(activity).dark)
     private val status = style.label("正在读取此应用的快捷入口…", 12f, style.sub)
     private val list = ListView(activity).apply {
@@ -37,6 +43,33 @@ internal class SearchAppShortcutsDialog(
     private var saving = false
     private var opening = false
     private var inputPrompt: Dialog? = null
+    private var latestData: SearchAppShortcuts.Data? = null
+    private var loadProblem: String? = null
+    private var detailsShown = false
+    private val detailsText = style.label("", 12f, style.sub).apply { setTextIsSelectable(true) }
+    private val copyDiagnostics = Button(activity).apply {
+        text = "复制诊断"
+        setOnClickListener {
+            if (current() && !opening && !saving) {
+                (activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.setPrimaryClip(
+                    ClipData.newPlainText("快捷入口读取诊断", SearchShortcutDiagnostics.text(owner, latestData, loadProblem)))
+                onMessage("已复制当前应用的读取诊断")
+            }
+        }
+    }
+    private val details = ScrollView(activity).apply {
+        visibility = View.GONE
+        addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(copyDiagnostics)
+            addView(detailsText)
+        })
+    }
+    private val body = FrameLayout(activity).apply {
+        visibility = View.GONE
+        addView(list, FrameLayout.LayoutParams(-1, -1))
+        addView(details, FrameLayout.LayoutParams(-1, -1))
+    }
     private val adapter = object : BaseAdapter() {
         override fun getCount() = rows.size
         override fun getItem(position: Int) = rows[position]
@@ -63,11 +96,14 @@ internal class SearchAppShortcutsDialog(
             addView(status.apply { setPadding(0, style.dp(8), 0, style.dp(8)) })
             val available = (activity.resources.displayMetrics.heightPixels * .48f).toInt()
             // Let AlertDialog shrink the scrollable area when the current window is short.
-            addView(list, LinearLayout.LayoutParams(-1, minOf(style.dp(360), available), 1f))
-        }).setNegativeButton("关闭", null).create()
+            addView(body, LinearLayout.LayoutParams(-1, minOf(style.dp(360), available), 1f))
+        }).setNegativeButton("关闭", null).setNeutralButton("读取诊断", null)
+        .setPositiveButton("重新读取", null).create()
     private val timedOut = Runnable {
         if (current()) {
             loader.cancel(); cancellation.cancel()
+            loadProblem = "整体读取超时"
+            updateDetails()
             if (!opening && !saving) status.text = if (rows.isEmpty())
                 "读取超时，请关闭后重试；不能据此判断应用没有快捷入口。"
             else "系统入口读取超时，已列出的入口仍可尝试打开。"
@@ -81,7 +117,7 @@ internal class SearchAppShortcutsDialog(
         list.setOnItemClickListener { _, _, position, _ ->
             if (!current() || opening || saving) return@setOnItemClickListener
             val row = rows.getOrNull(position) ?: return@setOnItemClickListener
-            opening = true; list.isEnabled = false
+            opening = true; list.isEnabled = false; updateButtons()
             SearchAppShortcuts.openAsync(activity, row, ::current, onPrompt = { prompt ->
                 if (!current()) prompt.dismiss() else {
                     inputPrompt?.dismiss()
@@ -90,7 +126,7 @@ internal class SearchAppShortcutsDialog(
                 }
             }) { result ->
                 if (!current()) return@openAsync
-                opening = false; list.isEnabled = true
+                opening = false; list.isEnabled = true; updateButtons()
                 result.onSuccess { dialog.dismiss() }
                     .onFailure { status.text = it.message ?: "快捷入口未能打开，请重新读取" }
             }
@@ -100,10 +136,31 @@ internal class SearchAppShortcutsDialog(
             true // A long press must never also execute the shortcut.
         }
         dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            if (current() && !opening && !saving) {
+                detailsShown = !detailsShown
+                updateDetails()
+            }
+        }
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (current() && !opening && !saving) reload()
+        }
+        reload()
+    }
+
+    private fun reload() {
+        cancellation.cancel()
+        val requestCancellation = CancellationSignal().also { cancellation = it }
+        ui.removeCallbacks(timedOut)
+        NativeShortcutSearch.invalidate()
+        latestData = null; loadProblem = null
+        rows = emptyList(); adapter.notifyDataSetChanged()
+        status.text = "正在读取此应用的快捷入口…"
+        updateDetails()
         ui.postDelayed(timedOut, 1800L)
         val accepted = loader.submit { latest ->
             val result = runCatching {
-                SearchAppShortcuts.load(activity.applicationContext, owner, cancellation, onPreview = { data ->
+                SearchAppShortcuts.load(activity.applicationContext, owner, requestCancellation, onPreview = { data ->
                     ui.post { if (latest() && current()) showData(data) }
                 })
             }
@@ -112,41 +169,49 @@ internal class SearchAppShortcutsDialog(
                 ui.removeCallbacks(timedOut)
                 result.onSuccess(::showData).onFailure {
                     // A late privacy or configuration failure must not leave an old preview usable.
-                    rows = emptyList(); adapter.notifyDataSetChanged(); list.visibility = View.GONE
+                    rows = emptyList(); latestData = null
+                    loadProblem = "读取失败，未保留过期快照"
+                    adapter.notifyDataSetChanged(); updateDetails()
                     if (!opening && !saving) status.text = "读取失败：" + (it.message ?: "请关闭后重试")
                 }
             }
         }
         if (!accepted) {
             ui.removeCallbacks(timedOut)
+            loadProblem = "读取繁忙，本次未查询"
+            updateDetails()
             status.text = "入口读取繁忙，请关闭后重试。"
         }
     }
 
     private fun showData(data: SearchAppShortcuts.Data) {
+        latestData = data
         rows = data.rows
         adapter.notifyDataSetChanged()
-        list.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
+        updateDetails()
         if (opening || saving) return
-        val availability = when (data.systemStatus) {
-            "pending" -> null
-            "available", "empty", "not_searched", "disabled" -> null
-            "host_permission_required", "permission_denied", "permission_required" ->
-                "系统快捷方式当前不可读取，其他可用入口仍会显示。"
-            else -> "系统快捷方式读取未完整返回。"
-        }
-        val count = if (rows.isNotEmpty()) "共 ${rows.size} 个入口"
-            else if (data.standardPending || data.systemStatus == "pending") "正在读取此应用的快捷入口…"
-            else "尚未找到可用的标准快捷入口；特殊入口可导入 JSON 方案。"
-        status.text = (listOfNotNull(count, availability,
-            if (data.standardPending || data.systemStatus == "pending") "正在补充系统与应用公开的入口…" else null,
-            if (data.truncated) "入口数量达到上限，当前列表可能不完整。" else null
-        ) + data.warnings).distinct().joinToString("\n")
+        status.text = SearchShortcutDiagnostics.summary(data)
+    }
+
+    private fun updateDetails() {
+        detailsText.text = SearchShortcutDiagnostics.text(owner, latestData, loadProblem)
+        body.visibility = if (detailsShown || rows.isNotEmpty()) View.VISIBLE else View.GONE
+        details.visibility = if (detailsShown) View.VISIBLE else View.GONE
+        list.visibility = if (!detailsShown && rows.isNotEmpty()) View.VISIBLE else View.GONE
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.text = if (detailsShown) "返回入口" else "读取诊断"
+        updateButtons()
+    }
+
+    private fun updateButtons() {
+        val enabled = !opening && !saving
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.isEnabled = enabled
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = enabled
+        copyDiagnostics.isEnabled = enabled
     }
 
     private fun save(row: SearchAppShortcuts.Row) {
         if (row.saved) { status.text = "已添加到快捷入口，可直接搜索"; return }
-        saving = true; list.isEnabled = false
+        saving = true; list.isEnabled = false; updateButtons()
         status.text = "正在添加：${row.title}"
         val job = SearchAsyncWorker.submit {
             val result = runCatching {
@@ -155,7 +220,7 @@ internal class SearchAppShortcutsDialog(
             }
             ui.post {
                 if (!current()) return@post
-                saving = false; list.isEnabled = true
+                saving = false; list.isEnabled = true; updateButtons()
                 result.onSuccess {
                     rows = rows.map { if (it.key == row.key) it.copy(saved = true) else it }
                     adapter.notifyDataSetChanged()
@@ -165,7 +230,7 @@ internal class SearchAppShortcutsDialog(
             }
         }
         if (job == null) {
-            saving = false; list.isEnabled = true
+            saving = false; list.isEnabled = true; updateButtons()
             status.text = "正在处理其他入口，请稍后再试。"
         }
     }

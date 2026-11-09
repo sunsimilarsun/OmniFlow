@@ -27,9 +27,20 @@ internal object NativeStaticShortcuts {
     data class Candidate(val ref: StaticShortcutPolicy.Ref, val steps: Int, val problem: String?) {
         val runnable: Boolean get() = problem == null
     }
+    data class Restriction(val type: String, val label: String, val id: String)
+    /** Counts describe this bounded read, not everything the publisher might support.
+     * rejectedDefinitions includes file-local duplicate rows. restrictedCount describes
+     * final deduplicated candidates; these counters are not disjoint and must not be summed.
+     * Resource/file failures are separate from a completed XML containing zero declarations.
+     */
+    data class Diagnostics(val status: String = "not_started", val returnedActivities: Int = 0,
+                           val skippedActivities: Int = 0, val missingMetadata: Int = 0,
+                           val declaredCount: Int = 0, val rejectedDefinitions: Int = 0,
+                           val duplicateCount: Int = 0, val resourceFailures: Int = 0,
+                           val restrictedCount: Int = 0, val restrictions: List<Restriction> = emptyList())
     data class Scan(val candidates: List<Candidate> = emptyList(), val visibleLaunchers: Int = 0,
                     val metadataFiles: Int = 0, val rejected: Int = 0, val truncated: Boolean = false,
-                    val warnings: List<String> = emptyList())
+                    val warnings: List<String> = emptyList(), val diagnostics: Diagnostics = Diagnostics())
     data class Prepared(val ref: StaticShortcutPolicy.Ref, val stamp: String,
                         val intents: Array<Intent>)
 
@@ -49,33 +60,46 @@ internal object NativeStaticShortcuts {
             "快捷入口目标应用无效"
         }
         val pm = context.packageManager
-        val launchers = try {
+        val activities = try {
             pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 .apply { if (packageName != null) setPackage(packageName) },
-                PackageManager.GET_META_DATA).mapNotNull { it.activityInfo }
-                .filter { it.packageName != context.packageName && (packageName == null || it.packageName == packageName) && it.enabled &&
-                    it.applicationInfo.enabled && it.exported }
-                .distinctBy { it.packageName to it.name }
-                .sortedWith(compareBy({ it.packageName }, { it.name }))
+                PackageManager.GET_META_DATA)
         } catch (error: RuntimeException) {
             if (error is OperationCanceledException) throw error
-            return Scan(warnings = listOf("无法读取可见应用启动入口；未把查询失败当成零个快捷方式。"))
+            checkpoint(cancellation)
+            return Scan(warnings = listOf("无法读取可见应用启动入口；未把查询失败当成零个快捷方式。"),
+                diagnostics = Diagnostics(status = "query_failed"))
         }
+        checkpoint(cancellation)
+        val launchers = activities.mapNotNull { it.activityInfo }.filter {
+            checkpoint(cancellation)
+            it.packageName != context.packageName && (packageName == null || it.packageName == packageName) &&
+                it.enabled && it.applicationInfo?.enabled == true && it.exported
+        }.distinctBy { it.packageName to it.name }.sortedWith(compareBy({ it.packageName }, { it.name }))
         val found = linkedMapOf<String, Candidate>()
+        val restrictionTypes = mutableMapOf<String, String>()
         val warnings = mutableListOf<String>()
         val stamps = mutableMapOf<String, String>()
         var files = 0
         var rejected = 0
+        var missingMetadata = 0
+        var declared = 0
+        var rejectedDefinitions = 0
+        var duplicates = 0
+        var resourceFailures = 0
         var truncated = launchers.size > StaticShortcutPolicy.MAX_LAUNCHERS
         for (launcher in launchers.take(StaticShortcutPolicy.MAX_LAUNCHERS)) {
             checkpoint(cancellation)
             if (found.size >= StaticShortcutPolicy.MAX_SCAN_ROWS) { truncated = true; break }
             try {
-                if ((launcher.metaData?.getInt(METADATA, 0) ?: 0) == 0) continue
+                if ((launcher.metaData?.getInt(METADATA, 0) ?: 0) == 0) { missingMetadata++; continue }
                 files++
                 val stamp = stamps.getOrPut(launcher.packageName) { packageStamp(context, launcher.packageName) }
                 val parsed = readDefinitions(context, launcher, cancellation)
                 rejected += parsed.rejected
+                declared += parsed.declaredCount
+                rejectedDefinitions += parsed.rejected
+                duplicates += parsed.duplicateCount
                 truncated = truncated || parsed.truncated
                 if (parsed.rejected > 0 && warnings.size < 12)
                     warnings += "${launcher.packageName}：${parsed.rejected} 条声明解析失败。"
@@ -85,33 +109,62 @@ internal object NativeStaticShortcuts {
                     checkpoint(cancellation)
                     if (found.size >= StaticShortcutPolicy.MAX_SCAN_ROWS) { truncated = true; break }
                     var problem = StaticShortcutPolicy.problem(launcher.packageName, definition)
+                    var restriction = if (problem == null) null else
+                        if (!definition.enabled) "target_disabled" else "invalid_definition"
                     var targets = emptyList<String>()
                     if (problem == null) {
                         try { targets = prepareIntents(context, launcher.packageName, definition, cancellation)
                             .map { it.component!!.flattenToString() } }
                         catch (error: OperationCanceledException) { throw error }
-                        catch (error: RuntimeException) { problem = error.message ?: "入口无法按普通权限执行" }
+                        catch (error: Exception) {
+                            checkpoint(cancellation)
+                            problem = error.message ?: "入口无法按普通权限执行"
+                            restriction = (error as? TargetRestriction)?.type ?: "target_unavailable"
+                        }
                     }
                     val ref = StaticShortcutPolicy.Ref(launcher.packageName, launcher.name,
                         definition.id, StaticShortcutPolicy.boundFingerprint(launcher.packageName,
                             launcher.name, stamp, definition, targets), definition.label, appLabel, definition.iconResource)
                     val identity = StaticShortcutPolicy.hashFields(ref.owner, ref.shortcutId)
                     val previous = found[identity]
-                    if (previous == null) found[identity] = Candidate(ref, definition.intents.size, problem)
+                    if (previous == null) {
+                        found[identity] = Candidate(ref, definition.intents.size, problem)
+                        if (restriction != null) restrictionTypes[identity] = restriction
+                    }
                     else {
                         rejected++
+                        duplicates++
+                        restrictionTypes[identity] = "duplicate_id"
                         found[identity] = previous.copy(problem = "多个启动入口声明同一快捷方式 ID，暂不选择目标")
                     }
                 }
             } catch (error: OperationCanceledException) { throw error }
               catch (_: Exception) {
+                checkpoint(cancellation)
                 rejected++
+                resourceFailures++
                 if (warnings.size < 12) warnings += "${launcher.packageName}：元数据或资源不可读取；其他应用继续扫描。"
             }
         }
+        checkpoint(cancellation)
+        val restrictions = found.entries.asSequence().filter { !it.value.runnable }.take(12).map { (key, candidate) ->
+            Restriction(restrictionTypes[key] ?: "target_unavailable", diagnosticText(candidate.ref.label),
+                diagnosticText(candidate.ref.shortcutId))
+        }.toList()
         return Scan(found.values.sortedWith(compareBy({ it.ref.appLabel.lowercase(Locale.ROOT) },
             { it.ref.label.lowercase(Locale.ROOT) }, { it.ref.key })), launchers.size, files,
-            rejected, truncated, warnings)
+            rejected, truncated, warnings, Diagnostics("completed", activities.size, activities.size - launchers.size,
+                missingMetadata, declared, rejectedDefinitions, duplicates, resourceFailures,
+                found.values.count { !it.runnable }, restrictions))
+    }
+
+    private fun diagnosticText(value: String): String = value.filterNot {
+        Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt()
+    }.take(80)
+
+    private class TargetRestriction(val type: String, message: String) : IllegalArgumentException(message)
+    private fun requireTarget(condition: Boolean, type: String, message: String) {
+        if (!condition) throw TargetRestriction(type, message)
     }
 
     @Suppress("DEPRECATION")
@@ -198,9 +251,9 @@ internal object NativeStaticShortcuts {
                     .filter { it.packageName == owner && it.exported && it.enabled && it.applicationInfo.enabled &&
                         (it.permission.isNullOrBlank() || context.checkSelfPermission(it.permission) == PackageManager.PERMISSION_GRANTED) }
                     .distinctBy { it.name }
-                require(matches.size == 1) {
-                    if (matches.isEmpty()) "未找到所属应用可公开启动的组件" else "隐式 Intent 有多个目标，暂不自动选择"
-                }
+                requireTarget(matches.size == 1,
+                    if (matches.isEmpty()) "target_unavailable" else "ambiguous_target",
+                    if (matches.isEmpty()) "未找到所属应用可公开启动的组件" else "隐式 Intent 有多个目标，暂不自动选择")
                 ComponentName(owner, matches.single().name)
             }
             validateComponent(context, owner, component)
@@ -217,20 +270,19 @@ internal object NativeStaticShortcuts {
         require(component.packageName == owner && owner != context.packageName) { "目标不属于原发布应用" }
         val pm = context.packageManager
         val info = pm.getActivityInfo(component, 0)
-        require(info.packageName == owner && info.exported) { "目标组件未导出；普通权限不能启动" }
+        requireTarget(info.packageName == owner, "target_unavailable", "目标不属于原发布应用")
+        requireTarget(info.exported, "target_not_exported", "目标组件未导出；普通权限不能启动")
         val setting = pm.getComponentEnabledSetting(component)
         val appSetting = pm.getApplicationEnabledSetting(owner)
-        require(info.enabled && info.applicationInfo.enabled &&
+        requireTarget(info.enabled && info.applicationInfo.enabled &&
             setting !in setOf(PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                 PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER, PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED) &&
             appSetting !in setOf(PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER, PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED)) {
-            "目标应用或组件已停用"
-        }
-        require(info.permission.isNullOrBlank() ||
-            context.checkSelfPermission(info.permission) == PackageManager.PERMISSION_GRANTED) {
-            "目标组件要求当前未持有的权限"
-        }
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER, PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED),
+            "target_disabled", "目标应用或组件已停用")
+        requireTarget(info.permission.isNullOrBlank() ||
+            context.checkSelfPermission(info.permission) == PackageManager.PERMISSION_GRANTED,
+            "permission_required", "目标组件要求当前未持有的权限")
     }
 
     @Suppress("DEPRECATION")

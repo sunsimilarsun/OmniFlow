@@ -79,7 +79,8 @@ class SearchAccessActivity : Activity() {
             state = latest.assistant
             if (assistantPending) assistantPending = false
             assistantNote = latest.error ?: when {
-                latest.assistant.roleQueryFailed || latest.assistant.hostStatus == "query_failed" -> "系统状态检查失败，请刷新重试。"
+                latest.assistant.roleQueryFailed || latest.assistant.voiceQueryFailed ||
+                    latest.assistant.hostStatus == "query_failed" -> "系统状态检查失败，请刷新重试。"
                 latest.assistant.voiceActive && latest.assistant.hostGranted -> "助手服务与快捷方式访问均已获得。"
                 latest.assistant.roleHeld || latest.assistant.voiceActive -> "已选择助手；服务和快捷方式访问资格仍分别核验。"
                 else -> "尚未选择 Search 为助手，普通搜索仍可使用。"
@@ -387,7 +388,11 @@ class SearchAccessActivity : Activity() {
                 append("助手角色：")
                 append(if (Build.VERSION.SDK_INT < 29) "旧系统按服务判断" else if (current.roleQueryFailed)
                     "查询失败" else if (current.roleHeld) "已选择" else "未选择")
-                append("\n交互服务：${if (current.voiceActive) "已激活" else "未激活"}")
+                append("\n系统语音服务匹配：${when {
+                    current.voiceQueryFailed -> "查询失败（状态未知）"
+                    current.voiceActive -> "已匹配"
+                    else -> "未匹配"
+                }}")
                 append("\n快捷方式资格：${hostLabel(current.hostStatus)}")
             }
             if (assistantNote.isNotEmpty()) append("\n$assistantNote")

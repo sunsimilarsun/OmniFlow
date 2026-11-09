@@ -17,7 +17,8 @@ internal object StaticShortcutXml {
         fun extra(): Pair<String, StaticShortcutPolicy.Value>
     }
     data class Result(val definitions: List<StaticShortcutPolicy.Definition>, val rejected: Int,
-                      val truncated: Boolean, val notes: List<String>)
+                      val truncated: Boolean, val notes: List<String>,
+                      val declaredCount: Int = definitions.size + rejected, val duplicateCount: Int = 0)
 
     fun parse(cursor: Cursor, cancelled: () -> Unit = {}): Result {
         val definitions = mutableListOf<StaticShortcutPolicy.Definition>()
@@ -25,6 +26,7 @@ internal object StaticShortcutXml {
         val notes = mutableListOf<String>()
         var events = 0
         var rejected = 0
+        var duplicates = 0
         var truncated = false
         fun advance(): Event {
             cancelled()
@@ -99,13 +101,14 @@ internal object StaticShortcutXml {
             if (cursor.event != Event.START) continue
             check(cursor.depth == 2) { "无效的快捷方式根层级" }
             if (cursor.name != "shortcut") { skip(); continue }
-            if (count++ >= StaticShortcutPolicy.MAX_FILE_ROWS) { truncated = true; break }
+            if (count >= StaticShortcutPolicy.MAX_FILE_ROWS) { truncated = true; break }
+            count++
             val shortcutDepth = cursor.depth
             try {
                 val value = readShortcut()
                 check(StaticShortcutPolicy.validText(value.id, 1024) &&
                     StaticShortcutPolicy.validText(value.label, 200)) { "快捷方式 ID 或名称无效" }
-                check(seen.add(value.id)) { "声明文件中存在重复快捷方式 ID" }
+                if (!seen.add(value.id)) { duplicates++; error("声明文件中存在重复快捷方式 ID") }
                 definitions += value
             } catch (error: IllegalArgumentException) {
                 rejected++
@@ -126,6 +129,6 @@ internal object StaticShortcutXml {
                 }
             }
         }
-        return Result(definitions, rejected, truncated, notes)
+        return Result(definitions, rejected, truncated, notes, count, duplicates)
     }
 }
