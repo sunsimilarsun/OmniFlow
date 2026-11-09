@@ -187,8 +187,8 @@ class SearchUiSettingsSourceTest(unittest.TestCase):
 
     def test_configured_entry_icons_share_source_override(self):
         main = text("SearchMainActivity")
-        self.assertIn("panel.cardWithIcon(rule.name,", main)
-        self.assertIn("panel.cardWithIcon(shortcut.name,", main)
+        self.assertIn("panel.shortcutCardWithIcon(rule.name,", main)
+        self.assertIn("panel.shortcutCardWithIcon(shortcut.name,", main)
         self.assertIn("item.configuredRule?.let { rule ->", main)
         self.assertIn("loadSourceIcon(rule, image, iconGeneration)", main)
 

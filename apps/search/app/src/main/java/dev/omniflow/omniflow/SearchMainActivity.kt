@@ -484,6 +484,13 @@ class SearchMainActivity : Activity() {
                     val outcome = runCatching {
                         signal.throwIfCanceled()
                         val parsed = parseInput(raw, aliases, rules)
+                        if (parsed.error != null && parsed.kind == SearchQueryParser.Kind.TEXT &&
+                            SearchTextUrls.extract(raw).isNotEmpty()) {
+                            // Long prose or unmatched phrase quotes can still contain a useful URL.
+                            // Keep local token limits; do not query Providers with a rejected query.
+                            val batch = QueryBatch(parsed, emptyList(), null, false, listOf(parsed.error))
+                            return@runCatching QueryWork(batch, emptyList()) { batch }
+                        }
                         require(parsed.error == null) { parsed.error.orEmpty() }
                         val actual = if (parsed.kind == SearchQueryParser.Kind.COMMAND)
                             parsed.text else raw.trim()
@@ -836,7 +843,7 @@ class SearchMainActivity : Activity() {
         if (shortcut != null) {
             if (appearance.scopes.apps && SearchPersonalPolicy.visible(appChoices[shortcut.packageName],
                     "configured_shortcut", appChoicesReady)) {
-                panel.results.addView(panel.cardWithIcon(shortcut.name, "快捷别名 · " + shortcut.packageName.orEmpty(), "shortcut",
+                panel.addShortcutCard(panel.shortcutCardWithIcon(shortcut.name, "快捷别名 · " + shortcut.packageName.orEmpty(), "shortcut",
                     bindIcon = { image -> loadSourceIcon(shortcut, image, iconGeneration) }) {
                     if (currentResult(raw, queryGeneration)) openShortcut(shortcut, parsed.text,
                         currentQuery = { currentResult(raw, queryGeneration) })
@@ -852,14 +859,15 @@ class SearchMainActivity : Activity() {
             restoreScopeScroll(presentation)
             return
         }
-        if (parsed.kind == SearchQueryParser.Kind.URL) {
-            panel.results.addView(panel.card("打开链接", raw, "globe") {
-                if (currentResult(raw, queryGeneration)) {
-                    val chosen = defaultRule()
-                    if (chosen == null) showMessage("请选择一个搜索来源")
-                    else executeRule(chosen, raw)
-                }
+        val exactPackage = items.any { it.packageName == raw.trim() } || sourceRules.any { it.packageName == raw.trim() }
+        val links = if (!exactPackage && parsed.kind in setOf(SearchQueryParser.Kind.TEXT, SearchQueryParser.Kind.URL))
+            SearchTextUrls.extract(raw) else emptyList()
+        links.forEach { url ->
+            panel.results.addView(panel.card("打开链接", url, "globe") {
+                openDetectedWebUrl(url, raw, queryGeneration)
             })
+        }
+        if (parsed.kind == SearchQueryParser.Kind.URL && links.size == 1) {
             restoreScopeScroll(presentation)
             return
         }
@@ -882,14 +890,12 @@ class SearchMainActivity : Activity() {
                 previous != null -> "更新清单"
                 else -> "添加到清单"
             }
-            panel.results.addView(panel.cardWithIcon(hit.title, hit.subtitle, glyph,
-                bindIcon = { image -> bindResultIcon(hit, image) },
-                saveLabel = saveLabel,
-                onSave = if (hit.kind == "app" && hit.packageName != null) { {
+            val onSave: (() -> Unit)? = if (hit.kind == "app" && hit.packageName != null) { {
                     if (currentResult(raw, queryGeneration)) showAppShortcuts(hit, raw, queryGeneration)
                 } } else if (ref != null && ref != previous) { {
                     if (currentResult(raw, queryGeneration)) saveSystemShortcut(ref)
-                } } else null) resultClick@{
+                } } else null
+            val onClick: () -> Unit = resultClick@{
                 if (!currentResult(raw, queryGeneration)) return@resultClick
                 if (!resumedForInput || !configurationReady) { showMessage("正在读取搜索配置，请稍后重试"); return@resultClick }
                 if (!SearchPersonalPolicy.visible(appChoices[hit.packageName], hit.kind, appChoicesReady)) {
@@ -915,7 +921,14 @@ class SearchMainActivity : Activity() {
                     result.onSuccess { if (hit.kind != "calculator") finish() }
                         .onFailure { showMessage(it.message ?: "所选结果已失效") }
                 }
-            }.apply {
+            }
+            val isShortcut = SearchPersonalPolicy.shortcutKind(hit.kind)
+            val card = (if (isShortcut) panel.shortcutCardWithIcon(hit.title, hit.subtitle, glyph,
+                bindIcon = { image -> bindResultIcon(hit, image) }, saveLabel = saveLabel,
+                onSave = onSave, click = onClick)
+            else panel.cardWithIcon(hit.title, hit.subtitle, glyph,
+                bindIcon = { image -> bindResultIcon(hit, image) }, saveLabel = saveLabel,
+                onSave = onSave, click = onClick)).apply {
                 if (hit.kind == "app" && hit.packageName != null) setOnLongClickListener {
                     if (currentResult(raw, queryGeneration)) openPersonal("apps", hit.packageName, hit.title)
                     true
@@ -924,7 +937,8 @@ class SearchMainActivity : Activity() {
                     if (currentResult(raw, queryGeneration)) openPersonal("pins")
                     true
                 }
-            })
+            }
+            if (isShortcut) panel.addShortcutCard(card) else panel.results.addView(card)
         }, complete = {
             boundRows = rows
             resultFooterStart = panel.results.childCount
@@ -1089,7 +1103,7 @@ class SearchMainActivity : Activity() {
         saved.forEach { ref ->
             val hit = NativeLocalSearch.Item("shortcut", ref.label, "系统快捷方式 · " + ref.owner,
                 packageName = ref.owner, shortcutId = ref.id)
-            panel.results.addView(panel.cardWithIcon(ref.label, hit.subtitle, "shortcut",
+            panel.addShortcutCard(panel.shortcutCardWithIcon(ref.label, hit.subtitle, "shortcut",
                 bindIcon = { bindResultIcon(hit, it) }) {
                 if (currentResult("", queryGeneration)) openVisibleShortcut(hit, ref,
                     currentQuery = { currentResult("", queryGeneration) })
@@ -1099,7 +1113,7 @@ class SearchMainActivity : Activity() {
             } })
         }
         directEntries.take(8 - saved.size).forEach { rule ->
-            panel.results.addView(panel.cardWithIcon(rule.name, "已保存 · " + rule.packageName.orEmpty(), "shortcut",
+            panel.addShortcutCard(panel.shortcutCardWithIcon(rule.name, "已保存 · " + rule.packageName.orEmpty(), "shortcut",
                 bindIcon = { image -> loadSourceIcon(rule, image, iconGeneration) }) {
                 if (currentResult("", queryGeneration)) openShortcut(rule,
                     currentQuery = { currentResult("", queryGeneration) })
@@ -1353,6 +1367,17 @@ class SearchMainActivity : Activity() {
             }
         }
         dialog.show()
+    }
+
+    /** Link suggestions are exact web destinations, independent of the chosen search source. */
+    private fun openDetectedWebUrl(url: String, raw: String, generation: Long) {
+        if (!currentResult(raw, generation)) return
+        val session = sessionGeneration
+        runCatching {
+            NativeRouteDispatch.openWebUrlInSession(this, url) {
+                currentResult(raw, generation) && session == sessionGeneration
+            }
+        }.onFailure { showMessage("无法打开链接：" + (it.message ?: "未找到可用的浏览器")) }
     }
 
     private fun executeRule(rule: NativeRouteStore.Rule, input: String, directTarget: Boolean = false) {

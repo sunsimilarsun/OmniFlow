@@ -3,6 +3,7 @@ package dev.omniflow.omniflow
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -176,10 +177,20 @@ internal class FloatingSearchPanel(
         repaintResultBackgrounds()
     }
     private fun repaintResultBackgrounds() {
+        forEachResultSurface { row ->
+            row.background = style.glass(if (row === noticeView) 14 else 17, backgroundBlur && !resultMotion)
+        }
+    }
+    /** Only direct cards and the two leaves of our shortcut rows are blur surfaces. */
+    private fun forEachResultSurface(action: (View) -> Unit) {
         for (i in 0 until results.childCount) {
             val row = results.getChildAt(i)
-            if (row.tag == "glass_result") row.background =
-                style.glass(if (row === noticeView) 14 else 17, backgroundBlur && !resultMotion)
+            if (row.tag == "glass_result") action(row)
+            else if (row.tag == "shortcut_grid_row" && row is ViewGroup) {
+                for (column in 0 until minOf(2, row.childCount)) {
+                    row.getChildAt(column).takeIf { it.tag == "glass_result" }?.let(action)
+                }
+            }
         }
     }
     fun setSourceLabelVisibility(visible: Boolean) {
@@ -214,9 +225,7 @@ internal class FloatingSearchPanel(
         if (resultMotion) return fixed
         return buildList {
             addAll(fixed)
-            for (i in 0 until results.childCount) {
-                results.getChildAt(i).takeIf { it.tag == "glass_result" }?.let(::add)
-            }
+            forEachResultSurface { add(it) }
         }
     }
     fun selected(name: String, glyph: String, appIcon: Drawable? = null) {
@@ -255,6 +264,87 @@ internal class FloatingSearchPanel(
     fun finishSources(diagnostics: () -> Unit) { menu.setOnLongClickListener { diagnostics(); true } }
     fun card(title: String, subtitle: String, kind: String, click: () -> Unit): View =
         cardWithIcon(title, subtitle, kind, click = click)
+    /** Compact shortcut leaf. Callers retain their exact click and long-press guards on this view. */
+    fun shortcutCardWithIcon(title: String, source: String, kind: String,
+                             bindIcon: ((ImageView) -> Unit)? = null, saveLabel: String? = null,
+                             onSave: (() -> Unit)? = null, click: () -> Unit): View {
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(104)
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            tag = "glass_result"
+            background = style.glass(17, backgroundBlur && !resultMotion)
+            isClickable = true; isFocusable = true
+            contentDescription = "$title，$source"
+            setOnClickListener { click() }
+        }
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        }
+        val icon = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            setImageDrawable(OmniGlyph(kind, style.accent))
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            background = OmniNativeUi.background(context, style.wash, 10)
+        }
+        header.addView(icon, LinearLayout.LayoutParams(dp(32), dp(32)))
+        bindIcon?.invoke(icon)
+        header.addView(style.label(title, 13f, bold = true).apply {
+            maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(7) })
+        card.addView(header, LinearLayout.LayoutParams(-1, -2))
+        val footer = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(32)
+        }
+        footer.addView(style.label(source, 11f, style.sub).apply {
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (saveLabel != null) footer.addView(ImageButton(context).apply {
+            setImageDrawable(if (onSave == null) OmniGlyph("bookmark", style.quiet)
+                else SearchProductGlyph("plus", style.accent))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(13), dp(13), dp(13), dp(13))
+            background = OmniNativeUi.touchFeedback(context, palette, 12)
+            isEnabled = onSave != null; isFocusable = true
+            contentDescription = "$title，$saveLabel"
+            if (Build.VERSION.SDK_INT >= 26) tooltipText = saveLabel
+            setOnClickListener { onSave?.invoke() }
+        }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        card.addView(footer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
+        return card
+    }
+
+    /** Consecutive shortcuts share a row; intervening full-width content ends the group. */
+    fun addShortcutCard(card: View) {
+        require(card.parent == null && card.tag == "glass_result") { "快捷方式卡片已经添加或类型不正确" }
+        fun column(right: Boolean) = LinearLayout.LayoutParams(0, -1, 1f).apply {
+            if (right) marginStart = dp(4) else marginEnd = dp(4)
+        }
+        val previous = results.getChildAt(results.childCount - 1) as? LinearLayout
+        if (previous?.tag == "shortcut_grid_row" && previous.childCount == 2 &&
+            previous.getChildAt(1).tag == "shortcut_grid_empty") {
+            previous.removeViewAt(1)
+            previous.addView(card, column(true))
+            return
+        }
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false
+            tag = "shortcut_grid_row"
+            isClickable = false; isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            addView(card, column(false))
+            addView(Space(context).apply {
+                tag = "shortcut_grid_empty"
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, column(true))
+        }
+        results.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+    }
     fun cardWithIcon(title: String, subtitle: String, kind: String,
                      bindIcon: ((ImageView) -> Unit)? = null, saveLabel: String? = null,
                      onSave: (() -> Unit)? = null, click: () -> Unit): View {

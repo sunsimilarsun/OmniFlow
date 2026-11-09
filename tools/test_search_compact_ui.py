@@ -118,7 +118,7 @@ class SearchCompactSourceTest(unittest.TestCase):
         main = code("SearchMainActivity.kt")
         landing = function(main, "showLanding")
         self.assertNotIn("resultHeading(", landing)
-        self.assertIn("panel.cardWithIcon(rule.name,", landing)
+        self.assertIn("panel.addShortcutCard(panel.shortcutCardWithIcon(rule.name,", landing)
         self.assertIn("loadSourceIcon(rule, image, iconGeneration)", landing)
         self.assertIn('panel.card("发现入口",', landing)
         self.assertIn('panel.resultHeading("本机结果",', main)

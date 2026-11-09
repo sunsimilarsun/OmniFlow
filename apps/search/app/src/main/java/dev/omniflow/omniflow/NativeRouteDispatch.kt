@@ -10,6 +10,19 @@ import android.net.Uri
 /** Search-owned explicit dispatch. Never inject text or silently change the chosen app.
  * Success means Android accepted a handoff, not that the target performed a search. */
 object NativeRouteDispatch {
+    /** A user-tapped URL suggestion always opens this URL, regardless of default search source. */
+    fun openWebUrlInSession(activity: Activity, url: String, currentSession: () -> Boolean) {
+        require(SearchTextUrls.wholeWebAddress(url) == url) { "网页链接无效" }
+        val target = Intent(Intent.ACTION_VIEW, Uri.parse(url).normalizeScheme())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val resolved = activity.packageManager.resolveActivity(target, PackageManager.MATCH_DEFAULT_ONLY)
+        require(resolved?.activityInfo?.packageName != activity.packageName) {
+            "系统默认路由将返回 Search；请在系统设置中选择浏览器"
+        }
+        require(currentSession()) { "搜索内容或页面已改变，未打开链接" }
+        activity.startActivity(target)
+    }
+
     fun execute(activity: Activity, route: NativeRouteStore.Resolved, openInternal: (String) -> Unit) =
         executeChecked(activity, route, { true }, false, openInternal)
 
