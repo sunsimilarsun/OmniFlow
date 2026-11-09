@@ -1,0 +1,23 @@
+{
+  "scope": "Host JVM cross-codec test; not Android IPC or dual APK testing",
+  "sources": {
+    "BrowserMediaHandoffContract.kt": {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserMediaHandoffContract.kt",
+      "sha256": "2cf40e2b34125b2d7274ee1a842b1a270ca24012b18ccebd592119c59f3a8f7c"
+    },
+    "MediaHandoffContract.kt": {
+      "path": "apps/media/app/src/main/java/dev/omniflow/media/MediaHandoffContract.kt",
+      "sha256": "3ae2bd7f301ef08de056809a76789fe7ec3758da96ad3131d0f673b16508cb98"
+    },
+    "MediaPortableJsonGuard.kt": {
+      "path": "native/android/MediaPortableJsonGuard.kt",
+      "sha256": "a1ff7021d305d22f54de3394f11fff2c486abef44f988aa8340ba4479c248f14"
+    },
+    "browser-play-and-save.v1.json": {
+      "path": "apps/browser/contract-fixtures/play-and-save.v1.json",
+      "sha256": "1663f7ad46105bb29f96735c106f9460f2e9d7a5ffbca8b19f42773c75717292"
+    }
+  },
+  "compiler_exit": 0,
+  "test_exit": 0
+}

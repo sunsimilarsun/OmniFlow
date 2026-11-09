@@ -1,0 +1,72 @@
+apps/media/app/src/main/java/dev/omniflow/media/MediaHandoffActivity.kt:289:18: warning: this declaration overrides a deprecated member but is not marked as deprecated itself. Add the '@Deprecated' annotation or suppress the diagnostic.
+    override fun onBackPressed() {
+                 ^^^^^^^^^^^^^
+apps/media/app/src/main/java/dev/omniflow/omniflow/MediaMainActivity.kt:55:16: warning: 'var statusBarColor: Int' is deprecated. Deprecated in Java.
+        window.statusBarColor = palette.screen
+               ^^^^^^^^^^^^^^
+apps/media/app/src/main/java/dev/omniflow/omniflow/MediaMainActivity.kt:56:16: warning: 'var navigationBarColor: Int' is deprecated. Deprecated in Java.
+        window.navigationBarColor = palette.screen
+               ^^^^^^^^^^^^^^^^^^
+apps/media/app/src/main/java/dev/omniflow/omniflow/MediaMainActivity.kt:94:20: warning: 'fun setDecorFitsSystemWindows(p0: Boolean): Unit' is deprecated. Deprecated in Java.
+            window.setDecorFitsSystemWindows(false)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+native/android/MediaDownloadService.kt:132:27: warning: 'constructor(p0: Context!): Notification.Builder' is deprecated. Deprecated in Java.
+        else Notification.Builder(this)
+                          ^^^^^^^
+native/android/MediaDownloadsActivity.kt:61:16: warning: 'var statusBarColor: Int' is deprecated. Deprecated in Java.
+        window.statusBarColor = palette.screen
+               ^^^^^^^^^^^^^^
+native/android/MediaDownloadsActivity.kt:62:16: warning: 'var navigationBarColor: Int' is deprecated. Deprecated in Java.
+        window.navigationBarColor = palette.screen
+               ^^^^^^^^^^^^^^^^^^
+native/android/MediaDownloadsActivity.kt:167:20: warning: 'fun setDecorFitsSystemWindows(p0: Boolean): Unit' is deprecated. Deprecated in Java.
+            window.setDecorFitsSystemWindows(false)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+native/android/MediaPlaybackService.kt:565:61: warning: unnecessary safe call on a non-null receiver of type 'MediaPlaylistStore.Item'.
+                stopAtEnd = audio && stopAtEndId == selected?.id,
+                                                            ^^
+native/android/MediaPlayerActivity.kt:103:16: warning: 'var statusBarColor: Int' is deprecated. Deprecated in Java.
+        window.statusBarColor = Color.rgb(16,24,23); window.navigationBarColor = Color.rgb(16,24,23)
+               ^^^^^^^^^^^^^^
+native/android/MediaPlayerActivity.kt:103:61: warning: 'var navigationBarColor: Int' is deprecated. Deprecated in Java.
+        window.statusBarColor = Color.rgb(16,24,23); window.navigationBarColor = Color.rgb(16,24,23)
+                                                            ^^^^^^^^^^^^^^^^^^
+native/android/MediaPlayerActivity.kt:104:26: warning: 'var systemUiVisibility: Int' is deprecated. Deprecated in Java.
+        window.decorView.systemUiVisibility = 0
+                         ^^^^^^^^^^^^^^^^^^
+native/android/MediaPlayerActivity.kt:112:35: warning: unnecessary safe call on a non-null receiver of type 'Intent'.
+            val raw = if (incoming?.action == Intent.ACTION_VIEW) incoming.dataString
+                                  ^^
+native/android/MediaPlayerActivity.kt:113:30: warning: unnecessary safe call on a non-null receiver of type 'Intent'.
+                else incoming?.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                             ^^
+native/android/MediaPlayerActivity.kt:184:20: warning: 'fun setDecorFitsSystemWindows(p0: Boolean): Unit' is deprecated. Deprecated in Java.
+            window.setDecorFitsSystemWindows(false)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+native/android/MediaPlayerActivity.kt:385:21: warning: 'fun onBackPressed(): Unit' is deprecated. Legacy Activity back routes through display state.
+            "back"->onBackPressed()
+                    ^^^^^^^^^^^^^
+native/android/MediaPlayerActivity.kt:783:108: warning: 'fun onBackPressed(): Unit' is deprecated. Deprecated in Java.
+    override fun onBackPressed(){if(this::modeState.isInitialized&&modeState.back())applyMode() else super.onBackPressed()}
+                                                                                                           ^^^^^^^^^^^^^
+native/android/MediaPlaylistStore.kt:40:30: warning: unnecessary safe call on a non-null receiver of type 'Uri'.
+                return parsed?.host?.takeIf { it.isNotBlank() }?.take(160)
+                             ^^
+native/android/PlayerModeController.kt:21:59: warning: 'var systemUiVisibility: Int' is deprecated. Deprecated in Java.
+    private val originalFlags = activity.window.decorView.systemUiVisibility
+                                                          ^^^^^^^^^^^^^^^^^^
+native/android/PlayerModeController.kt:75:16: warning: wrapping the left-hand side of assignments in parentheses, labels or annotations is not allowed. This will become an error in a future release. See https://youtrack.jetbrains.com/issue/KT-70507.
+        else { @Suppress("DEPRECATION") activity.window.decorView.systemUiVisibility=originalFlags }
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+native/android/PlayerModeController.kt:75:16: warning: annotations on block-level expressions are parsed differently depending on the presence of a new line. Add a new line after the annotations to annotate the entire expression.
+        else { @Suppress("DEPRECATION") activity.window.decorView.systemUiVisibility=originalFlags }
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+native/android/test/MediaMp4ExtractorScenario.kt:18:8: warning: 'class DummyTrackOutput : Any, TrackOutput' is deprecated. Deprecated in Java.
+import androidx.media3.extractor.DummyTrackOutput
+       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+native/android/test/MediaMp4ExtractorScenario.kt:120:25: warning: 'constructor(): Mp4Extractor' is deprecated. Deprecated in Java.
+        val extractor = Mp4Extractor()
+                        ^^^^^^^^^^^^
+native/android/test/MediaMp4ExtractorScenario.kt:211:24: warning: 'constructor(): DummyTrackOutput' is deprecated. Deprecated in Java.
+            val sink = DummyTrackOutput()
+                       ^^^^^^^^^^^^^^^^

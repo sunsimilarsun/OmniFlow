@@ -1,0 +1,278 @@
+{
+  "sourceCommit": "0382c0c73c10dfe3cf53226720079652022691b9",
+  "baseSha": "a6ebc5a012287c7c788e068266f333b42af01d81",
+  "files": [
+    {
+      "path": "apps/media/.gitignore",
+      "sha256": "2aebdf6783935851aec27fd116e35e44e25a46f9079d22dc8ffc9f769fd249b9"
+    },
+    {
+      "path": "apps/media/app/build.gradle.kts",
+      "sha256": "ae592a772efb6075661d579d978c69fe37f168f5f7ef961d1ee888d41b3fe008"
+    },
+    {
+      "path": "apps/media/app/proguard-rules.pro",
+      "sha256": "24c22d76fba1f1f4116254ca9a258166a29fd51cffa6fe749abdc70498a12740"
+    },
+    {
+      "path": "apps/media/app/src/androidTest/java/dev/omniflow/omniflow/MediaCacheDeviceTest.kt",
+      "sha256": "c4cad7b2a7067c6696410f1194c33921865fcc20d2d34f213cf1a1d4bc395db0"
+    },
+    {
+      "path": "apps/media/app/src/main/AndroidManifest.xml",
+      "sha256": "56d878e32fd713e108ac78791d30b48ae5f86551d9e7f9ea6e1d04e102a9413b"
+    },
+    {
+      "path": "apps/media/app/src/main/java/dev/omniflow/media/MediaHandoffActivity.kt",
+      "sha256": "0f797f36104509b8a666bd4098dcb7da8ce157fde3d9b02c67fafadbd31b696c"
+    },
+    {
+      "path": "apps/media/app/src/main/java/dev/omniflow/media/MediaHandoffContract.kt",
+      "sha256": "3ae2bd7f301ef08de056809a76789fe7ec3758da96ad3131d0f673b16508cb98"
+    },
+    {
+      "path": "apps/media/app/src/main/java/dev/omniflow/media/MediaReceiptStore.kt",
+      "sha256": "58800674407030b26ed9ade803d97b81eb596f41b595d0a152284eb4c9815270"
+    },
+    {
+      "path": "apps/media/app/src/main/java/dev/omniflow/media/MediaRequestLedger.kt",
+      "sha256": "12f2eb1319486d2c821f9f74124e8ff89cc829fb659e39de75a0366d435ef1de"
+    },
+    {
+      "path": "apps/media/app/src/main/java/dev/omniflow/omniflow/MediaMainActivity.kt",
+      "sha256": "425a89043e50d062a154a3481856c52494407fa29eca4ecfe151e73b78f80886"
+    },
+    {
+      "path": "apps/media/app/src/main/res/drawable/ic_media.xml",
+      "sha256": "ecaa257d9e718341a6b553433947d220b009cd28c596eeb9396561385476111f"
+    },
+    {
+      "path": "apps/media/app/src/main/res/values/styles.xml",
+      "sha256": "ac0267ae6c7c8b6a945013a5f5e85278d7c733bf65e66a391f7b94957c9dbb35"
+    },
+    {
+      "path": "apps/media/app/src/main/res/xml/data_extraction_rules.xml",
+      "sha256": "1746b662f6878698279bde82574e2f26336753871f26616c53f0c76c728dc924"
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/media/MediaHandoffContractTest.kt",
+      "sha256": "9f8fadb19cf1a5c7ba8f8cd8fbc7b1e5e59ed6fbd14024ac63fa2c5a05c05264"
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/media/MediaRequestContextStandaloneTest.kt",
+      "sha256": "c70fd725d46e59b39a65abe1c360bcda4446439f16d195d8aca95862d7315144"
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/media/MediaRequestLedgerTest.kt",
+      "sha256": "6b9d06ea8e1fdadb178302947ae2df7c6842393dff3e1009d05150be412f6b40"
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/omniflow/MediaAdaptiveRobolectricTest.kt",
+      "sha256": "a84c6b243d60cde90945661b6c83b270c8be13856f9808d922d908a8e9403458"
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/omniflow/MediaCacheRobolectricTest.kt",
+      "sha256": "ec7c2d0831937dfa805b2b3e86ac35a8238a4c0727e65ead4a136529ccf06413"
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/omniflow/MediaDownloadIndexRecoveryRobolectricTest.kt",
+      "sha256": "3857d6b08b8a205a0bcf60e3d6bc1cce1f56c61e31da45adab16120a4fc9ae97"
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/omniflow/MediaMp4ExtractorRobolectricTest.kt",
+      "sha256": "c511b99f9d0e2d86a8bf7dca013787b6a35f7ea8b7f9bd8f5937ed4d8485721c"
+    },
+    {
+      "path": "apps/media/build.gradle.kts",
+      "sha256": "227ff9351977058c6dadd3cbc3e065942f8f588a96fedaf341631dcf7ee31767"
+    },
+    {
+      "path": "apps/media/gradle.properties",
+      "sha256": "eed097adeeba5ece0f62dadc2393030f08fbbd5ea01e1d3850023cd3f60c8b69"
+    },
+    {
+      "path": "apps/media/native-sources.txt",
+      "sha256": "b8cac1434843d3dfcf290f87f58b5e87243e907551290100661cbae4e7e06653"
+    },
+    {
+      "path": "apps/media/settings.gradle.kts",
+      "sha256": "6b08ec3a10faad397fbf51b34c20b48d3cca4f2e1e47aa3c9e9717cc360f437d"
+    },
+    {
+      "path": "apps/media/tools/check_browser_codec_interop.py",
+      "sha256": "8f57cb84fb69b42a89b4b20f5e8a5ec977d33562eccc3037bcbb53e0768f68a3"
+    },
+    {
+      "path": "apps/media/tools/collect_device_evidence.ps1",
+      "sha256": "b0f0e84dcc4d75fd2a2a773f837fd209804100acbbc83c1fa3326a4483f7cbd4"
+    },
+    {
+      "path": "apps/media/tools/fixture_server.py",
+      "sha256": "75e7aee1b588331809b6ccacadb896a3a4cbd3a641ead203fbdc471a6439e6e5"
+    },
+    {
+      "path": "apps/media/tools/generate_fixtures.py",
+      "sha256": "f585b6bf49080c05959363cd2b58861074fd0111c2db0f27dc1e7bcf9c5c7ce8"
+    },
+    {
+      "path": "apps/media/tools/run_jvm_checks.py",
+      "sha256": "486b1f41f1bd9e70bf0a1359ed048379fbb83e7387560174cbf42004894c2290"
+    },
+    {
+      "path": "apps/media/tools/test_fixture_server.py",
+      "sha256": "d92c4339995208ac6b102452ade47a3ccab09a3d160ad4a0bc85afef04a3ccf5"
+    },
+    {
+      "path": "apps/media/tools/verify_boundary.py",
+      "sha256": "323dd144612921ab0502056dd854dbaa9f01869c267a642e8114a271cfdbde18"
+    },
+    {
+      "path": "docs/contracts/media-handoff-v1.md",
+      "sha256": "ff3ada763725f2d7b38ac1be427f628c750974953612f96cf5b53a795f8bd5f8"
+    },
+    {
+      "path": "interop/contracts/media-handoff-v1/open-library.json",
+      "sha256": "26c89adbeca7fbf5a5d96bf03e2405ebfccfce50638d5bc832e386bce835b5c7"
+    },
+    {
+      "path": "interop/contracts/media-handoff-v1/play-and-save.json",
+      "sha256": "6f581f72e8674101f6bf7f2e7079ef596762927567b429e7c39fb7b614dfc49d"
+    },
+    {
+      "path": "interop/contracts/media-handoff-v1/rejected-credentials.json",
+      "sha256": "aaae155e2dd16f13820350af464d853b73f80dcbaab62429e98ececd5847e54e"
+    },
+    {
+      "path": "native/android/DownloadTaskProjection.kt",
+      "sha256": "d98d5ddb7be409365babebb8681f135aba6b241a4b9ea6625b6219fcc2a327be"
+    },
+    {
+      "path": "native/android/MediaBoundedCache.kt",
+      "sha256": "c05b94e2950b5577319c7f7a58ae44a01e53ecbe063ee626055c8e854646b1c9"
+    },
+    {
+      "path": "native/android/MediaDownloadService.kt",
+      "sha256": "ab7aadbafe075a0e5275ed1775c6c35653bf95a61c7edb8ddfb4e055617370a7"
+    },
+    {
+      "path": "native/android/MediaDownloadsActivity.kt",
+      "sha256": "7634a4ba7aa39e3a876150f4ef3bb8af1c0690350bd953a600143466b76ccdab"
+    },
+    {
+      "path": "native/android/MediaHlsScope.kt",
+      "sha256": "cd2cab8ceeb113e1c05a543e2b0e222762214c231f1856dc0aeabfd5e04652bb"
+    },
+    {
+      "path": "native/android/MediaHttpDataSources.kt",
+      "sha256": "2d6277fc8b51c7e235503fc6ce1518c626d7386e557fcdcde45ed1174a192eb7"
+    },
+    {
+      "path": "native/android/MediaLocalSourcePolicy.kt",
+      "sha256": "740ba4a47173ba43c3ed4c67b3e8f51afd73a6dc10f3070f405bcb53c31d9c76"
+    },
+    {
+      "path": "native/android/MediaNetworkPolicy.kt",
+      "sha256": "eb0fb31eb90b3c761fa1eb0f7845e859508aaf268a7659c1a7c4e26cabaa70e8"
+    },
+    {
+      "path": "native/android/MediaNetworkStats.kt",
+      "sha256": "bfd2479daa8b0e66549847eb7b8cac6f737f768ff83394c85908bcb768daa48b"
+    },
+    {
+      "path": "native/android/MediaOfflineDownloads.kt",
+      "sha256": "3b983651abf0cf48bdb7b13113dab0ee0ce6ff2099ebf350938acc68247d2ae3"
+    },
+    {
+      "path": "native/android/MediaPlaybackCache.kt",
+      "sha256": "5f85729f8cde4ad38d6454958158c04e3a15ebc2c4f3e940b47ae91955f91f5d"
+    },
+    {
+      "path": "native/android/MediaPlaybackHistoryStore.kt",
+      "sha256": "54fd92c748a80eeeb86ef692459a1063507ca1d76ee2f36d0161f4b2540f065b"
+    },
+    {
+      "path": "native/android/MediaPlaybackService.kt",
+      "sha256": "179498e1d31c35538312cf47d3e10f16fc90afb9f6b5298fbeddbc6a399a05f4"
+    },
+    {
+      "path": "native/android/MediaPlayerActivity.kt",
+      "sha256": "e4c4f039865e0a26b60984843eb979456fce15c968a88e878150c30925d300f2"
+    },
+    {
+      "path": "native/android/MediaPlayerPanel.kt",
+      "sha256": "bad4928e6031d79391bace91a9940f73139e9b2a784c9ec3818885acfebeff45"
+    },
+    {
+      "path": "native/android/MediaPlaylistStore.kt",
+      "sha256": "c3e4a1ac815622f3c4512eeac64afa06a1e2046aaf7e33bad0d2e2336cc852fa"
+    },
+    {
+      "path": "native/android/MediaRequestContext.kt",
+      "sha256": "f3664ce8e6a5194f82fe36818b305fed7b4b8302bf6f7c9bb43b966cf30865f0"
+    },
+    {
+      "path": "native/android/MediaResourceIdentity.kt",
+      "sha256": "f9be614bf13fad45319f566b0f99d30b947c34a47240afc074d6a2c25d5b8a86"
+    },
+    {
+      "path": "native/android/MediaSavedCandidateMatch.kt",
+      "sha256": "3b806a5429e19920d8c056b544cc593cf22b63b2beb09fc3807af5fb831ee83d"
+    },
+    {
+      "path": "native/android/MediaStoragePolicy.kt",
+      "sha256": "ef470d9ed38f7b22a71176755cd520ef32b6a837a5d6101a3b42e4d930123e5f"
+    },
+    {
+      "path": "native/android/MediaUiErrors.kt",
+      "sha256": "d5fcaee28a7d30957550004c8a8a25895a3adf6a49003323719b83dd0e5ff226"
+    },
+    {
+      "path": "native/android/MediaValidatedDataSource.kt",
+      "sha256": "f10198ee7c844aa63ffdaee8119843d284096d20e324c60a6a8806fc809930e2"
+    },
+    {
+      "path": "native/android/MediaVisuals.kt",
+      "sha256": "2427c2dda3de633cac3877b252e3ed900fa1bab5b60a9b3acd0fa9d6596ca5fa"
+    },
+    {
+      "path": "native/android/PlaybackSessionOwner.kt",
+      "sha256": "ababbe3c31634da4d57e0f82db25677cb0a274a1dee3d97e6b5812d5d053da91"
+    },
+    {
+      "path": "native/android/PlaybackUiState.kt",
+      "sha256": "a9430b5e972fe454be77a6925109ce8344552238ef7ac248da70b74d96a97fe7"
+    },
+    {
+      "path": "native/android/test/MediaAdaptiveCacheScenario.kt",
+      "sha256": "a5d011d00a7ed0196b2483c7609fac03b6dfdf5731d29f4d44f8787fd6f09976"
+    },
+    {
+      "path": "native/android/test/MediaCacheIntegrationScenario.kt",
+      "sha256": "d3ca265627c4e72d9ef33115e3a00bc9314de8561db506417ea2218c3601527d"
+    },
+    {
+      "path": "native/android/test/MediaLocalSourcePolicyTest.kt",
+      "sha256": "fa916474d5078de645c76e6186961abbadb18347c1361b800ff39b3b799e35a0"
+    },
+    {
+      "path": "native/android/test/MediaMp4ExtractorScenario.kt",
+      "sha256": "ead074b3a8d09f5e6f05e14654f186bb9a0255658bc3d5b5c7456c5ff6328e1a"
+    },
+    {
+      "path": "native/android/test/MediaNetworkPolicyTest.kt",
+      "sha256": "a3811e78667812eb1660f82b2a9445a0197809a34d25a3d8d114fee5b0b6ade7"
+    },
+    {
+      "path": "native/android/test/MediaRepresentationPolicyTest.kt",
+      "sha256": "ce52cff14799c4470ea5f8031fb766f7863e55e2b8d20af8763a8029dba56889"
+    },
+    {
+      "path": "native/android/test/MediaResourceIdentityTest.kt",
+      "sha256": "ca44b2325844ddc54043f87a3dc11edc8421120a11a02bdf614a91c7c6c3a591"
+    },
+    {
+      "path": "scripts/build_media_standalone.ps1",
+      "sha256": "833e5341427c46b966f446d057ffc9c7831c734dfaadfafccabd5c2c21bed846"
+    }
+  ]
+}

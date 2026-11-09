@@ -1,0 +1,28 @@
+{
+  "reports": [
+    {
+      "kind": "HLS",
+      "selectedTrackCount": 2,
+      "offlineResourceCount": 30,
+      "cacheBytesAfterScenario": 1217073,
+      "onlySelectedTracks": true
+    },
+    {
+      "kind": "DASH",
+      "selectedTrackCount": 2,
+      "offlineResourceCount": 27,
+      "cacheBytesAfterScenario": 3057735,
+      "onlySelectedTracks": true
+    }
+  ],
+  "runtime": "Actual Media3 1.9.4 HlsDownloader\/DashDownloader under Robolectric",
+  "offlineDataSource": "CacheDataSource with no upstream factory",
+  "trackSelection": "Explicit frozen StreamKeys; DownloadHelper UI selection not exercised",
+  "notVerified": [
+    "decoder rendering",
+    "Android services",
+    "encrypted HLS",
+    "DRM",
+    "real Browser APK"
+  ]
+}

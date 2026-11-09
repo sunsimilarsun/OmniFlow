@@ -1,0 +1,179 @@
+# OmniFlow Media 独立 Android 应用
+
+安装身份：`dev.omniflow.media`。应用名：**OmniFlow Media**。本工程独立构建，启动、播放、保存、媒体库和数据库均由 Media 自己持有。
+
+本轮状态是**已接入真实引擎、完成 JVM 数据链路验证的源码候选**。Windows Android 构建、APK 安装、设备解码、后台生命周期和 Browser 双 APK 交接尚未执行；这里没有可冒充已构建产物的 APK。完整核查与验收边界见 [本轮交接](../../docs/dev_handoffs/MEDIA_STANDALONE_V1_20261109.md)，实测记录见 [evidence/20261109](evidence/20261109/README.md)。
+
+## 使用入口与三种模式
+
+主入口提供播放器、下载、媒体库和设置。粘贴 HTTP(S) URL 后选择：
+
+| 模式 | 实际行为 |
+|---|---|
+| 仅播放 | 使用共享缓存读取与按需填充；不建立持久下载任务，不承诺留存整份资源 |
+| 仅下载 | 准备并冻结下载请求，写入 DownloadIndex，启动持久下载；不自动播放 |
+| 边下边播 | 先准备持久任务并确认写入，再打开播放器；播放和保存共用同一缓存，完成后可从已保存媒体打开 |
+
+URL 格式提示可选自动、HLS、DASH、音频、渐进式视频，用于没有扩展名的地址。提示只帮助选择传输解析器，不证明视频编码受设备支持。
+
+系统文件选择器使用 SAF。已获得可持久授权的 `content:` URI 会保存授权；重开时重新验证可读性。只有临时授权的文件，重启或授权失效后需重新选择。播放器不直接读取其他 App 私有路径。
+
+外部 `ACTION_VIEW`、单项 `ACTION_SEND` 和 [Browser 结构化协议](../../docs/contracts/media-handoff-v1.md) 均经过可见确认界面。不会把外部 JSON 当作任意 Intent、组件类名或代码执行入口。
+
+## 真实引擎与缓存关系
+
+- 继续使用 `MediaPlaybackService`、`PlaybackSessionOwner`、`MediaOfflineDownloads`、`MediaDownloadService`、Media3 ExoPlayer / MediaSession / DownloadManager / DownloadIndex。没有新建第二套下载数据库或播放器。
+- `native-sources.txt` 是独立编译闭包。构建时只把列出的 Media 源文件放入 generated source；不打包 Browser/WebView、Core 宿主、ZIP 入口或 Flutter。现有 Kotlin 包名可保持 `dev.omniflow.omniflow`，安装身份由本工程决定。
+- 同一进程只有一个 `SimpleCache`。缓存目录在 Media 的 `noBackupFilesDir/media_shared_cache_v2`，默认不自动淘汰。播放缓存入口委托这个管理者。
+- 资源 ID 包含完整 URL（包括 query）与允许的请求上下文；子资源缓存键包含根资源 ID 与完整子 URL 的 hash。不同 token/上下文不被简单合并；不会去掉 query 猜测资源相同。
+- 已证实支持 Range 的渐进式资源采用最大 256 KiB 的可写缓存 hole，约束真正的锁范围。播放器可读取已提交区间，也可请求其他未锁区间；同一区间仍需等待当前写者释放。分片关闭或网络超时会释放锁。
+- 保存记录、准备中的保存、整个播放会话和活动读取都受保护。显式清理临时缓存会检查引用；删除正在播放的资源被拒绝，需先停止该播放会话。
+- 已完成渐进式资源要求 DownloadIndex、缓存长度及连续范围一致。已完成请求走 cache-only，缺片时报错。HLS/DASH 使用下载请求冻结的 `streamKeys`，不会离线自动升级到未保存清晰度；离线网络工厂为空。
+
+这些实现仍有可量化的代价。`moov` 在文件尾时，提取器可能在服务器已经发出一个范围响应后提前 seek；本轮 3,056,397 B 的尾部元数据 MP4，服务器多发送了 262,096 B。数据读取量和服务器实际发送量分别记录，不能把共享 Cache 等同于所有请求都零浪费。
+
+## 下载、恢复与存储
+
+下载列表使用真实 Media3 状态、字节数、可用的总长度、采样速度与估算剩余时间。提供暂停、继续、重试、取消/删除、打开和渐进式导出。暂停播放不暂停下载；暂停下载后，继续在线播放仍可能按需联网，界面明确提示。
+
+默认下载条件为**实际 Wi-Fi 且非计费**。仅有 `NOT_METERED` 的蜂窝网络不算 Wi-Fi。这个设置约束持久下载，不能当作播放器全局断网开关。播放选择严格离线时才完全禁止网络补全。
+
+| 情况 | 当前处理与边界 |
+|---|---|
+| 关闭 Browser | 交接成功后任务只依赖 Media 数据；没有 Browser 代理或私有文件依赖。真实双 APK 生命周期仍待测试 |
+| 关闭播放页 | 播放由 MediaSessionService 管理，下载由独立 dataSync DownloadService 管理；关闭 UI 不自动取消任务 |
+| 最近任务划走 | 没有按划走删除任务的逻辑；能否继续由系统前台服务策略决定，需按设备验证 |
+| 系统回收进程 | DownloadIndex 与缓存保留；满足网络条件的调度使用 Media3 PlatformScheduler。重开可显式恢复，不能保证所有厂商即时重启服务 |
+| 设备重启 | 依赖系统 JobScheduler 的持久调度与重新打开后的恢复；未用自定义开机接收器强启 dataSync 服务，重启实测未执行 |
+| 用户强行停止 | 不承诺运行或被唤起；下次用户打开后恢复记录，并由用户继续 |
+| 用户暂停 | 独立持久 stop reason；网络恢复或批量恢复不会清除用户暂停 |
+| 无网／计费网络 | 由 Media3 Requirements 保持可调度的等待状态；恢复不能擅自使用计费网络 |
+| 非计费但非 Wi-Fi／隐藏底层网络的 VPN | 额外的保守等待；此特殊状态在进程已不存在时不承诺自动唤起，允许时从可见页面恢复 |
+| 系统 dataSync 时限 | `onTimeout` 持久停止正在进行的任务并退出服务；需回到前台继续，不冒充 mediaPlayback 下载 |
+
+新请求的元信息与轨道尚未准备时，如果不满足下载网络条件，会返回 `WAITING_WIFI`，**尚未创建 accepted 的持久任务**。已有持久任务的网络等待是另一状态。首次显示通知时请求通知权限；权限拒绝不被写成已经获得通知权限，系统可能限制通知展示。
+
+媒体缓存默认上限 4 GiB，可在下载管理中选择 1/2/4/8/16 GiB；保留至少 512 MiB 可用空间的保护阈值。统计包含临时和持久缓存。检查在开源、传输间隔及服务周期执行；它是保护阈值，非精确字节硬配额，尚未提交的写入片段可能造成小幅超限。没有对已保存媒体启用普通 LRU。清理临时缓存和删除已保存资源是两个明确操作。
+
+## 格式与能力边界
+
+| 资源 | 当前路径 | 尚未证明或未实现 |
+|---|---|---|
+| HTTP(S) 渐进式 MP4 | 真实缓存 Range 读写、持久下载；头／尾 `moov` 的实际 Media3 提取已测 | 设备解码、首帧、所有 MP4 内部编码兼容性 |
+| HLS 点播 | DownloadHelper 冻结默认选定轨道；真实 HlsDownloader 保存主/子清单、选定音视频、相对 URI、初始化分片 | 设备 DownloadHelper 选择与播放 UI 的端到端结果、所有服务器变体 |
+| DASH 点播 | 同样冻结下载请求；真实 DashDownloader 保存音视频和初始化片段 | 设备完整播放、所有 MPD 特性、多 Period/字幕覆盖 |
+| 常见音频／本地媒体 | 使用 Media3 与系统合法 content URI 读取 | 逐编码/容器/设备兼容矩阵 |
+| 无 Range 的渐进式资源 | 初次顺序播放、完整顺序下载；并发保存和任意 seek 明确降级 | 不承诺非 Range 断点续传；部分内容可能需重新完整保存 |
+| 直播 | 引擎允许时仅播放 | 无结束边界的下载拒绝为 `NOT_VOD`；未实现录制 |
+| HLS AES-128 | 只可能使用引擎和正常授权提供的密钥流程 | 本轮未测；它不等同 DRM，不能据此宣称所有加密内容可保存 |
+| DRM | 下载遇到受保护轨道明确拒绝 | 未实现许可证离线流程，不提取或绕过密钥 |
+
+ETag、Last-Modified、长度和最终重定向目标用于恢复校验。200 忽略非零 Range、非法/截断 206、异常 416、内容版本变化均不能静默拼接。旧缓存缺少可用校验信息时会保守拒绝续传。链接失效需要更新链接；此版本没有自动重授权或把新 token 绑定到旧缓存的流程。
+
+下载轨道在请求创建时冻结。当前没有单独的“保存另一清晰度／音轨组合”编辑器；相同 URL/上下文重复保存复用原请求。播放器可以在当前 MediaItem 可用轨道内选音轨、字幕、清晰度；离线可用轨道受已下载 streamKeys 限制。更换保存组合需要后续明确的选择与身份版本功能，不能把在线切轨当作下载请求已更新。
+
+## 离线播放与导出
+
+媒体库有最近播放、下载中、已保存、本地文件入口。位置记录和本地 URI 清单保存在 Media 私有不备份存储；冷恢复不会未经用户播放就自动联网。
+
+**App 内离线播放**读取 Media3 缓存。**普通文件导出**另经用户 SAF 创建文档：已完成渐进式资源通过 cache-only 重建原始完整字节，不能直接分享 `.v3.exo` 缓存文件。尚未实现 HLS/DASH 合并导出，界面会说明，不能简单拼片或改后缀冒充 MP4。真实 SAF 导出与外部播放器打开仍需设备验收。
+
+## 请求凭据与错误信息
+
+默认交接不需要 Cookie/Authorization。本轮只支持经过校验的 UA 与 HTTPS origin Referer，Cookie、Authorization、API key 和任意 header 均拒绝。HTTP 每个重定向 hop 检查 origin；跨 origin 剥离自定义头，没有 CookieJar。恢复所需 URL/安全上下文在应用私有存储，应用禁用普通备份；删除下载时清理对应上下文。
+
+通知、回执和 UI 只使用固定错误码、脱敏标题或 host，不显示含 token 的原始异常。原资源交给外部播放器是用户明确选择的操作，会传递该资源 URI，但不附加认证头。
+
+## Windows 本地构建
+
+保留仓库独立应用工具链：**JDK 17、Gradle 8.13、AGP 8.13.2、Kotlin 2.3.0、Media3 1.9.4、compile/target SDK 36、min SDK 24**。本工程没有 wrapper 自动下载/升级逻辑；先准备该版本 Gradle 和 SDK。无需在仓库根目录运行旧全量构建。
+
+在 Windows PowerShell、仓库根目录执行：
+
+```powershell
+$env:JAVA_HOME = 'C:\path\to\jdk-17'
+$env:ANDROID_SDK_ROOT = 'C:\path\to\Android\Sdk'
+$env:GRADLE_BIN = 'C:\path\to\gradle-8.13\bin\gradle.bat'
+python --version
+& $env:GRADLE_BIN --version
+.\scripts\build_media_standalone.ps1 -Variant benchmark
+```
+
+默认 `benchmark` 为 R8/资源收缩优化、非 debuggable 的 ARM64 ABI 测试配置，使用**本机 debug/test 证书**，不是正式发布签名。依赖中没有 `.so` 时 ABI filter 不等于新增了 ARM64 原生解码器。诊断包单独构建：
+
+```powershell
+.\scripts\build_media_standalone.ps1 -Variant debug
+```
+
+脚本先做源码边界、Python fixture 自测、Gradle 单测与 lint，成功后才组装 APK，再用 `apksigner`、`aapt` 和 SHA-256 核验真实产物。预期输出位置（**当前尚未生成**）：
+
+- `apps/media/app/build/outputs/apk/benchmark/app-benchmark.apk`
+- `apps/media/app/build/outputs/apk/debug/app-debug.apk`
+- `apps/media/evidence/local/windows/apk-report.json`、`signature.txt`、`apk-badging.txt`
+
+报告取实际 APK 版本、大小、hash、证书、源码提交与是否有未提交改动；失败不写成功报告。当前配置版本 `0.1.0-dev` / code `1` 只是构建配置，不是已交付 APK 版本证据。
+
+## 可重复的网络与设备验收
+
+先在本机准备 ffmpeg（含 libx264/AAC 编码器），然后运行：
+
+```powershell
+python apps/media/tools/generate_fixtures.py --output apps/media/fixtures/generated
+python -m unittest discover -s apps/media/tools -p 'test_*.py' -v
+python apps/media/tools/fixture_server.py --root apps/media/fixtures/generated --port 8765 --log apps/media/evidence/local/http.jsonl
+```
+
+保持服务窗口，在另一个 PowerShell 中构建包含 HTTP 集成测试的包：
+
+```powershell
+.\scripts\build_media_standalone.ps1 -Variant benchmark -FixtureBaseUrl 'http://127.0.0.1:8765'
+adb install -r apps/media/app/build/outputs/apk/benchmark/app-benchmark.apk
+adb reverse tcp:8765 tcp:8765
+```
+
+可在 Media 粘贴：
+
+- `http://127.0.0.1:8765/media/head.mp4`
+- `http://127.0.0.1:8765/media/tail.mp4`
+- `http://127.0.0.1:8765/hls/master.m3u8`
+- `http://127.0.0.1:8765/dash/manifest.mpd`
+
+已授权 Android 设备上的基础缓存 instrumentation test：
+
+```powershell
+.\scripts\build_media_standalone.ps1 -Variant debug -DeviceTests
+```
+
+fixture 控制示例：
+
+```powershell
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/__control' -ContentType 'application/json' -Body '{"path":"/media/head.mp4","mode":"slow","bytesPerSecond":65536}'
+Invoke-RestMethod 'http://127.0.0.1:8765/__stats' | ConvertTo-Json -Depth 20
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/__reset' -ContentType 'application/json' -Body '{}'
+```
+
+可选 `mode`：`normal`、`slow`、`ignore-range`、`force-416`、`unknown-length`、`disconnect`、`expired`、`missing`、`redirect`、`changed`。`version=2` 改变字节与 ETag；对子清单或单个分片设置 `missing` 可测 HLS 缺片。无结束清单在 `hls/low/live.m3u8`。fixture 自测通过不代表 Android 对这些错误路径已全部通过。
+
+`/__stats` 记录每个资源请求、Range、状态码、实际发送正文及区间重叠。复用验收同时查看“文件实体字节、服务器发送字节、重叠字节、任务数”，不能只读 App 的 cache hit 日志。刷新测量不会清理 App 缓存；清理 App 数据会删除测试任务，应由设备测试者明确选择。
+
+设备性能采集：
+
+```powershell
+.\apps\media\tools\collect_device_evidence.ps1 -Output apps/media/evidence/local/device
+```
+
+`entry_layout_ms` 仅为 Activity 进入到首次布局，`first_frame_ms` 为选源到实际首帧回调；不能当作完整冷启动基准。PSS、首帧、并发速率与 APK 大小必须从实际设备/产物记录，本轮没有优化百分比声明。
+
+## JVM 源码验证
+
+本轮在 Linux JVM 上使用真实 Android 36 / Media3 1.9.4 API 做类型检查，使用 Robolectric 4.14.1 和 Android 15 native SQLite shadows 跑数据链路；没有在 Linux 或 Mac 组装 APK。
+
+```text
+python apps/media/tools/run_jvm_checks.py --compiler-jars JVM_TOOLCHAIN --api-jars ANDROID_AND_MEDIA3_API_JARS --robolectric-jars ROBOLECTRIC_RUNTIME --fixtures apps/media/fixtures/generated --output apps/media/evidence/local/jvm
+python apps/media/tools/check_browser_codec_interop.py --browser-checkout BROWSER_CHECKOUT --jvm-jars JVM_TOOLCHAIN --output-dir apps/media/evidence/local/browser-codecs
+python apps/media/tools/verify_boundary.py
+```
+
+两个 HTTP 集成测试没有 fixture URL 时会显式跳过；本轮的归档运行提供了 fixture，不能把未提供 fixture 的 Gradle 单测结果当作同等覆盖。`run_jvm_checks.py` 记录每个生产/测试源码的 SHA-256。它不检查 Android 资源打包、DEX、R8、APK 签名、设备授权、前台服务或真实 IPC。
+
+本分支不修改根构建配置、Search 产品或 Browser 业务。GitHub Actions 必须遵循仓库 `AGENTS.md` 的逐次授权要求；上述命令均为本地命令。

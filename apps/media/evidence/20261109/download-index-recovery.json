@@ -1,0 +1,21 @@
+{
+  "runtime": "Robolectric 4.14.1 \/ Android 15 shadows \/ actual Media3 1.9.4 DownloadManager and SQLite index",
+  "writePath": "DownloadManager.addDownload(request, USER_PAUSE); no manual index writes",
+  "persistedAtManagerCallback": true,
+  "providerAndManagerReconstructed": true,
+  "restoredState": "STOPPED",
+  "restoredStopReason": "USER_PAUSE",
+  "restoredStreamKeys": [
+    "0.0.1",
+    "0.1.0"
+  ],
+  "globalResumePreservedUserPause": true,
+  "networkTransferInitializations": 0,
+  "notVerified": [
+    "OS process death",
+    "DownloadService lifecycle",
+    "force stop",
+    "device reboot",
+    "Wi-Fi scheduler wake"
+  ]
+}

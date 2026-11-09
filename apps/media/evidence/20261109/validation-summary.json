@@ -1,0 +1,68 @@
+{
+  "baseSha": "a6ebc5a012287c7c788e068266f333b42af01d81",
+  "sourceCommit": "0382c0c73c10dfe3cf53226720079652022691b9",
+  "sourceTree": "21df05892f54746f5215b7c64e38946165474f81",
+  "branch": "feature/media-standalone-v1-20261109",
+  "host": "Linux/JDK 17; no Android APK assembled",
+  "kotlinCompiler": "2.3.0",
+  "androidApi": "36",
+  "media3": "1.9.4",
+  "robolectric": "4.14.1 / Android 15 instrumented i7 / native SQLite",
+  "checks": {
+    "exactSourceApiCompile": {
+      "exit": 0,
+      "canonicalMediaFiles": 35,
+      "productionKotlinFiles": 40,
+      "productionAndTestFilesWithSha256": 63
+    },
+    "jvmJUnit": {
+      "tests": 82,
+      "exit": 0,
+      "seconds": 6.334,
+      "fixtureEnabled": true
+    },
+    "httpFixtureUnitTests": {
+      "tests": 8,
+      "exit": 0,
+      "seconds": 4.067
+    },
+    "realBrowserMediaCodecInterop": {
+      "tests": 9,
+      "exit": 0,
+      "seconds": 0.088
+    },
+    "earlierLegacyContextRegression": {
+      "tests": 4,
+      "exit": 0
+    },
+    "sourceBoundary": "PASS",
+    "gitDiffWhitespace": "PASS"
+  },
+  "notRun": [
+    "Windows PowerShell/Gradle build",
+    "Android resources/DEX/R8/lint",
+    "APK signing/installation",
+    "device rendering and first frame",
+    "DownloadHelper device track selection",
+    "DownloadService/foreground lifecycle",
+    "OS process death/reboot/force-stop recovery",
+    "Wi-Fi JobScheduler wake",
+    "SAF device permissions/export",
+    "actual Browser APK IPC",
+    "device startup/PSS/concurrent throughput/APK size"
+  ],
+  "actualCommands": [
+    "python apps/media/tools/run_jvm_checks.py --compiler-jars /workspace/scratch/7ab6bd768999/jvm-toolchain --api-jars /workspace/scratch/db7f7f5844e5/api-check --robolectric-jars /workspace/scratch/db7f7f5844e5/jvm-validation/deps --fixtures apps/media/fixtures/generated --output apps/media/evidence/local/jvm-final",
+    "python -m unittest discover -s apps/media/tools -p 'test_*.py' -v",
+    "python apps/media/tools/verify_boundary.py",
+    "python apps/media/tools/check_browser_codec_interop.py --browser-checkout /workspace/scratch/7ab6bd768999/browser-standalone --jvm-jars /workspace/scratch/7ab6bd768999/jvm-toolchain --output-dir apps/media/evidence/local/browser-final",
+    "git diff --check",
+    "git diff --cached --check"
+  ],
+  "claimsExcluded": [
+    "JVM bytes are not rendered playback",
+    "provider reconstruction is not OS lifecycle validation",
+    "a passing fixture server is not a passing Android error scenario",
+    "codec interoperability is not dual APK IPC"
+  ]
+}
