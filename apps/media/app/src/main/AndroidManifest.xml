@@ -11,7 +11,8 @@
     <application android:label="OmniFlow Media" android:theme="@style/OmniFlowMediaTheme"
         android:icon="@drawable/ic_media" android:allowBackup="false"
         android:fullBackupContent="false" android:dataExtractionRules="@xml/data_extraction_rules"
-        android:usesCleartextTraffic="true" android:supportsRtl="true">
+        android:usesCleartextTraffic="true" android:supportsRtl="true"
+        android:enableOnBackInvokedCallback="true">
         <activity android:name="dev.omniflow.omniflow.MediaMainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -37,7 +38,7 @@
                 <data android:scheme="https" /><data android:scheme="http" /><data android:scheme="content" />
                 <data android:mimeType="video/*" /><data android:mimeType="audio/*" />
                 <data android:mimeType="application/vnd.apple.mpegurl" />
-                <data android:mimeType="application/x-mpegURL" />
+                <data android:mimeType="application/x-mpegurl" />
                 <data android:mimeType="application/dash+xml" />
             </intent-filter>
         </activity>

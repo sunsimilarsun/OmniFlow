@@ -1,6 +1,7 @@
 package dev.omniflow.media
 
 import android.app.Activity
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,6 +9,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -36,9 +38,17 @@ class MediaHandoffActivity : Activity() {
     private var structured = false
     private var callerScope = "unattributed"
     private var request: MediaHandoffContract.Request? = null
+    // Keep API 33 classes out of fields inspected on Android 24–32.
+    private var backCallback: Any? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33) {
+            val callback = android.window.OnBackInvokedCallback { handleBackNavigation() }
+            backCallback = callback
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+        }
         // Android supplies callingPackage only for a real result relationship. Referrer,
         // action name, JSON fields and an alleged package extra confer no trust.
         callerScope = callingPackage?.take(256) ?: "unattributed"
@@ -285,12 +295,22 @@ class MediaHandoffActivity : Activity() {
         "EMPTY_RESOURCE" -> "源站返回了空媒体内容，本次未创建保存任务"
         else -> MediaUiErrors.describe(MediaTransferException(reason.orEmpty()))
     }
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() {
+    // API 24–32 compatibility only; modern gestures use the registered callback.
+    @SuppressLint("GestureBackNavigation")
+    @Deprecated("Compatibility callback for Android 12L and earlier")
+    override fun onBackPressed() = handleBackNavigation()
+    private fun handleBackNavigation() {
         if (busy) {
             // Do not call it cancelled after durable enqueue may have occurred.
             finishWith(MediaHandoffContract.Receipt(request?.requestId.orEmpty(), "rejected", reason = MediaHandoffContract.Reason.RESULT_UNKNOWN))
         } else finishWith(MediaHandoffContract.Receipt(request?.requestId.orEmpty(), "rejected", reason = MediaHandoffContract.Reason.USER_CANCELLED))
+    }
+    override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33) backCallback?.let {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it as android.window.OnBackInvokedCallback)
+        }
+        backCallback = null
+        super.onDestroy()
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     companion object {

@@ -2,7 +2,7 @@
 
 安装身份：`dev.omniflow.media`。应用名：**OmniFlow Media**。本工程独立构建，启动、播放、保存、媒体库和数据库均由 Media 自己持有。
 
-本轮状态是**已接入真实引擎、完成 JVM 数据链路验证的源码候选**。Windows Android 构建、APK 安装、设备解码、后台生命周期和 Browser 双 APK 交接尚未执行；这里没有可冒充已构建产物的 APK。完整核查与验收边界见 [本轮交接](../../docs/dev_handoffs/MEDIA_STANDALONE_V1_20261109.md)，实测记录见 [evidence/20261109](evidence/20261109/README.md)。
+当前版本 **0.1.1-dev / code 2 已在 Windows 构建 Debug 与 R8 优化 Benchmark APK**，两种 variant 各 108 项单测通过，签名及产物已核验。具体改动、交付路径和证据见 [本地编译与优化记录](../../docs/MEDIA_LOCAL_BUILD_20261109.md)。APK 安装、设备解码、后台生命周期和 Browser 双 APK 真机交接仍待验证；之前的源码阶段记录见 [原始交接](../../docs/dev_handoffs/MEDIA_STANDALONE_V1_20261109.md) 与 [evidence/20261109](evidence/20261109/README.md)。
 
 ## 使用入口与三种模式
 
@@ -105,13 +105,13 @@ python --version
 .\scripts\build_media_standalone.ps1 -Variant debug
 ```
 
-脚本先做源码边界、Python fixture 自测、Gradle 单测与 lint，成功后才组装 APK，再用 `apksigner`、`aapt` 和 SHA-256 核验真实产物。预期输出位置（**当前尚未生成**）：
+脚本先做源码边界、Python fixture 自测、对应 variant 的 Gradle 单测与 lint，成功后才组装 APK，再用 `apksigner`、`aapt` 和 SHA-256 核验真实产物。实际构建输出位置：
 
 - `apps/media/app/build/outputs/apk/benchmark/app-benchmark.apk`
 - `apps/media/app/build/outputs/apk/debug/app-debug.apk`
 - `apps/media/evidence/local/windows/apk-report.json`、`signature.txt`、`apk-badging.txt`
 
-报告取实际 APK 版本、大小、hash、证书、源码提交与是否有未提交改动；失败不写成功报告。当前配置版本 `0.1.0-dev` / code `1` 只是构建配置，不是已交付 APK 版本证据。
+报告取实际 APK 版本、大小、hash、证书、源码提交与是否有未提交改动；失败不写成功报告，并归档之前的成功报告。本次实际 APK 经 aapt 确认为 `0.1.1-dev` / code `2`。报告记录 JUnit 实际数量与 HTTP 集成测试结果；提供 fixture 时不得将跳过的集成测试算作通过。可用 `-Python 'C:\path\to\python.exe'` 显式选择解释器。本次两个 variant 的独立报告、APK 和校验文件归档在 `D:/Android/Builds/OmniFlow-media-20261109`。
 
 ## 可重复的网络与设备验收
 
@@ -166,7 +166,7 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/__reset' -ContentType
 
 ## JVM 源码验证
 
-本轮在 Linux JVM 上使用真实 Android 36 / Media3 1.9.4 API 做类型检查，使用 Robolectric 4.14.1 和 Android 15 native SQLite shadows 跑数据链路；没有在 Linux 或 Mac 组装 APK。
+此前源码阶段在 Linux JVM 上使用真实 Android 36 / Media3 1.9.4 API 做类型检查，使用 Robolectric 4.14.1 和 Android 15 native SQLite shadows 跑数据链路；没有在 Linux 或 Mac 组装 APK。后续 Windows 实际 APK 构建及新增回归测试见 [本地编译与优化记录](../../docs/MEDIA_LOCAL_BUILD_20261109.md)。
 
 ```text
 python apps/media/tools/run_jvm_checks.py --compiler-jars JVM_TOOLCHAIN --api-jars ANDROID_AND_MEDIA3_API_JARS --robolectric-jars ROBOLECTRIC_RUNTIME --fixtures apps/media/fixtures/generated --output apps/media/evidence/local/jvm

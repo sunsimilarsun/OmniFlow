@@ -149,6 +149,32 @@ object MediaCacheIntegrationScenario {
                 }.exceptionOrNull()
                 runCatching { missingSource.close() }
                 check(missing is MediaTransferException && missing.reason == "UNVERIFIABLE_RESUME")
+
+                // A new ETag is not evidence that bytes previously validated only by date match.
+                // Fill the first range through the real cache/HTTP adapter with Last-Modified only.
+                val modifiedUrl = server.url("/modified-only")
+                val modifiedId = MediaResourceIdentity.id(modifiedUrl)
+                val modifiedKey = MediaResourceIdentity.key(modifiedId, modifiedUrl)
+                val modifiedUpstream = DataSource.Factory {
+                    MediaValidatedDataSource(MediaHttpDataSources.factory(modifiedUrl).createDataSource(),
+                        cache, modifiedId, modifiedUrl, emptyMap(), {}, {})
+                }
+                val modifiedCache = CacheDataSource.Factory().setCache(bounded)
+                    .setCacheKeyFactory(CacheKeyFactory { modifiedKey })
+                    .setFlags(CacheDataSource.FLAG_BLOCK_ON_CACHE)
+                    .setUpstreamDataSourceFactory(modifiedUpstream)
+                server.modified = "Mon, 09 Nov 2026 00:00:00 GMT"
+                check(read(modifiedCache.createDataSource(), modifiedUrl, 0, 1024).contentEquals(data.copyOfRange(0, 1024)))
+                server.awaitIdle()
+                check(cache.isCached(modifiedKey, 0, 1024))
+                server.modified = ""
+                server.etag = "\"replacement\""
+                val replacementSource = modifiedCache.createDataSource()
+                val replacement = runCatching { read(replacementSource, modifiedUrl, 1024, 1024) }.exceptionOrNull()
+                check(replacement is MediaTransferException && replacement.reason == "UNVERIFIABLE_RESUME") {
+                    "A new ETag must not replace the original Last-Modified validator"
+                }
+                check(cache.getCachedBytes(modifiedKey, 1024, 1024) == 0L) { "Unverified bytes appended to cache" }
                 server.etag = "\"v1\""
                 server.forcedMode = "bad-length"
                 val badLengthSource = upstream.createDataSource()
@@ -202,6 +228,7 @@ object MediaCacheIntegrationScenario {
         val firstRequest = CountDownLatch(1)
         val requests = Collections.synchronizedList(mutableListOf<Request>())
         @Volatile var etag = "\"v1\""
+        @Volatile var modified = ""
         @Volatile var forcedMode = ""
         @Volatile private var closed = false
         private val acceptor = Thread({
@@ -245,6 +272,7 @@ object MediaCacheIntegrationScenario {
                 if (range != null) append("Content-Range: bytes $start-$end/${data.size}\r\n")
                 append("Content-Length: ${if (forcedMode == "bad-length") 1 else size}\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\n")
                 if (etag.isNotEmpty()) append("ETag: $etag\r\n")
+                if (modified.isNotEmpty()) append("Last-Modified: $modified\r\n")
                 append("Connection: close\r\n\r\n")
             }
             output.write(response.toByteArray(Charsets.US_ASCII)); output.flush()

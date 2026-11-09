@@ -237,8 +237,10 @@ class MediaMainActivity : Activity() {
         if (requestCode != OPEN_DOCUMENT || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         if (MediaLocalSourcePolicy.contentUri(uri.toString()) == null) { toast("文件选择器未返回可授权的 content URI"); return }
-        val flags = data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
-        runCatching { contentResolver.takePersistableUriPermission(uri, flags) }
+        if (data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0 &&
+            data.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
         io.execute {
             val result = runCatching {
                 contentResolver.openAssetFileDescriptor(uri, "r")?.use { } ?: error("UNREADABLE")

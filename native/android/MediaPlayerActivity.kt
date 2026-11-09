@@ -1,6 +1,7 @@
 package dev.omniflow.omniflow
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
 import android.content.Intent
@@ -85,6 +86,8 @@ class MediaPlayerActivity : Activity() {
     private var sheet: Dialog? = null
     private var pendingSave: String? = null
     private var saveBusy = false
+    // Keep the field API-neutral so Android 24–32 can load/inspect this class.
+    private var backCallback: Any? = null
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r,"omniflow-player-state").apply { isDaemon=true } }
     private val tick = object : Runnable {
@@ -100,6 +103,7 @@ class MediaPlayerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        registerBackCallback()
         window.statusBarColor = Color.rgb(16,24,23); window.navigationBarColor = Color.rgb(16,24,23)
         window.decorView.systemUiVisibility = 0
         // A standalone Media component may receive only a URL from an external
@@ -328,7 +332,11 @@ class MediaPlayerActivity : Activity() {
             val offline = !item.isLocal() && (requestedOffline || requestedStrict || reuse != MediaOfflineDownloads.ReuseMode.NONE)
             val strict = !item.isLocal() && (requestedStrict || reuse == MediaOfflineDownloads.ReuseMode.COMPLETED)
             activityError = ""; lastError = ""
-            val receipt = owner.select(item, offline, strict, resumeAt, speed, wantsPlay, playlistToken)
+            // History/index reads may finish after onStop has already paused
+            // the prior session. Do not let their late SELECT restart hidden
+            // video; audio and confirmed PiP retain their background behavior.
+            val playbackIntent = if (!item.isAudio() && !started && !actuallyPip()) false else wantsPlay
+            val receipt = owner.select(item, offline, strict, resumeAt, speed, playbackIntent, playlistToken)
             receipt.addListener({
                 if (isDestroyed || isFinishing || ticket != selectionGeneration) return@addListener
                 if (runCatching { receipt.get() }.getOrNull()?.resultCode != SessionResult.RESULT_SUCCESS) {
@@ -382,7 +390,7 @@ class MediaPlayerActivity : Activity() {
                 else if(state.error.isNotEmpty())current?.let{select(it,owner.requestedOffline,owner.strictOffline,state.positionMs,state.speed,wantsPlay=true)}
                 else owner.toggle()
             }
-            "back"->onBackPressed()
+            "back"->handleBackNavigation()
             "audio_prev"->stepAudio(-1)
             "audio_next"->stepAudio(1)
             "audio_seek_back"->owner.seek(-15000)
@@ -779,8 +787,21 @@ class MediaPlayerActivity : Activity() {
         }
         super.onStop()
     }
-    @Deprecated("Legacy Activity back routes through display state")
-    override fun onBackPressed(){if(this::modeState.isInitialized&&modeState.back())applyMode() else super.onBackPressed()}
+    private fun registerBackCallback() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            val callback = android.window.OnBackInvokedCallback { handleBackNavigation() }
+            backCallback = callback
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+        }
+    }
+    private fun handleBackNavigation() {
+        if (this::modeState.isInitialized && modeState.back()) applyMode() else finish()
+    }
+    // API 24–32 still dispatch through this override; API 33+ uses the callback above.
+    @SuppressLint("GestureBackNavigation")
+    @Deprecated("Compatibility callback for Android 12L and earlier")
+    override fun onBackPressed() = handleBackNavigation()
     override fun onSaveInstanceState(outState:Bundle){
         current?.let{item->
             outState.putString(EXTRA_URL,item.url);outState.putString(EXTRA_KIND,item.kind);outState.putString(EXTRA_TITLE,item.title)
@@ -801,6 +822,10 @@ class MediaPlayerActivity : Activity() {
     @Deprecated("Retains only the UI MediaController across configuration changes")
     override fun onRetainNonConfigurationInstance():Any?=if(this::owner.isInitialized)Retained(owner,controlToken,normalOrientation,deferredRestore) else null
     override fun onDestroy(){
+        if (Build.VERSION.SDK_INT >= 33) backCallback?.let {
+            onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it as android.window.OnBackInvokedCallback)
+        }
+        backCallback = null
         selectionGeneration++
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture=null

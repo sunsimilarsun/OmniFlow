@@ -89,14 +89,19 @@ internal class MediaValidatedDataSource(
                 MediaRepresentationPolicy.totalLength(status, header("Content-Range"), header("Content-Length")))
             if (header("Content-Encoding")?.let { !it.equals("identity", true) } == true)
                 fail("HTTP_ENCODING_UNSUPPORTED")
-            if (oldBytes > 0 && saved.validator == null && current.validator != null) fail("UNVERIFIABLE_RESUME")
-            if (oldBytes > 0 && MediaRepresentationPolicy.changed(saved, current)) fail("CONTENT_CHANGED")
+            if (oldBytes > 0) {
+                if (saved.validator != null) {
+                    MediaRepresentationPolicy.reuseFailure(saved, current)?.let { fail(it) }
+                } else {
+                    // Preserve the in-process, validator-free path only when neither response
+                    // claims a validator. New validators cannot authorize already cached bytes.
+                    if (current.validator != null) fail("UNVERIFIABLE_RESUME")
+                    if (MediaRepresentationPolicy.changed(saved, current)) fail("CONTENT_CHANGED")
+                }
+            }
             val priorTarget = ContentMetadata.getRedirectedUri(metadata)?.toString() ?: url
             if (oldBytes > 0 && upstream.uri?.toString()?.let { it != priorTarget } == true)
                 fail("CONTENT_CHANGED")
-            if (oldBytes > 0 && ((saved.etag.isNotBlank() && !saved.etag.startsWith("W/") && current.etag.isBlank()) ||
-                    (saved.modified.isNotBlank() && current.modified.isBlank() && current.etag.isBlank())))
-                fail("UNVERIFIABLE_RESUME")
             if (dataSpec.position > 0 && status == 200) fail("RANGE_UNSUPPORTED")
             if (status == 200 && metadata.get("custom_media_range", 0L) == 1L &&
                 dataSpec.length in 1..MediaBoundedCache.BLOCK_BYTES) fail("RANGE_UNSUPPORTED")

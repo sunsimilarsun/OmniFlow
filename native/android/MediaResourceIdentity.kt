@@ -34,11 +34,13 @@ object MediaRepresentationPolicy {
         (saved.modified.isNotBlank() && current.modified.isNotBlank() && saved.modified != current.modified) ||
         (saved.length >= 0 && current.length >= 0 && saved.length != current.length)
 
-    /** Old bytes cannot gain a new validator retroactively, even when the reported length matches. */
+    /** Old bytes retain their original validator; a new validator cannot retroactively prove continuity. */
     fun reuseFailure(saved: Version, current: Version): String? = when {
         saved.validator == null -> "UNVERIFIABLE_RESUME"
         saved.etag.isNotBlank() && !saved.etag.startsWith("W/") && current.etag.isBlank() -> "UNVERIFIABLE_RESUME"
-        saved.modified.isNotBlank() && current.modified.isBlank() && current.etag.isBlank() -> "UNVERIFIABLE_RESUME"
+        // With no strong saved ETag, Last-Modified is the original If-Range validator.
+        // A newly supplied ETag (or an unchanged weak one) cannot replace a missing date.
+        (saved.etag.isBlank() || saved.etag.startsWith("W/")) && current.modified.isBlank() -> "UNVERIFIABLE_RESUME"
         changed(saved, current) -> "CONTENT_CHANGED"
         else -> null
     }

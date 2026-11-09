@@ -10,6 +10,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -32,13 +33,14 @@ class MediaDownloadsActivity : Activity() {
     private var resumed = false
     private var scanRunning = false
     private var scanGeneration = 0
-    private var renderFingerprint: String? = null
     private var engineReady = false
     private var pendingExportId: String? = null
     private var requestHeaders: Map<String, Map<String, String>> = emptyMap()
     private var waitingRequirements = 0
     private var downloadsPaused = true
     private val speedSamples = HashMap<String, Pair<Long, Long>>()
+    private val downloadRows = LinkedHashMap<String, DownloadRow>()
+    private var listMessage: TextView? = null
     private val palette by lazy { MediaPalette.current(this) }
     private val scanExecutor = Executors.newSingleThreadExecutor { job ->
         Thread(job, "omniflow-downloads-scan").apply { isDaemon = true }
@@ -236,8 +238,7 @@ class MediaDownloadsActivity : Activity() {
         // Media3 DownloadManager is Looper-confined; capture live state here.
         val source = try { MediaOfflineDownloads.listSource(this) }
             catch (error: Exception) {
-                list.removeAllViews()
-                list.addView(label("读取下载索引失败，原任务已保留"))
+                showListMessage("读取下载索引失败，原任务已保留")
                 return
             }
         scanRunning = true
@@ -286,26 +287,110 @@ class MediaDownloadsActivity : Activity() {
     }
 
     private fun displayDownloads(downloads: List<Download>) {
-        val samplingTick = if (downloads.any { it.state == Download.STATE_DOWNLOADING }) SystemClock.elapsedRealtime() / 2500 else 0L
-        val fingerprint = "$waitingRequirements:$downloadsPaused:$samplingTick:" + downloads.joinToString("|") {
-            "${it.request.id}:${it.state}:${it.stopReason}:" +
-                "${it.percentDownloaded}:${it.bytesDownloaded}:${it.updateTimeMs}"
-        }
-        if (fingerprint == renderFingerprint) return
-        renderFingerprint = fingerprint
-        list.removeAllViews()
+        val now = SystemClock.elapsedRealtime()
+        val visible = downloads.mapNotNull { item ->
+            MediaSourcePolicy.safeHttpUrl(item.request.uri.toString())?.let { item to it }
+        }.distinctBy { it.first.request.id }
+        val retainedIds = visible.mapTo(HashSet()) { it.first.request.id }
+        downloadRows.keys.retainAll(retainedIds)
+        speedSamples.keys.retainAll(retainedIds)
         if (downloads.isEmpty()) {
-            list.addView(label("暂无持久下载。请在 Media 播放器入口选择「仅下载」或「边下边播」。"))
+            showListMessage("暂无持久下载。请在 Media 播放器入口选择「仅下载」或「边下边播」。")
             return
         }
-        downloads.forEach { item ->
-            val url = item.request.uri.toString()
-            val safe = MediaSourcePolicy.safeHttpUrl(url) ?: return@forEach
+        if (visible.isEmpty()) {
+            showListMessage("暂无可显示的下载记录，原任务已保留。")
+            return
+        }
+        val roots = visible.map { (item, safe) ->
+            val row = downloadRows.getOrPut(item.request.id) { DownloadRow(item, safe) }
+            // Always replace the action model, even when no display text changed.
+            // Headers are read at click time from the latest library snapshot.
+            row.current = item
+            row.safeUrl = safe
+            row.bind(now)
+            row.root
+        }
+        val retainedViews = roots.toHashSet()
+        for (index in list.childCount - 1 downTo 0) {
+            if (list.getChildAt(index) !in retainedViews) list.removeViewAt(index)
+        }
+        roots.forEachIndexed { index, root ->
+            if (list.getChildAt(index) !== root) {
+                if (root.parent === list) list.removeView(root)
+                list.addView(root, index)
+            }
+        }
+    }
+
+    private fun showListMessage(message: String) {
+        downloadRows.clear()
+        speedSamples.clear()
+        val view = listMessage ?: label(message).also { listMessage = it }
+        if (view.text.toString() != message) view.text = message
+        if (list.childCount != 1 || list.getChildAt(0) !== view) {
+            list.removeAllViews()
+            list.addView(view)
+        }
+    }
+
+    private data class DetailKey(
+        val url: String, val state: Int, val stopReason: Int,
+        val percent: Float, val bytes: Long, val total: Long,
+        val samplingTick: Long, val waiting: Int, val paused: Boolean
+    )
+
+    /** One row owns its views and mutable action model for the lifetime of an id. */
+    private inner class DownloadRow(var current: Download, var safeUrl: String) {
+        val root = LinearLayout(this@MediaDownloadsActivity).apply { orientation = LinearLayout.VERTICAL }
+        private val detail = label("")
+        private val actions = LinearLayout(this@MediaDownloadsActivity).apply { gravity = Gravity.CENTER_VERTICAL }
+        private val control = label("暂停") { changeDownloadState(current) }
+        private val export = label("导出") {
+            if (current.state == Download.STATE_COMPLETED) requestExport(current)
+        }
+        private val remove = label("取消") { confirmRemove(current.request.id) }
+        private var detailKey: DetailKey? = null
+        private var actionState: Int? = null
+
+        init {
+            root.addView(detail)
+            actions.addView(label("播放") { playDownload(current, safeUrl) })
+            actions.addView(control)
+            actions.addView(export)
+            actions.addView(remove)
+            root.addView(actions)
+            root.addView(View(this@MediaDownloadsActivity).apply { setBackgroundColor(palette.line) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+        }
+
+        fun bind(now: Long) {
+            val item = current
+            if (actionState != item.state) {
+                actionState = item.state
+                val completed = item.state == Download.STATE_COMPLETED
+                control.visibility = if (completed || item.state == Download.STATE_REMOVING) View.GONE else View.VISIBLE
+                val controlText = when (item.state) {
+                    Download.STATE_FAILED -> "重试"
+                    Download.STATE_STOPPED -> "继续"
+                    else -> "暂停"
+                }
+                if (control.text.toString() != controlText) control.text = controlText
+                export.visibility = if (completed) View.VISIBLE else View.GONE
+                val removeText = if (completed) "删除" else "取消"
+                if (remove.text.toString() != removeText) remove.text = removeText
+            }
+            val downloading = item.state == Download.STATE_DOWNLOADING
+            val queued = item.state == Download.STATE_QUEUED
+            val key = DetailKey(safeUrl, item.state, item.stopReason, item.percentDownloaded,
+                item.bytesDownloaded, item.contentLength, if (downloading) now / 2500 else 0L,
+                if (queued) waitingRequirements else 0, queued && downloadsPaused)
+            if (key == detailKey) return
+            detailKey = key
             val status = when (item.state) {
                 Download.STATE_COMPLETED -> "下载完成记录 · 离线播放时核验"
                 Download.STATE_DOWNLOADING -> "正在下载"
-                Download.STATE_STOPPED ->
-                    MediaStoragePolicy.label(item.stopReason)
+                Download.STATE_STOPPED -> MediaStoragePolicy.label(item.stopReason)
                 Download.STATE_QUEUED -> when {
                     downloadsPaused -> "等待你恢复下载"
                     waitingRequirements != 0 -> "等待网络条件（含仅 Wi-Fi）"
@@ -315,71 +400,61 @@ class MediaDownloadsActivity : Activity() {
                 Download.STATE_REMOVING, Download.STATE_RESTARTING -> "正在更新"
                 else -> "准备中"
             }
-            val percent = item.percentDownloaded
-            val percentText = if (percent >= 0) " · %.1f%%".format(percent) else ""
-            val now = SystemClock.elapsedRealtime()
-            val previous = speedSamples.put(item.request.id, now to item.bytesDownloaded)
-            val speed = if (item.state == Download.STATE_DOWNLOADING && previous != null && now > previous.first)
-                ((item.bytesDownloaded - previous.second).coerceAtLeast(0) * 1000 / (now - previous.first)) else 0L
-            val total = item.contentLength.takeIf { it > 0L }
-            val eta = if (speed > 0 && total != null) ((total - item.bytesDownloaded).coerceAtLeast(0) / speed) else null
-            val detail = "已保存 " + MediaDownloadPresentation.humanBytes(item.bytesDownloaded) +
+            val previous = if (downloading) speedSamples.put(item.request.id, now to key.bytes)
+                else { speedSamples.remove(item.request.id); null }
+            val speed = if (previous != null && now > previous.first)
+                ((key.bytes - previous.second).coerceAtLeast(0) * 1000 / (now - previous.first)) else 0L
+            val total = key.total.takeIf { it > 0L }
+            val eta = if (speed > 0 && total != null) ((total - key.bytes).coerceAtLeast(0) / speed) else null
+            val saved = "已保存 " + MediaDownloadPresentation.humanBytes(key.bytes) +
                 (total?.let { " / " + MediaDownloadPresentation.humanBytes(it) } ?: " · 总大小未知") +
                 (MediaDownloadPresentation.speedLabel(speed)?.let { " · $it" } ?: "") +
                 (eta?.let { " · 约剩余 ${PlaybackMath.time(it * 1000)}" } ?: "")
-            list.addView(label(android.net.Uri.parse(url).host.orEmpty().take(85) + "\n" + status + percentText + "\n" + detail))
-            val actions = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-            actions.addView(label("播放") {
-                startActivity(Intent(this, MediaPlayerActivity::class.java).apply {
-                    putExtra(MediaPlayerActivity.EXTRA_URL, safe)
-                    putExtra(MediaPlayerActivity.EXTRA_KIND,
-                        item.request.data.toString(Charsets.UTF_8).ifBlank { MediaSourcePolicy.detectKind(safe).orEmpty() })
-                    putExtra(MediaPlayerActivity.EXTRA_TITLE, "已保存媒体")
-                    putExtra(MediaPlayerActivity.EXTRA_REFERER, requestHeaders[item.request.id]?.get("Referer"))
-                    putExtra(MediaPlayerActivity.EXTRA_USER_AGENT, requestHeaders[item.request.id]?.get("User-Agent"))
-                    putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, true)
-                    // Cache-only means a completed DownloadIndex record, never
-                    // an in-progress partial save.
-                    putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY,
-                        MediaOfflinePolicy.canPlayCacheOnly(item.state))
-                })
-            })
-            if (item.state != Download.STATE_COMPLETED &&
-                item.state != Download.STATE_REMOVING) {
-                val paused = item.state == Download.STATE_STOPPED
-                val failed = item.state == Download.STATE_FAILED
-                actions.addView(label(if (failed) "重试" else if (paused) "继续" else "暂停") {
-                    try {
-                        if (failed) {
-                            MediaOfflineDownloads.retry(this, item.request)
-                        } else if (paused) {
-                            MediaOfflineDownloads.resume(this, item.request.id)
-                        } else {
-                            MediaOfflineDownloads.pause(this, item.request.id)
-                        }
-                        redraw()
-                        if (!paused && !failed) toast("下载已暂停；播放器若继续播放，仍可能按需联网")
-                    } catch (error: Exception) { toast(MediaUiErrors.describe(error)) }
-                })
-            }
-            if (item.state == Download.STATE_COMPLETED) actions.addView(label("导出") { requestExport(item) })
-            actions.addView(label(if (item.state == Download.STATE_COMPLETED) "删除" else "取消") {
-                AlertDialog.Builder(this)
-                    .setTitle("删除下载和已保存数据？")
-                    .setMessage("该操作会清除此任务保存的媒体数据，无法撤销。")
-                    .setNegativeButton("取消", null)
-                    .setPositiveButton("删除") { _, _ ->
-                        try {
-                            MediaOfflineDownloads.remove(this, item.request.id)
-                            redraw()
-                        } catch (error: Exception) { toast(MediaUiErrors.describe(error)) }
-                    }.show()
-            })
-            list.addView(actions)
-            list.addView(android.view.View(this).apply {
-                setBackgroundColor(palette.line)
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+            val percentText = if (key.percent >= 0) " · %.1f%%".format(key.percent) else ""
+            val text = item.request.uri.host.orEmpty().take(85) + "\n" + status + percentText + "\n" + saved
+            if (detail.text.toString() != text) detail.text = text
         }
+    }
+
+    private fun playDownload(item: Download, safe: String) {
+        startActivity(Intent(this, MediaPlayerActivity::class.java).apply {
+            putExtra(MediaPlayerActivity.EXTRA_URL, safe)
+            putExtra(MediaPlayerActivity.EXTRA_KIND,
+                item.request.data.toString(Charsets.UTF_8).ifBlank { MediaSourcePolicy.detectKind(safe).orEmpty() })
+            putExtra(MediaPlayerActivity.EXTRA_TITLE, "已保存媒体")
+            putExtra(MediaPlayerActivity.EXTRA_REFERER, requestHeaders[item.request.id]?.get("Referer"))
+            putExtra(MediaPlayerActivity.EXTRA_USER_AGENT, requestHeaders[item.request.id]?.get("User-Agent"))
+            putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, true)
+            // A completed index record permits cache-only playback; a partial save never does.
+            putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY, MediaOfflinePolicy.canPlayCacheOnly(item.state))
+        })
+    }
+
+    private fun changeDownloadState(item: Download) {
+        if (item.state == Download.STATE_COMPLETED || item.state == Download.STATE_REMOVING) return
+        try {
+            when (item.state) {
+                Download.STATE_FAILED -> MediaOfflineDownloads.retry(this, item.request)
+                Download.STATE_STOPPED -> MediaOfflineDownloads.resume(this, item.request.id)
+                else -> MediaOfflineDownloads.pause(this, item.request.id)
+            }
+            redraw()
+            if (item.state != Download.STATE_STOPPED && item.state != Download.STATE_FAILED)
+                toast("下载已暂停；播放器若继续播放，仍可能按需联网")
+        } catch (error: Exception) { toast(MediaUiErrors.describe(error)) }
+    }
+
+    private fun confirmRemove(id: String) {
+        AlertDialog.Builder(this)
+            .setTitle("删除下载和已保存数据？")
+            .setMessage("该操作会清除此任务保存的媒体数据，无法撤销。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("删除") { _, _ ->
+                try {
+                    MediaOfflineDownloads.remove(this, id)
+                    redraw()
+                } catch (error: Exception) { toast(MediaUiErrors.describe(error)) }
+            }.show()
     }
 
     private fun toast(text: String) =

@@ -8,11 +8,15 @@ import subprocess
 
 
 def generate(output: Path, ffmpeg: str = "ffmpeg", seconds: int = 24):
+    output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     (output / "media").mkdir(exist_ok=True)
 
     def run(*args):
-        subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *args], check=True)
+        # Some Windows ffmpeg builds resolve muxer-created init/segment files
+        # against the working directory, even when the manifest path is absolute.
+        subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *args],
+                       cwd=Path(args[-1]).parent, check=True)
 
     head = output / "media/head.mp4"
     run("-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24", "-f", "lavfi", "-i",

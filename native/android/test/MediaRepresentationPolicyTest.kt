@@ -35,6 +35,18 @@ class MediaRepresentationPolicyTest {
             MediaRepresentationPolicy.Version(etag = "v1", length = 1024), MediaRepresentationPolicy.Version(etag = "v1", length = 1024)))
     }
 
+    @Test fun newEtagCannotReplaceTheLastModifiedValidatorOfCachedBytes() {
+        val saved = MediaRepresentationPolicy.Version(modified = "Mon, 09 Nov 2026 00:00:00 GMT", length = 1024)
+        assertEquals("UNVERIFIABLE_RESUME", MediaRepresentationPolicy.reuseFailure(
+            saved, MediaRepresentationPolicy.Version(etag = "\"v2\"", length = 1024)))
+        assertEquals("UNVERIFIABLE_RESUME", MediaRepresentationPolicy.reuseFailure(
+            saved.copy(etag = "W/\"v1\""), MediaRepresentationPolicy.Version(etag = "W/\"v1\"", length = 1024)))
+        // An added ETag is acceptable only while the original date still proves continuity.
+        assertNull(MediaRepresentationPolicy.reuseFailure(saved, saved.copy(etag = "\"v2\"")))
+        assertEquals("CONTENT_CHANGED", MediaRepresentationPolicy.reuseFailure(saved,
+            saved.copy(etag = "\"v2\"", modified = "Tue, 10 Nov 2026 00:00:00 GMT")))
+    }
+
     @Test fun rejectsTruncatedOrOverbroadPartialResponsesWithoutPretendingEof() {
         assertTrue(MediaRepresentationPolicy.validRange("bytes 100-199/1000", 100, 100))
         assertTrue(MediaRepresentationPolicy.validRange("bytes 900-999/1000", 900, 256))

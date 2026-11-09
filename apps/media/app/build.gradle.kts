@@ -39,8 +39,8 @@ android {
         applicationId = "dev.omniflow.media"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-dev"
+        versionCode = 2
+        versionName = "0.1.1-dev"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -68,9 +68,10 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = false
-        unitTests.all {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
             providers.gradleProperty("mediaFixtureBaseUrl").orNull?.let {
-                systemProperty("omniflow.media.fixtureUrl", it)
+                test.systemProperty("omniflow.media.fixtureUrl", it)
             }
         }
     }
@@ -78,7 +79,8 @@ android {
 }
 kotlin { jvmToolchain(17) }
 tasks.configureEach {
-    if (name == "preBuild" || (name.startsWith("compile") && name.endsWith("Kotlin"))) {
+    if (name == "preBuild" || (name.startsWith("compile") && name.endsWith("Kotlin")) ||
+        name.contains("lint", ignoreCase = true)) {
         dependsOn(stageMediaSources)
         if (name.contains("UnitTest")) dependsOn(stageMediaTests)
         if (name.contains("AndroidTest")) dependsOn(stageDeviceScenario)
