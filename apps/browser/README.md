@@ -1,0 +1,67 @@
+# OmniFlow Browser
+
+独立 Android 浏览器源码候选，应用 ID `dev.omniflow.browser`，版本 `0.1.0-dev` / `1`，minSdk 24、targetSdk 36。只编译本目录的源码，不需要安装 Core、Search 或 Media。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
+
+本轮从 main 的原生 WebView 浏览器提取已有标签页、书签、历史、阅读、广告过滤与用户脚本，再补齐独立入口、网站权限、文件选择、媒体有限验证和独立 Media 发送端。没有引入 Flutter、Media3、ZIP 宿主或后台 HTTP 代理。
+
+**当前是源码交付：Android APK 编译、安装、WebView 真机、性能和真实双 APK 联调尚未验证。** 纯 JVM/HTTP 成功不能替代这些项目。完整交接见仓库 `docs/dev_handoffs/Browser_Standalone_V1_20261109.md`。
+
+## Windows 构建
+
+需要 JDK 17、Android SDK API 36/build-tools、Gradle 8.13。构建只允许在 Windows 执行，脚本会在其他系统上直接停止。不会调用 GitHub Actions、安装应用或清除设备数据。
+
+```powershell
+powershell -NoProfile -File .\apps\browser\tools\build_browser.ps1 -Gradle gradle.bat
+```
+
+默认运行 benchmark 单测、lint、优化 APK 构建和签名检查。需要额外的 Debug 诊断包时：
+
+```powershell
+powershell -NoProfile -File .\apps\browser\tools\build_browser.ps1 -Gradle gradle.bat -IncludeDebug
+```
+
+benchmark 使用本机 Android debug keystore，**不是正式生产签名**。可用 `-Gradle` 指定 `gradle.bat` 完整路径，用 `-AndroidSdk` 指定 SDK。该工程没有纳入现有自动构建。脚本成功后会输出真实 APK 路径、应用身份、版本、文件大小、SHA-256、v2 签名和证书 SHA-256；本次源码提交不包含 APK。
+
+`ndk.abiFilters` 仅允许 `arm64-v8a`。当前浏览器代码本身为 Kotlin/Java，系统提供 WebView；如果最终 APK 没有原生库，脚本会如实记录，不把它说成存在 ARM64 原生二进制。
+
+## 媒体发现与交接
+
+默认开启被动请求观察。点击“媒体嗅探”会检查当前页面的媒体元素；“媒体检测”设置中可关闭检测，或明确启用每 2 秒一次的前台 DOM 辅助。没有高权限 JS 原生桥，没有替换网站 fetch/XHR，没有自动验证全部网页流量。
+
+用户选择验证后，最多并发 2 条、每批 12 条，每条有 8 秒总预算、最多 6 次 HTTP 交换、3 次 GET 跳转和 32 KiB 应用采样限制。HEAD 失败会按预算继续有限 GET。达到样本上限会取消请求，避免关闭响应时继续排空整个文件；网络栈可能有少量预读。
+
+DNS 等待使用剩余总预算与 2.5 秒中较小者；系统解析即使不响应中断，也最多占两个 daemon 工作线程，没有排队或持续扩容。正在重新验证时暂停发送、外部播放和复制，避免用旧状态交接。
+
+- MP4、可识别 MIME/文件头的无扩展地址：可有限验证后交接。
+- HLS：区分主清单与媒体清单，展开不同清晰度，保留完整查询参数，解析相对路径并抑制分片。
+- DASH：当前识别 MPD 并明确降级；未实现分段重建。
+- blob/MSE：只把实际找到且通过有限验证的 HTTP(S) 候选用于交接；blob 本身保持网页内资源状态。
+- 已知 DRM、加密清单或 EME 证据：阻止导出/下载；有限样本不能证明文件后部没有保护信息。
+
+Media action / 目标包 / extra 使用用户指定 V1，见 `contract-fixtures/README.md`。`accepted` 只表示接收任务，不表示下载完成。无回执保持未知，不自动重试。Browser 不拥有 Media 播放服务或下载任务，也不向 Media 暴露数据库、CookieStore 或目录。
+
+只传最小 UA 与 HTTPS 来源 origin Referer，跨 origin 清空上下文。没有 Cookie/Authorization 导出入口。签名 URL 原样传给用户明确选择的接收器；普通复制采取保守条件，拒绝含查询参数的资源链接。
+
+## 本地验证
+
+HTTP 测试页面与真实合成 MP4/HLS/DASH 样本见 `tools/README.md`。需要 Cookie、HTTP Referer 或受保护内容的夹具应产生明确失败状态，不应被标为成功。
+
+生产模式不主动验证私网地址；Debug 仅在用户确认后为当前精确 loopback origin 开放本机测试。通过 `adb reverse` 使用本机服务时，验证请用单独标注的 Debug 诊断包。benchmark 可浏览该测试页并比较检测开关的开销，但不能把它对私网验证的拒绝记为公网媒体兼容性失败。
+
+纯 JVM 验证不调用 Android Gradle：
+
+```text
+python apps/browser/tools/verify_jvm.py --toolchain <JVM_JAR目录> --output <结果目录>
+```
+
+该命令执行生产纯 Kotlin 编译/JUnit、全部 Kotlin 文件语法解析以及真实 HTTP 夹具检查，保存命令、输出和源码/配置/夹具 SHA-256。语法解析不解析 Android 符号，也不代替 Android 类型检查、lint、R8 或安装。实际结果见 `validation/20261109-jvm-http.json`。
+
+所需 Maven JAR：Kotlin compiler-embeddable/stdlib/script-runtime/daemon-embeddable 2.3.0、kotlin-reflect 1.6.10、kotlinx-coroutines-core-jvm 1.8.0、annotations 13.0、JUnit 4.13.2、hamcrest-core 1.3、org.json 20240303、OkHttp 4.12.0、okio-jvm 3.6.0。Windows 常规构建会由 Gradle 解析自己的构建与测试依赖，不要求手工使用这套 JVM 检查目录。
+
+## 网站与用户脚本
+
+摄像头、麦克风和大致位置按当前顶层 HTTPS origin 询问，并检查系统运行时权限。其他 WebView 资源默认拒绝。站点权限可撤销；单站 WebStorage/权限清除与所有站点 Cookie/存储/缓存清除分别说明，使用本应用私有数据区。
+
+脚本支持 `@match` / `@exclude` / `@run-at` 的既有有限语法。新建脚本默认不启用，导入安装会明确提示“安装并启用”。`document-start` 使用 WebKit 支持能力和精确 host；不满足条件时明确回退页面完成阶段。`document-idle` 在页面完成后延迟执行。只在 HTTPS 顶层页面运行，不支持任意扩展、跨域 GM 请求、`@require` 或高权限原生桥。
+
+SAF 脚本导入导出在有界后台执行器进行，文档提供器延迟不阻塞 UI；Activity 关闭后不显示过期回执。标签标题最多保存 300 字，超过 16,384 字符的 URL 不恢复，避免截断签名查询或过大的 Activity 状态。

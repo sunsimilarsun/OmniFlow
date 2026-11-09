@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- No Internet/service/storage permissions: this fixture cannot play or download anything. -->
+    <application android:allowBackup="false" android:label="OmniFlow Media TEST RECEIVER"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".TestReceiverActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="dev.omniflow.media.action.HANDOFF" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

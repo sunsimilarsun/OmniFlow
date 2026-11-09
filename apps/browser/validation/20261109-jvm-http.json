@@ -1,0 +1,455 @@
+{
+  "scope": "PURE_JVM_AND_HTTP_ONLY",
+  "android_build": "NOT_RUN",
+  "device_tests": "NOT_RUN",
+  "steps": [
+    {
+      "name": "kotlin-jvm",
+      "command": [
+        "/usr/bin/java",
+        "-cp",
+        "/workspace/scratch/7ab6bd768999/jvm-toolchain/annotations-13.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/hamcrest-core-1.3.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/json-20240303.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/junit-4.13.2.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-compiler-embeddable-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-daemon-embeddable-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-reflect-1.6.10.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-script-runtime-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-stdlib-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlinx-coroutines-core-jvm-1.8.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/okhttp-4.12.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/okio-jvm-3.6.0.jar",
+        "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+        "-no-stdlib",
+        "-no-reflect",
+        "-jvm-target",
+        "17",
+        "-classpath",
+        "/workspace/scratch/7ab6bd768999/jvm-toolchain/annotations-13.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/hamcrest-core-1.3.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/json-20240303.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/junit-4.13.2.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-compiler-embeddable-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-daemon-embeddable-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-reflect-1.6.10.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-script-runtime-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-stdlib-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlinx-coroutines-core-jvm-1.8.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/okhttp-4.12.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/okio-jvm-3.6.0.jar",
+        "-d",
+        "/workspace/scratch/7ab6bd768999/browser-validation-final/browser-jvm-tests.jar",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserAbpRules.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserAdBlockPolicy.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserContentScripts.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserUiState.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserSearchPolicy.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserSitePolicy.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserMediaHandoffContract.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserMediaManifest.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserBoundedDns.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/main/java/dev/omniflow/omniflow/MediaProbePolicy.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/main/java/dev/omniflow/omniflow/MediaProbeVerifier.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/main/java/dev/omniflow/omniflow/MediaRequestContext.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/main/java/dev/omniflow/omniflow/MediaSniffer.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/test/java/dev/omniflow/omniflow/BrowserAbpRulesTest.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/test/java/dev/omniflow/omniflow/BrowserBoundedDnsTest.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/test/java/dev/omniflow/omniflow/BrowserMediaDiscoveryTest.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/test/java/dev/omniflow/omniflow/BrowserMediaFixtureSmoke.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/test/java/dev/omniflow/omniflow/BrowserMediaHandoffContractTest.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/test/java/dev/omniflow/omniflow/BrowserMediaProbeHttpTest.kt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/app/src/test/java/dev/omniflow/omniflow/BrowserStandalonePolicyTest.kt"
+      ],
+      "exit_code": 0,
+      "seconds": 11.425,
+      "output": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserContentScripts.kt:259:29: warning: elvis operator (?:) always returns the left operand of non-nullable type 'String'.\n        val candidate = url ?: return false\n                            ^^^^^^^^^^^^^^^\n"
+    },
+    {
+      "name": "syntax-tool",
+      "command": [
+        "/usr/bin/java",
+        "-cp",
+        "/workspace/scratch/7ab6bd768999/jvm-toolchain/annotations-13.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/hamcrest-core-1.3.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/json-20240303.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/junit-4.13.2.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-compiler-embeddable-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-daemon-embeddable-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-reflect-1.6.10.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-script-runtime-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-stdlib-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlinx-coroutines-core-jvm-1.8.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/okhttp-4.12.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/okio-jvm-3.6.0.jar",
+        "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+        "-no-stdlib",
+        "-no-reflect",
+        "-jvm-target",
+        "17",
+        "-classpath",
+        "/workspace/scratch/7ab6bd768999/jvm-toolchain/annotations-13.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/hamcrest-core-1.3.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/json-20240303.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/junit-4.13.2.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-compiler-embeddable-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-daemon-embeddable-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-reflect-1.6.10.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-script-runtime-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-stdlib-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlinx-coroutines-core-jvm-1.8.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/okhttp-4.12.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/okio-jvm-3.6.0.jar",
+        "-d",
+        "/workspace/scratch/7ab6bd768999/browser-validation-final/browser-syntax-check.jar",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/tools/KotlinSyntaxCheck.kt"
+      ],
+      "exit_code": 0,
+      "seconds": 4.174,
+      "output": "apps/browser/tools/KotlinSyntaxCheck.kt:15:49: warning: this declaration is part of K1 API, which is planned to be deprecated and reworked.\nThis warning will become an error in Kotlin 2.3\n        val environment = KotlinCoreEnvironment.createForProduction(disposable,\n                                                ^^^^^^^^^^^^^^^^^^^\n"
+    },
+    {
+      "name": "syntax-only",
+      "command": [
+        "/usr/bin/java",
+        "-cp",
+        "/workspace/scratch/7ab6bd768999/browser-validation-final/browser-syntax-check.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/annotations-13.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/hamcrest-core-1.3.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/json-20240303.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/junit-4.13.2.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-compiler-embeddable-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-daemon-embeddable-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-reflect-1.6.10.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-script-runtime-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-stdlib-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlinx-coroutines-core-jvm-1.8.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/okhttp-4.12.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/okio-jvm-3.6.0.jar",
+        "KotlinSyntaxCheckKt",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser"
+      ],
+      "exit_code": 0,
+      "seconds": 1.039,
+      "output": "SELF_TEST: malformed Kotlin detected\nSYNTAX_PARSE_ONLY: files=40 errors=0; no Android typecheck/build/install performed\n"
+    },
+    {
+      "name": "junit",
+      "command": [
+        "/usr/bin/java",
+        "-cp",
+        "/workspace/scratch/7ab6bd768999/browser-validation-final/browser-jvm-tests.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/annotations-13.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/hamcrest-core-1.3.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/json-20240303.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/junit-4.13.2.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-compiler-embeddable-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-daemon-embeddable-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-reflect-1.6.10.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-script-runtime-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-stdlib-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlinx-coroutines-core-jvm-1.8.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/okhttp-4.12.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/okio-jvm-3.6.0.jar",
+        "org.junit.runner.JUnitCore",
+        "dev.omniflow.omniflow.BrowserAbpRulesTest",
+        "dev.omniflow.omniflow.BrowserUserScriptsTest",
+        "dev.omniflow.omniflow.BrowserBoundedDnsTest",
+        "dev.omniflow.omniflow.BrowserMediaDiscoveryTest",
+        "dev.omniflow.omniflow.BrowserMediaHandoffContractTest",
+        "dev.omniflow.omniflow.BrowserMediaProbeHttpTest",
+        "dev.omniflow.omniflow.BrowserStandalonePolicyTest"
+      ],
+      "exit_code": 0,
+      "seconds": 12.227,
+      "output": "JUnit version 4.13.2\n...............................Blocked DNS verifier returned in 5171ms, late HTTP requests=0, workers<=2\n....................................Controlled slow-stream server bytes=36864, app sample=32768, source=4194304\n.................\nTime: 12.078\n\nOK (84 tests)\n\n"
+    },
+    {
+      "name": "fixture-service",
+      "command": [
+        "/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin/python",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "/workspace/scratch/7ab6bd768999/browser-standalone/apps/browser/tools",
+        "-p",
+        "test_fixture_server.py",
+        "-v"
+      ],
+      "exit_code": 0,
+      "seconds": 1.078,
+      "output": "test_dash_real_fragments_and_protection_marker (test_fixture_server.FixtureServiceTest.test_dash_real_fragments_and_protection_marker) ... ok\ntest_diagnostics_do_not_record_credentials_or_query (test_fixture_server.FixtureServiceTest.test_diagnostics_do_not_record_credentials_or_query) ... ok\ntest_dynamic_iframe_blob_and_mse_pages (test_fixture_server.FixtureServiceTest.test_dynamic_iframe_blob_and_mse_pages) ... ok\ntest_extensionless_mime_and_head (test_fixture_server.FixtureServiceTest.test_extensionless_mime_and_head) ... ok\ntest_head_unavailable_get_still_works (test_fixture_server.FixtureServiceTest.test_head_unavailable_get_still_works) ... ok\ntest_headers_and_cookie_are_required (test_fixture_server.FixtureServiceTest.test_headers_and_cookie_are_required) ... ok\ntest_hls_master_variants_relative_segments (test_fixture_server.FixtureServiceTest.test_hls_master_variants_relative_segments) ... ok\ntest_path_traversal_rejected (test_fixture_server.FixtureServiceTest.test_path_traversal_rejected) ... ok\ntest_probe_stress_fixture_ignores_range (test_fixture_server.FixtureServiceTest.test_probe_stress_fixture_ignores_range) ... ok\ntest_redirects_and_failure_states (test_fixture_server.FixtureServiceTest.test_redirects_and_failure_states) ... ok\ntest_synthetic_mp4_has_ftyp_and_real_range (test_fixture_server.FixtureServiceTest.test_synthetic_mp4_has_ftyp_and_real_range) ... ok\n\n----------------------------------------------------------------------\nRan 11 tests in 1.003s\n\nOK\n"
+    },
+    {
+      "name": "production-verifier-fixture",
+      "command": [
+        "/usr/bin/java",
+        "-cp",
+        "/workspace/scratch/7ab6bd768999/browser-validation-final/browser-jvm-tests.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/annotations-13.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/hamcrest-core-1.3.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/json-20240303.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/junit-4.13.2.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-compiler-embeddable-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-daemon-embeddable-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-reflect-1.6.10.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-script-runtime-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlin-stdlib-2.3.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/kotlinx-coroutines-core-jvm-1.8.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/okhttp-4.12.0.jar:/workspace/scratch/7ab6bd768999/jvm-toolchain/okio-jvm-3.6.0.jar",
+        "dev.omniflow.omniflow.BrowserMediaFixtureSmoke",
+        "http://127.0.0.1:38181",
+        "http://127.0.0.1:41037"
+      ],
+      "exit_code": 0,
+      "seconds": 0.418,
+      "output": "PASS /media/sample.mp4 VERIFIED requests=2 bytes=32768\nPASS /media/no-extension VERIFIED requests=2 bytes=32768\nPASS /hls/master.m3u8 VERIFIED requests=2 bytes=230\nPASS /hls/protected.m3u8 PROTECTED requests=2 bytes=198\nPASS /dash/manifest.mpd UNSUPPORTED requests=2 bytes=1229\nPASS /dash/protected.mpd PROTECTED requests=2 bytes=1313\nPASS /redirect.mp4 VERIFIED requests=3 bytes=32768\nPASS /cross-origin.mp4 VERIFIED requests=3 bytes=32768\nPASS /head-405.mp4 VERIFIED requests=2 bytes=32768\nPASS /forbidden.mp4 NEEDS_CONTEXT requests=2 bytes=0\nPASS /expired.mp4 EXPIRED requests=2 bytes=0\nPASS /headers.mp4 NEEDS_CONTEXT requests=2 bytes=0\nPASS /cookie.mp4 NEEDS_CONTEXT requests=2 bytes=0\nPASS /large.mp4 VERIFIED requests=2 bytes=32768\nPASS 16 production-verifier fixture checks (JVM HTTP only)\n"
+    }
+  ],
+  "inputs": [
+    {
+      "path": "apps/browser/.gitignore",
+      "sha256": "f306e7116f1b8a1c0575247d7f98771042e6db2a421e559209a87c3073448019"
+    },
+    {
+      "path": "apps/browser/README.md",
+      "sha256": "4e7fca63020b310d8dd1baa02975b9c75ffd4ad9b9c8ac2832343538d0ce9633"
+    },
+    {
+      "path": "apps/browser/app/build.gradle.kts",
+      "sha256": "b8629a74676fd02b9a1c41ac46316db08784d6fa19322888442ef6b279ccda67"
+    },
+    {
+      "path": "apps/browser/app/proguard-rules.pro",
+      "sha256": "e7d462c2065cd62b9cec5ab3a224f93bc0ee9bc0cbbf60e19b04365f8b79117e"
+    },
+    {
+      "path": "apps/browser/app/src/main/AndroidManifest.xml",
+      "sha256": "baf02a1a6b8ce37cc460098c1be32d5c1e1476fd2513f86fdea51cc8233754f6"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserAbpRules.kt",
+      "sha256": "725af6d01e7776d7ef0a689ac8178fe786525005cb2e82dcfb778d3e93a19cad"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserActivity.kt",
+      "sha256": "c546e967e4503bc2a8adc951f64f5e10d7a1a00dbb9ec948a5b994dc4dd85d0f"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserAdBlockPolicy.kt",
+      "sha256": "6392e6e5b1b883971680566bcb1e43e58a42d989c7b2bb993b65bb6347bac117"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserBookmarkStore.kt",
+      "sha256": "0b9e9df8d37ffbdd3b73bd7d6c8cf0ab65440724d1d4fb02710dc2a492f196ca"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserBoundedDns.kt",
+      "sha256": "ba3bfe7ed1bd965f743ecdc7f96f23aa86f1f1915153bcc1a72b460a85bfd129"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserChromePanel.kt",
+      "sha256": "03fe82e00ecd5527bea966e72648ce5e7a49cadb67fb50c3a0691669053281f9"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserContentScripts.kt",
+      "sha256": "2a3e1b1a4eb9500207c1682c989f7d7487e9e8da4b60031302e89246de4dfd68"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserGestureController.kt",
+      "sha256": "3b11ffdfd8ffabb9c14404c9fa17028ba93b06838bfdfd993eb5b79b853c6ca9"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserHistoryStore.kt",
+      "sha256": "e78ec8be04f6b6951d6e8cc1e079b29c8ce9dda3d96a008eda5c7f191f8ce8e1"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserMediaHandoffContract.kt",
+      "sha256": "2cf40e2b34125b2d7274ee1a842b1a270ca24012b18ccebd592119c59f3a8f7c"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserMediaHandoffSender.kt",
+      "sha256": "bdc6a46800efef312618f541761e12c2191f607ead60466bd9049784548188a0"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserMediaManifest.kt",
+      "sha256": "07e3348169b161f8e75c21fc6566fcf556b36e2a2bbd93f72fad9afeabb312f4"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserSearchPolicy.kt",
+      "sha256": "c3defbcb65dda9168459f25def7bad6292405e8006337d061bcb41e8f72462b0"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserSiteAccess.kt",
+      "sha256": "5d9ee8b7e8a29b66c0fd03f264fc11de4df6383ccabd3a1b8de8fa8581327292"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserSitePolicy.kt",
+      "sha256": "d8cd6c3ea40b57652efc2176b4123448f99d6e53b160c2dbb0fa2d942ab421d0"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserSitePreferences.kt",
+      "sha256": "2cb040b2aa1370dbcb53dc5934dcf913797c6424a65d2485165cf3cae3798cdb"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserSubscriptionManager.kt",
+      "sha256": "f1d9122e4a300440b65ed8fb27e082024ffc9fe0c6b298985cc0394440a5d9a8"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserSubscriptionsActivity.kt",
+      "sha256": "3da2f5dcb94f99ce91800d4983797bd856e1d3f0a70e9b9a3f65fe3e18ce42d9"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserUiState.kt",
+      "sha256": "863d8eba7f6b08b6fcf0cc1074fc84216a892d3c4cd4ba36bf6e385eae3c9063"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserUrlPolicy.kt",
+      "sha256": "517e89e2cc3384eae6b57a7548fa4bfe82422065f611b6863fe8aee092444c0f"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/MediaProbePolicy.kt",
+      "sha256": "3a81e9632c289bf607f03bb8326a79c9c3820662fd757e285bcdffb3180cd2cb"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/MediaProbeVerifier.kt",
+      "sha256": "a80ad7cc16946c8ca79cda80042ffb82eb458b54849b9f03ac751cbbdcc7d068"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/MediaRequestContext.kt",
+      "sha256": "bb889c51ae622329e5263074085b0f49326614138c1da391af63c59d45d4a919"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/MediaSniffer.kt",
+      "sha256": "301c7d63608e06f38e3af31c301963bf280d71d303db7e5f9bc511e27a597152"
+    },
+    {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/OmniNativeUi.kt",
+      "sha256": "63c7d5dc23f1f8e6b5ec38625ecc3e788a9450f8566c42b12b446f15e96ae66e"
+    },
+    {
+      "path": "apps/browser/app/src/main/res/drawable/ic_browser.xml",
+      "sha256": "1dc3442e9fe915618c95d5a84302c93c55b95303475eaf9016a9fc9e55a0a3bc"
+    },
+    {
+      "path": "apps/browser/app/src/main/res/values/styles.xml",
+      "sha256": "d79bc5ff49bc66957a5e1e4b819ac845086c999b059f1c86ce9c22a73a61d063"
+    },
+    {
+      "path": "apps/browser/app/src/test/java/dev/omniflow/omniflow/BrowserAbpRulesTest.kt",
+      "sha256": "20d15fe80b9a7ad5674e02a3afd51dc8ddca4c7b2ae69f1da88dc81b6d7edbed"
+    },
+    {
+      "path": "apps/browser/app/src/test/java/dev/omniflow/omniflow/BrowserBoundedDnsTest.kt",
+      "sha256": "be1aa147ae094692129df03779f6d1667c025f1e821e5685ea81268e8514b1c0"
+    },
+    {
+      "path": "apps/browser/app/src/test/java/dev/omniflow/omniflow/BrowserMediaDiscoveryTest.kt",
+      "sha256": "406dd6d29711d2190bb37ba0d33f638b0e73cfa76e2d982ad1c762d1bf230a29"
+    },
+    {
+      "path": "apps/browser/app/src/test/java/dev/omniflow/omniflow/BrowserMediaFixtureSmoke.kt",
+      "sha256": "ee43bad8fbb825bfbf94a505412035b0a20f4e9a4b5957b69afc6f300aa24c2f"
+    },
+    {
+      "path": "apps/browser/app/src/test/java/dev/omniflow/omniflow/BrowserMediaHandoffContractTest.kt",
+      "sha256": "a3d6307d1ebd0b7a9b2fe0dac177b03da859d6bfcdb9e2cd6aa9a12816dfc2a6"
+    },
+    {
+      "path": "apps/browser/app/src/test/java/dev/omniflow/omniflow/BrowserMediaProbeHttpTest.kt",
+      "sha256": "241939430248201c00e4bb1434ea4bf86c1d1c75bc9b630d4de9e5ba06f8546b"
+    },
+    {
+      "path": "apps/browser/app/src/test/java/dev/omniflow/omniflow/BrowserStandalonePolicyTest.kt",
+      "sha256": "14a419b7bfdbc7c1de002447723dd2d8a158bb8e9b136990437d411c590c4876"
+    },
+    {
+      "path": "apps/browser/build.gradle.kts",
+      "sha256": "227ff9351977058c6dadd3cbc3e065942f8f588a96fedaf341631dcf7ee31767"
+    },
+    {
+      "path": "apps/browser/contract-fixtures/README.md",
+      "sha256": "a2ab4d207f7d8c8294e7e7f9b6680411117bc8c95b955881f70e4f618d16cf3f"
+    },
+    {
+      "path": "apps/browser/contract-fixtures/invalid-missing-uri.json",
+      "sha256": "5c1a0530de46584ba3c86f2218ccf6c29deb7422f212d7245c228e3e31a37910"
+    },
+    {
+      "path": "apps/browser/contract-fixtures/invalid-version.json",
+      "sha256": "bc13b9067e12cdd08ab9b3868987ec94d824de735d6e21bd9920eddc48622940"
+    },
+    {
+      "path": "apps/browser/contract-fixtures/open-library.v1.json",
+      "sha256": "7eeadddbdca4ca5e4f5d186ed7172bdceee999bcd8f7825a756d938fe487ac3c"
+    },
+    {
+      "path": "apps/browser/contract-fixtures/play-and-save.v1.json",
+      "sha256": "1663f7ad46105bb29f96735c106f9460f2e9d7a5ffbca8b19f42773c75717292"
+    },
+    {
+      "path": "apps/browser/contract-fixtures/receipt-accepted.v1.json",
+      "sha256": "388558302883e4e5873db949cbc260586e04f3815cac1be556d4255d697b29ab"
+    },
+    {
+      "path": "apps/browser/contract-fixtures/receipt-rejected-version.v1.json",
+      "sha256": "4c36d306733603ce3ed95103d8ed51374e13c89d9f2ced65879b247d0ab58543"
+    },
+    {
+      "path": "apps/browser/contract-fixtures/receipt-reused.v1.json",
+      "sha256": "e4280b97daebaf944dae9031d9be970593df216a5dd4071668cd8670e0bdcf57"
+    },
+    {
+      "path": "apps/browser/contract-fixtures/receiver/app/build.gradle.kts",
+      "sha256": "ae52fb0dfec2b0bd8a61c50e9128ec343131fc8b8f7d87f9bd5a150f3d93b1d7"
+    },
+    {
+      "path": "apps/browser/contract-fixtures/receiver/app/src/main/AndroidManifest.xml",
+      "sha256": "69d343305b0d85453145a7604ffe57463d5ec9f0db8bafe9c97f35816fcc2363"
+    },
+    {
+      "path": "apps/browser/contract-fixtures/receiver/app/src/main/java/dev/omniflow/browser/testreceiver/TestReceiverActivity.kt",
+      "sha256": "61d3f2484e81aeb74d04d7fd63c0949b917c5f07cf9fe74f24afbb912b6cacc7"
+    },
+    {
+      "path": "apps/browser/contract-fixtures/receiver/build.gradle.kts",
+      "sha256": "227ff9351977058c6dadd3cbc3e065942f8f588a96fedaf341631dcf7ee31767"
+    },
+    {
+      "path": "apps/browser/contract-fixtures/receiver/gradle.properties",
+      "sha256": "d5f372c6d46ad7c8d33f714bfae564eb5e1d73a159c495df9bc782b33e3567c2"
+    },
+    {
+      "path": "apps/browser/contract-fixtures/receiver/settings.gradle.kts",
+      "sha256": "052d8495615f94225e47a3128d675a536d751ba5ba6b4bb94b2b591535372f9d"
+    },
+    {
+      "path": "apps/browser/fixtures/dash/chunk-stream0-00001.m4s",
+      "sha256": "ba24e2720452e0cc685cc9af50ad9c16551e290df674052921649dc2a943c065"
+    },
+    {
+      "path": "apps/browser/fixtures/dash/chunk-stream0-00002.m4s",
+      "sha256": "555aced8165fcc14e878f623e0a6a38c58641093c86a3d5e56cf55671e0dcc56"
+    },
+    {
+      "path": "apps/browser/fixtures/dash/init-stream0.m4s",
+      "sha256": "c4ea7bb87a433732272c9339b983403becf71a59baf720452fbce1a5c6fc9031"
+    },
+    {
+      "path": "apps/browser/fixtures/dash/manifest.mpd",
+      "sha256": "ec4ce545912f1b697b45a6b42025e3449e774221b9bb9e2ca34335d24abb3259"
+    },
+    {
+      "path": "apps/browser/fixtures/dash/protected.mpd",
+      "sha256": "3eb81751016093c2b843885784b77d83c90ad2b7374b0d457dbcfab55bb185de"
+    },
+    {
+      "path": "apps/browser/fixtures/hls/high/index.m3u8",
+      "sha256": "c63ef0ae799a8eb6695e85381255ba921004f0714b76e6976f3cbcb5b240893d"
+    },
+    {
+      "path": "apps/browser/fixtures/hls/high/segment-00.ts",
+      "sha256": "3ab17ab7e0c55c7ab0da5114a180e0af4c860ebc75b448a13ec23a2f5cfa0682"
+    },
+    {
+      "path": "apps/browser/fixtures/hls/high/segment-01.ts",
+      "sha256": "dbc7ec2789fa3286b2d96082a741316929787dbe6b7339c04954881fa2c278bc"
+    },
+    {
+      "path": "apps/browser/fixtures/hls/low/index.m3u8",
+      "sha256": "c63ef0ae799a8eb6695e85381255ba921004f0714b76e6976f3cbcb5b240893d"
+    },
+    {
+      "path": "apps/browser/fixtures/hls/low/segment-00.ts",
+      "sha256": "edde3ab96241fb99fcb371c531bbe8bf26b66ff52c63d9d747793800635f7cf3"
+    },
+    {
+      "path": "apps/browser/fixtures/hls/low/segment-01.ts",
+      "sha256": "aa1463fbd6615e29fedc2dfd624d9e958f678074ce085d22a05458ce75039406"
+    },
+    {
+      "path": "apps/browser/fixtures/hls/master.m3u8",
+      "sha256": "22f3525857fb2d3a272395e2aeb52a161cdf4d0c279aafa832e10e9ac56a862d"
+    },
+    {
+      "path": "apps/browser/fixtures/hls/protected.m3u8",
+      "sha256": "ae4431d9387296b42b4c8878680a2ac4e0f31287ed55f355f8ca0a2e8d6aefdb"
+    },
+    {
+      "path": "apps/browser/fixtures/sample.mp4",
+      "sha256": "7442d58c1b4acd7c3a27f7d3039434b3177971dd97321d79eaffa62811ac5a12"
+    },
+    {
+      "path": "apps/browser/fixtures/sample.wav",
+      "sha256": "1418f4345526d257b90547001621de9aecb25388e498319cc3f242eb91c3b5b9"
+    },
+    {
+      "path": "apps/browser/gradle.properties",
+      "sha256": "e43a00491832254a35cf5a979ef6de17f78c4e159d446be39319d2e3d3e46325"
+    },
+    {
+      "path": "apps/browser/settings.gradle.kts",
+      "sha256": "25baf9ade84ec8006cf122177ad584ecd753aacaae7e195cf7a786540304faeb"
+    },
+    {
+      "path": "apps/browser/tools/KotlinSyntaxCheck.kt",
+      "sha256": "601f903e5f0eb4ebc2183de04dff108ad079e2be5ada7383b8e3d05be89c03e9"
+    },
+    {
+      "path": "apps/browser/tools/README.md",
+      "sha256": "15b2315f28bc02c4a0983c963041871d6cf7c4df255fcf5cc9417e6b730921f9"
+    },
+    {
+      "path": "apps/browser/tools/build_browser.ps1",
+      "sha256": "bba550cb4fa64b8698722ddc4310b075f530312edee2b3fe7ba6c9fca943a409"
+    },
+    {
+      "path": "apps/browser/tools/fixture_server.py",
+      "sha256": "286e552970b69cae5fac14db954a85430f37ff62369808fb1cda52fda712808e"
+    },
+    {
+      "path": "apps/browser/tools/generate_fixtures.py",
+      "sha256": "65924f66c7a9eed2742188de4e64b3bbe2c7889a8a46c70d5a4aeb17cda04574"
+    },
+    {
+      "path": "apps/browser/tools/measure_browser.ps1",
+      "sha256": "fd0d850685901b553f0784965ef83339950a0ae082144747040540155ef014b0"
+    },
+    {
+      "path": "apps/browser/tools/test_fixture_server.py",
+      "sha256": "37431206a0a78a58f58f49cffaa84dd1547df44fe520bd20f6924404f87817e9"
+    },
+    {
+      "path": "apps/browser/tools/verify_jvm.py",
+      "sha256": "9f884c21abc238495419997a53d88d186457ad8124c4952e6308cfa93dd03cfd"
+    }
+  ],
+  "status": "PASS",
+  "base_sha": "a6ebc5a012287c7c788e068266f333b42af01d81",
+  "source_branch": "feature/browser-standalone-v1-20261109",
+  "real_media_integration": "NOT_RUN",
+  "performance": "NOT_RUN",
+  "apk": "NOT_BUILT"
+}
