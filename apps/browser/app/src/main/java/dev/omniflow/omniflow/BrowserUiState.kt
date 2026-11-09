@@ -6,6 +6,7 @@ data class BrowserUiState(
 ) {
     fun openSearch(allActions: Boolean) = copy(search = true, menu = allActions, chromeHidden = false)
     fun closeSearch() = BrowserUiState()
+    fun revealChrome() = copy(chromeHidden = false)
     fun toggleMenu() = copy(menu = !menu, chromeHidden = false)
     fun back(): BrowserUiState? = when {
         menu -> copy(menu = false)
@@ -33,6 +34,9 @@ data class BrowserGestureSettings(
     companion object {val actions=setOf("refresh","prev","next","search","reader","media","tabs","none")}
 }
 object BrowserGesturePolicy {
+    fun needsDomInspection(atTop:Boolean,left:Boolean,right:Boolean,settings:BrowserGestureSettings):Boolean =
+        (atTop&&settings.down!="none")||(left&&settings.right!="none")||(right&&settings.left!="none")
+
     fun classify(dx:Float,dy:Float,footer:Boolean,atTop:Boolean,left:Boolean,right:Boolean,
                  webSafe:Boolean,settings:BrowserGestureSettings): String? {
         val distance=settings.distanceDp
@@ -45,4 +49,29 @@ object BrowserGesturePolicy {
         if(dy>=distance&&dy>kotlin.math.abs(dx)*1.35&&atTop)return "down"
         return null
     }
+}
+
+/** UI-thread gate: one DOM inspection per document; repeated user taps share its result. */
+internal class BrowserDomScanGate {
+    private var serial = 0L
+    private var pending: Long? = null
+    private var panelRequested = false
+
+    fun request(showResults: Boolean): Long? {
+        panelRequested = panelRequested || showResults
+        if (pending != null) return null
+        return (++serial).also { pending = it }
+    }
+
+    /** null means an old document's callback; false is a completed background inspection. */
+    fun complete(token: Long): Boolean? {
+        if (pending != token) return null
+        val showResults = panelRequested
+        pending = null
+        panelRequested = false
+        return showResults
+    }
+
+    fun cancelPanelRequest() { panelRequested = false }
+    fun invalidate() { serial++; pending = null; panelRequested = false }
 }

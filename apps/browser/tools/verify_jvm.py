@@ -33,7 +33,7 @@ def main() -> int:
         print("BLOCKED: JDK and the pinned Kotlin 2.3.0 compiler JARs are required.")
         return 2
     cp = os.pathsep.join(str(p.resolve()) for p in jars)
-    names = ["BrowserAbpRules", "BrowserAdBlockPolicy", "BrowserContentScripts", "BrowserUiState",
+    names = ["BrowserAbpRules", "BrowserAdBlockPolicy", "BrowserContentScripts", "BrowserUiState", "BrowserRecordCache",
              "BrowserSearchPolicy", "BrowserSitePolicy", "BrowserMediaHandoffContract", "BrowserMediaManifest", "BrowserBoundedDns",
              "MediaProbePolicy", "MediaProbeVerifier", "MediaRequestContext", "MediaSniffer"]
     files = [source / f"{name}.kt" for name in names] + sorted(tests.glob("*.kt"))

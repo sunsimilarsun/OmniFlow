@@ -154,6 +154,63 @@ class BrowserMediaHandoffContractTest {
         assertFalse(request().requestContext.toString().contains("Browser/1.0"))
     }
 
+    @Test fun frozenMediaUncertainReasonsPreservePendingEvenWhenWireStatusIsRejected() {
+        for (reason in listOf("RESULT_UNKNOWN", "REQUEST_IN_PROGRESS", "IDEMPOTENCY_CONFLICT")) {
+            val receipt = BrowserMediaHandoffContract.decodeReceipt(
+                "{\"requestId\":\"$id\",\"status\":\"rejected\",\"taskId\":null,\"reason\":\"$reason\"}", id)
+            assertEquals(reason.lowercase(java.util.Locale.ROOT), receipt.reason)
+            for (resultOk in listOf(false, true)) {
+                val state = BrowserMediaHandoffContract.receiptState(receipt, resultOk)
+                assertEquals(BrowserMediaHandoffContract.ReceiptState.UNKNOWN_RESULT, state)
+                assertTrue(BrowserMediaHandoffContract.receiptMessage(receipt, state).contains("保留原"))
+            }
+        }
+    }
+
+    @Test fun frozenMediaReasonsDoNotCollapsePauseWifiAuthAndProtectionToUnavailable() {
+        for (reason in listOf("WAITING_WIFI", "AUTH_REFRESH_REQUIRED", "DRM_UNSUPPORTED", "LOW_SPACE",
+            "CONTEXT_UNSUPPORTED", "INVALID_CONTENT_RANGE", "EMPTY_RESOURCE", "NETWORK_TIMEOUT")) {
+            val receipt = BrowserMediaHandoffContract.decodeReceipt(
+                "{\"requestId\":\"$id\",\"status\":\"rejected\",\"reason\":\"$reason\"}", id)
+            assertEquals(reason.lowercase(java.util.Locale.ROOT), receipt.reason)
+            val state = BrowserMediaHandoffContract.receiptState(receipt, false)
+            assertEquals(BrowserMediaHandoffContract.ReceiptState.REJECTED, state)
+            assertNotEquals(BrowserMediaHandoffContract.rejectionMessage(null),
+                BrowserMediaHandoffContract.receiptMessage(receipt, state))
+        }
+        assertTrue(BrowserMediaHandoffContract.rejectionMessage("waiting_wifi").contains("尚未接受或加入后台队列"))
+        for (reason in listOf("TASK_PAUSED", "TASK_FAILED")) {
+            val receipt = BrowserMediaHandoffContract.decodeReceipt(
+                "{\"requestId\":\"$id\",\"status\":\"reused\",\"taskId\":\"saved-task\",\"reason\":\"$reason\"}", id)
+            val state = BrowserMediaHandoffContract.receiptState(receipt, true)
+            assertEquals(BrowserMediaHandoffContract.ReceiptState.REUSED, state)
+            assertTrue(BrowserMediaHandoffContract.receiptMessage(receipt, state).contains("没有"))
+        }
+    }
+
+    @Test fun acceptanceRequiresSuccessfulActivityResultAndUncertainReasonNeverClaimsSuccess() {
+        for (status in listOf("accepted", "reused")) {
+            val receipt = BrowserMediaHandoffContract.Receipt(id, status, "task-1", null)
+            assertEquals(BrowserMediaHandoffContract.ReceiptState.UNKNOWN_RESULT,
+                BrowserMediaHandoffContract.receiptState(receipt, false))
+            assertEquals(BrowserMediaHandoffContract.ReceiptState.UNKNOWN_RESULT,
+                BrowserMediaHandoffContract.receiptState(receipt.copy(reason = "result_unknown"), true))
+        }
+        val terminal = BrowserMediaHandoffContract.Receipt(id, "rejected", null, "user_cancelled")
+        assertEquals(BrowserMediaHandoffContract.ReceiptState.REJECTED,
+            BrowserMediaHandoffContract.receiptState(terminal, false))
+        assertEquals("Media 拒绝或暂时无法处理本次请求",
+            BrowserMediaHandoffContract.rejectionMessage("token=secret"))
+    }
+
+    @Test fun blankPageTitleAndUserAgentAreOmittedToMatchFrozenMediaParser() {
+        val prepared = BrowserMediaHandoffContract.prepare("play", "https://example.org/movie.mp4",
+            title = "   ", safeHeaders = mapOf("User-Agent" to "   "), requestId = id)
+        assertNull(prepared.title)
+        assertNull(prepared.requestContext)
+        rejected { BrowserMediaHandoffContract.encode(prepared.copy(title = "   ")) }
+    }
+
     @Test fun clipboardRequiresPublicConfirmationAndNeverExportsQueriesOrContext() {
         val public = "https://cdn.example.org/public.mp4"
         assertTrue(BrowserMediaHandoffContract.mayCopyPublicLink(public, true, false, true))

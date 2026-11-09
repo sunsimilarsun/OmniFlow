@@ -16,6 +16,14 @@ object MediaProbePolicy {
     const val MAX_EXCHANGES = 6
     const val MAX_CONCURRENT = 2
     const val TOTAL_TIMEOUT_MS = 8_000L
+    private val excludedExtensions = setOf("js", "css", "html", "htm", "json", "xml", "png", "jpg",
+        "jpeg", "gif", "svg", "ico", "woff", "woff2", "ttf", "otf", "webp",
+        "avif", "map", "txt", "pdf", "zip", "apk", "vtt", "srt")
+    private val mediaHints = listOf("video", "stream", "playlist", "manifest", "master", "media",
+        "play", "hls", "dash", "vod", "m3u8", "mpd")
+    private val nonMediaTypes = setOf("text/html", "application/json", "application/javascript",
+        "text/javascript", "image/png", "image/jpeg")
+    private val mpdSignature = Regex("<(?:[A-Za-z_][\\w.-]*:)?MPD(?:\\s|>)")
 
     data class Finding(val kind: String, val evidence: String, val playlistType: String = "")
     data class Result(
@@ -33,37 +41,35 @@ object MediaProbePolicy {
         val effectiveHeaders: Map<String, String> = emptyMap()
     )
 
-    fun canProbe(url: String): Boolean {
-        val safe = MediaSniffer.safeHttpUrl(url) ?: return false
-        return try {
-            val uri = URI(safe)
-            uri.scheme.lowercase(Locale.ROOT) in setOf("https", "http") &&
-                uri.host.isNotBlank() && (uri.port == -1 || uri.port in 1..65535)
-        } catch (_: Exception) { false }
-    }
+    fun canProbe(url: String): Boolean = MediaSniffer.httpUri(url) != null
 
     /** Filter obvious assets/fragments; unknown API endpoints need a media path hint. */
-    fun couldContainMedia(url: String, method: String, mainFrame: Boolean): Boolean {
-        if (mainFrame || !method.equals("GET", ignoreCase = true) || !canProbe(url)) return false
-        if (MediaSniffer.isFragment(url)) return false
-        val uri = try { URI(url) } catch (_: Exception) { return false }
+    fun couldContainMedia(url: String, method: String, mainFrame: Boolean): Boolean =
+        potentialUri(url, method, mainFrame) != null
+
+    internal fun potentialUri(url: String, method: String, mainFrame: Boolean): URI? {
+        if (mainFrame || !method.equals("GET", ignoreCase = true)) return null
+        val uri = MediaSniffer.httpUri(url) ?: return null
+        val extension = MediaSniffer.pathExtension(uri)
+        if (MediaSniffer.isFragmentExtension(extension) || extension in excludedExtensions) return null
+        if (MediaSniffer.kindForExtension(extension) != null) return uri
         val path = uri.path.lowercase(Locale.ROOT)
-        val excluded = setOf("js", "css", "html", "htm", "json", "xml", "png", "jpg",
-            "jpeg", "gif", "svg", "ico", "woff", "woff2", "ttf", "otf", "webp",
-            "avif", "map", "txt", "pdf", "zip", "apk", "vtt", "srt")
-        if (path.substringAfterLast('.', "") in excluded) return false
-        val hint = listOf("video", "stream", "playlist", "manifest", "master", "media",
-            "play", "hls", "dash", "vod", "m3u8", "mpd")
         val pathQuery = (path + "?" + uri.rawQuery.orEmpty().take(180)).lowercase(Locale.ROOT)
-        return MediaSniffer.detectKind(url) != null || hint.any { it in pathQuery }
+        return if (mediaHints.any { it in pathQuery }) uri else null
     }
 
     fun classify(contentType: String?, bytes: ByteArray): Finding? {
         val type = contentType.orEmpty().substringBefore(';').trim().lowercase(Locale.ROOT)
-        if (type in setOf("text/html", "application/json", "application/javascript",
-                "text/javascript", "image/png", "image/jpeg")) return null
-        val prefix = bytes.take(MAX_RESPONSE_BYTES).toByteArray()
-            .toString(Charsets.UTF_8).trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+        if (type in nonMediaTypes) return null
+        // Inspect binary signatures before decoding a 32 KiB sample as text. Embedded XML
+        // metadata inside a genuine MP4/MP3 must not be mistaken for a DASH manifest.
+        if (bytes.size >= 12 && bytes[4] == 102.toByte() && bytes[5] == 116.toByte() &&
+            bytes[6] == 121.toByte() && bytes[7] == 112.toByte())
+            return Finding(if (type == "audio/mp4") "AUDIO" else "VIDEO", "MP4 ftyp 文件头")
+        if (bytes.size >= 3 && bytes[0] == 73.toByte() && bytes[1] == 68.toByte() && bytes[2] == 51.toByte())
+            return Finding("AUDIO", "MP3 ID3 文件头")
+        val prefix = String(bytes, 0, minOf(bytes.size, MAX_RESPONSE_BYTES), Charsets.UTF_8)
+            .trimStart('\uFEFF', ' ', '\n', '\r', '\t')
         if (prefix.startsWith("#EXTM3U")) {
             val playlist = when {
                 prefix.contains("#EXT-X-STREAM-INF") || prefix.contains("#EXT-X-MEDIA:") -> "MASTER"
@@ -72,15 +78,9 @@ object MediaProbePolicy {
             }
             return Finding("HLS", "HLS 清单签名", playlist)
         }
-        if (Regex("<(?:[A-Za-z_][\\w.-]*:)?MPD(?:\\s|>)").containsMatchIn(prefix.take(4096))) {
+        if (mpdSignature.containsMatchIn(prefix.take(4096))) {
             return Finding("DASH", "DASH MPD 签名")
         }
-        if (bytes.size >= 12 && bytes.copyOfRange(4, 8)
-                .contentEquals(byteArrayOf(102, 116, 121, 112))) {
-            return Finding(if (type == "audio/mp4") "AUDIO" else "VIDEO", "MP4 ftyp 文件头")
-        }
-        if (bytes.size >= 3 && bytes[0] == 73.toByte() && bytes[1] == 68.toByte() &&
-            bytes[2] == 51.toByte()) return Finding("AUDIO", "MP3 ID3 文件头")
         return when (type) {
             "application/vnd.apple.mpegurl", "application/x-mpegurl",
             "audio/mpegurl", "audio/x-mpegurl" -> Finding("HLS", "服务器媒体 Content-Type")

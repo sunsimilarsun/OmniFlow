@@ -57,7 +57,7 @@ class BrowserMediaProbeHttpTest {
                 "/head405" -> if (head) code = 405
                 "/head403" -> if (head) code = 403
                 "/headHtml" -> if (head) type = "text/html"
-                "/forbidden" -> code = 403
+                "/forbidden", "/stream-failure" -> code = 403
                 "/expired" -> code = 410
                 "/redirect" -> { code = 302; exchange.responseHeaders.add("Location", "/plain") }
                 "/cross" -> { code = 302; exchange.responseHeaders.add("Location", "$peerBase/plain") }
@@ -75,6 +75,7 @@ class BrowserMediaProbeHttpTest {
                     ByteArray(4) + byteArrayOf(0, 0, 0, 1) + box("enca", ByteArray(28)))) }
                 "/sinf" -> body = mp4 + box("moov", box("sinf", ByteArray(12)))
                 "/mdatText" -> body = mp4 + box("mdat", "pssh sinf encv enca are not box headers here".toByteArray())
+                "/mp4XmlMetadata" -> body = mp4 + box("free", "<MPD type='static'><Period/></MPD>".toByteArray())
                 "/slow" -> Thread.sleep(3000)
                 "/hold" -> { arrivals.countDown(); release.await(2, TimeUnit.SECONDS) }
                 "/hls" -> {
@@ -144,6 +145,27 @@ class BrowserMediaProbeHttpTest {
         assertEquals(MediaSniffer.Status.EXPIRED, verifier.verify("$base/expired", emptyMap()).state)
     }
 
+    @Test fun aPlayableLaterHttpClueIsReachedAfterTwelveForbiddenEndpoints() {
+        val sniffer = MediaSniffer()
+        repeat(12) { sniffer.observePotentialRequest("$base/stream-failure?id=$it", false, "GET") }
+        val usable = "$base/stream-success?quality=kept"
+        sniffer.observePotentialRequest(usable, false, "GET")
+        val first = sniffer.probeTargets()
+        assertEquals(12, first.size)
+        for (target in first) {
+            val result = verifier.verify(target.url, target.safeHeaders)
+            assertEquals(MediaSniffer.Status.NEEDS_CONTEXT, result.state)
+            sniffer.observeProbeResult(target.url, result, target.contextIdentity, target.pageGeneration)
+        }
+        val next = sniffer.probeTargets().single()
+        assertEquals(usable, next.url)
+        val result = verifier.verify(next.url, next.safeHeaders)
+        assertEquals(MediaSniffer.Status.VERIFIED, result.state)
+        sniffer.observeProbeResult(next.url, result, next.contextIdentity, next.pageGeneration)
+        assertEquals(usable, sniffer.snapshot().single().url)
+        assertTrue(sniffer.snapshot().single().canHandoff)
+    }
+
     @Test fun headAndGetMayRedirectToDifferentResources() {
         val result = verifier.verify("$base/methodRedirect", emptyMap())
         assertEquals(MediaSniffer.Status.VERIFIED, result.state)
@@ -198,6 +220,7 @@ class BrowserMediaProbeHttpTest {
             assertEquals(path, MediaSniffer.Status.PROTECTED, result.state)
         }
         assertEquals(MediaSniffer.Status.VERIFIED, verifier.verify("$base/mdatText", emptyMap()).state)
+        assertEquals("VIDEO", verifier.verify("$base/mp4XmlMetadata", emptyMap()).kind)
     }
 
     @Test fun totalTimeoutBoundsSlowServersWithoutMarkingLinkDead() {

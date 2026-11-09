@@ -1,6 +1,7 @@
 package dev.omniflow.omniflow
 
 import java.net.URI
+import java.util.Collections
 import java.util.Locale
 
 /**
@@ -48,11 +49,15 @@ internal object BrowserAbpRules {
         val totalLines: Int
     ) {
         fun decide(pageUrl: String?, requestUrl: String?, mainFrame: Boolean): Decision {
-            if (mainFrame) return Decision.NONE
+            if (mainFrame || network.isEmpty()) return Decision.NONE
             val page = parseUrl(pageUrl) ?: return Decision.NONE
             val request = parseUrl(requestUrl) ?: return Decision.NONE
+            return decideParsed(page, request, !sameSite(page.first, request.first))
+        }
+
+        internal fun decideParsed(page: Pair<String, String>, request: Pair<String, String>, thirdParty: Boolean): Decision {
+            if (network.isEmpty()) return Decision.NONE
             var block = false
-            val thirdParty = !sameSite(page.first, request.first)
             var domain = request.first
             while (true) {
                 for (rule in network[domain].orEmpty()) {
@@ -101,6 +106,10 @@ internal object BrowserAbpRules {
 
         fun cosmeticExceptions(pageUrl: String?): Set<String> {
             val host = parseUrl(pageUrl)?.first ?: return emptySet()
+            return cosmeticExceptionsForHost(host)
+        }
+
+        internal fun cosmeticExceptionsForHost(host: String): Set<String> {
             val exceptions = HashSet<String>()
             for (rule in candidates(host)) {
                 if (rule.exception && matchesSite(host, rule.includes, rule.excludes)) {
@@ -112,7 +121,10 @@ internal object BrowserAbpRules {
 
         fun selectors(pageUrl: String?): List<String> {
             val host = parseUrl(pageUrl)?.first ?: return emptyList()
-            val exceptions = cosmeticExceptions(pageUrl)
+            return selectorsForHost(host, cosmeticExceptionsForHost(host))
+        }
+
+        internal fun selectorsForHost(host: String, exceptions: Set<String>): List<String> {
             val output = LinkedHashSet<String>()
             for (rule in candidates(host)) {
                 if (!rule.exception && rule.selector !in exceptions &&
@@ -122,6 +134,58 @@ internal object BrowserAbpRules {
                 }
             }
             return output.toList()
+        }
+    }
+
+    /**
+     * Immutable effective subscription set. Parsed request inputs are reused
+     * across lists; cosmetic results have a small host-only LRU because supported
+     * cosmetic rules depend only on the page host. Replacing rules replaces the
+     * cache, while metadata-only refreshes preserve this snapshot's identity.
+     */
+    internal class Snapshot(compiled: List<Compiled>) {
+        private val rules = compiled.toList()
+        private val selectorsByHost = object : LinkedHashMap<String, List<String>>(16, .75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>): Boolean = size > 16
+        }
+
+        fun withRules(next: List<Compiled>): Snapshot =
+            if (next.size == rules.size && next.indices.all { next[it] === rules[it] }) this else Snapshot(next)
+
+        fun decide(pageUrl: String?, requestUrl: String?, mainFrame: Boolean): Decision {
+            if (mainFrame || rules.isEmpty()) return Decision.NONE
+            val page = parseUrl(pageUrl) ?: return Decision.NONE
+            val request = parseUrl(requestUrl) ?: return Decision.NONE
+            val thirdParty = !sameSite(page.first, request.first)
+            var blocked = false
+            for (list in rules) {
+                when (list.decideParsed(page, request, thirdParty)) {
+                    Decision.ALLOW -> return Decision.ALLOW
+                    Decision.BLOCK -> blocked = true
+                    Decision.NONE -> Unit
+                }
+            }
+            return if (blocked) Decision.BLOCK else Decision.NONE
+        }
+
+        @Synchronized fun selectors(pageUrl: String?): List<String> {
+            if (rules.isEmpty()) return emptyList()
+            val host = parseUrl(pageUrl)?.first ?: return emptyList()
+            selectorsByHost[host]?.let { return it }
+            val exceptions = HashSet<String>()
+            for (list in rules) exceptions.addAll(list.cosmeticExceptionsForHost(host))
+            val selected = LinkedHashSet<String>()
+            for (list in rules) {
+                // Apply ALL subscriptions' exceptions before any 300-entry cap.
+                for (selector in list.selectorsForHost(host, exceptions)) {
+                    selected.add(selector)
+                    if (selected.size >= MAX_CSS_PER_PAGE) break
+                }
+                if (selected.size >= MAX_CSS_PER_PAGE) break
+            }
+            val result = Collections.unmodifiableList(ArrayList(selected))
+            selectorsByHost[host] = result
+            return result
         }
     }
 

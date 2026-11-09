@@ -33,12 +33,14 @@ class MediaSniffer {
         val parentId: String? = null,
         val resolution: String? = null
     ) {
-        val id: String get() = key(url, contextIdentity)
-        val canHandoff: Boolean get() = status == Status.VERIFIED && safeHttpUrl(url) != null
+        val id: String = key(url, contextIdentity)
+        val canHandoff: Boolean = status == Status.VERIFIED && safeHttpUrl(url) != null
     }
 
     data class Potential(val url: String, val safeHeaders: Map<String, String>,
-        val contextIdentity: String = "", val pageGeneration: Long = 0L)
+        val contextIdentity: String = "", val pageGeneration: Long = 0L) {
+        val id: String = key(url, contextIdentity)
+    }
     data class Diagnostic(val host: String, val reason: String, val status: Status = Status.UNVERIFIED)
     private val potentials = LinkedHashMap<String, Potential>()
     private val diagnostics = LinkedHashMap<String, Diagnostic>()
@@ -46,6 +48,9 @@ class MediaSniffer {
     private val candidates = LinkedHashMap<String, Candidate>()
     private val fragments = linkedSetOf<String>()
     private val protectedUrls = linkedSetOf<String>()
+    private data class Attempt(val sequence: Long, val state: Status)
+    private val attempted = LinkedHashMap<String, Attempt>()
+    private var attemptSequence = 0L
     private var pageProtected = false
     @Volatile private var epoch = 0L
     private var page = ""
@@ -56,6 +61,7 @@ class MediaSniffer {
     fun beginPage(pageUrl: String): Long {
         epoch++
         candidates.clear(); potentials.clear(); diagnostics.clear(); fragments.clear(); protectedUrls.clear()
+        attempted.clear(); attemptSequence = 0L
         pageProtected = false
         page = safeHttpUrl(pageUrl).orEmpty()
         return epoch
@@ -76,11 +82,11 @@ class MediaSniffer {
         safeHeaders: Map<String, String> = emptyMap(),
         contextIdentity: String = "", expectedGeneration: Long = generation()
     ): Boolean {
-        if (!MediaProbePolicy.couldContainMedia(url, method, mainFrame)) return false
-        val safe = safeHttpUrl(url) ?: return false
+        if (expectedGeneration != epoch || pageProtected || potentials.size >= MediaProbePolicy.MAX_PENDING_REQUESTS) return false
+        MediaProbePolicy.potentialUri(url, method, mainFrame) ?: return false
+        val safe = url.substringBefore('#')
         val id = key(safe, contextIdentity)
-        if (expectedGeneration != epoch || id in fragments ||
-            potentials.containsKey(id) || potentials.size >= MediaProbePolicy.MAX_PENDING_REQUESTS) {
+        if (id in fragments || potentials.containsKey(id)) {
             return false
         }
         potentials[id] = Potential(safe, MediaRequestContext.safeHeaders(safeHeaders), contextIdentity, epoch)
@@ -89,28 +95,39 @@ class MediaSniffer {
 
     @Synchronized
     fun canProbe(url: String, contextIdentity: String, expectedGeneration: Long): Boolean {
-        if (expectedGeneration != epoch || pageProtected || url in protectedUrls || !MediaProbePolicy.canProbe(url)) return false
+        if (expectedGeneration != epoch || pageProtected) return false
         val safe = safeHttpUrl(url) ?: return false
         val id = key(safe, contextIdentity)
-        if (id in fragments) return false
         val candidate = candidates[id]
         if (candidate == null && id !in potentials) return false
-        return candidate?.status !in setOf(Status.PROTECTED, Status.WEB_ONLY, Status.UNSUPPORTED)
+        return allowedKnownCandidate(id, safe, candidate?.status ?: attempted[id]?.state)
     }
+
+    /** Only called under this collector's lock for URLs validated at collection time. */
+    private fun allowedKnownCandidate(id: String, url: String, state: Status?): Boolean =
+        !pageProtected && url !in protectedUrls && id !in fragments &&
+            state != Status.PROTECTED && state != Status.WEB_ONLY && state != Status.UNSUPPORTED
 
     @Synchronized
     fun probeTargets(): List<Potential> {
+        if (pageProtected) return emptyList()
         val ordered = LinkedHashMap<String, Potential>()
         for (entry in rankedSnapshot()) {
-            if (entry.status != Status.VERIFIED && canProbe(entry.url, entry.contextIdentity, epoch)) {
+            if (entry.status != Status.VERIFIED && allowedKnownCandidate(entry.id, entry.url, entry.status)) {
                 ordered[entry.id] = Potential(entry.url, entry.safeHeaders, entry.contextIdentity, epoch)
             }
         }
         for ((id, candidate) in potentials) {
-            if (candidates[id]?.status != Status.VERIFIED && canProbe(candidate.url, candidate.contextIdentity, epoch))
+            val state = candidates[id]?.status ?: attempted[id]?.state
+            if (state != Status.VERIFIED && allowedKnownCandidate(id, candidate.url, state))
                 ordered.putIfAbsent(id, candidate)
         }
-        return ordered.values.take(MediaProbePolicy.MAX_PROBES_PER_SCAN)
+        // Failed unknown URLs used to occupy the same first 12 slots forever. Always advance
+        // through unseen evidence before allowing a later explicit scan to retry old failures.
+        val unseen = ordered.filterKeys { it !in attempted }.values
+        if (unseen.isNotEmpty()) return unseen.take(MediaProbePolicy.MAX_PROBES_PER_SCAN)
+        return ordered.entries.sortedBy { attempted[it.key]?.sequence ?: Long.MIN_VALUE }
+            .take(MediaProbePolicy.MAX_PROBES_PER_SCAN).map { it.value }
     }
 
     @Synchronized
@@ -126,6 +143,11 @@ class MediaSniffer {
         val potential = potentials[id]
         val existing = candidates[id]
         if (existing?.status == Status.PROTECTED || pageProtected || safe in protectedUrls) return false
+        if (id !in attempted && attempted.size >= MAX_CANDIDATES + MediaProbePolicy.MAX_PENDING_REQUESTS) {
+            val oldest = attempted.entries.minByOrNull { it.value.sequence }?.key
+            if (oldest != null) attempted.remove(oldest)
+        }
+        attempted[id] = Attempt(++attemptSequence, result.state)
         if (result.kind == null) {
             if (diagnostics.size < MediaProbePolicy.MAX_PROBES_PER_SCAN) {
                 val host = try { URI(safe).host.orEmpty() } catch (_: Exception) { "" }
@@ -159,6 +181,7 @@ class MediaSniffer {
                 val fragmentId = key(fragment, contextIdentity)
                 fragments += fragmentId
                 candidates.remove(fragmentId); potentials.remove(fragmentId)
+                attempted.remove(fragmentId)
             }
             for (variant in manifest.variants) {
                 val variantId = key(variant.url, contextIdentity)
@@ -182,6 +205,9 @@ class MediaSniffer {
     fun snapshot(): List<Candidate> = candidates.values.toList()
 
     @Synchronized
+    fun candidateCount(): Int = candidates.size
+
+    @Synchronized
     fun rankedSnapshot(): List<Candidate> = candidates.values.sortedByDescending { entry ->
         val kind = when (entry.kind) {
             "HLS" -> 120
@@ -202,9 +228,13 @@ class MediaSniffer {
         acceptHeader: String? = null,
         contextIdentity: String = "", expectedGeneration: Long = generation()
     ): Boolean {
-        if (isFragment(url) || (isMainFrame && detectKind(url) == null)) return false
-        val kind = detectKind(url) ?: kindFromAccept(acceptHeader) ?: return false
-        return record(url, kind, Source.REQUEST, safeHeaders, contextIdentity, expectedGeneration)
+        if (expectedGeneration != epoch) return false
+        val uri = httpUri(url) ?: return false
+        val extension = pathExtension(uri)
+        val detected = kindForExtension(extension)
+        if (isFragmentExtension(extension) || (isMainFrame && detected == null)) return false
+        val kind = detected ?: kindFromAccept(acceptHeader) ?: return false
+        return record(url.substringBefore('#'), kind, Source.REQUEST, safeHeaders, contextIdentity, expectedGeneration)
     }
 
     /** URLs come solely from user-triggered video/audio/source DOM inspection. */
@@ -212,17 +242,21 @@ class MediaSniffer {
         url: String, hint: String, safeHeaders: Map<String, String> = emptyMap(),
         contextIdentity: String = "", expectedGeneration: Long = generation()
     ): Boolean {
-        if (hint !in setOf("video", "audio", "source", "hls", "dash", "protected", "blob")) return false
+        if (expectedGeneration != epoch) return false
+        if (hint !in domHints) return false
         if (url.startsWith("blob:")) return recordWebOnly(url, contextIdentity, expectedGeneration, hint == "protected")
-        if (isFragment(url)) return false
-        val kind = detectKind(url) ?: when (hint) {
+        val uri = httpUri(url) ?: return false
+        val extension = pathExtension(uri)
+        if (isFragmentExtension(extension)) return false
+        val kind = kindForExtension(extension) ?: when (hint) {
             "audio" -> "AUDIO"
             "hls" -> "HLS"
             "dash" -> "DASH"
             else -> "VIDEO"
         }
-        val changed = record(url, kind, Source.DOM, safeHeaders, contextIdentity, expectedGeneration)
-        if (hint == "protected") markProtected(url, contextIdentity, expectedGeneration)
+        val safe = url.substringBefore('#')
+        val changed = record(safe, kind, Source.DOM, safeHeaders, contextIdentity, expectedGeneration)
+        if (hint == "protected") markProtected(safe, expectedGeneration)
         return changed
     }
 
@@ -248,9 +282,8 @@ class MediaSniffer {
     }
 
     @Synchronized
-    private fun markProtected(raw: String, contextIdentity: String, expectedGeneration: Long) {
+    private fun markProtected(url: String, expectedGeneration: Long) {
         if (expectedGeneration != epoch) return
-        val url = safeHttpUrl(raw) ?: return
         protectedUrls += url
         for ((id, entry) in candidates.toMap()) if (entry.url == url)
             candidates[id] = entry.copy(status = Status.PROTECTED,
@@ -259,22 +292,25 @@ class MediaSniffer {
 
     @Synchronized
     private fun record(
-        raw: String, kind: String, source: Source, safeHeaders: Map<String, String>,
+        url: String, kind: String, source: Source, safeHeaders: Map<String, String>,
         contextIdentity: String, expectedGeneration: Long
     ): Boolean {
-        val url = safeHttpUrl(raw) ?: return false
+        if (expectedGeneration != epoch) return false
         val id = key(url, contextIdentity)
-        if (expectedGeneration != epoch || id in fragments) return false
-        val headers = MediaRequestContext.safeHeaders(safeHeaders)
+        if (id in fragments) return false
         val existing = candidates[id]
+        if (existing != null && source != Source.DOM &&
+            (existing.safeHeaders.isNotEmpty() || safeHeaders.isEmpty())) return false
+        val headers = MediaRequestContext.safeHeaders(safeHeaders)
         if (existing != null) {
             // A DOM-identified playing element is more meaningful than a request.
             if (source == Source.DOM || (existing.safeHeaders.isEmpty() && safeHeaders.isNotEmpty())) {
                 val effectiveKind = if (existing.status == Status.VERIFIED ||
                     (existing.kind in setOf("HLS", "DASH") && kind in setOf("VIDEO", "AUDIO"))) existing.kind else kind
-                candidates[id] = existing.copy(kind = effectiveKind,
-                    source = if (source == Source.DOM) source else existing.source,
-                    safeHeaders = if (headers.isNotEmpty()) headers else existing.safeHeaders)
+                val effectiveSource = if (source == Source.DOM) source else existing.source
+                val effectiveHeaders = if (headers.isNotEmpty()) headers else existing.safeHeaders
+                if (existing.kind != effectiveKind || existing.source != effectiveSource || existing.safeHeaders != effectiveHeaders)
+                    candidates[id] = existing.copy(kind = effectiveKind, source = effectiveSource, safeHeaders = effectiveHeaders)
             }
             return false
         }
@@ -288,10 +324,8 @@ class MediaSniffer {
     companion object {
         const val MAX_CANDIDATES = 40
         const val MAX_URL_LENGTH = 2048
-        private fun key(url: String, context: String): String =
-            java.security.MessageDigest.getInstance("SHA-256")
-                .digest((url + "\u0000" + context).toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it.toInt() and 255) }
+        private val domHints = setOf("video", "audio", "source", "hls", "dash", "protected", "blob")
+        private fun key(url: String, context: String): String = MediaRequestContext.sha256(url + "\u0000" + context)
         private val extensions = mapOf(
             "m3u8" to "HLS",
             "mpd" to "DASH",
@@ -308,34 +342,39 @@ class MediaSniffer {
 
         /** Strict scheme/host validation; userinfo and fragment are not forwarded. */
         fun safeHttpUrl(raw: String): String? {
+            return httpUri(raw)?.let { raw.substringBefore('#') }
+        }
+
+        /** Shared validation avoids reparsing the same URL within each observation/policy check. */
+        internal fun httpUri(raw: String): URI? {
             if (raw.length > MAX_URL_LENGTH || raw.isBlank() ||
                 raw.any { it <= ' ' || it == '\u007f' }) return null
             return try {
                 val uri = URI(raw)
                 val scheme = uri.scheme?.lowercase(Locale.ROOT)
-                if (scheme !in listOf("https", "http") || uri.host.isNullOrBlank() ||
+                if ((scheme != "https" && scheme != "http") || uri.host.isNullOrBlank() ||
                     uri.rawUserInfo != null || uri.port > 65535 || uri.port == 0 || uri.port < -1) null
-                else raw.substringBefore('#')
+                else uri
             } catch (_: Exception) {
                 null
             }
         }
 
         fun detectKind(raw: String): String? {
-            val url = safeHttpUrl(raw) ?: return null
-            val path = try { URI(url).path.lowercase(Locale.ROOT) } catch (_: Exception) { return null }
-            val suffix = path.substringAfterLast('.', "")
+            val uri = httpUri(raw) ?: return null
             // Never label HLS .ts segments or generic CDN/API requests as a video.
-            return extensions[suffix]
+            return kindForExtension(pathExtension(uri))
         }
+
+        internal fun pathExtension(uri: URI): String = uri.path.orEmpty().substringAfterLast('.', "").lowercase(Locale.ROOT)
+        internal fun kindForExtension(extension: String): String? = extensions[extension]
 
         private val fragmentExtensions = setOf("ts", "m4s", "m4f", "cmfv", "cmfa", "vtt")
         fun isFragment(raw: String): Boolean {
-            val url = safeHttpUrl(raw) ?: return false
-            val ext = try { URI(url).path.lowercase(Locale.ROOT).substringAfterLast('.', "") }
-                catch (_: Exception) { return false }
-            return ext in fragmentExtensions
+            val uri = httpUri(raw) ?: return false
+            return isFragmentExtension(pathExtension(uri))
         }
+        internal fun isFragmentExtension(extension: String): Boolean = extension in fragmentExtensions
 
         fun kindFromAccept(value: String?): String? {
             val accept = value?.lowercase(Locale.ROOT)?.take(256) ?: return null

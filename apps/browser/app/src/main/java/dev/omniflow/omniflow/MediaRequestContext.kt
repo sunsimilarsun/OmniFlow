@@ -1,6 +1,7 @@
 package dev.omniflow.omniflow
 
 import java.net.URI
+import java.security.MessageDigest
 import java.util.Locale
 
 /**
@@ -11,14 +12,37 @@ import java.util.Locale
  * (no path, search query, fragment or credentials) to avoid token exposure.
  */
 object MediaRequestContext {
+    private val identityHeaders = setOf("cookie", "authorization", "user-agent", "referer", "origin")
+    private const val HEX = "0123456789abcdef"
+
+    internal fun sha256(value: String): String = hex(MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8)))
+
+    private fun hex(bytes: ByteArray): String {
+        val result = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val value = bytes[i].toInt() and 255
+            result[i * 2] = HEX[value ushr 4]
+            result[i * 2 + 1] = HEX[value and 15]
+        }
+        return String(result)
+    }
+
     /** A non-reversible, in-memory identity. Never pass raw credentials to collectors. */
     fun identity(requestHeaders: Map<String, String>): String {
-        val values = requestHeaders.entries
-            .filter { it.key.lowercase(Locale.ROOT) in setOf("cookie", "authorization", "user-agent", "referer", "origin") }
+        val entries = requestHeaders.entries
+            .filter { it.key.lowercase(Locale.ROOT) in identityHeaders }
             .sortedBy { it.key.lowercase(Locale.ROOT) }
-            .joinToString("\u0000") { it.key.lowercase(Locale.ROOT) + "=" + it.value.take(16384) }
-        return java.security.MessageDigest.getInstance("SHA-256")
-            .digest(values.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+        val digest = MessageDigest.getInstance("SHA-256")
+        for ((index, entry) in entries.withIndex()) {
+            if (index != 0) digest.update(0.toByte())
+            digest.update(entry.key.lowercase(Locale.ROOT).toByteArray(Charsets.UTF_8))
+            digest.update('='.code.toByte())
+            // Hash the entire value: truncation can merge different long Cookie/Auth contexts.
+            // Update one header at a time instead of retaining a joined plaintext credential string.
+            digest.update(entry.value.toByteArray(Charsets.UTF_8))
+        }
+        return hex(digest.digest())
     }
 
     /** Re-sanitize at the network boundary; callers cannot opt into credentials here. */
@@ -33,8 +57,7 @@ object MediaRequestContext {
     }
 
     fun origin(raw: String): String? = try {
-        val safe = MediaSniffer.safeHttpUrl(raw)
-        val uri = safe?.let(::URI)
+        val uri = MediaSniffer.httpUri(raw)
         if (uri == null) null else {
             val scheme = uri.scheme.lowercase(Locale.ROOT)
             val host = uri.host.lowercase(Locale.ROOT).removePrefix("[").removeSuffix("]")
@@ -48,7 +71,8 @@ object MediaRequestContext {
     /** All transmitted headers are origin-scoped, matching the standalone handoff contract. */
     fun forRedirect(values: Map<String, String>, from: String, to: String): Map<String, String> {
         val safe = safeHeaders(values)
-        return if (origin(from) == origin(to)) safe else emptyMap()
+        val fromOrigin = origin(from)
+        return if (fromOrigin != null && fromOrigin == origin(to)) safe else emptyMap()
     }
 
     /** Suitable for status/UI/logs: no path, signed query, fragment or userinfo. */

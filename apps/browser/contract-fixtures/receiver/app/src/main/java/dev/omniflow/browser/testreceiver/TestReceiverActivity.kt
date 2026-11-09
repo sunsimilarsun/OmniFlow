@@ -37,15 +37,20 @@ class TestReceiverActivity : Activity() {
                 val safeId = id.takeIf { Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}").matches(it) }
                     ?: "invalid-fixture-request"
                 note("生产 codec 拒绝了请求：${failure.reasonCode}")
-                action("返回 rejected") { reply(safeId, "rejected", reason = failure.reasonCode) }
+                action("返回 rejected") { reply(safeId, "rejected", reason = failure.reasonCode.uppercase(java.util.Locale.ROOT)) }
                 return
             }
         note("请求 ID：${request.requestId}\n操作：${request.operation}\n仅显示非敏感摘要；不显示 URL 查询或请求头值。\n")
         action("返回 accepted（测试回执）") { reply(request.requestId, "accepted", "fixture-task-001") }
         action("返回 reused（测试回执）") { reply(request.requestId, "reused", "fixture-task-001") }
         action("返回 rejected / unavailable") { reply(request.requestId, "rejected", reason = "unavailable") }
-        action("返回 rejected / unsupported_version") { reply(request.requestId, "rejected", reason = "unsupported_version") }
-        action("返回 rejected / needs_login_context") { reply(request.requestId, "rejected", reason = "needs_login_context") }
+        action("返回 rejected / UNSUPPORTED_VERSION") { reply(request.requestId, "rejected", reason = "UNSUPPORTED_VERSION") }
+        action("返回 rejected / CONTEXT_UNSUPPORTED") { reply(request.requestId, "rejected", reason = "CONTEXT_UNSUPPORTED") }
+        action("返回 rejected / RESULT_UNKNOWN：应保留等待标记") { reply(request.requestId, "rejected", reason = "RESULT_UNKNOWN") }
+        action("返回 rejected / REQUEST_IN_PROGRESS：应保留等待标记") { reply(request.requestId, "rejected", reason = "REQUEST_IN_PROGRESS") }
+        action("返回 rejected / WAITING_WIFI：尚未加入队列") { reply(request.requestId, "rejected", reason = "WAITING_WIFI") }
+        action("返回 reused / TASK_PAUSED：不自动继续") { reply(request.requestId, "reused", "fixture-task-001", "TASK_PAUSED") }
+        action("返回 reused / TASK_FAILED：到 Media 检查") { reply(request.requestId, "reused", "fixture-task-001", "TASK_FAILED") }
         action("测试错误 ID：应显示状态未知") { reply("wrong-request-id", "accepted", "fixture-task-001") }
         action("测试损坏回执：应显示状态未知") {
             setResult(RESULT_OK, Intent().putExtra(BrowserMediaHandoffContract.EXTRA_REQUEST, "not-json"))
@@ -57,7 +62,8 @@ class TestReceiverActivity : Activity() {
     private fun reply(requestId: String, status: String, taskId: String? = null, reason: String? = null) {
         val json = JSONObject().put("requestId", requestId).put("status", status)
             .put("taskId", taskId ?: JSONObject.NULL).put("reason", reason ?: JSONObject.NULL).toString()
-        setResult(RESULT_OK, Intent().putExtra(BrowserMediaHandoffContract.EXTRA_REQUEST, json))
+        setResult(if (status == "rejected") RESULT_CANCELED else RESULT_OK,
+            Intent().putExtra(BrowserMediaHandoffContract.EXTRA_REQUEST, json))
         finish()
     }
 }

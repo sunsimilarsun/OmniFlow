@@ -6,6 +6,16 @@
 
 **当前是源码交付：Android APK 编译、安装、WebView 真机、性能和真实双 APK 联调尚未验证。** 纯 JVM/HTTP 成功不能替代这些项目。完整交接见仓库 `docs/dev_handoffs/Browser_Standalone_V1_20261109.md`。
 
+## 本轮代码优化
+
+- 工具栏保留菜单按钮，导航状态、标签数和媒体数量按变化更新；相同标题不重复调用任务描述接口。
+- DOM 检查每个文档只保留一次待处理任务，重复手动点击合并到该结果；导航会作废旧回调。普通页面中不可能触发浏览手势的触摸不额外读取 DOM。
+- Android 8.0+ 网页渲染进程退出后清理对应 WebView，恢复工具栏，用户刷新时重建；不自动循环加载崩溃页面。该恢复路径尚未设备验证。
+- 历史/收藏按与读取一致的 JSON 预算写入，复用未变化记录的解析结果；超限收藏拒写并保留原记录。
+- 广告订阅内容相同时不重新编译/重写缓存，不因无变化检查重载页面；跨订阅 CSS 例外先合并再应用上限。
+- 媒体观察复用 URL 解析和候选 ID，未尝试线索优先验证，完整请求头只用于内存摘要而不导出。
+- 已核对 Media 提交 `28951cba6460e4336f92ef575e6caaf732618069` 的 V1 接收端；未知/处理中回执保留原请求编号，避免误判拒绝后重复新建任务。
+
 ## Windows 构建
 
 需要 JDK 17、Android SDK API 36/build-tools、Gradle 8.13。构建只允许在 Windows 执行，脚本会在其他系统上直接停止。不会调用 GitHub Actions、安装应用或清除设备数据。
@@ -54,7 +64,9 @@ HTTP 测试页面与真实合成 MP4/HLS/DASH 样本见 `tools/README.md`。需�
 python apps/browser/tools/verify_jvm.py --toolchain <JVM_JAR目录> --output <结果目录>
 ```
 
-该命令执行生产纯 Kotlin 编译/JUnit、全部 Kotlin 文件语法解析以及真实 HTTP 夹具检查，保存命令、输出和源码/配置/夹具 SHA-256。语法解析不解析 Android 符号，也不代替 Android 类型检查、lint、R8 或安装。实际结果见 `validation/20261109-jvm-http.json`。
+该命令执行生产纯 Kotlin 编译/JUnit、全部 Kotlin 文件语法解析以及真实 HTTP 夹具检查，保存命令、输出和源码/配置/夹具 SHA-256。语法解析不解析 Android 符号，也不代替 Android 类型检查、lint、R8 或安装。首轮结果保留在 `validation/20261109-jvm-http.json`，本轮优化结果见 `validation/20261109-optimization-jvm-http.json`。
+
+两端生产 codec 的 JVM 互操作检查见 `contract-fixtures/check_media_codec_interop.py`；它从指定 Media Git 提交只读提取源码，不修改 Media，不作为 Browser Android 应用的依赖。真实 Android IPC 和下载仍需单独联调。
 
 所需 Maven JAR：Kotlin compiler-embeddable/stdlib/script-runtime/daemon-embeddable 2.3.0、kotlin-reflect 1.6.10、kotlinx-coroutines-core-jvm 1.8.0、annotations 13.0、JUnit 4.13.2、hamcrest-core 1.3、org.json 20240303、OkHttp 4.12.0、okio-jvm 3.6.0。Windows 常规构建会由 Gradle 解析自己的构建与测试依赖，不要求手工使用这套 JVM 检查目录。
 

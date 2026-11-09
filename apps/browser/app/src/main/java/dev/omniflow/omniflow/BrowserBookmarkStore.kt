@@ -1,7 +1,6 @@
 package dev.omniflow.omniflow
 
 import android.content.Context
-import org.json.JSONArray
 import org.json.JSONObject
 
 /** Separate optional browser bookmarks. Exact URL identity; no token stripping,
@@ -9,21 +8,36 @@ import org.json.JSONObject
 internal class BrowserBookmarkStore(context: Context) {
     private val prefs=context.getSharedPreferences("omniflow_browser_bookmarks_v1",Context.MODE_PRIVATE)
     data class Entry(val url:String,val title:String)
-    fun list():List<Entry>{
-        val text=prefs.getString("items",null)?:return emptyList()
-        require(text.length<=1024*1024){"收藏文件过大；未覆盖原数据"}
-        val a=JSONArray(text);require(a.length()<=300)
-        return (0 until a.length()).map { i ->
-            val e=a.getJSONObject(i);val url=e.getString("url")
+    private val records = BrowserRecordCache(
+        maxItems = 300, maxJsonChars = 1024 * 1024,
+        read = { prefs.getString("items", null) },
+        write = { text ->
+            prefs.edit().apply { if (text == null) remove("items") else putString("items", text) }.apply()
+        },
+        decode = { item ->
+            val url = item.getString("url")
             require(BrowserUrlPolicy.isNetworkUrl(url))
-            Entry(url,e.getString("title"))
-        }
+            Entry(url, item.getString("title").take(300))
+        },
+        encode = { entry: Entry -> JSONObject().put("url", entry.url).put("title", entry.title) }
+    )
+    fun list():List<Entry>{
+        val result = records.list()
+        check(records.loadError == null) { "收藏暂不可读；原记录保留" }
+        return result
     }
     @Synchronized fun toggle(url:String,title:String):Boolean{
         require(BrowserUrlPolicy.isNetworkUrl(url)&&url.length<=16384)
-        val records=list().toMutableList();val removed=records.removeAll{it.url==url}
-        if(!removed){require(records.size<300){"最多保存 300 个浏览器收藏"};records.add(0,Entry(url,title.take(300)))}
-        val a=JSONArray();records.forEach{a.put(JSONObject().put("url",it.url).put("title",it.title))}
-        prefs.edit().putString("items",a.toString()).apply();return !removed
+        var added = false
+        records.mutate(trimOldest = false) { current ->
+            val removed = current.any { it.url == url }
+            added = !removed
+            if (removed) current.filterNot { it.url == url }
+            else {
+                require(current.size < 300) { "最多保存 300 个浏览器收藏" }
+                listOf(Entry(url, title.take(300))) + current
+            }
+        }
+        return added
     }
 }

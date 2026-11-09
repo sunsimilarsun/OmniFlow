@@ -47,6 +47,10 @@ internal class BrowserChromePanel(
     private val scrim=View(context)
     private var urlValue=""
     private var mediaCount=0
+    private var discoveryEnabled=true
+    private var paintedIndicator: Boolean?=null
+    private var paintedToggle: Boolean?=null
+    private val footerRect=Rect()
     private var canBack=false
     private var canForward=false
     private var tabs=1
@@ -179,7 +183,9 @@ internal class BrowserChromePanel(
         }
     }
     fun refreshPalette() {
-        p=OmniPalette.current(context)
+        val next=OmniPalette.current(context)
+        if(next==p)return
+        p=next
         addressShell.background=OmniNativeUi.background(context,p.glass,17,p.strongLine)
         url.setTextColor(p.secondary)
         search.setBackgroundColor(p.screen)
@@ -193,7 +199,9 @@ internal class BrowserChromePanel(
         (heading.getChildAt(1) as ImageButton).setImageDrawable(OmniGlyph("close",p.text))
         val y=resultScroll.scrollY
         replaceSuggestions(suggestionRows);resultScroll.post{resultScroll.scrollTo(0,y)}
-        setSources(rules);update(urlValue,canBack,canForward,tabs,mediaCount);renderState()
+        setSources(rules)
+        paintMenu() // Only first creation or an actual palette change rebuilds menu views.
+        paintedIndicator=null;paintedToggle=null;paintIndicator();renderState()
     }
     fun showNotice(message: String) {
         if (!state.search) return
@@ -208,14 +216,32 @@ internal class BrowserChromePanel(
         results.addView(notice, 0, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
     }
     fun update(address:String,back:Boolean,forward:Boolean,tabCount:Int,found:Int) {
-        urlValue=address;url.text=address.ifBlank{"搜索或输入网址"};canBack=back;canForward=forward;tabs=tabCount;mediaCount=found
-        indicator.setImageDrawable(OmniGlyph(if(found>0)"play" else "shield",if(found>0)Color.WHITE else p.secondary))
-        indicator.background=OmniNativeUi.background(context,if(found>0)0xff26956b.toInt() else p.wash,12)
-        indicator.contentDescription=if(found>0)"发现 $found 个媒体候选，选择播放" else "查看网页防护"
-        paintMenu()
+        if(urlValue!=address||url.text.isEmpty()){
+            urlValue=address;url.text=address.ifBlank{"搜索或输入网址"}
+        }
+        if(canBack!=back){canBack=back;updateButton("back",back)}
+        if(canForward!=forward){canForward=forward;updateButton("forward",forward)}
+        if(tabs!=tabCount){tabs=tabCount;buttons["tabs"]?.text="标签 $tabs"}
+        if(mediaCount!=found||paintedIndicator==null){mediaCount=found;paintIndicator()}
     }
     fun setDiscoveryEnabled(enabled: Boolean) {
-        indicator.contentDescription = "媒体检测：" + if (enabled) "开启" else "关闭"
+        if(discoveryEnabled!=enabled){discoveryEnabled=enabled;paintIndicator()}
+    }
+    private fun updateButton(id:String,enabled:Boolean){
+        buttons[id]?.apply{isEnabled=enabled;alpha=if(enabled)1f else .4f}
+    }
+    private fun paintIndicator(){
+        val found=mediaCount>0
+        if(paintedIndicator!=found){
+            paintedIndicator=found
+            indicator.setImageDrawable(OmniGlyph(if(found)"play" else "shield",if(found)Color.WHITE else p.secondary))
+            indicator.background=OmniNativeUi.background(context,if(found)0xff26956b.toInt() else p.wash,12)
+        }
+        indicator.contentDescription=when{
+            !discoveryEnabled->"媒体检测已关闭；查看网页防护"
+            found->"发现 $mediaCount 个媒体候选，查看媒体资源"
+            else->"尚未发现媒体；查看网页防护"
+        }
     }
     fun openSearch(allActions:Boolean) {
         state=state.openSearch(allActions);selectedSource=null
@@ -228,6 +254,7 @@ internal class BrowserChromePanel(
         (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken,0)
         renderState()
     }
+    fun revealChrome(){state=state.revealChrome();renderState()}
     fun back():Boolean{val next=state.back()?:return false
         if(!next.search&&state.search)closeSearch() else {state=next;renderState()};return true}
     fun onScroll(delta:Int,atTop:Boolean){
@@ -235,16 +262,20 @@ internal class BrowserChromePanel(
         scrollAccum+=delta;val next=state.scrolled(scrollAccum,atTop)
         if(next!=state){state=next;scrollAccum=0;renderState()}
     }
-    fun footerBounds():Rect=Rect().also{footer.getGlobalVisibleRect(it)}
+    fun footerBounds():Rect=footerRect.also{it.setEmpty();footer.getGlobalVisibleRect(it)}
     private fun renderState(){
         search.visibility=if(state.search)View.VISIBLE else View.GONE
         footer.visibility=if(state.search||state.chromeHidden)View.GONE else View.VISIBLE
         menu.visibility=if(state.menu)View.VISIBLE else View.GONE
         scrim.visibility=if(state.menu&&!state.search)View.VISIBLE else View.GONE
         toggle.contentDescription=if(state.menu)"收起全部操作" else "展开全部操作"
-        toggle.setImageDrawable(OmniGlyph(if(state.menu)"close" else "grid",p.text))
-        (menu.layoutParams as LayoutParams).bottomMargin=dp(if(state.search)70 else 79)
-        menu.requestLayout()
+        if(paintedToggle!=state.menu){
+            paintedToggle=state.menu
+            toggle.setImageDrawable(OmniGlyph(if(state.menu)"close" else "grid",p.text))
+        }
+        val margin=dp(if(state.search)70 else 79)
+        val params=menu.layoutParams as LayoutParams
+        if(params.bottomMargin!=margin){params.bottomMargin=margin;menu.requestLayout()}
     }
     private fun paintMenu(){
         menuBody.removeAllViews();buttons.clear()

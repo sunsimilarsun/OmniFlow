@@ -81,10 +81,11 @@ class BrowserActivity : Activity() {
     private data class Tab(
         @Volatile var url: String,
         var title: String = "",
-        var browser: WebView? = null,
+        @Volatile var browser: WebView? = null,
         var loadFailed: Boolean = false,
         val blockedCount: AtomicInteger = AtomicInteger(),
         val sniffer: MediaSniffer = MediaSniffer(),
+        val domScanGate: BrowserDomScanGate = BrowserDomScanGate(),
         @Volatile var navigationGeneration: Long = 0L,
         @Volatile var document: DocumentSnapshot = DocumentSnapshot(url, UUID.randomUUID().toString(), 0L),
         val userScriptHandlers: MutableList<Any> = mutableListOf(),
@@ -107,6 +108,9 @@ class BrowserActivity : Activity() {
     private val browserSearchHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var browserSearchTask: Runnable? = null
     private val mediaUiQueued = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val noFooterBounds = android.graphics.Rect()
+    @Volatile private var observedActiveTab: Tab? = null
+    private var taskLabel = ""
     private lateinit var history: BrowserHistoryStore
     private lateinit var sitePreferences: BrowserSitePreferences
     private lateinit var userScripts: BrowserUserScriptStore
@@ -238,11 +242,13 @@ class BrowserActivity : Activity() {
     override fun onPause() {
         resumed = false
         stopDomObservation()
+        tabs.forEach { it.domScanGate.cancelPanelRequest() }
         currentBrowser()?.onPause()
         super.onPause()
     }
 
     override fun onDestroy() {
+        observedActiveTab = null
         subscriptionLease?.close(); subscriptionLease = null
         resumed = false
         stopDomObservation()
@@ -267,6 +273,7 @@ class BrowserActivity : Activity() {
         scriptDocumentTask?.cancel(true)
         scriptDocumentTask = null
         for (tab in tabs) {
+            tab.domScanGate.invalidate()
             tab.browser?.let { browser ->
                 clearDocumentStart(tab)
                 browser.stopLoading()
@@ -341,7 +348,8 @@ class BrowserActivity : Activity() {
 
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
         if (this::browserGestures.isInitialized && this::browserUi.isInitialized) {
-            val outcome = browserGestures.accept(event, currentBrowser(), browserUi.footerBounds(),
+            val footer = if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) browserUi.footerBounds() else noFooterBounds
+            val outcome = browserGestures.accept(event, currentBrowser(), footer,
                 fullScreenView == null && readerPanel == null && !browserUi.overlayOpen)
             if (outcome.consume) {
                 if (outcome.direction != null) {
@@ -365,7 +373,7 @@ class BrowserActivity : Activity() {
         when (command) {
             "back" -> currentBrowser()?.let { if (it.canGoBack()) it.goBack() }
             "forward" -> currentBrowser()?.let { if (it.canGoForward()) it.goForward() }
-            "refresh" -> currentBrowser()?.reload()
+            "refresh" -> reloadCurrentTab()
             "home" -> { browserUi.closeSearch(); address.setText(BrowserUrlPolicy.BLANK); navigateTyped() }
             "tabs" -> showTabs()
             "history" -> showHistory()
@@ -388,7 +396,6 @@ class BrowserActivity : Activity() {
 
     private fun loadBrowserSources() {
         browserUi.setSources(BrowserSearchPolicy.engines.map { it.id to it.label })
-        queryBrowserSuggestions("")
     }
 
     private fun queryBrowserSuggestions(query: String) {
@@ -498,6 +505,7 @@ class BrowserActivity : Activity() {
         cancelFileSelection()
         if (active in tabs.indices) tabs[active].browser?.onPause()
         active = index
+        observedActiveTab = tabs[active]
         tabs.forEachIndexed { position, tab ->
             tab.browser?.visibility = if (position == active) View.VISIBLE else View.GONE
         }
@@ -514,10 +522,15 @@ class BrowserActivity : Activity() {
         scheduleDomObservation()
     }
 
+    private fun reloadCurrentTab() {
+        val tab = currentTab() ?: return
+        if (tab.browser == null) activate(active) else tab.browser?.reload()
+    }
+
     private fun createWebView(tab: Tab) {
         val browser = WebView(this)
         browser.setOnScrollChangeListener { _, _, scrollY, _, oldY ->
-            if (currentTab() === tab && fullScreenView == null && readerPanel == null) {
+            if (tab.browser === browser && currentTab() === tab && fullScreenView == null && readerPanel == null) {
                 browserUi.onScroll(scrollY - oldY, !browser.canScrollVertically(-1))
             }
         }
@@ -545,7 +558,9 @@ class BrowserActivity : Activity() {
                 view: WebView, request: WebResourceRequest
             ): WebResourceResponse? {
                 // Called on WebView IO threads: never access Views or disk.
+                if (tab.browser !== view) return null // A destroyed renderer cannot repopulate its replacement tab.
                 val document = tab.document
+                if (tab.browser !== view) return null // Pair the captured document with its still-current owner.
                 val documentUrl = document.url
                 val observedGeneration = document.epoch
                 val documentContext = document.context
@@ -575,7 +590,7 @@ class BrowserActivity : Activity() {
                             requestUrl, request.isForMainFrame, safeHeaders, accept,
                             documentContext + ":" + MediaRequestContext.identity(request.requestHeaders), observedGeneration
                         )
-                        scheduleMediaIndicatorUpdate(tab)
+                        if (observedActiveTab === tab) scheduleMediaIndicatorUpdate()
                     }
                     if (potential) {
                         tab.sniffer.observePotentialRequest(
@@ -615,6 +630,7 @@ class BrowserActivity : Activity() {
             override fun shouldOverrideUrlLoading(
                 view: WebView, request: WebResourceRequest
             ): Boolean {
+                if (tab.browser !== view) return true
                 val link = request.url.toString()
                 val installLink = BrowserUserScriptRemotePolicy.installUrl(link)
                 if (installLink != null && request.isForMainFrame &&
@@ -630,6 +646,7 @@ class BrowserActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                if (tab.browser !== view || isFinishing || isDestroyed) return
                 tab.navigationGeneration++
                 if (currentTab() === tab) { siteAccess.cancelPending(); cancelFileSelection() }
                 tab.userScriptResults.clear()
@@ -708,40 +725,77 @@ class BrowserActivity : Activity() {
             override fun onReceivedError(
                 view: WebView, request: WebResourceRequest, error: WebResourceError
             ) {
-                if (request.isForMainFrame) {
+                if (tab.browser === view && request.isForMainFrame) {
                     tab.loadFailed = true
                     if (currentTab() === tab) {
                         showMessage("页面加载失败：" + error.description)
                     }
                 }
             }
+
+            @android.annotation.TargetApi(26)
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                // Only this callback's WebView is known to be dead. Never reuse it or reload it in a loop.
+                if (tab.browser !== view) return true
+                val foreground = currentTab() === tab
+                tab.browser = null
+                tab.loadFailed = true
+                tab.navigationGeneration++
+                resetMediaDocument(tab, tab.url)
+                clearDocumentStart(tab)
+                tab.userScriptResults.clear()
+                if (foreground) {
+                    stopDomObservation()
+                    browserGestures.cancel()
+                    runCatching { siteAccess.cancelPending() }
+                    runCatching { cancelFileSelection() }
+                    dismissReader()
+                    runCatching { leaveFullscreen() }
+                }
+                webContainer.removeView(view)
+                runCatching { view.destroy() }
+                if (foreground && !isFinishing && !isDestroyed) {
+                    progress.visibility = View.GONE
+                    browserUi.revealChrome()
+                    updateChrome()
+                    showMessage(if (detail.didCrash()) "网页渲染进程异常退出，请点击刷新重新打开本页"
+                        else "系统已释放此网页的渲染进程，请点击刷新重新打开本页")
+                }
+                return true
+            }
         }
         browser.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, value: Int) {
-                if (currentTab() !== tab) return
+                if (tab.browser !== view || currentTab() !== tab) return
                 progress.progress = value
                 progress.visibility = if (value in 0..99) View.VISIBLE else View.GONE
             }
 
             override fun onReceivedTitle(view: WebView, title: String?) {
+                if (tab.browser !== view) return
                 if (!title.isNullOrBlank()) tab.title = title.take(300)
                 if (currentTab() === tab) updateChrome()
             }
 
             override fun onShowFileChooser(webView: WebView, callback: android.webkit.ValueCallback<Array<Uri>>,
-                params: FileChooserParams): Boolean = selectWebFiles(tab, callback, params)
+                params: FileChooserParams): Boolean {
+                if (tab.browser !== webView) { callback.onReceiveValue(null); return true }
+                return selectWebFiles(tab, callback, params)
+            }
 
             override fun onPermissionRequest(request: android.webkit.PermissionRequest) {
-                if (currentTab() === tab && resumed) siteAccess.request(request) else request.deny()
+                if (tab.browser === browser && currentTab() === tab && resumed) siteAccess.request(request) else request.deny()
             }
             override fun onPermissionRequestCanceled(request: android.webkit.PermissionRequest) { siteAccess.cancel(request) }
             override fun onGeolocationPermissionsShowPrompt(origin: String, callback: android.webkit.GeolocationPermissions.Callback) {
-                if (currentTab() === tab && resumed) siteAccess.geolocation(origin, callback) else callback.invoke(origin, false, false)
+                if (tab.browser === browser && currentTab() === tab && resumed) siteAccess.geolocation(origin, callback) else callback.invoke(origin, false, false)
             }
-            override fun onGeolocationPermissionsHidePrompt() { siteAccess.cancelPending() }
+            override fun onGeolocationPermissionsHidePrompt() {
+                if (tab.browser === browser && currentTab() === tab) siteAccess.cancelPending()
+            }
 
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                if (view == null || callback == null || fullScreenView != null || currentTab() !== tab ||
+                if (view == null || callback == null || fullScreenView != null || tab.browser !== browser || currentTab() !== tab ||
                     !resumed || isFinishing || isDestroyed) {
                     callback?.onCustomViewHidden()
                     return
@@ -760,10 +814,12 @@ class BrowserActivity : Activity() {
                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
             }
 
-            override fun onHideCustomView() { if (fullScreenTab === tab) leaveFullscreen() }
+            override fun onHideCustomView() {
+                if (tab.browser === browser && fullScreenTab === tab) leaveFullscreen()
+            }
         }
         browser.setDownloadListener(DownloadListener { url, userAgent, disposition, mime, _ ->
-            if (currentTab() !== tab || !resumed) return@DownloadListener
+            if (tab.browser !== browser || currentTab() !== tab || !resumed) return@DownloadListener
             val kind = MediaSniffer.detectKind(url) ?: MediaSniffer.kindFromAccept(mime)
             val known = tab.sniffer.rankedSnapshot().any { it.url == MediaSniffer.safeHttpUrl(url) }
             if (kind != null || known || mime.orEmpty().startsWith("video/", true) || mime.orEmpty().startsWith("audio/", true)) {
@@ -798,20 +854,22 @@ class BrowserActivity : Activity() {
         }
         currentTab()?.let { tab ->
             tab.url = normalized
-            (tab.browser ?: run { createWebView(tab); tab.browser })?.loadUrl(normalized)
+            if (tab.browser == null) activate(active) else tab.browser?.loadUrl(normalized)
         }
     }
 
     private fun updateChrome() {
         val browser = currentBrowser()
-        browserUi.update(browser?.url?.takeUnless { it == BrowserUrlPolicy.BLANK }.orEmpty(),
+        browserUi.update((browser?.url ?: currentTab()?.url)?.takeUnless { it == BrowserUrlPolicy.BLANK }.orEmpty(),
             browser?.canGoBack() == true, browser?.canGoForward() == true, tabs.size,
-            currentTab()?.sniffer?.rankedSnapshot()?.size ?: 0)
+            currentTab()?.sniffer?.candidateCount() ?: 0)
         browserUi.setDiscoveryEnabled(sniffingEnabled)
         val title = currentTab()?.title?.take(42).orEmpty()
-        setTaskDescription(ActivityManager.TaskDescription(
-            if (title.isBlank()) "OmniFlow 浏览器" else "OmniFlow · " + title
-        ))
+        val label = if (title.isBlank()) "OmniFlow 浏览器" else "OmniFlow · " + title
+        if (taskLabel != label) {
+            taskLabel = label
+            setTaskDescription(ActivityManager.TaskDescription(label))
+        }
     }
 
     private fun showTabs() {
@@ -836,12 +894,15 @@ class BrowserActivity : Activity() {
             return
         }
         val index = active
+        observedActiveTab = null
+        tab.domScanGate.invalidate()
         tab.browser?.let { browser ->
             clearDocumentStart(tab)
             browser.stopLoading()
             webContainer.removeView(browser)
             browser.destroy()
         }
+        tab.browser = null
         tabs.removeAt(index)
         active = -1
         activate(index.coerceAtMost(tabs.lastIndex))
@@ -1913,6 +1974,7 @@ class BrowserActivity : Activity() {
         domObservation = null
     }
     private fun resetMediaDocument(tab: Tab, url: String) {
+        tab.domScanGate.invalidate()
         val epoch = tab.sniffer.beginPage(url)
         tab.document = DocumentSnapshot(url, UUID.randomUUID().toString(), epoch)
     }
@@ -1921,44 +1983,59 @@ class BrowserActivity : Activity() {
         if (!resumed || !sniffingEnabled || !domAssistEnabled || isFinishing || isDestroyed) return
         domObservation = Runnable {
             if (!resumed || !sniffingEnabled || !domAssistEnabled) return@Runnable
-            currentTab()?.let { scanDom(it) {} }
+            currentTab()?.let { scanDom(it) }
             domObservation?.let { browserSearchHandler.postDelayed(it, 2000) }
         }.also { browserSearchHandler.postDelayed(it, 2000) }
     }
-    private fun scanDom(tab: Tab, completed: () -> Unit) {
-        val browser = tab.browser ?: return
+    private fun scanDom(tab: Tab, showResults: Boolean = false) {
+        val browser = tab.browser ?: run {
+            if (showResults) showMessage("请先刷新或打开网页，再检查媒体")
+            return
+        }
         val page = browser.url ?: tab.url
         val generation = tab.sniffer.generation()
-        if (!sniffingEnabled || !BrowserUrlPolicy.isNetworkUrl(page)) { completed(); return }
-        browser.evaluateJavascript(MediaSniffer.DOM_SCAN_JS) { raw ->
-            if (isFinishing || isDestroyed || currentTab() !== tab || tab.browser !== browser ||
-                tab.sniffer.generation() != generation || browser.url != page || !sniffingEnabled) return@evaluateJavascript
-            try {
-                val payload = JSONTokener(raw.take(100000)).nextValue() as? String ?: "[]"
-                val rows = JSONArray(payload)
-                for (i in 0 until minOf(rows.length(), MediaSniffer.MAX_CANDIDATES)) {
-                    val row = rows.optJSONObject(i) ?: continue
-                    val url = row.optString("url")
-                    val headers = MediaRequestContext.forCandidate(page, url, emptyMap(), browser.settings.userAgentString.orEmpty())
-                    // DOM cannot read HttpOnly cookies. Keep its context separate from observed requests.
-                    tab.sniffer.observeDom(url, row.optString("hint"), headers,
-                        "dom:${tab.document.context}", generation)
-                }
-            } catch (_: Exception) { /* Request observations remain useful on inaccessible DOMs. */ }
-            updateChrome(); completed()
+        if (!sniffingEnabled || !BrowserUrlPolicy.isNetworkUrl(page)) return
+        val token = tab.domScanGate.request(showResults) ?: run {
+            if (showResults) showMessage("页面检测仍在处理中，完成后显示结果；无响应时可刷新网页后重试")
+            return
+        }
+        try {
+            browser.evaluateJavascript(MediaSniffer.DOM_SCAN_JS) { raw ->
+                val openPanel = tab.domScanGate.complete(token) ?: return@evaluateJavascript
+                if (isFinishing || isDestroyed || currentTab() !== tab || tab.browser !== browser ||
+                    tab.sniffer.generation() != generation || browser.url != page || !sniffingEnabled) return@evaluateJavascript
+                try {
+                    val payload = JSONTokener(raw.take(100000)).nextValue() as? String ?: "[]"
+                    val rows = JSONArray(payload)
+                    val userAgent = browser.settings.userAgentString.orEmpty()
+                    for (i in 0 until minOf(rows.length(), MediaSniffer.MAX_CANDIDATES)) {
+                        val row = rows.optJSONObject(i) ?: continue
+                        val url = row.optString("url")
+                        val headers = MediaRequestContext.forCandidate(page, url, emptyMap(), userAgent)
+                        // DOM cannot read HttpOnly cookies. Keep its context separate from observed requests.
+                        tab.sniffer.observeDom(url, row.optString("hint"), headers,
+                            "dom:${tab.document.context}", generation)
+                    }
+                } catch (_: Exception) { /* Keep passive observations if a DOM snapshot cannot be read. */ }
+                updateChrome()
+                if (openPanel && resumed) showMediaList(tab)
+            }
+        } catch (_: RuntimeException) {
+            val openPanel = tab.domScanGate.complete(token)
+            if (openPanel == true && resumed) showMessage("页面暂时无法完成媒体检测，请刷新后重试")
         }
     }
     private fun showMediaCandidates() {
         val tab = currentTab() ?: return
         if (!sniffingEnabled) { showMessage("媒体检测已关闭，可从媒体检测设置开启"); return }
         if (!BrowserUrlPolicy.isNetworkUrl(tab.url)) { showMessage("请先打开网页，再检查媒体"); return }
-        scanDom(tab) { showMediaList(tab) }
+        scanDom(tab, showResults = true)
     }
-    private fun scheduleMediaIndicatorUpdate(tab: Tab) {
+    private fun scheduleMediaIndicatorUpdate() {
         if (!mediaUiQueued.compareAndSet(false, true)) return
         browserSearchHandler.postDelayed({
             mediaUiQueued.set(false)
-            if (!isFinishing && !isDestroyed && currentTab() === tab) updateChrome()
+            if (!isFinishing && !isDestroyed) updateChrome()
         }, 200)
     }
     private fun mediaTitle(title: String, detail: String): View = LinearLayout(this).apply {
@@ -2187,7 +2264,12 @@ class BrowserActivity : Activity() {
             val expected = pendingLibraryRequestId ?: return
             pendingLibraryRequestId = null
             val result = BrowserMediaHandoffSender.receive(resultCode, data, expected)
-            showMessage(result.message)
+            showMessage(when (result.status) {
+                BrowserMediaHandoffSender.ReceiptStatus.UNKNOWN_RESULT -> "未确认媒体库是否打开，请直接在 Media 查看"
+                BrowserMediaHandoffSender.ReceiptStatus.ACCEPTED,
+                BrowserMediaHandoffSender.ReceiptStatus.REUSED -> "Media 已接受打开媒体库请求"
+                else -> result.message
+            })
         }
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

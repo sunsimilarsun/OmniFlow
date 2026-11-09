@@ -52,6 +52,9 @@ internal class BrowserGestureController(context: Context) {
             left=px>=startInset&&px<=edge
             right=px>=rect.width()-edge&&px<=rect.width()-endInset
             if(!footer){
+                if(!BrowserGesturePolicy.needsDomInspection(top,left,right,settings)){
+                    active=false;return Outcome()
+                }
                 val x=(event.rawX-rect.left)/density;val y=(event.rawY-rect.top)/density
                 // CSS viewport scale may differ after page zoom: use current viewport ratio.
                 val script="""(function(){try{

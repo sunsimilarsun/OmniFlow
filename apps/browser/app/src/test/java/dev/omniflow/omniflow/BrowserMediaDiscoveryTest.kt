@@ -4,6 +4,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BrowserMediaDiscoveryTest {
+    @Test fun credentialsDifferingAfterSixteenKiBRemainSeparateContexts() {
+        val prefix = "large-cookie=" + "x".repeat(17000)
+        val first = MediaRequestContext.identity(mapOf("Cookie" to prefix + "; account=A"))
+        val second = MediaRequestContext.identity(mapOf("Cookie" to prefix + "; account=B"))
+        assertNotEquals(first, second)
+        val sniffer = MediaSniffer()
+        sniffer.observeRequest("https://cdn.example/video.mp4", false, contextIdentity = first)
+        sniffer.observeRequest("https://cdn.example/video.mp4", false, contextIdentity = second)
+        assertEquals(2, sniffer.candidateCount())
+        assertFalse(sniffer.snapshot().toString().contains("large-cookie"))
+    }
+
+    @Test fun contextHashIsStableAcrossHeaderCaseOrderAndIrrelevantHeaders() {
+        val first = MediaRequestContext.identity(linkedMapOf("Cookie" to "sid=synthetic", "User-Agent" to "UA"))
+        val second = MediaRequestContext.identity(linkedMapOf("user-agent" to "UA", "COOKIE" to "sid=synthetic",
+            "Accept-Language" to "en", "X-Irrelevant" to "changed"))
+        assertEquals(first, second)
+        assertTrue(Regex("[0-9a-f]{64}").matches(first))
+    }
+
     @Test fun requestsKeepQueriesAndSeparateAccountContexts() {
         val sniffer = MediaSniffer()
         val epoch = sniffer.beginPage("https://watch.example/movie")
@@ -169,6 +189,7 @@ class BrowserMediaDiscoveryTest {
             MediaRequestContext.forRedirect(headers, "https://cdn.example/a", "https://cdn2.example/b"))
         assertEquals(headers, MediaRequestContext.forRedirect(headers,
             "https://cdn.example/a", "https://cdn.example/b"))
+        assertTrue(MediaRequestContext.forRedirect(headers, "invalid", "also-invalid").isEmpty())
         assertEquals("https://watch.example/…", MediaRequestContext.redactedUrl("https://watch.example/private?token=secret"))
         assertTrue(MediaRequestContext.safeHeaders(mapOf("User-Agent" to "bad\r\nX: secret")).isEmpty())
     }
@@ -189,7 +210,54 @@ class BrowserMediaDiscoveryTest {
             sniffer.observePotentialRequest("https://cdn.example/stream?id=$it", false, "GET")
         }
         assertEquals(MediaSniffer.MAX_CANDIDATES, sniffer.snapshot().size)
+        assertEquals(MediaSniffer.MAX_CANDIDATES, sniffer.candidateCount())
         assertEquals(MediaProbePolicy.MAX_PROBES_PER_SCAN, sniffer.probeTargets().size)
+        sniffer.clear()
+        assertEquals(0, sniffer.candidateCount())
+    }
+
+    @Test fun failedPotentialBatchDoesNotStarveLaterEvidenceAndRetriesStayExplicit() {
+        val sniffer = MediaSniffer()
+        val urls = (0 until 25).map { "https://cdn.example/stream?id=$it" }
+        urls.forEach { sniffer.observePotentialRequest(it, false, "GET") }
+        val seen = linkedSetOf<String>()
+        repeat(3) { batchIndex ->
+            val batch = sniffer.probeTargets()
+            assertEquals(if (batchIndex == 2) 1 else 12, batch.size)
+            for (entry in batch) {
+                assertTrue("previous failure consumed the next batch", seen.add(entry.url))
+                sniffer.observeProbeResult(entry.url, MediaProbePolicy.Result(null, "HTTP 503", 503),
+                    entry.contextIdentity, entry.pageGeneration)
+            }
+        }
+        assertEquals(urls.toSet(), seen)
+        // After every distinct clue was tried, a subsequent user scan may retry oldest failures.
+        assertEquals(urls.take(12), sniffer.probeTargets().map { it.url })
+        sniffer.beginPage("https://watch.example/new")
+        urls.forEach { sniffer.observePotentialRequest(it, false, "GET") }
+        assertEquals(urls.take(12), sniffer.probeTargets().map { it.url })
+    }
+
+    @Test fun binaryMediaSignaturesTakePrecedenceOverEmbeddedXmlMetadata() {
+        val metadata = "<MPD type='static'><Period/></MPD>".toByteArray()
+        val mp4 = byteArrayOf(0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 109) + metadata
+        assertEquals("VIDEO", MediaProbePolicy.classify("video/mp4", mp4)?.kind)
+        assertEquals("AUDIO", MediaProbePolicy.classify("audio/mp4", mp4)?.kind)
+        assertEquals("AUDIO", MediaProbePolicy.classify("audio/mpeg", "ID3".toByteArray() + metadata)?.kind)
+    }
+
+    @Test fun conclusivelyUnsupportedUnknownResourcesAreNotRepeatedlyProbed() {
+        val sniffer = MediaSniffer()
+        val url = "https://cdn.example/stream?response=json"
+        sniffer.observePotentialRequest(url, false, "GET")
+        sniffer.observeProbeResult(url, MediaProbePolicy.Result(null, "响应不是支持的媒体", 200,
+            state = MediaSniffer.Status.UNSUPPORTED))
+        assertTrue(sniffer.probeTargets().isEmpty())
+        assertFalse(sniffer.canProbe(url, "", sniffer.generation()))
+        assertEquals(MediaSniffer.Status.UNSUPPORTED, sniffer.diagnostics().single().status)
+        sniffer.beginPage("https://watch.example/reloaded")
+        sniffer.observePotentialRequest(url, false, "GET")
+        assertTrue(sniffer.canProbe(url, "", sniffer.generation()))
     }
 
     @Test fun explicitProbeOfLaterCandidateIsNotBlockedByBatchLimit() {

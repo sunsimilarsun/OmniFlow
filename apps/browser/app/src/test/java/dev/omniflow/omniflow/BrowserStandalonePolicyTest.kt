@@ -73,4 +73,49 @@ class BrowserStandalonePolicyTest {
         assertNull(BrowserGesturePolicy.classify(100f, 0f, false, true, true, false, false, BrowserGestureSettings()))
         assertEquals("right", BrowserGesturePolicy.classify(100f, 0f, false, true, true, false, true, BrowserGestureSettings()))
     }
+    @Test fun repeatedManualMediaChecksShareOnePendingDomInspection() {
+        val gate = BrowserDomScanGate()
+        val first = gate.request(false)!!
+        repeat(20) { assertNull(gate.request(true)) }
+        assertEquals(true, gate.complete(first))
+        assertNull(gate.complete(first))
+        val next = gate.request(false)!!
+        assertNotEquals(first, next)
+        assertEquals(false, gate.complete(next))
+    }
+    @Test fun navigationCannotLetOldDomCompletionReleaseTheNewInspection() {
+        val gate = BrowserDomScanGate()
+        val old = gate.request(true)!!
+        gate.invalidate()
+        val current = gate.request(false)!!
+        assertNull(gate.complete(old))
+        assertNull(gate.request(true))
+        assertEquals(true, gate.complete(current))
+    }
+    @Test fun backgroundingCancelsPanelPresentationWithoutQueueingAnotherDomScan() {
+        val gate = BrowserDomScanGate()
+        val current = gate.request(true)!!
+        gate.cancelPanelRequest()
+        assertNull(gate.request(false))
+        assertEquals(false, gate.complete(current))
+        assertNotNull(gate.request(true))
+    }
+    @Test fun middlePageAndDisabledContentGesturesNeedNoDomRoundTrip() {
+        val normal = BrowserGestureSettings()
+        assertFalse(BrowserGesturePolicy.needsDomInspection(false, false, false, normal))
+        assertTrue(BrowserGesturePolicy.needsDomInspection(true, false, false, normal))
+        assertTrue(BrowserGesturePolicy.needsDomInspection(false, true, false, normal))
+        assertFalse(BrowserGesturePolicy.needsDomInspection(true, true, true,
+            normal.copy(down = "none", right = "none", left = "none")))
+        // The up gesture starts on the native footer and never asks the page to classify a DOM node.
+        assertEquals("up", BrowserGesturePolicy.classify(0f, -100f, true, false, false, false, false, normal))
+    }
+    @Test fun rendererRecoveryRestoresHiddenNavigationWithoutDismissingTypedSearch() {
+        val hidden = BrowserUiState().scrolled(25, false)
+        assertTrue(hidden.chromeHidden)
+        assertFalse(hidden.revealChrome().chromeHidden)
+        val searching = hidden.openSearch(false)
+        assertTrue(searching.revealChrome().search)
+        assertFalse(searching.revealChrome().chromeHidden)
+    }
 }

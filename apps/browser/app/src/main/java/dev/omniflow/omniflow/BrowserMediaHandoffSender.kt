@@ -75,33 +75,17 @@ object BrowserMediaHandoffSender {
         if (raw == null) return unknown()
         val receipt = try { BrowserMediaHandoffContract.decodeReceipt(raw, expectedRequestId) }
             catch (_: IllegalArgumentException) { return unknown() }
-        if (receipt.status != "rejected" && resultCode != Activity.RESULT_OK) return unknown()
-        return when (receipt.status) {
-            "accepted" -> ReceiptResult(ReceiptStatus.ACCEPTED, receipt.taskId,
-                "Media 已接受任务；这不代表下载已完成。可关闭 Browser，任务由 Media 负责")
-            "reused" -> ReceiptResult(ReceiptStatus.REUSED, receipt.taskId,
-                "Media 已复用已有任务或资源；请在 Media 查看实际状态")
-            else -> ReceiptResult(ReceiptStatus.REJECTED, null, rejectionMessage(receipt.reason))
-        }
+        val state = BrowserMediaHandoffContract.receiptState(receipt, resultCode == Activity.RESULT_OK)
+        return ReceiptResult(ReceiptStatus.valueOf(state.name),
+            receipt.taskId.takeIf { state in setOf(BrowserMediaHandoffContract.ReceiptState.ACCEPTED,
+                BrowserMediaHandoffContract.ReceiptState.REUSED) },
+            BrowserMediaHandoffContract.receiptMessage(receipt, state))
     }
 
     private fun unknown() = ReceiptResult(ReceiptStatus.UNKNOWN_RESULT, null,
         "未收到可验证的 Media 回执，任务状态未知；请先查看 Media，不要重复提交")
 
-    fun rejectionMessage(reason: String?): String = when (reason) {
-        "unsupported_version" -> "Media 不支持 V1 交接协议，请更新 Media"
-        "unsupported_operation" -> "当前 Media 尚不支持此操作"
-        "unsupported_media" -> "当前 Media 暂不支持此媒体类型"
-        "invalid_request" -> "Media 拒绝了请求格式，未接受任务"
-        "permission_denied" -> "Media 所需权限未获准，请在 Media 检查权限"
-        "needs_login_context" -> "资源需要网页登录上下文，请留在网页播放；Browser 未导出登录凭据"
-        "protected_content" -> "此内容受到保护，不能下载或导出保护密钥"
-        "link_expired" -> "媒体链接已失效，请在原网页重新播放并发现资源"
-        "user_cancelled" -> "已取消 Media 操作"
-        "busy" -> "Media 当前繁忙，未接受本次任务"
-        "storage_unavailable" -> "Media 的保存位置不可用，请先在 Media 检查存储"
-        else -> "Media 拒绝或暂时无法处理本次请求"
-    }
+    fun rejectionMessage(reason: String?): String = BrowserMediaHandoffContract.rejectionMessage(reason)
 
     /** Explicit user selection only; MIME match is discovery, not a guarantee of player support. */
     @Suppress("DEPRECATION")

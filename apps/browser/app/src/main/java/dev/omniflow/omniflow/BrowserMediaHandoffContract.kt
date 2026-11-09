@@ -14,9 +14,19 @@ object BrowserMediaHandoffContract {
     val operations = setOf("play", "download", "play_and_save", "open_library")
     private val opaqueId = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
     private val mimePattern = Regex("[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+*-]+")
+    // Fixed public V1 codes from Media 28951cba/docs/contracts/media-handoff-v1.md, plus the
+    // original Browser fixture codes. Do not display arbitrary receiver-provided reason text.
     private val reasonCodes = setOf("invalid_request", "unsupported_version", "unsupported_operation",
         "unsupported_media", "permission_denied", "needs_login_context", "protected_content",
-        "link_expired", "unavailable", "user_cancelled", "busy", "storage_unavailable")
+        "link_expired", "unavailable", "user_cancelled", "busy", "storage_unavailable",
+        "request_too_large", "unsupported_uri", "context_unsupported", "uri_permission_required",
+        "idempotency_conflict", "request_in_progress", "storage_error", "prepare_failed", "empty_resource",
+        "not_vod", "auth_refresh_required", "low_space", "waiting_wifi", "content_changed",
+        "unverifiable_resume", "range_unsupported", "range_not_satisfiable", "invalid_content_range",
+        "http_encoding_unsupported", "network_error", "network_timeout", "offline_incomplete",
+        "drm_unsupported", "tracks_unavailable", "prepare_timeout", "background_start_restricted",
+        "http_error", "task_paused", "task_failed", "throttled", "result_unknown", "playback_unavailable")
+    private val reconciliationReasons = setOf("result_unknown", "request_in_progress", "idempotency_conflict")
 
     class InvalidRequest(val reasonCode: String) : IllegalArgumentException(reasonCode)
 
@@ -40,6 +50,65 @@ object BrowserMediaHandoffContract {
 
     data class Receipt(val requestId: String, val status: String, val taskId: String?, val reason: String?) {
         override fun toString(): String = "MediaReceipt(requestId=$requestId, status=$status, reason=$reason)"
+    }
+
+    enum class ReceiptState { ACCEPTED, REUSED, REJECTED, UNKNOWN_RESULT }
+
+    /**
+     * Media's wire status rejected does not always prove that durable work was never started.
+     * Keep the existing request ID pending for uncertain/in-progress/conflicting attempts; no retry
+     * is performed here. This pure function is the same policy used by the Android result adapter.
+     */
+    fun receiptState(receipt: Receipt, activityResultOk: Boolean): ReceiptState = when {
+        receipt.reason in reconciliationReasons -> ReceiptState.UNKNOWN_RESULT
+        receipt.status != "rejected" && !activityResultOk -> ReceiptState.UNKNOWN_RESULT
+        receipt.status == "accepted" -> ReceiptState.ACCEPTED
+        receipt.status == "reused" -> ReceiptState.REUSED
+        receipt.status == "rejected" -> ReceiptState.REJECTED
+        else -> ReceiptState.UNKNOWN_RESULT
+    }
+
+    fun receiptMessage(receipt: Receipt, state: ReceiptState): String = when (state) {
+        ReceiptState.ACCEPTED -> "Media 已接受任务；这不代表下载已完成。可关闭 Browser，任务由 Media 负责"
+        ReceiptState.REUSED -> when (receipt.reason) {
+            "task_paused" -> "Media 已复用暂停的任务，没有自动继续下载；请到 Media 下载页明确继续"
+            "task_failed" -> "Media 已复用已有失败任务，没有新建完整下载；请到 Media 下载页检查后重试"
+            else -> "Media 已复用已有任务或资源；请在 Media 查看实际状态"
+        }
+        ReceiptState.REJECTED -> rejectionMessage(receipt.reason)
+        ReceiptState.UNKNOWN_RESULT -> if (receipt.reason in reconciliationReasons) rejectionMessage(receipt.reason)
+            else "未收到可验证的 Media 回执，任务状态未知；请先查看 Media，不要重复提交"
+    }
+
+    fun rejectionMessage(reason: String?): String = when (reason) {
+        "unsupported_version" -> "Media 不支持 V1 交接协议，请更新 Media"
+        "unsupported_operation" -> "当前 Media 尚不支持此操作"
+        "unsupported_media", "unsupported_uri" -> "当前 Media 不支持此媒体类型或地址，请返回原网页检查资源"
+        "invalid_request", "request_too_large" -> "Media 拒绝了请求格式或大小，未接受本次请求"
+        "permission_denied", "uri_permission_required" -> "Media 所需权限未获准或文件授权已失效，请在 Media 重新授权"
+        "needs_login_context", "context_unsupported" -> "资源需要当前不支持的访问上下文，请留在网页播放；Browser 未导出登录凭据"
+        "protected_content", "drm_unsupported" -> "此内容受到保护，当前不支持下载；不会导出密钥或绕过保护"
+        "link_expired", "auth_refresh_required" -> "媒体链接或授权需要刷新，请在原网页重新播放并发现资源"
+        "user_cancelled" -> "已取消 Media 操作"
+        "busy", "throttled" -> "Media 当前繁忙或达到并发上限，未接受本次请求；请勿反复新建任务"
+        "storage_unavailable", "storage_error" -> "Media 的存储或请求记录不可用，请先在 Media 检查存储"
+        "low_space" -> "Media 的可用空间不足，请清理空间后再由用户继续"
+        "waiting_wifi" -> "Media 正在等待符合设置的 Wi-Fi，本次尚未接受或加入后台队列；请连接非计费 Wi-Fi，或在 Media 明确修改网络设置"
+        "not_vod" -> "资源没有完整的点播结束边界，当前不能保存为完整离线媒体；可尝试仅播放"
+        "empty_resource" -> "源站返回了空媒体内容，未创建可播放的保存任务"
+        "prepare_failed", "tracks_unavailable" -> "Media 未能准备可保存的资源或轨道，请在原网页检查资源或尝试仅播放"
+        "prepare_timeout" -> "Media 准备资源或轨道超时，请先查看 Media 状态后再操作"
+        "content_changed", "unverifiable_resume" -> "资源版本已变化或无法确认与旧缓存一致；Media 没有拼接不确定的旧数据，请到下载页检查"
+        "range_unsupported", "range_not_satisfiable", "invalid_content_range", "http_encoding_unsupported" ->
+            "源站的范围响应或传输编码不满足安全保存条件，请到 Media 查看详情"
+        "network_error", "network_timeout", "http_error" -> "Media 的网络请求失败或超时，请检查网络和资源状态"
+        "offline_incomplete" -> "Media 的现有离线记录缺少缓存片段，请到下载页检查，不能视为完整离线"
+        "background_start_restricted" -> "Android 当前限制启动后台任务，请在可见的 Media 页面中继续操作"
+        "playback_unavailable" -> "Media 暂时无法打开播放器或媒体库，请从 Media 主页检查"
+        "result_unknown" -> "Media 可能已保存任务，但回执尚未确认；已保留原请求编号，请先查看 Media 下载页，不要新建重复请求"
+        "request_in_progress" -> "相同请求仍在 Media 处理中；已保留原请求编号，请等待并查看 Media，不会自动重发"
+        "idempotency_conflict" -> "Media 已记录同一请求编号的其他内容；已保留原编号，请先核对原任务，不要直接新建重复下载"
+        else -> "Media 拒绝或暂时无法处理本次请求"
     }
 
     /**
@@ -196,7 +265,7 @@ object BrowserMediaHandoffContract {
         } catch (_: Exception) { null }
     }
 
-    private fun cleanText(value: String, maximum: Int): Boolean = value.length in 1..maximum &&
+    private fun cleanText(value: String, maximum: Int): Boolean = value.length in 1..maximum && value.isNotBlank() &&
         value.none { it.code < 32 || it.code == 127 } && validSurrogates(value)
 
     private fun validSurrogates(value: String): Boolean {

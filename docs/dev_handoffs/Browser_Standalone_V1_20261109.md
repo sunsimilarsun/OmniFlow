@@ -59,7 +59,7 @@
 - SAF 脚本文件 I/O 移入共享单线程、零队列执行器；Activity 销毁后取消并作废回执。文档 Provider 若不响应中断可能占据唯一 worker，后续请求明确拒绝，不声称有硬超时。
 - 标签标题在回调/恢复/保存时限制 300 字；超长 URL 拒绝恢复而不是截断查询参数。
 
-## 验证记录
+## 首轮验证记录（源码 1c27f112）
 
 统一执行命令：
 
@@ -86,6 +86,46 @@ HTTP `/headers.mp4` 与 `/cookie.mp4` 默认缺少所需上下文，因此结果
 
 这些检查都不等于 Android APK 构建或设备通过。没有运行 Android Gradle/lint/R8，没有生成、安装 Browser 或 TEST RECEIVER APK，没有真实 Media 联调。
 
+## 继续优化代码：第二轮
+
+本轮接续已发布提交 `1c27f112aa8cc75596c290f2228bf8c566a9f11d`，没有另建重复实现。重新核对 `origin/main` 仍为上述 BASE；只读核对了 Media 分支提交 `28951cba6460e4336f92ef575e6caaf732618069`，没有写入它的源码、公共契约或工作树。
+
+| 实际改动 | 解决的问题 |
+|---|---|
+| 工具栏、菜单按钮、图标和布局复用 | 避免每次进度/候选回调都重新创建整套菜单；候选数字直接读取计数，不排序整个列表 |
+| DOM 检查按文档合并 | 同一文档只保留一次待回执检查；连续点击合并展示意图；跳转、后台和关闭标签后拒绝旧回执 |
+| 触摸命中检查提前过滤 | 与已启用浏览手势无关的位置不调用 JavaScript；只在触摸开始时计算 footer 边界 |
+| WebView renderer 退出恢复 | 销毁失效实例、清理其页面状态、恢复可见工具栏；由用户刷新重新创建，避免自动重载循环；旧实例回调不能改写新实例状态 |
+| 历史/书签共享有界缓存 | 相同 JSON 不反复解码，损坏内容保留；读取和写入采用相同大小预算；书签超限明确失败，历史可裁剪最旧项 |
+| 广告规则快照与站点缓存 | 每个请求只解析一次 URL；合并跨订阅 cosmetic exception；最多缓存 16 个 host 的选择器结果 |
+| 订阅内容相同则复用 | 未变化的下载不重新解析/重写规则文件，也不推进有效规则 generation，减少返回浏览页时无意义重载 |
+| 媒体发现与验证调度 | 重复证据复用候选；有限队列先检查未尝试项，失败项在后续用户操作中轮换，避免前几个候选长期占满预算 |
+| 媒体类型与上下文身份 | MP4/ID3 二进制签名优先于正文字符串；敏感头在内存中完整摘要，避免前 16 KiB 相同而尾部不同的账号上下文被合并 |
+| Media 回执语义对齐 | 未知结果、进行中和幂等冲突保留原请求编号；暂停/失败复用明确反馈；空白可选字段省略，不发送给严格 codec |
+
+统一验证的实际命令：
+
+```text
+python apps/browser/tools/verify_jvm.py --toolchain /workspace/scratch/7ab6bd768999/jvm-toolchain --output /workspace/scratch/7ab6bd768999/browser-optimization-validation
+python apps/browser/contract-fixtures/check_media_codec_interop.py --media-ref 28951cba6460e4336f92ef575e6caaf732618069 --jvm-jars /workspace/scratch/7ab6bd768999/jvm-toolchain --output-dir /workspace/scratch/7ab6bd768999/browser-optimization-interop
+```
+
+| 检查 | 本轮结果 | 范围 |
+|---|---|---|
+| Kotlin 2.3.0 / JDK 17 生产纯 Kotlin 编译 | PASS | 不编译 Android UI 或生成 APK |
+| JUnit | **115/115 PASS** | 媒体 43、发送契约 17、独立策略 12、既有规则/脚本 27、规则快照 7、记录缓存 9 |
+| 本地 HTTP 服务测试 | **11/11 PASS** | 实际 HTTP 请求与测试语料 |
+| 生产验证器对 HTTP fixture | **16/16 PASS** | 资源类型、上下文、重定向、失效和有限读取 |
+| Browser / Media 生产 codec 互操作 | **11/11 PASS** | 从固定 Media 提交只读提取实际 codec；验证请求解析、回执和幂等状态，不是 Android IPC |
+| Kotlin / Gradle Kotlin 语法检查 | **44 文件、0 语法错误** | PSI 语法解析，不是 Android 符号或类型检查 |
+| XML 解析 | **4 文件 PASS** | Manifest / 样式 / 图标 |
+
+新增 31 项 Browser JUnit 回归，加上独立的 11 项两端 codec 测试。两份可复核记录为 `apps/browser/validation/20261109-optimization-jvm-http.json` 和 `apps/browser/validation/20261109-optimization-interop.json`，含命令、真实输出和源码 SHA-256。统一验证期间输入快照没有变化，保存记录时再次核对哈希。
+
+本轮阻塞 DNS 检查在 **5,266 ms** 返回，放行模拟 resolver 后晚发 HTTP 为 **0**；慢速流应用采样 **32,768 B**，服务端发送 **36,864 B**。这些是受控 JVM/HTTP 测试结果。没有把缓存和 UI 复用的代码优化换算为未经设备测量的启动、内存或帧率提升。
+
+Android UI 类型检查、renderer 退出后的设备恢复、实际文件选择/权限/全屏、Windows APK 构建、独立安装、关闭 Browser 后 Media 持续运行及设备性能，仍为**未验证**。继续沿用下列 Windows 构建与设备验收入口。
+
 ## Windows 构建、安装与性能
 
 ```powershell
@@ -100,7 +140,7 @@ powershell -NoProfile -File .\apps\browser\tools\build_browser.ps1 -Gradle gradl
 
 ## 给 Media Agent 的一致约定
 
-现行仓库没有冻结的独立端点，使用用户默认 V1：
+首次提取时 main 没有可用独立端点，因此采用用户默认 V1。本轮继续优化时，已只读核对 Media 提交 `28951cba6460e4336f92ef575e6caaf732618069` 的 `docs/contracts/media-handoff-v1.md`、生产 codec 和接收 Activity，下列命名及 `requestContext` 结构一致：
 
 | 字段 | 值 |
 |---|---|
@@ -113,9 +153,11 @@ powershell -NoProfile -File .\apps\browser\tools\build_browser.ps1 -Gradle gradl
 | 可选 | `title`, `mimeType`, `pageUrl`, `requestContext` |
 | 回执 | `requestId`, `status: accepted/reused/rejected`, `taskId`, `reason` |
 
-具体生产 codec、7 个 JSON 样例、坏回执与不兼容版本行为见 `apps/browser/contract-fixtures/`。不修改公共契约规范文件，避免与 Media Agent 冲突。
+具体生产 codec、JSON 样例、坏回执与不兼容版本行为见 `apps/browser/contract-fixtures/`。不修改公共契约规范文件，避免与 Media Agent 冲突。
 
-**待 Media 确认的回执承载约定：** 接收 Activity 立即接受/复用/拒绝后，用 `setResult(RESULT_OK, Intent)` 的同一 REQUEST extra 返回回执 JSON，然后结束；播放/下载由 Media 自己的 Activity/Service 持有。无另外一套 action/extra。
+**两端源码已核对的回执承载：** 接收 Activity 用同一 REQUEST extra 返回回执 JSON；接受/复用为 `RESULT_OK`，拒绝为 `RESULT_CANCELED`，然后结束。Media 额外镜像 RECEIPT extra，Browser 不依赖该镜像。播放/下载由 Media 自己的 Activity/Service 持有。这是生产源码与 codec 兼容性核查，不是实际 Android IPC 或双 APK 联调成功。
+
+`rejected` 配合 `RESULT_UNKNOWN`、`REQUEST_IN_PROGRESS` 或 `IDEMPOTENCY_CONFLICT` 时，Browser 按未知状态保留原播放/下载请求编号，不自动重发；不能将它们解释为绝对没有持久任务。`TASK_PAUSED`/`TASK_FAILED` 的复用回执明确说明未自动恢复任务。媒体库入口使用独立文案，不显示下载任务的等待说明。
 
 请求样例：
 

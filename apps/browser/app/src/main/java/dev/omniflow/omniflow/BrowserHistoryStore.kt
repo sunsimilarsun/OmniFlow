@@ -1,7 +1,6 @@
 package dev.omniflow.omniflow
 
 import android.content.Context
-import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -12,53 +11,37 @@ internal class BrowserHistoryStore(context: Context) {
     private val prefs = context.getSharedPreferences("omniflow_browser_history_b1", Context.MODE_PRIVATE)
 
     data class Entry(val url: String, val title: String, val visitedAt: Long)
-    @Volatile var loadError: String? = null
-        private set
+    private val records = BrowserRecordCache(
+        maxItems = 100, maxJsonChars = 512 * 1024,
+        read = { prefs.getString("pages", null) },
+        write = { text ->
+            prefs.edit().apply { if (text == null) remove("pages") else putString("pages", text) }.apply()
+        },
+        decode = { item ->
+            val url = item.getString("url")
+            require(BrowserUrlPolicy.isNetworkUrl(url))
+            Entry(url, item.getString("title").ifBlank { url }.take(200), item.getLong("at"))
+        },
+        encode = { entry: Entry -> JSONObject().put("url", entry.url)
+            .put("title", entry.title).put("at", entry.visitedAt) }
+    )
+    val loadError: String? get() = records.loadError?.let { "历史记录暂不可读；原数据保留，暂停写入" }
 
-    fun list(): List<Entry> {
-        return try {
-            val text = prefs.getString("pages", null) ?: run { loadError = null; return emptyList() }
-            require(text.length <= 512 * 1024) { "history too large" }
-            val records = JSONArray(text)
-            require(records.length() <= 100) { "history item limit" }
-            loadError = null
-            buildList {
-                for (index in 0 until records.length().coerceAtMost(100)) {
-                    val item = records.getJSONObject(index)
-                    val url = item.getString("url")
-                    require(BrowserUrlPolicy.isNetworkUrl(url))
-                    add(Entry(
-                        url = url,
-                        title = item.getString("title").ifBlank { url },
-                        visitedAt = item.getLong("at")
-                    ))
-                }
-            }
-        } catch (_: Exception) {
-            loadError = "历史记录暂不可读；原数据保留，暂停写入"
-            emptyList()
-        }
-    }
+    fun list(): List<Entry> = records.list()
 
     fun record(url: String, title: String) {
         if (!BrowserUrlPolicy.isNetworkUrl(url)) return
-        val history = list().toMutableList()
-        if (loadError != null) return
-        history.removeAll { it.url == url }
-        history.add(0, Entry(url, title.ifBlank { url }.take(200), System.currentTimeMillis()))
-        val array = JSONArray()
-        for (record in history.take(100)) {
-            array.put(JSONObject().apply {
-                put("url", record.url)
-                put("title", record.title)
-                put("at", record.visitedAt)
-            })
+        // Automatic history recording must not crash page-finished callbacks.
+        // A failed read or over-budget entry leaves the original payload untouched.
+        runCatching {
+            records.mutate(trimOldest = true) { current ->
+                listOf(Entry(url, title.ifBlank { url }.take(200), System.currentTimeMillis())) +
+                    current.filterNot { it.url == url }
+            }
         }
-        prefs.edit().putString("pages", array.toString()).apply()
     }
 
     fun clear() {
-        prefs.edit().remove("pages").apply()
-        loadError = null
+        records.clear()
     }
 }

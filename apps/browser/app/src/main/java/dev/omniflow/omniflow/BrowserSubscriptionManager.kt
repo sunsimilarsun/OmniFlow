@@ -119,7 +119,7 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
     private var items = mutableListOf<Item>()
     private val compiled = LinkedHashMap<String, BrowserAbpRules.Compiled>()
 
-    @Volatile private var live: List<BrowserAbpRules.Compiled> = emptyList()
+    @Volatile private var live = BrowserAbpRules.Snapshot(emptyList())
     @Volatile private var visible: List<Item> = emptyList()
     @Volatile private var initialized = false
 
@@ -193,34 +193,12 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
         pageUrl: String?, requestUrl: String?, mainFrame: Boolean
     ): BrowserAbpRules.Decision {
         if (!initialized) return BrowserAbpRules.Decision.NONE
-        var blocked = false
-        for (rules in live) {
-            when (rules.decide(pageUrl, requestUrl, mainFrame)) {
-                BrowserAbpRules.Decision.ALLOW -> return BrowserAbpRules.Decision.ALLOW
-                BrowserAbpRules.Decision.BLOCK -> blocked = true
-                BrowserAbpRules.Decision.NONE -> Unit
-            }
-        }
-        return if (blocked) BrowserAbpRules.Decision.BLOCK
-        else BrowserAbpRules.Decision.NONE
+        return live.decide(pageUrl, requestUrl, mainFrame)
     }
 
     fun selectors(pageUrl: String?): List<String> {
         if (!initialized) return emptyList()
-        val selectors = LinkedHashSet<String>()
-        // Exception rules across lists must win over ordinary rules.
-        val active = live
-        val exceptions = HashSet<String>()
-        for (rules in active) exceptions.addAll(rules.cosmeticExceptions(pageUrl))
-        for (rules in active) {
-            for (selector in rules.selectors(pageUrl)) {
-                if (selector !in exceptions) selectors.add(selector)
-                if (selectors.size >= BrowserAbpRules.MAX_CSS_PER_PAGE) {
-                    return selectors.toList()
-                }
-            }
-        }
-        return selectors.toList()
+        return live.selectors(pageUrl)
     }
 
     fun addHttpsSubscription(
@@ -429,7 +407,12 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
         val result = try {
             val text = download(uri, automaticScope)
             requireAutomaticScope(automaticScope)
-            val parsed = BrowserAbpRules.compile(text)
+            val previousText = readContent(old.id)
+            // A successful check often returns the exact same list. Keep its
+            // compiled identity and avoid another large parse + AtomicFile write.
+            val retained = compiled[old.id]?.takeIf { previousText == text }
+            val parsed = retained?.let { BrowserAbpRules.ParseResult(it) }
+                ?: BrowserAbpRules.compile(text)
             val reason = parsed.fatalError ?: if (parsed.compiled.supported == 0) {
                 "订阅内容没有可用规则"
             } else null
@@ -437,8 +420,9 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
             if (!withinBudget(old.id, parsed.compiled, old.enabled)) {
                 throw IllegalArgumentException("启用规则超过总预算（40 万网络 / 10 万元素）")
             }
-            val previousText = readContent(old.id)
-            writeContent(old.id, text)
+            requireAutomaticScope(automaticScope)
+            val contentChanged = previousText != text
+            if (contentChanged) writeContent(old.id, text)
             val newer = old.copy(
                 updatedAt = now, checkedAt = now,
                 supported = parsed.compiled.supported,
@@ -449,8 +433,10 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
             if (!saveMetadata(nextMetadata)) {
                 // AtomicFile protects interrupted writes; rollback also handles
                 // a metadata commit failure without losing the prior filters.
-                if (previousText != null) writeContent(old.id, previousText)
-                else fileFor(old.id).delete()
+                if (contentChanged) {
+                    if (previousText != null) writeContent(old.id, previousText)
+                    else fileFor(old.id).delete()
+                }
                 throw IllegalStateException("无法保存更新信息")
             }
             items = nextMetadata
@@ -501,9 +487,15 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
             cosmeticCount = nextCosmetic
             accepted.add(list)
         }
-        live = accepted.toList()
+        val previous = live
+        val next = previous.withRules(accepted)
+        if (next !== previous) {
+            live = next
+            // BrowserActivity reloads on this generation. Metadata-only checks,
+            // failures, or an unchanged empty ruleset must never reload a page.
+            generation++
+        }
         visible = items.toList()
-        generation++
     }
 
     private fun loadMetadata(): List<Item> {
