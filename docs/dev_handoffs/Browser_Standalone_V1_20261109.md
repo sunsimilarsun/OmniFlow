@@ -1,5 +1,7 @@
 # OmniFlow Browser 独立 APK 源码交接 · 2026-11-09
 
+后续 Windows 本地构建与优化已完成，见 [Browser 0.1.1-dev 本地报告](../BROWSER_LOCAL_BUILD_20261109.md)。下文保留原源码交接时的验证范围；其中“尚未 Android 编译”描述的是原阶段，不覆盖后续报告。安装与真机联调仍未验收。
+
 ## 身份与工程事实
 
 - 仓库：`sunsimilarsun/OmniFlow`

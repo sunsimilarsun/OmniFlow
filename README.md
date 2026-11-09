@@ -2,13 +2,14 @@
 
 Android 本地优先的信息助手。当前架构采用**九个独立 APK**：Search、Browser、Media、Notes、Todo、RSS、AI、Home、Actions。每个应用拥有自己的安装身份、数据与生命周期，可以独立安装和使用；没有必装 Core 或 Search 宿主。应用间协作通过明确、版本化的 Android IPC 按需提供。
 
-**本轮只构建 OmniFlow Search。** `apps/search/` 是原生 Kotlin Android 工程，安装包名为 `dev.omniflow.search`，拥有自己的搜索规则、设置和权限。其他八个独立应用尚未在本轮开发或构建；仓库中的旧业务源码和历史 APK/ZIP 记录不代表它们已经完成独立交付。
+`apps/search/` 是原生 Kotlin Android 工程，安装包名为 `dev.omniflow.search`，拥有自己的搜索规则、设置和权限。本分支另含独立 `apps/browser/`（`dev.omniflow.browser`），已完成 Browser 0.1.1-dev 的 Windows 本地构建；具体测试、APK 和未验收项见下面的 Browser 报告。其他应用不属于本次构建范围；历史 APK/ZIP 记录不代表新版独立应用均已交付。
 
 - [九独立 APK 架构规范](docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECTURE_V1.md)：应用边界、安装身份、数据所有权和 IPC 约束。
 - [Search 产品规格](docs/SEARCH_PRODUCT_SPEC_V1_20261030.md)：功能范围与行为要求。
 - [统一功能台账](docs/FUNCTIONAL_BACKLOG_V1_20261030.md)：九个应用的功能归属、优先级与交付边界。
 - [Search S0—S6 执行计划](docs/SEARCH_S0_S6_EXECUTION_PLAN_V1_20261030.md)：当前 Search 优先实施路线及各阶段退出条件。
 - [Search 本地编译与修复报告](docs/SEARCH_LOCAL_BUILD_20261030.md)：本轮源码、构建、测试、产物和未验收项以此报告为准。
+- [Browser 本地编译与优化报告](docs/BROWSER_LOCAL_BUILD_20261109.md)、[Browser 工程与构建入口](apps/browser/README.md)：独立浏览器 0.1.1-dev，本地测试与签名检查通过，真机未验收。
 - [架构入口](docs/ARCHITECTURE.md)、[路线入口](docs/ROADMAP.md)、[Search 工程说明](apps/search/README.md)。
 
 在仓库根目录执行 `powershell -File scripts/build_search.ps1` 或 `bash scripts/build_search.sh`。构建需要 JDK 17、Android SDK API 36 及工程配置要求的 Gradle；脚本执行 Search 的本地单元测试和 Debug APK 构建。输出路径为 `apps/search/app/build/outputs/apk/debug/app-debug.apk`，实际执行结果和签名信息见本轮报告。
