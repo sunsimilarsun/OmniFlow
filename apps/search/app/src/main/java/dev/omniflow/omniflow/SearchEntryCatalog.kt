@@ -28,7 +28,9 @@ internal object SearchEntryCatalog {
         val targetClass: String? = null,
         val protocolEvidence: NativeAppSearchDiscovery.Evidence? = null,
         val adapterId: String? = null,
-        val staticRef: StaticShortcutPolicy.Ref? = null
+        val staticRef: StaticShortcutPolicy.Ref? = null,
+        val referenceUrl: String = "",
+        val trialHint: String = ""
     ) {
         val requiresTest: Boolean get() = kind == Kind.APP_SEARCH || kind == Kind.APP_FUNCTION
     }
@@ -83,14 +85,17 @@ internal object SearchEntryCatalog {
      * Never auto-save one, even when an exported VIEW handler is detected.
      */
     val appFunctions = listOf(
-        Entry("alipay-scan", "支付宝扫一扫", "社区方案 · 必须先测试", "支付宝 扫码 扫一扫",
+        Entry("alipay-scan", "支付宝扫一扫", "社区方案 · 需本机试运行", "支付宝 扫码 扫一扫 支付宝扫码 支付宝扫描 alipay scan qr qrcode zfb zfbsys zfbsm zhifubao zhifubaosaoyisao",
             Kind.APP_FUNCTION, "alipays://platformapi/startapp?saId=10000007",
-            "com.eg.android.AlipayGphone"),
-        Entry("alipay-paycode", "支付宝付款码", "社区方案 · 必须先测试", "支付宝 付款 付款码",
+            "com.eg.android.AlipayGphone", referenceUrl = "https://github.com/MiaM1ku/AliMPay/issues/1",
+            trialHint = "应进入支付宝的扫一扫取景页面；只打开支付宝首页不算成功。无需扫描或付款，返回 Search 后确认即可。"),
+        Entry("alipay-paycode", "支付宝付款码", "社区方案 · 需本机试运行", "支付宝 付款 付款码 支付码 支付宝付款码 alipay paycode payment zfb zfbfkm fkm",
             Kind.APP_FUNCTION, "alipayqr://platformapi/startapp?saId=20000056",
-            "com.eg.android.AlipayGphone"),
-        Entry("wechat-scan", "微信扫一扫", "社区方案 · 必须先测试", "微信 扫码 扫一扫",
-            Kind.APP_FUNCTION, "weixin://scanqrcode", "com.tencent.mm")
+            "com.eg.android.AlipayGphone", referenceUrl = "https://github.com/fython/AlipayZeroSdk",
+            trialHint = "应进入支付宝付款码页面；只打开首页不算成功。无需进行支付，返回 Search 后确认即可。"),
+        Entry("wechat-scan", "微信扫一扫", "社区方案 · 需本机试运行", "微信 扫码 扫一扫 微信扫码 微信扫描 wechat weixin wx wxsys wxsm scan qr qrcode",
+            Kind.APP_FUNCTION, "weixin://scanqrcode", "com.tencent.mm",
+            trialHint = "应进入微信扫一扫页面；若仅打开首页，请选择未正常打开。")
     )
 
     private fun fold(value: String) =
@@ -104,6 +109,23 @@ internal object SearchEntryCatalog {
         val fields = listOf(entry.title, entry.detail, entry.key, entry.keywords,
             entry.packageName.orEmpty()).map(::fold)
         return terms.all { term -> fields.any { term in it } }
+    }
+
+    /** Semantic fields belong to an exact known target, never to an arbitrary user alias or URI. */
+    fun commonSearchFields(rule: NativeRouteStore.Rule): List<String> =
+        appFunctions.firstOrNull { alreadyAdded(it, listOf(rule)) }?.let {
+            listOf(it.title, it.keywords)
+        }.orEmpty()
+
+    /** Small in-memory hints. A brand-only query must not advertise an untested executable result. */
+    fun commonSuggestions(query: String, enabledRules: List<NativeRouteStore.Rule>): List<Entry> {
+        val normalized = fold(query)
+        if (normalized.isBlank() || normalized.length > 200) return emptyList()
+        val explicitFunction = listOf("扫码", "扫一扫", "扫描", "付款", "支付码", "scan", "qrcode", "paycode",
+            "zfbsys", "zfbsm", "wxsys", "wxsm", "zfbfkm", "fkm").any { it in normalized }
+        if (!explicitFunction) return emptyList()
+        return appFunctions.filter { matches(it, normalized) &&
+            !alreadyAdded(it, enabledRules.filter { rule -> rule.enabled }) }
     }
 
     fun toRule(entry: Entry): NativeRouteStore.Rule {
@@ -165,21 +187,38 @@ internal object SearchEntryCatalog {
      * Device detection is only exported-handler evidence, not a guarantee that
      * the destination screen works. Never treat resolver success as a test pass.
      */
+    enum class FunctionState { HANDLER_FOUND, APP_VISIBLE, NOT_VISIBLE_OR_MISSING, DISABLED, RESTRICTED, QUERY_FAILED }
+    data class FunctionProbe(val state: FunctionState, val explanation: String) {
+        val detected get() = state == FunctionState.HANDLER_FOUND
+        val testable get() = state !in setOf(FunctionState.DISABLED, FunctionState.RESTRICTED)
+    }
+
+    fun appFunctionDetected(context: Context, entry: Entry): Boolean = probeFunction(context, entry).detected
+
     @Suppress("DEPRECATION")
-    fun appFunctionDetected(context: Context, entry: Entry): Boolean {
-        if (entry.kind != Kind.APP_FUNCTION) return true
-        val owner = entry.packageName ?: return false
+    fun probeFunction(context: Context, entry: Entry): FunctionProbe {
+        val owner = entry.packageName ?: return FunctionProbe(FunctionState.RESTRICTED, "缺少目标应用，不能试运行")
         val request = Intent(Intent.ACTION_VIEW, Uri.parse(entry.urlTemplate))
             .addCategory(Intent.CATEGORY_DEFAULT).setPackage(owner)
         return try {
-            context.packageManager.queryIntentActivities(
-                request, PackageManager.MATCH_DEFAULT_ONLY).any {
+            val matches = context.packageManager.queryIntentActivities(request, PackageManager.MATCH_DEFAULT_ONLY)
+            val app = try { context.packageManager.getApplicationInfo(owner, 0) }
+                catch (_: PackageManager.NameNotFoundException) { null }
+            if (app?.enabled == false) return FunctionProbe(FunctionState.DISABLED, "应用已停用；启用应用后返回重试")
+            val accessible = matches.any {
                 val activity = it.activityInfo
                 activity != null && activity.exported && activity.enabled &&
-                    activity.packageName == owner
+                    activity.applicationInfo?.enabled != false && activity.packageName == owner &&
+                    (activity.permission.isNullOrBlank() || context.checkSelfPermission(activity.permission) == PackageManager.PERMISSION_GRANTED)
             }
-        } catch (_: SecurityException) { false }
-        catch (_: RuntimeException) { false }
+            when {
+                accessible -> FunctionProbe(FunctionState.HANDLER_FOUND, "已检测到应用入口；目标页面仍需试运行确认")
+                matches.any { it.activityInfo?.packageName == owner } ->
+                    FunctionProbe(FunctionState.RESTRICTED, "该入口未公开、已停用或受权限限制，当前不能试运行")
+                app != null -> FunctionProbe(FunctionState.APP_VISIBLE, "已检测到应用，未检出此入口；可以尝试由系统直接打开")
+                else -> FunctionProbe(FunctionState.NOT_VISIBLE_OR_MISSING, "未检测到应用，可能未安装或不可见；已安装时仍可试运行")
+            }
+        } catch (_: RuntimeException) { FunctionProbe(FunctionState.QUERY_FAILED, "系统查询失败；可以试运行，不据此判断功能失效") }
     }
 
     /** Select actual exported launcher entry points, not internal activity lists. */
@@ -296,8 +335,10 @@ internal object SearchEntryCatalog {
             it.packageName != null && it.actionType in setOf("deepLink", "activity") }.map { rule ->
             val community = appFunctions.firstOrNull { alreadyAdded(it, listOf(rule)) }
             val entry = Entry("configured:" + rule.id, rule.name,
-                if (community != null) "社区方案" else "用户配置的快捷入口", rule.alias,
-                Kind.APP_FUNCTION, community?.urlTemplate.orEmpty(), rule.packageName, rule.targetClass)
+                if (community != null) "社区方案" else "用户配置的快捷入口",
+                (listOf(rule.alias) + commonSearchFields(rule)).joinToString(" "),
+                Kind.APP_FUNCTION, community?.urlTemplate.orEmpty(), rule.packageName, rule.targetClass,
+                referenceUrl = community?.referenceUrl.orEmpty(), trialHint = community?.trialHint.orEmpty())
             val item = NativeLocalSearch.Item("configured_shortcut", rule.name, "",
                 packageName = rule.packageName, componentName = rule.targetClass,
                 routeRuleId = rule.id).bindConfiguredRoute(rule)
@@ -339,9 +380,8 @@ internal object SearchEntryCatalog {
             statics.getOrDefault(emptyList()), systems.getOrDefault(emptyList()))
         val templates = appFunctions.filterNot { alreadyAdded(it, savedRules.filter { rule -> rule.enabled }) }.map {
             cancellation?.throwIfCanceled()
-            val detected = appFunctionDetected(context, it)
-            Candidate(it, detected, if (detected) "检测到处理入口；仍须试运行确认功能"
-                else "未检测到处理入口；可能受应用版本或可见性影响", testable = true)
+            val probe = probeFunction(context, it)
+            Candidate(it, probe.detected, probe.explanation, testable = probe.testable)
         }
         val adapterLoad = runCatching { SearchAppAdapterRegistry.load(context) }
         val loaded = adapterLoad.getOrNull()
@@ -356,7 +396,7 @@ internal object SearchEntryCatalog {
             }
             Candidate(Entry("adapter:" + spec.id, spec.name, origin,
                 spec.packageName + " " + spec.name, Kind.APP_SEARCH, spec.urlTemplate,
-                spec.packageName, adapterId = spec.id), probe?.handlerFound == true,
+                spec.packageName, adapterId = spec.id, referenceUrl = spec.referenceUrl), probe?.handlerFound == true,
                 probe?.explanation ?: "未检测到处理入口；仍须试运行", testable = true)
         }
         val warnings = buildString {
@@ -418,15 +458,14 @@ internal object SearchEntryCatalog {
             Candidate(Entry("adapter:" + spec.id, spec.name,
                 origin, spec.packageName + " " + spec.name,
                 Kind.APP_SEARCH, urlTemplate = spec.urlTemplate,
-                packageName = spec.packageName, adapterId = spec.id),
+                packageName = spec.packageName, adapterId = spec.id, referenceUrl = spec.referenceUrl),
                 probe?.handlerFound == true,
                 description + "；未经设备验证", testable = true)
         }
         val enabledRules = savedRules.filter { it.enabled }
         val templates = appFunctions.filterNot { alreadyAdded(it, enabledRules) }.map {
-            val available = appFunctionDetected(context, it)
-            Candidate(it, available, if (available) "检测到公开处理入口；需试运行确认"
-                else "此设备未检测到公开处理入口，不能一键添加")
+            val probe = probeFunction(context, it)
+            Candidate(it, probe.detected, probe.explanation, testable = probe.testable)
         }
         val launchers = runCatching { visibleLaunchers(context) }
         val visibleLaunchers = launchers.getOrDefault(emptyList())

@@ -50,9 +50,17 @@ object NativeRouteDispatch {
         target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (rule.actionType == "deepLink") {
             val info = activity.packageManager.resolveActivity(target, 0)?.activityInfo
-                ?: throw IllegalArgumentException("此公开链接入口已失效或不可见")
-            require(info.packageName == rule.packageName && info.exported && info.enabled) {
-                "此公开链接未由指定应用提供"
+            if (info == null) {
+                // Visibility-filtered queries are not proof that a package-bound URI cannot start.
+                // Android still enforces export/access rules. Never remove the package or retry elsewhere.
+                require(target.component == null && rule.mode == "specifiedApp" &&
+                    !rule.packageName.isNullOrBlank() && target.`package` == rule.packageName &&
+                    rule.packageName != activity.packageName) { "此公开链接入口已失效或不可见" }
+            } else {
+                require(info.packageName == rule.packageName && info.exported && info.enabled &&
+                    info.applicationInfo?.enabled != false &&
+                    (info.permission.isNullOrBlank() || activity.checkSelfPermission(info.permission) ==
+                        PackageManager.PERMISSION_GRANTED)) { "此公开链接未由指定应用公开，或当前无权访问" }
             }
         }
         // No catch/retry/chooser or fallback. Caller reports the exact failure.

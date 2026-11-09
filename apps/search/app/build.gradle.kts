@@ -11,8 +11,8 @@ android {
         applicationId = "dev.omniflow.search"
         minSdk = 24
         targetSdk = 36
-        versionCode = 26
-        versionName = "0.26.7-dev"
+        versionCode = 27
+        versionName = "0.26.8-dev"
     }
     buildTypes {
         getByName("release") {

@@ -75,8 +75,8 @@ class SearchCatalogActivity : Activity() {
     private var generation = 0L
     private var pendingTestId: String? = null
     private var pendingTestQuery = ""
-    private var pendingTestTemplate = ""
-    private var pendingTestOwner: String? = null
+    private var pendingTrialJourney = SearchCatalogTrialPolicy.Journey.WAITING_FOR_LEAVE
+    private var pendingTrialDispatched = false
     private var testResultDialog: AlertDialog? = null
     private var resumed = false
     private val palette by lazy { OmniPalette.current(this, OmniUiPreferences.peek().theme) }
@@ -92,8 +92,10 @@ class SearchCatalogActivity : Activity() {
         super.onCreate(state)
         pendingTestId = state?.getString(PENDING_TEST)
         pendingTestQuery = state?.getString("catalog_trial_query").orEmpty()
-        pendingTestTemplate = state?.getString("catalog_trial_template").orEmpty()
-        pendingTestOwner = state?.getString("catalog_trial_package")
+        pendingTrialJourney = runCatching {
+            SearchCatalogTrialPolicy.Journey.valueOf(state?.getString("catalog_trial_journey").orEmpty())
+        }.getOrDefault(SearchCatalogTrialPolicy.Journey.WAITING_FOR_LEAVE)
+        pendingTrialDispatched = state?.getBoolean("catalog_trial_dispatched") == true
         pendingStaticRef = state?.getString("pending_static_ref")?.let {
             runCatching { NativeStaticShortcutStore.decodeRef(it) }.getOrNull()
         }
@@ -103,11 +105,15 @@ class SearchCatalogActivity : Activity() {
                     saved.getString("detail").orEmpty(), "", SearchEntryCatalog.Kind.valueOf(saved.getString("kind").orEmpty()),
                     saved.getString("url").orEmpty(), saved.getString("package"), saved.getString("class"),
                     protocolEvidence = saved.getString("protocol")?.let { NativeAppSearchDiscovery.Evidence.valueOf(it) },
-                    adapterId = saved.getString("adapter"), staticRef = pendingStaticRef)
+                    adapterId = saved.getString("adapter"), staticRef = pendingStaticRef,
+                    referenceUrl = saved.getString("reference_url").orEmpty(),
+                    trialHint = saved.getString("trial_hint").orEmpty())
             }.getOrNull()?.takeIf { it.key == pendingTestId && it.requiresTest }
         }
         if (pendingTestId?.startsWith("static:") == true &&
             pendingTestId != pendingStaticRef?.let { "static:" + it.key }) pendingTestId = null
+        if (pendingTrialEntry == null || pendingTrialEntry?.key != pendingTestId || !pendingTrialDispatched)
+            clearPendingTest()
         val legacyCategory = (state?.getInt("catalog_category") ?: intent.getIntExtra("catalog_category", 0)).coerceIn(0, categories.lastIndex)
         group = (state?.getString("catalog_group") ?: intent.getStringExtra("catalog_group"))
             .takeIf { value -> SearchCompactPolicy.groups.any { it.first == value } }
@@ -124,7 +130,7 @@ class SearchCatalogActivity : Activity() {
         showTechnical = state?.getBoolean("catalog_technical") ?: false
         val style = productStyle
         catalogRoot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(style.screen) }
-        catalogRoot.addView(style.heading("添加搜索与快捷入口", "常用候选先试运行；已保存入口打开时复验", { finish() }))
+        catalogRoot.addView(style.heading("添加搜索与快捷入口", "先试运行，再保存到搜索；已保存入口可直接打开", { finish() }))
         val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(14), 0) }
         catalogRoot.addView(controls)
         val overview = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -132,7 +138,7 @@ class SearchCatalogActivity : Activity() {
         overview.addView(scanSummary, LinearLayout.LayoutParams(0, -2, 1f))
         scanButton = style.button("实验发现") {
             if (loading) cancelScan() else if (!writing && !testing) {
-                if (pendingTestId != null) showTestResult() else fetch(discoverDevice = true)
+                if (pendingTestId != null) showTestResult(userInitiated = true) else fetch(discoverDevice = true)
             }
         }
         overview.addView(scanButton, LinearLayout.LayoutParams(dp(88), dp(48)))
@@ -141,7 +147,9 @@ class SearchCatalogActivity : Activity() {
             isIndeterminate = true; visibility = View.GONE
         }
         controls.addView(scanProgress, LinearLayout.LayoutParams(-1, dp(3)))
-        query = style.input("搜索应用或功能", state?.getString("catalog_query").orEmpty(), 200)
+        val initialQuery = (state?.getString("catalog_query") ?: intent.getStringExtra("catalog_query"))
+            .orEmpty().filterNot(Char::isISOControl).take(200)
+        query = style.input("搜索应用或功能，例如：支付宝扫码", initialQuery, 200)
         controls.addView(query, LinearLayout.LayoutParams(-1, -2))
         tabs = SearchLineTabs(this, SearchCompactPolicy.groups, ::selectGroup).apply {
             applyStyle(style, SearchDisplayOptions.peek().reduceMotion); select(group, false)
@@ -256,8 +264,8 @@ class SearchCatalogActivity : Activity() {
         pendingTestId?.let {
             outState.putString(PENDING_TEST, it)
             outState.putString("catalog_trial_query", pendingTestQuery)
-            outState.putString("catalog_trial_template", pendingTestTemplate)
-            outState.putString("catalog_trial_package", pendingTestOwner)
+            outState.putString("catalog_trial_journey", pendingTrialJourney.name)
+            outState.putBoolean("catalog_trial_dispatched", pendingTrialDispatched)
         }
         pendingStaticRef?.let { outState.putString("pending_static_ref", NativeStaticShortcutStore.encodeRef(it)) }
         pendingTrialEntry?.let { entry ->
@@ -266,6 +274,7 @@ class SearchCatalogActivity : Activity() {
                 putString("kind", entry.kind.name); putString("url", entry.urlTemplate)
                 putString("package", entry.packageName); putString("class", entry.targetClass)
                 putString("protocol", entry.protocolEvidence?.name); putString("adapter", entry.adapterId)
+                putString("reference_url", entry.referenceUrl); putString("trial_hint", entry.trialHint)
             })
         }
         outState.putString("catalog_query", query.text.toString())
@@ -276,8 +285,19 @@ class SearchCatalogActivity : Activity() {
             outState.putInt("${id}_page", saved.page); outState.putInt("${id}_scroll", saved.scroll)
         }
     }
-    override fun onResume() { super.onResume(); resumed = true; if (!writing) fetch() }
+    override fun onResume() {
+        super.onResume()
+        pendingTrialJourney = pendingTrialJourney.resumed()
+        resumed = true
+        if (!writing) fetch()
+    }
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (pendingTestId != null && pendingTrialDispatched)
+            pendingTrialJourney = pendingTrialJourney.userLeaving()
+    }
     override fun onPause() {
+        pendingTrialJourney = pendingTrialJourney.paused()
         catalogRoot.removeCallbacks(renderFilter)
         rememberPanel(); rows.cancel(); renderEpoch++
         resumed = false
@@ -438,7 +458,10 @@ class SearchCatalogActivity : Activity() {
 
     private fun addRow(candidate: SearchEntryCatalog.Candidate) {
         val entry = candidate.entry
-        val duplicate = candidate.action == null && alreadyAdded(entry)
+        val matching = if (candidate.action == null && entry.staticRef == null)
+            SearchCatalogTrialPolicy.matchingRules(entry, savedRules) else emptyList()
+        val disabled = entry.requiresTest && matching.isNotEmpty() && matching.none { it.enabled }
+        val duplicate = candidate.action == null && !disabled && alreadyAdded(entry)
         val retest = duplicate && entry.kind == SearchEntryCatalog.Kind.APP_SEARCH
         val system = candidate.action as? SearchEntryCatalog.FunctionAction.System
         val ready = !loading && !writing && !testing && (system != null ||
@@ -478,6 +501,7 @@ class SearchCatalogActivity : Activity() {
                 candidate.action is SearchEntryCatalog.FunctionAction.Choose -> "选择功能"
                 candidate.action is SearchEntryCatalog.FunctionAction.Open -> "打开"
                 candidate.action is SearchEntryCatalog.FunctionAction.Public -> "打开 / 添加"
+                disabled -> "试运行 / 启用"
                 retest -> "复测"
                 duplicate -> "已添加"
                 candidate.testable && entry.requiresTest -> "试运行"
@@ -503,9 +527,13 @@ class SearchCatalogActivity : Activity() {
             (system != null && system.ref in lastScan?.systemBookmarks.orEmpty()))
             "已保存 · 当前可用性在打开时核验" else if (entry.requiresTest) "未验证 · 需试运行后确认" else "未添加", 11f, palette.secondary))
         card.addView(label(entry.detail + " · " + candidate.explanation, 12f, palette.secondary))
+        if (entry.referenceUrl.startsWith("https://")) card.addView(textAction("查看方案来源 ↗") {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(entry.referenceUrl))) }
+                .onFailure { toast("无法打开方案说明，请稍后重试") }
+        })
         if (system != null && system.ref.label != entry.title)
             card.addView(label("系统快捷方式：" + system.ref.label, 12f, palette.secondary))
-        if (entry.packageName != null) card.addView(label(entry.packageName, 11f, palette.muted))
+        if (showTechnical && entry.packageName != null) card.addView(label(entry.packageName, 11f, palette.muted))
         card.setOnClickListener { if (ready) activate(candidate) }
         itemsView.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
     }
@@ -610,7 +638,7 @@ class SearchCatalogActivity : Activity() {
         saveValidated(entry)
     }
 
-    private fun saveValidated(entry: SearchEntryCatalog.Entry) {
+    private fun saveValidated(entry: SearchEntryCatalog.Entry, confirmedDisabledId: String? = null) {
         if (loading || writing || testing) return
         if (entry.staticRef != null) { saveStatic(entry); return }
         if (entry.requiresTest && (pendingTestId != entry.key || !matchesTrial(entry))) {
@@ -620,6 +648,7 @@ class SearchCatalogActivity : Activity() {
         writing = true
         render()
         worker.execute {
+            var action = SearchCatalogTrialPolicy.SaveAction.ADDED
             val outcome = runCatching {
                 when (entry.kind) {
                     SearchEntryCatalog.Kind.WEB -> Unit
@@ -632,9 +661,8 @@ class SearchCatalogActivity : Activity() {
                                 entry.packageName.orEmpty(), entry.targetClass.orEmpty())
                         ) { "目标应用已取消公开搜索协议，请重新扫描" }
                     }
-                    SearchEntryCatalog.Kind.APP_FUNCTION -> require(
-                        SearchEntryCatalog.appFunctionDetected(applicationContext, entry)
-                    ) { "目标应用公开入口已消失，请重新检测" }
+                    SearchEntryCatalog.Kind.APP_FUNCTION ->
+                        SearchCatalogTrialPolicy.requireCurrentFunction(entry)
                     SearchEntryCatalog.Kind.APP_LAUNCH -> require(
                         SearchEntryCatalog.installedLaunchers(applicationContext).any {
                             it.packageName == entry.packageName && it.targetClass == entry.targetClass
@@ -643,9 +671,9 @@ class SearchCatalogActivity : Activity() {
                 }
                 // The append owns one store lock from re-read through commit.
                 NativeRouteStore.update(applicationContext) { latest ->
-                    require(!SearchEntryCatalog.alreadyAdded(entry, latest)) { "此入口已经添加" }
-                    require(latest.size < 200) { "搜索来源已达到 200 条上限" }
-                    latest + SearchEntryCatalog.toRule(entry)
+                    SearchCatalogTrialPolicy.save(entry, latest, confirmedDisabledId).also {
+                        action = it.action
+                    }.rules
                 }
             }
             val refreshed = if (outcome.isFailure)
@@ -656,7 +684,12 @@ class SearchCatalogActivity : Activity() {
                 outcome.onSuccess { updated ->
                     savedRules = updated
                     if (pendingTestId == entry.key) clearPendingTest()
-                    toast("已添加：" + entry.title); render()
+                    toast(when (action) {
+                        SearchCatalogTrialPolicy.SaveAction.ADDED -> "已添加："
+                        SearchCatalogTrialPolicy.SaveAction.REENABLED -> "已重新启用："
+                        SearchCatalogTrialPolicy.SaveAction.EXISTING -> "此入口已保存："
+                    } + entry.title)
+                    if (resumed) fetch() else render()
                 }.onFailure { error ->
                     if (refreshed != null) savedRules = refreshed
                     toast("添加失败：" + (error.message ?: "请稍后再试")); render()
@@ -671,7 +704,7 @@ class SearchCatalogActivity : Activity() {
         if (!resumed || loading || writing || testing || (!candidate.detected && !candidate.testable) ||
             !entry.requiresTest) return
         if (pendingTestId != null) {
-            showTestResult()
+            showTestResult(userInitiated = true)
             return
         }
         if (entry.staticRef != null) {
@@ -696,7 +729,8 @@ class SearchCatalogActivity : Activity() {
                 setPadding(dp(24), dp(8), dp(24), 0)
                 addView(input, LinearLayout.LayoutParams(-1, -2))
             })
-        } else dialog.setMessage("请在目标 App 确认是否进入了正确的功能页面。")
+        } else dialog.setMessage("请在目标 App 确认是否进入了正确的功能页面。" +
+            entry.trialHint.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty())
         val trial = dialog.setPositiveButton("打开目标 App", null)
             .setNegativeButton("取消", null).create()
         trial.setOnShowListener {
@@ -707,21 +741,17 @@ class SearchCatalogActivity : Activity() {
                     return@setOnClickListener
                 }
                 try {
-                    if (isSearch) {
-                        val rule = SearchEntryCatalog.toRule(entry)
-                        val route = NativeRouteStore.resolve(term, rule, listOf(rule), honorAlias = false)
-                        NativeRouteDispatch.execute(this, route) {
-                            throw IllegalStateException("应用搜索必须在指定 App 中打开")
-                        }
-                    } else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(entry.urlTemplate))
-                        .setPackage(entry.packageName))
-                    pendingTestId = entry.key
-                    pendingTrialEntry = entry
-                    pendingTestQuery = term
-                    pendingTestTemplate = entry.urlTemplate
-                    pendingTestOwner = entry.packageName
+                    if (!isSearch) SearchCatalogTrialPolicy.requireCurrentFunction(entry)
+                    beginTrial(entry, term)
+                    val rule = SearchEntryCatalog.toRule(entry)
+                    val route = NativeRouteStore.resolve(term, rule, listOf(rule), honorAlias = false)
+                    NativeRouteDispatch.execute(this, route) {
+                        throw IllegalStateException("试运行必须在指定 App 中打开")
+                    }
+                    pendingTrialDispatched = true
                     trial.dismiss()
                 } catch (error: RuntimeException) {
+                    clearPendingTest()
                     toast("无法打开此入口：" + (error.message ?: "目标不可用"))
                 }
             }
@@ -729,9 +759,22 @@ class SearchCatalogActivity : Activity() {
         trial.show()
     }
 
-    private fun showTestResult() {
+    private fun showTestResult(userInitiated: Boolean = false) {
         val key = pendingTestId ?: return
         if (!resumed || loading || writing || isFinishing || isDestroyed || testResultDialog?.isShowing == true) return
+        if (!pendingTrialDispatched || pendingTrialJourney != SearchCatalogTrialPolicy.Journey.RETURNED) {
+            if (userInitiated) {
+                val waiting = AlertDialog.Builder(this).setTitle("尚未完成试运行")
+                    .setMessage("还没有记录到离开本页后返回。请在目标 App 核对页面；如果没有成功切换，可取消本次试运行后重试。")
+                    .setPositiveButton("继续等待", null)
+                    .setNegativeButton("取消本次") { _, _ -> clearPendingTest(); render() }
+                    .create()
+                testResultDialog = waiting
+                waiting.setOnDismissListener { if (testResultDialog === waiting) testResultDialog = null }
+                waiting.show()
+            }
+            return
+        }
         val candidate = catalog.firstOrNull { it.entry.key == key }
         if (candidate == null) {
             clearPendingTest()
@@ -742,12 +785,21 @@ class SearchCatalogActivity : Activity() {
         if (key.startsWith("static:") && (staticRef == null || candidate.entry.staticRef?.fingerprint != staticRef.fingerprint)) {
             clearPendingTest(); toast("入口在试运行期间发生变化，请重新验证"); return
         }
-        if (candidate.entry.staticRef == null && !matchesTrial(candidate.entry)) {
+        if (!matchesTrial(candidate.entry)) {
             clearPendingTest()
             toast("入口在试运行期间发生变化，请重新验证")
             return
         }
-        val duplicate = alreadyAdded(candidate.entry)
+        val matches = if (candidate.entry.staticRef == null)
+            SearchCatalogTrialPolicy.matchingRules(candidate.entry, savedRules) else emptyList()
+        val duplicate = if (candidate.entry.staticRef == null) matches.any { it.enabled }
+            else alreadyAdded(candidate.entry)
+        val disabled = matches.singleOrNull { !it.enabled }.takeIf { !duplicate && matches.size == 1 }
+        if (!duplicate && matches.size > 1) {
+            clearPendingTest()
+            toast("存在多个已停用的同目标规则，请在来源管理中选择要启用的规则")
+            return
+        }
         val confirmationMessage = when {
             candidate.entry.kind == SearchEntryCatalog.Kind.APP_SEARCH ->
                 "目标 App 是否真正展示了关键词“" + pendingTestQuery + "”的搜索结果？\n" +
@@ -756,13 +808,18 @@ class SearchCatalogActivity : Activity() {
             else -> "刚才的“" + candidate.entry.title +
                 "”是否实际进入了正确的功能页面？\n" +
                 "只确认打开成功后才会加入 Search。"
-        }
+        } + candidate.entry.trialHint.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty() +
+            if (disabled != null) "\n确认后将重新启用“${disabled.name}”，保留原名称、别名和显示设置。" else ""
         val builder = AlertDialog.Builder(this)
             .setTitle(if (candidate.entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
                 "核对搜索结果" else "确认功能入口")
             .setMessage(confirmationMessage)
-            .setPositiveButton(if (duplicate) "已确认" else "正常，添加") { _, _ ->
-                if (duplicate) clearPendingTest() else saveValidated(candidate.entry)
+            .setPositiveButton(when {
+                duplicate -> "已确认"
+                disabled != null -> "正常，重新启用"
+                else -> "正常，添加"
+            }) { _, _ ->
+                if (duplicate) clearPendingTest() else saveValidated(candidate.entry, disabled?.id)
             }
         if (!duplicate || candidate.entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
             builder.setNegativeButton(if (candidate.entry.kind == SearchEntryCatalog.Kind.APP_SEARCH)
@@ -814,16 +871,25 @@ class SearchCatalogActivity : Activity() {
         return savedStatics.any { it.key == ref.key && it.fingerprint == ref.fingerprint }
     }
     private fun matchesTrial(entry: SearchEntryCatalog.Entry): Boolean =
-        entry.packageName == pendingTestOwner && entry.urlTemplate == pendingTestTemplate &&
-            (entry.kind != SearchEntryCatalog.Kind.APP_SEARCH || pendingTestQuery.isNotBlank())
+        SearchCatalogTrialPolicy.canConfirm(pendingTrialEntry, entry, pendingTestQuery,
+            pendingTrialJourney, pendingTrialDispatched)
+
+    private fun beginTrial(entry: SearchEntryCatalog.Entry, term: String = "") {
+        pendingTestId = entry.key
+        pendingTrialEntry = entry
+        pendingStaticRef = entry.staticRef
+        pendingTestQuery = term
+        pendingTrialJourney = SearchCatalogTrialPolicy.Journey.WAITING_FOR_LEAVE
+        pendingTrialDispatched = false
+    }
 
     private fun clearPendingTest() {
         pendingTestId = null
         pendingTrialEntry = null
         pendingStaticRef = null
         pendingTestQuery = ""
-        pendingTestTemplate = ""
-        pendingTestOwner = null
+        pendingTrialJourney = SearchCatalogTrialPolicy.Journey.WAITING_FOR_LEAVE
+        pendingTrialDispatched = false
     }
     private fun launchStaticTrial(entry: SearchEntryCatalog.Entry) {
         val ref = entry.staticRef ?: return
@@ -836,10 +902,10 @@ class SearchCatalogActivity : Activity() {
                 if (!resumed || isFinishing || isDestroyed || generation != epoch) return@post
                 testing = false
                 result.fold({ prepared -> runCatching {
+                    beginTrial(entry)
                     NativeStaticShortcuts.launch(this, prepared, resumed && generation == epoch)
                 }.onSuccess {
-                    pendingTestId = entry.key; pendingStaticRef = ref
-                    pendingTrialEntry = entry
+                    pendingTrialDispatched = true
                 }.onFailure { clearPendingTest(); toast(it.message ?: "试运行失败") } },
                     { clearPendingTest(); toast(it.message ?: "入口验证失败") })
                 render()
@@ -848,7 +914,7 @@ class SearchCatalogActivity : Activity() {
     }
     private fun saveStatic(entry: SearchEntryCatalog.Entry) {
         val ref = entry.staticRef ?: return
-        if (pendingTestId != entry.key || pendingStaticRef?.fingerprint != ref.fingerprint) {
+        if (pendingTestId != entry.key || pendingStaticRef?.fingerprint != ref.fingerprint || !matchesTrial(entry)) {
             toast("请先试运行这个静态入口"); return
         }
         writing = true; render()

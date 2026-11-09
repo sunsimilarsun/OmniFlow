@@ -16,7 +16,8 @@ class SearchCuratedCatalogTest(unittest.TestCase):
         for saved in ("NativePickedShortcutStore.load(context)",
                       "NativeStaticShortcutStore.load(context)", "NativeSystemShortcutStore.load(context)"):
             self.assertIn(saved, curated)
-        self.assertIn("appFunctionDetected(context, it)", curated)
+        self.assertIn("probeFunction(context, it)", curated)
+        self.assertIn("testable = probe.testable", curated)
         self.assertIn("testable = true", curated)
 
     def test_scan_requires_explicit_action_and_resume_keeps_trial_identity(self):

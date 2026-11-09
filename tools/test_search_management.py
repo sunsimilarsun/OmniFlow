@@ -82,7 +82,8 @@ class SearchManagementSourceTest(unittest.TestCase):
         self.assertIn('NativeSystemShortcutStore.repair',s)
     def test_query_evidence_after_permission_filter(self):
         s=source('SearchMainActivity');self.assertIn('SearchResultEvidence.contacts(permitted',s)
-        self.assertIn('extraSearchFields = { listOfNotNull(it.packageName) + staticFields[it].orEmpty() }',s)
+        self.assertIn('extraSearchFields = { listOfNotNull(it.packageName) + staticFields[it].orEmpty() +',s)
+        self.assertIn('it.configuredRule?.let(SearchEntryCatalog::commonSearchFields).orEmpty()',s)
         self.assertLess(s.index('val permitted = merged.filter'), s.index('SearchResultEvidence.contacts(permitted'))
     def test_query_evidence_is_ephemeral(self):
         s=source('SearchResultEvidence')

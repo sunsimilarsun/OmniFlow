@@ -418,7 +418,9 @@ object NativeLocalSearch {
         val configuredStatus = if (!fast) "not_searched" else if (!scopes.apps) "disabled" else guardedProvider {
             append("自定义入口", NativeRouteStore.loadCached(context).filter(::isConfiguredShortcut).mapNotNull { rule ->
                 checkCancellation(cancellation)
-                val rank = score(listOf(rule.name, rule.packageName.orEmpty(), rule.alias), rule.name,
+                val fields = listOf(rule.name, rule.packageName.orEmpty(), rule.alias) +
+                    SearchEntryCatalog.commonSearchFields(rule)
+                val rank = score(fields, rule.name,
                     rule.packageName.orEmpty(), secondary = rule.alias.takeIf { it.isNotBlank() }) ?: return@mapNotNull null
                 Item("configured_shortcut", rule.name, "已配置入口 · ${rule.packageName.orEmpty()}",
                     packageName = rule.packageName, componentName = rule.targetClass,
@@ -504,6 +506,11 @@ object NativeLocalSearch {
                     transcribe(rule.name), queryReading)
                     ?: rule.alias.takeIf { it.isNotEmpty() }?.let {
                         NativeAppNameMatcher.rank(term, it, "")
+                    } ?: 9.takeIf {
+                        val query = SearchQueryBatchPolicy.fold(term)
+                        query.isNotBlank() && SearchEntryCatalog.commonSearchFields(rule).any { field ->
+                            query in SearchQueryBatchPolicy.fold(field)
+                        }
                     } ?: return@mapNotNull null
                 Item("configured_shortcut", rule.name, "已配置入口 · ${rule.packageName.orEmpty()}",
                     packageName = rule.packageName, componentName = rule.targetClass,

@@ -567,7 +567,8 @@ class SearchMainActivity : Activity() {
                                 pinned = { it.kind == "app" && selectedApps[it.packageName]?.pinned == true },
                                 extraSearchText = { if (it.kind == "app") selectedApps[it.packageName]?.alias.orEmpty()
                                     else it.configuredRule?.alias.orEmpty() },
-                                extraSearchFields = { listOfNotNull(it.packageName) + staticFields[it].orEmpty() },
+                                extraSearchFields = { listOfNotNull(it.packageName) + staticFields[it].orEmpty() +
+                                    it.configuredRule?.let(SearchEntryCatalog::commonSearchFields).orEmpty() },
                                 queryEvidence = SearchResultEvidence.contacts(permitted, { it.kind }, ::resultKey,
                                     { it.title }, { it.subtitle }), checkCancelled = checkCancelled)
                             if (ranked.size == SearchResultWindow.MAX_RANKED_CANDIDATES)
@@ -852,12 +853,29 @@ class SearchMainActivity : Activity() {
         ).mapNotNull { (label, code) -> problem(label, code) }
         (issues + problems).distinct().forEach(panel::message)
         personalWarning?.let(panel::message)
+        renderCommonFunctionSuggestion(raw, parsed, queryGeneration)
         val chosen = targetFor(parsed)
         if (chosen != null) panel.results.addView(panel.card(
             "使用 " + chosen.name + " 搜索", parsed.text, "search") {
                 if (currentResult(raw, queryGeneration)) executeRule(chosen, parsed.text, directTarget = true)
             })
         else panel.message("默认搜索来源不可用，请在来源与快捷入口管理中设置")
+    }
+
+    /** Pure, bounded catalog metadata only. An unsaved candidate is never a runnable result. */
+    private fun renderCommonFunctionSuggestion(raw: String, parsed: SearchQueryParser.Parsed, generation: Long) {
+        if (!appearance.scopes.apps || !appChoicesReady || parsed.kind != SearchQueryParser.Kind.TEXT ||
+            resultScope !in setOf(SearchResultScope.ALL, SearchResultScope.SHORTCUT)) return
+        val matches = SearchEntryCatalog.commonSuggestions(parsed.text, sourceRules.filter { it.enabled }).filter {
+            SearchPersonalPolicy.visible(appChoices[it.packageName], "configured_shortcut", appChoicesReady)
+        }
+        if (matches.isEmpty()) return
+        val title = if (matches.size == 1) "添加或试用 · ${matches.single().title}" else "添加或试用常用功能"
+        panel.results.addView(panel.card(title,
+            "${matches.joinToString("、") { it.title }} · 进入列表试运行，再确认添加", "shortcut") {
+            if (currentResult(raw, generation)) startActivity(Intent(this, SearchCatalogActivity::class.java)
+                .putExtra("catalog_group", SearchCompactPolicy.SHORTCUTS).putExtra("catalog_query", raw))
+        })
     }
 
     private fun showLanding() {

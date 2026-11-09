@@ -67,7 +67,8 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
                                 ("${id}_page", "Int"), ("${id}_scroll", "Int")):
             self.assertIn(f'outState.put{value_type}("{key}"', catalog)
             self.assertIn(f'state?.get{value_type}("{key}"', catalog)
-        self.assertIn('query = style.input("搜索应用或功能", state?.getString("catalog_query").orEmpty(), 200)', catalog)
+        self.assertIn('state?.getString("catalog_query") ?: intent.getStringExtra("catalog_query")', catalog)
+        self.assertIn('query = style.input("搜索应用或功能，例如：支付宝扫码", initialQuery, 200)', catalog)
         self.assertIn("InputFilter.LengthFilter(limit)", self.source("SearchProductStyle.kt"))
         switch = catalog.split("private fun selectGroup", 1)[1].split("private fun renderFilters", 1)[0]
         switch = re.sub(r"//[^\n]*", "", switch)
