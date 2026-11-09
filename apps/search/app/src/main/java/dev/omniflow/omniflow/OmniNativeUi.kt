@@ -53,6 +53,9 @@ data class OmniPalette(val dark: Boolean) {
 object OmniNativeUi {
     /** Match system status/navigation icon contrast to the Search appearance. */
     fun applySystemBarContrast(window: Window, dark: Boolean) {
+        // Some settings pages apply appearance before setContentView. PhoneWindow's
+        // API 30+ insetsController getter dereferences its decor, so install it first.
+        val decor = window.decorView
         if (Build.VERSION.SDK_INT >= 30) {
             val lightAppearance = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
                 WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -61,8 +64,8 @@ object OmniNativeUi {
         } else {
             var mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
             if (Build.VERSION.SDK_INT >= 26) mask = mask or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-            window.decorView.systemUiVisibility =
-                (window.decorView.systemUiVisibility and mask.inv()) or
+            decor.systemUiVisibility =
+                (decor.systemUiVisibility and mask.inv()) or
                     (if (dark) 0 else mask)
         }
     }
