@@ -7,8 +7,18 @@ internal object SearchUiSettingsCases {
         fun test(name: String, action: () -> Unit) { action(); count++; report("PASS $name") }
         fun reject(action: () -> Unit) { check(runCatching(action).isFailure) }
         test("fixed controls and six categories have stable disjoint keys") {
-            check(SearchButtonIconPolicy.controls.size == 6 && SearchButtonIconPolicy.categories.size == 6)
-            check(SearchButtonIconPolicy.targets.size == 12)
+            check(SearchButtonIconPolicy.controls.size == 4 && SearchButtonIconPolicy.categories.size == 6)
+            check(SearchButtonIconPolicy.targets.size == 10)
+        }
+        test("removed permission icons remain readable without appearing in the editor") {
+            val oldIcons = SearchButtonIconPolicy.targets.keys.associateWith { "search" } +
+                mapOf("button:assistant" to "app:org.example.icons", "button:root" to "grid")
+            check(SearchButtonIconPolicy.validate(oldIcons) == oldIcons)
+            check("button:assistant" !in SearchButtonIconPolicy.targets)
+            check("button:root" !in SearchButtonIconPolicy.targets)
+            val edited = SearchButtonIconPolicy.changed(oldIcons, "button:menu", "search", "grid")
+            check(edited["button:assistant"] == "app:org.example.icons" && edited["button:root"] == "grid")
+            reject { SearchButtonIconPolicy.changed(oldIcons, "button:root", "grid", "search") }
         }
         SearchButtonIconPolicy.targets.keys.forEach { key ->
             test("each button can select and restore an app icon: $key") {

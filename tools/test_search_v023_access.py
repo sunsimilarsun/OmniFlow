@@ -123,7 +123,8 @@ class SearchAccessSourceTest(unittest.TestCase):
         ui = self.read("SearchShortcutsActivity.kt")
         self.assertIn("OmniUiPreferences.read(applicationContext).scopes.apps", ui)
         self.assertIn("NativeStaticShortcutStore.openAsync", ui)
-        self.assertIn("NativeLocalSearch.openAsync", self.read("NativeStaticShortcutStore.kt"))
+        self.assertIn("NativeLocalSearch.openInSession(activity, item, isCurrentSession, completed)",
+                      self.read("NativeStaticShortcutStore.kt"))
 
     def test_directory_changes_and_cancellation(self):
         code = self.read("SearchShortcutsActivity.kt")
@@ -140,13 +141,20 @@ class SearchAccessSourceTest(unittest.TestCase):
         self.assertIn("it.destroy()", code)
         main = self.read("SearchMainActivity.kt")
         self.assertNotIn("SearchRootProbe.run", main)
-        self.assertIn('.setPositiveButton("申请并验证")', self.read("SearchAccessActivity.kt"))
+        access = self.read("SearchAccessActivity.kt")
+        self.assertIn('else "获取 / 验证 Root 权限") {', access)
+        self.assertIn('private fun startRootVerification()', access)
+        self.assertIn('when (authorizationRequest.consume())', access)
+        policy = self.read("SearchPermissionPolicy.kt")
+        self.assertIn('if (restored) null', policy)
+        self.assertIn('pending.also { pending = null }', policy)
         self.assertNotIn("SearchRootProbe.verify()", main)
 
     def test_menu_and_result_link_to_directory(self):
         code = self.read("SearchMainActivity.kt")
         self.assertIn('SearchSettingsNavigation.product(this, "permissions")', code)
-        self.assertIn("SearchAccessActivity::class.java", self.read("SearchProductActivity.kt"))
+        self.assertIn("SearchSettingsNavigation.access(this", self.read("SearchProductActivity.kt"))
+        self.assertIn("Intent(context, SearchAccessActivity::class.java)", self.read("SearchSettingsNavigation.kt"))
         self.assertIn("SearchShortcutsActivity::class.java", code)
         self.assertIn("查看全部快捷方式", code)
         self.assertIn("selected = false", code)

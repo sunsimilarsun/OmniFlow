@@ -28,7 +28,11 @@ class FrostedSearchWindowTest(unittest.TestCase):
             activity.get(ANDROID + "name"): activity
             for activity in app.findall("activity")
         }
-        self.assertEqual(len(activities), 6)
+        self.assertEqual({name.rsplit(".", 1)[-1] for name in activities}, {
+            "SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity",
+            "SearchProductActivity", "SearchAccessActivity", "SearchShortcutsActivity",
+            "SearchPersonalActivity", "SearchBackupActivity", "SearchSettingsHubActivity",
+            "SearchIconSettingsActivity"})
         launcher = activities["dev.omniflow.omniflow.SearchMainActivity"]
         self.assertEqual(launcher.get(ANDROID + "theme"),
                          "@style/SearchTransparentWindow")
@@ -128,7 +132,7 @@ class FrostedSearchWindowTest(unittest.TestCase):
         self.assertIn("selected = false", main)
         self.assertIn("directTarget = true", main)
         self.assertIn("SourcePolicy", self.read("SearchSourcePolicy.kt"))
-        self.assertIn("NativeLocalSearch.search(", main)
+        self.assertIn("NativeLocalSearch.searchJoint(", main)
 
 
 if __name__ == "__main__":

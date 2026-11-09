@@ -60,8 +60,8 @@ class QueryWindowWiring(unittest.TestCase):
     def test_ui_uses_same_query_projection(self):
         s = source('SearchMainActivity')
         self.assertIn('windows?.page(resultScope)', s)
-        self.assertIn('b.issues, b.windows)', s)
-        self.assertIn('issues, batch.windows)', s)
+        self.assertIn('presentBatch(query, cached.batch)', s)
+        self.assertIn('safe.issues, safe.windows, safe.pendingSources)', s)
         selection = s.split('private fun selectResultScope', 1)[1].split('private fun restoreScopeScroll', 1)[0]
         self.assertNotIn('scheduleSearch(', selection)
         self.assertNotIn('searchJoint(', selection)

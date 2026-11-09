@@ -78,14 +78,18 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
         root = ET.parse(APP / "src/main/AndroidManifest.xml").getroot()
         pages = {x.get(ANDROID + "name"): x for x in
                  root.findall("./application/activity")}
-        self.assertEqual(len(pages), 6)
+        self.assertEqual({name.rsplit(".", 1)[-1] for name in pages}, {
+            "SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity",
+            "SearchProductActivity", "SearchAccessActivity", "SearchShortcutsActivity",
+            "SearchPersonalActivity", "SearchBackupActivity", "SearchSettingsHubActivity",
+            "SearchIconSettingsActivity"})
         for name in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity"):
             self.assertEqual(pages["dev.omniflow.omniflow." + name].get(
                 ANDROID + "theme"), "@style/Theme.OmniFlowSearch.SafePage")
         main = self.source("SearchMainActivity.kt")
         self.assertIn("selected = false", main)
         self.assertIn("directTarget = true", main)
-        self.assertIn("NativeLocalSearch.search(", main)
+        self.assertIn("NativeLocalSearch.searchJoint(", main)
         perms = {x.get(ANDROID + "name") for x in root.findall("uses-permission")}
         self.assertEqual(perms, {"android.permission.READ_CONTACTS",
                                  "android.permission.READ_CALENDAR"})

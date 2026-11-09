@@ -62,6 +62,9 @@ class SearchCatalogActivity : Activity() {
     private var pendingStaticRef: StaticShortcutPolicy.Ref? = null
     private var testing = false
     private var lastScan: SearchEntryCatalog.Scan? = null
+    private var discoverySnapshot: SearchEntryCatalog.Scan? = null
+    private var scanningDevice = false
+    private var pendingTrialEntry: SearchEntryCatalog.Entry? = null
     private var scanSignal: CancellationSignal? = null
     private var scanTask: Future<*>? = null
     private var protocolScan = NativeAppSearchDiscovery.Scan(emptyList(), false, false)
@@ -94,12 +97,21 @@ class SearchCatalogActivity : Activity() {
         pendingStaticRef = state?.getString("pending_static_ref")?.let {
             runCatching { NativeStaticShortcutStore.decodeRef(it) }.getOrNull()
         }
+        pendingTrialEntry = state?.getBundle("catalog_trial_entry")?.let { saved ->
+            runCatching {
+                SearchEntryCatalog.Entry(saved.getString("key").orEmpty(), saved.getString("title").orEmpty(),
+                    saved.getString("detail").orEmpty(), "", SearchEntryCatalog.Kind.valueOf(saved.getString("kind").orEmpty()),
+                    saved.getString("url").orEmpty(), saved.getString("package"), saved.getString("class"),
+                    protocolEvidence = saved.getString("protocol")?.let { NativeAppSearchDiscovery.Evidence.valueOf(it) },
+                    adapterId = saved.getString("adapter"), staticRef = pendingStaticRef)
+            }.getOrNull()?.takeIf { it.key == pendingTestId && it.requiresTest }
+        }
         if (pendingTestId?.startsWith("static:") == true &&
             pendingTestId != pendingStaticRef?.let { "static:" + it.key }) pendingTestId = null
         val legacyCategory = (state?.getInt("catalog_category") ?: intent.getIntExtra("catalog_category", 0)).coerceIn(0, categories.lastIndex)
         group = (state?.getString("catalog_group") ?: intent.getStringExtra("catalog_group"))
             .takeIf { value -> SearchCompactPolicy.groups.any { it.first == value } }
-            ?: if (legacyCategory >= 3) SearchCompactPolicy.SHORTCUTS else SearchCompactPolicy.SEARCH
+            ?: if (legacyCategory in 1..2) SearchCompactPolicy.SEARCH else SearchCompactPolicy.SHORTCUTS
         for ((id, saved) in panels) {
             saved.category = SearchCompactPolicy.validCategory(id, state?.getInt("${id}_category") ?: if (id == group) legacyCategory else 0)
             saved.origin = state?.getString("${id}_origin").orEmpty().takeIf { value ->
@@ -112,14 +124,16 @@ class SearchCatalogActivity : Activity() {
         showTechnical = state?.getBoolean("catalog_technical") ?: false
         val style = productStyle
         catalogRoot = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(style.screen) }
-        catalogRoot.addView(style.heading("发现入口", "搜索传入关键词；快捷方式打开固定功能", { finish() }))
+        catalogRoot.addView(style.heading("添加搜索与快捷入口", "常用候选先试运行；已保存入口打开时复验", { finish() }))
         val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(14), 0) }
         catalogRoot.addView(controls)
         val overview = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        scanSummary = style.label("准备读取本机入口", 11f)
+        scanSummary = style.label("准备读取常用与已保存入口", 11f)
         overview.addView(scanSummary, LinearLayout.LayoutParams(0, -2, 1f))
-        scanButton = style.button("扫描") {
-            if (loading) cancelScan() else if (!writing && !testing) { clearPendingTest(); fetch() }
+        scanButton = style.button("实验发现") {
+            if (loading) cancelScan() else if (!writing && !testing) {
+                if (pendingTestId != null) showTestResult() else fetch(discoverDevice = true)
+            }
         }
         overview.addView(scanButton, LinearLayout.LayoutParams(dp(88), dp(48)))
         controls.addView(overview, LinearLayout.LayoutParams(-1, -2))
@@ -222,7 +236,7 @@ class SearchCatalogActivity : Activity() {
         AlertDialog.Builder(this).setTitle("入口类型")
             .setSingleChoiceItems(options.map { categories[it] }.toTypedArray(), options.indexOf(categoryIndex)) { dialog, index ->
                 categoryIndex = options[index]; page = 0; pendingScroll = 0; renderFilters(); render(); dialog.dismiss()
-            }.setNegativeButton("取消", null).show()
+        }.setNegativeButton("取消", null).show()
     }
     private fun chooseOrigin() {
         val options = SearchProductPolicy.origins
@@ -246,6 +260,14 @@ class SearchCatalogActivity : Activity() {
             outState.putString("catalog_trial_package", pendingTestOwner)
         }
         pendingStaticRef?.let { outState.putString("pending_static_ref", NativeStaticShortcutStore.encodeRef(it)) }
+        pendingTrialEntry?.let { entry ->
+            outState.putBundle("catalog_trial_entry", Bundle().apply {
+                putString("key", entry.key); putString("title", entry.title); putString("detail", entry.detail)
+                putString("kind", entry.kind.name); putString("url", entry.urlTemplate)
+                putString("package", entry.packageName); putString("class", entry.targetClass)
+                putString("protocol", entry.protocolEvidence?.name); putString("adapter", entry.adapterId)
+            })
+        }
         outState.putString("catalog_query", query.text.toString())
         outState.putString("catalog_group", group)
         outState.putBoolean("catalog_technical", showTechnical)
@@ -270,18 +292,34 @@ class SearchCatalogActivity : Activity() {
         testResultDialog?.dismiss(); testResultDialog = null
         super.onDestroy()
     }
-    private fun fetch() {
+    private fun fetch(discoverDevice: Boolean = false) {
         if (!resumed || writing) return
         scanSignal?.cancel(); scanTask?.cancel(true)
         val cancellation = CancellationSignal().also { scanSignal = it }
         loading = true
+        scanningDevice = discoverDevice
         if (::scanButton.isInitialized) scanButton.isEnabled = true
         render()
         val current = ++generation
+        val previousDiscovery = discoverySnapshot
+        val pendingEntry = pendingTrialEntry
         scanTask = worker.submit {
+            var discovered: SearchEntryCatalog.Scan? = null
             val outcome = runCatching {
                 val rules = NativeRouteStore.loadAll(applicationContext)
-                Triple(rules, SearchEntryCatalog.discover(applicationContext, rules, cancellation),
+                val curated = SearchEntryCatalog.curated(applicationContext, rules, cancellation)
+                discovered = SearchCatalogLoadPolicy.discovery(discoverDevice) {
+                    SearchEntryCatalog.discover(applicationContext, rules, cancellation)
+                }
+                val expanded = discovered ?: previousDiscovery
+                // Turning app search off also removes the session's prior discovery projection.
+                val allowApps = OmniUiPreferences.read(applicationContext).scopes.apps
+                val choices = (expanded?.takeIf { allowApps } ?: curated).copy(
+                    candidates = SearchEntryCatalog.mergeCurated(curated.candidates,
+                        expanded?.candidates.orEmpty().takeIf { allowApps }.orEmpty(),
+                        pendingEntry.takeIf { allowApps }),
+                    systemBookmarks = curated.systemBookmarks)
+                Triple(rules, choices,
                     runCatching { NativeStaticShortcutStore.load(applicationContext) })
             }
             ui.post {
@@ -289,6 +327,7 @@ class SearchCatalogActivity : Activity() {
                 loading = false
                 scanButton.isEnabled = true
                 outcome.onSuccess { (rules, choices, statics) ->
+                    if (discovered != null) discoverySnapshot = discovered
                     savedRules = rules
                     catalog = choices.candidates.distinctBy { it.entry.key }
                     lastScan = choices
@@ -341,10 +380,12 @@ class SearchCatalogActivity : Activity() {
         val searches = catalog.count { SearchCompactPolicy.group(it.entry.kind.name, it.entry.staticRef != null) == SearchCompactPolicy.SEARCH }
         val launches = catalog.count { it.entry.kind == SearchEntryCatalog.Kind.APP_LAUNCH }
         val functions = catalog.count { it.entry.kind == SearchEntryCatalog.Kind.APP_FUNCTION || it.entry.staticRef != null }
-        scanSummary.text = if (loading) "正在扫描…（保留已有候选）" else "搜索 $searches · 功能 $functions · 打开应用 $launches"
-        scanButton.text = if (loading) "停止" else "扫描"
+        scanSummary.text = SearchCatalogLoadPolicy.summary(loading, scanningDevice, discoverySnapshot != null) +
+            if (loading) "" else "\n搜索 $searches · 功能 $functions · 打开应用 $launches"
+        scanButton.text = if (loading) "停止" else "实验发现"
         scanButton.isEnabled = !writing && !testing
         val note = buildString {
+            if (discoverySnapshot == null) append("尚未扫描本机。点“实验发现”才枚举公开协议、静态声明和系统入口；返回本页不会自动重扫。\n")
             if (group == SearchCompactPolicy.SEARCH) {
                 val count = protocolScan.endpoints.size
                 append("公开应用内搜索 $count 个（不是功能直达数量）。")
@@ -385,8 +426,8 @@ class SearchCatalogActivity : Activity() {
         previousPage.isEnabled = page > 0 && !loading && !writing && !testing
         nextPage.isEnabled = page + 1 < window.pages && !loading && !writing && !testing
         itemsView.addView(label("匹配 ${window.total}，显示 ${window.from}–${window.to}；第 ${window.page + 1}/${window.pages} 页", 12f, palette.secondary))
-        if (filtered.isEmpty()) itemsView.addView(label(if (loading) "正在读取入口目录和本机应用…" else
-            "此分类没有匹配候选。可切换类型或来源筛选；未出现不等于应用不支持。", 14f, palette.secondary))
+        if (filtered.isEmpty()) itemsView.addView(label(if (loading) "正在读取入口目录…" else
+            "此分类没有匹配入口。可切换筛选，或手动进行实验发现；未出现不等于应用不支持。", 14f, palette.secondary))
         rows.submit(window.items, bind = ::addRow, complete = {
             scroll.postOnAnimation {
                 if (!resumed || isDestroyed || isFinishing || epoch != renderEpoch) return@postOnAnimation
@@ -439,7 +480,7 @@ class SearchCatalogActivity : Activity() {
                 candidate.action is SearchEntryCatalog.FunctionAction.Public -> "打开 / 添加"
                 retest -> "复测"
                 duplicate -> "已添加"
-                entry.adapterId != null && candidate.testable -> "试运行"
+                candidate.testable && entry.requiresTest -> "试运行"
                 !candidate.detected -> "不可添加"
                 entry.staticRef != null && savedStatics.any { it.key == entry.staticRef.key } -> "重新验证"
                 entry.requiresTest -> "试运行"
@@ -456,8 +497,11 @@ class SearchCatalogActivity : Activity() {
             SearchEntryCatalog.Kind.APP_SEARCH -> if (entry.adapterId == null) "应用内部搜索 · 公开搜索协议" else "应用内部搜索 · 适配候选"
             SearchEntryCatalog.Kind.APP_LAUNCH -> "打开应用 · 不是二级功能"
             SearchEntryCatalog.Kind.WEB -> "网页搜索 · 适配规则库"
-            SearchEntryCatalog.Kind.APP_FUNCTION -> if (candidate.action == null) "功能直达 · 适配规则库" else "功能直达 · 本机入口"
+            SearchEntryCatalog.Kind.APP_FUNCTION -> if (entry.urlTemplate.isNotBlank()) "功能直达 · 社区方案" else "功能直达 · 本机入口"
         }, 10f, palette.secondary))
+        card.addView(label(if (candidate.saved || duplicate ||
+            (system != null && system.ref in lastScan?.systemBookmarks.orEmpty()))
+            "已保存 · 当前可用性在打开时核验" else if (entry.requiresTest) "未验证 · 需试运行后确认" else "未添加", 11f, palette.secondary))
         card.addView(label(entry.detail + " · " + candidate.explanation, 12f, palette.secondary))
         if (system != null && system.ref.label != entry.title)
             card.addView(label("系统快捷方式：" + system.ref.label, 12f, palette.secondary))
@@ -479,10 +523,12 @@ class SearchCatalogActivity : Activity() {
                     startActivity(selection.setClass(this, SearchSettingsActivity::class.java))
                 }
             }
-            is SearchEntryCatalog.FunctionAction.Open ->
-                NativeLocalSearch.openAsync(this, action.item) { result ->
+            is SearchEntryCatalog.FunctionAction.Open -> {
+                val epoch = generation
+                NativeStaticShortcutStore.openAsync(this, action.item, { resumed && generation == epoch }) { result ->
                     result.onFailure { toast("功能入口未能打开：" + (it.message ?: "请重新扫描")) }
                 }
+            }
             is SearchEntryCatalog.FunctionAction.System -> systemOptions(candidate, action.ref)
             is SearchEntryCatalog.FunctionAction.Public -> publicActionOptions(action.target)
             null -> if (candidate.entry.requiresTest) explainTest(candidate) else save(candidate)
@@ -492,7 +538,12 @@ class SearchCatalogActivity : Activity() {
     private fun systemOptions(candidate: SearchEntryCatalog.Candidate, ref: NativeSystemShortcutStore.Ref) {
         val saved = lastScan?.systemBookmarks
         val options = mutableListOf("通过系统打开" to {
-            runCatching { NativeShortcutSearch.open(this, ref.owner, ref.id) }
+            if (ref in saved.orEmpty()) {
+                val epoch = generation
+                NativeSystemShortcutStore.openAsync(this, ref, { resumed && generation == epoch }) { result ->
+                    result.onFailure { toast(it.message ?: "系统快捷方式已不可用") }
+                }
+            } else runCatching { NativeShortcutSearch.open(this, ref.owner, ref.id) }
                 .onFailure { toast(it.message ?: "系统快捷方式已不可用") }
             Unit
         })
@@ -665,6 +716,7 @@ class SearchCatalogActivity : Activity() {
                     } else startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(entry.urlTemplate))
                         .setPackage(entry.packageName))
                     pendingTestId = entry.key
+                    pendingTrialEntry = entry
                     pendingTestQuery = term
                     pendingTestTemplate = entry.urlTemplate
                     pendingTestOwner = entry.packageName
@@ -767,6 +819,7 @@ class SearchCatalogActivity : Activity() {
 
     private fun clearPendingTest() {
         pendingTestId = null
+        pendingTrialEntry = null
         pendingStaticRef = null
         pendingTestQuery = ""
         pendingTestTemplate = ""
@@ -786,6 +839,7 @@ class SearchCatalogActivity : Activity() {
                     NativeStaticShortcuts.launch(this, prepared, resumed && generation == epoch)
                 }.onSuccess {
                     pendingTestId = entry.key; pendingStaticRef = ref
+                    pendingTrialEntry = entry
                 }.onFailure { clearPendingTest(); toast(it.message ?: "试运行失败") } },
                     { clearPendingTest(); toast(it.message ?: "入口验证失败") })
                 render()

@@ -4,16 +4,17 @@ package dev.omniflow.omniflow
 internal object SearchButtonIconPolicy {
     val controls = linkedMapOf(
         "button:clear" to "清空输入", "button:menu" to "搜索菜单",
-        "button:manage" to "来源管理", "button:assistant" to "获取助手权限",
-        "button:root" to "获取 Root 权限", "button:ai" to "AI 交接（能力可用时显示）"
+        "button:manage" to "来源管理", "button:ai" to "AI 交接（能力可用时显示）"
     )
     val categories = linkedMapOf(
         "category:all" to "全部", "category:app" to "应用", "category:shortcut" to "快捷方式",
         "category:contact" to "联系人", "category:calendar" to "日程", "category:setting" to "设置"
     )
     val targets: Map<String, String> = controls + categories
+    // Read old presentation keys without showing removed controls or discarding user settings.
+    private val acceptedKeys = targets.keys + setOf("button:assistant", "button:root")
     fun validate(icons: Map<String, String>): Map<String, String> {
-        require(icons.size <= targets.size && icons.keys.all { it in targets }) { "按钮图标身份无效，原设置未改动" }
+        require(icons.size <= acceptedKeys.size && icons.keys.all { it in acceptedKeys }) { "按钮图标身份无效，原设置未改动" }
         icons.values.forEach { value ->
             val spec = SourceIconSpec.parse(value) ?: error("图标格式无效")
             // A button is not an app target; automatic icon-pack mappings have no meaning here.

@@ -29,13 +29,8 @@ internal class FloatingSearchPanel(
     private var activeResultScope = SearchResultScope.ALL
     private var onScopeChanged: (String) -> Unit = {}
     private var onMenu: () -> Unit = onConfigure
-    private var onAssistant: () -> Unit = {}
-    private var onRoot: () -> Unit = {}
     private var buttonIcons: Map<String, String> = emptyMap()
     private val iconBinder = SearchButtonIconBinder(context)
-    private val permissionRow = LinearLayout(context)
-    private val assistantButton = Button(context)
-    private val rootButton = Button(context)
     private var selectedIcon: Drawable? = null
     private var noticeView: TextView? = null
     private val hints = mutableListOf<TextView>()
@@ -102,25 +97,10 @@ internal class FloatingSearchPanel(
         header.addView(scopeSurface, LinearLayout.LayoutParams(-1, dp(48)).apply {
             topMargin = dp(4); bottomMargin = dp(6)
         })
-        permissionRow.orientation = LinearLayout.HORIZONTAL
-        assistantButton.text = "获取助手权限"
-        rootButton.text = "获取 Root 权限"
-        assistantButton.setOnClickListener { onAssistant() }
-        rootButton.setOnClickListener { onRoot() }
-        listOf(assistantButton, rootButton).forEachIndexed { index, button ->
-            button.isAllCaps = false; button.minHeight = dp(48)
-            button.minimumWidth = 0; button.setPadding(dp(8), 0, dp(8), 0)
-            button.contentDescription = button.text.toString() + "，打开授权页面，由你确认后申请"
-            permissionRow.addView(button, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
-                if (index == 0) marginEnd = dp(8)
-            })
-        }
-        header.addView(permissionRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 clear.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
-                permissionRow.visibility = if (s.isNullOrBlank()) View.VISIBLE else View.GONE
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -156,7 +136,6 @@ internal class FloatingSearchPanel(
         repaint()
     }
     fun setMenuAction(action: () -> Unit) { onMenu = action }
-    fun setPermissionActions(assistant: () -> Unit, root: () -> Unit) { onAssistant = assistant; onRoot = root }
     fun setButtonIcons(value: Map<String, String>) { buttonIcons = value.toMap(); bindButtonIcons() }
     fun cancelIconLoads() { iconBinder.cancel() }
     private fun bindButtonIcons() {
@@ -165,8 +144,6 @@ internal class FloatingSearchPanel(
         iconBinder.image(menu, buttonIcons["button:menu"], "more", style.sub, 24)
         iconBinder.image(ai, buttonIcons["button:ai"], "sparkle", style.sub, 24)
         iconBinder.image(manageIcon, buttonIcons["button:manage"], "settings", style.sub, 22)
-        iconBinder.text(assistantButton, buttonIcons["button:assistant"], "shield", style.accent, 18)
-        iconBinder.text(rootButton, buttonIcons["button:root"], "zap", style.accent, 18)
         scopeTabs.iconLabels().forEach { (id, label) ->
             // No default category icon: retain the compact text-only design until customized.
             iconBinder.text(label, buttonIcons["category:$id"], null, style.accent, 18)
@@ -199,10 +176,6 @@ internal class FloatingSearchPanel(
         surface.background = style.glass(21, backgroundBlur)
         scopeSurface.setBackgroundColor(Color.TRANSPARENT)
         scopeTabs.setBlurred(backgroundBlur)
-        listOf(assistantButton, rootButton).forEach {
-            it.background = style.glass(12, backgroundBlur)
-            it.setTextColor(style.sub); it.textSize = style.sp(11f)
-        }
         dock.background = style.glass(21, backgroundBlur)
         manage.background = style.glass(12, backgroundBlur)
         input.setTextColor(style.ink); input.setHintTextColor(style.quiet); input.textSize = style.sp(14f)
@@ -221,9 +194,8 @@ internal class FloatingSearchPanel(
         hints.forEach { it.setTextColor(style.sub) }
         bindButtonIcons()
     }
-    /** Separate categories and permission buttons; shared-window budget is unchanged. */
+    /** Search surfaces only; permission management belongs to settings. */
     fun glassSurfaces(): List<View> = listOf<View>(surface, dock) + scopeTabs.glassSurfaces() +
-        listOf<View>(assistantButton, rootButton) +
         (0 until results.childCount).map(results::getChildAt).filter { it.tag == "glass_result" }
     fun selected(name: String, glyph: String, appIcon: Drawable? = null) {
         current.contentDescription = "默认搜索方式 $name；有词时搜索，空输入选择默认，长按管理"

@@ -11,7 +11,9 @@ class RetrievalWiringTest(unittest.TestCase):
     def test_main_uses_one_joint_call(self):
         s = source('SearchMainActivity')
         self.assertIn('collect(if (variants.isNotEmpty()) listOf(actual) else emptyList())', s)
-        self.assertIn('NativeLocalSearch.searchJoint(applicationContext, query, signal, queryScopes)', s)
+        self.assertIn('NativeLocalSearch.searchJoint(applicationContext, query, signal, queryScopes,', s)
+        self.assertIn('NativeLocalSearch.JointSource.FAST', s)
+        self.assertIn('NativeLocalSearch.searchJoint(applicationContext, actual, providerSignal, queryScopes, source)', s)
         self.assertNotIn('NativeLocalSearch.search(applicationContext, variant', s)
     def test_joint_snapshots_read_once(self):
         s = source('NativeLocalSearch').split('internal fun searchJoint', 1)[1].split('internal fun pickedShortcuts', 1)[0]
@@ -81,8 +83,10 @@ class RetrievalWiringTest(unittest.TestCase):
         self.assertIn('SearchShortcutHost.isVisible(activity)', s)
     def test_all_search_shortcuts_route_through_gate(self):
         s = source('SearchMainActivity')
-        self.assertIn('SearchPersonalPolicy.shortcutKind(hit.kind)) openVisibleShortcut(hit, savedRef)', s)
-        self.assertIn('openVisibleShortcut(hit, ref)', s)
+        self.assertIn('SearchPersonalPolicy.shortcutKind(hit.kind)) openVisibleShortcut(hit, savedRef,', s)
+        self.assertIn('openVisibleShortcut(hit, ref,', s)
+        self.assertIn('currentQuery = { currentResult(raw, queryGeneration) }', s)
+        self.assertIn('currentQuery = { currentResult("", queryGeneration) }', s)
         self.assertIn('currentSession = valid', s)
     def test_prompt_revalidates_session(self):
         s = source('NativeLocalSearch')

@@ -6,6 +6,9 @@ internal object SearchPerformancePolicy {
     const val INPUT_IDLE_MS = 180L
     const val MAX_BINDS_PER_FRAME = 4
     const val BIND_BUDGET_NS = 1_500_000L
+    // Per optional Provider, including queued time. A deadline is a partial-result boundary,
+    // never evidence that the Provider contains no matches or that Binder has stopped running.
+    const val PROVIDER_BUDGET_MS = 1200L
 
     fun queryDelayMs(previousAtMs: Long?, nowMs: Long): Long = when {
         previousAtMs == null || nowMs < previousAtMs -> 0L

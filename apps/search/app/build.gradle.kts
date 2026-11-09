@@ -11,8 +11,8 @@ android {
         applicationId = "dev.omniflow.search"
         minSdk = 24
         targetSdk = 36
-        versionCode = 24
-        versionName = "0.26.5-dev"
+        versionCode = 25
+        versionName = "0.26.6-dev"
     }
     buildTypes {
         getByName("release") {
@@ -33,6 +33,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    testOptions { unitTests.isIncludeAndroidResources = true }
 }
 
 kotlin {
@@ -42,4 +43,16 @@ kotlin {
 dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
+}
+
+// Optional local SDK cache; normal test runs use Robolectric's standard resolver.
+tasks.withType<Test>().configureEach {
+    maxHeapSize = "1G"
+    maxParallelForks = 1
+    providers.gradleProperty("searchRobolectricSdkDir").orNull?.let { cache ->
+        systemProperty("robolectric.offline", "true")
+        systemProperty("robolectric.dependency.dir", file(cache).absolutePath)
+    }
 }

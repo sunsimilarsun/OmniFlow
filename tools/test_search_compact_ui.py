@@ -88,7 +88,10 @@ class SearchCompactSourceTest(unittest.TestCase):
         self.assertIn("loadSettingsAndSources()", failure)
         present = function(main, "presentCurrentResults")
         self.assertIn("cached.raw == query", present)
-        self.assertIn("renderResults(query,", present)
+        self.assertIn("presentBatch(query, cached.batch)", present)
+        delivery = function(main, "presentBatch")
+        self.assertIn("hasPermission(Manifest.permission.READ_CONTACTS)", delivery)
+        self.assertIn("SearchResultWindow.withPersonalAccess", delivery)
         self.assertNotIn("scheduleSearch(", present)
 
     def test_dock_rectangles_and_query_only_identity(self):

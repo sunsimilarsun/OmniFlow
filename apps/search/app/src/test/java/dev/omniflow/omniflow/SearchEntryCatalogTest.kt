@@ -5,6 +5,60 @@ import org.junit.Test
 
 /** No Android device, network or installed apps needed for deterministic policy. */
 class SearchEntryCatalogTest {
+    @Test fun savedCommunityFunctionKeepsItsOriginAndExistingSearchRoute() {
+        val candidate = SearchEntryCatalog.appFunctions.single { it.key == "alipay-scan" }
+        assertTrue(candidate.detail.contains("社区"))
+        assertTrue(candidate.requiresTest)
+        val rule = SearchEntryCatalog.toRule(candidate)
+        val saved = SearchEntryCatalog.savedFunctions(listOf(rule), emptyList(), emptyList(), emptyList()).single()
+        assertTrue(saved.saved)
+        assertTrue(saved.entry.detail.contains("社区"))
+        assertEquals(candidate.urlTemplate, saved.entry.urlTemplate)
+        assertTrue(SearchEntryCatalog.matches(saved.entry, "支付宝 扫一扫"))
+        val item = (saved.action as SearchEntryCatalog.FunctionAction.Open).item
+        assertEquals("configured_shortcut", item.kind)
+        assertEquals(rule, item.configuredRule)
+        assertEquals("com.eg.android.AlipayGphone", item.packageName)
+        assertTrue(SearchEntryCatalog.savedFunctions(listOf(rule.copy(enabled = false)),
+            emptyList(), emptyList(), emptyList()).isEmpty())
+    }
+
+    @Test fun savedReferencesRemainAvailableWithoutEnumeratingLaunchersOrSystemShortcuts() {
+        val owner = "org.example.app"
+        val static = StaticShortcutPolicy.Ref(owner, "$owner.Main", "compose", "a".repeat(64), "写作", "应用")
+        val picked = NativePickedShortcutStore.Entry("home", "回家", owner, "private-data")
+        val system = NativeSystemShortcutStore.Ref(owner, "alarm", "闹钟")
+        val rows = SearchEntryCatalog.savedFunctions(emptyList(), listOf(picked), listOf(static), listOf(system))
+        assertEquals(3, rows.size)
+        assertTrue(rows.all { it.saved })
+        assertEquals("static_shortcut", (rows.single { it.entry.staticRef != null }.action as
+            SearchEntryCatalog.FunctionAction.Open).item.kind)
+        assertEquals(system, (rows.single { it.action is SearchEntryCatalog.FunctionAction.System }.action as
+            SearchEntryCatalog.FunctionAction.System).ref)
+    }
+
+    @Test fun refreshDoesNotReviveRemovedSavedActionsFromAnOldScan() {
+        val rule = SearchEntryCatalog.toRule(SearchEntryCatalog.appFunctions.first())
+        val stale = SearchEntryCatalog.savedFunctions(listOf(rule), emptyList(), emptyList(), emptyList())
+        assertTrue(SearchEntryCatalog.mergeCurated(emptyList(), stale).isEmpty())
+        val community = SearchEntryCatalog.Candidate(SearchEntryCatalog.appFunctions.first(), false, "候选", true)
+        assertEquals(listOf(community), SearchEntryCatalog.mergeCurated(listOf(community), stale))
+        assertFalse(SearchEntryCatalog.mergeCurated(listOf(community), stale).single().saved)
+    }
+
+    @Test fun pendingStaticTrialKeepsNewFingerprintWhileSavedReferenceIsStillOld() {
+        val owner = "org.example.app"
+        val old = StaticShortcutPolicy.Ref(owner, "$owner.Main", "compose", "a".repeat(64), "写作", "应用")
+        val saved = SearchEntryCatalog.savedFunctions(emptyList(), emptyList(), listOf(old), emptyList())
+        val trial = saved.single().entry.copy(staticRef = old.copy(fingerprint = "b".repeat(64)))
+        val merged = SearchEntryCatalog.mergeCurated(saved, emptyList(), trial)
+        assertEquals(1, merged.size)
+        assertEquals(trial.staticRef, merged.single().entry.staticRef)
+        assertNull(merged.single().action)
+        assertFalse(merged.single().saved)
+        assertTrue(merged.single().entry.requiresTest)
+    }
+
     @Test fun matchingSystemAndStaticEntriesShareOneRowAndRetainBothOpenMethods() {
         val owner = "org.example.app"
         val staticRef = StaticShortcutPolicy.Ref(owner, "$owner.Main", "compose", "a".repeat(64), "写作", "应用")

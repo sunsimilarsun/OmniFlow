@@ -13,6 +13,22 @@ internal object SearchResultWindow {
             else groups[scope] ?: Page(emptyList(), 0)
     }
 
+    /** Contact/calendar categories are disjoint. Remove their full matched counts as well as
+     * visible rows when access is withdrawn; a queued partial batch cannot restore them.
+     */
+    fun <T> withPersonalAccess(snapshot: Snapshot<T>, contacts: Boolean, calendar: Boolean,
+                              kind: (T) -> String): Snapshot<T> {
+        if (contacts && calendar) return snapshot
+        val removedScopes = setOfNotNull(SearchResultScope.CONTACT.takeUnless { contacts },
+            SearchResultScope.CALENDAR.takeUnless { calendar })
+        val removedCount = removedScopes.sumOf { snapshot.groups[it]?.matched ?: 0 }
+        fun allowed(item: T) = SearchResultAccess.permitted(kind(item), contacts, calendar)
+        return Snapshot(Page(snapshot.all.items.filter(::allowed), (snapshot.all.matched - removedCount).coerceAtLeast(0)),
+            snapshot.groups.mapValues { (scope, page) ->
+                if (scope in removedScopes) Page(emptyList(), 0) else page
+            })
+    }
+
     fun <T> build(ordered: List<T>, kind: (T) -> String,
                   limit: Int = SearchCandidatePolicy.DISPLAY_LIMIT,
                   checkCancelled: () -> Unit = {}): Snapshot<T> {

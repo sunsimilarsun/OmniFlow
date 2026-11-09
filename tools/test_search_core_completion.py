@@ -47,7 +47,8 @@ class SearchCoreCompletionSourceTest(unittest.TestCase):
         self.assertIn('获取助手权限',value)
         self.assertIn('获取 / 验证 Root 权限',value)
         self.assertIn('verifyAfterManager',value)
-        self.assertIn('Root 搜索执行后端仍未接入',value)
+        self.assertIn('当前没有 Root 搜索后端',value)
+        self.assertIn('高级诊断 · Root',value)
 
     def test_no_automatic_root_on_every_resume(self):
         value=text('SearchAccessActivity.kt')

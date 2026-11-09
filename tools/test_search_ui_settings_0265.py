@@ -29,14 +29,13 @@ class SearchUiSettingsSourceTest(unittest.TestCase):
         for item in ["dp(6)", "style.glass(12, blurred)", "canvas.drawRoundRect", "minimumHeight = dp(48)"]:
             self.assertIn(item, code)
         self.assertNotIn("removeAllViews", code)
-    def test_permissions_are_explicit_landing_jumps(self):
+    def test_search_surface_has_no_permission_actions(self):
         panel = text("FloatingSearchPanel")
-        self.assertIn('assistantButton.text = "获取助手权限"', panel)
-        self.assertIn('rootButton.text = "获取 Root 权限"', panel)
-        self.assertIn("if (s.isNullOrBlank()) View.VISIBLE else View.GONE", panel)
+        for removed in ["permissionRow", "assistantButton", "rootButton", "setPermissionActions"]:
+            self.assertNotIn(removed, panel)
         main = text("SearchMainActivity")
-        self.assertIn('SearchSettingsNavigation.access(this, "assistant")', main)
-        self.assertIn('SearchSettingsNavigation.access(this, "root")', main)
+        self.assertNotIn("setPermissionActions", main)
+        self.assertNotIn("requestPermissions(", main)
         self.assertNotIn("SearchRootProbe.verify()", main)
     def test_navigation_never_requests_privileges(self):
         code = text("SearchSettingsNavigation")
@@ -114,7 +113,8 @@ class SearchUiSettingsSourceTest(unittest.TestCase):
         self.assertNotIn("NativeRouteStore.save", picker)
     def test_icons_cannot_retarget_actions(self):
         policy = text("SearchButtonIconPolicy")
-        self.assertIn("icons.keys.all { it in targets }", policy)
+        self.assertIn("icons.keys.all { it in acceptedKeys }", policy)
+        self.assertIn('targets.keys + setOf("button:assistant", "button:root")', policy)
         self.assertIn("current[key] == expected", policy)
         self.assertNotIn("startActivity", policy)
         self.assertNotIn("Intent", policy.split("internal object",1)[1])
@@ -168,7 +168,7 @@ class SearchUiSettingsSourceTest(unittest.TestCase):
             self.assertNotIn(bad,gradle)
         self.assertIn("minSdk = 24",gradle)
         self.assertIn("targetSdk = 36",gradle)
-        self.assertIn("versionCode = 24",gradle)
+        self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", gradle).group(1)), 25)
 
     def test_configured_entry_icons_share_source_override(self):
         main = text("SearchMainActivity")

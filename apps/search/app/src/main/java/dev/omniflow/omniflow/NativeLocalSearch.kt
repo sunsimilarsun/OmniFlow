@@ -329,24 +329,29 @@ object NativeLocalSearch {
 
     internal data class JointResult(val result: Result, val verifiedMatches: Set<Item>, val warnings: List<String>)
 
+    internal enum class JointSource { ALL, FAST, SYSTEM_SHORTCUTS, CONTACTS, CALENDAR }
+
     /** Query each app/shortcut snapshot once, matching ALL terms before any display cap.
      * Personal Providers stay bounded and cancellable; no private index is constructed.
      */
     internal fun searchJoint(context: Context, text: String, cancellation: CancellationSignal,
-                             scopes: SearchScopes): JointResult {
+                             scopes: SearchScopes, source: JointSource = JointSource.ALL): JointResult {
         check(Looper.myLooper() != Looper.getMainLooper()) { "本机搜索必须在后台执行" }
         checkCancellation(cancellation)
         if (NativeSearchUtilities.looksLikeCalculation(text) || !shouldSearchLocal(text))
             return JointResult(search(context, text, cancellation, scopes), emptySet(), emptyList())
         val plan = SearchCandidatePolicy.plan(text)
+        val fast = source in setOf(JointSource.ALL, JointSource.FAST)
+        val systemShortcuts = source in setOf(JointSource.ALL, JointSource.SYSTEM_SHORTCUTS)
+        val contacts = source in setOf(JointSource.ALL, JointSource.CONTACTS)
+        val calendar = source in setOf(JointSource.ALL, JointSource.CALENDAR)
         val warnings = linkedSetOf<String>()
         val items = ArrayList<Item>()
         val verified = HashSet<Item>()
-        val readings = HashMap<String, String?>()
+        val readings = SearchTranscriptionMemo(::reading)
         fun transcribe(value: String): String? {
             checkCancellation(cancellation)
-            if (!readings.containsKey(value)) readings[value] = reading(value)
-            return readings[value]
+            return readings.read(value)
         }
         fun score(fields: List<String>, label: String, pkg: String, allowFullName: Boolean = false,
                   secondary: String? = null): Int? = SearchCandidatePolicy.rank(plan, fields, { term ->
@@ -366,8 +371,11 @@ object NativeLocalSearch {
             items += selected.items; verified += selected.items
         }
         var appsSnapshot = LauncherSnapshot(0L, emptyList(), "disabled")
-        val appStatus = if (!scopes.apps) "disabled" else guardedProvider {
+        val appStatus = if (!fast) "not_searched" else if (!scopes.apps) "disabled" else guardedProvider {
             appsSnapshot = launcherApps(context, cancellation)
+            // These readings were computed once with the application snapshot. Reuse nulls too:
+            // an unavailable ICU transcription must not be retried for every input character.
+            appsSnapshot.items.forEach { readings.seed(it.label, it.reading) }
             if (appsSnapshot.truncated) warnings += "可见应用枚举达到512项上限，结果可能不完整"
             append("应用", appsSnapshot.items.mapNotNull { entry ->
                 checkCancellation(cancellation)
@@ -377,9 +385,13 @@ object NativeLocalSearch {
                     componentName = entry.componentName, rank = rank)
             })
         }
-        val appNames = appsSnapshot.items.associate { it.packageName to it.label }
+        // Slow lanes start after FAST has published. Reading an existing public snapshot needs
+        // no PackageManager call or launcher lock, even when that source later stalls.
+        val knownApps = if (fast) appsSnapshot.items else launcherSnapshot?.items.orEmpty()
+        knownApps.forEach { readings.seed(it.label, it.reading) }
+        val appNames = knownApps.associate { it.packageName to it.label }
         var shortcuts = NativeShortcutSearch.Snapshot(emptyList(), "disabled")
-        val shortcutReadStatus = if (!scopes.apps) "disabled" else if (!plan.terms.any(::shortQueryAllowed))
+        val shortcutReadStatus = if (!systemShortcuts) "not_searched" else if (!scopes.apps) "disabled" else if (!plan.terms.any(::shortQueryAllowed))
             "short_query" else guardedProvider {
             shortcuts = NativeShortcutSearch.snapshot(context, cancellation)
             if (shortcuts.truncated) warnings += "系统快捷方式快照已截断，结果可能不完整"
@@ -393,7 +405,7 @@ object NativeLocalSearch {
                     shortcutId = entry.id, rank = rank)
             })
         }
-        val pickedStatus = if (!scopes.apps) "disabled" else guardedProvider {
+        val pickedStatus = if (!fast) "not_searched" else if (!scopes.apps) "disabled" else guardedProvider {
             append("创建器入口", NativePickedShortcutStore.load(context).mapNotNull { entry ->
                 checkCancellation(cancellation)
                 val parent = appNames[entry.owner] ?: entry.owner
@@ -403,7 +415,7 @@ object NativeLocalSearch {
                     shortcutId = entry.id, rank = rank)
             })
         }
-        val configuredStatus = if (!scopes.apps) "disabled" else guardedProvider {
+        val configuredStatus = if (!fast) "not_searched" else if (!scopes.apps) "disabled" else guardedProvider {
             append("自定义入口", NativeRouteStore.loadCached(context).filter(::isConfiguredShortcut).mapNotNull { rule ->
                 checkCancellation(cancellation)
                 val rank = score(listOf(rule.name, rule.packageName.orEmpty(), rule.alias), rule.name,
@@ -413,7 +425,7 @@ object NativeLocalSearch {
                     routeRuleId = rule.id, rank = rank).bindConfiguredRoute(rule)
             })
         }
-        if (scopes.apps) {
+        if (fast && scopes.apps) {
             val state = guardedProvider {
                 val perTerm = plan.terms.map { term ->
                     checkCancellation(cancellation); NativeSearchUtilities.settings(term)
@@ -431,7 +443,7 @@ object NativeLocalSearch {
         var calendarGranted = granted(context, Manifest.permission.READ_CALENDAR)
         val contactRows = ArrayList<Item>()
         val contactsBudget = SearchCandidatePolicy.RowBudget(SearchCandidatePolicy.CONTACT_ROWS_PER_QUERY)
-        val contactStates = plan.terms.map { term ->
+        val contactStates = if (!contacts) listOf("not_searched") else plan.terms.map { term ->
             checkCancellation(cancellation)
             val state = providerState(scopes.contacts, contactsGranted, term)
             if (state != "available") state else if (contactsBudget.remaining == 0) {
@@ -448,7 +460,7 @@ object NativeLocalSearch {
         contactsGranted = contactsGranted && granted(context, Manifest.permission.READ_CONTACTS)
         if (contactsGranted && contactStatus != "permission_denied") items += contactRows
         val calendarRows = ArrayList<Item>()
-        val calendarState = providerState(scopes.calendar, calendarGranted, text)
+        val calendarState = if (!calendar) "not_searched" else providerState(scopes.calendar, calendarGranted, text)
         val calendarStatus = if (calendarState != "available") calendarState else guardedProvider {
             searchCalendar(context, text, cancellation, calendarRows, terms = plan.terms,
                 limit = SearchCandidatePolicy.CALENDAR_ROWS_PER_QUERY,

@@ -25,7 +25,7 @@ class SearchSourcesCrashRecoveryTest(unittest.TestCase):
         root = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         pages = {entry.get(ANDROID + "name"): entry for entry in
                  root.findall("./application/activity")}
-        self.assertIn('SearchProductActivity.open(this, "sources")', main)
+        self.assertIn('SearchSettingsNavigation.product(this, "sources")', main)
         product = self.source("SearchProductActivity.kt")
         self.assertIn("Intent(context, SearchProductActivity::class.java)", product)
         self.assertIn("Intent(this, SearchSettingsActivity::class.java)", product)
@@ -82,7 +82,7 @@ class SearchSourcesCrashRecoveryTest(unittest.TestCase):
         main = self.source("SearchMainActivity.kt")
         self.assertIn("selected = false", main)
         self.assertIn("directTarget = true", main)
-        self.assertIn("NativeLocalSearch.search(", main)
+        self.assertIn("NativeLocalSearch.searchJoint(", main)
         tree = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         permissions = {x.get(ANDROID + "name") for x in tree.findall("uses-permission")}
         self.assertEqual(permissions, {"android.permission.READ_CONTACTS",

@@ -43,6 +43,8 @@ class SearchAccessActivity : Activity() {
     private var managerJob: Future<*>? = null
     private var restoreScroll: Int? = null
     private var focusPermission: String? = null
+    private var authorizationRequest = SearchAuthorizationRequest(null)
+    private var advancedExpanded = false
     private data class RetainedAccess(val assistantPending: Boolean, val verifyAfterManager: Boolean,
         val rootMessage: String, val scroll: Int)
     private var modal: AlertDialog? = null
@@ -52,6 +54,9 @@ class SearchAccessActivity : Activity() {
         super.onCreate(savedInstanceState)
         focusPermission = if (savedInstanceState == null) intent.getStringExtra("focus_permission")
             ?.takeIf { it in setOf("assistant", "root") } else null
+        authorizationRequest = SearchAuthorizationRequest(intent.getStringExtra("request_permission"), savedInstanceState != null)
+        intent.removeExtra("request_permission")
+        advancedExpanded = savedInstanceState?.getBoolean("advancedExpanded") ?: (focusPermission == "root")
         val retained = lastNonConfigurationInstance as? RetainedAccess
         assistantPending = retained?.assistantPending ?: savedInstanceState?.getBoolean("assistantPending", false) ?: false
         // Retain consent only across a configuration change, never replay su after process death.
@@ -60,13 +65,14 @@ class SearchAccessActivity : Activity() {
             "上次 Root 授权流程已中断，请点击获取 / 验证 Root 权限继续；未自动重新申请。"
             else "未验证。仅在你点击后请求或复验 Root，不会为手机安装 Root。"
         restoreScroll = retained?.scroll ?: savedInstanceState?.getInt("scroll", 0)
-        OmniNativeUi.applySystemBarContrast(window, OmniPalette.current(this).dark)
         rows = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(12), dp(12), dp(24))
         }
         root = ScrollView(this).apply { addView(rows); setBackgroundColor(Color.TRANSPARENT) }
         setContentView(root)
+        // API 30+ PhoneWindow needs its decor installed before obtaining the insets controller.
+        OmniNativeUi.applySystemBarContrast(window, OmniPalette.current(this).dark)
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
             root.setOnApplyWindowInsetsListener { view, insets ->
@@ -83,10 +89,15 @@ class SearchAccessActivity : Activity() {
     override fun onNewIntent(incoming: Intent) {
         super.onNewIntent(incoming); setIntent(incoming)
         focusPermission = incoming.getStringExtra("focus_permission")?.takeIf { it in setOf("assistant", "root") }
-        render() // Navigation only; requestAssistant/startRootVerification still require button clicks.
+        authorizationRequest = SearchAuthorizationRequest(incoming.getStringExtra("request_permission"))
+        incoming.removeExtra("request_permission")
+        if (focusPermission == "root") advancedExpanded = true
+        render()
+        if (resumed) consumeAuthorizationRequest()
     }
     override fun onResume() {
         super.onResume(); resumed = true; glass.start(); refresh()
+        consumeAuthorizationRequest()
         if (verifyAfterManager) {
             verifyAfterManager = false
             startRootVerification() // Explicitly consented to by "打开管理器并返回复验".
@@ -112,6 +123,7 @@ class SearchAccessActivity : Activity() {
         outState.putBoolean("assistantPending", assistantPending)
         outState.putBoolean("rootFlowPending", rootBusy || verifyAfterManager)
         outState.putInt("scroll", root.scrollY)
+        outState.putBoolean("advancedExpanded", advancedExpanded)
         // Never persist a GRANTED result: the next instance must query the current system state.
         super.onSaveInstanceState(outState)
     }
@@ -167,16 +179,20 @@ class SearchAccessActivity : Activity() {
 
     private fun requestAssistant() {
         if (!resumed || assistantPending) return
-        showDialog(AlertDialog.Builder(this).setTitle("获取助手权限")
-            .setMessage("将打开 Android 的默认助手选择。选择 Search 会替换原默认助手，但不会更换桌面、录音或读取屏幕。返回后核验真实资格。")
-            .setPositiveButton("打开系统授权") { _, _ ->
-                beginAssistantRequest()
-                runCatching { SearchAssistantAccess.request(this) }.onFailure {
-                    assistantPending = false
-                    assistantNote = it.message ?: "无法打开系统授权入口"
-                    render()
-                }
-            }.setNegativeButton("取消", null).create())
+        beginAssistantRequest()
+        runCatching { SearchAssistantAccess.request(this) }.onFailure {
+            assistantPending = false
+            assistantNote = it.message ?: "无法打开系统授权入口"
+            render()
+        }
+    }
+
+    private fun consumeAuthorizationRequest() {
+        // This action comes only from an explicit in-app button. Clear before any side effect.
+        when (authorizationRequest.consume()) {
+            "assistant" -> requestAssistant()
+            "root" -> { advancedExpanded = true; startRootVerification() }
+        }
     }
 
     private fun startRootVerification() {
@@ -242,6 +258,7 @@ class SearchAccessActivity : Activity() {
         section("普通模式 · 可用", "应用、公开搜索和手动入口不要求 Root 或默认助手。系统快捷方式、联系人和日程各有独立授权条件。")
         val current = state
         section("助手权限", buildString {
+            append("选择 Search 会替换原默认助手，现有桌面保持不变。\n")
             if (current == null) append(if (checking) "正在检查系统状态…" else "状态未确认")
             else {
                 append("助手角色：")
@@ -261,16 +278,15 @@ class SearchAccessActivity : Activity() {
             }.isEnabled = !assistantPending
             button(this, if (checking) "正在检查…" else "重新检查助手资格") { refresh() }.isEnabled = !checking
         }
-        section("Root 权限", rootMessage + "\n仅执行固定身份验证命令，不读取私有数据、不修改系统。部分管理器版本需先在超级用户页手动允许。Root 搜索执行后端仍未接入。") {
+        if (advancedExpanded) section("高级诊断 · Root", rootMessage + "\n仅执行固定身份验证命令，不读取私有数据、不修改系统。部分管理器版本需先在超级用户页手动允许。当前没有 Root 搜索后端，授权不会增加可用搜索入口。") {
             button(this, if (rootBusy) "正在请求 / 验证…" else "获取 / 验证 Root 权限") {
-                showDialog(AlertDialog.Builder(this@SearchAccessActivity).setTitle("获取 Root 权限")
-                    .setMessage("仅在已具有 Root 环境的手机上请求授权，并执行 su -c id -u 验证身份。管理器可能显示请求，也可能需要先手动允许 Search。不会安装 Root，不会自动开启其他功能。")
-                    .setPositiveButton("申请并验证") { _, _ -> startRootVerification() }
-                    .setNegativeButton("取消", null).create())
+                startRootVerification()
             }.isEnabled = !rootBusy
             if (rootBusy) button(this, "取消本次检查") { cancelRootVerification() }
             button(this, if (managerBusy) "正在查找 Root 管理器…" else "打开 Root 管理器并返回复验") { openRootManager() }
                 .isEnabled = !rootBusy && !managerBusy
+        } else section("高级诊断", "可手动检查 Root 身份；当前不用于搜索，也不增加可发现的入口。") {
+            button(this, "查看高级诊断") { advancedExpanded = true; focusPermission = "root"; render() }
         }
         section("快捷方式", "添加到清单仍是本机引用；“固定到 Search”会单独申请系统固定。已固定的同一入口由 Android 在每次启动时核验。") {
             button(this, "查看全部快捷方式与诊断") {
@@ -295,7 +311,7 @@ class SearchAccessActivity : Activity() {
         val p = OmniPalette.current(this)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            tag = when (title) { "助手权限" -> "assistant"; "Root 权限" -> "root"; else -> null }
+            tag = when (title) { "助手权限" -> "assistant"; "高级诊断 · Root" -> "root"; else -> null }
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = OmniNativeUi.glassBackground(this@SearchAccessActivity, p, 18, false)
             addView(TextView(this@SearchAccessActivity).apply { text = title; textSize = 17f; setTextColor(p.text) })

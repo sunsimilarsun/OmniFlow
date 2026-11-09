@@ -17,6 +17,12 @@ internal object SearchSettingsNavigation {
         require(focus in setOf("assistant", "root"))
         launch(context, Intent(context, SearchAccessActivity::class.java).putExtra("focus_permission", focus))
     }
+    /** Only call from a visible authorization button; plain access() remains navigation only. */
+    fun requestAccess(context: Context, permission: String) {
+        require(permission in setOf("assistant", "root"))
+        launch(context, Intent(context, SearchAccessActivity::class.java)
+            .putExtra("focus_permission", permission).putExtra("request_permission", permission))
+    }
     fun icons(context: Context) = launch(context, Intent(context, SearchIconSettingsActivity::class.java))
     fun backup(context: Context) = launch(context, Intent(context, SearchBackupActivity::class.java))
     fun personal(context: Context, page: String) {

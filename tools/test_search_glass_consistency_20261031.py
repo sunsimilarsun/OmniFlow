@@ -19,7 +19,11 @@ class SearchVisualConsistencyTest(unittest.TestCase):
     def test_main_is_frosted_and_managers_use_safe_theme(self):
         tree = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         activities = tree.findall("./application/activity")
-        self.assertEqual(len(activities), 6)
+        self.assertEqual({x.get(ANDROID + "name").rsplit(".", 1)[-1] for x in activities}, {
+            "SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity",
+            "SearchProductActivity", "SearchAccessActivity", "SearchShortcutsActivity",
+            "SearchPersonalActivity", "SearchBackupActivity", "SearchSettingsHubActivity",
+            "SearchIconSettingsActivity"})
         names = {x.get(ANDROID + "name"): x for x in activities}
         self.assertEqual(names["dev.omniflow.omniflow.SearchMainActivity"].get(
             ANDROID + "theme"), "@style/SearchTransparentWindow")
@@ -104,7 +108,7 @@ class SearchVisualConsistencyTest(unittest.TestCase):
         main = self.source("SearchMainActivity.kt")
         self.assertIn("selected = false", main)
         self.assertIn("directTarget = true", main)
-        self.assertIn("NativeLocalSearch.search(", main)
+        self.assertIn("NativeLocalSearch.searchJoint(", main)
         tree = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         permissions = {node.get(ANDROID + "name")
                        for node in tree.findall("uses-permission")}

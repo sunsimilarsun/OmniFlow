@@ -112,7 +112,8 @@ class StaticShortcutIntegrationTest(unittest.TestCase):
         self.assertIn('NativeStaticShortcutStore.load(context)', self.read('SearchStaticShortcutQuery.kt'))
         self.assertIn('queryScopes.apps', code)
         self.assertIn('staticReadFailed', code)
-        self.assertIn('NativeStaticShortcutStore.openAsync(this, hit, { resumedForInput && session == sessionGeneration })', code)
+        self.assertIn('NativeStaticShortcutStore.openAsync(this, hit,', code)
+        self.assertIn('{ currentResult(raw, queryGeneration) && session == sessionGeneration }', code)
         self.assertIn('"static_shortcut" -> "shortcut:"', code)
 
     def test_full_directory_has_management_and_deduplication(self):

@@ -37,11 +37,21 @@ class SearchOptimizationSourceTest(unittest.TestCase):
         self.assertIn('contactsStatus = merge { it.contactsStatus }',s)
         self.assertIn('calendarStatus = merge { it.calendarStatus }',s)
     def test_revoked_private_results_removed(self):
-        s=text('SearchMainActivity');self.assertIn('"contact" -> status?.contactsGranted == true',s)
-        self.assertIn('"calendar" -> status?.calendarGranted == true',s)
+        s=text('SearchMainActivity')
+        self.assertIn('status?.contactsGranted == true && hasPermission(Manifest.permission.READ_CONTACTS)',s)
+        self.assertIn('status?.calendarGranted == true && hasPermission(Manifest.permission.READ_CALENDAR)',s)
+        delivery=s[s.index('private fun presentBatch'):s.index('private fun mergedQueryStatus')]
+        self.assertIn('hasPermission(Manifest.permission.READ_CONTACTS)',delivery)
+        self.assertIn('hasPermission(Manifest.permission.READ_CALENDAR)',delivery)
+        self.assertIn('SearchResultWindow.withPersonalAccess',delivery)
     def test_no_false_permission_when_not_queried(self):
-        s=text('SearchMainActivity');self.assertIn('if (!enabled || granted == false)',s)
-        self.assertIn('else if (status == null)',s)
+        s=text('SearchMainActivity')
+        footer=s[s.index('private fun renderResultFooter'):s.index('private fun showLanding')]
+        # Authorization now lives in settings. Pending and denied are not presented as query errors.
+        self.assertIn('"permission_denied", "permission_required", "host_permission_required"',footer)
+        self.assertIn('pendingSources.isNotEmpty()',footer)
+        self.assertNotIn('openAccessModes()',footer)
+        self.assertNotIn('开启联系人搜索',footer)
     def test_failure_not_presented_as_empty(self):
         self.assertIn('本次检索未完整返回',text('SearchMainActivity'))
     def test_pinned_receipt_not_orphaned(self):
