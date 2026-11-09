@@ -6,7 +6,6 @@ import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -31,7 +30,8 @@ internal object MediaPlaylistStore {
         }
         fun headers(): Map<String, String> = MediaSourcePolicy.safeHeaders(
             url, mapOf("Referer" to referer, "User-Agent" to userAgent))
-        fun originLabel(): String = runCatching { Uri.parse(url).host }.getOrNull().orEmpty()
+        fun isLocal(): Boolean = url.startsWith("content://", ignoreCase = true)
+        fun originLabel(): String = if (isLocal()) "本地文件" else runCatching { Uri.parse(url).host }.getOrNull().orEmpty()
         fun displayTitle(): String {
             val raw = title.trim().take(160)
             val parsed = runCatching { Uri.parse(raw) }.getOrNull()
@@ -51,10 +51,12 @@ internal object MediaPlaylistStore {
     private data class Snapshot(val createdAt: Long, val items: List<Item>)
     fun item(url: String, kind: String, title: String, headers: Map<String, String>): Item? {
         if (url.length > 8192) return null
-        val safe = MediaSourcePolicy.safeHttpUrl(url) ?: return null
-        val clean = MediaSourcePolicy.safeHeaders(safe, headers)
-        val id = MessageDigest.getInstance("SHA-256").digest(safe.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        // A content URI remains a capability: the entry Activity verifies and
+        // retains the actual grant; the owner checks readability again on I/O.
+        val local = MediaLocalSourcePolicy.contentUri(url)
+        val safe = MediaSourcePolicy.safeHttpUrl(url) ?: local ?: return null
+        val clean = if (local != null) emptyMap() else MediaSourcePolicy.safeHeaders(safe, headers)
+        val id = MediaOfflineDownloads.stableId(safe, clean)
         return Item(id, safe, kind.take(20), title.take(160), clean["Referer"].orEmpty().take(512), clean["User-Agent"].orEmpty().take(1024))
     }
     /**

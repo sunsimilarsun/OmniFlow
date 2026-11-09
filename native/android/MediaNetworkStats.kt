@@ -87,8 +87,12 @@ object MediaNetworkStats {
                                      isNetwork: Boolean) {
             if (!isNetwork) return
             trackedRequests.incrementAndGet()
-            val session = if (dataSpec.position < 0) null else
-                NetworkTransfer(opaqueKey(dataSpec), dataSpec.position)
+            // The validated HTTP adapter uses an explicit Range header to avoid DefaultHttp's
+            // automatic prefix discard on HTTP 200. Preserve the logical position in diagnostics.
+            val requestStart = dataSpec.httpRequestHeaders.entries.firstOrNull {
+                it.key.equals("Range", true)
+            }?.value?.removePrefix("bytes=")?.substringBefore('-')?.toLongOrNull() ?: dataSpec.position
+            val session = if (requestStart < 0) null else NetworkTransfer(opaqueKey(dataSpec), requestStart)
             synchronized(active) {
                 if (session != null) active[source] = session
                 else active.remove(source)

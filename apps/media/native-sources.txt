@@ -1,0 +1,37 @@
+# Media-owned canonical files. Staged unchanged into this application at build time.
+# Browser, Core host, ZIP entrypoints and Flutter bridges are deliberately absent.
+DownloadTaskProjection.kt
+MediaBoundedCache.kt
+MediaDownloadPresentation.kt
+MediaDownloadService.kt
+MediaDownloadsActivity.kt
+MediaHlsHeaderIndex.kt
+MediaHlsScope.kt
+MediaHttpDataSources.kt
+MediaLocalSourcePolicy.kt
+MediaNetworkPolicy.kt
+MediaNetworkStats.kt
+MediaOfflineDownloads.kt
+MediaOfflinePolicy.kt
+MediaPendingSaveGuard.kt
+MediaPlaybackCache.kt
+MediaPlaybackHistoryStore.kt
+MediaPlaybackService.kt
+MediaPlayerActivity.kt
+MediaPlayerPanel.kt
+MediaPlaylistStore.kt
+MediaPortableJsonGuard.kt
+MediaRangeOverlapLedger.kt
+MediaRecentItems.kt
+MediaRequestContext.kt
+MediaResourceIdentity.kt
+MediaSavedCandidateMatch.kt
+MediaStoragePolicy.kt
+MediaTaskProjection.kt
+MediaUiErrors.kt
+MediaValidatedDataSource.kt
+MediaVisuals.kt
+PlaybackSessionOwner.kt
+PlaybackUiState.kt
+PlayerModeController.kt
+PlayerPipActionReceiver.kt

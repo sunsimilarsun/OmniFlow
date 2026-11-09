@@ -1,0 +1,187 @@
+package dev.omniflow.omniflow
+
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.ContentMetadata
+import androidx.media3.datasource.cache.ContentMetadataMutations
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+
+/** Validators are checked before new bytes reach the cache; changed versions never get appended. */
+@OptIn(UnstableApi::class)
+internal class MediaValidatedDataSource(
+    private val upstream: HttpDataSource,
+    private val cache: Cache,
+    private val resourceId: String,
+    private val rootUrl: String,
+    private val headers: Map<String, String>,
+    private val beforeOpen: () -> Unit,
+    private val onFailure: (String) -> Unit
+) : DataSource {
+    companion object {
+        private const val ETAG = "custom_media_etag"
+        private const val MODIFIED = "custom_media_modified"
+        private val validatedInProcess = ConcurrentHashMap.newKeySet<String>()
+    }
+    private var deadlineMs = Long.MAX_VALUE
+    private var remaining = C.LENGTH_UNSET.toLong()
+    private var budgetBytes = 0L
+    private var budgetCheckedAtMs = 0L
+
+    override fun addTransferListener(listener: TransferListener) = upstream.addTransferListener(listener)
+    override fun getUri(): Uri? = upstream.uri
+    override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
+
+    private fun fail(reason: String): Nothing {
+        onFailure(reason)
+        throw MediaTransferException(reason)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        try { beforeOpen() } catch (error: MediaTransferException) { fail(error.reason) }
+        budgetBytes = 0
+        budgetCheckedAtMs = android.os.SystemClock.elapsedRealtime()
+        val url = MediaSourcePolicy.safeHttpUrl(dataSpec.uri.toString())
+            ?: fail("UNSUPPORTED_URI")
+        val key = MediaResourceIdentity.key(resourceId, url)
+        val metadata = cache.getContentMetadata(key)
+        if (dataSpec.position > 0 && metadata.get("custom_media_no_range", 0L) == 1L)
+            fail("RANGE_UNSUPPORTED")
+        val saved = MediaRepresentationPolicy.Version(metadata.get(ETAG, "").orEmpty(),
+            metadata.get(MODIFIED, "").orEmpty(), ContentMetadata.getContentLength(metadata))
+        val oldBytes = cache.getCachedBytes(key, 0, C.LENGTH_UNSET.toLong())
+        if (oldBytes > 0 && key !in validatedInProcess && saved.validator == null)
+            fail("UNVERIFIABLE_RESUME")
+        val scoped = if (MediaSourcePolicy.sameOrigin(rootUrl, url))
+            MediaSourcePolicy.safeHeaders(url, headers) else emptyMap()
+        val requestHeaders = scoped.toMutableMap()
+        // Do not trust arbitrary headers attached to a DataSpec/manifest.
+        if (dataSpec.position > 0 || dataSpec.length != C.LENGTH_UNSET.toLong()) {
+            val end = if (dataSpec.length == C.LENGTH_UNSET.toLong()) "" else
+                (dataSpec.position + dataSpec.length - 1).toString()
+            requestHeaders["Range"] = "bytes=${dataSpec.position}-$end"
+            saved.validator?.let { requestHeaders["If-Range"] = it }
+        }
+        requestHeaders["Accept-Encoding"] = "identity"
+        // DefaultHttpDataSource otherwise skips position bytes BEFORE returning open() on HTTP 200.
+        // Pass an explicit Range header with a zero-position, unbounded upstream DataSpec so that
+        // we can reject ignored/changed ranges before reading a single response-body byte.
+        val checked = dataSpec.buildUpon().setPosition(0).setLength(C.LENGTH_UNSET.toLong())
+            .setHttpRequestHeaders(requestHeaders).build()
+        try {
+            val result = upstream.open(checked)
+            deadlineMs = if (dataSpec.length in 1..MediaBoundedCache.BLOCK_BYTES)
+                android.os.SystemClock.elapsedRealtime() + 15_000 else Long.MAX_VALUE
+            val response = upstream.responseHeaders
+            fun header(name: String) = response.entries.firstOrNull {
+                it.key.equals(name, true)
+            }?.value?.firstOrNull()
+            val status = upstream.responseCode
+            val current = MediaRepresentationPolicy.Version(
+                header("ETag").orEmpty().takeIf { it.length <= 512 }.orEmpty(), header("Last-Modified").orEmpty().takeIf { it.length <= 128 }.orEmpty(),
+                MediaRepresentationPolicy.totalLength(status, header("Content-Range"), header("Content-Length")))
+            if (header("Content-Encoding")?.let { !it.equals("identity", true) } == true)
+                fail("HTTP_ENCODING_UNSUPPORTED")
+            if (oldBytes > 0 && saved.validator == null && current.validator != null) fail("UNVERIFIABLE_RESUME")
+            if (oldBytes > 0 && MediaRepresentationPolicy.changed(saved, current)) fail("CONTENT_CHANGED")
+            val priorTarget = ContentMetadata.getRedirectedUri(metadata)?.toString() ?: url
+            if (oldBytes > 0 && upstream.uri?.toString()?.let { it != priorTarget } == true)
+                fail("CONTENT_CHANGED")
+            if (oldBytes > 0 && ((saved.etag.isNotBlank() && !saved.etag.startsWith("W/") && current.etag.isBlank()) ||
+                    (saved.modified.isNotBlank() && current.modified.isBlank() && current.etag.isBlank())))
+                fail("UNVERIFIABLE_RESUME")
+            if (dataSpec.position > 0 && status == 200) fail("RANGE_UNSUPPORTED")
+            if (status == 200 && metadata.get("custom_media_range", 0L) == 1L &&
+                dataSpec.length in 1..MediaBoundedCache.BLOCK_BYTES) fail("RANGE_UNSUPPORTED")
+            if (status == 206 && !MediaRepresentationPolicy.validRange(
+                    header("Content-Range"), dataSpec.position, dataSpec.length)) fail("INVALID_CONTENT_RANGE")
+            val rangeLength = if (status == 206) header("Content-Range")?.let {
+                val interval = it.substringAfter(' ').substringBefore('/').split('-')
+                interval[1].toLong() - interval[0].toLong() + 1
+            } else null
+            if (rangeLength != null && header("Content-Length")?.let { it.toLongOrNull() != rangeLength } == true)
+                fail("INVALID_CONTENT_RANGE")
+            val mutations = ContentMetadataMutations()
+            if (status == 206) mutations.set("custom_media_range", 1L)
+            else if (status == 200 && dataSpec.length > 0)
+                mutations.set("custom_media_no_range", 1L)
+            if (current.etag.isNotBlank()) mutations.set(ETAG, current.etag)
+            if (current.modified.isNotBlank()) mutations.set(MODIFIED, current.modified)
+            if (current.length >= 0) ContentMetadataMutations.setContentLength(mutations, current.length)
+            cache.applyContentMetadataMutations(key, mutations)
+            validatedInProcess.add(key)
+            remaining = rangeLength ?: if (dataSpec.length == C.LENGTH_UNSET.toLong()) result else
+                if (result == C.LENGTH_UNSET.toLong()) dataSpec.length else minOf(result, dataSpec.length)
+            return remaining
+        } catch (error: HttpDataSource.InvalidResponseCodeException) {
+            val actualTarget = upstream.uri?.toString()
+            runCatching { upstream.close() }
+            fun errorHeader(name: String) = error.headerFields.entries.firstOrNull { it.key.equals(name, true) }
+                ?.value?.firstOrNull()
+            val range = errorHeader("Content-Range").orEmpty()
+            val total = Regex("bytes [*]/([0-9]+)", RegexOption.IGNORE_CASE).matchEntire(range)
+                ?.groupValues?.get(1)?.toLongOrNull()
+            if (error.responseCode == 416 && total != null && saved.length >= 0 && total != saved.length)
+                fail("CONTENT_CHANGED")
+            val sameValidator = when {
+                saved.etag.isNotBlank() && !saved.etag.startsWith("W/") -> errorHeader("ETag") == saved.etag
+                saved.modified.isNotBlank() -> errorHeader("Last-Modified") == saved.modified
+                else -> false
+            }
+            val sameTarget = actualTarget != null && actualTarget == (ContentMetadata.getRedirectedUri(metadata)?.toString() ?: url)
+            if (error.responseCode == 416 && total == dataSpec.position && total == saved.length &&
+                sameValidator && sameTarget) {
+                remaining = 0
+                return 0
+            }
+            fail(when (error.responseCode) {
+                401, 403, 404, 410 -> "AUTH_REFRESH_REQUIRED"
+                416 -> "RANGE_NOT_SATISFIABLE"
+                else -> "HTTP_ERROR"
+            })
+        } catch (error: MediaTransferException) {
+            runCatching { upstream.close() }
+            throw error
+        } catch (_: IOException) {
+            runCatching { upstream.close() }
+            throw MediaTransferException("NETWORK_ERROR")
+        }
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int = try {
+        if (length == 0) 0
+        else if (remaining == 0L) C.RESULT_END_OF_INPUT
+        else {
+            if (android.os.SystemClock.elapsedRealtime() > deadlineMs) throw MediaTransferException("NETWORK_TIMEOUT")
+            val count = upstream.read(buffer, offset,
+                if (remaining < 0) length else minOf(length.toLong(), remaining).toInt())
+            if (count == C.RESULT_END_OF_INPUT && remaining > 0) throw MediaTransferException("NETWORK_ERROR")
+            if (count > 0) {
+                if (remaining >= 0) remaining -= count
+                budgetBytes += count
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (budgetBytes >= MediaBoundedCache.BLOCK_BYTES || now - budgetCheckedAtMs >= 500) {
+                    beforeOpen()
+                    budgetBytes = 0
+                    budgetCheckedAtMs = now
+                }
+            }
+            count
+        }
+    } catch (error: MediaTransferException) {
+        onFailure(error.reason)
+        throw error
+    } catch (_: IOException) { throw MediaTransferException("NETWORK_ERROR") }
+
+    override fun close() {
+        try { upstream.close() } catch (_: IOException) { throw MediaTransferException("NETWORK_ERROR") }
+        finally { deadlineMs = Long.MAX_VALUE; remaining = C.LENGTH_UNSET.toLong() }
+    }
+}

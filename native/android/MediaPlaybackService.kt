@@ -381,8 +381,8 @@ class MediaPlaybackService : MediaSessionService() {
             io.execute {
                 val state = runCatching {
                     source.activeDownloads.firstOrNull {
-                        it.request.id == MediaOfflineDownloads.stableId(target.url)
-                    } ?: source.index.getDownload(MediaOfflineDownloads.stableId(target.url))
+                        it.request.id == MediaOfflineDownloads.stableId(target.url, target.headers())
+                    } ?: source.index.getDownload(MediaOfflineDownloads.stableId(target.url, target.headers()))
                 }
                 main.post {
                     if (destroyed || ticket != queueSelectionGeneration ||
@@ -542,6 +542,7 @@ class MediaPlaybackService : MediaSessionService() {
 
     private fun publish() {
         if (destroyed || !::owner.isInitialized) return
+        owner.rememberPosition()
         val selected = owner.selection
         val rawUi = owner.snapshot()
         val ui = if (sessionError.isBlank()) rawUi else rawUi.copy(
@@ -685,6 +686,7 @@ internal class PlaybackSessionClient private constructor(
             ended = controller.playbackState == Player.STATE_ENDED,
             positionMs = controller.currentPosition.coerceAtLeast(0L),
             durationMs = controller.duration,
+            bufferedPositionMs = controller.bufferedPosition.coerceAtLeast(0L),
             seekable = controller.isCurrentMediaItemSeekable,
             speed = controller.playbackParameters.speed,
         )

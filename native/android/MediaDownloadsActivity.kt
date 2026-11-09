@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
 import android.view.ViewGroup
@@ -26,11 +27,19 @@ import java.util.concurrent.Executors
  */
 @OptIn(UnstableApi::class)
 class MediaDownloadsActivity : Activity() {
+    companion object { private const val EXPORT_DOCUMENT = 6201 }
     private val handler = Handler(Looper.getMainLooper())
     private var resumed = false
     private var scanRunning = false
     private var scanGeneration = 0
     private var renderFingerprint: String? = null
+    private var engineReady = false
+    private var pendingExportId: String? = null
+    private var requestHeaders: Map<String, Map<String, String>> = emptyMap()
+    private var waitingRequirements = 0
+    private var downloadsPaused = true
+    private val speedSamples = HashMap<String, Pair<Long, Long>>()
+    private val palette by lazy { MediaPalette.current(this) }
     private val scanExecutor = Executors.newSingleThreadExecutor { job ->
         Thread(job, "omniflow-downloads-scan").apply { isDaemon = true }
     }
@@ -48,14 +57,24 @@ class MediaDownloadsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingExportId = savedInstanceState?.getString("exportId")
+        window.statusBarColor = palette.screen
+        window.navigationBarColor = palette.screen
+        @Suppress("DEPRECATION")
+        val lightBars = if (palette.dark) 0 else android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+            (if (android.os.Build.VERSION.SDK_INT >= 26) android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = lightBars
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(palette.screen, palette.wash))
         }
         val heading = TextView(this).apply {
-            text = "← 返回 · 媒体库"
+            text = "← 返回 · 下载管理"
             textSize = 20f
-            setTextColor(Color.rgb(22, 79, 77))
+            setTextColor(palette.text)
             setPadding(dp(16), dp(18), dp(16), dp(16))
             setOnClickListener { finish() }
         }
@@ -67,13 +86,15 @@ class MediaDownloadsActivity : Activity() {
             hint = "输入 MP4 / HLS / 音频 URL"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             isSingleLine = true
+            setTextColor(palette.text); setHintTextColor(palette.muted)
+            background = MediaNativeUi.glassBackground(this@MediaDownloadsActivity, palette, 14, false)
             setPadding(dp(16), dp(6), dp(16), dp(6))
         }
         root.addView(urlField)
         root.addView(TextView(this).apply {
             text = "播放链接（不自动下载）"
             textSize = 15f
-            setTextColor(Color.rgb(22, 79, 77))
+            setTextColor(palette.text)
             setPadding(dp(16), dp(10), dp(16), dp(14))
             setOnClickListener {
                 val safe = MediaSourcePolicy.safeHttpUrl(urlField.text.toString().trim())
@@ -96,15 +117,28 @@ class MediaDownloadsActivity : Activity() {
         storageInfo = TextView(this).apply {
             text = "正在读取媒体库容量…"
             textSize = 13f
-            setTextColor(Color.rgb(22, 79, 77))
+            setTextColor(palette.text)
             setPadding(dp(16), dp(9), dp(16), dp(11))
             setOnClickListener { chooseStorageLimit() }
         }
         root.addView(storageInfo)
         root.addView(TextView(this).apply {
+            text = "恢复未暂停任务"
+            textSize = 15f
+            setTextColor(palette.text)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = MediaNativeUi.glassBackground(this@MediaDownloadsActivity, palette, 14, false)
+            setOnClickListener {
+                if (!engineReady) { toast("正在读取任务，请稍后再试"); return@setOnClickListener }
+                runCatching { MediaOfflineDownloads.resumePending(this@MediaDownloadsActivity) }
+                    .onSuccess { toast("已请求恢复符合网络条件的任务；用户暂停的任务保持暂停"); redraw() }
+                    .onFailure { toast(MediaUiErrors.describe(it)) }
+            }
+        })
+        root.addView(TextView(this).apply {
             text = "重置本次流量统计（不影响下载任务和缓存）"
             textSize = 12f
-            setTextColor(Color.rgb(22, 79, 77))
+            setTextColor(palette.text)
             setPadding(dp(16), dp(5), dp(16), dp(7))
             setOnClickListener {
                 MediaNetworkStats.resetCounters()
@@ -114,8 +148,9 @@ class MediaDownloadsActivity : Activity() {
             }
         })
         root.addView(TextView(this).apply {
-            text = "已下载资源保存在应用私有目录，暂不自动清理。移除任务会删除相关媒体数据；无法离线使用登录限制、DRM 或过期授权资源。"
+            text = "持久下载与临时缓存分别管理。已保存内容在 App 内离线播放；渐进式媒体可导出普通文件，HLS/DASH 尚不支持合并导出。"
             textSize = 13f
+            setTextColor(palette.secondary)
             setPadding(dp(16), dp(8), dp(16), dp(12))
         })
         val scroll = ScrollView(this)
@@ -128,22 +163,29 @@ class MediaDownloadsActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
         setContentView(root)
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            root.setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+            root.requestApplyInsets()
+        }
     }
 
     override fun onResume() {
         super.onResume()
         resumed = true
-        // A foreground user reopening Downloads may restart unfinished jobs.
-        // Per-task stopReason (user pause/quota) remains authoritative.
-        if (android.os.Build.VERSION.SDK_INT < 33 ||
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            runCatching {
-                androidx.media3.exoplayer.offline.DownloadService.startForeground(
-                    this, MediaDownloadService::class.java)
-            }
+        MediaOfflineDownloads.initialize(this) { result ->
+            if (!resumed || isDestroyed || isFinishing) return@initialize
+            engineReady = result.isSuccess
+            if (!engineReady) { storageInfo.text = "保存缓存暂不可用，请检查存储"; return@initialize }
+            // Opening a list only reads the persistent state. A visible user
+            // resumes unpaused records explicitly using the button above.
+            handler.removeCallbacks(refresh)
+            refresh.run()
         }
-        refresh.run()
     }
 
     override fun onPause() {
@@ -163,7 +205,7 @@ class MediaDownloadsActivity : Activity() {
         TextView(this).apply {
             this.text = text
             textSize = 14f
-            setTextColor(Color.rgb(23, 68, 68))
+            setTextColor(palette.text)
             setPadding(dp(11), dp(12), dp(11), dp(12))
             if (click != null) setOnClickListener { click() }
         }
@@ -181,24 +223,26 @@ class MediaDownloadsActivity : Activity() {
                         this, options[index] * MediaStoragePolicy.GIB)
                     dialog.dismiss()
                     redraw()
-                } catch (error: Exception) { toast(error.message ?: "无法修改容量") }
+                } catch (error: Exception) { toast(MediaUiErrors.describe(error)) }
             }
             .setNegativeButton("取消", null).show()
     }
 
 
-    private data class LibrarySnapshot(val downloads: List<Download>, val storage: String)
+    private data class LibrarySnapshot(val downloads: List<Download>, val storage: String, val headers: Map<String, Map<String, String>>)
 
     private fun redraw() {
-        if (!resumed || scanRunning) return
+        if (!resumed || scanRunning || !engineReady) return
         // Media3 DownloadManager is Looper-confined; capture live state here.
         val source = try { MediaOfflineDownloads.listSource(this) }
             catch (error: Exception) {
                 list.removeAllViews()
-                list.addView(label("读取下载索引失败：" + (error.message ?: "未知错误")))
+                list.addView(label("读取下载索引失败，原任务已保留"))
                 return
             }
         scanRunning = true
+        waitingRequirements = MediaOfflineDownloads.getManager(this).notMetRequirements
+        downloadsPaused = MediaOfflineDownloads.getManager(this).downloadsPaused
         val generation = ++scanGeneration
         val appContext = applicationContext
         scanExecutor.execute {
@@ -223,7 +267,7 @@ class MediaDownloadsActivity : Activity() {
                     MediaDownloadPresentation.humanBytes(stats.suspectedOverlap) +
                     " · 网络请求 " + stats.trackedNetworkRequests +
                     " 次（仅当前进程、有限窗口估算）"
-                LibrarySnapshot(downloads, storage)
+                LibrarySnapshot(downloads, storage, downloads.associate { it.request.id to MediaOfflineDownloads.requestHeaders(appContext, it.request.id) })
             }
             runOnUiThread {
                 scanRunning = false
@@ -231,6 +275,7 @@ class MediaDownloadsActivity : Activity() {
                     return@runOnUiThread
                 result.onSuccess { snapshot ->
                     storageInfo.text = snapshot.storage
+                    requestHeaders = snapshot.headers
                     displayDownloads(snapshot.downloads)
                 }.onFailure {
                     storageInfo.text = "无法读取媒体库容量或下载记录"
@@ -241,7 +286,8 @@ class MediaDownloadsActivity : Activity() {
     }
 
     private fun displayDownloads(downloads: List<Download>) {
-        val fingerprint = downloads.joinToString("|") {
+        val samplingTick = if (downloads.any { it.state == Download.STATE_DOWNLOADING }) SystemClock.elapsedRealtime() / 2500 else 0L
+        val fingerprint = "$waitingRequirements:$downloadsPaused:$samplingTick:" + downloads.joinToString("|") {
             "${it.request.id}:${it.state}:${it.stopReason}:" +
                 "${it.percentDownloaded}:${it.bytesDownloaded}:${it.updateTimeMs}"
         }
@@ -249,7 +295,7 @@ class MediaDownloadsActivity : Activity() {
         renderFingerprint = fingerprint
         list.removeAllViews()
         if (downloads.isEmpty()) {
-            list.addView(label("暂无离线下载。请在浏览器媒体资源面板中选择「保存并播放」。"))
+            list.addView(label("暂无持久下载。请在 Media 播放器入口选择「仅下载」或「边下边播」。"))
             return
         }
         downloads.forEach { item ->
@@ -260,16 +306,28 @@ class MediaDownloadsActivity : Activity() {
                 Download.STATE_DOWNLOADING -> "正在下载"
                 Download.STATE_STOPPED ->
                     MediaStoragePolicy.label(item.stopReason)
-                Download.STATE_QUEUED -> "等待网络或任务队列"
-                Download.STATE_FAILED -> "下载失败"
+                Download.STATE_QUEUED -> when {
+                    downloadsPaused -> "等待你恢复下载"
+                    waitingRequirements != 0 -> "等待网络条件（含仅 Wi-Fi）"
+                    else -> "等待下载队列"
+                }
+                Download.STATE_FAILED -> "可重试失败 · 请检查链接与网络"
                 Download.STATE_REMOVING, Download.STATE_RESTARTING -> "正在更新"
                 else -> "准备中"
             }
             val percent = item.percentDownloaded
             val percentText = if (percent >= 0) " · %.1f%%".format(percent) else ""
-            list.addView(label(
-                (android.net.Uri.parse(url).let { it.host.orEmpty() + it.encodedPath.orEmpty() }.take(85)) + "\n" + status + percentText
-            ))
+            val now = SystemClock.elapsedRealtime()
+            val previous = speedSamples.put(item.request.id, now to item.bytesDownloaded)
+            val speed = if (item.state == Download.STATE_DOWNLOADING && previous != null && now > previous.first)
+                ((item.bytesDownloaded - previous.second).coerceAtLeast(0) * 1000 / (now - previous.first)) else 0L
+            val total = item.contentLength.takeIf { it > 0L }
+            val eta = if (speed > 0 && total != null) ((total - item.bytesDownloaded).coerceAtLeast(0) / speed) else null
+            val detail = "已保存 " + MediaDownloadPresentation.humanBytes(item.bytesDownloaded) +
+                (total?.let { " / " + MediaDownloadPresentation.humanBytes(it) } ?: " · 总大小未知") +
+                (MediaDownloadPresentation.speedLabel(speed)?.let { " · $it" } ?: "") +
+                (eta?.let { " · 约剩余 ${PlaybackMath.time(it * 1000)}" } ?: "")
+            list.addView(label(android.net.Uri.parse(url).host.orEmpty().take(85) + "\n" + status + percentText + "\n" + detail))
             val actions = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
             actions.addView(label("播放") {
                 startActivity(Intent(this, MediaPlayerActivity::class.java).apply {
@@ -277,6 +335,8 @@ class MediaDownloadsActivity : Activity() {
                     putExtra(MediaPlayerActivity.EXTRA_KIND,
                         item.request.data.toString(Charsets.UTF_8).ifBlank { MediaSourcePolicy.detectKind(safe).orEmpty() })
                     putExtra(MediaPlayerActivity.EXTRA_TITLE, "已保存媒体")
+                    putExtra(MediaPlayerActivity.EXTRA_REFERER, requestHeaders[item.request.id]?.get("Referer"))
+                    putExtra(MediaPlayerActivity.EXTRA_USER_AGENT, requestHeaders[item.request.id]?.get("User-Agent"))
                     putExtra(MediaPlayerActivity.EXTRA_USE_OFFLINE, true)
                     // Cache-only means a completed DownloadIndex record, never
                     // an in-progress partial save.
@@ -291,12 +351,6 @@ class MediaDownloadsActivity : Activity() {
                 actions.addView(label(if (failed) "重试" else if (paused) "继续" else "暂停") {
                     try {
                         if (failed) {
-                            if (android.os.Build.VERSION.SDK_INT >= 33 &&
-                                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
-                                android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                                toast("请先授予媒体下载通知权限，再重试")
-                                return@label
-                            }
                             MediaOfflineDownloads.retry(this, item.request)
                         } else if (paused) {
                             MediaOfflineDownloads.resume(this, item.request.id)
@@ -304,10 +358,12 @@ class MediaDownloadsActivity : Activity() {
                             MediaOfflineDownloads.pause(this, item.request.id)
                         }
                         redraw()
-                    } catch (error: Exception) { toast(error.message ?: "操作失败") }
+                        if (!paused && !failed) toast("下载已暂停；播放器若继续播放，仍可能按需联网")
+                    } catch (error: Exception) { toast(MediaUiErrors.describe(error)) }
                 })
             }
-            actions.addView(label("删除") {
+            if (item.state == Download.STATE_COMPLETED) actions.addView(label("导出") { requestExport(item) })
+            actions.addView(label(if (item.state == Download.STATE_COMPLETED) "删除" else "取消") {
                 AlertDialog.Builder(this)
                     .setTitle("删除下载和已保存数据？")
                     .setMessage("该操作会清除此任务保存的媒体数据，无法撤销。")
@@ -316,16 +372,54 @@ class MediaDownloadsActivity : Activity() {
                         try {
                             MediaOfflineDownloads.remove(this, item.request.id)
                             redraw()
-                        } catch (error: Exception) { toast(error.message ?: "删除失败") }
+                        } catch (error: Exception) { toast(MediaUiErrors.describe(error)) }
                     }.show()
             })
             list.addView(actions)
             list.addView(android.view.View(this).apply {
-                setBackgroundColor(Color.rgb(225, 231, 229))
+                setBackgroundColor(palette.line)
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
         }
     }
 
     private fun toast(text: String) =
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+    private fun requestExport(download: Download) {
+        if (download.request.mimeType in setOf("application/x-mpegURL", "application/vnd.apple.mpegurl", "application/dash+xml") ||
+            download.request.data.toString(Charsets.UTF_8).uppercase() in setOf("HLS", "DASH")) {
+            toast("HLS/DASH 支持 App 内离线播放，尚不支持合并导出 MP4")
+            return
+        }
+        val pathExtension = download.request.uri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()
+        val extension = pathExtension.takeIf { it in setOf("mp4", "m4v", "webm", "mp3", "m4a", "aac", "ogg", "wav", "flac", "opus") } ?: "bin"
+        pendingExportId = download.request.id
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+            putExtra(Intent.EXTRA_TITLE, "OmniFlow_${download.request.id.take(8)}.$extension")
+        }, EXPORT_DOCUMENT)
+    }
+    @Deprecated("Activity result kept dependency-free")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != EXPORT_DOCUMENT) return
+        val id = pendingExportId; pendingExportId = null
+        if (resultCode != RESULT_OK || id == null) return
+        val destination = data?.data ?: return
+        toast("正在从已保存数据重建普通文件…")
+        MediaOfflineDownloads.initialize(this) { initialized ->
+            if (isDestroyed || isFinishing) return@initialize
+            if (initialized.isFailure) { toast("保存缓存暂不可用，未导出"); return@initialize }
+            MediaOfflineDownloads.exportProgressive(this, id, destination) { result ->
+                if (isDestroyed || isFinishing) return@exportProgressive
+                result.onSuccess { toast("已导出 ${MediaDownloadPresentation.humanBytes(it)}，可在所选目录中打开") }
+                    .onFailure { toast(MediaUiErrors.describe(it)) }
+            }
+        }
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("exportId", pendingExportId)
+        super.onSaveInstanceState(outState)
+    }
 }

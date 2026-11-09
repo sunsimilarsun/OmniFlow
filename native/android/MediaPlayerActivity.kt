@@ -17,6 +17,8 @@ import android.view.WindowInsets
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.C
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionResult
@@ -50,7 +52,8 @@ class MediaPlayerActivity : Activity() {
         private const val STATE_AUDIO_SLEEP = "omniflow.audio.sleepDeadline"
         private const val STATE_AUDIO_STOP_END = "omniflow.audio.stopAtEnd"
     }
-    private class Retained(val owner: PlaybackSessionClient, val controlToken: String, val normalOrientation: Int)
+    private class Retained(val owner: PlaybackSessionClient, val controlToken: String, val normalOrientation: Int,
+                           val deferredRestore: SelectionRequest?)
     private data class SelectionRequest(val item: MediaPlaylistStore.Item, val offline: Boolean, val strict: Boolean, val position: Long, val speed: Float)
     private lateinit var owner: PlaybackSessionClient
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -70,6 +73,7 @@ class MediaPlayerActivity : Activity() {
     private var uiReady = false
     private var normalOrientation = -1
     private var retryRequest: SelectionRequest? = null
+    private var deferredRestore: SelectionRequest? = null
     private var adoptSavedCacheFor: String? = null
     private var sampleId = ""
     private var sampleBytes = 0L
@@ -150,6 +154,7 @@ class MediaPlayerActivity : Activity() {
 
         @Suppress("DEPRECATION")
         val retained = lastNonConfigurationInstance as? Retained
+        deferredRestore = retained?.deferredRestore
         // A saved Bundle after process death is history, not user authorization
         // to resume network playback automatically.
         coldProcessRestore = savedInstanceState != null &&
@@ -257,27 +262,30 @@ class MediaPlayerActivity : Activity() {
         if (live != null) {
             current = live
             panel.setItem(live)
-            downloads.watch(live.url)
+            if (!live.isLocal()) downloads.watch(live.url, live.headers())
         } else {
             current = initial
             panel.setItem(initial)
-            downloads.watch(initial.url)
+            if (!initial.isLocal()) downloads.watch(initial.url, initial.headers())
         }
         uiReady = true
-        downloads.setVisible(started)
+        downloads.setVisible(started && current?.isLocal() != true)
 
         if (selectInitial) {
-            select(
-                initial,
+            val requested = SelectionRequest(initial,
                 source.getBoolean(EXTRA_USE_OFFLINE, false),
                 source.getBoolean(EXTRA_CACHE_ONLY, false),
-                source.getLong(STATE_POSITION, 0L),
-                source.getFloat(STATE_SPEED, 1f),
-                if (coldProcessRestore) false else source.getBoolean(STATE_WANTS, true),
-            )
+                source.getLong(STATE_POSITION, -1L), source.getFloat(STATE_SPEED, 1f))
+            if (coldProcessRestore) {
+                // prepare() also buffers when playWhenReady=false. Restoring a
+                // paused Activity must not silently probe or read the network.
+                deferredRestore = requested
+            } else select(requested.item, requested.offline, requested.strict,
+                requested.position, requested.speed, source.getBoolean(STATE_WANTS, true))
         }
         loadPlaylist()
         render()
+        if (started) { main.removeCallbacks(tick); tick.run() }
     }
 
     private fun loadPlaylist(){
@@ -303,57 +311,60 @@ class MediaPlayerActivity : Activity() {
             }
         }
     }
-    private fun select(item: MediaPlaylistStore.Item, requestedOffline: Boolean=false, requestedStrict: Boolean=false,
-                       position: Long=0L, speed: Float=owner.snapshot().speed,
-                       wantsPlay: Boolean?=null){
-        retryRequest=SelectionRequest(item,requestedOffline,requestedStrict,position,speed)
-        val ticket=++selectionGeneration
-        val source=try{MediaOfflineDownloads.listSource(this)}catch(_:Exception){activityError="无法核对已存资源；未新建下载或偷偷回源";render();return}
-        io.execute {
-            val state=runCatching{source.activeDownloads.firstOrNull{it.request.id==MediaOfflineDownloads.stableId(item.url)}
-                ?:source.index.getDownload(MediaOfflineDownloads.stableId(item.url))}
-            main.post {
-                if(isDestroyed||isFinishing||ticket!=selectionGeneration)return@post
-                if(state.isFailure){activityError="无法读取保存索引，请重试；未自动重新下载";render();return@post}
-                val task=state.getOrNull()
-                if(requestedStrict && task?.state!=Download.STATE_COMPLETED){
-                    activityError="严格离线资源不再处于已完成状态；未回退网络";render();return@post
+    private fun select(item: MediaPlaylistStore.Item, requestedOffline: Boolean = false,
+                       requestedStrict: Boolean = false, position: Long = 0L,
+                       speed: Float = owner.snapshot().speed, wantsPlay: Boolean? = null) {
+        retryRequest = SelectionRequest(item, requestedOffline, requestedStrict, position, speed)
+        val ticket = ++selectionGeneration
+        fun complete(task: Download?, resumeAt: Long) {
+            if (isDestroyed || isFinishing || ticket != selectionGeneration) return
+            if (requestedStrict && task?.state != Download.STATE_COMPLETED) {
+                activityError = "严格离线资源不再处于已完成状态；未回退网络"; render(); return
+            }
+            val reuse = MediaOfflineDownloads.reuseModeForState(task?.state)
+            if (reuse == MediaOfflineDownloads.ReuseMode.BUSY) {
+                activityError = "该资源正在移除或重建，请稍后重试"; render(); return
+            }
+            val offline = !item.isLocal() && (requestedOffline || requestedStrict || reuse != MediaOfflineDownloads.ReuseMode.NONE)
+            val strict = !item.isLocal() && (requestedStrict || reuse == MediaOfflineDownloads.ReuseMode.COMPLETED)
+            activityError = ""; lastError = ""
+            val receipt = owner.select(item, offline, strict, resumeAt, speed, wantsPlay, playlistToken)
+            receipt.addListener({
+                if (isDestroyed || isFinishing || ticket != selectionGeneration) return@addListener
+                if (runCatching { receipt.get() }.getOrNull()?.resultCode != SessionResult.RESULT_SUCCESS) {
+                    activityError = "媒体会话没有接受本次选源"; render(); return@addListener
                 }
-                val reuse=MediaOfflineDownloads.reuseModeForState(task?.state)
-                if(reuse==MediaOfflineDownloads.ReuseMode.BUSY){activityError="该资源正在移除或重建，请稍后重试";render();return@post}
-                val offline=requestedOffline||requestedStrict||reuse!=MediaOfflineDownloads.ReuseMode.NONE
-                val strict=requestedStrict||reuse==MediaOfflineDownloads.ReuseMode.COMPLETED
-                activityError="";lastError=""
-                // A validated download index does not mean the media service has
-                // accepted the request. Only commit UI selection after its receipt.
-                val receipt = owner.select(item,offline,strict,position,speed,wantsPlay,playlistToken)
-                receipt.addListener(
-                    {
-                        if (isDestroyed || isFinishing || ticket != selectionGeneration) return@addListener
-                        val accepted = runCatching { receipt.get() }.getOrNull()
-                            ?.resultCode == SessionResult.RESULT_SUCCESS
-                        if (!accepted) {
-                            activityError = "媒体会话没有接受本次选源；未切换下载或播放器状态"
-                            render()
-                            return@addListener
-                        }
-                        retryRequest=null
-                        current=item
-                        if (playlist.none { it.id == item.id }) playlist =
-                            (playlist + item).take(MediaPlaylistStore.MAX_ITEMS)
-                        if (item.isAudio()) {
-                            if (!audioQueue.select(item.id)) audioQueue.replace(
-                                playlist.filter { it.isAudio() }.map { it.id }, item.id,
-                            )
-                        } else {
-                            audioMini=false
-                        }
-                        panel.setItem(item);panel.setAudioMini(audioMini);updateAudioQueueUi()
-                        downloads.watch(item.url)
-                        render()
-                    },
-                    java.util.concurrent.Executor { runnable -> main.post(runnable) },
-                )
+                retryRequest = null; current = item
+                if (playlist.none { it.id == item.id }) playlist = (playlist + item).take(MediaPlaylistStore.MAX_ITEMS)
+                if (item.isAudio()) {
+                    if (!audioQueue.select(item.id)) audioQueue.replace(playlist.filter { it.isAudio() }.map { it.id }, item.id)
+                } else audioMini = false
+                panel.setItem(item); panel.setAudioMini(audioMini); updateAudioQueueUi()
+                if (!item.isLocal()) downloads.watch(item.url, item.headers())
+                render()
+            }, java.util.concurrent.Executor { main.post(it) })
+        }
+        fun resumeAt() = if (position < 0) MediaPlaybackHistoryStore.position(applicationContext, item.id) else position
+        if (item.isLocal()) {
+            io.execute { val restored = resumeAt(); main.post { complete(null, restored) } }
+            return
+        }
+        MediaOfflineDownloads.initialize(this) { initialized ->
+            if (isDestroyed || isFinishing || ticket != selectionGeneration) return@initialize
+            if (initialized.isFailure) { activityError = "无法核对保存资源，请检查存储"; render(); return@initialize }
+            val source = runCatching { MediaOfflineDownloads.listSource(this) }.getOrElse {
+                activityError = "保存索引暂不可用"; render(); return@initialize
+            }
+            io.execute {
+                val state = runCatching {
+                    source.activeDownloads.firstOrNull { it.request.id == item.id } ?: source.index.getDownload(item.id)
+                }
+                val restored = resumeAt()
+                main.post {
+                    if (isDestroyed || isFinishing || ticket != selectionGeneration) return@post
+                    if (state.isFailure) { activityError = "保存索引暂不可读；未自动重新下载"; render() }
+                    else complete(state.getOrNull(), restored)
+                }
             }
         }
     }
@@ -362,8 +373,13 @@ class MediaPlayerActivity : Activity() {
         when(name){
             "play"->{
                 val state=owner.snapshot()
-                if(activityError.isNotEmpty()&&retryRequest!=null){val retry=retryRequest!!;select(retry.item,retry.offline,retry.strict,retry.position,retry.speed)}
-                else if(state.error.isNotEmpty())current?.let{select(it,owner.requestedOffline,owner.strictOffline,state.positionMs,state.speed)}
+                val restored = deferredRestore
+                if (restored != null) {
+                    deferredRestore = null
+                    select(restored.item, restored.offline, restored.strict, restored.position, restored.speed, wantsPlay = true)
+                }
+                else if(activityError.isNotEmpty()&&retryRequest!=null){val retry=retryRequest!!;select(retry.item,retry.offline,retry.strict,retry.position,retry.speed,wantsPlay=true)}
+                else if(state.error.isNotEmpty())current?.let{select(it,owner.requestedOffline,owner.strictOffline,state.positionMs,state.speed,wantsPlay=true)}
                 else owner.toggle()
             }
             "back"->onBackPressed()
@@ -377,6 +393,8 @@ class MediaPlayerActivity : Activity() {
                 "播放队列" to {showPlaylist()},
                 "音频来源与下载" to {showDownload()},
                 "播放速度" to {action("speed")},
+                "音轨与字幕" to {showTrackTypes()},
+                "用其他播放器打开" to {openExternalPlayer()},
                 "停止播放会话" to {stopPlaybackSession()}
             ))
             "audio_timer"->showAudioTimer()
@@ -384,6 +402,8 @@ class MediaPlayerActivity : Activity() {
             "seek_back"->owner.seek(-10000)
             "seek_forward"->owner.seek(10000)
             "speed"->showSheet("播放速度","只影响当前播放，不影响保存任务",listOf(.75f,1f,1.25f,1.5f,1.75f,2f).map{value->("${value}×" to {owner.setSpeed(value)})})
+            "tracks"->showTrackTypes()
+            "external"->openExternalPlayer()
             "playlist"->showPlaylist()
             "download"->showDownload()
             "landscape"->{modeState.fullScreen(false);applyMode()}
@@ -394,7 +414,7 @@ class MediaPlayerActivity : Activity() {
     private fun showPlaylist(){
         val selected=current
         val note=if(playlistRestored)"只切换你选择的资源。不同地址默认从头播放；原下载不受影响。" else
-            "仅保留当前资源，原网页列表未传入或已过期。可返回网页重新选择。"
+            "当前只保留这项媒体。可从媒体库或系统文件选择器打开其他资源。"
         val options=if(selected?.isAudio()==true) playlist.filter { it.isAudio() } else playlist
         val rows=options.mapIndexed{index,item->
             val prefix=if(item.id==selected?.id)"✓ " else ""
@@ -410,7 +430,7 @@ class MediaPlayerActivity : Activity() {
             }
             rows.add("播放方式：" + mode + "（点击切换）" to {action("audio_repeat")})
         }
-        rows.add("返回网页选择其他资源" to {
+        rows.add("返回媒体入口选择其他资源" to {
             setResult(RESULT_TRY_OTHER,Intent().putExtra(EXTRA_MEDIA_ERROR,lastError));finish()
         })
         showSheet("播放列表与线路",note,rows)
@@ -481,7 +501,14 @@ class MediaPlayerActivity : Activity() {
 
     private fun showDownload(){
         val item=current?:return
-        val task=downloads.current?.takeIf{it.request.id==MediaOfflineDownloads.stableId(item.url)}
+        if (item.isLocal()) {
+            showSheet("本地文件", "此文件通过系统授予的 URI 读取，不创建网络下载。", listOf(
+                "用其他播放器打开" to { openExternalPlayer() },
+                "返回媒体库" to { startActivity(Intent(this, MediaMainActivity::class.java).putExtra(MediaMainActivity.EXTRA_SECTION, "library")) }
+            ))
+            return
+        }
+        val task=downloads.current?.takeIf{it.request.id==MediaOfflineDownloads.stableId(item.url, item.headers())}
         val rows=mutableListOf<Pair<String,()->Unit>>()
         when(task?.state){
             null->rows.add("保存当前资源" to {confirmSave(item)})
@@ -491,8 +518,9 @@ class MediaPlayerActivity : Activity() {
             Download.STATE_COMPLETED->rows.add("使用现有缓存离线播放" to {select(item,true,true,owner.snapshot().positionMs)})
         }
         rows.add("打开下载管理" to {startActivity(Intent(this,MediaDownloadsActivity::class.java))})
+        rows.add("停止播放会话（保留下载）" to {stopPlaybackSession()})
         rows.add((if(item.isAudio()) "关闭播放器页面，继续后台音频与下载" else "退出播放，保留下载任务") to {finish()})
-        showSheet("下载当前资源","保存仅使用原任务身份；暂停播放和退出播放器不会主动暂停下载。",rows)
+        showSheet("下载当前资源","暂停播放和退出页面不会取消持久下载。暂停下载后，播放器仍可能按需联网；选择已保存媒体的严格离线播放可禁止回源。",rows)
     }
     private fun confirmSave(item:MediaPlaylistStore.Item){
         if(saveBusy||pendingSave!=null||current?.id!=item.id)return
@@ -549,10 +577,12 @@ class MediaPlayerActivity : Activity() {
     private fun enqueue(item:MediaPlaylistStore.Item){
         if(saveBusy||current?.id!=item.id)return
         saveBusy=true
-        try{
-            val result=MediaOfflineDownloads.enqueue(this,item.url,item.kind,item.headers())
+        MediaOfflineDownloads.enqueuePrepared(this,item.url,item.kind,item.headers(), requireConcurrent = true) { outcome ->
+            saveBusy=false
+            if(isDestroyed||isFinishing)return@enqueuePrepared
+            outcome.onSuccess { result ->
             notify(when(result){
-                MediaOfflineDownloads.AddResult.STARTED->"已请求保存，等待任务状态确认"
+                MediaOfflineDownloads.AddResult.STARTED->"持久保存任务已写入"
                 MediaOfflineDownloads.AddResult.ALREADY_COMPLETE->"已存在完成记录，未重新下载"
                 MediaOfflineDownloads.AddResult.ALREADY_DOWNLOADING->"复用现有保存任务"
                 MediaOfflineDownloads.AddResult.PAUSED->"已有任务暂停；请在下载菜单继续"
@@ -561,13 +591,13 @@ class MediaPlayerActivity : Activity() {
                 MediaOfflineDownloads.AddResult.THROTTLED->"当前保存请求较多，请稍后重试"
             })
             if(result in listOf(MediaOfflineDownloads.AddResult.STARTED,MediaOfflineDownloads.AddResult.ALREADY_DOWNLOADING,MediaOfflineDownloads.AddResult.ALREADY_COMPLETE))adoptSavedCacheFor=item.id
-            downloads.refresh()
-        }catch(_:Exception){notify("保存请求未完成，请检查空间与下载管理；未自动重试")}
-        finally{saveBusy=false}
+                downloads.refresh()
+            }.onFailure { notify(MediaUiErrors.describe(it)) }
+        }
     }
     private fun downloadOperation(item:MediaPlaylistStore.Item, operation:String){
         if(current?.id!=item.id||saveBusy)return
-        val task=downloads.current?.takeIf{it.request.id==MediaOfflineDownloads.stableId(item.url)}?:return
+        val task=downloads.current?.takeIf{it.request.id==MediaOfflineDownloads.stableId(item.url, item.headers())}?:return
         // Enforce actual state again, rather than executing a stale sheet action.
         saveBusy=true
         try{
@@ -586,8 +616,9 @@ class MediaPlayerActivity : Activity() {
         val expected=pendingSave;pendingSave=null
         val item=current
         if(expected==null||item?.id!=expected)return
-        if(grantResults.firstOrNull()==PackageManager.PERMISSION_GRANTED)enqueue(item)
-        else notify("通知权限未授予，本次未启动保存；仍可继续播放")
+        if(grantResults.firstOrNull()!=PackageManager.PERMISSION_GRANTED)
+            notify("通知栏权限未开启；请在下载列表查看任务，后台执行仍受系统限制")
+        enqueue(item)
     }
     private fun renderDownload(task:Download?,error:String?,loading:Boolean){
         if(!this::panel.isInitialized)return
@@ -606,7 +637,7 @@ class MediaPlayerActivity : Activity() {
             (MediaDownloadPresentation.speedLabel(speed)?.let{" · $it"}?:"")
         panel.renderDownload(title,detail,percent,percent==null&&task.state in listOf(Download.STATE_DOWNLOADING,Download.STATE_QUEUED))
         val item=current
-        if(item!=null&&adoptSavedCacheFor==item.id&&task.request.id==MediaOfflineDownloads.stableId(item.url)&&
+        if(item!=null&&adoptSavedCacheFor==item.id&&task.request.id==MediaOfflineDownloads.stableId(item.url, item.headers())&&
             task.state in listOf(Download.STATE_QUEUED,Download.STATE_DOWNLOADING,Download.STATE_COMPLETED)){
             adoptSavedCacheFor=null
             if(!owner.requestedOffline&&owner.selection?.id==item.id){
@@ -618,6 +649,71 @@ class MediaPlayerActivity : Activity() {
         if(actuallyPip())return
         sheet?.dismiss();sheet=panel.sheet(title,message,rows)
     }
+    private fun showTrackTypes() {
+        showSheet("音轨与字幕", "仅列出当前媒体提供且设备支持的轨道。离线播放只暴露已经保存的轨道。", listOf(
+            "音轨" to { showTracks(C.TRACK_TYPE_AUDIO) },
+            "字幕" to { showTracks(C.TRACK_TYPE_TEXT) },
+            "视频清晰度" to { showTracks(C.TRACK_TYPE_VIDEO) }
+        ))
+    }
+    private fun showTracks(type: Int) {
+        val player = owner.player
+        if (!player.isCommandAvailable(androidx.media3.common.Player.COMMAND_SET_TRACK_SELECTION_PARAMETERS)) {
+            notify("当前媒体会话未开放轨道切换"); return
+        }
+        val rows = mutableListOf<Pair<String, () -> Unit>>()
+        rows.add("自动选择当前可用轨道" to {
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(type).setTrackTypeDisabled(type, false).build()
+        })
+        if (type == C.TRACK_TYPE_TEXT) rows.add("关闭字幕" to {
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(type).setTrackTypeDisabled(type, true).build()
+        })
+        player.currentTracks.groups.filter { it.type == type }.forEach { group ->
+            for (index in 0 until group.length) {
+                if (!group.isTrackSupported(index)) continue
+                val format = group.getTrackFormat(index)
+                val caption = listOfNotNull(
+                    format.language?.take(30),
+                    if (format.height > 0) "${format.height}p" else null,
+                    if (format.channelCount > 0) "${format.channelCount}声道" else null,
+                    format.codecs?.take(60),
+                    if (format.bitrate > 0) "${format.bitrate / 1000} kbps" else null,
+                ).joinToString(" · ").ifBlank { "轨道 ${index + 1}" }
+                rows.add((if (group.isTrackSelected(index)) "✓ $caption" else caption) to {
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(type, false)
+                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(index))).build()
+                })
+            }
+        }
+        showSheet("选择轨道", if (rows.size <= (if (type == C.TRACK_TYPE_TEXT) 2 else 1))
+            "当前未发现可选择的轨道，请等待资源就绪。" else "切换轨道不会创建新的持久下载任务。", rows)
+    }
+    private fun openExternalPlayer() {
+        val item = current ?: return
+        val uri = android.net.Uri.parse(item.url)
+        val mime = when {
+            item.isAudio() -> "audio/*"
+            item.kind == "HLS" -> "application/vnd.apple.mpegurl"
+            item.kind == "DASH" -> "application/dash+xml"
+            else -> "video/*"
+        }
+        showSheet("用其他播放器打开", "将当前媒体地址交给你选择的应用。不会导出 Media3 缓存，也不会传递 Cookie 或 Authorization。", listOf(
+            "选择外部播放器" to {
+                val target = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).apply {
+                    if (item.isLocal()) {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        clipData = android.content.ClipData.newRawUri("media", uri)
+                    }
+                }
+                val chooser = Intent.createChooser(target, "选择播放器").putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
+                    arrayOf(android.content.ComponentName(packageName, "dev.omniflow.media.MediaHandoffActivity")))
+                runCatching { startActivity(chooser) }.onFailure { notify("没有可用的外部播放器") }
+            }
+        ))
+    }
     private fun notify(message:String){Toast.makeText(this,message,Toast.LENGTH_LONG).show()}
     private fun render(){
         if(!this::owner.isInitialized||!this::panel.isInitialized)return
@@ -625,12 +721,18 @@ class MediaPlayerActivity : Activity() {
         if (live != null && live.id != current?.id) {
             current = live
             panel.setItem(live)
-            downloads.watch(live.url)
+            if (!live.isLocal()) downloads.watch(live.url, live.headers())
         }
         var s=owner.snapshot()
+        deferredRestore?.let { restored ->
+            s = s.copy(preparing = false, buffering = false, playing = false, wantsPlay = false,
+                positionMs = restored.position.coerceAtLeast(0), speed = restored.speed,
+                message = "已恢复播放记录，点击播放继续", error = "", cacheLabel = "尚未重新请求媒体")
+        }
         if(activityError.isNotEmpty())s=s.copy(error=activityError,message="操作未完成",preparing=false)
         lastError=s.error
         panel.render(s)
+        if (current?.isLocal() == true) panel.renderDownload("本地文件", "使用系统文件权限读取，无需创建网络保存任务", null, false)
         if (current?.isAudio() == true) updateAudioQueueUi()
         if(actuallyPip())modes.update(panel.sourceRect(),s.videoWidth,s.videoHeight,s.wantsPlay)
     }
@@ -660,7 +762,7 @@ class MediaPlayerActivity : Activity() {
     override fun onStart(){
         super.onStart();started=true
         if(!this::owner.isInitialized)return
-        if(uiReady)downloads.setVisible(true)
+        if(uiReady)downloads.setVisible(current?.isLocal() != true)
         main.removeCallbacks(tick);tick.run()
     }
     override fun onResume(){
@@ -685,8 +787,8 @@ class MediaPlayerActivity : Activity() {
             outState.putString(EXTRA_REFERER,item.referer);outState.putString(EXTRA_USER_AGENT,item.userAgent)
         }
         if(this::owner.isInitialized){
-            val s=owner.snapshot();outState.putLong(STATE_POSITION,s.positionMs);outState.putFloat(STATE_SPEED,s.speed);outState.putBoolean(STATE_WANTS,s.wantsPlay)
-            outState.putBoolean(EXTRA_USE_OFFLINE,owner.requestedOffline);outState.putBoolean(EXTRA_CACHE_ONLY,owner.strictOffline)
+            val s=owner.snapshot();outState.putLong(STATE_POSITION,deferredRestore?.position ?: s.positionMs);outState.putFloat(STATE_SPEED,deferredRestore?.speed ?: s.speed);outState.putBoolean(STATE_WANTS,deferredRestore == null && s.wantsPlay)
+            outState.putBoolean(EXTRA_USE_OFFLINE,deferredRestore?.offline ?: owner.requestedOffline);outState.putBoolean(EXTRA_CACHE_ONLY,deferredRestore?.strict ?: owner.strictOffline)
             outState.putInt(STATE_ORIENTATION,normalOrientation)
             outState.putBoolean(STATE_AUDIO_MINI,audioMini)
             outState.putString(STATE_AUDIO_REPEAT,s.repeatMode.name)
@@ -697,7 +799,7 @@ class MediaPlayerActivity : Activity() {
         super.onSaveInstanceState(outState)
     }
     @Deprecated("Retains only the UI MediaController across configuration changes")
-    override fun onRetainNonConfigurationInstance():Any?=if(this::owner.isInitialized)Retained(owner,controlToken,normalOrientation) else null
+    override fun onRetainNonConfigurationInstance():Any?=if(this::owner.isInitialized)Retained(owner,controlToken,normalOrientation,deferredRestore) else null
     override fun onDestroy(){
         selectionGeneration++
         controllerFuture?.let { MediaController.releaseFuture(it) }

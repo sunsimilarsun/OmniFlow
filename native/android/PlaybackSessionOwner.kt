@@ -1,8 +1,10 @@
 package dev.omniflow.omniflow
 
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -12,7 +14,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -32,6 +34,26 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
     private var failure = ""
     private var cacheLabel = ""
     private var prepareMessage = "准备播放…"
+    private var bufferingSince = 0L
+    private var bufferedAtStart = 0L
+    private var selectionStartedAt = 0L
+    private var firstFrameReported = false
+    private var playbackReference: java.io.Closeable? = null
+    private val bufferingWatchdog = object : Runnable {
+        override fun run() {
+            if (closed) return
+            if (player.playbackState == Player.STATE_BUFFERING && this@PlaybackSessionOwner.wantsPlay) {
+                val now = SystemClock.elapsedRealtime()
+                if (bufferingSince == 0L || player.bufferedPosition > bufferedAtStart) {
+                    bufferingSince = now; bufferedAtStart = player.bufferedPosition
+                } else if (now - bufferingSince >= 45_000L) {
+                    failure = "此位置持续未取得可播放数据；源站 Range、封装索引或网络可能不支持本次跳转。请重试或选择外部播放器。"
+                    this@PlaybackSessionOwner.wantsPlay = false; syncTransport(); onChanged?.invoke()
+                }
+            } else bufferingSince = 0L
+            main.postDelayed(this, 5000L)
+        }
+    }
     var selection: MediaPlaylistStore.Item? = null
         private set
     var requestedOffline = false
@@ -45,6 +67,12 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
     }
     private val listener = object : Player.Listener {
+        override fun onRenderedFirstFrame() {
+            if (!firstFrameReported && selectionStartedAt > 0) {
+                firstFrameReported = true
+                android.util.Log.i("OmniFlowMediaPerf", "first_frame_ms=" + (SystemClock.elapsedRealtime() - selectionStartedAt))
+            }
+        }
         override fun onEvents(player: Player, events: Player.Events) { onChanged?.invoke() }
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             // System/MediaController pause (including becoming-noisy) must win
@@ -55,18 +83,33 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         override fun onPlayerError(error: PlaybackException) {
             val code = generateSequence<Throwable>(error) { it.cause }
                 .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+            val transfer = generateSequence<Throwable>(error) { it.cause }
+                .filterIsInstance<MediaTransferException>().firstOrNull()
             // Do not expose exception messages containing signed URLs or headers.
-            failure = when (error.errorCode) {
+            failure = if (transfer != null) MediaUiErrors.describe(transfer)
+            else if (strictOffline && error.errorCode in setOf(
+                    PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+                    PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+                    PlaybackException.ERROR_CODE_IO_NO_PERMISSION))
+                "严格离线读取失败，保存数据可能缺失或不可读；未联网补全，请在下载列表核对"
+            else when (error.errorCode) {
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> "设备解码器无法初始化；可尝试外部播放器或其他编码 · " + error.errorCodeName
                 PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-                PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "音频或视频格式不受支持 · " + error.errorCodeName
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "容器或内部音视频编码不受当前引擎/设备支持；可尝试外部播放器 · " + error.errorCodeName
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
                 PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "网络连接失败 · " + error.errorCodeName
-                else -> (if (code == null) "" else "HTTP $code · ") + error.errorCodeName
+                else -> when (code) {
+                    401, 403, 410 -> "链接或授权已失效，请更新来源；未无限重试 · HTTP $code"
+                    416 -> "服务端拒绝此字节范围；资源可能变化或不支持当前跳转 · HTTP 416"
+                    404 -> "媒体或所选分片不存在 · HTTP 404"
+                    else -> (if (code == null) "" else "HTTP $code · ") + error.errorCodeName
+                }
             }
             onChanged?.invoke()
         }
     }
-    init { check(Looper.myLooper() == Looper.getMainLooper()); player.addListener(listener) }
+    init { check(Looper.myLooper() == Looper.getMainLooper()); player.addListener(listener); main.post(bufferingWatchdog) }
 
     /** Activity visibility no longer owns playback lifetime; MediaSessionService does. */
     @Deprecated("MEDIA-A2 service owns playback lifetime")
@@ -89,7 +132,10 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         check(Looper.myLooper() == Looper.getMainLooper())
         if (closed) return
         val ticket = generation.next()
+        rememberPosition(force = true)
         selection = item; requestedOffline = offline || cacheOnly; strictOffline = cacheOnly
+        selectionStartedAt = SystemClock.elapsedRealtime(); firstFrameReported = false
+        bufferingSince = 0L
         preparing = true; failure = ""; prepareMessage = "正在准备播放资源…"; cacheLabel = ""
         syncingTransport = true
         try {
@@ -99,29 +145,52 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
             player.setPlaybackSpeed(PlaybackMath.speed(speed))
         }
         finally { syncingTransport = false }
+        playbackReference?.close(); playbackReference = null
+        if (!item.isLocal()) {
+            try { playbackReference = MediaOfflineDownloads.acquirePlaybackReference(item.id) }
+            catch (error: Exception) {
+                preparing = false
+                failure = if (error is MediaTransferException) MediaUiErrors.describe(error)
+                    else "无法读取媒体引用状态，请检查存储后重试"
+                syncTransport(); onChanged?.invoke(); return
+            }
+        }
         onChanged?.invoke()
         worker.execute {
             val result = runCatching {
-                if (requestedOfflineFor(offline, cacheOnly))
-                    MediaOfflineDownloads.mediaSourceFactory(app, cacheOnly)
-                else MediaPlaybackCache.mediaSourceFactory(app, item.headers())
+                val factory = if (item.isLocal()) {
+                    // Grants may disappear after a provider update or reboot.
+                    // Never fall through to network or raw filesystem access.
+                    app.contentResolver.openAssetFileDescriptor(Uri.parse(item.url), "r")?.use { }
+                        ?: error("LOCAL_URI_UNREADABLE")
+                    DefaultMediaSourceFactory(app).setDataSourceFactory(DefaultDataSource.Factory(app))
+                } else if (requestedOfflineFor(offline, cacheOnly))
+                    MediaOfflineDownloads.mediaSourceFactory(app, cacheOnly, item.url, item.headers(), item.kind)
+                else MediaPlaybackCache.mediaSourceFactory(app, item.headers(), item.url, item.kind)
+                val media = if (item.isLocal()) MediaItem.fromUri(item.url) else
+                    MediaOfflineDownloads.playbackItem(app, item.url, item.kind, item.headers())
+                factory to media
             }
             main.post {
                 if (!generation.accepts(ticket) || closed) return@post
-                val factory = if (result.isSuccess) result.getOrThrow() else if (cacheOnly) {
-                    preparing = false; failure = "严格离线缓存不可用；未回退网络"; onChanged?.invoke(); return@post
-                } else {
-                    // Preserve the existing explicit ordinary-play cache failure fallback.
-                    DefaultMediaSourceFactory(app).setDataSourceFactory(DefaultHttpDataSource.Factory()
-                        .setAllowCrossProtocolRedirects(false).setDefaultRequestProperties(item.headers()))
+                if (result.isFailure) {
+                    preparing = false
+                    failure = when {
+                        item.isLocal() -> "本地文件权限失效或文件不可读，请重新从系统文件选择器打开"
+                        cacheOnly -> "严格离线缓存不可用；未回退网络"
+                        result.exceptionOrNull() is MediaTransferException -> MediaUiErrors.describe(result.exceptionOrNull()!!)
+                        else -> "无法准备播放缓存或资源上下文，请检查存储并重试"
+                    }
+                    syncTransport(); onChanged?.invoke(); return@post
                 }
+                val (factory, selectedMedia) = result.getOrThrow()
                 cacheLabel = when {
+                    item.isLocal() -> "本地文件 · 使用已授予的读取权限"
                     cacheOnly -> "严格离线 · 缺片将报错"
-                    result.isFailure -> "缓存不可用 · 直接联网播放"
                     offline -> "复用保存缓存 · 缺失片段可能联网"
                     else -> "临时播放缓存"
                 }
-                val media = MediaItem.Builder()
+                val media = selectedMedia.buildUpon()
                     .setMediaId(item.id)
                     .setUri(item.url)
                     .setMediaMetadata(
@@ -162,6 +231,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
     }
     fun stopSelection() {
         if (closed) return
+        rememberPosition(force = true)
         generation.next()
         wantsPlay = false
         preparing = false
@@ -179,6 +249,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         } finally {
             syncingTransport = false
         }
+        playbackReference?.close(); playbackReference = null
         onChanged?.invoke()
     }
     fun seek(delta: Long) { PlaybackMath.seek(player.currentPosition, delta, player.duration, player.isCurrentMediaItemSeekable)?.let(player::seekTo) }
@@ -202,12 +273,21 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
                 player.playbackState == Player.STATE_READY -> if (wantsPlay) "等待播放条件／音频焦点" else "已暂停"
                 else -> "准备播放…"
             }, failure, cacheLabel, size.width, size.height,
-            player.mediaMetadata.title?.toString()?.take(160).orEmpty())
+            player.mediaMetadata.title?.toString()?.take(160).orEmpty(),
+            bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L))
+    }
+    fun rememberPosition(force: Boolean = false) {
+        val item = selection ?: return
+        if (preparing || player.mediaItemCount == 0) return
+        MediaPlaybackHistoryStore.record(app, item, player.currentPosition,
+            player.duration, force)
     }
     fun close() {
         if (closed) return
+        rememberPosition(force = true)
         closed = true; generation.close(); onChanged = null
         worker.shutdownNow(); main.removeCallbacksAndMessages(null)
         player.removeListener(listener); player.release()
+        playbackReference?.close(); playbackReference = null
     }
 }

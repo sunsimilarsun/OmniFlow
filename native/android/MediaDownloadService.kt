@@ -34,7 +34,7 @@ class MediaDownloadService : DownloadService(
                     MediaOfflineDownloads.storageStopReason(this@MediaDownloadService)
                 } catch (error: Exception) {
                     // Never continue downloading if storage measurement fails.
-                    Log.e("OmniFlowDownloads", "Storage guard unavailable", error)
+                    Log.e("OmniFlowDownloads", "Storage guard unavailable")
                     MediaStoragePolicy.STORAGE_CHECK_FAILED
                 }
                 if (reason != 0) {
@@ -47,7 +47,7 @@ class MediaDownloadService : DownloadService(
                 }
             } catch (error: Exception) {
                 // Keep service alive but surface an unexpected manager failure.
-                Log.e("OmniFlowDownloads", "Cannot enforce download storage guard", error)
+                Log.e("OmniFlowDownloads", "Cannot enforce download storage guard")
             }
             guardHandler.postDelayed(this, 1000L)
         }
@@ -69,6 +69,17 @@ class MediaDownloadService : DownloadService(
         // Enforce limits immediately on foreground-service start; don't grant
         // an unrestricted first 2.5 seconds of download activity.
         guardHandler.post(checkStorage)
+    }
+
+    /** Android 15+ dataSync budget expiration: persist stops; do not impersonate mediaPlayback. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        val manager = getDownloadManager()
+        manager.currentDownloads.filter {
+            it.state == Download.STATE_DOWNLOADING || it.state == Download.STATE_QUEUED
+        }.forEach { manager.setStopReason(it.request.id, MediaStoragePolicy.SYSTEM_TIMEOUT) }
+        manager.pauseDownloads()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {
