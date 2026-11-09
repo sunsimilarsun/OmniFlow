@@ -4,6 +4,8 @@
 
 本轮从 main 的原生 WebView 浏览器提取已有标签页、书签、历史、阅读、广告过滤与用户脚本，再补齐独立入口、网站权限、文件选择、媒体有限验证和独立 Media 发送端。没有引入 Flutter、Media3、ZIP 宿主或后台 HTTP 代理。
 
+产品行为、界面入口、手势、网站与脚本管理、媒体交接、数据清理及后续缺口见[完整功能设计](../../docs/BROWSER_FUNCTIONAL_DESIGN.md)。文档区分当前实现与尚未实现的建议，并逐项对照原 BR 功能台账。
+
 Windows 本地编译、测试、APK 与签名结果见仓库 `docs/BROWSER_BAR_GESTURES_LINT_20261109.md`（上一版记录见 `docs/BROWSER_LOCAL_BUILD_20261109.md`）。原始源码交接见 `docs/dev_handoffs/Browser_Standalone_V1_20261109.md`。**安装、WebView 真机、性能和真实双 APK 联调仍需设备验收。** 本地模拟与 HTTP 成功不能替代这些项目。
 
 ## 本轮代码优化
@@ -85,6 +87,6 @@ python apps/browser/tools/verify_jvm.py --toolchain <JVM_JAR目录> --output <�
 
 摄像头、麦克风和大致位置按当前顶层 HTTPS origin 询问，并检查系统运行时权限。其他 WebView 资源默认拒绝。站点权限可撤销；单站 WebStorage/权限清除与所有站点 Cookie/存储/缓存清除分别说明，使用本应用私有数据区。
 
-脚本支持 `@match` / `@exclude` / `@run-at` 的既有有限语法。新建脚本默认不启用，导入安装会明确提示“安装并启用”。`document-start` 使用 WebKit 支持能力和精确 host；不满足条件时明确回退页面完成阶段。`document-idle` 在页面完成后延迟执行。只在 HTTPS 顶层页面运行，不支持任意扩展、跨域 GM 请求、`@require` 或高权限原生桥。
+脚本支持 `@match` / `@exclude` / `@run-at` 的既有有限语法，以及显式声明的 `GM_addStyle` / `GM_info`。新建、复制脚本默认不启用，导入安装会明确提示“安装并启用”。支持本地导入，以及经获取确认、校验预览和安装确认的 HTTPS `.user.js` 远程安装；没有自动更新。`document-start` 使用 WebKit 支持能力和精确 host；不满足条件时明确回退页面完成阶段。`document-idle` 在页面完成后延迟执行。只在 HTTPS 顶层页面运行，不支持任意扩展、跨域 GM 请求、`@require` 或高权限原生桥。
 
 SAF 脚本导入导出在有界后台执行器进行，文档提供器延迟不阻塞 UI；Activity 关闭后不显示过期回执。标签标题最多保存 300 字，超过 16,384 字符的 URL 不恢复，避免截断签名查询或过大的 Activity 状态。
