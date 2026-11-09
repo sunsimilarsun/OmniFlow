@@ -44,6 +44,7 @@ internal class BrowserChromePanel(
     private val sourceScroll=HorizontalScrollView(context)
     private val menu=LinearLayout(context)
     private val menuBody=LinearLayout(context)
+    private val menuScroll=ScrollView(context)
     private val scrim=View(context)
     private var urlValue=""
     private var mediaCount=0
@@ -133,7 +134,15 @@ internal class BrowserChromePanel(
         heading.addView(OmniNativeUi.label(context,"全部操作",14f,p.text),LinearLayout.LayoutParams(0,dp(48),1f))
         heading.addView(OmniNativeUi.iconButton(context,"close","收起全部操作",p){state=state.copy(menu=false);renderState()})
         menu.addView(heading)
-        menuBody.orientation=LinearLayout.VERTICAL;menu.addView(menuBody)
+        menuBody.orientation=LinearLayout.VERTICAL
+        // The heading stays visible while actions use the remaining height in
+        // landscape, split screen, or above the keyboard. LinearLayout measures
+        // this viewport after the fixed heading; only the action rows scroll.
+        menuScroll.apply {
+            overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addView(menuBody)
+        }
+        menu.addView(menuScroll,LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT))
         addView(menu,LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT,Gravity.BOTTOM).apply{
             setMargins(dp(12),0,dp(12),dp(79))})
         paintMenu();setSources(emptyList());update("",false,false,1,0);renderState()

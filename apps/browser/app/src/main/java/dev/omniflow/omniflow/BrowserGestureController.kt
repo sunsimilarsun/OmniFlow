@@ -44,9 +44,14 @@ internal class BrowserGestureController(context: Context) {
             val rect=Rect();browser.getGlobalVisibleRect(rect)
             if(!footer&&!rect.contains(startX.toInt(),startY.toInt()))return Outcome()
             active=true;top=!browser.canScrollVertically(-1)
-            val insets=if(Build.VERSION.SDK_INT>=29) browser.rootWindowInsets?.systemGestureInsets else null
-            val startInset=maxOf(insets?.left?:0,(18*density).toInt())
-            val endInset=maxOf(insets?.right?:0,(18*density).toInt())
+            var startInset=(18*density).toInt()
+            var endInset=startInset
+            if(Build.VERSION.SDK_INT>=29) {
+                browser.rootWindowInsets?.systemGestureInsets?.let { insets ->
+                    startInset=maxOf(insets.left,startInset)
+                    endInset=maxOf(insets.right,endInset)
+                }
+            }
             val edge=(settings.edgeDp*density).coerceAtMost(rect.width()/2f)
             val px=startX-rect.left
             left=px>=startInset&&px<=edge

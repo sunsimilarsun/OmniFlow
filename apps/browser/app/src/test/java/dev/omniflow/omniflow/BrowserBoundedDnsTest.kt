@@ -1,8 +1,10 @@
 package dev.omniflow.omniflow
 
-import com.sun.net.httpserver.HttpServer
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.CountDownLatch
@@ -102,9 +104,15 @@ class BrowserBoundedDnsTest {
 
     @Test fun verifierReturnsWithinBudgetAndCancelledDnsCannotStartLateHttp() {
         val requests = AtomicInteger()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/") { exchange -> requests.incrementAndGet(); exchange.sendResponseHeaders(200, -1); exchange.close() }
-        server.start()
+        val server = MockWebServer().apply {
+            dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    requests.incrementAndGet()
+                    return MockResponse().setResponseCode(200)
+                }
+            }
+            start(InetAddress.getByName("127.0.0.1"), 0)
+        }
         val release = CountDownLatch(1)
         val finished = CountDownLatch(2)
         val resolver = BrowserBoundedDns {
@@ -113,7 +121,7 @@ class BrowserBoundedDnsTest {
             listOf(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
         }
         try {
-            val base = "http://localhost:${server.address.port}"
+            val base = "http://localhost:${server.port}"
             val verifier = MediaProbeVerifier.forLocalTests(base, dnsResolver = resolver)
             val start = System.nanoTime()
             val result = verifier.verify("$base/movie.mp4", emptyMap())
@@ -126,6 +134,6 @@ class BrowserBoundedDnsTest {
             Thread.sleep(100)
             assertEquals(0, requests.get()) // DNS completion has no continuation capable of starting HTTP.
             println("Blocked DNS verifier returned in ${elapsed}ms, late HTTP requests=${requests.get()}, workers<=2")
-        } finally { release.countDown(); resolver.close(); server.stop(0) }
+        } finally { release.countDown(); resolver.close(); server.shutdown() }
     }
 }

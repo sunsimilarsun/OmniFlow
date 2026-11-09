@@ -214,14 +214,14 @@ class BrowserSubscriptionsActivity : Activity() {
         )
         AlertDialog.Builder(this)
             .setTitle("选择推荐规则")
-            .setMessage("订阅仅执行当前支持的 ABP 语法子集；文件超过 32 MiB 或有效规则超预算时会提示。推荐订阅需要你确认后才会下载。")
             .setItems(titles) { _, index ->
                 val label = titles[index]
                 val address = urls[index]
                 AlertDialog.Builder(this)
                     .setTitle("确认下载此订阅？")
                     .setMessage(label + "\n\n" + address +
-                        "\n\n规则将从提供方 HTTPS 服务器下载到应用私有存储。")
+                        "\n\n规则将从提供方 HTTPS 服务器下载到应用私有存储。" +
+                        "仅执行当前支持的 ABP 语法子集；文件超过 32 MiB 或有效规则超预算时会提示。")
                     .setNegativeButton("取消", null)
                     .setPositiveButton("下载并添加") { _, _ ->
                         begin("正在下载并编译：" + label)

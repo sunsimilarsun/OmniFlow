@@ -1,8 +1,11 @@
 package dev.omniflow.omniflow
 
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
-import java.net.InetSocketAddress
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
+import java.net.InetAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -14,15 +17,12 @@ import org.junit.Test
 
 /** Executes the production verifier against real local HTTP sockets; no Android/player claims. */
 class BrowserMediaProbeHttpTest {
-    private lateinit var server: HttpServer
-    private lateinit var peer: HttpServer
-    private val workers = Executors.newCachedThreadPool { Thread(it, "media-http-fixture").apply { isDaemon = true } }
+    private lateinit var server: MockWebServer
+    private lateinit var peer: MockWebServer
     private lateinit var base: String
     private lateinit var peerBase: String
     private lateinit var verifier: MediaProbeVerifier
     private val secretsObserved = AtomicInteger()
-    private val slowStreamSent = AtomicInteger()
-    private val slowStreamClosed = CountDownLatch(1)
     private var arrivals = CountDownLatch(2)
     private var release = CountDownLatch(1)
     private val mp4 = byteArrayOf(0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 109)
@@ -30,91 +30,82 @@ class BrowserMediaProbeHttpTest {
         .putInt(data.size + 8).put(type.toByteArray(Charsets.US_ASCII)).put(data).array()
 
     @Before fun setUp() {
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        peer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        base = "http://127.0.0.1:${server.address.port}"
-        peerBase = "http://127.0.0.1:${peer.address.port}"
-        server.executor = workers; peer.executor = workers
-        server.createContext("/") { serve(it) }; peer.createContext("/") { serve(it) }
-        server.start(); peer.start()
+        fun startServer() = MockWebServer().apply {
+            dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = serve(request)
+            }
+            start(InetAddress.getByName("127.0.0.1"), 0)
+        }
+        server = startServer()
+        peer = startServer()
+        base = "http://127.0.0.1:${server.port}"
+        peerBase = "http://127.0.0.1:${peer.port}"
         verifier = MediaProbeVerifier.forLocalTests(base, peerBase)
     }
 
     @After fun tearDown() {
         release.countDown()
-        server.stop(0); peer.stop(0); workers.shutdownNow()
+        server.shutdown(); peer.shutdown()
     }
 
-    private fun serve(exchange: HttpExchange) {
-        try {
-            if (exchange.requestHeaders["Cookie"] != null || exchange.requestHeaders["Authorization"] != null)
-                secretsObserved.incrementAndGet()
-            val head = exchange.requestMethod == "HEAD"
-            var code = 200
-            var type = "video/mp4"
-            var body = mp4
-            when (exchange.requestURI.path) {
-                "/head405" -> if (head) code = 405
-                "/head403" -> if (head) code = 403
-                "/headHtml" -> if (head) type = "text/html"
-                "/forbidden", "/stream-failure" -> code = 403
-                "/expired" -> code = 410
-                "/redirect" -> { code = 302; exchange.responseHeaders.add("Location", "/plain") }
-                "/cross" -> { code = 302; exchange.responseHeaders.add("Location", "$peerBase/plain") }
-                "/methodRedirect" -> {
-                    code = 302
-                    exchange.responseHeaders.add("Location", if (head) "/forbidden" else "/plain")
-                }
-                "/loop" -> { code = 302; exchange.responseHeaders.add("Location", "/loop") }
-                "/ua" -> if (exchange.requestHeaders.getFirst("User-Agent") != "Browser-Test") code = 403
-                "/big", "/slowBig" -> { body = ByteArray(4 * 1024 * 1024); mp4.copyInto(body) }
-                "/nestedPssh" -> body = mp4 + box("moov", box("pssh", ByteArray(16)))
-                "/encryptedVideo" -> body = mp4 + box("moov", box("trak", box("mdia", box("minf", box("stbl",
-                    box("stsd", ByteArray(4) + byteArrayOf(0, 0, 0, 1) + box("encv", ByteArray(78))))))))
-                "/encryptedAudio" -> { type = "audio/mp4"; body = mp4 + box("moov", box("stsd",
-                    ByteArray(4) + byteArrayOf(0, 0, 0, 1) + box("enca", ByteArray(28)))) }
-                "/sinf" -> body = mp4 + box("moov", box("sinf", ByteArray(12)))
-                "/mdatText" -> body = mp4 + box("mdat", "pssh sinf encv enca are not box headers here".toByteArray())
-                "/mp4XmlMetadata" -> body = mp4 + box("free", "<MPD type='static'><Period/></MPD>".toByteArray())
-                "/slow" -> Thread.sleep(3000)
-                "/hold" -> { arrivals.countDown(); release.await(2, TimeUnit.SECONDS) }
-                "/hls" -> {
-                    type = "application/vnd.apple.mpegurl"
-                    body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=80000,RESOLUTION=160x90\nlow.m3u8\n".toByteArray()
-                }
-                "/hlsProtected" -> {
-                    type = "application/vnd.apple.mpegurl"
-                    body = "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://private-key\"\n#EXTINF:2,\nseg.ts".toByteArray()
-                }
-                "/hlsLarge" -> {
-                    type = "application/vnd.apple.mpegurl"
-                    body = ("#EXTM3U\n#EXT-X-TARGETDURATION:2\n" + "# comment\n".repeat(4000) +
-                        "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://outside-limit\"").toByteArray()
-                }
-                "/dash" -> { type = "application/dash+xml"; body = "<MPD><Period/></MPD>".toByteArray() }
-                "/dashProtected" -> {
-                    type = "application/dash+xml"
-                    body = "<MPD><ContentProtection schemeIdUri='urn:uuid:test'/></MPD>".toByteArray()
-                }
+    private fun serve(request: RecordedRequest): MockResponse {
+        val response = MockResponse()
+        if (request.getHeader("Cookie") != null || request.getHeader("Authorization") != null)
+            secretsObserved.incrementAndGet()
+        val head = request.method == "HEAD"
+        var code = 200
+        var type = "video/mp4"
+        var body = mp4
+        when (request.requestUrl?.encodedPath) {
+            "/head405" -> if (head) code = 405
+            "/head403" -> if (head) code = 403
+            "/headHtml" -> if (head) type = "text/html"
+            "/forbidden", "/stream-failure" -> code = 403
+            "/expired" -> code = 410
+            "/redirect" -> { code = 302; response.setHeader("Location", "/plain") }
+            "/cross" -> { code = 302; response.setHeader("Location", "$peerBase/plain") }
+            "/methodRedirect" -> {
+                code = 302
+                response.setHeader("Location", if (head) "/forbidden" else "/plain")
             }
-            exchange.responseHeaders.add("Content-Type", type)
-            exchange.responseHeaders.add("Content-Length", body.size.toString())
-            exchange.sendResponseHeaders(code, if (head || code in 300..499) -1 else body.size.toLong())
-            if (!head && code !in 300..499) exchange.responseBody.use { output ->
-                if (exchange.requestURI.path == "/slowBig") {
-                    for (offset in body.indices step 4096) {
-                        output.write(body, offset, minOf(4096, body.size - offset)); output.flush()
-                        slowStreamSent.addAndGet(minOf(4096, body.size - offset))
-                        Thread.sleep(5)
-                    }
-                } else output.write(body)
+            "/loop" -> { code = 302; response.setHeader("Location", "/loop") }
+            "/ua" -> if (request.getHeader("User-Agent") != "Browser-Test") code = 403
+            "/big" -> { body = ByteArray(4 * 1024 * 1024); mp4.copyInto(body) }
+            "/nestedPssh" -> body = mp4 + box("moov", box("pssh", ByteArray(16)))
+            "/encryptedVideo" -> body = mp4 + box("moov", box("trak", box("mdia", box("minf", box("stbl",
+                box("stsd", ByteArray(4) + byteArrayOf(0, 0, 0, 1) + box("encv", ByteArray(78))))))))
+            "/encryptedAudio" -> { type = "audio/mp4"; body = mp4 + box("moov", box("stsd",
+                ByteArray(4) + byteArrayOf(0, 0, 0, 1) + box("enca", ByteArray(28)))) }
+            "/sinf" -> body = mp4 + box("moov", box("sinf", ByteArray(12)))
+            "/mdatText" -> body = mp4 + box("mdat", "pssh sinf encv enca are not box headers here".toByteArray())
+            "/mp4XmlMetadata" -> body = mp4 + box("free", "<MPD type='static'><Period/></MPD>".toByteArray())
+            "/slow" -> response.setHeadersDelay(3, TimeUnit.SECONDS)
+            "/hold" -> { arrivals.countDown(); release.await(2, TimeUnit.SECONDS) }
+            "/hls" -> {
+                type = "application/vnd.apple.mpegurl"
+                body = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=80000,RESOLUTION=160x90\nlow.m3u8\n".toByteArray()
             }
-        } catch (_: Exception) {
-            // Bounded clients intentionally close large/slow response streams early.
-        } finally {
-            exchange.close()
-            if (exchange.requestURI.path == "/slowBig" && exchange.requestMethod == "GET") slowStreamClosed.countDown()
+            "/hlsProtected" -> {
+                type = "application/vnd.apple.mpegurl"
+                body = "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://private-key\"\n#EXTINF:2,\nseg.ts".toByteArray()
+            }
+            "/hlsLarge" -> {
+                type = "application/vnd.apple.mpegurl"
+                body = ("#EXTM3U\n#EXT-X-TARGETDURATION:2\n" + "# comment\n".repeat(4000) +
+                    "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://outside-limit\"").toByteArray()
+            }
+            "/dash" -> { type = "application/dash+xml"; body = "<MPD><Period/></MPD>".toByteArray() }
+            "/dashProtected" -> {
+                type = "application/dash+xml"
+                body = "<MPD><ContentProtection schemeIdUri='urn:uuid:test'/></MPD>".toByteArray()
+            }
         }
+        response.setResponseCode(code).setHeader("Content-Type", type)
+        // HEAD describes the GET entity without sending a body. Other empty responses
+        // advertise zero bytes so the client's close does not wait for a fictitious body.
+        if (head) response.setHeader("Content-Length", body.size)
+        else if (code !in 300..499) response.setBody(Buffer().write(body))
+        return response
     }
 
     @Test fun noExtensionResponseAndHeadFallbacksUseRealGet() {
@@ -188,14 +179,16 @@ class BrowserMediaProbeHttpTest {
     }
 
     @Test fun sampleLimitCancelsSlowLargeResponseBeforeConnectionReuseDrain() {
-        val result = verifier.verify("$base/slowBig", emptyMap())
-        assertEquals(MediaSniffer.Status.VERIFIED, result.state)
-        assertEquals(MediaProbePolicy.MAX_RESPONSE_BYTES, result.bytesRead)
-        assertTrue("server did not see an early close", slowStreamClosed.await(2, TimeUnit.SECONDS))
-        // Actual socket prefetch is not zero. The controlled 4 MiB slow stream must stop early,
-        // independently of the verifier's own sample-byte counter.
-        assertTrue("server bytes=${slowStreamSent.get()}", slowStreamSent.get() in 32768..131072)
-        println("Controlled slow-stream server bytes=${slowStreamSent.get()}, app sample=${result.bytesRead}, source=4194304")
+        BrowserSlowStreamFixture(mp4).use { slow ->
+            val result = MediaProbeVerifier.forLocalTests(slow.origin).verify("${slow.origin}/slowBig", emptyMap())
+            assertEquals(MediaSniffer.Status.VERIFIED, result.state)
+            assertEquals(MediaProbePolicy.MAX_RESPONSE_BYTES, result.bytesRead)
+            assertTrue("server did not see an early close", slow.streamClosed.await(2, TimeUnit.SECONDS))
+            // Actual socket prefetch is not zero. Count successful socket writes, not the
+            // configured response size, independently of the verifier's sample counter.
+            assertTrue("server bytes=${slow.bytesSent.get()}", slow.bytesSent.get() in 32768..131072)
+            println("Controlled slow-stream server bytes=${slow.bytesSent.get()}, app sample=${result.bytesRead}, source=4194304")
+        }
     }
 
     @Test fun hlsMetadataAndDrmAreClassifiedFromNetworkBytes() {

@@ -29,14 +29,22 @@ def main() -> int:
     report = {"scope": "PURE_JVM_AND_HTTP_ONLY", "android_build": "NOT_RUN", "device_tests": "NOT_RUN", "steps": []}
     java = shutil.which("java")
     jars = sorted(args.toolchain.glob("*.jar"))
-    if not java or not any(p.name == "kotlin-compiler-embeddable-2.3.0.jar" for p in jars):
-        print("BLOCKED: JDK and the pinned Kotlin 2.3.0 compiler JARs are required.")
+    required_jars = {"kotlin-compiler-embeddable-2.3.0.jar", "mockwebserver-4.12.0.jar"}
+    if not java or not required_jars.issubset({p.name for p in jars}):
+        print("BLOCKED: JDK, the pinned Kotlin 2.3.0 compiler, and MockWebServer 4.12.0 JARs are required.")
         return 2
     cp = os.pathsep.join(str(p.resolve()) for p in jars)
     names = ["BrowserAbpRules", "BrowserAdBlockPolicy", "BrowserContentScripts", "BrowserUiState", "BrowserRecordCache",
              "BrowserSearchPolicy", "BrowserSitePolicy", "BrowserMediaHandoffContract", "BrowserMediaManifest", "BrowserBoundedDns",
              "MediaProbePolicy", "MediaProbeVerifier", "MediaRequestContext", "MediaSniffer"]
-    files = [source / f"{name}.kt" for name in names] + sorted(tests.glob("*.kt"))
+    # Platform UI regressions run through Android Gradle/Robolectric, not this
+    # deliberately pure-JVM compiler. Keep the boundary visible in the report.
+    all_tests = sorted(tests.glob("*.kt"))
+    android_tests = [p for p in all_tests if re.search(
+        r"^import (?:android\.|androidx\.test\.|org\.robolectric\.)", p.read_text(encoding="utf-8"), re.M)]
+    jvm_tests = [p for p in all_tests if p not in android_tests]
+    report["android_tests_require_gradle"] = [str(p.relative_to(repo)) for p in android_tests]
+    files = [source / f"{name}.kt" for name in names] + jvm_tests
     # Include all app/test/config/tool/fixture bytes, not only pure JVM compilation inputs.
     # Validation outputs and machine-local files are deliberately excluded from this snapshot.
     def snapshot() -> list[dict[str, str]]:
@@ -67,7 +75,7 @@ def main() -> int:
                              "-jvm-target", "17", "-classpath", cp, "-d", str(syntax_jar), str(app / "tools/KotlinSyntaxCheck.kt")])
         step("syntax-only", [java, "-cp", str(syntax_jar) + os.pathsep + cp, "KotlinSyntaxCheckKt", str(app)])
         suites = []
-        for path in sorted(tests.glob("*Test.kt")):
+        for path in jvm_tests:
             suites += ["dev.omniflow.omniflow." + name for name in re.findall(r"^class (\w+Test)\b", path.read_text(encoding="utf-8"), re.M)]
         runtime = str(compiled) + os.pathsep + cp
         step("junit", [java, "-cp", runtime, "org.junit.runner.JUnitCore", *suites])

@@ -1847,8 +1847,10 @@ class BrowserActivity : Activity() {
             .setTitle("浏览历史（最近 40 条）")
             .setItems(labels) { _, position ->
                 browserUi.closeSearch()
-                dismissReader()
-                currentBrowser()?.loadUrl(entries[position].url)
+                address.setText(entries[position].url)
+                // A renderer exit leaves a tab without a WebView. Use the same
+                // explicit navigation/recreation path as bookmarks and typed URLs.
+                navigateTyped()
             }
             .setNeutralButton("清空历史") { _, _ ->
                 AlertDialog.Builder(this)

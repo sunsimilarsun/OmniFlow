@@ -3,6 +3,9 @@ param(
     [string]$Gradle = "gradle.bat",
     [string]$AndroidSdk = $(if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { $env:ANDROID_HOME }),
     [string]$Output = "",
+    [string]$RobolectricSdkDir = "",
+    [ValidateRange(1, 8)][int]$MaxWorkers = 1,
+    [switch]$Offline,
     [switch]$IncludeDebug
 )
 
@@ -20,6 +23,7 @@ New-Item -ItemType Directory -Path $Output -Force | Out-Null
 $Report = [ordered]@{
     status = "BLOCKED"; startedUtc = [DateTime]::UtcNow.ToString("o")
     gitSha = $null; sourceFingerprint = $null; commands = @(); artifacts = @()
+    sourceFingerprintAfter = $null; gitStatus = @(); tests = @(); lint = @()
     githubActions = "NOT_INVOKED"; installation = "NOT_RUN"; deviceAcceptance = "NOT_RUN"
     signing = "Local Android debug certificate for benchmark/debug; not production signing"
 }
@@ -40,8 +44,8 @@ function Invoke-Checked([string]$Executable, [string[]]$Arguments, [string]$LogN
 
 function Source-Fingerprint {
     $Files = @(Get-ChildItem $AppRoot -Recurse -File | Where-Object {
-        $_.FullName -notmatch '[\\/](build|\.gradle|__pycache__)[\\/]' -and
-        $_.Name -ne 'local.properties' -and $_.Extension -in @('.kt','.kts','.xml','.pro','.properties','.ps1','.py','.json')
+        $_.FullName -notmatch '[\\/](build|\.gradle|\.kotlin|__pycache__|validation)[\\/]' -and
+        $_.Name -ne 'local.properties'
     })
     # The standalone app compiles only its own source tree; concurrent legacy/Media edits are not build inputs.
     $Rows = @($Files | Sort-Object FullName -Unique | ForEach-Object {
@@ -75,6 +79,7 @@ try {
     $env:ANDROID_SDK_ROOT = $AndroidSdk
     $Report.gitSha = (& git -C $RepoRoot rev-parse HEAD | Out-String).Trim()
     if ($LASTEXITCODE -ne 0) { throw "Cannot identify the Git revision." }
+    $Report.gitStatus = @(& git -C $RepoRoot status --porcelain -- apps/browser)
     $Report.sourceFingerprint = Source-Fingerprint
     $Report.status = "RUNNING"
     Save-Report
@@ -83,13 +88,41 @@ try {
     if ($GradleVersionText -notmatch '(?m)^Gradle 8\.13\s*$') { throw "This checkout requires Gradle 8.13; build was not attempted." }
     $Tasks = @('-p', $AppRoot, ':app:testBenchmarkUnitTest', ':app:lintBenchmark', ':app:assembleBenchmark')
     if ($IncludeDebug) { $Tasks += @(':app:testDebugUnitTest', ':app:lintDebug', ':app:assembleDebug') }
-    $Tasks += '--no-daemon'
+    $Tasks += @('--no-daemon', "--max-workers=$MaxWorkers")
+    if ($Offline) { $Tasks += '--offline' }
+    if ($RobolectricSdkDir) {
+        if (-not (Test-Path -LiteralPath $RobolectricSdkDir -PathType Container)) { throw 'Robolectric SDK directory does not exist.' }
+        $Tasks += "-PbrowserRobolectricSdkDir=$([IO.Path]::GetFullPath($RobolectricSdkDir))"
+    }
     Invoke-Checked $GradleCommand.Source $Tasks 'gradle-browser.log'
-    if ((Source-Fingerprint) -ne $Report.sourceFingerprint) { throw "Build inputs changed during validation; APKs are not accepted as evidence for one snapshot." }
+    $Report.sourceFingerprintAfter = Source-Fingerprint
+    if ($Report.sourceFingerprintAfter -ne $Report.sourceFingerprint) { throw "Build inputs changed during validation; APKs are not accepted as evidence for one snapshot." }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $Variants = @('benchmark')
     if ($IncludeDebug) { $Variants += 'debug' }
     foreach ($Variant in $Variants) {
+        $CapitalVariant = (Get-Culture).TextInfo.ToTitleCase($Variant)
+        $TestPath = Join-Path $AppRoot "app/build/test-results/test${CapitalVariant}UnitTest"
+        $TestFiles = @(Get-ChildItem -LiteralPath $TestPath -Filter 'TEST-*.xml')
+        if (-not $TestFiles.Count) { throw "No JUnit reports found for $Variant." }
+        $TestSummary = @{ variant = $Variant; tests = 0; failures = 0; errors = 0; skipped = 0 }
+        foreach ($TestFile in $TestFiles) {
+            [xml]$TestXml = Get-Content -LiteralPath $TestFile.FullName -Raw
+            foreach ($Metric in @('tests','failures','errors','skipped')) { $TestSummary[$Metric] += [int]$TestXml.testsuite.$Metric }
+        }
+        $Report.tests += $TestSummary
+        if ($TestSummary.tests -le 0 -or $TestSummary.failures -or $TestSummary.errors -or $TestSummary.skipped) {
+            throw "JUnit must execute without failures, errors or skipped tests: $Variant."
+        }
+        $TestOutput = New-Item -ItemType Directory -Path (Join-Path $Output "junit-$Variant")
+        $TestFiles | Copy-Item -Destination $TestOutput.FullName
+        $LintPath = Join-Path $AppRoot "app/build/reports/lint-results-$Variant.xml"
+        [xml]$LintXml = Get-Content -LiteralPath $LintPath -Raw
+        $Errors = @($LintXml.issues.issue | Where-Object { $_.severity -in @('Error', 'Fatal') }).Count
+        $Warnings = @($LintXml.issues.issue | Where-Object severity -eq 'Warning').Count
+        $Report.lint += @{ variant = $Variant; errors = $Errors; warnings = $Warnings }
+        Copy-Item -LiteralPath $LintPath -Destination $Output
+        if ($Errors) { throw "Lint errors found for $Variant." }
         $Apk = Join-Path $AppRoot ("app/build/outputs/apk/$Variant/app-$Variant.apk")
         if (-not (Test-Path $Apk)) { throw "Expected APK was not produced: $Variant" }
         Invoke-Checked $Aapt2 @('dump','badging',$Apk) ("identity-$Variant.log")
