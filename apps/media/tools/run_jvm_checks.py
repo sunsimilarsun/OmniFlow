@@ -65,7 +65,7 @@ def main():
         # Robolectric brings its matching Guava; do not load two Guava variants.
         runtime_api = [p for p in api if p.name not in ('guava.jar', 'listenablefuture.jar')]
         runtime_cp = os.pathsep.join(map(str, [classes, *runtime_jvm, *robo, *runtime_api]))
-        command = ['java', '-Dfile.encoding=UTF-8', '-Drobolectric.offline=true', '-Drobolectric.dependency.dir=' + str(args.robolectric_jars.resolve()),
+        command = ['java', '--add-opens=java.base/java.io=ALL-UNNAMED', '-Dfile.encoding=UTF-8', '-Drobolectric.offline=true', '-Drobolectric.dependency.dir=' + str(args.robolectric_jars.resolve()),
                    '-Domniflow.media.evidence=' + str((args.output / 'cache-byte-plane.json').resolve()),
                    '-cp', runtime_cp, 'org.junit.runner.JUnitCore', *classes_to_run]
         server = None

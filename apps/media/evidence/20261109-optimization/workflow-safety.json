@@ -1,0 +1,28 @@
+{
+  "scope": "Read-only checks before updating the existing Media feature ref; no workflow dispatch or PR mutation",
+  "baseSha": "a6ebc5a012287c7c788e068266f333b42af01d81",
+  "expectedFeatureHead": "28951cba6460e4336f92ef575e6caaf732618069",
+  "openPullRequests": [],
+  "workflowFiles": [
+    {
+      "path": ".github/workflows/android-apk.yml",
+      "sha": "11aab574e3a105e748ca91278940fb99447e7d8a",
+      "triggers": [
+        "workflow_dispatch"
+      ]
+    },
+    {
+      "path": ".github/workflows/cleanup-artifacts.yml",
+      "sha": "824d7e0de71f2a63b49314c8e6ef14b559aafc90",
+      "triggers": [
+        "workflow_dispatch"
+      ]
+    }
+  ],
+  "workflowContents": "Remote blob SHAs matched the locally inspected manual-only workflow files",
+  "rootBuildChanged": false,
+  "workflowChanged": false,
+  "workflowDispatchInvoked": false,
+  "rerunInvoked": false,
+  "publicationRule": "Only fast-forward feature/media-standalone-v1-20261109 with expected SHA; never update main"
+}

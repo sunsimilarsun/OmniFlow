@@ -254,7 +254,7 @@ class MediaPlayerActivity : Activity() {
     ) {
         if (isDestroyed || isFinishing) { client.close(); return }
         owner = client
-        owner.onChanged = { if (!isDestroyed && !isFinishing) render() }
+        owner.onChanged = { if (started && !isDestroyed && !isFinishing) render() }
         panel.videoView.player = owner.player
         PlayerPipActionReceiver.register(controlToken, owner)
 
@@ -328,7 +328,8 @@ class MediaPlayerActivity : Activity() {
             val offline = !item.isLocal() && (requestedOffline || requestedStrict || reuse != MediaOfflineDownloads.ReuseMode.NONE)
             val strict = !item.isLocal() && (requestedStrict || reuse == MediaOfflineDownloads.ReuseMode.COMPLETED)
             activityError = ""; lastError = ""
-            val receipt = owner.select(item, offline, strict, resumeAt, speed, wantsPlay, playlistToken)
+            val selectionWantsPlay = if (!started && !actuallyPip() && !item.isAudio()) false else wantsPlay
+            val receipt = owner.select(item, offline, strict, resumeAt, speed, selectionWantsPlay, playlistToken)
             receipt.addListener({
                 if (isDestroyed || isFinishing || ticket != selectionGeneration) return@addListener
                 if (runCatching { receipt.get() }.getOrNull()?.resultCode != SessionResult.RESULT_SUCCESS) {
@@ -341,6 +342,7 @@ class MediaPlayerActivity : Activity() {
                 } else audioMini = false
                 panel.setItem(item); panel.setAudioMini(audioMini); updateAudioQueueUi()
                 if (!item.isLocal()) downloads.watch(item.url, item.headers())
+                downloads.setVisible(started && !item.isLocal())
                 render()
             }, java.util.concurrent.Executor { main.post(it) })
         }
@@ -722,6 +724,7 @@ class MediaPlayerActivity : Activity() {
             current = live
             panel.setItem(live)
             if (!live.isLocal()) downloads.watch(live.url, live.headers())
+            downloads.setVisible(started && !live.isLocal())
         }
         var s=owner.snapshot()
         deferredRestore?.let { restored ->

@@ -2,7 +2,7 @@
 
 安装身份：`dev.omniflow.media`。应用名：**OmniFlow Media**。本工程独立构建，启动、播放、保存、媒体库和数据库均由 Media 自己持有。
 
-本轮状态是**已接入真实引擎、完成 JVM 数据链路验证的源码候选**。Windows Android 构建、APK 安装、设备解码、后台生命周期和 Browser 双 APK 交接尚未执行；这里没有可冒充已构建产物的 APK。完整核查与验收边界见 [本轮交接](../../docs/dev_handoffs/MEDIA_STANDALONE_V1_20261109.md)，实测记录见 [evidence/20261109](evidence/20261109/README.md)。
+当前状态是**已接入真实引擎、完成 JVM 数据链路验证的源码候选**。Windows Android 构建、APK 安装、设备解码、后台生命周期和 Browser 双 APK 交接尚未执行；这里没有可冒充已构建产物的 APK。初始核查与验收边界见 [独立应用交接](../../docs/dev_handoffs/MEDIA_STANDALONE_V1_20261109.md)，继续优化的修复与实测见 [优化交接](../../docs/dev_handoffs/MEDIA_STANDALONE_OPTIMIZATION_20261109.md)。原始 [evidence/20261109](evidence/20261109/README.md) 保留为优化前的历史证据。
 
 ## 使用入口与三种模式
 
@@ -26,11 +26,11 @@ URL 格式提示可选自动、HLS、DASH、音频、渐进式视频，用于没
 - `native-sources.txt` 是独立编译闭包。构建时只把列出的 Media 源文件放入 generated source；不打包 Browser/WebView、Core 宿主、ZIP 入口或 Flutter。现有 Kotlin 包名可保持 `dev.omniflow.omniflow`，安装身份由本工程决定。
 - 同一进程只有一个 `SimpleCache`。缓存目录在 Media 的 `noBackupFilesDir/media_shared_cache_v2`，默认不自动淘汰。播放缓存入口委托这个管理者。
 - 资源 ID 包含完整 URL（包括 query）与允许的请求上下文；子资源缓存键包含根资源 ID 与完整子 URL 的 hash。不同 token/上下文不被简单合并；不会去掉 query 猜测资源相同。
-- 已证实支持 Range 的渐进式资源采用最大 256 KiB 的可写缓存 hole，约束真正的锁范围。播放器可读取已提交区间，也可请求其他未锁区间；同一区间仍需等待当前写者释放。分片关闭或网络超时会释放锁。
+- 已证实支持 Range 的渐进式资源在偏移 0 使用最大 4 KiB 的可写缓存 hole，随后最大 256 KiB，约束真正的锁范围。小首段减少提取器探测文件头后立即跳到尾部时的多余响应字节。播放器可读取已提交区间，也可请求其他未锁区间；同一区间仍需等待当前写者释放。分片关闭或网络超时会释放锁。
 - 保存记录、准备中的保存、整个播放会话和活动读取都受保护。显式清理临时缓存会检查引用；删除正在播放的资源被拒绝，需先停止该播放会话。
 - 已完成渐进式资源要求 DownloadIndex、缓存长度及连续范围一致。已完成请求走 cache-only，缺片时报错。HLS/DASH 使用下载请求冻结的 `streamKeys`，不会离线自动升级到未保存清晰度；离线网络工厂为空。
 
-这些实现仍有可量化的代价。`moov` 在文件尾时，提取器可能在服务器已经发出一个范围响应后提前 seek；本轮 3,056,397 B 的尾部元数据 MP4，服务器多发送了 262,096 B。数据读取量和服务器实际发送量分别记录，不能把共享 Cache 等同于所有请求都零浪费。
+这些实现仍有可量化的代价。`moov` 在文件尾时，提取器可能在服务器已经发出一个范围响应后提前 seek。同一个 3,056,397 B 的尾部元数据 MP4，优化后服务器多发送 4,048 B，原实现为 262,096 B；文件头 MP4 的服务端发送量仍等于实体大小，但多一次小范围请求。数据读取量和服务器实际发送量分别记录，不能把共享 Cache 等同于所有请求都零浪费。这是受控夹具结果，不能据此推断设备首帧、下载速度或电量变化。
 
 ## 下载、恢复与存储
 
@@ -43,11 +43,11 @@ URL 格式提示可选自动、HLS、DASH、音频、渐进式视频，用于没
 | 关闭 Browser | 交接成功后任务只依赖 Media 数据；没有 Browser 代理或私有文件依赖。真实双 APK 生命周期仍待测试 |
 | 关闭播放页 | 播放由 MediaSessionService 管理，下载由独立 dataSync DownloadService 管理；关闭 UI 不自动取消任务 |
 | 最近任务划走 | 没有按划走删除任务的逻辑；能否继续由系统前台服务策略决定，需按设备验证 |
-| 系统回收进程 | DownloadIndex 与缓存保留；满足网络条件的调度使用 Media3 PlatformScheduler。重开可显式恢复，不能保证所有厂商即时重启服务 |
-| 设备重启 | 依赖系统 JobScheduler 的持久调度与重新打开后的恢复；未用自定义开机接收器强启 dataSync 服务，重启实测未执行 |
+| 系统回收进程 | DownloadIndex 与缓存保留，重开可显式恢复。正在运行的 Service 是否由系统重建取决于系统策略；不能承诺即时重启。固定 Media3 1.9.4 只在 API 31 以下接入这里的 PlatformScheduler |
+| 设备重启 | API 31 以下有 Media3 PlatformScheduler 的持久 Job 路径，实际唤醒仍待设备验证；API 31 及以上当前没有额外的持久 Job 唤醒实现，应重新打开 Media 恢复。没有自定义开机接收器强启 dataSync 服务 |
 | 用户强行停止 | 不承诺运行或被唤起；下次用户打开后恢复记录，并由用户继续 |
 | 用户暂停 | 独立持久 stop reason；网络恢复或批量恢复不会清除用户暂停 |
-| 无网／计费网络 | 由 Media3 Requirements 保持可调度的等待状态；恢复不能擅自使用计费网络 |
+| 无网／计费网络 | Media3 Requirements 保留等待状态；进程尚在时可观察网络恢复。API 31 及以上若进程也已退出，不承诺等待任务自动唤醒；恢复不能擅自使用计费网络 |
 | 非计费但非 Wi-Fi／隐藏底层网络的 VPN | 额外的保守等待；此特殊状态在进程已不存在时不承诺自动唤起，允许时从可见页面恢复 |
 | 系统 dataSync 时限 | `onTimeout` 持久停止正在进行的任务并退出服务；需回到前台继续，不冒充 mediaPlayback 下载 |
 

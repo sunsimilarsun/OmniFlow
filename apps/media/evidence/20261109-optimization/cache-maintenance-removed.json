@@ -1,0 +1,13 @@
+{
+  "realDownloadIndexRowRemoved": true,
+  "cleanupDeferredUntilLastReferenceClosed": true,
+  "tombstoneHeldThroughCacheDelete": true,
+  "controlAndIndexWorkContinuedDuringMaintenance": true,
+  "allOwnedFragmentsAndContextRemoved": true,
+  "runtime": "Production MediaOfflineDownloads, actual Media3 SimpleCache\/DownloadIndex and real files under Robolectric",
+  "notVerified": [
+    "device disk latency",
+    "Android foreground services",
+    "OS process recovery"
+  ]
+}

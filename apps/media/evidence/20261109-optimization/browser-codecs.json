@@ -1,0 +1,66 @@
+{
+  "scope": "Host JVM cross-codec test; not Android IPC or dual APK testing",
+  "sources": {
+    "BrowserMediaHandoffContract.kt": {
+      "path": "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserMediaHandoffContract.kt",
+      "sha256": "d2eca22374b38e546765ca70f6ae1f84ac6f83bf4917d15d7e8f289f19b37c51"
+    },
+    "MediaHandoffContract.kt": {
+      "path": "apps/media/app/src/main/java/dev/omniflow/media/MediaHandoffContract.kt",
+      "sha256": "3ae2bd7f301ef08de056809a76789fe7ec3758da96ad3131d0f673b16508cb98"
+    },
+    "MediaHandoffActivity.source.txt": {
+      "path": "apps/media/app/src/main/java/dev/omniflow/media/MediaHandoffActivity.kt",
+      "sha256": "43452eaf353d7e6f731bdd96f2f1d2c41b852ed29e50af0fccee689b0e75af05"
+    },
+    "MediaPortableJsonGuard.kt": {
+      "path": "native/android/MediaPortableJsonGuard.kt",
+      "sha256": "a1ff7021d305d22f54de3394f11fff2c486abef44f988aa8340ba4479c248f14"
+    },
+    "browser-play-and-save.v1.json": {
+      "path": "apps/browser/contract-fixtures/play-and-save.v1.json",
+      "sha256": "1663f7ad46105bb29f96735c106f9460f2e9d7a5ffbca8b19f42773c75717292"
+    }
+  },
+  "media_fixed_reasons": [
+    "AUTH_REFRESH_REQUIRED",
+    "BACKGROUND_START_RESTRICTED",
+    "BUSY",
+    "CONTENT_CHANGED",
+    "CONTEXT_UNSUPPORTED",
+    "DRM_UNSUPPORTED",
+    "EMPTY_RESOURCE",
+    "HTTP_ENCODING_UNSUPPORTED",
+    "HTTP_ERROR",
+    "IDEMPOTENCY_CONFLICT",
+    "INVALID_CONTENT_RANGE",
+    "INVALID_REQUEST",
+    "LOW_SPACE",
+    "NETWORK_ERROR",
+    "NETWORK_TIMEOUT",
+    "NOT_VOD",
+    "OFFLINE_INCOMPLETE",
+    "PLAYBACK_UNAVAILABLE",
+    "PREPARE_FAILED",
+    "PREPARE_TIMEOUT",
+    "RANGE_NOT_SATISFIABLE",
+    "RANGE_UNSUPPORTED",
+    "REQUEST_IN_PROGRESS",
+    "REQUEST_TOO_LARGE",
+    "RESULT_UNKNOWN",
+    "STORAGE_ERROR",
+    "TASK_FAILED",
+    "TASK_PAUSED",
+    "THROTTLED",
+    "TRACKS_UNAVAILABLE",
+    "UNSUPPORTED_OPERATION",
+    "UNSUPPORTED_URI",
+    "UNSUPPORTED_VERSION",
+    "UNVERIFIABLE_RESUME",
+    "URI_PERMISSION_REQUIRED",
+    "USER_CANCELLED",
+    "WAITING_WIFI"
+  ],
+  "compiler_exit": 0,
+  "test_exit": 0
+}

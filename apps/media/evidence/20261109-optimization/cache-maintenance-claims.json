@@ -1,0 +1,14 @@
+{
+  "heldReaderSurvived": true,
+  "pendingSaveProtectedBeforePreferences": true,
+  "saveRejectedDuringDelete": true,
+  "unrelatedReferenceAcquiredWhileCacheDeleteBlocked": true,
+  "failedPreparationReleasedPin": true,
+  "bytesRemovedAfterFailureAndClose": 65536,
+  "runtime": "Production MediaOfflineDownloads, actual Media3 SimpleCache\/DownloadIndex and real files under Robolectric",
+  "notVerified": [
+    "device disk latency",
+    "Android foreground services",
+    "OS process recovery"
+  ]
+}

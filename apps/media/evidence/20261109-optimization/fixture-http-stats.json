@@ -1,0 +1,1841 @@
+{
+  "requestCount": 86,
+  "bodyBytes": 10391650,
+  "resources": {
+    "/hls/master.m3u8@\"1d15504f0347793f9cb0ce7a\"": {
+      "requests": 1,
+      "bodyBytes": 519,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 519,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          519
+        ]
+      ]
+    },
+    "/hls/low/index.m3u8@\"af6557a187281bc8fd07a8de\"": {
+      "requests": 1,
+      "bodyBytes": 499,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 499,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          499
+        ]
+      ]
+    },
+    "/hls/audio/zh/index.m3u8@\"e70c33c3269996a87a0a1c7d\"": {
+      "requests": 1,
+      "bodyBytes": 529,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 529,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          529
+        ]
+      ]
+    },
+    "/hls/low/init.mp4@\"544d7fc0907ed983a381c654\"": {
+      "requests": 1,
+      "bodyBytes": 827,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 827,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          827
+        ]
+      ]
+    },
+    "/hls/audio/zh/init.mp4@\"7e63649c92f7c4824b21ab23\"": {
+      "requests": 1,
+      "bodyBytes": 765,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 765,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          765
+        ]
+      ]
+    },
+    "/hls/low/seg_000.m4s@\"98056d3d9b2135889380e7ae\"": {
+      "requests": 1,
+      "bodyBytes": 88132,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 88132,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          88132
+        ]
+      ]
+    },
+    "/hls/audio/zh/seg_000.m4s@\"a93defa62dd2a9129f16cec9\"": {
+      "requests": 1,
+      "bodyBytes": 24770,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24770,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24770
+        ]
+      ]
+    },
+    "/hls/low/seg_001.m4s@\"b97877f202df827997b6036f\"": {
+      "requests": 1,
+      "bodyBytes": 82659,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 82659,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          82659
+        ]
+      ]
+    },
+    "/hls/audio/zh/seg_001.m4s@\"3b3db3f832dc65e0858bc00c\"": {
+      "requests": 1,
+      "bodyBytes": 24712,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24712,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24712
+        ]
+      ]
+    },
+    "/hls/low/seg_002.m4s@\"f1f1786ab76c4f8d6a7fdd66\"": {
+      "requests": 1,
+      "bodyBytes": 76718,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 76718,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          76718
+        ]
+      ]
+    },
+    "/hls/audio/zh/seg_002.m4s@\"ff4d78794e2d6fdc2457ca78\"": {
+      "requests": 1,
+      "bodyBytes": 24635,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24635,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24635
+        ]
+      ]
+    },
+    "/hls/low/seg_003.m4s@\"1c10fef669ad0786cf964f74\"": {
+      "requests": 1,
+      "bodyBytes": 76797,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 76797,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          76797
+        ]
+      ]
+    },
+    "/hls/audio/zh/seg_003.m4s@\"246bf333fe2e22f68be18b53\"": {
+      "requests": 1,
+      "bodyBytes": 24392,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24392,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24392
+        ]
+      ]
+    },
+    "/hls/audio/zh/seg_004.m4s@\"1d2682eadd9c06041a9b5ef2\"": {
+      "requests": 1,
+      "bodyBytes": 24653,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24653,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24653
+        ]
+      ]
+    },
+    "/hls/low/seg_004.m4s@\"f9a7173218e855b356f272b6\"": {
+      "requests": 1,
+      "bodyBytes": 67943,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 67943,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          67943
+        ]
+      ]
+    },
+    "/hls/low/seg_005.m4s@\"8af42d26871205c0c8fe4515\"": {
+      "requests": 1,
+      "bodyBytes": 73021,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 73021,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          73021
+        ]
+      ]
+    },
+    "/hls/audio/zh/seg_005.m4s@\"b899c3baa8310ad80137bc76\"": {
+      "requests": 1,
+      "bodyBytes": 24626,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24626,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24626
+        ]
+      ]
+    },
+    "/hls/low/seg_006.m4s@\"f52b6f80dea3eb6085fe07ab\"": {
+      "requests": 1,
+      "bodyBytes": 68069,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 68069,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          68069
+        ]
+      ]
+    },
+    "/hls/audio/zh/seg_006.m4s@\"952e7fb2085d4ddce9868795\"": {
+      "requests": 1,
+      "bodyBytes": 24629,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24629,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24629
+        ]
+      ]
+    },
+    "/hls/low/seg_007.m4s@\"27113fd0ef67338500849af5\"": {
+      "requests": 1,
+      "bodyBytes": 81746,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 81746,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          81746
+        ]
+      ]
+    },
+    "/hls/audio/zh/seg_007.m4s@\"1b156ab2aec0bc456f8434e2\"": {
+      "requests": 1,
+      "bodyBytes": 24367,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24367,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24367
+        ]
+      ]
+    },
+    "/hls/audio/zh/seg_008.m4s@\"d905436a9eaf0beb76f6367d\"": {
+      "requests": 1,
+      "bodyBytes": 24641,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24641,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24641
+        ]
+      ]
+    },
+    "/hls/low/seg_008.m4s@\"3ffac8bafefda8c406b7ae24\"": {
+      "requests": 1,
+      "bodyBytes": 80230,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 80230,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          80230
+        ]
+      ]
+    },
+    "/hls/low/seg_009.m4s@\"bb35fc0d38f8f59b0d386be4\"": {
+      "requests": 1,
+      "bodyBytes": 80472,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 80472,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          80472
+        ]
+      ]
+    },
+    "/hls/audio/zh/seg_009.m4s@\"a89f0ba4ebb6e39783cc2441\"": {
+      "requests": 1,
+      "bodyBytes": 24697,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24697,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24697
+        ]
+      ]
+    },
+    "/hls/low/seg_010.m4s@\"be65dff6038d94b40accbbca\"": {
+      "requests": 1,
+      "bodyBytes": 70329,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 70329,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          70329
+        ]
+      ]
+    },
+    "/hls/audio/zh/seg_010.m4s@\"836630fcad1f368b35ef80e2\"": {
+      "requests": 1,
+      "bodyBytes": 24591,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24591,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24591
+        ]
+      ]
+    },
+    "/hls/low/seg_011.m4s@\"63b34cb3fed3c7c9530830f7\"": {
+      "requests": 1,
+      "bodyBytes": 72180,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 72180,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          72180
+        ]
+      ]
+    },
+    "/hls/audio/zh/seg_011.m4s@\"f94a7497aea568c4d8736e76\"": {
+      "requests": 1,
+      "bodyBytes": 24557,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24557,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24557
+        ]
+      ]
+    },
+    "/hls/audio/zh/seg_012.m4s@\"37f6247ea409dffd68da7dee\"": {
+      "requests": 1,
+      "bodyBytes": 368,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 368,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          368
+        ]
+      ]
+    },
+    "/dash/manifest.mpd@\"d9a9b796402f8914d3893bcc\"": {
+      "requests": 1,
+      "bodyBytes": 1990,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 1990,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          1990
+        ]
+      ]
+    },
+    "/dash/init-stream0.m4s@\"430f11216fadd45508800011\"": {
+      "requests": 1,
+      "bodyBytes": 829,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 829,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          829
+        ]
+      ]
+    },
+    "/dash/chunk-stream0-00001.m4s@\"32749b3e32a30c9d8e90b74e\"": {
+      "requests": 1,
+      "bodyBytes": 315142,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 315142,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          315142
+        ]
+      ]
+    },
+    "/dash/init-stream1.m4s@\"62c1a39f3250f62d015af9c7\"": {
+      "requests": 1,
+      "bodyBytes": 765,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 765,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          765
+        ]
+      ]
+    },
+    "/dash/chunk-stream1-00001.m4s@\"988d125103ebf7741f5c722c\"": {
+      "requests": 1,
+      "bodyBytes": 24812,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24812,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24812
+        ]
+      ]
+    },
+    "/dash/chunk-stream1-00002.m4s@\"adaa731ae10a8fd2c2fea1f4\"": {
+      "requests": 1,
+      "bodyBytes": 24673,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24673,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24673
+        ]
+      ]
+    },
+    "/dash/chunk-stream0-00002.m4s@\"be0f844fd9958c02721665fd\"": {
+      "requests": 1,
+      "bodyBytes": 239983,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 239983,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          239983
+        ]
+      ]
+    },
+    "/dash/chunk-stream1-00003.m4s@\"b64bbaa7fcec4d768b19c304\"": {
+      "requests": 1,
+      "bodyBytes": 24648,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24648,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24648
+        ]
+      ]
+    },
+    "/dash/chunk-stream0-00003.m4s@\"585e52691a8d888ed74d5769\"": {
+      "requests": 1,
+      "bodyBytes": 218813,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 218813,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          218813
+        ]
+      ]
+    },
+    "/dash/chunk-stream1-00004.m4s@\"99a8ad84714d97dc227ba609\"": {
+      "requests": 1,
+      "bodyBytes": 24620,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24620,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24620
+        ]
+      ]
+    },
+    "/dash/chunk-stream0-00004.m4s@\"09bde916988fce4dd94cb0be\"": {
+      "requests": 1,
+      "bodyBytes": 226052,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 226052,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          226052
+        ]
+      ]
+    },
+    "/dash/chunk-stream0-00005.m4s@\"d1a80396c51c0f9c0545d6b0\"": {
+      "requests": 1,
+      "bodyBytes": 208016,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 208016,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          208016
+        ]
+      ]
+    },
+    "/dash/chunk-stream1-00005.m4s@\"dd0e9dc07eb5644b418a76a4\"": {
+      "requests": 1,
+      "bodyBytes": 24642,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24642,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24642
+        ]
+      ]
+    },
+    "/dash/chunk-stream0-00006.m4s@\"cc9149d8ee106a6cb1857347\"": {
+      "requests": 1,
+      "bodyBytes": 213875,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 213875,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          213875
+        ]
+      ]
+    },
+    "/dash/chunk-stream1-00006.m4s@\"f2c246e82eafc3fe6a75229e\"": {
+      "requests": 1,
+      "bodyBytes": 24642,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24642,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24642
+        ]
+      ]
+    },
+    "/dash/chunk-stream0-00007.m4s@\"f80f44e042de754a33749553\"": {
+      "requests": 1,
+      "bodyBytes": 209376,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 209376,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          209376
+        ]
+      ]
+    },
+    "/dash/chunk-stream1-00007.m4s@\"83a65a086e51c13b2feb386c\"": {
+      "requests": 1,
+      "bodyBytes": 24636,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24636,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24636
+        ]
+      ]
+    },
+    "/dash/chunk-stream0-00008.m4s@\"d869931f71d57953223a7881\"": {
+      "requests": 1,
+      "bodyBytes": 232958,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 232958,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          232958
+        ]
+      ]
+    },
+    "/dash/chunk-stream1-00008.m4s@\"ebd748815a31dae14cce353d\"": {
+      "requests": 1,
+      "bodyBytes": 24455,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24455,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24455
+        ]
+      ]
+    },
+    "/dash/chunk-stream0-00009.m4s@\"91e4132d0587eb98010f6c2e\"": {
+      "requests": 1,
+      "bodyBytes": 227523,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 227523,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          227523
+        ]
+      ]
+    },
+    "/dash/chunk-stream1-00009.m4s@\"6283b25bd3cb9e1a239c8447\"": {
+      "requests": 1,
+      "bodyBytes": 24560,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24560,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24560
+        ]
+      ]
+    },
+    "/dash/chunk-stream0-00010.m4s@\"a95c68a52d5677ef31edc1c4\"": {
+      "requests": 1,
+      "bodyBytes": 233417,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 233417,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          233417
+        ]
+      ]
+    },
+    "/dash/chunk-stream1-00010.m4s@\"43c483c1d6e07fe104cfa44e\"": {
+      "requests": 1,
+      "bodyBytes": 24752,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24752,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24752
+        ]
+      ]
+    },
+    "/dash/chunk-stream0-00011.m4s@\"0e232b24957a8591d9696f82\"": {
+      "requests": 1,
+      "bodyBytes": 216085,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 216085,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          216085
+        ]
+      ]
+    },
+    "/dash/chunk-stream1-00011.m4s@\"271ea303c355d6a5e60434c4\"": {
+      "requests": 1,
+      "bodyBytes": 24708,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24708,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24708
+        ]
+      ]
+    },
+    "/dash/chunk-stream0-00012.m4s@\"64f4bdea47473ea6b15805c8\"": {
+      "requests": 1,
+      "bodyBytes": 217374,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 217374,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          217374
+        ]
+      ]
+    },
+    "/dash/chunk-stream1-00012.m4s@\"ff73b0698b4423e171c3b7a5\"": {
+      "requests": 1,
+      "bodyBytes": 24389,
+      "statuses": {
+        "200": 1
+      },
+      "uniqueBodyBytes": 24389,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          24389
+        ]
+      ]
+    },
+    "/media/head.mp4@\"1d29668af48c402a1a5265f8\"": {
+      "requests": 14,
+      "bodyBytes": 3056397,
+      "statuses": {
+        "200": 1,
+        "206": 13
+      },
+      "uniqueBodyBytes": 3056397,
+      "overlapBodyBytes": 0,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          3056397
+        ]
+      ]
+    },
+    "/media/tail.mp4@\"cfd9febc61e6b5ff13787766\"": {
+      "requests": 15,
+      "bodyBytes": 3060445,
+      "statuses": {
+        "200": 1,
+        "206": 14
+      },
+      "uniqueBodyBytes": 3056397,
+      "overlapBodyBytes": 4048,
+      "coveredRangesExclusiveEnd": [
+        [
+          0,
+          3056397
+        ]
+      ]
+    }
+  },
+  "events": [
+    {
+      "path": "/hls/master.m3u8",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 519,
+      "etag": "\"1d15504f0347793f9cb0ce7a\"",
+      "elapsedMs": 2.4
+    },
+    {
+      "path": "/hls/low/index.m3u8",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 499,
+      "etag": "\"af6557a187281bc8fd07a8de\"",
+      "elapsedMs": 0.48
+    },
+    {
+      "path": "/hls/audio/zh/index.m3u8",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 529,
+      "etag": "\"e70c33c3269996a87a0a1c7d\"",
+      "elapsedMs": 0.39
+    },
+    {
+      "path": "/hls/low/init.mp4",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 827,
+      "etag": "\"544d7fc0907ed983a381c654\"",
+      "elapsedMs": 0.35
+    },
+    {
+      "path": "/hls/audio/zh/init.mp4",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 765,
+      "etag": "\"7e63649c92f7c4824b21ab23\"",
+      "elapsedMs": 0.32
+    },
+    {
+      "path": "/hls/low/seg_000.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 88132,
+      "etag": "\"98056d3d9b2135889380e7ae\"",
+      "elapsedMs": 0.45
+    },
+    {
+      "path": "/hls/audio/zh/seg_000.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24770,
+      "etag": "\"a93defa62dd2a9129f16cec9\"",
+      "elapsedMs": 0.5
+    },
+    {
+      "path": "/hls/low/seg_001.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 82659,
+      "etag": "\"b97877f202df827997b6036f\"",
+      "elapsedMs": 0.64
+    },
+    {
+      "path": "/hls/audio/zh/seg_001.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24712,
+      "etag": "\"3b3db3f832dc65e0858bc00c\"",
+      "elapsedMs": 0.21
+    },
+    {
+      "path": "/hls/low/seg_002.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 76718,
+      "etag": "\"f1f1786ab76c4f8d6a7fdd66\"",
+      "elapsedMs": 0.35
+    },
+    {
+      "path": "/hls/audio/zh/seg_002.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24635,
+      "etag": "\"ff4d78794e2d6fdc2457ca78\"",
+      "elapsedMs": 0.39
+    },
+    {
+      "path": "/hls/low/seg_003.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 76797,
+      "etag": "\"1c10fef669ad0786cf964f74\"",
+      "elapsedMs": 0.35
+    },
+    {
+      "path": "/hls/audio/zh/seg_003.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24392,
+      "etag": "\"246bf333fe2e22f68be18b53\"",
+      "elapsedMs": 0.34
+    },
+    {
+      "path": "/hls/audio/zh/seg_004.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24653,
+      "etag": "\"1d2682eadd9c06041a9b5ef2\"",
+      "elapsedMs": 0.36
+    },
+    {
+      "path": "/hls/low/seg_004.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 67943,
+      "etag": "\"f9a7173218e855b356f272b6\"",
+      "elapsedMs": 0.53
+    },
+    {
+      "path": "/hls/low/seg_005.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 73021,
+      "etag": "\"8af42d26871205c0c8fe4515\"",
+      "elapsedMs": 0.31
+    },
+    {
+      "path": "/hls/audio/zh/seg_005.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24626,
+      "etag": "\"b899c3baa8310ad80137bc76\"",
+      "elapsedMs": 0.37
+    },
+    {
+      "path": "/hls/low/seg_006.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 68069,
+      "etag": "\"f52b6f80dea3eb6085fe07ab\"",
+      "elapsedMs": 0.43
+    },
+    {
+      "path": "/hls/audio/zh/seg_006.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24629,
+      "etag": "\"952e7fb2085d4ddce9868795\"",
+      "elapsedMs": 0.34
+    },
+    {
+      "path": "/hls/low/seg_007.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 81746,
+      "etag": "\"27113fd0ef67338500849af5\"",
+      "elapsedMs": 0.43
+    },
+    {
+      "path": "/hls/audio/zh/seg_007.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24367,
+      "etag": "\"1b156ab2aec0bc456f8434e2\"",
+      "elapsedMs": 0.23
+    },
+    {
+      "path": "/hls/audio/zh/seg_008.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24641,
+      "etag": "\"d905436a9eaf0beb76f6367d\"",
+      "elapsedMs": 0.38
+    },
+    {
+      "path": "/hls/low/seg_008.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 80230,
+      "etag": "\"3ffac8bafefda8c406b7ae24\"",
+      "elapsedMs": 0.39
+    },
+    {
+      "path": "/hls/low/seg_009.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 80472,
+      "etag": "\"bb35fc0d38f8f59b0d386be4\"",
+      "elapsedMs": 0.38
+    },
+    {
+      "path": "/hls/audio/zh/seg_009.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24697,
+      "etag": "\"a89f0ba4ebb6e39783cc2441\"",
+      "elapsedMs": 0.18
+    },
+    {
+      "path": "/hls/low/seg_010.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 70329,
+      "etag": "\"be65dff6038d94b40accbbca\"",
+      "elapsedMs": 0.34
+    },
+    {
+      "path": "/hls/audio/zh/seg_010.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24591,
+      "etag": "\"836630fcad1f368b35ef80e2\"",
+      "elapsedMs": 0.21
+    },
+    {
+      "path": "/hls/low/seg_011.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 72180,
+      "etag": "\"63b34cb3fed3c7c9530830f7\"",
+      "elapsedMs": 0.44
+    },
+    {
+      "path": "/hls/audio/zh/seg_011.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24557,
+      "etag": "\"f94a7497aea568c4d8736e76\"",
+      "elapsedMs": 0.27
+    },
+    {
+      "path": "/hls/audio/zh/seg_012.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 368,
+      "etag": "\"37f6247ea409dffd68da7dee\"",
+      "elapsedMs": 0.46
+    },
+    {
+      "path": "/dash/manifest.mpd",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 1990,
+      "etag": "\"d9a9b796402f8914d3893bcc\"",
+      "elapsedMs": 0.29
+    },
+    {
+      "path": "/dash/init-stream0.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 829,
+      "etag": "\"430f11216fadd45508800011\"",
+      "elapsedMs": 0.39
+    },
+    {
+      "path": "/dash/chunk-stream0-00001.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 315142,
+      "etag": "\"32749b3e32a30c9d8e90b74e\"",
+      "elapsedMs": 0.64
+    },
+    {
+      "path": "/dash/init-stream1.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 765,
+      "etag": "\"62c1a39f3250f62d015af9c7\"",
+      "elapsedMs": 0.19
+    },
+    {
+      "path": "/dash/chunk-stream1-00001.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24812,
+      "etag": "\"988d125103ebf7741f5c722c\"",
+      "elapsedMs": 0.31
+    },
+    {
+      "path": "/dash/chunk-stream1-00002.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24673,
+      "etag": "\"adaa731ae10a8fd2c2fea1f4\"",
+      "elapsedMs": 0.32
+    },
+    {
+      "path": "/dash/chunk-stream0-00002.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 239983,
+      "etag": "\"be0f844fd9958c02721665fd\"",
+      "elapsedMs": 0.58
+    },
+    {
+      "path": "/dash/chunk-stream1-00003.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24648,
+      "etag": "\"b64bbaa7fcec4d768b19c304\"",
+      "elapsedMs": 0.46
+    },
+    {
+      "path": "/dash/chunk-stream0-00003.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 218813,
+      "etag": "\"585e52691a8d888ed74d5769\"",
+      "elapsedMs": 0.52
+    },
+    {
+      "path": "/dash/chunk-stream1-00004.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24620,
+      "etag": "\"99a8ad84714d97dc227ba609\"",
+      "elapsedMs": 0.26
+    },
+    {
+      "path": "/dash/chunk-stream0-00004.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 226052,
+      "etag": "\"09bde916988fce4dd94cb0be\"",
+      "elapsedMs": 0.5
+    },
+    {
+      "path": "/dash/chunk-stream0-00005.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 208016,
+      "etag": "\"d1a80396c51c0f9c0545d6b0\"",
+      "elapsedMs": 0.38
+    },
+    {
+      "path": "/dash/chunk-stream1-00005.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24642,
+      "etag": "\"dd0e9dc07eb5644b418a76a4\"",
+      "elapsedMs": 0.18
+    },
+    {
+      "path": "/dash/chunk-stream0-00006.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 213875,
+      "etag": "\"cc9149d8ee106a6cb1857347\"",
+      "elapsedMs": 0.63
+    },
+    {
+      "path": "/dash/chunk-stream1-00006.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24642,
+      "etag": "\"f2c246e82eafc3fe6a75229e\"",
+      "elapsedMs": 0.27
+    },
+    {
+      "path": "/dash/chunk-stream0-00007.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 209376,
+      "etag": "\"f80f44e042de754a33749553\"",
+      "elapsedMs": 0.49
+    },
+    {
+      "path": "/dash/chunk-stream1-00007.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24636,
+      "etag": "\"83a65a086e51c13b2feb386c\"",
+      "elapsedMs": 0.22
+    },
+    {
+      "path": "/dash/chunk-stream0-00008.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 232958,
+      "etag": "\"d869931f71d57953223a7881\"",
+      "elapsedMs": 0.49
+    },
+    {
+      "path": "/dash/chunk-stream1-00008.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24455,
+      "etag": "\"ebd748815a31dae14cce353d\"",
+      "elapsedMs": 0.31
+    },
+    {
+      "path": "/dash/chunk-stream0-00009.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 227523,
+      "etag": "\"91e4132d0587eb98010f6c2e\"",
+      "elapsedMs": 0.5
+    },
+    {
+      "path": "/dash/chunk-stream1-00009.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24560,
+      "etag": "\"6283b25bd3cb9e1a239c8447\"",
+      "elapsedMs": 0.2
+    },
+    {
+      "path": "/dash/chunk-stream0-00010.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 233417,
+      "etag": "\"a95c68a52d5677ef31edc1c4\"",
+      "elapsedMs": 0.58
+    },
+    {
+      "path": "/dash/chunk-stream1-00010.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24752,
+      "etag": "\"43c483c1d6e07fe104cfa44e\"",
+      "elapsedMs": 0.28
+    },
+    {
+      "path": "/dash/chunk-stream0-00011.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 216085,
+      "etag": "\"0e232b24957a8591d9696f82\"",
+      "elapsedMs": 0.55
+    },
+    {
+      "path": "/dash/chunk-stream1-00011.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24708,
+      "etag": "\"271ea303c355d6a5e60434c4\"",
+      "elapsedMs": 0.19
+    },
+    {
+      "path": "/dash/chunk-stream0-00012.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 217374,
+      "etag": "\"64f4bdea47473ea6b15805c8\"",
+      "elapsedMs": 0.51
+    },
+    {
+      "path": "/dash/chunk-stream1-00012.m4s",
+      "method": "GET",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 24389,
+      "etag": "\"ff73b0698b4423e171c3b7a5\"",
+      "elapsedMs": 0.21
+    },
+    {
+      "path": "/media/head.mp4",
+      "method": "HEAD",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 0,
+      "etag": "\"1d29668af48c402a1a5265f8\"",
+      "elapsedMs": 3.55
+    },
+    {
+      "path": "/media/head.mp4",
+      "method": "GET",
+      "range": "bytes=0-4095",
+      "ifRange": null,
+      "status": 206,
+      "offset": 0,
+      "bytes": 4096,
+      "etag": "\"1d29668af48c402a1a5265f8\"",
+      "elapsedMs": 3.58
+    },
+    {
+      "path": "/media/head.mp4",
+      "method": "GET",
+      "range": "bytes=4096-266239",
+      "ifRange": "\"1d29668af48c402a1a5265f8\"",
+      "status": 206,
+      "offset": 4096,
+      "bytes": 262144,
+      "etag": "\"1d29668af48c402a1a5265f8\"",
+      "elapsedMs": 2.68
+    },
+    {
+      "path": "/media/head.mp4",
+      "method": "GET",
+      "range": "bytes=266240-528383",
+      "ifRange": "\"1d29668af48c402a1a5265f8\"",
+      "status": 206,
+      "offset": 266240,
+      "bytes": 262144,
+      "etag": "\"1d29668af48c402a1a5265f8\"",
+      "elapsedMs": 2.69
+    },
+    {
+      "path": "/media/head.mp4",
+      "method": "GET",
+      "range": "bytes=528384-790527",
+      "ifRange": "\"1d29668af48c402a1a5265f8\"",
+      "status": 206,
+      "offset": 528384,
+      "bytes": 262144,
+      "etag": "\"1d29668af48c402a1a5265f8\"",
+      "elapsedMs": 2.58
+    },
+    {
+      "path": "/media/head.mp4",
+      "method": "GET",
+      "range": "bytes=790528-1052671",
+      "ifRange": "\"1d29668af48c402a1a5265f8\"",
+      "status": 206,
+      "offset": 790528,
+      "bytes": 262144,
+      "etag": "\"1d29668af48c402a1a5265f8\"",
+      "elapsedMs": 2.36
+    },
+    {
+      "path": "/media/head.mp4",
+      "method": "GET",
+      "range": "bytes=1052672-1314815",
+      "ifRange": "\"1d29668af48c402a1a5265f8\"",
+      "status": 206,
+      "offset": 1052672,
+      "bytes": 262144,
+      "etag": "\"1d29668af48c402a1a5265f8\"",
+      "elapsedMs": 2.9
+    },
+    {
+      "path": "/media/head.mp4",
+      "method": "GET",
+      "range": "bytes=1314816-1576959",
+      "ifRange": "\"1d29668af48c402a1a5265f8\"",
+      "status": 206,
+      "offset": 1314816,
+      "bytes": 262144,
+      "etag": "\"1d29668af48c402a1a5265f8\"",
+      "elapsedMs": 2.84
+    },
+    {
+      "path": "/media/head.mp4",
+      "method": "GET",
+      "range": "bytes=1576960-1839103",
+      "ifRange": "\"1d29668af48c402a1a5265f8\"",
+      "status": 206,
+      "offset": 1576960,
+      "bytes": 262144,
+      "etag": "\"1d29668af48c402a1a5265f8\"",
+      "elapsedMs": 2.35
+    },
+    {
+      "path": "/media/head.mp4",
+      "method": "GET",
+      "range": "bytes=1839104-2101247",
+      "ifRange": "\"1d29668af48c402a1a5265f8\"",
+      "status": 206,
+      "offset": 1839104,
+      "bytes": 262144,
+      "etag": "\"1d29668af48c402a1a5265f8\"",
+      "elapsedMs": 2.48
+    },
+    {
+      "path": "/media/head.mp4",
+      "method": "GET",
+      "range": "bytes=2101248-2363391",
+      "ifRange": "\"1d29668af48c402a1a5265f8\"",
+      "status": 206,
+      "offset": 2101248,
+      "bytes": 262144,
+      "etag": "\"1d29668af48c402a1a5265f8\"",
+      "elapsedMs": 2.36
+    },
+    {
+      "path": "/media/head.mp4",
+      "method": "GET",
+      "range": "bytes=2363392-2625535",
+      "ifRange": "\"1d29668af48c402a1a5265f8\"",
+      "status": 206,
+      "offset": 2363392,
+      "bytes": 262144,
+      "etag": "\"1d29668af48c402a1a5265f8\"",
+      "elapsedMs": 3.05
+    },
+    {
+      "path": "/media/head.mp4",
+      "method": "GET",
+      "range": "bytes=2625536-2887679",
+      "ifRange": "\"1d29668af48c402a1a5265f8\"",
+      "status": 206,
+      "offset": 2625536,
+      "bytes": 262144,
+      "etag": "\"1d29668af48c402a1a5265f8\"",
+      "elapsedMs": 2.49
+    },
+    {
+      "path": "/media/head.mp4",
+      "method": "GET",
+      "range": "bytes=2887680-3056396",
+      "ifRange": "\"1d29668af48c402a1a5265f8\"",
+      "status": 206,
+      "offset": 2887680,
+      "bytes": 168717,
+      "etag": "\"1d29668af48c402a1a5265f8\"",
+      "elapsedMs": 2.39
+    },
+    {
+      "path": "/media/tail.mp4",
+      "method": "HEAD",
+      "range": null,
+      "ifRange": null,
+      "status": 200,
+      "offset": 0,
+      "bytes": 0,
+      "etag": "\"cfd9febc61e6b5ff13787766\"",
+      "elapsedMs": 2.53
+    },
+    {
+      "path": "/media/tail.mp4",
+      "method": "GET",
+      "range": "bytes=0-4095",
+      "ifRange": null,
+      "status": 206,
+      "offset": 0,
+      "bytes": 4096,
+      "etag": "\"cfd9febc61e6b5ff13787766\"",
+      "elapsedMs": 2.36
+    },
+    {
+      "path": "/media/tail.mp4",
+      "method": "GET",
+      "range": "bytes=3042927-3056396",
+      "ifRange": "\"cfd9febc61e6b5ff13787766\"",
+      "status": 206,
+      "offset": 3042927,
+      "bytes": 13470,
+      "etag": "\"cfd9febc61e6b5ff13787766\"",
+      "elapsedMs": 2.91
+    },
+    {
+      "path": "/media/tail.mp4",
+      "method": "GET",
+      "range": "bytes=48-262191",
+      "ifRange": "\"cfd9febc61e6b5ff13787766\"",
+      "status": 206,
+      "offset": 48,
+      "bytes": 262144,
+      "etag": "\"cfd9febc61e6b5ff13787766\"",
+      "elapsedMs": 2.57
+    },
+    {
+      "path": "/media/tail.mp4",
+      "method": "GET",
+      "range": "bytes=262192-524335",
+      "ifRange": "\"cfd9febc61e6b5ff13787766\"",
+      "status": 206,
+      "offset": 262192,
+      "bytes": 262144,
+      "etag": "\"cfd9febc61e6b5ff13787766\"",
+      "elapsedMs": 2.58
+    },
+    {
+      "path": "/media/tail.mp4",
+      "method": "GET",
+      "range": "bytes=524336-786479",
+      "ifRange": "\"cfd9febc61e6b5ff13787766\"",
+      "status": 206,
+      "offset": 524336,
+      "bytes": 262144,
+      "etag": "\"cfd9febc61e6b5ff13787766\"",
+      "elapsedMs": 2.29
+    },
+    {
+      "path": "/media/tail.mp4",
+      "method": "GET",
+      "range": "bytes=786480-1048623",
+      "ifRange": "\"cfd9febc61e6b5ff13787766\"",
+      "status": 206,
+      "offset": 786480,
+      "bytes": 262144,
+      "etag": "\"cfd9febc61e6b5ff13787766\"",
+      "elapsedMs": 2.34
+    },
+    {
+      "path": "/media/tail.mp4",
+      "method": "GET",
+      "range": "bytes=1048624-1310767",
+      "ifRange": "\"cfd9febc61e6b5ff13787766\"",
+      "status": 206,
+      "offset": 1048624,
+      "bytes": 262144,
+      "etag": "\"cfd9febc61e6b5ff13787766\"",
+      "elapsedMs": 2.45
+    },
+    {
+      "path": "/media/tail.mp4",
+      "method": "GET",
+      "range": "bytes=1310768-1572911",
+      "ifRange": "\"cfd9febc61e6b5ff13787766\"",
+      "status": 206,
+      "offset": 1310768,
+      "bytes": 262144,
+      "etag": "\"cfd9febc61e6b5ff13787766\"",
+      "elapsedMs": 2.69
+    },
+    {
+      "path": "/media/tail.mp4",
+      "method": "GET",
+      "range": "bytes=1572912-1835055",
+      "ifRange": "\"cfd9febc61e6b5ff13787766\"",
+      "status": 206,
+      "offset": 1572912,
+      "bytes": 262144,
+      "etag": "\"cfd9febc61e6b5ff13787766\"",
+      "elapsedMs": 2.76
+    },
+    {
+      "path": "/media/tail.mp4",
+      "method": "GET",
+      "range": "bytes=1835056-2097199",
+      "ifRange": "\"cfd9febc61e6b5ff13787766\"",
+      "status": 206,
+      "offset": 1835056,
+      "bytes": 262144,
+      "etag": "\"cfd9febc61e6b5ff13787766\"",
+      "elapsedMs": 2.78
+    },
+    {
+      "path": "/media/tail.mp4",
+      "method": "GET",
+      "range": "bytes=2097200-2359343",
+      "ifRange": "\"cfd9febc61e6b5ff13787766\"",
+      "status": 206,
+      "offset": 2097200,
+      "bytes": 262144,
+      "etag": "\"cfd9febc61e6b5ff13787766\"",
+      "elapsedMs": 2.75
+    },
+    {
+      "path": "/media/tail.mp4",
+      "method": "GET",
+      "range": "bytes=2359344-2621487",
+      "ifRange": "\"cfd9febc61e6b5ff13787766\"",
+      "status": 206,
+      "offset": 2359344,
+      "bytes": 262144,
+      "etag": "\"cfd9febc61e6b5ff13787766\"",
+      "elapsedMs": 2.58
+    },
+    {
+      "path": "/media/tail.mp4",
+      "method": "GET",
+      "range": "bytes=2621488-2883631",
+      "ifRange": "\"cfd9febc61e6b5ff13787766\"",
+      "status": 206,
+      "offset": 2621488,
+      "bytes": 262144,
+      "etag": "\"cfd9febc61e6b5ff13787766\"",
+      "elapsedMs": 2.7
+    },
+    {
+      "path": "/media/tail.mp4",
+      "method": "GET",
+      "range": "bytes=2883632-3042926",
+      "ifRange": "\"cfd9febc61e6b5ff13787766\"",
+      "status": 206,
+      "offset": 2883632,
+      "bytes": 159295,
+      "etag": "\"cfd9febc61e6b5ff13787766\"",
+      "elapsedMs": 2.6
+    }
+  ]
+}

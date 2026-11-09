@@ -40,8 +40,12 @@ internal class MediaRequestLedger(private val storage: Storage, private val now:
             inFlight[key] = attempt
             return Claim.New(attempt)
         }
-        val timestamp = now()
-        val next = LinkedHashMap(records.filterValues { timestamp - it.createdAt <= RETENTION_MS || it.createdAt > timestamp })
+        val timestamp = now().coerceAtLeast(0L)
+        // A device clock correction must not expire a request whose engine callback is still
+        // outstanding. Doing so would allow a second dispatch while the first still owns work.
+        val next = LinkedHashMap(records.filter { (recordKey, entry) ->
+            recordKey in inFlight || entry.createdAt >= timestamp - RETENTION_MS
+        })
         check(next.size < MAX_ENTRIES) { "Receipt journal is full" }
         next[key] = Entry(fingerprint, timestamp)
         persist(next)
@@ -54,6 +58,8 @@ internal class MediaRequestLedger(private val storage: Storage, private val now:
                                claim: Claim.New, receipt: MediaHandoffContract.Receipt) {
         load()
         require(receipt.requestId == request.requestId && receipt.status in setOf("accepted", "reused"))
+        require(receipt.taskId == null || idPattern.matches(receipt.taskId))
+        require(receipt.reason == null || reasonPattern.matches(receipt.reason))
         val key = key(callerScope, request.requestId)
         check(inFlight[key] == claim.attempt) { "Request attempt no longer owns the reservation" }
         val entry = records[key] ?: error("Request was not reserved")
@@ -80,24 +86,34 @@ internal class MediaRequestLedger(private val storage: Storage, private val now:
             check(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)
             MediaPortableJsonGuard.rejectDuplicateKeys(raw)
             val root = JSONObject(raw)
-            check(root.getInt("version") == 1)
+            check(root.keys().asSequence().all { it in setOf("version", "entries") })
+            val version = root.opt("version")
+            check((version is Int || version is Long) && (version as Number).toLong() == 1L)
             val items = root.getJSONArray("entries")
             check(items.length() <= MAX_ENTRIES)
             repeat(items.length()) { index ->
                 val row = items.getJSONObject(index)
-                val key = row.getString("key")
-                val fingerprint = row.getString("fingerprint")
+                check(row.keys().asSequence().all { it in setOf("key", "fingerprint", "createdAt", "status", "taskId", "reason") })
+                val key = row.opt("key") as? String ?: error("Invalid receipt key")
+                val fingerprint = row.opt("fingerprint") as? String ?: error("Invalid receipt fingerprint")
                 check(idPattern.matches(key) && idPattern.matches(fingerprint) && !restored.containsKey(key))
-                val status = row.optString("status").ifEmpty { null }
+                fun optionalString(name: String): String? = if (!row.has(name)) null else
+                    (row.opt(name) as? String ?: error("Invalid receipt field"))
+                val status = optionalString("status")
                 check(status == null || status in setOf("accepted", "reused"))
-                val taskId = row.optString("taskId").ifEmpty { null }
+                val taskId = optionalString("taskId")
                 check(taskId == null || idPattern.matches(taskId))
-                val reason = row.optString("reason").ifEmpty { null }
-                check(reason == null || Regex("[A-Z_]{1,64}").matches(reason))
-                restored[key] = Entry(fingerprint, row.getLong("createdAt"), status, taskId, reason)
+                val reason = optionalString("reason")
+                check(reason == null || reasonPattern.matches(reason))
+                check(status != null || (taskId == null && reason == null))
+                val createdAt = row.opt("createdAt")
+                check((createdAt is Int || createdAt is Long) && (createdAt as Number).toLong() >= 0L)
+                restored[key] = Entry(fingerprint, (createdAt as Number).toLong(), status, taskId, reason)
             }
         }
+        records.clear()
         records.putAll(restored)
+        inFlight.keys.retainAll(restored.filterValues { it.status == null }.keys)
         loaded = true
     }
 
@@ -110,11 +126,20 @@ internal class MediaRequestLedger(private val storage: Storage, private val now:
             }) }
         val snapshot = JSONObject().put("version", 1).put("entries", rows).toString()
         check(snapshot.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)
-        storage.write(snapshot)
+        try {
+            storage.write(snapshot)
+        } catch (failure: Throwable) {
+            // AtomicFile may have committed before fsync/read-back reports a failure. The
+            // durable file, not this old in-memory snapshot, must arbitrate the next attempt.
+            // Otherwise a later write could erase an accepted receipt and dispatch it twice.
+            loaded = false
+            throw failure
+        }
         records.clear(); records.putAll(next)
     }
 
     companion object {
+        private val reasonPattern = Regex("[A-Z_]{1,64}")
         const val MAX_ENTRIES = 4096
         const val MAX_BYTES = 2 * 1024 * 1024
         const val RETENTION_MS = 30L * 24L * 60L * 60L * 1000L

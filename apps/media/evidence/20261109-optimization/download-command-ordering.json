@@ -1,0 +1,26 @@
+{
+  "runtime": "Real MediaDownloadService and Media3 1.9.4 manager\/index under Robolectric",
+  "controlledBoundary": "System Service start intents retained until after the newer pause",
+  "cases": [
+    {
+      "operation": "resume",
+      "delayedAction": "androidx.media3.exoplayer.downloadService.action.INIT",
+      "globalPauseReleased": true,
+      "finalState": "STOPPED",
+      "finalStopReason": "USER_PAUSE"
+    },
+    {
+      "operation": "retry",
+      "delayedAction": "androidx.media3.exoplayer.downloadService.action.INIT",
+      "globalPauseReleased": true,
+      "finalState": "STOPPED",
+      "finalStopReason": "USER_PAUSE"
+    }
+  ],
+  "notVerified": [
+    "Device foreground-service admission",
+    "OS process death",
+    "network transfer",
+    "notification visibility"
+  ]
+}

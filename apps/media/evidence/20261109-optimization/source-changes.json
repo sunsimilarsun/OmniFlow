@@ -1,0 +1,181 @@
+{
+  "scope": "Changed source, tests, build configuration and handoff docs; evidence archive excluded to avoid recursive hashes",
+  "roundStartSha": "28951cba6460e4336f92ef575e6caaf732618069",
+  "files": [
+    {
+      "path": "apps/media/README.md",
+      "sha256": "d5b601f6beda0c9a00b93a2ff3b730f4fed7a112a84ede1ee2de3552d2403073",
+      "bytes": 16139
+    },
+    {
+      "path": "apps/media/app/build.gradle.kts",
+      "sha256": "6c81d310d8130ab3fd8ab41c2c74c2c90a93d7b2a83b13bf8bd08c0e4f432624",
+      "bytes": 4598
+    },
+    {
+      "path": "apps/media/app/src/main/java/dev/omniflow/media/MediaHandoffActivity.kt",
+      "sha256": "43452eaf353d7e6f731bdd96f2f1d2c41b852ed29e50af0fccee689b0e75af05",
+      "bytes": 21945
+    },
+    {
+      "path": "apps/media/app/src/main/java/dev/omniflow/media/MediaReceiptStore.kt",
+      "sha256": "ed0d32208b23bea1b837fc35446963d633f1a966022d48489c257fec40f3b15c",
+      "bytes": 2115
+    },
+    {
+      "path": "apps/media/app/src/main/java/dev/omniflow/media/MediaRequestLedger.kt",
+      "sha256": "e9e29845d0d8ab1baaa9627505c9ccfe595cc59126549ef9651e50df5ba4d390",
+      "bytes": 7701
+    },
+    {
+      "path": "apps/media/app/src/main/java/dev/omniflow/omniflow/MediaMainActivity.kt",
+      "sha256": "44b255ea24801730f500f56120d2c4a745c1347f46dfdf0a0aab2009ef79e039",
+      "bytes": 26383
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/media/MediaHandoffActivityRobolectricTest.kt",
+      "sha256": "b8d49c91eda9e792112ce5dab84fd8d34ed5ac425913df5c82dd20b3e257a82a",
+      "bytes": 10126
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/media/MediaReceiptStoreRobolectricTest.kt",
+      "sha256": "a610a66cbde134781600d8e0025701eee99204f383a71ce56de0a24f60ecbf6b",
+      "bytes": 2932
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/media/MediaRequestLedgerTest.kt",
+      "sha256": "9fa0ec0b610f7d07ff305c61f6c45b56bf62b4e5d591a80007d75ee4667bce70",
+      "bytes": 12177
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/omniflow/MediaCacheMaintenanceRobolectricTest.kt",
+      "sha256": "2362b2b57599abdc8430e0783b035a9c5e87fe204d18b455f27524182baa78ff",
+      "bytes": 24957
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/omniflow/MediaCacheRobolectricTest.kt",
+      "sha256": "870f5e9d629d35926334abeff0637201015e1d4d3b9ec16e639fe417bae51c52",
+      "bytes": 5172
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/omniflow/MediaDownloadCommandOrderingRobolectricTest.kt",
+      "sha256": "a2ad8ebc7b54ed5d094e61bcd505672ed62ac3a0a6d3908d3bcf3e76f46e7ac7",
+      "bytes": 14122
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/omniflow/MediaDownloadControlRobolectricTest.kt",
+      "sha256": "2b0f795d2029bd72bbcfb618564c9c22848edc1d383ebbb5fb51cc0992909ad0",
+      "bytes": 8963
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/omniflow/MediaDownloadProjectionRobolectricTest.kt",
+      "sha256": "c10bfda1bb7df24d5e572639e8ec10064a12532988e5e0091caffb0c67dfd087",
+      "bytes": 4961
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/omniflow/MediaHistoryRecoveryRobolectricTest.kt",
+      "sha256": "566e1f1f7f6dc1ce79348be8d763575713e132093fd736e08981449a011b1ee2",
+      "bytes": 4818
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/omniflow/MediaLocalDocumentRobolectricTest.kt",
+      "sha256": "7d6f9305db2c47ea3e7ef811b1c4d0eb5a02f1c941067381b76289b1cc5a3131",
+      "bytes": 4381
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/omniflow/MediaMainNavigationRobolectricTest.kt",
+      "sha256": "599a62389165d36cf55ac0881d7edeb324f78a7b08e7aaf07e9939a179165f64",
+      "bytes": 4345
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/omniflow/MediaMp4ExtractorRobolectricTest.kt",
+      "sha256": "126bfac3c47a64cfb9df141f22625108c3db55042f40f2ee099e4091a03c6473",
+      "bytes": 3340
+    },
+    {
+      "path": "apps/media/app/src/test/java/dev/omniflow/omniflow/MediaPlaybackPreparationRobolectricTest.kt",
+      "sha256": "4a3449dadd92143b9c8378eaf219b515e10594d30bfd220d2f755ec87b9ee016",
+      "bytes": 5938
+    },
+    {
+      "path": "apps/media/tools/check_browser_codec_interop.py",
+      "sha256": "66c3a2bf8e790b54d6b65f3595adfc50291c5e4d5e6ad2467f1ea36111520d1f",
+      "bytes": 11897
+    },
+    {
+      "path": "apps/media/tools/run_jvm_checks.py",
+      "sha256": "776e9076f75c62bc9aea2c9a23be6ad43bbd3bfe5795ba9d8a23572ce829e258",
+      "bytes": 5437
+    },
+    {
+      "path": "docs/contracts/media-handoff-v1.md",
+      "sha256": "4b398ea1f38ebb2fb57b523e3552d000fef740182f485295df070c2d23028100",
+      "bytes": 21818
+    },
+    {
+      "path": "docs/dev_handoffs/MEDIA_STANDALONE_OPTIMIZATION_20261109.md",
+      "sha256": "d98a4bf31bd42c452d094d1f97fd68d06c4e74c7e7a7e1af9fe55dabbff7187f",
+      "bytes": 11954
+    },
+    {
+      "path": "docs/dev_handoffs/MEDIA_STANDALONE_V1_20261109.md",
+      "sha256": "3a27bc866d98415ad187a88ac5761051c1c1b37bba50427874d99df898deff2d",
+      "bytes": 14955
+    },
+    {
+      "path": "native/android/DownloadTaskProjection.kt",
+      "sha256": "d347047e485b2c9aa2c64df042222fdc4ccdca1443d7c3913869974759796bc5",
+      "bytes": 4581
+    },
+    {
+      "path": "native/android/MediaBoundedCache.kt",
+      "sha256": "7e72b4fddb3f301c498bd4de472409cfdb4565b333b7c3454c88b89591aa88fc",
+      "bytes": 2172
+    },
+    {
+      "path": "native/android/MediaDownloadService.kt",
+      "sha256": "0f98720dea5fc2199cd4b53230267284111094ed9aa3340fd6d23a2a0991da11",
+      "bytes": 6861
+    },
+    {
+      "path": "native/android/MediaDownloadsActivity.kt",
+      "sha256": "a699467f172e9c9fd6bb103569e279dcc903e555c8e27a2cd9f99f826f904e91",
+      "bytes": 22809
+    },
+    {
+      "path": "native/android/MediaOfflineDownloads.kt",
+      "sha256": "2de4ffe11301821e973976da31f875e9782081358e292cdb0054109f011bf6aa",
+      "bytes": 53305
+    },
+    {
+      "path": "native/android/MediaPlaybackHistoryStore.kt",
+      "sha256": "9ab1dbd68d72dc0a94aefdee74265d4f89bdc250cd60a4b885c2169d98e04492",
+      "bytes": 6407
+    },
+    {
+      "path": "native/android/MediaPlayerActivity.kt",
+      "sha256": "b3042289471ef2559d1766708a36dd236a4b3742826f9479feed99350c1f31ec",
+      "bytes": 46718
+    },
+    {
+      "path": "native/android/MediaPlaylistStore.kt",
+      "sha256": "fd7b4d9ac390f391e770d3261d120c75c3b336d87de926f7954398d53e1aa186",
+      "bytes": 9756
+    },
+    {
+      "path": "native/android/PlaybackSessionOwner.kt",
+      "sha256": "122c1c6298058dbd2bb3fd8140d72184c1e79efc61d1e219edb5c156548e126b",
+      "bytes": 17438
+    },
+    {
+      "path": "native/android/test/MediaCacheIntegrationScenario.kt",
+      "sha256": "a8105d53405c686e8278493a94c6fd8afb8c8d6d1a67d1940efed8f7339e272a",
+      "bytes": 18071
+    },
+    {
+      "path": "native/android/test/MediaMp4ExtractorScenario.kt",
+      "sha256": "9906a0904a8630b2bba0d0c640f9f95eb894537838096bde3570eca2960da8db",
+      "bytes": 15364
+    }
+  ]
+}

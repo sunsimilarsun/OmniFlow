@@ -33,11 +33,13 @@ internal object MediaReceiptStore {
                 output.write(snapshot.toByteArray(Charsets.UTF_8))
                 output.fd.sync()
                 file.finishWrite(output)
-                // Framework AtomicFile versions may log a rename failure rather than throw.
-                // A receipt is acknowledged only after the committed snapshot reads back.
-                check(read() == snapshot) { "Receipt journal commit could not be verified" }
             }
             catch (failure: Exception) { file.failWrite(output); throw failure }
+            // finishWrite ends the write transaction. Older Android AtomicFile.failWrite
+            // deletes the committed base file when its backup has already been removed;
+            // verification failure must never roll back an already-finished transaction.
+            // Some versions log a rename failure instead of throwing, so still read back.
+            check(read() == snapshot) { "Receipt journal commit could not be verified" }
         }
     }
 }

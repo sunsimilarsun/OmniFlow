@@ -22,7 +22,11 @@ import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.mp4.Mp4Extractor
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -51,9 +55,14 @@ object MediaMp4ExtractorScenario {
         val cachedResourceBytes: Long,
         val networkRequests: Int,
         val networkBytesRead: Long,
+        val serverBodyBytes: Long,
+        val serverOverlapBytes: Long,
+        val serverRequests: Int,
+        val requestedRanges: List<String>,
         val offlineSeekOffset: Long,
         val offlineSamples: Long,
         val offlineAdditionalNetworkBytes: Long,
+        val offlineAdditionalServerBytes: Long,
     )
 
     fun run(context: Context, baseUrl: String): List<Report> {
@@ -72,6 +81,8 @@ object MediaMp4ExtractorScenario {
     }
 
     private fun extract(cache: SimpleCache, url: String, fixture: String): Report {
+        val statsUrl = url.substringBefore("/media/") + "/__stats"
+        val eventStart = serverEvents(statsUrl).length()
         val networkBytes = AtomicLong()
         val networkRequests = AtomicInteger()
         val counter = object : TransferListener {
@@ -175,6 +186,19 @@ object MediaMp4ExtractorScenario {
             val firstPassOffsets = openedOffsets.filter { it > 0 }.distinct()
             val bytesBeforeOffline = networkBytes.get()
             val requestsBeforeOffline = networkRequests.get()
+            val sentBeforeOffline = serverEvidence(statsUrl, fixture, eventStart, requestsBeforeOffline)
+            check(sentBeforeOffline.requests == requestsBeforeOffline) { "$fixture server/client request counts differ" }
+            check(sentBeforeOffline.bodyBytes >= bytesBeforeOffline) { "$fixture server accounting missed response bytes" }
+            check(sentBeforeOffline.uniqueBytes == resourceBytes) { "$fixture server did not cover the full resource" }
+            // A transfer listener counts consumed bytes, not everything sent by
+            // an origin before an extractor cancels an open response. Assert the
+            // real server's overlap and retain both numbers in the evidence.
+            check(sentBeforeOffline.overlapBytes <= MediaBoundedCache.INITIAL_BYTES) {
+                "$fixture sent ${sentBeforeOffline.overlapBytes} repeated bytes; the initial range was not bounded"
+            }
+            check(sentBeforeOffline.requestedRanges.firstOrNull() == "bytes=0-${MediaBoundedCache.INITIAL_BYTES - 1}") {
+                "$fixture did not use a small initial header range"
+            }
             val point = seekMap.getSeekPoints(seekMap.durationUs / 2).first
             check(point.position in 1 until resourceBytes) { "$fixture midpoint did not map to a real byte offset" }
 
@@ -189,14 +213,61 @@ object MediaMp4ExtractorScenario {
             check(networkBytes.get() == bytesBeforeOffline && networkRequests.get() == requestsBeforeOffline) {
                 "$fixture cache-only extraction unexpectedly performed network I/O"
             }
+            val sentAfterOffline = serverEvidence(statsUrl, fixture, eventStart, requestsBeforeOffline)
+            check(sentAfterOffline.bodyBytes == sentBeforeOffline.bodyBytes &&
+                sentAfterOffline.requests == sentBeforeOffline.requests) {
+                "$fixture cache-only extraction caused a server response"
+            }
             return Report(fixture, resourceBytes, seekMap.durationUs, true,
                 output.trackTypes.size, output.mimeTypes.sorted(), firstPassSamples,
                 firstPassSeeks, firstPassOffsets, firstPassReadCalls, extractionElapsedMs,
                 cache.getCachedBytes(key, 0, resourceBytes), requestsBeforeOffline, bytesBeforeOffline,
-                point.position, offlineSamples, networkBytes.get() - bytesBeforeOffline)
+                sentBeforeOffline.bodyBytes, sentBeforeOffline.overlapBytes, sentBeforeOffline.requests,
+                sentBeforeOffline.requestedRanges, point.position, offlineSamples,
+                networkBytes.get() - bytesBeforeOffline, sentAfterOffline.bodyBytes - sentBeforeOffline.bodyBytes)
         } finally {
             runCatching { openedSource?.close() }
             extractor.release()
+        }
+    }
+
+    private data class ServerEvidence(
+        val requests: Int,
+        val bodyBytes: Long,
+        val uniqueBytes: Long,
+        val requestedRanges: List<String>
+    ) { val overlapBytes: Long get() = bodyBytes - uniqueBytes }
+
+    /** Fixture control traffic has no media payload and is excluded by its server. */
+    private fun serverEvents(url: String): JSONArray {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = 5_000
+        connection.readTimeout = 5_000
+        return try {
+            connection.inputStream.bufferedReader().use { JSONObject(it.readText()).getJSONArray("events") }
+        } finally { connection.disconnect() }
+    }
+
+    private fun serverEvidence(url: String, fixture: String, eventStart: Int, expectedRequests: Int): ServerEvidence {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (true) {
+            val events = serverEvents(url)
+            val rows = (eventStart until events.length()).map { events.getJSONObject(it) }
+                .filter { it.getString("path") == "/media/$fixture" }
+            if (rows.size >= expectedRequests) {
+                var unique = 0L
+                var coveredUntil = 0L
+                rows.filter { it.getLong("bytes") > 0 && it.getInt("status") in setOf(200, 206) }
+                    .map { it.getLong("offset") to it.getLong("offset") + it.getLong("bytes") }
+                    .sortedBy { it.first }.forEach { (start, end) ->
+                        unique += maxOf(0, end - maxOf(start, coveredUntil))
+                        coveredUntil = maxOf(coveredUntil, end)
+                    }
+                return ServerEvidence(rows.size, rows.sumOf { it.getLong("bytes") }, unique,
+                    rows.filter { it.getString("method") == "GET" }.map { it.optString("range") })
+            }
+            check(System.nanoTime() < deadline) { "$fixture server responses did not settle" }
+            Thread.sleep(10)
         }
     }
 

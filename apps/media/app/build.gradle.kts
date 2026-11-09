@@ -69,6 +69,8 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = false
         unitTests.all {
+            // Robolectric's real ParcelFileDescriptor bridge on the pinned JDK 17 test runtime.
+            jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED")
             providers.gradleProperty("mediaFixtureBaseUrl").orNull?.let {
                 systemProperty("omniflow.media.fixtureUrl", it)
             }

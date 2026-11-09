@@ -20,6 +20,7 @@ internal class DownloadTaskProjection(context: Context, private val onChanged: (
     private var url = ""
     private var id = ""
     private var generation = 0L
+    private var visibilityGeneration = 0L
     private var visible = false
     private var closed = false
     private var lookupRunning = false
@@ -45,6 +46,7 @@ internal class DownloadTaskProjection(context: Context, private val onChanged: (
         }
     }
     fun watch(next: String, headers: Map<String, String> = emptyMap()) {
+        if (closed) return
         val nextId = MediaOfflineDownloads.stableId(next, headers)
         if (next == url && nextId == id) return
         url = next; id = nextId; generation++; current = null; lastRead = 0
@@ -54,12 +56,18 @@ internal class DownloadTaskProjection(context: Context, private val onChanged: (
     fun setVisible(value: Boolean) {
         if (closed || visible == value) return
         visible = value; main.removeCallbacks(tick)
+        val visibilityTicket = ++visibilityGeneration
         if (value) {
             MediaOfflineDownloads.initialize(app) { result ->
-                if (closed || !visible) return@initialize
+                // A callback from a previous visible interval must not attach
+                // another polling loop after a rapid stop/start transition.
+                if (closed || !visible || visibilityTicket != visibilityGeneration) return@initialize
                 if (result.isFailure) { onChanged(null, "无法读取保存任务；请从下载管理核对", false); return@initialize }
                 manager = MediaOfflineDownloads.getManager(app)
-                manager?.addListener(listener); tick.run()
+                manager?.addListener(listener)
+                lastRead = 0L
+                main.removeCallbacks(tick)
+                tick.run()
             }
         } else { manager?.removeListener(listener); generation++ }
     }
@@ -83,7 +91,7 @@ internal class DownloadTaskProjection(context: Context, private val onChanged: (
     }
     fun close() {
         if (closed) return
-        closed = true; generation++; main.removeCallbacksAndMessages(null)
+        closed = true; generation++; visibilityGeneration++; main.removeCallbacksAndMessages(null)
         manager?.removeListener(listener); io.shutdownNow()
     }
 }

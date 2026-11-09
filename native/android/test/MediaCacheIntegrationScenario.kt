@@ -8,6 +8,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheKeyFactory
 import androidx.media3.datasource.cache.CacheWriter
@@ -42,11 +43,15 @@ object MediaCacheIntegrationScenario {
         val duplicateSaveAdditionalBytes: Long,
         val offlineAdditionalBytes: Long,
         val seekRequestedBeforeDownloadComplete: Boolean,
+        val seekCompletedBeforeDownloadComplete: Boolean,
+        val seekElapsedMs: Long,
+        val downloadElapsedMs: Long,
         val ignoredRangeBodyBytesRead: Long,
         val changedVersionRejected: Boolean,
         val omittedValidatorRejected: Boolean,
         val truncatedRangeHeaderRejected: Boolean,
         val shortened416Rejected: Boolean,
+        val closeFailureReleasedLock: Boolean,
         val rangeRequests: List<String>
     )
 
@@ -74,6 +79,7 @@ object MediaCacheIntegrationScenario {
                     }).setFlags(CacheDataSource.FLAG_BLOCK_ON_CACHE)
                     .setUpstreamDataSourceFactory(if (offline) null else upstream)
 
+                val downloadStarted = System.nanoTime()
                 val downloading = workers.submit {
                     CacheWriter(factory().createDataSourceForDownloading(),
                         DataSpec.Builder().setUri(url).setLength(data.size.toLong()).build(), null, null).cache()
@@ -84,13 +90,20 @@ object MediaCacheIntegrationScenario {
                 }
                 val seekPosition = MediaBoundedCache.BLOCK_BYTES * 6
                 val seekWhileDownloading = !downloading.isDone
+                val seekStarted = System.nanoTime()
                 val seek = workers.submit<ByteArray> {
                     read(factory().createDataSource(), url, seekPosition, 64 * 1024L)
                 }
-                check(prefix.get(15, TimeUnit.SECONDS).contentEquals(data.copyOfRange(0, 32 * 1024)))
                 check(seek.get(15, TimeUnit.SECONDS).contentEquals(
                     data.copyOfRange(seekPosition.toInt(), seekPosition.toInt() + 64 * 1024)))
+                val seekElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - seekStarted)
+                val seekFinishedBeforeDownload = !downloading.isDone
+                check(seekWhileDownloading && seekFinishedBeforeDownload) {
+                    "uncached seek waited for the full sequential download"
+                }
+                check(prefix.get(15, TimeUnit.SECONDS).contentEquals(data.copyOfRange(0, 32 * 1024)))
                 downloading.get(30, TimeUnit.SECONDS)
+                val downloadElapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - downloadStarted)
                 server.awaitIdle()
                 check(cache.isCached(key, 0, data.size.toLong())) { "full resource not in cache" }
                 val servedAfterDownload = server.servedBytes.get()
@@ -165,9 +178,42 @@ object MediaCacheIntegrationScenario {
                 runCatching { shortSource.close() }
                 check(short is MediaTransferException && short.reason == "CONTENT_CHANGED")
 
+                // CacheDataSource must release the writable hole even when its
+                // HTTP adapter throws while closing an extractor-canceled read.
+                server.forcedMode = ""
+                val closeUrl = server.url("/close-failure")
+                val closeId = MediaResourceIdentity.id(closeUrl)
+                val closeKey = MediaResourceIdentity.key(closeId, closeUrl)
+                cache.applyContentMetadataMutations(closeKey,
+                    ContentMetadataMutations().set("custom_media_range", 1L))
+                val throwingFactory = DataSource.Factory {
+                    val actualHttp = MediaHttpDataSources.factory(closeUrl).createDataSource()
+                    val throwingHttp = object : HttpDataSource by actualHttp {
+                        override fun close() {
+                            actualHttp.close()
+                            throw java.io.IOException("injected close failure")
+                        }
+                    }
+                    MediaValidatedDataSource(throwingHttp, cache, closeId, closeUrl, emptyMap(), {}, {})
+                }
+                val closingSource = CacheDataSource.Factory().setCache(bounded)
+                    .setCacheKeyFactory(CacheKeyFactory { MediaResourceIdentity.key(closeId, it.uri.toString()) })
+                    .setFlags(CacheDataSource.FLAG_BLOCK_ON_CACHE)
+                    .setUpstreamDataSourceFactory(throwingFactory).createDataSource()
+                closingSource.open(DataSpec.Builder().setUri(closeUrl).setLength(data.size.toLong()).build())
+                check(closingSource.read(ByteArray(48), 0, 48) == 48)
+                val closeError = runCatching { closingSource.close() }.exceptionOrNull()
+                check(closeError is MediaTransferException && closeError.reason == "NETWORK_ERROR")
+                check(cache.isCached(closeKey, 0, 48)) { "canceled prefix was not committed" }
+                val nextHole = checkNotNull(bounded.startReadWriteNonBlocking(closeKey, 48, 64)) {
+                    "HTTP close failure stranded a writable cache lock"
+                }
+                bounded.releaseHoleSpan(nextHole)
+
                 return Report(data.size.toLong(), servedAfterDownload, initialRequests.size,
                     initialRequests.maxOf { it.length }, duplicateExtra, offlineExtra,
-                    seekWhileDownloading, received.get(), true, true, true, true,
+                    seekWhileDownloading, seekFinishedBeforeDownload, seekElapsedMs, downloadElapsedMs,
+                    received.get(), true, true, true, true, true,
                     initialRequests.map { "bytes=${it.start}-${it.start + it.length - 1}" })
             } finally {
                 workers.shutdownNow()
@@ -257,7 +303,7 @@ object MediaCacheIntegrationScenario {
                 output.flush()
                 sent += count
                 servedBytes.addAndGet(count.toLong())
-                if (path == "/payload" && start == 0L) Thread.sleep(2)
+                if (path == "/payload") Thread.sleep(1)
             }
         }
 

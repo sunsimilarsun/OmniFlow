@@ -1,0 +1,14 @@
+{
+  "runtime": "Production preparation plus real Media3 Service\/manager\/index under Robolectric",
+  "controlledBoundary": "ContextWrapper records startForegroundService and throws; captured INIT is then delivered late",
+  "preparationHttpRequests": 1,
+  "delayedAction": "androidx.media3.exoplayer.downloadService.action.INIT",
+  "noTaskBeforeAndAfterLateInit": true,
+  "newProtectionReleased": true,
+  "newRequestContextReleased": true,
+  "notVerified": [
+    "Actual Android foreground-service denial",
+    "device notification behavior",
+    "downloaded media rendering"
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "scope": "Bytecode inspection of the pinned real dependency; not Android system lifecycle validation",
+  "artifact": "media3-exoplayer 1.9.4 classes.jar",
+  "sha256": "7df559465ba2bfd8836113c2b3c4920d57de4ccf29966bbd50295c635bb50cd4",
+  "tool": "java -m jdk.jdeps/com.sun.tools.javap.Main -classpath media3-exoplayer.jar -p -c CLASS",
+  "classes": [
+    "androidx.media3.exoplayer.offline.DownloadService",
+    "androidx.media3.exoplayer.offline.DownloadManager"
+  ],
+  "findings": {
+    "startForegroundAction": "ACTION_INIT",
+    "initContainsResourceCommand": false,
+    "initChangesPerTaskStopReason": false,
+    "newServiceHelperResumesGlobalQueue": true,
+    "existingServiceHelperSkipsThatGlobalResume": true,
+    "globalResumeClearsPerTaskStopReason": false,
+    "serviceUsesGetSchedulerOnlyBelowApi": 31
+  },
+  "implication": "Resource commands must share the manager application Looper; API31+ persistent Job wakeup is not implemented by this app."
+}

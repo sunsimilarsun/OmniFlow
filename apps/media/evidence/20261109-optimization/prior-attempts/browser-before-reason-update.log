@@ -1,0 +1,12 @@
+JUnit version 4.13.2
+..E.......
+Time: 0.075
+There was 1 failure:
+1) unknownFixedMediaReasonsAreSafelyMappedByCurrentBrowser(dev.omniflow.media.MediaBrowserCodecInteropTest)
+org.junit.ComparisonFailure: expected:<[unavailable]> but was:<[context_unsupported]>
+	at org.junit.Assert.assertEquals(Assert.java:117)
+	at org.junit.Assert.assertEquals(Assert.java:146)
+	at dev.omniflow.media.MediaBrowserCodecInteropTest.unknownFixedMediaReasonsAreSafelyMappedByCurrentBrowser(MediaBrowserCodecInteropTest.kt:59)
+
+FAILURES!!!
+Tests run: 9,  Failures: 1

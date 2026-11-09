@@ -32,12 +32,15 @@ class MediaDownloadsActivity : Activity() {
     private var resumed = false
     private var scanRunning = false
     private var scanGeneration = 0
+    private var resumeGeneration = 0L
     private var renderFingerprint: String? = null
     private var engineReady = false
     private var pendingExportId: String? = null
     private var requestHeaders: Map<String, Map<String, String>> = emptyMap()
     private var waitingRequirements = 0
     private var downloadsPaused = true
+    private var configuredMaxBytes: Long? = null
+    private var storageUpdateRunning = false
     private val speedSamples = HashMap<String, Pair<Long, Long>>()
     private val palette by lazy { MediaPalette.current(this) }
     private val scanExecutor = Executors.newSingleThreadExecutor { job ->
@@ -177,8 +180,9 @@ class MediaDownloadsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        val ticket = ++resumeGeneration
         MediaOfflineDownloads.initialize(this) { result ->
-            if (!resumed || isDestroyed || isFinishing) return@initialize
+            if (!resumed || isDestroyed || isFinishing || ticket != resumeGeneration) return@initialize
             engineReady = result.isSuccess
             if (!engineReady) { storageInfo.text = "保存缓存暂不可用，请检查存储"; return@initialize }
             // Opening a list only reads the persistent state. A visible user
@@ -190,13 +194,19 @@ class MediaDownloadsActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        resumeGeneration++
         scanGeneration++
+        speedSamples.clear()
+        renderFingerprint = null
         handler.removeCallbacks(refresh)
         super.onPause()
     }
 
     override fun onDestroy() {
+        resumed = false
+        resumeGeneration++
         scanGeneration++
+        handler.removeCallbacksAndMessages(null)
         scanExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -211,25 +221,35 @@ class MediaDownloadsActivity : Activity() {
         }
 
     private fun chooseStorageLimit() {
+        if (storageUpdateRunning) return
+        val current = configuredMaxBytes ?: run { toast("正在读取容量设置，请稍后再试"); return }
         val options = MediaStoragePolicy.allowedGiB
         val labels = options.map { "${it} GiB" }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("媒体下载库容量上限")
             .setSingleChoiceItems(labels,
-                options.indexOf((MediaOfflineDownloads.maxLibraryBytes(this) /
+                options.indexOf((current /
                     MediaStoragePolicy.GIB).toInt())) { dialog, index ->
-                try {
-                    MediaOfflineDownloads.setMaxLibraryBytes(
-                        this, options[index] * MediaStoragePolicy.GIB)
-                    dialog.dismiss()
-                    redraw()
-                } catch (error: Exception) { toast(MediaUiErrors.describe(error)) }
+                val selected = options[index] * MediaStoragePolicy.GIB
+                storageUpdateRunning = true
+                dialog.dismiss()
+                val app = applicationContext
+                scanExecutor.execute {
+                    val result = runCatching { MediaOfflineDownloads.setMaxLibraryBytes(app, selected) }
+                    handler.post {
+                        storageUpdateRunning = false
+                        if (isDestroyed || isFinishing) return@post
+                        result.onSuccess { configuredMaxBytes = selected; redraw() }
+                            .onFailure { toast(MediaUiErrors.describe(it)) }
+                    }
+                }
             }
             .setNegativeButton("取消", null).show()
     }
 
 
-    private data class LibrarySnapshot(val downloads: List<Download>, val storage: String, val headers: Map<String, Map<String, String>>)
+    private data class LibrarySnapshot(val downloads: List<Download>, val storage: String,
+        val headers: Map<String, Map<String, String>>, val maxBytes: Long)
 
     private fun redraw() {
         if (!resumed || scanRunning || !engineReady) return
@@ -267,7 +287,8 @@ class MediaDownloadsActivity : Activity() {
                     MediaDownloadPresentation.humanBytes(stats.suspectedOverlap) +
                     " · 网络请求 " + stats.trackedNetworkRequests +
                     " 次（仅当前进程、有限窗口估算）"
-                LibrarySnapshot(downloads, storage, downloads.associate { it.request.id to MediaOfflineDownloads.requestHeaders(appContext, it.request.id) })
+                LibrarySnapshot(downloads, storage,
+                    downloads.associate { it.request.id to MediaOfflineDownloads.requestHeaders(appContext, it.request.id) }, maxBytes)
             }
             runOnUiThread {
                 scanRunning = false
@@ -275,6 +296,7 @@ class MediaDownloadsActivity : Activity() {
                     return@runOnUiThread
                 result.onSuccess { snapshot ->
                     storageInfo.text = snapshot.storage
+                    configuredMaxBytes = snapshot.maxBytes
                     requestHeaders = snapshot.headers
                     displayDownloads(snapshot.downloads)
                 }.onFailure {
@@ -286,6 +308,7 @@ class MediaDownloadsActivity : Activity() {
     }
 
     private fun displayDownloads(downloads: List<Download>) {
+        speedSamples.keys.retainAll(downloads.map { it.request.id }.toSet())
         val samplingTick = if (downloads.any { it.state == Download.STATE_DOWNLOADING }) SystemClock.elapsedRealtime() / 2500 else 0L
         val fingerprint = "$waitingRequirements:$downloadsPaused:$samplingTick:" + downloads.joinToString("|") {
             "${it.request.id}:${it.state}:${it.stopReason}:" +

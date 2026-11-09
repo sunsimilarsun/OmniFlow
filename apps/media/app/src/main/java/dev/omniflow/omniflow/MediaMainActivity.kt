@@ -4,12 +4,14 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
@@ -27,6 +29,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /** Standalone entry. No Browser, Core, WebView, or second player is initialized. */
 @OptIn(UnstableApi::class)
@@ -47,6 +50,12 @@ class MediaMainActivity : Activity() {
     private var generation = 0
     private var pendingDownload: Pair<MediaPlaylistStore.Item, Boolean>? = null
     private var submitting = false
+    private var resumed = false
+    private data class PlayerLaunch(val item: MediaPlaylistStore.Item, val offline: Boolean, val strict: Boolean)
+    private var pendingPlayerLaunch: PlayerLaunch? = null
+    private var pendingDownloadNavigation = false
+    private var documentRead: Future<*>? = null
+    private var documentCancellation: CancellationSignal? = null
     private val palette by lazy { MediaPalette.current(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -104,7 +113,27 @@ class MediaMainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        // Consume the pending destination before dispatching. A later return to
+        // Main must not launch a second, superseded completion from the background.
+        val pendingPlayer = pendingPlayerLaunch
+        val pendingDownloads = pendingDownloadNavigation
+        pendingPlayerLaunch = null
+        pendingDownloadNavigation = false
+        pendingPlayer?.let { pending ->
+            launchPlayer(pending.item, pending.offline, pending.strict)
+            return
+        }
+        if (pendingDownloads) {
+            openDownloads()
+            return
+        }
         if (::content.isInitialized && section == "library") showLibrary(libraryTab)
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -211,7 +240,7 @@ class MediaMainActivity : Activity() {
                         toast(if (result == MediaOfflineDownloads.AddResult.STARTED) "保存任务已写入" else "已复用原任务或已保存媒体")
                         if (play) launchPlayer(item, offline = true,
                             strict = result == MediaOfflineDownloads.AddResult.ALREADY_COMPLETE)
-                        else startActivity(Intent(this, MediaDownloadsActivity::class.java))
+                        else openDownloads()
                     }
                     MediaOfflineDownloads.AddResult.PAUSED -> toast("原任务已暂停，请在下载列表明确继续")
                     MediaOfflineDownloads.AddResult.FAILED -> toast("原任务失败，请在下载列表检查原因并重试")
@@ -237,22 +266,26 @@ class MediaMainActivity : Activity() {
         if (requestCode != OPEN_DOCUMENT || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         if (MediaLocalSourcePolicy.contentUri(uri.toString()) == null) { toast("文件选择器未返回可授权的 content URI"); return }
-        val flags = data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
-        runCatching { contentResolver.takePersistableUriPermission(uri, flags) }
-        io.execute {
+        val flags = data.flags
+        documentRead?.cancel(true)
+        documentCancellation?.cancel()
+        val cancellation = CancellationSignal().also { documentCancellation = it }
+        val app = applicationContext
+        documentRead = io.submit {
             val result = runCatching {
-                contentResolver.openAssetFileDescriptor(uri, "r")?.use { } ?: error("UNREADABLE")
-                val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) cursor.getString(0)?.take(160) else null
-                }.orEmpty().ifBlank { "本地媒体" }
-                val mime = contentResolver.getType(uri).orEmpty()
-                MediaPlaylistStore.item(uri.toString(), if (mime.startsWith("audio/")) "AUDIO" else "VIDEO", name, emptyMap())
-                    ?: error("INVALID_URI")
+                val item = MediaLocalDocumentReader.read(app, uri, flags, cancellation)
+                // Opening a document is not a seek to zero. Persist metadata on
+                // this worker while preserving an existing playback position.
+                runCatching { MediaPlaybackHistoryStore.rememberOpenedDocument(app, item) }
+                cancellation.throwIfCanceled()
+                item
             }
+            if (cancellation.isCanceled) return@submit
             main.post {
-                if (isDestroyed || isFinishing) return@post
+                if (isDestroyed || isFinishing || documentCancellation !== cancellation) return@post
+                documentRead = null
+                documentCancellation = null
                 result.onSuccess { item ->
-                    MediaPlaybackHistoryStore.record(this, item, 0, -1, force = true)
                     launchPlayer(item)
                 }.onFailure { toast("文件没有可用读取权限或已被移走，请重新选择") }
             }
@@ -260,6 +293,12 @@ class MediaMainActivity : Activity() {
     }
 
     private fun launchPlayer(item: MediaPlaylistStore.Item, offline: Boolean = false, strict: Boolean = false) {
+        pendingDownloadNavigation = false
+        if (!resumed) {
+            pendingPlayerLaunch = PlayerLaunch(item, offline, strict)
+            return
+        }
+        pendingPlayerLaunch = null
         startActivity(Intent(this, MediaPlayerActivity::class.java).apply {
             putExtra(MediaPlayerActivity.EXTRA_URL, item.url)
             putExtra(MediaPlayerActivity.EXTRA_KIND, item.kind)
@@ -270,6 +309,13 @@ class MediaMainActivity : Activity() {
             putExtra(MediaPlayerActivity.EXTRA_CACHE_ONLY, strict)
             if (item.isLocal()) { data = Uri.parse(item.url); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         })
+    }
+
+    private fun openDownloads() {
+        pendingPlayerLaunch = null
+        if (!resumed) { pendingDownloadNavigation = true; return }
+        pendingDownloadNavigation = false
+        startActivity(Intent(this, MediaDownloadsActivity::class.java))
     }
 
     private fun showLibrary(tab: String) {
@@ -301,7 +347,10 @@ class MediaMainActivity : Activity() {
                         rows.addView(note("${entry.item.originLabel()} · 上次 ${PlaybackMath.time(entry.positionMs)}" +
                             if (entry.item.isLocal() && !entry.persistedGrant) " · 临时权限，重新打开可能需要再次选择" else ""))
                         rows.addView(button("移除这条记录") {
-                            MediaPlaybackHistoryStore.forget(this, entry.item.id) { if (!isDestroyed) showLibrary(libraryTab) }
+                            MediaPlaybackHistoryStore.forget(this, entry.item.id) {
+                                if (!isDestroyed && !isFinishing && section == "library" && ticket == generation)
+                                    showLibrary(libraryTab)
+                            }
                         })
                     }
                 }
@@ -349,17 +398,28 @@ class MediaMainActivity : Activity() {
         val wifi = Switch(this).apply {
             text = "持久下载仅使用非计费 Wi-Fi"
             setTextColor(palette.text)
-            isChecked = MediaOfflineDownloads.wifiOnly(this@MediaMainActivity)
-            setOnCheckedChangeListener { _, enabled ->
-                MediaOfflineDownloads.initialize(this@MediaMainActivity) { result ->
-                    if (isDestroyed) return@initialize
-                    if (result.isFailure) { toast("存储初始化失败，网络设置未改变"); return@initialize }
-                    runCatching { MediaOfflineDownloads.setWifiOnly(this@MediaMainActivity, enabled) }
-                        .onFailure { toast("网络条件未能保存，请重试") }
-                }
-            }
+            isEnabled = false
         }
         panel.addView(wifi)
+        val app = applicationContext
+        io.execute {
+            val stored = runCatching { MediaOfflineDownloads.wifiOnly(app) }
+            main.post {
+                if (isDestroyed || isFinishing) return@post
+                stored.onSuccess { enabled ->
+                    wifi.isChecked = enabled
+                    wifi.isEnabled = true
+                    wifi.setOnCheckedChangeListener { _, selected ->
+                        wifi.isEnabled = false
+                        MediaOfflineDownloads.setWifiOnlyAsync(app, selected) { result ->
+                            if (isDestroyed || isFinishing) return@setWifiOnlyAsync
+                            wifi.isEnabled = true
+                            result.onFailure { toast("网络条件未能保存，请重试") }
+                        }
+                    }
+                }.onFailure { toast("网络设置暂不可读，请稍后重试") }
+            }
+        }
         panel.addView(note("暂停下载不禁止播放器按需联网。Wi-Fi 设置约束持久下载；播放是否联网由你选择的播放模式决定。"))
         panel.addView(button("清理临时播放缓存") {
             io.execute {
@@ -388,5 +448,43 @@ class MediaMainActivity : Activity() {
         isFocusable = true; setOnClickListener { action() }
     }
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-    override fun onDestroy() { generation++; main.removeCallbacksAndMessages(null); io.shutdownNow(); super.onDestroy() }
+    override fun onDestroy() {
+        resumed = false
+        generation++
+        documentRead?.cancel(true)
+        documentCancellation?.cancel()
+        documentRead = null
+        documentCancellation = null
+        pendingPlayerLaunch = null
+        pendingDownloadNavigation = false
+        main.removeCallbacksAndMessages(null)
+        io.shutdownNow()
+        super.onDestroy()
+    }
+}
+
+/** Worker-only SAF access; optional provider metadata cannot veto a readable file. */
+internal object MediaLocalDocumentReader {
+    fun read(context: Context, uri: Uri, grantFlags: Int, cancellation: CancellationSignal): MediaPlaylistStore.Item {
+        require(MediaLocalSourcePolicy.contentUri(uri.toString()) != null)
+        val resolver = context.applicationContext.contentResolver
+        cancellation.throwIfCanceled()
+        if (grantFlags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0 &&
+            grantFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0) {
+            runCatching { resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+        resolver.openAssetFileDescriptor(uri, "r", cancellation)?.use { } ?: error("UNREADABLE")
+        cancellation.throwIfCanceled()
+        val name = runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null, cancellation)?.use { cursor ->
+                val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (column >= 0 && cursor.moveToFirst()) cursor.getString(column)?.take(160) else null
+            }
+        }.getOrNull().orEmpty().ifBlank { "本地媒体" }
+        cancellation.throwIfCanceled()
+        val mime = runCatching { resolver.getType(uri) }.getOrNull().orEmpty()
+        cancellation.throwIfCanceled()
+        return MediaPlaylistStore.item(uri.toString(), if (mime.startsWith("audio/")) "AUDIO" else "VIDEO", name, emptyMap())
+            ?: error("INVALID_URI")
+    }
 }

@@ -1,0 +1,74 @@
+JUnit version 4.13.2
+.......................................................................................MEDIA_ADAPTIVE_EVIDENCE {"reports":[{"kind":"HLS","selectedTrackCount":2,"offlineResourceCount":30,"cacheBytesAfterScenario":1217073,"onlySelectedTracks":true},{"kind":"DASH","selectedTrackCount":2,"offlineResourceCount":27,"cacheBytesAfterScenario":3057735,"onlySelectedTracks":true}],"runtime":"Actual Media3 1.9.4 HlsDownloader\/DashDownloader under Robolectric","offlineDataSource":"CacheDataSource with no upstream factory","trackSelection":"Explicit frozen StreamKeys; DownloadHelper UI selection not exercised","notVerified":["decoder rendering","Android services","encrypted HLS","DRM","real Browser APK"]}
+..MEDIA_CACHE_EVIDENCE {"runtime":"Robolectric 4.14.1 \/ Android 15 shadows \/ actual Media3 1.9.4 cache and HTTP classes","resourceBytes":2097152,"servedBodyBytes":2097152,"requestCount":10,"largestRangeBytes":262144,"duplicateSaveAdditionalBytes":0,"offlineAdditionalBytes":0,"seekRequestedBeforeDownloadComplete":true,"seekCompletedBeforeDownloadComplete":true,"seekElapsedMs":19,"downloadElapsedMs":574,"ignoredRangeBodyBytesRead":0,"changedVersionRejected":true,"omittedValidatorRejected":true,"truncatedRangeHeaderRejected":true,"shortened416Rejected":true,"closeFailureReleasedLock":true,"rangeRequests":["bytes=0-4095","bytes=1572864-1638399","bytes=4096-266239","bytes=266240-528383","bytes=528384-790527","bytes=790528-1052671","bytes=1052672-1314815","bytes=1314816-1572863","bytes=1638400-1900543","bytes=1900544-2097151"],"notVerified":["ExoPlayer rendering","DownloadService lifecycle","process recovery","HLS or DASH complete offline tracks","Browser APK handoff"]}
+.MEDIA_DOWNLOAD_CONTROL_EVIDENCE {"runtime":"Production MediaOfflineDownloads + real Media3 manager\/index and local HTTP under Robolectric","controlCallbacksWhileProbeBlocked":true,"failedPreparationPinReleased":true,"failedPreparationContextRemoved":true,"lateStorageConditionPreservedUserPause":true,"notVerified":["Android Service lifecycle","OS process death","device storage performance"]}
+.MEDIA_DOWNLOAD_INDEX_RECOVERY_EVIDENCE {"runtime":"Robolectric 4.14.1 \/ Android 15 shadows \/ actual Media3 1.9.4 DownloadManager and SQLite index","writePath":"DownloadManager.addDownload(request, USER_PAUSE); no manual index writes","persistedAtManagerCallback":true,"providerAndManagerReconstructed":true,"restoredState":"STOPPED","restoredStopReason":"USER_PAUSE","restoredStreamKeys":["0.0.1","0.1.0"],"globalResumePreservedUserPause":true,"networkTransferInitializations":0,"notVerified":["OS process death","DownloadService lifecycle","force stop","device reboot","Wi-Fi scheduler wake"]}
+......E..MEDIA_MP4_EXTRACTOR_EVIDENCE {"reports":[{"fixture":"head.mp4","resourceBytes":3056397,"durationUs":24000000,"seekable":true,"trackCount":2,"sampleMimeTypes":["audio\/mp4a-latm","video\/avc"],"extractedSamples":1702,"extractorSeekCount":0,"nonzeroOpenedOffsets":[],"extractorReadCalls":1703,"extractionElapsedMs":187,"cachedResourceBytes":3056397,"networkRequests":14,"networkBytesRead":3056397,"serverBodyBytes":3056397,"serverOverlapBytes":0,"serverRequests":14,"requestedRanges":["bytes=0-4095","bytes=4096-266239","bytes=266240-528383","bytes=528384-790527","bytes=790528-1052671","bytes=1052672-1314815","bytes=1314816-1576959","bytes=1576960-1839103","bytes=1839104-2101247","bytes=2101248-2363391","bytes=2363392-2625535","bytes=2625536-2887679","bytes=2887680-3056396"],"offlineSeekOffset":1577276,"offlineSamples":852,"offlineAdditionalNetworkBytes":0,"offlineAdditionalServerBytes":0},{"fixture":"tail.mp4","resourceBytes":3056397,"durationUs":24000000,"seekable":true,"trackCount":2,"sampleMimeTypes":["audio\/mp4a-latm","video\/avc"],"extractedSamples":1702,"extractorSeekCount":2,"nonzeroOpenedOffsets":[3042927,48],"extractorReadCalls":1705,"extractionElapsedMs":213,"cachedResourceBytes":3056397,"networkRequests":15,"networkBytesRead":3056397,"serverBodyBytes":3060445,"serverOverlapBytes":4048,"serverRequests":15,"requestedRanges":["bytes=0-4095","bytes=3042927-3056396","bytes=48-262191","bytes=262192-524335","bytes=524336-786479","bytes=786480-1048623","bytes=1048624-1310767","bytes=1310768-1572911","bytes=1572912-1835055","bytes=1835056-2097199","bytes=2097200-2359343","bytes=2359344-2621487","bytes=2621488-2883631","bytes=2883632-3042926"],"offlineSeekOffset":1563806,"offlineSamples":852,"offlineAdditionalNetworkBytes":0,"offlineAdditionalServerBytes":0}],"runtime":"Actual Media3 1.9.4 Mp4Extractor and production HTTP\/cache adapters under Robolectric","networkAccounting":"networkBytesRead counts client consumption; serverBodyBytes and serverOverlapBytes count origin writes","offlineDataSource":"CacheDataSource with no upstream factory","notVerified":["device decoding","first rendered frame","foreground services","process recovery"]}
+.
+Time: 9.202
+There was 1 failure:
+1) readableFileDoesNotRequireDisplayNameOrMimeMetadata(dev.omniflow.omniflow.MediaLocalDocumentRobolectricTest)
+java.util.concurrent.ExecutionException: java.lang.reflect.InaccessibleObjectException: Unable to make field private int java.io.FileDescriptor.fd accessible: module java.base does not "opens java.io" to unnamed module @5f4d0d18
+	at java.base/java.util.concurrent.FutureTask.report(FutureTask.java:122)
+	at java.base/java.util.concurrent.FutureTask.get(FutureTask.java:205)
+	at dev.omniflow.omniflow.MediaLocalDocumentRobolectricTest.onWorker(MediaLocalDocumentRobolectricTest.kt:87)
+	at dev.omniflow.omniflow.MediaLocalDocumentRobolectricTest.readableFileDoesNotRequireDisplayNameOrMimeMetadata(MediaLocalDocumentRobolectricTest.kt:34)
+	... 15 trimmed
+Caused by: java.lang.reflect.InaccessibleObjectException: Unable to make field private int java.io.FileDescriptor.fd accessible: module java.base does not "opens java.io" to unnamed module @5f4d0d18
+	at org.robolectric.interceptors.AndroidInterceptors$FileDescriptorInterceptor.moveField(AndroidInterceptors.java:73)
+	at org.robolectric.interceptors.AndroidInterceptors$FileDescriptorInterceptor.release(AndroidInterceptors.java:113)
+	at libcore.io.IoBridge.closeAndSignalBlockedThreads(IoBridge.java:304)
+	at libcore.io.IoUtils.close(IoUtils.java:180)
+	at libcore.io.IoUtils.closeQuietly(IoUtils.java:214)
+	at android.os.ParcelFileDescriptor.closeInternal(ParcelFileDescriptor.java:380)
+	at android.os.ParcelFileDescriptor.closeWithStatus(ParcelFileDescriptor.java:877)
+	at android.os.ParcelFileDescriptor.close(ParcelFileDescriptor.java:843)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at org.robolectric.shadows.ShadowParcelFileDescriptor$ParcelFileDescriptorReflector$$Reflector63.close(Unknown Source)
+	at org.robolectric.shadows.ShadowParcelFileDescriptor.close(ShadowParcelFileDescriptor.java:265)
+	at android.os.ParcelFileDescriptor.close(ParcelFileDescriptor.java)
+	at android.os.ParcelFileDescriptor.close(ParcelFileDescriptor.java:838)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at org.robolectric.shadows.ShadowParcelFileDescriptor$ParcelFileDescriptorReflector$$Reflector63.close(Unknown Source)
+	at org.robolectric.shadows.ShadowParcelFileDescriptor.close(ShadowParcelFileDescriptor.java:265)
+	at android.os.ParcelFileDescriptor.close(ParcelFileDescriptor.java)
+	at android.content.res.AssetFileDescriptor.close(AssetFileDescriptor.java:172)
+	at kotlin.io.CloseableKt.closeFinally(Closeable.kt:47)
+	at dev.omniflow.omniflow.MediaLocalDocumentReader.read(MediaMainActivity.kt:468)
+	at dev.omniflow.omniflow.MediaLocalDocumentRobolectricTest.readableFileDoesNotRequireDisplayNameOrMimeMetadata$lambda$0(MediaLocalDocumentRobolectricTest.kt:34)
+	at dev.omniflow.omniflow.MediaLocalDocumentRobolectricTest.onWorker$lambda$0(MediaLocalDocumentRobolectricTest.kt:87)
+	... 4 more
+
+FAILURES!!!
+Tests run: 100,  Failures: 1
+
+android.os.ServiceManager$ServiceNotFoundException: No service published for: media_metrics
+	at android.os.ServiceManager.getServiceOrThrow(ServiceManager.java:203)
+	at android.app.SystemServiceRegistry$131.createService(SystemServiceRegistry.java:1577)
+	at android.app.SystemServiceRegistry$131.createService(SystemServiceRegistry.java:1572)
+	at android.app.SystemServiceRegistry$CachedServiceFetcher.getService(SystemServiceRegistry.java:2231)
+	at android.app.SystemServiceRegistry.getSystemService(SystemServiceRegistry.java:1812)
+	at android.app.ContextImpl.getSystemService(ContextImpl.java:2241)
+	at jdk.internal.reflect.GeneratedMethodAccessor14.invoke(Unknown Source)
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at org.robolectric.shadows.ShadowContextImpl$_ContextImpl_$$Reflector5.getSystemService(Unknown Source)
+	at org.robolectric.shadows.ShadowContextImpl.getSystemService(ShadowContextImpl.java:84)
+	at android.app.ContextImpl.getSystemService(ContextImpl.java)
+	at android.content.ContextWrapper.getSystemService(ContextWrapper.java:936)
+	at androidx.media3.exoplayer.analytics.MediaMetricsListener.create(MediaMetricsListener.java:107)
+	at androidx.media3.exoplayer.ExoPlayerImpl$Api31.lambda$registerMediaMetricsListener$0(ExoPlayerImpl.java:3717)
+	at android.os.Handler.handleCallback(Handler.java:959)
+	at android.os.Handler.dispatchMessage(Handler.java:100)
+	at android.os.Looper.loopOnce(Looper.java:232)
+	at android.os.Looper.loop(Looper.java:317)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke0(Native Method)
+	at java.base/jdk.internal.reflect.NativeMethodAccessorImpl.invoke(NativeMethodAccessorImpl.java:77)
+	at java.base/jdk.internal.reflect.DelegatingMethodAccessorImpl.invoke(DelegatingMethodAccessorImpl.java:43)
+	at org.robolectric.shadows.ShadowPausedLooper$LooperReflector$$Reflector1.loop(Unknown Source)
+	at org.robolectric.shadows.ShadowPausedLooper.loop(ShadowPausedLooper.java:472)
+	at android.os.Looper.loop(Looper.java)
+	at android.os.HandlerThread.run(HandlerThread.java:85)

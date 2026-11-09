@@ -56,13 +56,28 @@ object MediaOfflineDownloads {
     @Volatile private var cache: SimpleCache? = null
     @Volatile private var boundedCache: MediaBoundedCache? = null
     @Volatile private var manager: DownloadManager? = null
+    // Short index/control work must not wait behind a slow origin or a multi-GB SAF export.
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "MediaStore").apply { isDaemon = true } }
+    private val preparationIo = Executors.newFixedThreadPool(2) { r -> Thread(r, "MediaPrepare").apply { isDaemon = true } }
+    private val exportIo = Executors.newSingleThreadExecutor { r -> Thread(r, "MediaExport").apply { isDaemon = true } }
+    private val maintenanceIo = Executors.newSingleThreadExecutor { r -> Thread(r, "MediaCacheMaintenance").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
+    private val cacheInitialization = Any()
+    // Only protectionLock may enclose references, never the other way around.
+    // Disk/cache/index work must never run while references is held.
+    private val protectionLock = Any()
     private val references = Any()
     private val readers = mutableMapOf<String, Int>()
     private val deleting = mutableSetOf<String>()
+    private val temporaryDeletions = mutableSetOf<String>()
+    private val preparingReferences = mutableSetOf<String>()
+    private val removedCleanupContexts = mutableMapOf<String, Context>()
+    private val removedCleanupScheduled = mutableSetOf<String>()
+    // Explicit user intent wins while asynchronous Media3 state/requirement callbacks catch up.
+    // DownloadIndex remains the durable authority; this set is cleared only by explicit resume/delete.
+    private val userPauseRequests = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val verifiedRoots = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private val rootValidationLock = Any()
+    private val rootValidationLocks = Array(16) { Any() }
     private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
     private val preparing = mutableMapOf<String, MutableList<(Result<AddResult>) -> Unit>>()
 
@@ -98,7 +113,6 @@ object MediaOfflineDownloads {
     private fun quotaPrefs(context: Context) = context.applicationContext
         .getSharedPreferences(QUOTA_PREFS, Context.MODE_PRIVATE)
 
-    @Synchronized
     fun rememberHeaders(context: Context, url: String, headers: Map<String, String>, kind: String = "") {
         val safe = MediaSourcePolicy.safeHttpUrl(url) ?: throw MediaTransferException("UNSUPPORTED_URI")
         val obj = JSONObject()
@@ -123,6 +137,25 @@ object MediaOfflineDownloads {
         getManager(context).setRequirements(requirements(context))
         reconcileWifi(context)
     }
+    /** Persist off the UI thread, then apply Media3 requirements only on its application Looper. */
+    fun setWifiOnlyAsync(context: Context, enabled: Boolean, callback: (Result<Unit>) -> Unit) {
+        val app = context.applicationContext
+        io.execute {
+            val saved = runCatching {
+                if (!quotaPrefs(app).edit().putBoolean("wifiOnly", enabled).commit())
+                    throw MediaTransferException("STORAGE_ERROR")
+            }
+            main.post {
+                if (saved.isFailure) callback(Result.failure(MediaTransferException("STORAGE_ERROR")))
+                else initialize(app) { initialized ->
+                    callback(initialized.mapCatching {
+                        getManager(app).setRequirements(requirements(app))
+                        reconcileWifi(app)
+                    })
+                }
+            }
+        }
+    }
     private fun requireDownloadNetwork(context: Context) {
         if (!MediaNetworkPolicy.allows(context, wifiOnly(context))) throw MediaTransferException("WAITING_WIFI")
     }
@@ -131,6 +164,7 @@ object MediaOfflineDownloads {
         val allowed = MediaNetworkPolicy.allows(context, wifiOnly(context))
         val needsExtraGate = wifiOnly(context) && MediaNetworkPolicy.needsExtraWifiGate(context)
         active.currentDownloads.forEach { download ->
+            if (download.request.id in userPauseRequests) return@forEach
             // Keep ordinary disconnected/metered work QUEUED under Media3 Requirements, so its
             // PlatformScheduler job survives process loss. Only unmetered non-Wi-Fi needs this stop.
             if ((allowed || !needsExtraGate) && download.stopReason == MediaStoragePolicy.WAITING_WIFI)
@@ -166,25 +200,39 @@ object MediaOfflineDownloads {
     fun freeBytes(context: Context): Long = StatFs(context.applicationContext.noBackupFilesDir.absolutePath).availableBytes
     fun storageStopReason(context: Context): Int = MediaStoragePolicy.stopReason(
         freeBytes(context), libraryBytes(context), maxLibraryBytes(context))
+    /** Cache initialization and StatFs can block; service checks never run them on the main thread. */
+    fun inspectStorageAsync(context: Context, callback: (Int) -> Unit) {
+        val app = context.applicationContext
+        io.execute {
+            val reason = runCatching { storageStopReason(app) }.getOrDefault(MediaStoragePolicy.STORAGE_CHECK_FAILED)
+            main.post { callback(reason) }
+        }
+    }
     fun hasEnoughSpace(context: Context): Boolean = storageStopReason(context) == 0
     private fun requireSpace(context: Context) {
         if (!hasEnoughSpace(context)) throw MediaTransferException("LOW_SPACE")
     }
 
-    @Synchronized
-    private fun database(context: Context): StandaloneDatabaseProvider = database
-        ?: StandaloneDatabaseProvider(context.applicationContext).also { database = it }
+    private fun database(context: Context): StandaloneDatabaseProvider {
+        database?.let { return it }
+        return synchronized(cacheInitialization) {
+            database ?: StandaloneDatabaseProvider(context.applicationContext).also { database = it }
+        }
+    }
 
-    @Synchronized
     private fun getCache(context: Context): SimpleCache {
         cache?.let { return it }
-        val app = context.applicationContext
-        val directory = File(app.noBackupFilesDir, DIRECTORY).also {
-            check(it.isDirectory || it.mkdirs()) { "CACHE_DIRECTORY_FAILED" }
-        }
-        return SimpleCache(directory, NoOpCacheEvictor(), database(app)).also {
-            cache = it
-            boundedCache = MediaBoundedCache(it)
+        return synchronized(cacheInitialization) {
+            cache?.let { return@synchronized it }
+            val app = context.applicationContext
+            val directory = File(app.noBackupFilesDir, DIRECTORY).also {
+                check(it.isDirectory || it.mkdirs()) { "CACHE_DIRECTORY_FAILED" }
+            }
+            SimpleCache(directory, NoOpCacheEvictor(), database(app)).also {
+                // Publish the wrapper before the volatile cache fast path becomes visible.
+                boundedCache = MediaBoundedCache(it)
+                cache = it
+            }
         }
     }
     private fun sharedCache(context: Context): Cache {
@@ -201,9 +249,10 @@ object MediaOfflineDownloads {
         }
     }
 
-    @Synchronized
     fun getManager(context: Context): DownloadManager {
         manager?.let { return it }
+        // Creation is confined to the application Looper; hot callers never wait
+        // on cache initialization or a request-context SharedPreferences fsync.
         check(Looper.myLooper() == Looper.getMainLooper()) { "DownloadManager requires main Looper" }
         val app = context.applicationContext
         val index = DefaultDownloadIndex(database(app))
@@ -220,24 +269,20 @@ object MediaOfflineDownloads {
             addListener(object : DownloadManager.Listener {
                 override fun onInitialized(downloadManager: DownloadManager) {
                     reconcileWifi(app)
+                    val removingIds = downloadManager.currentDownloads.filter { it.state == Download.STATE_REMOVING }
+                        .map { it.request.id }
                     synchronized(references) {
-                        downloadManager.currentDownloads.filter { it.state == Download.STATE_REMOVING }
-                            .forEach { deleting.add(it.request.id) }
+                        deleting.addAll(removingIds)
                     }
                 }
                 override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
-                    io.execute {
-                        synchronized(references) {
-                            if ((readers[download.request.id] ?: 0) == 0) {
-                                getCache(app).keys.filter { MediaResourceIdentity.owner(it) == download.request.id }
-                                    .forEach { getCache(app).removeResource(it) }
-                                headerPrefs(app).edit().remove(download.request.id).commit()
-                                protect(app, download.request.id, false)
-                                deleting.remove(download.request.id)
-                                verifiedRoots.remove(download.request.id)
-                            }
-                        }
+                    val id = download.request.id
+                    userPauseRequests.remove(id)
+                    synchronized(references) {
+                        deleting.add(id)
+                        removedCleanupContexts[id] = app
                     }
+                    scheduleRemovedCleanup(id)
                 }
             })
             manager = this
@@ -261,14 +306,14 @@ object MediaOfflineDownloads {
                 "RANGE_UNSUPPORTED", "INVALID_CONTENT_RANGE", "RANGE_NOT_SATISFIABLE" -> MediaStoragePolicy.RANGE_UNSUPPORTED
                 else -> 0
             }
-            if (stop != 0) main.post { manager?.setStopReason(id, stop) }
+            if (stop != 0) main.post { stopForCondition(id, stop) }
         }
     }
 
     /** Before a resumed adaptive task fetches any missing child, verify its frozen root version. */
     private fun verifyRootForNetwork(context: Context, url: String, headers: Map<String, String>, id: String) {
         if (id in verifiedRoots) return
-        synchronized(rootValidationLock) {
+        synchronized(rootValidationLocks[(id.hashCode() and Int.MAX_VALUE) % rootValidationLocks.size]) {
             if (id in verifiedRoots) return
             val source = getCache(context)
             val hasOldContent = source.keys.any {
@@ -314,39 +359,40 @@ object MediaOfflineDownloads {
 
     /** Whole playback-session reference; survives buffering closing its current DataSource. */
     fun acquirePlaybackReference(id: String): java.io.Closeable {
+        // SQLite can wait on an unrelated index write. A deletion requested after
+        // this query is still caught by its atomic in-memory tombstone below.
+        val persistedRemoving = manager?.downloadIndex?.getDownload(id)?.state == Download.STATE_REMOVING
         synchronized(references) {
-            if (id in deleting || manager?.downloadIndex?.getDownload(id)?.state == Download.STATE_REMOVING)
+            if (id in deleting || persistedRemoving)
                 throw MediaTransferException("RESOURCE_REMOVING")
             readers[id] = (readers[id] ?: 0) + 1
         }
         val released = AtomicBoolean()
         return java.io.Closeable {
-            if (released.compareAndSet(false, true)) synchronized(references) {
-                val remaining = (readers[id] ?: 1) - 1
-                if (remaining <= 0) readers.remove(id) else readers[id] = remaining
+            if (released.compareAndSet(false, true)) {
+                synchronized(references) {
+                    val remaining = (readers[id] ?: 1) - 1
+                    if (remaining <= 0) readers.remove(id) else readers[id] = remaining
+                }
+                scheduleRemovedCleanup(id)
             }
         }
     }
 
     private class LeaseDataSource(val id: String, val delegate: DataSource) : DataSource by delegate {
-        private var acquired = false
+        private var reference: java.io.Closeable? = null
         override fun open(dataSpec: DataSpec): Long {
-            synchronized(references) {
-                if (id in deleting || manager?.downloadIndex?.getDownload(id)?.state == Download.STATE_REMOVING)
-                    throw MediaTransferException("RESOURCE_REMOVING")
-                readers[id] = (readers[id] ?: 0) + 1; acquired = true
+            check(reference == null) { "DataSource is already open" }
+            reference = acquirePlaybackReference(id)
+            return try { delegate.open(dataSpec) } catch (error: Exception) {
+                runCatching { close() }
+                throw error
             }
-            return try { delegate.open(dataSpec) } catch (error: Exception) { close(); throw error }
         }
         override fun close() {
             try { delegate.close() } finally {
-                synchronized(references) {
-                    if (acquired) {
-                        val remaining = (readers[id] ?: 1) - 1
-                        if (remaining == 0) readers.remove(id) else readers[id] = remaining
-                        acquired = false
-                    }
-                }
+                reference?.close()
+                reference = null
             }
         }
     }
@@ -382,26 +428,78 @@ object MediaOfflineDownloads {
             length > 0 && source.isCached(key, 0, length), completed.contentLength)
     }
 
-    private fun protectedIds(context: Context): Set<String> =
+    private fun protectedIds(context: Context): Set<String> = synchronized(protectionLock) {
         quotaPrefs(context).getStringSet("persistentResources", emptySet())?.toSet().orEmpty()
+    }
     private fun protect(context: Context, id: String, value: Boolean) {
-        synchronized(references) {
+        synchronized(protectionLock) {
+            if (value) synchronized(references) {
+                if (id in deleting) throw MediaTransferException("RESOURCE_REMOVING")
+            }
             val ids = protectedIds(context).toMutableSet()
             if (value) ids.add(id) else ids.remove(id)
             check(quotaPrefs(context).edit().putStringSet("persistentResources", ids).commit())
         }
     }
 
+    /** Tombstones outlive index removal until all owned fragments/context are safely cleaned. */
+    private fun scheduleRemovedCleanup(id: String) {
+        val app = synchronized(references) {
+            val context = removedCleanupContexts[id] ?: return
+            if ((readers[id] ?: 0) > 0 || id in preparingReferences || id in temporaryDeletions ||
+                !removedCleanupScheduled.add(id)) return
+            context
+        }
+        maintenanceIo.execute {
+            val cleaned = runCatching {
+                val source = getCache(app)
+                source.keys.filter { MediaResourceIdentity.owner(it) == id }.forEach(source::removeResource)
+                check(headerPrefs(app).edit().remove(id).commit())
+                protect(app, id, false)
+                verifiedRoots.remove(id)
+            }.isSuccess
+            synchronized(references) {
+                removedCleanupScheduled.remove(id)
+                if (cleaned) {
+                    removedCleanupContexts.remove(id)
+                    deleting.remove(id)
+                }
+                // On failure keep the tombstone and durable protection. An explicit
+                // remove may retry maintenance; new readers/saves must not race it.
+            }
+        }
+    }
+
     /** Runs on IO. A saved resource, pending save or resource with an open reader is never cleared. */
-    fun clearTemporaryCache(context: Context): Long = synchronized(references) {
+    fun clearTemporaryCache(context: Context): Long {
         val source = getCache(context)
-        val protected = protectedIds(context)
-        val before = source.cacheSpace
-        source.keys.filter { key ->
-            val owner = MediaResourceIdentity.owner(key)
-            owner != null && owner !in protected && (readers[owner] ?: 0) == 0
-        }.forEach(source::removeResource)
-        (before - source.cacheSpace).coerceAtLeast(0)
+        val resources = source.keys.mapNotNull { key -> MediaResourceIdentity.owner(key)?.let { it to key } }
+            .groupBy({ it.first }, { it.second })
+        var removedBytes = 0L
+        resources.forEach { (id, keys) ->
+            val claimed = synchronized(protectionLock) {
+                if (id in protectedIds(context)) false
+                else synchronized(references) {
+                    if (id in deleting || id in preparingReferences || (readers[id] ?: 0) > 0) false
+                    else { deleting.add(id); temporaryDeletions.add(id); true }
+                }
+            }
+            if (!claimed) return@forEach
+            try {
+                keys.forEach { key ->
+                    val before = source.getCachedBytes(key, 0, C.LENGTH_UNSET.toLong())
+                    source.removeResource(key)
+                    removedBytes += (before - source.getCachedBytes(key, 0, C.LENGTH_UNSET.toLong())).coerceAtLeast(0)
+                }
+            } finally {
+                synchronized(references) {
+                    temporaryDeletions.remove(id)
+                    if (id !in removedCleanupContexts) deleting.remove(id)
+                }
+                scheduleRemovedCleanup(id)
+            }
+        }
+        return removedBytes
     }
 
     /** Durable acceptance: selected tracks and task must exist in DownloadIndex before callback. */
@@ -417,56 +515,102 @@ object MediaOfflineDownloads {
         if (safe == null) { callback(Result.failure(MediaTransferException("UNSUPPORTED_URI"))); return }
         val id = stableId(safe, safeHeaders)
         val checkedCallback: (Result<AddResult>) -> Unit = { result ->
-            val task = manager?.downloadIndex?.getDownload(id)
-            val noRange = getCache(app).getContentMetadata(MediaResourceIdentity.key(id, safe))
-                .get("custom_media_no_range", 0L) == 1L
-            if (requireConcurrent && kind.uppercase(Locale.ROOT) !in setOf("HLS", "DASH") &&
-                result.isSuccess && noRange && task?.state != Download.STATE_COMPLETED)
-                callback(Result.failure(MediaTransferException("RANGE_UNSUPPORTED")))
-            else callback(result)
+            if (result.isFailure || !requireConcurrent || kind.uppercase(Locale.ROOT) in setOf("HLS", "DASH")) {
+                callback(result)
+            } else io.execute {
+                val checked = runCatching {
+                    val task = manager?.downloadIndex?.getDownload(id)
+                    val noRange = getCache(app).getContentMetadata(MediaResourceIdentity.key(id, safe))
+                        .get("custom_media_no_range", 0L) == 1L
+                    if (noRange && task?.state != Download.STATE_COMPLETED)
+                        throw MediaTransferException("RANGE_UNSUPPORTED")
+                    result.getOrThrow()
+                }.recoverCatching { throw publicError(it) }
+                main.post { callback(checked) }
+            }
+        }
+        if (synchronized(references) { id in deleting }) {
+            callback(Result.failure(MediaTransferException("RESOURCE_REMOVING"))); return
         }
         preparing[id]?.let { it.add(checkedCallback); return }
         if (preparing.size >= 8) { callback(Result.success(AddResult.THROTTLED)); return }
+        val claimed = synchronized(references) {
+            if (id in deleting) false else { preparingReferences.add(id); true }
+        }
+        if (!claimed) { callback(Result.failure(MediaTransferException("RESOURCE_REMOVING"))); return }
         preparing[id] = mutableListOf(checkedCallback)
+        val finished = AtomicBoolean()
+        var submitted = false
+        var createdContext = false
+        var createdProtection = false
         fun finish(result: Result<AddResult>) {
-            val callbacks = preparing.remove(id).orEmpty()
-            callbacks.forEach { it(result) }
+            if (!finished.compareAndSet(false, true)) return
+            fun deliver() {
+                val callbacks = preparing.remove(id).orEmpty()
+                synchronized(references) { preparingReferences.remove(id) }
+                scheduleRemovedCleanup(id)
+                // One abandoned UI callback must not strand another coalesced request.
+                callbacks.forEach { callback -> runCatching { callback(result) } }
+            }
+            val definitelyNotSubmitted = !submitted ||
+                (result.exceptionOrNull() as? MediaTransferException)?.reason == "BACKGROUND_START_RESTRICTED"
+            if (result.isFailure && definitelyNotSubmitted && (createdContext || createdProtection)) {
+                io.execute {
+                    // Keep uncertain/submitted jobs protected. A known preparation failure must
+                    // not leave a new invisible pin. Initialization failure is not evidence that
+                    // an older durable task is absent, and old context/protection is never ours to roll back.
+                    runCatching {
+                        val index = manager?.downloadIndex
+                        if (index != null && index.getDownload(id) == null) {
+                            if (createdProtection) protect(app, id, false)
+                            if (createdContext) check(headerPrefs(app).edit().remove(id).commit())
+                        }
+                    }
+                    main.post { deliver() }
+                }
+            } else deliver()
         }
         initialize(app) { initialized ->
             if (initialized.isFailure) { finish(Result.failure(MediaTransferException("STORAGE_ERROR"))); return@initialize }
-            val existing = status(app, safe, safeHeaders)
-            val reused = existingResult(existing)
-            if (reused != null) {
-                if (existing?.state == Download.STATE_COMPLETED && completedCacheEvidence(app, existing) == MediaCompletedCachePolicy.Evidence.MISSING)
-                    finish(Result.failure(MediaTransferException("OFFLINE_INCOMPLETE")))
-                else finish(Result.success(reused))
-                return@initialize
-            }
+            val index = getManager(app).downloadIndex
             io.execute {
-                val prepare = runCatching {
-                    requireSpace(app)
-                    requireDownloadNetwork(app)
-                    rememberHeaders(app, safe, safeHeaders, kind)
-                    protect(app, id, true)
-                    if (kind.uppercase(Locale.ROOT) !in setOf("HLS", "DASH"))
-                        probeProgressive(app, safe, safeHeaders, id, requireConcurrent)
-                    else {
-                        verifiedRoots.remove(id)
-                        verifyRootForNetwork(app, safe, safeHeaders, id)
-                    }
+                val reuse = runCatching {
+                    val existing = index.getDownload(id)
+                    if (existing?.state == Download.STATE_COMPLETED &&
+                        completedCacheEvidence(app, existing) == MediaCompletedCachePolicy.Evidence.MISSING)
+                        throw MediaTransferException("OFFLINE_INCOMPLETE")
+                    existingResult(existing)
                 }
                 main.post {
-                    if (prepare.isFailure) {
-                        protect(app, id, false)
-                        finish(Result.failure(publicError(prepare.exceptionOrNull())))
-                    } else if (kind.uppercase(Locale.ROOT) in setOf("HLS", "DASH")) {
-                        prepareAdaptive(app, safe, kind, safeHeaders, id) { prepared ->
-                            if (prepared.isFailure) {
-                                protect(app, id, false)
-                                finish(Result.failure(publicError(prepared.exceptionOrNull())))
-                            } else submitDurably(app, prepared.getOrThrow(), ::finish)
+                    if (reuse.isFailure) { finish(Result.failure(publicError(reuse.exceptionOrNull()))); return@post }
+                    reuse.getOrNull()?.let { finish(Result.success(it)); return@post }
+                    preparationIo.execute {
+                        val prepare = runCatching {
+                            requireSpace(app)
+                            requireDownloadNetwork(app)
+                            // Record ownership before commit: a failed commit may still have
+                            // changed SharedPreferences' in-memory value and needs rollback.
+                            createdContext = !headerPrefs(app).contains(id)
+                            rememberHeaders(app, safe, safeHeaders, kind)
+                            createdProtection = id !in protectedIds(app)
+                            protect(app, id, true)
+                            if (kind.uppercase(Locale.ROOT) !in setOf("HLS", "DASH"))
+                                probeProgressive(app, safe, safeHeaders, id, requireConcurrent)
+                            else {
+                                verifiedRoots.remove(id)
+                                verifyRootForNetwork(app, safe, safeHeaders, id)
+                            }
                         }
-                    } else submitDurably(app, request(safe, kind, safeHeaders), ::finish)
+                        main.post {
+                            if (prepare.isFailure) finish(Result.failure(publicError(prepare.exceptionOrNull())))
+                            else if (kind.uppercase(Locale.ROOT) in setOf("HLS", "DASH")) {
+                                prepareAdaptive(app, safe, kind, safeHeaders, id) { prepared ->
+                                    if (prepared.isFailure) finish(Result.failure(publicError(prepared.exceptionOrNull())))
+                                    else { submitted = true; submitDurably(app, prepared.getOrThrow(), ::finish) }
+                                }
+                            } else { submitted = true; submitDurably(app, request(safe, kind, safeHeaders), ::finish) }
+                        }
+                    }
                 }
             }
         }
@@ -523,17 +667,22 @@ object MediaOfflineDownloads {
     private fun prepareAdaptive(context: Context, url: String, kind: String, headers: Map<String, String>,
                                 id: String, callback: (Result<DownloadRequest>) -> Unit) {
         val sourceFactory = cacheFactory(context, url, headers, id, false, MediaNetworkStats.Role.DOWNLOAD)
-        val helper = DownloadHelper.Factory().setRenderersFactory(DefaultRenderersFactory(context))
-            .setDataSourceFactory(DataSource.Factory { LeaseDataSource(id, sourceFactory.createDataSource()) })
-            .create(request(url, kind, headers).toMediaItem())
+        val helper = try {
+            DownloadHelper.Factory().setRenderersFactory(DefaultRenderersFactory(context))
+                .setDataSourceFactory(DataSource.Factory { LeaseDataSource(id, sourceFactory.createDataSource()) })
+                .create(request(url, kind, headers).toMediaItem())
+        } catch (error: Exception) { callback(Result.failure(publicError(error))); return }
         val finished = AtomicBoolean()
+        var deadline: Runnable? = null
         fun complete(result: Result<DownloadRequest>) {
             if (!finished.compareAndSet(false, true)) return
-            helper.release()
+            deadline?.let(main::removeCallbacks)
+            runCatching { helper.release() }
             callback(result)
         }
-        main.postDelayed({ complete(Result.failure(MediaTransferException("PREPARE_TIMEOUT"))) }, 30_000)
-        helper.prepare(object : DownloadHelper.Callback {
+        deadline = Runnable { complete(Result.failure(MediaTransferException("PREPARE_TIMEOUT"))) }
+        main.postDelayed(deadline, 30_000)
+        try { helper.prepare(object : DownloadHelper.Callback {
             override fun onPrepared(helper: DownloadHelper, tracksInfoAvailable: Boolean) {
                 complete(runCatching {
                     if (!tracksInfoAvailable) throw MediaTransferException("TRACKS_UNAVAILABLE")
@@ -552,24 +701,30 @@ object MediaOfflineDownloads {
                 complete(Result.failure(if (e is DownloadHelper.LiveContentUnsupportedException)
                     MediaTransferException("NOT_VOD") else publicError(e)))
             }
-        })
+        }) } catch (error: Exception) { complete(Result.failure(publicError(error))) }
     }
 
     private fun submitDurably(context: Context, request: DownloadRequest, callback: (Result<AddResult>) -> Unit) {
+        check(Looper.myLooper() == Looper.getMainLooper())
         val active = getManager(context)
         val finished = AtomicBoolean()
+        var deadline: Runnable? = null
+        var checkingIndex = false
         lateinit var listener: DownloadManager.Listener
         fun finish(result: Result<AddResult>) {
             if (!finished.compareAndSet(false, true)) return
             active.removeListener(listener)
+            deadline?.let(main::removeCallbacks)
             callback(result)
         }
         listener = object : DownloadManager.Listener {
             override fun onDownloadChanged(downloadManager: DownloadManager, download: Download, finalException: Exception?) {
-                if (download.request.id != request.id) return
+                if (download.request.id != request.id || finished.get() || checkingIndex) return
+                checkingIndex = true
                 io.execute {
                     val persisted = runCatching { downloadManager.downloadIndex.getDownload(request.id) }
                     main.post {
+                        checkingIndex = false
                         if (persisted.getOrNull() != null) finish(Result.success(AddResult.STARTED))
                         else if (persisted.isFailure) finish(Result.failure(MediaTransferException("PERSISTENCE_FAILED")))
                     }
@@ -577,13 +732,33 @@ object MediaOfflineDownloads {
             }
         }
         active.addListener(listener)
-        main.postDelayed({ finish(Result.failure(MediaTransferException("PERSISTENCE_PENDING"))) }, 15_000)
+        deadline = Runnable { finish(Result.failure(MediaTransferException("PERSISTENCE_PENDING"))) }
+        main.postDelayed(deadline, 15_000)
         try {
-            // DownloadService owns foreground lifecycle; DownloadIndex is the sole task state machine.
-            DownloadService.sendAddDownload(context, MediaDownloadService::class.java, request, true)
-        } catch (_: Exception) {
-            finish(Result.failure(MediaTransferException("BACKGROUND_START_RESTRICTED")))
+            startDownloadLifecycle(context)
+        } catch (error: MediaTransferException) {
+            // ACTION_INIT carries no resource command, so this failure proves that
+            // this attempt has not queued an ADD and its new preparation pins may roll back.
+            finish(Result.failure(error))
+            return
         }
+        try {
+            // Every resource command shares the main Looper with pause(). A delayed
+            // Service intent can initialize lifecycle, but cannot undo a later user pause.
+            val stopReason = if (request.id in userPauseRequests) MediaStoragePolicy.USER_PAUSE else Download.STOP_REASON_NONE
+            active.addDownload(request, stopReason)
+            active.resumeDownloads()
+        } catch (_: Exception) {
+            // The manager command may already be queued; retain protection until the
+            // DownloadIndex can establish the result instead of reporting an unsent ADD.
+            finish(Result.failure(MediaTransferException("PERSISTENCE_PENDING")))
+        }
+    }
+
+    /** Media3 1.9.4 ACTION_INIT has no per-resource command or stop-reason mutation. */
+    private fun startDownloadLifecycle(context: Context) {
+        try { DownloadService.startForeground(context, MediaDownloadService::class.java) }
+        catch (_: Exception) { throw MediaTransferException("BACKGROUND_START_RESTRICTED") }
     }
 
     /** Legacy adapter only. New visible receivers/UI MUST use enqueuePrepared's durable callback. */
@@ -596,32 +771,84 @@ object MediaOfflineDownloads {
 
     /** Explicit foreground action; preserves every per-task user/authorization/storage stop reason. */
     fun resumePending(context: Context) {
+        check(Looper.myLooper() == Looper.getMainLooper())
         requireDownloadNetwork(context)
+        val active = getManager(context)
+        startDownloadLifecycle(context)
         reconcileWifi(context)
-        DownloadService.sendResumeDownloads(context, MediaDownloadService::class.java, true)
+        active.resumeDownloads()
     }
 
     fun retry(context: Context, original: DownloadRequest) {
+        check(Looper.myLooper() == Looper.getMainLooper())
         requireSpace(context)
         requireDownloadNetwork(context)
-        DownloadService.sendAddDownload(context, MediaDownloadService::class.java, original, true)
+        val active = getManager(context)
+        val id = original.id
+        synchronized(references) {
+            if (id in deleting) throw MediaTransferException("RESOURCE_REMOVING")
+            if (!preparingReferences.add(id)) throw MediaTransferException("RESOURCE_IN_USE")
+        }
+        try {
+            startDownloadLifecycle(context)
+            try {
+                active.addDownload(original)
+                userPauseRequests.remove(id)
+                active.resumeDownloads()
+            } catch (_: Exception) { throw MediaTransferException("PERSISTENCE_PENDING") }
+        } finally {
+            synchronized(references) { preparingReferences.remove(id) }
+            scheduleRemovedCleanup(id)
+        }
     }
-    fun pause(context: Context, id: String) = DownloadService.sendSetStopReason(context,
-        MediaDownloadService::class.java, id, MediaStoragePolicy.USER_PAUSE, false)
+    fun pause(context: Context, id: String) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        userPauseRequests.add(id)
+        // Pausing an existing job needs no new foreground/background Service start.
+        getManager(context).setStopReason(id, MediaStoragePolicy.USER_PAUSE)
+    }
+    internal fun stopForCondition(id: String, reason: Int) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (id in userPauseRequests) return
+        val active = manager ?: return
+        val task = active.currentDownloads.firstOrNull { it.request.id == id } ?: return
+        if (task.stopReason == Download.STOP_REASON_NONE &&
+            task.state in setOf(Download.STATE_DOWNLOADING, Download.STATE_QUEUED))
+            active.setStopReason(id, reason)
+    }
     fun resume(context: Context, id: String) {
+        check(Looper.myLooper() == Looper.getMainLooper())
         requireSpace(context)
         requireDownloadNetwork(context)
-        val task = getManager(context).downloadIndex.getDownload(id)
+        val active = getManager(context)
+        val task = active.downloadIndex.getDownload(id)
         if (task?.stopReason in setOf(MediaStoragePolicy.CONTENT_CHANGED, MediaStoragePolicy.AUTH_REFRESH_REQUIRED,
                 MediaStoragePolicy.RANGE_UNSUPPORTED)) throw MediaTransferException("REFRESH_REQUIRED")
-        DownloadService.sendSetStopReason(context, MediaDownloadService::class.java, id, Download.STOP_REASON_NONE, true)
+        synchronized(references) { if (id in deleting) throw MediaTransferException("RESOURCE_REMOVING") }
+        startDownloadLifecycle(context)
+        try {
+            active.setStopReason(id, Download.STOP_REASON_NONE)
+            userPauseRequests.remove(id)
+            active.resumeDownloads()
+        } catch (_: Exception) { throw MediaTransferException("PERSISTENCE_PENDING") }
     }
     fun remove(context: Context, id: String) {
-        synchronized(references) {
-            if ((readers[id] ?: 0) > 0) throw MediaTransferException("RESOURCE_IN_USE")
-            deleting.add(id)
-            try { DownloadService.sendRemoveDownload(context, MediaDownloadService::class.java, id, false) }
-            catch (error: Exception) { deleting.remove(id); throw error }
+        val alreadyDeleting = synchronized(references) {
+            if (id in deleting) true
+            else {
+                if ((readers[id] ?: 0) > 0 || id in preparingReferences) throw MediaTransferException("RESOURCE_IN_USE")
+                deleting.add(id)
+                false
+            }
+        }
+        if (alreadyDeleting) {
+            scheduleRemovedCleanup(id)
+            throw MediaTransferException("RESOURCE_REMOVING")
+        }
+        try { DownloadService.sendRemoveDownload(context, MediaDownloadService::class.java, id, false) }
+        catch (error: Exception) {
+            synchronized(references) { deleting.remove(id) }
+            throw error
         }
     }
     fun status(context: Context, url: String, headers: Map<String, String> = emptyMap()): Download? {
@@ -635,7 +862,7 @@ object MediaOfflineDownloads {
     fun exportProgressive(context: Context, id: String, destinationUri: Uri, callback: (Result<Long>) -> Unit) {
         val app = context.applicationContext
         val index = getManager(app).downloadIndex
-        io.execute {
+        exportIo.execute {
             val result = runCatching {
                 require(destinationUri.scheme == "content")
                 val download = index.getDownload(id) ?: throw MediaTransferException("NOT_FOUND")

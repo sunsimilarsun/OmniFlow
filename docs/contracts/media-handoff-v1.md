@@ -62,9 +62,17 @@ Cookie、Authorization、Proxy-Authorization、API Key、任意 Header、外部�
 - **请求幂等**：账本按 Android 调用包（不可识别时为 `unattributed`）与 requestId 的哈希索引。指纹包括操作、完整 URI、标题、MIME、pageUrl 与规范化安全请求头。相同 requestId 不同内容返回 `IDEMPOTENCY_CONFLICT`。同进程中尚在处理的请求返回 `REQUEST_IN_PROGRESS`。
 - **资源去重**：权威记录仍是 `MediaOfflineDownloads` / Media3 DownloadIndex。资源 ID 包含完整 URI 与请求头上下文，不由 requestId、标题或无 query 的 URL 代替。
 
-账本仅保存哈希、任务 ID、固定状态/错误码和时间，不保存媒体 URL 或请求头，也不是第二个下载状态机。最多 4096 条，最近 30 天的记录不会为了腾出位置被自动丢弃；满额时拒绝新请求。到期记录可在后续新请求中清理。进程重建遇到未回执的 pending 记录时重新与 DownloadIndex 按资源 ID 对账，不能把 pending 当作 accepted。
+账本仅保存哈希、任务 ID、固定状态/错误码和时间，不保存媒体 URL 或请求头，也不是第二个下载状态机。最多 4096 条，最近 30 天的记录不会为了腾出位置被自动丢弃；满额时拒绝新请求，已有请求仍可读取原回执。到期且当前没有执行中的记录可在后续新请求中清理；设备时钟跳变不能清掉仍在等待引擎回调的 reservation。进程重建遇到未回执的 pending 记录时重新与 DownloadIndex 按资源 ID 对账，不能把 pending 当作 accepted。
+
+账本的创建、读取、写入和 reservation 释放都在接收端的串行 IO 队列执行；释放操作即使不直接读磁盘，也不得在主线程等待另一次 fsync 持有的锁。若原子写入可能已经落盘、随后同步或回读校验失败，下一次操作先重读持久文件，不能用旧的 pending 内存快照覆盖已经保存的 accepted 回执。损坏文件、错误字段类型、未知账本版本/字段或超限文件均拒绝执行新请求，不自动清空后重新派发。
+
+`AtomicFile.finishWrite` 返回后，回读校验失败不能再调用 `failWrite`。本应用最低支持 API 24；已核对的 [AOSP Android 8.0.0_r1 实现](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-8.0.0_r1/core/java/android/util/AtomicFile.java) 会在完成写入时删除备份，随后错误调用 `failWrite` 将删除已提交的主文件。接收端把回读放在写入回滚区域之外。这里使用 Android 8.0 源码核查与 SDK 35 Robolectric 的真实 AtomicFile 写盘/受控读错回归，没有宣称 Android 8.0 设备测试通过。
 
 每次实际执行还持有进程内 attempt token。只有该执行能够完成或释放自己的 pending reservation；第二个收到 Busy/Conflict 的界面即使被关闭，也不能释放第一个请求。过期回调不能释放后来的重试。token 不写入下载队列或跨进程状态。
+
+接收 Activity 重建时保留原 requestId、已选择的 operation、指纹与“此前已确认”标志；URI 和请求头继续取自原 Intent，不额外写入保存状态。已确认请求的重建页面只能检查原请求，关闭或返回会报告 `RESULT_UNKNOWN`，不会把旧实例仍可能执行的下载误报为 `USER_CANCELLED`。尚未确认的页面仍可正常取消。销毁页面不撤销已经交给引擎的任务；旧实例收到结果后仍须完成持久回执，但不能重新拉起已销毁页面的播放界面。
+
+页面暂时退出前台也不能后台拉起播放器。仅播放/打开媒体库的请求若在准备回调到达时尚未 resumed，将保留原 reservation 与一个待执行动作，恢复可见后才启动界面并提交 accepted；恢复前销毁会释放这项未执行的 reservation。对于已经持久化的下载，接收页仍可返回 accepted/reused，但只在接收页 resumed 时导航；后台回执不表示已启动播放界面。
 
 用户已暂停的相同下载返回 `reused/TASK_PAUSED`，不会暗中继续流量下载；已有失败任务返回 `reused/TASK_FAILED`，由下载管理器里的明确重试操作处理。已有完成任务返回 `reused`，播放走已保存数据。历史幂等回执不是对当前任务仍然存在的保证：如果用户后来删除该任务，同一 requestId 仍不创建新的副本；一次新的用户保存动作应生成新的 requestId。
 
@@ -119,7 +127,17 @@ Cookie、Authorization、Proxy-Authorization、API Key、任意 Header、外部�
 
 ### 当前 Browser 错误显示映射
 
-当前 Browser 将固定 reason 转小写；`INVALID_REQUEST`、`UNSUPPORTED_VERSION`、`UNSUPPORTED_OPERATION`、`USER_CANCELLED`、`BUSY` 可直接识别。其他 Media 扩展错误码仍能完成回执解码：拒绝回执显示通用 `unavailable`，接受/复用回执的未知 reason 被隐藏，用户需进入 Media 查看详细状态。本分支不改 Browser 业务；Browser 后续可补齐上表的显示映射。
+当前真实 Browser codec 已识别本接收端的 **37 个固定 reason**，逐项映射为对应小写值；例如 `CONTEXT_UNSUPPORTED` 映射为 `context_unsupported`。互操作测试从 Media 生产常量和引擎错误白名单提取完整集合，再用真实 Browser 解码逐项严格检查，不从 Browser 自己的允许列表推导预期。
+
+| Media 回执 | 当前 Browser 处理 |
+|---|---|
+| `reused/TASK_PAUSED`、`reused/TASK_FAILED` | 保留 `task_paused`、`task_failed`，状态保持 REUSED；不当成新 accepted |
+| `rejected/RESULT_UNKNOWN`、`rejected/REQUEST_IN_PROGRESS`、`rejected/IDEMPOTENCY_CONFLICT` | 保留小写 reason；即使 Activity 返回 RESULT_CANCELED，也解释为 UNKNOWN_RESULT，需要保留原请求编号对账 |
+| 上表其余固定 reason | 保留对应小写固定码，按状态显示安全文案 |
+| 未知但格式合法的 reason 文本 | rejected 降级为 `unavailable`；accepted/reused 的 reason 设为 null，不把任意文本显示给用户 |
+| 含控制字符或超过 256 字符的 reason | 拒绝该回执，不按正常业务错误处理 |
+
+本分支只更新 Media 的接收端规范与双 codec 测试，没有修改 Browser 业务。
 
 ## 5. Browser Agent 发送示例
 
@@ -174,9 +192,11 @@ mediaHandoffLauncher.launch(intent)
 
 ### 本轮实际执行的协议验证
 
-- Media 生产解析器、回执账本、脱离 Browser 的上下文校验（含 IPv6 origin、重复净化幂等、非拥有者/过期回调不能释放请求）：Kotlin 2.3.0 / JUnit 4.13.2，**31 项通过**。
-- 读取同工作区当前真实 Browser 生产 `BrowserMediaHandoffContract.kt`，复制快照与 Media 生产 codec 共同编译，再跑双向请求/回执测试：**9 项通过**。包括现有 Browser fixture、三种媒体操作、媒体库、128 字符 ID、24 KiB 限制常量、完整 query、`resourceOrigin`、IPv6、回执三状态、未知 reason 映射与不匹配 ID 拒收。
-- Browser codec 快照 SHA-256：`2cf40e2b34125b2d7274ee1a842b1a270ca24012b18ccebd592119c59f3a8f7c`。
+- Media 生产解析器、回执账本、脱离 Browser 的上下文校验（含 IPv6 origin、重复净化幂等、非拥有者/过期回调不能释放请求、落盘后错误恢复、时钟跳变、满额与损坏文件）：Kotlin 2.3.0 / JUnit 4.13.2，**37 项通过**。
+- 实际 `MediaHandoffActivity` 的 Robolectric 生命周期测试 **4 项通过**：已确认请求保留原 ID/操作，关闭不误报取消；未确认请求仍可取消；旧实例销毁后的延迟 reservation 回调不拉起页面；pause 后不启动或接受播放，resume 后才启动并回执；pause 后销毁可释放未启动的原请求。测试控制真实接收端 IO 队列与 ActivityController，只验证接收页边界，不替代真实下载、系统进程回收或设备后台验收。
+- 真实私有存储适配器/AtomicFile 的故障注入回归 **1 项通过**：实际写盘与 fd.sync/finishWrite 后注入一次 readback IOException，确认没有调用 failWrite、已保存回执仍可读取并复用。模拟异常不是 Android 8.0 设备测试。
+- 读取同工作区当前真实 Browser 生产 `BrowserMediaHandoffContract.kt`，复制快照与 Media 生产 codec 共同编译，再跑双向请求/回执测试：**13 项通过**。包括现有 Browser fixture、三种媒体操作、媒体库、128 字符 ID、24 KiB 限制常量、完整 query、`resourceOrigin`、IPv6、回执三状态、全部 37 个固定 reason 的精确映射、不确定结果状态、恶意/未知 reason 隐藏、非法 reason 与不匹配 ID 拒收。
+- Browser codec 快照 SHA-256：`d2eca22374b38e546765ca70f6ae1f84ac6f83bf4917d15d7e8f289f19b37c51`。旧互操作测试曾因 Browser 已支持新 reason 而出现 9 项中的 1 项失败；保留该失败证据，修正测试预期并扩大为当前 13 项，不把原失败记录改写为通过。
 - 运行命令（参数需指向实际本地 checkout 和现有 JVM jar 目录）：
 
 ```text

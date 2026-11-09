@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -73,11 +74,52 @@ class MediaBrowserCodecInteropTest {
             assertEquals(status, decoded.status)
         }
     }
-    @Test fun unknownFixedMediaReasonsAreSafelyMappedByCurrentBrowser() {
-        val receipt = MediaHandoffContract.Receipt("interop-001", "rejected", reason = "CONTEXT_UNSUPPORTED")
-        assertEquals("unavailable", Browser.decodeReceipt(receipt.toJson(), "interop-001").reason)
-        val accepted = MediaHandoffContract.Receipt("interop-001", "reused", "a".repeat(64), "TASK_PAUSED")
-        assertNull(Browser.decodeReceipt(accepted.toJson(), "interop-001").reason)
+    @Test fun everyPublishedMediaReasonHasItsExactCurrentBrowserMapping() {
+        // Extracted from the actual Media Reason constants and receiver engine whitelist,
+        // not from Browser's allowlist: adding an unsupported Media code must fail here.
+        val reasons = File(System.getProperty("media.reasons")).readLines().filter { it.isNotBlank() }
+        assertTrue(reasons.size > 20)
+        for (reason in reasons) {
+            val receipt = MediaHandoffContract.Receipt("interop-001", "rejected", reason = reason)
+            val decoded = Browser.decodeReceipt(receipt.toJson(), "interop-001")
+            assertEquals(reason, reason.lowercase(java.util.Locale.ROOT), decoded.reason)
+        }
+    }
+    @Test fun reusedPausedAndFailedTasksKeepTheirReasonAndDoNotBecomeNewAcceptances() {
+        for (reason in listOf("TASK_PAUSED", "TASK_FAILED")) {
+            val receipt = MediaHandoffContract.Receipt("interop-001", "reused", "a".repeat(64), reason)
+            val decoded = Browser.decodeReceipt(receipt.toJson(), "interop-001")
+            assertEquals(reason.lowercase(java.util.Locale.ROOT), decoded.reason)
+            assertEquals("reused", decoded.status)
+            assertEquals(Browser.ReceiptState.REUSED, Browser.receiptState(decoded, true))
+        }
+    }
+    @Test fun uncertainRejectedReceiptsRemainUnknownForEitherActivityResultCode() {
+        for (reason in listOf("RESULT_UNKNOWN", "REQUEST_IN_PROGRESS", "IDEMPOTENCY_CONFLICT")) {
+            val receipt = MediaHandoffContract.Receipt("interop-001", "rejected", reason = reason)
+            val decoded = Browser.decodeReceipt(receipt.toJson(), "interop-001")
+            assertEquals(reason.lowercase(java.util.Locale.ROOT), decoded.reason)
+            assertEquals(Browser.ReceiptState.UNKNOWN_RESULT, Browser.receiptState(decoded, false))
+            assertEquals(Browser.ReceiptState.UNKNOWN_RESULT, Browser.receiptState(decoded, true))
+        }
+    }
+    @Test fun unknownOrMaliciousReceiverTextIsNeverShownAsAPublicReason() {
+        val unknown = listOf("NOT_A_PUBLIC_MEDIA_CODE", "https://host.invalid/?token=secret",
+            "Cookie=session-secret", "Authorization: Bearer secret", "<script>alert(1)</script>")
+        for (reason in unknown) for (status in listOf("accepted", "reused", "rejected")) {
+            val receipt = MediaHandoffContract.Receipt("interop-001", status, reason = reason)
+            val decoded = Browser.decodeReceipt(receipt.toJson(), "interop-001")
+            assertEquals(if (status == "rejected") "unavailable" else null, decoded.reason)
+            val message = Browser.receiptMessage(decoded, Browser.receiptState(decoded, status != "rejected"))
+            assertFalse(message.contains(reason))
+            assertFalse(message.contains("secret"))
+        }
+    }
+    @Test fun invalidReasonTextCannotBecomeAReceiptEvenWhenItsPrefixLooksKnown() {
+        for (reason in listOf("STORAGE_ERROR\nsecret", "TASK_PAUSED\u0000secret", "x".repeat(257))) {
+            val receipt = MediaHandoffContract.Receipt("interop-001", "rejected", reason = reason)
+            assertTrue(runCatching { Browser.decodeReceipt(receipt.toJson(), "interop-001") }.isFailure)
+        }
     }
     @Test fun mismatchedReceiptCannotBeConsumedByBrowser() {
         val encoded = MediaHandoffContract.Receipt("wrong-id", "accepted", "a".repeat(64)).toJson()
@@ -111,6 +153,7 @@ def main() -> int:
     files = {
         "BrowserMediaHandoffContract.kt": args.browser_checkout / "apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserMediaHandoffContract.kt",
         "MediaHandoffContract.kt": repo / "apps/media/app/src/main/java/dev/omniflow/media/MediaHandoffContract.kt",
+        "MediaHandoffActivity.source.txt": repo / "apps/media/app/src/main/java/dev/omniflow/media/MediaHandoffActivity.kt",
         "MediaPortableJsonGuard.kt": repo / "native/android/MediaPortableJsonGuard.kt",
         "browser-play-and-save.v1.json": args.browser_checkout / "apps/browser/contract-fixtures/play-and-save.v1.json",
     }
@@ -119,6 +162,16 @@ def main() -> int:
         data = path.read_bytes()
         (source / name).write_bytes(data)
         evidence["sources"][name] = {"path": str(path.resolve()), "sha256": hashlib.sha256(data).hexdigest()}
+    contract = (source / "MediaHandoffContract.kt").read_text(encoding="utf-8")
+    receiver = (source / "MediaHandoffActivity.source.txt").read_text(encoding="utf-8")
+    constants = contract.split("object Reason {", 1)[1].split("\n    }", 1)[0]
+    whitelist = receiver.split("val allowed = setOf(", 1)[1].split("\n        return reason", 1)[0]
+    reasons = sorted(set(re.findall(r'const val \w+ = "([A-Z_]+)"', constants))
+                     | set(re.findall(r'"([A-Z_]+)"', whitelist)))
+    if len(reasons) < 20:
+        raise RuntimeError("Could not extract the Media V1 public reason table from production sources")
+    (source / "media-public-reasons.txt").write_text("\n".join(reasons) + "\n", encoding="utf-8")
+    evidence["media_fixed_reasons"] = reasons
     test = source / "MediaBrowserCodecInteropTest.kt"
     test.write_text(TEST_SOURCE, encoding="utf-8")
     jars = sorted(args.jvm_jars.glob("*.jar"))
@@ -139,6 +192,7 @@ def main() -> int:
         code = compiler.returncode
     else:
         test_command = ["java", "-Dfile.encoding=UTF-8", "-Dbrowser.fixture=" + str(source / "browser-play-and-save.v1.json"),
+            "-Dmedia.reasons=" + str(source / "media-public-reasons.txt"),
             "-cp", str(classes) + os.pathsep + classpath, "org.junit.runner.JUnitCore", "dev.omniflow.media.MediaBrowserCodecInteropTest"]
         result = subprocess.run(test_command, capture_output=True, text=True)
         (output / "junit.log").write_text(result.stdout + result.stderr, encoding="utf-8")

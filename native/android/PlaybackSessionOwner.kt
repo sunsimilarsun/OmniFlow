@@ -2,6 +2,7 @@ package dev.omniflow.omniflow
 
 import android.content.Context
 import android.net.Uri
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -19,6 +20,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /** Sole application-context Player owned by MediaPlaybackService. No download mutation here. */
 @OptIn(UnstableApi::class)
@@ -39,6 +41,34 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
     private var selectionStartedAt = 0L
     private var firstFrameReported = false
     private var playbackReference: java.io.Closeable? = null
+    private var preparation: Preparation? = null
+    /** Owns a worker's result until the main thread claims it or cancels it. */
+    private class Preparation {
+        val cancellation = CancellationSignal()
+        var future: Future<*>? = null
+        private var cancelled = false
+        private var readyReference: java.io.Closeable? = null
+
+        fun offerReference(reference: java.io.Closeable?): Boolean {
+            val accepted = synchronized(this) {
+                if (cancelled) false else { readyReference = reference; true }
+            }
+            if (!accepted) reference?.close()
+            return accepted
+        }
+
+        @Synchronized
+        fun takeReference(): java.io.Closeable? = readyReference.also { readyReference = null }
+
+        fun cancel() {
+            val reference = synchronized(this) {
+                cancelled = true
+                readyReference.also { readyReference = null }
+            }
+            try { future?.cancel(true); cancellation.cancel() }
+            finally { reference?.close() }
+        }
+    }
     private val bufferingWatchdog = object : Runnable {
         override fun run() {
             if (closed) return
@@ -125,13 +155,17 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
     private fun syncTransport() {
         if (closed) return
         syncingTransport = true
-        try { player.playWhenReady = wantsPlay && !preparing && failure.isEmpty() }
+        // Keep the intended transport state observable while a source is being
+        // prepared off-thread. Forcing false here would make a controller's
+        // false -> false pause invisible and let preparation restart playback.
+        try { player.playWhenReady = wantsPlay && failure.isEmpty() }
         finally { syncingTransport = false }
     }
     fun select(item: MediaPlaylistStore.Item, offline: Boolean, cacheOnly: Boolean, positionMs: Long = 0L, speed: Float = 1f) {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (closed) return
         val ticket = generation.next()
+        cancelPreparation()
         rememberPosition(force = true)
         selection = item; requestedOffline = offline || cacheOnly; strictOffline = cacheOnly
         selectionStartedAt = SystemClock.elapsedRealtime(); firstFrameReported = false
@@ -146,33 +180,36 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         }
         finally { syncingTransport = false }
         playbackReference?.close(); playbackReference = null
-        if (!item.isLocal()) {
-            try { playbackReference = MediaOfflineDownloads.acquirePlaybackReference(item.id) }
-            catch (error: Exception) {
-                preparing = false
-                failure = if (error is MediaTransferException) MediaUiErrors.describe(error)
-                    else "无法读取媒体引用状态，请检查存储后重试"
-                syncTransport(); onChanged?.invoke(); return
-            }
-        }
         onChanged?.invoke()
-        worker.execute {
+        val pending = Preparation().also { preparation = it }
+        pending.future = worker.submit {
+            var reference: java.io.Closeable? = null
             val result = runCatching {
+                pending.cancellation.throwIfCanceled()
+                // Acquiring a session reference may inspect the persistent
+                // DownloadIndex; it must not run on the player's main Looper.
+                if (!item.isLocal()) reference = MediaOfflineDownloads.acquirePlaybackReference(item.id)
+                pending.cancellation.throwIfCanceled()
                 val factory = if (item.isLocal()) {
                     // Grants may disappear after a provider update or reboot.
                     // Never fall through to network or raw filesystem access.
-                    app.contentResolver.openAssetFileDescriptor(Uri.parse(item.url), "r")?.use { }
+                    app.contentResolver.openAssetFileDescriptor(Uri.parse(item.url), "r", pending.cancellation)?.use { }
                         ?: error("LOCAL_URI_UNREADABLE")
                     DefaultMediaSourceFactory(app).setDataSourceFactory(DefaultDataSource.Factory(app))
                 } else if (requestedOfflineFor(offline, cacheOnly))
                     MediaOfflineDownloads.mediaSourceFactory(app, cacheOnly, item.url, item.headers(), item.kind)
                 else MediaPlaybackCache.mediaSourceFactory(app, item.headers(), item.url, item.kind)
+                pending.cancellation.throwIfCanceled()
                 val media = if (item.isLocal()) MediaItem.fromUri(item.url) else
                     MediaOfflineDownloads.playbackItem(app, item.url, item.kind, item.headers())
                 factory to media
             }
+            if (result.isFailure) reference?.close()
+            else if (!pending.offerReference(reference)) return@submit
+            if (pending.cancellation.isCanceled) return@submit
             main.post {
-                if (!generation.accepts(ticket) || closed) return@post
+                if (!generation.accepts(ticket) || closed) { pending.cancel(); return@post }
+                preparation = null
                 if (result.isFailure) {
                     preparing = false
                     failure = when {
@@ -184,6 +221,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
                     syncTransport(); onChanged?.invoke(); return@post
                 }
                 val (factory, selectedMedia) = result.getOrThrow()
+                playbackReference = pending.takeReference()
                 cacheLabel = when {
                     item.isLocal() -> "本地文件 · 使用已授予的读取权限"
                     cacheOnly -> "严格离线 · 缺片将报错"
@@ -209,11 +247,16 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
                     player.setMediaSource(factory.createMediaSource(media), positionMs.coerceAtLeast(0L))
                     player.prepare(); preparing = false; syncTransport()
                 } catch (_: Exception) {
+                    playbackReference?.close(); playbackReference = null
                     preparing = false; failure = "无法准备所选资源；未自动切换线路"; syncTransport()
                 }
                 onChanged?.invoke()
             }
         }
+    }
+    private fun cancelPreparation() {
+        preparation?.cancel()
+        preparation = null
     }
     private fun requestedOfflineFor(offline: Boolean, cacheOnly: Boolean) = offline || cacheOnly
     fun toggleFromPip() { if (!closed) toggle() }
@@ -233,6 +276,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         if (closed) return
         rememberPosition(force = true)
         generation.next()
+        cancelPreparation()
         wantsPlay = false
         preparing = false
         failure = ""
@@ -286,6 +330,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         if (closed) return
         rememberPosition(force = true)
         closed = true; generation.close(); onChanged = null
+        cancelPreparation()
         worker.shutdownNow(); main.removeCallbacksAndMessages(null)
         player.removeListener(listener); player.release()
         playbackReference?.close(); playbackReference = null

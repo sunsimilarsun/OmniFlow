@@ -41,9 +41,7 @@ internal object MediaPlaybackHistoryStore {
         val app = context.applicationContext
         io.execute {
             runCatching {
-                val persisted = item.isLocal() && app.contentResolver.persistedUriPermissions.any {
-                    it.isReadPermission && it.uri == Uri.parse(item.url)
-                }
+                val persisted = hasPersistedReadGrant(app, item)
                 val next = Entry(item, positionMs.coerceAtLeast(0), durationMs, System.currentTimeMillis(), persisted)
                 synchronized(this) {
                     write(app, (listOf(next) + recent(app).filter { it.item.id != item.id }).take(MAX_ITEMS))
@@ -52,11 +50,28 @@ internal object MediaPlaybackHistoryStore {
         }
     }
 
+    /**
+     * Worker only. Choosing the same SAF document again refreshes its title and
+     * grant, but is not a playback-position update. In particular it must not
+     * race the player's history lookup by replacing an existing position with 0.
+     */
+    @Synchronized
+    fun rememberOpenedDocument(context: Context, item: MediaPlaylistStore.Item) {
+        require(item.isLocal())
+        val app = context.applicationContext
+        val entries = recent(app)
+        val previous = entries.firstOrNull { it.item.id == item.id }
+        val next = Entry(item, previous?.positionMs ?: 0L, previous?.durationMs ?: -1L,
+            System.currentTimeMillis(), hasPersistedReadGrant(app, item))
+        write(app, (listOf(next) + entries.filter { it.item.id != item.id }).take(MAX_ITEMS))
+    }
+
     /** Worker only; no library scanning and no engine initialization. */
     @Synchronized
     fun recent(context: Context): List<Entry> = runCatching {
         val file = store(context)
-        if (!file.baseFile.exists() || file.baseFile.length() !in 1..MAX_BYTES.toLong()) return@runCatching emptyList<Entry>()
+        // openRead also recovers AtomicFile's backup. Checking the base file
+        // first would discard a valid history after an interrupted write.
         val bytes = file.openRead().use { input ->
             val output = java.io.ByteArrayOutputStream()
             val chunk = ByteArray(8192)
@@ -96,6 +111,11 @@ internal object MediaPlaybackHistoryStore {
 
     private fun store(context: Context): AtomicFile =
         AtomicFile(File(context.noBackupFilesDir, "media_playback_history_v1.json"))
+
+    private fun hasPersistedReadGrant(context: Context, item: MediaPlaylistStore.Item): Boolean =
+        item.isLocal() && context.contentResolver.persistedUriPermissions.any {
+            it.isReadPermission && it.uri == Uri.parse(item.url)
+        }
 
     private fun write(context: Context, entries: List<Entry>) {
         val list = entries.toMutableList()

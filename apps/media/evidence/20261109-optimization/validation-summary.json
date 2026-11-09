@@ -1,0 +1,84 @@
+{
+  "scope": "Frozen source JVM/API, HTTP, Robolectric and cross-codec validation; not APK/device delivery",
+  "baseSha": "a6ebc5a012287c7c788e068266f333b42af01d81",
+  "roundStartSha": "28951cba6460e4336f92ef575e6caaf732618069",
+  "branch": "feature/media-standalone-v1-20261109",
+  "runtime": {
+    "os": "Linux JVM validation only",
+    "java": "17",
+    "kotlin": "2.3.0",
+    "androidCompileApi": 36,
+    "media3": "1.9.4",
+    "robolectric": "4.14.1",
+    "robolectricSdk": 35,
+    "sqlite": "NATIVE"
+  },
+  "results": {
+    "apiCompilation": {
+      "exit": 0,
+      "productionFiles": 40,
+      "allSourceFiles": 73,
+      "sourceDigestsRechecked": true
+    },
+    "fullJUnit": {
+      "exit": 0,
+      "tests": 114,
+      "seconds": 9.794
+    },
+    "browserInterop": {
+      "exit": 0,
+      "tests": 13,
+      "publishedReasonMappings": 37
+    },
+    "httpFixturePython": {
+      "exit": 0,
+      "tests": 8,
+      "seconds": 4.032
+    },
+    "sourceManifestBoundary": {
+      "exit": 0,
+      "canonicalMediaSources": 35,
+      "totalProductionSources": 40
+    },
+    "diffWhitespaceCheck": {
+      "exit": 0
+    }
+  },
+  "actualCommands": [
+    "python apps/media/tools/run_jvm_checks.py --compiler-jars /workspace/scratch/7ab6bd768999/jvm-toolchain --api-jars /workspace/scratch/db7f7f5844e5/api-check --robolectric-jars /workspace/scratch/db7f7f5844e5/jvm-validation/deps --fixtures apps/media/fixtures/generated --output apps/media/evidence/local/optimization-final",
+    "python apps/media/tools/check_browser_codec_interop.py --browser-checkout /workspace/scratch/7ab6bd768999/browser-standalone --jvm-jars /workspace/scratch/7ab6bd768999/jvm-toolchain --output-dir apps/media/evidence/local/browser-optimization-fixed",
+    "python -m unittest discover -s apps/media/tools -p 'test_*.py' -v",
+    "python apps/media/tools/verify_boundary.py",
+    "git diff --check"
+  ],
+  "initialFailuresRetained": {
+    "beforeJavaIoOpen": {
+      "tests": 100,
+      "failures": 1,
+      "cause": "Robolectric real FileDescriptor bridge missing JDK17 java.io module open"
+    },
+    "beforeBrowserReasonUpdate": {
+      "tests": 9,
+      "failures": 1,
+      "cause": "Old generic reason expectation no longer matches current production Browser mapping"
+    }
+  },
+  "knownRuntimeDiagnostic": "Robolectric has no media_metrics system service; raw diagnostic retained despite JUnit exit 0",
+  "notImplemented": [
+    "Additional persistent Job wakeup on Android API31+",
+    "HLS/DASH merged export",
+    "Live recording",
+    "DRM offline licence workflow"
+  ],
+  "notRun": [
+    "Windows Gradle/Android resource build",
+    "DEX/R8/APK assembly",
+    "APK signing/size/installation",
+    "Device decoding and first frame",
+    "Device FGS admission and notifications",
+    "OS process death/force stop/reboot",
+    "Real Browser and Media APK handoff",
+    "Device SAF export and persisted grants",
+    "Device startup/PSS/throughput"
+  ]
+}

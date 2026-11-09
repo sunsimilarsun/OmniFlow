@@ -1,0 +1,99 @@
+{
+  "reports": [
+    {
+      "fixture": "head.mp4",
+      "resourceBytes": 3056397,
+      "durationUs": 24000000,
+      "seekable": true,
+      "trackCount": 2,
+      "sampleMimeTypes": [
+        "audio\/mp4a-latm",
+        "video\/avc"
+      ],
+      "extractedSamples": 1702,
+      "extractorSeekCount": 0,
+      "nonzeroOpenedOffsets": [],
+      "extractorReadCalls": 1703,
+      "extractionElapsedMs": 182,
+      "cachedResourceBytes": 3056397,
+      "networkRequests": 14,
+      "networkBytesRead": 3056397,
+      "serverBodyBytes": 3056397,
+      "serverOverlapBytes": 0,
+      "serverRequests": 14,
+      "requestedRanges": [
+        "bytes=0-4095",
+        "bytes=4096-266239",
+        "bytes=266240-528383",
+        "bytes=528384-790527",
+        "bytes=790528-1052671",
+        "bytes=1052672-1314815",
+        "bytes=1314816-1576959",
+        "bytes=1576960-1839103",
+        "bytes=1839104-2101247",
+        "bytes=2101248-2363391",
+        "bytes=2363392-2625535",
+        "bytes=2625536-2887679",
+        "bytes=2887680-3056396"
+      ],
+      "offlineSeekOffset": 1577276,
+      "offlineSamples": 852,
+      "offlineAdditionalNetworkBytes": 0,
+      "offlineAdditionalServerBytes": 0
+    },
+    {
+      "fixture": "tail.mp4",
+      "resourceBytes": 3056397,
+      "durationUs": 24000000,
+      "seekable": true,
+      "trackCount": 2,
+      "sampleMimeTypes": [
+        "audio\/mp4a-latm",
+        "video\/avc"
+      ],
+      "extractedSamples": 1702,
+      "extractorSeekCount": 2,
+      "nonzeroOpenedOffsets": [
+        3042927,
+        48
+      ],
+      "extractorReadCalls": 1705,
+      "extractionElapsedMs": 161,
+      "cachedResourceBytes": 3056397,
+      "networkRequests": 15,
+      "networkBytesRead": 3056397,
+      "serverBodyBytes": 3060445,
+      "serverOverlapBytes": 4048,
+      "serverRequests": 15,
+      "requestedRanges": [
+        "bytes=0-4095",
+        "bytes=3042927-3056396",
+        "bytes=48-262191",
+        "bytes=262192-524335",
+        "bytes=524336-786479",
+        "bytes=786480-1048623",
+        "bytes=1048624-1310767",
+        "bytes=1310768-1572911",
+        "bytes=1572912-1835055",
+        "bytes=1835056-2097199",
+        "bytes=2097200-2359343",
+        "bytes=2359344-2621487",
+        "bytes=2621488-2883631",
+        "bytes=2883632-3042926"
+      ],
+      "offlineSeekOffset": 1563806,
+      "offlineSamples": 852,
+      "offlineAdditionalNetworkBytes": 0,
+      "offlineAdditionalServerBytes": 0
+    }
+  ],
+  "runtime": "Actual Media3 1.9.4 Mp4Extractor and production HTTP\/cache adapters under Robolectric",
+  "networkAccounting": "networkBytesRead counts client consumption; serverBodyBytes and serverOverlapBytes count origin writes",
+  "offlineDataSource": "CacheDataSource with no upstream factory",
+  "notVerified": [
+    "device decoding",
+    "first rendered frame",
+    "foreground services",
+    "process recovery"
+  ]
+}

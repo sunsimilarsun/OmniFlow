@@ -1,0 +1,12 @@
+{
+  "runtime": "Production MediaOfflineDownloads + real Media3 manager\/index and local HTTP under Robolectric",
+  "controlCallbacksWhileProbeBlocked": true,
+  "failedPreparationPinReleased": true,
+  "failedPreparationContextRemoved": true,
+  "lateStorageConditionPreservedUserPause": true,
+  "notVerified": [
+    "Android Service lifecycle",
+    "OS process death",
+    "device storage performance"
+  ]
+}

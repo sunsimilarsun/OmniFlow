@@ -121,7 +121,9 @@ internal object MediaPlaylistStore {
         synchronized(memory) { memory[token] }?.let { if (validTime(it.createdAt)) return it.items }
         return runCatching {
             val file = File(directory(context), "$token.json")
-            if (!file.isFile || file.length() !in 1L..MAX_BYTES.toLong()) return null
+            // AtomicFile.openRead recovers a .bak even when the base file was
+            // removed by an interrupted write. The streaming bound below still
+            // rejects oversized snapshots before parsing them.
             val raw = AtomicFile(file).openRead().use { stream ->
                 val buffer = java.io.ByteArrayOutputStream()
                 val chunk = ByteArray(4096)
