@@ -348,6 +348,10 @@ class SearchSettingsActivity : Activity() {
         actionButton("浅色 / 深色 / 跟随系统") { showThemePicker() }
 
         heading("备份与维护")
+        actionButton("导入应用快捷入口 JSON（候选）") { showShortcutCandidateImportDialog() }
+        actionButton("复制应用快捷入口候选 JSON") { exportShortcutCandidates() }
+        description("标准快捷方式会在各应用的快捷入口列表中读取；特殊入口可通过 JSON 补充。" +
+            "导入后按应用查看，点击打开，长按后才加入可直接搜索的快捷入口。")
         actionButton("导入应用搜索适配器 JSON（候选规则）") {
             showAdapterImportDialog()
         }
@@ -1509,6 +1513,74 @@ class SearchSettingsActivity : Activity() {
                 }.onFailure { toast("读取适配器失败：" + (it.message ?: "数据不可用")) }
             }
         }
+    }
+
+    private fun exportShortcutCandidates() {
+        io.execute {
+            val result = runCatching { SearchImportedShortcutRegistry.exportCustom(applicationContext) }
+            ui.post {
+                if (isFinishing || isDestroyed) return@post
+                result.onSuccess { raw ->
+                    runCatching {
+                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("OmniFlow Search shortcut candidates", raw))
+                    }.onSuccess { toast("快捷入口候选已复制") }
+                        .onFailure { toast("复制失败：" + (it.message ?: "系统剪贴板不可用")) }
+                }.onFailure { toast("读取候选失败：" + (it.message ?: "数据不可用")) }
+            }
+        }
+    }
+
+    private fun showShortcutCandidateImportDialog() {
+        val field = EditText(this).apply {
+            hint = "{\"schemaVersion\":1,\"shortcuts\":[...]}"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            filters = arrayOf(InputFilter.LengthFilter(128 * 1024))
+            minLines = 5; maxLines = 9
+            OmniNativeUi.styleGlassInput(this@SearchSettingsActivity, this,
+                OmniPalette.current(this@SearchSettingsActivity, prefs.theme))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("导入应用快捷入口候选")
+            .setMessage("替换导入候选清单，保留已保存的快捷入口。导入不会启动应用；" +
+                "之后在对应应用的“快捷入口”中点击打开，长按收藏。建议先复制原候选 JSON。")
+            .setView(field).setPositiveButton("检查 JSON", null).setNegativeButton("取消", null).create()
+        dialog.setOnShowListener {
+            val check = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            check.setOnClickListener {
+                val raw = field.text.toString()
+                check.isEnabled = false
+                io.execute {
+                    val result = runCatching {
+                        SearchImportedShortcutRegistry.parse(raw) to SearchImportedShortcutRegistry.load(applicationContext)
+                    }
+                    ui.post {
+                        if (isFinishing || isDestroyed || !dialog.isShowing) return@post
+                        check.isEnabled = true
+                        result.onFailure { toast("候选格式或现有数据无法读取：" + (it.message ?: "请检查 JSON")) }
+                            .onSuccess { (entries, expected) ->
+                                dialog.dismiss()
+                                val preview = entries.take(6).joinToString("\n") { "${it.name} · ${it.packageName}" }
+                                AlertDialog.Builder(this).setTitle("确认替换快捷入口候选？")
+                                    .setMessage("将保存 ${entries.size} 条用户提供的入口。原已收藏项保持不变。\n\n" + preview +
+                                        if (entries.size > 6) "\n另有 ${entries.size - 6} 条" else "")
+                                    .setPositiveButton("确认导入") { _, _ ->
+                                        io.execute {
+                                            val saved = runCatching {
+                                                SearchImportedShortcutRegistry.replaceCustom(applicationContext, raw, expected)
+                                            }
+                                            ui.post importComplete@{
+                                                if (isFinishing || isDestroyed) return@importComplete
+                                                saved.onSuccess { toast("已导入 $it 条候选，可在对应应用的快捷入口中查看") }
+                                                    .onFailure { toast("导入未确认：" + (it.message ?: "请重新检查")) }
+                                            }
+                                        }
+                                    }.setNegativeButton("取消", null).show()
+                            }
+                    }
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun showAdapterImportDialog() {

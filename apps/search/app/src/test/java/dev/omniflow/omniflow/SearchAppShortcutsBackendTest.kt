@@ -3,6 +3,7 @@ package dev.omniflow.omniflow
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
@@ -12,13 +13,16 @@ import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.content.pm.Signature
 import android.content.pm.SigningInfo
+import android.content.pm.ShortcutInfo
 import android.content.res.Resources
 import android.content.res.XmlResourceParser
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
+import android.os.UserHandle
 import java.lang.reflect.Proxy
 import java.util.concurrent.FutureTask
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONArray
@@ -40,13 +44,15 @@ import org.robolectric.annotation.Resetter
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowApplicationPackageManager
 import org.robolectric.shadows.ShadowSigningInfo
+import org.robolectric.shadows.ShadowLauncherApps
+import org.robolectric.util.ReflectionHelpers
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 
 /** A synthetic installed APK's resource XML, PackageManager metadata and dispatch boundary.
  * No third-party app is installed or claimed to work by these tests. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33], shadows = [BackendAppShortcutPackageManager::class])
+@Config(sdk = [33], shadows = [BackendAppShortcutPackageManager::class, BackendAppShortcutLauncher::class])
 @LooperMode(LooperMode.Mode.PAUSED)
 class SearchAppShortcutsBackendTest {
     private val app get() = RuntimeEnvironment.getApplication()
@@ -54,12 +60,13 @@ class SearchAppShortcutsBackendTest {
 
     @Before fun reset() {
         BackendAppShortcutPackageManager.resetFixture()
+        BackendAppShortcutLauncher.resetFixture()
         NativeShortcutSearch.invalidate()
         OmniUiPreferences.write(app, SearchUiPreferences())
         NativeRouteStore.save(app, NativeRouteStore.defaults())
         shadowOf(app.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps).setHasShortcutHostPermission(false)
     }
-    @After fun finish() { BackendAppShortcutPackageManager.resetFixture(); NativeShortcutSearch.invalidate() }
+    @After fun finish() { BackendAppShortcutPackageManager.resetFixture(); BackendAppShortcutLauncher.resetFixture(); NativeShortcutSearch.invalidate() }
     private fun <T> background(block: () -> T): T {
         val task = FutureTask { block() }
         Thread(task, "backend-shortcut-fixture").apply { isDaemon = true }.start()
@@ -230,6 +237,72 @@ class SearchAppShortcutsBackendTest {
             assertEquals(Intent.ACTION_MAIN, controller.get().launches.single().action)
         } finally { controller.pause().stop().destroy() }
     }
+
+    private fun publishedSystem() {
+        val launcher = shadowOf(app.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps)
+        launcher.setHasShortcutHostPermission(true)
+        launcher.addDynamicShortcut(ShortcutInfo.Builder(object : ContextWrapper(app) {
+            override fun getPackageName() = owner
+        }, "published").setShortLabel("Z 标准系统入口").setActivity(ComponentName(owner, "$owner.Main"))
+            .setIntent(Intent(Intent.ACTION_VIEW).setComponent(ComponentName(owner, "$owner.Scan"))).build())
+    }
+
+    @Test fun slowSystemSourceDoesNotHideTheStaticDeclarationAndLoadHasAnInternalDeadline() {
+        publishedSystem()
+        val gate = BackendAppShortcutGate()
+        BackendAppShortcutLauncher.gate = gate
+        val partials = mutableListOf<SearchAppShortcuts.Data>()
+        val result = background { SearchAppShortcuts.load(app, owner, CancellationSignal()) { partials += it } }
+        assertEquals(0L, gate.entered.count)
+        assertEquals(1L, gate.release.count) // Caller returned without a user cancel or a platform response.
+        assertTrue(partials.any { it.standardPending && it.rows.any { row -> row.item.kind == "static_shortcut" } })
+        assertEquals("timeout", result.systemStatus)
+        assertFalse(result.standardPending)
+        assertTrue(result.rows.any { it.item.kind == "static_shortcut" })
+        assertTrue(result.warnings.any { it.contains("系统快捷方式读取超时") })
+    }
+
+    @Test fun slowStaticSourceDoesNotHideSystemResultsAndExtendedFlagFallbackIsVisible() {
+        publishedSystem()
+        BackendAppShortcutLauncher.rejectExtended = true
+        val gate = BackendAppShortcutGate()
+        BackendAppShortcutPackageManager.gate = gate
+        val partials = mutableListOf<SearchAppShortcuts.Data>()
+        val result = background { SearchAppShortcuts.load(app, owner, CancellationSignal()) { partials += it } }
+        assertEquals(0L, gate.entered.count)
+        assertEquals(1L, gate.release.count)
+        assertTrue(partials.any { it.standardPending && it.rows.any { row -> row.item.kind == "shortcut" } })
+        assertEquals("available", result.systemStatus)
+        assertFalse(result.standardPending)
+        assertEquals("published", result.rows.single().item.shortcutId)
+        assertTrue(result.warnings.any { it.contains("静态快捷方式读取超时") })
+        assertTrue(result.warnings.any { it.contains("拒绝扩展类型") })
+        assertTrue(BackendAppShortcutLauncher.packages.all { it == owner })
+    }
+
+    @Test fun savedStandardReferencesPrecedePickedAndConfiguredEvenWhenTheirNamesSortLater() {
+        val ref = row().staticRef!!.copy(label = "Y 静态引用")
+        val rule = NativeRouteStore.Rule("order-configured", "A 手动入口", "", "", "specifiedApp", "activity", owner, "$owner.Scan")
+        val picked = NativePickedShortcutStore.Entry("43bb4332-58a4-4e84-8e6d-e1a32c799e60", "A 已选择", owner,
+            Intent(Intent.ACTION_VIEW).setComponent(ComponentName(owner, "$owner.Scan")).toUri(Intent.URI_INTENT_SCHEME))
+        val rows = SearchAppShortcuts.composeRows(owner, emptyList(), emptyList(),
+            listOf(NativeSystemShortcutStore.Ref(owner, "system-ref", "Z 系统引用")), listOf(ref), listOf(picked), listOf(rule))
+        assertEquals(listOf("static_shortcut", "shortcut", "picked_shortcut", "configured_shortcut"), rows.map { it.item.kind })
+        assertTrue(rows.all { it.saved })
+        assertEquals(ref, rows.first().staticRef)
+    }
+
+    @Test fun damagedImportedAndRouteStoresDoNotClearOrHideRunnableStandardDeclarations() {
+        val malformed = "{damaged-local-configuration"
+        app.getSharedPreferences("search_rules_v1", Context.MODE_PRIVATE).edit().putString("rules", malformed).commit()
+        app.getSharedPreferences("search_app_shortcut_candidates_v1", Context.MODE_PRIVATE).edit().putString("candidates", malformed).commit()
+        val result = data()
+        assertEquals(listOf("static_shortcut"), result.rows.map { it.item.kind })
+        assertTrue(result.warnings.any { it.contains("已配置快捷入口 读取失败") })
+        assertTrue(result.warnings.any { it.contains("导入候选 读取失败") })
+        assertEquals(malformed, app.getSharedPreferences("search_rules_v1", Context.MODE_PRIVATE).getString("rules", null))
+        assertEquals(malformed, app.getSharedPreferences("search_app_shortcut_candidates_v1", Context.MODE_PRIVATE).getString("candidates", null))
+    }
 }
 
 class BackendAppShortcutActivity : Activity() {
@@ -245,6 +318,7 @@ class BackendAppShortcutPackageManager : ShadowApplicationPackageManager() {
         if (intent.action == Intent.ACTION_MAIN && intent.categories?.contains(Intent.CATEGORY_LAUNCHER) == true) {
             launcherPackages += intent.`package`
             if (intent.`package` != OWNER) return mutableListOf()
+            gate?.await()
             return mutableListOf(ResolveInfo().apply { activityInfo = component("$OWNER.Main").apply {
                 metaData = Bundle().apply { putInt(NativeStaticShortcuts.METADATA, XML_ID) }
             } })
@@ -298,6 +372,36 @@ class BackendAppShortcutPackageManager : ShadowApplicationPackageManager() {
         var version = 1L
         var onPackageRead: (() -> Unit)? = null
         var onMainTargetRead: (() -> Unit)? = null
-        @JvmStatic @Resetter fun resetFixture() { launcherPackages.clear(); version = 1L; onPackageRead = null; onMainTargetRead = null }
+        @Volatile var gate: BackendAppShortcutGate? = null
+        @JvmStatic @Resetter fun resetFixture() { gate?.release?.countDown(); gate = null; launcherPackages.clear(); version = 1L; onPackageRead = null; onMainTargetRead = null }
+    }
+}
+
+class BackendAppShortcutGate {
+    val entered = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    fun await() {
+        entered.countDown()
+        try { release.await(5, TimeUnit.SECONDS) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+    }
+}
+
+@Implements(LauncherApps::class)
+class BackendAppShortcutLauncher : ShadowLauncherApps() {
+    @Implementation override fun getShortcuts(query: LauncherApps.ShortcutQuery, user: UserHandle): MutableList<ShortcutInfo> {
+        val owner = ReflectionHelpers.getField<String?>(query, "mPackage")
+        packages += owner
+        gate?.await()
+        val flags = ReflectionHelpers.getField<Int>(query, "mQueryFlags")
+        val base = LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+            LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
+        if (rejectExtended && flags != base) throw SecurityException("fixture rejects cached/other-launcher flags")
+        return super.getShortcuts(query, user).orEmpty().toMutableList()
+    }
+    companion object {
+        @Volatile var gate: BackendAppShortcutGate? = null
+        var rejectExtended = false
+        val packages = mutableListOf<String?>()
+        @JvmStatic @Resetter fun resetFixture() { gate?.release?.countDown(); gate = null; rejectExtended = false; packages.clear() }
     }
 }

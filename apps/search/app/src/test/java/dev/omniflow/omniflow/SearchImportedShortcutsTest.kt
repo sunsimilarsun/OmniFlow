@@ -3,7 +3,9 @@ package dev.omniflow.omniflow
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
@@ -12,8 +14,11 @@ import android.content.pm.ResolveInfo
 import android.os.CancellationSignal
 import android.os.Looper
 import java.util.concurrent.FutureTask
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -30,20 +35,25 @@ import org.robolectric.annotation.LooperMode
 import org.robolectric.annotation.Resetter
 import org.robolectric.shadows.ShadowApplicationPackageManager
 
-/** Controlled PackageManager and handoff only; no real Alipay installation or target-screen verification. */
+/** Arbitrary imported packages with controlled PackageManager responses; no third-party process runs. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], shadows = [AppFunctionBackendPackageManager::class])
 @LooperMode(LooperMode.Mode.PAUSED)
-class SearchAppFunctionShortcutsTest {
+class SearchImportedShortcutsTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val owner = AppFunctionBackendPackageManager.OWNER
-    private val scan get() = SearchEntryCatalog.appFunctions.single { it.key == "alipay-scan" }
+    private val scan = SearchImportedShortcutRegistry.Entry("demo-scan", "示例扫码", AppFunctionBackendPackageManager.OWNER, "fixtureapp://scan?mode=photo")
+    private val other = SearchImportedShortcutRegistry.Entry("other-view", "其他应用入口", "org.example.other", "anotherapp://view")
+    private fun raw(entries: List<SearchImportedShortcutRegistry.Entry>) = JSONObject().put("schemaVersion", 1)
+        .put("shortcuts", JSONArray().apply { entries.forEach { put(JSONObject().put("id", it.id)
+            .put("name", it.name).put("packageName", it.packageName).put("uri", it.uri)) } }).toString()
 
     @Before fun reset() {
         AppFunctionBackendPackageManager.resetFixture()
         NativeShortcutSearch.invalidate()
         OmniUiPreferences.write(app, SearchUiPreferences())
         NativeRouteStore.save(app, NativeRouteStore.defaults())
+        SearchImportedShortcutRegistry.replaceCustom(app, raw(listOf(scan, other)))
         shadowOf(app).denyPermissions(Manifest.permission.READ_CONTACTS)
         shadowOf(app.getSystemService(Context.LAUNCHER_APPS_SERVICE) as LauncherApps).setHasShortcutHostPermission(false)
     }
@@ -54,7 +64,7 @@ class SearchAppFunctionShortcutsTest {
         return work.get(8, TimeUnit.SECONDS)
     }
     private fun data() = background { SearchAppShortcuts.load(app, owner, CancellationSignal()) }
-    private fun row() = data().rows.single { it.catalogEntry?.key == scan.key }
+    private fun row() = data().rows.single { it.importedEntry?.id == scan.id }
     private fun open(activity: AppFunctionBackendActivity, selected: SearchAppShortcuts.Row,
                      current: () -> Boolean = { true }): Result<Unit> {
         var result: Result<Unit>? = null
@@ -71,26 +81,30 @@ class SearchAppFunctionShortcutsTest {
         var preview: SearchAppShortcuts.Data? = null
         val loaded = background { SearchAppShortcuts.load(app, owner, CancellationSignal()) { partial ->
             assertNotEquals(Looper.getMainLooper(), Looper.myLooper())
-            assertTrue(AppFunctionBackendPackageManager.queries.isEmpty())
-            assertEquals("pending", partial.systemStatus)
-            preview = partial
+            if (preview == null) {
+                assertTrue(AppFunctionBackendPackageManager.queries.isEmpty())
+                assertEquals("pending", partial.systemStatus)
+                assertTrue(partial.standardPending)
+                preview = partial
+            }
         } }
-        assertEquals(setOf("alipay-scan", "alipay-paycode"), requireNotNull(preview).rows.map { it.catalogEntry!!.key }.toSet())
+        assertEquals(listOf(scan), requireNotNull(preview).rows.map { it.importedEntry })
         assertEquals("host_permission_required", loaded.systemStatus)
-        assertTrue(loaded.rows.all { !it.saved && it.source == "内置方案 · 未验证（社区）" })
+        assertTrue(loaded.rows.all { !it.saved && it.source == "用户导入 · 未验证" })
         assertTrue(AppFunctionBackendPackageManager.queries.all { it.`package` == owner })
         val before = NativeRouteStore.loadAll(app)
         val controller = Robolectric.buildActivity(AppFunctionBackendActivity::class.java).setup()
         try {
-            open(controller.get(), loaded.rows.single { it.catalogEntry?.key == scan.key }).getOrThrow()
+            open(controller.get(), loaded.rows.single { it.importedEntry?.id == scan.id }).getOrThrow()
             val target = controller.get().launches.single()
             assertEquals(Intent.ACTION_VIEW, target.action)
             assertEquals(owner, target.`package`)
             assertNull(target.component)
-            assertEquals("alipays://platformapi/startapp?saId=10000007", target.dataString)
+            assertEquals(scan.uri, target.dataString)
             assertEquals(before, NativeRouteStore.loadAll(app))
         } finally { controller.pause().stop().destroy() }
         assertTrue(background { SearchAppShortcuts.load(app, "org.example.unrelated", CancellationSignal()) }.rows.isEmpty())
+        assertTrue(background { SearchAppShortcuts.load(app, "com.eg.android.AlipayGphone", CancellationSignal()) }.rows.isEmpty())
     }
 
     @Test fun explicitSaveIsSearchableAndExactTargetReusePreservesIdentityAliasIconDockAndOrder() {
@@ -98,9 +112,9 @@ class SearchAppFunctionShortcutsTest {
         val defaults = NativeRouteStore.loadAll(app)
         background { SearchAppShortcuts.save(app, selected); SearchAppShortcuts.save(app, selected) }
         val added = NativeRouteStore.loadAll(app)
-        val created = added.single { SearchAppFunctionShortcuts.sameTarget(it, scan) }
+        val created = added.single { SearchImportedShortcuts.sameTarget(it, scan) }
         assertEquals(defaults + created, added)
-        assertEquals(created.id, NativeLocalSearch.configuredShortcuts("支付宝扫码", added).single().routeRuleId)
+        assertEquals(created.id, NativeLocalSearch.configuredShortcuts("示例扫码", added).single().routeRuleId)
         val customized = created.copy(name = "我的扫码", alias = "my_scan", iconKey = "globe", showInDock = true)
         val similarTitle = created.copy(id = "unrelated-same-title", urlTemplate = "example://different", packageName = "org.example.unrelated")
         val reordered = listOf(customized, similarTitle) + defaults
@@ -108,23 +122,23 @@ class SearchAppFunctionShortcutsTest {
         background { SearchAppShortcuts.save(app, selected) }
         assertEquals(reordered, NativeRouteStore.loadAll(app))
         val rendered = data()
-        assertTrue(rendered.rows.none { it.catalogEntry?.key == scan.key })
+        assertTrue(rendered.rows.none { it.importedEntry?.id == scan.id })
         val existing = rendered.rows.single { it.item.routeRuleId == created.id }
         assertTrue(existing.saved)
         assertEquals(customized, existing.item.configuredRule)
-        assertEquals("内置方案 · 未验证（社区）", existing.source)
+        assertEquals("已配置快捷入口", existing.source)
         assertEquals(created.id, NativeLocalSearch.configuredShortcuts("my_scan", reordered).single().routeRuleId)
     }
 
-    @Test fun disabledOrCorruptRulesCannotBeBypassedByAStaleBuiltInRow() {
+    @Test fun disabledOrCorruptRulesCannotBeBypassedByAStaleImportedRow() {
         val selected = row()
-        val disabled = SearchEntryCatalog.toRule(scan).copy(enabled = false, alias = "keep", showInDock = true)
+        val disabled = SearchImportedShortcutRegistry.toRule(scan).copy(enabled = false, alias = "keep", showInDock = true)
         val existing = NativeRouteStore.defaults() + disabled
         NativeRouteStore.save(app, existing)
         assertTrue(background { runCatching { SearchAppShortcuts.save(app, selected) } }.isFailure)
         assertEquals(existing, NativeRouteStore.loadAll(app))
         val listed = data()
-        assertTrue(listed.rows.none { it.catalogEntry?.key == scan.key || it.item.routeRuleId == disabled.id })
+        assertTrue(listed.rows.none { it.importedEntry?.id == scan.id || it.item.routeRuleId == disabled.id })
         assertTrue(listed.warnings.any { it.contains("停用") })
         val controller = Robolectric.buildActivity(AppFunctionBackendActivity::class.java).setup()
         try {
@@ -148,7 +162,7 @@ class SearchAppFunctionShortcutsTest {
         val selected = row()
         val before = NativeRouteStore.loadAll(app)
         AppFunctionBackendPackageManager.onViewQuery = {
-            SearchAppChoices.update(app, null, SearchPersonalPolicy.AppChoice(owner, "支付宝", hidden = true, hideShortcuts = true))
+            SearchAppChoices.update(app, null, SearchPersonalPolicy.AppChoice(owner, "示例应用", hidden = true, hideShortcuts = true))
         }
         val outcome = background { runCatching { SearchAppShortcuts.save(app, selected) } }
         assertTrue(outcome.isFailure)
@@ -172,7 +186,7 @@ class SearchAppFunctionShortcutsTest {
         AppFunctionBackendPackageManager.appEnabled = true
         AppFunctionBackendPackageManager.restricted = true
         assertTrue(background { runCatching { SearchAppShortcuts.save(app, selected) } }.isFailure)
-        assertTrue(data().rows.isEmpty())
+        assertEquals(scan, data().rows.single().importedEntry) // Imported candidates are explicitly unverified.
         AppFunctionBackendPackageManager.restricted = false
         val controller = Robolectric.buildActivity(AppFunctionBackendActivity::class.java).setup()
         try {
@@ -182,11 +196,89 @@ class SearchAppFunctionShortcutsTest {
             assertTrue(controller.get().launches.isEmpty())
             current.set(true)
             AppFunctionBackendPackageManager.onResolve = {
-                NativeRouteStore.save(app, before + SearchEntryCatalog.toRule(scan).copy(enabled = false))
+                NativeRouteStore.save(app, before + SearchImportedShortcutRegistry.toRule(scan).copy(enabled = false))
             }
             assertTrue(open(controller.get(), selected) { current.get() }.isFailure)
             assertTrue(controller.get().launches.isEmpty())
         } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun replacingCandidatesDuringProbeOrFinalDispatchInvalidatesOldSelectionWithoutChangingSavedRoutes() {
+        val selected = row()
+        val before = NativeRouteStore.loadAll(app)
+        val changed = scan.copy(uri = "fixtureapp://different")
+        AppFunctionBackendPackageManager.onViewQuery = {
+            SearchImportedShortcutRegistry.replaceCustom(app, raw(listOf(changed, other)))
+        }
+        assertTrue(background { runCatching { SearchAppShortcuts.save(app, selected) } }.isFailure)
+        assertEquals(before, NativeRouteStore.loadAll(app))
+        SearchImportedShortcutRegistry.replaceCustom(app, raw(listOf(scan, other)))
+        val controller = Robolectric.buildActivity(AppFunctionBackendActivity::class.java).setup()
+        try {
+            AppFunctionBackendPackageManager.onResolve = {
+                SearchImportedShortcutRegistry.replaceCustom(app, raw(listOf(changed, other)))
+            }
+            assertTrue(open(controller.get(), selected).isFailure)
+            assertTrue(controller.get().launches.isEmpty())
+            assertEquals(before, NativeRouteStore.loadAll(app))
+            SearchImportedShortcutRegistry.replaceCustom(app, raw(listOf(scan, other)))
+            val currentRow = row()
+            background { SearchAppShortcuts.save(app, currentRow) }
+            val saved = NativeRouteStore.loadAll(app)
+            SearchImportedShortcutRegistry.replaceCustom(app, raw(emptyList()))
+            assertEquals(saved, NativeRouteStore.loadAll(app))
+            assertTrue(data().rows.single().saved)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun candidateReplacementCannotCommitBetweenItsValidationAndTheSavedRouteCommit() {
+        val selected = row()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val blockedContext = object : ContextWrapper(app) {
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                val preferences = super.getSharedPreferences(name, mode)
+                if (name != "search_rules_v1") return preferences
+                return object : SharedPreferences by preferences {
+                    override fun edit(): SharedPreferences.Editor {
+                        val editor = preferences.edit()
+                        return object : SharedPreferences.Editor by editor {
+                            override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+                                editor.putString(key, value); return this
+                            }
+                            override fun commit(): Boolean {
+                                entered.countDown()
+                                check(release.await(5, TimeUnit.SECONDS)) { "route commit gate timed out" }
+                                return editor.commit()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val saving = FutureTask { SearchAppShortcuts.save(blockedContext, selected) }
+        Thread(saving, "imported-route-commit").apply { isDaemon = true }.start()
+        val replacementStarted = CountDownLatch(1)
+        val replacing = FutureTask {
+            replacementStarted.countDown()
+            SearchImportedShortcutRegistry.replaceCustom(app, raw(emptyList()))
+        }
+        val replacementThread = Thread(replacing, "candidate-replacement").apply { isDaemon = true }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            replacementThread.start()
+            assertTrue(replacementStarted.await(5, TimeUnit.SECONDS))
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (!replacing.isDone && replacementThread.state != Thread.State.BLOCKED && System.nanoTime() < deadline)
+                Thread.sleep(5)
+            assertEquals("replacement must wait until the entire authoritative route commit completes",
+                Thread.State.BLOCKED, replacementThread.state)
+            assertFalse(replacing.isDone)
+        } finally { release.countDown() }
+        saving.get(5, TimeUnit.SECONDS)
+        replacing.get(5, TimeUnit.SECONDS)
+        assertTrue(SearchImportedShortcutRegistry.load(app).entries.isEmpty())
+        assertEquals(1, NativeRouteStore.loadAll(app).count { SearchImportedShortcuts.sameTarget(it, scan) })
     }
 }
 
@@ -222,9 +314,9 @@ class AppFunctionBackendPackageManager : ShadowApplicationPackageManager() {
         }
         return super.resolveActivity(intent, flags)
     }
-    private fun info() = ApplicationInfo().apply { packageName = OWNER; enabled = appEnabled; nonLocalizedLabel = "支付宝" }
+    private fun info() = ApplicationInfo().apply { packageName = OWNER; enabled = appEnabled; nonLocalizedLabel = "示例应用" }
     companion object {
-        const val OWNER = "com.eg.android.AlipayGphone"
+        const val OWNER = "org.example.importedfixture"
         val queries = mutableListOf<Intent>()
         var appEnabled = true
         var restricted = false

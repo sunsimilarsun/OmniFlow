@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "shortcuts": [
+    {
+      "id": "camera-capture",
+      "name": "相机拍照",
+      "packageName": "org.example.camera",
+      "uri": "samplecamera://capture"
+    }
+  ]
+}

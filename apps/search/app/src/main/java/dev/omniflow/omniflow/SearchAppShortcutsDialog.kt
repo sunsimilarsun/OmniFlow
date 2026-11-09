@@ -129,16 +129,17 @@ internal class SearchAppShortcutsDialog(
         list.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
         if (opening || saving) return
         val availability = when (data.systemStatus) {
-            "pending" -> "正在补充系统与应用公开的入口…"
+            "pending" -> null
             "available", "empty", "not_searched", "disabled" -> null
             "host_permission_required", "permission_denied", "permission_required" ->
                 "系统快捷方式当前不可读取，其他可用入口仍会显示。"
             else -> "系统快捷方式读取未完整返回。"
         }
         val count = if (rows.isNotEmpty()) "共 ${rows.size} 个入口"
-            else if (data.systemStatus == "pending") "正在读取此应用的快捷入口…"
-            else "未发现当前可用的快捷入口。"
+            else if (data.standardPending || data.systemStatus == "pending") "正在读取此应用的快捷入口…"
+            else "尚未找到可用的标准快捷入口；特殊入口可导入 JSON 方案。"
         status.text = (listOfNotNull(count, availability,
+            if (data.standardPending || data.systemStatus == "pending") "正在补充系统与应用公开的入口…" else null,
             if (data.truncated) "入口数量达到上限，当前列表可能不完整。" else null
         ) + data.warnings).distinct().joinToString("\n")
     }
