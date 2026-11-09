@@ -6,7 +6,7 @@
 
 用户提供的 2026-11-09 15:34 截图中，诊断页可打开，系统状态与资格均为 `host_permission_required`。结合实际源码路径，此时 Search 没有取得系统快捷方式读取资格，`getShortcuts` 不会执行；旧页面的“系统返回 0”是默认计数，不能作为支付宝返回空列表的证据。
 
-这修正了此前仅依据“应用菜单没有权限附加提示”优先猜测查询空结果的判断。用户随后补充“助手角色：已选择，交互服务：未激活”。但源码复核发现旧版 `active()` 将查询异常折叠为 false，因此该提示只能说明未确认匹配，尚不能排除查询失败。Host 未授予已确认；系统服务实际配置和支付宝静态声明路径仍需新版诊断核实。
+这修正了此前仅依据“应用菜单没有权限附加提示”优先猜测查询空结果的判断。用户随后补充“助手角色：已选择，交互服务：未激活”。但源码复核发现旧版 `active()` 将查询异常折叠为 false，因此该阶段只能说明未确认匹配，尚不能排除查询失败。后续新版报告与已连接手机的只读复核见下一节。
 
 系统 Host 资格、已选默认助手、语音服务组件匹配分别核对。Android 官方将当前桌面及当前活动语音交互服务列为可访问主体；“默认助手已选中”不能单独证明 Host 已授予。[LauncherApps](https://developer.android.com/reference/android/content/pm/LauncherApps#hasShortcutHostPermission())
 
@@ -14,7 +14,38 @@
 
 新增 nullable 服务匹配查询与 `voiceQueryFailed`，权限页分别显示“已匹配／未匹配／查询失败（状态未知）”；状态监视器整体读取失败及全局复制报告也保留未知。兼容原有 Boolean 能力门禁，未知时不视为已授权，不自动重新请求角色。
 
-只读核对未发现支付宝包名可见性漏声明、先截断全局快照再筛包、快捷方式查询 flags 缺失、助手服务 Manifest/XML 配置缺项。另核对 0.26.13 benchmark APK 的实际打包 Manifest 与经资源表映射的 `res/Ix.xml`：服务名、绑定权限、session/recognition 名称、`supportsAssist=true` 均保留，资源路径压缩不代表 XML 缺失。当前资料范围、目标应用版本与系统服务实际状态仍需手机证据；不凭截图归因为特定 ROM。
+只读核对未发现支付宝包名可见性漏声明、先截断全局快照再筛包、快捷方式查询 flags 缺失、助手服务 Manifest/XML 配置缺项。另核对 0.26.13 benchmark APK 的实际打包 Manifest 与经资源表映射的 `res/Ix.xml`：服务名、绑定权限、session/recognition 名称、`supportsAssist=true` 均保留，资源路径压缩不代表 XML 缺失。不凭该截图归因为特定 ROM。
+
+## 后续真机复核：用户重新选择助手后确认恢复
+
+2026-11-09 用户提供 16:50:47 的新版报告：API 31、当前资料序号 0、Host `denied`、`permission_before_query`、语音服务明确不匹配；静态启动组件返回 1、过滤 0、可读 1、缺元数据 1、文件尝试 0；五类本地补充来源均 0。静态查询代码已传 `GET_META_DATA`，本次停在该启动组件没有可用的 `android.app.shortcuts` 资源 ID，未进入 XML 解析或执行权限检查。
+
+随后设备已连接 ADB，只读确认实际安装 `dev.omniflow.search / 0.26.14-dev / 33`、Android API 31、当前用户 0。本轮没有安装应用或写系统设置；助手重选由用户在系统设置中完成。
+
+| 实机证据 | 重新选择前 | 用户先切换再选 Search 后 |
+| --- | --- | --- |
+| 当前用户的 ASSISTANT 角色 | `dev.omniflow.search` | `dev.omniflow.search` |
+| secure `assistant` | SearchVoiceInteractionService | SearchVoiceInteractionService |
+| secure `voice_interaction_service` | 小爱 `com.miui.voiceassist/com.xiaomi.voiceassistant.AssistInteractionService` | `dev.omniflow.search/dev.omniflow.omniflow.SearchVoiceInteractionService` |
+| `dumpsys voiceinteraction` 实际组件 | 小爱，`mBound=true` | Search，`mBound=true` |
+| 用户反馈 | Search 读不到支付宝入口 | “是的现在可以了” |
+
+由此确认这次直接阻断是默认助手选择与实际语音交互服务配置未同步。重新选择后两个组件配置与实际绑定一致，用户确认恢复。尚未确定最初是哪一系统流程使配置分离；不能把本次恢复泛化为所有 ROM 的解决保证，也没有逐项启动扫一扫、收付款或完成付款的测试。
+
+只读 shell 查询支付宝系统快捷方式（用户 0，flags 15）确认 4 个已启用的动态项，flags 均 `0x89 [DynIc-fStr]`、`Not disabled`：
+
+| ID | 系统名称 |
+| --- | --- |
+| 1001 | 扫一扫 |
+| 1002 | 收付款 |
+| 1003 | 收钱 |
+| 1000 | 更多设置 |
+
+因此桌面可见而静态 XML 读取无结果并不矛盾；这些入口已由支付宝通过动态快捷方式发布，不需要用社区 URI 解释其存在。上述 shell 读取仅用于诊断，没有向 Search 注入结果，未保留 Intent、URI 或参数。
+
+复核注意：API 31 的 `cmd shortcut has-shortcut-access` 前后均返回 false，不能拿它否定本次恢复。该 shell 命令直接调用仅检查默认 HOME 的 `hasShortcutHostPermissionInner`；应用 `LauncherApps.hasShortcutHostPermission()` 还会先检查额外 Host 名单。非桌面助手可出现 shell false、应用可用的正常组合。[Android 12 ShortcutService](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/android-12.0.0_r1/services/core/java/com/android/server/pm/ShortcutService.java)
+
+后续产品改进应在“角色已选、服务未匹配、Host 拒绝”时解释配置尚未同步并引导系统重选，回来复核真实状态；保持标准快捷方式优先、特殊方案导入补充，不恢复品牌入口自动注入。此项提示改进尚未新增实现，本次后续仅更新实机结论，没有新 APK。
 
 ## 本轮实现
 
@@ -73,4 +104,4 @@
 
 证据包含最终 JUnit XML、lint XML、完整构建日志、Python 日志、APK 元数据与签名、`build-info.json`。首次编译的非公开 UserHandle 属性访问及测试 shadow 的继承静态重名问题已修正，失败日志保留；新增语音未知态修复前的通过记录单独归档，最终结果以本节输入指纹为准。
 
-当前没有 ADB 设备，未在用户手机安装或执行真机测试。系统 Host 拒绝的进一步原因，以及支付宝扫一扫／付款码真实可用性，仍需新诊断数据确认；本轮交付不能作为支付宝入口已恢复的证明。
+构建验收阶段没有 ADB 设备，以上自动检查不包含真机测试。后续设备接入的配置复核与用户恢复反馈单列于“后续真机复核”一节；未逐项验证入口执行。原 APK 与构建输入保持不变。
