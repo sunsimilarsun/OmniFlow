@@ -129,6 +129,8 @@ class OmniGlyph(private val name: String, private val tint: Int): Drawable() {
 }
 
 /** A tap between floating cards dismisses; a scroll must never dismiss. */
+// Created only in code with the owning panel's required dismissal callback, never inflated from XML.
+@android.annotation.SuppressLint("ViewConstructor")
 class FloatingResultScroll(context: Context, private val dismiss: () -> Unit): ScrollView(context) {
     private var downX=0f;private var downY=0f;private var moved=false;private var blank=false
     private val slop=ViewConfiguration.get(context).scaledTouchSlop.toFloat()

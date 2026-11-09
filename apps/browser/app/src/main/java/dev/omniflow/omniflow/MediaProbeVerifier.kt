@@ -180,7 +180,7 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
                     var ended = false
                     val buffer = ByteArray(if (method == "GET" && response.code in setOf(200, 206))
                         MediaProbePolicy.MAX_RESPONSE_BYTES else 0)
-                    if (buffer.isNotEmpty() && body != null) {
+                    if (buffer.isNotEmpty()) {
                         body.byteStream().use { input ->
                             try {
                                 while (used < buffer.size) {

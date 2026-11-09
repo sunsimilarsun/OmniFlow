@@ -122,7 +122,7 @@ try {
         $Warnings = @($LintXml.issues.issue | Where-Object severity -eq 'Warning').Count
         $Report.lint += @{ variant = $Variant; errors = $Errors; warnings = $Warnings }
         Copy-Item -LiteralPath $LintPath -Destination $Output
-        if ($Errors) { throw "Lint errors found for $Variant." }
+        if ($Errors -or $Warnings) { throw "Lint must complete with zero errors and warnings: $Variant." }
         $Apk = Join-Path $AppRoot ("app/build/outputs/apk/$Variant/app-$Variant.apk")
         if (-not (Test-Path $Apk)) { throw "Expected APK was not produced: $Variant" }
         Invoke-Checked $Aapt2 @('dump','badging',$Apk) ("identity-$Variant.log")

@@ -14,6 +14,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import dev.omniflow.browser.R
 
 /** Native B2.1 UI, accessible only after an explicit Browser launch. */
 class BrowserSubscriptionsActivity : Activity() {
@@ -41,7 +42,7 @@ class BrowserSubscriptionsActivity : Activity() {
             setPadding(dp(18), dp(20), dp(18), dp(12))
         })
         container.addView(TextView(this).apply {
-            text = "最多 5 个订阅，单文件 32 MiB、20 万网络规则、5 万元素规则；全部启用订阅合计最多 40 万网络和 10 万元素规则。仅执行支持的 ABP 语法，其余跳过；更新失败保留旧规则。"
+            setText(R.string.browser_message_subscription_limits)
             textSize = 13f
             setPadding(dp(18), 0, dp(18), dp(16))
             setTextColor(Color.DKGRAY)
@@ -238,7 +239,7 @@ class BrowserSubscriptionsActivity : Activity() {
         val input = EditText(this).apply {
             hint = "https://example.org/filters.txt"
             setSingleLine(true)
-            setText("https://")
+            setText(R.string.browser_message_https_prefix)
             setSelection(text.length)
             setPadding(dp(14), dp(14), dp(14), dp(14))
         }
@@ -264,7 +265,8 @@ class BrowserSubscriptionsActivity : Activity() {
                     arrayOf("text/plain", "application/octet-stream"))
             }, PICK_TXT)
         } catch (e: Exception) {
-            busyMessage.text = "无法打开 Android 文件选择器：" + (e.message ?: "未知错误")
+            busyMessage.text = getString(R.string.browser_message_file_picker_failure,
+                e.message ?: getString(R.string.browser_message_unknown_error))
         }
     }
 

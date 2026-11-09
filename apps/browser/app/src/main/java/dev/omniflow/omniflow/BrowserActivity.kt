@@ -52,6 +52,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import dev.omniflow.browser.BuildConfig
+import dev.omniflow.browser.R
 
 /** Standalone extraction of the existing native browser, with no host runtime. */
 class BrowserActivity : Activity() {
@@ -352,11 +353,17 @@ class BrowserActivity : Activity() {
             val outcome = browserGestures.accept(event, currentBrowser(), footer,
                 fullScreenView == null && readerPanel == null && !browserUi.overlayOpen)
             if (outcome.consume) {
-                if (outcome.direction != null) {
+                if (outcome.cancelTouch) {
                     val cancel = android.view.MotionEvent.obtain(event)
                     cancel.action = android.view.MotionEvent.ACTION_CANCEL
                     super.dispatchTouchEvent(cancel); cancel.recycle()
-                    when (val action = browserGestures.settings.action(outcome.direction)) {
+                }
+                when (val direction = outcome.direction) {
+                    "bar_back" -> browserUiCommand("back")
+                    "bar_forward" -> browserUiCommand("forward")
+                    "bar_menu" -> browserUi.openMenu()
+                    null -> Unit
+                    else -> when (val action = browserGestures.settings.action(direction)) {
                         "search" -> browserUi.openSearch(true)
                         "prev" -> browserUiCommand("back")
                         "next" -> browserUiCommand("forward")
@@ -459,8 +466,13 @@ class BrowserActivity : Activity() {
         val names = mapOf("refresh" to "刷新", "prev" to "历史后退", "next" to "历史前进",
             "search" to "搜索与全部操作", "reader" to "净化阅读", "media" to "媒体嗅探", "tabs" to "标签页", "none" to "无操作")
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(16), dp(8)) }
+        form.addView(TextView(this).apply {
+            setText(R.string.browser_message_gesture_scope)
+            textSize = 13f
+            setPadding(0, dp(8), 0, dp(12))
+        })
         val selectors = listOf("下滑 · 网页顶部" to value.down, "右滑 · 左内缘" to value.right,
-            "左滑 · 右内缘" to value.left, "上滑 · 底栏" to value.up).map { (label, selected) ->
+            "左滑 · 右内缘" to value.left).map { (label, selected) ->
             form.addView(TextView(this).apply { text = label; textSize = 13f })
             Spinner(this).apply {
                 adapter = ArrayAdapter(this@BrowserActivity, android.R.layout.simple_spinner_dropdown_item, codes.map { names[it]!! })
@@ -469,13 +481,13 @@ class BrowserActivity : Activity() {
         }
         val distance = SeekBar(this).apply { max = 65; progress = value.distanceDp - 45 }
         val edge = SeekBar(this).apply { max = 50; progress = value.edgeDp - 60 }
-        form.addView(TextView(this).apply { text = "识别距离 45–110 dp" }); form.addView(distance)
-        form.addView(TextView(this).apply { text = "内缘区域 60–110 dp（避开系统手势边缘）" }); form.addView(edge)
+        form.addView(TextView(this).apply { setText(R.string.browser_message_gesture_distance) }); form.addView(distance)
+        form.addView(TextView(this).apply { setText(R.string.browser_message_gesture_edge) }); form.addView(edge)
         val scroll = ScrollView(this).apply { addView(form) }
         AlertDialog.Builder(this).setTitle("手势设置").setView(scroll)
             .setPositiveButton("保存") { _, _ -> browserGestures.save(BrowserGestureSettings(distance.progress + 45,
                 edge.progress + 60, codes[selectors[0].selectedItemPosition], codes[selectors[1].selectedItemPosition],
-                codes[selectors[2].selectedItemPosition], codes[selectors[3].selectedItemPosition])) }
+                codes[selectors[2].selectedItemPosition], value.up)) }
             .setNeutralButton("恢复默认") { _, _ -> browserGestures.save(BrowserGestureSettings()) }
             .setNegativeButton("取消", null).show()
     }
@@ -527,6 +539,13 @@ class BrowserActivity : Activity() {
         if (tab.browser == null) activate(active) else tab.browser?.reload()
     }
 
+    // Arbitrary HTTPS/HTTP browsing requires page JavaScript. File/content access,
+    // mixed content and automatic windows remain disabled; no native JS bridge exists.
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private fun enablePageJavaScript(settings: WebSettings) {
+        settings.javaScriptEnabled = true
+    }
+
     private fun createWebView(tab: Tab) {
         val browser = WebView(this)
         browser.setOnScrollChangeListener { _, _, scrollY, _, oldY ->
@@ -538,7 +557,7 @@ class BrowserActivity : Activity() {
         browser.visibility = View.GONE
         CookieManager.getInstance().setAcceptThirdPartyCookies(browser, false)
         browser.settings.apply {
-            javaScriptEnabled = true
+            enablePageJavaScript(this)
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
@@ -733,7 +752,7 @@ class BrowserActivity : Activity() {
                 }
             }
 
-            @android.annotation.TargetApi(26)
+            @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                 // Only this callback's WebView is known to be dead. Never reuse it or reload it in a loop.
                 if (tab.browser !== view) return true
@@ -1028,9 +1047,7 @@ class BrowserActivity : Activity() {
             setPadding(dp(12), dp(8), dp(12), dp(12))
         }
         content.addView(TextView(this).apply {
-            text = "仅添加可信脚本。脚本可读取和更改匹配网站的页面内容；" +
-                "不支持 GM_*、@require、自动更新或跨域权限。新脚本默认关闭，需手动启用。" +
-                "document-start 不可用时在页面加载完成后执行。"
+            setText(R.string.browser_message_script_notice)
             textSize = 12f
             setPadding(dp(5), dp(5), dp(5), dp(12))
         })
@@ -1044,7 +1061,7 @@ class BrowserActivity : Activity() {
             }
             val entries = userScripts.entries()
             if (entries.isEmpty()) listing.addView(TextView(this).apply {
-                text = "还没有脚本。可以粘贴 JavaScript，或导入含 UserScript 元数据的本地 .js 文件。"
+                setText(R.string.browser_message_script_empty)
                 textSize = 13f
                 setPadding(dp(4), dp(14), dp(4), dp(14))
             })
@@ -1054,8 +1071,8 @@ class BrowserActivity : Activity() {
                     setPadding(dp(5), dp(8), dp(5), dp(10))
                 }
                 val toggle = android.widget.CheckBox(this).apply {
-                    text = script.name + " · v" + script.version +
-                        " · " + script.runAt
+                    text = getString(R.string.browser_message_script_label,
+                        script.name, script.version, script.runAt)
                     textSize = 14f
                     isChecked = script.enabled
                     setOnCheckedChangeListener { _, checked ->
@@ -1069,9 +1086,10 @@ class BrowserActivity : Activity() {
                 }
                 row.addView(toggle)
                 row.addView(TextView(this).apply {
-                    text = script.matches.joinToString("，").take(220) +
-                        if (script.excludes.isNotEmpty()) "\n排除：" +
-                            script.excludes.joinToString("，").take(200) else ""
+                    val matches = script.matches.joinToString("，").take(220)
+                    text = if (script.excludes.isEmpty()) matches else getString(
+                        R.string.browser_message_script_matches_with_excludes,
+                        matches, script.excludes.joinToString("，").take(200))
                     textSize = 12f
                     setPadding(dp(6), 0, dp(6), dp(5))
                 })
@@ -1302,7 +1320,7 @@ class BrowserActivity : Activity() {
         val source = userScriptField("JavaScript 源代码（不包含远程引用）",
             existing?.source ?: imported?.source ?: "", 8)
         for (field in listOf(title, version, match, exclude)) form.addView(field)
-        form.addView(TextView(this).apply { text = "@run-at"; textSize = 13f })
+        form.addView(TextView(this).apply { setText(R.string.browser_message_script_run_at); textSize = 13f })
         form.addView(runAt)
         form.addView(source)
         val scroll = ScrollView(this)

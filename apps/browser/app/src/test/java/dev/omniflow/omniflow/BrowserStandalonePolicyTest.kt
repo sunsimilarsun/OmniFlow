@@ -108,7 +108,16 @@ class BrowserStandalonePolicyTest {
         assertFalse(BrowserGesturePolicy.needsDomInspection(true, true, true,
             normal.copy(down = "none", right = "none", left = "none")))
         // The up gesture starts on the native footer and never asks the page to classify a DOM node.
-        assertEquals("up", BrowserGesturePolicy.classify(0f, -100f, true, false, false, false, false, normal))
+        assertEquals("bar_menu", BrowserGesturePolicy.classify(0f, -100f, true, false, false, false, false, normal))
+    }
+    @Test fun addressBarDirectionsUseClearAxesAndIgnorePageGestureChoices() {
+        val disabledPageGestures = BrowserGestureSettings(down="none",left="none",right="none",up="none")
+        assertEquals("bar_back", BrowserGesturePolicy.classify(90f, 8f, true, false, false, false, false, disabledPageGestures))
+        assertEquals("bar_forward", BrowserGesturePolicy.addressBarDirection(-90f, 8f, 64))
+        assertEquals("bar_menu", BrowserGesturePolicy.addressBarDirection(8f, -90f, 64))
+        assertNull(BrowserGesturePolicy.addressBarDirection(40f, 0f, 64))
+        assertNull(BrowserGesturePolicy.addressBarDirection(70f, 65f, 64))
+        assertNull(BrowserGesturePolicy.addressBarDirection(0f, 90f, 64))
     }
     @Test fun rendererRecoveryRestoresHiddenNavigationWithoutDismissingTypedSearch() {
         val hidden = BrowserUiState().scrolled(25, false)

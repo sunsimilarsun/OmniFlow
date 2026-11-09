@@ -16,6 +16,39 @@ import time
 from fixture_server import FixtureCluster
 
 
+PINNED_JARS = (
+    "kotlin-compiler-embeddable-2.3.0.jar",
+    "kotlin-stdlib-2.3.0.jar",
+    "kotlin-script-runtime-2.3.0.jar",
+    "kotlin-reflect-1.6.10.jar",
+    "kotlin-daemon-embeddable-2.3.0.jar",
+    "kotlinx-coroutines-core-jvm-1.8.0.jar",
+    "annotations-13.0.jar",
+    "junit-4.13.2.jar",
+    "hamcrest-core-1.3.jar",
+    "json-20260814.jar",
+    "okhttp-jvm-5.4.0.jar",
+    "mockwebserver-5.4.0.jar",
+    "mockwebserver3-5.4.0.jar",
+    "okio-jvm-3.17.0.jar",
+)
+
+
+def resolve_toolchain_jars(toolchain: Path) -> list[Path]:
+    """Reject missing or extra JARs so stale versions cannot shadow pinned classes."""
+    expected = set(PINNED_JARS)
+    actual = {path.name for path in toolchain.glob("*.jar") if path.is_file()}
+    missing, unexpected = sorted(expected - actual), sorted(actual - expected)
+    if missing or unexpected:
+        details = []
+        if missing:
+            details.append("missing: " + ", ".join(missing))
+        if unexpected:
+            details.append("unexpected (use a dedicated directory): " + ", ".join(unexpected))
+        raise ValueError("Pinned JVM toolchain mismatch; " + "; ".join(details))
+    return [toolchain / name for name in PINNED_JARS]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolchain", required=True, type=Path, help="Directory of the pinned Kotlin/JUnit/JSON/OkHttp JARs")
@@ -28,11 +61,16 @@ def main() -> int:
     args.output.mkdir(parents=True, exist_ok=True)
     report = {"scope": "PURE_JVM_AND_HTTP_ONLY", "android_build": "NOT_RUN", "device_tests": "NOT_RUN", "steps": []}
     java = shutil.which("java")
-    jars = sorted(args.toolchain.glob("*.jar"))
-    required_jars = {"kotlin-compiler-embeddable-2.3.0.jar", "mockwebserver-4.12.0.jar"}
-    if not java or not required_jars.issubset({p.name for p in jars}):
-        print("BLOCKED: JDK, the pinned Kotlin 2.3.0 compiler, and MockWebServer 4.12.0 JARs are required.")
+    if not java:
+        print("BLOCKED: JDK 17 or newer must be available on PATH.")
         return 2
+    try:
+        jars = resolve_toolchain_jars(args.toolchain)
+    except ValueError as error:
+        print(f"BLOCKED: {error}")
+        return 2
+    report["toolchain"] = [{"path": str(path.resolve()), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                           for path in jars]
     cp = os.pathsep.join(str(p.resolve()) for p in jars)
     names = ["BrowserAbpRules", "BrowserAdBlockPolicy", "BrowserContentScripts", "BrowserUiState", "BrowserRecordCache",
              "BrowserSearchPolicy", "BrowserSitePolicy", "BrowserMediaHandoffContract", "BrowserMediaManifest", "BrowserBoundedDns",

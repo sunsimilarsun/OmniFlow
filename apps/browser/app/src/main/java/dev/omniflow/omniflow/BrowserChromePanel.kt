@@ -1,6 +1,7 @@
 package dev.omniflow.omniflow
 
 import android.app.Activity
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
@@ -12,8 +13,11 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import dev.omniflow.browser.R
 
 /** Overlay on the EXISTING WebView container. Never re-creates tabs or playback. */
+// Callback-owned overlay is constructed by BrowserActivity, never inflated from XML.
+@SuppressLint("ViewConstructor")
 internal class BrowserChromePanel(
     private val activity: Activity,
     private val onCommand: (String) -> Unit,
@@ -69,7 +73,7 @@ internal class BrowserChromePanel(
         addressShell.apply{
             orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
             background=OmniNativeUi.background(context,p.glass,17,p.strongLine)
-            elevation=dp(3).toFloat();setPadding(dp(4),0,dp(8),0)
+            elevation=dp(3).toFloat();setPadding(dp(4),0,dp(4),0)
         }
         indicator.apply {
             setPadding(dp(10),dp(10),dp(10),dp(10))
@@ -80,8 +84,8 @@ internal class BrowserChromePanel(
             maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
             contentDescription="打开浏览器搜索";setOnClickListener{openSearch(false)}}
         addressShell.addView(url,LinearLayout.LayoutParams(0,dp(48),1f))
+        addressShell.addView(toggle,LinearLayout.LayoutParams(dp(48),dp(48)))
         footer.addView(addressShell,LinearLayout.LayoutParams(0,dp(48),1f))
-        footer.addView(toggle,LinearLayout.LayoutParams(dp(48),dp(48)).apply{leftMargin=dp(7)})
         // Non-interactive dimming never covers page gestures in the normal state.
         scrim.setBackgroundColor(0x25102018);scrim.setOnClickListener{state=state.copy(menu=false);renderState()}
         addView(scrim,LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.MATCH_PARENT))
@@ -159,7 +163,7 @@ internal class BrowserChromePanel(
             val tile: View=if(showSourceLabels)TextView(context).apply{
                 text=name;textSize=13f;gravity=Gravity.CENTER;setTextColor(p.text)
                 setPadding(dp(14),dp(7),dp(14),dp(7));minimumHeight=dp(44)
-                contentDescription="使用${name}搜索";isFocusable=true
+                contentDescription=context.getString(R.string.browser_chrome_search_with,name);isFocusable=true
                 background=surface
                 setOnClickListener{selectedSource=id;onSubmit(input.text.toString(),id)}
             }else ImageView(context).apply{
@@ -167,7 +171,7 @@ internal class BrowserChromePanel(
                     ?.takeIf{it in setOf("app", "globe", "search", "bookmark", "grid") && it!="app"} ?: "search"
                 setImageDrawable(OmniGlyph(glyph,p.accent))
                 setPadding(dp(11),dp(10),dp(11),dp(10))
-                contentDescription="使用${name}搜索";isFocusable=true
+                contentDescription=context.getString(R.string.browser_chrome_search_with,name);isFocusable=true
                 background=surface
                 setOnClickListener{selectedSource=id;onSubmit(input.text.toString(),id)}
             }
@@ -230,7 +234,7 @@ internal class BrowserChromePanel(
         }
         if(canBack!=back){canBack=back;updateButton("back",back)}
         if(canForward!=forward){canForward=forward;updateButton("forward",forward)}
-        if(tabs!=tabCount){tabs=tabCount;buttons["tabs"]?.text="标签 $tabs"}
+        if(tabs!=tabCount){tabs=tabCount;buttons["tabs"]?.text=context.getString(R.string.browser_chrome_tabs,tabs)}
         if(mediaCount!=found||paintedIndicator==null){mediaCount=found;paintIndicator()}
     }
     fun setDiscoveryEnabled(enabled: Boolean) {
@@ -248,7 +252,7 @@ internal class BrowserChromePanel(
         }
         indicator.contentDescription=when{
             !discoveryEnabled->"媒体检测已关闭；查看网页防护"
-            found->"发现 $mediaCount 个媒体候选，查看媒体资源"
+            found->context.getString(R.string.browser_chrome_media_found,mediaCount)
             else->"尚未发现媒体；查看网页防护"
         }
     }
@@ -263,6 +267,7 @@ internal class BrowserChromePanel(
         (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken,0)
         renderState()
     }
+    fun openMenu(){state=state.copy(menu=true,chromeHidden=false);renderState()}
     fun revealChrome(){state=state.revealChrome();renderState()}
     fun back():Boolean{val next=state.back()?:return false
         if(!next.search&&state.search)closeSearch() else {state=next;renderState()};return true}
@@ -271,7 +276,10 @@ internal class BrowserChromePanel(
         scrollAccum+=delta;val next=state.scrolled(scrollAccum,atTop)
         if(next!=state){state=next;scrollAccum=0;renderState()}
     }
-    fun footerBounds():Rect=footerRect.also{it.setEmpty();footer.getGlobalVisibleRect(it)}
+    fun footerBounds():Rect=footerRect.also{
+        it.setEmpty()
+        if(!state.search&&!state.menu&&!state.chromeHidden)addressShell.getGlobalVisibleRect(it)
+    }
     private fun renderState(){
         search.visibility=if(state.search)View.VISIBLE else View.GONE
         footer.visibility=if(state.search||state.chromeHidden)View.GONE else View.VISIBLE
@@ -290,7 +298,7 @@ internal class BrowserChromePanel(
         menuBody.removeAllViews();buttons.clear()
         val commands=listOf(Triple("back","后退","back"),Triple("forward","前进","forward"),
             Triple("refresh","刷新","refresh"),Triple("home","首页","home"),
-            Triple("tabs","标签 $tabs","grid"),Triple("history","历史","clock"),
+            Triple("tabs",context.getString(R.string.browser_chrome_tabs,tabs),"grid"),Triple("history","历史","clock"),
             Triple("bookmark","收藏","bookmark"),Triple("reader","净化","list"),
             Triple("media","媒体嗅探","play"),Triple("downloads","下载管理","download"),
             Triple("adblock","网页工具","shield"),Triple("gestures","手势设置","settings"),

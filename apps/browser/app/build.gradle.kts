@@ -9,9 +9,14 @@ android {
         applicationId = "dev.omniflow.browser"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.1-dev"
-        ndk { abiFilters += "arm64-v8a" }
+        versionCode = 3
+        versionName = "0.1.2-dev"
+        ndk {
+            // Preserve the ARM64 native-library contract; build_browser.ps1 checks the APK.
+            // This Kotlin/WebView app currently packages no native libraries.
+            //noinspection ChromeOsAbiSupport
+            abiFilters += "arm64-v8a"
+        }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { buildConfig = true }
@@ -36,12 +41,18 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies {
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("androidx.webkit:webkit:1.14.0")
+    // Pinned 2026-11-09: 5.4.0 supports compileSdk 36; 5.5.x requires 37 in its AAR metadata.
+    // https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp-android/5.5.1/okhttp-android-5.5.1.aar
+    //noinspection NewerVersionAvailable
+    implementation("com.squareup.okhttp3:okhttp:5.4.0")
+    implementation("androidx.webkit:webkit:1.18.0")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
-    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
-    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("org.json:json:20260814")
+    // Pinned 2026-11-09 with the client: OkHttp Android 5.5.x requires compileSdk 37.
+    // https://repo.maven.apache.org/maven2/com/squareup/okhttp3/okhttp-android/5.5.1/okhttp-android-5.5.1.aar
+    //noinspection NewerVersionAvailable
+    testImplementation("com.squareup.okhttp3:mockwebserver:5.4.0")
+    testImplementation("org.robolectric:robolectric:4.17")
 }
 
 tasks.withType<Test>().configureEach {

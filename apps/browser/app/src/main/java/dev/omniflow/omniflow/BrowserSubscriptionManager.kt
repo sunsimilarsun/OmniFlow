@@ -1,6 +1,7 @@
 package dev.omniflow.omniflow
 
 import android.content.Context
+import android.app.Application
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -27,13 +28,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * The older successfully compiled data is retained if an update fails.
  */
-internal class BrowserSubscriptionManager private constructor(context: Context) {
+internal class BrowserSubscriptionManager private constructor(private val app: Application) {
     companion object {
         @Volatile private var singleton: BrowserSubscriptionManager? = null
 
         fun get(context: Context): BrowserSubscriptionManager =
             singleton ?: synchronized(this) {
-                singleton ?: BrowserSubscriptionManager(context.applicationContext).also {
+                // A process owner must never retain an Activity or a themed wrapper.
+                singleton ?: BrowserSubscriptionManager(context.applicationContext as Application).also {
                     singleton = it
                 }
             }
@@ -61,7 +63,6 @@ internal class BrowserSubscriptionManager private constructor(context: Context) 
 
     data class OperationResult(val success: Boolean, val message: String)
 
-    private val app = context.applicationContext
     private val preferences = app.getSharedPreferences(
         "omniflow_browser_subscriptions_b21", Context.MODE_PRIVATE
     )

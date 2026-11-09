@@ -9,10 +9,16 @@ pushes a branch, installs an APK, clears app data, or changes another applicatio
 python apps/browser/tools/verify_jvm.py --toolchain <JVM_JAR_DIRECTORY> --output <NEW_OUTPUT_DIRECTORY>
 ```
 
-The pinned JAR list is in `apps/browser/README.md`. The runner compiles the production
+The pinned JAR list is in `apps/browser/README.md` and enforced by `PINNED_JARS` in
+`verify_jvm.py`. Use a dedicated directory containing exactly those JARs; missing or
+additional JARs fail validation before compilation, preventing old versions from
+shadowing the selected classes. OkHttp 5 uses `okhttp-jvm-5.4.0.jar` for this runner;
+the retained `okhttp3.mockwebserver` API requires both `mockwebserver-5.4.0.jar` and
+`mockwebserver3-5.4.0.jar`, plus `okio-jvm-3.17.0.jar`. Use `json-20260814.jar` for JSON.
+The runner compiles the production
 pure Kotlin classes, runs JUnit and real HTTP checks, and uses the committed
 `KotlinSyntaxCheck.kt` for grammar parsing only. It records commands, outputs and
-SHA-256 for app source/configuration/tools/fixtures, and fails if inputs change during
+SHA-256 for toolchain JARs and app source/configuration/tools/fixtures, and fails if app inputs change during
 the run. It does not run Android Gradle, resolve Android symbols, build an APK, or test
 WebView on a device. Recorded results are under `apps/browser/validation/`.
 

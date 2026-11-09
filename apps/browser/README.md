@@ -1,12 +1,17 @@
 # OmniFlow Browser
 
-独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.1.1-dev` / `2`，minSdk 24、targetSdk 36。只编译本目录的源码，不需要安装 Core、Search 或 Media。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
+独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.1.2-dev` / `3`，minSdk 24、targetSdk 36。只编译本目录的源码，不需要安装 Core、Search 或 Media。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
 
 本轮从 main 的原生 WebView 浏览器提取已有标签页、书签、历史、阅读、广告过滤与用户脚本，再补齐独立入口、网站权限、文件选择、媒体有限验证和独立 Media 发送端。没有引入 Flutter、Media3、ZIP 宿主或后台 HTTP 代理。
 
-Windows 本地编译、测试、APK 与签名结果见仓库 `docs/BROWSER_LOCAL_BUILD_20261109.md`。原始源码交接见 `docs/dev_handoffs/Browser_Standalone_V1_20261109.md`。**安装、WebView 真机、性能和真实双 APK 联调仍需设备验收。** 本地模拟与 HTTP 成功不能替代这些项目。
+Windows 本地编译、测试、APK 与签名结果见仓库 `docs/BROWSER_BAR_GESTURES_LINT_20261109.md`（上一版记录见 `docs/BROWSER_LOCAL_BUILD_20261109.md`）。原始源码交接见 `docs/dev_handoffs/Browser_Standalone_V1_20261109.md`。**安装、WebView 真机、性能和真实双 APK 联调仍需设备验收。** 本地模拟与 HTTP 成功不能替代这些项目。
 
 ## 本轮代码优化
+
+- 主页右侧菜单按钮并入底部搜索框，保留 48 dp 点击区域。搜索框内右滑后退、左滑前进、上滑展开全部操作；点按文字进入搜索，编辑文字时保留系统选字手势。
+- 拖动超过系统触摸阈值即取消原控件点击，快捷功能只触发一次；短拖、多指与取消不误点。网页内缘手势仍单独设置，搜索框快捷操作不依赖网页 DOM。
+- 清理剩余 Lint：动态文案使用资源占位符，单例只持有 Application，补齐 Android 12+ 备份排除规则并正确标注 API 要求。程序构造视图、浏览器 JavaScript、ARM64 约定与受 SDK 限制的依赖使用有说明的局部例外，不使用全局关闭或 baseline。
+- 更新 WebKit 1.18.0、OkHttp/MockWebServer 5.4.0、测试 JSON 20260814 与 Robolectric 4.17；OkHttp 5.5.x 要求 compileSdk 37，本工程继续使用 compileSdk 36。
 
 - 全部操作菜单的标题固定，操作区按可用高度滚动；横屏、分屏和键盘弹出时仍能访问底部功能。
 - 推荐过滤订阅列表与下载确认说明分开呈现，避免 Android 弹窗说明遮住选项。
@@ -36,7 +41,7 @@ powershell -NoProfile -File .\apps\browser\tools\build_browser.ps1 -Gradle gradl
 
 benchmark 使用本机 Android debug keystore，**不是正式生产签名**。可用 `-Gradle` 指定 `gradle.bat` 完整路径，用 `-AndroidSdk` 指定 SDK。该工程没有纳入现有自动构建。脚本成功后会输出真实 APK 路径、应用身份、版本、文件大小、SHA-256、v2 签名和证书 SHA-256；本次源码提交不包含 APK。
 
-脚本同时归档每个变体的 JUnit XML、Lint XML、命令日志以及构建前后的源码指纹。`-MaxWorkers` 默认 1；依赖缓存齐备后可传 `-Offline`。可选 `-RobolectricSdkDir` 指定本地 Android 测试运行库目录，不降低实际 Android API 模拟版本。
+脚本同时归档每个变体的 JUnit XML、Lint XML、命令日志以及构建前后的源码指纹；Lint 只接受零错误、零警告，JUnit 不接受失败或跳过。`-MaxWorkers` 默认 1；依赖缓存齐备后可传 `-Offline`。可选 `-RobolectricSdkDir` 指定本地 Android 测试运行库目录，不降低实际 Android API 模拟版本。
 
 `ndk.abiFilters` 仅允许 `arm64-v8a`。当前浏览器代码本身为 Kotlin/Java，系统提供 WebView；如果最终 APK 没有原生库，脚本会如实记录，不把它说成存在 ARM64 原生二进制。
 
@@ -74,7 +79,7 @@ python apps/browser/tools/verify_jvm.py --toolchain <JVM_JAR目录> --output <�
 
 两端生产 codec 的 JVM 互操作检查见 `contract-fixtures/check_media_codec_interop.py`；它从指定 Media Git 提交只读提取源码，不修改 Media，不作为 Browser Android 应用的依赖。真实 Android IPC 和下载仍需单独联调。
 
-所需 Maven JAR：Kotlin compiler-embeddable/stdlib/script-runtime/daemon-embeddable 2.3.0、kotlin-reflect 1.6.10、kotlinx-coroutines-core-jvm 1.8.0、annotations 13.0、JUnit 4.13.2、hamcrest-core 1.3、org.json 20240303、OkHttp / MockWebServer 4.12.0、okio-jvm 3.6.0。Windows 常规构建会由 Gradle 解析自己的构建与测试依赖，不要求手工使用这套 JVM 检查目录。Android UI / Robolectric 测试由 Gradle 执行；纯 JVM 脚本会在报告中列出这些平台测试，不把它们计入纯 JVM 通过数。
+所需 Maven JAR：Kotlin compiler-embeddable/stdlib/script-runtime/daemon-embeddable 2.3.0、kotlin-reflect 1.6.10、kotlinx-coroutines-core-jvm 1.8.0、annotations 13.0、JUnit 4.13.2、hamcrest-core 1.3、org.json 20260814、okhttp-jvm / MockWebServer / mockwebserver3 5.4.0、okio-jvm 3.17.0。Windows 常规构建会由 Gradle 解析自己的构建与测试依赖，不要求手工使用这套 JVM 检查目录。Android UI / Robolectric 测试由 Gradle 执行；纯 JVM 脚本会在报告中列出这些平台测试，不把它们计入纯 JVM 通过数。
 
 ## 网站与用户脚本
 
