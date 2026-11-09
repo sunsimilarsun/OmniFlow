@@ -42,7 +42,8 @@ class SearchAccessSourceTest(unittest.TestCase):
 
     def test_user_entrypoints_remain_bounded(self):
         activities = ET.parse(APP / "AndroidManifest.xml").findall("application/activity")
-        self.assertEqual(len(activities), 6)
+        private = {x.get(NS + "name").split(".")[-1] for x in activities if x.get(NS + "exported") == "false"}
+        self.assertTrue({"SearchSettingsHubActivity", "SearchIconSettingsActivity", "SearchPersonalActivity", "SearchBackupActivity"} <= private)
         self.assertEqual([x.get(NS + "name") for x in activities if x.get(NS + "exported") == "true"],
             ["dev.omniflow.omniflow.SearchMainActivity"])
 
@@ -132,15 +133,19 @@ class SearchAccessSourceTest(unittest.TestCase):
     def test_root_only_explicit_fixed_diagnostic(self):
         code = self.read("SearchRootProbe.kt")
         self.assertIn('ProcessBuilder("su", "-c", "id -u")', code)
-        self.assertIn("12_000L", code)
-        self.assertIn("child.destroy()", code)
+        self.assertIn("timeoutMillis: Long = 30_000L", code)
+        self.assertIn("timeoutMillis in 1..60_000L", code)
+        self.assertIn("Status.TIMEOUT", code)
+        self.assertIn("Status.CANCELLED", code)
+        self.assertIn("it.destroy()", code)
         main = self.read("SearchMainActivity.kt")
         self.assertNotIn("SearchRootProbe.run", main)
-        self.assertIn('.setPositiveButton("检查")', self.read("SearchAccessActivity.kt"))
+        self.assertIn('.setPositiveButton("申请并验证")', self.read("SearchAccessActivity.kt"))
+        self.assertNotIn("SearchRootProbe.verify()", main)
 
     def test_menu_and_result_link_to_directory(self):
         code = self.read("SearchMainActivity.kt")
-        self.assertIn('SearchProductActivity.open(this, "permissions")', code)
+        self.assertIn('SearchSettingsNavigation.product(this, "permissions")', code)
         self.assertIn("SearchAccessActivity::class.java", self.read("SearchProductActivity.kt"))
         self.assertIn("SearchShortcutsActivity::class.java", code)
         self.assertIn("查看全部快捷方式", code)

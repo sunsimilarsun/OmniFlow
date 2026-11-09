@@ -42,6 +42,7 @@ class SearchAccessActivity : Activity() {
     private var managerGeneration = 0L
     private var managerJob: Future<*>? = null
     private var restoreScroll: Int? = null
+    private var focusPermission: String? = null
     private data class RetainedAccess(val assistantPending: Boolean, val verifyAfterManager: Boolean,
         val rootMessage: String, val scroll: Int)
     private var modal: AlertDialog? = null
@@ -49,6 +50,8 @@ class SearchAccessActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        focusPermission = if (savedInstanceState == null) intent.getStringExtra("focus_permission")
+            ?.takeIf { it in setOf("assistant", "root") } else null
         val retained = lastNonConfigurationInstance as? RetainedAccess
         assistantPending = retained?.assistantPending ?: savedInstanceState?.getBoolean("assistantPending", false) ?: false
         // Retain consent only across a configuration change, never replay su after process death.
@@ -76,6 +79,11 @@ class SearchAccessActivity : Activity() {
             (0 until rows.childCount).map(rows::getChildAt)
         }) { }
         render()
+    }
+    override fun onNewIntent(incoming: Intent) {
+        super.onNewIntent(incoming); setIntent(incoming)
+        focusPermission = incoming.getStringExtra("focus_permission")?.takeIf { it in setOf("assistant", "root") }
+        render() // Navigation only; requestAssistant/startRootVerification still require button clicks.
     }
     override fun onResume() {
         super.onResume(); resumed = true; glass.start(); refresh()
@@ -270,13 +278,24 @@ class SearchAccessActivity : Activity() {
             }
         }
         section("尚未接入的增强能力", "Shizuku / ADB 执行、屏幕无障碍提取、OCR 尚未交付；本版不声明 HOME，不替换桌面。不会显示假的启用状态。")
-        root.post { if (!isFinishing && !isDestroyed) root.scrollTo(0, scroll) }
+        val focus = focusPermission
+        root.post {
+            if (!isFinishing && !isDestroyed) {
+                val target = (0 until rows.childCount).map(rows::getChildAt).firstOrNull { it.tag == focus && focus != null }
+                root.scrollTo(0, target?.top ?: scroll)
+                if (target != null) {
+                    target.announceForAccessibility(if (focus == "root") "Root 权限，点击按钮后申请或打开管理器" else "助手权限，点击按钮后进入系统选择")
+                    focusPermission = null
+                }
+            }
+        }
     }
     private fun showDialog(dialog: AlertDialog) { modal?.dismiss(); modal = dialog; dialog.show() }
     private fun section(title: String, detail: String, actions: (LinearLayout.() -> Unit)? = null) {
         val p = OmniPalette.current(this)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            tag = when (title) { "助手权限" -> "assistant"; "Root 权限" -> "root"; else -> null }
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = OmniNativeUi.glassBackground(this@SearchAccessActivity, p, 18, false)
             addView(TextView(this@SearchAccessActivity).apply { text = title; textSize = 17f; setTextColor(p.text) })

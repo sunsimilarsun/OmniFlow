@@ -22,11 +22,12 @@ class SearchUnifiedIntegrationTest(unittest.TestCase):
         self.assertIn("android.intent.action.CREATE_SHORTCUT", actions)
         self.assertIn("android.intent.action.SEARCH", actions)
         activities = root.findall("./application/activity")
-        self.assertEqual(len(activities), 6)
+        private = {a.get(ns+"name").split(".")[-1] for a in activities if a.get(ns+"exported") == "false"}
+        self.assertTrue({"SearchPersonalActivity", "SearchBackupActivity", "SearchSettingsHubActivity", "SearchIconSettingsActivity"} <= private)
         self.assertEqual(sum(a.get(ns+"exported") == "true"
             for a in activities), 1)
         self.assertEqual(sum(a.get(ns+"exported") == "false"
-            for a in activities), 5)
+            for a in activities), len(activities) - 1)
 
     def test_catalog_uses_v2_query_sources(self):
         catalog = self.read("SearchEntryCatalog.kt")
@@ -83,8 +84,11 @@ class SearchUnifiedIntegrationTest(unittest.TestCase):
         self.assertIn("shortQueryAllowed", code)
         self.assertIn("Character.UnicodeScript.HAN", code)
         self.assertIn('LIKE ? ESCAPE', code)
-        self.assertIn("found.size < 8", code)
-        self.assertIn("scanned++ < 32", code)
+        self.assertIn("found.size < limit", code)
+        self.assertIn("scanned < scanLimit", code)
+        self.assertIn("budget?.remaining != 0", code)
+        self.assertIn("SearchCandidatePolicy.CONTACT_ROWS_PER_QUERY", code)
+        self.assertIn("budget?.consume()", code)
 
 if __name__ == "__main__":
     unittest.main()

@@ -54,25 +54,47 @@
         android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
+        <!-- Independent management task, not a background service; Search itself stays hidden in Recents. -->
+        <activity android:name="dev.omniflow.omniflow.SearchSettingsHubActivity"
+            android:exported="false" android:label="Search 设置"
+            android:taskAffinity="dev.omniflow.search.settings" android:excludeFromRecents="false"
+            android:launchMode="singleTop" android:theme="@style/Theme.OmniFlowSearch.SafePage"
+            android:windowSoftInputMode="adjustResize" />
+        <activity android:name="dev.omniflow.omniflow.SearchIconSettingsActivity"
+            android:exported="false" android:label="Search 设置"
+            android:taskAffinity="dev.omniflow.search.settings" android:excludeFromRecents="false"
+            android:theme="@style/Theme.OmniFlowSearch.SafePage"
+            android:windowSoftInputMode="adjustResize" />
+
         <activity android:name="dev.omniflow.omniflow.SearchPersonalActivity"
+            android:taskAffinity="dev.omniflow.search.settings" android:excludeFromRecents="false"
+            android:label="Search 设置"
             android:exported="false" android:theme="@style/Theme.OmniFlowSearch.SafePage"
             android:windowSoftInputMode="adjustResize" />
 
         <activity android:name="dev.omniflow.omniflow.SearchBackupActivity"
+            android:taskAffinity="dev.omniflow.search.settings" android:excludeFromRecents="false"
+            android:label="Search 设置"
             android:exported="false" android:theme="@style/Theme.OmniFlowSearch.SafePage"
             android:windowSoftInputMode="adjustResize" />
 
         <activity android:name="dev.omniflow.omniflow.SearchProductActivity"
+            android:taskAffinity="dev.omniflow.search.settings" android:excludeFromRecents="false"
+            android:label="Search 设置"
             android:exported="false" android:theme="@style/Theme.OmniFlowSearch.SafePage"
             android:windowSoftInputMode="adjustResize" />
 
         <!-- User-invoked permission diagnostics and a paged shortcut browser. -->
         <activity
             android:name="dev.omniflow.omniflow.SearchAccessActivity"
+            android:taskAffinity="dev.omniflow.search.settings" android:excludeFromRecents="false"
+            android:label="Search 设置" android:launchMode="singleTop"
             android:exported="false"
             android:theme="@style/SearchTransparentWindow" />
         <activity
             android:name="dev.omniflow.omniflow.SearchShortcutsActivity"
+            android:taskAffinity="dev.omniflow.search.settings" android:excludeFromRecents="false"
+            android:label="Search 设置"
             android:exported="false"
             android:theme="@style/SearchTransparentWindow"
             android:windowSoftInputMode="adjustResize" />
@@ -106,12 +128,16 @@
 
         <activity
             android:name="dev.omniflow.omniflow.SearchCatalogActivity"
+            android:taskAffinity="dev.omniflow.search.settings" android:excludeFromRecents="false"
+            android:label="Search 设置"
             android:theme="@style/Theme.OmniFlowSearch.SafePage"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name="dev.omniflow.omniflow.SearchSettingsActivity"
+            android:taskAffinity="dev.omniflow.search.settings" android:excludeFromRecents="false"
+            android:label="Search 设置"
             android:theme="@style/Theme.OmniFlowSearch.SafePage"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
