@@ -65,8 +65,7 @@ class SearchPermissionFlowTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
-    private fun product() = Robolectric.buildActivity(SearchProductActivity::class.java,
-        Intent(app, SearchProductActivity::class.java).putExtra("page", "permissions")).setup()
+    private fun product() = Robolectric.buildActivity(SearchAccessActivity::class.java).setup()
 
     private data class PermissionLaunch(val request: ShadowActivity.PermissionsRequest, val systemIntent: Intent) {
         val requestedPermissions get() = request.requestedPermissions
@@ -115,16 +114,19 @@ class SearchPermissionFlowTest {
         val accessIntent: Intent
         try {
             val button = views(hub.get().window.decorView).filterIsInstance<Button>()
-                .single { it.text.toString() == "获取助手权限" }
+                .single { it.text.toString() == "权限与能力" }
             assertTrue(button.performClick())
             accessIntent = requireNotNull(shadowOf(hub.get()).nextStartedActivity)
             assertEquals(SearchAccessActivity::class.java.name, accessIntent.component?.className)
-            assertEquals("assistant", accessIntent.getStringExtra("request_permission"))
+            assertFalse(accessIntent.hasExtra("request_permission"))
         } finally { hub.pause().stop().destroy() }
 
         shadowOf(app.getSystemService(RoleManager::class.java)).addAvailableRole(RoleManager.ROLE_ASSISTANT)
         val controller = Robolectric.buildActivity(SearchAccessActivity::class.java, accessIntent).setup()
         try {
+            assertNull(shadowOf(controller.get()).nextStartedActivity)
+            views(controller.get().window.decorView).filterIsInstance<Button>()
+                .single { it.text.toString() == "获取助手权限" }.performClick()
             val first = requireNotNull(shadowOf(controller.get()).nextStartedActivity)
             assertTrue(first.action in setOf("android.app.role.action.REQUEST_ROLE",
                 Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))

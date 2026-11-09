@@ -76,11 +76,7 @@ class SearchSettingsHubActivity : Activity() {
         action("回到搜索页", p) {
             startActivity(Intent(this, SearchMainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
-        label("权限与能力", 17f, p.text)
-        label("选择 Search 为默认助手会替换原助手，现有桌面保持不变。", 12f, p.secondary)
-        action("获取助手权限", p) { SearchSettingsNavigation.requestAccess(this, "assistant") }
-        action("查看助手权限状态与说明", p) { SearchSettingsNavigation.access(this, "assistant") }
-        action("联系人、日程与搜索范围", p) { SearchSettingsNavigation.product(this, "permissions") }
+        action("权限与能力", p) { SearchSettingsNavigation.access(this) }
         label("来源、图标与个性化", 17f, p.text)
         action("添加搜索与快捷入口", p) {
             startActivity(Intent(this, SearchCatalogActivity::class.java).putExtra("catalog_group", "shortcuts"))
@@ -115,7 +111,6 @@ class SearchSettingsHubActivity : Activity() {
         label("数据与维护", 17f, p.text)
         action("备份、导入预览与冲突合并", p) { SearchSettingsNavigation.backup(this) }
         action("高级编辑与数据恢复", p) { startActivity(Intent(this, SearchSettingsActivity::class.java)) }
-        action("高级诊断", p) { SearchSettingsNavigation.access(this, "root") }
         label("图标是外观设置，不会改变搜索目标。系统可能回收后台进程，不承诺设置永久驻留。", 12f, p.secondary)
         action("关闭设置任务", p) {
             if (isTaskRoot) finishAndRemoveTask() else finish()

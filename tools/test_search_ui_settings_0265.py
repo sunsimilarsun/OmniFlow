@@ -42,6 +42,21 @@ class SearchUiSettingsSourceTest(unittest.TestCase):
         self.assertIn('putExtra("focus_permission", focus)', code)
         self.assertNotIn("SearchAssistantAccess.request", code)
         self.assertNotIn("SearchRootProbe", code)
+    def test_permissions_have_one_owner_and_one_hub_entry(self):
+        hub = text("SearchSettingsHubActivity")
+        self.assertEqual(1, hub.count('action("权限与能力", p)'))
+        self.assertIn('SearchSettingsNavigation.access(this)', hub)
+        self.assertNotIn('SearchSettingsNavigation.requestAccess', hub)
+        self.assertNotIn('product(this, "permissions")', hub)
+        product = text("SearchProductActivity")
+        self.assertNotIn('private fun permissions(', product)
+        self.assertNotIn('requestPermissions(', product)
+        redirect = method(product, "onCreate").split('if (requestedPage == "permissions")', 1)[1].split('page = requestedPage', 1)[0]
+        self.assertIn('SearchSettingsNavigation.access(this)', redirect)
+        self.assertIn('permissions_redirected', redirect)
+        self.assertIn('finish()', redirect)
+        self.assertNotIn('request_permission', redirect)
+        self.assertIn('if (page == "permissions") { access(context); return }', text("SearchSettingsNavigation"))
     def test_focus_extra_does_not_authorize(self):
         new_intent = method(text("SearchAccessActivity"), "onNewIntent")
         self.assertIn("focus_permission", new_intent)

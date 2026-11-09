@@ -27,7 +27,10 @@ class SearchSourcesCrashRecoveryTest(unittest.TestCase):
                  root.findall("./application/activity")}
         self.assertIn('SearchSettingsNavigation.product(this, "sources")', main)
         product = self.source("SearchProductActivity.kt")
-        self.assertIn("Intent(context, SearchProductActivity::class.java)", product)
+        self.assertIn("SearchSettingsNavigation.product(context, page)", product)
+        navigation = self.source("SearchSettingsNavigation.kt")
+        self.assertIn("Intent(context, SearchProductActivity::class.java)", navigation)
+        self.assertIn('if (page == "permissions") { access(context); return }', navigation)
         self.assertIn("Intent(this, SearchSettingsActivity::class.java)", product)
         self.assertEqual(pages["dev.omniflow.omniflow.SearchProductActivity"].get(
             ANDROID + "exported"), "false")

@@ -73,7 +73,14 @@ class SearchOptimizationSourceTest(unittest.TestCase):
         self.assertIn('SearchValuePolicy.nonNegativeLong',text('SearchHistoryStore'))
     def test_assistant_stale_refresh_invalidated(self):
         s=text('SearchAccessActivity');self.assertIn('private fun beginAssistantRequest()',s)
-        self.assertIn('generation++; statusJob?.cancel(true); statusJob = null; checking = false',s)
+        begin=s[s.index('private fun beginAssistantRequest'):s.index('private fun refresh')]
+        self.assertLess(begin.index('monitor.stop()'),begin.index('assistantPending = true'))
+        monitor=text('SearchPermissionStateMonitor')
+        stop=monitor[monitor.index('fun stop()'):monitor.index('fun close()')]
+        self.assertIn('generation++',stop)
+        self.assertIn('ui.removeCallbacksAndMessages(null)',stop)
+        self.assertIn('reader.cancel()',stop)
+        self.assertIn('if (!active || generation != token || !current()) return@post',monitor)
         self.assertGreaterEqual(s.count('beginAssistantRequest()'),3)
     def test_root_return_consent_not_persisted_for_replay(self):
         s=text('SearchAccessActivity');self.assertIn('verifyAfterManager = retained?.verifyAfterManager ?: false',s)

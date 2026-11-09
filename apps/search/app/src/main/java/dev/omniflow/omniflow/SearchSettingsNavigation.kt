@@ -11,11 +11,14 @@ internal object SearchSettingsNavigation {
     fun home(context: Context) = launch(context, Intent(context, SearchSettingsHubActivity::class.java))
     fun product(context: Context, page: String) {
         require(page in setOf("sources", "settings", "appearance", "launch", "permissions", "data"))
+        if (page == "permissions") { access(context); return }
         launch(context, Intent(context, SearchProductActivity::class.java).putExtra("page", page))
     }
-    fun access(context: Context, focus: String = "assistant") {
-        require(focus in setOf("assistant", "root"))
-        launch(context, Intent(context, SearchAccessActivity::class.java).putExtra("focus_permission", focus))
+    fun access(context: Context, focus: String? = null) {
+        require(focus == null || focus in setOf("assistant", "root"))
+        launch(context, Intent(context, SearchAccessActivity::class.java).apply {
+            if (focus != null) putExtra("focus_permission", focus)
+        })
     }
     /** Only call from a visible authorization button; plain access() remains navigation only. */
     fun requestAccess(context: Context, permission: String) {

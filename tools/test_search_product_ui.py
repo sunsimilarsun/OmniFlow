@@ -95,7 +95,13 @@ class ProductUiSourceTest(unittest.TestCase):
         self.contains('SearchDisplayOptions.kt','search_product_display_v1', 'write_nonce', '.commit()', 'SearchProductPolicy.fontScale', 'SearchProductPolicy.material')
         self.assertNotIn('defaultRuleId',self.code('SearchDisplayOptions.kt'))
     def test_show_actual_permissions_not_simulated(self):
-        self.contains('SearchProductActivity.kt','checkSelfPermission', 'requestPermissions(', 'onRequestPermissionsResult', '未授权；其他搜索功能不受影响')
+        self.contains('SearchAccessActivity.kt','checkSelfPermission', 'requestPermissions(',
+                      'onRequestPermissionsResult', 'permissionGranted(key)')
+        product = self.code('SearchProductActivity.kt')
+        self.assertNotIn('requestPermissions(', product)
+        self.assertNotIn('private fun permissions(', product)
+        self.assertIn('redirectedPermissions = true', product)
+        self.assertIn('SearchSettingsNavigation.access(this)', product)
     def test_preserve_advanced_edit_recovery(self):
         self.contains('SearchProductActivity.kt','SearchSettingsActivity::class.java','高级规则管理', '损坏隔离')
     def test_no_fake_full_completion_status(self):

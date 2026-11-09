@@ -1,6 +1,5 @@
 package dev.omniflow.omniflow
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
@@ -9,15 +8,12 @@ import android.content.Context
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
@@ -40,6 +36,7 @@ class SearchProductActivity : Activity() {
     private var reader: Future<*>? = null
     private var generation = 0L
     private var resumed = false
+    private var redirectedPermissions = false
     private var busy = false
     private var snapshot: SearchEntryPresentation.Snapshot? = null
     private var style: SearchProductStyle = SearchProductStyle(this, false)
@@ -54,10 +51,6 @@ class SearchProductActivity : Activity() {
     private var listPage = 0
     private val backStack = mutableListOf<String>()
     private var unregisterPageBack: (() -> Unit)? = null
-    private var pendingPermission: String? = null
-    private var permissionRequestedBefore = false
-    private var pendingSettingsPermission: String? = null
-    private val permissionHistory by lazy { getSharedPreferences("search_permission_requests", MODE_PRIVATE) }
     private var notice = ""
     private var editor: Editor? = null
     private var nameInput: EditText? = null
@@ -66,22 +59,26 @@ class SearchProductActivity : Activity() {
     private data class Editor(val expected: NativeRouteStore.Rule?, val seed: NativeRouteStore.Rule,
                               var name: String, var alias: String, var template: String)
     companion object {
-        private const val PERMISSION_REQUEST = 3241
-        private val pages = setOf("sources", "settings", "appearance", "launch", "permissions", "data")
+        private val pages = setOf("sources", "settings", "appearance", "launch", "data")
         fun open(context: Context, page: String) {
-            context.startActivity(Intent(context, SearchProductActivity::class.java).putExtra("page", page))
+            SearchSettingsNavigation.product(context, page)
         }
     }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        page = (state?.getString("page") ?: intent.getStringExtra("page")).takeIf { it in pages } ?: "settings"
+        val requestedPage = state?.getString("page") ?: intent.getStringExtra("page")
+        // Restore legacy saved navigation without keeping another permission screen underneath.
+        if (requestedPage == "permissions") {
+            redirectedPermissions = true
+            if (state?.getBoolean("permissions_redirected", false) != true) SearchSettingsNavigation.access(this)
+            finish()
+            return
+        }
+        page = requestedPage.takeIf { it in pages } ?: "settings"
         query = state?.getString("query").orEmpty().take(200)
         filter = state?.getString("filter").takeIf { value -> SearchProductPolicy.kinds.any { it.first == value } } ?: "all"
         listPage = (state?.getInt("list_page") ?: 0).coerceAtLeast(0)
         backStack.addAll(state?.getStringArrayList("back_stack").orEmpty().filter { it in pages })
-        pendingPermission = SearchPermissionPolicy.dataKey(state?.getString("permission"))
-        permissionRequestedBefore = state?.getBoolean("permission_requested_before", false) ?: false
-        pendingSettingsPermission = SearchPermissionPolicy.dataKey(state?.getString("settings_permission"))
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         setContentView(root)
         updatePageBackCallback()
@@ -96,7 +93,7 @@ class SearchProductActivity : Activity() {
         }
         showLoading()
     }
-    override fun onResume() { super.onResume(); resumed = true; reload() }
+    override fun onResume() { super.onResume(); if (!redirectedPermissions && !isFinishing) { resumed = true; reload() } }
     override fun onPause() { resumed = false; generation++; reader?.cancel(true); super.onPause() }
     override fun onDestroy() {
         unregisterPageBack?.invoke()
@@ -106,14 +103,15 @@ class SearchProductActivity : Activity() {
         super.onDestroy()
     }
     override fun onSaveInstanceState(out: Bundle) {
+        if (redirectedPermissions) {
+            out.putString("page", "permissions")
+            out.putBoolean("permissions_redirected", true)
+            super.onSaveInstanceState(out)
+            return
+        }
         syncDraft()
         out.putString("page", page); out.putString("query", query); out.putString("filter", filter)
         out.putInt("list_page", listPage); out.putStringArrayList("back_stack", ArrayList(backStack))
-        pendingPermission?.let {
-            out.putString("permission", it)
-            out.putBoolean("permission_requested_before", permissionRequestedBefore)
-        }
-        pendingSettingsPermission?.let { out.putString("settings_permission", it) }
         editor?.let { e ->
             out.putString("editor_seed", NativeRouteStore.encode(listOf(e.seed)))
             e.expected?.let { out.putString("editor_expected", NativeRouteStore.encode(listOf(it))) }
@@ -139,16 +137,6 @@ class SearchProductActivity : Activity() {
     }
     private fun reload() {
         if (busy || !resumed) return
-        // Settings has no reliable permission result code. Read the actual grant after returning.
-        pendingSettingsPermission?.let { key ->
-            pendingSettingsPermission = null
-            if (permissionGranted(key)) {
-                permissionHistory.edit().remove(key).apply()
-                updateScope(key, true)
-                return
-            }
-            notice = "尚未授权；可再次打开系统权限设置，其他搜索功能不受影响。"
-        }
         val epoch = ++generation
         reader?.cancel(true)
         reader = worker.submit {
@@ -204,7 +192,7 @@ class SearchProductActivity : Activity() {
     // API 24–32 and devices using legacy back dispatch still call Activity.onBackPressed().
     @SuppressLint("GestureBackNavigation")
     @Deprecated("Platform back compatibility")
-    override fun onBackPressed() = goBack()
+    override fun onBackPressed() { if (redirectedPermissions) finish() else goBack() }
     private fun legacy() { startActivity(Intent(this, SearchSettingsActivity::class.java)) }
     private fun catalog() { startActivity(Intent(this, SearchCatalogActivity::class.java)) }
     private fun render() {
@@ -216,7 +204,6 @@ class SearchProductActivity : Activity() {
             "settings" to ("设置" to "让搜索按你的习惯工作"),
             "appearance" to ("外观" to "透明背景 · 局部玻璃"),
             "launch" to ("启动与返回" to "新入口回搜索，正常回调继续原操作"),
-            "permissions" to ("权限与能力" to "按功能开启，基础搜索始终可用"),
             "data" to ("数据与备份" to "保留现有格式与恢复机制"))
         val (title, subtitle) = names.getValue(page)
         val extra = if (page == "sources") OmniNativeUi.iconButton(this, "search", "添加来源或入口", OmniPalette(style.dark)) { addMenu() }.apply {
@@ -236,7 +223,6 @@ class SearchProductActivity : Activity() {
             "settings" -> settings(data)
             "appearance" -> appearance(data)
             "launch" -> launch(data)
-            "permissions" -> permissions(data)
             "data" -> dataPage(data)
         }
     }
@@ -516,7 +502,7 @@ class SearchProductActivity : Activity() {
         navigation("启动与返回", "新入口回搜索 · 最近任务隐藏", "app") { go("launch") }
         section("界面与能力")
         navigation("外观", "主题、玻璃材质、字号与搜索栏", "theme") { go("appearance") }
-        navigation("权限与能力", "联系人、日历、助手与身份诊断", "shield") { go("permissions") }
+        navigation("权限与能力", "联系人、日历、助手与身份诊断", "shield") { SearchSettingsNavigation.access(this) }
         section("数据与维护")
         navigation("数据与备份", "现有规则导入导出与损坏隔离", "download") { go("data") }
         navigation("快捷方式与诊断", "实际访问资格、载入数量与失败原因", "shortcut") { startActivity(Intent(this, SearchShortcutsActivity::class.java)) }
@@ -551,106 +537,8 @@ class SearchProductActivity : Activity() {
     private fun launch(data: SearchEntryPresentation.Snapshot) {
         textNotice("桌面或助手新入口回到空搜索；分享文字仅预填。权限、创建器和文件选择返回继续原操作。")
         toggle("自动展开输入法", "仅新搜索会话自动请求键盘", data.options.keyboard) { value -> write { SearchDisplayOptions.update(applicationContext) { it.copy(keyboard = value) } } }
-        navigation("获取助手权限", "打开系统默认助手选择；将替换原助手，保留现有桌面", "shield") { SearchSettingsNavigation.requestAccess(this, "assistant") }
-        navigation("查看助手权限状态与说明", "分别核验服务与快捷方式访问资格", "shield") { SearchSettingsNavigation.access(this) }
+        navigation("默认助手", "查看当前状态或更改系统默认助手", "shield") { SearchSettingsNavigation.access(this, "assistant") }
         textNotice("隐藏最近任务卡片不等于结束进程。旋转与字号调整保留当前查询和筛选。")
-    }
-    private fun permissions(data: SearchEntryPresentation.Snapshot) {
-        textNotice("普通搜索独立可用。静态入口发现无需默认桌面、Root 或助手。")
-        section("本机数据")
-        toggle("已安装应用与快捷入口", "控制本机应用扫描与执行范围", data.prefs.scopes.apps) { value -> write { OmniUiPreferences.update(applicationContext) { it.copy(scopes = it.scopes.copy(apps = value)) } } }
-        for ((key, title) in listOf("contacts" to "联系人", "calendar" to "日历")) {
-            val allowed = permissionGranted(key)
-            val enabled = if (key == "contacts") data.prefs.scopes.contacts else data.prefs.scopes.calendar
-            if (allowed) {
-                // A later platform revocation should get a fresh request, not a stale denial flag.
-                if (permissionHistory.contains(key)) permissionHistory.edit().remove(key).apply()
-                toggle(title, "系统已授权 · 可独立关闭检索", enabled) { value ->
-                    if (value) requestDataPermission(key) else updateScope(key, false)
-                }
-            } else {
-                val blocked = permissionAction(key) == SearchPermissionPolicy.Action.OPEN_SETTINGS
-                navigation(if (blocked) "前往系统设置授权$title" else "授权$title",
-                    if (blocked) "系统不再显示授权弹窗；打开 Search 应用信息后选择权限"
-                    else "打开系统授权请求；授权后启用此类检索", "shield") { requestDataPermission(key) }
-            }
-        }
-        section("系统入口")
-        navigation("获取助手权限", "打开系统默认助手选择；将替换原助手，保留现有桌面", "shield") { SearchSettingsNavigation.requestAccess(this, "assistant") }
-        navigation("查看助手权限状态与说明", "分别查看角色、交互服务及快捷方式访问资格", "shield") { SearchSettingsNavigation.access(this) }
-        section("高级诊断")
-        navigation("Root 身份诊断", "当前不用于搜索，授权不会增加可发现的入口", "settings") { SearchSettingsNavigation.access(this, "root") }
-        textNotice("无障碍搜索、Shizuku 执行、相机扫码、OCR 与 AI 尚未接入。本页不显示模拟授权开关。")
-    }
-    private fun updateScope(key: String, enabled: Boolean) { write { OmniUiPreferences.update(applicationContext) { p ->
-        p.copy(scopes = if (key == "contacts") p.scopes.copy(contacts = enabled) else p.scopes.copy(calendar = enabled))
-    } } }
-    private fun permissionName(key: String): String = when (key) {
-        "contacts" -> Manifest.permission.READ_CONTACTS
-        "calendar" -> Manifest.permission.READ_CALENDAR
-        else -> error("未知授权类型")
-    }
-    private fun permissionGranted(key: String) = checkSelfPermission(permissionName(key)) == PackageManager.PERMISSION_GRANTED
-    private fun permissionAction(key: String) = SearchPermissionPolicy.action(permissionGranted(key),
-        permissionHistory.getBoolean(key, false), shouldShowRequestPermissionRationale(permissionName(key)))
-
-    private fun requestDataPermission(key: String) {
-        if (!resumed || busy || pendingPermission != null || pendingSettingsPermission != null) return
-        when (permissionAction(key)) {
-            SearchPermissionPolicy.Action.ENABLE -> updateScope(key, true)
-            SearchPermissionPolicy.Action.REQUEST -> {
-                pendingPermission = key
-                permissionRequestedBefore = permissionHistory.getBoolean(key, false)
-                permissionHistory.edit().putBoolean(key, true).apply()
-                runCatching { requestPermissions(arrayOf(permissionName(key)), PERMISSION_REQUEST) }
-                    .onFailure {
-                        pendingPermission = null
-                        restorePermissionRequestHistory(key)
-                        notice = "无法打开系统授权请求；可在系统应用信息中为 Search 授权。"
-                        reload()
-                    }
-            }
-            SearchPermissionPolicy.Action.OPEN_SETTINGS -> {
-                pendingSettingsPermission = key
-                runCatching {
-                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-                }.onFailure {
-                    pendingSettingsPermission = null
-                    notice = "系统未提供可用入口，请手动打开设置 → 应用 → Search → 权限。"
-                    reload()
-                }
-            }
-        }
-    }
-    private fun restorePermissionRequestHistory(key: String) {
-        val edit = permissionHistory.edit()
-        if (permissionRequestedBefore) edit.putBoolean(key, true) else edit.remove(key)
-        edit.apply()
-        permissionRequestedBefore = false
-    }
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != PERMISSION_REQUEST) return
-        val key = pendingPermission ?: return; pendingPermission = null
-        // Android can return empty arrays when a request is interrupted. Neither that nor an
-        // unrelated reply is a denial; preserve the history that existed before this request.
-        if (permissions.size != 1 || grantResults.size != 1 || permissions[0] != permissionName(key) ||
-            grantResults[0] !in setOf(PackageManager.PERMISSION_GRANTED, PackageManager.PERMISSION_DENIED)) {
-            restorePermissionRequestHistory(key)
-            notice = "授权请求已取消或中断，可再次点击授权；搜索范围未改变。"
-            reload()
-            return
-        }
-        permissionRequestedBefore = false
-        val allowed = permissionGranted(key)
-        if (allowed) {
-            permissionHistory.edit().remove(key).apply()
-            updateScope(key, true)
-        } else {
-            notice = if (permissionAction(key) == SearchPermissionPolicy.Action.OPEN_SETTINGS)
-                "未授权；再次点击授权可进入系统应用权限设置。" else "未授权；其他搜索功能不受影响。"
-            reload()
-        }
     }
     private fun dataPage(data: SearchEntryPresentation.Snapshot) {
         textNotice("普通规则 JSON 不包含设备绑定的静态引用、应用私有快捷回执、权限或 Root 身份。Demo 的导出格式不是 Android 配置格式。")

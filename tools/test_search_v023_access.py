@@ -50,8 +50,10 @@ class SearchAccessSourceTest(unittest.TestCase):
     def test_main_transparent_host_theme(self):
         activities = ET.parse(APP / "AndroidManifest.xml").findall("application/activity")
         for a in activities:
-            if a.get(NS + "name").split(".")[-1] in ("SearchMainActivity", "SearchAccessActivity", "SearchShortcutsActivity"):
+            if a.get(NS + "name").split(".")[-1] in ("SearchMainActivity", "SearchShortcutsActivity"):
                 self.assertEqual(a.get(NS + "theme"), "@style/SearchTransparentWindow")
+            elif a.get(NS + "name").endswith("SearchAccessActivity"):
+                self.assertEqual(a.get(NS + "theme"), "@style/Theme.OmniFlowSearch.SafePage")
         styles = ET.parse(APP / "res/values/search_transparent_styles.xml")
         host = styles.find("style[@name='SearchTransparentWindow']")
         attrs = {x.get("name"): x.text for x in host.findall("item")}

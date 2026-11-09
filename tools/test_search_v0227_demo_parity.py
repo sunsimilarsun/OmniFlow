@@ -90,7 +90,7 @@ class SearchV0227DemoParityTest(unittest.TestCase):
         }
         self.assertEqual(activities["dev.omniflow.omniflow.SearchMainActivity"],
                          "@style/SearchTransparentWindow")
-        for name in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity"):
+        for name in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity", "SearchAccessActivity"):
             self.assertEqual(activities["dev.omniflow.omniflow." + name],
                              "@style/Theme.OmniFlowSearch.SafePage")
         perms = {item.get(ANDROID + "name") for item in manifest.findall("uses-permission")}

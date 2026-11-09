@@ -37,7 +37,7 @@ class FrostedSearchWindowTest(unittest.TestCase):
         self.assertEqual(launcher.get(ANDROID + "theme"),
                          "@style/SearchTransparentWindow")
         self.assertEqual(launcher.get(ANDROID + "exported"), "true")
-        for page in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity"):
+        for page in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity", "SearchAccessActivity"):
             activity = activities["dev.omniflow.omniflow." + page]
             self.assertEqual(activity.get(ANDROID + "theme"),
                              "@style/Theme.OmniFlowSearch.SafePage")

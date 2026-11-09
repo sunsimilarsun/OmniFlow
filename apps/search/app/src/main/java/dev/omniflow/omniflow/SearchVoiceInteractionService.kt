@@ -9,11 +9,11 @@ class SearchVoiceInteractionService : VoiceInteractionService() {
         super.onReady()
         setDisabledShowContext(VoiceInteractionSession.SHOW_WITH_ASSIST or
             VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
-        NativeShortcutSearch.invalidate()
+        SearchPermissionStateMonitor.announceAssistantChange(this)
     }
 
     override fun onShutdown() {
-        NativeShortcutSearch.invalidate()
+        SearchPermissionStateMonitor.announceAssistantChange(this)
         super.onShutdown()
     }
 }

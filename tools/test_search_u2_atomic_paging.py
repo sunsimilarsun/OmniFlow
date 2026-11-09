@@ -83,7 +83,7 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
             "SearchProductActivity", "SearchAccessActivity", "SearchShortcutsActivity",
             "SearchPersonalActivity", "SearchBackupActivity", "SearchSettingsHubActivity",
             "SearchIconSettingsActivity"})
-        for name in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity"):
+        for name in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity", "SearchAccessActivity"):
             self.assertEqual(pages["dev.omniflow.omniflow." + name].get(
                 ANDROID + "theme"), "@style/Theme.OmniFlowSearch.SafePage")
         main = self.source("SearchMainActivity.kt")

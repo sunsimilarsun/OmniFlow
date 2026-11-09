@@ -90,7 +90,7 @@
             android:taskAffinity="dev.omniflow.search.settings" android:excludeFromRecents="false"
             android:label="Search 设置" android:launchMode="singleTop"
             android:exported="false"
-            android:theme="@style/SearchTransparentWindow" />
+            android:theme="@style/Theme.OmniFlowSearch.SafePage" />
         <activity
             android:name="dev.omniflow.omniflow.SearchShortcutsActivity"
             android:taskAffinity="dev.omniflow.search.settings" android:excludeFromRecents="false"
