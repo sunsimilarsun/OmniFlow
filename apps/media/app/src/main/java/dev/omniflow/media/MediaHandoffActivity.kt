@@ -64,6 +64,7 @@ class MediaHandoffActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (MediaTrialHandoff.handle(this)) return
         @Suppress("DEPRECATION")
         val retained = lastNonConfigurationInstance as? OperationState
         operation = retained ?: OperationState()

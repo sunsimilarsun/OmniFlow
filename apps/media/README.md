@@ -2,7 +2,9 @@
 
 安装身份：`dev.omniflow.media`。应用名：**OmniFlow Media**。本工程独立构建，启动、播放、保存、媒体库和数据库均由 Media 自己持有。
 
-当前版本 **0.3.0-dev / code 4 已在 Windows 构建 Debug 与 R8 优化 Benchmark APK**，两个 variant 各 164 项测试通过、0 跳过，Lint 各 0 错误、91 警告。新增 HLS/DASH 已保存资源的核验与 MP4 合并导出，以及媒体标题显示、检索和导出命名。实现与完整证据见 [合并导出记录](../../docs/MEDIA_MERGE_EXPORT_20261110.md)。此前可靠性与媒体库功能见 [0.2.0 记录](../../docs/MEDIA_RELIABILITY_DAILY_20261110.md)。真机安装、解码、SAF 提供方、后台生命周期与 Browser 双 APK 联调仍待验证。
+当前源码 **0.4.0-dev / code 5** 增加 Browser [V2 临时试播](../../docs/contracts/media-trial-playback-v2.md)：直接播放、每候选独立请求上下文、12 秒准备期限和失败切换所选候选。凭据会话只在内存中保留，进程退出需回网页重开；播放后的错误不会自动换另一视频。本轮本地构建证据归档于 `D:/Android/Builds/OmniFlow-media-direct-play-20261110`，以该目录的实际 APK 报告为准。
+
+此前 **0.3.0-dev / code 4** 已在 Windows 构建两个 variant，各 164 项测试通过、0 跳过，Lint 各 0 错误、91 警告。HLS/DASH 核验与 MP4 合并导出、媒体标题检索/命名继续保留，见 [合并导出记录](../../docs/MEDIA_MERGE_EXPORT_20261110.md)。真机安装、解码、SAF 提供方、后台生命周期与 Browser 双 APK 联调仍待验证。
 
 ## 使用入口与三种模式
 
@@ -20,7 +22,7 @@ URL、格式和可选 UA 草稿在入口切换、Activity 重建时保留。等�
 
 系统文件选择器使用 SAF。已获得可持久授权的 `content:` URI 会保存授权；重开时重新验证可读性。只有临时授权的文件，重启或授权失效后需重新选择。播放器不直接读取其他 App 私有路径。
 
-外部 `ACTION_VIEW`、单项 `ACTION_SEND` 和 [Browser 结构化协议](../../docs/contracts/media-handoff-v1.md) 均经过可见确认界面。不会把外部 JSON 当作任意 Intent、组件类名或代码执行入口。
+外部 `ACTION_VIEW`、单项 `ACTION_SEND` 和 [V1 Browser 结构化协议](../../docs/contracts/media-handoff-v1.md) 经过可见确认界面。同签名 Browser 的 V2 试播使用用户在 Browser 中明确选择的队列直接打开；不会把外部 JSON 当作任意 Intent、组件类名或代码执行入口。
 
 ## 真实引擎与缓存关系
 

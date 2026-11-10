@@ -1,0 +1,27 @@
+package dev.omniflow.media
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class MediaTrialWireInteropTest {
+    private fun fixture(name: String) = javaClass.getResource("/media-trial-v2/$name.json")!!.readText().trim()
+
+    @Test fun actualMediaReceiverAcceptsExactBrowserEncoderFixtureAndKeepsCandidateContexts() {
+        val json = fixture("request")
+        val received = MediaTrialPlaybackContract.decodeRequest(json)
+        assertEquals(json, MediaTrialPlaybackContract.encode(received))
+        assertEquals(2, received.candidates.size)
+        assertEquals("interop-trial-20261110", received.requestId)
+        assertNotEquals(received.candidates[0].requestContext!!.resourceOrigin, received.candidates[1].requestContext!!.resourceOrigin)
+    }
+    @Test fun actualMediaReceiptSerializerMatchesBrowserReceiverFixtures() {
+        for ((file, status, reason) in listOf(Triple("accepted-receipt", "accepted", null),
+            Triple("unsupported-receipt", "rejected", "UNSUPPORTED_VERSION"))) {
+            val expected = JSONObject(fixture(file))
+            val actual = JSONObject(MediaHandoffContract.Receipt("interop-trial-20261110", status, reason = reason).toJson())
+            assertEquals(expected.keys().asSequence().toSet(), actual.keys().asSequence().toSet())
+            for (key in expected.keys()) assertEquals(expected.get(key), actual.get(key))
+        }
+    }
+}

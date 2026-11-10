@@ -1,0 +1,111 @@
+package dev.omniflow.media
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class MediaTrialPlaybackContractTest {
+    private val page = "https://page.example/"
+    private val uri = "https://cdn.example/master.m3u8?sign=a%2Bb&track=1&track=2"
+    private fun candidate(url: String = uri) = MediaTrialPlaybackContract.Candidate(url, "示例 🎬",
+        "application/vnd.apple.mpegurl", MediaTrialPlaybackContract.RequestContext(
+            MediaTrialPlaybackContract.httpOrigin(url)!!, linkedMapOf("User-Agent" to "Browser/1.0",
+                "Referer" to "https://page.example/watch?id=1", "Origin" to "https://page.example", "Cookie" to "sid=synthetic")))
+    private fun request() = MediaTrialPlaybackContract.prepare("https://page.example/watch#section",
+        listOf(candidate(), candidate("https://other.example/movie.mp4")), "trial-123")
+    private fun rejects(reason: String? = null, action: () -> Unit) {
+        try { action(); fail("Expected rejection") }
+        catch (error: MediaTrialPlaybackContract.InvalidRequest) { reason?.let { assertEquals(it, error.reasonCode) } }
+    }
+
+    @Test fun roundTripPreservesCandidateOrderSignedQueriesAndPerCandidateScope() {
+        val expected = request()
+        val actual = MediaTrialPlaybackContract.decodeRequest(MediaTrialPlaybackContract.encode(expected))
+        assertEquals(expected, actual)
+        assertEquals(uri, actual.candidates.first().uri)
+        assertEquals(page, actual.pageUrl)
+        assertEquals("https://other.example/", actual.candidates[1].requestContext!!.resourceOrigin)
+        assertEquals("https://page.example/watch?id=1", actual.candidates.first().requestContext!!.headers["Referer"])
+    }
+
+    @Test fun savingAndOldVersionCannotUseCredentialBearingTrialProtocol() {
+        rejects("unsupported_operation") { MediaTrialPlaybackContract.encode(request().copy(operation = "download")) }
+        rejects("unsupported_operation") { MediaTrialPlaybackContract.encode(request().copy(operation = "play_and_save")) }
+        rejects("unsupported_version") { MediaTrialPlaybackContract.encode(request().copy(version = 1)) }
+        assertNull(MediaHandoffContract.parse(MediaTrialPlaybackContract.encode(request())).request)
+    }
+
+    @Test fun candidatesHaveOneToFiveUniqueUrisAndNoImplicitQueueExpansion() {
+        rejects { MediaTrialPlaybackContract.prepare(page, emptyList()) }
+        rejects { MediaTrialPlaybackContract.prepare(page, listOf(candidate(), candidate())) }
+        rejects { MediaTrialPlaybackContract.prepare(page, (1..6).map { candidate("https://cdn.example/$it.mp4") }) }
+        assertEquals(5, MediaTrialPlaybackContract.prepare(page, (1..5).map { candidate("https://cdn.example/$it.mp4") }).candidates.size)
+    }
+
+    @Test fun contextScopeAndPageOriginAreStrictAndFullRefererStaysOnThePageOrigin() {
+        val c = candidate()
+        val headers = c.requestContext!!.headers
+        for (changed in listOf(headers + ("Referer" to "https://different.example/watch"),
+            headers + ("Referer" to "https://page.example/watch#secret"), headers + ("Origin" to page),
+            headers + ("Origin" to "https://different.example"), headers + ("Authorization" to "Bearer synthetic"))) {
+            rejects { MediaTrialPlaybackContract.prepare(page, listOf(c.copy(requestContext = c.requestContext.copy(headers = changed)))) }
+        }
+        rejects { MediaTrialPlaybackContract.prepare(page, listOf(c.copy(requestContext = c.requestContext.copy(resourceOrigin = page)))) }
+        rejects { MediaTrialPlaybackContract.encode(request().copy(pageUrl = "https://page.example/path")) }
+    }
+
+    @Test fun credentialsAndSourcePageDetailsAreNeverSentOverCleartext() {
+        val http = MediaTrialPlaybackContract.Candidate("http://cdn.example/video.mp4", requestContext =
+            MediaTrialPlaybackContract.RequestContext("http://cdn.example/", mapOf("Cookie" to "sid=x")))
+        rejects { MediaTrialPlaybackContract.prepare(page, listOf(http)) }
+        rejects { MediaTrialPlaybackContract.prepare(page, listOf(http.copy(requestContext = http.requestContext!!.copy(
+            headers = mapOf("Referer" to page))))) }
+        assertEquals("http://cdn.example/video.mp4", MediaTrialPlaybackContract.prepare(page,
+            listOf(http.copy(requestContext = null))).candidates.single().uri)
+    }
+
+    @Test fun controlsOversizedHeadersInvalidTextAndNonHttpUrisAreRejected() {
+        val c = candidate()
+        for (cookie in listOf("sid=x\r\nX-Injected: yes", "x".repeat(4097), "\u0000")) {
+            rejects { MediaTrialPlaybackContract.prepare(page, listOf(c.copy(requestContext = c.requestContext!!.copy(
+                headers = mapOf("Cookie" to cookie))))) }
+        }
+        for (url in listOf("blob:https://page.example/id", "file:///secret", "https://a:b@cdn.example/a.mp4",
+            "https://cdn.example:70000/a.mp4", "https://cdn.example/a.mp4#fragment")) {
+            rejects { MediaTrialPlaybackContract.prepare(page, listOf(c.copy(uri = url, requestContext = null))) }
+        }
+        rejects { MediaTrialPlaybackContract.prepare(page, listOf(c.copy(title = "bad\uD800"))) }
+    }
+
+    @Test fun malformedDuplicateUnknownAndCoercedJsonCannotReachPlayback() {
+        val encoded = MediaTrialPlaybackContract.encode(request())
+        for (invalid in listOf(encoded.replace("\"version\":2", "\"version\":\"2\""),
+            encoded.replace("\"version\":2", "\"version\":2,\"version\":2"),
+            encoded.replace("\"version\":2", "\"version\":2,\"unknown\":1"),
+            encoded.replace("\"version\":2", "\"version\":2.0"), encoded + "{}",
+            encoded.replace("\"Cookie\":\"sid=synthetic\"", "\"Cookie\":\"a\",\"Cookie\":\"b\""),
+            encoded.replace("\"candidates\":[", "\"candidates\":{\"first\":"))) {
+            rejects { MediaTrialPlaybackContract.decodeRequest(invalid) }
+        }
+    }
+
+    @Test fun totalUtf8BudgetRejectsLargeMultiCandidateContexts() {
+        val list = (1..5).map { candidate("https://cdn.example/$it.mp4").copy(title = "片".repeat(256),
+            requestContext = MediaTrialPlaybackContract.RequestContext("https://cdn.example/", mapOf("Cookie" to "a".repeat(4096)))) }
+        rejects("request_too_large") { MediaTrialPlaybackContract.encode(MediaTrialPlaybackContract.prepare(page, list)) }
+        rejects { MediaTrialPlaybackContract.decodeRequest(" ".repeat(24577)) }
+    }
+
+    @Test fun printableObjectsDoNotExposeUrlsCookiesOrRefererPaths() {
+        val r = request()
+        val printable = r.toString() + r.candidates + r.candidates.first().requestContext
+        for (secret in listOf("sign=", "synthetic", "watch?id=1", "cdn.example", "示例")) assertFalse(printable.contains(secret))
+    }
+
+    @Test fun headerScopeIncludesSchemeHostAndPortAndRejectsRawUnknownHeaders() {
+        val context = candidate().requestContext!!
+        assertEquals(context.headers, MediaTrialPlaybackContract.headersForTarget(context, "https://cdn.example/segment.ts"))
+        for (target in listOf("https://other.example/segment.ts", "http://cdn.example/segment.ts", "https://cdn.example:444/segment.ts"))
+            assertTrue(MediaTrialPlaybackContract.headersForTarget(context, target).isEmpty())
+        assertTrue(MediaTrialPlaybackContract.headersForTarget(context.copy(headers = mapOf("Authorization" to "secret")), uri).isEmpty())
+    }
+}

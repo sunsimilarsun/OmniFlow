@@ -21,7 +21,12 @@ def verify(root):
         text = re.sub(r'/\*.*?\*/|//[^\n]*', '', path.read_text(encoding="utf-8"), flags=re.S)
         assert not banned.search(text), f"Forbidden independent Media dependency: {path}"
     combined = "\n".join(p.read_text(encoding="utf-8") for p in sources)
-    assert len(re.findall(r'\bExoPlayer\.Builder\s*\(', combined)) == 1, "Playback must have one authoritative ExoPlayer builder"
+    builders = [p.name for p in sources if re.search(r'\bExoPlayer\.Builder\s*\(', p.read_text(encoding="utf-8"))]
+    assert sorted(builders) == ['MediaTrialPlayerOwner.kt', 'PlaybackSessionOwner.kt'], \
+        "Only the persistent playback owner and isolated in-memory trial owner may create players"
+    trial = (project / 'app/src/main/java/dev/omniflow/media/MediaTrialPlayerOwner.kt').read_text(encoding="utf-8")
+    assert not re.search(r'\b(?:SimpleCache|MediaOfflineDownloads|MediaPlaylistStore|MediaRecentItems|MediaHandoffLedger)\b', trial), \
+        "Credential-bearing trials must not enter persistence pipelines"
     assert len(re.findall(r'\bSimpleCache\s*\(', combined)) == 1, "One process-wide persistent media cache owner required"
     manifest = ET.parse(project / "app/src/main/AndroidManifest.xml").getroot()
     a = '{http://schemas.android.com/apk/res/android}'
@@ -31,6 +36,7 @@ def verify(root):
     assert components['dev.omniflow.omniflow.MediaDownloadService'].get(a + 'foregroundServiceType') == 'dataSync'
     assert components['dev.omniflow.omniflow.MediaPlaybackService'].get(a + 'foregroundServiceType') == 'mediaPlayback'
     assert components['dev.omniflow.media.MediaHandoffActivity'].get(a + 'exported') == 'true'
+    assert components['dev.omniflow.media.MediaTrialPlayerActivity'].get(a + 'exported') == 'false'
     for component in ('MediaPlayerActivity', 'MediaDownloadsActivity', 'MediaDownloadService', 'MediaPlaybackService'):
         assert components['dev.omniflow.omniflow.' + component].get(a + 'exported') == 'false'
     assert not any('ACCESSIBILITY' in item.get(a + 'name', '') or 'QUERY_ALL_PACKAGES' in item.get(a + 'name', '') for item in manifest)
