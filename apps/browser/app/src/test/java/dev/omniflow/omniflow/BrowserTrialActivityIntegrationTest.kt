@@ -212,6 +212,8 @@ class BrowserTrialActivityIntegrationTest {
                 mimeType = "video/mp4"), candidate.contextIdentity, candidate.pageGeneration)
             invoke(h.activity, "sendMedia", tab, candidate, "play_and_save")
             val started = shadowOf(h.activity).nextStartedActivityForResult
+            // Robolectric keeps result launches and ordinary launch history in separate queues.
+            assertEquals(started.intent, shadowOf(h.activity).nextStartedActivity)
             val request = BrowserMediaHandoffContract.decodeRequest(
                 started.intent.getStringExtra(BrowserMediaHandoffContract.EXTRA_REQUEST)!!)
             val result = Intent().putExtra(BrowserMediaHandoffContract.EXTRA_REQUEST,
