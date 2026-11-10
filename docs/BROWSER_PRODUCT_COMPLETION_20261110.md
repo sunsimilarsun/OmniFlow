@@ -13,9 +13,39 @@
 
 ## 本地验证与交付
 
-候选实现已完成，最终冻结源码的双变体测试、Lint、R8 构建与签名验收正在执行。本节在实际完成后填写提交、结果、文件路径和校验值；当前不把候选编译或前一版结果当作本版完整通过。
+**最终 Windows 本地构建通过。** 交付只使用 `D:/Android/Builds/OmniFlow-browser-completion-20261110/verified/`，其 `build-result.json` 状态为 `LOCAL_WINDOWS_BUILD_PASS`。
 
-诊断目录：`D:/Android/Builds/OmniFlow-browser-completion-20261110/`。首轮 Kotlin 编译成功；首轮 Debug 183 项测试中 7 项失败，原始记录保留于 `validation-first.log` 和 `first-debug-junit/`。其中分享语句含网址被过度拒绝已修正；弹窗测试补齐主线程事件派发，保留原错误反馈和数据保护断言。恢复提示期间新链接、旋转和渲染器恢复边界另加回归。
+- 运行源码：`f72e1410886cc242bbead97923b59cef5a46b823`；主体实现：`de0c77de694b8d0158443fcdfd5a9afbeab8d62b`。
+- 分支：`codex/browser-product-completion-20261110`；工作树：`D:/Documents/git/OmniFlow-browser-20261109`。
+- 构建前后 Browser 输入指纹一致：`52369ced8eb527584b0327a32c3d44d6e647e1ca32edc10b7fbba3becd120c35`，开始构建时 Browser 工作树干净。
+
+| 检查 | 最终结果 |
+|---|---|
+| Benchmark / Debug JUnit | 各 189 项通过，0 失败、0 错误、0 跳过；本次两变体完整任务均执行 |
+| Benchmark / Debug Lint | 各 0 错误、0 警告，原始 XML 已归档 |
+| Python HTTP 夹具 | 11 项通过，见上级目录 `fixture-tests.log` |
+| 优化 APK | R8 代码与资源裁剪完成，APK 非 debuggable；未携带原生库，由 Android 提供 WebView |
+| 应用身份 | `dev.omniflow.browser`，`0.2.0-dev` / `4`，minSdk 24 / targetSdk 36 |
+| 签名 | 两包 APK v2 验证通过，与 0.1.2 使用同一本地 Android debug 证书，非正式生产签名 |
+
+相对上一版新增 54 项测试，覆盖偏好校验、原生首页、深浅主题、旧收藏兼容及非法编辑保护、收藏与首页联动、外部输入、持久会话、恢复弹窗旋转、标签上限和渲染器异常。Android 界面回归使用 Robolectric API 33，不是实际 Chromium 或手机交互验收。Lint 零警告不代表 Gradle 日志没有兼容 API 弃用及实验性 R8 提示；没有新增全局 Lint 禁用或 baseline。
+
+| APK（位于 `verified/`） | 字节 | SHA-256 |
+|---|---:|---|
+| `OmniFlow-Browser-0.2.0-dev-4-benchmark.apk` | 414,954 | `7eb234dc0ff93bfcbadf66d3863f2d67ae5fca0b3aa0f6337ccb01323916e9d1` |
+| `OmniFlow-Browser-0.2.0-dev-4-debug.apk` | 2,725,394 | `7e9ff1775672504345c319be1dfa80f32523a06db205013b49fd1836296d105e` |
+
+交付使用 benchmark 优化包，Debug 留作诊断。证书 SHA-256 为 `c56f6e68179eac4a7f98882e2b609e16d493f2e2f754bd5e466b60f6f977d713`。构建使用 Gradle 8.13、AGP 8.13.2、Kotlin 2.3.0，Gradle 运行于 JDK 21，编译与测试 toolchain 为 JDK 17；最终 Gradle 耗时 3 分 56 秒。
+
+最终执行命令：
+
+```powershell
+& ./apps/browser/tools/build_browser.ps1 -Gradle D:/Android/Gradle/gradle-8.13/bin/gradle.bat -AndroidSdk D:/Android/Sdk -Output D:/Android/Builds/OmniFlow-browser-completion-20261110/verified -IncludeDebug -Offline -RobolectricSdkDir D:/Android/Builds/OmniFlow-b10-validation-20261028/robolectric-runtime -MaxWorkers 1
+```
+
+诊断目录：`D:/Android/Builds/OmniFlow-browser-completion-20261110/`。首轮 Kotlin 编译成功；首轮 Debug 183 项测试中 7 项失败，原始记录保留于 `validation-first.log` 和 `first-debug-junit/`。其中分享语句含网址被过度拒绝已修正；弹窗测试补齐主线程事件派发，保留原错误反馈和数据保护断言。恢复提示期间新链接、旋转和渲染器恢复边界另加回归。第一份冻结候选 `de0c77de` 在 `attempt-1/` 中两变体各 188 项通过、Lint 0/0、构建验签通过；随后修正深色设置输入框和复选框的主题上下文并增加回归，最终交付以 `f72e1410` 的 `verified/` 为准。早期记录保留，不用后继结果覆盖。
+
+`verified/` 另附 JUnit XML、Lint XML、构建与签名日志、R8 映射和独立交付核验文件 `delivery-verification.json`。优化包比上一版增加 29,808 字节，包含本轮功能；未据此声称真机性能或包体积较上一版提升。
 
 ## 验证边界
 
