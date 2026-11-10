@@ -218,24 +218,31 @@ class BrowserTrialActivityIntegrationTest {
         }
     }
 
-    @Test fun downloadStillRequiresVerificationAndDoesNotLaunchTheTrialInstead() {
+    @Test fun downloadWithKnownContextRequirementDoesNotLaunchTheTrialInstead() {
         harness().use { h ->
             val tab = tab(h.activity)
-            invoke(h.activity, "sendMedia", tab, seed(tab), "download")
+            val candidate = seed(tab)
+            sniffer(tab).observeProbeResult(candidate.url, MediaProbePolicy.Result(null, "HTTP 403",
+                state = MediaSniffer.Status.NEEDS_CONTEXT), candidate.contextIdentity, candidate.pageGeneration)
+            invoke(h.activity, "sendMedia", tab, candidate, "download")
             assertNull(shadowOf(h.activity).nextStartedActivity)
-            assertTrue((field(h.activity, "status") as TextView).text.contains("下载条件"))
+            assertTrue((field(h.activity, "status") as TextView).text.contains("下载检查未通过"))
             assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing)
+            assertNull(field(h.activity, "pendingMediaSave"))
         }
     }
 
     @Test fun playAndSaveShowsVisibleReasonAndOffersExplicitTrialWithoutCreatingDownload() {
         harness().use { h ->
             val tab = tab(h.activity)
-            invoke(h.activity, "sendMedia", tab, seed(tab), "play_and_save")
+            val candidate = seed(tab)
+            sniffer(tab).observeProbeResult(candidate.url, MediaProbePolicy.Result("HLS", "AES-128",
+                state = MediaSniffer.Status.ENCRYPTED), candidate.contextIdentity, candidate.pageGeneration)
+            invoke(h.activity, "sendMedia", tab, candidate, "play_and_save")
             val dialog = ShadowAlertDialog.getLatestAlertDialog()
             assertTrue(dialog.isShowing)
-            assertTrue(dialog.findViewById<TextView>(android.R.id.message).text.contains("先通过下载能力核验"))
-            assertEquals("核验下载能力", dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text.toString())
+            assertTrue(dialog.findViewById<TextView>(android.R.id.message).text.contains("当前不支持保存或合并"))
+            assertEquals(View.GONE, dialog.getButton(AlertDialog.BUTTON_NEUTRAL).visibility)
             assertNull(shadowOf(h.activity).nextStartedActivity)
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
             shadowOf(Looper.getMainLooper()).idle()
@@ -244,18 +251,24 @@ class BrowserTrialActivityIntegrationTest {
         }
     }
 
-    @Test fun playAndSaveWhileProbingShowsVisibleFeedbackAndDoesNotSilentlyLaunchSave() {
+    @Test fun verifiedPlayAndSaveDoesNotWaitForAnotherResourcesBackgroundCheck() {
         harness().use { h ->
             val tab = tab(h.activity)
             val candidate = seed(tab)
+            sniffer(tab).observeProbeResult(candidate.url, MediaProbePolicy.Result("VIDEO", "verified",
+                mimeType = "video/mp4"), candidate.contextIdentity, candidate.pageGeneration)
+            seed(tab, "another.mp4")
             invoke(h.activity, "scanMediaAutomatically")
             assertTrue(h.auto.isBusy)
             invoke(h.activity, "sendMedia", tab, candidate, "play_and_save")
-            val dialog = ShadowAlertDialog.getLatestAlertDialog()
-            assertTrue(dialog.isShowing)
-            assertTrue(dialog.findViewById<TextView>(android.R.id.message).text.contains("尚未发送保存请求"))
+            val started = shadowOf(h.activity).nextStartedActivity!!
+            val request = BrowserMediaHandoffContract.decodeRequest(started.getStringExtra(BrowserMediaHandoffContract.EXTRA_REQUEST)!!)
+            assertEquals("play_and_save", request.operation)
+            assertEquals(candidate.url, request.uri)
+            assertFalse(h.auto.isBusy)
+            h.workers.runAll()
+            shadowOf(Looper.getMainLooper()).idle()
             assertNull(shadowOf(h.activity).nextStartedActivity)
-            assertTrue(h.auto.isBusy)
         }
     }
 

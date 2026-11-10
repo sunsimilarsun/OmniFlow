@@ -153,6 +153,10 @@ class BrowserActivity : Activity() {
     private var mediaProbeWorkers: ExecutorService? = null
     private var manualProbeCancellation: MediaProbeVerifier.Cancellation? = null
     private var manualProbeGeneration = 0L
+    private val mediaSaveVerifier by lazy { MediaProbeVerifier() }
+    private class PendingMediaSave(val tab: Tab, val candidate: MediaSniffer.Candidate, val operation: String)
+    private var pendingMediaSave: PendingMediaSave? = null
+    private var mediaSaveProgress: AlertDialog? = null
     private var readerPanel: View? = null
     private var readerRequestId = 0
     private var pendingExplicitReader = false
@@ -2748,7 +2752,8 @@ class BrowserActivity : Activity() {
     private fun canProbeNow(tab: Tab, target: MediaSniffer.Potential): Boolean =
         tab.sniffer.canProbe(target.url, target.contextIdentity, target.pageGeneration)
 
-    private fun runProbe(tab: Tab, targets: List<MediaSniffer.Potential>, verifier: MediaProbeVerifier) {
+    private fun runProbe(tab: Tab, targets: List<MediaSniffer.Potential>, verifier: MediaProbeVerifier,
+        onComplete: (() -> Unit)? = null) {
         if (mediaProbing || mediaAutoVerifier.isBusy) { showMessage("媒体验证正在进行，请等待结果"); return }
         mediaAutoVerifier.pause()
         mediaProbing = true
@@ -2759,7 +2764,7 @@ class BrowserActivity : Activity() {
         val workers = mediaProbeWorkers ?: Executors.newFixedThreadPool(2) { task ->
             Thread(task, "browser-media-verify").apply { isDaemon = true }
         }.also { mediaProbeWorkers = it }
-        showMessage("正在有限验证 ${targets.size} 条媒体资源…")
+        if (onComplete == null) showMessage("正在有限验证 ${targets.size} 条媒体资源…")
         for (target in targets) workers.execute {
             try {
                 if (observedActiveTab === tab && resumed && tab.sniffer.generation() == generation && sniffingEnabled && !Thread.currentThread().isInterrupted && canProbeNow(tab, target)) {
@@ -2773,18 +2778,26 @@ class BrowserActivity : Activity() {
                     mediaProbing = false
                     manualProbeCancellation = null
                     if (resumed && !isFinishing && !isDestroyed && currentTab() === tab && tab.sniffer.generation() == generation) {
-                        showMessage("有限验证已结束；请查看每条资源状态")
-                        updateChrome(); refreshMediaPanel(); scanMediaAutomatically()
+                        updateChrome(); refreshMediaPanel()
+                        if (onComplete != null) onComplete() else {
+                            showMessage("有限验证已结束；请查看每条资源状态")
+                            scanMediaAutomatically()
+                        }
                     }
                 }
             }
         }
     }
     private fun cancelManualProbes() {
+        clearPendingMediaSave()
         manualProbeGeneration++
         manualProbeCancellation?.cancel(); manualProbeCancellation = null
         mediaProbeWorkers?.shutdownNow(); mediaProbeWorkers = null
         mediaProbing = false
+    }
+    private fun clearPendingMediaSave() {
+        pendingMediaSave = null
+        mediaSaveProgress?.dismiss(); mediaSaveProgress = null
     }
     private fun mediaRequest(tab: Tab, c: MediaSniffer.Candidate, operation: String) =
         BrowserMediaHandoffContract.prepare(operation, c.url, BrowserMediaPresentation.title(c),
@@ -2798,20 +2811,75 @@ class BrowserActivity : Activity() {
             Toast.makeText(this, "网页或资源已变化，请重新选择", Toast.LENGTH_SHORT).show()
             return
         }
-        if (mediaProbing || mediaAutoVerifier.isBusy) {
-            showMediaSaveFeedback(tab, c, operation, "正在核验媒体的下载条件。此次尚未发送保存请求，请在核验结束后重试；也可以先仅试播。")
+        if (pendingMediaRequestId != null) {
+            showMediaSaveFeedback(tab, c, operation, "上一保存请求仍在等待回执，请先在 Media 检查任务。本次没有重复提交。", pendingTask = true)
             return
         }
-        if (!c.canDownload) {
-            val detail = when (c.status) {
-                MediaSniffer.Status.NEEDS_CONTEXT -> "保存请求不携带网页登录凭据，当前下载检查未通过。仅试播可以临时使用网页上下文。"
-                MediaSniffer.Status.ENCRYPTED -> "此清单使用标准加密，可以仅试播；当前不支持保存或合并。"
-                MediaSniffer.Status.EXPIRED -> "媒体链接可能已过期，请刷新网页重新获取地址，或重新核验。"
-                else -> "边下边播包含保存任务，需要先通过下载能力核验；仅试播不受这个条件限制。"
+        pendingMediaSave?.let { pending ->
+            if (currentCandidate(pending.tab, pending.candidate) != null) {
+                showMessage("正在准备保存，完成后会自动继续，请勿重复点击")
+                mediaSaveProgress?.let { if (!it.isShowing) it.show() }
+                return
             }
-            showMediaSaveFeedback(tab, c, operation, c.status.label + "；当前未满足下载条件。\n\n" + detail)
+            cancelManualProbes()
+        }
+        if (!c.canDownload && (c.status != MediaSniffer.Status.UNVERIFIED ||
+                !tab.sniffer.canProbe(c.url, c.contextIdentity, c.pageGeneration))) {
+            showMediaSaveUnavailable(tab, c, operation)
             return
         }
+        // An explicit save owns this one bounded check; unrelated background work must not block it.
+        mediaAutoVerifier.pause()
+        cancelManualProbes()
+        val latest = currentCandidate(tab, c) ?: return
+        if (latest.canDownload) launchMediaSave(tab, latest, operation)
+        else if (latest.status == MediaSniffer.Status.UNVERIFIED &&
+            tab.sniffer.canProbe(latest.url, latest.contextIdentity, latest.pageGeneration)) {
+            prepareMediaSave(tab, latest, operation)
+        } else showMediaSaveUnavailable(tab, latest, operation)
+    }
+    private fun prepareMediaSave(tab: Tab, candidate: MediaSniffer.Candidate, operation: String) {
+        val pending = PendingMediaSave(tab, candidate, operation)
+        pendingMediaSave = pending
+        val title = if (operation == "play_and_save") "正在准备边下边播" else "正在准备保存媒体"
+        showMessage("$title，完成后会自动继续…")
+        val dialog = AlertDialog.Builder(this).setTitle(title)
+            .setMessage("正在检查这个资源的保存条件（最多 8 秒）。符合条件后会自动继续，无需再次点击。")
+            .setNegativeButton("取消") { _, _ -> if (pendingMediaSave === pending) cancelManualProbes() }
+            .setOnCancelListener { if (pendingMediaSave === pending) cancelManualProbes() }
+        if (currentPlaybackCandidate(tab, candidate) != null) {
+            dialog.setPositiveButton("仅播放") { _, _ ->
+                if (pendingMediaSave === pending) {
+                    cancelManualProbes()
+                    sendTrialPlayback(tab, listOf(candidate))
+                }
+            }
+        }
+        mediaSaveProgress = dialog.show()
+        val target = MediaSniffer.Potential(candidate.url, candidate.safeHeaders,
+            candidate.contextIdentity, candidate.pageGeneration)
+        runProbe(tab, listOf(target), mediaSaveVerifier) {
+            if (pendingMediaSave !== pending) return@runProbe
+            clearPendingMediaSave()
+            val latest = currentCandidate(tab, candidate)?.takeIf { resumed } ?: return@runProbe
+            // No recursive sendMedia: a failed check cannot start another check or submit an old intent.
+            if (latest.id != candidate.id) {
+                showMediaSaveFeedback(tab, latest, operation, "资源已归入其他媒体清单，请重新选择要保存的资源。")
+            } else if (latest.canDownload) launchMediaSave(tab, latest, operation)
+            else showMediaSaveUnavailable(tab, latest, operation)
+        }
+    }
+    private fun showMediaSaveUnavailable(tab: Tab, c: MediaSniffer.Candidate, operation: String) {
+        val detail = when (c.status) {
+            MediaSniffer.Status.NEEDS_CONTEXT -> "保存请求不携带网页登录凭据，当前下载检查未通过。仅播放可以临时使用网页上下文。"
+            MediaSniffer.Status.ENCRYPTED -> "此清单使用标准加密，可以仅播放；当前不支持保存或合并。"
+            MediaSniffer.Status.EXPIRED -> "媒体链接可能已过期，请刷新网页重新获取地址。"
+            else -> c.evidence.take(320).ifBlank { "当前资源未满足保存条件，可以先播放或返回网页。" }
+        }
+        showMediaSaveFeedback(tab, c, operation, c.status.label + "；当前未满足保存条件。\n\n" + detail)
+    }
+    private fun launchMediaSave(tab: Tab, candidate: MediaSniffer.Candidate, operation: String) {
+        val c = currentCandidate(tab, candidate)?.takeIf { resumed && it.canDownload } ?: return
         if (pendingMediaRequestId != null) {
             showMediaSaveFeedback(tab, c, operation, "上一保存请求仍在等待回执，请先在 Media 检查任务。本次没有重复提交。", pendingTask = true)
             return
@@ -2847,12 +2915,11 @@ class BrowserActivity : Activity() {
         }
         if (pendingTask) {
             dialog.setNeutralButton("查看 Media 任务") { _, _ -> openMediaLibrary() }
-        } else if (!mediaProbing && !mediaAutoVerifier.isBusy && tab.sniffer.canProbe(
+        } else if (candidate.status == MediaSniffer.Status.UNVERIFIED && !mediaProbing && tab.sniffer.canProbe(
                 candidate.url, candidate.contextIdentity, candidate.pageGeneration)) {
-            dialog.setNeutralButton("核验下载能力") { _, _ ->
+            dialog.setNeutralButton("重新尝试") { _, _ ->
                 val latest = currentCandidate(tab, candidate) ?: return@setNeutralButton
-                confirmProbe(tab, listOf(MediaSniffer.Potential(latest.url, latest.safeHeaders,
-                    latest.contextIdentity, latest.pageGeneration)))
+                sendMedia(tab, latest, operation)
             }
         }
         dialog.show()
