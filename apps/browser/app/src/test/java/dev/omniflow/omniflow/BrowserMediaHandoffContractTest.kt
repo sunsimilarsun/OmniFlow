@@ -188,6 +188,22 @@ class BrowserMediaHandoffContractTest {
         }
     }
 
+    @Test fun durableTaskWithFailedPlayerLaunchRemainsAcceptedAndExplainsTheSeparateFailure() {
+        for (status in listOf("accepted", "reused")) {
+            val receipt = BrowserMediaHandoffContract.decodeReceipt(
+                "{\"requestId\":\"$id\",\"status\":\"$status\",\"taskId\":\"saved-task\",\"reason\":\"PLAYBACK_UNAVAILABLE\"}", id)
+            val state = BrowserMediaHandoffContract.receiptState(receipt, true)
+            assertEquals(if (status == "accepted") BrowserMediaHandoffContract.ReceiptState.ACCEPTED
+                else BrowserMediaHandoffContract.ReceiptState.REUSED, state)
+            assertEquals("saved-task", receipt.taskId)
+            assertEquals("playback_unavailable", receipt.reason)
+            val message = BrowserMediaHandoffContract.receiptMessage(receipt, state)
+            assertTrue(message.contains(if (status == "accepted") "已接受保存任务" else "已复用已有任务"))
+            assertTrue(message.contains("播放器或任务页面未能打开"))
+            assertTrue(message.contains("不要重复提交"))
+        }
+    }
+
     @Test fun acceptanceRequiresSuccessfulActivityResultAndUncertainReasonNeverClaimsSuccess() {
         for (status in listOf("accepted", "reused")) {
             val receipt = BrowserMediaHandoffContract.Receipt(id, status, "task-1", null)

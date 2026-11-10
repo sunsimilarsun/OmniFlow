@@ -4,18 +4,22 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ClipDescription
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.PersistableBundle
 
 /** User-initiated handoffs. V1 saving stays credential-free; V2 trial context is sent only to same-signed Media. */
 object BrowserMediaHandoffSender {
     enum class LaunchStatus { STARTED, NOT_INSTALLED, INCOMPATIBLE, NOT_VERIFIED, INVALID_REQUEST, BLOCKED, BUSY }
     data class LaunchResult(val status: LaunchStatus, val requestId: String?, val message: String)
     enum class ReceiptStatus { ACCEPTED, REUSED, REJECTED, UNKNOWN_RESULT }
-    data class ReceiptResult(val status: ReceiptStatus, val taskId: String?, val message: String)
+    data class ReceiptResult(val status: ReceiptStatus, val taskId: String?, val message: String,
+        val needsTaskAttention: Boolean = false)
     enum class ExternalResult { STARTED_CHOOSER, NO_HANDLER, NOT_CONFIRMED, NOT_VERIFIED, INVALID_URL, BLOCKED }
 
     /** No preflight media fetch: the explicit, same-signed receiver owns bounded trial playback. */
@@ -100,7 +104,7 @@ object BrowserMediaHandoffSender {
             if (!application.enabled)
                 return LaunchResult(LaunchStatus.BLOCKED, null, "OmniFlow Media 已停用，请先在系统中启用")
         } catch (_: PackageManager.NameNotFoundException) {
-            return LaunchResult(LaunchStatus.NOT_INSTALLED, null, "尚未安装 OmniFlow Media，可选择外部播放器或复制可公开分享的链接")
+            return LaunchResult(LaunchStatus.NOT_INSTALLED, null, "尚未安装 OmniFlow Media，可选择外部播放器或复制播放链接")
         } catch (_: SecurityException) {
             return LaunchResult(LaunchStatus.BLOCKED, null, "系统不允许查询 Media 入口")
         }
@@ -145,7 +149,9 @@ object BrowserMediaHandoffSender {
         return ReceiptResult(ReceiptStatus.valueOf(state.name),
             receipt.taskId.takeIf { state in setOf(BrowserMediaHandoffContract.ReceiptState.ACCEPTED,
                 BrowserMediaHandoffContract.ReceiptState.REUSED) },
-            BrowserMediaHandoffContract.receiptMessage(receipt, state))
+            BrowserMediaHandoffContract.receiptMessage(receipt, state),
+            needsTaskAttention = receipt.reason == "playback_unavailable" &&
+                state in setOf(BrowserMediaHandoffContract.ReceiptState.ACCEPTED, BrowserMediaHandoffContract.ReceiptState.REUSED))
     }
 
     private fun unknown() = ReceiptResult(ReceiptStatus.UNKNOWN_RESULT, null,
@@ -188,12 +194,17 @@ object BrowserMediaHandoffSender {
         catch (_: RuntimeException) { ExternalResult.BLOCKED }
     }
 
-    fun copyPublicLink(context: Context, uri: String, verified: Boolean, requiresContext: Boolean,
-                       userConfirmedPublic: Boolean): Boolean {
-        if (!BrowserMediaHandoffContract.mayCopyPublicLink(uri, verified, requiresContext, userConfirmedPublic)) return false
+    /** Copy the exact observed URL only; playback/download checks do not establish clipboard eligibility. */
+    fun copyMediaLink(context: Context, uri: String): Boolean {
+        if (!BrowserMediaHandoffContract.validHttpUri(uri)) return false
         return try {
+            val clip = ClipData.newPlainText("播放链接", uri)
+            if (Build.VERSION.SDK_INT >= 33) clip.description.extras = PersistableBundle().apply {
+                // A signed URL can be sensitive even without an obvious query parameter.
+                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
             (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                .setPrimaryClip(ClipData.newPlainText("媒体链接", uri))
+                .setPrimaryClip(clip)
             true
         } catch (_: RuntimeException) { false }
     }

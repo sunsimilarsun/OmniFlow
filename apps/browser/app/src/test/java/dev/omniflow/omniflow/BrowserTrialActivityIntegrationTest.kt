@@ -148,6 +148,81 @@ class BrowserTrialActivityIntegrationTest {
             invoke(h.activity, "sendMedia", tab, seed(tab), "download")
             assertNull(shadowOf(h.activity).nextStartedActivity)
             assertTrue((field(h.activity, "status") as TextView).text.contains("下载条件"))
+            assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing)
+        }
+    }
+
+    @Test fun playAndSaveShowsVisibleReasonAndOffersExplicitTrialWithoutCreatingDownload() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            invoke(h.activity, "sendMedia", tab, seed(tab), "play_and_save")
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            assertTrue(dialog.isShowing)
+            assertTrue(dialog.findViewById<TextView>(android.R.id.message).text.contains("先通过下载能力核验"))
+            assertEquals("核验下载能力", dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text.toString())
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("play", sent(h.activity).operation)
+            assertNull(field(h.activity, "pendingMediaRequestId"))
+        }
+    }
+
+    @Test fun playAndSaveWhileProbingShowsVisibleFeedbackAndDoesNotSilentlyLaunchSave() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val candidate = seed(tab)
+            invoke(h.activity, "scanMediaAutomatically")
+            assertTrue(h.auto.isBusy)
+            invoke(h.activity, "sendMedia", tab, candidate, "play_and_save")
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            assertTrue(dialog.isShowing)
+            assertTrue(dialog.findViewById<TextView>(android.R.id.message).text.contains("尚未发送保存请求"))
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+            assertTrue(h.auto.isBusy)
+        }
+    }
+
+    @Test fun verifiedPlayAndSaveStillUsesV1AndPendingRequestHasVisibleTaskAction() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val candidate = seed(tab)
+            sniffer(tab).observeProbeResult(candidate.url, MediaProbePolicy.Result("VIDEO", "synthetic verified",
+                mimeType = "video/mp4"), candidate.contextIdentity, candidate.pageGeneration)
+            invoke(h.activity, "sendMedia", tab, candidate, "play_and_save")
+            val intent = shadowOf(h.activity).nextStartedActivity!!
+            val request = BrowserMediaHandoffContract.decodeRequest(intent.getStringExtra(BrowserMediaHandoffContract.EXTRA_REQUEST)!!)
+            assertEquals("play_and_save", request.operation)
+            assertEquals(request.requestId, field(h.activity, "pendingMediaRequestId"))
+            invoke(h.activity, "sendMedia", tab, candidate, "play_and_save")
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            assertTrue(dialog.isShowing)
+            assertTrue(dialog.findViewById<TextView>(android.R.id.message).text.contains("没有重复提交"))
+            assertEquals("查看 Media 任务", dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text.toString())
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+            assertEquals(request.requestId, field(h.activity, "pendingMediaRequestId"))
+        }
+    }
+
+    @Test fun acceptedSaveWithLaunchFailureShowsTaskFeedbackAndDoesNotResubmit() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val candidate = seed(tab)
+            sniffer(tab).observeProbeResult(candidate.url, MediaProbePolicy.Result("VIDEO", "verified",
+                mimeType = "video/mp4"), candidate.contextIdentity, candidate.pageGeneration)
+            invoke(h.activity, "sendMedia", tab, candidate, "play_and_save")
+            val started = shadowOf(h.activity).nextStartedActivityForResult
+            val request = BrowserMediaHandoffContract.decodeRequest(
+                started.intent.getStringExtra(BrowserMediaHandoffContract.EXTRA_REQUEST)!!)
+            val result = Intent().putExtra(BrowserMediaHandoffContract.EXTRA_REQUEST,
+                "{\"requestId\":\"${request.requestId}\",\"status\":\"accepted\",\"taskId\":\"saved-task\",\"reason\":\"PLAYBACK_UNAVAILABLE\"}")
+            invoke(h.activity, "onActivityResult", started.requestCode, android.app.Activity.RESULT_OK, result)
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            assertTrue(dialog.isShowing)
+            assertTrue(dialog.findViewById<TextView>(android.R.id.message).text.contains("已接受保存任务"))
+            assertEquals("查看 Media 任务", dialog.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
+            assertNull(field(h.activity, "pendingMediaRequestId"))
+            assertNull(shadowOf(h.activity).nextStartedActivity)
         }
     }
 

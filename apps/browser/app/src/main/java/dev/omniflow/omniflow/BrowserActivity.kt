@@ -2622,10 +2622,14 @@ class BrowserActivity : Activity() {
         val c = currentCandidate(tab, original) ?: run { showMessage("网页或资源已变化，请重新选择"); return }
         if (c.status == MediaSniffer.Status.WEB_ONLY) { showWebPlayerCandidate(tab, c); return }
         if (c.status == MediaSniffer.Status.PROTECTED) {
-            AlertDialog.Builder(this).setTitle(BrowserMediaPresentation.title(c))
+            val dialog = AlertDialog.Builder(this).setTitle(BrowserMediaPresentation.title(c))
                 .setMessage(c.evidence.take(500).ifBlank { "此资源有保护信息，当前播放器不支持对应授权方式。" } +
                     "\n\n此状态只针对该资源或明确关联的清单组，不代表本页其他视频不可播放。请使用网页提供的播放方式。")
-                .setNegativeButton("返回网页", null).show()
+                .setNegativeButton("返回网页", null)
+            if (BrowserMediaHandoffContract.validHttpUri(c.url)) {
+                dialog.setNeutralButton("复制播放链接") { _, _ -> copyMedia(tab, c) }
+            }
+            dialog.show()
             return
         }
         val detail = buildString {
@@ -2653,7 +2657,7 @@ class BrowserActivity : Activity() {
         }
         AlertDialog.Builder(this).setCustomTitle(mediaTitle(BrowserMediaPresentation.title(c), detail))
             .setItems(arrayOf("直接试播 · Media", "选择备用候选 · 失败自动切换", "核验下载能力",
-                "保存完整媒体 · Media", "边下边播 · Media", "复制可公开分享的链接",
+                "保存完整媒体 · Media", "边下边播 · Media", "复制播放链接",
                 "直接试播 · 外部播放器", "查看清晰度与音轨核验结果")) { _, which ->
                 val latest = currentCandidate(tab, c) ?: run { showMessage("网页已变化，请重新选择"); return@setItems }
                 when (which) {
@@ -2790,12 +2794,35 @@ class BrowserActivity : Activity() {
 
     private fun sendMedia(tab: Tab, candidate: MediaSniffer.Candidate, operation: String) {
         if (operation == "play") { sendTrialPlayback(tab, listOf(candidate)); return }
-        if (mediaProbing || mediaAutoVerifier.isBusy) { showMessage("媒体验证正在进行，请等待最终状态后交接"); return }
-        val c = currentCandidate(tab, candidate) ?: return
-        if (!c.canDownload) { showMessage(c.status.label + "；当前未满足下载条件，可选择直接试播"); return }
-        if (pendingMediaRequestId != null) { showMessage("上一请求仍在等待回执，请先在 Media 检查任务；不要重复提交"); return }
+        if (!resumed || isFinishing || isDestroyed) return
+        val c = currentCandidate(tab, candidate) ?: run {
+            showMessage("网页或资源已变化，请重新选择")
+            Toast.makeText(this, "网页或资源已变化，请重新选择", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (mediaProbing || mediaAutoVerifier.isBusy) {
+            showMediaSaveFeedback(tab, c, operation, "正在核验媒体的下载条件。此次尚未发送保存请求，请在核验结束后重试；也可以先仅试播。")
+            return
+        }
+        if (!c.canDownload) {
+            val detail = when (c.status) {
+                MediaSniffer.Status.NEEDS_CONTEXT -> "保存请求不携带网页登录凭据，当前下载检查未通过。仅试播可以临时使用网页上下文。"
+                MediaSniffer.Status.ENCRYPTED -> "此清单使用标准加密，可以仅试播；当前不支持保存或合并。"
+                MediaSniffer.Status.EXPIRED -> "媒体链接可能已过期，请刷新网页重新获取地址，或重新核验。"
+                else -> "边下边播包含保存任务，需要先通过下载能力核验；仅试播不受这个条件限制。"
+            }
+            showMediaSaveFeedback(tab, c, operation, c.status.label + "；当前未满足下载条件。\n\n" + detail)
+            return
+        }
+        if (pendingMediaRequestId != null) {
+            showMediaSaveFeedback(tab, c, operation, "上一保存请求仍在等待回执，请先在 Media 检查任务。本次没有重复提交。", pendingTask = true)
+            return
+        }
         val request = try { mediaRequest(tab, c, operation) }
-            catch (_: IllegalArgumentException) { showMessage("媒体请求格式不受支持"); return }
+            catch (_: IllegalArgumentException) {
+                showMediaSaveFeedback(tab, c, operation, "媒体请求格式不受支持，本次没有发送保存请求。")
+                return
+            }
         val result = BrowserMediaHandoffSender.launch(this, request, MEDIA_PLAYER_REQUEST, c.canHandoff)
         if (result.status == BrowserMediaHandoffSender.LaunchStatus.STARTED) pendingMediaRequestId = request.requestId
         showMessage(result.message)
@@ -2803,9 +2830,34 @@ class BrowserActivity : Activity() {
             result.status == BrowserMediaHandoffSender.LaunchStatus.INCOMPATIBLE) {
             AlertDialog.Builder(this).setTitle("Media 不可用").setMessage(result.message)
                 .setPositiveButton("选择外部播放器") { _, _ -> externalPlayer(tab, c) }
-                .setNeutralButton("复制公开链接") { _, _ -> copyMedia(tab, c) }
+                .setNeutralButton("复制播放链接") { _, _ -> copyMedia(tab, c) }
                 .setNegativeButton("返回网页", null).show()
+        } else if (result.status != BrowserMediaHandoffSender.LaunchStatus.STARTED) {
+            showMediaSaveFeedback(tab, c, operation, result.message)
         }
+    }
+    /** Save refusal must remain visible after the resource action dialog dismisses. */
+    private fun showMediaSaveFeedback(tab: Tab, candidate: MediaSniffer.Candidate, operation: String,
+        message: String, pendingTask: Boolean = false) {
+        showMessage(message)
+        if (!resumed || isFinishing || isDestroyed) return
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (operation == "play_and_save") "暂不能边下边播" else "暂不能保存媒体")
+            .setMessage(message).setNegativeButton("返回", null)
+        if (currentPlaybackCandidate(tab, candidate) != null) {
+            dialog.setPositiveButton("仅试播") { _, _ -> sendTrialPlayback(tab, listOf(candidate)) }
+        }
+        if (pendingTask) {
+            dialog.setNeutralButton("查看 Media 任务") { _, _ -> openMediaLibrary() }
+        } else if (!mediaProbing && !mediaAutoVerifier.isBusy && tab.sniffer.canProbe(
+                candidate.url, candidate.contextIdentity, candidate.pageGeneration)) {
+            dialog.setNeutralButton("核验下载能力") { _, _ ->
+                val latest = currentCandidate(tab, candidate) ?: return@setNeutralButton
+                confirmProbe(tab, listOf(MediaSniffer.Potential(latest.url, latest.safeHeaders,
+                    latest.contextIdentity, latest.pageGeneration)))
+            }
+        }
+        dialog.show()
     }
     private fun openMediaLibrary() {
         if (pendingLibraryRequestId != null) { showMessage("媒体库入口仍在等待回执"); return }
@@ -2827,17 +2879,13 @@ class BrowserActivity : Activity() {
             }.setNegativeButton("取消", null).show()
     }
     private fun copyMedia(tab: Tab, candidate: MediaSniffer.Candidate) {
-        if (mediaProbing || mediaAutoVerifier.isBusy) { showMessage("媒体验证正在进行，请等待最终状态后复制"); return }
-        val c = currentCandidate(tab, candidate) ?: return
-        AlertDialog.Builder(this).setTitle("复制可公开分享的媒体链接？")
-            .setMessage("请确认该资源可以公开分享。未验证、含查询参数或需要登录上下文的链接不会复制；不会把请求头或凭据写入剪贴板。")
-            .setPositiveButton("确认公开并复制") { _, _ ->
-                if (mediaProbing || mediaAutoVerifier.isBusy) { showMessage("媒体验证正在进行，请等待最终状态后复制"); return@setPositiveButton }
-                val latest = currentCandidate(tab, c) ?: return@setPositiveButton
-                val copied = BrowserMediaHandoffSender.copyPublicLink(this, latest.url, latest.canHandoff,
-                    latest.status == MediaSniffer.Status.NEEDS_CONTEXT, true)
-                showMessage(if (copied) "媒体链接已复制" else "该链接未通过公开分享条件，请留在网页使用或交给明确的播放器")
-            }.setNegativeButton("取消", null).show()
+        val c = currentCandidate(tab, candidate)?.takeIf { resumed }
+            ?: run { showMessage("网页或资源已变化，请重新选择播放链接"); return }
+        val copied = BrowserMediaHandoffSender.copyMediaLink(this, c.url)
+        showMessage(if (copied) "播放链接已复制；临时链接可能过期，单独打开可能仍需登录" else
+            "此地址不是可复制的 HTTP/HTTPS 播放链接，请继续在网页中使用")
+        if (!copied || Build.VERSION.SDK_INT < 33) Toast.makeText(this,
+            if (copied) "播放链接已复制" else "此地址不能复制为播放链接", Toast.LENGTH_SHORT).show()
     }
     private fun selectWebFiles(tab: Tab, callback: android.webkit.ValueCallback<Array<Uri>>,
         params: WebChromeClient.FileChooserParams): Boolean {
@@ -2884,6 +2932,12 @@ class BrowserActivity : Activity() {
             val result = BrowserMediaHandoffSender.receive(resultCode, data, expected)
             if (result.status != BrowserMediaHandoffSender.ReceiptStatus.UNKNOWN_RESULT) pendingMediaRequestId = null
             showMessage(result.message)
+            if (result.needsTaskAttention && !isFinishing && !isDestroyed) {
+                AlertDialog.Builder(this).setTitle("任务已接收，页面未打开")
+                    .setMessage(result.message)
+                    .setPositiveButton("查看 Media 任务") { _, _ -> openMediaLibrary() }
+                    .setNegativeButton("知道了", null).show()
+            }
         }
         if (requestCode == MEDIA_TRIAL_REQUEST) {
             val expected = pendingTrialRequestId ?: return

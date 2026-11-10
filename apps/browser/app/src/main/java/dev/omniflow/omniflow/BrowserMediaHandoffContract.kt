@@ -69,8 +69,11 @@ object BrowserMediaHandoffContract {
     }
 
     fun receiptMessage(receipt: Receipt, state: ReceiptState): String = when (state) {
-        ReceiptState.ACCEPTED -> "Media 已接受任务；这不代表下载已完成。可关闭 Browser，任务由 Media 负责"
+        ReceiptState.ACCEPTED -> if (receipt.reason == "playback_unavailable")
+            "Media 已接受保存任务，但播放器或任务页面未能打开；请到 Media 查看已有任务，不要重复提交"
+            else "Media 已接受任务；这不代表下载已完成。可关闭 Browser，任务由 Media 负责"
         ReceiptState.REUSED -> when (receipt.reason) {
+            "playback_unavailable" -> "Media 已复用已有任务，但播放器或任务页面未能打开；请到 Media 查看已有任务，不要重复提交"
             "task_paused" -> "Media 已复用暂停的任务，没有自动继续下载；请到 Media 下载页明确继续"
             "task_failed" -> "Media 已复用已有失败任务，没有新建完整下载；请到 Media 下载页检查后重试"
             else -> "Media 已复用已有任务或资源；请在 Media 查看实际状态"
