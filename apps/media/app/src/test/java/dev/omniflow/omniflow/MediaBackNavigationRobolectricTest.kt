@@ -73,7 +73,8 @@ class MediaBackNavigationRobolectricTest {
         val intent = Intent(MediaHandoffContract.ACTION).putExtra(MediaHandoffContract.EXTRA_REQUEST, request.toJson())
         val controller = Robolectric.buildActivity(MediaHandoffActivity::class.java, intent).create()
         val activity = controller.get()
-        setField(activity, "busy", busy)
+        val operation = MediaHandoffActivity::class.java.getDeclaredField("operation").apply { isAccessible = true }.get(activity)
+        operation.javaClass.getDeclaredField("busy").apply { isAccessible = true }.setBoolean(operation, busy)
         val dispatcher = dispatcherIfSupported(activity)
         try {
             triggerBack(activity, dispatcher)

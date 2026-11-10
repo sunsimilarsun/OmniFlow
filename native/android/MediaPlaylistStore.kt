@@ -84,6 +84,30 @@ internal object MediaPlaylistStore {
             if (items.size >= MAX_ITEMS || bytes + count > MAX_BYTES) break
             items.add(next); bytes += count
         }
+        return publishSnapshot(context, items)
+    }
+
+    /** User-edited queues preserve order and fail atomically instead of truncating. */
+    fun publishOrdered(context: Context, items: List<Item>): String {
+        val checked = validateItems(items)
+        return publishSnapshot(context, checked)
+    }
+
+    fun validateItems(items: List<Item>): List<Item> {
+        require(items.isNotEmpty() && items.size <= MAX_ITEMS) { "每个队列或歌单需要 1–$MAX_ITEMS 项" }
+        require(items.map { it.id }.toSet().size == items.size) { "队列包含重复媒体" }
+        val checked = items.map { source ->
+            val validated = item(source.url, source.kind, source.title,
+                mapOf("Referer" to source.referer, "User-Agent" to source.userAgent))
+            require(validated != null && validated == source) { "媒体地址或请求上下文无效，未保存" }
+            validated
+        }
+        val bytes = JSONArray().apply { checked.forEach { put(it.json()) } }.toString().toByteArray(Charsets.UTF_8).size
+        require(bytes + 256 <= MAX_BYTES) { "队列内容过大，未保存" }
+        return checked.toList()
+    }
+
+    private fun publishSnapshot(context: Context, items: List<Item>): String {
         val token = UUID.randomUUID().toString().replace("-", "")
         val snapshot = Snapshot(System.currentTimeMillis(), items.toList())
         synchronized(memory) {
@@ -167,5 +191,101 @@ internal object MediaPlaylistStore {
         files.sortedByDescending { it.lastModified() }.forEachIndexed { i, f ->
             if (f.name != "$token.json" && (i >= MAX_FILES || !validTime(f.lastModified()))) f.delete()
         }
+    }
+}
+
+/** Durable named playlists, separate from expiring launch snapshots and downloads. Worker calls only. */
+internal object MediaSavedPlaylistStore {
+    const val MAX_PLAYLISTS = 32
+    private const val MAX_BYTES = 2 * 1024 * 1024
+    private val idPattern = Regex("[a-f0-9]{32}")
+    data class Playlist(val id: String, val name: String, val items: List<MediaPlaylistStore.Item>)
+
+    @Synchronized fun list(context: Context): List<Playlist> {
+        val file = file(context)
+        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return emptyList()
+        return try {
+            val raw = file.openRead().use { stream ->
+                val bytes = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(4096)
+                while (true) {
+                    val n = stream.read(chunk); if (n < 0) break
+                    require(bytes.size() + n <= MAX_BYTES)
+                    bytes.write(chunk, 0, n)
+                }
+                bytes.toString("UTF-8")
+            }
+            MediaPortableJsonGuard.rejectDuplicateKeys(raw)
+            val root = JSONObject(raw)
+            require(root.getInt("version") == 1)
+            val rows = root.getJSONArray("playlists")
+            require(rows.length() <= MAX_PLAYLISTS)
+            val result = (0 until rows.length()).map { index ->
+                val row = rows.getJSONObject(index)
+                val id = row.getString("id"); require(idPattern.matches(id))
+                val records = row.getJSONArray("items")
+                val items = (0 until records.length()).map { n ->
+                    val item = records.getJSONObject(n)
+                    MediaPlaylistStore.Item(item.getString("id"), item.getString("url"), item.getString("kind"),
+                        item.getString("title"), item.getString("referer"), item.getString("userAgent"))
+                }
+                Playlist(id, validName(row.getString("name")), MediaPlaylistStore.validateItems(items))
+            }
+            require(result.map { it.id }.toSet().size == result.size)
+            result
+        } catch (error: Exception) { throw IllegalStateException("歌单文件暂不可读，原记录已保留", error) }
+    }
+
+    @Synchronized fun save(context: Context, name: String, items: List<MediaPlaylistStore.Item>, id: String? = null): Playlist {
+        val rows = list(context).toMutableList()
+        val target = id?.let { requested -> rows.indexOfFirst { it.id == requested }.also { require(it >= 0) { "歌单已不存在" } } }
+        if (target == null) require(rows.size < MAX_PLAYLISTS) { "最多保存 $MAX_PLAYLISTS 个歌单" }
+        val saved = Playlist(id ?: UUID.randomUUID().toString().replace("-", ""), validName(name), MediaPlaylistStore.validateItems(items))
+        if (target == null) rows.add(saved) else rows[target] = saved
+        persist(context, rows)
+        return saved
+    }
+
+    @Synchronized fun append(context: Context, id: String, items: List<MediaPlaylistStore.Item>): Playlist {
+        val original = list(context).firstOrNull { it.id == id } ?: error("歌单已不存在")
+        MediaPlaylistStore.validateItems(items)
+        return save(context, original.name, (original.items + items).distinctBy { it.id }, id)
+    }
+
+    @Synchronized fun rename(context: Context, id: String, name: String): Playlist {
+        val latest = list(context).firstOrNull { it.id == id } ?: error("歌单已不存在")
+        return save(context, name, latest.items, id)
+    }
+
+    @Synchronized fun edit(context: Context, expected: Playlist, items: List<MediaPlaylistStore.Item>): Playlist {
+        val latest = list(context).firstOrNull { it.id == expected.id } ?: error("歌单已不存在")
+        check(latest == expected) { "歌单已在其他页面改变，请重新打开编辑" }
+        return save(context, latest.name, items, latest.id)
+    }
+
+    @Synchronized fun remove(context: Context, id: String) {
+        val rows = list(context)
+        require(rows.any { it.id == id }) { "歌单已不存在" }
+        persist(context, rows.filterNot { it.id == id })
+    }
+
+    private fun validName(name: String): String {
+        val clean = name.trim()
+        require(clean.isNotEmpty() && clean.length <= 80 && clean.none { it.code < 32 || it.code == 127 }) { "歌单名称需要 1–80 个可显示字符" }
+        return clean
+    }
+    private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "media_saved_playlists_v1.json"))
+    private fun persist(context: Context, playlists: List<Playlist>) {
+        val raw = JSONObject().put("version", 1).put("playlists", JSONArray().apply {
+            playlists.forEach { playlist -> put(JSONObject().put("id", playlist.id).put("name", playlist.name)
+                .put("items", JSONArray().apply { playlist.items.forEach { put(it.json()) } })) }
+        }).toString()
+        val bytes = raw.toByteArray(Charsets.UTF_8); require(bytes.size <= MAX_BYTES) { "歌单存储已满" }
+        val target = file(context)
+        val output = target.startWrite()
+        try {
+            output.write(bytes); output.fd.sync(); target.finishWrite(output)
+            check(target.openRead().use { it.readBytes().toString(Charsets.UTF_8) } == raw) { "歌单保存结果未确认，请重新打开核对" }
+        } catch (error: Exception) { target.failWrite(output); throw error }
     }
 }

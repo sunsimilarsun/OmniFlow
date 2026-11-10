@@ -22,28 +22,46 @@ object MediaResourceIdentity {
 }
 
 /** Only fixed, public reason codes cross the engine/UI boundary. Never append a URL or cause. */
-class MediaTransferException(val reason: String) : java.io.IOException(reason)
+class MediaTransferException(val reason: String, val detail: String = reason) : java.io.IOException(reason)
 
 object MediaRepresentationPolicy {
-    data class Version(val etag: String = "", val modified: String = "", val length: Long = -1) {
-        val validator: String? get() = etag.takeIf { it.isNotBlank() && !it.startsWith("W/") }
-            ?: modified.takeIf { it.isNotBlank() }
+    data class Version(val etag: String = "", val modified: String = "", val length: Long = -1, val responseDate: String = "") {
+        val strongEtag: String? get() = etag.takeIf { it.isNotBlank() && !it.startsWith("W/") }
+        // RFC 9110 8.8.2.2: a client can use Last-Modified as a strong validator only
+        // when the stored Date is at least 60 seconds later. Weak ETags are not If-Range validators.
+        val validator: String? get() = strongEtag ?: modified.takeIf {
+            val changedAt = httpDate(it)
+            val respondedAt = httpDate(responseDate)
+            changedAt != null && respondedAt != null && respondedAt - changedAt >= 60_000
+        }
+    }
+    private fun httpDate(value: String): Long? {
+        val format = java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).apply {
+            isLenient = false; timeZone = java.util.TimeZone.getTimeZone("GMT")
+        }
+        val position = java.text.ParsePosition(0)
+        return format.parse(value, position)?.time?.takeIf { position.index == value.length }
     }
     fun changed(saved: Version, current: Version): Boolean =
         (saved.etag.isNotBlank() && current.etag.isNotBlank() && saved.etag != current.etag) ||
         (saved.modified.isNotBlank() && current.modified.isNotBlank() && saved.modified != current.modified) ||
         (saved.length >= 0 && current.length >= 0 && saved.length != current.length)
 
-    /** Old bytes retain their original validator; a new validator cannot retroactively prove continuity. */
-    fun reuseFailure(saved: Version, current: Version): String? = when {
-        saved.validator == null -> "UNVERIFIABLE_RESUME"
-        saved.etag.isNotBlank() && !saved.etag.startsWith("W/") && current.etag.isBlank() -> "UNVERIFIABLE_RESUME"
-        // With no strong saved ETag, Last-Modified is the original If-Range validator.
-        // A newly supplied ETag (or an unchanged weak one) cannot replace a missing date.
-        (saved.etag.isBlank() || saved.etag.startsWith("W/")) && current.modified.isBlank() -> "UNVERIFIABLE_RESUME"
-        changed(saved, current) -> "CONTENT_CHANGED"
+    /** Public fixed codes explain why a new response cannot be joined to existing bytes. */
+    fun reuseIssue(saved: Version, current: Version): String? = when {
+        saved.length >= 0 && current.length >= 0 && saved.length != current.length -> "CONTENT_LENGTH_CHANGED"
+        saved.strongEtag != null -> when {
+            current.strongEtag == null -> "VALIDATOR_MISSING"
+            saved.strongEtag != current.strongEtag -> "CONTENT_ETAG_CHANGED"
+            else -> null // A matching strong ETag takes precedence over changed Last-Modified text.
+        }
+        saved.validator == null -> if (saved.modified.isNotBlank()) "VALIDATOR_WEAK_DATE" else "VALIDATOR_ABSENT"
+        current.modified.isBlank() -> "VALIDATOR_MISSING"
+        saved.modified != current.modified -> "CONTENT_DATE_CHANGED"
         else -> null
     }
+    fun failureReason(issue: String): String = if (issue.startsWith("CONTENT_")) "CONTENT_CHANGED" else "UNVERIFIABLE_RESUME"
+    fun reuseFailure(saved: Version, current: Version): String? = reuseIssue(saved, current)?.let(::failureReason)
 
     fun validRange(contentRange: String?, position: Long, requestedLength: Long): Boolean {
         val match = Regex("bytes ([0-9]+)-([0-9]+)/([0-9]+|[*])", RegexOption.IGNORE_CASE)

@@ -83,9 +83,9 @@ class MediaPlayerVisibilityRobolectricTest {
             setField(activity, "current", item)
             val select = MediaPlayerActivity::class.java.getDeclaredMethod("select", MediaPlaylistStore.Item::class.java,
                 Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Long::class.javaPrimitiveType,
-                Float::class.javaPrimitiveType, Boolean::class.javaObjectType)
+                Float::class.javaPrimitiveType, Boolean::class.javaObjectType, Boolean::class.javaPrimitiveType)
             select.isAccessible = true
-            select.invoke(activity, item, false, false, -1L, 1f, true)
+            select.invoke(activity, item, false, false, -1L, 1f, true, false)
             if (stopBeforeCompletion) activityController.stop()
             releaseHistory.countDown()
             await("selection delivered after history read") { received.get() != null }

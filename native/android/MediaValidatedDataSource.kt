@@ -28,9 +28,9 @@ internal class MediaValidatedDataSource(
     companion object {
         private const val ETAG = "custom_media_etag"
         private const val MODIFIED = "custom_media_modified"
+        private const val RESPONSE_DATE = "custom_media_response_date"
         private val validatedInProcess = ConcurrentHashMap.newKeySet<String>()
     }
-    private var deadlineMs = Long.MAX_VALUE
     private var remaining = C.LENGTH_UNSET.toLong()
     private var budgetBytes = 0L
     private var budgetCheckedAtMs = 0L
@@ -39,13 +39,13 @@ internal class MediaValidatedDataSource(
     override fun getUri(): Uri? = upstream.uri
     override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
 
-    private fun fail(reason: String): Nothing {
-        onFailure(reason)
-        throw MediaTransferException(reason)
+    private fun fail(reason: String, detail: String = reason): Nothing {
+        onFailure(detail)
+        throw MediaTransferException(reason, detail)
     }
 
     override fun open(dataSpec: DataSpec): Long {
-        try { beforeOpen() } catch (error: MediaTransferException) { fail(error.reason) }
+        try { beforeOpen() } catch (error: MediaTransferException) { fail(error.reason, error.detail) }
         budgetBytes = 0
         budgetCheckedAtMs = android.os.SystemClock.elapsedRealtime()
         val url = MediaSourcePolicy.safeHttpUrl(dataSpec.uri.toString())
@@ -55,10 +55,10 @@ internal class MediaValidatedDataSource(
         if (dataSpec.position > 0 && metadata.get("custom_media_no_range", 0L) == 1L)
             fail("RANGE_UNSUPPORTED")
         val saved = MediaRepresentationPolicy.Version(metadata.get(ETAG, "").orEmpty(),
-            metadata.get(MODIFIED, "").orEmpty(), ContentMetadata.getContentLength(metadata))
+            metadata.get(MODIFIED, "").orEmpty(), ContentMetadata.getContentLength(metadata), metadata.get(RESPONSE_DATE, "").orEmpty())
         val oldBytes = cache.getCachedBytes(key, 0, C.LENGTH_UNSET.toLong())
         if (oldBytes > 0 && key !in validatedInProcess && saved.validator == null)
-            fail("UNVERIFIABLE_RESUME")
+            fail("UNVERIFIABLE_RESUME", if (saved.modified.isBlank()) "VALIDATOR_ABSENT" else "VALIDATOR_WEAK_DATE")
         val scoped = if (MediaSourcePolicy.sameOrigin(rootUrl, url))
             MediaSourcePolicy.safeHeaders(url, headers) else emptyMap()
         val requestHeaders = scoped.toMutableMap()
@@ -77,8 +77,6 @@ internal class MediaValidatedDataSource(
             .setHttpRequestHeaders(requestHeaders).build()
         try {
             val result = upstream.open(checked)
-            deadlineMs = if (dataSpec.length in 1..MediaBoundedCache.BLOCK_BYTES)
-                android.os.SystemClock.elapsedRealtime() + 15_000 else Long.MAX_VALUE
             val response = upstream.responseHeaders
             fun header(name: String) = response.entries.firstOrNull {
                 it.key.equals(name, true)
@@ -86,22 +84,23 @@ internal class MediaValidatedDataSource(
             val status = upstream.responseCode
             val current = MediaRepresentationPolicy.Version(
                 header("ETag").orEmpty().takeIf { it.length <= 512 }.orEmpty(), header("Last-Modified").orEmpty().takeIf { it.length <= 128 }.orEmpty(),
-                MediaRepresentationPolicy.totalLength(status, header("Content-Range"), header("Content-Length")))
+                MediaRepresentationPolicy.totalLength(status, header("Content-Range"), header("Content-Length")),
+                header("Date").orEmpty().take(128))
             if (header("Content-Encoding")?.let { !it.equals("identity", true) } == true)
                 fail("HTTP_ENCODING_UNSUPPORTED")
             if (oldBytes > 0) {
                 if (saved.validator != null) {
-                    MediaRepresentationPolicy.reuseFailure(saved, current)?.let { fail(it) }
+                    MediaRepresentationPolicy.reuseIssue(saved, current)?.let { fail(MediaRepresentationPolicy.failureReason(it), it) }
                 } else {
                     // Preserve the in-process, validator-free path only when neither response
                     // claims a validator. New validators cannot authorize already cached bytes.
-                    if (current.validator != null) fail("UNVERIFIABLE_RESUME")
+                    if (current.validator != null) fail("UNVERIFIABLE_RESUME", "VALIDATOR_ADDED")
                     if (MediaRepresentationPolicy.changed(saved, current)) fail("CONTENT_CHANGED")
                 }
             }
             val priorTarget = ContentMetadata.getRedirectedUri(metadata)?.toString() ?: url
             if (oldBytes > 0 && upstream.uri?.toString()?.let { it != priorTarget } == true)
-                fail("CONTENT_CHANGED")
+                fail("UNVERIFIABLE_RESUME", "REDIRECT_CHANGED")
             if (dataSpec.position > 0 && status == 200) fail("RANGE_UNSUPPORTED")
             if (status == 200 && metadata.get("custom_media_range", 0L) == 1L &&
                 dataSpec.length in 1..MediaBoundedCache.BLOCK_BYTES) fail("RANGE_UNSUPPORTED")
@@ -119,7 +118,9 @@ internal class MediaValidatedDataSource(
                 mutations.set("custom_media_no_range", 1L)
             if (current.etag.isNotBlank()) mutations.set(ETAG, current.etag)
             if (current.modified.isNotBlank()) mutations.set(MODIFIED, current.modified)
+            if (current.responseDate.isNotBlank()) mutations.set(RESPONSE_DATE, current.responseDate)
             if (current.length >= 0) ContentMetadataMutations.setContentLength(mutations, current.length)
+            ContentMetadataMutations.setRedirectedUri(mutations, upstream.uri?.takeIf { it.toString() != url })
             cache.applyContentMetadataMutations(key, mutations)
             validatedInProcess.add(key)
             remaining = rangeLength ?: if (dataSpec.length == C.LENGTH_UNSET.toLong()) result else
@@ -164,7 +165,8 @@ internal class MediaValidatedDataSource(
         if (length == 0) 0
         else if (remaining == 0L) C.RESULT_END_OF_INPUT
         else {
-            if (android.os.SystemClock.elapsedRealtime() > deadlineMs) throw MediaTransferException("NETWORK_TIMEOUT")
+            // A buffered player may stop consuming bytes while paused. Only the HTTP adapter's
+            // blocking-read timeout measures network failure; elapsed consumer idle time does not.
             val count = upstream.read(buffer, offset,
                 if (remaining < 0) length else minOf(length.toLong(), remaining).toInt())
             if (count == C.RESULT_END_OF_INPUT && remaining > 0) throw MediaTransferException("NETWORK_ERROR")
@@ -181,12 +183,12 @@ internal class MediaValidatedDataSource(
             count
         }
     } catch (error: MediaTransferException) {
-        onFailure(error.reason)
+        onFailure(error.detail)
         throw error
     } catch (_: IOException) { throw MediaTransferException("NETWORK_ERROR") }
 
     override fun close() {
         try { upstream.close() } catch (_: IOException) { throw MediaTransferException("NETWORK_ERROR") }
-        finally { deadlineMs = Long.MAX_VALUE; remaining = C.LENGTH_UNSET.toLong() }
+        finally { remaining = C.LENGTH_UNSET.toLong() }
     }
 }

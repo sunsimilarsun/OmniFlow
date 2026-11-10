@@ -60,7 +60,9 @@ New-Item -ItemType Directory -Path $testEvidence | Out-Null
 $testCounts = [ordered]@{ tests = 0; failures = 0; errors = 0; skipped = 0 }
 $fixtureCases = @(
     @{ class = 'dev.omniflow.omniflow.MediaAdaptiveRobolectricTest'; name = 'selectedHlsAndDashResourcesRemainReadableWithoutUpstream' },
-    @{ class = 'dev.omniflow.omniflow.MediaMp4ExtractorRobolectricTest'; name = 'headAndTailMetadataSupportExtractionAndOfflineSeek' }
+    @{ class = 'dev.omniflow.omniflow.MediaMp4ExtractorRobolectricTest'; name = 'headAndTailMetadataSupportExtractionAndOfflineSeek' },
+    @{ class = 'dev.omniflow.omniflow.MediaAdaptiveSelectionTest'; name = 'actualHelperFreezesChosenHlsVideoAndChineseAudioAndKeepsEarlierRequestImmutable' },
+    @{ class = 'dev.omniflow.omniflow.MediaAdaptiveSelectionTest'; name = 'actualHelperFreezesDashAudioAndVideoWithoutBroadeningToAllTracks' }
 )
 $allCases = @()
 foreach ($testFile in $testFiles) {
@@ -87,7 +89,7 @@ $fixtureCoverage = foreach ($expected in $fixtureCases) {
     [ordered]@{ class = $expected.class; test = $expected.name; status = $status }
 }
 if ($FixtureBaseUrl -and @($fixtureCoverage | Where-Object { $_.status -ne 'passed' }).Count -gt 0) {
-    throw 'A fixture URL was provided but the adaptive/MP4 HTTP integration tests did not both pass.'
+    throw 'A fixture URL was provided but the adaptive/MP4/track-selection HTTP integration tests did not all pass.'
 }
 $apk = Join-Path $project "app/build/outputs/apk/$Variant/app-$Variant.apk"
 if (-not (Test-Path $apk)) { throw "Expected APK missing: $apk" }

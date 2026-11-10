@@ -4,7 +4,10 @@ DownloadTaskProjection.kt
 MediaBoundedCache.kt
 MediaDownloadPresentation.kt
 MediaDownloadService.kt
+MediaDownloadSelectionUi.kt
+MediaDownloadListPolicy.kt
 MediaDownloadsActivity.kt
+MediaEntryState.kt
 MediaHlsHeaderIndex.kt
 MediaHlsScope.kt
 MediaHttpDataSources.kt
@@ -20,6 +23,7 @@ MediaPlaybackService.kt
 MediaPlayerActivity.kt
 MediaPlayerPanel.kt
 MediaPlaylistStore.kt
+MediaPlaylistUi.kt
 MediaPortableJsonGuard.kt
 MediaRangeOverlapLedger.kt
 MediaRecentItems.kt

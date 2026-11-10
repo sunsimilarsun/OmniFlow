@@ -273,6 +273,7 @@ object MediaCacheIntegrationScenario {
                 append("Content-Length: ${if (forcedMode == "bad-length") 1 else size}\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\n")
                 if (etag.isNotEmpty()) append("ETag: $etag\r\n")
                 if (modified.isNotEmpty()) append("Last-Modified: $modified\r\n")
+                append("Date: Tue, 10 Nov 2026 00:00:00 GMT\r\n")
                 append("Connection: close\r\n\r\n")
             }
             output.write(response.toByteArray(Charsets.US_ASCII)); output.flush()

@@ -14,6 +14,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.text.InputType
+import android.text.InputFilter
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -42,11 +45,12 @@ class MediaMainActivity : Activity() {
     }
     private lateinit var content: LinearLayout
     private var section = "player"
-    private var libraryTab = "recent"
-    private var kindOverride: String? = null
+    private lateinit var entry: MediaEntryState
+    private lateinit var libraryState: MediaLibraryState
+    private var libraryPanel: MediaLibraryPanel? = null
+    private var resumed = false
+    private val entryObserver: () -> Unit = { if (!isDestroyed && !isFinishing) consumeSaveResult() }
     private var generation = 0
-    private var pendingDownload: Pair<MediaPlaylistStore.Item, Boolean>? = null
-    private var submitting = false
     private val palette by lazy { MediaPalette.current(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,8 +64,11 @@ class MediaMainActivity : Activity() {
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = lightBars
         section = savedInstanceState?.getString("section") ?: intent?.getStringExtra(EXTRA_SECTION) ?: "player"
-        libraryTab = savedInstanceState?.getString("libraryTab") ?: "recent"
-        kindOverride = savedInstanceState?.getString("kindOverride")?.takeIf { it in setOf("HLS", "DASH", "AUDIO", "VIDEO") }
+        @Suppress("DEPRECATION")
+        val retained = lastNonConfigurationInstance as? Pair<*, *>
+        entry = retained?.first as? MediaEntryState ?: MediaEntryState.restore(savedInstanceState)
+        libraryState = retained?.second as? MediaLibraryState ?: MediaLibraryState.restore(savedInstanceState)
+        entry.observer = entryObserver
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
@@ -104,22 +111,27 @@ class MediaMainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (::content.isInitialized && section == "library") showLibrary(libraryTab)
+        resumed = true
+        if (::content.isInitialized && section == "library") libraryPanel?.reload()
+        consumeSaveResult()
     }
+
+    override fun onPause() { resumed = false; super.onPause() }
+    override fun onStop() { resumed = false; super.onStop() }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("section", section)
-        outState.putString("libraryTab", libraryTab)
-        outState.putString("kindOverride", kindOverride)
+        entry.save(outState); libraryState.save(outState)
         super.onSaveInstanceState(outState)
     }
 
     private fun showSection(next: String) {
         generation++
+        libraryPanel?.close(); libraryPanel = null
         section = if (next in setOf("player", "downloads", "library")) next else "player"
         content.removeAllViews()
         when (section) {
-            "library" -> showLibrary(libraryTab)
+            "library" -> showLibrary()
             "downloads" -> {
                 content.addView(label("持久下载", 22f))
                 content.addView(note("保存任务由 Media 自己持有。关闭播放页不会取消下载；冷启动后可在列表点击「恢复未暂停任务」，用户暂停和仅 Wi-Fi 设置保持有效。"))
@@ -136,32 +148,46 @@ class MediaMainActivity : Activity() {
         content.addView(label("播放你的媒体", 25f))
         content.addView(note("粘贴媒体直链，或从系统文件选择器打开视频和音频。"))
         val input = EditText(this).apply {
+            contentDescription = "媒体链接"
             hint = "HTTP(S) MP4 / HLS / DASH / 音频 URL"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setTextColor(palette.text); setHintTextColor(palette.muted)
             setSingleLine(true)
+            filters = arrayOf(InputFilter.LengthFilter(8192))
+            setText(entry.url)
+            addTextChangedListener(textChanged { entry.url = it })
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = MediaNativeUi.glassBackground(this@MediaMainActivity, palette, 18, false)
         }
         content.addView(input, LinearLayout.LayoutParams(-1, dp(58)).apply { bottomMargin = dp(12) })
         val kindLabels = arrayOf("自动（按链接扩展名）", "HLS 点播 / 直播", "DASH", "音频", "渐进式视频")
         val kindValues = listOf(null, "HLS", "DASH", "AUDIO", "VIDEO")
-        val formatButton = label("格式：${kindLabels[kindValues.indexOf(kindOverride).coerceAtLeast(0)]}", 13f).apply {
+        val formatButton = label("格式：${kindLabels[kindValues.indexOf(entry.kind).coerceAtLeast(0)]}", 13f).apply {
             setPadding(dp(10), dp(10), dp(10), dp(14)); isFocusable = true
         }
         formatButton.setOnClickListener {
             AlertDialog.Builder(this).setTitle("媒体传输类型")
-                .setSingleChoiceItems(kindLabels, kindValues.indexOf(kindOverride).coerceAtLeast(0)) { dialog, index ->
-                    kindOverride = kindValues[index]; formatButton.text = "格式：${kindLabels[index]}"; dialog.dismiss()
+                .setSingleChoiceItems(kindLabels, kindValues.indexOf(entry.kind).coerceAtLeast(0)) { dialog, index ->
+                    entry.kind = kindValues[index]; formatButton.text = "格式：${kindLabels[index]}"; dialog.dismiss()
                 }.setNegativeButton("取消", null).show()
         }
         content.addView(formatButton)
         content.addView(note("链接没有扩展名时可指定 HLS / DASH；容器与内部编码仍由引擎和设备支持情况决定。直播可播放，未实现直播录制。"))
+        val uaInput = EditText(this).apply {
+            hint = "User-Agent（可选）"; contentDescription = "自定义 User-Agent"
+            setTextColor(palette.text); setHintTextColor(palette.muted); setSingleLine(true)
+            filters = arrayOf(InputFilter.LengthFilter(384)); setText(entry.userAgent)
+            isEnabled = entry.customUserAgent
+            addTextChangedListener(textChanged { entry.userAgent = it })
+        }
+        content.addView(Switch(this).apply {
+            text = "使用自定义 User-Agent"; setTextColor(palette.text); isChecked = entry.customUserAgent
+            setOnCheckedChangeListener { _, enabled -> entry.customUserAgent = enabled; uaInput.isEnabled = enabled }
+        })
+        content.addView(uaInput)
+        content.addView(note("默认留空使用播放引擎。更改 User-Agent 后会新建独立任务，原下载保留；这不能修复或绕过缓存内容版本校验。"))
         fun chosen(): MediaPlaylistStore.Item? {
-            val safe = MediaSourcePolicy.safeHttpUrl(input.text.toString().trim())
-            if (safe == null) { toast("请输入有效的 HTTP/HTTPS 媒体 URL"); return null }
-            return MediaPlaylistStore.item(safe, kindOverride ?: MediaSourcePolicy.detectKind(safe) ?: "VIDEO",
-                Uri.parse(safe).host.orEmpty(), emptyMap())
+            return runCatching { entry.chosen() }.getOrElse { toast(it.message ?: "媒体输入不可用"); null }
         }
         content.addView(button("仅播放") { chosen()?.let { launchPlayer(it) } })
         content.addView(note("允许临时缓存，不承诺保留完整媒体。"))
@@ -170,6 +196,8 @@ class MediaMainActivity : Activity() {
         content.addView(button("边下边播") { chosen()?.let { requestDownload(it, true) } })
         content.addView(note("保存记录确认后开始播放，播放按需读取同一缓存；最终完整内容进入已保存。"))
         content.addView(button("打开本地视频 / 音频") { openDocument() })
+        content.addView(button("永久歌单") { MediaPlaylistUi.showLibrary(this) })
+        showPendingRequest()
         MediaPlaybackRuntime.currentItem()?.let { item ->
             content.addView(button("继续当前会话 · ${item.displayTitle()}") {
                 startActivity(Intent(this, MediaPlayerActivity::class.java)
@@ -179,46 +207,81 @@ class MediaMainActivity : Activity() {
     }
 
     private fun requestDownload(item: MediaPlaylistStore.Item, play: Boolean) {
-        if (submitting || pendingDownload != null) return
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            pendingDownload = item to play
+        val needsPermission = Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        val pending = entry.request(item, play, needsPermission)
+        if (pending == null) { toast("已有待处理保存请求，请继续该请求或查看下载任务"); return }
+        if (needsPermission) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATIONS)
-        } else save(item, play)
+        } else save(pending.token)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != NOTIFICATIONS) return
-        val pending = pendingDownload ?: return
-        pendingDownload = null
+        if (isDestroyed) return
+        val pending = entry.permissionReturned() ?: return
         if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED)
             toast("通知栏权限未开启；任务仍受系统前台服务限制，可在下载列表查看")
-        save(pending.first, pending.second)
+        save(pending.token)
     }
 
-    private fun save(item: MediaPlaylistStore.Item, play: Boolean) {
-        if (submitting) return
-        submitting = true
-        toast("正在准备媒体并持久保存任务…")
-        MediaOfflineDownloads.enqueuePrepared(this, item.url, item.kind, item.headers(), requireConcurrent = play) { outcome ->
-            submitting = false
-            if (isDestroyed || isFinishing) return@enqueuePrepared
-            outcome.onSuccess { result ->
-                when (result) {
-                    MediaOfflineDownloads.AddResult.STARTED,
-                    MediaOfflineDownloads.AddResult.ALREADY_DOWNLOADING,
-                    MediaOfflineDownloads.AddResult.ALREADY_COMPLETE -> {
-                        toast(if (result == MediaOfflineDownloads.AddResult.STARTED) "保存任务已写入" else "已复用原任务或已保存媒体")
-                        if (play) launchPlayer(item, offline = true,
-                            strict = result == MediaOfflineDownloads.AddResult.ALREADY_COMPLETE)
-                        else startActivity(Intent(this, MediaDownloadsActivity::class.java))
-                    }
-                    MediaOfflineDownloads.AddResult.PAUSED -> toast("原任务已暂停，请在下载列表明确继续")
-                    MediaOfflineDownloads.AddResult.FAILED -> toast("原任务失败，请在下载列表检查原因并重试")
-                    MediaOfflineDownloads.AddResult.BUSY -> toast("资源正在删除或更新，稍后重试")
-                    MediaOfflineDownloads.AddResult.THROTTLED -> toast("已有保存请求处理中，稍后重试")
+    private fun save(token: String) {
+        val pending = entry.begin(token) ?: return
+        val retainedState = entry
+        toast("正在准备媒体；如有多个轨道，请选择保存内容")
+        MediaDownloadSelectionUi.enqueue(this, pending.item, requireConcurrent = pending.play,
+            onSubmitted = { retainedState.submitted(token) }) { outcome -> retainedState.complete(token, outcome) }
+    }
+
+    private fun consumeSaveResult() {
+        if (!::entry.isInitialized || !resumed) return
+        val completed = entry.takeCompletion() ?: run {
+            if (::content.isInitialized && section == "player" && entry.pending?.phase == MediaEntryState.Phase.READY) {
+                content.removeAllViews(); showPlayerEntry()
+            }
+            return
+        }
+        val (pending, outcome) = completed
+        val item = pending.item
+        outcome.onSuccess { result ->
+            when (result) {
+                MediaOfflineDownloads.AddResult.STARTED,
+                MediaOfflineDownloads.AddResult.ALREADY_DOWNLOADING,
+                MediaOfflineDownloads.AddResult.ALREADY_COMPLETE -> {
+                    toast(if (result == MediaOfflineDownloads.AddResult.STARTED) "保存任务已写入" else "已复用原任务或已保存媒体")
+                    if (pending.play) launchPlayer(item, offline = true,
+                        strict = result == MediaOfflineDownloads.AddResult.ALREADY_COMPLETE)
+                    else startActivity(Intent(this, MediaDownloadsActivity::class.java))
                 }
-            }.onFailure { toast(MediaUiErrors.describe(it)) }
+                MediaOfflineDownloads.AddResult.PAUSED -> toast("原任务已暂停，请在下载列表明确继续")
+                MediaOfflineDownloads.AddResult.FAILED -> toast("原任务失败，请在下载列表检查原因并重试")
+                MediaOfflineDownloads.AddResult.BUSY -> toast("资源正在删除或更新，稍后重试")
+                MediaOfflineDownloads.AddResult.THROTTLED -> toast("已有保存请求处理中，稍后重试")
+            }
+        }.onFailure { toast(MediaUiErrors.describe(it)) }
+    }
+
+    private fun showPendingRequest() {
+        val pending = entry.pending ?: return
+        content.addView(note(when (pending.phase) {
+            MediaEntryState.Phase.PERMISSION -> "正在等待通知授权结果。请求已保留，返回后可继续。"
+            MediaEntryState.Phase.READY -> "先前的保存请求尚未提交，可以继续选择。"
+            MediaEntryState.Phase.CHOOSING -> "正在准备或选择保存轨道…"
+            MediaEntryState.Phase.SUBMITTED, MediaEntryState.Phase.COMPLETE -> "保存请求已提交，正在确认结果…"
+            MediaEntryState.Phase.REVIEW -> "上次保存请求的结果待确认。请先查看下载任务，避免重复提交。"
+        }))
+        if (pending.phase in setOf(MediaEntryState.Phase.READY, MediaEntryState.Phase.PERMISSION)) {
+            content.addView(button("继续待处理保存请求") {
+                if (pending.phase == MediaEntryState.Phase.PERMISSION) entry.permissionReturned()
+                save(pending.token)
+            })
+        }
+        content.addView(button("查看下载任务") { startActivity(Intent(this, MediaDownloadsActivity::class.java)) })
+        if (pending.phase in setOf(MediaEntryState.Phase.READY, MediaEntryState.Phase.PERMISSION, MediaEntryState.Phase.REVIEW)) {
+            content.addView(button("清除待处理提示（不删除下载）") {
+                entry.discardUnsubmitted(); content.removeAllViews(); showPlayerEntry()
+            })
         }
     }
 
@@ -274,75 +337,9 @@ class MediaMainActivity : Activity() {
         })
     }
 
-    private fun showLibrary(tab: String) {
-        generation++
-        libraryTab = if (tab in setOf("recent", "active", "saved", "local")) tab else "recent"
-        content.removeAllViews()
-        content.addView(label("媒体库", 24f))
-        val categories = LinearLayout(this)
-        listOf("最近" to "recent", "下载中" to "active", "已保存" to "saved", "本地文件" to "local").forEach { (name, key) ->
-            categories.addView(button(if (key == libraryTab) "· $name" else name) { showLibrary(key) },
-                LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(4) })
-        }
-        content.addView(categories)
-        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(rows)
-        rows.addView(note("正在读取记录…"))
-        val ticket = generation
-        if (libraryTab in setOf("recent", "local")) {
-            val localOnly = libraryTab == "local"
-            io.execute {
-                val entries = MediaPlaybackHistoryStore.recent(applicationContext).filter { !localOnly || it.item.isLocal() }
-                main.post {
-                    if (isDestroyed || isFinishing || ticket != generation) return@post
-                    rows.removeAllViews()
-                    if (entries.isEmpty()) rows.addView(note(if (localOnly) "尚未选择本地文件。" else "暂无播放记录。"))
-                    if (localOnly) rows.addView(button("选择本地媒体") { openDocument() })
-                    entries.forEach { entry ->
-                        rows.addView(button(entry.item.displayTitle()) { launchPlayer(entry.item) })
-                        rows.addView(note("${entry.item.originLabel()} · 上次 ${PlaybackMath.time(entry.positionMs)}" +
-                            if (entry.item.isLocal() && !entry.persistedGrant) " · 临时权限，重新打开可能需要再次选择" else ""))
-                        rows.addView(button("移除这条记录") {
-                            MediaPlaybackHistoryStore.forget(this, entry.item.id) { if (!isDestroyed) showLibrary(libraryTab) }
-                        })
-                    }
-                }
-            }
-        } else {
-            val savedOnly = libraryTab == "saved"
-            MediaOfflineDownloads.initialize(this) { initialized ->
-                if (isDestroyed || isFinishing || ticket != generation) return@initialize
-                if (initialized.isFailure) { rows.removeAllViews(); rows.addView(note("保存缓存暂不可用")); return@initialize }
-                val source = runCatching { MediaOfflineDownloads.listSource(this) }.getOrElse {
-                    rows.removeAllViews(); rows.addView(note("保存记录暂不可读")); return@initialize
-                }
-                io.execute {
-                    val result = runCatching {
-                        MediaOfflineDownloads.scanList(source).filter { (it.state == Download.STATE_COMPLETED) == savedOnly }
-                            .map { it to MediaOfflineDownloads.requestHeaders(applicationContext, it.request.id) }
-                    }
-                    main.post {
-                        if (isDestroyed || isFinishing || ticket != generation) return@post
-                        rows.removeAllViews()
-                        result.onSuccess { entries ->
-                            if (entries.isEmpty()) rows.addView(note(if (savedOnly) "暂无已保存媒体。" else "暂无未完成下载。"))
-                            entries.forEach { (task, headers) ->
-                                val url = task.request.uri.toString()
-                                val item = MediaPlaylistStore.item(url, task.request.data.toString(Charsets.UTF_8)
-                                    .ifBlank { MediaSourcePolicy.detectKind(url) ?: "VIDEO" }, Uri.parse(url).host.orEmpty(), headers)
-                                    ?: return@forEach
-                                rows.addView(button(item.displayTitle()) { launchPlayer(item, offline = true, strict = savedOnly) })
-                                rows.addView(note(MediaDownloadPresentation.stateLabel(task.state) + " · " +
-                                    MediaDownloadPresentation.humanBytes(task.bytesDownloaded)))
-                            }
-                            rows.addView(button("管理下载与导出") { startActivity(Intent(this, MediaDownloadsActivity::class.java)) })
-                        }.onFailure { rows.addView(note("无法读取保存记录，请稍后重试")) }
-                    }
-                }
-            }
-        }
+    private fun showLibrary() {
+        libraryPanel = MediaLibraryPanel(this, libraryState, ::launchPlayer, ::openDocument).also { content.addView(it) }
     }
-
     private fun showSettings() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(8))
@@ -390,5 +387,18 @@ class MediaMainActivity : Activity() {
         isFocusable = true; setOnClickListener { action() }
     }
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-    override fun onDestroy() { generation++; main.removeCallbacksAndMessages(null); io.shutdownNow(); super.onDestroy() }
+    private fun textChanged(changed: (String) -> Unit) = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { changed(s?.toString().orEmpty()) }
+        override fun afterTextChanged(s: Editable?) = Unit
+    }
+    @Deprecated("Retains only entry state and an in-flight result, never the old Activity")
+    override fun onRetainNonConfigurationInstance(): Any = entry to libraryState
+
+    override fun onDestroy() {
+        if (::entry.isInitialized && entry.observer === entryObserver) entry.observer = null
+        MediaDownloadSelectionUi.cancel(this)
+        libraryPanel?.close(); libraryPanel = null
+        generation++; main.removeCallbacksAndMessages(null); io.shutdownNow(); super.onDestroy()
+    }
 }

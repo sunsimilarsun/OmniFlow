@@ -15,7 +15,7 @@ class MediaRepresentationPolicyTest {
     @Test fun weakEtagNeverUsedForIfRange() {
         assertNull(MediaRepresentationPolicy.Version("W/\"v1\"").validator)
         assertEquals("Mon, 09 Nov 2026 00:00:00 GMT", MediaRepresentationPolicy.Version(
-            "W/\"v1\"", "Mon, 09 Nov 2026 00:00:00 GMT").validator)
+            "W/\"v1\"", "Mon, 09 Nov 2026 00:00:00 GMT", responseDate = "Mon, 09 Nov 2026 00:01:00 GMT").validator)
         assertEquals("\"v1\"", MediaRepresentationPolicy.Version("\"v1\"", "date").validator)
     }
 
@@ -36,7 +36,8 @@ class MediaRepresentationPolicyTest {
     }
 
     @Test fun newEtagCannotReplaceTheLastModifiedValidatorOfCachedBytes() {
-        val saved = MediaRepresentationPolicy.Version(modified = "Mon, 09 Nov 2026 00:00:00 GMT", length = 1024)
+        val saved = MediaRepresentationPolicy.Version(modified = "Mon, 09 Nov 2026 00:00:00 GMT", length = 1024,
+            responseDate = "Mon, 09 Nov 2026 00:01:00 GMT")
         assertEquals("UNVERIFIABLE_RESUME", MediaRepresentationPolicy.reuseFailure(
             saved, MediaRepresentationPolicy.Version(etag = "\"v2\"", length = 1024)))
         assertEquals("UNVERIFIABLE_RESUME", MediaRepresentationPolicy.reuseFailure(
@@ -45,6 +46,24 @@ class MediaRepresentationPolicyTest {
         assertNull(MediaRepresentationPolicy.reuseFailure(saved, saved.copy(etag = "\"v2\"")))
         assertEquals("CONTENT_CHANGED", MediaRepresentationPolicy.reuseFailure(saved,
             saved.copy(etag = "\"v2\"", modified = "Tue, 10 Nov 2026 00:00:00 GMT")))
+    }
+
+    @Test fun strongEtagTakesPrecedenceOverChangedOrOmittedDateButNotLengthContradictions() {
+        val saved = MediaRepresentationPolicy.Version("\"same\"", "Mon, 09 Nov 2026 00:00:00 GMT", 1024)
+        assertNull(MediaRepresentationPolicy.reuseIssue(saved, saved.copy(modified = "Tue, 10 Nov 2026 00:00:00 GMT")))
+        assertNull(MediaRepresentationPolicy.reuseIssue(saved, saved.copy(modified = "")))
+        assertEquals("CONTENT_LENGTH_CHANGED", MediaRepresentationPolicy.reuseIssue(saved, saved.copy(length = 2048)))
+        assertEquals("CONTENT_ETAG_CHANGED", MediaRepresentationPolicy.reuseIssue(saved, saved.copy(etag = "\"new\"")))
+        assertEquals("VALIDATOR_MISSING", MediaRepresentationPolicy.reuseIssue(saved, saved.copy(etag = "W/\"same\"")))
+    }
+
+    @Test fun lastModifiedRequiresStoredDateToEstablishStrongComparison() {
+        val saved = MediaRepresentationPolicy.Version(modified = "Mon, 09 Nov 2026 00:00:00 GMT", length = 1024)
+        assertNull(saved.validator)
+        assertNull(saved.copy(responseDate = "Mon, 09 Nov 2026 00:00:59 GMT").validator)
+        assertEquals(saved.modified, saved.copy(responseDate = "Mon, 09 Nov 2026 00:01:00 GMT").validator)
+        assertEquals("VALIDATOR_WEAK_DATE", MediaRepresentationPolicy.reuseIssue(saved, saved))
+        assertEquals("VALIDATOR_ABSENT", MediaRepresentationPolicy.reuseIssue(MediaRepresentationPolicy.Version(), saved))
     }
 
     @Test fun rejectsTruncatedOrOverbroadPartialResponsesWithoutPretendingEof() {

@@ -2,7 +2,7 @@
 
 安装身份：`dev.omniflow.media`。应用名：**OmniFlow Media**。本工程独立构建，启动、播放、保存、媒体库和数据库均由 Media 自己持有。
 
-当前版本 **0.1.1-dev / code 2 已在 Windows 构建 Debug 与 R8 优化 Benchmark APK**，两种 variant 各 108 项单测通过，签名及产物已核验。具体改动、交付路径和证据见 [本地编译与优化记录](../../docs/MEDIA_LOCAL_BUILD_20261109.md)。APK 安装、设备解码、后台生命周期和 Browser 双 APK 真机交接仍待验证；之前的源码阶段记录见 [原始交接](../../docs/dev_handoffs/MEDIA_STANDALONE_V1_20261109.md) 与 [evidence/20261109](evidence/20261109/README.md)。
+当前版本 **0.2.0-dev / code 3 已在 Windows 构建 Debug 与 R8 优化 Benchmark APK**，两个 variant 各 156 项测试通过、0 跳过。新增可靠性恢复、输入状态保存、媒体库检索与批量操作、永久歌单和保存轨道选择。实现与交付证据见 [可靠性与日常功能记录](../../docs/MEDIA_RELIABILITY_DAILY_20261110.md)。上一版构建见 [0.1.1 本地编译记录](../../docs/MEDIA_LOCAL_BUILD_20261109.md)。APK 安装、设备解码、后台生命周期和 Browser 双 APK 真机交接仍待验证；之前的源码阶段记录见 [原始交接](../../docs/dev_handoffs/MEDIA_STANDALONE_V1_20261109.md) 与 [evidence/20261109](evidence/20261109/README.md)。
 
 ## 使用入口与三种模式
 
@@ -15,6 +15,8 @@
 | 边下边播 | 先准备持久任务并确认写入，再打开播放器；播放和保存共用同一缓存，完成后可从已保存媒体打开 |
 
 URL 格式提示可选自动、HLS、DASH、音频、渐进式视频，用于没有扩展名的地址。提示只帮助选择传输解析器，不证明视频编码受设备支持。
+
+URL、格式和可选 UA 草稿在入口切换、Activity 重建时保留。等待通知授权的保存请求只消费一次；进程退出后遇到结果未知的提交，会提示先检查下载任务，不自动重复执行。外部交接页也通过通知权限流程，配置变更期间的异步回执由恢复后的页面处理。
 
 系统文件选择器使用 SAF。已获得可持久授权的 `content:` URI 会保存授权；重开时重新验证可读性。只有临时授权的文件，重启或授权失效后需重新选择。播放器不直接读取其他 App 私有路径。
 
@@ -60,7 +62,7 @@ URL 格式提示可选自动、HLS、DASH、音频、渐进式视频，用于没
 | 资源 | 当前路径 | 尚未证明或未实现 |
 |---|---|---|
 | HTTP(S) 渐进式 MP4 | 真实缓存 Range 读写、持久下载；头／尾 `moov` 的实际 Media3 提取已测 | 设备解码、首帧、所有 MP4 内部编码兼容性 |
-| HLS 点播 | DownloadHelper 冻结默认选定轨道；真实 HlsDownloader 保存主/子清单、选定音视频、相对 URI、初始化分片 | 设备 DownloadHelper 选择与播放 UI 的端到端结果、所有服务器变体 |
+| HLS 点播 | 保存前显示 DownloadHelper 实际轨道，冻结选定清晰度、音轨和可用字幕；真实 HlsDownloader 保存对应资源 | 设备选择与播放 UI 的端到端结果、所有服务器变体 |
 | DASH 点播 | 同样冻结下载请求；真实 DashDownloader 保存音视频和初始化片段 | 设备完整播放、所有 MPD 特性、多 Period/字幕覆盖 |
 | 常见音频／本地媒体 | 使用 Media3 与系统合法 content URI 读取 | 逐编码/容器/设备兼容矩阵 |
 | 无 Range 的渐进式资源 | 初次顺序播放、完整顺序下载；并发保存和任意 seek 明确降级 | 不承诺非 Range 断点续传；部分内容可能需重新完整保存 |
@@ -68,19 +70,23 @@ URL 格式提示可选自动、HLS、DASH、音频、渐进式视频，用于没
 | HLS AES-128 | 只可能使用引擎和正常授权提供的密钥流程 | 本轮未测；它不等同 DRM，不能据此宣称所有加密内容可保存 |
 | DRM | 下载遇到受保护轨道明确拒绝 | 未实现许可证离线流程，不提取或绕过密钥 |
 
-ETag、Last-Modified、长度和最终重定向目标用于恢复校验。200 忽略非零 Range、非法/截断 206、异常 416、内容版本变化均不能静默拼接。旧缓存缺少可用校验信息时会保守拒绝续传。链接失效需要更新链接；此版本没有自动重授权或把新 token 绑定到旧缓存的流程。
+ETag、Last-Modified、长度和最终重定向目标用于恢复校验。同一个强 ETag 不再因 Last-Modified 漂移被判为版本变化；单独依靠 Last-Modified 时还需保存的 Date 满足强验证条件。200 忽略非零 Range、非法/截断 206、异常 416、内容版本变化均不能静默拼接。错误界面区分版本变化、校验信息缺失、弱时间标记和重定向变化。链接失效仍需要更新链接；没有自动重授权或把新 token 绑定到旧缓存的流程。
 
-下载轨道在请求创建时冻结。当前没有单独的“保存另一清晰度／音轨组合”编辑器；相同 URL/上下文重复保存复用原请求。播放器可以在当前 MediaItem 可用轨道内选音轨、字幕、清晰度；离线可用轨道受已下载 streamKeys 限制。更换保存组合需要后续明确的选择与身份版本功能，不能把在线切轨当作下载请求已更新。
+下载轨道在请求创建时冻结。HLS/DASH 保存前可选择实际支持的轨道；取消选择不新建任务，已有同 URL/上下文请求仍复用原组合。播放器切轨不会修改保存组合。下载页“说明／重新保存”先解释原因，再单独确认删除旧保存；只有移除完成且没有活动读取时才能创建新请求并重新选轨道。播放器另有“不使用旧缓存重新在线播放”，需明确确认联网，保留原下载且不向旧缓存写入新内容。
 
 ## 离线播放与导出
 
-媒体库有最近播放、下载中、已保存、本地文件入口。位置记录和本地 URI 清单保存在 Media 私有不备份存储；冷恢复不会未经用户播放就自动联网。
+媒体库有最近播放、下载任务、已保存、本地文件入口，支持名称/来源/格式搜索、类型与任务状态筛选、排序、分页、跨页多选，以及批量暂停、继续、删除或移除历史。任务列表读取完整 DownloadIndex；每页数量不再是记录总量上限。位置更新采用小型原子增量文件，损坏数据拒绝覆盖；冷恢复不自动联网。
+
+多选媒体可按当前排序组成播放队列、追加到当前队列或保存为永久歌单，支持重命名、排序、移除和删除。单队列最多 40 项、永久歌单最多 32 个；删除歌单不删除下载。编辑活跃队列保留当前项目、位置与暂停意图；播放中的权威队列不受临时交接 token 的一小时寿命影响。
 
 **App 内离线播放**读取 Media3 缓存。**普通文件导出**另经用户 SAF 创建文档：已完成渐进式资源通过 cache-only 重建原始完整字节，不能直接分享 `.v3.exo` 缓存文件。尚未实现 HLS/DASH 合并导出，界面会说明，不能简单拼片或改后缀冒充 MP4。真实 SAF 导出与外部播放器打开仍需设备验收。
 
 ## 请求凭据与错误信息
 
 默认交接不需要 Cookie/Authorization。本轮只支持经过校验的 UA 与 HTTPS origin Referer，Cookie、Authorization、API key 和任意 header 均拒绝。HTTP 每个重定向 hop 检查 origin；跨 origin 剥离自定义头，没有 CookieJar。恢复所需 URL/安全上下文在应用私有存储，应用禁用普通备份；删除下载时清理对应上下文。
+
+主入口提供默认关闭的自定义 User-Agent。只有资源方要求特定 UA 时才填写；UA 不是版本校验信息，不能修复 ETag 缺失或资源变化。更改 UA 会创建新的请求上下文，原下载保留。实际网络读取仍有超时，用户暂停或慢速消费缓冲不再耗尽旧的“连接打开后 15 秒”总期限。导出使用独立执行队列，慢速文档提供方不再占住初始化/元信息队列，读取期间资源仍受删除保护。
 
 通知、回执和 UI 只使用固定错误码、脱敏标题或 host，不显示含 token 的原始异常。原资源交给外部播放器是用户明确选择的操作，会传递该资源 URI，但不附加认证头。
 
@@ -111,7 +117,7 @@ python --version
 - `apps/media/app/build/outputs/apk/debug/app-debug.apk`
 - `apps/media/evidence/local/windows/apk-report.json`、`signature.txt`、`apk-badging.txt`
 
-报告取实际 APK 版本、大小、hash、证书、源码提交与是否有未提交改动；失败不写成功报告，并归档之前的成功报告。本次实际 APK 经 aapt 确认为 `0.1.1-dev` / code `2`。报告记录 JUnit 实际数量与 HTTP 集成测试结果；提供 fixture 时不得将跳过的集成测试算作通过。可用 `-Python 'C:\path\to\python.exe'` 显式选择解释器。本次两个 variant 的独立报告、APK 和校验文件归档在 `D:/Android/Builds/OmniFlow-media-20261109`。
+报告取实际 APK 版本、大小、hash、证书、源码提交与是否有未提交改动；失败不写成功报告，并归档之前的成功报告。报告记录 JUnit 实际数量与 HTTP 集成测试结果；提供 fixture 时要求 HLS/DASH 离线读取、MP4 提取以及两项保存轨道选择测试全部通过。可用 `-Python 'C:\path\to\python.exe'` 显式选择解释器。本轮交付目录为 `D:/Android/Builds/OmniFlow-media-reliability-20261110`，版本与结果以实际产物报告为准。
 
 ## 可重复的网络与设备验收
 
@@ -174,6 +180,6 @@ python apps/media/tools/check_browser_codec_interop.py --browser-checkout BROWSE
 python apps/media/tools/verify_boundary.py
 ```
 
-两个 HTTP 集成测试没有 fixture URL 时会显式跳过；本轮的归档运行提供了 fixture，不能把未提供 fixture 的 Gradle 单测结果当作同等覆盖。`run_jvm_checks.py` 记录每个生产/测试源码的 SHA-256。它不检查 Android 资源打包、DEX、R8、APK 签名、设备授权、前台服务或真实 IPC。
+四个 HTTP 集成测试没有 fixture URL 时会显式跳过；归档运行提供 fixture 时，不能把未提供 fixture 的 Gradle 单测结果当作同等覆盖。`run_jvm_checks.py` 记录每个生产/测试源码的 SHA-256。它不检查 Android 资源打包、DEX、R8、APK 签名、设备授权、前台服务或真实 IPC。
 
 本分支不修改根构建配置、Search 产品或 Browser 业务。GitHub Actions 必须遵循仓库 `AGENTS.md` 的逐次授权要求；上述命令均为本地命令。

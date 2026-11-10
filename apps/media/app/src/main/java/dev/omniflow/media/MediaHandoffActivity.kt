@@ -1,6 +1,7 @@
 package dev.omniflow.media
 
 import android.app.Activity
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.Intent
@@ -17,6 +18,7 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ScrollView
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import dev.omniflow.omniflow.MediaMainActivity
@@ -24,6 +26,9 @@ import dev.omniflow.omniflow.MediaOfflineDownloads
 import dev.omniflow.omniflow.MediaPlayerActivity
 import dev.omniflow.omniflow.MediaTransferException
 import dev.omniflow.omniflow.MediaUiErrors
+import dev.omniflow.omniflow.MediaPlaylistStore
+import dev.omniflow.omniflow.MediaDownloadSelectionUi
+import java.lang.ref.WeakReference
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -34,15 +39,35 @@ class MediaHandoffActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var status: TextView
     private val buttons = mutableListOf<Button>()
-    private var busy = false
+    private class OperationState {
+        var host = WeakReference<MediaHandoffActivity>(null)
+        var busy = false
+        var notificationPending = false
+        var submitted = false
+        var selecting = false
+        var recreatedPreparation = false
+        var finished = false
+        var message = "正在处理外部请求…"
+        var receipt: MediaHandoffContract.Receipt? = null
+        var pendingUi: ((MediaHandoffActivity) -> Unit)? = null
+    }
+    private var operation = OperationState()
+    private var busy: Boolean
+        get() = operation.busy
+        set(value) { operation.busy = value }
     private var structured = false
     private var callerScope = "unattributed"
     private var request: MediaHandoffContract.Request? = null
+    private var recoveredUnknown = false
     // Keep API 33 classes out of fields inspected on Android 24–32.
     private var backCallback: Any? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        @Suppress("DEPRECATION")
+        val retained = lastNonConfigurationInstance as? OperationState
+        operation = retained ?: OperationState()
+        operation.host = WeakReference(this)
         if (Build.VERSION.SDK_INT >= 33) {
             val callback = android.window.OnBackInvokedCallback { handleBackNavigation() }
             backCallback = callback
@@ -52,9 +77,16 @@ class MediaHandoffActivity : Activity() {
         // Android supplies callingPackage only for a real result relationship. Referrer,
         // action name, JSON fields and an alleged package extra confer no trust.
         callerScope = callingPackage?.take(256) ?: "unattributed"
-        val parsed = parseIntent()
+        structured = savedInstanceState?.getBoolean("structured") ?: false
+        val parsed = savedInstanceState?.getString("selectedRequest")?.let(MediaHandoffContract::parse) ?: parseIntent()
         request = parsed.request
+        recoveredUnknown = retained == null && savedInstanceState?.getBoolean("busy") == true
         render(parsed)
+        operation.receipt?.let { finishWith(it); return }
+        if (busy) { buttons.forEach { it.isEnabled = false }; status.text = operation.message }
+        val pending = operation.pendingUi
+        operation.pendingUi = null
+        pending?.invoke(this)
     }
 
     private fun parseIntent(): MediaHandoffContract.Parsed { return try {
@@ -85,6 +117,7 @@ class MediaHandoffActivity : Activity() {
     } catch (_: Exception) { MediaHandoffContract.Parsed(null, MediaHandoffContract.Reason.INVALID_REQUEST) } }
 
     private fun render(parsed: MediaHandoffContract.Parsed) {
+        buttons.clear()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(24), dp(24), dp(24), dp(24)); setBackgroundColor(Color.rgb(15, 24, 29))
@@ -99,10 +132,11 @@ class MediaHandoffActivity : Activity() {
             root.addView(button("关闭") { finishWith(MediaHandoffContract.Receipt(parsed.requestId, "rejected", reason = parsed.reason)) })
         } else {
             val accepted = parsed.request
-            status.text = "来源：${accepted.sourceLabel()}\n请选择是否接受这个外部请求。" +
+            status.text = (if (recoveredUnknown) "上次请求结果尚未确认。请查看下载列表，或使用原请求核对；不会自动重复提交。\n" else "") +
+                "来源：${accepted.sourceLabel()}\n请选择是否接受这个外部请求。" +
                 if (accepted.isContent) "\n文件访问依赖 Android 授权；没有持久授权时，重启后需重新选择。" else ""
-            if (structured || accepted.isContent || accepted.operation == MediaHandoffContract.Operation.OPEN_LIBRARY) {
-                root.addView(button(label(accepted.operation)) { confirm(accepted) })
+            if (structured || recoveredUnknown || accepted.isContent || accepted.operation == MediaHandoffContract.Operation.OPEN_LIBRARY) {
+                root.addView(button(if (recoveredUnknown) "使用原请求核对" else label(accepted.operation)) { confirm(accepted) })
             } else {
                 listOf(MediaHandoffContract.Operation.PLAY, MediaHandoffContract.Operation.DOWNLOAD,
                     MediaHandoffContract.Operation.PLAY_AND_SAVE).forEach { op ->
@@ -110,10 +144,10 @@ class MediaHandoffActivity : Activity() {
                 }
             }
             root.addView(button("取消") {
-                finishWith(MediaHandoffContract.Receipt(accepted.requestId, "rejected", reason = MediaHandoffContract.Reason.USER_CANCELLED))
+                handleBackNavigation()
             })
         }
-        setContentView(root)
+        setContentView(ScrollView(this).apply { isFillViewport = true; addView(root) })
     }
 
     private fun label(op: MediaHandoffContract.Operation) = when (op) {
@@ -136,7 +170,22 @@ class MediaHandoffActivity : Activity() {
     private fun confirm(selected: MediaHandoffContract.Request) {
         if (busy) return
         busy = true; request = selected; buttons.forEach { it.isEnabled = false }
-        status.text = "正在检查授权并保存请求记录…"
+        recoveredUnknown = false
+        if (selected.operation.persistent && Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            operation.notificationPending = true
+            operation.message = "请确认通知权限；拒绝后仍可在下载列表查看任务。"
+            status.text = operation.message
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATIONS)
+            return
+        }
+        beginConfirmed(selected)
+    }
+
+    private fun beginConfirmed(selected: MediaHandoffContract.Request) {
+        operation.notificationPending = false
+        operation.message = "正在检查授权并保存请求记录…"
+        status.text = operation.message
         val app = applicationContext
         io.execute {
             val permissionError = if (selected.isContent) validateContent(selected) else null
@@ -146,18 +195,20 @@ class MediaHandoffActivity : Activity() {
             val ledger = MediaReceiptStore.get(app)
             val claim = runCatching { ledger.begin(callerScope, selected) }
             main.post {
-                if (isFinishing || isDestroyed) {
+                if (operation.finished) {
                     (claim.getOrNull() as? MediaRequestLedger.Claim.New)?.let {
                         ledger.abandon(callerScope, selected.requestId, it)
                     }
                     return@post
                 }
-                if (claim.isFailure) { finishWith(rejected(selected, MediaHandoffContract.Reason.STORAGE_ERROR)); return@post }
-                when (val result = claim.getOrThrow()) {
-                    MediaRequestLedger.Claim.Conflict -> finishWith(rejected(selected, MediaHandoffContract.Reason.IDEMPOTENCY_CONFLICT))
-                    MediaRequestLedger.Claim.Busy -> finishWith(rejected(selected, MediaHandoffContract.Reason.REQUEST_IN_PROGRESS))
-                    is MediaRequestLedger.Claim.Replay -> finishWith(result.receipt)
-                    is MediaRequestLedger.Claim.New -> execute(selected, ledger, result)
+                withHost { host ->
+                    if (claim.isFailure) { host.finishWith(host.rejected(selected, MediaHandoffContract.Reason.STORAGE_ERROR)); return@withHost }
+                    when (val result = claim.getOrThrow()) {
+                        MediaRequestLedger.Claim.Conflict -> host.finishWith(host.rejected(selected, MediaHandoffContract.Reason.IDEMPOTENCY_CONFLICT))
+                        MediaRequestLedger.Claim.Busy -> host.finishWith(host.rejected(selected, MediaHandoffContract.Reason.REQUEST_IN_PROGRESS))
+                        is MediaRequestLedger.Claim.Replay -> host.finishWith(result.receipt)
+                        is MediaRequestLedger.Claim.New -> host.execute(selected, ledger, result)
+                    }
                 }
             }
         }
@@ -184,14 +235,24 @@ class MediaHandoffActivity : Activity() {
             else { ledger.abandon(callerScope, selected.requestId, claim); finishWith(rejected(selected, MediaHandoffContract.Reason.PLAYBACK_UNAVAILABLE)) }
             return
         }
-        status.text = "正在准备保存任务与可用轨道…\n确认保存记录后将继续操作。"
+        operation.message = "正在准备保存任务与可用轨道…\n确认保存记录后将继续操作。"
+        status.text = operation.message
         val app = applicationContext
         val handled = AtomicBoolean()
+        operation.selecting = true
         val onPrepared: (Result<MediaOfflineDownloads.AddResult>) -> Unit = prepared@ { result ->
             if (!handled.compareAndSet(false, true)) return@prepared
+            operation.selecting = false
             val outcome = result.getOrNull()
             if (outcome == null || outcome in setOf(MediaOfflineDownloads.AddResult.BUSY, MediaOfflineDownloads.AddResult.THROTTLED)) {
                 ledger.abandon(callerScope, selected.requestId, claim)
+                if ((result.exceptionOrNull() as? MediaTransferException)?.reason == "SELECTION_CANCELLED") {
+                    if (operation.recreatedPreparation && !operation.submitted) {
+                        operation.recreatedPreparation = false; busy = false
+                        withHost { host -> host.render(MediaHandoffContract.Parsed(selected, null, selected.requestId)) }
+                    } else finishWith(rejected(selected, MediaHandoffContract.Reason.USER_CANCELLED))
+                    return@prepared
+                }
                 val reason = when (outcome) {
                     MediaOfflineDownloads.AddResult.BUSY -> MediaHandoffContract.Reason.BUSY
                     MediaOfflineDownloads.AddResult.THROTTLED -> MediaHandoffContract.Reason.THROTTLED
@@ -211,8 +272,10 @@ class MediaHandoffActivity : Activity() {
             commitReceipt(selected, ledger, claim, receipt, true, outcome == MediaOfflineDownloads.AddResult.ALREADY_COMPLETE)
         }
         try {
-            MediaOfflineDownloads.enqueuePrepared(app, selected.uri!!, selected.kind(), selected.headers,
-                requireConcurrent = selected.operation == MediaHandoffContract.Operation.PLAY_AND_SAVE, callback = onPrepared)
+            val item = checkNotNull(MediaPlaylistStore.item(selected.uri!!, selected.kind(), selected.title ?: selected.sourceLabel(), selected.headers))
+            MediaDownloadSelectionUi.enqueue(this, item,
+                requireConcurrent = selected.operation == MediaHandoffContract.Operation.PLAY_AND_SAVE,
+                onSubmitted = { operation.submitted = true; operation.selecting = false }, callback = onPrepared)
         } catch (_: Exception) {
             // A synchronous engine failure does not prove that no durable work was queued.
             // Do not crash or return a false cancellation; retrying the same request reconciles it.
@@ -229,8 +292,11 @@ class MediaHandoffActivity : Activity() {
             if (!committed) ledger.abandon(scope, selected.requestId, claim)
             main.post {
                 if (!committed) { finishWith(rejected(selected, MediaHandoffContract.Reason.RESULT_UNKNOWN)); return@post }
-                if (!isFinishing && !isDestroyed && launchAfter) runCatching { launch(selected, true, complete) }
-                finishWith(receipt)
+                if (operation.finished) return@post
+                withHost { host ->
+                    if (launchAfter) runCatching { host.launch(selected, true, complete) }
+                    host.finishWith(receipt)
+                }
             }
         }
     }
@@ -272,7 +338,18 @@ class MediaHandoffActivity : Activity() {
     private fun rejected(request: MediaHandoffContract.Request, reason: String) =
         MediaHandoffContract.Receipt(request.requestId, "rejected", reason = reason)
     private fun finishWith(receipt: MediaHandoffContract.Receipt) {
+        operation.receipt = receipt
+        withHost { it.finishReceipt(receipt) }
+    }
+    private fun withHost(action: (MediaHandoffActivity) -> Unit) {
+        if (operation.finished) return
+        val host = operation.host.get()
+        if (host == null || host.isDestroyed || host.isFinishing) operation.pendingUi = action
+        else action(host)
+    }
+    private fun finishReceipt(receipt: MediaHandoffContract.Receipt) {
         if (isFinishing || isDestroyed) return
+        operation.finished = true
         val encoded = receipt.toJson()
         setResult(if (receipt.status == "rejected") RESULT_CANCELED else RESULT_OK,
             Intent().putExtra(MediaHandoffContract.EXTRA_REQUEST, encoded)
@@ -300,12 +377,15 @@ class MediaHandoffActivity : Activity() {
     @Deprecated("Compatibility callback for Android 12L and earlier")
     override fun onBackPressed() = handleBackNavigation()
     private fun handleBackNavigation() {
-        if (busy) {
+        if (busy || recoveredUnknown) {
             // Do not call it cancelled after durable enqueue may have occurred.
             finishWith(MediaHandoffContract.Receipt(request?.requestId.orEmpty(), "rejected", reason = MediaHandoffContract.Reason.RESULT_UNKNOWN))
         } else finishWith(MediaHandoffContract.Receipt(request?.requestId.orEmpty(), "rejected", reason = MediaHandoffContract.Reason.USER_CANCELLED))
     }
     override fun onDestroy() {
+        operation.recreatedPreparation = isChangingConfigurations && operation.selecting && !operation.submitted
+        if (operation.host.get() === this) operation.host.clear()
+        MediaDownloadSelectionUi.cancel(this)
         if (Build.VERSION.SDK_INT >= 33) backCallback?.let {
             onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it as android.window.OnBackInvokedCallback)
         }
@@ -313,7 +393,25 @@ class MediaHandoffActivity : Activity() {
         super.onDestroy()
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != NOTIFICATIONS || !operation.notificationPending || operation.finished) return
+        val selected = request ?: return
+        operation.notificationPending = false
+        if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED)
+            android.widget.Toast.makeText(this, "通知权限未开启；请在下载列表查看任务，后台执行仍受系统限制", android.widget.Toast.LENGTH_LONG).show()
+        beginConfirmed(selected)
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        request?.let { outState.putString("selectedRequest", it.toJson()) }
+        outState.putBoolean("structured", structured)
+        outState.putBoolean("busy", busy || recoveredUnknown)
+        super.onSaveInstanceState(outState)
+    }
+    @Deprecated("Retains only the in-process handoff state across configuration changes")
+    override fun onRetainNonConfigurationInstance(): Any = operation
     companion object {
+        private const val NOTIFICATIONS = 6301
         private val io = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "media-handoff-receipts").apply { isDaemon = true } }
     }
 }

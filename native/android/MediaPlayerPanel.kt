@@ -117,7 +117,7 @@ internal class MediaPlayerPanel(
         transport.addView(bufferLabel)
         val seekRow = LinearLayout(context).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(8)) }
         seekRow.addView(previous, LinearLayout.LayoutParams(dp(75), dp(48)))
-        seekRow.addView(label("点击画面播放或暂停", 12f, muted).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        seekRow.addView(label("点击画面显示或隐藏控制；按钮播放或暂停", 12f, muted).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, dp(48), 1f))
         seekRow.addView(next, LinearLayout.LayoutParams(dp(75), dp(48))); transport.addView(seekRow); details.addView(transport)
         details.addView(label("播放操作", 12f, muted).apply { setPadding(0, dp(10), 0, dp(9)) })
         val operations = LinearLayout(context)
@@ -256,16 +256,19 @@ internal class MediaPlayerPanel(
         container.addView(label(message,13f,muted).apply { setPadding(0,dp(8),0,dp(15)) })
         val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
         rows.forEach { (caption, callback) -> list.addView(button(caption) { dialog.dismiss(); callback() }.apply { gravity = Gravity.START or Gravity.CENTER_VERTICAL }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(7) }) }
-        val scroll = ScrollView(activity).apply { addView(list) }
-        container.addView(scroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT))
-        dialog.setContentView(container); dialog.setCanceledOnTouchOutside(true)
+        container.addView(list, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT))
+        // Scroll the title/message/actions together: a long message must not
+        // consume the entire short-window budget before the actions appear.
+        val scroll = ScrollView(activity).apply { addView(container); isFillViewport = false }
+        dialog.setContentView(scroll); dialog.setCanceledOnTouchOutside(true)
         dialog.window?.apply { setBackgroundDrawableResource(android.R.color.transparent); setGravity(Gravity.BOTTOM) }
         dialog.show()
-        dialog.window?.setLayout(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
-        // Bound the body so large playlists remain scrollable, including small landscape windows.
-        val available = (height * .68f).toInt().coerceAtLeast(dp(96))
-        val rowLimit = (available - dp(120)).coerceAtLeast(dp(48))
-        if (rows.size * dp(55) > rowLimit) scroll.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,rowLimit)
+        val available = height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val width = this.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        container.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        dialog.window?.setLayout(LayoutParams.MATCH_PARENT,
+            minOf(container.measuredHeight, (available * .85f).toInt()).coerceAtLeast(dp(48)))
         return dialog
     }
     override fun onDetachedFromWindow() { removeCallbacks(hideControls); super.onDetachedFromWindow() }

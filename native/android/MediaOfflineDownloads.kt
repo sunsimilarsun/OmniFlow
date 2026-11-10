@@ -57,6 +57,7 @@ object MediaOfflineDownloads {
     @Volatile private var boundedCache: MediaBoundedCache? = null
     @Volatile private var manager: DownloadManager? = null
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "MediaStore").apply { isDaemon = true } }
+    private val exportIo = Executors.newSingleThreadExecutor { r -> Thread(r, "MediaExport").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
     private val references = Any()
     private val readers = mutableMapOf<String, Int>()
@@ -71,6 +72,24 @@ object MediaOfflineDownloads {
 
     enum class ReuseMode { NONE, IN_PROGRESS, COMPLETED, PAUSED, FAILED, BUSY }
     enum class AddResult { STARTED, ALREADY_COMPLETE, ALREADY_DOWNLOADING, PAUSED, FAILED, BUSY, THROTTLED }
+
+    class SaveControl(private val onSubmitted: () -> Unit = {}) {
+        var cancelled = false; private set
+        var submitted = false; private set
+        internal var onCancel: (() -> Unit)? = null
+        fun cancel() {
+            if (submitted || cancelled) return
+            cancelled = true
+            onCancel?.invoke(); onCancel = null
+        }
+        internal fun beginSubmission() {
+            if (cancelled) throw MediaTransferException("SELECTION_CANCELLED")
+            submitted = true; onCancel = null; onSubmitted()
+        }
+    }
+    data class AdaptiveTrackOption(val id: String, val period: Int, val renderer: Int,
+        val group: Int, val track: Int, val type: Int, val label: String, val selected: Boolean)
+    data class AdaptiveTrackCatalog(val options: List<AdaptiveTrackOption>, val periods: Int)
 
     fun reuseMode(context: Context, url: String, headers: Map<String, String> = emptyMap()): ReuseMode =
         reuseModeForState(status(context, url, headers)?.state)
@@ -116,6 +135,8 @@ object MediaOfflineDownloads {
             obj.optString("Referer").takeIf { it.isNotEmpty() }?.let { put("Referer", it) }
         }
     } catch (_: Exception) { emptyMap() }
+
+    fun lastFailure(context: Context, id: String): String? = headerPrefs(context).getString("failure:$id", null)
 
     fun wifiOnly(context: Context): Boolean = quotaPrefs(context).getBoolean("wifiOnly", true)
     fun setWifiOnly(context: Context, enabled: Boolean) {
@@ -231,7 +252,7 @@ object MediaOfflineDownloads {
                             if ((readers[download.request.id] ?: 0) == 0) {
                                 getCache(app).keys.filter { MediaResourceIdentity.owner(it) == download.request.id }
                                     .forEach { getCache(app).removeResource(it) }
-                                headerPrefs(app).edit().remove(download.request.id).commit()
+                                headerPrefs(app).edit().remove(download.request.id).remove("failure:${download.request.id}").commit()
                                 protect(app, download.request.id, false)
                                 deleting.remove(download.request.id)
                                 verifiedRoots.remove(download.request.id)
@@ -253,11 +274,13 @@ object MediaOfflineDownloads {
             if (role == MediaNetworkStats.Role.DOWNLOAD) requireDownloadNetwork(context)
             verifyRootForNetwork(context, rootUrl, headers, id)
         }) { reason ->
+            headerPrefs(context).edit().putString("failure:$id", reason).apply()
             val stop = when (reason) {
                 "LOW_SPACE" -> storageStopReason(context).takeIf { it != 0 } ?: MediaStoragePolicy.LOW_SPACE
                 "WAITING_WIFI" -> if (MediaNetworkPolicy.needsExtraWifiGate(context)) MediaStoragePolicy.WAITING_WIFI else 0
                 "AUTH_REFRESH_REQUIRED" -> MediaStoragePolicy.AUTH_REFRESH_REQUIRED
-                "CONTENT_CHANGED", "UNVERIFIABLE_RESUME" -> MediaStoragePolicy.CONTENT_CHANGED
+                "CONTENT_CHANGED", "UNVERIFIABLE_RESUME", "CONTENT_LENGTH_CHANGED", "CONTENT_ETAG_CHANGED", "CONTENT_DATE_CHANGED",
+                "VALIDATOR_MISSING", "VALIDATOR_ABSENT", "VALIDATOR_WEAK_DATE", "VALIDATOR_ADDED", "REDIRECT_CHANGED" -> MediaStoragePolicy.CONTENT_CHANGED
                 "RANGE_UNSUPPORTED", "INVALID_CONTENT_RANGE", "RANGE_NOT_SATISFIABLE" -> MediaStoragePolicy.RANGE_UNSUPPORTED
                 else -> 0
             }
@@ -408,24 +431,38 @@ object MediaOfflineDownloads {
     fun enqueuePrepared(context: Context, url: String, kind: String,
                         safeHeaders: Map<String, String> = emptyMap(),
                         requireConcurrent: Boolean = false,
+                        control: SaveControl? = null,
+                        trackSelector: ((AdaptiveTrackCatalog, (Set<String>?) -> Unit) -> Unit)? = null,
                         callback: (Result<AddResult>) -> Unit) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            main.post { enqueuePrepared(context, url, kind, safeHeaders, requireConcurrent, callback) }; return
+            main.post { enqueuePrepared(context, url, kind, safeHeaders, requireConcurrent, control, trackSelector, callback) }; return
         }
         val app = context.applicationContext
         val safe = MediaSourcePolicy.safeHttpUrl(url)
         if (safe == null) { callback(Result.failure(MediaTransferException("UNSUPPORTED_URI"))); return }
         val id = stableId(safe, safeHeaders)
         val checkedCallback: (Result<AddResult>) -> Unit = { result ->
-            val task = manager?.downloadIndex?.getDownload(id)
-            val noRange = getCache(app).getContentMetadata(MediaResourceIdentity.key(id, safe))
-                .get("custom_media_no_range", 0L) == 1L
-            if (requireConcurrent && kind.uppercase(Locale.ROOT) !in setOf("HLS", "DASH") &&
-                result.isSuccess && noRange && task?.state != Download.STATE_COMPLETED)
-                callback(Result.failure(MediaTransferException("RANGE_UNSUPPORTED")))
-            else callback(result)
+            if (control?.cancelled == true) {
+                callback(Result.failure(MediaTransferException("SELECTION_CANCELLED")))
+            } else if (result.isFailure || !requireConcurrent || kind.uppercase(Locale.ROOT) in setOf("HLS", "DASH")) {
+                // In particular, failed initialization must not reopen the same broken cache
+                // on the main thread and lose the completion callback.
+                callback(result)
+            } else {
+                callback(runCatching {
+                    val task = manager?.downloadIndex?.getDownload(id)
+                    val noRange = getCache(app).getContentMetadata(MediaResourceIdentity.key(id, safe))
+                        .get("custom_media_no_range", 0L) == 1L
+                    if (noRange && task?.state != Download.STATE_COMPLETED)
+                        throw MediaTransferException("RANGE_UNSUPPORTED")
+                    result.getOrThrow()
+                })
+            }
         }
-        preparing[id]?.let { it.add(checkedCallback); return }
+        preparing[id]?.let {
+            if (control != null) callback(Result.success(AddResult.BUSY)) else it.add(checkedCallback)
+            return
+        }
         if (preparing.size >= 8) { callback(Result.success(AddResult.THROTTLED)); return }
         preparing[id] = mutableListOf(checkedCallback)
         fun finish(result: Result<AddResult>) {
@@ -433,6 +470,7 @@ object MediaOfflineDownloads {
             callbacks.forEach { it(result) }
         }
         initialize(app) { initialized ->
+            if (control?.cancelled == true) { finish(Result.failure(MediaTransferException("SELECTION_CANCELLED"))); return@initialize }
             if (initialized.isFailure) { finish(Result.failure(MediaTransferException("STORAGE_ERROR"))); return@initialize }
             val existing = status(app, safe, safeHeaders)
             val reused = existingResult(existing)
@@ -456,17 +494,20 @@ object MediaOfflineDownloads {
                     }
                 }
                 main.post {
-                    if (prepare.isFailure) {
+                    if (control?.cancelled == true) {
+                        protect(app, id, false)
+                        finish(Result.failure(MediaTransferException("SELECTION_CANCELLED")))
+                    } else if (prepare.isFailure) {
                         protect(app, id, false)
                         finish(Result.failure(publicError(prepare.exceptionOrNull())))
                     } else if (kind.uppercase(Locale.ROOT) in setOf("HLS", "DASH")) {
-                        prepareAdaptive(app, safe, kind, safeHeaders, id) { prepared ->
+                        prepareAdaptive(app, safe, kind, safeHeaders, id, control, trackSelector) { prepared ->
                             if (prepared.isFailure) {
                                 protect(app, id, false)
                                 finish(Result.failure(publicError(prepared.exceptionOrNull())))
-                            } else submitDurably(app, prepared.getOrThrow(), ::finish)
+                            } else submitDurably(app, prepared.getOrThrow(), control, ::finish)
                         }
-                    } else submitDurably(app, request(safe, kind, safeHeaders), ::finish)
+                    } else submitDurably(app, request(safe, kind, safeHeaders), control, ::finish)
                 }
             }
         }
@@ -490,18 +531,23 @@ object MediaOfflineDownloads {
                 throw MediaTransferException("INVALID_CONTENT_RANGE")
             val current = MediaRepresentationPolicy.Version(value("ETag").orEmpty().takeIf { it.length <= 512 }.orEmpty(),
                 value("Last-Modified").orEmpty().takeIf { it.length <= 128 }.orEmpty(),
-                MediaRepresentationPolicy.totalLength(status, value("Content-Range"), value("Content-Length")))
+                MediaRepresentationPolicy.totalLength(status, value("Content-Range"), value("Content-Length")), value("Date").orEmpty().take(128))
             if (current.length == 0L) throw MediaTransferException("EMPTY_RESOURCE")
             val key = MediaResourceIdentity.key(id, url)
             val metadata = getCache(context).getContentMetadata(key)
             val previous = MediaRepresentationPolicy.Version(metadata.get("custom_media_etag", "").orEmpty(),
-                metadata.get("custom_media_modified", "").orEmpty(), ContentMetadata.getContentLength(metadata))
+                metadata.get("custom_media_modified", "").orEmpty(), ContentMetadata.getContentLength(metadata), metadata.get("custom_media_response_date", "").orEmpty())
             val hasPreviousBytes = hasCachedChildren || getCache(context).getCachedBytes(key, 0, C.LENGTH_UNSET.toLong()) > 0
             if (hasPreviousBytes) {
-                MediaRepresentationPolicy.reuseFailure(previous, current)?.let { throw MediaTransferException(it) }
+                MediaRepresentationPolicy.reuseIssue(previous, current)?.let { issue ->
+                    headerPrefs(context).edit().putString("failure:$id", issue).apply()
+                    throw MediaTransferException(MediaRepresentationPolicy.failureReason(issue), issue)
+                }
                 val priorTarget = ContentMetadata.getRedirectedUri(metadata)?.toString() ?: url
-                if (source.uri?.toString()?.let { it != priorTarget } == true)
-                    throw MediaTransferException("CONTENT_CHANGED")
+                if (source.uri?.toString()?.let { it != priorTarget } == true) {
+                    headerPrefs(context).edit().putString("failure:$id", "REDIRECT_CHANGED").apply()
+                    throw MediaTransferException("UNVERIFIABLE_RESUME", "REDIRECT_CHANGED")
+                }
             }
             if (status != 206 && requireConcurrent) throw MediaTransferException("RANGE_UNSUPPORTED")
             val mutation = ContentMetadataMutations()
@@ -509,8 +555,11 @@ object MediaOfflineDownloads {
                 .set("custom_media_range", if (status == 206) 1L else 0L)
             if (current.etag.isNotBlank()) mutation.set("custom_media_etag", current.etag)
             if (current.modified.isNotBlank()) mutation.set("custom_media_modified", current.modified)
+            if (current.responseDate.isNotBlank()) mutation.set("custom_media_response_date", current.responseDate)
             if (current.length >= 0) ContentMetadataMutations.setContentLength(mutation, current.length)
+            ContentMetadataMutations.setRedirectedUri(mutation, source.uri?.takeIf { it.toString() != url })
             getCache(context).applyContentMetadataMutations(key, mutation)
+            headerPrefs(context).edit().remove("failure:$id").apply()
         } catch (error: androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
             throw MediaTransferException(when (error.responseCode) {
                 401, 403, 404, 410 -> "AUTH_REFRESH_REQUIRED"
@@ -521,32 +570,53 @@ object MediaOfflineDownloads {
     }
 
     private fun prepareAdaptive(context: Context, url: String, kind: String, headers: Map<String, String>,
-                                id: String, callback: (Result<DownloadRequest>) -> Unit) {
+                                id: String, control: SaveControl?,
+                                selector: ((AdaptiveTrackCatalog, (Set<String>?) -> Unit) -> Unit)?,
+                                callback: (Result<DownloadRequest>) -> Unit) {
         val sourceFactory = cacheFactory(context, url, headers, id, false, MediaNetworkStats.Role.DOWNLOAD)
         val helper = DownloadHelper.Factory().setRenderersFactory(DefaultRenderersFactory(context))
             .setDataSourceFactory(DataSource.Factory { LeaseDataSource(id, sourceFactory.createDataSource()) })
             .create(request(url, kind, headers).toMediaItem())
         val finished = AtomicBoolean()
+        var timeout: Runnable? = null
         fun complete(result: Result<DownloadRequest>) {
             if (!finished.compareAndSet(false, true)) return
+            timeout?.let(main::removeCallbacks)
+            control?.onCancel = null
             helper.release()
             callback(result)
         }
-        main.postDelayed({ complete(Result.failure(MediaTransferException("PREPARE_TIMEOUT"))) }, 30_000)
+        control?.onCancel = { complete(Result.failure(MediaTransferException("SELECTION_CANCELLED"))) }
+        timeout = Runnable { complete(Result.failure(MediaTransferException("PREPARE_TIMEOUT"))) }
+        main.postDelayed(checkNotNull(timeout), 30_000)
         helper.prepare(object : DownloadHelper.Callback {
             override fun onPrepared(helper: DownloadHelper, tracksInfoAvailable: Boolean) {
-                complete(runCatching {
+                if (finished.get()) return
+                timeout?.let(main::removeCallbacks)
+                val checked = runCatching {
                     if (!tracksInfoAvailable) throw MediaTransferException("TRACKS_UNAVAILABLE")
                     for (period in 0 until helper.periodCount) {
                         val groups = helper.getTracks(period).groups
                         if (groups.any { group -> (0 until group.length).any { group.getTrackFormat(it).drmInitData != null } })
                             throw MediaTransferException("DRM_UNSUPPORTED")
                     }
-                    helper.getDownloadRequest(id, kind.toByteArray(Charsets.UTF_8)).also {
-                        // Empty means all tracks in Media3; don't silently broaden a failed selection.
-                        if (it.streamKeys.isEmpty()) throw MediaTransferException("TRACKS_UNAVAILABLE")
-                    }
-                })
+                    adaptiveCatalog(helper)
+                }
+                if (checked.isFailure) { complete(Result.failure(publicError(checked.exceptionOrNull()))); return }
+                fun selected(ids: Set<String>?) {
+                    if (finished.get()) return
+                    complete(runCatching {
+                        if (ids == null || control?.cancelled == true) throw MediaTransferException("SELECTION_CANCELLED")
+                        applyAdaptiveSelection(context, helper, checked.getOrThrow(), ids)
+                        helper.getDownloadRequest(id, kind.toByteArray(Charsets.UTF_8)).also {
+                            if (it.streamKeys.isEmpty()) throw MediaTransferException("TRACKS_UNAVAILABLE")
+                        }
+                    })
+                }
+                if (selector != null) {
+                    runCatching { selector(checked.getOrThrow(), ::selected) }
+                        .onFailure { complete(Result.failure(publicError(it))) }
+                } else selected(checked.getOrThrow().options.filter { it.selected }.mapTo(HashSet()) { it.id })
             }
             override fun onPrepareError(helper: DownloadHelper, e: IOException) {
                 complete(Result.failure(if (e is DownloadHelper.LiveContentUnsupportedException)
@@ -555,7 +625,66 @@ object MediaOfflineDownloads {
         })
     }
 
-    private fun submitDurably(context: Context, request: DownloadRequest, callback: (Result<AddResult>) -> Unit) {
+    internal fun adaptiveCatalog(helper: DownloadHelper): AdaptiveTrackCatalog {
+        val options = ArrayList<AdaptiveTrackOption>()
+        for (period in 0 until helper.periodCount) {
+            val mapped = helper.getMappedTrackInfo(period)
+            for (renderer in 0 until mapped.rendererCount) {
+                val type = mapped.getRendererType(renderer)
+                if (type !in setOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) continue
+                val groups = mapped.getTrackGroups(renderer)
+                val selected = helper.getTrackSelections(period, renderer)
+                for (groupIndex in 0 until groups.length) {
+                    val group = groups[groupIndex]
+                    for (track in 0 until group.length) {
+                        if (mapped.getTrackSupport(renderer, groupIndex, track) < C.FORMAT_EXCEEDS_CAPABILITIES) continue
+                        val format = group.getFormat(track)
+                        val typeLabel = when (type) { C.TRACK_TYPE_VIDEO -> "视频"; C.TRACK_TYPE_AUDIO -> "音频"; else -> "字幕" }
+                        val details = listOfNotNull(
+                            format.height.takeIf { it > 0 }?.let { "${it}p" },
+                            format.language?.takeIf { it.isNotBlank() && it != "und" },
+                            format.channelCount.takeIf { it > 0 }?.let { "$it 声道" },
+                            format.bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" },
+                            format.label?.takeIf { it.isNotBlank() }?.take(50)
+                        ).joinToString(" · ")
+                        val isSelected = selected.any { selection -> selection.trackGroup == group &&
+                            (0 until selection.length()).any { selection.getIndexInTrackGroup(it) == track } }
+                        options.add(AdaptiveTrackOption("$period:$renderer:$groupIndex:$track", period, renderer,
+                            groupIndex, track, type, "第 ${period + 1} 段 · $typeLabel · ${details.ifBlank { "轨道 ${track + 1}" }}", isSelected))
+                    }
+                }
+            }
+        }
+        if (options.isEmpty()) throw MediaTransferException("TRACKS_UNAVAILABLE")
+        return AdaptiveTrackCatalog(options, helper.periodCount)
+    }
+
+    internal fun validateAdaptiveSelection(catalog: AdaptiveTrackCatalog, ids: Set<String>): List<AdaptiveTrackOption> {
+        val chosen = catalog.options.filter { it.id in ids }
+        if (chosen.size != ids.size || (0 until catalog.periods).any { period ->
+                chosen.none { it.period == period && it.type in setOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO) }
+            }) throw MediaTransferException("TRACK_SELECTION_EMPTY")
+        // If this period exposes audio and video independently, keep at least one of each.
+        for (period in 0 until catalog.periods) for (type in listOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO)) {
+            if (catalog.options.any { it.period == period && it.type == type } &&
+                chosen.none { it.period == period && it.type == type }) throw MediaTransferException("TRACK_SELECTION_EMPTY")
+        }
+        return chosen
+    }
+
+    internal fun applyAdaptiveSelection(context: Context, helper: DownloadHelper, catalog: AdaptiveTrackCatalog, ids: Set<String>) {
+        val chosen = validateAdaptiveSelection(catalog, ids)
+        for (period in 0 until helper.periodCount) helper.clearTrackSelections(period)
+        val parameters = DownloadHelper.getDefaultTrackSelectorParameters(context)
+        chosen.groupBy { it.period to it.renderer }.forEach { (target, tracks) ->
+            val overrides = tracks.groupBy { it.group }.map { (group, grouped) ->
+                androidx.media3.exoplayer.trackselection.DefaultTrackSelector.SelectionOverride(group, *grouped.map { it.track }.toIntArray())
+            }
+            helper.addTrackSelectionForSingleRenderer(target.first, target.second, parameters, overrides)
+        }
+    }
+
+    private fun submitDurably(context: Context, request: DownloadRequest, control: SaveControl?, callback: (Result<AddResult>) -> Unit) {
         val active = getManager(context)
         val finished = AtomicBoolean()
         lateinit var listener: DownloadManager.Listener
@@ -580,9 +709,10 @@ object MediaOfflineDownloads {
         main.postDelayed({ finish(Result.failure(MediaTransferException("PERSISTENCE_PENDING"))) }, 15_000)
         try {
             // DownloadService owns foreground lifecycle; DownloadIndex is the sole task state machine.
+            control?.beginSubmission()
             DownloadService.sendAddDownload(context, MediaDownloadService::class.java, request, true)
-        } catch (_: Exception) {
-            finish(Result.failure(MediaTransferException("BACKGROUND_START_RESTRICTED")))
+        } catch (error: Exception) {
+            finish(Result.failure(if (error is MediaTransferException) error else MediaTransferException("BACKGROUND_START_RESTRICTED")))
         }
     }
 
@@ -624,6 +754,35 @@ object MediaOfflineDownloads {
             catch (error: Exception) { deleting.remove(id); throw error }
         }
     }
+    /** Only after an explicit destructive confirmation. Completion includes cache/context cleanup. */
+    fun removeAndWait(context: Context, id: String, callback: (Result<Unit>) -> Unit) {
+        val app = context.applicationContext
+        val active = getManager(app)
+        val done = AtomicBoolean()
+        lateinit var listener: DownloadManager.Listener
+        lateinit var timeout: Runnable
+        fun finish(result: Result<Unit>) {
+            if (!done.compareAndSet(false, true)) return
+            active.removeListener(listener); main.removeCallbacks(timeout); callback(result)
+        }
+        listener = object : DownloadManager.Listener {
+            override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
+                if (download.request.id != id) return
+                io.execute {
+                    val result = runCatching {
+                        synchronized(references) {
+                            if (id in deleting || active.downloadIndex.getDownload(id) != null)
+                                throw MediaTransferException("PERSISTENCE_PENDING")
+                        }
+                    }
+                    main.post { finish(result) }
+                }
+            }
+        }
+        timeout = Runnable { finish(Result.failure(MediaTransferException("PERSISTENCE_PENDING"))) }
+        active.addListener(listener); main.postDelayed(timeout, 30_000)
+        runCatching { remove(app, id) }.onFailure { finish(Result.failure(it)) }
+    }
     fun status(context: Context, url: String, headers: Map<String, String> = emptyMap()): Download? {
         val safe = MediaSourcePolicy.safeHttpUrl(url) ?: return null
         val id = stableId(safe, headers)
@@ -635,7 +794,7 @@ object MediaOfflineDownloads {
     fun exportProgressive(context: Context, id: String, destinationUri: Uri, callback: (Result<Long>) -> Unit) {
         val app = context.applicationContext
         val index = getManager(app).downloadIndex
-        io.execute {
+        exportIo.execute {
             val result = runCatching {
                 require(destinationUri.scheme == "content")
                 val download = index.getDownload(id) ?: throw MediaTransferException("NOT_FOUND")
@@ -736,6 +895,16 @@ object MediaOfflineDownloads {
             .sortedWith(compareByDescending<Download> { it.updateTimeMs }
                 .thenByDescending { it.request.id })
             .take(100)
+    }
+
+    /** Complete persistent snapshot for explicit search/filter/page UIs. Call on an IO worker. */
+    fun scanAllDownloads(source: ListSource): List<Download> {
+        val items = LinkedHashMap<String, Download>()
+        source.index.getDownloads().use { cursor ->
+            while (cursor.moveToNext()) items[cursor.download.request.id] = cursor.download
+        }
+        source.activeDownloads.forEach { items[it.request.id] = it }
+        return items.values.sortedWith(compareByDescending<Download> { it.updateTimeMs }.thenBy { it.request.id })
     }
 
     /** Compatibility for existing explicit non-UI callers. */

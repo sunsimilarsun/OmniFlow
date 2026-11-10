@@ -61,6 +61,8 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         private set
     var strictOffline = false
         private set
+    var freshNetwork = false
+        private set
     var onChanged: (() -> Unit)? = null
     private val engine: ExoPlayer = ExoPlayer.Builder(app).build().apply {
         setHandleAudioBecomingNoisy(true)
@@ -138,12 +140,15 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         try { engine.playWhenReady = wantsPlay && !preparing && failure.isEmpty() }
         finally { syncingTransport = false }
     }
-    fun select(item: MediaPlaylistStore.Item, offline: Boolean, cacheOnly: Boolean, positionMs: Long = 0L, speed: Float = 1f) {
+    fun select(item: MediaPlaylistStore.Item, offline: Boolean, cacheOnly: Boolean, positionMs: Long = 0L,
+               speed: Float = 1f, freshNetwork: Boolean = false) {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (closed) return
+        require(!freshNetwork || (!item.isLocal() && !offline && !cacheOnly))
         val ticket = generation.next()
         rememberPosition(force = true)
         selection = item; requestedOffline = offline || cacheOnly; strictOffline = cacheOnly
+        this.freshNetwork = freshNetwork
         selectionStartedAt = SystemClock.elapsedRealtime(); firstFrameReported = false
         bufferingSince = 0L
         preparing = true; failure = ""; prepareMessage = "正在准备播放资源…"; cacheLabel = ""
@@ -174,10 +179,15 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
                     app.contentResolver.openAssetFileDescriptor(Uri.parse(item.url), "r")?.use { }
                         ?: error("LOCAL_URI_UNREADABLE")
                     DefaultMediaSourceFactory(app).setDataSourceFactory(DefaultDataSource.Factory(app))
+                } else if (freshNetwork) {
+                    // Explicit online recovery starts a new source without reading or
+                    // modifying saved bytes. It never weakens cache version checks.
+                    DefaultMediaSourceFactory(app).setDataSourceFactory(
+                        MediaHttpDataSources.factory(item.url).setDefaultRequestProperties(item.headers()))
                 } else if (requestedOfflineFor(offline, cacheOnly))
                     MediaOfflineDownloads.mediaSourceFactory(app, cacheOnly, item.url, item.headers(), item.kind)
                 else MediaPlaybackCache.mediaSourceFactory(app, item.headers(), item.url, item.kind)
-                val media = if (item.isLocal()) MediaItem.fromUri(item.url) else
+                val media = if (item.isLocal() || freshNetwork) MediaItem.fromUri(item.url) else
                     MediaOfflineDownloads.playbackItem(app, item.url, item.kind, item.headers())
                 factory to media
             }
@@ -196,6 +206,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
                 val (factory, selectedMedia) = result.getOrThrow()
                 cacheLabel = when {
                     item.isLocal() -> "本地文件 · 使用已授予的读取权限"
+                    freshNetwork -> "重新在线播放 · 不读取或写入旧缓存，原下载保留"
                     cacheOnly -> "严格离线 · 缺片将报错"
                     offline -> "复用保存缓存 · 缺失片段可能联网"
                     else -> "临时播放缓存"
@@ -251,6 +262,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         selection = null
         requestedOffline = false
         strictOffline = false
+        freshNetwork = false
         syncingTransport = true
         try {
             engine.playWhenReady = false

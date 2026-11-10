@@ -39,6 +39,7 @@ class MediaPlaybackService : MediaSessionService() {
     companion object {
         const val ACTION_SELECT = "dev.omniflow.media.SELECT"
         const val ACTION_ATTACH_PLAYLIST = "dev.omniflow.media.ATTACH_PLAYLIST"
+        const val ACTION_UPDATE_QUEUE = "dev.omniflow.media.UPDATE_QUEUE"
         const val ACTION_STEP_QUEUE = "dev.omniflow.media.STEP_QUEUE"
         const val ACTION_CYCLE_REPEAT = "dev.omniflow.media.CYCLE_REPEAT"
         const val ACTION_SLEEP = "dev.omniflow.media.SLEEP"
@@ -52,6 +53,7 @@ class MediaPlaybackService : MediaSessionService() {
         const val ARG_USER_AGENT = "userAgent"
         const val ARG_OFFLINE = "offline"
         const val ARG_STRICT = "strict"
+        const val ARG_FRESH_NETWORK = "freshNetwork"
         const val ARG_POSITION = "positionMs"
         const val ARG_EXPECTED_SESSION_ID = "expectedSessionId"
         const val ARG_EXPECTED_MEDIA_REF = "expectedMediaRef"
@@ -59,6 +61,7 @@ class MediaPlaybackService : MediaSessionService() {
         const val ARG_SPEED = "speed"
         const val ARG_WANTS_PLAY = "wantsPlay"
         const val ARG_PLAYLIST_TOKEN = "playlistToken"
+        const val ARG_EXPECTED_PLAYLIST_TOKEN = "expectedPlaylistToken"
         const val ARG_DIRECTION = "direction"
         const val ARG_AUTOMATIC = "automatic"
         const val ARG_SLEEP_MODE = "sleepMode"
@@ -167,6 +170,7 @@ class MediaPlaybackService : MediaSessionService() {
                     .buildUpon()
                     .add(SessionCommand(ACTION_SELECT, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_ATTACH_PLAYLIST, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_UPDATE_QUEUE, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_STEP_QUEUE, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_SLEEP, Bundle.EMPTY))
@@ -208,6 +212,7 @@ class MediaPlaybackService : MediaSessionService() {
                     args.getBoolean(ARG_AUTOMATIC, false),
                 )
             }
+            if (customCommand.customAction == ACTION_UPDATE_QUEUE) return updateQueue(args)
             val handled = when (customCommand.customAction) {
                 ACTION_SELECT -> selectFromArgs(args)
                 ACTION_ATTACH_PLAYLIST -> attachPlaylist(args.getString(ARG_PLAYLIST_TOKEN))
@@ -244,6 +249,8 @@ class MediaPlaybackService : MediaSessionService() {
         val position = args.getLong(ARG_POSITION, 0L).coerceAtLeast(0L)
         val offline = args.getBoolean(ARG_OFFLINE, false)
         val strict = args.getBoolean(ARG_STRICT, false)
+        val freshNetwork = args.getBoolean(ARG_FRESH_NETWORK, false)
+        if (freshNetwork && (item.isLocal() || offline || strict)) return false
         val wantsPlay = args.getBoolean(ARG_WANTS_PLAY, true)
         val requestedToken = args.getString(ARG_PLAYLIST_TOKEN)
         invalidatePendingQueueCommands()
@@ -251,18 +258,15 @@ class MediaPlaybackService : MediaSessionService() {
         // Explicit selection and queue ownership are one serialized session command.
         // A separate Activity-side ATTACH command could arrive before SELECT and be
         // rejected (no selected item), or replace a newer queue on UI reattachment.
-        val sameQueue = item.isAudio() && requestedToken != null && requestedToken == playlistToken
+        val sameQueue = requestedToken != null && requestedToken == playlistToken
+        if (!sameQueue) playlist = listOf(item)
+        if (playlist.none { it.id == item.id }) {
+            playlist = (playlist + item).distinctBy { it.id }.take(MediaPlaylistStore.MAX_ITEMS)
+        }
         if (item.isAudio()) {
-            if (!sameQueue) playlist = listOf(item)
-            if (playlist.none { it.id == item.id }) {
-                playlist = (playlist.filter { it.isAudio() } + item)
-                    .distinctBy { it.id }
-                    .take(MediaPlaylistStore.MAX_ITEMS)
-            }
-            queue.replace(playlist.map { it.id }, item.id)
+            queue.replace(playlist.filter { it.isAudio() }.map { it.id }, item.id)
             if (stopAtEndId != item.id) stopAtEndId = null
         } else {
-            playlist = listOf(item)
             queue.replace(emptyList(), "")
             stopAtEndId = null
             cancelSleepTimer()
@@ -271,8 +275,8 @@ class MediaPlaybackService : MediaSessionService() {
         sessionError = ""
         selectionGeneration += 1 // Every explicit reselect invalidates older timepoint tokens.
         owner.setWantsPlay(wantsPlay)
-        owner.select(item, offline, strict, position, speed)
-        if (item.isAudio() && requestedToken != null) {
+        owner.select(item, offline, strict, position, speed, freshNetwork)
+        if (requestedToken != null) {
             if (!sameQueue) attachPlaylist(requestedToken)
         } else {
             repeatGeneration += 1 // Discard any previous asynchronous playlist load.
@@ -298,16 +302,54 @@ class MediaPlaybackService : MediaSessionService() {
                 if (destroyed || ticket != repeatGeneration || !::owner.isInitialized) return@post
                 val selected = owner.selection ?: return@post
                 val restored = found.orEmpty()
-                    .filter { !selected.isAudio() || it.isAudio() }
                     .distinctBy { it.id }
                     .take(MediaPlaylistStore.MAX_ITEMS)
                 playlist = if (restored.any { it.id == selected.id }) restored
                     else (restored.take(MediaPlaylistStore.MAX_ITEMS - 1) + selected)
-                if (selected.isAudio()) queue.replace(playlist.map { it.id }, selected.id)
+                if (selected.isAudio()) queue.replace(playlist.filter { it.isAudio() }.map { it.id }, selected.id)
                 publish()
             }
         }
         return true
+    }
+
+    /** Editing a queue never selects a source or resets transport state. */
+    private fun updateQueue(args: Bundle): ListenableFuture<SessionResult> {
+        val selected = owner.selection ?: return completedQueueResult(SessionError.ERROR_BAD_VALUE)
+        val expectedId = args.getString(ARG_EXPECTED_MEDIA_REF)
+        val expectedGeneration = args.getLong(ARG_EXPECTED_GENERATION, -1)
+        val expectedToken = args.getString(ARG_EXPECTED_PLAYLIST_TOKEN)
+        if (args.getString(ARG_EXPECTED_SESSION_ID) != sessionId || expectedId != selected.id ||
+            expectedGeneration != selectionGeneration || expectedToken != playlistToken)
+            return completedQueueResult(SessionError.ERROR_BAD_VALUE)
+        val token = args.getString(ARG_PLAYLIST_TOKEN)
+            ?: return completedQueueResult(SessionError.ERROR_BAD_VALUE)
+        invalidatePendingQueueCommands()
+        val ticket = ++repeatGeneration
+        val receipt = SettableFuture.create<SessionResult>()
+        pendingQueueReceipts.add(receipt)
+        val timeout = Runnable { completeQueueResult(receipt, SessionError.ERROR_BAD_VALUE) }
+        pendingQueueDeadlines[receipt] = timeout
+        main.postDelayed(timeout, QUEUE_SELECT_TIMEOUT_MS)
+        io.execute {
+            val found = MediaPlaylistStore.load(applicationContext, token)
+            main.post {
+                if (receipt !in pendingQueueReceipts) return@post
+                val valid = !destroyed && ticket == repeatGeneration && expectedGeneration == selectionGeneration &&
+                    owner.selection?.id == expectedId && playlistToken == expectedToken && found?.any { it.id == expectedId } == true
+                if (!valid) {
+                    completeQueueResult(receipt, SessionError.ERROR_BAD_VALUE)
+                    return@post
+                }
+                playlist = checkNotNull(found).distinctBy { it.id }.take(MediaPlaylistStore.MAX_ITEMS)
+                playlistToken = token
+                queue.replace(if (selected.isAudio()) playlist.filter { it.isAudio() }.map { it.id } else emptyList(),
+                    if (selected.isAudio()) selected.id else "")
+                publish()
+                completeQueueResult(receipt, SessionResult.RESULT_SUCCESS)
+            }
+        }
+        return receipt
     }
 
     private fun completedQueueResult(code: Int): ListenableFuture<SessionResult> =
@@ -568,6 +610,8 @@ class MediaPlaybackService : MediaSessionService() {
             requestedOffline = owner.requestedOffline,
             strictOffline = owner.strictOffline,
             playlistToken = playlistToken,
+            freshNetwork = owner.freshNetwork,
+            playlistItems = playlist.toList(),
         )
     }
 }
@@ -585,6 +629,8 @@ internal object MediaPlaybackRuntime {
         val requestedOffline: Boolean,
         val strictOffline: Boolean,
         val playlistToken: String?,
+        val freshNetwork: Boolean = false,
+        val playlistItems: List<MediaPlaylistStore.Item> = emptyList(),
     )
 
     @Volatile private var state: State? = null
@@ -598,6 +644,8 @@ internal object MediaPlaybackRuntime {
         requestedOffline: Boolean,
         strictOffline: Boolean,
         playlistToken: String?,
+        freshNetwork: Boolean = false,
+        playlistItems: List<MediaPlaylistStore.Item> = emptyList(),
     ) {
         state = State(
             sessionId,
@@ -607,12 +655,16 @@ internal object MediaPlaybackRuntime {
             requestedOffline,
             strictOffline,
             playlistToken,
+            freshNetwork,
+            playlistItems.toList(),
         )
     }
 
     fun currentState(): State? = state
     fun currentItem(): MediaPlaylistStore.Item? = state?.item
     fun currentPlaylistToken(): String? = state?.playlistToken
+    // App-private projection only. The public wire map never exposes source URLs.
+    fun currentPlaylist(): List<MediaPlaylistStore.Item> = state?.playlistItems?.toList().orEmpty()
 
     fun currentWire(): Map<String, Any?>? {
         val current = state ?: return null
@@ -660,6 +712,7 @@ internal class PlaybackSessionClient private constructor(
     val selection: MediaPlaylistStore.Item? get() = MediaPlaybackRuntime.currentItem()
     val requestedOffline: Boolean get() = MediaPlaybackRuntime.currentState()?.requestedOffline ?: false
     val strictOffline: Boolean get() = MediaPlaybackRuntime.currentState()?.strictOffline ?: false
+    val freshNetwork: Boolean get() = MediaPlaybackRuntime.currentState()?.freshNetwork ?: false
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -756,6 +809,7 @@ internal class PlaybackSessionClient private constructor(
         speed: Float = 1f,
         wantsPlay: Boolean? = null,
         playlistToken: String? = null,
+        freshNetwork: Boolean = false,
     ): ListenableFuture<SessionResult> {
         return send(
             MediaPlaybackService.ACTION_SELECT,
@@ -768,6 +822,7 @@ internal class PlaybackSessionClient private constructor(
                 putString(MediaPlaybackService.ARG_USER_AGENT, item.userAgent)
                 putBoolean(MediaPlaybackService.ARG_OFFLINE, offline || cacheOnly)
                 putBoolean(MediaPlaybackService.ARG_STRICT, cacheOnly)
+                putBoolean(MediaPlaybackService.ARG_FRESH_NETWORK, freshNetwork)
                 putLong(MediaPlaybackService.ARG_POSITION, positionMs.coerceAtLeast(0L))
                 putFloat(MediaPlaybackService.ARG_SPEED, PlaybackMath.speed(speed))
                 putBoolean(
@@ -783,6 +838,18 @@ internal class PlaybackSessionClient private constructor(
             MediaPlaybackService.ACTION_ATTACH_PLAYLIST,
             Bundle().apply { putString(MediaPlaybackService.ARG_PLAYLIST_TOKEN, token) },
         )
+    }
+
+    fun updateQueue(playlistToken: String, expectedCurrentId: String,
+                    expectedPlaylistToken: String? = MediaPlaybackRuntime.currentPlaylistToken()): ListenableFuture<SessionResult> {
+        val state = MediaPlaybackRuntime.currentState()
+        return send(MediaPlaybackService.ACTION_UPDATE_QUEUE, Bundle().apply {
+            putString(MediaPlaybackService.ARG_PLAYLIST_TOKEN, playlistToken)
+            putString(MediaPlaybackService.ARG_EXPECTED_SESSION_ID, state?.sessionId)
+            putString(MediaPlaybackService.ARG_EXPECTED_MEDIA_REF, expectedCurrentId)
+            putString(MediaPlaybackService.ARG_EXPECTED_PLAYLIST_TOKEN, expectedPlaylistToken)
+            putLong(MediaPlaybackService.ARG_EXPECTED_GENERATION, state?.generation ?: -1)
+        })
     }
 
     fun stepQueue(direction: Int, automatic: Boolean = false): ListenableFuture<SessionResult> {

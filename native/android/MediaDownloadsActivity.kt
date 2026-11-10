@@ -9,6 +9,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -17,6 +19,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.CheckBox
+import android.widget.Spinner
+import android.widget.ArrayAdapter
+import android.widget.AdapterView
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
@@ -41,6 +47,14 @@ class MediaDownloadsActivity : Activity() {
     private val speedSamples = HashMap<String, Pair<Long, Long>>()
     private val downloadRows = LinkedHashMap<String, DownloadRow>()
     private var listMessage: TextView? = null
+    private var allDownloads: List<Download> = emptyList()
+    private var query = MediaDownloadListPolicy.Query()
+    private var page = MediaDownloadListPolicy.Page(emptyList(), 0, 0, 1)
+    private val selectedIds = LinkedHashSet<String>()
+    private lateinit var pageInfo: TextView
+    private lateinit var batchInfo: TextView
+    private var replacing = false
+    private var batchBusy = false
     private val palette by lazy { MediaPalette.current(this) }
     private val scanExecutor = Executors.newSingleThreadExecutor { job ->
         Thread(job, "omniflow-downloads-scan").apply { isDaemon = true }
@@ -60,6 +74,10 @@ class MediaDownloadsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingExportId = savedInstanceState?.getString("exportId")
+        query = MediaDownloadListPolicy.Query(savedInstanceState?.getString("query").orEmpty(),
+            savedInstanceState?.getString("filter") ?: "all", savedInstanceState?.getString("sort") ?: "recent",
+            savedInstanceState?.getInt("page") ?: 0)
+        selectedIds.addAll(savedInstanceState?.getStringArrayList("selected").orEmpty())
         window.statusBarColor = palette.screen
         window.navigationBarColor = palette.screen
         @Suppress("DEPRECATION")
@@ -81,6 +99,11 @@ class MediaDownloadsActivity : Activity() {
             setOnClickListener { finish() }
         }
         root.addView(heading)
+        val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        root.addView(label("存储、流量与链接工具 ▾") {
+            details.visibility = if (details.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        })
+        root.addView(details)
 
         // This is the standalone Media entry: the user can play a media URL
         // without installing or opening the optional web browsing feature.
@@ -92,8 +115,8 @@ class MediaDownloadsActivity : Activity() {
             background = MediaNativeUi.glassBackground(this@MediaDownloadsActivity, palette, 14, false)
             setPadding(dp(16), dp(6), dp(16), dp(6))
         }
-        root.addView(urlField)
-        root.addView(TextView(this).apply {
+        details.addView(urlField)
+        details.addView(TextView(this).apply {
             text = "播放链接（不自动下载）"
             textSize = 15f
             setTextColor(palette.text)
@@ -123,8 +146,8 @@ class MediaDownloadsActivity : Activity() {
             setPadding(dp(16), dp(9), dp(16), dp(11))
             setOnClickListener { chooseStorageLimit() }
         }
-        root.addView(storageInfo)
-        root.addView(TextView(this).apply {
+        details.addView(storageInfo)
+        details.addView(TextView(this).apply {
             text = "恢复未暂停任务"
             textSize = 15f
             setTextColor(palette.text)
@@ -137,7 +160,7 @@ class MediaDownloadsActivity : Activity() {
                     .onFailure { toast(MediaUiErrors.describe(it)) }
             }
         })
-        root.addView(TextView(this).apply {
+        details.addView(TextView(this).apply {
             text = "重置本次流量统计（不影响下载任务和缓存）"
             textSize = 12f
             setTextColor(palette.text)
@@ -149,12 +172,13 @@ class MediaDownloadsActivity : Activity() {
                 redraw()
             }
         })
-        root.addView(TextView(this).apply {
+        details.addView(TextView(this).apply {
             text = "持久下载与临时缓存分别管理。已保存内容在 App 内离线播放；渐进式媒体可导出普通文件，HLS/DASH 尚不支持合并导出。"
             textSize = 13f
             setTextColor(palette.secondary)
             setPadding(dp(16), dp(8), dp(16), dp(12))
         })
+        addListControls(root)
         val scroll = ScrollView(this)
         list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -200,6 +224,7 @@ class MediaDownloadsActivity : Activity() {
     override fun onDestroy() {
         scanGeneration++
         scanExecutor.shutdownNow()
+        MediaDownloadSelectionUi.cancel(this)
         super.onDestroy()
     }
 
@@ -211,6 +236,113 @@ class MediaDownloadsActivity : Activity() {
             setPadding(dp(11), dp(12), dp(11), dp(12))
             if (click != null) setOnClickListener { click() }
         }
+
+    private fun addListControls(root: LinearLayout) {
+        val search = EditText(this).apply {
+            hint = "搜索下载地址、文件名或格式"
+            isSingleLine = true; setText(query.text); setTextColor(palette.text); setHintTextColor(palette.muted)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    query = query.copy(text = s?.toString().orEmpty(), page = 0); renderPage()
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
+        }
+        root.addView(search)
+        val filters = LinearLayout(this)
+        fun spinner(options: List<Pair<String, String>>, value: String, changed: (String) -> Unit): Spinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MediaDownloadsActivity, android.R.layout.simple_spinner_dropdown_item, options.map { it.second })
+            setSelection(options.indexOfFirst { it.first == value }.coerceAtLeast(0))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = changed(options[position].first)
+            }
+        }
+        filters.addView(spinner(MediaDownloadListPolicy.states, query.state) {
+            if (it != query.state) { query = query.copy(state = it, page = 0); renderPage() }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        filters.addView(spinner(MediaDownloadListPolicy.sorts, query.sort) {
+            if (it != query.sort) { query = query.copy(sort = it, page = 0); renderPage() }
+        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        root.addView(filters)
+        val paging = LinearLayout(this)
+        paging.addView(label("上一页") { query = query.copy(page = (page.index - 1).coerceAtLeast(0)); renderPage() })
+        pageInfo = label("")
+        paging.addView(pageInfo, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        paging.addView(label("下一页") { query = query.copy(page = (page.index + 1).coerceAtMost(page.pages - 1)); renderPage() })
+        root.addView(paging)
+        val selection = LinearLayout(this)
+        batchInfo = label("已选 0 项")
+        selection.addView(batchInfo, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        selection.addView(label("选择本页") { selectedIds.addAll(page.items.map { it.request.id }); renderPage() })
+        selection.addView(label("清除选择") { selectedIds.clear(); renderPage() })
+        root.addView(selection)
+        val actions = LinearLayout(this)
+        listOf("暂停" to "pause", "继续/重试" to "resume", "删除" to "delete").forEach { (title, action) ->
+            actions.addView(label(title) { batch(action) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        root.addView(actions)
+    }
+
+    private fun renderPage() {
+        if (!::pageInfo.isInitialized || !::list.isInitialized) return
+        page = MediaDownloadListPolicy.page(allDownloads, query)
+        query = query.copy(page = page.index)
+        pageInfo.text = "${page.index + 1}/${page.pages} 页 · ${page.total} 项"
+        batchInfo.text = "已选 ${selectedIds.size} 项"
+        displayDownloads(page.items)
+        if (page.total == 0 && allDownloads.isNotEmpty()) showListMessage("没有符合当前搜索和筛选的记录。")
+    }
+
+    private fun batch(action: String) {
+        if (batchBusy) { toast("批量请求正在提交，请稍候"); return }
+        val chosen = allDownloads.filter { it.request.id in selectedIds }
+        if (chosen.isEmpty()) { toast("请先勾选任务"); return }
+        fun execute() {
+            if (batchBusy) { toast("批量请求正在提交，请稍候"); return }
+            batchBusy = true
+            val app = applicationContext
+            var accepted = 0; var failed = 0; var skipped = 0
+            var next = 0
+            val dispatch = object : Runnable {
+                override fun run() {
+                    repeat(minOf(8, chosen.size - next)) {
+                        val item = chosen[next++]
+                        val needed = when (action) {
+                            "delete" -> true
+                            "pause" -> item.state in setOf(Download.STATE_QUEUED, Download.STATE_DOWNLOADING, Download.STATE_RESTARTING)
+                            else -> item.state in setOf(Download.STATE_FAILED, Download.STATE_STOPPED)
+                        }
+                        if (!needed) skipped++
+                        else runCatching {
+                            when (action) {
+                                "delete" -> MediaOfflineDownloads.remove(app, item.request.id)
+                                "pause" -> MediaOfflineDownloads.pause(app, item.request.id)
+                                else -> if (item.state == Download.STATE_FAILED) MediaOfflineDownloads.retry(app, item.request)
+                                    else MediaOfflineDownloads.resume(app, item.request.id)
+                            }
+                        }.onSuccess { accepted++ }.onFailure { failed++ }
+                    }
+                    // These requests were explicitly confirmed. Finish dispatching if the
+                    // Activity closes, while leaving a frame between bounded main-thread work.
+                    if (next < chosen.size) handler.postDelayed(this, 16)
+                    else {
+                        batchBusy = false
+                        if (!isDestroyed && !isFinishing) {
+                            toast("请求已提交 $accepted 项；失败 $failed 项；无需操作 $skipped 项。实际状态以刷新结果为准。")
+                            redraw()
+                        }
+                    }
+                }
+            }
+            dispatch.run()
+        }
+        if (action == "delete") AlertDialog.Builder(this).setTitle("删除选中的 ${chosen.size} 项？")
+            .setMessage("仅删除勾选任务及其已保存数据，无法撤销。正在播放的任务会被拒绝删除。")
+            .setNegativeButton("取消", null).setPositiveButton("确认删除") { _, _ -> execute() }.show()
+        else execute()
+    }
 
     private fun chooseStorageLimit() {
         val options = MediaStoragePolicy.allowedGiB
@@ -248,7 +380,7 @@ class MediaDownloadsActivity : Activity() {
         val appContext = applicationContext
         scanExecutor.execute {
             val result = runCatching {
-                val downloads = MediaOfflineDownloads.scanList(source)
+                val downloads = MediaOfflineDownloads.scanAllDownloads(source)
                 val maxBytes = MediaOfflineDownloads.maxLibraryBytes(appContext)
                 val savedBytes = MediaOfflineDownloads.libraryBytes(appContext)
                 val free = MediaOfflineDownloads.freeBytes(appContext)
@@ -277,7 +409,9 @@ class MediaDownloadsActivity : Activity() {
                 result.onSuccess { snapshot ->
                     storageInfo.text = snapshot.storage
                     requestHeaders = snapshot.headers
-                    displayDownloads(snapshot.downloads)
+                    allDownloads = snapshot.downloads
+                    selectedIds.retainAll(allDownloads.map { it.request.id }.toSet())
+                    renderPage()
                 }.onFailure {
                     storageInfo.text = "无法读取媒体库容量或下载记录"
                     toast("刷新失败，请稍后重试")
@@ -344,6 +478,13 @@ class MediaDownloadsActivity : Activity() {
     private inner class DownloadRow(var current: Download, var safeUrl: String) {
         val root = LinearLayout(this@MediaDownloadsActivity).apply { orientation = LinearLayout.VERTICAL }
         private val detail = label("")
+        private val selected = CheckBox(this@MediaDownloadsActivity).apply {
+            text = "选择此任务"; setTextColor(palette.secondary)
+            setOnCheckedChangeListener { _, checked ->
+                if (checked) selectedIds.add(current.request.id) else selectedIds.remove(current.request.id)
+                if (::batchInfo.isInitialized) batchInfo.text = "已选 ${selectedIds.size} 项"
+            }
+        }
         private val actions = LinearLayout(this@MediaDownloadsActivity).apply { gravity = Gravity.CENTER_VERTICAL }
         private val control = label("暂停") { changeDownloadState(current) }
         private val export = label("导出") {
@@ -354,18 +495,23 @@ class MediaDownloadsActivity : Activity() {
         private var actionState: Int? = null
 
         init {
+            root.addView(selected)
             root.addView(detail)
             actions.addView(label("播放") { playDownload(current, safeUrl) })
             actions.addView(control)
             actions.addView(export)
             actions.addView(remove)
+            for (index in 0 until actions.childCount) actions.getChildAt(index).layoutParams =
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             root.addView(actions)
+            root.addView(label("诊断/重新保存") { explainAndResave(current) })
             root.addView(View(this@MediaDownloadsActivity).apply { setBackgroundColor(palette.line) },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
         }
 
         fun bind(now: Long) {
             val item = current
+            selected.isChecked = item.request.id in selectedIds
             if (actionState != item.state) {
                 actionState = item.state
                 val completed = item.state == Download.STATE_COMPLETED
@@ -411,7 +557,7 @@ class MediaDownloadsActivity : Activity() {
                 (MediaDownloadPresentation.speedLabel(speed)?.let { " · $it" } ?: "") +
                 (eta?.let { " · 约剩余 ${PlaybackMath.time(it * 1000)}" } ?: "")
             val percentText = if (key.percent >= 0) " · %.1f%%".format(key.percent) else ""
-            val text = item.request.uri.host.orEmpty().take(85) + "\n" + status + percentText + "\n" + saved
+            val text = MediaDownloadListPolicy.displayName(item) + "\n" + status + percentText + "\n" + saved
             if (detail.text.toString() != text) detail.text = text
         }
     }
@@ -457,6 +603,54 @@ class MediaDownloadsActivity : Activity() {
             }.show()
     }
 
+    private fun explainAndResave(item: Download) {
+        val issue = MediaOfflineDownloads.lastFailure(this, item.request.id)
+        val explanation = issue?.let { MediaUiErrors.describe(MediaTransferException(it)) }
+            ?: if (item.state == Download.STATE_STOPPED) MediaStoragePolicy.label(item.stopReason)
+            else "此记录没有持久保存的校验错误。重新保存会重新下载，不会绕过源站格式、网络或授权要求。"
+        AlertDialog.Builder(this).setTitle("资源校验与重新保存")
+            .setMessage(explanation + "\n\n" + MediaUiErrors.VALIDATION_HELP +
+                "\n\n需要保留旧文件时，请先尝试导出。已完成且完整的旧缓存仍可严格离线播放。")
+            .setNegativeButton("保留旧任务", null)
+            .setPositiveButton("重新保存…") { _, _ ->
+                if (replacing) { toast("已有重新保存操作进行中"); return@setPositiveButton }
+                AlertDialog.Builder(this).setTitle("确认清除此任务并重新下载？")
+                    .setMessage(MediaDownloadListPolicy.displayName(item) +
+                        "\n将删除此任务及其已缓存字节，无法撤销；其他任务不受影响。删除确认完成后才会重新准备并选择轨道。" +
+                        "\n请保持此页打开；关闭页面后已提交的删除仍可能完成，需要从入口重新提交保存。")
+                    .setNegativeButton("取消", null).setPositiveButton("确认删除并重新保存") { _, _ ->
+                        replacing = true
+                        val headers = requestHeaders[item.request.id].orEmpty()
+                        val kind = item.request.data.toString(Charsets.UTF_8)
+                            .ifBlank { MediaSourcePolicy.detectKind(item.request.uri.toString()) ?: "VIDEO" }
+                        val chosen = MediaPlaylistStore.item(item.request.uri.toString(), kind, item.request.uri.host.orEmpty(), headers)
+                        if (chosen == null) { replacing = false; toast("原资源地址不可用"); return@setPositiveButton }
+                        MediaOfflineDownloads.removeAndWait(this, item.request.id) { removed ->
+                            replacing = false
+                            if (isDestroyed || isFinishing) return@removeAndWait
+                            removed.onSuccess {
+                                redraw()
+                                MediaDownloadSelectionUi.enqueue(this, chosen) { result ->
+                                    if (isDestroyed || isFinishing) return@enqueue
+                                    result.onSuccess {
+                                        toast(when (it) {
+                                            MediaOfflineDownloads.AddResult.STARTED -> "已建立新的保存任务"
+                                            MediaOfflineDownloads.AddResult.ALREADY_COMPLETE -> "已有完整保存记录"
+                                            MediaOfflineDownloads.AddResult.ALREADY_DOWNLOADING -> "任务已在下载队列中"
+                                            MediaOfflineDownloads.AddResult.PAUSED -> "任务已暂停，请在列表继续"
+                                            MediaOfflineDownloads.AddResult.FAILED -> "已有失败记录，请在列表重试"
+                                            MediaOfflineDownloads.AddResult.BUSY -> "资源正在处理，请稍后查看"
+                                            MediaOfflineDownloads.AddResult.THROTTLED -> "准备中的请求较多，请稍后再试"
+                                        }); redraw()
+                                    }
+                                        .onFailure { toast(MediaUiErrors.describe(it)) }
+                                }
+                            }.onFailure { toast(MediaUiErrors.describe(it)) }
+                        }
+                    }.show()
+            }.show()
+    }
+
     private fun toast(text: String) =
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
@@ -495,6 +689,9 @@ class MediaDownloadsActivity : Activity() {
     }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("exportId", pendingExportId)
+        outState.putString("query", query.text); outState.putString("filter", query.state)
+        outState.putString("sort", query.sort); outState.putInt("page", query.page)
+        outState.putStringArrayList("selected", ArrayList(selectedIds))
         super.onSaveInstanceState(outState)
     }
 }

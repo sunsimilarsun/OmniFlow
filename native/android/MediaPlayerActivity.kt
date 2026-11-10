@@ -52,10 +52,12 @@ class MediaPlayerActivity : Activity() {
         private const val STATE_AUDIO_REPEAT = "omniflow.audio.repeat"
         private const val STATE_AUDIO_SLEEP = "omniflow.audio.sleepDeadline"
         private const val STATE_AUDIO_STOP_END = "omniflow.audio.stopAtEnd"
+        private const val STATE_FRESH_NETWORK = "omniflow.media.freshNetwork"
+        private const val STATE_SAVE_OPERATION = "omniflow.media.saveOperation"
     }
-    private class Retained(val owner: PlaybackSessionClient, val controlToken: String, val normalOrientation: Int,
-                           val deferredRestore: SelectionRequest?)
-    private data class SelectionRequest(val item: MediaPlaylistStore.Item, val offline: Boolean, val strict: Boolean, val position: Long, val speed: Float)
+    private class Retained(val owner: PlaybackSessionClient?, val controlToken: String, val normalOrientation: Int,
+                           val deferredRestore: SelectionRequest?, val saveOperation: MediaEntryState)
+    private data class SelectionRequest(val item: MediaPlaylistStore.Item, val offline: Boolean, val strict: Boolean, val position: Long, val speed: Float, val freshNetwork: Boolean = false)
     private lateinit var owner: PlaybackSessionClient
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var resumeExistingSession = false
@@ -68,6 +70,8 @@ class MediaPlayerActivity : Activity() {
     private var playlistToken: String? = null
     private var playlist = emptyList<MediaPlaylistStore.Item>()
     private var playlistRestored = false
+    private var playlistLoading = false
+    private var playlistLoadGeneration = 0L
     private val audioQueue = AudioQueueState()
     private var audioMini = false
     private var current: MediaPlaylistStore.Item? = null
@@ -84,7 +88,9 @@ class MediaPlayerActivity : Activity() {
     private var activityError = ""
     private var lastError = ""
     private var sheet: Dialog? = null
-    private var pendingSave: String? = null
+    private var saveOperation = MediaEntryState()
+    private var saveObserver: (() -> Unit)? = null
+    private var saveVisible = false
     private var saveBusy = false
     // Keep the field API-neutral so Android 24–32 can load/inspect this class.
     private var backCallback: Any? = null
@@ -158,6 +164,7 @@ class MediaPlayerActivity : Activity() {
 
         @Suppress("DEPRECATION")
         val retained = lastNonConfigurationInstance as? Retained
+        saveOperation = retained?.saveOperation ?: MediaEntryState.restore(savedInstanceState?.getBundle(STATE_SAVE_OPERATION))
         deferredRestore = retained?.deferredRestore
         // A saved Bundle after process death is history, not user authorization
         // to resume network playback automatically.
@@ -207,6 +214,8 @@ class MediaPlayerActivity : Activity() {
         downloads = DownloadTaskProjection(applicationContext) { task, error, loading ->
             renderDownload(task, error, loading)
         }
+        saveObserver = { if (saveVisible && !isDestroyed && !isFinishing) consumeSaveCompletion() }
+        saveOperation.observer = saveObserver
         applyMode()
 
         val retainedClient = retained?.owner
@@ -279,25 +288,30 @@ class MediaPlayerActivity : Activity() {
             val requested = SelectionRequest(initial,
                 source.getBoolean(EXTRA_USE_OFFLINE, false),
                 source.getBoolean(EXTRA_CACHE_ONLY, false),
-                source.getLong(STATE_POSITION, -1L), source.getFloat(STATE_SPEED, 1f))
+                source.getLong(STATE_POSITION, -1L), source.getFloat(STATE_SPEED, 1f), source.getBoolean(STATE_FRESH_NETWORK, false))
             if (coldProcessRestore) {
                 // prepare() also buffers when playWhenReady=false. Restoring a
                 // paused Activity must not silently probe or read the network.
                 deferredRestore = requested
             } else select(requested.item, requested.offline, requested.strict,
-                requested.position, requested.speed, source.getBoolean(STATE_WANTS, true))
+                requested.position, requested.speed, source.getBoolean(STATE_WANTS, true), requested.freshNetwork)
         }
-        loadPlaylist()
+        loadPlaylist(applyToSession = !selectInitial && !resumeExistingSession && playlistToken != MediaPlaybackRuntime.currentPlaylistToken())
         render()
         if (started) { main.removeCallbacks(tick); tick.run() }
     }
 
-    private fun loadPlaylist(){
+    private fun loadPlaylist(applyToSession: Boolean = false){
         val token=playlistToken
+        val expectedSessionToken = MediaPlaybackRuntime.currentPlaylistToken()
+        val expectedItemId = current?.id
+        val ticket = ++playlistLoadGeneration
+        playlistLoading = true
         io.execute {
-            val found=MediaPlaylistStore.load(applicationContext,token)
+            val found=MediaPlaylistUi.loadQueue(applicationContext, token, expectedItemId)
             main.post {
-                if(isDestroyed||isFinishing)return@post
+                if(isDestroyed||isFinishing || ticket != playlistLoadGeneration)return@post
+                playlistLoading = applyToSession && token != null && found != null && current != null
                 val selected=current
                 playlist=if(found.isNullOrEmpty()) listOfNotNull(selected) else {
                     val restored=found.distinctBy { it.id }.take(MediaPlaylistStore.MAX_ITEMS)
@@ -306,8 +320,18 @@ class MediaPlayerActivity : Activity() {
                 }
                 playlistRestored=found!=null
                 if (selected?.isAudio() == true) {
-                    playlist = playlist.filter { it.isAudio() }
-                    audioQueue.replace(playlist.map { it.id }, selected.id)
+                    audioQueue.replace(playlist.filter { it.isAudio() }.map { it.id }, selected.id)
+                }
+                if (applyToSession && token != null && found != null && selected != null) {
+                    val receipt = owner.updateQueue(token, selected.id, expectedSessionToken)
+                    receipt.addListener({
+                        if (isDestroyed || isFinishing || ticket != playlistLoadGeneration) return@addListener
+                        playlistLoading = false
+                        if (runCatching { receipt.get().resultCode }.getOrNull() != SessionResult.RESULT_SUCCESS) {
+                            notify("当前播放已变化，未替换队列")
+                            playlistToken = MediaPlaybackRuntime.currentPlaylistToken(); loadPlaylist()
+                        } else updateAudioQueueUi()
+                    }, { task -> main.post(task) })
                 }
                 // This is a read-only UI list. The service attaches the queue
                 // atomically with SELECT, so UI restoration cannot reset playback.
@@ -317,8 +341,10 @@ class MediaPlayerActivity : Activity() {
     }
     private fun select(item: MediaPlaylistStore.Item, requestedOffline: Boolean = false,
                        requestedStrict: Boolean = false, position: Long = 0L,
-                       speed: Float = owner.snapshot().speed, wantsPlay: Boolean? = null) {
-        retryRequest = SelectionRequest(item, requestedOffline, requestedStrict, position, speed)
+                       speed: Float = owner.snapshot().speed, wantsPlay: Boolean? = null,
+                       freshNetwork: Boolean = false) {
+        retryRequest = SelectionRequest(item, requestedOffline, requestedStrict, position, speed, freshNetwork)
+        val requestedPlaylistToken = playlistToken
         val ticket = ++selectionGeneration
         fun complete(task: Download?, resumeAt: Long) {
             if (isDestroyed || isFinishing || ticket != selectionGeneration) return
@@ -329,14 +355,14 @@ class MediaPlayerActivity : Activity() {
             if (reuse == MediaOfflineDownloads.ReuseMode.BUSY) {
                 activityError = "该资源正在移除或重建，请稍后重试"; render(); return
             }
-            val offline = !item.isLocal() && (requestedOffline || requestedStrict || reuse != MediaOfflineDownloads.ReuseMode.NONE)
-            val strict = !item.isLocal() && (requestedStrict || reuse == MediaOfflineDownloads.ReuseMode.COMPLETED)
+            val offline = !freshNetwork && !item.isLocal() && (requestedOffline || requestedStrict || reuse != MediaOfflineDownloads.ReuseMode.NONE)
+            val strict = !freshNetwork && !item.isLocal() && (requestedStrict || reuse == MediaOfflineDownloads.ReuseMode.COMPLETED)
             activityError = ""; lastError = ""
             // History/index reads may finish after onStop has already paused
             // the prior session. Do not let their late SELECT restart hidden
             // video; audio and confirmed PiP retain their background behavior.
             val playbackIntent = if (!item.isAudio() && !started && !actuallyPip()) false else wantsPlay
-            val receipt = owner.select(item, offline, strict, resumeAt, speed, playbackIntent, playlistToken)
+            val receipt = owner.select(item, offline, strict, resumeAt, speed, playbackIntent, requestedPlaylistToken, freshNetwork)
             receipt.addListener({
                 if (isDestroyed || isFinishing || ticket != selectionGeneration) return@addListener
                 if (runCatching { receipt.get() }.getOrNull()?.resultCode != SessionResult.RESULT_SUCCESS) {
@@ -349,11 +375,11 @@ class MediaPlayerActivity : Activity() {
                 } else audioMini = false
                 panel.setItem(item); panel.setAudioMini(audioMini); updateAudioQueueUi()
                 if (!item.isLocal()) downloads.watch(item.url, item.headers())
-                render()
+                loadPlaylist(); render()
             }, java.util.concurrent.Executor { main.post(it) })
         }
         fun resumeAt() = if (position < 0) MediaPlaybackHistoryStore.position(applicationContext, item.id) else position
-        if (item.isLocal()) {
+        if (item.isLocal() || freshNetwork) {
             io.execute { val restored = resumeAt(); main.post { complete(null, restored) } }
             return
         }
@@ -384,10 +410,10 @@ class MediaPlayerActivity : Activity() {
                 val restored = deferredRestore
                 if (restored != null) {
                     deferredRestore = null
-                    select(restored.item, restored.offline, restored.strict, restored.position, restored.speed, wantsPlay = true)
+                    select(restored.item, restored.offline, restored.strict, restored.position, restored.speed, wantsPlay = true, freshNetwork = restored.freshNetwork)
                 }
-                else if(activityError.isNotEmpty()&&retryRequest!=null){val retry=retryRequest!!;select(retry.item,retry.offline,retry.strict,retry.position,retry.speed,wantsPlay=true)}
-                else if(state.error.isNotEmpty())current?.let{select(it,owner.requestedOffline,owner.strictOffline,state.positionMs,state.speed,wantsPlay=true)}
+                else if(activityError.isNotEmpty()&&retryRequest!=null){val retry=retryRequest!!;select(retry.item,retry.offline,retry.strict,retry.position,retry.speed,wantsPlay=true,freshNetwork=retry.freshNetwork)}
+                else if(state.error.isNotEmpty())current?.let{select(it,owner.requestedOffline,owner.strictOffline,state.positionMs,state.speed,wantsPlay=true,freshNetwork=owner.freshNetwork)}
                 else owner.toggle()
             }
             "back"->handleBackNavigation()
@@ -421,12 +447,13 @@ class MediaPlayerActivity : Activity() {
     }
     private fun showPlaylist(){
         val selected=current
-        val note=if(playlistRestored)"只切换你选择的资源。不同地址默认从头播放；原下载不受影响。" else
-            "当前只保留这项媒体。可从媒体库或系统文件选择器打开其他资源。"
-        val options=if(selected?.isAudio()==true) playlist.filter { it.isAudio() } else playlist
+        val note=if(playlistRestored)"只切换你选择的资源。排序不改变当前播放位置；原下载不受影响。" else
+            if (MediaPlaybackRuntime.currentPlaylistToken() != null) "队列快照已过期或不可读。当前项仍可播放；请从永久歌单重新载入，原后台队列未改动。"
+            else "当前只有一项媒体；可从媒体库多选加入队列。"
+        val options=playlist
         val rows=options.mapIndexed{index,item->
             val prefix=if(item.id==selected?.id)"✓ " else ""
-            val caption=prefix + (index+1).toString() + ". " + item.title.ifBlank{"音频资源"} +
+            val caption=prefix + (index+1).toString() + ". " + item.displayTitle() +
                 " · " + item.originLabel()
             caption to {if(item.id!=current?.id)select(item)}
         }.toMutableList()
@@ -438,10 +465,38 @@ class MediaPlayerActivity : Activity() {
             }
             rows.add("播放方式：" + mode + "（点击切换）" to {action("audio_repeat")})
         }
+        rows.add("编辑顺序与移除" to {
+            if (!playlistRestored && MediaPlaybackRuntime.currentPlaylistToken() != null) notify("队列快照不可读，未修改后台队列")
+            else {
+                val expectedToken = playlistToken
+                MediaPlaylistUi.editItems(this, "编辑当前队列", playlist, current?.id) { applyQueue(it, expectedToken) }
+            }
+        })
+        rows.add("保存当前队列为永久歌单" to { MediaPlaylistUi.saveAs(this, playlist) })
+        rows.add("打开永久歌单" to { MediaPlaylistUi.showLibrary(this) })
         rows.add("返回媒体入口选择其他资源" to {
             setResult(RESULT_TRY_OTHER,Intent().putExtra(EXTRA_MEDIA_ERROR,lastError));finish()
         })
         showSheet("播放列表与线路",note,rows)
+    }
+    private fun applyQueue(items: List<MediaPlaylistStore.Item>, expectedToken: String?) {
+        val expected = current?.id ?: return
+        io.execute {
+            val prepared = runCatching { MediaPlaylistStore.publishOrdered(applicationContext, items) }
+            main.post {
+                if (isDestroyed || isFinishing) return@post
+                val token = prepared.getOrElse { notify("队列无效或超过上限，未修改播放"); return@post }
+                val receipt = owner.updateQueue(token, expected, expectedToken)
+                receipt.addListener({
+                    if (isDestroyed || isFinishing) return@addListener
+                    if (runCatching { receipt.get().resultCode }.getOrNull() == SessionResult.RESULT_SUCCESS) {
+                        playlistLoadGeneration++; playlistLoading = false
+                        playlist = items; playlistToken = token; playlistRestored = true
+                        updateAudioQueueUi(); notify("队列已更新，播放位置保持不变")
+                    } else notify("当前播放已变化，未修改队列；请重新打开编辑")
+                }, { task -> main.post(task) })
+            }
+        }
     }
     private fun updateAudioQueueUi() {
         if (!this::panel.isInitialized || !this::owner.isInitialized || current?.isAudio() != true) return
@@ -526,12 +581,44 @@ class MediaPlayerActivity : Activity() {
             Download.STATE_COMPLETED->rows.add("使用现有缓存离线播放" to {select(item,true,true,owner.snapshot().positionMs)})
         }
         rows.add("打开下载管理" to {startActivity(Intent(this,MediaDownloadsActivity::class.java))})
+        rows.add("不使用旧缓存重新在线播放" to { confirmFreshPlayback(item) })
         rows.add("停止播放会话（保留下载）" to {stopPlaybackSession()})
         rows.add((if(item.isAudio()) "关闭播放器页面，继续后台音频与下载" else "退出播放，保留下载任务") to {finish()})
-        showSheet("下载当前资源","暂停播放和退出页面不会取消持久下载。暂停下载后，播放器仍可能按需联网；选择已保存媒体的严格离线播放可禁止回源。",rows)
+        val pending = saveOperation.pending
+        val progress = when (pending?.phase) {
+            MediaEntryState.Phase.PERMISSION -> "正在等待通知授权结果；原保存请求已保留。"
+            MediaEntryState.Phase.READY -> "上次选择尚未提交，可以再次确认保存。"
+            MediaEntryState.Phase.CHOOSING -> "正在准备或选择保存轨道。"
+            MediaEntryState.Phase.SUBMITTED, MediaEntryState.Phase.COMPLETE -> "保存已提交，等待确认；请勿重复操作。"
+            MediaEntryState.Phase.REVIEW -> "上次保存结果尚未确认，请先打开下载管理核对；不会自动重复提交。"
+            null -> ""
+        }
+        if (pending?.phase in setOf(MediaEntryState.Phase.PERMISSION, MediaEntryState.Phase.READY)) {
+            rows.add("继续原保存请求" to {
+                if (pending?.phase == MediaEntryState.Phase.PERMISSION) saveOperation.permissionReturned()
+                saveOperation.pending?.let(::enqueue)
+            })
+        }
+        if (pending?.phase in setOf(MediaEntryState.Phase.PERMISSION, MediaEntryState.Phase.READY, MediaEntryState.Phase.REVIEW)) {
+            rows.add((if (pending?.phase == MediaEntryState.Phase.REVIEW) "已核对下载记录，关闭待确认提示" else "取消尚未提交的保存请求") to {
+                saveOperation.discardUnsubmitted(); showDownload()
+            })
+        }
+        showSheet("下载当前资源",progress + "\n暂停播放和退出页面不会取消持久下载。暂停下载后，播放器仍可能按需联网；选择已保存媒体的严格离线播放可禁止回源。",rows)
+    }
+    private fun confirmFreshPlayback(item: MediaPlaylistStore.Item) {
+        showSheet("重新在线播放？", "这次播放会联网，并完全绕过旧缓存。原下载与缓存保留，不自动删除或重新下载；严格离线模式将为这次播放解除。", listOf(
+            "确认联网播放" to {
+                if (current?.id == item.id) {
+                    adoptSavedCacheFor = null
+                    val state = owner.snapshot()
+                    select(item, false, false, state.positionMs, state.speed, wantsPlay = true, freshNetwork = true)
+                }
+            }
+        ))
     }
     private fun confirmSave(item:MediaPlaylistStore.Item){
-        if(saveBusy||pendingSave!=null||current?.id!=item.id)return
+        if(saveBusy||saveOperation.pending!=null||current?.id!=item.id)return
         // Signed-query rotation is only a *hint* about possible prior saves.
         // Scan the original DownloadIndex on the worker; never alias its keys,
         // overwrite its cache or silently restart a different signed request.
@@ -569,26 +656,32 @@ class MediaPlayerActivity : Activity() {
         }
     }
     private fun confirmNewSave(item:MediaPlaylistStore.Item){
-        if(saveBusy||pendingSave!=null||current?.id!=item.id)return
+        if(saveBusy||saveOperation.pending!=null||current?.id!=item.id)return
         showSheet("保存当前资源？","来源：" + item.originLabel() +
             "\n格式：" + item.kind +
             "\n仅保存你有权使用的内容。系统可能限制后台下载；不绕过 DRM。",
             listOf("确认保存" to {if(current?.id==item.id)requestSave(item)}))
     }
     private fun requestSave(item:MediaPlaylistStore.Item){
-        if(saveBusy||pendingSave!=null||current?.id!=item.id)return
-        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
-            pendingSave=item.id;requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),NOTIFICATION_REQUEST);return
+        if(saveBusy||saveOperation.pending!=null||current?.id!=item.id)return
+        val permission = Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED
+        val pending = saveOperation.request(item, false, permission) ?: return
+        if(permission){
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),NOTIFICATION_REQUEST);return
         }
-        enqueue(item)
+        enqueue(pending)
     }
-    private fun enqueue(item:MediaPlaylistStore.Item){
-        if(saveBusy||current?.id!=item.id)return
-        saveBusy=true
-        MediaOfflineDownloads.enqueuePrepared(this,item.url,item.kind,item.headers(), requireConcurrent = true) { outcome ->
-            saveBusy=false
-            if(isDestroyed||isFinishing)return@enqueuePrepared
-            outcome.onSuccess { result ->
+    private fun enqueue(pending: MediaEntryState.Pending){
+        val operation = saveOperation
+        val accepted = operation.begin(pending.token) ?: return
+        MediaDownloadSelectionUi.enqueue(this, accepted.item, requireConcurrent = true,
+            onSubmitted = { operation.submitted(accepted.token) },
+            callback = { outcome -> operation.complete(accepted.token, outcome) })
+    }
+    private fun consumeSaveCompletion() {
+        val (pending, outcome) = saveOperation.takeCompletion() ?: return
+        val item = pending.item
+        outcome.onSuccess { result ->
             notify(when(result){
                 MediaOfflineDownloads.AddResult.STARTED->"持久保存任务已写入"
                 MediaOfflineDownloads.AddResult.ALREADY_COMPLETE->"已存在完成记录，未重新下载"
@@ -598,10 +691,9 @@ class MediaPlayerActivity : Activity() {
                 MediaOfflineDownloads.AddResult.BUSY->"任务正在移除或重建"
                 MediaOfflineDownloads.AddResult.THROTTLED->"当前保存请求较多，请稍后重试"
             })
-            if(result in listOf(MediaOfflineDownloads.AddResult.STARTED,MediaOfflineDownloads.AddResult.ALREADY_DOWNLOADING,MediaOfflineDownloads.AddResult.ALREADY_COMPLETE))adoptSavedCacheFor=item.id
-                downloads.refresh()
-            }.onFailure { notify(MediaUiErrors.describe(it)) }
-        }
+            if(current?.id == item.id && result in listOf(MediaOfflineDownloads.AddResult.STARTED,MediaOfflineDownloads.AddResult.ALREADY_DOWNLOADING,MediaOfflineDownloads.AddResult.ALREADY_COMPLETE))adoptSavedCacheFor=item.id
+            if (this::downloads.isInitialized) downloads.refresh()
+        }.onFailure { if ((it as? MediaTransferException)?.reason != "SELECTION_CANCELLED") notify(MediaUiErrors.describe(it)) }
     }
     private fun downloadOperation(item:MediaPlaylistStore.Item, operation:String){
         if(current?.id!=item.id||saveBusy)return
@@ -621,12 +713,10 @@ class MediaPlayerActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
         if(requestCode!=NOTIFICATION_REQUEST)return
-        val expected=pendingSave;pendingSave=null
-        val item=current
-        if(expected==null||item?.id!=expected)return
+        val pending = saveOperation.permissionReturned() ?: return
         if(grantResults.firstOrNull()!=PackageManager.PERMISSION_GRANTED)
             notify("通知栏权限未开启；请在下载列表查看任务，后台执行仍受系统限制")
-        enqueue(item)
+        enqueue(pending)
     }
     private fun renderDownload(task:Download?,error:String?,loading:Boolean){
         if(!this::panel.isInitialized)return
@@ -648,7 +738,7 @@ class MediaPlayerActivity : Activity() {
         if(item!=null&&adoptSavedCacheFor==item.id&&task.request.id==MediaOfflineDownloads.stableId(item.url, item.headers())&&
             task.state in listOf(Download.STATE_QUEUED,Download.STATE_DOWNLOADING,Download.STATE_COMPLETED)){
             adoptSavedCacheFor=null
-            if(!owner.requestedOffline&&owner.selection?.id==item.id){
+            if(this::owner.isInitialized&&!owner.requestedOffline&&!owner.freshNetwork&&owner.selection?.id==item.id){
                 val state=owner.snapshot();select(item,true,task.state==Download.STATE_COMPLETED,state.positionMs,state.speed)
             }
         }
@@ -725,6 +815,10 @@ class MediaPlayerActivity : Activity() {
     private fun notify(message:String){Toast.makeText(this,message,Toast.LENGTH_LONG).show()}
     private fun render(){
         if(!this::owner.isInitialized||!this::panel.isInitialized)return
+        val runtimeToken = MediaPlaybackRuntime.currentPlaylistToken()
+        if (!playlistLoading && retryRequest == null && runtimeToken != null && runtimeToken != playlistToken) {
+            playlistToken = runtimeToken; loadPlaylist()
+        }
         val live = owner.selection
         if (live != null && live.id != current?.id) {
             current = live
@@ -775,9 +869,15 @@ class MediaPlayerActivity : Activity() {
     }
     override fun onResume(){
         super.onResume()
+        saveVisible = true
+        consumeSaveCompletion()
         if(this::modeState.isInitialized&&modeState.mode==PlayerDisplayMode.PIP_REQUESTED&&!actuallyPip()){
             modeState.pipRejected();applyMode()
         }
+    }
+    override fun onPause() {
+        saveVisible = false
+        super.onPause()
     }
     override fun onStop(){
         started=false;main.removeCallbacks(tick);sheet?.dismiss();sheet=null
@@ -803,6 +903,7 @@ class MediaPlayerActivity : Activity() {
     @Deprecated("Compatibility callback for Android 12L and earlier")
     override fun onBackPressed() = handleBackNavigation()
     override fun onSaveInstanceState(outState:Bundle){
+        outState.putBundle(STATE_SAVE_OPERATION, Bundle().also(saveOperation::save))
         current?.let{item->
             outState.putString(EXTRA_URL,item.url);outState.putString(EXTRA_KIND,item.kind);outState.putString(EXTRA_TITLE,item.title)
             outState.putString(EXTRA_REFERER,item.referer);outState.putString(EXTRA_USER_AGENT,item.userAgent)
@@ -810,6 +911,7 @@ class MediaPlayerActivity : Activity() {
         if(this::owner.isInitialized){
             val s=owner.snapshot();outState.putLong(STATE_POSITION,deferredRestore?.position ?: s.positionMs);outState.putFloat(STATE_SPEED,deferredRestore?.speed ?: s.speed);outState.putBoolean(STATE_WANTS,deferredRestore == null && s.wantsPlay)
             outState.putBoolean(EXTRA_USE_OFFLINE,deferredRestore?.offline ?: owner.requestedOffline);outState.putBoolean(EXTRA_CACHE_ONLY,deferredRestore?.strict ?: owner.strictOffline)
+            outState.putBoolean(STATE_FRESH_NETWORK, deferredRestore?.freshNetwork ?: owner.freshNetwork)
             outState.putInt(STATE_ORIENTATION,normalOrientation)
             outState.putBoolean(STATE_AUDIO_MINI,audioMini)
             outState.putString(STATE_AUDIO_REPEAT,s.repeatMode.name)
@@ -820,12 +922,16 @@ class MediaPlayerActivity : Activity() {
         super.onSaveInstanceState(outState)
     }
     @Deprecated("Retains only the UI MediaController across configuration changes")
-    override fun onRetainNonConfigurationInstance():Any?=if(this::owner.isInitialized)Retained(owner,controlToken,normalOrientation,deferredRestore) else null
+    override fun onRetainNonConfigurationInstance():Any=Retained(if(this::owner.isInitialized) owner else null,controlToken,normalOrientation,deferredRestore,saveOperation)
     override fun onDestroy(){
         if (Build.VERSION.SDK_INT >= 33) backCallback?.let {
             onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it as android.window.OnBackInvokedCallback)
         }
         backCallback = null
+        if (saveOperation.observer === saveObserver) saveOperation.observer = null
+        saveObserver = null; saveVisible = false
+        MediaDownloadSelectionUi.cancel(this)
+        playlistLoadGeneration++
         selectionGeneration++
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture=null

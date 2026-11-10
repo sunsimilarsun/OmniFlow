@@ -16,6 +16,8 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
@@ -142,6 +144,58 @@ class MediaDownloadsRenderingTest {
         assertFalse(allTexts(list).any { it.text.startsWith("读取下载索引失败") })
     }
 
+    @Test fun narrowRowsKeepRecoveryAndAllVisibleActionsInsideTheirLayoutWithLargeText() {
+        render(download("completed", Download.STATE_COMPLETED, 10_000))
+        allTexts(list).forEach { it.textSize = it.textSize * 2f / activity.resources.displayMetrics.scaledDensity }
+        val width = (280 * activity.resources.displayMetrics.density).toInt()
+        list.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        list.layout(0, 0, width, list.measuredHeight)
+        val recovery = visibleAction("诊断/重新保存")
+        val row = recovery.parent as ViewGroup
+        assertTrue(recovery.right <= row.width)
+        assertTrue(recovery.bottom <= row.height)
+        assertNotSame(visibleAction("播放").parent, recovery.parent)
+        for (text in listOf("播放", "导出", "删除")) {
+            val action = visibleAction(text)
+            assertTrue("$text is not clipped horizontally", action.right <= (action.parent as View).width)
+        }
+    }
+
+    @Test fun recoveryExplainsUaAndRequiresASecondDestructiveConfirmationBeforeAnyDeleteRequest() {
+        render(download("failed", Download.STATE_FAILED, 100))
+        visibleAction("诊断/重新保存").performClick()
+        val first = ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue(shadowOf(first).message.toString().contains("UA"))
+        assertNull(shadowOf(RuntimeEnvironment.getApplication()).nextStartedService)
+        first.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        val second = ShadowAlertDialog.getLatestAlertDialog()
+        assertNotSame(first, second)
+        assertTrue(shadowOf(second).message.toString().contains("无法撤销"))
+        assertNull(shadowOf(RuntimeEnvironment.getApplication()).nextStartedService)
+        second.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertNull(shadowOf(RuntimeEnvironment.getApplication()).nextStartedService)
+        assertNotNull(details("failed"))
+    }
+
+    @Test fun largeBatchYieldsBetweenBoundedDispatchesAndFinishesAfterPageCloses() {
+        val tasks = (0 until 40).map { download("saved-$it", Download.STATE_COMPLETED, 100) }
+        MediaDownloadsActivity::class.java.getDeclaredField("allDownloads").apply { isAccessible = true }.set(activity, tasks)
+        @Suppress("UNCHECKED_CAST")
+        (field("selectedIds") as MutableSet<String>).addAll(tasks.map { it.request.id })
+        MediaDownloadsActivity::class.java.getDeclaredMethod("batch", String::class.java)
+            .apply { isAccessible = true }.invoke(activity, "pause")
+        assertEquals(true, field("batchBusy"))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("the batch leaves time for other main-thread work", true, field("batchBusy"))
+        activity.finish()
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        assertEquals(false, field("batchBusy"))
+        assertNull("completed tasks were correctly skipped", shadowOf(RuntimeEnvironment.getApplication()).nextStartedService)
+    }
+
     private fun download(id: String, state: Int, bytes: Long,
                          url: String = "https://$id.invalid/movie.mp4", kind: String = "VIDEO"): Download {
         val request = DownloadRequest.Builder(id, Uri.parse(url)).setData(kind.toByteArray()).build()
@@ -163,9 +217,9 @@ class MediaDownloadsRenderingTest {
     private fun field(name: String): Any = MediaDownloadsActivity::class.java.getDeclaredField(name)
         .apply { isAccessible = true }.get(activity)!!
 
-    private fun details(id: String): TextView = allTexts(list).single { it.text.startsWith("$id.invalid\n") }
-    private fun detailOrder() = allTexts(list).filter { it.text.contains(".invalid\n") }
-        .map { it.text.toString().substringBefore(".invalid\n") }
+    private fun details(id: String): TextView = allTexts(list).single { it.text.startsWith("$id.invalid ·") }
+    private fun detailOrder() = allTexts(list).filter { it.text.contains(".invalid ·") }
+        .map { it.text.toString().substringBefore(".invalid ·") }
     private fun visibleAction(text: String): TextView = visibleTexts().single { it.text.toString() == text }
     private fun visibleTexts() = allTexts(list).filter { it.visibility == View.VISIBLE }
 

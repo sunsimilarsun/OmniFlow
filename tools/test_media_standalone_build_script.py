@@ -31,10 +31,12 @@ elif role == "gradle":
     results.mkdir(parents=True)
     skipped = os.environ.get("MEDIA_TEST_FIXTURE_SKIPPED", "0") == "1"
     cases = [("MediaAdaptiveRobolectricTest", "selectedHlsAndDashResourcesRemainReadableWithoutUpstream"),
-             ("MediaMp4ExtractorRobolectricTest", "headAndTailMetadataSupportExtractionAndOfflineSeek")]
+             ("MediaMp4ExtractorRobolectricTest", "headAndTailMetadataSupportExtractionAndOfflineSeek"),
+             ("MediaAdaptiveSelectionTest", "actualHelperFreezesChosenHlsVideoAndChineseAudioAndKeepsEarlierRequestImmutable"),
+             ("MediaAdaptiveSelectionTest", "actualHelperFreezesDashAudioAndVideoWithoutBroadeningToAllTracks")]
     for cls, name in cases:
         body = "<skipped/>" if skipped else ""
-        (results / ("TEST-" + cls + ".xml")).write_text(
+        (results / ("TEST-" + cls + "-" + name + ".xml")).write_text(
             '<testsuite name="dev.omniflow.omniflow.' + cls + '" tests="1" failures="0" errors="0" skipped="' + str(int(skipped)) + '">'
             '<testcase classname="dev.omniflow.omniflow.' + cls + '" name="' + name + '">' + body +
             '</testcase></testsuite>', encoding="utf-8")
@@ -122,7 +124,7 @@ class MediaStandaloneBuildScriptTest(unittest.TestCase):
         self.env["MEDIA_TEST_FIXTURE_SKIPPED"] = "1"
         result = self.run_script(fixture=True)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("HTTP integration tests did not both pass", result.stderr)
+        self.assertIn("HTTP integration tests did not all pass", result.stderr)
         self.assertFalse(any(call["role"] == "apksigner" for call in self.calls()))
 
     def test_optional_fixture_skips_are_allowed_but_signature_failure_is_not(self):
@@ -131,7 +133,7 @@ class MediaStandaloneBuildScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 31, result.stdout + result.stderr)
         build = next(call for call in self.calls() if call["role"] == "gradle" and call["args"] != ["--version"])
         self.assertIn(":app:testDebugUnitTest", build["args"])
-        self.assertEqual(len(list(self.output.glob("unit-tests-debug-*/TEST-*.xml"))), 2)
+        self.assertEqual(len(list(self.output.glob("unit-tests-debug-*/TEST-*.xml"))), 4)
 
     def test_success_report_reads_named_junit_suites_and_verified_artifact_metadata(self):
         # aapt has an .exe path in the real script. Compile a tiny local stand-in
@@ -180,10 +182,10 @@ static class AaptFixture {
         self.assertEqual(report["sourceCommit"], "1" * 40)
         self.assertFalse(report["hasUncommittedMediaChanges"])
         self.assertEqual(report["unitTests"]["task"], ":app:testBenchmarkUnitTest")
-        self.assertEqual(report["unitTests"]["counts"], {"tests": 2, "failures": 0, "errors": 0, "skipped": 0})
-        self.assertEqual(len(list(Path(report["unitTests"]["evidence"]).glob("TEST-*.xml"))), 2)
+        self.assertEqual(report["unitTests"]["counts"], {"tests": 4, "failures": 0, "errors": 0, "skipped": 0})
+        self.assertEqual(len(list(Path(report["unitTests"]["evidence"]).glob("TEST-*.xml"))), 4)
         self.assertTrue(report["adaptiveNetworkFixtureEnabled"])
-        self.assertEqual([case["status"] for case in report["networkFixtureCoverage"]], ["passed", "passed"])
+        self.assertEqual([case["status"] for case in report["networkFixtureCoverage"]], ["passed"] * 4)
         self.assertIn("Signer #1 certificate SHA-256 digest: " + "a" * 64,
                       (self.output / "signature.txt").read_text(encoding="utf-8-sig"))
         self.assertIn("versionName='0.1.1-dev'",
