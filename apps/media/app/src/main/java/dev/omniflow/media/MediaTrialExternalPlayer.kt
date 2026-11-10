@@ -4,8 +4,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
+import androidx.core.net.toUri
 import androidx.media3.common.MimeTypes
 import java.net.URI
 import java.util.Locale
@@ -30,7 +30,7 @@ internal object MediaTrialExternalPlayer {
     }
 
     private fun externalTargets(context: Context, uri: String, mimeType: String): List<Intent> {
-        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(uri), mimeType)
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri.toUri(), mimeType)
         val manager = context.packageManager
         val matches = runCatching {
             if (Build.VERSION.SDK_INT >= 33) {
