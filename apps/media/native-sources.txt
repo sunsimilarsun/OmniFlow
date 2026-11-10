@@ -11,6 +11,8 @@ MediaDownloadsActivity.kt
 MediaEntryState.kt
 MediaHlsHeaderIndex.kt
 MediaHlsScope.kt
+MediaHlsAes128Policy.kt
+MediaHlsAes128Preflight.kt
 MediaHttpDataSources.kt
 MediaLocalSourcePolicy.kt
 MediaNetworkPolicy.kt

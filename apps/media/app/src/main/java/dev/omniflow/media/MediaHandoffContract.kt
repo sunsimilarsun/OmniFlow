@@ -48,6 +48,7 @@ object MediaHandoffContract {
         const val THROTTLED = "THROTTLED"
         const val RESULT_UNKNOWN = "RESULT_UNKNOWN"
         const val PLAYBACK_UNAVAILABLE = "PLAYBACK_UNAVAILABLE"
+        const val REFRESH_REQUIRED = "REFRESH_REQUIRED"
     }
 
     data class Request(

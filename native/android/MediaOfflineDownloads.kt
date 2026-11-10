@@ -31,6 +31,7 @@ import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.offline.DownloaderFactory
+import androidx.media3.exoplayer.offline.Downloader
 import androidx.media3.exoplayer.scheduler.Requirements
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import org.json.JSONObject
@@ -236,9 +237,22 @@ object MediaOfflineDownloads {
         val index = DefaultDownloadIndex(database(app))
         val downloaders = DownloaderFactory { request ->
             val headers = requestHeaders(app, request.id)
-            DefaultDownloaderFactory(cacheFactory(app, request.uri.toString(), headers,
-                request.id, false, MediaNetworkStats.Role.DOWNLOAD), Executor { it.run() })
-                .createDownloader(request)
+            val sources = cacheFactory(app, request.uri.toString(), headers, request.id, false, MediaNetworkStats.Role.DOWNLOAD)
+            val delegate = DefaultDownloaderFactory(sources, Executor { it.run() }).createDownloader(request)
+            if (request.mimeType != MimeTypes.APPLICATION_M3U8) delegate else object : Downloader {
+                private val cancelled = AtomicBoolean()
+                override fun download(progressListener: Downloader.ProgressListener?) {
+                    try {
+                        MediaHlsAes128Preflight.validate(request.uri.toString(), sources, cancelled = cancelled::get)
+                        delegate.download(progressListener)
+                    } catch (error: MediaTransferException) {
+                        headerPrefs(app).edit().putString("failure:${request.id}", error.detail).apply()
+                        throw error
+                    }
+                }
+                override fun cancel() { cancelled.set(true); delegate.cancel() }
+                override fun remove() = delegate.remove()
+            }
         }
         return DownloadManager(app, index, downloaders).apply {
             maxParallelDownloads = MAX_PARALLEL
@@ -338,6 +352,8 @@ object MediaOfflineDownloads {
         if (!strictOffline && progressive && getCache(context).getContentMetadata(key).get("custom_media_no_range", 0L) == 1L &&
             protectedIds(context).contains(id)) throw MediaTransferException("RANGE_UNSUPPORTED")
         val factory = cacheFactory(context, url, headers, id, strictOffline, MediaNetworkStats.Role.PLAYER)
+        if (kind.equals("HLS", true) && saved != null)
+            MediaHlsAes128Preflight.validate(url, factory)
         val leased = DataSource.Factory { LeaseDataSource(id, factory.createDataSource()) }
         return DefaultMediaSourceFactory(context.applicationContext).setDataSourceFactory(leased)
     }
@@ -482,9 +498,13 @@ object MediaOfflineDownloads {
             val existing = status(app, safe, safeHeaders)
             val reused = existingResult(existing)
             if (reused != null) {
-                if (existing?.state == Download.STATE_COMPLETED && completedCacheEvidence(app, existing) == MediaCompletedCachePolicy.Evidence.MISSING)
-                    finish(Result.failure(MediaTransferException("OFFLINE_INCOMPLETE")))
-                else finish(Result.success(reused))
+                io.execute {
+                    val checked = runCatching {
+                        checkReusable(app, checkNotNull(existing), kind, safeHeaders)
+                        reused
+                    }
+                    main.post { finish(checked) }
+                }
                 return@initialize
             }
             io.execute {
@@ -498,6 +518,10 @@ object MediaOfflineDownloads {
                     else {
                         verifiedRoots.remove(id)
                         verifyRootForNetwork(app, safe, safeHeaders, id)
+                        if (kind.equals("HLS", true)) MediaHlsAes128Preflight.validate(safe,
+                            cacheFactory(app, safe, safeHeaders, id, false, MediaNetworkStats.Role.DOWNLOAD)) {
+                                control?.cancelled == true
+                            }
                     }
                 }
                 main.post {
@@ -516,6 +540,31 @@ object MediaOfflineDownloads {
                         }
                     } else submitDurably(app, request(safe, kind, safeHeaders), control, ::finish)
                 }
+            }
+        }
+    }
+
+    /** Existing index entries are not evidence that legacy encrypted caches are playable. */
+    internal fun checkReusable(context: Context, existing: Download, kind: String, headers: Map<String, String>) {
+        if (existing.stopReason in setOf(MediaStoragePolicy.CONTENT_CHANGED, MediaStoragePolicy.AUTH_REFRESH_REQUIRED,
+                MediaStoragePolicy.RANGE_UNSUPPORTED) || existing.state == Download.STATE_FAILED)
+            throw MediaTransferException("REFRESH_REQUIRED")
+        if (existing.state != Download.STATE_COMPLETED) return
+        if (completedCacheEvidence(context, existing) == MediaCompletedCachePolicy.Evidence.MISSING)
+            throw MediaTransferException("REFRESH_REQUIRED")
+        if (kind.equals("HLS", true)) {
+            val id = existing.request.id
+            acquirePlaybackReference(id).use {
+                try {
+                    MediaHlsAes128Preflight.validate(existing.request.uri.toString(),
+                        cacheFactory(context, existing.request.uri.toString(), headers, id, true, MediaNetworkStats.Role.PLAYER),
+                        completeResource = { uri ->
+                            val source = getCache(context)
+                            val key = MediaResourceIdentity.key(id, uri)
+                            val length = ContentMetadata.getContentLength(source.getContentMetadata(key))
+                            length > 0 && source.isCached(key, 0, length)
+                        })
+                } catch (_: IOException) { throw MediaTransferException("REFRESH_REQUIRED") }
             }
         }
     }

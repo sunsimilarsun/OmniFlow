@@ -112,6 +112,25 @@ class MediaHandoffLifecycleRobolectricTest {
             assertTrue(ShadowToast.getTextOfLatestToast().contains("任务已保存"))
         } finally { controller.pause().stop().destroy() }
     }
+    @Test fun staleSavedTaskKeepsReceiptAndOpensDownloadsInsteadOfPlayer() {
+        for (reason in listOf(MediaHandoffContract.Reason.REFRESH_REQUIRED, MediaHandoffContract.Reason.TASK_FAILED)) {
+            val controller = Robolectric.buildActivity(MediaHandoffActivity::class.java, intent()).setup()
+            try {
+                val activity = controller.get()
+                val selected = request(activity).copy(operation = MediaHandoffContract.Operation.PLAY_AND_SAVE)
+                val receipt = MediaHandoffContract.Receipt(selected.requestId, "reused", "c".repeat(64), reason)
+                activity.finishSavedRequest(receipt) { activity.launchSavedRequest(selected, receipt, false) }
+                val launched = shadowOf(activity).nextStartedActivity
+                assertEquals(dev.omniflow.omniflow.MediaMainActivity::class.java.name, launched.component!!.className)
+                assertEquals("downloads", launched.getStringExtra(dev.omniflow.omniflow.MediaMainActivity.EXTRA_SECTION))
+                val actual = JSONObject(shadowOf(activity).resultIntent.getStringExtra(MediaHandoffContract.EXTRA_RECEIPT)!!)
+                assertEquals("reused", actual.getString("status"))
+                assertEquals(receipt.taskId, actual.getString("taskId"))
+                assertEquals(reason, actual.getString("reason"))
+                assertTrue(ShadowToast.getTextOfLatestToast().contains("未自动续接或删除"))
+            } finally { controller.pause().stop().destroy() }
+        }
+    }
     private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup)
         (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
 }

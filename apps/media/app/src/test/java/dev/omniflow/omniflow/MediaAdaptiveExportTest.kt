@@ -102,7 +102,7 @@ class MediaAdaptiveExportTest {
         }
     }
 
-    @Test fun liveEncryptedAndGapHlsAreRejectedBeforeSamplePipeline() {
+    @Test fun liveUnsupportedEncryptionAndGapHlsAreRejectedBeforeSamplePipeline() {
         val prefix = "#EXTM3U\n#EXT-X-TARGETDURATION:5\n"
         fun rejected(manifest: String, expected: String) {
             val item = MediaItem.Builder().setUri("https://media.example/vod.m3u8").setMimeType(MimeTypes.APPLICATION_M3U8).build()
@@ -111,7 +111,7 @@ class MediaAdaptiveExportTest {
             assertEquals(expected, MediaAdaptiveExport.errorCode(error!!, false))
         }
         rejected(prefix + "#EXTINF:5,\nsegment.ts\n", "NOT_VOD")
-        rejected(prefix + "#EXT-X-KEY:METHOD=AES-128,URI=\"secret.key\"\n#EXTINF:5,\nsegment.ts\n#EXT-X-ENDLIST\n", "DRM_UNSUPPORTED")
+        rejected(prefix + "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"secret.key\"\n#EXTINF:5,\nsegment.ts\n#EXT-X-ENDLIST\n", "ENCRYPTION_UNSUPPORTED")
         rejected(prefix + "#EXT-X-GAP\n#EXTINF:5,\nsegment.ts\n#EXT-X-ENDLIST\n", "OFFLINE_INCOMPLETE")
     }
 

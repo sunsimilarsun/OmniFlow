@@ -63,7 +63,10 @@ $fixtureCases = @(
     @{ class = 'dev.omniflow.omniflow.MediaMp4ExtractorRobolectricTest'; name = 'headAndTailMetadataSupportExtractionAndOfflineSeek' },
     @{ class = 'dev.omniflow.omniflow.MediaAdaptiveSelectionTest'; name = 'actualHelperFreezesChosenHlsVideoAndChineseAudioAndKeepsEarlierRequestImmutable' },
     @{ class = 'dev.omniflow.omniflow.MediaAdaptiveSelectionTest'; name = 'actualHelperFreezesDashAudioAndVideoWithoutBroadeningToAllTracks' },
-    @{ class = 'dev.omniflow.omniflow.MediaAdaptiveExportTest'; name = 'savedHlsAndDashBecomeCompleteMp4WithoutNetworkOrCodecs' }
+    @{ class = 'dev.omniflow.omniflow.MediaAdaptiveExportTest'; name = 'savedHlsAndDashBecomeCompleteMp4WithoutNetworkOrCodecs' },
+    @{ class = 'dev.omniflow.omniflow.MediaAes128ExportTest'; name = 'savedAes128DefaultIvAndRotationBecomeCompleteMp4WithoutNetworkOrCodecs' },
+    @{ class = 'dev.omniflow.omniflow.MediaAes128ExportTest'; name = 'missingInvalidKeysAndMissingEncryptedSegmentsNeverCompleteOfflineExport' },
+    @{ class = 'dev.omniflow.omniflow.MediaAes128DownloadTest'; name = 'productionManagerSavesAes128ThenPreparesAndExportsItsPrivateCacheWithoutHttp' }
 )
 $allCases = @()
 foreach ($testFile in $testFiles) {

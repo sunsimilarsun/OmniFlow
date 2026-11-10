@@ -71,6 +71,19 @@ class FixtureServerTests(unittest.TestCase):
         status, headers, _ = self.request("/media/test.mp4?mode=redirect")
         self.assertEqual((status, headers["Location"]), (302, "/media/test.mp4"))
 
+    def test_redirect_to_different_directory_stays_inside_fixture_origin(self):
+        nested = Path(self.temp.name) / "hls/nested"
+        nested.mkdir(parents=True)
+        playlist = b"#EXTM3U\n#EXTINF:1,\nsegment.bin\n#EXT-X-ENDLIST\n"
+        (nested / "index.m3u8").write_bytes(playlist)
+        status, headers, body = self.request("/media/test.mp4?mode=redirect&target=/hls/nested/index.m3u8")
+        self.assertEqual((status, headers["Location"], body), (302, "/hls/nested/index.m3u8", b""))
+        self.assertEqual(self.request(headers["Location"])[2], playlist)
+        for target in ("https://outside.example/list.m3u8", "//outside.example/list.m3u8",
+                       "/hls/nested/index.m3u8%23fragment"):
+            self.assertEqual(self.request("/media/test.mp4?mode=redirect&target=" + target)[0], 400)
+        self.assertEqual(self.request("/media/test.mp4?mode=redirect&target=/../outside.bin")[0], 403)
+
     def test_overlap_accounting_and_redaction(self):
         self.request("/media/test.mp4?token=do-not-log", {"Range": "bytes=0-99", "Authorization": "Bearer do-not-log"})
         self.request(headers={"Range": "bytes=50-149"})

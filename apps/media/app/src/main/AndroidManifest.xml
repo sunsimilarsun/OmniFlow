@@ -55,6 +55,7 @@
             </intent-filter>
         </activity>
         <activity android:name="dev.omniflow.media.MediaHandoffActivity" android:exported="true">
+            <meta-data android:name="dev.omniflow.media.capability.IDENTITY_AES128_HLS_VOD" android:value="1" />
             <intent-filter>
                 <action android:name="dev.omniflow.media.action.HANDOFF" />
                 <category android:name="android.intent.category.DEFAULT" />

@@ -245,6 +245,12 @@ class MediaHandoffActivity : Activity() {
             if (!handled.compareAndSet(false, true)) return@prepared
             operation.selecting = false
             val outcome = result.getOrNull()
+            if ((result.exceptionOrNull() as? MediaTransferException)?.reason == MediaHandoffContract.Reason.REFRESH_REQUIRED &&
+                MediaOfflineDownloads.status(app, selected.uri!!, selected.headers) != null) {
+                commitReceipt(selected, ledger, claim, MediaHandoffContract.Receipt(selected.requestId, "reused",
+                    MediaOfflineDownloads.stableId(selected.uri, selected.headers), MediaHandoffContract.Reason.REFRESH_REQUIRED), true)
+                return@prepared
+            }
             if (outcome == null || outcome in setOf(MediaOfflineDownloads.AddResult.BUSY, MediaOfflineDownloads.AddResult.THROTTLED)) {
                 ledger.abandon(callerScope, selected.requestId, claim)
                 if ((result.exceptionOrNull() as? MediaTransferException)?.reason == "SELECTION_CANCELLED") {
@@ -295,11 +301,20 @@ class MediaHandoffActivity : Activity() {
                 if (!committed) { finishWith(rejected(selected, MediaHandoffContract.Reason.RESULT_UNKNOWN)); return@post }
                 if (operation.finished) return@post
                 withHost { host ->
-                    if (launchAfter) host.finishSavedRequest(receipt) { host.launch(selected, true, complete) }
+                    if (launchAfter) host.finishSavedRequest(receipt) { host.launchSavedRequest(selected, receipt, complete) }
                     else host.finishWith(receipt)
                 }
             }
         }
+    }
+
+    internal fun launchSavedRequest(selected: MediaHandoffContract.Request, receipt: MediaHandoffContract.Receipt,
+                                    complete: Boolean) {
+        if (receipt.reason in setOf(MediaHandoffContract.Reason.REFRESH_REQUIRED, MediaHandoffContract.Reason.TASK_FAILED)) {
+            android.widget.Toast.makeText(this, MediaUiErrors.describe(MediaTransferException("REFRESH_REQUIRED")),
+                android.widget.Toast.LENGTH_LONG).show()
+            startActivity(Intent(this, MediaMainActivity::class.java).putExtra(MediaMainActivity.EXTRA_SECTION, "downloads"))
+        } else launch(selected, true, complete)
     }
 
     /** Saving has already committed: a UI launch failure must not undo acceptance or invite a duplicate save. */
@@ -343,7 +358,9 @@ class MediaHandoffActivity : Activity() {
             "OFFLINE_INCOMPLETE", "DRM_UNSUPPORTED", "TRACKS_UNAVAILABLE", "PREPARE_TIMEOUT",
             "BACKGROUND_START_RESTRICTED", "STORAGE_ERROR", "HTTP_ERROR", "UNVERIFIABLE_RESUME",
             "INVALID_CONTENT_RANGE", "HTTP_ENCODING_UNSUPPORTED", "NETWORK_ERROR", "NETWORK_TIMEOUT", "WAITING_WIFI",
-            "EMPTY_RESOURCE", MediaHandoffContract.Reason.UNSUPPORTED_URI)
+            "EMPTY_RESOURCE", MediaHandoffContract.Reason.UNSUPPORTED_URI) +
+            setOf("REFRESH_REQUIRED", "ENCRYPTION_UNSUPPORTED", "AES128_MANIFEST_INVALID",
+                "AES128_LAYOUT_UNSUPPORTED", "AES128_KEY_INVALID")
         return reason.takeIf { it in allowed } ?: MediaHandoffContract.Reason.PREPARE_FAILED
     }
     private fun rejected(request: MediaHandoffContract.Request, reason: String) =

@@ -3,7 +3,8 @@
 
 Default bind is loopback; use adb reverse tcp:8765 tcp:8765. Query mode chooses
 slow, ignore-range, force-416, unknown-length, disconnect, expired, missing,
-redirect or changed. POST /__control may set persistent per-path modes/version.
+redirect or changed. Redirect supports a same-server absolute target path via
+?mode=redirect&target=/other/path. POST /__control may set persistent modes/version.
 GET /__stats returns interval overlap; POST /__reset resets only measurements.
 This measures the client actually connected to it, not an imagined cache hit.
 """
@@ -140,8 +141,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.empty(403 if mode == "expired" else 404, event)
                 return
             if mode == "redirect":
+                target = query.get("target", [path])[0]
+                redirected = urlsplit(target)
+                if (not target.startswith("/") or target.startswith("//") or
+                        redirected.scheme or redirected.netloc or redirected.fragment or
+                        any(ord(value) < 32 or ord(value) == 127 for value in target)):
+                    self.empty(400, event)
+                    return
+                target_resource = (self.server.root / unquote(redirected.path).lstrip("/")).resolve()
+                if target_resource != self.server.root and self.server.root not in target_resource.parents:
+                    self.empty(403, event)
+                    return
+                if not target_resource.is_file():
+                    self.empty(404, event)
+                    return
                 self.send_response(302)
-                self.send_header("Location", path)
+                self.send_header("Location", target)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 event["status"] = 302

@@ -9,6 +9,7 @@ import android.os.StatFs
 import android.provider.DocumentsContract
 import android.view.Surface
 import androidx.annotation.OptIn
+import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
@@ -17,6 +18,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.UriUtil
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceInputStream
 import androidx.media3.datasource.DataSpec
@@ -313,12 +315,14 @@ internal object MediaAdaptiveExport {
         }
     }
 
-    /** Parse cached manifests before the pipeline: no live, encryption, gaps or multi-period timelines. */
+    /** Validate cached manifests and standard AES-128 keys before the sample-only pipeline. */
     internal fun validateManifest(item: MediaItem, sources: DataSource.Factory, cancelled: AtomicBoolean = AtomicBoolean()): Long {
         val config = requireNotNull(item.localConfiguration)
-        fun bytes(uri: Uri): ByteArray {
+        data class CachedManifest(val uri: Uri, val bytes: ByteArray)
+        fun manifest(uri: Uri): CachedManifest {
             checkCancelled(cancelled)
-            return DataSourceInputStream(sources.createDataSource(), DataSpec.Builder().setUri(uri).build()).use { input ->
+            val source = sources.createDataSource()
+            return DataSourceInputStream(source, DataSpec.Builder().setUri(uri).build()).use { input ->
                 val output = ByteArrayOutputStream()
                 val buffer = ByteArray(16 * 1024)
                 while (true) {
@@ -328,39 +332,82 @@ internal object MediaAdaptiveExport {
                     if (output.size() + count > 4 * 1024 * 1024) throw MediaTransferException("EXPORT_TIMELINE_UNSUPPORTED")
                     output.write(buffer, 0, count)
                 }
-                output.toByteArray()
+                // CacheDataSource restores the final redirect URI from its persisted metadata.
+                // Relative keys, renditions and segments must use that same base as Media3 playback.
+                CachedManifest(source.uri ?: uri, output.toByteArray())
             }
         }
         if (config.mimeType == MimeTypes.APPLICATION_MPD) {
-            val manifest = DashManifestParser().parse(config.uri, ByteArrayInputStream(bytes(config.uri))).copy(config.streamKeys)
-            if (manifest.dynamic) throw MediaTransferException("NOT_VOD")
-            if (manifest.periodCount != 1 || manifest.durationMs <= 0) throw MediaTransferException("EXPORT_TIMELINE_UNSUPPORTED")
-            if (manifest.getPeriod(0).adaptationSets.any { set -> set.representations.any { it.format.drmInitData != null } })
+            val cached = manifest(config.uri)
+            val parsed = DashManifestParser().parse(cached.uri, ByteArrayInputStream(cached.bytes)).copy(config.streamKeys)
+            if (parsed.dynamic) throw MediaTransferException("NOT_VOD")
+            if (parsed.periodCount != 1 || parsed.durationMs <= 0) throw MediaTransferException("EXPORT_TIMELINE_UNSUPPORTED")
+            if (parsed.getPeriod(0).adaptationSets.any { set -> set.representations.any { it.format.drmInitData != null } })
                 throw MediaTransferException("DRM_UNSUPPORTED")
-            return manifest.durationMs * 1000
+            return parsed.durationMs * 1000
         }
         val parser = HlsPlaylistParser()
-        val root = parser.parse(config.uri, ByteArrayInputStream(bytes(config.uri)))
-        val playlists = if (root is HlsMediaPlaylist) listOf(root) else {
+        val rootManifest = manifest(config.uri)
+        val rootInspection = MediaHlsAes128Policy.inspect(rootManifest.uri.toString(), rootManifest.bytes.toString(Charsets.UTF_8))
+        val root = parser.parse(rootManifest.uri, ByteArrayInputStream(rootManifest.bytes))
+        val playlists = if (root is HlsMediaPlaylist) listOf(root to rootInspection) else {
             val master = (root as HlsMultivariantPlaylist).copy(config.streamKeys)
             if (master.sessionKeyDrmInitData.isNotEmpty()) throw MediaTransferException("DRM_UNSUPPORTED")
             (master.variants.map { it.url } + master.audios.mapNotNull { it.url }).distinct().map { uri ->
-                parser.parse(uri, ByteArrayInputStream(bytes(uri))) as? HlsMediaPlaylist
+                val child = manifest(uri)
+                val inspected = MediaHlsAes128Policy.inspect(child.uri.toString(), child.bytes.toString(Charsets.UTF_8))
+                // A supported standalone media playlist does not authorize an encrypted master layout.
+                if (inspected.encrypted) throw MediaTransferException("AES128_LAYOUT_UNSUPPORTED")
+                val playlist = parser.parse(child.uri, ByteArrayInputStream(child.bytes)) as? HlsMediaPlaylist
                     ?: throw MediaTransferException("EXPORT_TIMELINE_UNSUPPORTED")
+                playlist to inspected
             }
         }
         if (playlists.isEmpty()) throw MediaTransferException("TRACKS_UNAVAILABLE")
-        playlists.forEach { playlist ->
+        val usedKeys = linkedSetOf<String>()
+        playlists.forEach { (playlist, inspected) ->
             if (!playlist.hasEndTag) throw MediaTransferException("NOT_VOD")
             if (playlist.protectionSchemes != null || playlist.segments.any { segment ->
-                    segment.drmInitData != null || segment.fullSegmentEncryptionKeyUri != null ||
-                        segment.initializationSegment?.fullSegmentEncryptionKeyUri != null })
+                    segment.drmInitData != null || segment.initializationSegment?.drmInitData != null })
                 throw MediaTransferException("DRM_UNSUPPORTED")
             if (playlist.segments.isEmpty() || playlist.durationUs <= 0 || playlist.segments.any { it.hasGapTag })
                 throw MediaTransferException("OFFLINE_INCOMPLETE")
             if (playlist.segments.any { it.relativeDiscontinuitySequence > 0 }) throw MediaTransferException("EXPORT_TIMELINE_UNSUPPORTED")
+            playlist.segments.forEach { segment ->
+                listOfNotNull(segment.fullSegmentEncryptionKeyUri,
+                    segment.initializationSegment?.fullSegmentEncryptionKeyUri).forEach { relative ->
+                    val keyUri = UriUtil.resolveToUri(playlist.baseUri, relative).toString()
+                    if (!inspected.encrypted || keyUri !in inspected.keyUris) throw MediaTransferException("AES128_MANIFEST_INVALID")
+                    usedKeys.add(keyUri)
+                }
+            }
         }
-        return playlists.maxOf { it.durationUs }
+        usedKeys.forEach { validateCachedKey(it.toUri(), sources, cancelled) }
+        return playlists.maxOf { it.first.durationUs }
+    }
+
+    /** Read at most 17 bytes and demand EOF after byte 16; never log or export key material. */
+    private fun validateCachedKey(uri: Uri, sources: DataSource.Factory, cancelled: AtomicBoolean) {
+        val buffer = ByteArray(17)
+        try {
+            DataSourceInputStream(sources.createDataSource(), DataSpec.Builder().setUri(uri).build()).use { input ->
+                var size = 0
+                while (size < buffer.size) {
+                    checkCancelled(cancelled)
+                    val count = input.read(buffer, size, buffer.size - size)
+                    if (count < 0) break
+                    if (count == 0) throw MediaTransferException("OFFLINE_INCOMPLETE")
+                    size += count
+                }
+                if (size != 16) throw MediaTransferException("AES128_KEY_INVALID")
+            }
+        } catch (error: MediaTransferException) {
+            throw error
+        } catch (_: IOException) {
+            throw MediaTransferException("OFFLINE_INCOMPLETE")
+        } finally {
+            buffer.fill(0)
+        }
     }
 
     private fun checkCancelled(cancelled: AtomicBoolean) {
