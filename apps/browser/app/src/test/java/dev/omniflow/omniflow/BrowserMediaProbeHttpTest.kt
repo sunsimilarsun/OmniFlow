@@ -157,8 +157,12 @@ class BrowserMediaProbeHttpTest {
         val result = verifier.verify(next.url, next.safeHeaders)
         assertEquals(MediaSniffer.Status.VERIFIED, result.state)
         sniffer.observeProbeResult(next.url, result, next.contextIdentity, next.pageGeneration)
-        assertEquals(usable, sniffer.snapshot().single().url)
-        assertTrue(sniffer.snapshot().single().canHandoff)
+        val candidates = sniffer.snapshot()
+        assertEquals(13, candidates.size)
+        assertEquals(usable, candidates.single { it.canDownload }.url)
+        val contextual = candidates.filter { it.status == MediaSniffer.Status.NEEDS_CONTEXT }
+        assertEquals(12, contextual.size)
+        assertTrue(contextual.all { it.canTryPlayback && !it.canDownload && it.mimeType == null })
     }
 
     @Test fun headAndGetMayRedirectToDifferentResources() {
