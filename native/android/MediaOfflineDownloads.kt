@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
 import androidx.annotation.OptIn
+import androidx.core.content.edit
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -246,7 +247,7 @@ object MediaOfflineDownloads {
                         MediaHlsAes128Preflight.validate(request.uri.toString(), sources, cancelled = cancelled::get)
                         delegate.download(progressListener)
                     } catch (error: MediaTransferException) {
-                        headerPrefs(app).edit().putString("failure:${request.id}", error.detail).apply()
+                        headerPrefs(app).edit { putString("failure:${request.id}", error.detail) }
                         throw error
                     }
                 }
