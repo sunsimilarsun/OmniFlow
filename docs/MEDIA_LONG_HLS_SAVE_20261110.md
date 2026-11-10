@@ -41,6 +41,10 @@ Media V1 的临时网络播放和正式下载共用同一私有缓存、资源�
 
 Benchmark 为启用压缩优化的包，Debug 为诊断包。包名均为 `dev.omniflow.media`，minSdk 24 / targetSdk 36，使用同一本地测试证书，SHA-256 为 `c56f6e68179eac4a7f98882e2b609e16d493f2e2f754bd5e466b60f6f977d713`。对应优化映射保存在 `benchmark/r8-mapping/mapping.txt`。夹具服务仅监听本机；构建结束后已核实 PID、命令行及 18783 端口归属并关闭，保留日志及 `fixture-cleanup.json`。
 
-独立复核直接重算输入与 APK 哈希、读取每变体 50 份测试 XML 和 Lint XML，结果为 VERIFIED，保存在 `root-delivery-verification.json`。实际优化 APK 中两项接收能力均为 Android `TYPE_INT_DEC` 的 1，见 `capability-audit/aes-capability-verification.json`。最终 DEX 中 HLS 与 DASH 的 `MediaSource.Factory` 名称及 public `DataSource.Factory` 构造器均保留，并与同轮 mapping 匹配，见 `dex-audit/reflective-factory-verification.json`。这些是静态产物核对，不等同于设备播放或 Browser/Media 联合运行验收；本文件定稿时配套 Browser 仍在本地构建。
+独立复核直接重算输入与 APK 哈希、读取每变体 50 份测试 XML 和 Lint XML，结果为 VERIFIED，保存在 `root-delivery-verification.json`。实际优化 APK 中两项接收能力均为 Android `TYPE_INT_DEC` 的 1，见 `capability-audit/aes-capability-verification.json`。最终 DEX 中 HLS 与 DASH 的 `MediaSource.Factory` 名称及 public `DataSource.Factory` 构造器均保留，并与同轮 mapping 匹配，见 `dex-audit/reflective-factory-verification.json`。这些是静态产物核对，不等同于设备播放或 Browser/Media 联合运行验收。
+
+配套 Browser `0.4.4-dev / versionCode 11` 已完成本地构建，源码为 `b0f24a6c6bd3fd4c3258b384f1e696fa46241f81`。`D:/Android/Builds/OmniFlow-browser-long-hls-20261110/verified-final/paired-delivery-verification.json` 为 VERIFIED：两款应用的四个 Debug/Benchmark APK 哈希与同一证书已核对，三项 V1 wire fixture 逐字节匹配。
+
+最终两个 Benchmark APK 已通过 `adb install -r` 保留数据覆盖安装至 Android 12 / API 31 的 Redmi K60E，安装日志均为 Success，并已通过 `dumpsys` 核对 Media code 9、Browser code 11，版本名均为 `0.4.4-dev`。安装的 Media SHA-256 为上表 `48524802…37aa83`，Browser 为 `f65daf7fd9ae2126ca7ceffc3b323f90f6ee4813f510005fae32701c9fc4cf26`；日志分别位于 `D:/Android/Builds/OmniFlow-browser-long-hls-20261110/media-final-install.txt` 和同目录的 `browser-final-install.txt`。同目录 `device-verification.json` 记录安装与版本核对结果，时间为 `2026-11-10T13:22:30Z`，功能验收状态仍为 USER_ACCEPTANCE_PENDING。安装成功只确认最终包已在设备上，不表示长清单保存流程已经通过。
 
 最终 APK 在用户网站上的保存/边下边播、硬件解码、Android 前台服务、后台/断网/重启行为与真实 SAF 导出仍需设备复测。本地 HTTP、Robolectric、文件解码和提取器验证不能替代这些验收；此前已确认的 Media 试播成功不等于本轮长清单保存已在真机通过。
