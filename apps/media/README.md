@@ -2,11 +2,17 @@
 
 安装身份：`dev.omniflow.media`。应用名：**OmniFlow Media**。本工程独立构建，启动、播放、保存、媒体库和数据库均由 Media 自己持有。
 
-当前源码 **0.4.2-dev / code 7** 修复 Browser HLS MIME 别名被 Media3 当作渐进式资源的问题；HLS/DASH MIME 先规范化，泛用 MIME 不再覆盖 `.m3u8` / `.mpd` 路径提示。没有增加播放前网络核验或预读请求。格式错误显示在视频上方，并提供复制完整链接和选择其他播放器的入口；外部播放器只收到链接，不传会话凭据。没有后缀也没有有效格式提示的资源仍依赖播放器自身识别，不声称已实现任意响应的内容自动判别。
+当前源码 **0.5.0-dev / code 10** 将 Browser 的默认入口统一为播放和保存。播放立即准备首画面，按响应校验的共享缓存数据源在 loader 线程工作；实际开始播放后独立准备完整后台缓存，不要求用户先点核验。暂停播放或返回网页不取消已登记的缓存任务。缓存政策、空间或格式不兼容时保留直接在线播放，并显示完整缓存不可用的原因。
+
+保存操作立即登记持久导出意图；缓存完成后自动核验并导出。API 29+ 默认写入 `Downloads/OmniFlow`，API 24–28 首次选择可持久授权目录。状态明确区分等待缓存、正在保存、已保存和失败；后台执行受系统前台服务条件限制，恢复不会把未完成文件当成功。自动缓存默认保留 7 天，可选 1/3/7/30 天或不自动清理；只清理本功能实际创建且已完成的过期缓存，避开播放/导出引用与待保存保护，保留旧手动任务及已导出的文件。新 `PLAY_CACHE_EXPORT=1` 接收能力保护 Browser 保存操作与旧版 Media 的兼容。
+
+此前 **0.4.4-dev / code 9** 支持完整 identity AES-128 单级点播的 2 MiB / 20,000 片 / 256 个实际 key 上限，实际 300 片夹具的完整下载、缓存补齐、离线合并与独立解码证据保存在 [长 HLS 报告](../../docs/MEDIA_LONG_HLS_SAVE_20261110.md)；这些历史结果不代替 0.5.0 本轮构建与设备验收。
+
+此前 **0.4.2-dev / code 7** 修复 Browser HLS MIME 别名被 Media3 当作渐进式资源的问题；HLS/DASH MIME 先规范化，泛用 MIME 不再覆盖 `.m3u8` / `.mpd` 路径提示。没有增加播放前网络核验或预读请求。格式错误显示在视频上方，并提供复制完整链接和选择其他播放器的入口；外部播放器只收到链接，不传会话凭据。没有后缀也没有有效格式提示的资源仍依赖播放器自身识别，不声称已实现任意响应的内容自动判别。
 
 此前 **0.4.1-dev / code 6** 修复 V2 试播失败清理 TLS 连接时在主线程关闭 socket 引发的闪退。取消请求、关闭连接池和回收该会话的网络线程移到有界 IO 清理器；关闭立即禁止新请求，重复关闭不会重复执行。真实默认 ExoPlayer 与 PlayerView 的启动回归也纳入检查。持久保存成功但后续播放器启动失败时保留任务接收状态，并显示明确反馈，不提示重复下载。API 31 用户复测确认不再闪退，但该版仍有播放格式失败，见 [闪退修复记录](../../docs/MEDIA_PLAYER_CRASH_FIX_20261110.md)。
 
-此前 **0.4.0-dev / code 5** 增加 Browser [V2 临时试播](../../docs/contracts/media-trial-playback-v2.md)：直接播放、每候选独立请求上下文、12 秒准备期限和失败切换所选候选。凭据会话只在内存中保留，进程退出需回网页重开；播放后的错误不会自动换另一视频。0.4.0 / 0.4.1 证据分别保留在 `D:/Android/Builds/OmniFlow-media-direct-play-20261110` 与 `D:/Android/Builds/OmniFlow-media-player-fix-20261110`；0.4.2 新证据目录为 `D:/Android/Builds/OmniFlow-media-playback-compat-20261110`，以对应版本实际 APK 报告为准。
+此前 **0.4.0-dev / code 5** 增加 Browser [V2 临时试播](../../docs/contracts/media-trial-playback-v2.md)：直接播放、每候选独立请求上下文、12 秒准备期限和失败切换所选候选。该历史版本的凭据会话只在内存中保留，进程退出需回网页重开；播放后的错误不会自动换另一视频。0.4.0 / 0.4.1 证据分别保留在 `D:/Android/Builds/OmniFlow-media-direct-play-20261110` 与 `D:/Android/Builds/OmniFlow-media-player-fix-20261110`；0.4.2 新证据目录为 `D:/Android/Builds/OmniFlow-media-playback-compat-20261110`，以对应版本实际 APK 报告为准。
 
 此前 **0.3.0-dev / code 4** 已在 Windows 构建两个 variant，各 164 项测试通过、0 跳过，Lint 各 0 错误、91 警告。HLS/DASH 核验与 MP4 合并导出、媒体标题检索/命名继续保留，见 [合并导出记录](../../docs/MEDIA_MERGE_EXPORT_20261110.md)。真机安装、解码、SAF 提供方、后台生命周期与 Browser 双 APK 联调仍待验证。
 
@@ -26,13 +32,13 @@ URL、格式和可选 UA 草稿在入口切换、Activity 重建时保留。等�
 
 系统文件选择器使用 SAF。已获得可持久授权的 `content:` URI 会保存授权；重开时重新验证可读性。只有临时授权的文件，重启或授权失效后需重新选择。播放器不直接读取其他 App 私有路径。
 
-外部 `ACTION_VIEW`、单项 `ACTION_SEND` 和 [V1 Browser 结构化协议](../../docs/contracts/media-handoff-v1.md) 经过可见确认界面。同签名 Browser 的 V2 试播使用用户在 Browser 中明确选择的队列直接打开；不会把外部 JSON 当作任意 Intent、组件类名或代码执行入口。
+外部 `ACTION_VIEW`、单项 `ACTION_SEND` 和 [V1 Browser 结构化协议](../../docs/contracts/media-handoff-v1.md) 经过可见确认界面。同签名 Browser 的 V2 `play` 使用用户明确选择的队列直接打开，`save` 仅接受单个候选并安排缓存与导出、不自动出声播放；不会把外部 JSON 当作任意 Intent、组件类名或代码执行入口。
 
 ## 真实引擎与缓存关系
 
 - 继续使用 `MediaPlaybackService`、`PlaybackSessionOwner`、`MediaOfflineDownloads`、`MediaDownloadService`、Media3 ExoPlayer / MediaSession / DownloadManager / DownloadIndex。下载数据库与正常播放继续复用原引擎；合并导出的 Transformer 仅用于抽取与封装样本。
 - `native-sources.txt` 是独立编译闭包。构建时只把列出的 Media 源文件放入 generated source；不打包 Browser/WebView、Core 宿主、ZIP 入口或 Flutter。现有 Kotlin 包名可保持 `dev.omniflow.omniflow`，安装身份由本工程决定。
-- 同一进程只有一个 `SimpleCache`。缓存目录在 Media 的 `noBackupFilesDir/media_shared_cache_v2`，默认不自动淘汰。播放缓存入口委托这个管理者。
+- 同一进程只有一个 `SimpleCache`。缓存目录在 Media 的 `noBackupFilesDir/media_shared_cache_v2`，SimpleCache 本身不做 LRU 淘汰；自动缓存的过期清理由持久任务层与引用保护共同处理。V1 与 V2 的等效上下文共用同一资源 ID，扩展认证上下文使用隔离的 ID。
 - 资源 ID 包含完整 URL（包括 query）与允许的请求上下文；子资源缓存键包含根资源 ID 与完整子 URL 的 hash。不同 token/上下文不被简单合并；不会去掉 query 猜测资源相同。
 - 已证实支持 Range 的渐进式资源采用最大 256 KiB 的可写缓存 hole，约束真正的锁范围。播放器可读取已提交区间，也可请求其他未锁区间；同一区间仍需等待当前写者释放。分片关闭或网络超时会释放锁。
 - 保存记录、准备中的保存、整个播放会话和活动读取都受保护。显式清理临时缓存会检查引用；删除正在播放的资源被拒绝，需先停止该播放会话。
@@ -73,7 +79,7 @@ URL、格式和可选 UA 草稿在入口切换、Activity 重建时保留。等�
 | 常见音频／本地媒体 | 使用 Media3 与系统合法 content URI 读取 | 逐编码/容器/设备兼容矩阵 |
 | 无 Range 的渐进式资源 | 初次顺序播放、完整顺序下载；并发保存和任意 seek 明确降级 | 不承诺非 Range 断点续传；部分内容可能需重新完整保存 |
 | 直播 | 引擎允许时仅播放 | 无结束边界的下载拒绝为 `NOT_VOD`；未实现录制 |
-| HLS AES-128 | 只可能使用引擎和正常授权提供的密钥流程 | 本轮未测；它不等同 DRM，不能据此宣称所有加密内容可保存 |
+| HLS identity AES-128 | 普通 16 字节 key、IV/序号、轮换及 AES/NONE；完整单级 MEDIA VOD 下载与离线合并 | AES master、SESSION-KEY、MAP、BYTERANGE、复杂时间线与 DRM 仍拒绝；本轮结果以实际测试报告为准 |
 | DRM | 下载遇到受保护轨道明确拒绝 | 未实现许可证离线流程，不提取或绕过密钥 |
 
 ETag、Last-Modified、长度和最终重定向目标用于恢复校验。同一个强 ETag 不再因 Last-Modified 漂移被判为版本变化；单独依靠 Last-Modified 时还需保存的 Date 满足强验证条件。200 忽略非零 Range、非法/截断 206、异常 416、内容版本变化均不能静默拼接。错误界面区分版本变化、校验信息缺失、弱时间标记和重定向变化。链接失效仍需要更新链接；没有自动重授权或把新 token 绑定到旧缓存的流程。
@@ -86,11 +92,11 @@ ETag、Last-Modified、长度和最终重定向目标用于恢复校验。同一
 
 多选媒体可按当前排序组成播放队列、追加到当前队列或保存为永久歌单，支持重命名、排序、移除和删除。单队列最多 40 项、永久歌单最多 32 个；删除歌单不删除下载。编辑活跃队列保留当前项目、位置与暂停意图；播放中的权威队列不受临时交接 token 的一小时寿命影响。
 
-**App 内离线播放**读取 Media3 缓存。**普通文件导出**另经用户 SAF 创建文档：已完成渐进式资源通过 cache-only 重建原始完整字节，不能直接分享 `.v3.exo` 缓存文件。HLS/DASH 完成保存后可“合并导出”：严格离线核验并用样本封装生成 MP4，选择最高已存视频与默认/首条已存音轨，不转码、不含字幕。直播、加密、多 period、不连续时间线和不支持编码明确拒绝。导出需保持 Media 打开，不能把杀进程后的部分目标当完成文件。真实 SAF 导出与外部播放器打开仍需设备验收。
+**App 内离线播放**读取 Media3 缓存。**普通文件导出**另经用户 SAF 创建文档：已完成渐进式资源通过 cache-only 重建原始完整字节，不能直接分享 `.v3.exo` 缓存文件。HLS/DASH 完成保存后可“合并导出”：严格离线核验并用样本封装生成 MP4，选择最高已存视频与默认/首条已存音轨，不转码、不含字幕。直播、DRM/不支持的加密、多 period、不连续时间线和不支持编码明确拒绝。原手动 SAF 导出仍属于进程内任务；新的“保存”使用持久队列及独立前台服务，从完整私有缓存重建文件后发布，并恢复中断状态。不能把杀进程后的部分目标当完成文件。真实 SAF/系统目录导出与外部播放器打开仍需设备验收。
 
 ## 请求凭据与错误信息
 
-默认交接不需要 Cookie/Authorization。本轮只支持经过校验的 UA 与 HTTPS origin Referer，Cookie、Authorization、API key 和任意 header 均拒绝。HTTP 每个重定向 hop 检查 origin；跨 origin 剥离自定义头，没有 CookieJar。恢复所需 URL/安全上下文在应用私有存储，应用禁用普通备份；删除下载时清理对应上下文。
+V1 仍只接收经过校验的 UA 与 HTTPS origin Referer，拒绝 Cookie/Authorization/API key。V2 允许有界 UA、完整 HTTPS Referer、Origin 与 Cookie：完整 URL 和精确上下文参与资源身份，凭据由 AndroidKeyStore AES-GCM 加密后保存在 noBackup 私有文件；密文损坏或访问上下文丢失时明确要求刷新，不能用空 Cookie 继续同一任务。每个请求、子资源及重定向 hop 检查源范围；跨源后即使再回原源也不恢复敏感头，没有 CookieJar。上下文加密不表示 DownloadIndex/cache metadata 中的资源 URL 全局加密；这些仍仅在应用私有、禁用备份的存储中。删除下载时清理对应上下文。
 
 主入口提供默认关闭的自定义 User-Agent。只有资源方要求特定 UA 时才填写；UA 不是版本校验信息，不能修复 ETag 缺失或资源变化。更改 UA 会创建新的请求上下文，原下载保留。实际网络读取仍有超时，用户暂停或慢速消费缓冲不再耗尽旧的“连接打开后 15 秒”总期限。导出使用独立执行队列，慢速文档提供方不再占住初始化/元信息队列，读取期间资源仍受删除保护。
 
@@ -123,7 +129,7 @@ python --version
 - `apps/media/app/build/outputs/apk/debug/app-debug.apk`
 - `apps/media/evidence/local/windows/apk-report.json`、`signature.txt`、`apk-badging.txt`
 
-报告取实际 APK 版本、大小、hash、证书、源码提交与是否有未提交改动；失败不写成功报告，并归档之前的成功报告。报告记录 JUnit 实际数量与 HTTP 集成测试结果；提供 fixture 时要求 HLS/DASH 离线读取、MP4 提取以及两项保存轨道选择测试全部通过。可用 `-Python 'C:\path\to\python.exe'` 显式选择解释器。本轮交付目录为 `D:/Android/Builds/OmniFlow-media-reliability-20261110`，版本与结果以实际产物报告为准。
+报告取实际 APK 版本、大小、hash、证书、源码提交与是否有未提交改动；失败不写成功报告，并归档之前的成功报告。报告记录 JUnit 实际数量与 HTTP 集成测试结果；提供 fixture 时要求 HLS/DASH 离线读取、MP4 提取以及两项保存轨道选择测试全部通过。可用 `-Python 'C:\path\to\python.exe'` 显式选择解释器。本轮交付目录为 `D:/Android/Builds/OmniFlow-media-auto-cache-20261110`，版本与结果以实际产物报告为准。
 
 ## 可重复的网络与设备验收
 

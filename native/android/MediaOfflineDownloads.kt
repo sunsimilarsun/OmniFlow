@@ -238,7 +238,8 @@ object MediaOfflineDownloads {
         val index = DefaultDownloadIndex(database(app))
         val downloaders = DownloaderFactory { request ->
             val headers = requestHeaders(app, request.id)
-            val sources = cacheFactory(app, request.uri.toString(), headers, request.id, false, MediaNetworkStats.Role.DOWNLOAD)
+            val sources = cacheFactory(app, request.uri.toString(), headers, request.id, false, MediaNetworkStats.Role.DOWNLOAD,
+                request.mimeType in setOf(MimeTypes.APPLICATION_M3U8, MimeTypes.APPLICATION_MPD))
             val delegate = DefaultDownloaderFactory(sources, Executor { it.run() }).createDownloader(request)
             if (request.mimeType != MimeTypes.APPLICATION_M3U8) delegate else object : Downloader {
                 private val cancelled = AtomicBoolean()
@@ -261,13 +262,20 @@ object MediaOfflineDownloads {
             setRequirements(requirements(app))
             addListener(object : DownloadManager.Listener {
                 override fun onInitialized(downloadManager: DownloadManager) {
+                    MediaAutoSave.recover(app)
+                    MediaAutoCache.recover(app)
                     reconcileWifi(app)
                     synchronized(references) {
                         downloadManager.currentDownloads.filter { it.state == Download.STATE_REMOVING }
                             .forEach { deleting.add(it.request.id) }
                     }
                 }
+                override fun onDownloadChanged(downloadManager: DownloadManager, download: Download, finalException: Exception?) {
+                    MediaAutoCache.onDownloadChanged(app, download)
+                    MediaAutoSave.onDownloadChanged(app)
+                }
                 override fun onDownloadRemoved(downloadManager: DownloadManager, download: Download) {
+                    MediaAutoSave.cancel(app, download.request.id)
                     io.execute {
                         synchronized(references) {
                             if ((readers[download.request.id] ?: 0) == 0) {
@@ -278,6 +286,8 @@ object MediaOfflineDownloads {
                                 protect(app, download.request.id, false)
                                 deleting.remove(download.request.id)
                                 verifiedRoots.remove(download.request.id)
+                                MediaPrivateRequestContext.remove(app, download.request.id)
+                                MediaAutoCache.forget(app, download.request.id)
                             }
                         }
                     }
@@ -289,8 +299,8 @@ object MediaOfflineDownloads {
     }
 
     private fun networkFactory(context: Context, rootUrl: String, headers: Map<String, String>,
-                               id: String, role: MediaNetworkStats.Role): DataSource.Factory = DataSource.Factory {
-        val http = MediaHttpDataSources.factory(rootUrl, MediaNetworkStats.listener(role)).createDataSource()
+                               id: String, role: MediaNetworkStats.Role, adaptive: Boolean = false): DataSource.Factory = DataSource.Factory {
+        val http = httpFactory(context, id, rootUrl, MediaNetworkStats.listener(role)).createDataSource()
         MediaValidatedDataSource(http, getCache(context), id, rootUrl, headers, {
             requireSpace(context)
             if (role == MediaNetworkStats.Role.DOWNLOAD) requireDownloadNetwork(context)
@@ -307,7 +317,38 @@ object MediaOfflineDownloads {
                 else -> 0
             }
             if (stop != 0) main.post { manager?.setStopReason(id, stop) }
+        }.apply { allowSequentialResume = adaptive }
+    }
+
+    private fun httpFactory(context: Context, id: String, url: String,
+                            listener: TransferListener? = null): androidx.media3.datasource.HttpDataSource.Factory {
+        val privateContext = MediaPrivateRequestContext.load(context, id)
+        if (privateContext != null) {
+            if (privateContext.url != url) throw MediaTransferException("AUTH_REFRESH_REQUIRED")
+            return MediaPrivateRequestContext.factory(privateContext, listener)
         }
+        return MediaHttpDataSources.factory(url, listener)
+    }
+
+    /** Called lazily on the player's loader, never on the UI thread. No manifest preflight here. */
+    internal fun immediatePlaybackSource(context: Context, url: String, headers: Map<String, String>, id: String,
+                                         adaptive: Boolean = false): DataSource {
+        check(Looper.myLooper() != Looper.getMainLooper())
+        if (MediaPrivateRequestContext.save(context, url, headers) != id) throw MediaTransferException("AUTH_REFRESH_REQUIRED")
+        val shared = sharedCache(context)
+        // Bound even the first, not-yet-probed request: a downloader must not own an entire file hole.
+        val bounded = object : Cache by shared {
+            private fun boundedLength(value: Long) = if (value < 0) MediaBoundedCache.BLOCK_BYTES else minOf(value, MediaBoundedCache.BLOCK_BYTES)
+            override fun startReadWrite(key: String, position: Long, length: Long) = shared.startReadWrite(key, position, boundedLength(length))
+            override fun startReadWriteNonBlocking(key: String, position: Long, length: Long) = shared.startReadWriteNonBlocking(key, position, boundedLength(length))
+        }
+        return LeaseDataSource(id, cacheFactory(context, url, headers, id, false, MediaNetworkStats.Role.PLAYER, adaptive)
+            .setCache(if (adaptive) shared else bounded).createDataSource())
+    }
+
+    internal fun task(context: Context, id: String): Download? {
+        val active = manager ?: return null
+        return active.currentDownloads.firstOrNull { it.request.id == id } ?: active.downloadIndex.getDownload(id)
     }
 
     /** Before a resumed adaptive task fetches any missing child, verify its frozen root version. */
@@ -325,12 +366,12 @@ object MediaOfflineDownloads {
     }
 
     private fun cacheFactory(context: Context, url: String, headers: Map<String, String>, id: String,
-                             cacheOnly: Boolean, role: MediaNetworkStats.Role): CacheDataSource.Factory =
+                             cacheOnly: Boolean, role: MediaNetworkStats.Role, adaptive: Boolean = false): CacheDataSource.Factory =
         CacheDataSource.Factory().setCache(sharedCache(context))
             .setCacheKeyFactory(CacheKeyFactory { spec -> MediaResourceIdentity.key(id, spec.uri.toString()) })
             // Cache errors fail closed. Ignoring the cache can hide missing offline data or duplicate bytes.
             .setFlags(CacheDataSource.FLAG_BLOCK_ON_CACHE)
-            .setUpstreamDataSourceFactory(if (cacheOnly) null else networkFactory(context, url, headers, id, role))
+            .setUpstreamDataSourceFactory(if (cacheOnly) null else networkFactory(context, url, headers, id, role, adaptive))
             .setEventListener(object : CacheDataSource.EventListener {
                 override fun onCachedBytesRead(cacheSizeBytes: Long, cachedBytesRead: Long) {
                     if (role == MediaNetworkStats.Role.PLAYER) MediaNetworkStats.cachedRead(cachedBytesRead)
@@ -340,9 +381,10 @@ object MediaOfflineDownloads {
 
     /** Off-main preparation; root URL scopes child resources and cache identity. */
     fun mediaSourceFactory(context: Context, cacheOnly: Boolean = false, url: String = "",
-                           headers: Map<String, String> = emptyMap(), kind: String = ""): DefaultMediaSourceFactory {
+                           headers: Map<String, String> = emptyMap(), kind: String = "",
+                           resourceId: String = stableId(url, headers)): DefaultMediaSourceFactory {
         require(url.isNotBlank()) { "Root media URL is required" }
-        val id = stableId(url, headers)
+        val id = resourceId
         val saved = manager?.downloadIndex?.getDownload(id)
         val strictOffline = cacheOnly || saved?.state == Download.STATE_COMPLETED
         if (saved?.state == Download.STATE_COMPLETED && completedCacheEvidence(context, saved) == MediaCompletedCachePolicy.Evidence.MISSING)
@@ -352,7 +394,8 @@ object MediaOfflineDownloads {
         if (!strictOffline && progressive) probeProgressive(context, url, headers, id, false)
         if (!strictOffline && progressive && getCache(context).getContentMetadata(key).get("custom_media_no_range", 0L) == 1L &&
             protectedIds(context).contains(id)) throw MediaTransferException("RANGE_UNSUPPORTED")
-        val factory = cacheFactory(context, url, headers, id, strictOffline, MediaNetworkStats.Role.PLAYER)
+        val factory = cacheFactory(context, url, headers, id, strictOffline, MediaNetworkStats.Role.PLAYER,
+            kind.uppercase(Locale.ROOT) in setOf("HLS", "DASH"))
         if (kind.equals("HLS", true) && saved != null)
             MediaHlsAes128Preflight.validate(url, factory)
         val leased = DataSource.Factory { LeaseDataSource(id, factory.createDataSource()) }
@@ -400,15 +443,16 @@ object MediaOfflineDownloads {
 
     /** DownloadRequest.toMediaItem preserves exactly the downloaded HLS/DASH stream keys. */
     fun playbackItem(context: Context, url: String, kind: String,
-                     headers: Map<String, String> = emptyMap()): MediaItem {
-        val id = stableId(url, headers)
+                     headers: Map<String, String> = emptyMap(), resourceId: String = stableId(url, headers)): MediaItem {
+        val id = resourceId
         val existing = manager?.downloadIndex?.getDownload(id)
-        return existing?.request?.toMediaItem() ?: request(url, kind, headers).toMediaItem()
+        return existing?.request?.toMediaItem() ?: request(url, kind, headers, resourceId).toMediaItem()
     }
 
-    fun request(url: String, kind: String, headers: Map<String, String> = emptyMap()): DownloadRequest {
+    fun request(url: String, kind: String, headers: Map<String, String> = emptyMap(),
+                resourceId: String = stableId(url, headers)): DownloadRequest {
         val safe = MediaSourcePolicy.safeHttpUrl(url) ?: throw MediaTransferException("UNSUPPORTED_URI")
-        val builder = DownloadRequest.Builder(stableId(safe, headers), Uri.parse(safe))
+        val builder = DownloadRequest.Builder(resourceId, Uri.parse(safe))
             .setData(kind.take(20).uppercase(Locale.ROOT).toByteArray(Charsets.UTF_8))
         when (kind.uppercase(Locale.ROOT)) {
             "HLS" -> builder.setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -446,7 +490,7 @@ object MediaOfflineDownloads {
         val before = source.cacheSpace
         source.keys.filter { key ->
             val owner = MediaResourceIdentity.owner(key)
-            owner != null && owner !in protected && (readers[owner] ?: 0) == 0
+            owner != null && owner !in protected && !MediaAutoSave.protects(context, owner) && (readers[owner] ?: 0) == 0
         }.forEach(source::removeResource)
         (before - source.cacheSpace).coerceAtLeast(0)
     }
@@ -457,14 +501,23 @@ object MediaOfflineDownloads {
                         requireConcurrent: Boolean = false,
                         control: SaveControl? = null,
                         trackSelector: ((AdaptiveTrackCatalog, (Set<String>?) -> Unit) -> Unit)? = null,
+                        callback: (Result<AddResult>) -> Unit) = enqueuePreparedForResource(context, url, kind,
+        safeHeaders, requireConcurrent, control, trackSelector, stableId(url, safeHeaders), callback)
+
+    internal fun enqueuePreparedForResource(context: Context, url: String, kind: String,
+                        safeHeaders: Map<String, String> = emptyMap(),
+                        requireConcurrent: Boolean = false,
+                        control: SaveControl? = null,
+                        trackSelector: ((AdaptiveTrackCatalog, (Set<String>?) -> Unit) -> Unit)? = null,
+                        resourceId: String = stableId(url, safeHeaders),
                         callback: (Result<AddResult>) -> Unit) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            main.post { enqueuePrepared(context, url, kind, safeHeaders, requireConcurrent, control, trackSelector, callback) }; return
+            main.post { enqueuePreparedForResource(context, url, kind, safeHeaders, requireConcurrent, control, trackSelector, resourceId, callback) }; return
         }
         val app = context.applicationContext
         val safe = MediaSourcePolicy.safeHttpUrl(url)
         if (safe == null) { callback(Result.failure(MediaTransferException("UNSUPPORTED_URI"))); return }
-        val id = stableId(safe, safeHeaders)
+        val id = resourceId
         val checkedCallback: (Result<AddResult>) -> Unit = { result ->
             if (control?.cancelled == true) {
                 callback(Result.failure(MediaTransferException("SELECTION_CANCELLED")))
@@ -496,7 +549,7 @@ object MediaOfflineDownloads {
         initialize(app) { initialized ->
             if (control?.cancelled == true) { finish(Result.failure(MediaTransferException("SELECTION_CANCELLED"))); return@initialize }
             if (initialized.isFailure) { finish(Result.failure(MediaTransferException("STORAGE_ERROR"))); return@initialize }
-            val existing = status(app, safe, safeHeaders)
+            val existing = getManager(app).downloadIndex.getDownload(id)
             val reused = existingResult(existing)
             if (reused != null) {
                 io.execute {
@@ -512,7 +565,7 @@ object MediaOfflineDownloads {
                 val prepare = runCatching {
                     requireSpace(app)
                     requireDownloadNetwork(app)
-                    rememberHeaders(app, safe, safeHeaders, kind)
+                    if (id == stableId(safe, safeHeaders)) rememberHeaders(app, safe, safeHeaders, kind)
                     protect(app, id, true)
                     if (kind.uppercase(Locale.ROOT) !in setOf("HLS", "DASH"))
                         probeProgressive(app, safe, safeHeaders, id, requireConcurrent)
@@ -520,7 +573,7 @@ object MediaOfflineDownloads {
                         verifiedRoots.remove(id)
                         verifyRootForNetwork(app, safe, safeHeaders, id)
                         if (kind.equals("HLS", true)) MediaHlsAes128Preflight.validate(safe,
-                            cacheFactory(app, safe, safeHeaders, id, false, MediaNetworkStats.Role.DOWNLOAD)) {
+                            cacheFactory(app, safe, safeHeaders, id, false, MediaNetworkStats.Role.DOWNLOAD, true)) {
                                 control?.cancelled == true
                             }
                     }
@@ -539,7 +592,7 @@ object MediaOfflineDownloads {
                                 finish(Result.failure(publicError(prepared.exceptionOrNull())))
                             } else submitDurably(app, prepared.getOrThrow(), control, ::finish)
                         }
-                    } else submitDurably(app, request(safe, kind, safeHeaders), control, ::finish)
+                    } else submitDurably(app, request(safe, kind, safeHeaders, id), control, ::finish)
                 }
             }
         }
@@ -576,7 +629,7 @@ object MediaOfflineDownloads {
     /** One-byte Range probe establishes length, validators and explicit sequential-only fallback. */
     private fun probeProgressive(context: Context, url: String, headers: Map<String, String>, id: String,
                                  requireConcurrent: Boolean, hasCachedChildren: Boolean = false) {
-        val source = MediaHttpDataSources.factory(url).createDataSource()
+        val source = httpFactory(context, id, url).createDataSource()
         try {
             source.open(DataSpec.Builder().setUri(url).setPosition(0).setLength(1)
                 .setHttpRequestHeaders(MediaSourcePolicy.safeHeaders(url, headers)).build())
@@ -630,10 +683,10 @@ object MediaOfflineDownloads {
                                 id: String, control: SaveControl?,
                                 selector: ((AdaptiveTrackCatalog, (Set<String>?) -> Unit) -> Unit)?,
                                 callback: (Result<DownloadRequest>) -> Unit) {
-        val sourceFactory = cacheFactory(context, url, headers, id, false, MediaNetworkStats.Role.DOWNLOAD)
+        val sourceFactory = cacheFactory(context, url, headers, id, false, MediaNetworkStats.Role.DOWNLOAD, true)
         val helper = DownloadHelper.Factory().setRenderersFactory(DefaultRenderersFactory(context))
             .setDataSourceFactory(DataSource.Factory { LeaseDataSource(id, sourceFactory.createDataSource()) })
-            .create(request(url, kind, headers).toMediaItem())
+            .create(request(url, kind, headers, id).toMediaItem())
         val finished = AtomicBoolean()
         var timeout: Runnable? = null
         fun complete(result: Result<DownloadRequest>) {
@@ -806,6 +859,7 @@ object MediaOfflineDownloads {
     fun remove(context: Context, id: String) {
         synchronized(references) {
             if ((readers[id] ?: 0) > 0) throw MediaTransferException("RESOURCE_IN_USE")
+            if (id in deleting) return
             deleting.add(id)
             try { DownloadService.sendRemoveDownload(context, MediaDownloadService::class.java, id, false) }
             catch (error: Exception) { deleting.remove(id); throw error }
@@ -853,9 +907,19 @@ object MediaOfflineDownloads {
 
     /** The complete export holds a resource lease; no source on this path has an HTTP upstream. */
     internal fun adaptiveExportSource(context: Context, id: String): AdaptiveExportSource {
+        val source = completeExportSource(context, id)
+        if (!MediaAdaptiveExport.isAdaptive(source.download)) {
+            source.reference.close()
+            throw MediaTransferException("UNSUPPORTED_EXPORT")
+        }
+        return source
+    }
+
+    internal fun completeExportSource(context: Context, id: String): AdaptiveExportSource {
         val download = getManager(context).downloadIndex.getDownload(id) ?: throw MediaTransferException("NOT_FOUND")
         if (download.state != Download.STATE_COMPLETED) throw MediaTransferException("NOT_COMPLETE")
-        if (!MediaAdaptiveExport.isAdaptive(download)) throw MediaTransferException("UNSUPPORTED_EXPORT")
+        if (!MediaAdaptiveExport.isAdaptive(download) && completedCacheEvidence(context, download) != MediaCompletedCachePolicy.Evidence.VERIFIED)
+            throw MediaTransferException("OFFLINE_INCOMPLETE")
         val reference = acquirePlaybackReference(id)
         return try {
             val url = download.request.uri.toString()

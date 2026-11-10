@@ -66,6 +66,8 @@ class MediaDownloadService : DownloadService(
             ))
         }
         super.onCreate()
+        MediaAutoCache.recover(applicationContext)
+        MediaAutoSave.recover(applicationContext)
         // Enforce limits immediately on foreground-service start; don't grant
         // an unrestricted first 2.5 seconds of download activity.
         guardHandler.post(checkStorage)

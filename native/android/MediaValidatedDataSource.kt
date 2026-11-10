@@ -34,6 +34,8 @@ internal class MediaValidatedDataSource(
     private var remaining = C.LENGTH_UNSET.toLong()
     private var budgetBytes = 0L
     private var budgetCheckedAtMs = 0L
+    /** Only adaptive segment sources opt in; ordinary progressive Range rules stay unchanged. */
+    internal var allowSequentialResume = false
 
     override fun addTransferListener(listener: TransferListener) = upstream.addTransferListener(listener)
     override fun getUri(): Uri? = upstream.uri
@@ -52,7 +54,7 @@ internal class MediaValidatedDataSource(
             ?: fail("UNSUPPORTED_URI")
         val key = MediaResourceIdentity.key(resourceId, url)
         val metadata = cache.getContentMetadata(key)
-        if (dataSpec.position > 0 && metadata.get("custom_media_no_range", 0L) == 1L)
+        if (dataSpec.position > 0 && metadata.get("custom_media_no_range", 0L) == 1L && !allowSequentialResume)
             fail("RANGE_UNSUPPORTED")
         val saved = MediaRepresentationPolicy.Version(metadata.get(ETAG, "").orEmpty(),
             metadata.get(MODIFIED, "").orEmpty(), ContentMetadata.getContentLength(metadata), metadata.get(RESPONSE_DATE, "").orEmpty())
@@ -101,9 +103,12 @@ internal class MediaValidatedDataSource(
             val priorTarget = ContentMetadata.getRedirectedUri(metadata)?.toString() ?: url
             if (oldBytes > 0 && upstream.uri?.toString()?.let { it != priorTarget } == true)
                 fail("UNVERIFIABLE_RESUME", "REDIRECT_CHANGED")
-            if (dataSpec.position > 0 && status == 200) fail("RANGE_UNSUPPORTED")
+            val sequential = status == 200 && dataSpec.position > 0 && allowSequentialResume && oldBytes > 0 &&
+                dataSpec.position <= 8L * 1024 * 1024 && saved.validator != null && current.length >= dataSpec.position &&
+                MediaRepresentationPolicy.reuseIssue(saved, current) == null
+            if (dataSpec.position > 0 && status == 200 && !sequential) fail("RANGE_UNSUPPORTED")
             if (status == 200 && metadata.get("custom_media_range", 0L) == 1L &&
-                dataSpec.length in 1..MediaBoundedCache.BLOCK_BYTES) fail("RANGE_UNSUPPORTED")
+                dataSpec.length in 1..MediaBoundedCache.BLOCK_BYTES && !sequential) fail("RANGE_UNSUPPORTED")
             if (status == 206 && !MediaRepresentationPolicy.validRange(
                     header("Content-Range"), dataSpec.position, dataSpec.length)) fail("INVALID_CONTENT_RANGE")
             val rangeLength = if (status == 206) header("Content-Range")?.let {
@@ -112,6 +117,17 @@ internal class MediaValidatedDataSource(
             } else null
             if (rangeLength != null && header("Content-Length")?.let { it.toLongOrNull() != rangeLength } == true)
                 fail("INVALID_CONTENT_RANGE")
+            if (sequential) {
+                // Validation above precedes consuming any body. A server may legitimately send the
+                // same whole HLS segment instead of Range; discard its verified prefix, never append it.
+                val discard = ByteArray(32 * 1024); var skipped = 0L
+                while (skipped < dataSpec.position) {
+                    beforeOpen()
+                    val count = upstream.read(discard, 0, minOf(discard.size.toLong(), dataSpec.position - skipped).toInt())
+                    if (count == C.RESULT_END_OF_INPUT) fail("NETWORK_ERROR")
+                    skipped += count
+                }
+            }
             val mutations = ContentMetadataMutations()
             if (status == 206) mutations.set("custom_media_range", 1L)
             else if (status == 200 && dataSpec.length > 0)
@@ -123,8 +139,9 @@ internal class MediaValidatedDataSource(
             ContentMetadataMutations.setRedirectedUri(mutations, upstream.uri?.takeIf { it.toString() != url })
             cache.applyContentMetadataMutations(key, mutations)
             validatedInProcess.add(key)
-            remaining = rangeLength ?: if (dataSpec.length == C.LENGTH_UNSET.toLong()) result else
-                if (result == C.LENGTH_UNSET.toLong()) dataSpec.length else minOf(result, dataSpec.length)
+            val available = if (sequential) current.length - dataSpec.position else result
+            remaining = rangeLength ?: if (dataSpec.length == C.LENGTH_UNSET.toLong()) available else
+                if (available == C.LENGTH_UNSET.toLong()) dataSpec.length else minOf(available, dataSpec.length)
             return remaining
         } catch (error: HttpDataSource.InvalidResponseCodeException) {
             val actualTarget = upstream.uri?.toString()

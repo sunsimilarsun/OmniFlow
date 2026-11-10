@@ -23,10 +23,14 @@ def verify(root):
     combined = "\n".join(p.read_text(encoding="utf-8") for p in sources)
     builders = [p.name for p in sources if re.search(r'\bExoPlayer\.Builder\s*\(', p.read_text(encoding="utf-8"))]
     assert sorted(builders) == ['MediaTrialPlayerOwner.kt', 'PlaybackSessionOwner.kt'], \
-        "Only the persistent playback owner and isolated in-memory trial owner may create players"
+        "Only the persistent playback owner and Browser playback owner may create players"
     trial = (project / 'app/src/main/java/dev/omniflow/media/MediaTrialPlayerOwner.kt').read_text(encoding="utf-8")
-    assert not re.search(r'\b(?:SimpleCache|MediaOfflineDownloads|MediaPlaylistStore|MediaRecentItems|MediaHandoffLedger)\b', trial), \
-        "Credential-bearing trials must not enter persistence pipelines"
+    assert not re.search(r'\b(?:SimpleCache|MediaPlaylistStore|MediaRecentItems|MediaHandoffLedger)\b', trial), \
+        "Browser playback must not create a second cache or implicitly write history/legacy ledgers"
+    assert 'MediaTrialCacheDataSource' in trial, 'Default Browser playback must use the shared-cache bridge'
+    private_context = (native / 'MediaPrivateRequestContext.kt').read_text(encoding='utf-8')
+    assert all(marker in private_context for marker in ('noBackupFilesDir', 'AndroidKeyStore', 'AES/GCM/NoPadding')), \
+        'Extended request context must use encrypted private, non-backed-up storage'
     assert len(re.findall(r'\bSimpleCache\s*\(', combined)) == 1, "One process-wide persistent media cache owner required"
     manifest = ET.parse(project / "app/src/main/AndroidManifest.xml").getroot()
     a = '{http://schemas.android.com/apk/res/android}'
@@ -38,6 +42,8 @@ def verify(root):
     assert components['dev.omniflow.media.MediaHandoffActivity'].get(a + 'exported') == 'true'
     assert components['dev.omniflow.media.MediaTrialPlayerActivity'].get(a + 'exported') == 'false'
     for component in ('MediaPlayerActivity', 'MediaDownloadsActivity', 'MediaDownloadService', 'MediaPlaybackService'):
+        assert components['dev.omniflow.omniflow.' + component].get(a + 'exported') == 'false'
+    for component in ('MediaAutoCacheJobService', 'MediaAutoSaveService', 'MediaAutoSaveLocationActivity'):
         assert components['dev.omniflow.omniflow.' + component].get(a + 'exported') == 'false'
     assert not any('ACCESSIBILITY' in item.get(a + 'name', '') or 'QUERY_ALL_PACKAGES' in item.get(a + 'name', '') for item in manifest)
     gradle = (project / 'app/build.gradle.kts').read_text(encoding="utf-8")

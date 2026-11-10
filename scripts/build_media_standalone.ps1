@@ -66,7 +66,10 @@ $fixtureCases = @(
     @{ class = 'dev.omniflow.omniflow.MediaAdaptiveExportTest'; name = 'savedHlsAndDashBecomeCompleteMp4WithoutNetworkOrCodecs' },
     @{ class = 'dev.omniflow.omniflow.MediaAes128ExportTest'; name = 'savedAes128DefaultIvAndRotationBecomeCompleteMp4WithoutNetworkOrCodecs' },
     @{ class = 'dev.omniflow.omniflow.MediaAes128ExportTest'; name = 'missingInvalidKeysAndMissingEncryptedSegmentsNeverCompleteOfflineExport' },
-    @{ class = 'dev.omniflow.omniflow.MediaAes128DownloadTest'; name = 'productionManagerSavesAes128ThenPreparesAndExportsItsPrivateCacheWithoutHttp' }
+    @{ class = 'dev.omniflow.omniflow.MediaAes128DownloadTest'; name = 'productionManagerSavesAes128ThenPreparesAndExportsItsPrivateCacheWithoutHttp' },
+    @{ class = 'dev.omniflow.omniflow.MediaAutoCacheTest'; name = 'realSharedCacheContinuesAfterPlayerPauseAndDuplicatePlayDoesNotRedownload' },
+    @{ class = 'dev.omniflow.omniflow.MediaAutoCacheTest'; name = 'partiallyPlayedHlsSegmentWithoutRangeResumesOnlyWithUnchangedStrongValidator' },
+    @{ class = 'dev.omniflow.omniflow.MediaAutoCacheTest'; name = 'lowSpaceDoesNotPreventImmediateCompatibleStreaming' }
 )
 $allCases = @()
 foreach ($testFile in $testFiles) {

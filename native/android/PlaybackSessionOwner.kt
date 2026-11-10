@@ -185,10 +185,10 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
                     DefaultMediaSourceFactory(app).setDataSourceFactory(
                         MediaHttpDataSources.factory(item.url).setDefaultRequestProperties(item.headers()))
                 } else if (requestedOfflineFor(offline, cacheOnly))
-                    MediaOfflineDownloads.mediaSourceFactory(app, cacheOnly, item.url, item.headers(), item.kind)
+                    MediaOfflineDownloads.mediaSourceFactory(app, cacheOnly, item.url, item.headers(), item.kind, item.id)
                 else MediaPlaybackCache.mediaSourceFactory(app, item.headers(), item.url, item.kind)
                 val media = if (item.isLocal() || freshNetwork) MediaItem.fromUri(item.url) else
-                    MediaOfflineDownloads.playbackItem(app, item.url, item.kind, item.headers())
+                    MediaOfflineDownloads.playbackItem(app, item.url, item.kind, item.headers(), item.id)
                 factory to media
             }
             main.post {

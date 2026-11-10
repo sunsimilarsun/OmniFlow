@@ -14,7 +14,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 
-/** Foreground trial playback, deliberately independent of history, caches and downloads. */
+/** Foreground playback lifetime is independent of the persistent complete-cache task. */
 @OptIn(UnstableApi::class)
 internal class MediaTrialPlayerOwner(
     private val context: Context,
@@ -114,7 +114,9 @@ internal class MediaTrialPlayerOwner(
         private val transport = MediaTrialHttp(candidate.requestContext?.resourceOrigin ?: MediaTrialHttp.origin(candidate.uri)!!,
             candidate.requestContext?.headers.orEmpty())
         private val exo = try { ExoPlayer.Builder(context).setUsePlatformDiagnostics(false)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(transport.factory())
+            .setMediaSourceFactory(DefaultMediaSourceFactory(androidx.media3.datasource.DataSource.Factory {
+                MediaTrialCacheDataSource(context, candidate, transport.factory())
+            })
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(0))).build()
         } catch (error: RuntimeException) { transport.close(); throw error }
         override val player: Player get() = exo
@@ -133,7 +135,9 @@ internal class MediaTrialPlayerOwner(
                         events.pausedByUser()
                 }
             })
-            exo.setMediaItem(mediaItem(candidate))
+            val saved = dev.omniflow.omniflow.MediaOfflineDownloads.task(context,
+                dev.omniflow.omniflow.MediaAutoCache.identity(candidate.uri, candidate.requestContext?.headers.orEmpty()))
+            exo.setMediaItem(saved?.request?.toMediaItem() ?: mediaItem(candidate))
         }
         override fun prepare(position: Long) {
             if (position > 0) exo.seekTo(position)

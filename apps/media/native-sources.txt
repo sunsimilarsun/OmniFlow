@@ -42,3 +42,12 @@ PlaybackSessionOwner.kt
 PlaybackUiState.kt
 PlayerModeController.kt
 PlayerPipActionReceiver.kt
+MediaPrivateRequestContext.kt
+MediaAutoCache.kt
+MediaAutoCacheJobService.kt
+MediaAutoSave.kt
+MediaAutoSaveStore.kt
+MediaAutoSaveQueue.kt
+MediaAutoSaveAndroidBackend.kt
+MediaAutoSaveService.kt
+MediaAutoSaveLocationActivity.kt

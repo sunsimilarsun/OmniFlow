@@ -42,6 +42,7 @@ class MediaDownloadsActivity : Activity() {
     private var engineReady = false
     private var pendingExportId: String? = null
     private var pendingAdaptiveExport = false
+    private var retentionInfo: TextView? = null
     private var exportDialog: AlertDialog? = null
     private var exportDialogFinished = false
     private val exportRefresh = object : Runnable {
@@ -159,6 +160,9 @@ class MediaDownloadsActivity : Activity() {
             setOnClickListener { chooseStorageLimit() }
         }
         details.addView(storageInfo)
+        details.addView(label("自动缓存保留期限：${retentionLabel(MediaAutoCache.retentionDays(this))}") {
+            chooseCacheRetention()
+        }.also { retentionInfo = it })
         details.addView(TextView(this).apply {
             text = "恢复未暂停任务"
             textSize = 15f
@@ -185,7 +189,7 @@ class MediaDownloadsActivity : Activity() {
             }
         })
         details.addView(TextView(this).apply {
-            text = "持久下载与临时缓存分别管理。已保存内容在 App 内离线播放；渐进式媒体可导出普通文件，HLS/DASH 尚不支持合并导出。"
+            text = "缓存完成后可离线播放。点击保存可提前安排：缓存完整后自动生成视频文件；支持的 HLS/DASH 将合并为 MP4，原缓存继续保留。"
             textSize = 13f
             setTextColor(palette.secondary)
             setPadding(dp(16), dp(8), dp(16), dp(12))
@@ -215,12 +219,14 @@ class MediaDownloadsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        retentionInfo?.text = "自动缓存保留期限：${retentionLabel(MediaAutoCache.retentionDays(this))}"
         handler.removeCallbacks(exportRefresh)
         exportRefresh.run()
         MediaOfflineDownloads.initialize(this) { result ->
             if (!resumed || isDestroyed || isFinishing) return@initialize
             engineReady = result.isSuccess
             if (!engineReady) { storageInfo.text = "保存缓存暂不可用，请检查存储"; return@initialize }
+            MediaAutoSave.recover(this, foreground = true)
             // Opening a list only reads the persistent state. A visible user
             // resumes unpaused records explicitly using the button above.
             handler.removeCallbacks(refresh)
@@ -378,6 +384,22 @@ class MediaDownloadsActivity : Activity() {
             .setNegativeButton("取消", null).show()
     }
 
+    private fun retentionLabel(days: Int): String = if (days == 0) "不自动清理" else "$days 天"
+
+    private fun chooseCacheRetention() {
+        val choices = listOf(1, 3, 7, 30, 0)
+        AlertDialog.Builder(this).setTitle("自动缓存保留期限")
+            .setSingleChoiceItems(choices.map(::retentionLabel).toTypedArray(),
+                choices.indexOf(MediaAutoCache.retentionDays(this))) { dialog, index ->
+                runCatching { MediaAutoCache.setRetentionDays(this, choices[index]) }
+                    .onSuccess {
+                        dialog.dismiss()
+                        retentionInfo?.text = "自动缓存保留期限：${retentionLabel(choices[index])}"
+                        toast("自动缓存保留期限：${retentionLabel(choices[index])}；待保存内容和导出文件保留")
+                    }.onFailure { toast(MediaUiErrors.describe(it)) }
+            }.setNegativeButton("返回", null).show()
+    }
+
 
     private data class LibrarySnapshot(val downloads: List<Download>, val storage: String, val headers: Map<String, Map<String, String>>,
                                        val titles: Map<String, String>)
@@ -497,6 +519,7 @@ class MediaDownloadsActivity : Activity() {
     private inner class DownloadRow(var current: Download, var safeUrl: String) {
         val root = LinearLayout(this@MediaDownloadsActivity).apply { orientation = LinearLayout.VERTICAL }
         private val detail = label("")
+        private val saveStatus = label("").apply { visibility = View.GONE }
         private val selected = CheckBox(this@MediaDownloadsActivity).apply {
             text = "选择此任务"; setTextColor(palette.secondary)
             setOnCheckedChangeListener { _, checked ->
@@ -506,6 +529,15 @@ class MediaDownloadsActivity : Activity() {
         }
         private val actions = LinearLayout(this@MediaDownloadsActivity).apply { gravity = Gravity.CENTER_VERTICAL }
         private val control = label("暂停") { changeDownloadState(current) }
+        private val save = label("保存视频") {
+            try {
+                val state = MediaAutoSave.request(this@MediaDownloadsActivity, current.request.id,
+                    MediaDownloadListPolicy.displayName(current, requestTitles[current.request.id].orEmpty()))
+                MediaAutoSave.ensureDestination(this@MediaDownloadsActivity)
+                toast(state.message)
+                redraw()
+            } catch (error: Exception) { toast(MediaAutoSave.describe((error as? MediaTransferException)?.detail)) }
+        }
         private val export = label("导出") {
             if (current.state == Download.STATE_COMPLETED) requestExport(current)
         }
@@ -516,8 +548,10 @@ class MediaDownloadsActivity : Activity() {
         init {
             root.addView(selected)
             root.addView(detail)
+            root.addView(saveStatus)
             actions.addView(label("播放") { playDownload(current, safeUrl) })
             actions.addView(control)
+            actions.addView(save)
             actions.addView(export)
             actions.addView(remove)
             for (index in 0 until actions.childCount) actions.getChildAt(index).layoutParams =
@@ -531,6 +565,19 @@ class MediaDownloadsActivity : Activity() {
         fun bind(now: Long) {
             val item = current
             selected.isChecked = item.request.id in selectedIds
+            val automaticSave = runCatching { MediaAutoSave.snapshot(this@MediaDownloadsActivity, item.request.id) }.getOrNull()
+            val statusText = automaticSave?.message.orEmpty() +
+                (automaticSave?.percent?.takeIf { !automaticSave.saved }?.let { " · $it%" } ?: "")
+            saveStatus.visibility = if (automaticSave != null) View.VISIBLE else View.GONE
+            if (saveStatus.text.toString() != statusText) saveStatus.text = statusText
+            val saveText = when {
+                automaticSave?.saved == true -> "已保存"
+                automaticSave?.failed == true -> "重试保存"
+                automaticSave?.pending == true -> "已安排保存"
+                else -> "保存视频"
+            }
+            if (save.text.toString() != saveText) save.text = saveText
+            save.isEnabled = item.state != Download.STATE_REMOVING
             if (actionState != item.state) {
                 actionState = item.state
                 val completed = item.state == Download.STATE_COMPLETED

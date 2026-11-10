@@ -24,4 +24,13 @@ class MediaTrialWireInteropTest {
             for (key in expected.keys()) assertEquals(expected.get(key), actual.get(key))
         }
     }
+
+    @Test fun actualMediaReceiverAcceptsExactSingleResourceSaveFixture() {
+        val json = fixture("save-request")
+        val received = MediaTrialPlaybackContract.decodeRequest(json)
+        assertEquals("save", received.operation)
+        assertEquals(1, received.candidates.size)
+        assertEquals("interop-save-20261110", received.requestId)
+        assertEquals(json, MediaTrialPlaybackContract.encode(received))
+    }
 }

@@ -27,11 +27,20 @@ class MediaTrialPlaybackContractTest {
         assertEquals("https://page.example/watch?id=1", actual.candidates.first().requestContext!!.headers["Referer"])
     }
 
-    @Test fun savingAndOldVersionCannotUseCredentialBearingTrialProtocol() {
+    @Test fun legacyOperationsAndOldVersionCannotUseThisProtocol() {
         rejects("unsupported_operation") { MediaTrialPlaybackContract.encode(request().copy(operation = "download")) }
         rejects("unsupported_operation") { MediaTrialPlaybackContract.encode(request().copy(operation = "play_and_save")) }
         rejects("unsupported_version") { MediaTrialPlaybackContract.encode(request().copy(version = 1)) }
         assertNull(MediaHandoffContract.parse(MediaTrialPlaybackContract.encode(request())).request)
+    }
+
+    @Test fun saveRequestsPreserveScopedContextAndNeverExpandToMultipleResources() {
+        val save = MediaTrialPlaybackContract.prepare(page, listOf(candidate()), "save-123", operation = "save")
+        assertEquals(save, MediaTrialPlaybackContract.decodeRequest(MediaTrialPlaybackContract.encode(save)))
+        assertEquals("save", save.operation)
+        assertEquals("sid=synthetic", save.candidates.single().requestContext!!.headers["Cookie"])
+        rejects { MediaTrialPlaybackContract.encode(request().copy(operation = "save")) }
+        rejects { MediaTrialPlaybackContract.prepare(page, emptyList(), operation = "save") }
     }
 
     @Test fun candidatesHaveOneToFiveUniqueUrisAndNoImplicitQueueExpansion() {

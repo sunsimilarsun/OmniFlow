@@ -37,7 +37,10 @@ elif role == "gradle":
              ("MediaAdaptiveExportTest", "savedHlsAndDashBecomeCompleteMp4WithoutNetworkOrCodecs"),
              ("MediaAes128ExportTest", "savedAes128DefaultIvAndRotationBecomeCompleteMp4WithoutNetworkOrCodecs"),
              ("MediaAes128ExportTest", "missingInvalidKeysAndMissingEncryptedSegmentsNeverCompleteOfflineExport"),
-             ("MediaAes128DownloadTest", "productionManagerSavesAes128ThenPreparesAndExportsItsPrivateCacheWithoutHttp")]
+             ("MediaAes128DownloadTest", "productionManagerSavesAes128ThenPreparesAndExportsItsPrivateCacheWithoutHttp"),
+             ("MediaAutoCacheTest", "realSharedCacheContinuesAfterPlayerPauseAndDuplicatePlayDoesNotRedownload"),
+             ("MediaAutoCacheTest", "partiallyPlayedHlsSegmentWithoutRangeResumesOnlyWithUnchangedStrongValidator"),
+             ("MediaAutoCacheTest", "lowSpaceDoesNotPreventImmediateCompatibleStreaming")]
     for cls, name in cases:
         body = "<skipped/>" if skipped else ""
         (results / ("TEST-" + cls + "-" + name + ".xml")).write_text(
@@ -137,7 +140,7 @@ class MediaStandaloneBuildScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 31, result.stdout + result.stderr)
         build = next(call for call in self.calls() if call["role"] == "gradle" and call["args"] != ["--version"])
         self.assertIn(":app:testDebugUnitTest", build["args"])
-        self.assertEqual(len(list(self.output.glob("unit-tests-debug-*/TEST-*.xml"))), 8)
+        self.assertEqual(len(list(self.output.glob("unit-tests-debug-*/TEST-*.xml"))), 11)
 
     def test_success_report_reads_named_junit_suites_and_verified_artifact_metadata(self):
         # aapt has an .exe path in the real script. Compile a tiny local stand-in
@@ -186,10 +189,10 @@ static class AaptFixture {
         self.assertEqual(report["sourceCommit"], "1" * 40)
         self.assertFalse(report["hasUncommittedMediaChanges"])
         self.assertEqual(report["unitTests"]["task"], ":app:testBenchmarkUnitTest")
-        self.assertEqual(report["unitTests"]["counts"], {"tests": 8, "failures": 0, "errors": 0, "skipped": 0})
-        self.assertEqual(len(list(Path(report["unitTests"]["evidence"]).glob("TEST-*.xml"))), 8)
+        self.assertEqual(report["unitTests"]["counts"], {"tests": 11, "failures": 0, "errors": 0, "skipped": 0})
+        self.assertEqual(len(list(Path(report["unitTests"]["evidence"]).glob("TEST-*.xml"))), 11)
         self.assertTrue(report["adaptiveNetworkFixtureEnabled"])
-        self.assertEqual([case["status"] for case in report["networkFixtureCoverage"]], ["passed"] * 8)
+        self.assertEqual([case["status"] for case in report["networkFixtureCoverage"]], ["passed"] * 11)
         self.assertIn("Signer #1 certificate SHA-256 digest: " + "a" * 64,
                       (self.output / "signature.txt").read_text(encoding="utf-8-sig"))
         self.assertIn("versionName='0.1.1-dev'",
