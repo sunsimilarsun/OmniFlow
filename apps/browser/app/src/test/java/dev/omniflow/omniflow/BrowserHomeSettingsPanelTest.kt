@@ -3,6 +3,7 @@ package dev.omniflow.omniflow
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.graphics.drawable.ColorDrawable
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
@@ -123,5 +124,37 @@ class BrowserHomeSettingsPanelTest {
             scroll.scrollTo(0, scroll.getChildAt(0).height - scroll.height)
             assertTrue(scroll.scrollY > 0)
         } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun explicitThemeKeepsSettingsInputsReadableInLightActivity() {
+        for (theme in listOf("dark", "light")) {
+            val controller = Robolectric.buildActivity(Activity::class.java)
+            val activity = controller.get()
+            activity.setTheme(android.R.style.Theme_Material_Light_NoActionBar)
+            controller.setup()
+            try {
+                val preferences = BrowserPreferences(activity)
+                preferences.save(preferences.read().copy(theme = theme))
+                val palette = OmniPalette.current(activity)
+                BrowserSettingsPanel(activity, preferences, {}, {}).show()
+                val settings = ShadowAlertDialog.getLatestAlertDialog()
+                val root = settings.window!!.decorView
+                val checkbox = text(root, "记录浏览历史") as CheckBox
+                assertEquals(palette.text, checkbox.currentTextColor)
+                val tint = checkbox.buttonTintList
+                assertNotNull(tint)
+                assertEquals(palette.accent, tint!!.getColorForState(intArrayOf(android.R.attr.state_checked), 0))
+                assertEquals(palette.secondary, tint.getColorForState(intArrayOf(), 0))
+                (text(root, "首页").parent as View).performClick()
+                val editor = ShadowAlertDialog.getLatestAlertDialog()
+                shadowOf(Looper.getMainLooper()).idle()
+                val input = descendants(editor.window!!.decorView).filterIsInstance<EditText>().single()
+                assertEquals(palette.text, input.currentTextColor)
+                assertEquals(palette.muted, input.currentHintTextColor)
+                assertEquals(palette.panel, ((input.parent as View).background as ColorDrawable).color)
+                editor.dismiss()
+                settings.dismiss()
+            } finally { controller.pause().stop().destroy() }
+        }
     }
 }

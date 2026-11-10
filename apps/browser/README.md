@@ -2,7 +2,7 @@
 
 独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.2.0-dev` / `4`，minSdk 24、targetSdk 36。只编译本目录的源码，不需要安装 Core、Search 或 Media。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
 
-本轮从 main 的原生 WebView 浏览器提取已有标签页、书签、历史、阅读、广告过滤与用户脚本，再补齐独立入口、网站权限、文件选择、媒体有限验证和独立 Media 发送端。没有引入 Flutter、Media3、ZIP 宿主或后台 HTTP 代理。
+独立工程保留原生 WebView 浏览器的标签页、书签、历史、阅读、广告过滤与用户脚本，并提供独立入口、网站权限、文件选择、媒体有限验证和独立 Media 发送端。没有引入 Flutter、Media3、ZIP 宿主或后台 HTTP 代理。
 
 产品行为、界面入口、手势、网站与脚本管理、媒体交接、数据清理及后续缺口见[完整功能设计](../../docs/BROWSER_FUNCTIONAL_DESIGN.md)。文档区分当前实现与尚未实现的建议，并逐项对照原 BR 功能台账。
 

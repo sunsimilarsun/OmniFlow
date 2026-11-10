@@ -2,6 +2,7 @@ package dev.omniflow.omniflow
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.res.ColorStateList
 import android.text.InputType
 import android.view.Gravity
 import android.view.ViewGroup
@@ -30,36 +31,41 @@ internal class BrowserSettingsPanel(
         if (activity.isFinishing || activity.isDestroyed) return
         dialog?.dismiss()
         val p = OmniPalette.current(activity)
+        val panelBuilder = builder()
+        val themedContext = panelBuilder.context
         val values = preferences.read()
-        val body = LinearLayout(activity).apply {
+        val body = LinearLayout(themedContext).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(6), dp(16), dp(16))
             setBackgroundColor(p.panel)
         }
         fun section(id: Int) {
-            body.addView(OmniNativeUi.label(activity, text(id), 13f, p.secondary).apply {
+            body.addView(OmniNativeUi.label(themedContext, text(id), 13f, p.secondary).apply {
                 setPadding(0, dp(16), 0, dp(5))
             })
         }
         fun row(id: Int, detail: String? = null, action: () -> Unit) {
-            body.addView(LinearLayout(activity).apply {
+            body.addView(LinearLayout(themedContext).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = dp(52); setPadding(dp(8), dp(9), dp(8), dp(9)); isFocusable = true
-                addView(OmniNativeUi.label(activity, text(id), 15f, p.text))
-                if (detail != null) addView(OmniNativeUi.label(activity, detail, 12f, p.secondary).apply {
+                addView(OmniNativeUi.label(themedContext, text(id), 15f, p.text))
+                if (detail != null) addView(OmniNativeUi.label(themedContext, detail, 12f, p.secondary).apply {
                     setPadding(0, dp(4), 0, 0)
                 })
                 setOnClickListener { action() }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         fun toggle(id: Int, checked: Boolean, transform: (BrowserPreferences.Values, Boolean) -> BrowserPreferences.Values) {
-            body.addView(CheckBox(activity).apply {
+            body.addView(CheckBox(themedContext).apply {
                 setText(id); textSize = 14f; setTextColor(p.text); minimumHeight = dp(48)
+                buttonTintList = ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                    intArrayOf(p.accent, p.secondary))
                 isChecked = checked
                 setOnCheckedChangeListener { _, enabled -> save(transform(preferences.read(), enabled), reopen = false) }
             })
         }
         fun note(id: Int) {
-            body.addView(OmniNativeUi.label(activity, text(id), 12f, p.secondary)
+            body.addView(OmniNativeUi.label(themedContext, text(id), 12f, p.secondary)
                 .apply { setPadding(dp(8), 0, dp(8), dp(6)) })
         }
         fun destination(id: Int, command: String) = row(id) {
@@ -108,24 +114,30 @@ internal class BrowserSettingsPanel(
                     preferences.reset(); onChanged(); show()
                 }.setNegativeButton(android.R.string.cancel, null).show()
         }
-        dialog = builder().setTitle(R.string.browser_settings_title)
-            .setView(ScrollView(activity).apply { addView(body) })
+        dialog = panelBuilder.setTitle(R.string.browser_settings_title)
+            .setView(ScrollView(themedContext).apply { addView(body) })
             .setNegativeButton(R.string.browser_settings_done, null).create().also { it.show() }
     }
 
     private fun editHomepage() {
-        val input = EditText(activity).apply {
+        val p = OmniPalette.current(activity)
+        val editorBuilder = builder()
+        val themedContext = editorBuilder.context
+        val input = EditText(themedContext).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setSingleLine(true)
             setText(preferences.homepageUrl.takeUnless { it == BrowserUrlPolicy.BLANK }.orEmpty())
             hint = text(R.string.browser_settings_homepage_hint)
+            setTextColor(p.text)
+            setHintTextColor(p.muted)
             setSelectAllOnFocus(true)
         }
-        val wrapper = LinearLayout(activity).apply {
+        val wrapper = LinearLayout(themedContext).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8))
+            setBackgroundColor(p.panel)
             addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        val edit = builder().setTitle(R.string.browser_settings_homepage).setView(wrapper)
+        val edit = editorBuilder.setTitle(R.string.browser_settings_homepage).setView(wrapper)
             .setPositiveButton(R.string.browser_settings_save, null)
             .setNeutralButton(R.string.browser_settings_builtin_home) { _, _ ->
                 save(preferences.read().copy(homepageUrl = BrowserUrlPolicy.BLANK))
