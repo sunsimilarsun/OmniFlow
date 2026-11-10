@@ -2,7 +2,7 @@
 
 安装身份：`dev.omniflow.media`。应用名：**OmniFlow Media**。本工程独立构建，启动、播放、保存、媒体库和数据库均由 Media 自己持有。
 
-当前版本 **0.2.0-dev / code 3 已在 Windows 构建 Debug 与 R8 优化 Benchmark APK**，两个 variant 各 156 项测试通过、0 跳过。新增可靠性恢复、输入状态保存、媒体库检索与批量操作、永久歌单和保存轨道选择。实现与交付证据见 [可靠性与日常功能记录](../../docs/MEDIA_RELIABILITY_DAILY_20261110.md)。上一版构建见 [0.1.1 本地编译记录](../../docs/MEDIA_LOCAL_BUILD_20261109.md)。APK 安装、设备解码、后台生命周期和 Browser 双 APK 真机交接仍待验证；之前的源码阶段记录见 [原始交接](../../docs/dev_handoffs/MEDIA_STANDALONE_V1_20261109.md) 与 [evidence/20261109](evidence/20261109/README.md)。
+当前版本 **0.3.0-dev / code 4 已在 Windows 构建 Debug 与 R8 优化 Benchmark APK**，两个 variant 各 164 项测试通过、0 跳过，Lint 各 0 错误、91 警告。新增 HLS/DASH 已保存资源的核验与 MP4 合并导出，以及媒体标题显示、检索和导出命名。实现与完整证据见 [合并导出记录](../../docs/MEDIA_MERGE_EXPORT_20261110.md)。此前可靠性与媒体库功能见 [0.2.0 记录](../../docs/MEDIA_RELIABILITY_DAILY_20261110.md)。真机安装、解码、SAF 提供方、后台生命周期与 Browser 双 APK 联调仍待验证。
 
 ## 使用入口与三种模式
 
@@ -24,7 +24,7 @@ URL、格式和可选 UA 草稿在入口切换、Activity 重建时保留。等�
 
 ## 真实引擎与缓存关系
 
-- 继续使用 `MediaPlaybackService`、`PlaybackSessionOwner`、`MediaOfflineDownloads`、`MediaDownloadService`、Media3 ExoPlayer / MediaSession / DownloadManager / DownloadIndex。没有新建第二套下载数据库或播放器。
+- 继续使用 `MediaPlaybackService`、`PlaybackSessionOwner`、`MediaOfflineDownloads`、`MediaDownloadService`、Media3 ExoPlayer / MediaSession / DownloadManager / DownloadIndex。下载数据库与正常播放继续复用原引擎；合并导出的 Transformer 仅用于抽取与封装样本。
 - `native-sources.txt` 是独立编译闭包。构建时只把列出的 Media 源文件放入 generated source；不打包 Browser/WebView、Core 宿主、ZIP 入口或 Flutter。现有 Kotlin 包名可保持 `dev.omniflow.omniflow`，安装身份由本工程决定。
 - 同一进程只有一个 `SimpleCache`。缓存目录在 Media 的 `noBackupFilesDir/media_shared_cache_v2`，默认不自动淘汰。播放缓存入口委托这个管理者。
 - 资源 ID 包含完整 URL（包括 query）与允许的请求上下文；子资源缓存键包含根资源 ID 与完整子 URL 的 hash。不同 token/上下文不被简单合并；不会去掉 query 猜测资源相同。
@@ -36,7 +36,7 @@ URL、格式和可选 UA 草稿在入口切换、Activity 重建时保留。等�
 
 ## 下载、恢复与存储
 
-下载列表使用真实 Media3 状态、字节数、可用的总长度、采样速度与估算剩余时间。提供暂停、继续、重试、取消/删除、打开和渐进式导出。暂停播放不暂停下载；暂停下载后，继续在线播放仍可能按需联网，界面明确提示。
+下载列表使用真实 Media3 状态、字节数、可用的总长度、采样速度与估算剩余时间。提供暂停、继续、重试、取消/删除、打开、渐进式导出和兼容点播的合并导出。暂停播放不暂停下载；暂停下载后，继续在线播放仍可能按需联网，界面明确提示。
 
 默认下载条件为**实际 Wi-Fi 且非计费**。仅有 `NOT_METERED` 的蜂窝网络不算 Wi-Fi。这个设置约束持久下载，不能当作播放器全局断网开关。播放选择严格离线时才完全禁止网络补全。
 
@@ -80,7 +80,7 @@ ETag、Last-Modified、长度和最终重定向目标用于恢复校验。同一
 
 多选媒体可按当前排序组成播放队列、追加到当前队列或保存为永久歌单，支持重命名、排序、移除和删除。单队列最多 40 项、永久歌单最多 32 个；删除歌单不删除下载。编辑活跃队列保留当前项目、位置与暂停意图；播放中的权威队列不受临时交接 token 的一小时寿命影响。
 
-**App 内离线播放**读取 Media3 缓存。**普通文件导出**另经用户 SAF 创建文档：已完成渐进式资源通过 cache-only 重建原始完整字节，不能直接分享 `.v3.exo` 缓存文件。尚未实现 HLS/DASH 合并导出，界面会说明，不能简单拼片或改后缀冒充 MP4。真实 SAF 导出与外部播放器打开仍需设备验收。
+**App 内离线播放**读取 Media3 缓存。**普通文件导出**另经用户 SAF 创建文档：已完成渐进式资源通过 cache-only 重建原始完整字节，不能直接分享 `.v3.exo` 缓存文件。HLS/DASH 完成保存后可“合并导出”：严格离线核验并用样本封装生成 MP4，选择最高已存视频与默认/首条已存音轨，不转码、不含字幕。直播、加密、多 period、不连续时间线和不支持编码明确拒绝。导出需保持 Media 打开，不能把杀进程后的部分目标当完成文件。真实 SAF 导出与外部播放器打开仍需设备验收。
 
 ## 请求凭据与错误信息
 
