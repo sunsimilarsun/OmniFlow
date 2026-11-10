@@ -15,6 +15,7 @@ import androidx.media3.exoplayer.offline.DefaultDownloadIndex
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadRequest
 import org.junit.Assert.*
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -26,10 +27,11 @@ import org.robolectric.annotation.SQLiteMode
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], manifest = Config.NONE)
+@Config(sdk = [35], manifest = Config.NONE, instrumentedPackages = ["dev.omniflow.omniflow"])
 @LooperMode(LooperMode.Mode.PAUSED)
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class MediaAes128ReuseTest {
+    @After fun releaseStore() = MediaAesTestStoreIsolation.close(RuntimeEnvironment.getApplication())
     @Test fun legacyFailedAndChangedTasksRequireExplicitRefreshWithoutReplacement() {
         val app = initialize()
         val index = MediaOfflineDownloads.getManager(app).downloadIndex as DefaultDownloadIndex

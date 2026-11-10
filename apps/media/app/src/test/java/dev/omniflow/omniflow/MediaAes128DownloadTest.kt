@@ -2,6 +2,7 @@ package dev.omniflow.omniflow
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.common.DataReader
@@ -28,6 +29,7 @@ import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.mp4.Mp4Extractor
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -44,14 +46,19 @@ import java.io.RandomAccessFile
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 
 /** Actual production manager/preflight/validated cache; no manually completed index or replacement downloader. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], manifest = Config.NONE)
+@Config(sdk = [35], manifest = Config.NONE, instrumentedPackages = ["dev.omniflow.omniflow"])
 @LooperMode(LooperMode.Mode.PAUSED)
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class MediaAes128DownloadTest {
+    // Also runs if initialization fails before the test's guarded download/export section.
+    // close is idempotent after its first call clears every released singleton reference.
+    @After fun releaseStore() = MediaAesTestStoreIsolation.close(RuntimeEnvironment.getApplication())
+
     @Test fun productionManagerSavesAes128ThenPreparesAndExportsItsPrivateCacheWithoutHttp() {
         val configured = System.getProperty("omniflow.media.fixtureUrl")
         assumeTrue("Provide mediaFixtureBaseUrl with generated AES-128 fixtures", !configured.isNullOrBlank())
@@ -75,6 +82,7 @@ class MediaAes128DownloadTest {
         MediaOfflineDownloads.setWifiOnly(app, false)
         manager.setRequirements(Requirements(0))
         MediaNetworkStats.resetCounters()
+        var testFailure: Throwable? = null
         try {
             await("production manager index initialized") { manager.isInitialized }
             var reference: Parsed? = null
@@ -151,15 +159,14 @@ class MediaAes128DownloadTest {
                 assertEquals(before.trackedNetworkRequests, after.trackedNetworkRequests)
                 assertTrue("production player/export factories consumed cached bytes", after.playerCacheRead > before.playerCacheRead)
             }
+        } catch (failure: Throwable) {
+            testFailure = failure
+            throw failure
         } finally {
-            manager.removeListener(listener)
-            manager.release()
-            (field("networkCallback") as? ConnectivityManager.NetworkCallback)?.let {
-                (app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it)
+            runCatching { MediaAesTestStoreIsolation.close(app) }.exceptionOrNull()?.let { cleanupFailure ->
+                val original = testFailure
+                if (original == null) throw cleanupFailure else original.addSuppressed(cleanupFailure)
             }
-            (field("cache") as? SimpleCache)?.release()
-            (field("database") as? StandaloneDatabaseProvider)?.close()
-            ShadowStatFs.unregisterStats(app.noBackupFilesDir)
         }
     }
 
@@ -252,4 +259,62 @@ class MediaAes128DownloadTest {
             }
         } finally { extractor.release() }
     }
+}
+
+/** Tear down the real AES test backend completely when Robolectric reuses its sandbox. */
+internal object MediaAesTestStoreIsolation {
+    fun close(app: Context) {
+        val failures = mutableListOf<Throwable>()
+        fun cleanup(block: () -> Unit) {
+            try { block() } catch (failure: Throwable) { failures.add(failure) }
+        }
+        cleanup {
+            (field("networkCallback") as? ConnectivityManager.NetworkCallback)?.let {
+                (app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it)
+            }
+        }
+        cleanup { (field("main") as Handler).removeCallbacksAndMessages(null) }
+        cleanup { (field("manager") as? DownloadManager)?.release() }
+        // DownloadManager.release joins its own worker; initialization/removal has a separate IO
+        // executor. Drain that executor before closing its cache and remove any UI callbacks it posted.
+        cleanup { (field("io") as ExecutorService).submit { }.get(10, TimeUnit.SECONDS) }
+        cleanup { (field("main") as Handler).removeCallbacksAndMessages(null) }
+        cleanup { (field("cache") as? SimpleCache)?.release() }
+        cleanup { (field("database") as? StandaloneDatabaseProvider)?.close() }
+        // Always clear every fast-path reference, even if one resource release failed above.
+        listOf("manager", "cache", "boundedCache", "database", "networkCallback").forEach { name ->
+            cleanup { setField(name, null) }
+        }
+        cleanup {
+            synchronized(checkNotNull(field("references"))) {
+                (field("readers") as MutableMap<*, *>).clear()
+                (field("deleting") as MutableSet<*>).clear()
+            }
+        }
+        cleanup {
+            synchronized(checkNotNull(field("rootValidationLock"))) {
+                (field("verifiedRoots") as MutableSet<*>).clear()
+            }
+        }
+        cleanup { (field("preparing") as MutableMap<*, *>).clear() }
+        cleanup {
+            val validated = MediaValidatedDataSource::class.java.getDeclaredField("validatedInProcess")
+                .apply { isAccessible = true }.get(null) as MutableSet<*>
+            validated.clear()
+        }
+        cleanup { MediaNetworkStats.resetCounters() }
+        cleanup { ShadowStatFs.unregisterStats(app.noBackupFilesDir) }
+        // These AES tests never start DownloadService, so they do not create a Media3 service helper.
+        // Keep the shared executors alive: the next test can construct a fresh backend on them.
+        failures.firstOrNull()?.let { first ->
+            failures.drop(1).forEach(first::addSuppressed)
+            throw first
+        }
+    }
+
+    private fun field(name: String): Any? = MediaOfflineDownloads::class.java.getDeclaredField(name)
+        .apply { isAccessible = true }.get(MediaOfflineDownloads)
+
+    private fun setField(name: String, value: Any?) = MediaOfflineDownloads::class.java.getDeclaredField(name)
+        .apply { isAccessible = true }.set(MediaOfflineDownloads, value)
 }
