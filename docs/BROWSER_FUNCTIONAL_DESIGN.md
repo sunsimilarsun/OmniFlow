@@ -426,7 +426,7 @@ Notes 保存、AI 网页处理等跨应用功能应有用户预览、目标缺�
 
 历史本地记录：`0.1.2-dev` / `3`，源码 `4fb16b74286e4ae88b4e1ad8cfa165e5d68cd81a` 的 Debug 与 benchmark 各 135 项 JUnit 通过，Lint 各 0 错误、0 警告；另有 11 项 Python HTTP 夹具通过，已生成本地签名 APK。该版 benchmark 使用 R8，签名为本机 Android debug 证书，非正式生产签名。详情与产物校验值见[历史构建报告](BROWSER_BAR_GESTURES_LINT_20261109.md)，不能把这些数量沿用为 `0.2.0-dev` 的验收结果。
 
-上一版 `0.2.0-dev` 的冻结源码 `f72e1410886cc242bbead97923b59cef5a46b823` 已在 Windows 完成本地验收：Debug 与 benchmark 各 189 项 JUnit 通过，Lint 各 0 错误、0 警告，另有 11 项 Python HTTP 夹具通过，已生成并验签优化 APK。路径、签名和校验值见[上一版交付报告](BROWSER_PRODUCT_COMPLETION_20261110.md)。本轮 `0.3.0-dev` 以[媒体核验交付报告](BROWSER_MEDIA_DISCOVERY_20261110.md)的独立证据为准。**尚无本轮真机安装、实际 WebView 操作、双 APK 交接及性能验收证据。** 自动测试不能替代上表设备验证。
+历史 `0.2.0-dev` 的冻结源码 `f72e1410886cc242bbead97923b59cef5a46b823`、各 189 项 JUnit 与零 Lint 记录见[历史交付报告](BROWSER_PRODUCT_COMPLETION_20261110.md)；`0.3.0-dev` 各 228 项与零 Lint 记录见[媒体核验交付报告](BROWSER_MEDIA_DISCOVERY_20261110.md)。本轮 `0.3.1-dev` 两变体各 260 项 JUnit 通过、Lint 各零错误/警告，另有 15 项 Node 与 11 项 HTTP 夹具通过，优化 APK 已本地构建验签，详见[动态媒体修正报告](BROWSER_BLOB_DISCOVERY_20261110.md)。**尚无本轮真机安装、实际 WebView 操作、具体网站播放页、双 APK 交接及性能验收证据。** 自动测试不能替代上表设备验证。
 
 ## 14. 源码与文档依据
 

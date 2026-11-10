@@ -24,4 +24,20 @@
 
 ## 本地验证与交付
 
-验证结果与 APK 信息在本次 Windows 构建完成后填写。没有启动 GitHub Actions、推送分支、创建或合并 PR。
+冻结源码 `934a071603b9ecc0714eddd762e02412ea9de930`，分支 `codex/browser-blob-discovery-20261110`。Windows 实际完成 Debug 与 Benchmark 的单测、Lint、APK 构建与验签，Gradle 用时 6 分 34 秒：
+
+- 两个变体各 260 项 JUnit/Robolectric 全部通过，0 失败/错误/跳过；Lint 各 0 错误/0 警告。
+- Node v24.21.0 运行实际生产扫描 JavaScript：15/15 通过；Python 合成 HTTP 夹具：11/11 通过。
+- 新增 16 项动态资源模型、7 项展示/面板、9 项 Activity 测试，覆盖非 GET、分片/保护、前台窗口、超时和页面隔离。
+- 另执行 Kotlin 编译成功。构建仍有旧 Android API 的弃用编译提示；Lint 零警告不等于编译器完全无提示。
+
+交付目录：`D:/Android/Builds/OmniFlow-browser-blob-20261110/verified/`。`build-result.json=LOCAL_WINDOWS_BUILD_PASS`，独立复核 `delivery-verification.json=VERIFIED`。构建前、构建后与交付复核输入指纹一致：`ca7f57080020c58c9a32e471024c9ba517a7a7645f86bce4487d8b2b3ef26215`。
+
+| APK | 大小 | SHA-256 |
+|---|---:|---|
+| OmniFlow-Browser-0.3.1-dev-6-benchmark.apk | 429,630 B | `82b15d3866085f8c9d45e5bc01e16b0a0c3d0f6ec11eb18ad913f78b37a77592` |
+| OmniFlow-Browser-0.3.1-dev-6-debug.apk | 2,425,393 B | `2edd7ac3f054c1021dad4d209716ed29c1cf60ed864f926b237652ea0518e1d7` |
+
+应用 ID `dev.omniflow.browser`，版本 code 从 5 升至 6。两个 APK 的 v2 签名验证通过，证书与上一版相同：`c56f6e68179eac4a7f98882e2b609e16d493f2e2f754bd5e466b60f6f977d713`。Benchmark 启用 R8/资源收缩且不可调试；无打包原生库。使用本机 Android debug 测试证书，不是生产签名。交付保存原始 JUnit/Lint、身份/签名日志、源码指纹、APK 哈希和 R8 mapping。
+
+ADB 实际未发现设备，未安装 APK，未执行真实 WebView、具体网站播放页、双 APK 交接、SAF 或真机性能验收。Node 与 Robolectric 不能代替这些项目。没有启动 GitHub Actions、推送分支、创建或合并 PR；原主工作树未改动。

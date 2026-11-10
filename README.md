@@ -2,7 +2,7 @@
 
 Android 本地优先的信息助手。当前架构采用**九个独立 APK**：Search、Browser、Media、Notes、Todo、RSS、AI、Home、Actions。每个应用拥有自己的安装身份、数据与生命周期，可以独立安装和使用；没有必装 Core 或 Search 宿主。应用间协作通过明确、版本化的 Android IPC 按需提供。
 
-`apps/search/` 是原生 Kotlin Android 工程，安装包名为 `dev.omniflow.search`，拥有自己的搜索规则、设置和权限。本分支另含独立 `apps/browser/`（`dev.omniflow.browser`），Browser 0.3.0-dev 新增媒体自动核验、归组与名称/清晰度展示，保留首页、统一设置、会话恢复和收藏管理；具体测试、APK 和未验收项见下面的 Browser 报告。配套 Media 合并导出在独立工作树交付；历史 APK/ZIP 记录不代表新版独立应用均已交付。
+`apps/search/` 是原生 Kotlin Android 工程，安装包名为 `dev.omniflow.search`，拥有自己的搜索规则、设置和权限。本分支另含独立 `apps/browser/`（`dev.omniflow.browser`），Browser 0.3.1-dev 改善动态媒体发现与网页内部地址反馈，保留媒体自动核验、归组、名称/清晰度展示、首页、统一设置、会话恢复和收藏管理；具体测试、APK 和未验收项见下面的 Browser 报告。配套 Media 合并导出在独立工作树交付；历史 APK/ZIP 记录不代表新版独立应用均已交付。
 
 - [九独立 APK 架构规范](docs/OMNIFLOW_INDEPENDENT_APPS_ARCHITECTURE_V1.md)：应用边界、安装身份、数据所有权和 IPC 约束。
 - [Search 产品规格](docs/SEARCH_PRODUCT_SPEC_V1_20261030.md)：功能范围与行为要求。
