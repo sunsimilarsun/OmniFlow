@@ -28,7 +28,9 @@ internal object MediaAutoCache {
         .getInt("retentionDays", 7).takeIf { it in setOf(0, 1, 3, 7, 30) } ?: 7
     fun setRetentionDays(context: Context, days: Int) {
         require(days in setOf(0, 1, 3, 7, 30))
-        check(context.getSharedPreferences("media_auto_cache_settings", Context.MODE_PRIVATE).edit().putInt("retentionDays", days).commit())
+        val editor = context.getSharedPreferences("media_auto_cache_settings", Context.MODE_PRIVATE).edit()
+        editor.putInt("retentionDays", days)
+        check(editor.commit()) // KTX edit(commit=true) discards the persistence result.
         recover(context)
     }
     private fun store(context: Context) = AtomicFile(File(context.noBackupFilesDir, "media_auto_cache.json"))

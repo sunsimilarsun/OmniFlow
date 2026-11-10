@@ -231,7 +231,9 @@ internal object MediaAutoSave {
         require(uri.scheme == "content" && android.provider.DocumentsContract.isTreeUri(uri))
         context.contentResolver.takePersistableUriPermission(uri,
             Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        if (!locationPrefs(context).edit().putString("tree", uri.toString()).commit())
+        val editor = locationPrefs(context).edit()
+        editor.putString("tree", uri.toString())
+        if (!editor.commit()) // A failed durable destination must remain visible to the caller.
             throw MediaTransferException("PERSISTENCE_FAILED")
     }
 

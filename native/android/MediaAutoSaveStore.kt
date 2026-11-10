@@ -105,7 +105,9 @@ internal class MediaAutoSaveStore(context: Context) {
             .put("token", r.token).put("state", r.state.name).put("destination", r.destination.orEmpty())
             .put("filename", r.filename).put("mime", r.mime).put("bytes", r.bytes)
             .put("error", r.error.orEmpty()).put("created", r.created).put("directory", r.directory.orEmpty())) }
-        if (!preferences.edit().putString(KEY, array.toString()).commit())
+        val editor = preferences.edit()
+        editor.putString(KEY, array.toString())
+        if (!editor.commit()) // KTX edit(commit=true) cannot report a failed journal commit.
             throw MediaTransferException("PERSISTENCE_FAILED")
     }
 

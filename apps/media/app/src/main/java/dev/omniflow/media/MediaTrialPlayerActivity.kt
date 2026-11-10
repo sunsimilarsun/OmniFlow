@@ -156,8 +156,9 @@ class MediaTrialPlayerActivity : Activity() {
         if (!this::cacheStatus.isInitialized) return
         val snapshot = MediaAutoCache.snapshot(this, id)
         val saved = MediaAutoSave.snapshot(this, id)
-        cacheStatus.text = snapshot.message + (snapshot.percent?.let { " · ${it.toInt()}%" } ?: "") +
-            (saved?.let { "\n" + it.message } ?: "")
+        val progress = snapshot.percent?.let { getString(R.string.media_cache_progress, snapshot.message, it.toInt()) }
+            ?: snapshot.message
+        cacheStatus.text = saved?.let { getString(R.string.media_cache_and_save, progress, it.message) } ?: progress
         cacheToggle.isEnabled = snapshot.canPause
         cacheToggle.text = if (snapshot.state == "FAILED") "重试缓存" else if (snapshot.paused) "继续缓存" else "暂停缓存"
         save.text = if (saved?.failed == true) "重试保存" else if (saved == null) "保存" else "查看保存状态"

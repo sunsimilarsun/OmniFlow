@@ -160,7 +160,7 @@ class MediaDownloadsActivity : Activity() {
             setOnClickListener { chooseStorageLimit() }
         }
         details.addView(storageInfo)
-        details.addView(label("自动缓存保留期限：${retentionLabel(MediaAutoCache.retentionDays(this))}") {
+        details.addView(label(retentionSummary(MediaAutoCache.retentionDays(this))) {
             chooseCacheRetention()
         }.also { retentionInfo = it })
         details.addView(TextView(this).apply {
@@ -219,7 +219,7 @@ class MediaDownloadsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        retentionInfo?.text = "自动缓存保留期限：${retentionLabel(MediaAutoCache.retentionDays(this))}"
+        retentionInfo?.text = retentionSummary(MediaAutoCache.retentionDays(this))
         handler.removeCallbacks(exportRefresh)
         exportRefresh.run()
         MediaOfflineDownloads.initialize(this) { result ->
@@ -385,6 +385,8 @@ class MediaDownloadsActivity : Activity() {
     }
 
     private fun retentionLabel(days: Int): String = if (days == 0) "不自动清理" else "$days 天"
+    private fun retentionSummary(days: Int): String = String.format(java.util.Locale.getDefault(),
+        "自动缓存保留期限：%s", retentionLabel(days))
 
     private fun chooseCacheRetention() {
         val choices = listOf(1, 3, 7, 30, 0)
@@ -394,7 +396,7 @@ class MediaDownloadsActivity : Activity() {
                 runCatching { MediaAutoCache.setRetentionDays(this, choices[index]) }
                     .onSuccess {
                         dialog.dismiss()
-                        retentionInfo?.text = "自动缓存保留期限：${retentionLabel(choices[index])}"
+                        retentionInfo?.text = retentionSummary(choices[index])
                         toast("自动缓存保留期限：${retentionLabel(choices[index])}；待保存内容和导出文件保留")
                     }.onFailure { toast(MediaUiErrors.describe(it)) }
             }.setNegativeButton("返回", null).show()
