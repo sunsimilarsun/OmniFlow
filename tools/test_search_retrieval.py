@@ -17,7 +17,7 @@ class RetrievalWiringTest(unittest.TestCase):
         self.assertNotIn('NativeLocalSearch.search(applicationContext, variant', s)
     def test_joint_snapshots_read_once(self):
         s = source('NativeLocalSearch').split('internal fun searchJoint', 1)[1].split('internal fun pickedShortcuts', 1)[0]
-        for owner in ['launcherApps(context, cancellation)', 'NativeShortcutSearch.snapshot(context, cancellation)',
+        for owner in ['launcherApps(context, cancellation, includePhonetics)', 'NativeShortcutSearch.snapshot(context, cancellation)',
                       'NativePickedShortcutStore.load(context)', 'NativeRouteStore.loadCached(context)']:
             self.assertEqual(1, s.count(owner))
         self.assertNotIn('.take(8)', s)

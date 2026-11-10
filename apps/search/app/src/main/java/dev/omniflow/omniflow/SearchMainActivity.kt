@@ -47,8 +47,8 @@ class SearchMainActivity : Activity() {
     private val personalLoader = SearchLoadCoordinator("search-personal-extras")
     private val mergeWorker = SearchLoadCoordinator("search-result-merge")
     private val appShortcutLoader = SearchLoadCoordinator("search-app-shortcut-menu")
-    private val providers = SearchProviderCoordinator<NativeLocalSearch.JointResult>(
-        setOf("shortcuts", "contacts", "calendar", "app_search"))
+    private val providers = SearchProviderCoordinator<QueryContribution>(
+        setOf("shortcuts", "contacts", "calendar", "app_search", "phonetic"))
     private val queryWorker = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
         ArrayBlockingQueue<Runnable>(1), { task ->
             Thread(task, "omniflow-search-query").apply { isDaemon = true }
@@ -116,6 +116,9 @@ class SearchMainActivity : Activity() {
     private data class BoundRows(val raw: String, val scope: String, val generation: Long,
         val items: List<NativeLocalSearch.Item>, val matched: Int, val saved: Map<String, NativeSystemShortcutStore.Ref>)
     private var boundRows: BoundRows? = null
+    private val resultCards = linkedMapOf<String, SearchResultCardBinding>()
+    private var resultPrefixSignature: List<Any?>? = null
+    private var resultPrefix = emptyList<View>()
     private var resultFooterStart = 0
     private var defaultSelectionBusy = false
     private var sessionGeneration = 0L
@@ -124,9 +127,12 @@ class SearchMainActivity : Activity() {
         val staticReadFailed: Boolean, val issues: List<String> = emptyList(),
         val windows: SearchResultWindow.Snapshot<NativeLocalSearch.Item>? = null,
         val pendingSources: List<String> = emptyList())
+    private data class QueryContribution(
+        val local: SearchQueryBatchPolicy.Batch<NativeLocalSearch.JointResult>,
+        val static: SearchQueryBatchPolicy.Batch<SearchStaticShortcutQuery.Snapshot>? = null)
     private data class QueryWork(val first: QueryBatch,
-        val providers: List<SearchProviderCoordinator.Work<NativeLocalSearch.JointResult>>,
-        val assemble: (SearchProviderCoordinator.Snapshot<NativeLocalSearch.JointResult>?) -> QueryBatch)
+        val providers: List<SearchProviderCoordinator.Work<QueryContribution>>,
+        val assemble: (SearchProviderCoordinator.Snapshot<QueryContribution>?) -> QueryBatch)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -514,27 +520,22 @@ class SearchMainActivity : Activity() {
                                 { it is OperationCanceledException }, read)
                         val local = collect(if (variants.isNotEmpty()) listOf(actual) else emptyList()) { query ->
                             NativeLocalSearch.searchJoint(applicationContext, query, signal, queryScopes,
-                                NativeLocalSearch.JointSource.FAST)
+                                NativeLocalSearch.JointSource.FAST_NAMES)
                         }
                         val staticQueries = if (!shortcutCommand && queryScopes.apps && choicesReady &&
                             parsed.kind in setOf(SearchQueryParser.Kind.TEXT, SearchQueryParser.Kind.COMMAND) &&
                             NativeLocalSearch.shouldSearchLocal(actual)) listOf(actual) else emptyList()
                         val staticResult = collect(staticQueries) { query ->
-                            SearchStaticShortcutQuery.search(applicationContext, query, signal) { owner ->
+                            SearchStaticShortcutQuery.search(applicationContext, query, signal, false) { owner ->
                                 SearchPersonalPolicy.visible(selectedApps[owner], "static_shortcut", choicesReady)
                             }
                         }
-                        val staticItems = staticResult.values.flatMap { it.items }
-                        val staticFields = staticResult.values.flatMap { it.fields.entries }.associate { it.toPair() }
                         val aliasResult = collect(if (queryScopes.apps && choicesReady && variants.isNotEmpty())
                             listOf(actual) else emptyList()) {
                             SearchAppChoices.candidates(applicationContext, selectedApps.values, it, signal)
                         }
                         val aliasHits = aliasResult.values.flatten()
                         val initialIssues = mutableListOf<String>()
-                        if (local.failures > 0) initialIssues += "部分来源查询失败，已保留成功返回的结果"
-                        initialIssues += local.values.flatMap { it.warnings }
-                        if (staticResult.values.any { it.truncated }) initialIssues += "静态入口匹配候选达到上限，结果可能不完整"
                         if (aliasResult.failures > 0) initialIssues += "应用别名匹配暂时失败，其他来源仍可用"
                         val savedHits = if (queryScopes.apps && variants.isNotEmpty()) savedRefs.mapNotNull { ref ->
                             val name = SearchPersonalPolicy.fold(ref.label)
@@ -546,16 +547,42 @@ class SearchMainActivity : Activity() {
                                 "已保存系统入口 · " + ref.owner, packageName = ref.owner,
                                 shortcutId = ref.id, rank = 5)
                         } else emptyList()
-                        val slow = mutableListOf<SearchProviderCoordinator.Work<NativeLocalSearch.JointResult>>()
+                        val slow = mutableListOf<SearchProviderCoordinator.Work<QueryContribution>>()
                         fun provider(key: String, source: NativeLocalSearch.JointSource,
                                      budget: Long = SearchPerformancePolicy.PROVIDER_BUDGET_MS) {
                             val providerSignal = CancellationSignal()
                             slow += SearchProviderCoordinator.Work(key, budget,
                                 { providerSignal.cancel() }, {
-                                    NativeLocalSearch.searchJoint(applicationContext, actual, providerSignal, queryScopes, source)
+                                    QueryContribution(SearchQueryBatchPolicy.Batch(listOf(
+                                        NativeLocalSearch.searchJoint(applicationContext, actual, providerSignal, queryScopes, source)), 0))
                                 })
                         }
                         if (variants.isNotEmpty() && !NativeSearchUtilities.looksLikeCalculation(actual) && !shortcutCommand) {
+                            if (queryScopes.apps) {
+                                val enrichmentSignal = CancellationSignal()
+                                slow += SearchProviderCoordinator.Work("phonetic",
+                                    SearchPerformancePolicy.LOCAL_ENRICHMENT_BUDGET_MS,
+                                    { enrichmentSignal.cancel() }, {
+                                        val checkEnrichment = {
+                                            enrichmentSignal.throwIfCanceled()
+                                            if (Thread.currentThread().isInterrupted) throw OperationCanceledException()
+                                        }
+                                        // Read each source independently: a failed optional enrichment
+                                        // must not erase the already presented name-only batch.
+                                        val enrichedLocal = SearchQueryBatchPolicy.collect(listOf(actual), checkEnrichment,
+                                            { it is OperationCanceledException }) { query ->
+                                            NativeLocalSearch.searchJoint(applicationContext, query, enrichmentSignal,
+                                                queryScopes, NativeLocalSearch.JointSource.FAST)
+                                        }
+                                        val enrichedStatic = SearchQueryBatchPolicy.collect(staticQueries, checkEnrichment,
+                                            { it is OperationCanceledException }) { query ->
+                                            SearchStaticShortcutQuery.search(applicationContext, query, enrichmentSignal) { owner ->
+                                                SearchPersonalPolicy.visible(selectedApps[owner], "static_shortcut", choicesReady)
+                                            }
+                                        }
+                                        QueryContribution(enrichedLocal, enrichedStatic)
+                                    })
+                            }
                             if (queryScopes.apps) provider("shortcuts", NativeLocalSearch.JointSource.SYSTEM_SHORTCUTS)
                             if (queryScopes.contacts && hasPermission(Manifest.permission.READ_CONTACTS))
                                 provider("contacts", NativeLocalSearch.JointSource.CONTACTS)
@@ -567,11 +594,28 @@ class SearchMainActivity : Activity() {
                             provider("app_search", NativeLocalSearch.JointSource.APP_SEARCH,
                                 SearchPerformancePolicy.APP_SEARCH_BUDGET_MS)
                         }
-                        fun assemble(update: SearchProviderCoordinator.Snapshot<NativeLocalSearch.JointResult>?): QueryBatch {
+                        fun assemble(update: SearchProviderCoordinator.Snapshot<QueryContribution>?): QueryBatch {
                             checkCancelled()
-                            val allLocal = local.values + update?.values.orEmpty().values
+                            val enriched = update?.values?.get("phonetic")
+                            // Replace successful source snapshots so improved match ranks and
+                            // changed authoritative data do not coexist with stale first-pass rows.
+                            val currentLocal = enriched?.local?.takeIf { it.failures == 0 }?.let { complete ->
+                                complete.copy(values = complete.values.map {
+                                    SearchLocalEnrichment.reconcile(local.values.singleOrNull(), it)
+                                })
+                            } ?: local
+                            val currentStatic = enriched?.static?.takeIf { it.failures == 0 } ?: staticResult
+                            val staticItems = currentStatic.values.flatMap { it.items }
+                            val staticFields = currentStatic.values.flatMap { it.fields.entries }.associate { it.toPair() }
+                            val allLocal = currentLocal.values + update?.values.orEmpty()
+                                .filterKeys { it != "phonetic" }.values.flatMap { it.local.values }
                             val results = allLocal.map { it.result }
-                            val issues = (initialIssues + update?.values.orEmpty().values.flatMap { it.warnings }).toMutableList()
+                            val issues = (initialIssues + allLocal.flatMap { it.warnings }).toMutableList()
+                            if (currentLocal.failures > 0) issues += "部分来源查询失败，已保留成功返回的结果"
+                            if (currentStatic.values.any { it.truncated }) issues += "静态入口匹配候选达到上限，结果可能不完整"
+                            if (enriched?.local?.failures?.let { it > 0 } == true ||
+                                enriched?.static?.failures?.let { it > 0 } == true)
+                                issues += "部分拼音匹配补充失败，已保留先返回的结果"
                             val verifiedJointMatches = allLocal.flatMap { it.verifiedMatches }.toSet() + staticItems
                             val fullQueryAppHits = verifiedJointMatches.filter { it.kind == "app" }.toSet()
                             val merged = (results.flatMap { it.items } + staticItems + aliasHits + savedHits).filter { hit ->
@@ -581,6 +625,11 @@ class SearchMainActivity : Activity() {
                                 hasPermission(Manifest.permission.READ_CONTACTS),
                                 hasPermission(Manifest.permission.READ_CALENDAR), appsEnabled = queryScopes.apps)
                             val states = update?.states ?: slow.associate { it.key to SearchProviderCoordinator.State.PENDING }
+                            when (states["phonetic"]) {
+                                SearchProviderCoordinator.State.TIMEOUT -> issues += "拼音匹配补充超时，已保留先返回的结果"
+                                SearchProviderCoordinator.State.FAILED -> issues += "拼音匹配补充失败，已保留先返回的结果"
+                                else -> Unit
+                            }
                             fun sourceState(key: String, previous: String) = when (states[key]) {
                                 SearchProviderCoordinator.State.PENDING -> "pending"
                                 SearchProviderCoordinator.State.TIMEOUT -> "timeout"
@@ -619,7 +668,7 @@ class SearchMainActivity : Activity() {
                                 issues += "本次排序候选已达到上限，分类计数仅代表已处理候选"
                             val windows = SearchResultWindow.build(ranked, { it.kind }, checkCancelled = checkCancelled)
                             return QueryBatch(parsed, windows.all.items, status,
-                                staticResult.failures > 0, issues.distinct(), windows,
+                                currentStatic.failures > 0, issues.distinct(), windows,
                                 states.filterValues { it == SearchProviderCoordinator.State.PENDING }.keys.map(::providerLabel))
                         }
                         QueryWork(assemble(null), slow, ::assemble)
@@ -632,6 +681,8 @@ class SearchMainActivity : Activity() {
                             presentBatch(raw, work.first)
                             // Start on the UI thread only after accepting this query generation.
                             // An old FAST completion therefore cannot restart lanes after onPause/cancel.
+                            if (!resumedForInput || requestGeneration != generation || signal.isCanceled)
+                                return@onSuccess
                             providers.submit(work.providers) { update ->
                                 ui.post sourceUpdate@{
                                     if (!resumedForInput || requestGeneration != generation || signal.isCanceled ||
@@ -672,6 +723,7 @@ class SearchMainActivity : Activity() {
         "contacts" -> "联系人"
         "calendar" -> "日程"
         "app_search" -> "应用搜索入口"
+        "phonetic" -> "拼音匹配"
         else -> key
     }
 
@@ -825,21 +877,18 @@ class SearchMainActivity : Activity() {
             issues + "当前分类本批匹配${page.matched}项，仅显示前${visible.size}项；可缩小查询或查看完整目录"
             else issues
         val rows = BoundRows(raw, resultScope, queryGeneration, visible, page?.matched ?: visible.size, savedSystemShortcuts)
-        if (shortcut == null && parsed.kind !in setOf(SearchQueryParser.Kind.URL, SearchQueryParser.Kind.SOURCE_SELECT) &&
-            presentationComplete && boundRows == rows) {
-            // A Provider finishing empty/denied changes status, not existing cards or icons.
-            if (panel.results.childCount > resultFooterStart)
-                panel.results.removeViews(resultFooterStart, panel.results.childCount - resultFooterStart)
-            renderResultFooter(raw, parsed, items, status, staticReadFailed, visible.isEmpty(), pageIssues, pendingSources)
-            return
-        }
         val presentation = ++presentationGeneration
+        val keepScroll = boundRows?.let { it.raw == raw && it.scope == resultScope && it.generation == queryGeneration } == true
+        val previousScroll = panel.resultScroll.scrollY
         presentationComplete = false
         boundRows = null
         resultBinder.cancel()
-        resultIconJobs.forEach { it.cancel(true) }; resultIconJobs.clear()
-        panel.clearResults()
-        setResultsEnabled(true)
+        if (shortcut != null || parsed.kind in setOf(SearchQueryParser.Kind.URL, SearchQueryParser.Kind.SOURCE_SELECT)) {
+            discardResultCards()
+            resultIconJobs.forEach { it.cancel(true) }; resultIconJobs.clear()
+            panel.clearResults()
+            setResultsEnabled(true)
+        }
         if (shortcut != null) {
             if (appearance.scopes.apps && SearchPersonalPolicy.visible(appChoices[shortcut.packageName],
                     "configured_shortcut", appChoicesReady)) {
@@ -862,40 +911,124 @@ class SearchMainActivity : Activity() {
         val exactPackage = items.any { it.packageName == raw.trim() } || sourceRules.any { it.packageName == raw.trim() }
         val links = if (!exactPackage && parsed.kind in setOf(SearchQueryParser.Kind.TEXT, SearchQueryParser.Kind.URL))
             SearchTextUrls.extract(raw) else emptyList()
-        links.forEach { url ->
-            panel.results.addView(panel.card("打开链接", url, "globe") {
-                openDetectedWebUrl(url, raw, queryGeneration)
-            })
-        }
         if (parsed.kind == SearchQueryParser.Kind.URL && links.size == 1) {
+            panel.results.addView(panel.card("打开链接", links.single(), "globe") {
+                openDetectedWebUrl(links.single(), raw, queryGeneration)
+            })
             restoreScopeScroll(presentation)
             return
         }
-        panel.resultHeading("本机结果", if (page?.truncated == true)
-            "本批 ${page.matched} 项 · 显示 ${visible.size} 项" else "${visible.size} 项匹配")
-        resultBinder.submit(visible, bind = { hit ->
+        val heading = if (page?.truncated == true)
+            "本批 ${page.matched} 项 · 显示 ${visible.size} 项" else "${visible.size} 项匹配"
+        val prefixSignature = listOf(raw, queryGeneration, resultScope, links, heading, appearance.theme, displayOptions)
+        if (resultPrefixSignature != prefixSignature) {
+            resultPrefixSignature = prefixSignature
+            resultPrefix = links.map { url -> panel.card("打开链接", url, "globe") {
+                openDetectedWebUrl(url, raw, queryGeneration)
+            } } + panel.resultHeadingView("本机结果", heading)
+        }
+        val occurrences = mutableMapOf<String, Int>()
+        val plans = visible.map { hit ->
+            // A static declaration and a LauncherApps shortcut must never exchange dispatch identity.
+            val base = hit.kind + ":" + resultKey(hit)
+            val occurrence = occurrences.getOrDefault(base, 0)
+            occurrences[base] = occurrence + 1
+            val ref = systemShortcutRef(hit)
+            val signature = SearchResultCardSignature(hit.copy(rank = 0, matchType = null), hit.configuredRule,
+                resultSaveLabel(hit, ref), OmniPalette.current(this, appearance.theme).dark, displayOptions,
+                hit.configuredRule?.let { appearance.sourceIcons[it.id] })
+            Triple("$base:$occurrence", hit, signature)
+        }
+        val signatures = plans.associate { it.first to it.third }
+        val obsolete = resultCards.filter { (key, binding) ->
+            binding.signature != signatures[key] || !resultCardIsDisplayed(binding.view) || binding.iconJobs.any { it.isCancelled }
+        }.keys.toList()
+        obsolete.forEach { resultCards.remove(it)?.deactivate() }
+        // Remove revoked/hidden/obsolete cards synchronously, before the next frame can add anything.
+        fun reconcile() = panel.reconcileResultCards(resultPrefix, plans.mapNotNull { (key, hit, _) ->
+            resultCards[key]?.view?.let { it to SearchPersonalPolicy.shortcutKind(hit.kind) }
+        })
+        plans.forEach { (key, hit, _) -> resultCards[key]?.let {
+            updateResultCardActions(it, hit, raw, parsed, queryGeneration)
+        } }
+        reconcile()
+        setResultsEnabled(true)
+        resultCards.values.forEach { panel.setResultCardEnabled(it.view, true, it.save != null) }
+        val additions = plans.filter { it.first !in resultCards }
+        resultBinder.submit(additions, bind = { (key, hit, signature) ->
+            val binding = SearchResultCardBinding(signature)
+            updateResultCardActions(binding, hit, raw, parsed, queryGeneration)
             val glyph = when (hit.kind) {
                 "configured_shortcut", "picked_shortcut", "static_shortcut" -> "shortcut"
                 "setting" -> "settings"
                 "calculator" -> "calculator"
                 else -> hit.kind
             }
-            val ref = if (hit.kind == "shortcut" && hit.packageName != null && hit.shortcutId != null)
-                NativeSystemShortcutStore.Ref(hit.packageName, hit.shortcutId, hit.title) else null
-            val previous = savedSystemShortcuts[ref?.key]
-            val saveLabel = when {
-                hit.kind == "app" && hit.packageName != null -> "快捷入口"
-                ref == null -> null
-                ref == previous -> "已添加"
-                previous != null -> "更新清单"
-                else -> "添加到清单"
-            }
-            val onSave: (() -> Unit)? = if (hit.kind == "app" && hit.packageName != null) { {
+            val isShortcut = SearchPersonalPolicy.shortcutKind(hit.kind)
+            val onSave: (() -> Unit)? = binding.save?.let { { binding.save() } }
+            val card = if (isShortcut) panel.shortcutCardWithIcon(hit.title, hit.subtitle, glyph,
+                bindIcon = { image -> bindResultIcon(hit, image, binding) }, saveLabel = signature.saveLabel,
+                onSave = onSave, click = binding::open)
+            else panel.cardWithIcon(hit.title, hit.subtitle, glyph,
+                bindIcon = { image -> bindResultIcon(hit, image, binding) }, saveLabel = signature.saveLabel,
+                onSave = onSave, click = binding::open)
+            if (binding.longClick != null) card.setOnLongClickListener { binding.longPress() }
+            binding.view = card
+            resultCards[key] = binding
+            reconcile()
+        }, complete = {
+            boundRows = rows
+            resultFooterStart = panel.results.childCount
+            renderResultFooter(raw, parsed, items, status, staticReadFailed, visible.isEmpty(), pageIssues, pendingSources)
+            if (keepScroll) panel.resultScroll.postOnAnimation {
+                if (presentation == presentationGeneration && resumedForInput) {
+                    panel.resultScroll.scrollTo(0, previousScroll)
+                    presentationComplete = true
+                }
+            } else restoreScopeScroll(presentation)
+        })
+    }
+
+    private fun resultCardIsDisplayed(view: View): Boolean {
+        var parent = view.parent
+        while (parent is View) {
+            if (parent === panel.results) return true
+            parent = parent.parent
+        }
+        return false
+    }
+
+    private fun discardResultCards() {
+        resultCards.values.forEach(SearchResultCardBinding::deactivate)
+        resultCards.clear(); resultPrefixSignature = null; resultPrefix = emptyList()
+    }
+
+    private fun systemShortcutRef(hit: NativeLocalSearch.Item): NativeSystemShortcutStore.Ref? =
+        if (hit.kind == "shortcut" && hit.packageName != null && hit.shortcutId != null)
+            NativeSystemShortcutStore.Ref(hit.packageName, hit.shortcutId, hit.title) else null
+
+    private fun resultSaveLabel(hit: NativeLocalSearch.Item, ref: NativeSystemShortcutStore.Ref?): String? {
+        val previous = savedSystemShortcuts[ref?.key]
+        return when {
+            hit.kind == "app" && hit.packageName != null -> "快捷入口"
+            ref == null -> null
+            ref == previous -> "已添加"
+            previous != null -> "更新清单"
+            else -> "添加到清单"
+        }
+    }
+
+    /** Every retained view invokes the current binding, never its original query's closure. */
+    private fun updateResultCardActions(binding: SearchResultCardBinding, hit: NativeLocalSearch.Item,
+        raw: String, parsed: SearchQueryParser.Parsed, queryGeneration: Long) {
+        val ref = systemShortcutRef(hit)
+        val previous = savedSystemShortcuts[ref?.key]
+        binding.save = if (hit.kind == "app" && hit.packageName != null) { {
                     if (currentResult(raw, queryGeneration)) showAppShortcuts(hit, raw, queryGeneration)
                 } } else if (ref != null && ref != previous) { {
                     if (currentResult(raw, queryGeneration)) saveSystemShortcut(ref)
                 } } else null
-            val onClick: () -> Unit = resultClick@{
+        binding.click = resultClick@{
                 if (!currentResult(raw, queryGeneration)) return@resultClick
                 if (!resumedForInput || !configurationReady) { showMessage("正在读取搜索配置，请稍后重试"); return@resultClick }
                 if (!SearchPersonalPolicy.visible(appChoices[hit.packageName], hit.kind, appChoicesReady)) {
@@ -922,29 +1055,11 @@ class SearchMainActivity : Activity() {
                         .onFailure { showMessage(it.message ?: "所选结果已失效") }
                 }
             }
-            val isShortcut = SearchPersonalPolicy.shortcutKind(hit.kind)
-            val card = (if (isShortcut) panel.shortcutCardWithIcon(hit.title, hit.subtitle, glyph,
-                bindIcon = { image -> bindResultIcon(hit, image) }, saveLabel = saveLabel,
-                onSave = onSave, click = onClick)
-            else panel.cardWithIcon(hit.title, hit.subtitle, glyph,
-                bindIcon = { image -> bindResultIcon(hit, image) }, saveLabel = saveLabel,
-                onSave = onSave, click = onClick)).apply {
-                if (hit.kind == "app" && hit.packageName != null) setOnLongClickListener {
+        binding.longClick = if (hit.kind == "app" && hit.packageName != null) { {
                     if (currentResult(raw, queryGeneration)) openPersonal("apps", hit.packageName, hit.title)
-                    true
-                }
-                else if (hit.kind == "shortcut") setOnLongClickListener {
+                } } else if (hit.kind == "shortcut") { {
                     if (currentResult(raw, queryGeneration)) openPersonal("pins")
-                    true
-                }
-            }
-            if (isShortcut) panel.addShortcutCard(card) else panel.results.addView(card)
-        }, complete = {
-            boundRows = rows
-            resultFooterStart = panel.results.childCount
-            renderResultFooter(raw, parsed, items, status, staticReadFailed, visible.isEmpty(), pageIssues, pendingSources)
-            restoreScopeScroll(presentation)
-        })
+                } } else null
     }
 
     private fun renderResultFooter(raw: String, parsed: SearchQueryParser.Parsed,
@@ -1058,6 +1173,7 @@ class SearchMainActivity : Activity() {
 
     private fun showLanding() {
         val queryGeneration = requestGeneration
+        discardResultCards()
         boundRows = null
         val presentation = ++presentationGeneration
         presentationComplete = false
@@ -1473,7 +1589,7 @@ class SearchMainActivity : Activity() {
         }
     }
 
-    private fun bindResultIcon(item: NativeLocalSearch.Item, image: ImageView) {
+    private fun bindResultIcon(item: NativeLocalSearch.Item, image: ImageView, binding: SearchResultCardBinding? = null) {
         item.configuredRule?.let { rule ->
             // A configured shortcut uses the same icon override as its management entry and Dock.
             loadSourceIcon(rule, image, iconGeneration)
@@ -1481,15 +1597,17 @@ class SearchMainActivity : Activity() {
         }
         val pkg = item.packageName ?: return
         val epoch = presentationGeneration
+        fun currentIcon() = if (binding == null) epoch == presentationGeneration
+            else binding.active && resumedForInput
         var shortcutApplied = false
         NativeSearchIconResolver.load(applicationContext, "app:" + pkg, pkg,
             item.componentName, dp(32), OmniPalette.current(this, appearance.theme).accent) { bmp ->
-            if (bmp != null && !shortcutApplied && epoch == presentationGeneration && image.isAttachedToWindow)
+            if (bmp != null && !shortcutApplied && currentIcon() && image.isAttachedToWindow)
                 image.setImageDrawable(BitmapDrawable(resources, bmp))
-        }?.let(resultIconJobs::add)
+        }?.let { resultIconJobs.add(it); binding?.iconJobs?.add(it) }
         if (item.kind == "shortcut" && item.shortcutId != null) {
             SearchShortcutIcons.load(applicationContext, pkg, item.shortcutId, dp(32)) { bmp ->
-                if (bmp != null && epoch == presentationGeneration && image.isAttachedToWindow) {
+                if (bmp != null && currentIcon() && image.isAttachedToWindow) {
                     shortcutApplied = true
                     image.setImageDrawable(BitmapDrawable(resources, bmp))
                 }

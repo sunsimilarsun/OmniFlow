@@ -43,7 +43,8 @@ class SearchV0227DemoParityTest(unittest.TestCase):
         self.assertIn("lastPresented = PresentedResult(", main)
         self.assertIn("SearchResultScope.accepts(resultScope, it.kind)", main)
         self.assertIn("panel.setResultScope(resultScope", main)
-        self.assertIn("panel.resultHeading(", main)
+        self.assertIn('panel.resultHeadingView("本机结果", heading)', main)
+        self.assertIn("panel.reconcileResultCards(resultPrefix,", main)
         self.assertIn("directTarget = true", main)
         self.assertIn("selected = false", main)
 

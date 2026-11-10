@@ -121,7 +121,9 @@ class SearchCompactSourceTest(unittest.TestCase):
         self.assertIn("panel.addShortcutCard(panel.shortcutCardWithIcon(rule.name,", landing)
         self.assertIn("loadSourceIcon(rule, image, iconGeneration)", landing)
         self.assertIn('panel.card("发现入口",', landing)
-        self.assertIn('panel.resultHeading("本机结果",', main)
+        results = function(main, "renderResults")
+        self.assertIn('panel.resultHeadingView("本机结果", heading)', results)
+        self.assertIn('panel.reconcileResultCards(resultPrefix,', results)
 
     def test_catalog_grouping_uses_actual_types(self):
         catalog = code("SearchCatalogActivity.kt")

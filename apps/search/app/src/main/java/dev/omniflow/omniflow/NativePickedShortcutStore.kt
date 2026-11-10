@@ -15,6 +15,7 @@ internal object NativePickedShortcutStore {
     private const val LIMIT = 64
     private const val MAX_INTENT = 4096
     private const val MAX_BYTES = 384 * 1024
+    private val decoded = SearchDecodedStoreCache<Entry>()
     private val PACKAGE = Regex("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+")
     private val BLOCKED = setOf("file", "content", "javascript", "intent",
         "data", "blob", "about", "android-app")
@@ -152,8 +153,12 @@ internal object NativePickedShortcutStore {
     }
 
     fun load(context: Context): List<Entry> {
-        val raw = context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
-            .getString(KEY, null) ?: return emptyList()
+        return decoded.read(context, PREF, KEY) { raw ->
+            if (raw == null) emptyList() else decode(raw)
+        }.values
+    }
+
+    private fun decode(raw: String): List<Entry> {
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)
         val root = JSONObject(raw)
         require(root.keys().asSequence().toSet() == setOf("version", "entries") &&

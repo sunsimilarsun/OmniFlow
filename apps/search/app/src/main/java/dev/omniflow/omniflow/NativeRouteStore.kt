@@ -40,8 +40,10 @@ object NativeRouteStore {
 
     data class Resolved(val rule: Rule, val url: String, val query: String = "")
 
-    @Volatile private var snapshot: List<Rule>? = null
-    fun peekCached(): List<Rule>? = snapshot
+    private val decoded = SearchDecodedStoreCache<Rule>()
+    private data class Published(val source: SearchDecodedStoreCache.Snapshot<Rule>, val enabled: List<Rule>)
+    @Volatile private var snapshot: Published? = null
+    fun peekCached(): List<Rule>? = snapshot?.takeIf { decoded.isCurrent(it.source) }?.source?.values
 
     fun defaults() = listOf(
         Rule("google", "Google", "g", "https://www.google.com/search?q={query}",
@@ -56,10 +58,18 @@ object NativeRouteStore {
 
     /** Use on a worker when loading the search UI; does not erase invalid saved data. */
     @Synchronized fun loadAll(context: Context): List<Rule> {
-        val raw = context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null)
-        if (raw == null) return defaults().also { snapshot = it }
-        require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "规则文件过大" }
-        return decode(raw).also { snapshot = it }
+        return readSnapshot(context).source.values
+    }
+
+    private fun readSnapshot(context: Context): Published = try {
+        val source = decoded.read(context, FILE, KEY, WRITE_NONCE) { raw ->
+            if (raw == null) defaults() else decode(raw)
+        }
+        snapshot?.takeIf { it.source === source } ?: Published(source,
+            java.util.Collections.unmodifiableList(source.values.filter { it.enabled })).also { snapshot = it }
+    } catch (error: Exception) {
+        snapshot = null
+        throw error
     }
 
     /** Validate user-imported JSON without mutating current saved rules. */
@@ -127,7 +137,8 @@ object NativeRouteStore {
             intentAction = "android.intent.action.SEARCH")
     }
 
-    fun loadCached(context: Context): List<Rule> = loadAll(context).filter { it.enabled }
+    /** Query view shares decoding, but still reads current raw/nonce on every call. */
+    @Synchronized fun loadCached(context: Context): List<Rule> = readSnapshot(context).enabled
 
     @Synchronized fun save(context: Context, rules: List<Rule>) {
         validateAll(rules)
@@ -138,7 +149,7 @@ object NativeRouteStore {
             // earlier ambiguous commit result or app-process interruption.
             .putString(KEY, raw).putString(WRITE_NONCE, UUID.randomUUID().toString())
             .commit()) { "保存规则结果未确认；请重新读取并核对" }
-        snapshot = rules.toList()
+        readSnapshot(context)
     }
 
 
@@ -177,7 +188,7 @@ object NativeRouteStore {
             .putString(KEY, replacement)
             .putString(WRITE_NONCE, UUID.randomUUID().toString())
             .commit()) { "恢复结果未确认，原始规则和备份请重新核对" }
-        snapshot = fresh
+        readSnapshot(context)
     }
 
     /** A user-requested copy, never an automatic clipboard disclosure. */

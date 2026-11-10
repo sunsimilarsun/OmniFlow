@@ -16,18 +16,20 @@ class QueryWindowWiring(unittest.TestCase):
         self.assertNotIn('prepare(', s)
     def test_static_full_query_single_dispatch(self):
         s = source('SearchMainActivity')
-        block = s.split('val staticQueries =', 1)[1].split('val staticItems =', 1)[0]
+        block = s.split('val staticQueries =', 1)[1].split('val aliasResult =', 1)[0]
         self.assertIn('listOf(actual)', block)
         self.assertIn('choicesReady', block)
         self.assertNotIn('NativeStaticShortcutStore.search(', s)
-        self.assertIn('SearchStaticShortcutQuery.search(applicationContext, query, signal)', block)
+        self.assertIn('SearchStaticShortcutQuery.search(applicationContext, query, signal, false)', block)
+        self.assertIn('SearchQueryBatchPolicy.collect(staticQueries, checkEnrichment', s)
+        self.assertIn('SearchStaticShortcutQuery.search(applicationContext, query, enrichmentSignal)', s)
     def test_static_hide_before_scoring(self):
         s = source('SearchStaticShortcutQuery')
         self.assertLess(s.index('!includeOwner(ref.owner)'), s.index('SearchCandidatePolicy.rank'))
     def test_static_real_fields_and_existing_matcher(self):
         s = source('SearchStaticShortcutQuery')
         self.assertIn('listOf(ref.label, ref.appLabel, ref.owner)', s)
-        self.assertIn('NativeLocalSearch.reading(value)', s)
+        self.assertIn('NativeLocalSearch.readingForMatching(value)', s)
         self.assertIn('NativeAppNameMatcher.rank', s)
         self.assertIn('NativeStaticShortcutStore.item(ref, rank)', s)
     def test_static_identity_not_recreated(self):

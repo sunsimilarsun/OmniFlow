@@ -106,6 +106,13 @@ class SearchAppShortcutMenuFlowTest {
     private fun action(panel: FloatingSearchPanel, description: String) = views(panel.results).firstOrNull {
         it.isEnabled && it.isClickable && it.contentDescription?.toString() == description
     }
+    private fun currentPresentation(activity: SearchMainActivity, raw: String, afterGeneration: Long): Boolean {
+        val generation = ReflectionHelpers.getField<Long>(activity, "requestGeneration")
+        if (generation <= afterGeneration || !ReflectionHelpers.getField<Boolean>(activity, "presentationComplete")) return false
+        val rows = ReflectionHelpers.getField<Any?>(activity, "boundRows") ?: return false
+        return ReflectionHelpers.getField<String>(rows, "raw") == raw &&
+            ReflectionHelpers.getField<Long>(rows, "generation") == generation
+    }
     private fun main(block: (ActivityController<SearchMainActivity>, FloatingSearchPanel) -> Unit) {
         val controller = Robolectric.buildActivity(SearchMainActivity::class.java).setup()
         try {
@@ -160,13 +167,15 @@ class SearchAppShortcutMenuFlowTest {
     }
 
     @Test fun longPressPersistsOnceRefreshesMainAndRemainsSearchableAfterReentry() {
-        main { _, panel ->
+        main { controller, panel ->
             val dialog = openMenu(panel)
-            val originalAction = action(panel, "示例应用，快捷入口")
+            val originalGeneration = ReflectionHelpers.getField<Long>(controller.get(), "requestGeneration")
             longPress(dialog)
             await("saved and dialog closed by Main refresh") { saved().size == 1 && !dialog.isShowing }
             assertTrue(ShortcutMenuLauncherShadow.launches.isEmpty())
-            await("application cards refreshed") { action(panel, "示例应用，快捷入口")?.let { it !== originalAction } == true }
+            await("application cards refreshed") {
+                currentPresentation(controller.get(), "示例", originalGeneration) && action(panel, "示例应用，快捷入口") != null
+            }
             val again = openMenu(panel)
             assertTrue((list(again).adapter.getItem(0) as SearchAppShortcuts.Row).saved)
             longPress(again)
@@ -208,13 +217,15 @@ class SearchAppShortcutMenuFlowTest {
 
     @Test fun queryChangesAndPauseRejectOldMenuClicksAndLongPresses() = main { controller, panel ->
         val stale = openMenu(panel)
-        val originalAction = action(panel, "示例应用，快捷入口")
+        val originalGeneration = ReflectionHelpers.getField<Long>(controller.get(), "requestGeneration")
         panel.input.setText("示例应用")
         assertFalse(stale.isShowing)
         click(stale); longPress(stale); drainActions()
         assertTrue(saved().isEmpty())
         assertTrue(ShortcutMenuLauncherShadow.launches.isEmpty())
-        await("new query app card") { action(panel, "示例应用，快捷入口")?.let { it !== originalAction } == true }
+        await("new query app card") {
+            currentPresentation(controller.get(), "示例应用", originalGeneration) && action(panel, "示例应用，快捷入口") != null
+        }
         val paused = openMenu(panel)
         controller.pause()
         assertFalse(paused.isShowing)
@@ -272,11 +283,13 @@ class SearchAppShortcutMenuFlowTest {
                 assertTrue(ShortcutMenuLauncherShadow.launches.isEmpty())
             }
             val (oldMenu, oldPrompt) = openPrompt()
-            val originalAction = action(panel, "示例应用，快捷入口")
+            val originalGeneration = ReflectionHelpers.getField<Long>(controller.get(), "requestGeneration")
             panel.input.setText("示例应用")
             assertFalse(oldMenu.isShowing)
             rejected(oldPrompt)
-            await("new application card after query") { action(panel, "示例应用，快捷入口")?.let { it !== originalAction } == true }
+            await("new application card after query") {
+                currentPresentation(controller.get(), "示例应用", originalGeneration) && action(panel, "示例应用，快捷入口") != null
+            }
             val (pausedMenu, pausedPrompt) = openPrompt()
             controller.pause()
             assertFalse(pausedMenu.isShowing)

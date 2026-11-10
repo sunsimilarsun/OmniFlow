@@ -305,6 +305,7 @@ internal class FloatingSearchPanel(
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(0, -2, 1f))
         if (saveLabel != null) footer.addView(ImageButton(context).apply {
+            tag = "result_save"
             setImageDrawable(if (onSave == null) OmniGlyph("bookmark", style.quiet)
                 else SearchProductGlyph("plus", style.accent))
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -345,6 +346,71 @@ internal class FloatingSearchPanel(
         }
         results.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
     }
+
+    /** Reorder existing leaf cards without rebuilding them or their icons. Only our bounded
+     * two-cell row containers are reused; ordinary rows, links and headings stay full width. */
+    fun reconcileResultCards(prefix: List<View>, cards: List<Pair<View, Boolean>>) {
+        val usedRows = mutableSetOf<View>()
+        val blocks = prefix.toMutableList()
+        fun move(parent: ViewGroup, child: View, index: Int, params: ViewGroup.LayoutParams) {
+            if (child.parent === parent && parent.getChildAt(index) === child) {
+                val old = child.layoutParams
+                val unchanged = old === params || (old is LinearLayout.LayoutParams && params is LinearLayout.LayoutParams &&
+                    old.width == params.width && old.height == params.height && old.weight == params.weight &&
+                    old.gravity == params.gravity && old.marginStart == params.marginStart && old.marginEnd == params.marginEnd &&
+                    old.leftMargin == params.leftMargin && old.rightMargin == params.rightMargin &&
+                    old.topMargin == params.topMargin && old.bottomMargin == params.bottomMargin)
+                if (!unchanged) child.layoutParams = params
+                return
+            }
+            (child.parent as? ViewGroup)?.removeView(child)
+            parent.addView(child, index.coerceAtMost(parent.childCount), params)
+        }
+        fun column(right: Boolean) = LinearLayout.LayoutParams(0, -1, 1f).apply {
+            if (right) marginStart = dp(4) else marginEnd = dp(4)
+        }
+        var index = 0
+        while (index < cards.size) {
+            val (first, compact) = cards[index++]
+            if (!compact) { blocks.add(first); continue }
+            val second = cards.getOrNull(index)?.takeIf { it.second }?.first
+            if (second != null) index++
+            val row = sequenceOf(first.parent, second?.parent).filterIsInstance<LinearLayout>()
+                .firstOrNull { it.tag == "shortcut_grid_row" && it !in usedRows }
+                ?: LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false
+                    tag = "shortcut_grid_row"
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
+                }
+            usedRows.add(row)
+            val right = second ?: (0 until row.childCount).map(row::getChildAt)
+                .firstOrNull { it.tag == "shortcut_grid_empty" } ?: Space(context).apply {
+                    tag = "shortcut_grid_empty"; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+            move(row, first, 0, column(false))
+            move(row, right, 1, column(true))
+            while (row.childCount > 2) row.removeViewAt(2)
+            blocks.add(row)
+        }
+        // Remove stale cards/footer before any later frame adds new results.
+        for (i in results.childCount - 1 downTo 0) {
+            if (results.getChildAt(i) !in blocks) results.removeViewAt(i)
+        }
+        blocks.forEachIndexed { position, block ->
+            move(results, block, position, block.layoutParams ?: LinearLayout.LayoutParams(-1, -2))
+        }
+        hints.clear(); noticeView = null
+        resultScroll.visibility = View.VISIBLE
+    }
+
+    fun setResultCardEnabled(card: View, enabled: Boolean, canSave: Boolean) {
+        fun visit(view: View) {
+            view.isEnabled = enabled && (view.tag != "result_save" || canSave)
+            if (view is ViewGroup) for (i in 0 until view.childCount) visit(view.getChildAt(i))
+        }
+        visit(card)
+    }
     fun cardWithIcon(title: String, subtitle: String, kind: String,
                      bindIcon: ((ImageView) -> Unit)? = null, saveLabel: String? = null,
                      onSave: (() -> Unit)? = null, click: () -> Unit): View {
@@ -370,6 +436,7 @@ internal class FloatingSearchPanel(
         row.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
         if (saveLabel != null) {
             row.addView(style.button(saveLabel) { onSave?.invoke() }.apply {
+                tag = "result_save"
                 isEnabled = onSave != null
                 contentDescription = "$title，$saveLabel"
             })
@@ -380,15 +447,16 @@ internal class FloatingSearchPanel(
         row.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
         return row
     }
-    fun resultHeading(title: String, subtitle: String) {
+    fun resultHeadingView(title: String, subtitle: String): View {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(3), dp(8), dp(3), dp(9))
         }
         row.addView(style.label(title, 11f, style.sub), LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(style.label(subtitle, 10f, style.quiet))
-        results.addView(row)
+        return row
     }
+    fun resultHeading(title: String, subtitle: String) { results.addView(resultHeadingView(title, subtitle)) }
     fun clearResults() { results.removeAllViews(); hints.clear(); noticeView = null; resultScroll.visibility = View.VISIBLE }
     fun notice(text: String) {
         val notice = noticeView?.takeIf { it.parent === results } ?: style.label("", 12f, style.sub).apply {

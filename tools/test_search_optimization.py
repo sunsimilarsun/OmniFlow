@@ -31,7 +31,9 @@ class SearchOptimizationSourceTest(unittest.TestCase):
         self.assertIn('SearchQueryBatchPolicy.variants(parsed)',text('SearchMainActivity'))
     def test_failure_batch_is_wired(self):
         s=text('SearchMainActivity');self.assertIn('SearchQueryBatchPolicy.collect',s)
-        self.assertIn('{ it is OperationCanceledException }',s);self.assertIn('local.failures > 0',s)
+        self.assertIn('{ it is OperationCanceledException }',s);self.assertIn('currentLocal.failures > 0',s)
+        self.assertIn('enriched?.local?.takeIf { it.failures == 0 }',s)
+        self.assertIn('enriched?.static?.takeIf { it.failures == 0 } ?: staticResult',s)
     def test_all_keyword_statuses_merged(self):
         s=text('SearchMainActivity');self.assertIn('SearchQueryBatchPolicy.mergeStatus(results.map(field))',s)
         self.assertIn('contactsStatus = merge { it.contactsStatus }',s)

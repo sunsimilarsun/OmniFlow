@@ -42,6 +42,7 @@ import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.shadows.ShadowApplicationPackageManager
 import org.robolectric.shadows.ShadowLauncherApps
+import org.robolectric.util.ReflectionHelpers
 
 /** Actual Main/menu/import/store flow with arbitrary publishers and a controlled resolver.
  * No third-party process is run; handoff acceptance does not validate a destination screen. */
@@ -123,6 +124,13 @@ class SearchImportedShortcutMenuFlowTest {
     }
     private fun savedHit(panel: FloatingSearchPanel) = views(panel.results).firstOrNull {
         it.isEnabled && it.isClickable && it.contentDescription?.toString()?.startsWith("$importedName，") == true
+    }
+    private fun currentPresentation(activity: SearchMainActivity, raw: String, afterGeneration: Long): Boolean {
+        val generation = ReflectionHelpers.getField<Long>(activity, "requestGeneration")
+        if (generation <= afterGeneration || !ReflectionHelpers.getField<Boolean>(activity, "presentationComplete")) return false
+        val rows = ReflectionHelpers.getField<Any?>(activity, "boundRows") ?: return false
+        return ReflectionHelpers.getField<String>(rows, "raw") == raw &&
+            ReflectionHelpers.getField<Long>(rows, "generation") == generation
     }
     private fun main(block: (ActivityController<SearchMainActivity>, FloatingSearchPanel) -> Unit) {
         val controller = Robolectric.buildActivity(SearchMainActivity::class.java).setup()
@@ -244,7 +252,7 @@ class SearchImportedShortcutMenuFlowTest {
         var savedRule: NativeRouteStore.Rule? = null
         main { controller, panel ->
             val dialog = openMenu(panel)
-            val oldAction = action(panel, "示例甲，快捷入口")
+            val originalGeneration = ReflectionHelpers.getField<Long>(controller.get(), "requestGeneration")
             longPress(dialog, importedName)
             await("candidate saved and Main reload started") {
                 rules().any { it.packageName == owner && it.urlTemplate == importedUri } && !dialog.isShowing
@@ -254,7 +262,9 @@ class SearchImportedShortcutMenuFlowTest {
             assertEquals("deepLink", savedRule.actionType)
             assertTrue(savedRule.enabled)
             assertNull("long press must not execute", shadowOf(controller.get()).nextStartedActivity)
-            await("Main rereads saved rules") { action(panel, "示例甲，快捷入口")?.let { it !== oldAction } == true }
+            await("Main rereads saved rules") {
+                currentPresentation(controller.get(), "示例", originalGeneration) && action(panel, "示例甲，快捷入口") != null
+            }
             val again = openMenu(panel)
             assertTrue(rows(again).single { it.title == importedName }.saved)
             assertEquals(1, rows(again).count { it.title == importedName })
@@ -264,15 +274,19 @@ class SearchImportedShortcutMenuFlowTest {
             assertNull(shadowOf(controller.get()).nextStartedActivity)
             again.dismiss()
             for (query in listOf(importedName, "importalpha")) {
-                val oldHit = savedHit(panel)
+                val previousGeneration = ReflectionHelpers.getField<Long>(controller.get(), "requestGeneration")
                 panel.input.setText(query)
-                await("saved entry matches $query in fresh results") { savedHit(panel)?.let { it !== oldHit } == true }
+                await("saved entry matches $query in fresh results") {
+                    currentPresentation(controller.get(), query, previousGeneration) && savedHit(panel) != null
+                }
             }
         }
         main { controller, panel ->
-            val oldHit = savedHit(panel)
+            val previousGeneration = ReflectionHelpers.getField<Long>(controller.get(), "requestGeneration")
             panel.input.setText(importedName)
-            await("saved import searchable after a new Main") { savedHit(panel)?.let { it !== oldHit } == true }
+            await("saved import searchable after a new Main") {
+                currentPresentation(controller.get(), importedName, previousGeneration) && savedHit(panel) != null
+            }
             assertEquals(savedRule, rules().single { it.packageName == owner })
             assertNull(shadowOf(controller.get()).nextStartedActivity)
         }

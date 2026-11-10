@@ -10,6 +10,8 @@ internal object SearchPerformancePolicy {
     // never evidence that the Provider contains no matches or that Binder has stopped running.
     const val PROVIDER_BUDGET_MS = 1200L
     const val APP_SEARCH_BUDGET_MS = 1200L
+    // Optional phonetic enrichment never holds the initial name/package results.
+    const val LOCAL_ENRICHMENT_BUDGET_MS = 2500L
 
     fun queryDelayMs(previousAtMs: Long?, nowMs: Long): Long = when {
         previousAtMs == null || nowMs < previousAtMs -> 0L

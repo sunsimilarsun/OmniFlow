@@ -4,11 +4,14 @@ import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.CancellationException
 
-/** Query-local planning and failure isolation. Never stores queries or bypasses cancellation. */
+/** Query-local planning and failure isolation. No persisted queries or access decisions. */
 internal object SearchQueryBatchPolicy {
     private val whitespace = Regex("\\s+")
-    fun fold(value: String): String = Normalizer.normalize(value, Normalizer.Form.NFKC)
-        .lowercase(Locale.ROOT).trim().replace(whitespace, " ")
+    private val folded = SearchPreparedTextCache<String, String>(1024)
+    fun fold(value: String): String = folded.get(value, value.length) {
+        Normalizer.normalize(value, Normalizer.Form.NFKC)
+            .lowercase(Locale.ROOT).trim().replace(whitespace, " ")
+    }
 
     /** Keep phrase boundaries and all distinct terms, without repeating NFKC/case-equivalent lookups. */
     fun variants(parsed: SearchQueryParser.Parsed): List<String> {
