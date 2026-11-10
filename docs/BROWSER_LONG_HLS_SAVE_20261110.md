@@ -31,4 +31,39 @@ V1 JSON 不变。新版 AES 保存要求同签名精确 Activity 同时声明整
 
 ## 验证与交付
 
-实现和回归进行中；最终源码、测试数量、Lint、APK 哈希及手机复测结果将在实际完成后记录。旧 0.4.3 的测试和安装结果只作为历史基线。全程仅本地开发与编译，未执行 GitHub Actions、推送、PR 或合并。
+Browser 源码 `b0f24a6c6bd3fd4c3258b384f1e696fa46241f81`，输入指纹 `e727ecc1b0575d2d6b4d7249a15e44f3a1d7c51485797011f64419b4e98bf531`；构建前后及独立复核一致。
+Media 源码 `f2e7fd72764c5d19f9997bce3fc69d0f01d52cde`，输入指纹 `2bb9ab35a161fc381b9b928bc678494967e586c22b696396f1eab593fae5239d`；源码、生成的 native 文件及归档测试/Lint XML 已独立核对。
+
+| 应用/构建 | 测试 | 失败/错误/跳过 | Lint 错误/警告 |
+| --- | ---: | --- | --- |
+| Browser benchmark | 369 | 0/0/0 | 0/0 |
+| Browser debug | 369 | 0/0/0 | 0/0 |
+| Media debug | 273 | 0/0/0 | 0/91 |
+| Media benchmark | 273 | 0/0/0 | 0/91 |
+
+Media 的既有警告数量单独列出，不能将 Browser 零警告称为所有应用零警告。
+
+真实长清单回归使用无用户内容的 74,241 字节、300 个 TS 分片、单个 AES 密钥的合成样本。先缓存一个片段再保存，已有分片复用，其余补齐；长清单明文与 AES 输出均为约 24 秒、599 个视频样本和 1125 个音频样本，离线导出无 HTTP。输入夹具独立解码为 600 帧，和导出样本计数分别记录。更多证据见 Media 工作树 `docs/MEDIA_LONG_HLS_SAVE_20261110.md`。
+
+Browser 回归覆盖自动小样本→显式完整读取→单次交接、旧 Media 升级提示、边界及取消/代次失效。网络读取与解析限制仍存在，超限会明确说明，不能宣称所有 HLS 布局或任意网站均支持。
+
+工件目录：`D:/Android/Builds/OmniFlow-browser-long-hls-20261110/verified-final`、`D:/Android/Builds/OmniFlow-media-long-hls-20261110/verified-final`。
+
+| APK | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| `OmniFlow-Browser-0.4.4-dev-11-benchmark.apk` | 445390 | `f65daf7fd9ae2126ca7ceffc3b323f90f6ee4813f510005fae32701c9fc4cf26` |
+| `OmniFlow-Browser-0.4.4-dev-11-debug.apk` | 2466537 | `1156132575017857aaa125bfe0a682f2b7ab32ca284f6c8d8288fd22649f174c` |
+| `OmniFlow-Media-0.4.4-dev-debug.apk` | 8930220 | `e322e596dd94728901f29152322ef8a46237ad013c7b76402268524ceca998dd` |
+| `OmniFlow-Media-0.4.4-dev-benchmark.apk` | 2221448 | `48524802862ac7583ca73e5b45de74c3389caa9125a0425ad661a1f2c137aa83` |
+
+4 个 APK 的身份、版本、哈希、v2 签名和同证书配套检查通过；两个 Benchmark 均不可调试。实际 Media APK 的两项 AES 能力元数据均为整数 1，优化 DEX 保留 HLS/DASH 工厂及公开构造器。3 份既有试播 wire fixtures 逐字节一致。沿用本机测试证书，非生产签名；未测帧率或性能基准。
+
+## 手机复测与限制
+
+2026-11-10 用户明确要求安装 0.4.4；已通过 USB 对 Redmi K60E 保留数据升级两款最终 Benchmark APK，ADB 均返回 Success，dumpsys 核实 Browser 0.4.4-dev/code11、Media 0.4.4-dev/code9。已请用户刷新原网页、重新嗅探后复测边下边播及保存；真实网站播放、保存进度和离线结果尚待用户确认，不能以安装成功代替功能验收。
+
+详细设备证据：`D:/Android/Builds/OmniFlow-browser-long-hls-20261110/device-verification.json`。先前 0.4.3 的用户失败及安装记录仍保留；本地 HTTP/Robolectric 回归不替代真实网站、硬件解码、全部 SAF 提供方或后台重启验收。
+
+自动审批曾在执行前拒绝 ADB 开页面/读取 UI 的组合操作，仅返回 blocked by policy，无进一步原因，未绕过。手机界面由用户手动操作；数据保留安装与应用日志读取另行记录。
+
+仅本地开发、测试和 APK 编译；未运行 GitHub Actions、推送、PR 或合并，原主工作树及既有未跟踪文件保留。
