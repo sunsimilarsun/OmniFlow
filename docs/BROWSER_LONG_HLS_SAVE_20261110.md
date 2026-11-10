@@ -60,7 +60,7 @@ Browser 回归覆盖自动小样本→显式完整读取→单次交接、旧 Me
 
 ## 手机复测与限制
 
-2026-11-10 用户明确要求安装 0.4.4；已通过 USB 对 Redmi K60E 保留数据升级两款最终 Benchmark APK，ADB 均返回 Success，dumpsys 核实 Browser 0.4.4-dev/code11、Media 0.4.4-dev/code9。已请用户刷新原网页、重新嗅探后复测边下边播及保存；真实网站播放、保存进度和离线结果尚待用户确认，不能以安装成功代替功能验收。
+2026-11-10 用户明确要求安装 0.4.4；已通过 USB 对 Redmi K60E 保留数据升级两款最终 Benchmark APK，ADB 均返回 Success，dumpsys 核实 Browser 0.4.4-dev/code11、Media 0.4.4-dev/code9。用户随后报告“测试成功了”，对应此前边下边播和保存复测；未单独确认离线完整播放、后台恢复或所有站点。用户另反馈同页两条嗅探资源处理不同；只读手机当前UI和源码核对为网络HLS候选与blob网页播放器入口，后者显示720x1280，不构成两者已配对的证据。
 
 详细设备证据：`D:/Android/Builds/OmniFlow-browser-long-hls-20261110/device-verification.json`。先前 0.4.3 的用户失败及安装记录仍保留；本地 HTTP/Robolectric 回归不替代真实网站、硬件解码、全部 SAF 提供方或后台重启验收。
 
