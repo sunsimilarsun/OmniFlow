@@ -62,6 +62,9 @@ class BrowserActivity : Activity() {
         private const val STATE_URLS = "omniflow.browser.tabs"
         private const val STATE_TITLES = "omniflow.browser.titles"
         private const val STATE_ACTIVE = "omniflow.browser.active"
+        private const val STATE_SESSION_PAUSED = "omniflow.browser.sessionPaused"
+        private const val STATE_RECOVERY_OPEN = "omniflow.browser.recoveryOpen"
+        private const val STATE_RENDERER_FAILURES = "omniflow.browser.rendererFailures"
         private const val MAX_TABS = 8
         private const val MEDIA_PLAYER_REQUEST = 5201
         private const val MEDIA_LIBRARY_REQUEST = 5202
@@ -79,11 +82,13 @@ class BrowserActivity : Activity() {
     }
 
     private data class DocumentSnapshot(val url: String, val context: String, val epoch: Long)
+    private data class IncomingRequest(val result: BrowserIncomingPolicy.Result, val openReader: Boolean)
     private data class Tab(
         @Volatile var url: String,
         var title: String = "",
         @Volatile var browser: WebView? = null,
         var loadFailed: Boolean = false,
+        var rendererFailed: Boolean = false,
         val blockedCount: AtomicInteger = AtomicInteger(),
         val sniffer: MediaSniffer = MediaSniffer(),
         val domScanGate: BrowserDomScanGate = BrowserDomScanGate(),
@@ -104,6 +109,16 @@ class BrowserActivity : Activity() {
     private lateinit var browserUi: BrowserChromePanel
     private lateinit var browserGestures: BrowserGestureController
     private lateinit var bookmarks: BrowserBookmarkStore
+    private lateinit var preferences: BrowserPreferences
+    private lateinit var sessionStore: BrowserSessionStore
+    private lateinit var homePanel: BrowserHomePanel
+    private var sessionWritesPaused = false
+    private var sessionClosed = false
+    private var sessionFailureShown = false
+    private var sessionSaveTask: Runnable? = null
+    private var lastRestoreEnabled = true
+    private var sessionRecoveryDialog: AlertDialog? = null
+    private var recoveryIncomingRequest: IncomingRequest? = null
     private var browserQueryGeneration = 0
     private var browserSearchWorker: ExecutorService? = null
     private val browserSearchHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -173,37 +188,71 @@ class BrowserActivity : Activity() {
         pendingUserScriptExportHash = savedInstanceState?.getString(STATE_PENDING_EXPORT_HASH)
         subscriptions = BrowserSubscriptionManager.get(this)
         filterGeneration = subscriptions.snapshotGeneration()
+        preferences = BrowserPreferences(this)
+        sessionStore = BrowserSessionStore(this)
+        lastRestoreEnabled = preferences.restoreSession
+        val savedSession = if (preferences.restoreSession) sessionStore.load() else null
+        sessionWritesPaused = savedInstanceState?.getBoolean(STATE_SESSION_PAUSED, false) == true ||
+            (preferences.restoreSession && sessionStore.loadError != null)
         buildChrome()
 
         val restoredUrls = savedInstanceState?.getStringArrayList(STATE_URLS)
         val restoredTitles = savedInstanceState?.getStringArrayList(STATE_TITLES)
+        val rendererFailures = savedInstanceState?.getBooleanArray(STATE_RENDERER_FAILURES)
         if (!restoredUrls.isNullOrEmpty()) {
             for ((index, url) in restoredUrls.take(MAX_TABS).withIndex()) {
                 val normalized = BrowserUrlPolicy.normalize(url) ?: BrowserUrlPolicy.BLANK
-                tabs.add(Tab(normalized, restoredTitles?.getOrNull(index).orEmpty().take(300)))
+                tabs.add(Tab(normalized, restoredTitles?.getOrNull(index).orEmpty().take(300),
+                    rendererFailed = rendererFailures?.getOrNull(index) == true))
             }
             active = (savedInstanceState.getInt(STATE_ACTIVE, 0)).coerceIn(0, tabs.lastIndex)
             activate(active)
+        } else if (savedSession != null && !savedSession.wasActive) {
+            restoreSession(savedSession)
+            handleIncomingIntent(intent, replaceInitial = false)
         } else {
-            val incoming = incomingUrl(intent)
-            pendingExplicitReader = runCatching { intent?.getBooleanExtra(EXTRA_OPEN_READER, false) == true }.getOrDefault(false)
-            addTab(incoming, showInvalid = true)
+            sessionWritesPaused = sessionWritesPaused || savedSession?.wasActive == true
+            addTab(if (hasIncomingRequest(intent) || sessionWritesPaused) BrowserUrlPolicy.BLANK else preferences.homepageUrl)
+            if (!sessionWritesPaused) handleIncomingIntent(intent, replaceInitial = true)
         }
+        if (sessionWritesPaused && (savedInstanceState == null || savedInstanceState.getBoolean(STATE_RECOVERY_OPEN))) {
+            val pending = if (savedInstanceState == null) readIncomingRequest(intent)
+                else if (savedInstanceState.getBoolean("browser.recoveryHasInput")) IncomingRequest(
+                    BrowserIncomingPolicy.Result(savedInstanceState.getString("browser.recoveryUrl"),
+                        savedInstanceState.getString("browser.recoveryText"), savedInstanceState.getString("browser.recoveryError")),
+                    savedInstanceState.getBoolean("browser.recoveryReader")) else null
+            showSessionRecovery(savedSession, pending)
+        }
+        refreshBrowserAppearance()
     }
 
     override fun onNewIntent(incoming: Intent) {
         super.onNewIntent(incoming)
         setIntent(incoming)
         if (incoming.action == Intent.ACTION_MAIN) return
-        pendingExplicitReader = runCatching { incoming.getBooleanExtra(EXTRA_OPEN_READER, false) }.getOrDefault(false)
-        addTab(incomingUrl(incoming), showInvalid = true)
+        if (sessionRecoveryDialog?.isShowing == true) {
+            recoveryIncomingRequest = readIncomingRequest(incoming)
+            return
+        }
+        handleIncomingIntent(incoming, replaceInitial = false)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putStringArrayList(STATE_URLS,
             ArrayList(tabs.map { BrowserUrlPolicy.normalize(it.browser?.url ?: it.url) ?: BrowserUrlPolicy.BLANK }))
         outState.putStringArrayList(STATE_TITLES, ArrayList(tabs.map { it.title.take(300) }))
+        outState.putBooleanArray(STATE_RENDERER_FAILURES, tabs.map { it.rendererFailed }.toBooleanArray())
         outState.putInt(STATE_ACTIVE, active)
+        outState.putBoolean(STATE_SESSION_PAUSED, sessionWritesPaused)
+        outState.putBoolean(STATE_RECOVERY_OPEN, sessionRecoveryDialog?.isShowing == true)
+        recoveryIncomingRequest?.let { request ->
+            // Persist only our bounded parsed input, never arbitrary Intent extras.
+            outState.putBoolean("browser.recoveryHasInput", true)
+            outState.putString("browser.recoveryUrl", request.result.url)
+            outState.putString("browser.recoveryText", request.result.searchText)
+            outState.putString("browser.recoveryError", request.result.error)
+            outState.putBoolean("browser.recoveryReader", request.openReader)
+        }
         outState.putString(STATE_PENDING_EXPORT_ID, pendingUserScriptExportId)
         outState.putString(STATE_PENDING_EXPORT_HASH, pendingUserScriptExportHash)
         outState.putString("browser.pendingMediaRequest", pendingMediaRequestId)
@@ -214,11 +263,14 @@ class BrowserActivity : Activity() {
 
     override fun onStart() {
         super.onStart(); stopped = false
+        markSessionActive(true)
         if (this::subscriptions.isInitialized) subscriptionLease = subscriptions.attachScreen()
     }
 
     override fun onStop() {
         stopped = true
+        saveSessionNow()
+        markSessionActive(false)
         subscriptionLease?.close(); subscriptionLease = null
         if (this::siteAccess.isInitialized) siteAccess.cancelPending()
         super.onStop()
@@ -228,7 +280,7 @@ class BrowserActivity : Activity() {
         super.onResume()
         resumed = true
         currentBrowser()?.onResume()
-        browserUi.refreshPalette()
+        refreshBrowserAppearance()
         if (sniffingEnabled) scheduleDomObservation()
         subscriptions.checkOnBrowserOpened()
         val latest = subscriptions.snapshotGeneration()
@@ -258,6 +310,8 @@ class BrowserActivity : Activity() {
         browserQueryGeneration++
         browserSearchHandler.removeCallbacksAndMessages(null)
         browserSearchWorker?.shutdownNow()
+        sessionSaveTask = null
+        sessionRecoveryDialog?.dismiss(); sessionRecoveryDialog = null
         if (this::browserGestures.isInitialized) browserGestures.cancel()
         mediaProbeWorkers?.shutdownNow()
         mediaProbeWorkers = null
@@ -326,6 +380,10 @@ class BrowserActivity : Activity() {
         }
         mainLayout.addView(status)
         webContainer = FrameLayout(this)
+        homePanel = BrowserHomePanel(this, ::openPage, { browserUi.openSearch(false) },
+            ::showBookmarkManager, ::showSettings).apply { visibility = View.GONE }
+        webContainer.addView(homePanel, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         mainLayout.addView(webContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(mainLayout, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         browserUi = BrowserChromePanel(this, ::browserUiCommand, ::submitBrowserSearch,
@@ -350,7 +408,8 @@ class BrowserActivity : Activity() {
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
         if (this::browserGestures.isInitialized && this::browserUi.isInitialized) {
             val footer = if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) browserUi.footerBounds() else noFooterBounds
-            val outcome = browserGestures.accept(event, currentBrowser(), footer,
+            val gesturePage = if (homePanel.visibility == View.VISIBLE) null else currentBrowser()
+            val outcome = browserGestures.accept(event, gesturePage, footer,
                 fullScreenView == null && readerPanel == null && !browserUi.overlayOpen)
             if (outcome.consume) {
                 if (outcome.cancelTouch) {
@@ -381,12 +440,15 @@ class BrowserActivity : Activity() {
             "back" -> currentBrowser()?.let { if (it.canGoBack()) it.goBack() }
             "forward" -> currentBrowser()?.let { if (it.canGoForward()) it.goForward() }
             "refresh" -> reloadCurrentTab()
-            "home" -> { browserUi.closeSearch(); address.setText(BrowserUrlPolicy.BLANK); navigateTyped() }
+            "home" -> openPage(preferences.homepageUrl)
             "tabs" -> showTabs()
             "history" -> showHistory()
             "reader" -> { browserUi.closeSearch(); if (readerPanel != null) dismissReader() else extractReaderText() }
             "media" -> { browserUi.closeSearch(); showMediaCandidates() }
-            "downloads" -> openMediaLibrary()
+            "downloads" -> showDownloads()
+            "settings" -> showSettings()
+            "subscriptions" -> startActivity(Intent(this, BrowserSubscriptionsActivity::class.java))
+            "about" -> showAbout()
             "adblock" -> showCleanupMenu()
             "bookmark" -> showBookmarkActions()
             "gestures" -> showBrowserGestures()
@@ -402,6 +464,8 @@ class BrowserActivity : Activity() {
     }.also { browserSearchWorker = it }
 
     private fun loadBrowserSources() {
+        val defaultEngine = BrowserSearchPolicy.engines.first { it.id == preferences.defaultEngine }
+        browserUi.setAutomaticSourceLabel(getString(R.string.browser_default_search_source, defaultEngine.label))
         browserUi.setSources(BrowserSearchPolicy.engines.map { it.id to it.label })
     }
 
@@ -428,43 +492,236 @@ class BrowserActivity : Activity() {
     }
 
     private fun submitBrowserSearch(raw: String, engineId: String?) {
-        val url = BrowserSearchPolicy.resolve(raw, engineId)
+        if (raw.length > BrowserUrlPolicy.MAX_URL_LENGTH) {
+            showMessage("输入超过 16,384 字符，请缩短后重试；原输入已保留")
+            return
+        }
+        val url = BrowserSearchPolicy.resolve(raw, engineId, preferences.defaultEngine)
         if (url == null) { showMessage("请输入网页地址或关键词；不支持的协议已阻止"); return }
+        if (url.length > BrowserUrlPolicy.MAX_URL_LENGTH) {
+            showMessage("搜索文字编码后超过网址长度上限，请缩短关键词；原输入已保留")
+            return
+        }
         browserUi.closeSearch(); address.setText(url); navigateTyped()
     }
 
-    private fun incomingUrl(value: Intent?): String? {
+    private fun hasIncomingRequest(value: Intent?): Boolean = runCatching {
+        value?.action in setOf(Intent.ACTION_VIEW, Intent.ACTION_SEND) || value?.hasExtra(EXTRA_URL) == true
+    }.getOrDefault(false)
+
+    private fun handleIncomingIntent(value: Intent?, replaceInitial: Boolean) {
+        handleIncomingRequest(readIncomingRequest(value), replaceInitial)
+    }
+
+    private fun readIncomingRequest(value: Intent?): IncomingRequest? {
+        if (!hasIncomingRequest(value)) return null
         val raw = runCatching { when (value?.action) {
             Intent.ACTION_VIEW -> value.dataString
             Intent.ACTION_SEND -> value.getStringExtra(Intent.EXTRA_TEXT)
             else -> value?.getStringExtra(EXTRA_URL)
         } }.getOrNull()
-        return raw?.takeIf { it.length <= 16384 }?.let { BrowserUrlPolicy.normalize(it) }
+        return IncomingRequest(BrowserIncomingPolicy.parse(raw),
+            runCatching { value?.getBooleanExtra(EXTRA_OPEN_READER, false) == true }.getOrDefault(false))
+    }
+
+    private fun handleIncomingRequest(request: IncomingRequest?, replaceInitial: Boolean) {
+        request ?: return
+        val result = request.result
+        if (result.url != null) {
+            pendingExplicitReader = request.openReader
+            if (replaceInitial) openPage(result.url) else openIncomingTab(result.url)
+        } else {
+            pendingExplicitReader = false
+            browserUi.openSearch(false)
+            address.setText(result.searchText.orEmpty())
+            address.setSelection(address.text.length)
+            if (result.error != null) showMessage(result.error)
+            else showMessage("已填入分享文字，确认后搜索")
+        }
+    }
+
+    private fun openIncomingTab(url: String) {
+        if (tabs.size < MAX_TABS) { addTab(url); return }
+        AlertDialog.Builder(this).setTitle("标签已达上限")
+            .setMessage("已打开 8 个标签。可在当前标签打开此链接，或先关闭其他标签。")
+            .setPositiveButton("在当前标签打开") { _, _ -> openPage(url) }
+            .setNegativeButton("取消") { _, _ -> pendingExplicitReader = false }
+            .setNeutralButton("管理标签") { _, _ ->
+                pendingExplicitReader = false
+                browserUi.openSearch(false); address.setText(url); showTabs()
+            }.setOnCancelListener { pendingExplicitReader = false }.show()
+    }
+
+    private fun openPage(url: String) {
+        browserUi.closeSearch()
+        address.setText(url)
+        navigateTyped()
     }
 
     private fun showBookmarkActions() {
-        val page = currentBrowser()?.url.orEmpty()
+        val page = currentTab()?.url.orEmpty()
+        val pageTitle = currentTab()?.title.orEmpty()
         AlertDialog.Builder(this).setTitle("网页收藏")
-            .setItems(arrayOf("收藏／取消收藏当前页", "查看收藏")) { _, index ->
+            .setItems(arrayOf("收藏／取消收藏当前页", "管理收藏")) { _, index ->
                 try {
-                    if (index == 0) showMessage(if (bookmarks.toggle(page, currentTab()?.title.orEmpty())) "已收藏当前网页" else "已取消收藏")
-                    else {
-                        val list = bookmarks.list()
-                        if (list.isEmpty()) showMessage("尚无网页收藏")
-                        else AlertDialog.Builder(this).setTitle("网页收藏")
-                            .setItems(list.map { it.title.ifBlank { it.url } }.toTypedArray()) { _, i ->
-                                browserUi.closeSearch(); address.setText(list[i].url); navigateTyped()
-                            }.setNegativeButton("关闭", null).show()
+                    if (index == 0) {
+                        if (!BrowserUrlPolicy.isNetworkUrl(page)) {
+                            showMessage("请先打开 HTTP/HTTPS 网页，再收藏当前页")
+                        } else {
+                            showMessage(if (bookmarks.toggle(page, pageTitle)) "已收藏当前网页" else "已取消收藏")
+                            refreshHome()
+                        }
+                    } else {
+                        showBookmarkManager()
                     }
-                } catch (_: Exception) { showMessage("收藏操作未完成；原记录未清空。") }
+                } catch (error: Exception) { showMessage(error.message ?: "收藏操作未完成；原记录未清空。") }
             }.setNegativeButton("关闭", null).show()
+    }
+
+    private fun showBookmarkManager() {
+        BrowserBookmarkManager(this, bookmarks, ::openPage, ::refreshHome).show()
+    }
+
+    private fun showSettings() {
+        browserUi.closeSearch()
+        BrowserSettingsPanel(this, preferences, ::browserUiCommand) {
+            if (lastRestoreEnabled && !preferences.restoreSession) {
+                sessionStore.clear()
+                sessionWritesPaused = false
+            }
+            lastRestoreEnabled = preferences.restoreSession
+            refreshBrowserAppearance()
+            if (preferences.restoreSession) { saveSessionNow(); markSessionActive(!stopped) }
+        }.show()
+    }
+
+    private fun refreshBrowserAppearance() {
+        if (!this::browserUi.isInitialized) return
+        val palette = OmniPalette.current(this)
+        root.setBackgroundColor(palette.screen)
+        status.setBackgroundColor(palette.wash); status.setTextColor(palette.text)
+        window.statusBarColor = palette.screen
+        window.navigationBarColor = palette.screen
+        if (fullScreenView == null) window.decorView.systemUiVisibility = if (palette.dark) 0 else {
+            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                if (Build.VERSION.SDK_INT >= 26) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
+        }
+        browserUi.refreshPalette()
+        loadBrowserSources()
+        refreshHome()
+    }
+
+    private fun refreshHome() {
+        if (!this::homePanel.isInitialized || !this::bookmarks.isInitialized) return
+        val showingHome = currentTab()?.url == BrowserUrlPolicy.BLANK && readerPanel == null
+        homePanel.visibility = if (showingHome) View.VISIBLE else View.GONE
+        if (!showingHome) return
+        val saved = runCatching { bookmarks.list() }
+        val recent = if (preferences.showRecent) history.list().take(6) else emptyList()
+        homePanel.render(saved.getOrDefault(emptyList()).filter { it.pinned }
+            .map { BrowserHomePanel.Item(it.title, it.url) },
+            recent.map { BrowserHomePanel.Item(it.title, it.url) }, preferences.showRecent)
+        homePanel.bringToFront()
+        browserUi.revealChrome()
+        if (saved.isFailure) showMessage("收藏暂不可读，首页未展示固定收藏；原数据保留")
+        else if (preferences.showRecent && history.loadError != null) showMessage(history.loadError!!)
+    }
+
+    private fun showDownloads() {
+        AlertDialog.Builder(this).setTitle("下载")
+            .setItems(arrayOf("普通文件 · 系统下载管理器", "媒体任务 · OmniFlow Media")) { _, choice ->
+                if (choice == 1) openMediaLibrary()
+                else try { startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) }
+                catch (_: RuntimeException) {
+                    showMessage("系统未提供下载列表入口，请在系统文件管理器的下载目录查看")
+                }
+            }.setNegativeButton("关闭", null).show()
+    }
+
+    private fun showAbout() {
+        AlertDialog.Builder(this).setTitle("关于 OmniFlow Browser")
+            .setMessage(getString(R.string.browser_about_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE) +
+                "\n独立浏览器，使用系统 WebView。\n普通文件由系统管理，媒体任务由 Media 管理。\n" +
+                "会话只恢复标签网址，不保存页面表单、滚动位置或完整前进后退记录。")
+            .setPositiveButton("知道了", null).show()
+    }
+
+    private fun scheduleSessionSave() {
+        if (sessionWritesPaused || sessionClosed || !preferences.restoreSession) return
+        sessionSaveTask?.let(browserSearchHandler::removeCallbacks)
+        sessionSaveTask = Runnable { sessionSaveTask = null; saveSessionNow() }.also {
+            browserSearchHandler.postDelayed(it, 250)
+        }
+    }
+
+    private fun saveSessionNow() {
+        sessionSaveTask?.let(browserSearchHandler::removeCallbacks); sessionSaveTask = null
+        if (sessionWritesPaused || sessionClosed || !preferences.restoreSession || active !in tabs.indices) return
+        runCatching { sessionStore.save(tabs.map { BrowserSessionStore.Tab(it.url, it.title) }, active) }
+            .onFailure { sessionFailure(it) }
+    }
+
+    private fun markSessionActive(value: Boolean) {
+        if (sessionWritesPaused || sessionClosed || !preferences.restoreSession) return
+        runCatching { sessionStore.markActive(value || tabs.any { it.rendererFailed }) }.onFailure { sessionFailure(it) }
+    }
+
+    private fun sessionFailure(error: Throwable) {
+        if (!sessionFailureShown) {
+            sessionFailureShown = true
+            showMessage(error.message ?: "会话保存失败，原记录保留")
+        }
+    }
+
+    private fun restoreSession(snapshot: BrowserSessionStore.Snapshot) {
+        for (tab in tabs) {
+            tab.domScanGate.invalidate()
+            tab.browser?.let { web ->
+                tab.browser = null
+                clearDocumentStart(tab); web.stopLoading(); webContainer.removeView(web); web.destroy()
+            }
+        }
+        tabs.clear()
+        snapshot.tabs.forEach { tabs.add(Tab(it.url, it.title)) }
+        active = -1
+        activate(snapshot.activeIndex)
+    }
+
+    private fun showSessionRecovery(snapshot: BrowserSessionStore.Snapshot?, pending: IncomingRequest?) {
+        recoveryIncomingRequest = pending
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (snapshot != null) "恢复上次标签？" else "上次会话暂不可读")
+            .setMessage(if (snapshot != null) "上次会话或网页渲染未正常结束。恢复会重新加载当前标签，其他标签在切换时加载。"
+                else "原会话记录已保留，暂不覆盖。可以继续浏览，或明确清除旧记录并重新保存会话。")
+            .setPositiveButton(if (snapshot != null) "恢复标签" else "清除并重新保存") { _, _ ->
+                val incoming = recoveryIncomingRequest
+                recoveryIncomingRequest = null; sessionRecoveryDialog = null
+                if (snapshot != null) {
+                    sessionWritesPaused = false
+                    restoreSession(snapshot)
+                } else { sessionStore.clear(); sessionWritesPaused = false }
+                handleIncomingRequest(incoming, replaceInitial = snapshot == null)
+                saveSessionNow(); markSessionActive(!stopped)
+            }
+            .setNegativeButton(if (snapshot != null) "开始新会话" else "保留原记录") { _, _ ->
+                val incoming = recoveryIncomingRequest
+                recoveryIncomingRequest = null; sessionRecoveryDialog = null
+                if (snapshot != null) {
+                    sessionStore.clear(); sessionWritesPaused = false
+                    openPage(preferences.homepageUrl)
+                }
+                handleIncomingRequest(incoming, replaceInitial = true)
+                saveSessionNow(); markSessionActive(!stopped)
+            }.setCancelable(false).create()
+        sessionRecoveryDialog = dialog
+        dialog.show()
     }
 
     private fun showBrowserGestures() {
         val value = browserGestures.settings
         val codes = BrowserGestureSettings.actions.toList()
         val names = mapOf("refresh" to "刷新", "prev" to "历史后退", "next" to "历史前进",
-            "search" to "搜索与全部操作", "reader" to "净化阅读", "media" to "媒体嗅探", "tabs" to "标签页", "none" to "无操作")
+            "search" to "搜索与全部操作", "reader" to "阅读模式", "media" to "媒体嗅探", "tabs" to "标签页", "none" to "无操作")
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(16), dp(8)) }
         form.addView(TextView(this).apply {
             setText(R.string.browser_message_gesture_scope)
@@ -496,7 +753,7 @@ class BrowserActivity : Activity() {
     private fun currentBrowser(): WebView? = currentTab()?.browser
 
     private fun addTab(rawUrl: String?, showInvalid: Boolean = false) {
-        val normalized = BrowserUrlPolicy.normalize(rawUrl)
+        val normalized = BrowserUrlPolicy.normalize(rawUrl ?: preferences.homepageUrl)
         if (tabs.size >= MAX_TABS) {
             showMessage("最多保留 8 个标签页，请先关闭一个标签页。")
             return
@@ -522,7 +779,7 @@ class BrowserActivity : Activity() {
             tab.browser?.visibility = if (position == active) View.VISIBLE else View.GONE
         }
         val tab = tabs[active]
-        if (tab.browser == null) createWebView(tab)
+        if (tab.browser == null && !tab.rendererFailed) createWebView(tab)
         tab.browser?.apply {
             visibility = View.VISIBLE
             onResume()
@@ -531,11 +788,15 @@ class BrowserActivity : Activity() {
         status.visibility = View.GONE
         warnIfCleartext(tab.url)
         updateChrome()
+        if (tab.rendererFailed && tab.browser == null) showMessage("此网页的渲染进程曾异常退出，已暂停自动恢复；点击刷新后重试")
+        scheduleSessionSave()
         scheduleDomObservation()
     }
 
     private fun reloadCurrentTab() {
         val tab = currentTab() ?: return
+        if (tab.url == BrowserUrlPolicy.BLANK && tab.browser != null) { refreshHome(); return }
+        tab.rendererFailed = false
         if (tab.browser == null) activate(active) else tab.browser?.reload()
     }
 
@@ -674,8 +935,9 @@ class BrowserActivity : Activity() {
                 resetMediaDocument(tab, url ?: tab.url)
                 tab.loadFailed = false
                 tab.url = url ?: tab.url
+                scheduleSessionSave()
                 if (currentTab() === tab) {
-                    progress.visibility = View.VISIBLE
+                    progress.visibility = if (tab.url == BrowserUrlPolicy.BLANK) View.GONE else View.VISIBLE
                     progress.progress = 0
                     if (!browserUi.isSearching) address.setText(if (tab.url == BrowserUrlPolicy.BLANK) "" else tab.url)
                     status.visibility = View.GONE
@@ -708,11 +970,13 @@ class BrowserActivity : Activity() {
                     }
                 }
                 tab.url = loadedUrl
+                if (!tab.loadFailed) tab.rendererFailed = false
                 tab.title = (view.title ?: loadedUrl).take(300)
                 runUserScripts(tab, view, loadedUrl)
-                if (!tab.loadFailed && BrowserUrlPolicy.isNetworkUrl(loadedUrl)) {
+                if (preferences.recordHistory && !tab.loadFailed && BrowserUrlPolicy.isNetworkUrl(loadedUrl)) {
                     history.record(loadedUrl, tab.title)
                 }
+                scheduleSessionSave()
                 if (currentTab() === tab) {
                     progress.visibility = View.GONE
                     if (!browserUi.isSearching) address.setText(if (loadedUrl == BrowserUrlPolicy.BLANK) "" else loadedUrl)
@@ -733,6 +997,8 @@ class BrowserActivity : Activity() {
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                 val current = url ?: return
                 if (tab.browser !== view || view.url != current) return
+                tab.url = current
+                scheduleSessionSave()
                 if (current.substringBefore('#') != tab.document.url.substringBefore('#')) {
                     tab.navigationGeneration++
                     resetMediaDocument(tab, current)
@@ -747,8 +1013,18 @@ class BrowserActivity : Activity() {
                 if (tab.browser === view && request.isForMainFrame) {
                     tab.loadFailed = true
                     if (currentTab() === tab) {
-                        showMessage("页面加载失败：" + error.description)
+                        progress.visibility = View.GONE
+                        showMessage(getString(R.string.browser_page_failed, error.description))
                     }
+                }
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (tab.browser !== view || !request.isForMainFrame) return
+                tab.loadFailed = true
+                if (currentTab() === tab) {
+                    progress.visibility = View.GONE
+                    showMessage(getString(R.string.browser_http_failed, response.statusCode))
                 }
             }
 
@@ -759,6 +1035,7 @@ class BrowserActivity : Activity() {
                 val foreground = currentTab() === tab
                 tab.browser = null
                 tab.loadFailed = true
+                tab.rendererFailed = detail.didCrash()
                 tab.navigationGeneration++
                 resetMediaDocument(tab, tab.url)
                 clearDocumentStart(tab)
@@ -787,12 +1064,13 @@ class BrowserActivity : Activity() {
             override fun onProgressChanged(view: WebView, value: Int) {
                 if (tab.browser !== view || currentTab() !== tab) return
                 progress.progress = value
-                progress.visibility = if (value in 0..99) View.VISIBLE else View.GONE
+                progress.visibility = if (tab.url != BrowserUrlPolicy.BLANK && value in 0..99) View.VISIBLE else View.GONE
             }
 
             override fun onReceivedTitle(view: WebView, title: String?) {
                 if (tab.browser !== view) return
                 if (!title.isNullOrBlank()) tab.title = title.take(300)
+                scheduleSessionSave()
                 if (currentTab() === tab) updateChrome()
             }
 
@@ -873,6 +1151,9 @@ class BrowserActivity : Activity() {
         }
         currentTab()?.let { tab ->
             tab.url = normalized
+            tab.rendererFailed = false
+            refreshHome()
+            scheduleSessionSave()
             if (tab.browser == null) activate(active) else tab.browser?.loadUrl(normalized)
         }
     }
@@ -883,7 +1164,8 @@ class BrowserActivity : Activity() {
             browser?.canGoBack() == true, browser?.canGoForward() == true, tabs.size,
             currentTab()?.sniffer?.candidateCount() ?: 0)
         browserUi.setDiscoveryEnabled(sniffingEnabled)
-        val title = currentTab()?.title?.take(42).orEmpty()
+        refreshHome()
+        val title = if (currentTab()?.url == BrowserUrlPolicy.BLANK) "首页" else currentTab()?.title?.take(42).orEmpty()
         val label = if (title.isBlank()) "OmniFlow 浏览器" else "OmniFlow · " + title
         if (taskLabel != label) {
             taskLabel = label
@@ -894,7 +1176,7 @@ class BrowserActivity : Activity() {
     private fun showTabs() {
         val labels = tabs.mapIndexed { index, tab ->
             (if (index == active) "● " else "   ") +
-                (tab.title.ifBlank { tab.url }.ifBlank { "新标签页" }).take(70)
+                (if (tab.url == BrowserUrlPolicy.BLANK) "首页" else tab.title.ifBlank { tab.url }).take(70)
         }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("浏览器标签页")
@@ -909,6 +1191,9 @@ class BrowserActivity : Activity() {
         val tab = tabs.getOrNull(active) ?: return
         dismissReader()
         if (tabs.size == 1) {
+            sessionClosed = true
+            sessionSaveTask?.let(browserSearchHandler::removeCallbacks); sessionSaveTask = null
+            if (!sessionWritesPaused) sessionStore.clear()
             finish()
             return
         }
@@ -1676,7 +1961,7 @@ class BrowserActivity : Activity() {
                         dismissReader()
                         tab.browser?.reload()
                         showMessage(
-                            if (filterEnabled) "此网站已关闭广告拦截，可随时在净化菜单重新开启"
+                            if (filterEnabled) "此网站已关闭广告拦截，可随时在网页工具重新开启"
                             else "此网站已开启广告拦截"
                         )
                     }
@@ -1851,7 +2136,9 @@ class BrowserActivity : Activity() {
                 .setNegativeButton("删除损坏的历史") { _, _ ->
                     AlertDialog.Builder(this).setTitle("删除本应用历史记录？")
                         .setMessage("此操作不可撤销；书签不受影响。")
-                        .setPositiveButton("删除") { _, _ -> history.clear() }.setNegativeButton("取消", null).show()
+                        .setPositiveButton("删除") { _, _ ->
+                            history.clear(); refreshHome(); showMessage("损坏的历史记录已清理，可继续记录浏览历史")
+                        }.setNegativeButton("取消", null).show()
                 }.show()
             return
         }
@@ -1877,6 +2164,7 @@ class BrowserActivity : Activity() {
                     .setNegativeButton("取消", null)
                     .setPositiveButton("清空") { _, _ ->
                         history.clear()
+                        refreshHome()
                         showMessage("浏览历史已清空")
                     }.show()
             }
@@ -1898,8 +2186,8 @@ class BrowserActivity : Activity() {
         val host = Uri.parse(normalized).host ?: "网站"
         AlertDialog.Builder(this)
             .setTitle("下载文件？")
-            .setMessage("来源：" + host + "\n文件：" + fileName +
-                "\n下载将由 Android 系统管理。需要登录的文件可能下载失败。")
+            .setMessage(getString(R.string.browser_download_confirm, host, fileName,
+                if (Build.VERSION.SDK_INT >= 29) "公共 Downloads 文件夹" else "Browser 应用外部 Downloads 文件夹"))
             .setNegativeButton("取消", null)
             .setPositiveButton("下载") { _, _ ->
                 try {
@@ -1934,7 +2222,7 @@ class BrowserActivity : Activity() {
         fullScreenTab = null
         browserUi.visibility = View.VISIBLE
         mainLayout.visibility = View.VISIBLE
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        refreshBrowserAppearance()
         val callback = fullScreenCallback
         fullScreenCallback = null
         callback?.onCustomViewHidden()
@@ -1952,7 +2240,8 @@ class BrowserActivity : Activity() {
         status.visibility = View.VISIBLE
     }
     private fun sharePage() {
-        val url = currentBrowser()?.url?.takeIf { BrowserUrlPolicy.isNetworkUrl(it) } ?: return
+        val url = currentBrowser()?.url?.takeIf { BrowserUrlPolicy.isNetworkUrl(it) }
+        if (url == null) { showMessage("请先打开 HTTP/HTTPS 网页，再分享链接"); return }
         AlertDialog.Builder(this).setTitle("分享当前网页？")
             .setMessage("将通过系统分享面板发送当前网页链接。请确认该链接可分享；不会附带 Cookie 或请求头。")
             .setPositiveButton("分享") { _, _ ->

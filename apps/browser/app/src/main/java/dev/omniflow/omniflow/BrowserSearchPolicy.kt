@@ -11,22 +11,22 @@ object BrowserSearchPolicy {
         Engine("baidu", "百度", "https://www.baidu.com/s?wd="),
         Engine("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=")
     )
-    fun resolve(raw: String, engineId: String? = null): String? {
+    fun resolve(raw: String, engineId: String? = null, defaultEngineId: String = "bing"): String? {
         val text = raw.trim()
         if (text.isEmpty() || text.length > 16384 || text.any { it.isISOControl() }) return null
         if (text == "about:blank") return text
         val explicit = Regex("^[A-Za-z][A-Za-z0-9+.-]*:").containsMatchIn(text)
         if (text.startsWith("http://", true) || text.startsWith("https://", true)) {
-            return validUrl(text)?.takeIf { engineId == null } ?: if (validUrl(text) == null) null else search(text, engineId)
+            return validUrl(text)?.takeIf { engineId == null } ?: if (validUrl(text) == null) null else search(text, engineId ?: defaultEngineId)
         }
         val hostLike = text.none(Char::isWhitespace) && !text.contains('@') &&
             (text.substringBefore('/').contains('.') || text.startsWith("localhost:"))
         if (engineId == null && hostLike) return validUrl("https://$text")
-        if (explicit || text.contains("://") || (text.none(Char::isWhitespace) && text.contains('@'))) return null
-        return search(text, engineId)
+        if (explicit || (text.none(Char::isWhitespace) && (text.contains("://") || text.contains('@')))) return null
+        return search(text, engineId ?: defaultEngineId)
     }
-    private fun search(text: String, engineId: String?): String? {
-        val engine = engines.firstOrNull { it.id == (engineId ?: "bing") } ?: return null
+    private fun search(text: String, engineId: String): String? {
+        val engine = engines.firstOrNull { it.id == engineId } ?: return null
         return engine.template + URLEncoder.encode(text, "UTF-8")
     }
     private fun validUrl(raw: String): String? = try {

@@ -113,7 +113,7 @@ internal class BrowserSiteAccess(private val activity: Activity, private val act
         val resources = listOf(BrowserSitePolicy.VIDEO, BrowserSitePolicy.AUDIO, BrowserSitePolicy.LOCATION)
         val labels = resources.map { label(it) + "：" + when (prefs.getString(key(origin.orEmpty(), it), "ask")) {
             "allow" -> "允许（仍需系统权限）"; "deny" -> "拒绝"; else -> "每次询问"
-        } } + listOf("重置此站权限", "清除此站网页存储", "清除 Browser 全部站点数据")
+        } } + listOf("重置此站权限", "清理此站存储与权限（保留 Cookie）", "清理 Browser 全部站点数据")
         AlertDialog.Builder(activity).setTitle(origin ?: "站点权限与数据")
             .setItems(labels.toTypedArray()) { _, index ->
                 if (index < 5 && origin == null) { notice("请先打开网页"); return@setItems }
@@ -129,7 +129,7 @@ internal class BrowserSiteAccess(private val activity: Activity, private val act
                         webViews.filter { BrowserSitePolicy.origin(it.url) == origin }.forEach { it.reload() }
                         notice("已重置并重新加载该站页面")
                     }
-                    index == 4 -> AlertDialog.Builder(activity).setTitle("清除此站网页存储？")
+                    index == 4 -> AlertDialog.Builder(activity).setTitle("清理此站存储与权限？")
                         .setMessage("清除 $origin 的 WebStorage 和已记住的权限。WebView 没有完整的逐站 Cookie 清除接口；退出登录请使用下方的全部站点数据清理。")
                         .setPositiveButton("清除") { _, _ ->
                             WebStorage.getInstance().deleteOrigin(origin!!); clearGrants(origin)
@@ -137,7 +137,7 @@ internal class BrowserSiteAccess(private val activity: Activity, private val act
                             notice("已请求清除该站网页存储与权限；Cookie 保留")
                         }.setNegativeButton("取消", null).show()
                     else -> AlertDialog.Builder(activity).setTitle("清除 Browser 全部站点数据？")
-                        .setMessage("将清除本应用的所有站点 Cookie、网页存储、缓存和权限，并退出网站登录。书签和历史列表保留。")
+                        .setMessage("将停止已打开的网页，清理本应用的所有站点 Cookie、网页存储、缓存和权限。收藏、历史、过滤订阅、用户脚本和站点偏好保留。此操作不删除系统下载或 Media 任务。")
                         .setPositiveButton("清除") { _, _ ->
                             webViews.forEach { it.stopLoading(); it.loadUrl("about:blank"); it.clearCache(true) }
                             prefs.edit().clear().apply()

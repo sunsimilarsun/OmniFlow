@@ -61,6 +61,7 @@ internal class BrowserChromePanel(
     private var tabs=1
     private var suppressQuery=false
     private var selectedSource: String?=null
+    private var automaticSourceLabel="浏览器"
     private var rules=emptyList<Pair<String,String>>()
     private var showSourceLabels=true
     private var sourceIcons=emptyMap<String,String>()
@@ -156,7 +157,7 @@ internal class BrowserChromePanel(
                    showLabels:Boolean=showSourceLabels,
                    icons:Map<String,String> = sourceIcons) {
         rules=value;showSourceLabels=showLabels;sourceIcons=icons;sources.removeAllViews()
-        val all=listOf(null to "浏览器")+value.map{it.first as String? to it.second}
+        val all=listOf(null to automaticSourceLabel)+value.map{it.first as String? to it.second}
         for((id,name)in all){
             val surface=OmniNativeUi.background(context,
                 if(id==selectedSource)p.accentSoft else Color.TRANSPARENT,10)
@@ -195,6 +196,7 @@ internal class BrowserChromePanel(
             results.addView(item,LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT).apply{bottomMargin=dp(10)})
         }
     }
+    fun setAutomaticSourceLabel(label: String) { automaticSourceLabel = label }
     fun refreshPalette() {
         val next=OmniPalette.current(context)
         if(next==p)return
@@ -299,9 +301,9 @@ internal class BrowserChromePanel(
         val commands=listOf(Triple("back","后退","back"),Triple("forward","前进","forward"),
             Triple("refresh","刷新","refresh"),Triple("home","首页","home"),
             Triple("tabs",context.getString(R.string.browser_chrome_tabs,tabs),"grid"),Triple("history","历史","clock"),
-            Triple("bookmark","收藏","bookmark"),Triple("reader","净化","list"),
-            Triple("media","媒体嗅探","play"),Triple("downloads","下载管理","download"),
-            Triple("adblock","网页工具","shield"),Triple("gestures","手势设置","settings"),
+            Triple("bookmark","收藏","bookmark"),Triple("reader","阅读模式","list"),
+            Triple("media","媒体嗅探","play"),Triple("downloads","下载","download"),
+            Triple("adblock","网页工具","shield"),Triple("settings","设置","settings"),
             Triple("share","分享网页","share"),Triple("site","站点权限","settings"),
             Triple("scripts","用户脚本","list"),Triple("sniffing","媒体检测","play"))
         for(chunk in commands.chunked(4)){

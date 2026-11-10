@@ -35,7 +35,10 @@ class BrowserGestureSettingsDialogTest {
         try {
             val root = controller.get().window.decorView
             descendants(root).single { it.contentDescription == "展开全部操作" }.performClick()
-            descendants(root).filterIsInstance<TextView>().single { it.text == "手势设置" }.performClick()
+            descendants(root).filterIsInstance<TextView>().single { it.text == "设置" }.performClick()
+            val settings = requireNotNull(ShadowAlertDialog.getLatestAlertDialog())
+            descendants(settings.window!!.decorView).filterIsInstance<TextView>()
+                .single { it.text == "手势设置" }.parent.let { (it as View).performClick() }
             val dialog = requireNotNull(ShadowAlertDialog.getLatestAlertDialog())
             val controls = descendants(dialog.window!!.decorView)
             val selectors = controls.filterIsInstance<Spinner>()

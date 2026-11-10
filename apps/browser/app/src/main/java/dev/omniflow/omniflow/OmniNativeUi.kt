@@ -34,7 +34,12 @@ data class OmniPalette(val dark: Boolean) {
         fun current(context: Context): OmniPalette {
             val system = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
                 Configuration.UI_MODE_NIGHT_YES
-            return OmniPalette(system)
+            val dark = when (BrowserPreferences(context).theme) {
+                "light" -> false
+                "dark" -> true
+                else -> system
+            }
+            return OmniPalette(dark)
         }
     }
 }
