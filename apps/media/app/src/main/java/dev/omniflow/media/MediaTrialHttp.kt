@@ -28,7 +28,8 @@ internal class MediaTrialHttp(
     private val publicTargetsOnly: Boolean = true
 ) : AutoCloseable {
     internal class HopScope { var leftOrigin = false }
-    val client: OkHttpClient = base.newBuilder()
+    private val cleanup = ioCloser.reserve()
+    val client: OkHttpClient = try { base.newBuilder()
         .dispatcher(Dispatcher()).connectionPool(ConnectionPool())
         .cookieJar(CookieJar.NO_COOKIES)
         .cache(null)
@@ -60,9 +61,13 @@ internal class MediaTrialHttp(
                 catch (error: IOException) { response.close(); throw error }
             }
             response
-        }.build()
+        }.build() } catch (error: RuntimeException) {
+            cleanup.close { }
+            throw error
+        }
 
     private fun checkTarget(target: HttpUrl) {
+        if (cleanup.isClosing) throw IOException("Playback session is closed")
         if (target.username.isNotEmpty() || target.password.isNotEmpty()) throw IOException("URL credentials are not supported")
         if (resourceOrigin.startsWith("https://") && !target.isHttps) throw IOException("HTTPS playback cannot downgrade")
         val host = target.host
@@ -73,11 +78,20 @@ internal class MediaTrialHttp(
 
     fun factory() = OkHttpDataSource.Factory(client)
     override fun close() {
-        client.dispatcher.cancelAll()
-        client.connectionPool.evictAll()
+        // TLS socket close may write close_notify. Both cancellation and pool eviction are IO.
+        cleanup.close {
+            try { client.dispatcher.cancelAll() }
+            finally {
+                try { client.connectionPool.evictAll() }
+                finally { client.dispatcher.executorService.shutdown() }
+            }
+        }
     }
 
+    internal fun awaitClosed(timeout: Long, unit: TimeUnit) = cleanup.await(timeout, unit)
+
     companion object {
+        private val ioCloser = MediaTrialIoCloser()
         private val dnsWorkers = ThreadPoolExecutor(0, 2, 10, TimeUnit.SECONDS, SynchronousQueue<Runnable>(),
             { task -> Thread(task, "media-trial-dns").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
         private val boundedDns = object : Dns {

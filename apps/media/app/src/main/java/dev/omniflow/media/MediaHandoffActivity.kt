@@ -295,11 +295,21 @@ class MediaHandoffActivity : Activity() {
                 if (!committed) { finishWith(rejected(selected, MediaHandoffContract.Reason.RESULT_UNKNOWN)); return@post }
                 if (operation.finished) return@post
                 withHost { host ->
-                    if (launchAfter) runCatching { host.launch(selected, true, complete) }
-                    host.finishWith(receipt)
+                    if (launchAfter) host.finishSavedRequest(receipt) { host.launch(selected, true, complete) }
+                    else host.finishWith(receipt)
                 }
             }
         }
+    }
+
+    /** Saving has already committed: a UI launch failure must not undo acceptance or invite a duplicate save. */
+    internal fun finishSavedRequest(receipt: MediaHandoffContract.Receipt, launch: () -> Unit) {
+        val failed = runCatching(launch).isFailure
+        if (failed) android.widget.Toast.makeText(this,
+            "任务已保存，但播放或任务页面未能打开；请到 Media 下载列表查看，无需重复提交。",
+            android.widget.Toast.LENGTH_LONG).show()
+        finishWith(if (failed && receipt.reason == null)
+            receipt.copy(reason = MediaHandoffContract.Reason.PLAYBACK_UNAVAILABLE) else receipt)
     }
 
     private fun launch(selected: MediaHandoffContract.Request, saved: Boolean, complete: Boolean) {

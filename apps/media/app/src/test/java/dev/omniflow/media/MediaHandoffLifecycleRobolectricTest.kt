@@ -16,6 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE)
@@ -76,6 +77,40 @@ class MediaHandoffLifecycleRobolectricTest {
             val receipt = JSONObject(shadowOf(restored).resultIntent.getStringExtra(MediaHandoffContract.EXTRA_RECEIPT)!!)
             assertEquals(MediaHandoffContract.Reason.RESULT_UNKNOWN, receipt.getString("reason"))
         } finally { second.destroy() }
+    }
+
+    @Test fun savedTaskLaunchFailureRemainsAcceptedAndExplainsTheMissingPlayer() {
+        for (status in listOf("accepted", "reused")) {
+            val controller = Robolectric.buildActivity(MediaHandoffActivity::class.java, intent()).setup()
+            try {
+                val activity = controller.get()
+                val id = request(activity).requestId
+                val taskId = "a".repeat(64)
+                activity.finishSavedRequest(MediaHandoffContract.Receipt(id, status, taskId)) {
+                    throw android.content.ActivityNotFoundException("synthetic unavailable player")
+                }
+                val receipt = JSONObject(shadowOf(activity).resultIntent.getStringExtra(MediaHandoffContract.EXTRA_RECEIPT)!!)
+                assertEquals(Activity.RESULT_OK, shadowOf(activity).resultCode)
+                assertEquals(status, receipt.getString("status"))
+                assertEquals(taskId, receipt.getString("taskId"))
+                assertEquals(MediaHandoffContract.Reason.PLAYBACK_UNAVAILABLE, receipt.getString("reason"))
+                assertTrue(ShadowToast.getTextOfLatestToast().contains("无需重复提交"))
+            } finally { controller.pause().stop().destroy() }
+        }
+    }
+
+    @Test fun failedLaunchDoesNotReplaceAnExistingPausedTaskReason() {
+        val controller = Robolectric.buildActivity(MediaHandoffActivity::class.java, intent()).setup()
+        try {
+            val activity = controller.get()
+            activity.finishSavedRequest(MediaHandoffContract.Receipt(request(activity).requestId,
+                "reused", "b".repeat(64), MediaHandoffContract.Reason.TASK_PAUSED)) {
+                throw android.content.ActivityNotFoundException("synthetic unavailable player")
+            }
+            val receipt = JSONObject(shadowOf(activity).resultIntent.getStringExtra(MediaHandoffContract.EXTRA_RECEIPT)!!)
+            assertEquals(MediaHandoffContract.Reason.TASK_PAUSED, receipt.getString("reason"))
+            assertTrue(ShadowToast.getTextOfLatestToast().contains("任务已保存"))
+        } finally { controller.pause().stop().destroy() }
     }
     private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup)
         (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()

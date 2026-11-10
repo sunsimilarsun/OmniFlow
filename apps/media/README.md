@@ -2,7 +2,9 @@
 
 安装身份：`dev.omniflow.media`。应用名：**OmniFlow Media**。本工程独立构建，启动、播放、保存、媒体库和数据库均由 Media 自己持有。
 
-当前源码 **0.4.0-dev / code 5** 增加 Browser [V2 临时试播](../../docs/contracts/media-trial-playback-v2.md)：直接播放、每候选独立请求上下文、12 秒准备期限和失败切换所选候选。凭据会话只在内存中保留，进程退出需回网页重开；播放后的错误不会自动换另一视频。本轮本地构建证据归档于 `D:/Android/Builds/OmniFlow-media-direct-play-20261110`，以该目录的实际 APK 报告为准。
+当前源码 **0.4.1-dev / code 6** 修复 V2 试播失败清理 TLS 连接时在主线程关闭 socket 引发的闪退。取消请求、关闭连接池和回收该会话的网络线程移到有界 IO 清理器；关闭立即禁止新请求，重复关闭不会重复执行。真实默认 ExoPlayer 与 PlayerView 的启动回归也纳入检查。持久保存成功但后续播放器启动失败时保留任务接收状态，并显示明确反馈，不提示重复下载。
+
+此前 **0.4.0-dev / code 5** 增加 Browser [V2 临时试播](../../docs/contracts/media-trial-playback-v2.md)：直接播放、每候选独立请求上下文、12 秒准备期限和失败切换所选候选。凭据会话只在内存中保留，进程退出需回网页重开；播放后的错误不会自动换另一视频。旧版构建证据保留在 `D:/Android/Builds/OmniFlow-media-direct-play-20261110`；本轮新证据位于 `D:/Android/Builds/OmniFlow-media-player-fix-20261110`，以对应版本实际 APK 报告为准。
 
 此前 **0.3.0-dev / code 4** 已在 Windows 构建两个 variant，各 164 项测试通过、0 跳过，Lint 各 0 错误、91 警告。HLS/DASH 核验与 MP4 合并导出、媒体标题检索/命名继续保留，见 [合并导出记录](../../docs/MEDIA_MERGE_EXPORT_20261110.md)。真机安装、解码、SAF 提供方、后台生命周期与 Browser 双 APK 联调仍待验证。
 

@@ -113,9 +113,10 @@ internal class MediaTrialPlayerOwner(
         private var prepared = false
         private val transport = MediaTrialHttp(candidate.requestContext?.resourceOrigin ?: MediaTrialHttp.origin(candidate.uri)!!,
             candidate.requestContext?.headers.orEmpty())
-        private val exo = ExoPlayer.Builder(context).setUsePlatformDiagnostics(false)
+        private val exo = try { ExoPlayer.Builder(context).setUsePlatformDiagnostics(false)
             .setMediaSourceFactory(DefaultMediaSourceFactory(transport.factory())
             .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(0))).build()
+        } catch (error: RuntimeException) { transport.close(); throw error }
         override val player: Player get() = exo
         override val position: Long get() = exo.currentPosition
         init {
