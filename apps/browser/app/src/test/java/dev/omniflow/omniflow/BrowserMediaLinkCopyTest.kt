@@ -65,19 +65,16 @@ class BrowserMediaLinkCopyTest {
     }
     private fun details(activity: BrowserActivity, tab: Any, candidate: MediaSniffer.Candidate): AlertDialog {
         val latest = sniffer(tab).handoffCandidate(candidate.id) ?: candidate
-        if (latest.status == MediaSniffer.Status.PROTECTED) invoke(activity, "showCandidate", tab, latest)
-        else invoke(activity, "showMediaList", tab)
+        invoke(activity, "showCandidate", tab, latest)
         shadowOf(Looper.getMainLooper()).idle()
         return ShadowAlertDialog.getLatestAlertDialog()
     }
     private fun descendants(view: View): List<View> = listOf(view) +
         if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
-    private fun copyButton(dialog: AlertDialog): Button {
-        val list = dialog.listView
-        return descendants(list.adapter.getView(0, null, list)).filterIsInstance<Button>().single { it.text == "复制" }
-    }
     private fun clickCopy(dialog: AlertDialog) {
-        copyButton(dialog).performClick()
+        val list = dialog.listView
+        val index = (0 until list.adapter.count).single { list.adapter.getItem(it).toString() == "复制播放链接" }
+        list.performItemClick(list.adapter.getView(index, null, list), index, index.toLong())
         shadowOf(Looper.getMainLooper()).idle()
     }
     private fun harness(): Harness {
@@ -185,9 +182,9 @@ class BrowserMediaLinkCopyTest {
             val tab = tab(h.activity)
             val candidate = seed(tab)
             val dialog = details(h.activity, tab, candidate)
-            val staleCopy = copyButton(dialog)
+            val staleCopy = { clickCopy(dialog) }
             invoke(h.activity, "resetMediaDocument", tab, "https://example.org/new")
-            staleCopy.performClick()
+            staleCopy()
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals("keep-existing", copyText(h.activity))
         }

@@ -170,13 +170,12 @@ class BrowserMediaSavePreparationTest {
         }
     }
 
-    @Test fun playAndSaveClickChecksCurrentResourceAndAutomaticallySubmitsExactlyOnce() {
+    @Test fun legacyPlayAndSaveChecksCurrentResourceAndAutomaticallySubmitsExactlyOnce() {
         Harness(holdGet = true).use { h ->
             val candidate = h.seed("/video.mp4?token=a%2Fb&part=1&part=2")
             CookieManager.getInstance().setCookie(candidate.url, "session=must-not-export; Path=/")
-            invoke(h.activity, "showCandidate", h.tab, candidate)
-            val more = ShadowAlertDialog.getLatestAlertDialog()
-            more.listView.performItemClick(more.listView.adapter.getView(2, null, more.listView), 2, 2)
+            // V1 remains supported as a compatibility path; the main Save button now uses V2.
+            h.save(candidate)
             val progress = ShadowAlertDialog.getLatestAlertDialog()
             assertTrue(progress.isShowing)
             assertTrue(progress.findViewById<TextView>(android.R.id.message).text.contains("会自动继续"))

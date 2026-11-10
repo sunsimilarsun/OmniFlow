@@ -113,7 +113,7 @@ class BrowserMediaActivityIntegrationTest {
             invoke(h.activity, "scanMediaAutomatically")
             h.workers.runAll()
             assertTrue(h.probes.isEmpty())
-            assertTrue(invoke(h.activity, "mediaSummary", tab).toString().contains("点击播放"))
+            assertTrue(invoke(h.activity, "mediaSummary", tab).toString().contains("播放时自动缓存"))
             assertFalse(invoke(h.activity, "mediaSummary", tab).toString().contains("核验"))
             settings.dismiss()
         }
