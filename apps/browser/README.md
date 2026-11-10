@@ -1,14 +1,21 @@
 # OmniFlow Browser
 
-独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.4.1-dev` / `8`，minSdk 24、targetSdk 36。只编译本目录的源码，浏览功能不需要安装 Core、Search 或 Media；请配套 Media `0.4.1-dev` 使用直接试播及播放页修复。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
+独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.4.2-dev` / `9`，minSdk 24、targetSdk 36。只编译本目录的源码，浏览功能不需要安装 Core、Search 或 Media；媒体播放请配套 Media `0.4.2-dev`。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
 
 独立工程保留原生 WebView 浏览器的标签页、书签、历史、阅读、广告过滤与用户脚本，并提供独立入口、网站权限、文件选择、媒体有限验证和独立 Media 发送端。没有引入 Flutter、Media3、ZIP 宿主或后台 HTTP 代理。
 
 产品行为、界面入口、手势、网站与脚本管理、媒体交接、数据清理及后续缺口见[完整功能设计](../../docs/BROWSER_FUNCTIONAL_DESIGN.md)。文档区分当前实现与尚未实现的建议，并逐项对照原 BR 功能台账。
 
-历史功能、验证与 APK 交付记录见[0.3.0 媒体核验与合并交付报告](../../docs/BROWSER_MEDIA_DISCOVERY_20261110.md)、[0.3.1 动态媒体修正报告](../../docs/BROWSER_BLOB_DISCOVERY_20261110.md)与[0.2.0 完善与构建报告](../../docs/BROWSER_PRODUCT_COMPLETION_20261110.md)；`docs/BROWSER_BAR_GESTURES_LINT_20261109.md` 和 `docs/BROWSER_LOCAL_BUILD_20261109.md` 保留更早的 Windows 构建证据。原始源码交接见 `docs/dev_handoffs/Browser_Standalone_V1_20261109.md`。旧版本通过数和 APK 不作为 `0.4.0-dev` 的验证结果。**安装、WebView 真机、性能和真实双 APK 联调仍需设备验收。**
+历史功能、验证与 APK 交付记录见[0.3.0 媒体核验与合并交付报告](../../docs/BROWSER_MEDIA_DISCOVERY_20261110.md)、[0.3.1 动态媒体修正报告](../../docs/BROWSER_BLOB_DISCOVERY_20261110.md)与[0.2.0 完善与构建报告](../../docs/BROWSER_PRODUCT_COMPLETION_20261110.md)；`docs/BROWSER_BAR_GESTURES_LINT_20261109.md` 和 `docs/BROWSER_LOCAL_BUILD_20261109.md` 保留更早的 Windows 构建证据。原始源码交接见 `docs/dev_handoffs/Browser_Standalone_V1_20261109.md`。旧版本通过数和 APK 不作为当前版本的验证结果；设备安装、用户复测与自动构建证据分别记录。
 
-## 0.4.1 播放反馈与链接复制
+## 0.4.2 简化媒体播放
+
+- 媒体列表每项直接提供“播放 / 复制 / 更多”，点名称也播放；已知需要网页处理的资源改为“查看”，不伪装为可播放链接。
+- 列表保留名称、清晰度、时长等内容信息，核验细节放入更多。外部播放器、下载、边下边播、备用地址选择和资源详情集中在更多中。
+- 普通播放无需先核验下载能力。自动核验继续有界地补充信息，播放与复制不等待它；真实下载能力和失败反馈仍单独处理。
+- 配套 Media 修复 HLS MIME 别名导致错误选择普通文件解析器的问题；播放器负责格式选择，不增加前置用户核验步骤。具体实现、构建和设备复测边界见[简化播放报告](../../docs/BROWSER_PLAYBACK_SIMPLIFICATION_20261110.md)。
+
+## 保留的 0.4.1 播放反馈与链接复制
 
 - “复制播放链接”点击即复制合法 HTTP(S) 完整地址，保留查询和签名参数，不等待核验或要求资源可下载；只复制 URL，仍复核当前标签和文档，blob 明确不能作为独立链接。Android 12 及以前显示复制 Toast。
 - “边下边播”和保存被核验中、下载条件或待回执状态阻断时，显示明确弹窗和仅试播、核验下载能力或查看任务入口，不再只依赖顶部状态文字。

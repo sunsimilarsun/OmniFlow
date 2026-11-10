@@ -2,7 +2,10 @@ package dev.omniflow.omniflow
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.view.View
+import android.view.ViewGroup
 import android.widget.ArrayAdapter
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -10,7 +13,8 @@ import android.widget.TextView
 internal class BrowserMediaPanel(
     private val activity: Activity,
     private val onSelect: (MediaSniffer.Candidate) -> Unit,
-    private val onVerify: () -> Unit,
+    private val onCopy: (MediaSniffer.Candidate) -> Unit,
+    private val onMore: (MediaSniffer.Candidate) -> Unit,
     private val onRescan: () -> Unit,
 ) {
     private var rows = emptyList<MediaSniffer.Candidate>()
@@ -19,7 +23,10 @@ internal class BrowserMediaPanel(
     private var summary: TextView? = null
     val showing: Boolean get() = dialog?.isShowing == true
 
-    fun show(candidates: List<MediaSniffer.Candidate>, detail: String, groupStates: Map<String, String> = emptyMap()) {
+    private data class RowViews(val root: LinearLayout, val label: TextView,
+        val play: Button, val copy: Button, val more: Button)
+
+    fun show(candidates: List<MediaSniffer.Candidate>, detail: String) {
         if (activity.isFinishing || activity.isDestroyed) return
         dismiss()
         val p = OmniPalette.current(activity)
@@ -33,27 +40,65 @@ internal class BrowserMediaPanel(
             addView(TextView(context).apply { text = "媒体资源"; textSize = 20f; setTextColor(p.text) })
             addView(summary)
         }
-        adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1, mutableListOf())
+        adapter = object : ArrayAdapter<String>(context, android.R.layout.simple_list_item_1, mutableListOf()) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val holder = convertView?.tag as? RowViews ?: run {
+                    val label = TextView(context).apply { textSize = 15f; setTextColor(p.text); setPadding(0, 0, 0, dp(4)) }
+                    val play = Button(context).apply { isAllCaps = false; isFocusable = false }
+                    val copy = Button(context).apply { text = "复制"; isAllCaps = false; isFocusable = false }
+                    val more = Button(context).apply { text = "更多"; isAllCaps = false; isFocusable = false }
+                    val root = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8))
+                        addView(label)
+                        addView(LinearLayout(context).apply {
+                            addView(play, LinearLayout.LayoutParams(0, dp(48), 1f))
+                            addView(copy, LinearLayout.LayoutParams(0, dp(48), 1f))
+                            addView(more, LinearLayout.LayoutParams(0, dp(48), 1f))
+                        })
+                    }
+                    RowViews(root, label, play, copy, more).also { root.tag = it }
+                }
+                val candidate = rows.getOrNull(position) ?: return holder.root.apply {
+                    holder.label.text = ""
+                    holder.label.setOnClickListener(null)
+                    listOf(holder.play, holder.copy, holder.more).forEach { it.isEnabled = false; it.setOnClickListener(null) }
+                }
+                holder.label.text = getItem(position)
+                holder.play.isEnabled = true
+                holder.more.isEnabled = true
+                holder.play.text = if (candidate.canTryPlayback) "播放" else "查看"
+                holder.copy.isEnabled = BrowserMediaHandoffContract.validHttpUri(candidate.url)
+                holder.play.contentDescription = "${holder.play.text} ${BrowserMediaPresentation.title(candidate)}"
+                holder.copy.contentDescription = "复制 ${BrowserMediaPresentation.title(candidate)}的播放链接"
+                holder.more.contentDescription = "${BrowserMediaPresentation.title(candidate)}的更多操作"
+                // A retained row cannot operate on a different resource after an asynchronous reorder.
+                fun current() = rows.firstOrNull { it.id == candidate.id }
+                fun select() { current()?.let { dialog?.dismiss(); onSelect(it) } }
+                holder.label.setOnClickListener { select() }
+                holder.play.setOnClickListener { select() }
+                holder.copy.setOnClickListener { current()?.let(onCopy) }
+                holder.more.setOnClickListener { current()?.let { dialog?.dismiss(); onMore(it) } }
+                return holder.root
+            }
+        }
         dialog = builder.setCustomTitle(header).setAdapter(adapter) { _, index ->
             rows.getOrNull(index)?.let(onSelect)
-        }.setPositiveButton("核验下载条件", null).setNeutralButton("检查页面", null)
+        }.setNeutralButton("刷新列表", null)
             .setNegativeButton("关闭", null).create().also { d ->
                 d.show()
-                d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { onVerify() }
                 d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { onRescan() }
             }
-        update(candidates, detail, groupStates)
+        update(candidates, detail)
     }
 
-    fun update(candidates: List<MediaSniffer.Candidate>, detail: String, groupStates: Map<String, String> = emptyMap()) {
+    fun update(candidates: List<MediaSniffer.Candidate>, detail: String) {
         if (!showing) return
         rows = BrowserMediaPresentation.orderedCandidates(candidates)
         summary?.text = detail
         adapter?.apply {
             clear()
             addAll(rows.map { candidate -> BrowserMediaPresentation.row(candidate,
-                BrowserMediaPresentation.hasVerifiedAlternative(candidate, rows)) +
-                groupStates[candidate.id]?.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty() })
+                BrowserMediaPresentation.hasVerifiedAlternative(candidate, rows)) })
             notifyDataSetChanged()
         }
     }

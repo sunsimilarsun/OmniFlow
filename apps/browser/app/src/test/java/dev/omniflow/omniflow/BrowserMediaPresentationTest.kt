@@ -107,22 +107,22 @@ class BrowserMediaPresentationTest {
             pageUrl = protected.pageUrl, pageGeneration = protected.pageGeneration)
         assertFalse(BrowserMediaPresentation.hasVerifiedAlternative(protected, listOf(protected, verified)))
         val row = BrowserMediaPresentation.row(protected, hasVerifiedAlternative = true)
-        assertTrue(row.contains(MediaSniffer.Status.PROTECTED.label))
+        assertTrue(row.contains("请使用网页播放"))
         assertFalse(row.contains("可试播资源"))
         assertFalse(row.contains("继续检查"))
     }
 
-    @Test fun rowsDistinguishTrialPlaybackFromDownloadVerification() {
+    @Test fun ordinaryRowsOfferPlaybackWithoutForegroundDownloadDiagnostics() {
         for (state in listOf(MediaSniffer.Status.UNVERIFIED, MediaSniffer.Status.NEEDS_CONTEXT,
             MediaSniffer.Status.ENCRYPTED, MediaSniffer.Status.UNSUPPORTED)) {
             val row = BrowserMediaPresentation.row(candidate().copy(status = state))
-            assertTrue(row.contains("可直接试播"))
-            assertTrue(row.contains("下载需另行核验或当前不支持"))
-            assertFalse(row.contains("已通过下载前核验"))
+            assertTrue(row.contains("点击播放"))
+            assertFalse(row.contains("下载"))
+            assertFalse(row.contains("核验"))
         }
         assertTrue(BrowserMediaPresentation.row(candidate().copy(status = MediaSniffer.Status.VERIFIED))
-            .contains("已通过下载前核验"))
+            .contains("点击播放"))
         assertFalse(BrowserMediaPresentation.row(candidate().copy(status = MediaSniffer.Status.UNSUPPORTED,
-            playbackBlocked = true)).contains("可直接试播"))
+            playbackBlocked = true)).contains("点击播放"))
     }
 }

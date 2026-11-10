@@ -2,6 +2,7 @@ package dev.omniflow.omniflow
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
@@ -11,6 +12,9 @@ import android.content.pm.Signature
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -67,6 +71,10 @@ class BrowserTrialActivityIntegrationTest {
     private fun click(dialog: AlertDialog, index: Int) {
         dialog.listView.performItemClick(dialog.listView.adapter.getView(index, null, dialog.listView), index, index.toLong())
     }
+    private fun descendants(view: View): List<View> = listOf(view) +
+        if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+    private fun resourceButton(dialog: AlertDialog, label: String): Button = descendants(
+        dialog.listView.adapter.getView(0, null, dialog.listView)).filterIsInstance<Button>().single { it.text == label }
     private fun sent(activity: BrowserActivity): BrowserTrialPlaybackContract.Request {
         val next = shadowOf(activity).nextStartedActivity ?: error("No Media trial was started")
         assertEquals(BrowserMediaHandoffContract.TARGET_PACKAGE, next.component!!.packageName)
@@ -125,9 +133,9 @@ class BrowserTrialActivityIntegrationTest {
             val candidate = seed(tab)
             invoke(h.activity, "scanMediaAutomatically")
             assertTrue(h.auto.isBusy)
-            invoke(h.activity, "showCandidate", tab, candidate)
+            invoke(h.activity, "showMediaList", tab)
             val details = ShadowAlertDialog.getLatestAlertDialog()
-            assertEquals("直接试播 · Media", details.listView.adapter.getItem(0))
+            assertTrue(details.listView.adapter.getItem(0).toString().contains("点击播放"))
             click(details, 0)
             val request = sent(h.activity)
             assertEquals(2, request.version)
@@ -139,6 +147,74 @@ class BrowserTrialActivityIntegrationTest {
             assertTrue(h.probes.isEmpty())
             assertEquals(MediaSniffer.Status.UNVERIFIED, sniffer(tab).snapshot().single().status)
             assertNull(field(h.activity, "pendingMediaRequestId"))
+        }
+    }
+
+    @Test fun resourcePlayButtonStartsOnlyTheSelectedCandidateWithoutAnIntermediateMenu() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val candidate = seed(tab)
+            seed(tab, "another-video.mp4")
+            invoke(h.activity, "showMediaList", tab)
+            val list = ShadowAlertDialog.getLatestAlertDialog()
+            assertTrue(h.auto.isBusy)
+            resourceButton(list, "播放").performClick()
+            assertEquals(listOf(candidate.url), sent(h.activity).candidates.map { it.uri })
+            assertSame(list, ShadowAlertDialog.getLatestAlertDialog())
+            assertFalse(list.isShowing)
+        }
+    }
+
+    @Test fun copyAndMoreHaveIndependentVisibleActionsWhileVerificationRuns() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val candidate = seed(tab)
+            invoke(h.activity, "showMediaList", tab)
+            val list = ShadowAlertDialog.getLatestAlertDialog()
+            resourceButton(list, "复制").performClick()
+            val clipboard = h.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            assertEquals(candidate.url, clipboard.primaryClip!!.getItemAt(0).text.toString())
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+            assertTrue(list.isShowing)
+            assertTrue(h.auto.isBusy)
+            resourceButton(list, "更多").performClick()
+            val more = ShadowAlertDialog.getLatestAlertDialog()
+            assertEquals(listOf("使用其他播放器", "保存完整媒体", "边下边播", "选择备用播放地址", "资源详情"),
+                (0 until more.listView.adapter.count).map { more.listView.adapter.getItem(it).toString() })
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+            click(more, 4)
+            val details = ShadowAlertDialog.getLatestAlertDialog()
+            assertEquals("核验下载能力", details.listView.adapter.getItem(0))
+        }
+    }
+
+    @Test fun blockedResourceRowsOpenTheExplanationInsteadOfStartingPlayback() {
+        for (blob in listOf(false, true)) harness().use { h ->
+            val tab = tab(h.activity)
+            if (blob) sniffer(tab).observeDom("blob:https://example.org/player", "video")
+            else {
+                val candidate = seed(tab)
+                sniffer(tab).observeDom(candidate.url, "protected")
+            }
+            invoke(h.activity, "showMediaList", tab)
+            val list = ShadowAlertDialog.getLatestAlertDialog()
+            resourceButton(list, "查看").performClick()
+            val explanation = ShadowAlertDialog.getLatestAlertDialog()
+            assertNotSame(list, explanation)
+            assertTrue(explanation.isShowing)
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+        }
+    }
+
+    @Test fun retainedPlayButtonCannotLaunchAfterTheDocumentChanges() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            seed(tab)
+            invoke(h.activity, "showMediaList", tab)
+            val stale = resourceButton(ShadowAlertDialog.getLatestAlertDialog(), "播放")
+            invoke(h.activity, "resetMediaDocument", tab, "https://example.org/new")
+            stale.performClick()
+            assertNull(shadowOf(h.activity).nextStartedActivity)
         }
     }
 

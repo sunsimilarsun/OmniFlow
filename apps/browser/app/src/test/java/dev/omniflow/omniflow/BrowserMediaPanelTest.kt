@@ -2,6 +2,9 @@ package dev.omniflow.omniflow
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,10 +17,14 @@ import org.robolectric.shadows.ShadowAlertDialog
 @Config(sdk = [33])
 @LooperMode(LooperMode.Mode.PAUSED)
 class BrowserMediaPanelTest {
+    private fun descendants(view: View): List<View> = listOf(view) +
+        if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+    private fun button(dialog: AlertDialog, row: Int, text: String): Button = descendants(
+        dialog.listView.adapter.getView(row, null, dialog.listView)).filterIsInstance<Button>().single { it.text == text }
     @Test fun updatesVisibleRowsAndSelectsTheCurrentCandidateWithoutReopening() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         var selected: MediaSniffer.Candidate? = null
-        val panel = BrowserMediaPanel(controller.get(), { selected = it }, {}, {})
+        val panel = BrowserMediaPanel(controller.get(), { selected = it }, {}, {}, {})
         try {
             panel.show(emptyList(), "自动核验中")
             val dialog = ShadowAlertDialog.getLatestAlertDialog()
@@ -31,16 +38,17 @@ class BrowserMediaPanelTest {
         } finally { panel.dismiss(); controller.pause().stop().destroy() }
     }
 
-    @Test fun manualActionsKeepListOpenAndDismissedListNeverReopensFromAnUpdate() {
+    @Test fun copyAndRefreshKeepListOpenAndDismissedListNeverReopensFromAnUpdate() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
-        var verifies = 0; var scans = 0
-        val panel = BrowserMediaPanel(controller.get(), {}, { verifies++ }, { scans++ })
+        var copies = 0; var scans = 0
+        val panel = BrowserMediaPanel(controller.get(), {}, { copies++ }, {}, { scans++ })
         try {
-            panel.show(emptyList(), "等待媒体")
+            panel.show(listOf(MediaSniffer.Candidate("https://cdn.example/video.mp4", "VIDEO", MediaSniffer.Source.REQUEST)), "资源")
             val dialog = ShadowAlertDialog.getLatestAlertDialog()
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            assertEquals(View.GONE, dialog.getButton(AlertDialog.BUTTON_POSITIVE).visibility)
+            button(dialog, 0, "复制").performClick()
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
-            assertEquals(1, verifies); assertEquals(1, scans); assertTrue(panel.showing)
+            assertEquals(1, copies); assertEquals(1, scans); assertTrue(panel.showing)
             panel.dismiss(); panel.update(emptyList(), "结束")
             assertFalse(panel.showing)
         } finally { panel.dismiss(); controller.pause().stop().destroy() }
@@ -49,7 +57,7 @@ class BrowserMediaPanelTest {
     @Test fun verifiedResourcesAppearFirstAndSelectionStillUsesTheDisplayedCandidate() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         var selected: MediaSniffer.Candidate? = null
-        val panel = BrowserMediaPanel(controller.get(), { selected = it }, {}, {})
+        val panel = BrowserMediaPanel(controller.get(), { selected = it }, {}, {}, {})
         val web = MediaSniffer.Candidate("blob:https://page.example/internal-id", "WEB", MediaSniffer.Source.DOM,
             status = MediaSniffer.Status.WEB_ONLY, pageUrl = "https://page.example/watch", pageGeneration = 2)
         val verified = MediaSniffer.Candidate("https://cdn.example/video.mp4", "VIDEO", MediaSniffer.Source.PROBE,
@@ -68,7 +76,7 @@ class BrowserMediaPanelTest {
 
     @Test fun updatedPlayerGuidanceDoesNotKeepExpiredAlternativesOrOverrideProtection() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
-        val panel = BrowserMediaPanel(controller.get(), {}, {}, {})
+        val panel = BrowserMediaPanel(controller.get(), {}, {}, {}, {})
         val web = MediaSniffer.Candidate("blob:https://page.example/internal-id", "WEB", MediaSniffer.Source.DOM,
             status = MediaSniffer.Status.WEB_ONLY, pageUrl = "https://page.example/watch", pageGeneration = 2)
         val verified = MediaSniffer.Candidate("https://cdn.example/video.mp4", "VIDEO", MediaSniffer.Source.PROBE,
@@ -82,10 +90,57 @@ class BrowserMediaPanelTest {
             assertTrue(webRow.contains("继续检查动态资源"))
             panel.update(listOf(web.copy(status = MediaSniffer.Status.PROTECTED), verified), "受保护内容")
             val protectedRow = dialog.listView.adapter.getItem(1).toString()
-            assertTrue(protectedRow.contains(MediaSniffer.Status.PROTECTED.label))
+            assertTrue(protectedRow.contains("请使用网页播放"))
             assertFalse(protectedRow.contains("请查看本页可试播资源"))
             assertFalse(protectedRow.contains("继续检查动态资源"))
             assertSame(dialog, ShadowAlertDialog.getLatestAlertDialog())
+        } finally { panel.dismiss(); controller.pause().stop().destroy() }
+    }
+
+    @Test fun explicitPlayAndMoreButtonsUseTheResourceAndDoNotRequireVerification() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val candidate = MediaSniffer.Candidate("https://cdn.example/video.mp4", "VIDEO", MediaSniffer.Source.REQUEST)
+        var played: MediaSniffer.Candidate? = null; var more: MediaSniffer.Candidate? = null
+        val panel = BrowserMediaPanel(controller.get(), { played = it }, {}, { more = it }, {})
+        try {
+            panel.show(listOf(candidate), "资源")
+            button(ShadowAlertDialog.getLatestAlertDialog(), 0, "播放").performClick()
+            assertEquals(candidate, played); assertNull(more); assertFalse(panel.showing)
+            panel.show(listOf(candidate), "资源")
+            button(ShadowAlertDialog.getLatestAlertDialog(), 0, "更多").performClick()
+            assertEquals(candidate, more); assertFalse(panel.showing)
+        } finally { panel.dismiss(); controller.pause().stop().destroy() }
+    }
+
+    @Test fun retainedRowDoesNotOperateOnAnUnrelatedResourceAfterUpdate() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val first = MediaSniffer.Candidate("https://cdn.example/first.mp4", "VIDEO", MediaSniffer.Source.REQUEST)
+        val next = first.copy(url = "https://cdn.example/next.mp4")
+        var copied: MediaSniffer.Candidate? = null
+        val panel = BrowserMediaPanel(controller.get(), {}, { copied = it }, {}, {})
+        try {
+            panel.show(listOf(first), "资源")
+            val staleCopy = button(ShadowAlertDialog.getLatestAlertDialog(), 0, "复制")
+            panel.update(listOf(next), "资源")
+            staleCopy.performClick()
+            assertNull(copied)
+            button(ShadowAlertDialog.getLatestAlertDialog(), 0, "复制").performClick()
+            assertEquals(next, copied)
+        } finally { panel.dismiss(); controller.pause().stop().destroy() }
+    }
+
+    @Test fun internalPlayerRowOffersExplanationAndDisablesCopy() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val web = MediaSniffer.Candidate("blob:https://page.example/internal", "WEB", MediaSniffer.Source.DOM,
+            status = MediaSniffer.Status.WEB_ONLY)
+        var viewed: MediaSniffer.Candidate? = null
+        val panel = BrowserMediaPanel(controller.get(), { viewed = it }, {}, {}, {})
+        try {
+            panel.show(listOf(web), "资源")
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            assertFalse(button(dialog, 0, "复制").isEnabled)
+            button(dialog, 0, "查看").performClick()
+            assertEquals(web, viewed)
         } finally { panel.dismiss(); controller.pause().stop().destroy() }
     }
 }

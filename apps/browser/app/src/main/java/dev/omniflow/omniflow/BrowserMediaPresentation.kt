@@ -67,14 +67,15 @@ internal object BrowserMediaPresentation {
     }.joinToString(" · ")
 
     fun row(candidate: MediaSniffer.Candidate, hasVerifiedAlternative: Boolean = false): String =
-        title(candidate) + "\n" + metadata(candidate) + "\n" + candidate.status.label +
+        title(candidate) + "\n" + metadata(candidate) +
             if (candidate.status == MediaSniffer.Status.WEB_ONLY) {
                 if (hasVerifiedAlternative) "\n此地址不能直接交接；请查看本页可试播资源"
                 else "\n此地址不能直接交接；播放后可继续检查动态资源"
             } else when {
-                candidate.canDownload -> "\n可直接试播 · 已通过下载前核验"
-                candidate.canTryPlayback -> "\n可直接试播 · 下载需另行核验或当前不支持"
-                else -> ""
+                candidate.status == MediaSniffer.Status.PROTECTED -> "\n请使用网页播放，详情可查看原因"
+                candidate.canTryPlayback && candidate.status == MediaSniffer.Status.EXPIRED -> "\n链接可能过期，点击重试"
+                candidate.canTryPlayback -> "\n点击播放"
+                else -> "\n暂不能播放，详情可查看原因"
             }
 
     fun groupStatus(children: List<MediaSniffer.Candidate>): String {

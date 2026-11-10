@@ -2485,28 +2485,18 @@ class BrowserActivity : Activity() {
         mediaPanelTab = tab
         mediaPanelGeneration = tab.sniffer.generation()
         mediaPanel = BrowserMediaPanel(this,
-            onSelect = { showCandidate(tab, it) },
-            onVerify = { if (currentTab() === tab) confirmProbe(tab, tab.sniffer.probeTargets()) },
+            onSelect = { playMedia(tab, it) },
+            onCopy = { copyMedia(tab, it) },
+            onMore = { showCandidate(tab, it) },
             onRescan = { if (currentTab() === tab) scanDom(tab) }
-        ).also { it.show(tab.sniffer.groupedSnapshot(), mediaSummary(tab), mediaGroupStates(tab)) }
+        ).also { it.show(tab.sniffer.groupedSnapshot(), mediaSummary(tab)) }
         scanMediaAutomatically()
     }
 
     private fun mediaSummary(tab: Tab): String {
         val rows = tab.sniffer.groupedSnapshot()
-        val state = mediaAutoVerifier.snapshot(tab.sniffer)
-        val progressText = when {
-            mediaProbing -> "正在重新核验"
-            !preferences.mediaAutoVerify -> "自动核验已关闭，可手动重新核验"
-            state.running + state.queued > 0 -> "自动核验中 · ${state.running + state.queued} 条待完成"
-            state.limitReached -> "本页自动核验已达上限，可手动检查其余线索"
-            else -> "自动核验已开启"
-        }
-        val diagnostic = tab.sniffer.diagnostics().take(2).joinToString("\n") { "${it.host}：${it.reason.take(100)}" }
-        return "${rows.size} 个媒体条目 · $progressText\n" +
-            (if (rows.isEmpty()) "请先播放网页媒体；部分网站只能在网页内播放。"
-            else "可直接试播，无需等待核验；下载另行检查。同一清单的清晰度和音轨已归组。") +
-            if (diagnostic.isBlank()) "" else "\n$diagnostic"
+        return if (rows.isEmpty()) "先在网页播放视频，资源会自动出现在这里。"
+            else "${rows.size} 个媒体资源 · 点击播放，更多操作可保存或选择其他播放器。"
     }
 
     private fun refreshMediaPanel() {
@@ -2514,15 +2504,11 @@ class BrowserActivity : Activity() {
         if (currentTab() !== tab || tab.sniffer.generation() != mediaPanelGeneration || !sniffingEnabled) {
             dismissMediaPanel(); return
         }
-        mediaPanel?.update(tab.sniffer.groupedSnapshot(), mediaSummary(tab), mediaGroupStates(tab))
+        mediaPanel?.update(tab.sniffer.groupedSnapshot(), mediaSummary(tab))
     }
 
     private fun mediaChildren(tab: Tab, id: String): List<MediaSniffer.Candidate> =
         tab.sniffer.rankedSnapshot().filter { it.id != id && tab.sniffer.handoffCandidate(it.id)?.id == id }
-
-    private fun mediaGroupStates(tab: Tab): Map<String, String> = tab.sniffer.groupedSnapshot().associate {
-        it.id to BrowserMediaPresentation.groupStatus(mediaChildren(tab, it.id))
-    }
 
     private fun dismissMediaPanel() {
         mediaPanel?.dismiss(); mediaPanel = null; mediaPanelTab = null
@@ -2632,6 +2618,26 @@ class BrowserActivity : Activity() {
             dialog.show()
             return
         }
+        AlertDialog.Builder(this).setCustomTitle(mediaTitle(BrowserMediaPresentation.title(c), BrowserMediaPresentation.metadata(c)))
+            .setItems(arrayOf("使用其他播放器", "保存完整媒体", "边下边播", "选择备用播放地址", "资源详情")) { _, which ->
+                val latest = currentCandidate(tab, c) ?: run { showMessage("网页已变化，请重新选择"); return@setItems }
+                when (which) {
+                    0 -> externalPlayer(tab, latest)
+                    1 -> sendMedia(tab, latest, "download")
+                    2 -> sendMedia(tab, latest, "play_and_save")
+                    3 -> showTrialSelection(tab, latest)
+                    4 -> showMediaDetails(tab, latest)
+                }
+            }.setNegativeButton("关闭", null).show()
+    }
+    private fun playMedia(tab: Tab, original: MediaSniffer.Candidate) {
+        val current = currentCandidate(tab, original)?.takeIf { resumed }
+            ?: run { showMessage("网页或资源已变化，请重新选择"); return }
+        if (currentPlaybackCandidate(tab, current) != null) sendTrialPlayback(tab, listOf(current))
+        else showCandidate(tab, current)
+    }
+    private fun showMediaDetails(tab: Tab, original: MediaSniffer.Candidate) {
+        val c = currentCandidate(tab, original) ?: return
         val detail = buildString {
             append(BrowserMediaPresentation.metadata(c)).append('\n')
             BrowserMediaPresentation.groupStatus(mediaChildren(tab, c.id)).takeIf { it.isNotBlank() }
@@ -2656,20 +2662,12 @@ class BrowserActivity : Activity() {
             if (c.evidence.isNotBlank()) append('\n').append(c.evidence.take(300))
         }
         AlertDialog.Builder(this).setCustomTitle(mediaTitle(BrowserMediaPresentation.title(c), detail))
-            .setItems(arrayOf("直接试播 · Media", "选择备用候选 · 失败自动切换", "核验下载能力",
-                "保存完整媒体 · Media", "边下边播 · Media", "复制播放链接",
-                "直接试播 · 外部播放器", "查看清晰度与音轨核验结果")) { _, which ->
+            .setItems(arrayOf("核验下载能力", "查看清晰度与音轨核验结果")) { _, which ->
                 val latest = currentCandidate(tab, c) ?: run { showMessage("网页已变化，请重新选择"); return@setItems }
                 when (which) {
-                    0 -> sendTrialPlayback(tab, listOf(latest))
-                    1 -> showTrialSelection(tab, latest)
-                    2 -> confirmProbe(tab, listOf(MediaSniffer.Potential(latest.url, latest.safeHeaders,
+                    0 -> confirmProbe(tab, listOf(MediaSniffer.Potential(latest.url, latest.safeHeaders,
                         latest.contextIdentity, latest.pageGeneration)))
-                    3 -> sendMedia(tab, latest, "download")
-                    4 -> sendMedia(tab, latest, "play_and_save")
-                    5 -> copyMedia(tab, latest)
-                    6 -> externalPlayer(tab, latest)
-                    7 -> showMediaVariants(tab, latest)
+                    1 -> showMediaVariants(tab, latest)
                 }
             }.setNegativeButton("关闭", null).show()
     }
@@ -2709,7 +2707,7 @@ class BrowserActivity : Activity() {
         AlertDialog.Builder(this).setCustomTitle(mediaTitle("本页可试播资源", "无需等待下载核验。这些资源未与网页播放器自动配对，请核对名称、清晰度与来源。"))
             .setItems(playable.map { BrowserMediaPresentation.row(it) }.toTypedArray()) { _, index ->
                 val selected = currentPlaybackCandidate(tab, playable[index])
-                if (selected != null) showCandidate(tab, selected)
+                if (selected != null) sendTrialPlayback(tab, listOf(selected))
                 else showMessage("网页或资源状态已变化，请重新检查")
             }.setNegativeButton("返回网页", null).show()
     }

@@ -113,7 +113,8 @@ class BrowserMediaActivityIntegrationTest {
             invoke(h.activity, "scanMediaAutomatically")
             h.workers.runAll()
             assertTrue(h.probes.isEmpty())
-            assertTrue(invoke(h.activity, "mediaSummary", tab).toString().contains("自动核验已关闭"))
+            assertTrue(invoke(h.activity, "mediaSummary", tab).toString().contains("点击播放"))
+            assertFalse(invoke(h.activity, "mediaSummary", tab).toString().contains("核验"))
             settings.dismiss()
         }
     }
@@ -131,7 +132,8 @@ class BrowserMediaActivityIntegrationTest {
             sniffer(tab).apply { setPageTitle("示例课程"); observeRequest(master, false) }
             invoke(h.activity, "showMediaList", tab)
             val dialog = ShadowAlertDialog.getLatestAlertDialog()
-            assertTrue(row(dialog).contains("资源未验证"))
+            assertTrue(row(dialog).contains("点击播放"))
+            assertFalse(row(dialog).contains("核验"))
             h.workers.runAll()
             idle()
             assertSame(dialog, ShadowAlertDialog.getLatestAlertDialog())
@@ -141,7 +143,8 @@ class BrowserMediaActivityIntegrationTest {
             assertTrue(updated.contains("示例课程"))
             assertTrue(updated.contains("720p"))
             assertTrue(updated.contains("1080p"))
-            assertTrue(updated.contains(MediaSniffer.Status.VERIFIED.label))
+            assertTrue(updated.contains("点击播放"))
+            assertFalse(updated.contains("核验"))
         }
     }
 

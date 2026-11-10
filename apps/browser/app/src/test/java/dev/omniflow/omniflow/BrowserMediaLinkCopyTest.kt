@@ -9,6 +9,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
 import android.widget.TextView
 import java.util.ArrayDeque
 import java.util.concurrent.AbstractExecutorService
@@ -61,14 +64,20 @@ class BrowserMediaLinkCopyTest {
         return sniffer(tab).snapshot().single { it.url == uri }
     }
     private fun details(activity: BrowserActivity, tab: Any, candidate: MediaSniffer.Candidate): AlertDialog {
-        invoke(activity, "showCandidate", tab, candidate)
+        val latest = sniffer(tab).handoffCandidate(candidate.id) ?: candidate
+        if (latest.status == MediaSniffer.Status.PROTECTED) invoke(activity, "showCandidate", tab, latest)
+        else invoke(activity, "showMediaList", tab)
         shadowOf(Looper.getMainLooper()).idle()
         return ShadowAlertDialog.getLatestAlertDialog()
     }
-    private fun clickCopy(dialog: AlertDialog) {
+    private fun descendants(view: View): List<View> = listOf(view) +
+        if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+    private fun copyButton(dialog: AlertDialog): Button {
         val list = dialog.listView
-        val index = (0 until list.adapter.count).single { list.adapter.getItem(it) == "复制播放链接" }
-        list.performItemClick(list.adapter.getView(index, null, list), index, index.toLong())
+        return descendants(list.adapter.getView(0, null, list)).filterIsInstance<Button>().single { it.text == "复制" }
+    }
+    private fun clickCopy(dialog: AlertDialog) {
+        copyButton(dialog).performClick()
         shadowOf(Looper.getMainLooper()).idle()
     }
     private fun harness(): Harness {
@@ -176,8 +185,10 @@ class BrowserMediaLinkCopyTest {
             val tab = tab(h.activity)
             val candidate = seed(tab)
             val dialog = details(h.activity, tab, candidate)
+            val staleCopy = copyButton(dialog)
             invoke(h.activity, "resetMediaDocument", tab, "https://example.org/new")
-            clickCopy(dialog)
+            staleCopy.performClick()
+            shadowOf(Looper.getMainLooper()).idle()
             assertEquals("keep-existing", copyText(h.activity))
         }
     }
