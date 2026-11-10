@@ -26,7 +26,7 @@ object BrowserMediaHandoffContract {
         "http_encoding_unsupported", "network_error", "network_timeout", "offline_incomplete",
         "drm_unsupported", "tracks_unavailable", "prepare_timeout", "background_start_restricted",
         "http_error", "task_paused", "task_failed", "throttled", "result_unknown", "playback_unavailable",
-        "aes128_key_invalid", "aes128_layout_unsupported", "aes128_manifest_invalid", "encryption_unsupported")
+        "aes128_key_invalid", "aes128_layout_unsupported", "aes128_manifest_invalid", "encryption_unsupported", "refresh_required")
     private val reconciliationReasons = setOf("result_unknown", "request_in_progress", "idempotency_conflict")
 
     class InvalidRequest(val reasonCode: String) : IllegalArgumentException(reasonCode)
@@ -75,6 +75,7 @@ object BrowserMediaHandoffContract {
             else "Media 已接受任务；这不代表下载已完成。可关闭 Browser，任务由 Media 负责"
         ReceiptState.REUSED -> when (receipt.reason) {
             "playback_unavailable" -> "Media 已复用已有任务，但播放器或任务页面未能打开；请到 Media 查看已有任务，不要重复提交"
+            "refresh_required" -> "Media 已保留原任务，但旧缓存需要重新保存；请到 Media 下载页查看说明并选择重新保存，没有自动删除旧数据或开始播放"
             "task_paused" -> "Media 已复用暂停的任务，没有自动继续下载；请到 Media 下载页明确继续"
             "task_failed" -> "Media 已复用已有失败任务，没有新建完整下载；请到 Media 下载页检查后重试"
             else -> "Media 已复用已有任务或资源；请在 Media 查看实际状态"
@@ -111,6 +112,7 @@ object BrowserMediaHandoffContract {
             "源站的范围响应或传输编码不满足安全保存条件，请到 Media 查看详情"
         "network_error", "network_timeout", "http_error" -> "Media 的网络请求失败或超时，请检查网络和资源状态"
         "offline_incomplete" -> "Media 的现有离线记录缺少缓存片段，请到下载页检查，不能视为完整离线"
+        "refresh_required" -> "Media 的旧任务或缓存需要重新保存，请到下载页查看说明并选择重新保存；旧数据仍保留"
         "background_start_restricted" -> "Android 当前限制启动后台任务，请在可见的 Media 页面中继续操作"
         "playback_unavailable" -> "Media 暂时无法打开播放器或媒体库，请从 Media 主页检查"
         "result_unknown" -> "Media 可能已保存任务，但回执尚未确认；已保留原请求编号，请先查看 Media 下载页，不要新建重复请求"

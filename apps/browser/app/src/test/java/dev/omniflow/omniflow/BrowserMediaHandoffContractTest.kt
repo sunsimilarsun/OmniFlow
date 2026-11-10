@@ -188,6 +188,28 @@ class BrowserMediaHandoffContractTest {
         }
     }
 
+    @Test fun refreshRequiredRetainsOriginalTaskAndExplainsRecoveryInsteadOfSuccessfulPlayback() {
+        for (reason in listOf("REFRESH_REQUIRED", "refresh_required")) {
+            val receipt = BrowserMediaHandoffContract.decodeReceipt(
+                "{\"requestId\":\"$id\",\"status\":\"reused\",\"taskId\":\"saved-task\",\"reason\":\"$reason\"}", id)
+            val state = BrowserMediaHandoffContract.receiptState(receipt, true)
+            assertEquals(BrowserMediaHandoffContract.ReceiptState.REUSED, state)
+            assertEquals("saved-task", receipt.taskId)
+            assertEquals("refresh_required", receipt.reason)
+            val message = BrowserMediaHandoffContract.receiptMessage(receipt, state)
+            assertTrue(message.contains("保留原任务"))
+            assertTrue(message.contains("重新保存"))
+            assertTrue(message.contains("没有自动删除旧数据或开始播放"))
+            assertEquals(BrowserMediaHandoffContract.ReceiptState.UNKNOWN_RESULT,
+                BrowserMediaHandoffContract.receiptState(receipt, false))
+        }
+        val rejected = BrowserMediaHandoffContract.decodeReceipt(
+            "{\"requestId\":\"$id\",\"status\":\"rejected\",\"reason\":\"REFRESH_REQUIRED\"}", id)
+        val state = BrowserMediaHandoffContract.receiptState(rejected, false)
+        assertEquals(BrowserMediaHandoffContract.ReceiptState.REJECTED, state)
+        assertTrue(BrowserMediaHandoffContract.receiptMessage(rejected, state).contains("旧数据仍保留"))
+    }
+
     @Test fun durableTaskWithFailedPlayerLaunchRemainsAcceptedAndExplainsTheSeparateFailure() {
         for (status in listOf("accepted", "reused")) {
             val receipt = BrowserMediaHandoffContract.decodeReceipt(
