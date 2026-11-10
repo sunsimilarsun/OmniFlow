@@ -18,7 +18,11 @@ internal object MediaDownloadSelectionUi {
             callback(Result.failure(MediaTransferException("SELECTION_CANCELLED"))); return
         }
         if (operations.containsKey(activity)) { callback(Result.success(MediaOfflineDownloads.AddResult.BUSY)); return }
-        val operation = Operation(activity, callback, onSubmitted)
+        val operation = Operation(activity, callback) {
+            runCatching { MediaOfflineDownloads.rememberTitle(activity.applicationContext,
+                MediaOfflineDownloads.stableId(item.url, item.headers()), item.title) }
+            onSubmitted()
+        }
         operations[activity] = operation
         operation.dialog = AlertDialog.Builder(activity).setTitle("准备保存")
             .setMessage("正在读取媒体信息；HLS/DASH 将先选择清晰度、音轨和字幕。已有任务会保持原轨道。")

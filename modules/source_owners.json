@@ -202,6 +202,7 @@
     "native/android/MediaHlsScope.kt": "media",
     "native/android/MediaNetworkStats.kt": "media",
     "native/android/MediaOfflineDownloads.kt": "media",
+    "native/android/MediaAdaptiveExport.kt": "media",
     "native/android/MediaOfflinePolicy.kt": "media",
     "native/android/MediaPendingSaveGuard.kt": "media",
     "native/android/MediaPlaybackCache.kt": "media",

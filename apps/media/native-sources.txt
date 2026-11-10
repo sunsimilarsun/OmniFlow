@@ -1,6 +1,7 @@
 # Media-owned canonical files. Staged unchanged into this application at build time.
 # Browser, Core host, ZIP entrypoints and Flutter bridges are deliberately absent.
 DownloadTaskProjection.kt
+MediaAdaptiveExport.kt
 MediaBoundedCache.kt
 MediaDownloadPresentation.kt
 MediaDownloadService.kt

@@ -33,7 +33,8 @@ elif role == "gradle":
     cases = [("MediaAdaptiveRobolectricTest", "selectedHlsAndDashResourcesRemainReadableWithoutUpstream"),
              ("MediaMp4ExtractorRobolectricTest", "headAndTailMetadataSupportExtractionAndOfflineSeek"),
              ("MediaAdaptiveSelectionTest", "actualHelperFreezesChosenHlsVideoAndChineseAudioAndKeepsEarlierRequestImmutable"),
-             ("MediaAdaptiveSelectionTest", "actualHelperFreezesDashAudioAndVideoWithoutBroadeningToAllTracks")]
+             ("MediaAdaptiveSelectionTest", "actualHelperFreezesDashAudioAndVideoWithoutBroadeningToAllTracks"),
+             ("MediaAdaptiveExportTest", "savedHlsAndDashBecomeCompleteMp4WithoutNetworkOrCodecs")]
     for cls, name in cases:
         body = "<skipped/>" if skipped else ""
         (results / ("TEST-" + cls + "-" + name + ".xml")).write_text(
@@ -133,7 +134,7 @@ class MediaStandaloneBuildScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 31, result.stdout + result.stderr)
         build = next(call for call in self.calls() if call["role"] == "gradle" and call["args"] != ["--version"])
         self.assertIn(":app:testDebugUnitTest", build["args"])
-        self.assertEqual(len(list(self.output.glob("unit-tests-debug-*/TEST-*.xml"))), 4)
+        self.assertEqual(len(list(self.output.glob("unit-tests-debug-*/TEST-*.xml"))), 5)
 
     def test_success_report_reads_named_junit_suites_and_verified_artifact_metadata(self):
         # aapt has an .exe path in the real script. Compile a tiny local stand-in
@@ -182,10 +183,10 @@ static class AaptFixture {
         self.assertEqual(report["sourceCommit"], "1" * 40)
         self.assertFalse(report["hasUncommittedMediaChanges"])
         self.assertEqual(report["unitTests"]["task"], ":app:testBenchmarkUnitTest")
-        self.assertEqual(report["unitTests"]["counts"], {"tests": 4, "failures": 0, "errors": 0, "skipped": 0})
-        self.assertEqual(len(list(Path(report["unitTests"]["evidence"]).glob("TEST-*.xml"))), 4)
+        self.assertEqual(report["unitTests"]["counts"], {"tests": 5, "failures": 0, "errors": 0, "skipped": 0})
+        self.assertEqual(len(list(Path(report["unitTests"]["evidence"]).glob("TEST-*.xml"))), 5)
         self.assertTrue(report["adaptiveNetworkFixtureEnabled"])
-        self.assertEqual([case["status"] for case in report["networkFixtureCoverage"]], ["passed"] * 4)
+        self.assertEqual([case["status"] for case in report["networkFixtureCoverage"]], ["passed"] * 5)
         self.assertIn("Signer #1 certificate SHA-256 digest: " + "a" * 64,
                       (self.output / "signature.txt").read_text(encoding="utf-8-sig"))
         self.assertIn("versionName='0.1.1-dev'",

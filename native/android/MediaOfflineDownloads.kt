@@ -138,6 +138,12 @@ object MediaOfflineDownloads {
 
     fun lastFailure(context: Context, id: String): String? = headerPrefs(context).getString("failure:$id", null)
 
+    fun savedTitle(context: Context, id: String): String = headerPrefs(context).getString("title:$id", "").orEmpty()
+    fun rememberTitle(context: Context, id: String, title: String) {
+        val safe = title.replace(Regex("[\\p{Cc}\\p{Cf}]"), " ").trim().take(180)
+        if (safe.isNotBlank()) headerPrefs(context).edit().putString("title:$id", safe).apply()
+    }
+
     fun wifiOnly(context: Context): Boolean = quotaPrefs(context).getBoolean("wifiOnly", true)
     fun setWifiOnly(context: Context, enabled: Boolean) {
         check(quotaPrefs(context).edit().putBoolean("wifiOnly", enabled).commit())
@@ -252,7 +258,8 @@ object MediaOfflineDownloads {
                             if ((readers[download.request.id] ?: 0) == 0) {
                                 getCache(app).keys.filter { MediaResourceIdentity.owner(it) == download.request.id }
                                     .forEach { getCache(app).removeResource(it) }
-                                headerPrefs(app).edit().remove(download.request.id).remove("failure:${download.request.id}").commit()
+                                headerPrefs(app).edit().remove(download.request.id).remove("failure:${download.request.id}")
+                                    .remove("title:${download.request.id}").commit()
                                 protect(app, download.request.id, false)
                                 deleting.remove(download.request.id)
                                 verifiedRoots.remove(download.request.id)
@@ -791,6 +798,22 @@ object MediaOfflineDownloads {
     }
 
     /** Reconstruct a progressive file through cache-only reads; cache fragment files are never shared. */
+    internal data class AdaptiveExportSource(val download: Download, val dataSourceFactory: DataSource.Factory,
+                                            val reference: java.io.Closeable)
+
+    /** The complete export holds a resource lease; no source on this path has an HTTP upstream. */
+    internal fun adaptiveExportSource(context: Context, id: String): AdaptiveExportSource {
+        val download = getManager(context).downloadIndex.getDownload(id) ?: throw MediaTransferException("NOT_FOUND")
+        if (download.state != Download.STATE_COMPLETED) throw MediaTransferException("NOT_COMPLETE")
+        if (!MediaAdaptiveExport.isAdaptive(download)) throw MediaTransferException("UNSUPPORTED_EXPORT")
+        val reference = acquirePlaybackReference(id)
+        return try {
+            val url = download.request.uri.toString()
+            val factory = cacheFactory(context, url, requestHeaders(context, id), id, true, MediaNetworkStats.Role.PLAYER)
+            AdaptiveExportSource(download, DataSource.Factory { LeaseDataSource(id, factory.createDataSource()) }, reference)
+        } catch (error: Exception) { reference.close(); throw error }
+    }
+
     fun exportProgressive(context: Context, id: String, destinationUri: Uri, callback: (Result<Long>) -> Unit) {
         val app = context.applicationContext
         val index = getManager(app).downloadIndex

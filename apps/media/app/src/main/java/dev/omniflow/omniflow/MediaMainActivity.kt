@@ -370,7 +370,7 @@ class MediaMainActivity : Activity() {
                 }
             }
         })
-        panel.addView(note("已保存媒体在下载列表单独删除。强行停止后系统不会继续任务；再次打开后可按原网络条件继续。HLS/DASH 已保存代表 App 内离线播放，未实现合并成 MP4 导出。"))
+        panel.addView(note("已保存媒体在下载列表单独删除。强行停止后系统不会继续任务；再次打开后可按原网络条件继续。HLS/DASH 点播保存完成后可在下载列表合并导出 MP4；使用已存视频和音轨，不转码、不含字幕。请保持 Media 打开直到导出完成。"))
         AlertDialog.Builder(this).setTitle("Media 设置").setView(panel).setPositiveButton("完成", null).show()
     }
 

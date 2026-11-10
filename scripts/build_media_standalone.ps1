@@ -62,7 +62,8 @@ $fixtureCases = @(
     @{ class = 'dev.omniflow.omniflow.MediaAdaptiveRobolectricTest'; name = 'selectedHlsAndDashResourcesRemainReadableWithoutUpstream' },
     @{ class = 'dev.omniflow.omniflow.MediaMp4ExtractorRobolectricTest'; name = 'headAndTailMetadataSupportExtractionAndOfflineSeek' },
     @{ class = 'dev.omniflow.omniflow.MediaAdaptiveSelectionTest'; name = 'actualHelperFreezesChosenHlsVideoAndChineseAudioAndKeepsEarlierRequestImmutable' },
-    @{ class = 'dev.omniflow.omniflow.MediaAdaptiveSelectionTest'; name = 'actualHelperFreezesDashAudioAndVideoWithoutBroadeningToAllTracks' }
+    @{ class = 'dev.omniflow.omniflow.MediaAdaptiveSelectionTest'; name = 'actualHelperFreezesDashAudioAndVideoWithoutBroadeningToAllTracks' },
+    @{ class = 'dev.omniflow.omniflow.MediaAdaptiveExportTest'; name = 'savedHlsAndDashBecomeCompleteMp4WithoutNetworkOrCodecs' }
 )
 $allCases = @()
 foreach ($testFile in $testFiles) {

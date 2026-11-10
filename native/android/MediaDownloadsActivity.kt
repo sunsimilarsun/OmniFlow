@@ -41,7 +41,18 @@ class MediaDownloadsActivity : Activity() {
     private var scanGeneration = 0
     private var engineReady = false
     private var pendingExportId: String? = null
+    private var pendingAdaptiveExport = false
+    private var exportDialog: AlertDialog? = null
+    private var exportDialogFinished = false
+    private val exportRefresh = object : Runnable {
+        override fun run() {
+            if (!resumed) return
+            updateExportUi()
+            handler.postDelayed(this, 500)
+        }
+    }
     private var requestHeaders: Map<String, Map<String, String>> = emptyMap()
+    private var requestTitles: Map<String, String> = emptyMap()
     private var waitingRequirements = 0
     private var downloadsPaused = true
     private val speedSamples = HashMap<String, Pair<Long, Long>>()
@@ -74,6 +85,7 @@ class MediaDownloadsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingExportId = savedInstanceState?.getString("exportId")
+        pendingAdaptiveExport = savedInstanceState?.getBoolean("adaptiveExport") ?: false
         query = MediaDownloadListPolicy.Query(savedInstanceState?.getString("query").orEmpty(),
             savedInstanceState?.getString("filter") ?: "all", savedInstanceState?.getString("sort") ?: "recent",
             savedInstanceState?.getInt("page") ?: 0)
@@ -203,6 +215,8 @@ class MediaDownloadsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        handler.removeCallbacks(exportRefresh)
+        exportRefresh.run()
         MediaOfflineDownloads.initialize(this) { result ->
             if (!resumed || isDestroyed || isFinishing) return@initialize
             engineReady = result.isSuccess
@@ -218,6 +232,8 @@ class MediaDownloadsActivity : Activity() {
         resumed = false
         scanGeneration++
         handler.removeCallbacks(refresh)
+        handler.removeCallbacks(exportRefresh)
+        exportDialog?.dismiss(); exportDialog = null
         super.onPause()
     }
 
@@ -287,7 +303,7 @@ class MediaDownloadsActivity : Activity() {
 
     private fun renderPage() {
         if (!::pageInfo.isInitialized || !::list.isInitialized) return
-        page = MediaDownloadListPolicy.page(allDownloads, query)
+        page = MediaDownloadListPolicy.page(allDownloads, query, requestTitles)
         query = query.copy(page = page.index)
         pageInfo.text = "${page.index + 1}/${page.pages} 页 · ${page.total} 项"
         batchInfo.text = "已选 ${selectedIds.size} 项"
@@ -363,7 +379,8 @@ class MediaDownloadsActivity : Activity() {
     }
 
 
-    private data class LibrarySnapshot(val downloads: List<Download>, val storage: String, val headers: Map<String, Map<String, String>>)
+    private data class LibrarySnapshot(val downloads: List<Download>, val storage: String, val headers: Map<String, Map<String, String>>,
+                                       val titles: Map<String, String>)
 
     private fun redraw() {
         if (!resumed || scanRunning || !engineReady) return
@@ -400,7 +417,8 @@ class MediaDownloadsActivity : Activity() {
                     MediaDownloadPresentation.humanBytes(stats.suspectedOverlap) +
                     " · 网络请求 " + stats.trackedNetworkRequests +
                     " 次（仅当前进程、有限窗口估算）"
-                LibrarySnapshot(downloads, storage, downloads.associate { it.request.id to MediaOfflineDownloads.requestHeaders(appContext, it.request.id) })
+                LibrarySnapshot(downloads, storage, downloads.associate { it.request.id to MediaOfflineDownloads.requestHeaders(appContext, it.request.id) },
+                    downloads.associate { it.request.id to MediaOfflineDownloads.savedTitle(appContext, it.request.id) })
             }
             runOnUiThread {
                 scanRunning = false
@@ -409,6 +427,7 @@ class MediaDownloadsActivity : Activity() {
                 result.onSuccess { snapshot ->
                     storageInfo.text = snapshot.storage
                     requestHeaders = snapshot.headers
+                    requestTitles = snapshot.titles
                     allDownloads = snapshot.downloads
                     selectedIds.retainAll(allDownloads.map { it.request.id }.toSet())
                     renderPage()
@@ -471,7 +490,7 @@ class MediaDownloadsActivity : Activity() {
     private data class DetailKey(
         val url: String, val state: Int, val stopReason: Int,
         val percent: Float, val bytes: Long, val total: Long,
-        val samplingTick: Long, val waiting: Int, val paused: Boolean
+        val samplingTick: Long, val waiting: Int, val paused: Boolean, val title: String
     )
 
     /** One row owns its views and mutable action model for the lifetime of an id. */
@@ -523,6 +542,7 @@ class MediaDownloadsActivity : Activity() {
                 }
                 if (control.text.toString() != controlText) control.text = controlText
                 export.visibility = if (completed) View.VISIBLE else View.GONE
+                export.text = if (MediaAdaptiveExport.isAdaptive(item)) "合并导出" else "导出"
                 val removeText = if (completed) "删除" else "取消"
                 if (remove.text.toString() != removeText) remove.text = removeText
             }
@@ -530,7 +550,7 @@ class MediaDownloadsActivity : Activity() {
             val queued = item.state == Download.STATE_QUEUED
             val key = DetailKey(safeUrl, item.state, item.stopReason, item.percentDownloaded,
                 item.bytesDownloaded, item.contentLength, if (downloading) now / 2500 else 0L,
-                if (queued) waitingRequirements else 0, queued && downloadsPaused)
+                if (queued) waitingRequirements else 0, queued && downloadsPaused, requestTitles[item.request.id].orEmpty())
             if (key == detailKey) return
             detailKey = key
             val status = when (item.state) {
@@ -557,7 +577,7 @@ class MediaDownloadsActivity : Activity() {
                 (MediaDownloadPresentation.speedLabel(speed)?.let { " · $it" } ?: "") +
                 (eta?.let { " · 约剩余 ${PlaybackMath.time(it * 1000)}" } ?: "")
             val percentText = if (key.percent >= 0) " · %.1f%%".format(key.percent) else ""
-            val text = MediaDownloadListPolicy.displayName(item) + "\n" + status + percentText + "\n" + saved
+            val text = MediaDownloadListPolicy.displayName(item, key.title) + "\n" + status + percentText + "\n" + saved
             if (detail.text.toString() != text) detail.text = text
         }
     }
@@ -655,18 +675,30 @@ class MediaDownloadsActivity : Activity() {
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
     private fun requestExport(download: Download) {
-        if (download.request.mimeType in setOf("application/x-mpegURL", "application/vnd.apple.mpegurl", "application/dash+xml") ||
-            download.request.data.toString(Charsets.UTF_8).uppercase() in setOf("HLS", "DASH")) {
-            toast("HLS/DASH 支持 App 内离线播放，尚不支持合并导出 MP4")
+        if (MediaAdaptiveExport.snapshot()?.finished == false) {
+            toast("已有合并导出任务，请等待完成或取消"); updateExportUi()
             return
         }
+        if (MediaAdaptiveExport.isAdaptive(download)) {
+            AlertDialog.Builder(this).setTitle("合并导出 MP4")
+                .setMessage("将已保存的分片和音视频轨道合并为一个文件。使用最高已存清晰度与默认（或首条）已存音轨，不含字幕，不重新编码。\n\n仅读取本地缓存；缺失分片或格式不支持时会明确失败。请保持 Media 打开直到导出完成。")
+                .setPositiveButton("选择保存位置") { _, _ -> chooseExportDestination(download, true) }
+                .setNegativeButton("取消", null).show()
+            return
+        }
+        chooseExportDestination(download, false)
+    }
+
+    private fun chooseExportDestination(download: Download, adaptive: Boolean) {
         val pathExtension = download.request.uri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()
-        val extension = pathExtension.takeIf { it in setOf("mp4", "m4v", "webm", "mp3", "m4a", "aac", "ogg", "wav", "flac", "opus") } ?: "bin"
+        val extension = if (adaptive) "mp4" else pathExtension.takeIf { it in setOf("mp4", "m4v", "webm", "mp3", "m4a", "aac", "ogg", "wav", "flac", "opus") } ?: "bin"
         pendingExportId = download.request.id
+        pendingAdaptiveExport = adaptive
         startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
-            putExtra(Intent.EXTRA_TITLE, "OmniFlow_${download.request.id.take(8)}.$extension")
+            putExtra(Intent.EXTRA_TITLE, MediaDownloadListPolicy.exportFilename(
+                requestTitles[download.request.id].orEmpty(), download.request.id, extension))
         }, EXPORT_DOCUMENT)
     }
     @Deprecated("Activity result kept dependency-free")
@@ -674,13 +706,31 @@ class MediaDownloadsActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != EXPORT_DOCUMENT) return
         val id = pendingExportId; pendingExportId = null
+        val adaptive = pendingAdaptiveExport; pendingAdaptiveExport = false
         if (resultCode != RESULT_OK || id == null) return
         val destination = data?.data ?: return
-        toast("正在从已保存数据重建普通文件…")
-        MediaOfflineDownloads.initialize(this) { initialized ->
-            if (isDestroyed || isFinishing) return@initialize
-            if (initialized.isFailure) { toast("保存缓存暂不可用，未导出"); return@initialize }
-            MediaOfflineDownloads.exportProgressive(this, id, destination) { result ->
+        val app = applicationContext
+        toast(if (adaptive) "正在核验并合并已保存分片…" else "正在从已保存数据重建普通文件…")
+        MediaOfflineDownloads.initialize(app) { initialized ->
+            if (initialized.isFailure) {
+                MediaAdaptiveExport.discardNewDestination(app, destination)
+                Toast.makeText(app, "保存缓存暂不可用，未导出", Toast.LENGTH_LONG).show()
+                return@initialize
+            }
+            if (adaptive) {
+                runCatching { MediaAdaptiveExport.start(app, id, destination) }
+                    .onSuccess {
+                        if (!it) MediaAdaptiveExport.discardNewDestination(app, destination)
+                        if (!it) Toast.makeText(app, "已有合并任务，请等待或取消", Toast.LENGTH_LONG).show()
+                        else if (!isDestroyed && !isFinishing) updateExportUi()
+                    }
+                    .onFailure { error ->
+                        MediaAdaptiveExport.discardNewDestination(app, destination)
+                        Toast.makeText(app, MediaUiErrors.describe(error), Toast.LENGTH_LONG).show()
+                    }
+                return@initialize
+            }
+            MediaOfflineDownloads.exportProgressive(app, id, destination) { result ->
                 if (isDestroyed || isFinishing) return@exportProgressive
                 result.onSuccess { toast("已导出 ${MediaDownloadPresentation.humanBytes(it)}，可在所选目录中打开") }
                     .onFailure { toast(MediaUiErrors.describe(it)) }
@@ -689,9 +739,32 @@ class MediaDownloadsActivity : Activity() {
     }
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("exportId", pendingExportId)
+        outState.putBoolean("adaptiveExport", pendingAdaptiveExport)
         outState.putString("query", query.text); outState.putString("filter", query.state)
         outState.putString("sort", query.sort); outState.putInt("page", query.page)
         outState.putStringArrayList("selected", ArrayList(selectedIds))
         super.onSaveInstanceState(outState)
+    }
+
+    private fun updateExportUi() {
+        val state = MediaAdaptiveExport.snapshot() ?: return
+        if (!resumed || isDestroyed || isFinishing) return
+        if (exportDialog == null || exportDialogFinished != state.finished) {
+            exportDialog?.dismiss()
+            exportDialogFinished = state.finished
+            val builder = AlertDialog.Builder(this).setTitle("合并导出 MP4").setCancelable(false)
+            if (state.finished) builder.setPositiveButton("完成") { _, _ -> MediaAdaptiveExport.dismiss(); exportDialog = null }
+            else builder.setNegativeButton("取消导出", null)
+            exportDialog = builder.setMessage(state.stage).show()
+            if (!state.finished) exportDialog?.getButton(AlertDialog.BUTTON_NEGATIVE)?.setOnClickListener { MediaAdaptiveExport.cancel() }
+        }
+        exportDialog?.getButton(AlertDialog.BUTTON_NEGATIVE)?.isEnabled = !state.cancelling
+        exportDialog?.setMessage(buildString {
+            append(state.stage)
+            state.percent?.let { append(" · ").append(it).append('%') }
+            if (state.details.isNotBlank()) append("\n\n").append(state.details)
+            state.error?.let { append("\n\n").append(MediaUiErrors.describe(MediaTransferException(it))) }
+            if (state.finished && state.error == null) append("\n\n").append(MediaDownloadPresentation.humanBytes(state.bytes)).append("，可在所选位置打开或分享。")
+        })
     }
 }
