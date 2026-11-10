@@ -155,6 +155,62 @@ class MediaAes128PreflightTest {
         assertEquals(listOf(segment), io.closed)
     }
 
+    @Test fun completeLargeManifestRequiresEofAndOversizeStopsBeforeKeys() {
+        val base = manifest()
+        val exact = base + "#" + "x".repeat(2 * 1024 * 1024 - base.toByteArray().size - 2) + "\n"
+        val accepted = RecordingSources(mapOf(root to Resource(exact.toByteArray()), key to Resource(ByteArray(16))))
+        assertTrue(MediaHlsAes128Preflight.validate(root, accepted))
+        assertEquals(1, accepted.eofReads[root])
+        val oversized = RecordingSources(mapOf(root to Resource((exact + "x").toByteArray())))
+        val failure = runCatching { MediaHlsAes128Preflight.validate(root, oversized) }.exceptionOrNull() as MediaTransferException
+        assertEquals("AES128_LIMIT_EXCEEDED", failure.reason)
+        assertEquals(2 * 1024 * 1024 + 1, oversized.readBytes[root])
+        assertEquals(listOf(root), oversized.closed)
+        assertEquals(listOf(root), oversized.opens.map { it.uri.toString() })
+    }
+
+    @Test fun excessiveActualKeyCountIsRejectedBeforeOpeningAnyKey() {
+        val text = "#EXTM3U\n" + (0..256).joinToString("") {
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"key-$it.bin\"\n#EXTINF:1,\nsegment-$it.bin\n"
+        } + "#EXT-X-ENDLIST\n"
+        val io = RecordingSources(mapOf(root to Resource(text.toByteArray())))
+        val failure = runCatching { MediaHlsAes128Preflight.validate(root, io) }.exceptionOrNull() as MediaTransferException
+        assertEquals("AES128_LIMIT_EXCEEDED", failure.reason)
+        assertEquals(listOf(root), io.opens.map { it.uri.toString() })
+        assertEquals(listOf(root), io.closed)
+    }
+
+    @Test fun totalPreparationBudgetClosesSlowKeyAndPreservesCancellationPriority() {
+        for (cancel in listOf(false, true)) {
+            var now = 0L
+            var cancelled = false
+            val io = RecordingSources(mapOf(root to Resource(manifest().toByteArray()),
+                key to Resource(ByteArray(16), chunkSize = 3))) { uri ->
+                if (uri == key) { now = java.util.concurrent.TimeUnit.SECONDS.toNanos(60); cancelled = cancel }
+            }
+            val failure = runCatching { MediaHlsAes128Preflight.validate(root, io,
+                nowNanos = { now }, cancelled = { cancelled }) }.exceptionOrNull()
+            if (cancel) assertTrue(failure is InterruptedIOException)
+            else assertEquals("PREPARE_TIMEOUT", (failure as MediaTransferException).reason)
+            assertEquals(3, io.readBytes[key])
+            assertEquals(listOf(root, key), io.closed)
+        }
+    }
+
+    @Test fun completedLargeCacheChecksResolveReferencesOneAtATimeWithoutHttpSegments() {
+        val content = manifest().replace("#EXTINF:2,\nsegment.bin\n", (0..290).joinToString("") {
+            "#EXTINF:1,\nsegment-$it.bin\n"
+        })
+        val io = RecordingSources(mapOf(root to Resource(content.toByteArray()), key to Resource(ByteArray(16))))
+        var checked = 0
+        assertTrue(MediaHlsAes128Preflight.validate(root, io, completeResource = { uri ->
+            assertEquals("https://media.example/vod/segment-${checked++}.bin", uri)
+            true
+        }))
+        assertEquals(291, checked)
+        assertEquals(listOf(root, key), io.opens.map { it.uri.toString() })
+    }
+
     private fun manifest(keyUri: String = "key.bin") =
         "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:41\n" +
             "#EXT-X-KEY:METHOD=AES-128,URI=\"$keyUri\"\n#EXTINF:2,\nsegment.bin\n#EXT-X-ENDLIST\n"

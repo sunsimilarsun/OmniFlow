@@ -202,27 +202,27 @@ class MediaHlsAes128PolicyTest {
             "$DIRECTORY/iframe.m3u8"), result.childManifestUris)
     }
 
-    @Test fun aesAcceptsExactly256SegmentsButRejectsTheNextOne() {
-        assertTrue(inspect(vod(segments = segments(256))).encrypted)
-        rejected(INVALID, vod(segments = segments(257)))
+    @Test fun aesAcceptsTwentyThousandSegmentsButRejectsTheNextOne() {
+        assertTrue(inspect(vod(segments = segments(20_000))).encrypted)
+        rejected("AES128_LIMIT_EXCEEDED", vod(segments = segments(20_001)))
     }
 
     @Test fun aesManifestByteLimitIsInclusive() {
         val base = vod()
-        val exact = base + "#" + "x".repeat(32768 - base.toByteArray(Charsets.UTF_8).size - 2) + "\n"
-        assertEquals(32768, exact.toByteArray(Charsets.UTF_8).size)
+        val exact = base + "#" + "x".repeat(2 * 1024 * 1024 - base.toByteArray(Charsets.UTF_8).size - 2) + "\n"
+        assertEquals(2 * 1024 * 1024, exact.toByteArray(Charsets.UTF_8).size)
         assertTrue(inspect(exact).encrypted)
-        rejected(INVALID, exact.dropLast(1) + "x\n")
+        rejected("AES128_LIMIT_EXCEEDED", exact.dropLast(1) + "x\n")
     }
 
     @Test fun aesManifestLimitCountsUtf8BytesRatherThanCharacters() {
-        val text = vod() + "#" + "密".repeat(11000) + "\n"
-        assertTrue(text.length < 32768)
-        assertTrue(text.toByteArray(Charsets.UTF_8).size > 32768)
-        rejected(INVALID, text)
+        val text = vod() + "#" + "密".repeat(700_000) + "\n"
+        assertTrue(text.length < 2 * 1024 * 1024)
+        assertTrue(text.toByteArray(Charsets.UTF_8).size > 2 * 1024 * 1024)
+        rejected("AES128_LIMIT_EXCEEDED", text)
     }
 
-    @Test fun clearMediaAndMasterDoNotInheritAesSizeAndSegmentLimits() {
+    @Test fun clearMediaAndMasterRemainCompatibleWithLargeSamples() {
         val largeComment = "#" + "x".repeat(33000) + "\n"
         val clearMedia = "#EXTM3U\n" + segments(300) + "#EXT-X-ENDLIST\n" + largeComment
         val media = inspect(clearMedia)
@@ -232,6 +232,28 @@ class MediaHlsAes128PolicyTest {
         assertEquals(MediaHlsAes128Policy.Kind.MASTER, master.kind)
         assertFalse(master.encrypted)
         assertEquals(setOf("$DIRECTORY/video.m3u8"), master.childManifestUris)
+    }
+
+    @Test fun actualUniqueKeysAreBoundedBeforeNetworkWithoutLimitingRepeatedDeclarations() {
+        fun rotation(count: Int) = "#EXTM3U\n" + (0 until count).joinToString("") {
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"key-$it.bin\"\n#EXTINF:1,\nsegment-$it.bin\n"
+        } + "#EXT-X-ENDLIST\n"
+        assertEquals(256, inspect(rotation(256)).keyUris.size)
+        rejected("AES128_LIMIT_EXCEEDED", rotation(257))
+        val repeated = rotation(1000).replace(Regex("key-[0-9]+\\.bin"), "same.bin")
+        assertEquals(1, inspect(repeated).keyUris.size)
+    }
+
+    @Test fun longBaseDoesNotMultiplyRetainedSegmentReferences() {
+        val base = "https://media.example/" + "directory/".repeat(400) + "index.m3u8"
+        val text = vod(segments = segments(20_000))
+        val plan = MediaHlsAes128Policy.inspect(base, text)
+        assertEquals(20_000, plan.segmentReferences.size)
+        assertTrue(plan.segmentReferences.sumOf(String::length) < text.length)
+        assertTrue(plan.segmentReferences.none { it.startsWith("https://") })
+        val resolved = plan.resolvedSegmentUris().iterator()
+        assertTrue(resolved.hasNext())
+        assertTrue(resolved.next().startsWith("https://media.example/directory/"))
     }
 
     @Test fun malformedKeyTagsAndMissingHeaderCannotEvadeRawInspection() {

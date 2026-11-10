@@ -9,6 +9,7 @@ python generate_aes_fixtures.py --output <fixture-root> --ffmpeg <ffmpeg-executa
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import subprocess
 
@@ -30,6 +31,64 @@ def encrypt(plain: bytes, key: bytes, iv: bytes) -> bytes:
     unpadder = padding.PKCS7(128).unpadder()
     assert unpadder.update(restored) + unpadder.finalize() == plain
     return encrypted
+
+
+def generate_long(root: Path, source: Path, ffmpeg: str, key: bytes) -> dict:
+    """300 real short GOPs, with long HTTP queries but short Windows file names."""
+    clear, encrypted = root / "long-clear", root / "long"
+    clear.mkdir(parents=True, exist_ok=True)
+    encrypted.mkdir(parents=True, exist_ok=True)
+    subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(source),
+                    "-map", "0:v:0", "-map", "0:a:0", "-vf", "fps=25", "-c:v", "libx264",
+                    "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "2", "-keyint_min", "2",
+                    "-sc_threshold", "0", "-bf", "0", "-c:a", "copy", "-f", "hls",
+                    "-hls_time", "0.08", "-hls_list_size", "0", "-hls_playlist_type", "vod",
+                    "-hls_segment_type", "mpegts", "-hls_flags", "independent_segments",
+                    "-start_number", "41", "-hls_segment_filename", str(clear / "seg_%05d.bin"),
+                    str(clear / "index.m3u8")], cwd=clear, check=True)
+    lines = (clear / "index.m3u8").read_text(encoding="utf-8").splitlines()
+    sequence = int(next(line.split(":", 1)[1] for line in lines if line.startswith("#EXT-X-MEDIA-SEQUENCE:")))
+    durations = [float(line.split(":", 1)[1].split(",", 1)[0]) for line in lines if line.startswith("#EXTINF:")]
+    segments = [line for line in lines if line and not line.startswith("#")]
+    if sequence != 41 or len(segments) < 291 or len(segments) != len(durations):
+        raise ValueError("Long AES fixture must have at least 291 real segments starting at sequence 41.")
+    # Sub-second HLS can make ffmpeg round TARGETDURATION to zero; use a valid positive ceiling.
+    lines = [f"#EXT-X-TARGETDURATION:{max(1, math.ceil(max(durations)))}"
+             if line.startswith("#EXT-X-TARGETDURATION:") else line for line in lines]
+    query = "fixture_token=" + "synthetic-local-only-" * 9
+    clear_http, encrypted_http, encrypted_local = [], [], []
+    index = 0
+    for line in lines:
+        if not line or line.startswith("#"):
+            clear_http.append(line)
+            encrypted_http.append(line)
+            encrypted_local.append(line)
+            continue
+        if index == 0:
+            tag = '#EXT-X-KEY:METHOD=AES-128,URI="../keys/first.bin"'
+            encrypted_http.append(tag)
+            encrypted_local.append(tag)
+        (encrypted / line).write_bytes(encrypt((clear / line).read_bytes(), key, (sequence + index).to_bytes(16, "big")))
+        http_uri = f"{line}?{query}&part={sequence + index}"
+        clear_http.append(http_uri)
+        encrypted_http.append(http_uri)
+        encrypted_local.append(line)
+        index += 1
+    clear_text, encrypted_text = "\n".join(clear_http) + "\n", "\n".join(encrypted_http) + "\n"
+    (clear / "index.m3u8").write_text(clear_text, encoding="utf-8")
+    (encrypted / "index.m3u8").write_text(encrypted_text, encoding="utf-8")
+    # file:// has no HTTP query routing. These identical-byte local manifests let ffmpeg independently
+    # decode all clear/encrypted segment files without starting a server or changing the HTTP fixtures.
+    (clear / "index-local.m3u8").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (encrypted / "index-local.m3u8").write_text("\n".join(encrypted_local) + "\n", encoding="utf-8")
+    size = (encrypted / "index.m3u8").stat().st_size
+    if size <= 32768:
+        raise ValueError("Long AES fixture must exceed the old 32 KiB manifest limit.")
+    return {"segments": len(segments), "manifestBytes": size, "uniqueKeys": 1,
+            "initialMediaSequence": sequence, "durationSeconds": round(sum(durations), 6),
+            "videoFps": 25, "videoGopFrames": 2, "videoBFrames": 0,
+            "clear": "hls-aes/long-clear/index.m3u8", "implicitIv": "hls-aes/long/index.m3u8",
+            "localDecodeManifests": ["hls-aes/long-clear/index-local.m3u8", "hls-aes/long/index-local.m3u8"]}
 
 
 def generate(output: Path, ffmpeg: str = "ffmpeg") -> dict:
@@ -92,6 +151,7 @@ def generate(output: Path, ffmpeg: str = "ffmpeg") -> dict:
         "clear": "hls-aes/clear/index.m3u8",
         "implicitIv": "hls-aes/implicit/index.m3u8",
         "explicitIvRotationAndNone": "hls-aes/mixed/index.m3u8",
+        "longVod": generate_long(root, source, ffmpeg, first),
     }
     (root / "fixtures.json").write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
     inventory_file = output / "fixtures.json"

@@ -9,17 +9,22 @@ import androidx.media3.common.util.UriUtil
 internal object MediaHlsAes128Policy {
     enum class Kind { MEDIA, MASTER }
     data class Inspection(val kind: Kind, val encrypted: Boolean, val keyUris: Set<String>,
-        val childManifestUris: Set<String>, val segmentUris: Set<String>)
+        val childManifestUris: Set<String>, val baseUri: String, val segmentReferences: List<String>) {
+        // Retain only bounded raw references. Long base paths must not be copied 20,000 times.
+        fun resolvedSegmentUris(): Sequence<String> = segmentReferences.asSequence().map { resolve(baseUri, it) }
+    }
     private data class Attribute(val value: String, val quoted: Boolean)
-    const val MAX_AES_MANIFEST_BYTES = 32 * 1024
-    const val MAX_AES_SEGMENTS = 256
+    const val MAX_AES_MANIFEST_BYTES = 2 * 1024 * 1024
+    const val MAX_AES_SEGMENTS = 20_000
+    const val MAX_AES_KEYS = 256
+    private const val MAX_CHILD_MANIFESTS = 64
     private val hexIv = Regex("0[xX][0-9a-fA-F]{1,32}")
     private val attributeName = Regex("[A-Z0-9-]+")
     private val integer = Regex("[0-9]+")
 
     fun inspect(manifestUrl: String, text: String): Inspection {
         val base = MediaSourcePolicy.safeHttpUrl(manifestUrl) ?: invalid()
-        val lines = text.removePrefix("\uFEFF").lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
+        val lines = text.removePrefix("\uFEFF").lineSequence().map(String::trim).filter(String::isNotEmpty)
         if (lines.firstOrNull() != "#EXTM3U") invalid()
         var master = false
         var awaitVariant = false
@@ -36,7 +41,11 @@ internal object MediaHlsAes128Policy {
         var malformedStructure = false
         val keys = linkedSetOf<String>()
         val children = linkedSetOf<String>()
-        val segmentUris = linkedSetOf<String>()
+        val segmentReferences = arrayListOf<String>()
+        fun addChild(value: String) {
+            children += resolve(base, value)
+            if (children.size > MAX_CHILD_MANIFESTS) layout()
+        }
         for (line in lines.drop(1)) {
             if (line.any { it.code < 32 || it.code == 127 }) invalid()
             when {
@@ -51,6 +60,8 @@ internal object MediaHlsAes128Policy {
                             activeKey = null
                         }
                         "AES-128" -> {
+                            if (!sawAes && (text.toByteArray(Charsets.UTF_8).size > MAX_AES_MANIFEST_BYTES ||
+                                    segments > MAX_AES_SEGMENTS)) limit()
                             sawAes = true
                             attributes["KEYFORMAT"]?.let {
                                 if (!it.quoted) invalid()
@@ -71,11 +82,11 @@ internal object MediaHlsAes128Policy {
                 line.startsWith("#EXT-X-STREAM-INF:") -> { master = true; awaitVariant = true }
                 line.startsWith("#EXT-X-MEDIA:") -> {
                     master = true
-                    attributes(line.substringAfter(':'))["URI"]?.let { children += resolve(base, it.value) }
+                    attributes(line.substringAfter(':'))["URI"]?.let { addChild(it.value) }
                 }
                 line.startsWith("#EXT-X-I-FRAME-STREAM-INF:") -> {
                     master = true; sawLayoutRestriction = true
-                    attributes(line.substringAfter(':'))["URI"]?.let { children += resolve(base, it.value) }
+                    attributes(line.substringAfter(':'))["URI"]?.let { addChild(it.value) }
                 }
                 line.startsWith("#EXT-X-MEDIA-SEQUENCE:") -> {
                     val raw = line.substringAfter(':')
@@ -99,24 +110,27 @@ internal object MediaHlsAes128Policy {
                     line.startsWith("#EXT-X-RENDITION-REPORT") || line.startsWith("#EXT-X-GAP") ||
                     line.startsWith("#EXT-X-DISCONTINUITY") || line.startsWith("#EXT-X-I-FRAMES-ONLY") -> sawLayoutRestriction = true
                 line.startsWith('#') -> Unit
-                awaitVariant -> { children += resolve(base, line); awaitVariant = false }
+                awaitVariant -> { addChild(line); awaitVariant = false }
                 else -> {
                     if (ended || pendingDuration == null) malformedStructure = true
-                    segmentUris += resolve(base, line)
+                    resolve(base, line)
+                    segmentReferences += line
                     duration += pendingDuration ?: 0.0
                     pendingDuration = null
                     if (sequence > Long.MAX_VALUE - segments) invalid()
                     segments++
                     activeKey?.let(keys::add)
+                    if (sawAes && (segments > MAX_AES_SEGMENTS || keys.size > MAX_AES_KEYS)) limit()
                 }
             }
         }
         if (sawAes) {
             if (master || sawLayoutRestriction || !sawEnd) layout()
-            if (text.toByteArray(Charsets.UTF_8).size > MAX_AES_MANIFEST_BYTES || segments !in 1..MAX_AES_SEGMENTS ||
-                malformedStructure || pendingDuration != null || awaitVariant || !duration.isFinite() || duration <= 0) invalid()
+            if (segments == 0 || malformedStructure || pendingDuration != null || awaitVariant ||
+                !duration.isFinite() || duration <= 0) invalid()
         }
-        return Inspection(if (master) Kind.MASTER else Kind.MEDIA, keys.isNotEmpty(), keys.toSet(), children.toSet(), segmentUris.toSet())
+        return Inspection(if (master) Kind.MASTER else Kind.MEDIA, keys.isNotEmpty(), keys.toSet(),
+            children.toSet(), base, segmentReferences.toList())
     }
 
     private fun resolve(base: String, value: String): String {
@@ -162,4 +176,5 @@ internal object MediaHlsAes128Policy {
     private fun invalid(): Nothing = throw MediaTransferException("AES128_MANIFEST_INVALID")
     private fun layout(): Nothing = throw MediaTransferException("AES128_LAYOUT_UNSUPPORTED")
     private fun unsupported(): Nothing = throw MediaTransferException("ENCRYPTION_UNSUPPORTED")
+    private fun limit(): Nothing = throw MediaTransferException("AES128_LIMIT_EXCEEDED")
 }

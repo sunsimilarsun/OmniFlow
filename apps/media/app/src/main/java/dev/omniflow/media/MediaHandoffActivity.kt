@@ -360,7 +360,7 @@ class MediaHandoffActivity : Activity() {
             "INVALID_CONTENT_RANGE", "HTTP_ENCODING_UNSUPPORTED", "NETWORK_ERROR", "NETWORK_TIMEOUT", "WAITING_WIFI",
             "EMPTY_RESOURCE", MediaHandoffContract.Reason.UNSUPPORTED_URI) +
             setOf("REFRESH_REQUIRED", "ENCRYPTION_UNSUPPORTED", "AES128_MANIFEST_INVALID",
-                "AES128_LAYOUT_UNSUPPORTED", "AES128_KEY_INVALID")
+                "AES128_LAYOUT_UNSUPPORTED", "AES128_KEY_INVALID", "AES128_LIMIT_EXCEEDED")
         return reason.takeIf { it in allowed } ?: MediaHandoffContract.Reason.PREPARE_FAILED
     }
     private fun rejected(request: MediaHandoffContract.Request, reason: String) =
