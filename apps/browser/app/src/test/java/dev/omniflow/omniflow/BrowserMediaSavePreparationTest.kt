@@ -78,7 +78,8 @@ class BrowserMediaSavePreparationTest {
     }
 
     @Suppress("DEPRECATION")
-    private fun installReceiver(context: Context, capability: Any? = null, sameSignature: Boolean = true) {
+    private fun installReceiver(context: Context, capability: Any? = null, sameSignature: Boolean = true,
+                                extendedCapability: Any? = capability) {
         val manager = context.packageManager
         val signature = Signature(byteArrayOf(1, 2, 3, 4))
         val browser = manager.getPackageInfo(context.packageName, 0)
@@ -94,6 +95,10 @@ class BrowserMediaSavePreparationTest {
                     is Int -> putInt(BrowserMediaHandoffSender.IDENTITY_AES128_CAPABILITY, capability)
                     is String -> putString(BrowserMediaHandoffSender.IDENTITY_AES128_CAPABILITY, capability)
                 }
+                when (extendedCapability) {
+                    is Int -> putInt(BrowserMediaHandoffSender.EXTENDED_AES128_CAPABILITY, extendedCapability)
+                    is String -> putString(BrowserMediaHandoffSender.EXTENDED_AES128_CAPABILITY, extendedCapability)
+                }
             }
         }
         shadowOf(manager).installPackage(PackageInfo().apply {
@@ -107,7 +112,7 @@ class BrowserMediaSavePreparationTest {
 
     private inner class Harness(val code: Int = 200, val type: String = "video/mp4",
         val body: ByteArray = mp4, holdGet: Boolean = false, capability: Any? = null,
-        sameSignature: Boolean = true) : AutoCloseable {
+        sameSignature: Boolean = true, extendedCapability: Any? = capability, respectRange: Boolean = false) : AutoCloseable {
         val arrived = CountDownLatch(1)
         val release = CountDownLatch(if (holdGet) 1 else 0)
         val requests = CopyOnWriteArrayList<RecordedRequest>()
@@ -119,8 +124,14 @@ class BrowserMediaSavePreparationTest {
                         arrived.countDown()
                         check(release.await(5, TimeUnit.SECONDS)) { "fixture was not released" }
                     }
-                    return MockResponse().setResponseCode(code).setHeader("Content-Type", type)
-                        .apply { if (request.method == "GET") setBody(Buffer().write(body)) }
+                    return MockResponse().setResponseCode(code).setHeader("Content-Type", type).apply {
+                        if (request.method == "GET") {
+                            if (respectRange && request.getHeader("Range") == "bytes=0-32767" && body.size > 32768) {
+                                setResponseCode(206).setHeader("Content-Range", "bytes 0-32767/${body.size}")
+                                setBody(Buffer().write(body, 0, 32768))
+                            } else setBody(Buffer().write(body))
+                        }
+                    }
                 }
             }
             start(InetAddress.getByName("127.0.0.1"), 0)
@@ -132,9 +143,9 @@ class BrowserMediaSavePreparationTest {
         val tab = invoke(activity, "currentTab")!!
         val sniffer = field(tab, "sniffer") as MediaSniffer
         init {
-            installReceiver(activity, capability, sameSignature)
+            installReceiver(activity, capability, sameSignature, extendedCapability)
             activity.javaClass.getDeclaredField("mediaSaveVerifier\$delegate").apply { isAccessible = true }
-                .set(activity, lazyOf(MediaProbeVerifier.forLocalTests(origin)))
+                .set(activity, lazyOf(MediaProbeVerifier.forLocalTests(origin, forSaving = true)))
             invoke(activity, "resetMediaDocument", tab, "$origin/watch")
         }
         fun seed(path: String = "/video.mp4"): MediaSniffer.Candidate {
@@ -182,7 +193,7 @@ class BrowserMediaSavePreparationTest {
             assertEquals("play_and_save", request.operation)
             assertEquals(candidate.url, request.uri)
             assertEquals(request.requestId, field(h.activity, "pendingMediaRequestId"))
-            assertEquals(2, h.requests.size)
+            assertEquals(1, h.requests.size)
             assertTrue(h.requests.all { it.path!!.startsWith("/video.mp4?") })
             assertTrue(h.requests.all { it.getHeader("Cookie") == null && it.getHeader("Authorization") == null })
             assertFalse(progress.isShowing)
@@ -193,7 +204,7 @@ class BrowserMediaSavePreparationTest {
             assertEquals("查看 Media 任务", ShadowAlertDialog.getLatestAlertDialog()
                 .getButton(AlertDialog.BUTTON_NEUTRAL).text.toString())
             assertNull(field(h.activity, "pendingMediaSave"))
-            assertEquals(2, h.requests.size)
+            assertEquals(1, h.requests.size)
         }
     }
 
@@ -204,7 +215,7 @@ class BrowserMediaSavePreparationTest {
             h.waitForCompletion()
             assertEquals("download", h.sent().operation)
             assertEquals(MediaSniffer.Status.VERIFIED, h.sniffer.handoffCandidate(candidate.id)!!.status)
-            assertEquals(2, h.requests.size)
+            assertEquals(1, h.requests.size)
             assertNull(shadowOf(h.activity).nextStartedActivity)
         }
     }
@@ -213,6 +224,84 @@ class BrowserMediaSavePreparationTest {
         "#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin?token=private\"\n#EXTINF:2,\nsegment?id=1\n" +
         "#EXT-X-KEY:METHOD=AES-128,URI=\"rotated-key\",IV=0x2a\n#EXTINF:2,\nimage.jpg\n" +
         "#EXT-X-KEY:METHOD=NONE\n#EXTINF:2,\nclear\n#EXT-X-ENDLIST\n").toByteArray()
+
+    private fun longAesPlaylist() = buildString {
+        append("#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-KEY:METHOD=AES-128,URI=\"content.key\"\n")
+        repeat(291) { append("#EXTINF:6,\nsegment-$it-${"x".repeat(150)}.bin\n") }
+        append("#EXT-X-ENDLIST\n")
+    }.toByteArray()
+
+    @Test fun truncatedAutomaticSampleContinuesWithOneCompleteSaveGetAndOneHandoff() {
+        Harness(type = "application/vnd.apple.mpegurl", body = longAesPlaylist(), capability = 1,
+            respectRange = true).use { h ->
+            val candidate = h.seed("/index.m3u8")
+            val automatic = MediaProbeVerifier.forLocalTests(h.origin).verify(candidate.url, emptyMap())
+            h.sniffer.observeProbeResult(candidate.url, automatic, candidate.contextIdentity, candidate.pageGeneration)
+            val partial = h.sniffer.handoffCandidate(candidate.id)!!
+            assertEquals(MediaSniffer.Status.UNSUPPORTED, partial.status)
+            assertTrue(partial.needsFullReadForSave)
+            assertFalse(partial.canDownload)
+            assertFalse(h.sniffer.canProbe(candidate.url, candidate.contextIdentity, candidate.pageGeneration))
+            assertTrue(h.sniffer.canProbeForSave(candidate.url, candidate.contextIdentity, candidate.pageGeneration))
+            assertTrue(BrowserMediaPresentation.statusLabel(partial).contains("保存时读取完整内容"))
+            assertFalse(partial.evidence.contains("仅支持播放"))
+            assertEquals(2, h.requests.size)
+            h.save(partial)
+            h.waitForCompletion()
+            assertEquals("play_and_save", h.sent().operation)
+            assertEquals(291, h.sniffer.handoffCandidate(candidate.id)!!.segmentCount)
+            assertTrue(h.sniffer.handoffCandidate(candidate.id)!!.aes128SaveEligible)
+            assertEquals(3, h.requests.size)
+            assertEquals("GET", h.requests.last().method)
+            assertNull(h.requests.last().getHeader("Range"))
+            assertTrue(h.requests.all { it.path == "/index.m3u8" })
+            idle()
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+        }
+    }
+
+    @Test fun oldOrIncorrectExtendedCapabilityCannotReceiveAnyAesSave() {
+        for (extended in listOf(null, "1", 0, 2)) Harness(type = "application/vnd.apple.mpegurl",
+            body = aesPlaylist(), capability = 1, extendedCapability = extended).use { h ->
+            val candidate = h.seed("/index.m3u8")
+            h.save(candidate)
+            h.waitForCompletion()
+            assertTrue(h.sniffer.handoffCandidate(candidate.id)!!.aes128SaveEligible)
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+            assertNull(field(h.activity, "pendingMediaRequestId"))
+            assertTrue(ShadowAlertDialog.getLatestAlertDialog().findViewById<TextView>(android.R.id.message)
+                .text.contains("Media 0.4.4"))
+            assertEquals(1, h.requests.size)
+        }
+    }
+
+    @Test fun delayedLongManifestCannotSubmitAfterCancellationNavigationOrNewProtection() {
+        val bytes = longAesPlaylist()
+        for (change in listOf("cancel", "navigate", "protect")) Harness(type = "application/vnd.apple.mpegurl",
+            body = bytes, holdGet = true, capability = 1).use { h ->
+            val candidate = h.seed("/index.m3u8")
+            val partial = BrowserMediaManifest.parseHls(candidate.url, bytes.copyOf(32768).toString(Charsets.UTF_8), false)
+            h.sniffer.observeProbeResult(candidate.url, MediaProbePolicy.Result("HLS", partial.note, manifest = partial),
+                candidate.contextIdentity, candidate.pageGeneration)
+            h.save(h.sniffer.handoffCandidate(candidate.id)!!)
+            h.waitForRequest()
+            val workers = field(h.activity, "mediaProbeWorkers") as ExecutorService
+            when (change) {
+                "cancel" -> ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+                "navigate" -> invoke(h.activity, "resetMediaDocument", h.tab, "${h.origin}/next")
+                else -> h.sniffer.observeDom(candidate.url, "protected", contextIdentity = candidate.contextIdentity,
+                    expectedGeneration = candidate.pageGeneration)
+            }
+            h.release.countDown()
+            workers.shutdown()
+            assertTrue(workers.awaitTermination(4, TimeUnit.SECONDS))
+            idle()
+            assertNull(field(h.activity, "pendingMediaSave"))
+            assertNull(field(h.activity, "pendingMediaRequestId"))
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+            assertEquals(1, h.requests.size)
+        }
+    }
 
     @Test fun eligibleAesSavingUsesV1OnlyWithTheReceiverCapabilityAndNeverFetchesKeysInBrowser() {
         for (operation in listOf("download", "play_and_save")) Harness(type = "application/vnd.apple.mpegurl",
@@ -229,7 +318,7 @@ class BrowserMediaSavePreparationTest {
             assertEquals(operation, request.operation)
             assertEquals(candidate.url, request.uri)
             assertEquals("application/vnd.apple.mpegurl", request.mimeType)
-            assertEquals(2, h.requests.size)
+            assertEquals(1, h.requests.size)
             assertTrue(h.requests.all { it.path!!.startsWith("/index.m3u8?") })
             assertNull(shadowOf(h.activity).nextStartedActivity)
         }
@@ -244,7 +333,7 @@ class BrowserMediaSavePreparationTest {
             h.save(candidate)
             h.waitForCompletion()
             assertEquals("play_and_save", h.sent().operation)
-            assertEquals(2, h.requests.size)
+            assertEquals(1, h.requests.size)
         }
     }
 
@@ -260,7 +349,7 @@ class BrowserMediaSavePreparationTest {
             assertNull(field(h.activity, "pendingMediaRequestId"))
             assertTrue(ShadowAlertDialog.getLatestAlertDialog().findViewById<TextView>(android.R.id.message)
                 .text.contains("当前版本未声明此能力"))
-            assertEquals(2, h.requests.size)
+            assertEquals(1, h.requests.size)
         }
     }
 
@@ -282,7 +371,7 @@ class BrowserMediaSavePreparationTest {
             h.release.countDown()
             h.waitForCompletion()
             assertEquals(candidate.url, h.sent().uri)
-            assertEquals(2, h.requests.size)
+            assertEquals(1, h.requests.size)
             assertNull(shadowOf(h.activity).nextStartedActivity)
         }
     }
@@ -309,11 +398,11 @@ class BrowserMediaSavePreparationTest {
                 assertTrue(feedback.isShowing)
                 assertTrue(feedback.findViewById<TextView>(android.R.id.message).text.contains("当前未满足保存条件"))
                 idle()
-                assertEquals("No recursive check, segment or key request", 2, h.requests.size)
+                assertEquals("No recursive check, segment or key request", 1, h.requests.size)
                 if (case.status !in setOf(MediaSniffer.Status.UNVERIFIED, MediaSniffer.Status.ENCRYPTED)) {
                     h.save(candidate)
                     assertNull(field(h.activity, "pendingMediaSave"))
-                    assertEquals(2, h.requests.size)
+                    assertEquals(1, h.requests.size)
                 }
             }
         }

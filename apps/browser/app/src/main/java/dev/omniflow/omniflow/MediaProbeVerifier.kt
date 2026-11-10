@@ -16,11 +16,13 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Browser-owned bounded verifier shared by automatic and explicit checks.
- * One HEAD and one bounded GET, with a shared request/deadline/redirect budget.
+ * Sampling uses HEAD and a small GET; explicit saving uses one bounded full HLS GET.
+ * Both retain the shared request/deadline/redirect budget.
  * It is never a WebView request proxy and never fetches keys, segments or credentials.
  */
-class MediaProbeVerifier private constructor(private val testOrigins: Set<String>, private val dnsResolver: BrowserBoundedDns) {
-    constructor() : this(emptySet(), BrowserBoundedDns.shared)
+class MediaProbeVerifier private constructor(private val testOrigins: Set<String>, private val dnsResolver: BrowserBoundedDns,
+                                             private val fullManifestForSave: Boolean) {
+    constructor() : this(emptySet(), BrowserBoundedDns.shared, false)
 
     /** Stops an active socket as well as preventing the next HEAD/GET/redirect exchange. */
     class Cancellation {
@@ -84,12 +86,16 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
             var headers = MediaRequestContext.safeHeaders(safeHeaders)
             if (!current.startsWith("https://", true)) headers = headers.filterKeys { it != "Referer" }
             // HEAD being unsupported, forbidden, or wrong about MIME never proves GET is unusable.
-            try { request(current, headers, "HEAD", budget, client) }
-                catch (error: UnsafeDestination) { throw error }
-                catch (error: BudgetExceeded) { throw error }
-                catch (_: IOException) { null }
+            if (!fullManifestForSave) {
+                try { request(current, headers, "HEAD", budget, client) }
+                    catch (error: UnsafeDestination) { throw error }
+                    catch (error: BudgetExceeded) { throw error }
+                    catch (_: IOException) { null }
+            }
             // GET starts from the original URL: servers may route HEAD differently.
             val sample = request(current, headers, "GET", budget, client)
+            if (sample.unsupportedEncoding) return failure(
+                "服务器响应使用未支持的内容编码，无法完整检查保存清单；可以继续播放", budget)
             if (sample.code !in setOf(200, 206)) {
                 val state = when (sample.code) {
                     404, 410 -> MediaSniffer.Status.EXPIRED
@@ -110,7 +116,11 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
                     else MediaSniffer.Status.UNSUPPORTED, sample.code)
             val manifest = when (finding.kind) {
                 "HLS" -> BrowserMediaManifest.parseHls(sample.url,
-                    sample.bytes.toString(Charsets.UTF_8), sample.complete)
+                    sample.bytes.toString(Charsets.UTF_8), sample.complete).let { parsed ->
+                    if (fullManifestForSave && parsed.needsFullReadForSave)
+                        parsed.copy(needsFullReadForSave = false, note = "服务器未返回完整 HLS 清单，本次未保存；可刷新网页后重试或继续播放")
+                    else parsed
+                }
                 "DASH" -> BrowserMediaManifest.parseDash(sample.bytes.toString(Charsets.UTF_8), sample.complete)
                 else -> null
             }
@@ -155,7 +165,8 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
     private class BudgetExceeded : IOException()
     private class UnsafeDestination : IOException()
     private data class Sample(val code: Int, val type: String?, val bytes: ByteArray,
-        val url: String, val headers: Map<String, String>, val complete: Boolean, val totalBytes: Long?)
+        val url: String, val headers: Map<String, String>, val complete: Boolean, val totalBytes: Long?,
+        val unsupportedEncoding: Boolean = false)
 
     private fun request(initial: String, initialHeaders: Map<String, String>, method: String, budget: Budget,
                         client: OkHttpClient): Sample {
@@ -182,7 +193,8 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
             }
             val builder = Request.Builder().url(current).method(method, null)
                 .header("Cache-Control", "no-store").header("Accept-Encoding", "identity")
-            if (method == "GET") builder.header("Range", "bytes=0-${MediaProbePolicy.MAX_RESPONSE_BYTES - 1}")
+            if (method == "GET" && !fullManifestForSave)
+                builder.header("Range", "bytes=0-${MediaProbePolicy.MAX_RESPONSE_BYTES - 1}")
             for ((key, value) in headers) builder.header(key, value)
             val call = client.newCall(builder.build())
             call.timeout().timeout(minOf(5000L, maxOf(1L, budget.remaining())), TimeUnit.MILLISECONDS)
@@ -203,21 +215,34 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
                     headers = MediaRequestContext.forRedirect(headers, current, next)
                     current = next
                 } else {
+                    val encoding = response.header("Content-Encoding").orEmpty().trim()
+                    if (encoding.isNotEmpty() && !encoding.equals("identity", true)) {
+                        call.cancel()
+                        return Sample(response.code, response.header("Content-Type"), ByteArray(0), current,
+                            headers, false, null, unsupportedEncoding = true)
+                    }
                     val body = response.body
                     var used = 0
                     var ended = false
                     val buffer = ByteArray(if (method == "GET" && response.code in setOf(200, 206))
-                        MediaProbePolicy.MAX_RESPONSE_BYTES else 0)
+                        if (fullManifestForSave) BrowserMediaManifest.MAX_MANIFEST_BYTES + 1
+                        else MediaProbePolicy.MAX_RESPONSE_BYTES else 0)
+                    var readLimit = minOf(buffer.size, MediaProbePolicy.MAX_RESPONSE_BYTES)
                     if (buffer.isNotEmpty()) {
                         body.byteStream().use { input ->
                             try {
-                                while (used < buffer.size) {
+                                while (used < readLimit) {
                                     if (budget.remaining() <= 0 || Thread.currentThread().isInterrupted ||
                                         budget.cancellation?.isCancelled == true) throw BudgetExceeded()
-                                    val count = input.read(buffer, used, buffer.size - used)
+                                    val count = input.read(buffer, used, readLimit - used)
                                     if (count < 0) { ended = true; break }
                                     if (count == 0) break
                                     used += count; budget.bytes += count
+                                    // Saving may read the whole HLS text; large videos retain the small sample cap.
+                                    // One extra byte distinguishes exactly 2 MiB at EOF from an oversized manifest.
+                                    if (fullManifestForSave && used == MediaProbePolicy.MAX_RESPONSE_BYTES &&
+                                        MediaProbePolicy.classify(response.header("Content-Type"), buffer.copyOf(used))?.kind == "HLS")
+                                        readLimit = buffer.size
                                 }
                             } finally {
                                 // Cancel BEFORE InputStream.close/Response.close: OkHttp may otherwise
@@ -240,8 +265,9 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
                         else -> null
                     }
                     val complete = method == "GET" &&
-                        if (response.code == 206) total != null && total <= used.toLong()
-                        else ended || (contentLength != null && contentLength == used.toLong())
+                        if (response.code == 206) total != null && total == used.toLong() && rangeEnd == total - 1 &&
+                            (contentLength == null || contentLength == used.toLong())
+                        else (contentLength == null && ended) || contentLength == used.toLong()
                     return Sample(response.code, response.header("Content-Type"), buffer.copyOf(used),
                         current, headers, complete, total)
                 }
@@ -300,15 +326,17 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
 
     companion object {
         private val permits = Semaphore(MediaProbePolicy.MAX_CONCURRENT)
+        fun forSaving(): MediaProbeVerifier = MediaProbeVerifier(emptySet(), BrowserBoundedDns.shared, true)
         /** Internal test seam, not a user preference or a runtime capability. Exact loopback origins only. */
-        internal fun forLocalTests(vararg origins: String, dnsResolver: BrowserBoundedDns = BrowserBoundedDns.shared): MediaProbeVerifier {
+        internal fun forLocalTests(vararg origins: String, dnsResolver: BrowserBoundedDns = BrowserBoundedDns.shared,
+                                   forSaving: Boolean = false): MediaProbeVerifier {
             require(origins.isNotEmpty() && origins.all {
                 val uri = URI(it)
                 uri.scheme == "http" && uri.host in setOf("127.0.0.1", "localhost", "[::1]") &&
                     uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null &&
                     (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/")
             })
-            return MediaProbeVerifier(origins.mapNotNull(MediaRequestContext::origin).toSet(), dnsResolver)
+            return MediaProbeVerifier(origins.mapNotNull(MediaRequestContext::origin).toSet(), dnsResolver, forSaving)
         }
     }
 }

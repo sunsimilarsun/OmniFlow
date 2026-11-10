@@ -33,20 +33,32 @@ object BrowserMediaManifest {
         val isLive: Boolean? = null,
         val standardEncryption: Boolean = false,
         /** Complete, bounded VOD syntax only; Media must validate keys, actual segments and offline support. */
-        val aes128SaveEligible: Boolean = false
+        val aes128SaveEligible: Boolean = false,
+        /** A partial HLS response can be read once in full by an explicit save, never used as proof. */
+        val needsFullReadForSave: Boolean = false
     )
 
     const val MAX_VARIANTS = 24
     const val MAX_AUDIO_TRACKS = 24
     const val MAX_SEGMENTS = 256
+    const val MAX_SAVE_SEGMENTS = 20_000
+    const val MAX_SAVE_KEYS = 256
+    const val MAX_MANIFEST_BYTES = 2 * 1024 * 1024
+    const val MAX_MANIFEST_LINES = 65_536
+    const val MAX_LINE_LENGTH = 4096
 
     fun parseHls(baseUrl: String, text: String, complete: Boolean): Summary {
+        if (text.toByteArray(Charsets.UTF_8).size > MAX_MANIFEST_BYTES)
+            return Summary("UNKNOWN", supported = false, note = "HLS 清单超过 2 MiB 保存读取上限")
         val normalized = text.trimStart('\uFEFF', ' ', '\r', '\n', '\t')
         if (normalized.lineSequence().firstOrNull()?.trim() != "#EXTM3U")
             return Summary("UNKNOWN", supported = false, note = "服务器未返回有效的 HLS 清单")
-        val lines = normalized.lineSequence().take(4097).map { it.trim() }.toList()
-        if (lines.size > 4096 || lines.any { it.length > 4096 })
+        val lines = normalized.lineSequence().take(MAX_MANIFEST_LINES + 1).map { it.trim() }.toList()
+        if (lines.size > MAX_MANIFEST_LINES || lines.any { it.length > MAX_LINE_LENGTH })
             return Summary("UNKNOWN", supported = false, note = "HLS 清单超过解析上限")
+        // An incomplete response may end inside any tag or URI. Only terminated lines
+        // are evidence until a complete response confirms the final line itself.
+        val completeSampleLines = if (!complete && !text.endsWith('\n') && !text.endsWith('\r')) lines.dropLast(1) else lines
         val variants = mutableListOf<Variant>()
         val audioTracks = mutableListOf<AudioTrack>()
         val segments = linkedSetOf<String>()
@@ -56,13 +68,13 @@ object BrowserMediaManifest {
         var standardEncryption = false
         var protected = false
         val unsupportedEncryption = linkedSetOf<String>()
-        var unsupported = !complete
+        var unsupported = false
         var total = 0.0
         var durations = 0
         var mediaUris = 0
         var ended = false
         var pendingSegment = false
-        for (line in lines) {
+        for (line in completeSampleLines) {
             when {
                 line.startsWith("#EXT-X-KEY:") || line.startsWith("#EXT-X-SESSION-KEY:") -> {
                     // Player-supported encryption is distinct from DRM or an unimplemented key format.
@@ -151,6 +163,8 @@ object BrowserMediaManifest {
                 }
             }
         }
+        val prefixUnsupported = unsupported
+        unsupported = unsupported || !complete
         if (pending != null || pendingSegment || (!master && !media) || (master && variants.isEmpty()) ||
             (media && mediaUris == 0) || (master && media)) unsupported = true
         // A referenced group must exist; do not claim a complete presentation with a lost audio track.
@@ -158,12 +172,23 @@ object BrowserMediaManifest {
             unsupported = true
         if (audioTracks.groupBy { it.groupId to it.name }.any { it.value.size > 1 }) unsupported = true
         val type = if (master) "MASTER" else if (media) "MEDIA" else "UNKNOWN"
+        val partialKnownIssue = if (complete) null else when {
+            prefixUnsupported || (master && media) -> "清单存在已知未支持的特性"
+            completeSampleLines.any { it.startsWith("#EXT-X-DEFINE:") || it.startsWith("#EXT-X-I-FRAME-STREAM-INF:") } ->
+                "清单声明当前未支持的特性"
+            completeSampleLines.count { it.startsWith("#EXT-X-STREAM-INF:") } > MAX_VARIANTS -> "清晰度数量超出支持范围"
+            standardEncryption && type != "MEDIA" -> "主清单尚未完成全部子清单检查"
+            standardEncryption && mediaUris > MAX_SAVE_SEGMENTS -> "分片数量超出支持范围"
+            standardEncryption -> aes128SaveIssue(baseUrl, completeSampleLines, maxOf(mediaUris, 1))
+            else -> null
+        }
+        val needsFullRead = !complete && !protected && partialKnownIssue == null
         val aesIssue = if (!standardEncryption) null else when {
-            !complete -> "清单未完整读取"
+            !complete -> partialKnownIssue ?: "清单未完整读取"
             unsupported -> "清单存在未支持或不完整的特性"
             type != "MEDIA" -> "主清单尚未完成全部子清单检查"
             !ended -> "直播清单没有完整结束边界"
-            mediaUris !in 1..MAX_SEGMENTS || total <= 0 -> "分片数量或时长超出支持范围"
+            mediaUris !in 1..MAX_SAVE_SEGMENTS || total <= 0 -> "分片数量或时长超出支持范围"
             else -> aes128SaveIssue(baseUrl, lines, mediaUris)
         }
         val aesSaveEligible = standardEncryption && !protected && aesIssue == null
@@ -172,16 +197,17 @@ object BrowserMediaManifest {
             protected, !unsupported,
             when {
                 protected -> "HLS 清单声明 ${unsupportedEncryption.joinToString("、")}；当前播放器未接入此加密方式或密钥格式，请在网页播放"
+                needsFullRead -> "已识别 HLS 清单，保存时继续读取完整内容"
                 aesSaveEligible -> "HLS 标准 AES-128 点播清单；可向配套新版 Media 申请保存，密钥与完整媒体由 Media 检查"
                 standardEncryption -> "HLS 标准 AES-128；$aesIssue，当前仅支持播放"
-                !complete -> "清单超过读取上限，尚不能确认完整内容或保护状态"
                 unsupported -> "识别为 HLS，但存在未支持或不完整的清单特性"
                 type == "MASTER" -> "HLS 主清单；清晰度与音轨来自清单标注，实际播放尚未验证"
                 ended -> "HLS 媒体清单；未下载分片，尚未验证完整播放"
                 else -> "HLS 直播媒体清单；内容会随时间变化，未下载分片"
             }, audioTracks.distinct(),
             if (type == "MEDIA" && complete && !unsupported) mediaUris else null,
-            if (type == "MEDIA" && complete && !unsupported) !ended else null, standardEncryption, aesSaveEligible)
+            if (type == "MEDIA" && complete && !unsupported) !ended else null, standardEncryption, aesSaveEligible,
+            needsFullReadForSave = needsFullRead)
     }
 
     /** No key/segment fetch: this is deliberately narrower than Media3's playback parser. */
@@ -190,6 +216,8 @@ object BrowserMediaManifest {
         var sequenceSeen = false
         var segmentsSeen = 0
         var ended = false
+        var activeKey: String? = null
+        val usedKeys = linkedSetOf<String>()
         for (line in lines) {
             when {
                 line.startsWith("#EXT-X-SESSION-KEY:") -> return "会话密钥清单尚不支持保存"
@@ -222,6 +250,7 @@ object BrowserMediaManifest {
                         return "密钥声明含未支持的属性"
                     if (attrs["METHOD"] == "NONE") {
                         if (attrs.size != 1) return "未加密声明包含多余密钥属性"
+                        activeKey = null
                         continue
                     }
                     if (attrs["METHOD"] != "AES-128" || attrs["KEYFORMAT"].let { it != null && it != "identity" } ||
@@ -234,6 +263,7 @@ object BrowserMediaManifest {
                     if (MediaSniffer.httpUri(uri.toASCIIString()) == null || uri.rawFragment != null ||
                         (base.startsWith("https://", true) && !uri.scheme.equals("https", true)))
                         return "密钥地址不符合 HTTP(S) 保存范围"
+                    activeKey = uri.toASCIIString()
                     attrs["IV"]?.let {
                         if (!Regex("0[xX][0-9a-fA-F]{1,32}").matches(it)) return "加密初始向量不是有效的 128 位数值"
                     }
@@ -247,6 +277,8 @@ object BrowserMediaManifest {
                     if (MediaSniffer.httpUri(uri.toASCIIString()) == null || uri.rawFragment != null ||
                         (base.startsWith("https://", true) && !uri.scheme.equals("https", true)))
                         return "媒体分片地址不符合 HTTP(S) 保存范围"
+                    activeKey?.let { usedKeys += it }
+                    if (usedKeys.size > MAX_SAVE_KEYS) return "实际使用的不同密钥超过保存上限"
                 }
             }
         }

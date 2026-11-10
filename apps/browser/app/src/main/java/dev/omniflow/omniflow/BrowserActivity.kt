@@ -153,7 +153,7 @@ class BrowserActivity : Activity() {
     private var mediaProbeWorkers: ExecutorService? = null
     private var manualProbeCancellation: MediaProbeVerifier.Cancellation? = null
     private var manualProbeGeneration = 0L
-    private val mediaSaveVerifier by lazy { MediaProbeVerifier() }
+    private val mediaSaveVerifier by lazy { MediaProbeVerifier.forSaving() }
     private class PendingMediaSave(val tab: Tab, val candidate: MediaSniffer.Candidate, val operation: String)
     private var pendingMediaSave: PendingMediaSave? = null
     private var mediaSaveProgress: AlertDialog? = null
@@ -2654,7 +2654,7 @@ class BrowserActivity : Activity() {
                 MediaSniffer.Source.PERFORMANCE -> "网页资源加载记录（有限 GET 核验）"
                 MediaSniffer.Source.MANIFEST -> "播放清单"
                 else -> "有限网络验证"
-            }).append(" · ").append(c.status.label)
+            }).append(" · ").append(BrowserMediaPresentation.statusLabel(c))
             c.resolution?.let { append("\n清晰度：").append(it) }
             c.durationSeconds?.let { append("\n清单时长：").append("%.1f".format(it)).append(" 秒") }
             c.sizeBytes?.let { append("\n服务器声明大小：").append(it).append(" 字节") }
@@ -2722,7 +2722,7 @@ class BrowserActivity : Activity() {
         val labels = children.map { child ->
             val label = if (child.isAudioTrack) c.audioTracks.firstOrNull { it.url == child.url }?.name ?: "独立音轨"
                 else child.resolution?.let(BrowserMediaPresentation::quality) ?: "视频子清单"
-            "$label · ${child.status.label}\n${child.evidence.take(180)}"
+            "$label · ${BrowserMediaPresentation.statusLabel(child)}\n${child.evidence.take(180)}"
         }
         AlertDialog.Builder(this).setTitle("清晰度与音轨 · 清单标注")
             .setItems(labels.toTypedArray()) { _, _ ->
@@ -2753,6 +2753,7 @@ class BrowserActivity : Activity() {
         tab.sniffer.canProbe(target.url, target.contextIdentity, target.pageGeneration)
 
     private fun runProbe(tab: Tab, targets: List<MediaSniffer.Potential>, verifier: MediaProbeVerifier,
+        forSave: Boolean = false,
         onComplete: (() -> Unit)? = null) {
         if (mediaProbing || mediaAutoVerifier.isBusy) { showMessage("媒体验证正在进行，请等待结果"); return }
         mediaAutoVerifier.pause()
@@ -2767,7 +2768,9 @@ class BrowserActivity : Activity() {
         if (onComplete == null) showMessage("正在有限验证 ${targets.size} 条媒体资源…")
         for (target in targets) workers.execute {
             try {
-                if (observedActiveTab === tab && resumed && tab.sniffer.generation() == generation && sniffingEnabled && !Thread.currentThread().isInterrupted && canProbeNow(tab, target)) {
+                val allowed = if (forSave) tab.sniffer.canProbeForSave(target.url, target.contextIdentity, target.pageGeneration)
+                    else canProbeNow(tab, target)
+                if (observedActiveTab === tab && resumed && tab.sniffer.generation() == generation && sniffingEnabled && !Thread.currentThread().isInterrupted && allowed) {
                     val result = verifier.verify(target.url, target.safeHeaders, cancellation)
                     if (!cancellation.isCancelled && observedActiveTab === tab && resumed)
                         tab.sniffer.observeProbeResult(target.url, result, target.contextIdentity, target.pageGeneration)
@@ -2823,8 +2826,7 @@ class BrowserActivity : Activity() {
             }
             cancelManualProbes()
         }
-        if (!c.canDownload && (c.status !in setOf(MediaSniffer.Status.UNVERIFIED, MediaSniffer.Status.ENCRYPTED) ||
-                !tab.sniffer.canProbe(c.url, c.contextIdentity, c.pageGeneration))) {
+        if (!c.canDownload && !tab.sniffer.canProbeForSave(c.url, c.contextIdentity, c.pageGeneration)) {
             showMediaSaveUnavailable(tab, c, operation)
             return
         }
@@ -2833,8 +2835,7 @@ class BrowserActivity : Activity() {
         cancelManualProbes()
         val latest = currentCandidate(tab, c) ?: return
         if (latest.canDownload) launchMediaSave(tab, latest, operation)
-        else if (latest.status in setOf(MediaSniffer.Status.UNVERIFIED, MediaSniffer.Status.ENCRYPTED) &&
-            tab.sniffer.canProbe(latest.url, latest.contextIdentity, latest.pageGeneration)) {
+        else if (tab.sniffer.canProbeForSave(latest.url, latest.contextIdentity, latest.pageGeneration)) {
             prepareMediaSave(tab, latest, operation)
         } else showMediaSaveUnavailable(tab, latest, operation)
     }
@@ -2858,7 +2859,7 @@ class BrowserActivity : Activity() {
         mediaSaveProgress = dialog.show()
         val target = MediaSniffer.Potential(candidate.url, candidate.safeHeaders,
             candidate.contextIdentity, candidate.pageGeneration)
-        runProbe(tab, listOf(target), mediaSaveVerifier) {
+        runProbe(tab, listOf(target), mediaSaveVerifier, forSave = true) {
             if (pendingMediaSave !== pending) return@runProbe
             clearPendingMediaSave()
             val latest = currentCandidate(tab, candidate)?.takeIf { resumed } ?: return@runProbe
@@ -2878,7 +2879,7 @@ class BrowserActivity : Activity() {
             MediaSniffer.Status.EXPIRED -> "媒体链接可能已过期，请刷新网页重新获取地址。"
             else -> c.evidence.take(320).ifBlank { "当前资源未满足保存条件，可以先播放或返回网页。" }
         }
-        showMediaSaveFeedback(tab, c, operation, c.status.label + "；当前未满足保存条件。\n\n" + detail)
+        showMediaSaveFeedback(tab, c, operation, BrowserMediaPresentation.statusLabel(c) + "；当前未满足保存条件。\n\n" + detail)
     }
     private fun launchMediaSave(tab: Tab, candidate: MediaSniffer.Candidate, operation: String) {
         val c = currentCandidate(tab, candidate)?.takeIf { resumed && it.canDownload } ?: return

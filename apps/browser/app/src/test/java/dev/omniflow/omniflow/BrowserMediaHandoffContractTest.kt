@@ -242,7 +242,8 @@ class BrowserMediaHandoffContractTest {
     }
 
     @Test fun aesPreparationFailuresHaveSpecificMessagesWithoutClaimingDrm() {
-        for (reason in listOf("AES128_KEY_INVALID", "AES128_LAYOUT_UNSUPPORTED", "AES128_MANIFEST_INVALID", "ENCRYPTION_UNSUPPORTED")) {
+        for (reason in listOf("AES128_KEY_INVALID", "AES128_LAYOUT_UNSUPPORTED", "AES128_MANIFEST_INVALID",
+            "AES128_LIMIT_EXCEEDED", "ENCRYPTION_UNSUPPORTED")) {
             val receipt = BrowserMediaHandoffContract.decodeReceipt(
                 "{\"requestId\":\"$id\",\"status\":\"rejected\",\"reason\":\"$reason\"}", id)
             assertEquals(reason.lowercase(), receipt.reason)

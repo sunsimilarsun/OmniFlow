@@ -5,6 +5,9 @@ import java.util.Locale
 
 /** Labels describe observed metadata, never infer a resolution or a complete download. */
 internal object BrowserMediaPresentation {
+    fun statusLabel(candidate: MediaSniffer.Candidate): String =
+        if (candidate.needsFullReadForSave && !candidate.playbackBlocked && candidate.status != MediaSniffer.Status.PROTECTED)
+            "已识别清单 · 保存时读取完整内容" else candidate.status.label
     fun title(candidate: MediaSniffer.Candidate): String = candidate.title
         .takeUnless { it == candidate.pageUrl || it.trim().startsWith("https://", true) ||
             it.trim().startsWith("http://", true) || it.trim().startsWith("blob:", true) }.orEmpty().ifBlank {
@@ -81,7 +84,7 @@ internal object BrowserMediaPresentation {
     fun groupStatus(children: List<MediaSniffer.Candidate>): String {
         if (children.isEmpty()) return ""
         val verified = children.count { it.status == MediaSniffer.Status.VERIFIED }
-        val pending = children.count { it.status == MediaSniffer.Status.UNVERIFIED }
+        val pending = children.count { it.status == MediaSniffer.Status.UNVERIFIED || it.needsFullReadForSave }
         val failed = children.size - verified - pending
         return "子清单核验：$verified/${children.size} 通过" +
             (if (pending > 0) " · $pending 待核验" else "") +

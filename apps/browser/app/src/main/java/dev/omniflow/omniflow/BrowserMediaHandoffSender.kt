@@ -16,6 +16,7 @@ import android.os.PersistableBundle
 /** User-initiated handoffs. V1 saving stays credential-free; V2 trial context is sent only to same-signed Media. */
 object BrowserMediaHandoffSender {
     const val IDENTITY_AES128_CAPABILITY = "dev.omniflow.media.capability.IDENTITY_AES128_HLS_VOD"
+    const val EXTENDED_AES128_CAPABILITY = "dev.omniflow.media.capability.EXTENDED_AES128_HLS_VOD"
     enum class LaunchStatus { STARTED, NOT_INSTALLED, INCOMPATIBLE, NOT_VERIFIED, INVALID_REQUEST, BLOCKED, BUSY }
     data class LaunchResult(val status: LaunchStatus, val requestId: String?, val message: String)
     enum class ReceiptStatus { ACCEPTED, REUSED, REJECTED, UNKNOWN_RESULT }
@@ -129,10 +130,11 @@ object BrowserMediaHandoffSender {
             val supported = try {
                 request.operation in setOf("download", "play_and_save") &&
                     pm.checkSignatures(activity.packageName, BrowserMediaHandoffContract.TARGET_PACKAGE) == PackageManager.SIGNATURE_MATCH &&
-                    entries.single().metaData?.get(IDENTITY_AES128_CAPABILITY) == 1
+                    entries.single().metaData?.get(IDENTITY_AES128_CAPABILITY) == 1 &&
+                    entries.single().metaData?.get(EXTENDED_AES128_CAPABILITY) == 1
             } catch (_: RuntimeException) { false }
             if (!supported) return LaunchResult(LaunchStatus.INCOMPATIBLE, null,
-                "标准 AES-128 保存需要同签名的配套新版 Media；当前版本未声明此能力，本次未发送保存请求")
+                "标准 AES-128 保存需要同签名的配套 Media 0.4.4 或更新版；当前版本未声明此能力，本次未发送保存请求")
         }
         intent.component = ComponentName(entries.single().packageName, entries.single().name)
         intent.putExtra(BrowserMediaHandoffContract.EXTRA_REQUEST, encoded)

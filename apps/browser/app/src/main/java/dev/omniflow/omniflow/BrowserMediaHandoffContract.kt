@@ -26,7 +26,8 @@ object BrowserMediaHandoffContract {
         "http_encoding_unsupported", "network_error", "network_timeout", "offline_incomplete",
         "drm_unsupported", "tracks_unavailable", "prepare_timeout", "background_start_restricted",
         "http_error", "task_paused", "task_failed", "throttled", "result_unknown", "playback_unavailable",
-        "aes128_key_invalid", "aes128_layout_unsupported", "aes128_manifest_invalid", "encryption_unsupported", "refresh_required")
+        "aes128_key_invalid", "aes128_layout_unsupported", "aes128_manifest_invalid", "aes128_limit_exceeded",
+        "encryption_unsupported", "refresh_required")
     private val reconciliationReasons = setOf("result_unknown", "request_in_progress", "idempotency_conflict")
 
     class InvalidRequest(val reasonCode: String) : IllegalArgumentException(reasonCode)
@@ -96,6 +97,7 @@ object BrowserMediaHandoffContract {
         "aes128_key_invalid" -> "标准 AES-128 的密钥响应无效，Media 未能完成保存准备；可返回网页刷新资源后重试"
         "aes128_layout_unsupported" -> "此 AES-128 清单的分片布局尚不支持保存或合并，可以继续播放"
         "aes128_manifest_invalid" -> "此 AES-128 清单不完整或声明无效，未满足保存条件"
+        "aes128_limit_exceeded" -> "AES-128 清单大小、分片或不同密钥数量超过当前保存上限，可以继续播放"
         "encryption_unsupported" -> "此清单使用的加密方式或密钥格式尚不支持保存，请继续在可用播放器中播放"
         "link_expired", "auth_refresh_required" -> "媒体链接或授权需要刷新，请在原网页重新播放并发现资源"
         "user_cancelled" -> "已取消 Media 操作"
