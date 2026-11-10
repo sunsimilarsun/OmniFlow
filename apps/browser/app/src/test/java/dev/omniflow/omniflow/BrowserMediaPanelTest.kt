@@ -45,4 +45,47 @@ class BrowserMediaPanelTest {
             assertFalse(panel.showing)
         } finally { panel.dismiss(); controller.pause().stop().destroy() }
     }
+
+    @Test fun verifiedResourcesAppearFirstAndSelectionStillUsesTheDisplayedCandidate() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        var selected: MediaSniffer.Candidate? = null
+        val panel = BrowserMediaPanel(controller.get(), { selected = it }, {}, {})
+        val web = MediaSniffer.Candidate("blob:https://page.example/internal-id", "WEB", MediaSniffer.Source.DOM,
+            status = MediaSniffer.Status.WEB_ONLY, pageUrl = "https://page.example/watch", pageGeneration = 2)
+        val verified = MediaSniffer.Candidate("https://cdn.example/video.mp4", "VIDEO", MediaSniffer.Source.PROBE,
+            status = MediaSniffer.Status.VERIFIED, title = "已核验视频", pageUrl = web.pageUrl, pageGeneration = web.pageGeneration)
+        try {
+            panel.show(listOf(web, verified), "检测到两个条目")
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            assertEquals(2, dialog.listView.adapter.count)
+            assertTrue(dialog.listView.adapter.getItem(0).toString().startsWith("已核验视频\n"))
+            assertTrue(dialog.listView.adapter.getItem(1).toString().contains("请查看本页已核验资源"))
+            assertFalse(dialog.listView.adapter.getItem(1).toString().contains("internal-id"))
+            dialog.listView.performItemClick(dialog.listView.adapter.getView(0, null, dialog.listView), 0, 0)
+            assertEquals(verified, selected)
+        } finally { panel.dismiss(); controller.pause().stop().destroy() }
+    }
+
+    @Test fun updatedPlayerGuidanceDoesNotKeepExpiredAlternativesOrOverrideProtection() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val panel = BrowserMediaPanel(controller.get(), {}, {}, {})
+        val web = MediaSniffer.Candidate("blob:https://page.example/internal-id", "WEB", MediaSniffer.Source.DOM,
+            status = MediaSniffer.Status.WEB_ONLY, pageUrl = "https://page.example/watch", pageGeneration = 2)
+        val verified = MediaSniffer.Candidate("https://cdn.example/video.mp4", "VIDEO", MediaSniffer.Source.PROBE,
+            status = MediaSniffer.Status.VERIFIED, pageUrl = web.pageUrl, pageGeneration = web.pageGeneration)
+        try {
+            panel.show(listOf(web, verified), "有可用资源")
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            panel.update(listOf(web, verified.copy(status = MediaSniffer.Status.EXPIRED)), "资源已过期")
+            val webRow = dialog.listView.adapter.getItem(1).toString()
+            assertFalse(webRow.contains("请查看本页已核验资源"))
+            assertTrue(webRow.contains("继续检查动态资源"))
+            panel.update(listOf(web.copy(status = MediaSniffer.Status.PROTECTED), verified), "受保护内容")
+            val protectedRow = dialog.listView.adapter.getItem(1).toString()
+            assertTrue(protectedRow.contains(MediaSniffer.Status.PROTECTED.label))
+            assertFalse(protectedRow.contains("请查看本页已核验资源"))
+            assertFalse(protectedRow.contains("继续检查动态资源"))
+            assertSame(dialog, ShadowAlertDialog.getLatestAlertDialog())
+        } finally { panel.dismiss(); controller.pause().stop().destroy() }
+    }
 }

@@ -7,10 +7,38 @@ import java.util.Locale
 internal object BrowserMediaPresentation {
     fun title(candidate: MediaSniffer.Candidate): String = candidate.title
         .takeUnless { it == candidate.pageUrl || it.trim().startsWith("https://", true) ||
-            it.trim().startsWith("http://", true) }.orEmpty().ifBlank {
-        runCatching { URI(candidate.url).path.substringAfterLast('/').takeIf { it.isNotBlank() } }
-            .getOrNull() ?: "未命名媒体"
+            it.trim().startsWith("http://", true) || it.trim().startsWith("blob:", true) }.orEmpty().ifBlank {
+        if (isWebAddress(candidate)) "网页播放器" else
+            runCatching { URI(candidate.url).path.substringAfterLast('/').takeIf { it.isNotBlank() } }
+                .getOrNull() ?: "未命名媒体"
     }.replace(Regex("[\\p{Cntrl}]"), " ").take(120)
+
+    private fun isWebAddress(candidate: MediaSniffer.Candidate): Boolean =
+        candidate.kind == "WEB" || candidate.url.startsWith("blob:", true)
+
+    /** Reorder only; never merge an internal player address with a different media candidate. */
+    fun orderedCandidates(candidates: List<MediaSniffer.Candidate>): List<MediaSniffer.Candidate> =
+        candidates.sortedBy { candidate -> when {
+            candidate.canHandoff -> 0
+            isWebAddress(candidate) -> 2
+            else -> 1
+        } }
+
+    fun hasVerifiedAlternative(candidate: MediaSniffer.Candidate, candidates: List<MediaSniffer.Candidate>): Boolean =
+        candidate.status == MediaSniffer.Status.WEB_ONLY && candidate.pageUrl.isNotBlank() && candidates.any {
+            it.id != candidate.id && it.canHandoff && it.pageUrl == candidate.pageUrl &&
+                it.pageGeneration == candidate.pageGeneration
+        }
+
+    private fun kindLabel(candidate: MediaSniffer.Candidate): String = when {
+        isWebAddress(candidate) -> "网页播放器"
+        candidate.isAudioTrack -> "音轨清单"
+        candidate.kind == "VIDEO" -> "视频"
+        candidate.kind == "AUDIO" -> "音频"
+        candidate.kind == "HLS" -> "HLS 播放清单"
+        candidate.kind == "DASH" -> "DASH 播放清单"
+        else -> candidate.kind.take(40)
+    }
 
     fun quality(resolution: String): String {
         val parts = resolution.lowercase(Locale.ROOT).split('x')
@@ -21,11 +49,12 @@ internal object BrowserMediaPresentation {
     }
 
     fun metadata(candidate: MediaSniffer.Candidate): String = buildList {
-        add(candidate.kind)
+        add(kindLabel(candidate))
         val qualities = candidate.variants.mapNotNull { it.resolution }.distinct()
         if (qualities.isNotEmpty()) add(qualities.take(4).joinToString(" / ", transform = ::quality) +
             if (qualities.size > 4) " 等 ${qualities.size} 种清晰度" else "")
-        else add(candidate.resolution?.let(::quality) ?: "清晰度未知")
+        else if (candidate.resolution != null) add(quality(candidate.resolution))
+        else if (!isWebAddress(candidate) && candidate.kind != "AUDIO" && !candidate.isAudioTrack) add("清晰度未知")
         if (candidate.audioTracks.isNotEmpty()) add("${candidate.audioTracks.size} 个音轨")
         candidate.segmentCount?.let { add("$it 个分片") }
         candidate.durationSeconds?.takeIf { it.isFinite() && it >= 0 }?.let {
@@ -35,8 +64,12 @@ internal object BrowserMediaPresentation {
         if (candidate.isLive == true) add("直播")
     }.joinToString(" · ")
 
-    fun row(candidate: MediaSniffer.Candidate): String =
-        title(candidate) + "\n" + metadata(candidate) + "\n" + candidate.status.label
+    fun row(candidate: MediaSniffer.Candidate, hasVerifiedAlternative: Boolean = false): String =
+        title(candidate) + "\n" + metadata(candidate) + "\n" + candidate.status.label +
+            if (candidate.status == MediaSniffer.Status.WEB_ONLY) {
+                if (hasVerifiedAlternative) "\n此地址不能直接交接；请查看本页已核验资源"
+                else "\n此地址不能直接交接；播放后可继续检查动态资源"
+            } else ""
 
     fun groupStatus(children: List<MediaSniffer.Candidate>): String {
         if (children.isEmpty()) return ""

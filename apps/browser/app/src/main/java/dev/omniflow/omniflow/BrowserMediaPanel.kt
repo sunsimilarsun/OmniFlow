@@ -47,11 +47,12 @@ internal class BrowserMediaPanel(
 
     fun update(candidates: List<MediaSniffer.Candidate>, detail: String, groupStates: Map<String, String> = emptyMap()) {
         if (!showing) return
-        rows = candidates
+        rows = BrowserMediaPresentation.orderedCandidates(candidates)
         summary?.text = detail
         adapter?.apply {
             clear()
-            addAll(candidates.map { candidate -> BrowserMediaPresentation.row(candidate) +
+            addAll(rows.map { candidate -> BrowserMediaPresentation.row(candidate,
+                BrowserMediaPresentation.hasVerifiedAlternative(candidate, rows)) +
                 groupStates[candidate.id]?.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty() })
             notifyDataSetChanged()
         }

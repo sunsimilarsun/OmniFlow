@@ -48,4 +48,67 @@ class BrowserMediaPresentationTest {
         assertTrue(text.contains("720p")); assertTrue(text.contains("1080p"))
         assertFalse(text.contains("已下载")); assertFalse(text.contains("清晰度未知"))
     }
+
+    private fun webCandidate() = MediaSniffer.Candidate(
+        "blob:https://page.example/34f457f5-8868-4968-b8ac-c947e719f370", "WEB", MediaSniffer.Source.DOM,
+        status = MediaSniffer.Status.WEB_ONLY, pageUrl = "https://page.example/watch", pageGeneration = 4)
+
+    @Test fun internalPlayerAddressNeverBecomesUuidTitleOrUnknownVideoQuality() {
+        val candidate = webCandidate()
+        assertEquals("网页播放器", BrowserMediaPresentation.title(candidate))
+        assertEquals("网页播放器", BrowserMediaPresentation.title(candidate.copy(title = candidate.url)))
+        assertEquals("旅行记录", BrowserMediaPresentation.title(candidate.copy(title = "旅行记录")))
+        val row = BrowserMediaPresentation.row(candidate)
+        assertFalse(row.contains("34f457f5"))
+        assertFalse(row.contains("清晰度未知"))
+        assertTrue(row.contains("播放后可继续检查动态资源"))
+    }
+
+    @Test fun mediaKindsUseReadableLabelsAndAudioDoesNotPromiseVideoQuality() {
+        assertTrue(BrowserMediaPresentation.metadata(candidate()).startsWith("视频 · "))
+        assertEquals("音频", BrowserMediaPresentation.metadata(candidate().copy(kind = "AUDIO")))
+        assertEquals("音轨清单", BrowserMediaPresentation.metadata(candidate().copy(kind = "HLS", isAudioTrack = true)))
+        assertTrue(BrowserMediaPresentation.metadata(candidate().copy(kind = "HLS")).startsWith("HLS 播放清单 · "))
+    }
+
+    @Test fun verifiedRootResourcesArePrioritizedWithoutMergingOrReorderingPeers() {
+        val web = webCandidate()
+        val pending = candidate()
+        val child = candidate().copy(url = "https://cdn.example/child.m3u8", status = MediaSniffer.Status.VERIFIED, parentId = "master")
+        val first = candidate().copy(url = "https://cdn.example/first.m3u8", status = MediaSniffer.Status.VERIFIED)
+        val second = candidate().copy(url = "https://cdn.example/second.mp4", status = MediaSniffer.Status.VERIFIED)
+        val input = listOf(web, pending, first, child, second)
+        val ordered = BrowserMediaPresentation.orderedCandidates(input)
+        assertEquals(listOf(first, second, pending, child, web), ordered)
+        assertEquals(input.map { it.id }.toSet(), ordered.map { it.id }.toSet())
+        assertNull(ordered.last().parentId)
+    }
+
+    @Test fun verifiedAlternativeRequiresBoundSamePageAndGenerationAndIndependentHandoff() {
+        val web = webCandidate()
+        val verified = candidate().copy(status = MediaSniffer.Status.VERIFIED,
+            pageUrl = web.pageUrl, pageGeneration = web.pageGeneration)
+        assertTrue(BrowserMediaPresentation.hasVerifiedAlternative(web, listOf(web, verified)))
+        listOf(verified.copy(pageUrl = "https://page.example/other"),
+            verified.copy(pageGeneration = web.pageGeneration - 1),
+            verified.copy(parentId = "master"), verified.copy(status = MediaSniffer.Status.PROTECTED)).forEach {
+            assertFalse(BrowserMediaPresentation.hasVerifiedAlternative(web, listOf(web, it)))
+        }
+        assertFalse(BrowserMediaPresentation.hasVerifiedAlternative(web.copy(pageUrl = ""), listOf(verified.copy(pageUrl = ""))))
+        val row = BrowserMediaPresentation.row(web, hasVerifiedAlternative = true)
+        assertTrue(row.contains("请查看本页已核验资源"))
+        assertFalse(row.contains("已匹配"))
+        assertFalse(row.contains("同一视频"))
+    }
+
+    @Test fun protectedPlayerNeverRecommendsRetryingOrUsingOtherResources() {
+        val protected = webCandidate().copy(status = MediaSniffer.Status.PROTECTED)
+        val verified = candidate().copy(status = MediaSniffer.Status.VERIFIED,
+            pageUrl = protected.pageUrl, pageGeneration = protected.pageGeneration)
+        assertFalse(BrowserMediaPresentation.hasVerifiedAlternative(protected, listOf(protected, verified)))
+        val row = BrowserMediaPresentation.row(protected, hasVerifiedAlternative = true)
+        assertTrue(row.contains(MediaSniffer.Status.PROTECTED.label))
+        assertFalse(row.contains("已核验资源"))
+        assertFalse(row.contains("继续检查"))
+    }
 }

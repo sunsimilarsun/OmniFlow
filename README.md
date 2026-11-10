@@ -10,7 +10,8 @@ Android 本地优先的信息助手。当前架构采用**九个独立 APK**：S
 - [Search S0—S6 执行计划](docs/SEARCH_S0_S6_EXECUTION_PLAN_V1_20261030.md)：当前 Search 优先实施路线及各阶段退出条件。
 - [Search 本地编译与修复报告](docs/SEARCH_LOCAL_BUILD_20261030.md)：本轮源码、构建、测试、产物和未验收项以此报告为准。
 - [Browser 完整功能设计](docs/BROWSER_FUNCTIONAL_DESIGN.md)：当前功能、操作流程、数据边界、21 项台账对照和后续设计建议。
-- [Browser 0.3.0 媒体核验与合并交付报告](docs/BROWSER_MEDIA_DISCOVERY_20261110.md)：自动有限核验、名称/清晰度展示、主清单与音轨归组、配套 Media 合并导出及本地 APK。
+- [Browser 0.3.1 动态媒体修正报告](docs/BROWSER_BLOB_DISCOVERY_20261110.md)：网页内部地址反馈、短时动态补扫、已核验资源优先与本地 APK。
+- [Browser 0.3.0 媒体核验与合并交付报告](docs/BROWSER_MEDIA_DISCOVERY_20261110.md)：自动有限核验、名称/清晰度展示、主清单与音轨归组、配套 Media 合并导出及上一版 APK。
 - [Browser 0.2.0 完善与构建报告](docs/BROWSER_PRODUCT_COMPLETION_20261110.md)：首页、统一设置、会话恢复、收藏管理及上一版本地优化 APK 的验证与交付记录。
 - [Browser 0.1.2 手势与 Lint 报告](docs/BROWSER_BAR_GESTURES_LINT_20261109.md)、[上一版本地编译报告](docs/BROWSER_LOCAL_BUILD_20261109.md)、[Browser 工程与构建入口](apps/browser/README.md)：独立浏览器的本地验证与安装包交付记录，真机未验收。
 - [架构入口](docs/ARCHITECTURE.md)、[路线入口](docs/ROADMAP.md)、[Search 工程说明](apps/search/README.md)。

@@ -24,6 +24,16 @@ WebView on a device. Recorded results are under `apps/browser/validation/`.
 
 ## Executed HTTP checks
 
+The dynamic media snapshot can also be checked without a browser or network:
+
+```text
+node apps/browser/tools/test_dynamic_media_scan.js
+```
+
+This executes the actual production JavaScript in a Node VM with bounded synthetic DOM,
+resource history and frame fixtures. It checks selection, budgets, deduplication and
+protection priority; it does not prove Android WebView behavior or site compatibility.
+
 From the repository root:
 
 ```text

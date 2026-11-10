@@ -92,6 +92,7 @@ class BrowserActivity : Activity() {
         val blockedCount: AtomicInteger = AtomicInteger(),
         val sniffer: MediaSniffer = MediaSniffer(),
         val domScanGate: BrowserDomScanGate = BrowserDomScanGate(),
+        var blobFollowupStarted: Boolean = false,
         @Volatile var navigationGeneration: Long = 0L,
         @Volatile var document: DocumentSnapshot = DocumentSnapshot(url, UUID.randomUUID().toString(), 0L),
         val userScriptHandlers: MutableList<Any> = mutableListOf(),
@@ -160,6 +161,9 @@ class BrowserActivity : Activity() {
     private var stopped = true
     private var domAssistEnabled = false
     private var domObservation: Runnable? = null
+    private var lateMediaObservation: Runnable? = null
+    private var lateMediaTab: Tab? = null
+    private var lateMediaDeadline = 0L
     private var pendingFileCallback: android.webkit.ValueCallback<Array<Uri>>? = null
     private var pendingFileTab: Tab? = null
     private var pendingFileGeneration = 0L
@@ -304,7 +308,8 @@ class BrowserActivity : Activity() {
         mediaAutoVerifier.pause()
         cancelManualProbes()
         stopDomObservation()
-        tabs.forEach { it.domScanGate.cancelPanelRequest() }
+        stopLateMediaObservation()
+        tabs.forEach { it.domScanGate.invalidate() }
         currentBrowser()?.onPause()
         super.onPause()
     }
@@ -314,6 +319,7 @@ class BrowserActivity : Activity() {
         subscriptionLease?.close(); subscriptionLease = null
         resumed = false
         stopDomObservation()
+        stopLateMediaObservation()
         if (this::siteAccess.isInitialized) siteAccess.cancelPending()
         cancelFileSelection()
         browserQueryGeneration++
@@ -602,7 +608,9 @@ class BrowserActivity : Activity() {
                 sessionWritesPaused = false
             }
             lastRestoreEnabled = preferences.restoreSession
-            if (!preferences.mediaAutoVerify) mediaAutoVerifier.pause() else scanMediaAutomatically()
+            if (!preferences.mediaAutoVerify) {
+                mediaAutoVerifier.pause(); stopLateMediaObservation()
+            } else scanMediaAutomatically()
             refreshMediaPanel()
             refreshBrowserAppearance()
             if (preferences.restoreSession) { saveSessionNow(); markSessionActive(!stopped) }
@@ -784,6 +792,8 @@ class BrowserActivity : Activity() {
         mediaAutoVerifier.pause()
         cancelManualProbes()
         dismissMediaPanel()
+        stopLateMediaObservation()
+        currentTab()?.domScanGate?.invalidate()
         if (this::browserUi.isInitialized && browserUi.isSearching) browserUi.closeSearch()
         dismissReader()
         leaveFullscreen()
@@ -874,6 +884,7 @@ class BrowserActivity : Activity() {
                     val originRef = MediaRequestContext.origin(documentUrl)?.plus("/")
                     if (ref != null && ref.substringBefore('#') != documentUrl.substringBefore('#') &&
                         ref != originRef && ref != originRef?.removeSuffix("/")) return
+                    tab.sniffer.observeRequestMethod(requestUrl, request.method, observedGeneration)
                     val recognized = MediaSniffer.detectKind(requestUrl) != null ||
                         MediaSniffer.kindFromAccept(accept) != null
                     val potential = MediaProbePolicy.couldContainMedia(
@@ -1211,6 +1222,7 @@ class BrowserActivity : Activity() {
 
     private fun closeCurrentTab() {
         val tab = tabs.getOrNull(active) ?: return
+        stopLateMediaObservation()
         mediaAutoVerifier.forget(tab.sniffer)
         cancelManualProbes()
         dismissMediaPanel()
@@ -2290,15 +2302,18 @@ class BrowserActivity : Activity() {
                     updateChrome(); showMessage("媒体检测已${if (sniffingEnabled) "开启" else "关闭"}")
                 }
                 1 -> AlertDialog.Builder(this).setTitle(if (domAssistEnabled) "关闭动态辅助？" else "启用动态辅助？")
-                    .setMessage("启用后每 2 秒在前台标签页读取有限数量的 video/audio/source 元素与同源 iframe。不会替换网站网络请求，不提供原生权限桥。点击媒体面板时也可以手动检查。")
+                    .setMessage("启用后每 2 秒在前台标签页读取有限数量的媒体元素、资源加载记录与同源 iframe。不会替换网站网络请求，不提供原生权限桥。点击媒体面板时也可以手动检查。")
                     .setPositiveButton(if (domAssistEnabled) "关闭" else "启用") { _, _ ->
                         domAssistEnabled = !domAssistEnabled
                         getPreferences(MODE_PRIVATE).edit().putBoolean("mediaDomAssist", domAssistEnabled).apply()
+                        stopLateMediaObservation()
                         scheduleDomObservation()
                     }.setNegativeButton("取消", null).show()
                 2 -> {
                     preferences.save(preferences.read().copy(mediaAutoVerify = !preferences.mediaAutoVerify))
-                    if (preferences.mediaAutoVerify) scanMediaAutomatically() else mediaAutoVerifier.pause()
+                    if (preferences.mediaAutoVerify) scanMediaAutomatically() else {
+                        mediaAutoVerifier.pause(); stopLateMediaObservation()
+                    }
                     refreshMediaPanel()
                     showMessage("自动核验已${if (preferences.mediaAutoVerify) "开启" else "关闭"}")
                 }
@@ -2314,7 +2329,44 @@ class BrowserActivity : Activity() {
         domObservation?.let { browserSearchHandler.removeCallbacks(it) }
         domObservation = null
     }
+    private fun stopLateMediaObservation() {
+        lateMediaObservation?.let(browserSearchHandler::removeCallbacks)
+        lateMediaObservation = null
+        lateMediaTab = null
+        lateMediaDeadline = 0L
+    }
+    /** A short foreground-only window catches sources loaded after the initial blob element. */
+    private fun startLateMediaObservation(tab: Tab, manual: Boolean = false): Boolean {
+        if (!resumed || !sniffingEnabled || currentTab() !== tab || tab.browser == null ||
+            !BrowserUrlPolicy.isNetworkUrl(tab.url) || isFinishing || isDestroyed || domAssistEnabled) return false
+        if (!manual && (!preferences.mediaAutoVerify || tab.blobFollowupStarted ||
+                tab.sniffer.snapshot().none { it.status == MediaSniffer.Status.WEB_ONLY })) return false
+        stopLateMediaObservation()
+        tab.blobFollowupStarted = true
+        lateMediaTab = tab
+        val generation = tab.sniffer.generation()
+        lateMediaDeadline = android.os.SystemClock.uptimeMillis() + 20_000L
+        var remaining = 10
+        lateMediaObservation = object : Runnable {
+            override fun run() {
+                if (lateMediaObservation !== this) return
+                if (!resumed || !sniffingEnabled || currentTab() !== tab || isFinishing || isDestroyed ||
+                    tab.sniffer.generation() != generation || (!manual && !preferences.mediaAutoVerify) ||
+                    android.os.SystemClock.uptimeMillis() > lateMediaDeadline) {
+                    stopLateMediaObservation(); return
+                }
+                scanDom(tab)
+                remaining--
+                if (remaining <= 0 || android.os.SystemClock.uptimeMillis() >= lateMediaDeadline) {
+                    stopLateMediaObservation()
+                } else if (lateMediaObservation === this) browserSearchHandler.postDelayed(this, 2000L)
+            }
+        }.also { browserSearchHandler.postDelayed(it, 2000L) }
+        return true
+    }
     private fun resetMediaDocument(tab: Tab, url: String) {
+        if (lateMediaTab === tab) stopLateMediaObservation()
+        tab.blobFollowupStarted = false
         mediaAutoVerifier.forget(tab.sniffer)
         if (currentTab() === tab) cancelManualProbes()
         if (mediaPanelTab === tab) dismissMediaPanel()
@@ -2338,15 +2390,22 @@ class BrowserActivity : Activity() {
         }
         val page = browser.url ?: tab.url
         val generation = tab.sniffer.generation()
-        if (!sniffingEnabled || !BrowserUrlPolicy.isNetworkUrl(page)) return
+        if (!resumed || currentTab() !== tab || !sniffingEnabled || !BrowserUrlPolicy.isNetworkUrl(page)) return
         val token = tab.domScanGate.request(showResults) ?: run {
             if (showResults) showMessage("页面检测仍在处理中，完成后显示结果；无响应时可刷新网页后重试")
             return
         }
+        val timeout = Runnable {
+            if (tab.domScanGate.complete(token) == true && resumed && currentTab() === tab) {
+                showMessage("页面检测超时，可再次检查或刷新网页")
+            }
+        }
+        browserSearchHandler.postDelayed(timeout, 5000L)
         try {
             browser.evaluateJavascript(MediaSniffer.DOM_SCAN_JS) { raw ->
+                browserSearchHandler.removeCallbacks(timeout)
                 val openPanel = tab.domScanGate.complete(token) ?: return@evaluateJavascript
-                if (isFinishing || isDestroyed || currentTab() !== tab || tab.browser !== browser ||
+                if (!resumed || isFinishing || isDestroyed || currentTab() !== tab || tab.browser !== browser ||
                     tab.sniffer.generation() != generation || browser.url != page || !sniffingEnabled) return@evaluateJavascript
                 try {
                     val payload = JSONTokener(raw.take(100000)).nextValue() as? String ?: "[]"
@@ -2356,19 +2415,25 @@ class BrowserActivity : Activity() {
                         val row = rows.optJSONObject(i) ?: continue
                         val url = row.optString("url")
                         val headers = MediaRequestContext.forCandidate(page, url, emptyMap(), userAgent)
-                        // DOM cannot read HttpOnly cookies. Keep its context separate from observed requests.
-                        tab.sniffer.observeDom(url, row.optString("hint"), headers,
-                            "dom:${tab.document.context}", generation)
-                        tab.sniffer.observeDomMetadata(url, row.optString("title"), row.optInt("width"),
-                            row.optInt("height"), "dom:${tab.document.context}", generation)
+                        // These snapshots cannot read HttpOnly cookies or recover original request headers.
+                        if (row.optString("source") == "performance") {
+                            tab.sniffer.observePerformance(url, headers, "performance:${tab.document.context}", generation)
+                        } else {
+                            tab.sniffer.observeDom(url, row.optString("hint"), headers,
+                                "dom:${tab.document.context}", generation)
+                            tab.sniffer.observeDomMetadata(url, row.optString("title"), row.optInt("width"),
+                                row.optInt("height"), "dom:${tab.document.context}", generation)
+                        }
                     }
                 } catch (_: Exception) { /* Keep passive observations if a DOM snapshot cannot be read. */ }
                 updateChrome()
                 scanMediaAutomatically()
                 refreshMediaPanel()
+                startLateMediaObservation(tab)
                 if (openPanel && resumed) showMediaList(tab)
             }
         } catch (_: RuntimeException) {
+            browserSearchHandler.removeCallbacks(timeout)
             val openPanel = tab.domScanGate.complete(token)
             if (openPanel == true && resumed) showMessage("页面暂时无法完成媒体检测，请刷新后重试")
         }
@@ -2460,6 +2525,13 @@ class BrowserActivity : Activity() {
     }
     private fun showCandidate(tab: Tab, original: MediaSniffer.Candidate) {
         val c = currentCandidate(tab, original) ?: run { showMessage("网页或资源已变化，请重新选择"); return }
+        if (c.status == MediaSniffer.Status.WEB_ONLY) { showWebPlayerCandidate(tab, c); return }
+        if (c.status == MediaSniffer.Status.PROTECTED) {
+            AlertDialog.Builder(this).setTitle(BrowserMediaPresentation.title(c))
+                .setMessage("检测到受保护的媒体上下文，无法交接或导出。请使用网页提供的播放方式。")
+                .setNegativeButton("返回网页", null).show()
+            return
+        }
         val detail = buildString {
             append(BrowserMediaPresentation.metadata(c)).append('\n')
             BrowserMediaPresentation.groupStatus(mediaChildren(tab, c.id)).takeIf { it.isNotBlank() }
@@ -2469,6 +2541,7 @@ class BrowserActivity : Activity() {
             append("发现：").append(when (c.source) {
                 MediaSniffer.Source.REQUEST -> "WebView 请求观察"
                 MediaSniffer.Source.DOM -> "网页媒体元素"
+                MediaSniffer.Source.PERFORMANCE -> "网页资源加载记录（有限 GET 核验）"
                 MediaSniffer.Source.MANIFEST -> "播放清单"
                 else -> "有限网络验证"
             }).append(" · ").append(c.status.label)
@@ -2497,6 +2570,45 @@ class BrowserActivity : Activity() {
                     6 -> showMediaVariants(tab, latest)
                 }
             }.setNegativeButton("关闭", null).show()
+    }
+    private fun showWebPlayerCandidate(tab: Tab, candidate: MediaSniffer.Candidate) {
+        val detail = "这是网页创建的内部播放地址，不能作为独立文件交给 Media。" +
+            "它不代表视频必然受保护；可能还需要找到播放清单或媒体文件。\n\n" +
+            "先在网页点播放，再检查页面或继续检测 20 秒。已核验资源可能属于本页其他视频，请核对名称和清晰度后选择。"
+        AlertDialog.Builder(this).setCustomTitle(mediaTitle(BrowserMediaPresentation.title(candidate), detail))
+            .setItems(arrayOf("检查页面", "继续检测 20 秒", "查看本页已核验资源")) { _, which ->
+                val current = currentCandidate(tab, candidate)
+                if (current?.status != MediaSniffer.Status.WEB_ONLY) {
+                    showMessage("资源状态已变化，请重新查看媒体列表"); return@setItems
+                }
+                when (which) {
+                    0 -> scanDom(tab, showResults = true)
+                    1 -> {
+                        val started = startLateMediaObservation(tab, manual = true)
+                        scanDom(tab)
+                        showMessage(if (started) "继续在当前网页检测 20 秒，请播放目标媒体后查看列表" else
+                            if (domAssistEnabled) "动态页面辅助已开启，请播放目标媒体后查看列表" else "当前网页无法继续检测，请刷新后重试")
+                    }
+                    2 -> showVerifiedMediaCandidates(tab, current)
+                }
+            }.setNegativeButton("返回网页", null).show()
+    }
+    private fun showVerifiedMediaCandidates(tab: Tab, original: MediaSniffer.Candidate) {
+        val current = currentCandidate(tab, original) ?: return
+        if (current.status == MediaSniffer.Status.PROTECTED) return
+        val verified = BrowserMediaPresentation.orderedCandidates(tab.sniffer.groupedSnapshot()).filter {
+            it.canHandoff && it.pageUrl == current.pageUrl && it.pageGeneration == current.pageGeneration
+        }
+        if (verified.isEmpty()) {
+            showMessage("本页还没有可交接的已核验资源，请先播放并继续检测；也可留在网页播放")
+            return
+        }
+        AlertDialog.Builder(this).setCustomTitle(mediaTitle("本页已核验资源", "这些资源未与网页播放器自动配对，请核对名称、清晰度与来源。"))
+            .setItems(verified.map { BrowserMediaPresentation.row(it) }.toTypedArray()) { _, index ->
+                val selected = currentCandidate(tab, verified[index])
+                if (selected?.canHandoff == true) showCandidate(tab, selected)
+                else showMessage("网页或资源状态已变化，请重新检查")
+            }.setNegativeButton("返回网页", null).show()
     }
     private fun showMediaVariants(tab: Tab, original: MediaSniffer.Candidate) {
         val c = currentCandidate(tab, original) ?: return

@@ -9,10 +9,10 @@ import java.util.Locale
  * All request callbacks may arrive on WebView worker threads.
  */
 class MediaSniffer {
-    enum class Source { REQUEST, DOM, PROBE, MANIFEST }
+    enum class Source { REQUEST, DOM, PERFORMANCE, PROBE, MANIFEST }
     enum class Status(val label: String) {
         UNVERIFIED("资源未验证"), VERIFIED("有限验证通过"), EXPIRED("链接失效"),
-        NEEDS_CONTEXT("需要登录或来源上下文"), WEB_ONLY("仅网页内可播"),
+        NEEDS_CONTEXT("需要登录或来源上下文"), WEB_ONLY("网页内部播放地址"),
         PROTECTED("受保护内容"), UNSUPPORTED("当前暂不支持")
     }
 
@@ -56,7 +56,11 @@ class MediaSniffer {
 
     private val candidates = LinkedHashMap<String, Candidate>()
     private val fragments = linkedSetOf<String>()
+    private val fragmentUrlKeys = linkedSetOf<String>()
     private val protectedUrls = linkedSetOf<String>()
+    private val nonGetUrls = linkedSetOf<String>()
+    private val performanceIds = linkedSetOf<String>()
+    private var nonGetOverflow = false
     private data class Attempt(val sequence: Long, val state: Status)
     private val attempted = LinkedHashMap<String, Attempt>()
     private var attemptSequence = 0L
@@ -71,6 +75,7 @@ class MediaSniffer {
     fun beginPage(pageUrl: String): Long {
         epoch++
         candidates.clear(); potentials.clear(); diagnostics.clear(); fragments.clear(); protectedUrls.clear()
+        fragmentUrlKeys.clear(); nonGetUrls.clear(); performanceIds.clear(); nonGetOverflow = false
         attempted.clear(); attemptSequence = 0L
         pageProtected = false
         page = safeHttpUrl(pageUrl).orEmpty()
@@ -104,6 +109,55 @@ class MediaSniffer {
         return true
     }
 
+    /** ResourceTiming omits methods. A native non-GET observation must prevent replay of its hint. */
+    @Synchronized
+    fun observeRequestMethod(url: String, method: String, expectedGeneration: Long = generation()): Boolean {
+        if (expectedGeneration != epoch || method.equals("GET", true)) return false
+        val resource = BrowserDynamicMediaSources.resource(url) ?: return false
+        if (nonGetUrls.size < BrowserDynamicMediaSources.MAX_NON_GET_URLS) nonGetUrls += resource.url
+        else if (resource.url !in nonGetUrls) nonGetOverflow = true
+        var changed = false
+        for ((id, candidate) in candidates.toMap()) {
+            if (candidate.source == Source.PERFORMANCE && candidate.status != Status.PROTECTED && performanceBlocked(candidate.url)) {
+                candidates[id] = candidate.copy(status = Status.UNSUPPORTED,
+                    evidence = if (nonGetOverflow) "请求方式记录已达上限，暂不核验资源记录中的地址" else
+                        "资源记录未包含请求方式；已观察到非 GET 请求，不核验此地址")
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    /** Accept only bounded media-shaped history hints; never associate these with a blob element. */
+    @Synchronized
+    fun observePerformance(url: String, safeHeaders: Map<String, String> = emptyMap(),
+        contextIdentity: String = "", expectedGeneration: Long = generation()): Boolean {
+        if (expectedGeneration != epoch || pageProtected) return false
+        val resource = BrowserDynamicMediaSources.resource(url) ?: return false
+        val safe = resource.url
+        if (performanceBlocked(safe) || safe in protectedUrls || knownHistoryFragment(safe)) return false
+        // Native request/DOM evidence is stronger. Do not duplicate it or copy headers across contexts.
+        if (candidates.values.any { it.url == safe } || potentials.values.any { it.url == safe }) return false
+        val id = key(safe, contextIdentity)
+        if (id in fragments) return false
+        if (performanceIds.size >= BrowserDynamicMediaSources.MAX_HISTORY_RESOURCES) return false
+        val changed = record(safe, resource.kind, Source.PERFORMANCE, safeHeaders, contextIdentity, expectedGeneration)
+        if (changed) {
+            performanceIds += id
+            candidates[id] = candidates.getValue(id).copy(
+                evidence = "网页资源记录中的媒体地址；格式与可用性待核验，未与网页内部地址建立关联")
+        }
+        return changed
+    }
+
+    private fun performanceBlocked(url: String): Boolean = nonGetOverflow || url in nonGetUrls
+
+    private fun knownHistoryFragment(url: String): Boolean = MediaRequestContext.sha256(url) in fragmentUrlKeys
+
+    private fun blockedPerformance(id: String, url: String): Boolean =
+        (candidates[id]?.source == Source.PERFORMANCE || (candidates[id] == null && id in performanceIds)) &&
+            (performanceBlocked(url) || knownHistoryFragment(url))
+
     @Synchronized
     fun canProbe(url: String, contextIdentity: String, expectedGeneration: Long): Boolean {
         if (expectedGeneration != epoch || pageProtected) return false
@@ -116,7 +170,7 @@ class MediaSniffer {
 
     /** Only called under this collector's lock for URLs validated at collection time. */
     private fun allowedKnownCandidate(id: String, url: String, state: Status?): Boolean =
-        !pageProtected && url !in protectedUrls && id !in fragments &&
+        !pageProtected && url !in protectedUrls && id !in fragments && !blockedPerformance(id, url) &&
             state != Status.PROTECTED && state != Status.WEB_ONLY && state != Status.UNSUPPORTED
 
     @Synchronized
@@ -153,7 +207,7 @@ class MediaSniffer {
         if (id in fragments) return false
         val potential = potentials[id]
         val existing = candidates[id]
-        if (existing?.status == Status.PROTECTED || pageProtected || safe in protectedUrls) return false
+        if (existing?.status == Status.PROTECTED || pageProtected || safe in protectedUrls || blockedPerformance(id, safe)) return false
         val manifest = result.manifest
         val resultState = when {
             manifest?.protectedContent == true -> Status.PROTECTED
@@ -203,6 +257,15 @@ class MediaSniffer {
                 val fragmentId = key(fragment, contextIdentity)
                 if (fragmentId == id) continue
                 fragments += fragmentId
+                if (BrowserDynamicMediaSources.resource(fragment) != null)
+                    fragmentUrlKeys += MediaRequestContext.sha256(fragment)
+                // A history hint lacks the stronger context evidence of an actual GET or DOM element.
+                // Drop matching history-only initialization files in any context once identified as fragments.
+                val historyFragments = candidates.values.filter { it.source == Source.PERFORMANCE && it.url == fragment }
+                for (historyFragment in historyFragments) {
+                    candidates.remove(historyFragment.id); potentials.remove(historyFragment.id)
+                    attempted.remove(historyFragment.id)
+                }
                 candidates.remove(fragmentId); potentials.remove(fragmentId)
                 attempted.remove(fragmentId)
             }
@@ -394,7 +457,7 @@ class MediaSniffer {
         if (candidates.size >= MAX_CANDIDATES) return false
         candidates[id] = Candidate(raw, "WEB", Source.DOM, evidence =
             if (protected) "网页播放器已关联受保护媒体；不导出密钥" else
-                "blob/MSE 是网页内地址；尚未找到并验证可独立使用的 HTTP(S) 资源",
+                "blob/MSE 是网页内部播放地址，不能直接导出；同页其他资源将独立核验，不自动视为同一视频",
             status = if (protected || pageProtected) Status.PROTECTED else Status.WEB_ONLY,
             pageUrl = page, contextIdentity = contextIdentity, pageGeneration = epoch, title = pageTitle)
         return true
@@ -509,49 +572,7 @@ class MediaSniffer {
             }
         }
 
-        /** DOM inspection only when the user taps '媒体'; returns a JSON string. */
-        val DOM_SCAN_JS = """
-            (function() {
-              var found = [], seen = Object.create(null), inspected = 0, frames = 0;
-              function scan(doc, depth) {
-              var nodes = doc.querySelectorAll('video,audio,source');
-              for (var i = 0; i < nodes.length && inspected < 120; i++, inspected++) {
-                var el = nodes[i];
-                var raw = el.currentSrc || el.src || el.getAttribute('src');
-                if (!raw) continue;
-                try {
-                  var parsed = new URL(raw, doc.baseURI);
-                  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:' && parsed.protocol !== 'blob:') continue;
-                  var href = parsed.href;
-                  if (href.length > 2048 || seen[href]) continue;
-                  seen[href] = true;
-                  var type = (el.getAttribute('type') || '').toLowerCase();
-                  var protectedMedia = !!el.mediaKeys || !!(el.parentElement && el.parentElement.mediaKeys);
-                  var hint = protectedMedia ? 'protected' : parsed.protocol === 'blob:' ? 'blob' : type.indexOf('mpegurl') >= 0 ? 'hls' :
-                    type.indexOf('dash+xml') >= 0 ? 'dash' :
-                    (el.tagName.toLowerCase() === 'audio' ? 'audio' :
-                      (el.tagName.toLowerCase() === 'source' ? 'source' : 'video'));
-                  var owner = el.tagName.toLowerCase() === 'source' ? el.parentElement : el;
-                  var title = el.getAttribute('title') || el.getAttribute('aria-label') ||
-                    (owner && (owner.getAttribute('title') || owner.getAttribute('aria-label'))) || '';
-                  found.push({url: href, hint: hint, title: title.substring(0, 160),
-                    width: owner && owner.videoWidth || 0, height: owner && owner.videoHeight || 0});
-                  if (found.length >= 40) return;
-                } catch (_) {}
-              }
-              if (depth < 2 && frames < 4 && found.length < 40) {
-                var children = doc.querySelectorAll('iframe');
-                for (var j = 0; j < children.length && frames < 4; j++) {
-                  frames++;
-                  try { if (children[j].contentDocument) scan(children[j].contentDocument, depth + 1); } catch (_) {}
-                }
-              }
-              }
-              // Fresh snapshots see dynamically inserted media. Cross-origin frames remain inaccessible.
-              // Never hook fetch/XHR/MediaSource or install a privileged native bridge.
-              scan(document, 0);
-              return JSON.stringify(found);
-            })()
-        """.trimIndent()
+        /** Bounded DOM and passive resource-history snapshots; returns a JSON string. */
+        val DOM_SCAN_JS = BrowserDynamicMediaSources.SCAN_JS
     }
 }

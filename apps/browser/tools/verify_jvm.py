@@ -74,7 +74,7 @@ def main() -> int:
     cp = os.pathsep.join(str(p.resolve()) for p in jars)
     names = ["BrowserAbpRules", "BrowserAdBlockPolicy", "BrowserContentScripts", "BrowserUiState", "BrowserRecordCache",
              "BrowserSearchPolicy", "BrowserSitePolicy", "BrowserMediaHandoffContract", "BrowserMediaManifest", "BrowserBoundedDns",
-             "MediaProbePolicy", "MediaProbeVerifier", "MediaRequestContext", "MediaSniffer"]
+             "MediaProbePolicy", "MediaProbeVerifier", "MediaRequestContext", "BrowserDynamicMediaSources", "MediaSniffer"]
     # Platform UI regressions run through Android Gradle/Robolectric, not this
     # deliberately pure-JVM compiler. Keep the boundary visible in the report.
     all_tests = sorted(tests.glob("*.kt"))
