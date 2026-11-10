@@ -10,13 +10,79 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 
-/** One user-initiated handoff. No service, proxy, background retry, credential export or task ownership. */
+/** User-initiated handoffs. V1 saving stays credential-free; V2 trial context is sent only to same-signed Media. */
 object BrowserMediaHandoffSender {
     enum class LaunchStatus { STARTED, NOT_INSTALLED, INCOMPATIBLE, NOT_VERIFIED, INVALID_REQUEST, BLOCKED, BUSY }
     data class LaunchResult(val status: LaunchStatus, val requestId: String?, val message: String)
     enum class ReceiptStatus { ACCEPTED, REUSED, REJECTED, UNKNOWN_RESULT }
     data class ReceiptResult(val status: ReceiptStatus, val taskId: String?, val message: String)
     enum class ExternalResult { STARTED_CHOOSER, NO_HANDLER, NOT_CONFIRMED, NOT_VERIFIED, INVALID_URL, BLOCKED }
+
+    /** No preflight media fetch: the explicit, same-signed receiver owns bounded trial playback. */
+    @Suppress("DEPRECATION")
+    fun launchTrial(activity: Activity, request: BrowserTrialPlaybackContract.Request, requestCode: Int): LaunchResult {
+        if (activity.isFinishing || activity.isDestroyed)
+            return LaunchResult(LaunchStatus.BLOCKED, null, "当前页面已关闭，请重新选择媒体")
+        val encoded = try { BrowserTrialPlaybackContract.encode(request) } catch (_: IllegalArgumentException) {
+            return LaunchResult(LaunchStatus.INVALID_REQUEST, null, "试播请求或上下文超出支持范围，请减少候选或留在网页播放")
+        }
+        val pm = activity.packageManager
+        val target = BrowserMediaHandoffContract.TARGET_PACKAGE
+        try {
+            if (!pm.getApplicationInfo(target, 0).enabled)
+                return LaunchResult(LaunchStatus.BLOCKED, null, "OmniFlow Media 已停用，请先在系统中启用")
+            if (pm.checkSignatures(activity.packageName, target) != PackageManager.SIGNATURE_MATCH)
+                return LaunchResult(LaunchStatus.BLOCKED, null, "Media 与 Browser 签名不一致，未发送网页播放上下文；请安装配套版本")
+        } catch (_: PackageManager.NameNotFoundException) {
+            return LaunchResult(LaunchStatus.NOT_INSTALLED, null, "请安装配套新版 OmniFlow Media，以使用直接试播和自动切换候选")
+        } catch (_: RuntimeException) {
+            return LaunchResult(LaunchStatus.BLOCKED, null, "无法确认 Media 身份，未发送网页播放上下文")
+        }
+        val intent = Intent(BrowserMediaHandoffContract.ACTION).setPackage(target).addCategory(Intent.CATEGORY_DEFAULT)
+        val entries = try {
+            pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).mapNotNull { it.activityInfo }
+                .filter { it.packageName == target && it.exported && it.enabled && it.applicationInfo.enabled }
+                .distinctBy { it.name }
+        } catch (_: RuntimeException) {
+            return LaunchResult(LaunchStatus.BLOCKED, null, "无法读取 Media 接收入口，请稍后重试")
+        }
+        if (entries.size != 1)
+            return LaunchResult(LaunchStatus.INCOMPATIBLE, null, "Media 未提供唯一兼容入口，请安装配套新版 Media")
+        intent.component = ComponentName(entries.single().packageName, entries.single().name)
+        intent.putExtra(BrowserMediaHandoffContract.EXTRA_REQUEST, encoded)
+        return try {
+            activity.startActivityForResult(intent, requestCode)
+            LaunchResult(LaunchStatus.STARTED, request.requestId, "已打开 Media 试播；候选会按所选顺序尝试")
+        } catch (_: ActivityNotFoundException) {
+            LaunchResult(LaunchStatus.NOT_INSTALLED, null, "Media 已卸载或接收入口发生变化")
+        } catch (_: RuntimeException) {
+            LaunchResult(LaunchStatus.BLOCKED, null, "无法启动 Media 试播，请稍后重试")
+        }
+    }
+
+    fun receiveTrial(resultCode: Int, data: Intent?, expectedRequestId: String): ReceiptResult {
+        val raw = try { data?.getStringExtra(BrowserMediaHandoffContract.EXTRA_REQUEST) } catch (_: RuntimeException) { null }
+        val receipt = try {
+            raw?.let { BrowserMediaHandoffContract.decodeReceipt(it, expectedRequestId) }
+        } catch (_: IllegalArgumentException) { null }
+        if (receipt == null) return ReceiptResult(ReceiptStatus.UNKNOWN_RESULT, null,
+            "未收到 Media 试播回执，请先查看播放器状态")
+        val state = BrowserMediaHandoffContract.receiptState(receipt, resultCode == Activity.RESULT_OK)
+        val message = when (state) {
+            BrowserMediaHandoffContract.ReceiptState.ACCEPTED -> "Media 已接收试播候选；实际播放结果以播放器为准"
+            BrowserMediaHandoffContract.ReceiptState.REUSED -> "Media 已复用本次试播，请查看播放器状态"
+            BrowserMediaHandoffContract.ReceiptState.UNKNOWN_RESULT -> "Media 试播状态尚未确认，请先查看播放器"
+            BrowserMediaHandoffContract.ReceiptState.REJECTED -> when (receipt.reason) {
+                "unsupported_version", "unsupported_operation" -> "当前 Media 不支持 V2 直接试播，请安装配套新版 Media"
+                "context_unsupported", "needs_login_context" -> "Media 无法接收本次播放上下文，请返回网页播放"
+                "protected_content", "drm_unsupported" -> "此资源需要当前试播播放器未支持的保护授权，请返回网页播放"
+                else -> BrowserMediaHandoffContract.rejectionMessage(receipt.reason)
+            }
+        }
+        return ReceiptResult(ReceiptStatus.valueOf(state.name),
+            receipt.taskId.takeIf { state in setOf(BrowserMediaHandoffContract.ReceiptState.ACCEPTED,
+                BrowserMediaHandoffContract.ReceiptState.REUSED) }, message)
+    }
 
     @Suppress("DEPRECATION")
     fun launch(activity: Activity, request: BrowserMediaHandoffContract.Request, requestCode: Int,
@@ -87,12 +153,12 @@ object BrowserMediaHandoffSender {
 
     fun rejectionMessage(reason: String?): String = BrowserMediaHandoffContract.rejectionMessage(reason)
 
-    /** Explicit user selection only; MIME match is discovery, not a guarantee of player support. */
+    /** Explicit user selection only; playback eligibility is independent of download verification. */
     @Suppress("DEPRECATION")
     fun launchExternalPlayer(activity: Activity, request: BrowserMediaHandoffContract.Request,
-                             verified: Boolean, userConfirmed: Boolean): ExternalResult {
+                             playbackAllowed: Boolean, userConfirmed: Boolean): ExternalResult {
         if (!userConfirmed) return ExternalResult.NOT_CONFIRMED
-        if (!verified) return ExternalResult.NOT_VERIFIED
+        if (!playbackAllowed) return ExternalResult.NOT_VERIFIED
         val url = request.uri ?: return ExternalResult.INVALID_URL
         if (!BrowserMediaHandoffContract.validHttpUri(url)) return ExternalResult.INVALID_URL
         val mime = request.mimeType ?: "video/*"

@@ -74,11 +74,13 @@ def main() -> int:
     cp = os.pathsep.join(str(p.resolve()) for p in jars)
     names = ["BrowserAbpRules", "BrowserAdBlockPolicy", "BrowserContentScripts", "BrowserUiState", "BrowserRecordCache",
              "BrowserSearchPolicy", "BrowserSitePolicy", "BrowserMediaHandoffContract", "BrowserMediaManifest", "BrowserBoundedDns",
-             "MediaProbePolicy", "MediaProbeVerifier", "MediaRequestContext", "BrowserDynamicMediaSources", "MediaSniffer"]
+             "MediaProbePolicy", "MediaProbeVerifier", "MediaRequestContext", "BrowserDynamicMediaSources", "MediaSniffer",
+             "BrowserMediaAutoVerifier", "BrowserMediaPresentation",
+             "BrowserTrialPlaybackContract", "BrowserPlaybackContext"]
     # Platform UI regressions run through Android Gradle/Robolectric, not this
     # deliberately pure-JVM compiler. Keep the boundary visible in the report.
     all_tests = sorted(tests.glob("*.kt"))
-    android_tests = [p for p in all_tests if re.search(
+    android_tests = [p for p in all_tests if p.name == "BrowserIncomingPolicyTest.kt" or re.search(
         r"^import (?:android\.|androidx\.test\.|org\.robolectric\.)", p.read_text(encoding="utf-8"), re.M)]
     jvm_tests = [p for p in all_tests if p not in android_tests]
     report["android_tests_require_gradle"] = [str(p.relative_to(repo)) for p in android_tests]
@@ -115,7 +117,7 @@ def main() -> int:
         suites = []
         for path in jvm_tests:
             suites += ["dev.omniflow.omniflow." + name for name in re.findall(r"^class (\w+Test)\b", path.read_text(encoding="utf-8"), re.M)]
-        runtime = str(compiled) + os.pathsep + cp
+        runtime = str(compiled) + os.pathsep + str(app / "app/src/test/resources") + os.pathsep + cp
         step("junit", [java, "-cp", runtime, "org.junit.runner.JUnitCore", *suites])
         step("fixture-service", [sys.executable, "-m", "unittest", "discover", "-s", str(app / "tools"), "-p", "test_fixture_server.py", "-v"])
         # The fixture and Java child deliberately share one process lifetime/network namespace.

@@ -166,19 +166,28 @@ class BrowserMediaDiscoveryTest {
         assertEquals(MediaSniffer.Status.UNVERIFIED, sniffer.snapshot().single().status)
     }
 
-    @Test fun protectedMsePreventsAmbiguousHttpFragmentsFromEscaping() {
+    @Test fun protectedMseDoesNotInferProtectionForUnrelatedHttpResources() {
         val sniffer = MediaSniffer()
         sniffer.observeRequest("https://cdn.example/a.mp4", false)
         sniffer.observeDom("blob:https://example/mse", "protected")
         sniffer.observeRequest("https://cdn.example/b.mp4", false)
-        assertTrue(sniffer.snapshot().all { !it.canHandoff && it.status == MediaSniffer.Status.PROTECTED })
+        val blob = sniffer.snapshot().single { it.kind == "WEB" }
+        assertEquals(MediaSniffer.Status.PROTECTED, blob.status)
+        assertNull(sniffer.playbackCandidate(blob.id))
+        val http = sniffer.snapshot().filter { it.kind == "VIDEO" }
+        assertEquals(2, http.size)
+        assertTrue(http.all { it.status == MediaSniffer.Status.UNVERIFIED && !it.canDownload })
+        assertTrue(http.all { sniffer.playbackCandidate(it.id) != null })
     }
 
     @Test fun candidateLimitDoesNotSuppressProtectionEvidence() {
         val sniffer = MediaSniffer()
         repeat(MediaSniffer.MAX_CANDIDATES) { sniffer.observeRequest("https://cdn.example/$it.mp4", false) }
         sniffer.observeDom("blob:https://example/protected", "protected")
-        assertTrue(sniffer.snapshot().all { it.status == MediaSniffer.Status.PROTECTED })
+        assertEquals(MediaSniffer.MAX_CANDIDATES, sniffer.candidateCount())
+        assertEquals(1, sniffer.snapshot().count { it.status == MediaSniffer.Status.PROTECTED })
+        assertEquals(MediaSniffer.MAX_CANDIDATES - 1, sniffer.snapshot().count { it.canTryPlayback })
+        assertEquals("WEB", sniffer.snapshot().single { it.status == MediaSniffer.Status.PROTECTED }.kind)
     }
 
     @Test fun onlyAllowlistedHeadersSurviveAndCrossOriginRedirectDropsReferrer() {
@@ -271,14 +280,14 @@ class BrowserMediaDiscoveryTest {
         assertTrue(sniffer.canProbe("https://cdn.example/v0.mp4", "", sniffer.generation()))
     }
 
-    @Test fun protectedMseStopsUnknownPotentialProbesToo() {
+    @Test fun protectedMseKeepsUnrelatedPotentialProbesEligible() {
         val sniffer = MediaSniffer()
         val url = "https://cdn.example/stream?id=1"
         sniffer.observePotentialRequest(url, false, "GET")
         assertTrue(sniffer.canProbe(url, "", sniffer.generation()))
         sniffer.observeDom("blob:https://example/protected", "protected")
-        assertTrue(sniffer.probeTargets().isEmpty())
-        assertFalse(sniffer.canProbe(url, "", sniffer.generation()))
+        assertEquals(listOf(url), sniffer.probeTargets().map { it.url })
+        assertTrue(sniffer.canProbe(url, "", sniffer.generation()))
     }
 
     @Test fun weakerDomHintDoesNotReplaceVerifiedManifestType() {

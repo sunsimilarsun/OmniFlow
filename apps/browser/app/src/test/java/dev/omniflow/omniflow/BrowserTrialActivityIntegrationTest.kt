@@ -1,0 +1,262 @@
+package dev.omniflow.omniflow
+
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.ResolveInfo
+import android.content.pm.Signature
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import java.util.ArrayDeque
+import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowAlertDialog
+import android.widget.TextView
+
+/** Real Browser Activity wiring; synthetic requests/cookies and a fake same-signed receiver only. */
+@RunWith(org.robolectric.RobolectricTestRunner::class)
+@Config(sdk = [33])
+@LooperMode(LooperMode.Mode.PAUSED)
+class BrowserTrialActivityIntegrationTest {
+    private class ManualExecutor : AbstractExecutorService() {
+        val queue = ArrayDeque<Runnable>()
+        private var stopped = false
+        override fun execute(command: Runnable) { check(!stopped); queue.add(command) }
+        override fun shutdown() { stopped = true }
+        override fun shutdownNow(): MutableList<Runnable> = queue.toMutableList().also { stopped = true; queue.clear() }
+        override fun isShutdown() = stopped
+        override fun isTerminated() = stopped && queue.isEmpty()
+        override fun awaitTermination(timeout: Long, unit: TimeUnit) = isTerminated
+        fun runAll() { while (queue.isNotEmpty()) queue.removeFirst().run() }
+    }
+    private data class Harness(val controller: ActivityController<BrowserActivity>, val workers: ManualExecutor,
+        val auto: BrowserMediaAutoVerifier, val probes: MutableList<MediaSniffer.Potential>) : AutoCloseable {
+        val activity: BrowserActivity get() = controller.get()
+        override fun close() { controller.pause().stop().destroy() }
+    }
+    private fun invoke(receiver: Any, name: String, vararg args: Any?): Any? = receiver.javaClass.declaredMethods
+        .single { it.name == name && it.parameterCount == args.size }.apply { isAccessible = true }.invoke(receiver, *args)
+    private fun field(receiver: Any, name: String): Any? = receiver.javaClass.getDeclaredField(name)
+        .apply { isAccessible = true }.get(receiver)
+    private fun tab(activity: BrowserActivity): Any = invoke(activity, "currentTab")!!
+    private fun sniffer(tab: Any) = field(tab, "sniffer") as MediaSniffer
+    private fun seed(tab: Any, suffix: String = "video.mp4"): MediaSniffer.Candidate {
+        val collector = sniffer(tab)
+        val uri = "https://example.org/$suffix"
+        collector.observeRequest(uri, false, contextIdentity = "test-context")
+        return collector.snapshot().single { it.url == uri }
+    }
+    private fun click(dialog: AlertDialog, index: Int) {
+        dialog.listView.performItemClick(dialog.listView.adapter.getView(index, null, dialog.listView), index, index.toLong())
+    }
+    private fun sent(activity: BrowserActivity): BrowserTrialPlaybackContract.Request {
+        val next = shadowOf(activity).nextStartedActivity ?: error("No Media trial was started")
+        assertEquals(BrowserMediaHandoffContract.TARGET_PACKAGE, next.component!!.packageName)
+        return BrowserTrialPlaybackContract.decodeRequest(next.getStringExtra(BrowserMediaHandoffContract.EXTRA_REQUEST)!!)
+    }
+
+    @Before fun reset() {
+        val context = RuntimeEnvironment.getApplication()
+        for (name in listOf(BrowserPreferences.PREFS, BrowserSessionStore.PREFERENCES,
+            "BrowserActivity", "omniflow_browser_history_b1", "omniflow_browser_bookmarks_v1")) {
+            context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+        }
+        CookieManager.getInstance().removeAllCookies(null)
+    }
+    @Suppress("DEPRECATION")
+    private fun installReceiver(context: Context) {
+        val manager = context.packageManager
+        val signature = Signature(byteArrayOf(1, 2, 3, 4))
+        val browser = manager.getPackageInfo(context.packageName, 0)
+        browser.signatures = arrayOf(signature)
+        shadowOf(manager).installPackage(browser)
+        val target = BrowserMediaHandoffContract.TARGET_PACKAGE
+        val app = ApplicationInfo().apply { packageName = target; enabled = true }
+        val receiver = ActivityInfo().apply {
+            packageName = target; name = "dev.omniflow.media.MediaHandoffActivity"
+            exported = true; enabled = true; applicationInfo = app
+        }
+        shadowOf(manager).installPackage(PackageInfo().apply {
+            packageName = target; applicationInfo = app; signatures = arrayOf(signature); activities = arrayOf(receiver)
+        })
+        shadowOf(manager).addResolveInfoForIntent(Intent(BrowserMediaHandoffContract.ACTION)
+            .setPackage(target).addCategory(Intent.CATEGORY_DEFAULT), ResolveInfo().apply { activityInfo = receiver })
+    }
+    private fun harness(): Harness {
+        val controller = Robolectric.buildActivity(BrowserActivity::class.java,
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/watch"))).create().start().resume().visible()
+        val activity = controller.get()
+        installReceiver(activity)
+        val delegate = activity.javaClass.getDeclaredField("mediaAutoVerifier\$delegate").apply { isAccessible = true }
+        ((delegate.get(activity) as Lazy<*>).value as BrowserMediaAutoVerifier).close()
+        val workers = ManualExecutor()
+        val probes = mutableListOf<MediaSniffer.Potential>()
+        val main = Handler(Looper.getMainLooper())
+        val auto = BrowserMediaAutoVerifier(Executor { main.post(it) }, workers, { candidate, _ ->
+            probes += candidate
+            MediaProbePolicy.Result("VIDEO", "synthetic video", mimeType = "video/mp4")
+        })
+        delegate.set(activity, lazyOf(auto))
+        invoke(activity, "resetMediaDocument", tab(activity), "https://example.org/watch")
+        return Harness(controller, workers, auto, probes)
+    }
+
+    @Test fun directTrialStartsWithoutWaitingForAutomaticVerificationAndDoesNotBecomeADownload() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val candidate = seed(tab)
+            invoke(h.activity, "scanMediaAutomatically")
+            assertTrue(h.auto.isBusy)
+            invoke(h.activity, "showCandidate", tab, candidate)
+            val details = ShadowAlertDialog.getLatestAlertDialog()
+            assertEquals("直接试播 · Media", details.listView.adapter.getItem(0))
+            click(details, 0)
+            val request = sent(h.activity)
+            assertEquals(2, request.version)
+            assertEquals("play", request.operation)
+            assertEquals(listOf(candidate.url), request.candidates.map { it.uri })
+            assertFalse(h.auto.isBusy)
+            h.workers.runAll()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(h.probes.isEmpty())
+            assertEquals(MediaSniffer.Status.UNVERIFIED, sniffer(tab).snapshot().single().status)
+            assertNull(field(h.activity, "pendingMediaRequestId"))
+        }
+    }
+
+    @Test fun downloadStillRequiresVerificationAndDoesNotLaunchTheTrialInstead() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            invoke(h.activity, "sendMedia", tab, seed(tab), "download")
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+            assertTrue((field(h.activity, "status") as TextView).text.contains("下载条件"))
+        }
+    }
+
+    @Test fun requestObservationRetainsSourceHeadersButCookieIsReadOnlyAtTrialTime() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val browser = field(tab, "browser") as WebView
+            val url = "https://example.org/video.mp4"
+            val headers = mapOf("Referer" to "https://example.org/watch", "Origin" to "https://example.org",
+                "Cookie" to "fixture=old", "Authorization" to "synthetic-not-exported")
+            val request = object : WebResourceRequest {
+                override fun getUrl() = Uri.parse(url)
+                override fun isForMainFrame() = false
+                override fun isRedirect() = false
+                override fun hasGesture() = true
+                override fun getMethod() = "GET"
+                override fun getRequestHeaders() = headers
+            }
+            shadowOf(browser).webViewClient.shouldInterceptRequest(browser, request)
+            val candidate = sniffer(tab).snapshot().single()
+            assertFalse(candidate.safeHeaders.containsKey("Cookie"))
+            val stored = (field(tab, "playbackContexts") as BrowserPlaybackContext.Store)
+                .headers(url, candidate.contextIdentity, candidate.pageGeneration)
+            assertEquals("https://example.org/watch", stored["Referer"])
+            assertFalse(stored.containsKey("Cookie"))
+            CookieManager.getInstance().setCookie(url, "fixture=current; Secure; Path=/")
+            invoke(h.activity, "sendTrialPlayback", tab, listOf(candidate))
+            val context = sent(h.activity).candidates.single().requestContext!!
+            assertEquals("https://example.org/", context.resourceOrigin)
+            assertEquals("https://example.org/watch", context.headers["Referer"])
+            assertEquals("https://example.org", context.headers["Origin"])
+            assertTrue(context.headers["Cookie"]!!.contains("fixture=current"))
+            assertFalse(context.headers.containsKey("Authorization"))
+        }
+    }
+
+    @Test fun onlyExplicitlySelectedAlternativesAreSentAndSelectedResourceStaysFirst() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val first = seed(tab, "first.mp4")
+            seed(tab, "unselected.mp4")
+            val fallback = seed(tab, "fallback.mp4")
+            invoke(h.activity, "showTrialSelection", tab, first)
+            shadowOf(Looper.getMainLooper()).idle()
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            assertTrue(dialog.listView.isItemChecked(0))
+            assertFalse(dialog.listView.isItemChecked(1))
+            assertFalse(dialog.listView.isItemChecked(2))
+            click(dialog, 2)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(listOf(first.url, fallback.url), sent(h.activity).candidates.map { it.uri })
+        }
+    }
+
+    @Test fun selectionEnforcesFiveCandidatesAndDoesNotRemoveTheFirst() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val first = seed(tab, "first.mp4")
+            (1..6).forEach { seed(tab, "alternative-$it.mp4") }
+            invoke(h.activity, "showTrialSelection", tab, first)
+            shadowOf(Looper.getMainLooper()).idle()
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            click(dialog, 0)
+            assertTrue(dialog.listView.isItemChecked(0))
+            (1..5).forEach { click(dialog, it) }
+            assertFalse(dialog.listView.isItemChecked(5))
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(5, sent(h.activity).candidates.size)
+        }
+    }
+
+    @Test fun navigationDiscardsOldSelectionAndItsObservedContext() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val old = seed(tab)
+            val store = field(tab, "playbackContexts") as BrowserPlaybackContext.Store
+            store.record(old.url, old.contextIdentity, old.pageGeneration, mapOf("Referer" to "https://example.org/watch"))
+            invoke(h.activity, "showTrialSelection", tab, old)
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            invoke(h.activity, "resetMediaDocument", tab, "https://example.org/new")
+            assertFalse(dialog.isShowing)
+            assertTrue(store.headers(old.url, old.contextIdentity, old.pageGeneration).isEmpty())
+            invoke(h.activity, "sendTrialPlayback", tab, listOf(old))
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+        }
+    }
+
+    @Test fun protectedBlobDoesNotPreventAnotherUnverifiedVideoFromStarting() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val plain = seed(tab)
+            sniffer(tab).observeDom("blob:https://example.org/protected-player", "protected")
+            invoke(h.activity, "sendTrialPlayback", tab, listOf(plain))
+            assertEquals(plain.url, sent(h.activity).candidates.single().uri)
+        }
+    }
+
+    @Test fun directTrialDoesNotCarryCredentialsIntoSavedActivityState() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val candidate = seed(tab)
+            CookieManager.getInstance().setCookie(candidate.url, "fixture=synthetic-private-value; Secure; Path=/")
+            invoke(h.activity, "sendTrialPlayback", tab, listOf(candidate))
+            val state = android.os.Bundle()
+            h.controller.saveInstanceState(state)
+            assertFalse(state.toString().contains("synthetic-private-value"))
+            assertFalse(state.keySet().any { it.contains("cookie", true) || it.contains("candidate", true) })
+        }
+    }
+}

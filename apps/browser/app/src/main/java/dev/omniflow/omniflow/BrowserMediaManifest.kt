@@ -30,7 +30,9 @@ object BrowserMediaManifest {
         val note: String = "",
         val audioTracks: List<AudioTrack> = emptyList(),
         val segmentCount: Int? = null,
-        val isLive: Boolean? = null
+        val isLive: Boolean? = null,
+        /** Standard identity AES-128 can be tried by a player, but is outside Browser's download contract. */
+        val standardEncryption: Boolean = false
     )
 
     const val MAX_VARIANTS = 24
@@ -50,7 +52,9 @@ object BrowserMediaManifest {
         var pending: Map<String, String>? = null
         var master = false
         var media = false
-        var encrypted = false
+        var standardEncryption = false
+        var protected = false
+        val unsupportedEncryption = linkedSetOf<String>()
         var unsupported = !complete
         var total = 0.0
         var durations = 0
@@ -60,10 +64,24 @@ object BrowserMediaManifest {
         for (line in lines) {
             when {
                 line.startsWith("#EXT-X-KEY:") || line.startsWith("#EXT-X-SESSION-KEY:") -> {
-                    // Even identity AES-128 needs separate key handling. Do not export/fetch keys.
+                    // Player-supported encryption is distinct from DRM or an unimplemented key format.
+                    // Browser only classifies the declaration; it never requests a key.
                     val attrs = attributes(line.substringAfter(':'))
-                    if (attrs["METHOD"] != "NONE" || attrs["KEYFORMAT"]?.let { it != "identity" } == true)
-                        encrypted = true
+                    val method = attrs["METHOD"]
+                    val identity = attrs["KEYFORMAT"].let { it == null || it == "identity" }
+                    when {
+                        method == "NONE" && identity -> Unit
+                        method == "AES-128" && identity -> standardEncryption = true
+                        else -> {
+                            protected = true
+                            unsupportedEncryption += when (method) {
+                                "SAMPLE-AES", "SAMPLE-AES-CTR" -> "METHOD=$method"
+                                "AES-128", "NONE" -> "METHOD=$method"
+                                else -> "未知或缺失的 METHOD"
+                            }
+                            if (!identity) unsupportedEncryption += "非 identity KEYFORMAT"
+                        }
+                    }
                 }
                 line.startsWith("#EXT-X-STREAM-INF:") -> {
                     master = true
@@ -140,9 +158,10 @@ object BrowserMediaManifest {
         val type = if (master) "MASTER" else if (media) "MEDIA" else "UNKNOWN"
         return Summary(type, variants.distinct(), segments,
             if (type == "MEDIA" && complete && ended && durations > 0 && !unsupported) total else null,
-            encrypted, !unsupported,
+            protected, !unsupported,
             when {
-                encrypted -> "清单包含加密/密钥声明；仅网页内播放，Browser 不获取或导出密钥"
+                protected -> "HLS 清单声明 ${unsupportedEncryption.joinToString("、")}；当前播放器未接入此加密方式或密钥格式，请在网页播放"
+                standardEncryption -> "HLS 声明标准 AES-128 加密；可交给播放器试播，当前不支持下载或合并"
                 !complete -> "清单超过读取上限，尚不能确认完整内容或保护状态"
                 unsupported -> "识别为 HLS，但存在未支持或不完整的清单特性"
                 type == "MASTER" -> "HLS 主清单；清晰度与音轨来自清单标注，实际播放尚未验证"
@@ -150,7 +169,7 @@ object BrowserMediaManifest {
                 else -> "HLS 直播媒体清单；内容会随时间变化，未下载分片"
             }, audioTracks.distinct(),
             if (type == "MEDIA" && complete && !unsupported) mediaUris else null,
-            if (type == "MEDIA" && complete && !unsupported) !ended else null)
+            if (type == "MEDIA" && complete && !unsupported) !ended else null, standardEncryption)
     }
 
     fun parseDash(text: String, complete: Boolean): Summary {
@@ -166,7 +185,7 @@ object BrowserMediaManifest {
             if (Regex("<(?:[A-Za-z_][\\w.-]*:)?SegmentTemplate\\b").containsMatchIn(text)) add("SegmentTemplate")
         }
         return Summary("MPD", protectedContent = protected, supported = false,
-            note = if (protected) "MPD 包含 ContentProtection；不导出 DRM 密钥或交接下载"
+            note = if (protected) "MPD 清单包含 ContentProtection 保护声明；当前播放器未接入所需解密或授权上下文，请在网页播放"
                 else "已识别 DASH MPD；当前仅识别，不解析/重建分段" +
                     (if (reasons.isEmpty()) "" else "（${reasons.joinToString("、")}）"))
     }

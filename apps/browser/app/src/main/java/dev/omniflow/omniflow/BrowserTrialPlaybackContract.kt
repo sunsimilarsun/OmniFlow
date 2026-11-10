@@ -1,0 +1,275 @@
+package dev.omniflow.omniflow
+
+import java.util.UUID
+
+/** Ephemeral, user-selected playback only. V1 download validation and its credential policy stay separate. */
+object BrowserTrialPlaybackContract {
+    const val VERSION = 2
+    const val MAX_CANDIDATES = 5
+    const val MAX_JSON_BYTES = 24576
+    private val opaqueId = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+    private val mimePattern = Regex("[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+*-]+")
+    private val headerNames = setOf("User-Agent", "Referer", "Origin", "Cookie")
+
+    class InvalidRequest(val reasonCode: String) : IllegalArgumentException(reasonCode)
+
+    data class RequestContext(val resourceOrigin: String, val headers: Map<String, String>) {
+        override fun toString(): String = "TrialContext(headers=" + headers.keys.sorted() + ")"
+    }
+    data class Candidate(val uri: String, val title: String? = null, val mimeType: String? = null,
+        val requestContext: RequestContext? = null) {
+        override fun toString(): String = "TrialCandidate(context=" + requestContext + ")"
+    }
+    data class Request(val requestId: String, val pageUrl: String, val candidates: List<Candidate>,
+        val version: Int = VERSION, val operation: String = "play") {
+        override fun toString(): String = "TrialRequest(version=" + version + ", requestId=" + requestId +
+            ", candidates=" + candidates.size + ")"
+    }
+
+    fun prepare(pageUrl: String, candidates: List<Candidate>, requestId: String = UUID.randomUUID().toString()): Request {
+        val page = pageUrl.substringBefore('#').let(::httpOrigin) ?: invalid()
+        // Copy caller-owned collections: no mutation after validation may change the transmitted context.
+        val copied = candidates.map { it.copy(requestContext = it.requestContext?.let { context ->
+            context.copy(headers = context.headers.toMap())
+        }) }
+        return Request(requestId, page, copied).also(::validate)
+    }
+
+    fun validate(request: Request) {
+        if (request.version != VERSION) invalid("unsupported_version")
+        if (request.operation != "play") invalid("unsupported_operation")
+        if (!opaqueId.matches(request.requestId) || request.pageUrl != httpOrigin(request.pageUrl)) invalid()
+        if (request.candidates.size !in 1..MAX_CANDIDATES ||
+            request.candidates.map { it.uri }.distinct().size != request.candidates.size) invalid()
+        for (candidate in request.candidates) {
+            if (!validHttpUri(candidate.uri)) invalid("unsupported_uri")
+            candidate.title?.let { if (!cleanText(it, 256)) invalid() }
+            candidate.mimeType?.let { if (it.length > 128 || !mimePattern.matches(it)) invalid() }
+            candidate.requestContext?.let { context ->
+                if (context.resourceOrigin != httpOrigin(candidate.uri) || context.headers.isEmpty() ||
+                    context.headers.size > 4 || context.headers.keys.any { it !in headerNames }) invalid()
+                context.headers["User-Agent"]?.let { if (!cleanText(it, 384)) invalid() }
+                context.headers["Referer"]?.let {
+                    if (!cleanText(it, 2048) || !validHttpUri(it) || httpOrigin(it) != request.pageUrl ||
+                        !it.startsWith("https://") || !context.resourceOrigin.startsWith("https://")) invalid()
+                }
+                context.headers["Origin"]?.let {
+                    if (it != request.pageUrl.removeSuffix("/") || !it.startsWith("https://") ||
+                        !context.resourceOrigin.startsWith("https://")) invalid()
+                }
+                context.headers["Cookie"]?.let {
+                    if (!cleanText(it, 4096) || !context.resourceOrigin.startsWith("https://")) invalid()
+                }
+            }
+        }
+    }
+
+    fun encode(request: Request): String {
+        validate(request)
+        val fields = linkedMapOf<String, Any?>("version" to request.version.toLong(),
+            "requestId" to request.requestId, "operation" to request.operation, "pageUrl" to request.pageUrl)
+        fields["candidates"] = request.candidates.map { candidate ->
+            linkedMapOf<String, Any?>("uri" to candidate.uri).apply {
+                candidate.title?.let { put("title", it) }
+                candidate.mimeType?.let { put("mimeType", it) }
+                candidate.requestContext?.let { context -> put("requestContext", linkedMapOf(
+                    "resourceOrigin" to context.resourceOrigin, "headers" to context.headers)) }
+            }
+        }
+        return writeJson(fields).also {
+            if (it.toByteArray(Charsets.UTF_8).size > MAX_JSON_BYTES) invalid("request_too_large")
+        }
+    }
+
+    fun decodeRequest(json: String): Request {
+        val fields = JsonReader(json).read()
+        if (fields.keys.any { it !in setOf("version", "requestId", "operation", "pageUrl", "candidates") }) invalid()
+        val version = fields["version"] as? Long ?: invalid()
+        if (version != VERSION.toLong()) invalid("unsupported_version")
+        val entries = fields["candidates"] as? List<*> ?: invalid()
+        val candidates = entries.map { raw ->
+            val entry = objectValue(raw)
+            if (entry.keys.any { it !in setOf("uri", "title", "mimeType", "requestContext") }) invalid()
+            val context = entry["requestContext"]?.let { rawContext ->
+                val obj = objectValue(rawContext)
+                if (obj.keys != setOf("resourceOrigin", "headers")) invalid()
+                val headers = objectValue(obj["headers"]).mapValues { (_, value) -> value as? String ?: invalid() }
+                RequestContext(obj.requiredString("resourceOrigin"), headers)
+            }
+            Candidate(entry.requiredString("uri"), entry.optionalString("title"), entry.optionalString("mimeType"), context)
+        }
+        return Request(fields.requiredString("requestId"), fields.requiredString("pageUrl"), candidates,
+            version.toInt(), fields.requiredString("operation")).also(::validate)
+    }
+
+    /** The network receiver must also enforce scope on every redirect and subresource, before opening it. */
+    fun headersForTarget(context: RequestContext?, targetUrl: String): Map<String, String> {
+        if (context == null || context.resourceOrigin != httpOrigin(targetUrl) ||
+            context.headers.isEmpty() || context.headers.keys.any { it !in headerNames }) return emptyMap()
+        if (context.headers["User-Agent"]?.let { !cleanText(it, 384) } == true) return emptyMap()
+        if (context.headers["Cookie"]?.let {
+                !context.resourceOrigin.startsWith("https://") || !cleanText(it, 4096)
+            } == true) return emptyMap()
+        if (context.headers["Referer"]?.let {
+                !context.resourceOrigin.startsWith("https://") || !it.startsWith("https://") ||
+                    !cleanText(it, 2048) || !validHttpUri(it)
+            } == true) return emptyMap()
+        if (context.headers["Origin"]?.let {
+                !context.resourceOrigin.startsWith("https://") || !it.startsWith("https://") ||
+                    it != httpOrigin(it)?.removeSuffix("/")
+            } == true) return emptyMap()
+        return context.headers.toMap()
+    }
+
+    fun validHttpUri(raw: String?): Boolean = BrowserMediaHandoffContract.validHttpUri(raw)
+    fun httpOrigin(raw: String): String? = BrowserMediaHandoffContract.httpOrigin(raw)
+
+    private fun cleanText(value: String, maximum: Int): Boolean = value.length in 1..maximum && value.isNotBlank() &&
+        value.none { it.code < 32 || it.code == 127 } && validSurrogates(value)
+
+    private fun validSurrogates(value: String): Boolean {
+        var index = 0
+        while (index < value.length) {
+            val ch = value[index++]
+            if (Character.isHighSurrogate(ch)) {
+                if (index == value.length || !Character.isLowSurrogate(value[index++])) return false
+            } else if (Character.isLowSurrogate(ch)) return false
+        }
+        return true
+    }
+
+    private fun invalid(reason: String = "invalid_request"): Nothing = throw InvalidRequest(reason)
+    private fun Map<String, Any?>.requiredString(key: String): String = this[key] as? String ?: invalid()
+    private fun Map<String, Any?>.optionalString(key: String): String? = when (val value = this[key]) {
+        null -> null
+        is String -> value
+        else -> invalid()
+    }
+    private fun objectValue(raw: Any?): Map<String, Any?> {
+        if (raw !is Map<*, *> || raw.keys.any { it !is String }) invalid()
+        @Suppress("UNCHECKED_CAST")
+        return raw as Map<String, Any?>
+    }
+
+    private fun writeJson(value: Any?): String = when (value) {
+        null -> "null"
+        is Long -> value.toString()
+        is String -> buildString {
+            append('"')
+            for (ch in value) when (ch) {
+                '"' -> append("\\\"")
+                '\\' -> append("\\\\")
+                else -> if (ch.code < 32) append("\\u").append(ch.code.toString(16).padStart(4, '0')) else append(ch)
+            }
+            append('"')
+        }
+        is Map<*, *> -> value.entries.joinToString(prefix = "{", postfix = "}", separator = ",") {
+            writeJson(it.key as String) + ":" + writeJson(it.value)
+        }
+        is List<*> -> value.joinToString(prefix = "[", postfix = "]", separator = ",") { writeJson(it) }
+        else -> invalid()
+    }
+
+    /** Deliberately small JSON subset: objects, bounded arrays, strings, integers and null. */
+    private class JsonReader(private val source: String) {
+        private var offset = 0
+        fun read(): Map<String, Any?> {
+            if (source.length > MAX_JSON_BYTES || source.toByteArray(Charsets.UTF_8).size > MAX_JSON_BYTES) invalid()
+            val result = objectValue(value(0))
+            spaces()
+            if (offset != source.length) invalid()
+            return result
+        }
+        private fun value(depth: Int): Any? {
+            if (depth > 6) invalid()
+            spaces()
+            if (offset == source.length) invalid()
+            return when (source[offset]) {
+                '{' -> {
+                    offset++
+                    val fields = linkedMapOf<String, Any?>()
+                    spaces()
+                    if (consume('}')) fields else {
+                        while (true) {
+                            spaces()
+                            if (offset == source.length || source[offset] != '"') invalid()
+                            val key = string()
+                            if (key.length > 128 || fields.size >= 16 || fields.containsKey(key)) invalid()
+                            spaces()
+                            if (!consume(':')) invalid()
+                            fields[key] = value(depth + 1)
+                            spaces()
+                            if (consume('}')) break
+                            if (!consume(',')) invalid()
+                        }
+                        fields
+                    }
+                }
+                '[' -> {
+                    offset++
+                    val entries = mutableListOf<Any?>()
+                    spaces()
+                    if (consume(']')) entries else {
+                        while (true) {
+                            if (entries.size >= MAX_CANDIDATES) invalid()
+                            entries += value(depth + 1)
+                            spaces()
+                            if (consume(']')) break
+                            if (!consume(',')) invalid()
+                        }
+                        entries
+                    }
+                }
+                '"' -> string()
+                'n' -> { if (!source.startsWith("null", offset)) invalid(); offset += 4; null }
+                '-', in '0'..'9' -> {
+                    val start = offset
+                    consume('-')
+                    if (offset == source.length || source[offset] !in '0'..'9') invalid()
+                    if (source[offset] == '0') offset++
+                    else while (offset < source.length && source[offset] in '0'..'9') offset++
+                    source.substring(start, offset).toLongOrNull() ?: invalid()
+                }
+                else -> invalid()
+            }
+        }
+        private fun string(): String {
+            if (!consume('"')) invalid()
+            val result = StringBuilder()
+            while (offset < source.length) {
+                val ch = source[offset++]
+                if (ch == '"') {
+                    val text = result.toString()
+                    if (!validSurrogates(text)) invalid()
+                    return text
+                }
+                if (ch.code < 32 || result.length >= 8192) invalid()
+                if (ch != '\\') result.append(ch) else {
+                    if (offset == source.length) invalid()
+                    result.append(when (val escaped = source[offset++]) {
+                        '"', '\\', '/' -> escaped
+                        'b' -> '\b'
+                        'f' -> '\u000c'
+                        'n' -> '\n'
+                        'r' -> '\r'
+                        't' -> '\t'
+                        'u' -> {
+                            if (offset + 4 > source.length) invalid()
+                            val hex = source.substring(offset, offset + 4)
+                            if (hex.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' }) invalid()
+                            val code = hex.toIntOrNull(16) ?: invalid()
+                            offset += 4
+                            code.toChar()
+                        }
+                        else -> invalid()
+                    })
+                }
+            }
+            invalid()
+        }
+        private fun consume(ch: Char): Boolean = if (offset < source.length && source[offset] == ch) {
+            offset++; true
+        } else false
+        private fun spaces() { while (offset < source.length && source[offset] in " \n\r\t") offset++ }
+    }
+}

@@ -89,6 +89,10 @@ class BrowserMediaProbeHttpTest {
                 type = "application/vnd.apple.mpegurl"
                 body = "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://private-key\"\n#EXTINF:2,\nseg.ts".toByteArray()
             }
+            "/hlsAes" -> {
+                type = "application/vnd.apple.mpegurl"
+                body = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"private-key\"\n#EXTINF:2,\nseg.ts\n#EXT-X-ENDLIST".toByteArray()
+            }
             "/hlsLarge" -> {
                 type = "application/vnd.apple.mpegurl"
                 body = ("#EXTM3U\n#EXT-X-TARGETDURATION:2\n" + "# comment\n".repeat(4000) +
@@ -205,6 +209,17 @@ class BrowserMediaProbeHttpTest {
     @Test fun dashHasExplicitRecognitionOnlyAndProtectionStates() {
         assertEquals(MediaSniffer.Status.UNSUPPORTED, verifier.verify("$base/dash", emptyMap()).state)
         assertEquals(MediaSniffer.Status.PROTECTED, verifier.verify("$base/dashProtected", emptyMap()).state)
+    }
+
+    @Test fun standardAesIsClassifiedForTrialWithoutFetchingKeysOrSegments() {
+        val result = verifier.verify("$base/hlsAes", emptyMap())
+        assertEquals(MediaSniffer.Status.ENCRYPTED, result.state)
+        assertTrue(result.manifest!!.standardEncryption)
+        assertFalse(result.manifest.protectedContent)
+        assertTrue(result.evidence.contains("AES-128"))
+        assertFalse(result.evidence.contains("private-key"))
+        assertEquals(2, server.requestCount)
+        repeat(2) { assertEquals("/hlsAes", server.takeRequest().path) }
     }
 
     @Test fun nestedMp4ProtectionMarkersAreBlockedWithoutScanningArbitraryPayload() {

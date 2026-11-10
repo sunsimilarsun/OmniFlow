@@ -140,7 +140,7 @@ class BrowserMediaAutoVerifierTest {
         }
     }
 
-    @Test fun protectedPageCancelsEligibilityBeforeAnyQueuedRequestStarts() {
+    @Test fun protectedBlobDoesNotCancelUnrelatedQueuedRequests() {
         val workers = ManualExecutor()
         val probes = AtomicInteger()
         BrowserMediaAutoVerifier(Executor(Runnable::run), workers, { _, _ ->
@@ -150,7 +150,9 @@ class BrowserMediaAutoVerifierTest {
             auto.scan(sniffer) {}
             sniffer.observeDom("blob:https://example.com/protected", "protected")
             workers.runAll()
-            assertEquals(0, probes.get())
+            assertEquals(2, probes.get())
+            assertEquals(2, sniffer.snapshot().count { it.canDownload })
+            assertEquals(1, sniffer.snapshot().count { it.status == MediaSniffer.Status.PROTECTED })
             assertFalse(auto.isBusy)
         }
     }

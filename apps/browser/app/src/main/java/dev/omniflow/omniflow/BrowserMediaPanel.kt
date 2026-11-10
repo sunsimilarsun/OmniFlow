@@ -36,7 +36,7 @@ internal class BrowserMediaPanel(
         adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1, mutableListOf())
         dialog = builder.setCustomTitle(header).setAdapter(adapter) { _, index ->
             rows.getOrNull(index)?.let(onSelect)
-        }.setPositiveButton("重新核验", null).setNeutralButton("检查页面", null)
+        }.setPositiveButton("核验下载条件", null).setNeutralButton("检查页面", null)
             .setNegativeButton("关闭", null).create().also { d ->
                 d.show()
                 d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { onVerify() }

@@ -19,9 +19,10 @@ internal object BrowserMediaPresentation {
     /** Reorder only; never merge an internal player address with a different media candidate. */
     fun orderedCandidates(candidates: List<MediaSniffer.Candidate>): List<MediaSniffer.Candidate> =
         candidates.sortedBy { candidate -> when {
-            candidate.canHandoff -> 0
-            isWebAddress(candidate) -> 2
-            else -> 1
+            candidate.canDownload -> 0
+            candidate.canTryPlayback -> 1
+            isWebAddress(candidate) -> 3
+            else -> 2
         } }
 
     fun hasVerifiedAlternative(candidate: MediaSniffer.Candidate, candidates: List<MediaSniffer.Candidate>): Boolean =
@@ -37,6 +38,7 @@ internal object BrowserMediaPresentation {
         candidate.kind == "AUDIO" -> "音频"
         candidate.kind == "HLS" -> "HLS 播放清单"
         candidate.kind == "DASH" -> "DASH 播放清单"
+        candidate.kind == "MEDIA" -> "待识别媒体"
         else -> candidate.kind.take(40)
     }
 
@@ -67,9 +69,13 @@ internal object BrowserMediaPresentation {
     fun row(candidate: MediaSniffer.Candidate, hasVerifiedAlternative: Boolean = false): String =
         title(candidate) + "\n" + metadata(candidate) + "\n" + candidate.status.label +
             if (candidate.status == MediaSniffer.Status.WEB_ONLY) {
-                if (hasVerifiedAlternative) "\n此地址不能直接交接；请查看本页已核验资源"
+                if (hasVerifiedAlternative) "\n此地址不能直接交接；请查看本页可试播资源"
                 else "\n此地址不能直接交接；播放后可继续检查动态资源"
-            } else ""
+            } else when {
+                candidate.canDownload -> "\n可直接试播 · 已通过下载前核验"
+                candidate.canTryPlayback -> "\n可直接试播 · 下载需另行核验或当前不支持"
+                else -> ""
+            }
 
     fun groupStatus(children: List<MediaSniffer.Candidate>): String {
         if (children.isEmpty()) return ""

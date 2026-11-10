@@ -1,8 +1,8 @@
 # OmniFlow Browser 完整功能设计
 
-更新日期：2026-11-10。当前实现基线：`0.3.1-dev` / versionCode `6`；新增动态媒体资源补充与网页内部播放地址的准确反馈，保留媒体自动有限核验、清单归组及信息展示。上一版的构建证据仅适用于对应版本。
+更新日期：2026-11-10。当前实现基线：`0.4.0-dev` / versionCode `7`；新增独立于下载核验的直接试播、受限播放上下文和用户选择的失败候选切换，修正整页保护误判，保留自动有限核验、清单归组及信息展示。直接试播需要配套 Media `0.4.0-dev`。上一版的构建证据仅适用于对应版本。
 
-本文将可从源码确认的现有行为、原功能台账的交付缺口和建议的后续设计分开记录。**“已实现”表示存在实现，不表示已通过真机验收；后续设计尚未实现，也不代表已确认排期。** 本轮按用户确认补齐[媒体自动核验与归组](BROWSER_MEDIA_DISCOVERY_20261110.md)。[0.2.0 本地构建与交付](BROWSER_PRODUCT_COMPLETION_20261110.md)记录上一版入口、首页、设置、会话恢复与收藏完善，`0.1.2-dev` 的[手势与 Lint 报告](BROWSER_BAR_GESTURES_LINT_20261109.md)保留历史构建证据。
+本文将可从源码确认的现有行为、原功能台账的交付缺口和建议的后续设计分开记录。**“已实现”表示存在实现，不表示已通过真机验收；后续设计尚未实现，也不代表已确认排期。** [媒体自动核验与归组](BROWSER_MEDIA_DISCOVERY_20261110.md)、[动态媒体修正](BROWSER_BLOB_DISCOVERY_20261110.md)、[0.2.0 本地构建与交付](BROWSER_PRODUCT_COMPLETION_20261110.md)及[手势与 Lint 报告](BROWSER_BAR_GESTURES_LINT_20261109.md)均保留对应历史版本的构建证据。
 
 ## 1. 产品定位与功能归属
 
@@ -240,7 +240,7 @@ Android 8.0 及以上遇到 WebView 渲染进程退出时，销毁受影响的 W
 
 自动核验开启时首次看到 blob 后进行最多 20 秒/10 次前台补扫，每个文档自动启动一次；用户可手动继续检测，不改变默认关闭的持续辅助设置。切页、切标签、退后台或关闭检测立即停止，仍共享每页 12 个自动核验名额。DOM 回调 5 秒超时可重试，失效回调不能污染新状态。
 
-已核验且可交接条目优先，blob 独立后置。网页内部地址详情只提供检查页面、继续检测和查看本页已核验资源，不提供无效的复制/下载动作。同页资源不代表同一个视频，不能自动配对；已有主清单引用才可以归组。
+已核验且可保存的条目优先，其后为可试播条目，blob 独立后置。网页内部地址详情提供检查页面、继续检测和查看本页可试播资源，不提供无效的复制/下载动作。同页资源不代表同一个视频，不能自动配对；已有主清单引用才可以归组。MediaKeys 只标记对应的媒体地址；无法将受保护 blob 映射到某个 HTTP 资源时，不据此关闭整页资源。
 
 列表实时展示名称、媒体类型、验证状态、清晰度、音轨数及能够确定的时长/分片数，详情包含来源与核验证据。名称优先使用媒体标题、其次页面标题及不含查询参数的文件名；清晰度只取清单或 DOM 实际视频尺寸，无证据显示未知。只有同一上下文中存在明确清单引用的项目才归组，不根据文件名或相似网址猜测。显示来源网址时隐藏路径与查询参数；声明大小不代表已下载大小，有限 HLS 时长也不能代表所有直播内容。
 
@@ -248,54 +248,60 @@ Android 8.0 及以上遇到 WebView 渲染进程退出时，销毁受影响的 W
 
 自动核验默认开启，可在统一设置或媒体检测设置关闭。前台每个页面最多自动核验 12 项、相同上下文候选只自动尝试一次；失败和已经开始后被取消的项目可手动重试。切页面/标签、退后台、关闭检测会取消活动 socket 和排队任务；过期回调不会刷新新页面或重新打开面板。核验先尝试 HEAD，再独立尝试 GET；HEAD 失败并不直接否定 GET。手动单批最多 12 项、同时最多 2 项，每项约 8 秒预算、最多 6 次 HTTP 交换、最多 3 次 GET 跳转，应用层读取样本最多 32 KiB。此上限不等同于网络栈绝对只传输了 32 KiB。
 
-验证不带 Cookie 或 Authorization，不运行常驻代理，不自动重试，拒绝私网目标和 HTTPS 降级；Debug 中仅有明确限定的当前回环测试例外。DNS 查询也有超时和并发预算。验证期间或页面变化后不能用旧状态交接、复制或调用外部播放器。
+有限核验不带 Cookie 或 Authorization，不运行常驻代理，不自动重试，拒绝私网目标和 HTTPS 降级；Debug 中仅有明确限定的当前回环测试例外。DNS 查询也有超时和并发预算。保存与复制等待核验结束；用户直接试播时取消核验并重新检查候选。所有播放、保存和外部播放器操作都重查当前标签、文档代次与资源状态，不能使用旧页面选择。
 
 | 状态 | 含义与允许操作 |
 |---|---|
-| 待验证 | 只有线索，先验证 |
-| 已验证 | 有限响应证据符合受支持类型，可进入用户选择的交接流程；不是完整可播放或下载成功保证 |
-| 已失效 | 例如服务器返回 404 / 410；提示刷新页面重新发现 |
-| 需要登录或页面上下文 | 例如 401 / 403 或登录 HTML；继续网页内使用，不导出登录凭据 |
-| 网页内部播放地址 | 例如 blob / MSE 对象；地址不能直接导出，不代表不存在独立媒体源，可继续检测并核对本页已核验资源 |
-| 受保护 | 发现 DRM、EME 或加密清单证据；不获取密钥、不尝试导出 |
-| 不支持 | 当前类型或清单超出能力；展示原因，不伪装为可下载 |
+| 资源未验证 | 已有媒体线索，可直接试播；下载需另行核验 |
+| 有限验证通过 | 有限响应证据符合保存核验要求，可选择保存；不是完整可播放或下载成功保证 |
+| 链接失效 | 例如服务器返回 404 / 410；建议刷新页面，可由用户再次试播，不自动升级为可保存 |
+| 需要登录或来源上下文 | 例如 401 / 403 或登录 HTML；可向同签名 Media 发起带受限临时上下文的试播，保存仍受核验约束 |
+| 网页内部播放地址 | 例如 blob / MSE；原地址不能独立交接，可继续检测并核对本页可试播资源 |
+| 标准加密 · 可尝试播放 | HLS 声明 identity AES-128，可交给播放器正常请求所需资源；当前不能下载或合并 |
+| 需要解密或授权上下文 | 对应 MediaKeys、ContentProtection 或当前未接入的加密方式/KEYFORMAT，显示具体依据；限制该地址及明确清单组，不自动扩散到整页，也不把所有加密一律称为 DRM |
+| 当前核验或保存不支持 | DASH、直播或部分清单特性可继续试播；已确认非媒体、不安全目标、仅有非 GET 的资源记录和已知分片仍阻止试播 |
 
 ### 8.3 格式能力
 
 | 类型 | 当前处理 |
 |---|---|
 | MP4 / M4V / WebM、MP3 / M4A / AAC / OGG / WAV 等 | 扩展名作为线索，通过 MIME 或有限文件头验证；最终解码由播放器决定 |
-| 无扩展名媒体地址 | 已观察到的候选可通过 MIME 和样本验证，不进行全站 API 扫描 |
+| 无扩展名媒体地址 | 已有媒体 Accept/DOM 证据时保留类型；此前观察到符合既有媒体路径规则的 GET、且有限核验仅因需要上下文而无法识别时，补为“待识别媒体”供试播，不伪造 MIME/验证成功；任意网页 403、POST、分片、错误上下文或旧代次不提升 |
 | HLS 主清单 | 解析最多 24 个版本与 24 个音轨，保留 AUDIO/GROUP-ID 关联、名称、语言、默认轨、编码及相对地址；版本与音轨归组，始终交接主清单，子清单在同页预算内分别核验 |
 | HLS 媒体清单 | 识别部分 VOD、直播、分片与时长信息；Browser 不下载分片或合成文件，是否可保存由 Media 决定 |
-| DASH / MPD | 可识别类型及部分保护信息，当前标记不支持，不能通过交接验证门槛 |
-| blob / MSE | 原地址保留网页播放；短时动态补扫，独立发现真实 HTTP(S) 资源后单独验证，不推断两者关联 |
-| DRM / EME / 带加密声明的 HLS | 阻止导出；包含 AES-128 等声明也按受保护处理；样本无声明不保证完整资源绝无保护 |
+| DASH / MPD | 可识别类型及部分保护信息；没有保护证据时可通过 V2 试播，不通过当前 V1 下载核验 |
+| blob / MSE | 原地址保留网页播放；短时动态补扫，独立发现 HTTP(S) 资源后单独试播或核验，不推断两者关联 |
+| HLS identity AES-128 | 标为标准加密，可直接试播；不能下载或合并；METHOD=NONE 不凭空引入加密，也不抹去清单前段已有的加密声明 |
+| EME / ContentProtection / 未接入的 HLS 加密方式 | 保留网页播放并说明证据；SAMPLE-AES 或未知 KEYFORMAT 不冒称已经确认某一种 DRM；保护只传播到同 URL 及明确关联的清单组 |
 
 ### 8.4 用户选择与跨应用回执
 
-验证成功后可选择播放、下载、边播边存，显式交给 `dev.omniflow.media`；“下载”中的“媒体任务 · OmniFlow Media”发送打开 Media 媒体库请求，网页工具也提供明确的 Media 媒体任务入口。目标缺失、无兼容入口或启动失败需要明确提示，不能把启动失败当作接收成功。
+详情分别提供直接试播、备用候选选择、核验下载能力、保存完整媒体、边下边播和外部播放器。直接试播不等待下载核验，保存与边下边播仍要求当前根清单通过严格核验且无已知加密；试播成功不赋予下载或合并能力。“下载”中的“媒体任务 · OmniFlow Media”发送打开 Media 媒体库请求。目标缺失、无兼容入口、签名不一致或启动失败均明确反馈。
+
+直接试播使用 V2、operation=`play`，需要配套 Media `0.4.0-dev`。当前资源固定排在第一，备用资源由用户逐项勾选，总计最多 5 项，其余候选按列表顺序传递，不按勾选时间排序；同页其他资源可能是不同视频，不自动勾选或配对。每个候选在尚未成功播放时发生错误、空资源或 12 秒准备超时，Media 才尝试下一项；已成功播放后的中断、用户暂停或自然结束不自动换视频。切页、切标签或退出前台使旧选择失效。
 
 也可由用户确认后使用 Android 选择器调用外部播放器，仅发送 URL 与 MIME，不附页面凭据；不会自动选择 Browser 或 Media 形成循环。复制公共链接另有更严格条件：已验证、不依赖认证上下文、合法 HTTP(S)，且不含查询参数。带签名参数的 URL 可保留给用户明确选择的接收方，但不当作普通公开链接复制。
 
-交接采用有大小限制的 V1 请求，最大 JSON 24 KiB，动作包括 `play`、`download`、`play_and_save`、`open_library`。保留必要的完整媒体 URL，来源页降为 origin；只允许限定于媒体资源 origin（协议、host、端口）的最小 User-Agent 与 HTTPS origin Referer，不传 Cookie 存储、Authorization 或私有文件。协议要求接收端对重定向和子资源重新检查作用域，跨 origin 不继承这些上下文头；这属于双方协议要求，仍需真实接收端联调验收。
+V1 下载、边下边播和媒体库请求保留既有契约，最大 JSON 24 KiB。保存请求只带最小 User-Agent 和 HTTPS 来源 origin Referer，不带 Cookie/Authorization；跨 origin 不继承上下文，接收方继续执行保存范围检查。
 
-下图中的请求 ID 与回执适用于交给 Media 的播放、下载和边播边存任务；外部播放器通过 Android 选择器启动，复制写入剪贴板，二者不走这一回执流程。打开媒体库是独立入口，无需媒体验证。
+V2 同样限制 JSON 为 24 KiB。Browser 只向同签名的明确 Media 接收入口发送试播上下文：按资源 URL、观察上下文和文档代次保存有界 UA/Referer/Origin；Cookie 不从被动请求头复制，而是在用户点击试播时为精确 HTTPS 资源 URL 从 CookieManager 读取。Referer/Origin 必须符合当前来源页约束，所有头限定资源 origin；跨 origin 跳转、清单子资源与密钥请求剥离原上下文，HTTPS 不降级。Authorization 不发送。凭据只用于临时试播，不写入下载任务库、历史、Activity 保存状态、剪贴板或外部播放器，也不暴露整个 CookieStore；进程退出后不恢复此试播上下文。
+
+播放与下载的流程独立；外部播放器通过 Android 选择器启动，复制写入剪贴板，二者不走 Media 回执流程。打开媒体库是独立入口，无需媒体验证。
 
 ```mermaid
 flowchart LR
-    A[发现候选] --> B[前台自动或用户手动有限核验]
-    B --> C{验证结果}
-    C -->|可交接| D[选择 Media 播放、下载或边播边存]
-    C -->|失效 / 需上下文 / 受保护 / 不支持| E[解释原因，保留网页操作]
-    D --> F[以 requestId 发送给 Media]
-    F --> G{回执匹配且有效}
-    G -->|是| H[展示接收或拒绝结果]
-    G -->|否| I[结果未知，保留原 requestId]
-    I --> J[用户去 Media 检查]
+    A[发现候选] --> B[用户选择直接试播及备用候选]
+    B --> C[重查当前文档与资源限制]
+    C --> D[V2 同签名 Media 临时试播]
+    D --> E[成功播放前失败才切换下一项]
+    A --> F[自动或手动有限核验下载条件]
+    F --> G{无已知加密且核验通过}
+    G -->|是| H[V1 保存或边下边播]
+    G -->|否| I[解释保存限制，保留允许的试播与网页操作]
+    H --> J[核对回执，未知时保留等待 ID]
 ```
 
-启动接收方不等于任务已接收，已接收不等于下载完成，复用已有任务不等于恢复下载。播放、下载和边播边存请求遇到缺失、畸形、ID 不符或不确定回执时保留原等待状态，**不自动换 ID 重发以制造重复任务**。用户可以先检查 Media，再清除本次等待标记；清除标记不会取消 Media 任务。打开媒体库属于导航请求，收到结果回调后即清除它的等待 ID，不沿用媒体任务的未知回执保留策略。Browser 当前没有可靠的后台任务状态查询或长期交接历史。
+启动接收方不等于请求已接收，接收试播不等于实际播放成功，接收下载不等于文件完成。V1 下载与边下边播遇到缺失、畸形、ID 不符或不确定回执时保留原等待 ID，不自动换 ID 重发。用户可先检查 Media，再清除等待标记，清除不会取消 Media 任务。V2 试播没有持久下载任务，收到返回后清除等待 ID，缺失回执仍如实提示未知；候选失败切换发生在同一试播会话中，不重发跨应用请求。打开媒体库收到结果回调后也清除等待 ID。Browser 没有可靠的后台任务状态查询或长期交接历史。
 
 ## 9. 普通文件下载
 
@@ -321,6 +327,7 @@ flowchart LR
 | 手势配置 | Browser 本地偏好 | 方向动作、距离和边缘范围；不随常规设置重置 |
 | 标签恢复信息 | Browser 本地持久快照及 Android Activity 保存状态 | Activity 状态优先；异常恢复需确认；关闭恢复会清除快照，无完整网页状态 |
 | 媒体候选与验证状态 | 当前标签文档 | 导航使旧候选及其回调失效 |
+| V2 试播上下文 | 当前文档内存与同签名 Media 临时会话 | Cookie 仅点击时读取；不写任务库、历史或 Activity 保存状态，跨 origin 不继承，进程退出后不恢复 |
 | Media 待回执 ID | Activity 会话，纳入 Android 保存状态 | 导航不会清除；不充当 Media 任务数据库或长期交接历史 |
 | 媒体任务和文件、普通下载任务 | 分别由 Media、系统下载管理器拥有 | Browser 清理网站数据不代表取消或删除这些任务 |
 
@@ -341,6 +348,7 @@ flowchart LR
 | 启用规则总量 | 网络 40 万、CSS 10 万；单页 CSS 选择器最多 300 个 |
 | 用户脚本 | 最多 30 个、每个 64 KiB；当前及备份源码的 UTF-8 字节合计最多 256 KiB；匹配 1–20 条、排除最多 20 条 |
 | 媒体验证 | 批次 12、并发 2、单项约 8 秒、应用读取样本 32 KiB |
+| V2 试播 | 用户选择 1–5 个候选，JSON 最多 24 KiB；每项成功播放前最多准备 12 秒，失败才顺序切换 |
 | 文件上传 | MIME 过滤项、返回文件 URI 各最多 16 个 |
 
 预算用于限制内存、主线程负担、存储和网络任务。历史按最近记录策略淘汰最旧项，单条新记录自身超限则拒写；收藏超限拒绝本次写入并保留原记录。其他超限操作也应有明确反馈，不能通过静默截断地址、脚本或规则文本制造成功假象。
@@ -363,8 +371,8 @@ flowchart LR
 | BR-010 站点偏好 | host 净化与脚本开关 | 全站点列表；按站点选订阅或更细规则启停未提供 |
 | BR-011 脚本管理 | 新建、导入、编辑、启停、导出、回退、删除 | 新建关闭与“导入后确认启用”的差别需保留明示 |
 | BR-012 脚本边界 | 有限元数据、HTTPS 顶层、无高权限桥、准确说明两个有限 GM 辅助接口 | 按站点匹配不等于独立脚本沙箱 |
-| BR-013 媒体发现 | 观察、DOM 扫描、去重、列表与状态 | blob 等诊断线索不能混同可导出 HTTP 媒体 |
-| BR-014 Media 交接 | 发送端、外部播放器、回执校验 | 真正双 APK、未知回执和重复操作设备验收 |
+| BR-013 媒体发现 | 观察、DOM 扫描、去重、清单归组、分开的播放/下载资格与状态证据 | blob 与同页 HTTP 不自动配对；有限样本不证明完整资源可播可存 |
+| BR-014 Media 交接 | V2 临时试播、最多 5 个用户所选候选、受限上下文、V1 严格保存、外部播放器和回执校验 | 配套 Media 0.4 真正双 APK、未知回执、候选切换与上下文作用域设备验收 |
 | BR-015 保存到 Notes | 尚无专用保存流程 | 显式正文/标题/地址交接、保存确认及回执 |
 | BR-016 分享 | URL 系统分享、阅读文字选择与复制 | 专门的选中文本/链接分享流程仍不完整 |
 | BR-017 手势 | 搜索框 3 向固定操作、网页内缘配置与冲突判断 | 完整四向配置、系统手势与复杂网页真机验证 |
@@ -395,7 +403,7 @@ flowchart LR
 | 历史与收藏 | 历史列表搜索与单条删除；收藏导入导出及更细分类，继续保护完整 URL 与有效旧数据 |
 | 阅读与网页工具 | 字号和背景偏好持久化、提取失败保留原页、页内查找；桌面站点开关按站点保存；阅读保存交给 Notes 专用流程 |
 | 站点中心 | 从地址旁进入，集中显示权限、净化、脚本和存储状态；全部站点列表可检索、撤销和恢复默认；host 与 origin 的作用范围明确 |
-| 媒体确认 | 候选显示验证进度、取消、失败原因；清晰度子项分别验证；直播与可保存条件单独说明；验证样本成功不写成完整资源检测通过 |
+| 媒体确认 | 继续完善具体格式兼容、核验进度与失败后的操作引导；已实现独立试播/保存检查，不将样本或试播成功写成完整资源检测通过 |
 | 交接恢复 | 与 Media 协议双方约定只读请求状态查询，再增加有限历史和“查看此请求”；保持同一 requestId，避免用自动重发代替状态确认 |
 
 ### P2：需单独定义边界的扩展
@@ -419,14 +427,14 @@ Notes 保存、AI 网页处理等跨应用功能应有用户预览、目标缺�
 | 脚本 | 新建关闭、安装确认、unsupported grant、运行时机降级、同页一次、回退、导出期间编辑、站点暂停 |
 | 权限与上传 | Android 拒绝、网站拒绝、记住允许、撤销、页面切换、选择器迟到结果、单选多选和 MIME 限制 |
 | 数据清理 | 当前站点 Cookie 确实保留；全部清理停止页面；收藏历史确实保留；界面说明与结果一致 |
-| 媒体验证 | HEAD 失败 GET 成功、超时、取消、重定向、私网、登录 HTML、HLS 子项、DRM、DASH、blob 均不误标 |
-| Media 交接 | 未安装、入口异常、拒绝、接受、复用、无回执、错误 ID、重复点击、切换页均不制造错误成功或重复任务 |
+| 媒体验证 | HEAD 失败 GET 成功、超时、取消、重定向、私网、登录 HTML、无后缀上下文线索、HLS 子项、AES-128、DRM、DASH、blob 均不误标；保护不扩散到无关联资源 |
+| Media 试播与保存 | 未验证可试播但不能保存；Media 版本/签名、最多 5 项用户选择、12 秒准备超时、成功播放后不换项、Cookie 点击时精确读取、跨 origin 剥离、不落库，以及拒绝、无回执、旧代次和重复点击均符合各自契约 |
 | 普通下载 | 取消不创建任务；位置与版本差异准确；认证下载失败可理解；系统结果不能被提前显示成完成 |
 | 恢复与资源 | 渲染器退出后可人工恢复；DOM 动态检测进入后台暂停；切页、切标签、退后台和销毁时取消媒体验证 socket 与队列；旧文档结果不应用到新文档；已关闭面板不自动重开；真机确认 Activity 释放及无无限重试 |
 
 历史本地记录：`0.1.2-dev` / `3`，源码 `4fb16b74286e4ae88b4e1ad8cfa165e5d68cd81a` 的 Debug 与 benchmark 各 135 项 JUnit 通过，Lint 各 0 错误、0 警告；另有 11 项 Python HTTP 夹具通过，已生成本地签名 APK。该版 benchmark 使用 R8，签名为本机 Android debug 证书，非正式生产签名。详情与产物校验值见[历史构建报告](BROWSER_BAR_GESTURES_LINT_20261109.md)，不能把这些数量沿用为 `0.2.0-dev` 的验收结果。
 
-历史 `0.2.0-dev` 的冻结源码 `f72e1410886cc242bbead97923b59cef5a46b823`、各 189 项 JUnit 与零 Lint 记录见[历史交付报告](BROWSER_PRODUCT_COMPLETION_20261110.md)；`0.3.0-dev` 各 228 项与零 Lint 记录见[媒体核验交付报告](BROWSER_MEDIA_DISCOVERY_20261110.md)。本轮 `0.3.1-dev` 两变体各 260 项 JUnit 通过、Lint 各零错误/警告，另有 15 项 Node 与 11 项 HTTP 夹具通过，优化 APK 已本地构建验签，详见[动态媒体修正报告](BROWSER_BLOB_DISCOVERY_20261110.md)。**尚无本轮真机安装、实际 WebView 操作、具体网站播放页、双 APK 交接及性能验收证据。** 自动测试不能替代上表设备验证。
+历史 `0.2.0-dev` 的冻结源码 `f72e1410886cc242bbead97923b59cef5a46b823`、各 189 项 JUnit 与零 Lint 记录见[历史交付报告](BROWSER_PRODUCT_COMPLETION_20261110.md)；`0.3.0-dev` 各 228 项与零 Lint 记录见[媒体核验交付报告](BROWSER_MEDIA_DISCOVERY_20261110.md)。历史 `0.3.1-dev` 两变体各 260 项 JUnit、零 Lint、15 项 Node 与 11 项 HTTP 夹具及本地 APK 记录见[动态媒体修正报告](BROWSER_BLOB_DISCOVERY_20261110.md)。这些结果不代表当前 `0.4.0-dev` 的验证或编译结果；本设计不预填本轮通过数。**尚无本轮真机安装、实际 WebView 操作、具体网站播放页、双 APK 交接及性能验收证据。** 自动测试不能替代上表设备验证。
 
 ## 14. 源码与文档依据
 
@@ -442,5 +450,5 @@ Notes 保存、AI 网页处理等跨应用功能应有用户预览、目标缺�
 | 净化与订阅 | [BrowserAdBlockPolicy.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserAdBlockPolicy.kt)、[BrowserAbpRules.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserAbpRules.kt)、[BrowserSubscriptionManager.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserSubscriptionManager.kt)、[订阅界面](../apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserSubscriptionsActivity.kt) |
 | 脚本、站点和界面提示 | [BrowserContentScripts.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserContentScripts.kt)、[BrowserSiteAccess.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserSiteAccess.kt)、[BrowserSitePreferences.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserSitePreferences.kt)、[browser_messages.xml](../apps/browser/app/src/main/res/values/browser_messages.xml) |
 | 媒体发现与验证 | [MediaSniffer.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/MediaSniffer.kt)、[MediaProbePolicy.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/MediaProbePolicy.kt)、[MediaProbeVerifier.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/MediaProbeVerifier.kt)、[BrowserMediaManifest.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserMediaManifest.kt) |
-| 媒体交接 | [BrowserMediaHandoffContract.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserMediaHandoffContract.kt)、[BrowserMediaHandoffSender.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserMediaHandoffSender.kt) |
+| 媒体交接 | [BrowserMediaHandoffContract.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserMediaHandoffContract.kt)、[BrowserTrialPlaybackContract.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserTrialPlaybackContract.kt)、[BrowserPlaybackContext.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserPlaybackContext.kt)、[BrowserMediaHandoffSender.kt](../apps/browser/app/src/main/java/dev/omniflow/omniflow/BrowserMediaHandoffSender.kt) |
 | 工程与验证 | [Browser README](../apps/browser/README.md)、[手势与 Lint 报告](BROWSER_BAR_GESTURES_LINT_20261109.md)、[原始独立化交接](dev_handoffs/Browser_Standalone_V1_20261109.md) |

@@ -67,6 +67,7 @@ class BrowserActivity : Activity() {
         private const val STATE_RENDERER_FAILURES = "omniflow.browser.rendererFailures"
         private const val MAX_TABS = 8
         private const val MEDIA_PLAYER_REQUEST = 5201
+        private const val MEDIA_TRIAL_REQUEST = 5203
         private const val MEDIA_LIBRARY_REQUEST = 5202
         private const val PICK_USER_SCRIPT = 5214
         private const val EXPORT_USER_SCRIPT = 5215
@@ -91,6 +92,7 @@ class BrowserActivity : Activity() {
         var rendererFailed: Boolean = false,
         val blockedCount: AtomicInteger = AtomicInteger(),
         val sniffer: MediaSniffer = MediaSniffer(),
+        val playbackContexts: BrowserPlaybackContext.Store = BrowserPlaybackContext.Store(),
         val domScanGate: BrowserDomScanGate = BrowserDomScanGate(),
         var blobFollowupStarted: Boolean = false,
         @Volatile var navigationGeneration: Long = 0L,
@@ -170,6 +172,8 @@ class BrowserActivity : Activity() {
     private var pendingFileRequestCode: Int? = null
     private var fileRequestSequence = 5500
     private var pendingMediaRequestId: String? = null
+    private var pendingTrialRequestId: String? = null
+    private var trialSelectionDialog: AlertDialog? = null
     private var pendingLibraryRequestId: String? = null
     private var fullScreenView: View? = null
     private var fullScreenTab: Tab? = null
@@ -188,6 +192,7 @@ class BrowserActivity : Activity() {
         }
         domAssistEnabled = getPreferences(MODE_PRIVATE).getBoolean("mediaDomAssist", false)
         pendingMediaRequestId = savedInstanceState?.getString("browser.pendingMediaRequest")
+        pendingTrialRequestId = savedInstanceState?.getString("browser.pendingTrialRequest")
         pendingLibraryRequestId = savedInstanceState?.getString("browser.pendingLibraryRequest")
         fileRequestSequence = savedInstanceState?.getInt("browser.fileRequestSequence", 5500) ?: 5500
         siteAccess = BrowserSiteAccess(this) { if (stopped) null else currentBrowser()?.url }
@@ -266,6 +271,7 @@ class BrowserActivity : Activity() {
         outState.putString(STATE_PENDING_EXPORT_ID, pendingUserScriptExportId)
         outState.putString(STATE_PENDING_EXPORT_HASH, pendingUserScriptExportHash)
         outState.putString("browser.pendingMediaRequest", pendingMediaRequestId)
+        outState.putString("browser.pendingTrialRequest", pendingTrialRequestId)
         outState.putString("browser.pendingLibraryRequest", pendingLibraryRequestId)
         outState.putInt("browser.fileRequestSequence", fileRequestSequence)
         super.onSaveInstanceState(outState)
@@ -309,6 +315,7 @@ class BrowserActivity : Activity() {
         cancelManualProbes()
         stopDomObservation()
         stopLateMediaObservation()
+        dismissTrialSelection()
         tabs.forEach { it.domScanGate.invalidate() }
         currentBrowser()?.onPause()
         super.onPause()
@@ -320,6 +327,7 @@ class BrowserActivity : Activity() {
         resumed = false
         stopDomObservation()
         stopLateMediaObservation()
+        dismissTrialSelection()
         if (this::siteAccess.isInitialized) siteAccess.cancelPending()
         cancelFileSelection()
         browserQueryGeneration++
@@ -793,6 +801,7 @@ class BrowserActivity : Activity() {
         cancelManualProbes()
         dismissMediaPanel()
         stopLateMediaObservation()
+        dismissTrialSelection()
         currentTab()?.domScanGate?.invalidate()
         if (this::browserUi.isInitialized && browserUi.isSearching) browserUi.closeSearch()
         dismissReader()
@@ -894,17 +903,23 @@ class BrowserActivity : Activity() {
                     val safeHeaders = MediaRequestContext.forCandidate(
                         documentUrl, requestUrl, request.requestHeaders, mediaUserAgent
                     )
+                    val contextIdentity = documentContext + ":" + MediaRequestContext.identity(request.requestHeaders)
+                    if (request.method.equals("GET", ignoreCase = true)) {
+                        // Keep only non-credential observation hints; cookies are read on explicit trial playback.
+                        tab.playbackContexts.record(requestUrl, contextIdentity, observedGeneration,
+                            request.requestHeaders + ("User-Agent" to mediaUserAgent))
+                    }
                     if (recognized && request.method.equals("GET", ignoreCase = true)) {
                         tab.sniffer.observeRequest(
                             requestUrl, request.isForMainFrame, safeHeaders, accept,
-                            documentContext + ":" + MediaRequestContext.identity(request.requestHeaders), observedGeneration
+                            contextIdentity, observedGeneration
                         )
                         if (observedActiveTab === tab) scheduleMediaIndicatorUpdate()
                     }
                     if (potential) {
                         tab.sniffer.observePotentialRequest(
                             requestUrl, request.isForMainFrame, request.method, safeHeaders,
-                            documentContext + ":" + MediaRequestContext.identity(request.requestHeaders), observedGeneration
+                            contextIdentity, observedGeneration
                         )
                     }
                     if (observedActiveTab === tab) scheduleMediaIndicatorUpdate()
@@ -1223,6 +1238,7 @@ class BrowserActivity : Activity() {
     private fun closeCurrentTab() {
         val tab = tabs.getOrNull(active) ?: return
         stopLateMediaObservation()
+        dismissTrialSelection()
         mediaAutoVerifier.forget(tab.sniffer)
         cancelManualProbes()
         dismissMediaPanel()
@@ -2317,10 +2333,13 @@ class BrowserActivity : Activity() {
                     refreshMediaPanel()
                     showMessage("自动核验已${if (preferences.mediaAutoVerify) "开启" else "关闭"}")
                 }
-                else -> if (pendingMediaRequestId != null) AlertDialog.Builder(this)
+                else -> if (pendingMediaRequestId != null || pendingTrialRequestId != null) AlertDialog.Builder(this)
                     .setTitle("清除等待标记？")
                     .setMessage("请先在 Media 检查任务。清除此标记不会取消 Media 已接受的任务；重新提交可能创建重复任务。")
-                    .setPositiveButton("已检查，清除") { _, _ -> pendingMediaRequestId = null }
+                    .setPositiveButton("已检查，清除") { _, _ ->
+                        pendingMediaRequestId = null
+                        pendingTrialRequestId = null
+                    }
                     .setNegativeButton("返回", null).show()
             } }.setNegativeButton("关闭", null).show()
     }
@@ -2370,8 +2389,10 @@ class BrowserActivity : Activity() {
         mediaAutoVerifier.forget(tab.sniffer)
         if (currentTab() === tab) cancelManualProbes()
         if (mediaPanelTab === tab) dismissMediaPanel()
+        if (currentTab() === tab) dismissTrialSelection()
         tab.domScanGate.invalidate()
         val epoch = tab.sniffer.beginPage(url)
+        tab.playbackContexts.reset(epoch)
         tab.document = DocumentSnapshot(url, UUID.randomUUID().toString(), epoch)
     }
     private fun scheduleDomObservation() {
@@ -2484,7 +2505,7 @@ class BrowserActivity : Activity() {
         val diagnostic = tab.sniffer.diagnostics().take(2).joinToString("\n") { "${it.host}：${it.reason.take(100)}" }
         return "${rows.size} 个媒体条目 · $progressText\n" +
             (if (rows.isEmpty()) "请先播放网页媒体；部分网站只能在网页内播放。"
-            else "同一清单的清晰度和音轨已归组。核验仅检查有限内容，完整性在下载时检查。") +
+            else "可直接试播，无需等待核验；下载另行检查。同一清单的清晰度和音轨已归组。") +
             if (diagnostic.isBlank()) "" else "\n$diagnostic"
     }
 
@@ -2523,12 +2544,87 @@ class BrowserActivity : Activity() {
             tab.sniffer.generation() != candidate.pageGeneration || !sniffingEnabled) return null
         return tab.sniffer.handoffCandidate(candidate.id)
     }
+    private fun currentPlaybackCandidate(tab: Tab, candidate: MediaSniffer.Candidate): MediaSniffer.Candidate? {
+        if (!resumed || isFinishing || isDestroyed || currentTab() !== tab || !sniffingEnabled ||
+            tab.sniffer.generation() != candidate.pageGeneration) return null
+        return tab.sniffer.playbackCandidate(candidate.id, candidate.pageGeneration)
+    }
+    private fun dismissTrialSelection() {
+        trialSelectionDialog?.dismiss()
+        trialSelectionDialog = null
+    }
+    private fun trialCandidates(tab: Tab, first: MediaSniffer.Candidate): List<MediaSniffer.Candidate> {
+        val current = currentPlaybackCandidate(tab, first) ?: return emptyList()
+        return (listOf(current) + BrowserMediaPresentation.orderedCandidates(tab.sniffer.groupedSnapshot()))
+            .filter { it.pageUrl == current.pageUrl && it.pageGeneration == current.pageGeneration }
+            .mapNotNull { currentPlaybackCandidate(tab, it) }.distinctBy { it.url }
+    }
+    private fun showTrialSelection(tab: Tab, candidate: MediaSniffer.Candidate) {
+        val options = trialCandidates(tab, candidate)
+        if (options.isEmpty()) { showMessage("此资源暂时不能独立试播，请查看具体原因或返回网页"); return }
+        dismissTrialSelection()
+        val checked = BooleanArray(options.size).also { it[0] = true }
+        val dialog = AlertDialog.Builder(this)
+            .setCustomTitle(mediaTitle("选择试播候选", "先播放当前资源。仅当尚未播放成功时，才依次尝试你勾选的备用地址，最多 5 个；同页条目可能属于不同视频，请核对。"))
+            .setMultiChoiceItems(options.map { BrowserMediaPresentation.row(it) }.toTypedArray(), checked.copyOf()) { value, index, enabled ->
+                if (index == 0 && !enabled) {
+                    checked[0] = true
+                    (value as AlertDialog).listView.setItemChecked(0, true)
+                    showMessage("当前资源将首先试播")
+                } else if (enabled && checked.count { it } >= 5 && !checked[index]) {
+                    (value as AlertDialog).listView.setItemChecked(index, false)
+                    showMessage("一次最多选择 5 个候选")
+                } else checked[index] = enabled
+            }
+            .setPositiveButton("开始试播") { _, _ ->
+                sendTrialPlayback(tab, options.filterIndexed { index, _ -> checked[index] })
+            }.setNegativeButton("取消", null).create()
+        trialSelectionDialog = dialog
+        dialog.setOnDismissListener { if (trialSelectionDialog === dialog) trialSelectionDialog = null }
+        dialog.show()
+    }
+    private fun sendTrialPlayback(tab: Tab, selected: List<MediaSniffer.Candidate>) {
+        if (selected.isEmpty() || selected.size > 5 || pendingTrialRequestId != null) {
+            showMessage("请选择 1 至 5 个候选，并等待上一试播请求返回"); return
+        }
+        // Playback is independent of download verification. Freeze probes before the final recheck.
+        mediaAutoVerifier.pause()
+        cancelManualProbes()
+        val current = selected.map { currentPlaybackCandidate(tab, it) }
+        if (current.any { it == null }) { showMessage("网页或资源状态已变化，请重新选择"); return }
+        val candidates = current.filterNotNull().distinctBy { it.url }
+        if (candidates.any { it.pageUrl != candidates.first().pageUrl }) {
+            showMessage("试播候选必须来自当前网页"); return
+        }
+        val request = try {
+            val userAgent = tab.browser?.settings?.userAgentString.orEmpty()
+            BrowserTrialPlaybackContract.prepare(tab.url, candidates.map { c ->
+                val headers = tab.playbackContexts.headers(c.url, c.contextIdentity, c.pageGeneration)
+                val cookie = if (c.url.startsWith("https://", true)) runCatching {
+                    android.webkit.CookieManager.getInstance().getCookie(c.url)
+                }.getOrNull() else null
+                val mime = c.mimeType ?: when (c.kind) {
+                    "HLS" -> "application/vnd.apple.mpegurl"
+                    "DASH" -> "application/dash+xml"
+                    else -> null
+                }
+                BrowserTrialPlaybackContract.Candidate(c.url, BrowserMediaPresentation.title(c), mime,
+                    BrowserPlaybackContext.capture(tab.url, c.url, headers, userAgent, cookie))
+            })
+        } catch (_: IllegalArgumentException) {
+            showMessage("媒体地址或播放上下文超出支持范围，请减少候选或返回网页播放"); return
+        }
+        val result = BrowserMediaHandoffSender.launchTrial(this, request, MEDIA_TRIAL_REQUEST)
+        if (result.status == BrowserMediaHandoffSender.LaunchStatus.STARTED) pendingTrialRequestId = request.requestId
+        showMessage(result.message)
+    }
     private fun showCandidate(tab: Tab, original: MediaSniffer.Candidate) {
         val c = currentCandidate(tab, original) ?: run { showMessage("网页或资源已变化，请重新选择"); return }
         if (c.status == MediaSniffer.Status.WEB_ONLY) { showWebPlayerCandidate(tab, c); return }
         if (c.status == MediaSniffer.Status.PROTECTED) {
             AlertDialog.Builder(this).setTitle(BrowserMediaPresentation.title(c))
-                .setMessage("检测到受保护的媒体上下文，无法交接或导出。请使用网页提供的播放方式。")
+                .setMessage(c.evidence.take(500).ifBlank { "此资源有保护信息，当前播放器不支持对应授权方式。" } +
+                    "\n\n此状态只针对该资源或明确关联的清单组，不代表本页其他视频不可播放。请使用网页提供的播放方式。")
                 .setNegativeButton("返回网页", null).show()
             return
         }
@@ -2552,31 +2648,33 @@ class BrowserActivity : Activity() {
             if (c.audioTracks.isNotEmpty()) append("\n音轨：").append(c.audioTracks.joinToString("、") {
                 it.name + (it.language?.let { language -> " ($language)" } ?: "")
             })
-            append("\n保存完成后可在 Media 导出；支持的分片与音视频轨道自动合并。")
+            append("\n直接试播不等待下载核验，可临时沿用当前网站的登录状态与来源信息；保存与合并另行检查支持范围。")
             if (c.evidence.isNotBlank()) append('\n').append(c.evidence.take(300))
         }
         AlertDialog.Builder(this).setCustomTitle(mediaTitle(BrowserMediaPresentation.title(c), detail))
-            .setItems(arrayOf("重新核验", "交给 Media 播放", "保存完整媒体 · Media", "边下边播 · Media",
-                "复制可公开分享的链接", "选择外部播放器", "查看清晰度与音轨核验结果")) { _, which ->
+            .setItems(arrayOf("直接试播 · Media", "选择备用候选 · 失败自动切换", "核验下载能力",
+                "保存完整媒体 · Media", "边下边播 · Media", "复制可公开分享的链接",
+                "直接试播 · 外部播放器", "查看清晰度与音轨核验结果")) { _, which ->
                 val latest = currentCandidate(tab, c) ?: run { showMessage("网页已变化，请重新选择"); return@setItems }
                 when (which) {
-                    0 -> confirmProbe(tab, listOf(MediaSniffer.Potential(latest.url, latest.safeHeaders,
+                    0 -> sendTrialPlayback(tab, listOf(latest))
+                    1 -> showTrialSelection(tab, latest)
+                    2 -> confirmProbe(tab, listOf(MediaSniffer.Potential(latest.url, latest.safeHeaders,
                         latest.contextIdentity, latest.pageGeneration)))
-                    1 -> sendMedia(tab, latest, "play")
-                    2 -> sendMedia(tab, latest, "download")
-                    3 -> sendMedia(tab, latest, "play_and_save")
-                    4 -> copyMedia(tab, latest)
-                    5 -> externalPlayer(tab, latest)
-                    6 -> showMediaVariants(tab, latest)
+                    3 -> sendMedia(tab, latest, "download")
+                    4 -> sendMedia(tab, latest, "play_and_save")
+                    5 -> copyMedia(tab, latest)
+                    6 -> externalPlayer(tab, latest)
+                    7 -> showMediaVariants(tab, latest)
                 }
             }.setNegativeButton("关闭", null).show()
     }
     private fun showWebPlayerCandidate(tab: Tab, candidate: MediaSniffer.Candidate) {
         val detail = "这是网页创建的内部播放地址，不能作为独立文件交给 Media。" +
             "它不代表视频必然受保护；可能还需要找到播放清单或媒体文件。\n\n" +
-            "先在网页点播放，再检查页面或继续检测 20 秒。已核验资源可能属于本页其他视频，请核对名称和清晰度后选择。"
+            "先在网页点播放，再检查页面或继续检测 20 秒。发现的其他地址可直接试播；可能属于本页其他视频，请核对后选择。"
         AlertDialog.Builder(this).setCustomTitle(mediaTitle(BrowserMediaPresentation.title(candidate), detail))
-            .setItems(arrayOf("检查页面", "继续检测 20 秒", "查看本页已核验资源")) { _, which ->
+            .setItems(arrayOf("检查页面", "继续检测 20 秒", "查看本页可试播资源")) { _, which ->
                 val current = currentCandidate(tab, candidate)
                 if (current?.status != MediaSniffer.Status.WEB_ONLY) {
                     showMessage("资源状态已变化，请重新查看媒体列表"); return@setItems
@@ -2589,24 +2687,25 @@ class BrowserActivity : Activity() {
                         showMessage(if (started) "继续在当前网页检测 20 秒，请播放目标媒体后查看列表" else
                             if (domAssistEnabled) "动态页面辅助已开启，请播放目标媒体后查看列表" else "当前网页无法继续检测，请刷新后重试")
                     }
-                    2 -> showVerifiedMediaCandidates(tab, current)
+                    2 -> showPagePlaybackCandidates(tab, current)
                 }
             }.setNegativeButton("返回网页", null).show()
     }
-    private fun showVerifiedMediaCandidates(tab: Tab, original: MediaSniffer.Candidate) {
+    private fun showPagePlaybackCandidates(tab: Tab, original: MediaSniffer.Candidate) {
         val current = currentCandidate(tab, original) ?: return
         if (current.status == MediaSniffer.Status.PROTECTED) return
-        val verified = BrowserMediaPresentation.orderedCandidates(tab.sniffer.groupedSnapshot()).filter {
-            it.canHandoff && it.pageUrl == current.pageUrl && it.pageGeneration == current.pageGeneration
+        val playable = BrowserMediaPresentation.orderedCandidates(tab.sniffer.groupedSnapshot()).filter {
+            it.pageUrl == current.pageUrl && it.pageGeneration == current.pageGeneration &&
+                tab.sniffer.playbackCandidate(it.id, it.pageGeneration) != null
         }
-        if (verified.isEmpty()) {
-            showMessage("本页还没有可交接的已核验资源，请先播放并继续检测；也可留在网页播放")
+        if (playable.isEmpty()) {
+            showMessage("本页还没有可独立试播的地址，请先播放并继续检测；也可留在网页播放")
             return
         }
-        AlertDialog.Builder(this).setCustomTitle(mediaTitle("本页已核验资源", "这些资源未与网页播放器自动配对，请核对名称、清晰度与来源。"))
-            .setItems(verified.map { BrowserMediaPresentation.row(it) }.toTypedArray()) { _, index ->
-                val selected = currentCandidate(tab, verified[index])
-                if (selected?.canHandoff == true) showCandidate(tab, selected)
+        AlertDialog.Builder(this).setCustomTitle(mediaTitle("本页可试播资源", "无需等待下载核验。这些资源未与网页播放器自动配对，请核对名称、清晰度与来源。"))
+            .setItems(playable.map { BrowserMediaPresentation.row(it) }.toTypedArray()) { _, index ->
+                val selected = currentPlaybackCandidate(tab, playable[index])
+                if (selected != null) showCandidate(tab, selected)
                 else showMessage("网页或资源状态已变化，请重新检查")
             }.setNegativeButton("返回网页", null).show()
     }
@@ -2690,9 +2789,10 @@ class BrowserActivity : Activity() {
             c.mimeType, c.pageUrl, c.safeHeaders)
 
     private fun sendMedia(tab: Tab, candidate: MediaSniffer.Candidate, operation: String) {
+        if (operation == "play") { sendTrialPlayback(tab, listOf(candidate)); return }
         if (mediaProbing || mediaAutoVerifier.isBusy) { showMessage("媒体验证正在进行，请等待最终状态后交接"); return }
         val c = currentCandidate(tab, candidate) ?: return
-        if (!c.canHandoff) { showMessage(c.status.label + "；请先验证资源，可留在网页播放"); return }
+        if (!c.canDownload) { showMessage(c.status.label + "；当前未满足下载条件，可选择直接试播"); return }
         if (pendingMediaRequestId != null) { showMessage("上一请求仍在等待回执，请先在 Media 检查任务；不要重复提交"); return }
         val request = try { mediaRequest(tab, c, operation) }
             catch (_: IllegalArgumentException) { showMessage("媒体请求格式不受支持"); return }
@@ -2715,14 +2815,11 @@ class BrowserActivity : Activity() {
         showMessage(result.message)
     }
     private fun externalPlayer(tab: Tab, candidate: MediaSniffer.Candidate) {
-        if (mediaProbing || mediaAutoVerifier.isBusy) { showMessage("媒体验证正在进行，请等待最终状态后交接"); return }
-        val c = currentCandidate(tab, candidate) ?: return
-        if (!c.canHandoff) { showMessage("请先验证资源；当前状态：${c.status.label}"); return }
+        val c = currentPlaybackCandidate(tab, candidate) ?: run { showMessage("当前资源无法独立试播，请返回网页或查看具体原因"); return }
         AlertDialog.Builder(this).setTitle("选择外部播放器？")
             .setMessage("仅交付你选择的媒体 URL 与类型，不发送请求头或网页登录凭据。MX Player 等播放器的 HLS、DASH、认证支持各不相同，可能无法播放。含临时签名的链接将随此操作交给所选播放器。")
             .setPositiveButton("选择播放器") { _, _ ->
-                if (mediaProbing || mediaAutoVerifier.isBusy) { showMessage("媒体验证正在进行，请等待最终状态后交接"); return@setPositiveButton }
-                val latest = currentCandidate(tab, c)?.takeIf { it.canHandoff } ?: return@setPositiveButton
+                val latest = currentPlaybackCandidate(tab, c) ?: return@setPositiveButton
                 val request = runCatching { mediaRequest(tab, latest, "play") }.getOrNull()
                     ?: run { showMessage("媒体请求格式不受支持"); return@setPositiveButton }
                 val result = BrowserMediaHandoffSender.launchExternalPlayer(this, request, true, true)
@@ -2786,6 +2883,12 @@ class BrowserActivity : Activity() {
             val expected = pendingMediaRequestId ?: return
             val result = BrowserMediaHandoffSender.receive(resultCode, data, expected)
             if (result.status != BrowserMediaHandoffSender.ReceiptStatus.UNKNOWN_RESULT) pendingMediaRequestId = null
+            showMessage(result.message)
+        }
+        if (requestCode == MEDIA_TRIAL_REQUEST) {
+            val expected = pendingTrialRequestId ?: return
+            pendingTrialRequestId = null // A trial never creates a durable download task.
+            val result = BrowserMediaHandoffSender.receiveTrial(resultCode, data, expected)
             showMessage(result.message)
         }
         if (requestCode == MEDIA_LIBRARY_REQUEST) {

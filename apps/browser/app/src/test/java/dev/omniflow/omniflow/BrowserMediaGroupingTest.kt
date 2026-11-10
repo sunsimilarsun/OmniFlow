@@ -164,11 +164,33 @@ class BrowserMediaGroupingTest {
         val audio = sniffer.snapshot().first { it.isAudioTrack }
         sniffer.observeProbeResult(audio.url, MediaProbePolicy.Result("HLS", "encrypted",
             manifest = BrowserMediaManifest.parseHls(audio.url,
-                "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF:2,\na.ts", true)), "A")
+                "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"key\"\n#EXTINF:2,\na.ts", true)), "A")
         assertTrue(sniffer.snapshot().all { it.status == MediaSniffer.Status.PROTECTED })
         assertFalse(sniffer.handoffCandidate(nested.id)!!.canHandoff)
         assertFalse(sniffer.observeProbeResult(masterUrl, MediaProbePolicy.Result("HLS", "late success"), "A"))
         assertTrue(sniffer.probeTargets().isEmpty())
+    }
+
+    @Test fun standardEncryptedAudioRestrictsDownloadOnlyWithinItsExplicitManifestGroup() {
+        val sniffer = MediaSniffer()
+        discover(sniffer)
+        val unrelated = "https://cdn.example/unrelated/master.m3u8"
+        sniffer.observeProbeResult(unrelated, MediaProbePolicy.Result("HLS", "clear master",
+            manifest = BrowserMediaManifest.parseHls(unrelated,
+                "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100000\nclear.m3u8", true)), "A")
+        val audio = sniffer.snapshot().first { it.isAudioTrack }
+        val manifest = BrowserMediaManifest.parseHls(audio.url,
+            "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF:2,\na.ts\n#EXT-X-ENDLIST", true)
+        sniffer.observeProbeResult(audio.url, MediaProbePolicy.Result("HLS", manifest.note, manifest = manifest), "A")
+        val affected = sniffer.snapshot().filter { it.url.startsWith("https://cdn.example/movie/") }
+        assertTrue(affected.all { it.status == MediaSniffer.Status.ENCRYPTED && !it.canDownload })
+        assertTrue(affected.all { sniffer.playbackCandidate(it.id)?.url == masterUrl })
+        val other = sniffer.snapshot().single { it.url == unrelated }
+        assertEquals(MediaSniffer.Status.VERIFIED, other.status)
+        assertTrue(other.canDownload)
+        assertNotNull(sniffer.playbackCandidate(other.id))
+        sniffer.observeProbeResult(masterUrl, MediaProbePolicy.Result("HLS", "late clear result"), "A")
+        assertEquals(MediaSniffer.Status.ENCRYPTED, sniffer.handoffCandidate(audio.id)!!.status)
     }
 
     @Test fun domMetadataUsesRealDimensionsAndDoesNotPromoteValidation() {

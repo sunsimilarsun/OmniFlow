@@ -96,7 +96,7 @@ class BrowserMediaPresentationTest {
         }
         assertFalse(BrowserMediaPresentation.hasVerifiedAlternative(web.copy(pageUrl = ""), listOf(verified.copy(pageUrl = ""))))
         val row = BrowserMediaPresentation.row(web, hasVerifiedAlternative = true)
-        assertTrue(row.contains("请查看本页已核验资源"))
+        assertTrue(row.contains("请查看本页可试播资源"))
         assertFalse(row.contains("已匹配"))
         assertFalse(row.contains("同一视频"))
     }
@@ -108,7 +108,21 @@ class BrowserMediaPresentationTest {
         assertFalse(BrowserMediaPresentation.hasVerifiedAlternative(protected, listOf(protected, verified)))
         val row = BrowserMediaPresentation.row(protected, hasVerifiedAlternative = true)
         assertTrue(row.contains(MediaSniffer.Status.PROTECTED.label))
-        assertFalse(row.contains("已核验资源"))
+        assertFalse(row.contains("可试播资源"))
         assertFalse(row.contains("继续检查"))
+    }
+
+    @Test fun rowsDistinguishTrialPlaybackFromDownloadVerification() {
+        for (state in listOf(MediaSniffer.Status.UNVERIFIED, MediaSniffer.Status.NEEDS_CONTEXT,
+            MediaSniffer.Status.ENCRYPTED, MediaSniffer.Status.UNSUPPORTED)) {
+            val row = BrowserMediaPresentation.row(candidate().copy(status = state))
+            assertTrue(row.contains("可直接试播"))
+            assertTrue(row.contains("下载需另行核验或当前不支持"))
+            assertFalse(row.contains("已通过下载前核验"))
+        }
+        assertTrue(BrowserMediaPresentation.row(candidate().copy(status = MediaSniffer.Status.VERIFIED))
+            .contains("已通过下载前核验"))
+        assertFalse(BrowserMediaPresentation.row(candidate().copy(status = MediaSniffer.Status.UNSUPPORTED,
+            playbackBlocked = true)).contains("可直接试播"))
     }
 }

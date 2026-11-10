@@ -134,15 +134,17 @@ class BrowserDynamicMediaSourcesTest {
         assertTrue(sniffer.snapshot().all { it.parentId == null })
     }
 
-    @Test fun protectedBlobPreventsPerformanceCollectionAndLatePromotion() {
+    @Test fun protectedBlobDoesNotBlockUnrelatedPerformanceEvidenceOrProbeResults() {
         val sniffer = MediaSniffer()
         val url = "https://cdn.example/movie.mp4"
         sniffer.observePerformance(url)
         sniffer.observeDom("blob:https://watch.example/playing", "protected")
-        assertFalse(sniffer.observePerformance("https://cdn.example/other.mp4"))
-        assertTrue(sniffer.probeTargets().isEmpty())
-        assertFalse(sniffer.observeProbeResult(url, MediaProbePolicy.Result("VIDEO", "sample")))
-        assertTrue(sniffer.snapshot().all { it.status == MediaSniffer.Status.PROTECTED })
+        assertTrue(sniffer.observePerformance("https://cdn.example/other.mp4"))
+        assertEquals(2, sniffer.probeTargets().size)
+        assertTrue(sniffer.observeProbeResult(url, MediaProbePolicy.Result("VIDEO", "sample")))
+        assertTrue(sniffer.snapshot().single { it.url == url }.canDownload)
+        assertEquals(MediaSniffer.Status.PROTECTED, sniffer.snapshot().single { it.kind == "WEB" }.status)
+        assertEquals(1, sniffer.snapshot().count { it.status == MediaSniffer.Status.PROTECTED })
     }
 
     @Test fun knownMp4InitializationFragmentsAreNotRestoredFromResourceHistory() {

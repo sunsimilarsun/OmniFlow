@@ -113,7 +113,7 @@ class BrowserBlobActivityIntegrationTest {
             assertEquals(3, actions.size)
             assertEquals("检查页面", actions[0])
             assertTrue(actions[1].contains("继续检测") && actions[1].contains("20"))
-            assertEquals("查看本页已核验资源", actions[2])
+            assertEquals("查看本页可试播资源", actions[2])
             assertEquals("返回网页", dialog.getButton(AlertDialog.BUTTON_NEGATIVE).text.toString())
             assertFalse(actions.any { it.contains("交给") || it.contains("保存") || it.contains("复制") || it.contains("外部播放器") })
             click(dialog, 1)
@@ -219,7 +219,7 @@ class BrowserBlobActivityIntegrationTest {
         }
     }
 
-    @Test fun verifiedResourceActionFiltersUnverifiedOtherPageOldGenerationAndChildEntries() {
+    @Test fun playbackResourceActionIncludesUnverifiedButFiltersOtherPageOldGenerationAndChildEntries() {
         harness().use { h ->
             automaticVerification(false)
             val tab = currentTab(h.activity)
@@ -231,7 +231,7 @@ class BrowserBlobActivityIntegrationTest {
             @Suppress("UNCHECKED_CAST")
             val entries = field(sniffer(tab), "candidates") as MutableMap<String, MediaSniffer.Candidate>
             listOf(valid,
-                valid.copy(url = "https://cdn.example/pending.mp4", status = MediaSniffer.Status.UNVERIFIED),
+                valid.copy(url = "https://cdn.example/pending.mp4", status = MediaSniffer.Status.UNVERIFIED, title = "尚未核验的可试播视频"),
                 valid.copy(url = "https://cdn.example/other.mp4", pageUrl = "https://example.org/other"),
                 valid.copy(url = "https://cdn.example/old.mp4", pageGeneration = blob.pageGeneration - 1),
                 valid.copy(url = "https://cdn.example/child.mp4", parentId = valid.id)
@@ -239,9 +239,10 @@ class BrowserBlobActivityIntegrationTest {
             invoke(h.activity, "showCandidate", tab, blob)
             click(ShadowAlertDialog.getLatestAlertDialog(), 2)
             val dialog = ShadowAlertDialog.getLatestAlertDialog()
-            assertEquals(1, dialog.listView.adapter.count)
-            assertTrue(labels(dialog).single().startsWith("当前页已核验视频"))
-            assertFalse(labels(dialog).single().contains("internal-player-id"))
+            assertEquals(2, dialog.listView.adapter.count)
+            assertTrue(labels(dialog).any { it.startsWith("当前页已核验视频") })
+            assertTrue(labels(dialog).any { it.startsWith("尚未核验的可试播视频") })
+            assertFalse(labels(dialog).any { it.contains("internal-player-id") })
             assertNull(shadowOf(h.activity).nextStartedActivity)
         }
     }
