@@ -105,6 +105,9 @@ internal class BrowserSettingsPanel(
         destination(R.string.browser_settings_subscriptions, "subscriptions")
         destination(R.string.browser_settings_scripts, "scripts")
         section(R.string.browser_settings_downloads)
+        toggle(R.string.browser_settings_media_auto_verify, values.mediaAutoVerify) { old, checked -> old.copy(mediaAutoVerify = checked) }
+        note(R.string.browser_settings_media_auto_scope)
+        destination(R.string.browser_settings_media_detection, "sniffing")
         destination(R.string.browser_settings_download_management, "downloads")
         section(R.string.browser_settings_about_section)
         destination(R.string.browser_settings_about, "about")

@@ -41,9 +41,12 @@
     <string name="browser_settings_about_section">关于与重置</string>
     <string name="browser_settings_about">关于浏览器</string>
     <string name="browser_settings_reset">恢复常规设置</string>
-    <string name="browser_settings_reset_scope">将首页、搜索引擎、会话恢复、历史记录、首页近期显示及主题恢复默认。不会删除收藏、历史、网站数据、订阅或脚本，也不重置手势与站点规则。</string>
+    <string name="browser_settings_reset_scope">将首页、搜索引擎、会话恢复、历史记录、首页近期显示、主题及媒体自动核验恢复默认。不会删除收藏、历史、网站数据、订阅或脚本，也不重置手势与站点规则。</string>
     <string name="browser_settings_reset_confirm">恢复默认</string>
     <string name="browser_settings_save">保存</string>
     <string name="browser_settings_done">完成</string>
     <string name="browser_settings_save_error">设置无效，原设置已保留</string>
+    <string name="browser_settings_media_auto_verify">自动核验媒体资源</string>
+    <string name="browser_settings_media_auto_scope">前台浏览时有限检查已发现的资源，自动整理清单、清晰度与音轨；保存完整视频时再下载分片。</string>
+    <string name="browser_settings_media_detection">媒体检测与动态页面辅助</string>
 </resources>

@@ -1,6 +1,7 @@
 package dev.omniflow.omniflow
 
 import okhttp3.Authenticator
+import okhttp3.Call
 import okhttp3.CookieJar
 import okhttp3.Dns
 import okhttp3.OkHttpClient
@@ -14,12 +15,33 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
 /**
- * Browser-owned opt-in verifier extracted from the old MediaProbeVerifier.
+ * Browser-owned bounded verifier shared by automatic and explicit checks.
  * One HEAD and one bounded GET, with a shared request/deadline/redirect budget.
  * It is never a WebView request proxy and never fetches keys, segments or credentials.
  */
 class MediaProbeVerifier private constructor(private val testOrigins: Set<String>, private val dnsResolver: BrowserBoundedDns) {
     constructor() : this(emptySet(), BrowserBoundedDns.shared)
+
+    /** Stops an active socket as well as preventing the next HEAD/GET/redirect exchange. */
+    class Cancellation {
+        @Volatile var isCancelled: Boolean = false
+            private set
+        private val calls = mutableSetOf<Call>()
+
+        @Synchronized fun cancel() {
+            isCancelled = true
+            calls.forEach(Call::cancel)
+            calls.clear()
+        }
+
+        @Synchronized internal fun attach(call: Call): Boolean {
+            if (isCancelled) { call.cancel(); return false }
+            calls += call
+            return true
+        }
+
+        @Synchronized internal fun detach(call: Call) { calls -= call }
+    }
 
     private val testHosts = testOrigins.mapNotNull { runCatching { URI(it).host }.getOrNull() }.toSet()
     private val clientPrototype by lazy {
@@ -46,15 +68,17 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
             }
         }).build()
 
-    fun verify(rawUrl: String, safeHeaders: Map<String, String>): MediaProbePolicy.Result {
+    fun verify(rawUrl: String, safeHeaders: Map<String, String>,
+               cancellation: Cancellation? = null): MediaProbePolicy.Result {
         val url = MediaSniffer.safeHttpUrl(rawUrl)
         if (url == null || !MediaProbePolicy.canProbe(url))
             return MediaProbePolicy.Result(null, "仅验证有效的 HTTP(S) 媒体地址", state = MediaSniffer.Status.UNSUPPORTED)
         if (!permits.tryAcquire())
             return MediaProbePolicy.Result(null, "探测并发已满，请待当前验证结束")
-        val budget = Budget()
+        val budget = Budget(cancellation)
         try {
-            if (Thread.currentThread().isInterrupted) return failure("媒体验证已取消", budget)
+            if (Thread.currentThread().isInterrupted || cancellation?.isCancelled == true)
+                return failure("媒体验证已取消", budget)
             val current = url
             val client = clientFor(budget.deadline)
             var headers = MediaRequestContext.safeHeaders(safeHeaders)
@@ -106,11 +130,13 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
                 manifest = manifest, requestCount = budget.exchanges, bytesRead = budget.bytes,
                 effectiveHeaders = MediaRequestContext.safeHeaders(sample.headers))
         } catch (_: BudgetExceeded) {
-            return failure("媒体验证达到时间、跳转或请求上限", budget)
+            return failure(if (cancellation?.isCancelled == true || Thread.currentThread().isInterrupted)
+                "媒体验证已取消" else "媒体验证达到时间、跳转或请求上限", budget)
         } catch (_: UnsafeDestination) {
             return failure("目标或跳转不符合验证范围；不验证私网或 HTTPS 降级地址", budget, MediaSniffer.Status.UNSUPPORTED)
         } catch (_: Exception) {
-            return failure("验证未完成（网络、DNS、TLS 或超时）；可稍后重试", budget)
+            return failure(if (cancellation?.isCancelled == true || Thread.currentThread().isInterrupted)
+                "媒体验证已取消" else "验证未完成（网络、DNS、TLS 或超时）；可稍后重试", budget)
         } finally { permits.release() }
     }
 
@@ -118,7 +144,7 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
                         status: Int? = null) = MediaProbePolicy.Result(null, reason, status,
         state = state, requestCount = budget.exchanges, bytesRead = budget.bytes)
 
-    private class Budget {
+    private class Budget(val cancellation: Cancellation?) {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(MediaProbePolicy.TOTAL_TIMEOUT_MS)
         var exchanges = 0
         var redirects = 0
@@ -135,7 +161,7 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
         var current = initial
         var headers = initialHeaders
         while (true) {
-            if (Thread.currentThread().isInterrupted || budget.remaining() <= 0 ||
+            if (Thread.currentThread().isInterrupted || budget.cancellation?.isCancelled == true || budget.remaining() <= 0 ||
                 budget.exchanges >= MediaProbePolicy.MAX_EXCHANGES) throw BudgetExceeded()
             val parsed = URI(current)
             if (parsed.host in testHosts && MediaRequestContext.origin(current) !in testOrigins) throw UnsafeDestination()
@@ -159,8 +185,9 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
             for ((key, value) in headers) builder.header(key, value)
             val call = client.newCall(builder.build())
             call.timeout().timeout(minOf(5000L, maxOf(1L, budget.remaining())), TimeUnit.MILLISECONDS)
+            if (budget.cancellation?.attach(call) == false) throw BudgetExceeded()
             budget.exchanges++
-            call.execute().use { response ->
+            try { call.execute().use { response ->
                 if (response.code in setOf(301, 302, 303, 307, 308)) {
                     // Do not let close() drain a redirect body to keep the connection reusable.
                     call.cancel()
@@ -184,7 +211,8 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
                         body.byteStream().use { input ->
                             try {
                                 while (used < buffer.size) {
-                                    if (budget.remaining() <= 0 || Thread.currentThread().isInterrupted) throw BudgetExceeded()
+                                    if (budget.remaining() <= 0 || Thread.currentThread().isInterrupted ||
+                                        budget.cancellation?.isCancelled == true) throw BudgetExceeded()
                                     val count = input.read(buffer, used, buffer.size - used)
                                     if (count < 0) { ended = true; break }
                                     if (count == 0) break
@@ -216,7 +244,7 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
                     return Sample(response.code, response.header("Content-Type"), buffer.copyOf(used),
                         current, headers, complete, total)
                 }
-            }
+            } } finally { budget.cancellation?.detach(call) }
         }
     }
 

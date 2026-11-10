@@ -31,10 +31,19 @@ class MediaSniffer {
         val durationSeconds: Double? = null,
         val variants: List<BrowserMediaManifest.Variant> = emptyList(),
         val parentId: String? = null,
-        val resolution: String? = null
+        val resolution: String? = null,
+        val title: String = "",
+        val audioTracks: List<BrowserMediaManifest.AudioTrack> = emptyList(),
+        val segmentCount: Int? = null,
+        val isLive: Boolean? = null,
+        val manifestType: String? = null,
+        val audioGroupId: String? = null,
+        val isAudioTrack: Boolean = false,
+        val titleFromMedia: Boolean = false
     ) {
         val id: String = key(url, contextIdentity)
-        val canHandoff: Boolean = status == Status.VERIFIED && safeHttpUrl(url) != null
+        // Children must resolve through handoffCandidate so the master retains external audio.
+        val canHandoff: Boolean = parentId == null && status == Status.VERIFIED && safeHttpUrl(url) != null
     }
 
     data class Potential(val url: String, val safeHeaders: Map<String, String>,
@@ -54,6 +63,7 @@ class MediaSniffer {
     private var pageProtected = false
     @Volatile private var epoch = 0L
     private var page = ""
+    private var pageTitle = ""
 
     fun generation(): Long = epoch
 
@@ -64,6 +74,7 @@ class MediaSniffer {
         attempted.clear(); attemptSequence = 0L
         pageProtected = false
         page = safeHttpUrl(pageUrl).orEmpty()
+        pageTitle = ""
         return epoch
     }
 
@@ -73,8 +84,8 @@ class MediaSniffer {
     }
 
     /**
-     * All request callbacks are passive. Only a subsequent user tap triggers
-     * a limited probe of these already-observed, media-looking GET requests.
+     * Request callbacks only collect evidence. The bounded probe controller decides
+     * when to verify these already-observed, media-looking GET requests.
      */
     @Synchronized
     fun observePotentialRequest(
@@ -143,31 +154,42 @@ class MediaSniffer {
         val potential = potentials[id]
         val existing = candidates[id]
         if (existing?.status == Status.PROTECTED || pageProtected || safe in protectedUrls) return false
+        val manifest = result.manifest
+        val resultState = when {
+            manifest?.protectedContent == true -> Status.PROTECTED
+            manifest?.supported == false -> Status.UNSUPPORTED
+            else -> result.state
+        }
         if (id !in attempted && attempted.size >= MAX_CANDIDATES + MediaProbePolicy.MAX_PENDING_REQUESTS) {
             val oldest = attempted.entries.minByOrNull { it.value.sequence }?.key
             if (oldest != null) attempted.remove(oldest)
         }
-        attempted[id] = Attempt(++attemptSequence, result.state)
+        attempted[id] = Attempt(++attemptSequence, resultState)
         if (result.kind == null) {
             if (diagnostics.size < MediaProbePolicy.MAX_PROBES_PER_SCAN) {
                 val host = try { URI(safe).host.orEmpty() } catch (_: Exception) { "" }
-                diagnostics[id] = Diagnostic(host, result.evidence, result.state)
+                diagnostics[id] = Diagnostic(host, result.evidence, resultState)
             }
-            if (existing != null) candidates[id] = existing.copy(status = result.state, evidence = result.evidence)
+            if (existing != null) candidates[id] = existing.copy(status = resultState, evidence = result.evidence)
             return false
         }
         val kind = result.kind
         val label = result.evidence +
             (if (result.playlistType.isNotEmpty()) " · " + result.playlistType else "")
         if (existing == null && candidates.size >= MAX_CANDIDATES) return false
-        val manifest = result.manifest
         candidates[id] = Candidate(
             safe, kind, existing?.source ?: Source.PROBE,
             existing?.safeHeaders ?: potential?.safeHeaders ?: emptyMap(), label,
-            result.state, page, contextIdentity, epoch, result.mimeType, result.sizeBytes,
-            manifest?.durationSeconds, manifest?.variants.orEmpty(), existing?.parentId, existing?.resolution
+            resultState, page, contextIdentity, epoch, result.mimeType, result.sizeBytes,
+            if (manifest != null) manifest.durationSeconds else existing?.durationSeconds,
+            manifest?.variants.orEmpty(), existing?.parentId, existing?.resolution,
+            title = existing?.title ?: pageTitle,
+            audioTracks = manifest?.audioTracks.orEmpty(), segmentCount = manifest?.segmentCount,
+            isLive = manifest?.isLive, manifestType = manifest?.type,
+            audioGroupId = existing?.audioGroupId, isAudioTrack = existing?.isAudioTrack ?: false,
+            titleFromMedia = existing?.titleFromMedia ?: false
         )
-        if (result.state == Status.PROTECTED) {
+        if (resultState == Status.PROTECTED) {
             protectedUrls += safe
             for ((candidateId, candidate) in candidates.toMap()) {
                 if (candidate.url == safe || candidateId == existing?.parentId || candidate.parentId == id)
@@ -179,6 +201,7 @@ class MediaSniffer {
         if (manifest != null) {
             for (fragment in manifest.segmentUrls) {
                 val fragmentId = key(fragment, contextIdentity)
+                if (fragmentId == id) continue
                 fragments += fragmentId
                 candidates.remove(fragmentId); potentials.remove(fragmentId)
                 attempted.remove(fragmentId)
@@ -187,17 +210,112 @@ class MediaSniffer {
                 val variantId = key(variant.url, contextIdentity)
                 val previous = candidates[variantId]
                 if (previous == null && candidates.size >= MAX_CANDIDATES) break
-                val inheritedState = if (result.state == Status.PROTECTED) Status.PROTECTED else Status.UNVERIFIED
-                candidates[variantId] = previous?.copy(parentId = id, resolution = variant.resolution,
+                val inheritedState = if (resultState == Status.PROTECTED) Status.PROTECTED else Status.UNVERIFIED
+                if (variantId == id || hasAncestor(id, variantId)) continue
+                candidates[variantId] = previous?.copy(parentId = previous.parentId ?: id, resolution = variant.resolution,
+                    audioGroupId = variant.audioGroupId,
                     status = if (inheritedState == Status.PROTECTED) inheritedState else previous.status)
                     ?: Candidate(variant.url, "HLS", Source.MANIFEST,
                         MediaRequestContext.forRedirect(result.effectiveHeaders,
                             result.finalUrl ?: safe, variant.url),
                         "主清单声明的清晰度；尚未验证该子清单", inheritedState,
                         page, contextIdentity, epoch, "application/vnd.apple.mpegurl", parentId = id,
-                        resolution = variant.resolution)
+                        resolution = variant.resolution, title = pageTitle, audioGroupId = variant.audioGroupId)
+            }
+            for (audio in manifest.audioTracks) {
+                val audioUrl = audio.url ?: continue
+                val audioId = key(audioUrl, contextIdentity)
+                if (audioId == id || hasAncestor(id, audioId)) continue
+                val previous = candidates[audioId]
+                if (previous == null && candidates.size >= MAX_CANDIDATES) break
+                val state = if (resultState == Status.PROTECTED) Status.PROTECTED else previous?.status ?: Status.UNVERIFIED
+                candidates[audioId] = previous?.copy(parentId = previous.parentId ?: id,
+                    audioGroupId = audio.groupId, isAudioTrack = true, status = state)
+                    ?: Candidate(audioUrl, "HLS", Source.MANIFEST,
+                        MediaRequestContext.forRedirect(result.effectiveHeaders, result.finalUrl ?: safe, audioUrl),
+                        "主清单声明的独立音轨；尚未验证该音轨清单", state,
+                        page, contextIdentity, epoch, "application/vnd.apple.mpegurl", parentId = id,
+                        title = pageTitle, audioGroupId = audio.groupId, isAudioTrack = true)
             }
         }
+        propagateProtection()
+        return true
+    }
+
+    /** Only explicit manifest references create groups; page/title/URL resemblance never does. */
+    @Synchronized
+    fun groupedSnapshot(): List<Candidate> = rankedSnapshot().filter { entry ->
+        val parent = entry.parentId?.let(candidates::get)
+        parent == null || parent.contextIdentity != entry.contextIdentity || parent.pageGeneration != epoch
+    }
+
+    /** Return the authoritative master even when it is blocked, so callers can show its real state. */
+    @Synchronized
+    fun handoffCandidate(id: String): Candidate? {
+        var current = candidates[id] ?: return null
+        val seen = hashSetOf<String>()
+        while (current.parentId != null) {
+            if (!seen.add(current.id)) return null
+            val parent = candidates[current.parentId] ?: return null
+            if (parent.contextIdentity != current.contextIdentity || parent.pageGeneration != epoch) return null
+            current = parent
+        }
+        return current.takeIf { it.pageGeneration == epoch }
+    }
+
+    private fun hasAncestor(id: String, possibleAncestor: String): Boolean {
+        var next = candidates[id]?.parentId
+        val seen = hashSetOf<String>()
+        while (next != null && seen.add(next)) {
+            if (next == possibleAncestor) return true
+            next = candidates[next]?.parentId
+        }
+        return false
+    }
+
+    private fun propagateProtection() {
+        // Include sibling and shared-audio relationships: no verified child may reopen a protected group.
+        repeat(MAX_CANDIDATES) {
+            var changed = false
+            for ((id, parent) in candidates.toMap()) {
+                val related = (parent.variants.map { it.url } + parent.audioTracks.mapNotNull { it.url })
+                    .map { key(it, parent.contextIdentity) }.toSet() +
+                    candidates.values.filter { it.parentId == id }.map { it.id }
+                if (parent.status == Status.PROTECTED || related.any { candidates[it]?.status == Status.PROTECTED }) {
+                    for (member in related + id) {
+                        val item = candidates[member] ?: continue
+                        if (item.status != Status.PROTECTED) {
+                            candidates[member] = item.copy(status = Status.PROTECTED,
+                                evidence = "该资源或同组清单含保护信息；保持网页内播放")
+                            changed = true
+                        }
+                    }
+                }
+            }
+            if (!changed) return
+        }
+    }
+
+    @Synchronized
+    fun setPageTitle(title: String) {
+        pageTitle = cleanTitle(title)
+        for ((id, entry) in candidates.toMap()) {
+            if (!entry.titleFromMedia) candidates[id] = entry.copy(title = pageTitle)
+        }
+    }
+
+    /** DOM metadata is descriptive evidence only; it never changes verification or protection. */
+    @Synchronized
+    fun observeDomMetadata(url: String, title: String, width: Int, height: Int,
+        contextIdentity: String = "", expectedGeneration: Long = generation()): Boolean {
+        if (expectedGeneration != epoch) return false
+        val entry = candidates[key(url.substringBefore('#'), contextIdentity)] ?: return false
+        val mediaTitle = cleanTitle(title)
+        val dimensions = if (width in 1..65535 && height in 1..65535) "${width}x${height}" else null
+        val updated = entry.copy(title = mediaTitle.ifBlank { entry.title },
+            titleFromMedia = entry.titleFromMedia || mediaTitle.isNotBlank(), resolution = entry.resolution ?: dimensions)
+        if (updated == entry) return false
+        candidates[entry.id] = updated
         return true
     }
 
@@ -216,7 +334,8 @@ class MediaSniffer {
             "AUDIO" -> 40
             else -> 0
         }
-        kind + (if (entry.evidence.isNotEmpty()) 30 else 0) +
+        kind + (if (entry.parentId == null) 100 else 0) + (if (entry.manifestType == "MASTER") 100 else 0) +
+            (if (entry.evidence.isNotEmpty()) 30 else 0) +
             (if (entry.source == Source.DOM) 10 else 0)
     }
 
@@ -277,7 +396,7 @@ class MediaSniffer {
             if (protected) "网页播放器已关联受保护媒体；不导出密钥" else
                 "blob/MSE 是网页内地址；尚未找到并验证可独立使用的 HTTP(S) 资源",
             status = if (protected || pageProtected) Status.PROTECTED else Status.WEB_ONLY,
-            pageUrl = page, contextIdentity = contextIdentity, pageGeneration = epoch)
+            pageUrl = page, contextIdentity = contextIdentity, pageGeneration = epoch, title = pageTitle)
         return true
     }
 
@@ -288,6 +407,7 @@ class MediaSniffer {
         for ((id, entry) in candidates.toMap()) if (entry.url == url)
             candidates[id] = entry.copy(status = Status.PROTECTED,
                 evidence = "网页播放器已关联受保护媒体；所有相同地址上下文均禁止交接")
+        propagateProtection()
     }
 
     @Synchronized
@@ -317,7 +437,7 @@ class MediaSniffer {
         if (candidates.size >= MAX_CANDIDATES) return false
         candidates[id] = Candidate(url, kind, source, headers,
             status = if (pageProtected || url in protectedUrls) Status.PROTECTED else Status.UNVERIFIED, pageUrl = page,
-            contextIdentity = contextIdentity, pageGeneration = epoch)
+            contextIdentity = contextIdentity, pageGeneration = epoch, title = pageTitle)
         return true
     }
 
@@ -326,6 +446,7 @@ class MediaSniffer {
         const val MAX_URL_LENGTH = 2048
         private val domHints = setOf("video", "audio", "source", "hls", "dash", "protected", "blob")
         private fun key(url: String, context: String): String = MediaRequestContext.sha256(url + "\u0000" + context)
+        private fun cleanTitle(value: String): String = value.filter { it >= ' ' && it != '\u007f' }.trim().take(160)
         private val extensions = mapOf(
             "m3u8" to "HLS",
             "mpd" to "DASH",
@@ -410,7 +531,11 @@ class MediaSniffer {
                     type.indexOf('dash+xml') >= 0 ? 'dash' :
                     (el.tagName.toLowerCase() === 'audio' ? 'audio' :
                       (el.tagName.toLowerCase() === 'source' ? 'source' : 'video'));
-                  found.push({url: href, hint: hint});
+                  var owner = el.tagName.toLowerCase() === 'source' ? el.parentElement : el;
+                  var title = el.getAttribute('title') || el.getAttribute('aria-label') ||
+                    (owner && (owner.getAttribute('title') || owner.getAttribute('aria-label'))) || '';
+                  found.push({url: href, hint: hint, title: title.substring(0, 160),
+                    width: owner && owner.videoWidth || 0, height: owner && owner.videoHeight || 0});
                   if (found.length >= 40) return;
                 } catch (_) {}
               }

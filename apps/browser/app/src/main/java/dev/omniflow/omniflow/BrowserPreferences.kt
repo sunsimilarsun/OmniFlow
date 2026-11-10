@@ -14,6 +14,7 @@ internal class BrowserPreferences(context: Context) {
         val showRecent: Boolean = true,
         val recordHistory: Boolean = true,
         val theme: String = "system",
+        val mediaAutoVerify: Boolean = true,
     )
 
     val defaultEngine: String get() = string("defaultEngine", "bing")
@@ -24,8 +25,9 @@ internal class BrowserPreferences(context: Context) {
     val showRecent: Boolean get() = boolean("showRecent", true)
     val recordHistory: Boolean get() = boolean("recordHistory", true)
     val theme: String get() = string("theme", "system").takeIf { it in THEMES } ?: "system"
+    val mediaAutoVerify: Boolean get() = boolean("mediaAutoVerify", true)
 
-    fun read() = Values(defaultEngine, homepageUrl, restoreSession, showRecent, recordHistory, theme)
+    fun read() = Values(defaultEngine, homepageUrl, restoreSession, showRecent, recordHistory, theme, mediaAutoVerify)
 
     fun save(value: Values) {
         require(BrowserSearchPolicy.engines.any { it.id == value.defaultEngine }) { "Invalid search engine" }
@@ -33,7 +35,8 @@ internal class BrowserPreferences(context: Context) {
         val homepage = requireNotNull(normalizeHomepage(value.homepageUrl)) { "Invalid homepage URL" }
         prefs.edit().putString("defaultEngine", value.defaultEngine).putString("homepageUrl", homepage)
             .putBoolean("restoreSession", value.restoreSession).putBoolean("showRecent", value.showRecent)
-            .putBoolean("recordHistory", value.recordHistory).putString("theme", value.theme).apply()
+            .putBoolean("recordHistory", value.recordHistory).putString("theme", value.theme)
+            .putBoolean("mediaAutoVerify", value.mediaAutoVerify).apply()
     }
 
     /** Resets only these preferences, never bookmarks, cookies, subscriptions or scripts. */

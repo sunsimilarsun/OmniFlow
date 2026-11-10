@@ -5,11 +5,13 @@ import java.net.URI
 import java.util.Locale
 
 /**
- * Pure classification and public-address rules for opt-in B3.2b probing.
+ * Pure classification and public-address rules for bounded media verification.
  * No network operations are performed by this class.
  */
 object MediaProbePolicy {
     const val MAX_PROBES_PER_SCAN = 12
+    /** Automatic work never retries an identifier or exceeds this budget for one page generation. */
+    const val MAX_AUTO_PROBES_PER_PAGE = 12
     const val MAX_PENDING_REQUESTS = 80
     const val MAX_RESPONSE_BYTES = 32 * 1024
     const val MAX_REDIRECTS = 3

@@ -1,14 +1,21 @@
 # OmniFlow Browser
 
-独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.2.0-dev` / `4`，minSdk 24、targetSdk 36。只编译本目录的源码，不需要安装 Core、Search 或 Media。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
+独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.3.0-dev` / `5`，minSdk 24、targetSdk 36。只编译本目录的源码，不需要安装 Core、Search 或 Media。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
 
 独立工程保留原生 WebView 浏览器的标签页、书签、历史、阅读、广告过滤与用户脚本，并提供独立入口、网站权限、文件选择、媒体有限验证和独立 Media 发送端。没有引入 Flutter、Media3、ZIP 宿主或后台 HTTP 代理。
 
 产品行为、界面入口、手势、网站与脚本管理、媒体交接、数据清理及后续缺口见[完整功能设计](../../docs/BROWSER_FUNCTIONAL_DESIGN.md)。文档区分当前实现与尚未实现的建议，并逐项对照原 BR 功能台账。
 
-本轮功能、验证与 APK 交付入口见[0.2.0 完善与构建报告](../../docs/BROWSER_PRODUCT_COMPLETION_20261110.md)。历史 Windows 构建见 `docs/BROWSER_BAR_GESTURES_LINT_20261109.md` 和 `docs/BROWSER_LOCAL_BUILD_20261109.md`；原始源码交接见 `docs/dev_handoffs/Browser_Standalone_V1_20261109.md`。**安装、WebView 真机、性能和真实双 APK 联调仍需设备验收。** 本地模拟与 HTTP 成功不能替代这些项目。
+本轮功能、验证与 APK 交付入口见[0.3.0 媒体核验与合并交付报告](../../docs/BROWSER_MEDIA_DISCOVERY_20261110.md)。[0.2.0 完善与构建报告](../../docs/BROWSER_PRODUCT_COMPLETION_20261110.md)、`docs/BROWSER_BAR_GESTURES_LINT_20261109.md` 和 `docs/BROWSER_LOCAL_BUILD_20261109.md` 保留历史 Windows 构建证据；原始源码交接见 `docs/dev_handoffs/Browser_Standalone_V1_20261109.md`。**安装、WebView 真机、性能和真实双 APK 联调仍需设备验收。** 本地模拟与 HTTP 成功不能替代这些项目。
 
-## 0.2.0 功能完善
+## 0.3.0 媒体自动核验与归组
+
+- 前台自动有限核验已发现的媒体，默认开启、设置可关闭；每页最多 12 个候选、并发 2，不自动下载视频分片。切页、切标签、退后台和关闭检测会取消请求，失败可手动重试。
+- 列表实时展示媒体名称、清单或 DOM 提供的清晰度、独立音轨、可确定的时长/分片数量与核验状态，缺失信息明确显示未知。
+- HLS 同一主清单的版本与音轨归为一项，交接保留完整主清单以便 Media 选择音视频轨道。保护状态传播到整组，子项不能绕过主清单状态。
+- 选择保存后由 Media 下载；支持的完整离线缓存可在配套 Media 中合并导出。Browser 不引入下载器或封装引擎，DASH 仍只识别、不能从 Browser 交接。
+
+## 保留的 0.2.0 功能完善
 
 - 菜单统一为“阅读模式”“下载”“设置”。下载区分普通文件系统管理器与 Media 媒体任务，站点清理和脚本授权范围明确说明。
 - 内置原生首页显示最多 12 个固定收藏及可关闭的 6 条最近访问，仍使用底部唯一搜索输入。首页无远程内容请求。

@@ -9,8 +9,8 @@ android {
         applicationId = "dev.omniflow.browser"
         minSdk = 24
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.2.0-dev"
+        versionCode = 5
+        versionName = "0.3.0-dev"
         ndk {
             // Preserve the ARM64 native-library contract; build_browser.ps1 checks the APK.
             // This Kotlin/WebView app currently packages no native libraries.
