@@ -10,6 +10,7 @@ import android.content.pm.ResolveInfo
 import android.content.pm.Signature
 import android.net.Uri
 import android.os.Looper
+import android.os.Bundle
 import android.webkit.CookieManager
 import android.widget.TextView
 import java.net.InetAddress
@@ -77,7 +78,7 @@ class BrowserMediaSavePreparationTest {
     }
 
     @Suppress("DEPRECATION")
-    private fun installReceiver(context: Context) {
+    private fun installReceiver(context: Context, capability: Any? = null, sameSignature: Boolean = true) {
         val manager = context.packageManager
         val signature = Signature(byteArrayOf(1, 2, 3, 4))
         val browser = manager.getPackageInfo(context.packageName, 0)
@@ -88,16 +89,25 @@ class BrowserMediaSavePreparationTest {
         val receiver = ActivityInfo().apply {
             packageName = target; name = "dev.omniflow.media.MediaHandoffActivity"
             exported = true; enabled = true; applicationInfo = app
+            metaData = Bundle().apply {
+                when (capability) {
+                    is Int -> putInt(BrowserMediaHandoffSender.IDENTITY_AES128_CAPABILITY, capability)
+                    is String -> putString(BrowserMediaHandoffSender.IDENTITY_AES128_CAPABILITY, capability)
+                }
+            }
         }
         shadowOf(manager).installPackage(PackageInfo().apply {
-            packageName = target; applicationInfo = app; signatures = arrayOf(signature); activities = arrayOf(receiver)
+            packageName = target; applicationInfo = app
+            signatures = arrayOf(if (sameSignature) signature else Signature(byteArrayOf(9, 8, 7)))
+            activities = arrayOf(receiver)
         })
         shadowOf(manager).addResolveInfoForIntent(Intent(BrowserMediaHandoffContract.ACTION)
             .setPackage(target).addCategory(Intent.CATEGORY_DEFAULT), ResolveInfo().apply { activityInfo = receiver })
     }
 
     private inner class Harness(val code: Int = 200, val type: String = "video/mp4",
-        val body: ByteArray = mp4, holdGet: Boolean = false) : AutoCloseable {
+        val body: ByteArray = mp4, holdGet: Boolean = false, capability: Any? = null,
+        sameSignature: Boolean = true) : AutoCloseable {
         val arrived = CountDownLatch(1)
         val release = CountDownLatch(if (holdGet) 1 else 0)
         val requests = CopyOnWriteArrayList<RecordedRequest>()
@@ -122,7 +132,7 @@ class BrowserMediaSavePreparationTest {
         val tab = invoke(activity, "currentTab")!!
         val sniffer = field(tab, "sniffer") as MediaSniffer
         init {
-            installReceiver(activity)
+            installReceiver(activity, capability, sameSignature)
             activity.javaClass.getDeclaredField("mediaSaveVerifier\$delegate").apply { isAccessible = true }
                 .set(activity, lazyOf(MediaProbeVerifier.forLocalTests(origin)))
             invoke(activity, "resetMediaDocument", tab, "$origin/watch")
@@ -199,6 +209,61 @@ class BrowserMediaSavePreparationTest {
         }
     }
 
+    private fun aesPlaylist() = ("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:41\n" +
+        "#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin?token=private\"\n#EXTINF:2,\nsegment?id=1\n" +
+        "#EXT-X-KEY:METHOD=AES-128,URI=\"rotated-key\",IV=0x2a\n#EXTINF:2,\nimage.jpg\n" +
+        "#EXT-X-KEY:METHOD=NONE\n#EXTINF:2,\nclear\n#EXT-X-ENDLIST\n").toByteArray()
+
+    @Test fun eligibleAesSavingUsesV1OnlyWithTheReceiverCapabilityAndNeverFetchesKeysInBrowser() {
+        for (operation in listOf("download", "play_and_save")) Harness(type = "application/vnd.apple.mpegurl",
+            body = aesPlaylist(), capability = 1).use { h ->
+            val candidate = h.seed("/index.m3u8?token=signed")
+            h.save(candidate, operation)
+            h.waitForCompletion()
+            val current = h.sniffer.handoffCandidate(candidate.id)!!
+            assertEquals(MediaSniffer.Status.ENCRYPTED, current.status)
+            assertTrue(current.aes128SaveEligible)
+            assertTrue(current.canDownload)
+            val request = h.sent()
+            assertEquals(1, request.version)
+            assertEquals(operation, request.operation)
+            assertEquals(candidate.url, request.uri)
+            assertEquals("application/vnd.apple.mpegurl", request.mimeType)
+            assertEquals(2, h.requests.size)
+            assertTrue(h.requests.all { it.path!!.startsWith("/index.m3u8?") })
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+        }
+    }
+
+    @Test fun inheritedEncryptedClassificationReceivesItsOwnSingleExplicitCheckBeforeSaving() {
+        Harness(type = "application/vnd.apple.mpegurl", body = aesPlaylist(), capability = 1).use { h ->
+            val candidate = h.seed("/index.m3u8")
+            h.sniffer.observeProbeResult(candidate.url, MediaProbePolicy.Result("HLS", "同组观察到 AES-128",
+                state = MediaSniffer.Status.ENCRYPTED), candidate.contextIdentity, candidate.pageGeneration)
+            assertFalse(h.sniffer.handoffCandidate(candidate.id)!!.canDownload)
+            h.save(candidate)
+            h.waitForCompletion()
+            assertEquals("play_and_save", h.sent().operation)
+            assertEquals(2, h.requests.size)
+        }
+    }
+
+    @Test fun aesNeverReachesAnOldReceiverWrongCapabilityTypeOrDifferentSignature() {
+        val cases = listOf(null to true, "1" to true, 0 to true, 2 to true, 1 to false)
+        for ((capability, sameSignature) in cases) Harness(type = "application/vnd.apple.mpegurl",
+            body = aesPlaylist(), capability = capability, sameSignature = sameSignature).use { h ->
+            val candidate = h.seed("/index.m3u8")
+            h.save(candidate)
+            h.waitForCompletion()
+            assertTrue(h.sniffer.handoffCandidate(candidate.id)!!.aes128SaveEligible)
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+            assertNull(field(h.activity, "pendingMediaRequestId"))
+            assertTrue(ShadowAlertDialog.getLatestAlertDialog().findViewById<TextView>(android.R.id.message)
+                .text.contains("当前版本未声明此能力"))
+            assertEquals(2, h.requests.size)
+        }
+    }
+
     @Test fun savingAnUnverifiedResourceTakesOverBusyBackgroundVerification() {
         Harness(holdGet = true).use { h ->
             val candidate = h.seed()
@@ -223,7 +288,7 @@ class BrowserMediaSavePreparationTest {
     }
 
     @Test fun failedChecksShowTheirOutcomeWithoutRetryingOrCreatingATask() {
-        val aes = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXTINF:2,\nseg.ts\n#EXT-X-ENDLIST\n".toByteArray()
+        val aes = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:2,\nseg.ts\n#EXT-X-ENDLIST\n".toByteArray()
         data class Case(val code: Int, val type: String, val body: ByteArray, val status: MediaSniffer.Status)
         for (case in listOf(Case(403, "text/html", "denied".toByteArray(), MediaSniffer.Status.NEEDS_CONTEXT),
             Case(200, "application/vnd.apple.mpegurl", aes, MediaSniffer.Status.ENCRYPTED),
@@ -245,7 +310,7 @@ class BrowserMediaSavePreparationTest {
                 assertTrue(feedback.findViewById<TextView>(android.R.id.message).text.contains("当前未满足保存条件"))
                 idle()
                 assertEquals("No recursive check, segment or key request", 2, h.requests.size)
-                if (case.status != MediaSniffer.Status.UNVERIFIED) {
+                if (case.status !in setOf(MediaSniffer.Status.UNVERIFIED, MediaSniffer.Status.ENCRYPTED)) {
                     h.save(candidate)
                     assertNull(field(h.activity, "pendingMediaSave"))
                     assertEquals(2, h.requests.size)

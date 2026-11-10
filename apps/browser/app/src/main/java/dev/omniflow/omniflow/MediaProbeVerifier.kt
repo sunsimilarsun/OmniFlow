@@ -117,8 +117,8 @@ class MediaProbeVerifier private constructor(private val testOrigins: Set<String
             val protection = if (finding.kind in setOf("VIDEO", "AUDIO")) scanProtectionBoxes(sample.bytes) else 0
             val state = when {
                 manifest?.protectedContent == true || protection > 0 -> MediaSniffer.Status.PROTECTED
-                manifest?.standardEncryption == true -> MediaSniffer.Status.ENCRYPTED
                 manifest?.supported == false || protection < 0 -> MediaSniffer.Status.UNSUPPORTED
+                manifest?.standardEncryption == true -> MediaSniffer.Status.ENCRYPTED
                 else -> MediaSniffer.Status.VERIFIED
             }
             return MediaProbePolicy.Result(finding.kind,

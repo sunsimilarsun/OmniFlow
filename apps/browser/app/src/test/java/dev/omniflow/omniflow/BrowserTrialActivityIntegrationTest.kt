@@ -236,12 +236,12 @@ class BrowserTrialActivityIntegrationTest {
         harness().use { h ->
             val tab = tab(h.activity)
             val candidate = seed(tab)
-            sniffer(tab).observeProbeResult(candidate.url, MediaProbePolicy.Result("HLS", "AES-128",
-                state = MediaSniffer.Status.ENCRYPTED), candidate.contextIdentity, candidate.pageGeneration)
+            sniffer(tab).observeProbeResult(candidate.url, MediaProbePolicy.Result("HLS", "该清单包含未支持的分片特性",
+                state = MediaSniffer.Status.UNSUPPORTED), candidate.contextIdentity, candidate.pageGeneration)
             invoke(h.activity, "sendMedia", tab, candidate, "play_and_save")
             val dialog = ShadowAlertDialog.getLatestAlertDialog()
             assertTrue(dialog.isShowing)
-            assertTrue(dialog.findViewById<TextView>(android.R.id.message).text.contains("当前不支持保存或合并"))
+            assertTrue(dialog.findViewById<TextView>(android.R.id.message).text.contains("未支持的分片特性"))
             assertEquals(View.GONE, dialog.getButton(AlertDialog.BUTTON_NEUTRAL).visibility)
             assertNull(shadowOf(h.activity).nextStartedActivity)
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()

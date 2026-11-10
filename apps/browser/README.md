@@ -1,6 +1,6 @@
 # OmniFlow Browser
 
-独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.4.2-dev` / `9`，minSdk 24、targetSdk 36。只编译本目录的源码，浏览功能不需要安装 Core、Search 或 Media；媒体播放请配套 Media `0.4.2-dev`。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
+独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.4.3-dev` / `10`，minSdk 24、targetSdk 36。只编译本目录的源码，浏览功能不需要安装 Core、Search 或 Media；媒体保存请配套 Media `0.4.3-dev`。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
 
 独立工程保留原生 WebView 浏览器的标签页、书签、历史、阅读、广告过滤与用户脚本，并提供独立入口、网站权限、文件选择、媒体有限验证和独立 Media 发送端。没有引入 Flutter、Media3、ZIP 宿主或后台 HTTP 代理。
 
@@ -8,7 +8,15 @@
 
 历史功能、验证与 APK 交付记录见[0.3.0 媒体核验与合并交付报告](../../docs/BROWSER_MEDIA_DISCOVERY_20261110.md)、[0.3.1 动态媒体修正报告](../../docs/BROWSER_BLOB_DISCOVERY_20261110.md)与[0.2.0 完善与构建报告](../../docs/BROWSER_PRODUCT_COMPLETION_20261110.md)；`docs/BROWSER_BAR_GESTURES_LINT_20261109.md` 和 `docs/BROWSER_LOCAL_BUILD_20261109.md` 保留更早的 Windows 构建证据。原始源码交接见 `docs/dev_handoffs/Browser_Standalone_V1_20261109.md`。旧版本通过数和 APK 不作为当前版本的验证结果；设备安装、用户复测与自动构建证据分别记录。
 
-## 0.4.2 简化媒体播放
+## 0.4.3 标准 AES-128 点播保存
+
+- 完整、单级 HLS MEDIA 点播清单通过有限检查后，可向明确声明能力的配套 Media 申请标准 identity AES-128 保存/边下边播。支持合法默认序列 IV、显式 IV、密钥轮换和 AES/NONE 切换；Browser 不获取密钥或分片，实际密钥、下载与合并由 Media 再检查。
+- 保存证明只属于当前 URL、请求上下文和文档代次，不跟随加密状态传播到其他条目。此前仅观察到加密状态的资源，点击保存会检查当前清单，不要求用户先手动核验。
+- 仅向同签名、唯一 V1 接收 Activity 且声明整数能力 `dev.omniflow.media.capability.IDENTITY_AES128_HLS_VOD=1` 的 Media 交接。旧版或不兼容版本显示升级原因，不创建待回执请求；V1 JSON 结构不变。
+- 当前不开放加密主清单、MAP、BYTERANGE、SESSION-KEY、直播、低延迟或不连续清单的保存；SAMPLE-AES、未知密钥格式和 DRM 保持原有明确限制。分片后缀不作为格式证明，Media 处理真实内容。详情保留具体原因。
+- 实现范围、实际构建和设备验收见[标准 AES 保存报告](../../docs/BROWSER_AES_HLS_SAVE_20261110.md)，旧版本通过数不替代本版验证。
+
+## 保留的 0.4.2 简化媒体播放
 
 - 媒体列表每项直接提供“播放 / 复制 / 更多”，点名称也播放；已知需要网页处理的资源改为“查看”，不伪装为可播放链接。
 - 列表保留名称、清晰度、时长等内容信息，核验细节放入更多。外部播放器、下载、边下边播、备用地址选择和资源详情集中在更多中。
@@ -28,9 +36,9 @@
 - 媒体详情提供“直接试播 · Media”，不等待自动核验完成。发送前停止核验并重查当前标签、文档代次和资源状态；已确认的保护、非媒体、仅网页内部地址与分片不能进入独立试播。
 - 当前资源始终排第一，备用资源由用户逐项勾选，总数最多 5 个；不自动把同页视频视为同一内容。配套 Media 只在尚未成功播放时，遇到错误、空资源或 12 秒准备超时切换到下一候选；成功播放后的中断、暂停和结束不会自动跳到其他视频。
 - V2 试播向同签名 Media 临时发送所选资源的必要 UA、符合来源页约束的 Referer/Origin，以及点击试播时从 WebView 为精确 HTTPS 资源 URL 读取的 Cookie。上下文限定资源 origin，跨 origin 跳转或子资源不继承；不发送 Authorization，不写入任务库、历史或 Activity 保存状态，也不交给外部播放器或剪贴板。
-- MediaKeys 证据只作用于对应地址；明确清单引用才传播到关联组，不再把同页所有 HTTP 资源标为受保护。普通 identity AES-128 HLS 标为“标准加密 · 可尝试播放”，当前不支持下载或合并；SAMPLE-AES、未接入的 KEYFORMAT、EME 和 ContentProtection 显示具体限制。
+- MediaKeys 证据只作用于对应地址；明确清单引用才传播到关联组，不再把同页所有 HTTP 资源标为受保护。普通 identity AES-128 HLS 标为“标准加密 · 可尝试播放”，0.4.3 的有限保存支持见上文；SAMPLE-AES、未接入的 KEYFORMAT、EME 和 ContentProtection 显示具体限制。
 - 无后缀地址若已有媒体 Accept/DOM 证据，保留其媒体类型。只有先前观察到的疑似媒体 GET 在有限核验返回需要上下文时，才补为“待识别媒体”候选供尝试，不伪造 MIME 或已验证状态；任意网页 403 不会自动变成视频。
-- 下载与边下边播继续走 V1 严格核验，不附 Cookie；试播成功不授予保存或合并能力。DASH、直播或超出 Browser 保存核验范围的媒体可尝试播放，实际支持由播放器决定。
+- 下载与边下边播继续走 V1 有限核验，不附 Cookie；标准 AES-128 增加能力门控，试播成功本身不授予保存或合并能力。DASH、直播或超出 Browser 保存核验范围的媒体可尝试播放，实际支持由播放器决定。
 
 ## 保留的 0.3.1 动态媒体发现
 
@@ -107,7 +115,7 @@ DNS 等待使用剩余总预算与 2.5 秒中较小者；系统解析即使不�
 - HLS：区分主清单与媒体清单，展开不同清晰度，保留完整查询参数，解析相对路径并抑制分片。
 - DASH：识别 MPD，可交给 Media 试播；Browser 未实现下载分段重建。
 - blob/MSE：blob 本身保持网页内资源状态，独立观察到的 HTTP(S) 候选可单独试播；不自动认定它们对应同一个视频。
-- 普通 identity AES-128 HLS：允许试播，禁止当前下载/合并。EME、ContentProtection、未接入的加密方式或密钥格式：显示具体证据，仅限制对应地址或明确关联组。有限样本不能证明文件后部没有保护信息。
+- 普通 identity AES-128 HLS：允许试播；完整单级点播清单按 0.4.3 的独立证明与配套 Media 能力申请保存/合并，其余布局显示具体原因。EME、ContentProtection、未接入的加密方式或密钥格式：显示具体证据，仅限制对应地址或明确关联组。有限样本不能证明文件后部没有保护信息。
 
 Media action / 目标包 / extra 沿用既有入口；下载、边下边播和媒体库使用 V1，直接试播使用 V2。V1 资料见 `contract-fixtures/README.md`。`accepted` 只表示接收请求，不表示播放或下载成功。无回执不自动重发；下载请求保留等待 ID，临时试播收到返回后清除等待 ID。Browser 不拥有 Media 播放服务或下载任务，也不向 Media 暴露数据库、CookieStore 或目录。
 

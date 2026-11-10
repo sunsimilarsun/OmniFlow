@@ -31,8 +31,9 @@ object BrowserMediaManifest {
         val audioTracks: List<AudioTrack> = emptyList(),
         val segmentCount: Int? = null,
         val isLive: Boolean? = null,
-        /** Standard identity AES-128 can be tried by a player, but is outside Browser's download contract. */
-        val standardEncryption: Boolean = false
+        val standardEncryption: Boolean = false,
+        /** Complete, bounded VOD syntax only; Media must validate keys, actual segments and offline support. */
+        val aes128SaveEligible: Boolean = false
     )
 
     const val MAX_VARIANTS = 24
@@ -66,7 +67,8 @@ object BrowserMediaManifest {
                 line.startsWith("#EXT-X-KEY:") || line.startsWith("#EXT-X-SESSION-KEY:") -> {
                     // Player-supported encryption is distinct from DRM or an unimplemented key format.
                     // Browser only classifies the declaration; it never requests a key.
-                    val attrs = attributes(line.substringAfter(':'))
+                    val attrs = encryptionAttributes(line.substringAfter(':'))
+                    if (attrs == null) { unsupported = true; continue }
                     val method = attrs["METHOD"]
                     val identity = attrs["KEYFORMAT"].let { it == null || it == "identity" }
                     when {
@@ -156,12 +158,22 @@ object BrowserMediaManifest {
             unsupported = true
         if (audioTracks.groupBy { it.groupId to it.name }.any { it.value.size > 1 }) unsupported = true
         val type = if (master) "MASTER" else if (media) "MEDIA" else "UNKNOWN"
+        val aesIssue = if (!standardEncryption) null else when {
+            !complete -> "清单未完整读取"
+            unsupported -> "清单存在未支持或不完整的特性"
+            type != "MEDIA" -> "主清单尚未完成全部子清单检查"
+            !ended -> "直播清单没有完整结束边界"
+            mediaUris !in 1..MAX_SEGMENTS || total <= 0 -> "分片数量或时长超出支持范围"
+            else -> aes128SaveIssue(baseUrl, lines, mediaUris)
+        }
+        val aesSaveEligible = standardEncryption && !protected && aesIssue == null
         return Summary(type, variants.distinct(), segments,
             if (type == "MEDIA" && complete && ended && durations > 0 && !unsupported) total else null,
             protected, !unsupported,
             when {
                 protected -> "HLS 清单声明 ${unsupportedEncryption.joinToString("、")}；当前播放器未接入此加密方式或密钥格式，请在网页播放"
-                standardEncryption -> "HLS 声明标准 AES-128 加密；可交给播放器试播，当前不支持下载或合并"
+                aesSaveEligible -> "HLS 标准 AES-128 点播清单；可向配套新版 Media 申请保存，密钥与完整媒体由 Media 检查"
+                standardEncryption -> "HLS 标准 AES-128；$aesIssue，当前仅支持播放"
                 !complete -> "清单超过读取上限，尚不能确认完整内容或保护状态"
                 unsupported -> "识别为 HLS，但存在未支持或不完整的清单特性"
                 type == "MASTER" -> "HLS 主清单；清晰度与音轨来自清单标注，实际播放尚未验证"
@@ -169,7 +181,91 @@ object BrowserMediaManifest {
                 else -> "HLS 直播媒体清单；内容会随时间变化，未下载分片"
             }, audioTracks.distinct(),
             if (type == "MEDIA" && complete && !unsupported) mediaUris else null,
-            if (type == "MEDIA" && complete && !unsupported) !ended else null, standardEncryption)
+            if (type == "MEDIA" && complete && !unsupported) !ended else null, standardEncryption, aesSaveEligible)
+    }
+
+    /** No key/segment fetch: this is deliberately narrower than Media3's playback parser. */
+    private fun aes128SaveIssue(base: String, lines: List<String>, segmentCount: Int): String? {
+        var sequence = 0L
+        var sequenceSeen = false
+        var segmentsSeen = 0
+        var ended = false
+        for (line in lines) {
+            when {
+                line.startsWith("#EXT-X-SESSION-KEY:") -> return "会话密钥清单尚不支持保存"
+                line.startsWith("#EXT-X-MAP:") -> return "加密初始化分片尚不支持保存"
+                line.startsWith("#EXT-X-BYTERANGE:") -> return "加密字节范围分片尚不支持保存"
+                line.startsWith("#EXT-X-PART") || line.startsWith("#EXT-X-PRELOAD-HINT:") ||
+                    line.startsWith("#EXT-X-SERVER-CONTROL:") || line.startsWith("#EXT-X-SKIP:") ||
+                    line.startsWith("#EXT-X-RENDITION-REPORT:") -> return "低延迟 HLS 尚不支持保存"
+                line.startsWith("#EXT-X-DISCONTINUITY") || line == "#EXT-X-GAP" ||
+                    line == "#EXT-X-I-FRAMES-ONLY" -> return "清单包含间断、缺失或独立帧分片"
+                line.startsWith("#EXT-X-MEDIA-SEQUENCE:") -> {
+                    if (sequenceSeen || segmentsSeen > 0) return "媒体序号重复或位置无效"
+                    sequenceSeen = true
+                    sequence = line.substringAfter(':').toLongOrNull()?.takeIf { it >= 0 }
+                        ?: return "媒体序号超出支持范围"
+                }
+                line == "#EXT-X-ENDLIST" -> {
+                    if (ended) return "清单结束标记重复"
+                    ended = true
+                }
+                line.startsWith("#EXT-X-KEY:") -> {
+                    if (ended) return "清单结束后仍有媒体声明"
+                    val raw = line.substringAfter(':')
+                    val attrs = encryptionAttributes(raw) ?: return "密钥声明格式无效"
+                    if (Regex("(?:^|,)(?:METHOD|IV)=\"").containsMatchIn(raw) ||
+                        listOf("KEYFORMAT", "KEYFORMATVERSIONS").any { name ->
+                            name in attrs && !Regex("(?:^|,)$name=\"").containsMatchIn(raw)
+                        }) return "密钥属性格式无效"
+                    if (attrs.keys.any { it !in setOf("METHOD", "URI", "IV", "KEYFORMAT", "KEYFORMATVERSIONS") })
+                        return "密钥声明含未支持的属性"
+                    if (attrs["METHOD"] == "NONE") {
+                        if (attrs.size != 1) return "未加密声明包含多余密钥属性"
+                        continue
+                    }
+                    if (attrs["METHOD"] != "AES-128" || attrs["KEYFORMAT"].let { it != null && it != "identity" } ||
+                        attrs["KEYFORMATVERSIONS"].let { it != null && it != "1" }) return "密钥方式或格式版本未受支持"
+                    val key = attrs["URI"] ?: return "密钥声明缺少地址"
+                    if (key.isBlank()) return "密钥声明缺少地址"
+                    if (!Regex("(?:^|,)URI=\"").containsMatchIn(raw)) return "密钥地址必须为引号字符串"
+                    val uri = runCatching { URI(base).resolve(key) }.getOrNull()
+                        ?: return "密钥地址无效"
+                    if (MediaSniffer.httpUri(uri.toASCIIString()) == null || uri.rawFragment != null ||
+                        (base.startsWith("https://", true) && !uri.scheme.equals("https", true)))
+                        return "密钥地址不符合 HTTP(S) 保存范围"
+                    attrs["IV"]?.let {
+                        if (!Regex("0[xX][0-9a-fA-F]{1,32}").matches(it)) return "加密初始向量不是有效的 128 位数值"
+                    }
+                }
+                line.startsWith("#EXTINF:") && ended -> return "清单结束后仍有媒体分片"
+                line.isNotBlank() && !line.startsWith('#') -> {
+                    if (ended) return "清单结束后仍有媒体分片"
+                    segmentsSeen++
+                    val uri = runCatching { URI(base).resolve(line) }.getOrNull()
+                        ?: return "媒体分片地址无效"
+                    if (MediaSniffer.httpUri(uri.toASCIIString()) == null || uri.rawFragment != null ||
+                        (base.startsWith("https://", true) && !uri.scheme.equals("https", true)))
+                        return "媒体分片地址不符合 HTTP(S) 保存范围"
+                }
+            }
+        }
+        if (sequence > Long.MAX_VALUE - (segmentCount - 1)) return "媒体序号超出支持范围"
+        return null
+    }
+
+    /** Reject duplicate attributes or skipped syntax instead of accepting a later METHOD over an earlier one. */
+    private fun encryptionAttributes(value: String): Map<String, String>? {
+        if (value.isEmpty() || value.endsWith(',')) return null
+        val pattern = Regex("([A-Z0-9-]+)=(\"[^\"\\r\\n]*\"|[A-Za-z0-9.-]+)(?:,|$)")
+        val result = linkedMapOf<String, String>()
+        var offset = 0
+        while (offset < value.length) {
+            val match = pattern.find(value, offset)?.takeIf { it.range.first == offset } ?: return null
+            if (result.put(match.groupValues[1], match.groupValues[2].removeSurrounding("\"")) != null) return null
+            offset = match.range.last + 1
+        }
+        return result
     }
 
     fun parseDash(text: String, complete: Boolean): Summary {

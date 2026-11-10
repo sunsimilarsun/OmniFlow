@@ -219,6 +219,20 @@ class BrowserMediaHandoffContractTest {
             BrowserMediaHandoffContract.rejectionMessage("token=secret"))
     }
 
+    @Test fun aesPreparationFailuresHaveSpecificMessagesWithoutClaimingDrm() {
+        for (reason in listOf("AES128_KEY_INVALID", "AES128_LAYOUT_UNSUPPORTED", "AES128_MANIFEST_INVALID", "ENCRYPTION_UNSUPPORTED")) {
+            val receipt = BrowserMediaHandoffContract.decodeReceipt(
+                "{\"requestId\":\"$id\",\"status\":\"rejected\",\"reason\":\"$reason\"}", id)
+            assertEquals(reason.lowercase(), receipt.reason)
+            assertEquals(BrowserMediaHandoffContract.ReceiptState.REJECTED,
+                BrowserMediaHandoffContract.receiptState(receipt, false))
+            val message = BrowserMediaHandoffContract.rejectionMessage(receipt.reason)
+            assertFalse(message.contains("DRM"))
+            assertFalse(message.contains("绕过"))
+            assertTrue(message.contains("保存"))
+        }
+    }
+
     @Test fun blankPageTitleAndUserAgentAreOmittedToMatchFrozenMediaParser() {
         val prepared = BrowserMediaHandoffContract.prepare("play", "https://example.org/movie.mp4",
             title = "   ", safeHeaders = mapOf("User-Agent" to "   "), requestId = id)

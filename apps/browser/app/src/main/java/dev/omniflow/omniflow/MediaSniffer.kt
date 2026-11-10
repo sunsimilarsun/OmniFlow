@@ -41,11 +41,14 @@ class MediaSniffer {
         val isAudioTrack: Boolean = false,
         val titleFromMedia: Boolean = false,
         /** Known non-media, unsafe or non-GET evidence blocks trial as well as downloading. */
-        val playbackBlocked: Boolean = false
+        val playbackBlocked: Boolean = false,
+        /** Scoped to this exact manifest observation; never inherited from related URLs or groups. */
+        val aes128SaveEligible: Boolean = false
     ) {
         val id: String = key(url, contextIdentity)
         // Children must resolve through handoffCandidate so the master retains external audio.
-        val canDownload: Boolean = parentId == null && status == Status.VERIFIED && !playbackBlocked && safeHttpUrl(url) != null
+        val canDownload: Boolean = parentId == null && !playbackBlocked && safeHttpUrl(url) != null &&
+            (status == Status.VERIFIED || (status == Status.ENCRYPTED && kind == "HLS" && aes128SaveEligible))
         val canHandoff: Boolean get() = canDownload
         // Actual selection must use playbackCandidate, which also checks the current document and collector evidence.
         val canTryPlayback: Boolean = parentId == null && !playbackBlocked && safeHttpUrl(url) != null &&
@@ -178,19 +181,19 @@ class MediaSniffer {
     /** Only called under this collector's lock for URLs validated at collection time. */
     private fun allowedKnownCandidate(id: String, url: String, state: Status?): Boolean =
         url !in protectedUrls && id !in fragments && !blockedPerformance(id, url) &&
-            state != Status.PROTECTED && state != Status.ENCRYPTED && state != Status.WEB_ONLY && state != Status.UNSUPPORTED
+            state != Status.PROTECTED && state != Status.WEB_ONLY && state != Status.UNSUPPORTED
 
     @Synchronized
     fun probeTargets(): List<Potential> {
         val ordered = LinkedHashMap<String, Potential>()
         for (entry in rankedSnapshot()) {
-            if (entry.status != Status.VERIFIED && allowedKnownCandidate(entry.id, entry.url, entry.status)) {
+            if (entry.status !in setOf(Status.VERIFIED, Status.ENCRYPTED) && allowedKnownCandidate(entry.id, entry.url, entry.status)) {
                 ordered[entry.id] = Potential(entry.url, entry.safeHeaders, entry.contextIdentity, epoch)
             }
         }
         for ((id, candidate) in potentials) {
             val state = candidates[id]?.status ?: attempted[id]?.state
-            if (state != Status.VERIFIED && allowedKnownCandidate(id, candidate.url, state))
+            if (state !in setOf(Status.VERIFIED, Status.ENCRYPTED) && allowedKnownCandidate(id, candidate.url, state))
                 ordered.putIfAbsent(id, candidate)
         }
         // Failed unknown URLs used to occupy the same first 12 slots forever. Always advance
@@ -218,8 +221,10 @@ class MediaSniffer {
         val resultState = when {
             manifest?.protectedContent == true -> Status.PROTECTED
             result.state == Status.PROTECTED -> Status.PROTECTED
-            manifest?.standardEncryption == true || safe in encryptedUrls || existing?.status == Status.ENCRYPTED -> Status.ENCRYPTED
-            manifest?.supported == false -> Status.UNSUPPORTED
+            manifest?.supported == false || result.state == Status.UNSUPPORTED -> Status.UNSUPPORTED
+            manifest?.standardEncryption == true -> Status.ENCRYPTED
+            result.state != Status.VERIFIED -> result.state
+            safe in encryptedUrls || existing?.status == Status.ENCRYPTED -> Status.ENCRYPTED
             else -> result.state
         }
         if (id !in attempted && attempted.size >= MAX_CANDIDATES + MediaProbePolicy.MAX_PENDING_REQUESTS) {
@@ -236,7 +241,7 @@ class MediaSniffer {
                 val host = try { URI(safe).host.orEmpty() } catch (_: Exception) { "" }
                 diagnostics[id] = Diagnostic(host, result.evidence, resultState)
             }
-            if (existing != null) candidates[id] = existing.copy(status = resultState, evidence = result.evidence,
+            if (existing != null) candidates[id] = existing.copy(status = resultState, evidence = result.evidence, aes128SaveEligible = false,
                 playbackBlocked = existing.playbackBlocked || result.state == Status.UNSUPPORTED)
             return false
         }
@@ -257,7 +262,8 @@ class MediaSniffer {
             isLive = manifest?.isLive, manifestType = manifest?.type,
             audioGroupId = existing?.audioGroupId, isAudioTrack = existing?.isAudioTrack ?: false,
             titleFromMedia = existing?.titleFromMedia ?: false,
-            playbackBlocked = existing?.playbackBlocked ?: false
+            playbackBlocked = existing?.playbackBlocked ?: false,
+            aes128SaveEligible = resultState == Status.ENCRYPTED && result.kind == "HLS" && manifest?.aes128SaveEligible == true
         )
         if (resultState == Status.PROTECTED || resultState == Status.ENCRYPTED) {
             if (resultState == Status.PROTECTED) protectedUrls += safe else encryptedUrls += safe
@@ -265,8 +271,9 @@ class MediaSniffer {
                 if (candidate.status != Status.PROTECTED &&
                     (candidate.url == safe || candidateId == existing?.parentId || candidate.parentId == id))
                     candidates[candidateId] = candidate.copy(status = resultState,
-                        evidence = if (resultState == Status.PROTECTED) result.evidence else
-                            "该资源或同组清单声明标准 AES-128 加密；可试播，当前不能下载或合并")
+                        aes128SaveEligible = candidate.aes128SaveEligible && resultState != Status.PROTECTED,
+                        evidence = if (candidateId == id || resultState == Status.PROTECTED) result.evidence else
+                            "该资源或同组清单声明标准 AES-128；保存需要检查当前清单与配套 Media 能力")
             }
         }
         diagnostics.remove(id)
@@ -396,9 +403,10 @@ class MediaSniffer {
                         val item = candidates[member] ?: continue
                         if (item.status != protection && item.status != Status.PROTECTED) {
                             candidates[member] = item.copy(status = protection,
+                                aes128SaveEligible = item.aes128SaveEligible && protection != Status.PROTECTED,
                                 evidence = if (protection == Status.PROTECTED)
                                     "该资源关联的清单组含解密或授权声明；当前播放器未接入所需上下文，请在网页播放"
-                                else "该资源关联的清单组包含标准 AES-128 加密；可试播，当前不能下载或合并")
+                                else "该资源关联的清单组包含标准 AES-128；关联状态不代表当前清单已满足保存条件")
                             changed = true
                         }
                     }
@@ -519,7 +527,7 @@ class MediaSniffer {
         if (expectedGeneration != epoch) return
         protectedUrls += url
         for ((id, entry) in candidates.toMap()) if (entry.url == url)
-            candidates[id] = entry.copy(status = Status.PROTECTED,
+            candidates[id] = entry.copy(status = Status.PROTECTED, aes128SaveEligible = false,
                 evidence = "此媒体地址对应的网页播放器已关联 MediaKeys 解密组件；当前不交接该地址，其他无关联资源不受影响")
         propagateProtection()
     }
@@ -544,7 +552,8 @@ class MediaSniffer {
                 val effectiveSource = if (source == Source.DOM) source else existing.source
                 val effectiveHeaders = if (headers.isNotEmpty()) headers else existing.safeHeaders
                 if (existing.kind != effectiveKind || existing.source != effectiveSource || existing.safeHeaders != effectiveHeaders)
-                    candidates[id] = existing.copy(kind = effectiveKind, source = effectiveSource, safeHeaders = effectiveHeaders)
+                    candidates[id] = existing.copy(kind = effectiveKind, source = effectiveSource, safeHeaders = effectiveHeaders,
+                        aes128SaveEligible = existing.aes128SaveEligible && existing.safeHeaders == effectiveHeaders && existing.kind == effectiveKind)
             }
             return false
         }
@@ -554,7 +563,7 @@ class MediaSniffer {
         candidates[id] = Candidate(url, kind, source, headers,
             evidence = relatedEvidence ?: when (url) {
                 in protectedUrls -> "该媒体地址已观察到解密或授权声明；当前播放器未接入所需上下文"
-                in encryptedUrls -> "该媒体地址已观察到标准 AES-128 加密；可试播，当前不能下载或合并"
+                in encryptedUrls -> "该媒体地址已观察到标准 AES-128；当前上下文仍需单独检查保存条件"
                 else -> ""
             },
             status = when (url) {

@@ -25,7 +25,8 @@ object BrowserMediaHandoffContract {
         "unverifiable_resume", "range_unsupported", "range_not_satisfiable", "invalid_content_range",
         "http_encoding_unsupported", "network_error", "network_timeout", "offline_incomplete",
         "drm_unsupported", "tracks_unavailable", "prepare_timeout", "background_start_restricted",
-        "http_error", "task_paused", "task_failed", "throttled", "result_unknown", "playback_unavailable")
+        "http_error", "task_paused", "task_failed", "throttled", "result_unknown", "playback_unavailable",
+        "aes128_key_invalid", "aes128_layout_unsupported", "aes128_manifest_invalid", "encryption_unsupported")
     private val reconciliationReasons = setOf("result_unknown", "request_in_progress", "idempotency_conflict")
 
     class InvalidRequest(val reasonCode: String) : IllegalArgumentException(reasonCode)
@@ -91,6 +92,10 @@ object BrowserMediaHandoffContract {
         "permission_denied", "uri_permission_required" -> "Media 所需权限未获准或文件授权已失效，请在 Media 重新授权"
         "needs_login_context", "context_unsupported" -> "资源需要当前不支持的访问上下文，请留在网页播放；Browser 未导出登录凭据"
         "protected_content", "drm_unsupported" -> "此内容受到保护，当前不支持下载；不会导出密钥或绕过保护"
+        "aes128_key_invalid" -> "标准 AES-128 的密钥响应无效，Media 未能完成保存准备；可返回网页刷新资源后重试"
+        "aes128_layout_unsupported" -> "此 AES-128 清单的分片布局尚不支持保存或合并，可以继续播放"
+        "aes128_manifest_invalid" -> "此 AES-128 清单不完整或声明无效，未满足保存条件"
+        "encryption_unsupported" -> "此清单使用的加密方式或密钥格式尚不支持保存，请继续在可用播放器中播放"
         "link_expired", "auth_refresh_required" -> "媒体链接或授权需要刷新，请在原网页重新播放并发现资源"
         "user_cancelled" -> "已取消 Media 操作"
         "busy", "throttled" -> "Media 当前繁忙或达到并发上限，未接受本次请求；请勿反复新建任务"

@@ -2823,7 +2823,7 @@ class BrowserActivity : Activity() {
             }
             cancelManualProbes()
         }
-        if (!c.canDownload && (c.status != MediaSniffer.Status.UNVERIFIED ||
+        if (!c.canDownload && (c.status !in setOf(MediaSniffer.Status.UNVERIFIED, MediaSniffer.Status.ENCRYPTED) ||
                 !tab.sniffer.canProbe(c.url, c.contextIdentity, c.pageGeneration))) {
             showMediaSaveUnavailable(tab, c, operation)
             return
@@ -2833,7 +2833,7 @@ class BrowserActivity : Activity() {
         cancelManualProbes()
         val latest = currentCandidate(tab, c) ?: return
         if (latest.canDownload) launchMediaSave(tab, latest, operation)
-        else if (latest.status == MediaSniffer.Status.UNVERIFIED &&
+        else if (latest.status in setOf(MediaSniffer.Status.UNVERIFIED, MediaSniffer.Status.ENCRYPTED) &&
             tab.sniffer.canProbe(latest.url, latest.contextIdentity, latest.pageGeneration)) {
             prepareMediaSave(tab, latest, operation)
         } else showMediaSaveUnavailable(tab, latest, operation)
@@ -2872,7 +2872,9 @@ class BrowserActivity : Activity() {
     private fun showMediaSaveUnavailable(tab: Tab, c: MediaSniffer.Candidate, operation: String) {
         val detail = when (c.status) {
             MediaSniffer.Status.NEEDS_CONTEXT -> "保存请求不携带网页登录凭据，当前下载检查未通过。仅播放可以临时使用网页上下文。"
-            MediaSniffer.Status.ENCRYPTED -> "此清单使用标准加密，可以仅播放；当前不支持保存或合并。"
+            MediaSniffer.Status.ENCRYPTED -> c.evidence.take(320).ifBlank {
+                "此清单使用标准 AES-128，但当前清单尚未满足保存条件；可以继续播放。"
+            }
             MediaSniffer.Status.EXPIRED -> "媒体链接可能已过期，请刷新网页重新获取地址。"
             else -> c.evidence.take(320).ifBlank { "当前资源未满足保存条件，可以先播放或返回网页。" }
         }
@@ -2889,7 +2891,8 @@ class BrowserActivity : Activity() {
                 showMediaSaveFeedback(tab, c, operation, "媒体请求格式不受支持，本次没有发送保存请求。")
                 return
             }
-        val result = BrowserMediaHandoffSender.launch(this, request, MEDIA_PLAYER_REQUEST, c.canHandoff)
+        val result = BrowserMediaHandoffSender.launch(this, request, MEDIA_PLAYER_REQUEST, c.canHandoff,
+            requiresIdentityAes128 = c.status == MediaSniffer.Status.ENCRYPTED)
         if (result.status == BrowserMediaHandoffSender.LaunchStatus.STARTED) pendingMediaRequestId = request.requestId
         showMessage(result.message)
         if (result.status == BrowserMediaHandoffSender.LaunchStatus.NOT_INSTALLED ||
