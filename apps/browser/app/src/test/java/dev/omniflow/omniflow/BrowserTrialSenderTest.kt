@@ -8,6 +8,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.ResolveInfo
 import android.content.pm.Signature
+import android.os.Bundle
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,7 +25,7 @@ class BrowserTrialSenderTest {
             BrowserTrialPlaybackContract.RequestContext("https://cdn.example/", mapOf("Cookie" to "sid=synthetic")))), "trial-1")
 
     @Suppress("DEPRECATION")
-    private fun installReceiver(activity: Activity, sameSignature: Boolean = true) {
+    private fun installReceiver(activity: Activity, sameSignature: Boolean = true, capability: Any? = null) {
         val pm = activity.packageManager
         val shadow = shadowOf(pm)
         val own = pm.getPackageInfo(activity.packageName, 0)
@@ -34,13 +35,23 @@ class BrowserTrialSenderTest {
         val info = ActivityInfo().apply {
             packageName = target; name = "dev.omniflow.media.MediaHandoffActivity"
             enabled = true; exported = true; applicationInfo = app
+            metaData = Bundle().apply {
+                val key = BrowserMediaHandoffSender.PLAY_CACHE_EXPORT_CAPABILITY
+                when (capability) {
+                    is Int -> putInt(key, capability)
+                    is Long -> putLong(key, capability)
+                    is String -> putString(key, capability)
+                    is Boolean -> putBoolean(key, capability)
+                }
+            }
         }
         shadow.installPackage(PackageInfo().apply {
             packageName = target; applicationInfo = app; activities = arrayOf(info)
             signatures = arrayOf(Signature(if (sameSignature) byteArrayOf(1, 2, 3) else byteArrayOf(4, 5, 6)))
         })
-        shadow.addResolveInfoForIntent(Intent(BrowserMediaHandoffContract.ACTION).setPackage(target)
-            .addCategory(Intent.CATEGORY_DEFAULT), ResolveInfo().apply { activityInfo = info })
+        val intent = Intent(BrowserMediaHandoffContract.ACTION).setPackage(target).addCategory(Intent.CATEGORY_DEFAULT)
+        shadow.removeResolveInfosForIntent(intent, target)
+        shadow.addResolveInfoForIntent(intent, ResolveInfo().apply { activityInfo = info })
     }
 
     @Test fun sameSignedExplicitMediaReceivesV2TrialWithoutVerificationFetch() {
@@ -69,6 +80,39 @@ class BrowserTrialSenderTest {
             assertTrue(result.message.contains("签名不一致"))
             assertNull(shadowOf(activity).nextStartedActivity)
         } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun savingRequiresTheExactIntegerCapabilityAndNeverSilentlyBecomesPlayback() {
+        for (capability in listOf(null, "1", true, 1L, 0, 1)) {
+            val controller = Robolectric.buildActivity(Activity::class.java).setup()
+            try {
+                val activity = controller.get()
+                installReceiver(activity, capability = capability)
+                val save = request().copy(operation = "save")
+                val result = BrowserMediaHandoffSender.launchTrial(activity, save, 71)
+                if (capability is Int && capability == 1) {
+                    assertEquals(BrowserMediaHandoffSender.LaunchStatus.STARTED, result.status)
+                    val payload = shadowOf(activity).nextStartedActivityForResult.intent
+                        .getStringExtra(BrowserMediaHandoffContract.EXTRA_REQUEST)!!
+                    assertEquals("save", BrowserTrialPlaybackContract.decodeRequest(payload).operation)
+                } else {
+                    assertEquals(BrowserMediaHandoffSender.LaunchStatus.INCOMPATIBLE, result.status)
+                    assertNull(shadowOf(activity).nextStartedActivity)
+                }
+            } finally { controller.pause().stop().destroy() }
+        }
+    }
+
+    @Test fun saveReceiptAcknowledgesHandoffWithoutClaimingTheFileWasSaved() {
+        val data = Intent().putExtra(BrowserMediaHandoffContract.EXTRA_REQUEST,
+            "{\"requestId\":\"trial-1\",\"status\":\"accepted\"}")
+        val accepted = BrowserMediaHandoffSender.receiveTrial(Activity.RESULT_OK, data, "trial-1", "save")
+        assertTrue(accepted.message.contains("保存请求已交给"))
+        assertFalse(accepted.message.contains("试播"))
+        assertFalse(accepted.message.contains("保存成功"))
+        val unknown = BrowserMediaHandoffSender.receiveTrial(Activity.RESULT_OK, null, "trial-1", "save")
+        assertTrue(unknown.message.contains("保存状态"))
+        assertEquals(BrowserMediaHandoffSender.ReceiptStatus.UNKNOWN_RESULT, unknown.status)
     }
 
     @Test fun oldReceiverVersionRejectionExplainsV2UpgradeInsteadOfV1Failure() {

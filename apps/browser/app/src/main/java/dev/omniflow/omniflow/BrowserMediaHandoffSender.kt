@@ -17,6 +17,7 @@ import android.os.PersistableBundle
 object BrowserMediaHandoffSender {
     const val IDENTITY_AES128_CAPABILITY = "dev.omniflow.media.capability.IDENTITY_AES128_HLS_VOD"
     const val EXTENDED_AES128_CAPABILITY = "dev.omniflow.media.capability.EXTENDED_AES128_HLS_VOD"
+    const val PLAY_CACHE_EXPORT_CAPABILITY = "dev.omniflow.media.capability.PLAY_CACHE_EXPORT"
     enum class LaunchStatus { STARTED, NOT_INSTALLED, INCOMPATIBLE, NOT_VERIFIED, INVALID_REQUEST, BLOCKED, BUSY }
     data class LaunchResult(val status: LaunchStatus, val requestId: String?, val message: String)
     enum class ReceiptStatus { ACCEPTED, REUSED, REJECTED, UNKNOWN_RESULT }
@@ -46,7 +47,7 @@ object BrowserMediaHandoffSender {
         }
         val intent = Intent(BrowserMediaHandoffContract.ACTION).setPackage(target).addCategory(Intent.CATEGORY_DEFAULT)
         val entries = try {
-            pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).mapNotNull { it.activityInfo }
+            pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY or PackageManager.GET_META_DATA).mapNotNull { it.activityInfo }
                 .filter { it.packageName == target && it.exported && it.enabled && it.applicationInfo.enabled }
                 .distinctBy { it.name }
         } catch (_: RuntimeException) {
@@ -54,11 +55,18 @@ object BrowserMediaHandoffSender {
         }
         if (entries.size != 1)
             return LaunchResult(LaunchStatus.INCOMPATIBLE, null, "Media 未提供唯一兼容入口，请安装配套新版 Media")
+        val autoCache = entries.single().metaData?.get(PLAY_CACHE_EXPORT_CAPABILITY) == 1
+        if (request.operation == "save" && !autoCache)
+            return LaunchResult(LaunchStatus.INCOMPATIBLE, null, "自动缓存并保存为视频文件需要配套 Media 0.5.0 或更新版，请先升级 Media")
         intent.component = ComponentName(entries.single().packageName, entries.single().name)
         intent.putExtra(BrowserMediaHandoffContract.EXTRA_REQUEST, encoded)
         return try {
             activity.startActivityForResult(intent, requestCode)
-            LaunchResult(LaunchStatus.STARTED, request.requestId, "已打开 Media 试播；候选会按所选顺序尝试")
+            LaunchResult(LaunchStatus.STARTED, request.requestId, when {
+                request.operation == "save" -> "已交给 Media 安排保存，缓存完成后自动生成文件"
+                autoCache -> "已打开 Media，播放时自动缓存完整视频"
+                else -> "已打开 Media 播放；升级配套 Media 后可自动完整缓存和保存"
+            })
         } catch (_: ActivityNotFoundException) {
             LaunchResult(LaunchStatus.NOT_INSTALLED, null, "Media 已卸载或接收入口发生变化")
         } catch (_: RuntimeException) {
@@ -66,18 +74,21 @@ object BrowserMediaHandoffSender {
         }
     }
 
-    fun receiveTrial(resultCode: Int, data: Intent?, expectedRequestId: String): ReceiptResult {
+    fun receiveTrial(resultCode: Int, data: Intent?, expectedRequestId: String, operation: String = "play"): ReceiptResult {
         val raw = try { data?.getStringExtra(BrowserMediaHandoffContract.EXTRA_REQUEST) } catch (_: RuntimeException) { null }
         val receipt = try {
             raw?.let { BrowserMediaHandoffContract.decodeReceipt(it, expectedRequestId) }
         } catch (_: IllegalArgumentException) { null }
         if (receipt == null) return ReceiptResult(ReceiptStatus.UNKNOWN_RESULT, null,
-            "未收到 Media 试播回执，请先查看播放器状态")
+            if (operation == "save") "未确认保存请求是否交接，请先在 Media 查看保存状态" else "未收到 Media 播放回执，请先查看播放器状态")
         val state = BrowserMediaHandoffContract.receiptState(receipt, resultCode == Activity.RESULT_OK)
         val message = when (state) {
-            BrowserMediaHandoffContract.ReceiptState.ACCEPTED -> "Media 已接收试播候选；实际播放结果以播放器为准"
-            BrowserMediaHandoffContract.ReceiptState.REUSED -> "Media 已复用本次试播，请查看播放器状态"
-            BrowserMediaHandoffContract.ReceiptState.UNKNOWN_RESULT -> "Media 试播状态尚未确认，请先查看播放器"
+            BrowserMediaHandoffContract.ReceiptState.ACCEPTED -> if (operation == "save")
+                "保存请求已交给 Media；缓存与文件保存进度请在 Media 查看" else "Media 已接收播放请求；实际播放结果以播放器为准"
+            BrowserMediaHandoffContract.ReceiptState.REUSED -> if (operation == "save")
+                "Media 已接收重复保存请求，请查看原任务状态" else "Media 已复用本次播放，请查看播放器状态"
+            BrowserMediaHandoffContract.ReceiptState.UNKNOWN_RESULT -> if (operation == "save")
+                "保存请求交接状态尚未确认，请先在 Media 查看" else "Media 播放状态尚未确认，请先查看播放器"
             BrowserMediaHandoffContract.ReceiptState.REJECTED -> when (receipt.reason) {
                 "unsupported_version", "unsupported_operation" -> "当前 Media 不支持 V2 直接试播，请安装配套新版 Media"
                 "context_unsupported", "needs_login_context" -> "Media 无法接收本次播放上下文，请返回网页播放"

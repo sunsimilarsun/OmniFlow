@@ -35,4 +35,11 @@ class BrowserTrialWireInteropTest {
             BrowserMediaHandoffContract.receiptState(rejected, false))
         assertEquals("unsupported_version", rejected.reason)
     }
+
+    @Test fun saveEncoderMatchesTheSingleResourceMediaFixture() {
+        val play = BrowserTrialPlaybackContract.decodeRequest(fixture("request"))
+        val save = BrowserTrialPlaybackContract.prepare(play.pageUrl, play.candidates.take(1),
+            "interop-save-20261110", operation = "save")
+        assertEquals(fixture("save-request"), BrowserTrialPlaybackContract.encode(save))
+    }
 }

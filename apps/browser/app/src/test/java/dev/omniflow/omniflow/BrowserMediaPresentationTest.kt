@@ -84,19 +84,25 @@ class BrowserMediaPresentationTest {
         assertNull(ordered.last().parentId)
     }
 
-    @Test fun verifiedAlternativeRequiresBoundSamePageAndGenerationAndIndependentHandoff() {
+    @Test fun playbackAlternativeRequiresSamePageAndGenerationButNotDownloadVerification() {
         val web = webCandidate()
         val verified = candidate().copy(status = MediaSniffer.Status.VERIFIED,
             pageUrl = web.pageUrl, pageGeneration = web.pageGeneration)
-        assertTrue(BrowserMediaPresentation.hasVerifiedAlternative(web, listOf(web, verified)))
+        assertTrue(BrowserMediaPresentation.hasPlaybackAlternative(web, listOf(web, verified)))
+        assertTrue(BrowserMediaPresentation.hasPlaybackAlternative(web, listOf(web,
+            verified.copy(status = MediaSniffer.Status.UNVERIFIED))))
+        assertTrue(BrowserMediaPresentation.hasPlaybackAlternative(web, listOf(web,
+            verified.copy(status = MediaSniffer.Status.UNSUPPORTED, needsFullReadForSave = true))))
+        assertFalse(BrowserMediaPresentation.hasPlaybackAlternative(web, listOf(web,
+            verified.copy(playbackBlocked = true))))
         listOf(verified.copy(pageUrl = "https://page.example/other"),
             verified.copy(pageGeneration = web.pageGeneration - 1),
             verified.copy(parentId = "master"), verified.copy(status = MediaSniffer.Status.PROTECTED)).forEach {
-            assertFalse(BrowserMediaPresentation.hasVerifiedAlternative(web, listOf(web, it)))
+            assertFalse(BrowserMediaPresentation.hasPlaybackAlternative(web, listOf(web, it)))
         }
-        assertFalse(BrowserMediaPresentation.hasVerifiedAlternative(web.copy(pageUrl = ""), listOf(verified.copy(pageUrl = ""))))
-        val row = BrowserMediaPresentation.row(web, hasVerifiedAlternative = true)
-        assertTrue(row.contains("请查看本页可试播资源"))
+        assertFalse(BrowserMediaPresentation.hasPlaybackAlternative(web.copy(pageUrl = ""), listOf(verified.copy(pageUrl = ""))))
+        val row = BrowserMediaPresentation.row(web, hasPlaybackAlternative = true)
+        assertTrue(row.contains("已找到本页可播放资源"))
         assertFalse(row.contains("已匹配"))
         assertFalse(row.contains("同一视频"))
     }
@@ -105,8 +111,8 @@ class BrowserMediaPresentationTest {
         val protected = webCandidate().copy(status = MediaSniffer.Status.PROTECTED)
         val verified = candidate().copy(status = MediaSniffer.Status.VERIFIED,
             pageUrl = protected.pageUrl, pageGeneration = protected.pageGeneration)
-        assertFalse(BrowserMediaPresentation.hasVerifiedAlternative(protected, listOf(protected, verified)))
-        val row = BrowserMediaPresentation.row(protected, hasVerifiedAlternative = true)
+        assertFalse(BrowserMediaPresentation.hasPlaybackAlternative(protected, listOf(protected, verified)))
+        val row = BrowserMediaPresentation.row(protected, hasPlaybackAlternative = true)
         assertTrue(row.contains("请使用网页播放"))
         assertFalse(row.contains("可试播资源"))
         assertFalse(row.contains("继续检查"))

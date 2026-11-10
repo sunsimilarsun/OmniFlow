@@ -13,7 +13,7 @@ import android.widget.TextView
 internal class BrowserMediaPanel(
     private val activity: Activity,
     private val onSelect: (MediaSniffer.Candidate) -> Unit,
-    private val onCopy: (MediaSniffer.Candidate) -> Unit,
+    private val onSave: (MediaSniffer.Candidate) -> Unit,
     private val onMore: (MediaSniffer.Candidate) -> Unit,
     private val onRescan: () -> Unit,
 ) {
@@ -24,7 +24,7 @@ internal class BrowserMediaPanel(
     val showing: Boolean get() = dialog?.isShowing == true
 
     private data class RowViews(val root: LinearLayout, val label: TextView,
-        val play: Button, val copy: Button, val more: Button)
+        val play: Button, val save: Button, val more: Button)
 
     fun show(candidates: List<MediaSniffer.Candidate>, detail: String) {
         if (activity.isFinishing || activity.isDestroyed) return
@@ -45,38 +45,39 @@ internal class BrowserMediaPanel(
                 val holder = convertView?.tag as? RowViews ?: run {
                     val label = TextView(context).apply { textSize = 15f; setTextColor(p.text); setPadding(0, 0, 0, dp(4)) }
                     val play = Button(context).apply { isAllCaps = false; isFocusable = false }
-                    val copy = Button(context).apply { text = "复制"; isAllCaps = false; isFocusable = false }
+                    val save = Button(context).apply { text = "保存"; isAllCaps = false; isFocusable = false }
                     val more = Button(context).apply { text = "更多"; isAllCaps = false; isFocusable = false }
                     val root = LinearLayout(context).apply {
                         orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8))
                         addView(label)
                         addView(LinearLayout(context).apply {
                             addView(play, LinearLayout.LayoutParams(0, dp(48), 1f))
-                            addView(copy, LinearLayout.LayoutParams(0, dp(48), 1f))
+                            addView(save, LinearLayout.LayoutParams(0, dp(48), 1f))
                             addView(more, LinearLayout.LayoutParams(0, dp(48), 1f))
                         })
                     }
-                    RowViews(root, label, play, copy, more).also { root.tag = it }
+                    RowViews(root, label, play, save, more).also { root.tag = it }
                 }
                 val candidate = rows.getOrNull(position) ?: return holder.root.apply {
                     holder.label.text = ""
                     holder.label.setOnClickListener(null)
-                    listOf(holder.play, holder.copy, holder.more).forEach { it.isEnabled = false; it.setOnClickListener(null) }
+                    listOf(holder.play, holder.save, holder.more).forEach { it.isEnabled = false; it.setOnClickListener(null) }
                 }
                 holder.label.text = getItem(position)
                 holder.play.isEnabled = true
                 holder.more.isEnabled = true
-                holder.play.text = if (candidate.canTryPlayback) "播放" else "查看"
-                holder.copy.isEnabled = BrowserMediaHandoffContract.validHttpUri(candidate.url)
+                val playable = candidate.canTryPlayback || BrowserMediaPresentation.hasPlaybackAlternative(candidate, rows)
+                holder.play.text = if (playable) "播放" else "查看"
+                holder.save.isEnabled = playable
                 holder.play.contentDescription = "${holder.play.text} ${BrowserMediaPresentation.title(candidate)}"
-                holder.copy.contentDescription = "复制 ${BrowserMediaPresentation.title(candidate)}的播放链接"
+                holder.save.contentDescription = "保存 ${BrowserMediaPresentation.title(candidate)}为视频文件"
                 holder.more.contentDescription = "${BrowserMediaPresentation.title(candidate)}的更多操作"
                 // A retained row cannot operate on a different resource after an asynchronous reorder.
                 fun current() = rows.firstOrNull { it.id == candidate.id }
                 fun select() { current()?.let { dialog?.dismiss(); onSelect(it) } }
                 holder.label.setOnClickListener { select() }
                 holder.play.setOnClickListener { select() }
-                holder.copy.setOnClickListener { current()?.let(onCopy) }
+                holder.save.setOnClickListener { current()?.let { dialog?.dismiss(); onSave(it) } }
                 holder.more.setOnClickListener { current()?.let { dialog?.dismiss(); onMore(it) } }
                 return holder.root
             }
@@ -98,7 +99,7 @@ internal class BrowserMediaPanel(
         adapter?.apply {
             clear()
             addAll(rows.map { candidate -> BrowserMediaPresentation.row(candidate,
-                BrowserMediaPresentation.hasVerifiedAlternative(candidate, rows)) })
+                BrowserMediaPresentation.hasPlaybackAlternative(candidate, rows)) })
             notifyDataSetChanged()
         }
     }

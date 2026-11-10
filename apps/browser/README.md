@@ -1,6 +1,6 @@
 # OmniFlow Browser
 
-独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.4.4-dev` / `11`，minSdk 24、targetSdk 36。只编译本目录的源码，浏览功能不需要安装 Core、Search 或 Media；标准 AES-128 媒体保存请配套 Media `0.4.4-dev`。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
+独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.5.0-dev` / `12`，minSdk 24、targetSdk 36。只编译本目录的源码，浏览功能不需要安装 Core、Search 或 Media；自动完整缓存与保存文件请配套 Media `0.5.0-dev`。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
 
 独立工程保留原生 WebView 浏览器的标签页、书签、历史、阅读、广告过滤与用户脚本，并提供独立入口、网站权限、文件选择、媒体有限验证和独立 Media 发送端。没有引入 Flutter、Media3、ZIP 宿主或后台 HTTP 代理。
 
@@ -8,7 +8,15 @@
 
 历史功能、验证与 APK 交付记录见[0.3.0 媒体核验与合并交付报告](../../docs/BROWSER_MEDIA_DISCOVERY_20261110.md)、[0.3.1 动态媒体修正报告](../../docs/BROWSER_BLOB_DISCOVERY_20261110.md)与[0.2.0 完善与构建报告](../../docs/BROWSER_PRODUCT_COMPLETION_20261110.md)；`docs/BROWSER_BAR_GESTURES_LINT_20261109.md` 和 `docs/BROWSER_LOCAL_BUILD_20261109.md` 保留更早的 Windows 构建证据。原始源码交接见 `docs/dev_handoffs/Browser_Standalone_V1_20261109.md`。旧版本通过数和 APK 不作为当前版本的验证结果；设备安装、用户复测与自动构建证据分别记录。
 
-## 0.4.4 长 HLS 清单保存
+## 0.5.0 播放即缓存，保存即生成文件
+
+- 媒体列表主操作为播放、保存、更多；复制播放链接与外部播放器放在更多中。普通播放优先开始，配套 Media 在后台缓存完整点播内容；暂停播放不等于暂停缓存。
+- 保存使用 V2 的单资源 `operation=save`，不在 Browser 等待完整清单核验；Media 登记保存请求，缓存完成后自动生成文件。此新操作要求同签名唯一入口声明整数 `dev.omniflow.media.capability.PLAY_CACHE_EXPORT=1`，旧 Media 明确提示升级。默认 `operation=play` 的既有 JSON 保持兼容。
+- 网页内部 blob 入口已有本页可播放候选时可直接进入播放或保存；只有一项时直接尝试，多项时仅一次选择。没有建立视频等价证明，不擅自合并条目或复制清晰度；本页媒体资源与网页播放入口分别计数。
+- 每次交接仍重查当前标签、文档代次、保护状态与地址范围，过期列表按钮不能发送请求。V2 只携带精确资源必要且有界的 UA/Referer/Origin/Cookie；仅发送给配套同签名 Media，Media 的任务私有上下文与实际缓存/导出能力以其实现和验收报告为准。
+- 新版实现与验收见[自动缓存与保存报告](../../docs/BROWSER_AUTO_CACHE_SAVE_20261110.md)。下面旧版本章节保留历史设计，新版入口以上述行为为准。
+
+## 保留的 0.4.4 长 HLS 清单保存
 
 - 后台嗅探仍只取 32 KiB 样本。样本因读取不完整而暂不能保存时，显示“已识别清单，保存时继续读取完整内容”；点击保存或边下边播后自动继续，无需先手动核验。此标记仅属于当前 URL、请求上下文和文档代次，明确不支持的布局及保护证据不会获得补读资格。
 - 显式保存直接发送一次 GET（不先 HEAD、不附 Range），HLS 读取上限为 2 MiB，最多额外读 1 字节区分精确上限和超限；须确认 EOF 或完整 Content-Length/Content-Range。非 HLS 媒体仍只取 32 KiB。保留 8 秒总预算、取消、重定向和地址安全约束，不取密钥或分片。完整读取仍失败或超限时不会循环重试。

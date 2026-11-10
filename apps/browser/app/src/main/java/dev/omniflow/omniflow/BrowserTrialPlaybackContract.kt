@@ -2,7 +2,7 @@ package dev.omniflow.omniflow
 
 import java.util.UUID
 
-/** Ephemeral, user-selected playback only. V1 download validation and its credential policy stay separate. */
+/** User-selected playback or queued file saving; the same-signed Media owns caching and export. */
 object BrowserTrialPlaybackContract {
     const val VERSION = 2
     const val MAX_CANDIDATES = 5
@@ -26,18 +26,20 @@ object BrowserTrialPlaybackContract {
             ", candidates=" + candidates.size + ")"
     }
 
-    fun prepare(pageUrl: String, candidates: List<Candidate>, requestId: String = UUID.randomUUID().toString()): Request {
+    fun prepare(pageUrl: String, candidates: List<Candidate>, requestId: String = UUID.randomUUID().toString(),
+                operation: String = "play"): Request {
         val page = pageUrl.substringBefore('#').let(::httpOrigin) ?: invalid()
         // Copy caller-owned collections: no mutation after validation may change the transmitted context.
         val copied = candidates.map { it.copy(requestContext = it.requestContext?.let { context ->
             context.copy(headers = context.headers.toMap())
         }) }
-        return Request(requestId, page, copied).also(::validate)
+        return Request(requestId, page, copied, operation = operation).also(::validate)
     }
 
     fun validate(request: Request) {
         if (request.version != VERSION) invalid("unsupported_version")
-        if (request.operation != "play") invalid("unsupported_operation")
+        if (request.operation !in setOf("play", "save")) invalid("unsupported_operation")
+        if (request.operation == "save" && request.candidates.size != 1) invalid()
         if (!opaqueId.matches(request.requestId) || request.pageUrl != httpOrigin(request.pageUrl)) invalid()
         if (request.candidates.size !in 1..MAX_CANDIDATES ||
             request.candidates.map { it.uri }.distinct().size != request.candidates.size) invalid()

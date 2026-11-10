@@ -28,9 +28,9 @@ internal object BrowserMediaPresentation {
             else -> 2
         } }
 
-    fun hasVerifiedAlternative(candidate: MediaSniffer.Candidate, candidates: List<MediaSniffer.Candidate>): Boolean =
+    fun hasPlaybackAlternative(candidate: MediaSniffer.Candidate, candidates: List<MediaSniffer.Candidate>): Boolean =
         candidate.status == MediaSniffer.Status.WEB_ONLY && candidate.pageUrl.isNotBlank() && candidates.any {
-            it.id != candidate.id && it.canHandoff && it.pageUrl == candidate.pageUrl &&
+            it.id != candidate.id && it.canTryPlayback && it.pageUrl == candidate.pageUrl &&
                 it.pageGeneration == candidate.pageGeneration
         }
 
@@ -69,10 +69,10 @@ internal object BrowserMediaPresentation {
         if (candidate.isLive == true) add("直播")
     }.joinToString(" · ")
 
-    fun row(candidate: MediaSniffer.Candidate, hasVerifiedAlternative: Boolean = false): String =
+    fun row(candidate: MediaSniffer.Candidate, hasPlaybackAlternative: Boolean = false): String =
         title(candidate) + "\n" + metadata(candidate) +
             if (candidate.status == MediaSniffer.Status.WEB_ONLY) {
-                if (hasVerifiedAlternative) "\n此地址不能直接交接；请查看本页可试播资源"
+                if (hasPlaybackAlternative) "\n已找到本页可播放资源，点击播放"
                 else "\n此地址不能直接交接；播放后可继续检查动态资源"
             } else when {
                 candidate.status == MediaSniffer.Status.PROTECTED -> "\n请使用网页播放，详情可查看原因"

@@ -10,6 +10,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.ResolveInfo
 import android.content.pm.Signature
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -101,6 +102,7 @@ class BrowserTrialActivityIntegrationTest {
         val receiver = ActivityInfo().apply {
             packageName = target; name = "dev.omniflow.media.MediaHandoffActivity"
             exported = true; enabled = true; applicationInfo = app
+            metaData = Bundle().apply { putInt(BrowserMediaHandoffSender.PLAY_CACHE_EXPORT_CAPABILITY, 1) }
         }
         shadowOf(manager).installPackage(PackageInfo().apply {
             packageName = target; applicationInfo = app; signatures = arrayOf(signature); activities = arrayOf(receiver)
@@ -165,26 +167,73 @@ class BrowserTrialActivityIntegrationTest {
         }
     }
 
-    @Test fun copyAndMoreHaveIndependentVisibleActionsWhileVerificationRuns() {
+    @Test fun copyRemainsAvailableInMoreWhileVerificationRuns() {
         harness().use { h ->
             val tab = tab(h.activity)
             val candidate = seed(tab)
             invoke(h.activity, "showMediaList", tab)
             val list = ShadowAlertDialog.getLatestAlertDialog()
-            resourceButton(list, "复制").performClick()
-            val clipboard = h.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            assertEquals(candidate.url, clipboard.primaryClip!!.getItemAt(0).text.toString())
-            assertNull(shadowOf(h.activity).nextStartedActivity)
-            assertTrue(list.isShowing)
             assertTrue(h.auto.isBusy)
             resourceButton(list, "更多").performClick()
             val more = ShadowAlertDialog.getLatestAlertDialog()
-            assertEquals(listOf("使用其他播放器", "保存完整媒体", "边下边播", "选择备用播放地址", "资源详情"),
+            assertEquals(listOf("复制播放链接", "使用其他播放器", "选择备用播放地址", "资源详情"),
                 (0 until more.listView.adapter.count).map { more.listView.adapter.getItem(it).toString() })
             assertNull(shadowOf(h.activity).nextStartedActivity)
-            click(more, 4)
+            click(more, 0)
+            val clipboard = h.activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            assertEquals(candidate.url, clipboard.primaryClip!!.getItemAt(0).text.toString())
+            invoke(h.activity, "showCandidate", tab, candidate)
+            click(ShadowAlertDialog.getLatestAlertDialog(), 3)
             val details = ShadowAlertDialog.getLatestAlertDialog()
             assertEquals("核验下载能力", details.listView.adapter.getItem(0))
+        }
+    }
+
+    @Test fun resourceSaveButtonQueuesOneResourceWithoutForegroundVerification() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val candidate = seed(tab)
+            seed(tab, "another-video.mp4")
+            invoke(h.activity, "showMediaList", tab)
+            val list = ShadowAlertDialog.getLatestAlertDialog()
+            resourceButton(list, "保存").performClick()
+            val request = sent(h.activity)
+            assertEquals("save", request.operation)
+            assertEquals(listOf(candidate.url), request.candidates.map { it.uri })
+            assertEquals("save", field(h.activity, "pendingTrialOperation"))
+            assertTrue(h.probes.isEmpty())
+            assertFalse(list.isShowing)
+        }
+    }
+
+    @Test fun webPlayerUsesTheSinglePlayableAddressWithoutOpeningAnotherMenu() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val actual = seed(tab)
+            sniffer(tab).observeDom("blob:https://example.org/player", "video")
+            val web = sniffer(tab).snapshot().single { it.kind == "WEB" }
+            invoke(h.activity, "playMedia", tab, web)
+            val request = sent(h.activity)
+            assertEquals("play", request.operation)
+            assertEquals(listOf(actual.url), request.candidates.map { it.uri })
+        }
+    }
+
+    @Test fun webPlayerWithMultipleAddressesNeedsOnlyOneSelectionAndDoesNotSaveAll() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            seed(tab)
+            val chosen = seed(tab, "second.mp4")
+            sniffer(tab).observeDom("blob:https://example.org/player", "video")
+            val web = sniffer(tab).snapshot().single { it.kind == "WEB" }
+            invoke(h.activity, "saveMediaFile", tab, web)
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+            val selection = ShadowAlertDialog.getLatestAlertDialog()
+            assertEquals(2, selection.listView.adapter.count)
+            click(selection, 1)
+            val request = sent(h.activity)
+            assertEquals("save", request.operation)
+            assertEquals(listOf(chosen.url), request.candidates.map { it.uri })
         }
     }
 
@@ -340,7 +389,7 @@ class BrowserTrialActivityIntegrationTest {
             assertEquals("https://example.org/watch", stored["Referer"])
             assertFalse(stored.containsKey("Cookie"))
             CookieManager.getInstance().setCookie(url, "fixture=current; Secure; Path=/")
-            invoke(h.activity, "sendTrialPlayback", tab, listOf(candidate))
+            invoke(h.activity, "sendTrialPlayback", tab, listOf(candidate), "play")
             val context = sent(h.activity).candidates.single().requestContext!!
             assertEquals("https://example.org/", context.resourceOrigin)
             assertEquals("https://example.org/watch", context.headers["Referer"])
@@ -398,7 +447,7 @@ class BrowserTrialActivityIntegrationTest {
             invoke(h.activity, "resetMediaDocument", tab, "https://example.org/new")
             assertFalse(dialog.isShowing)
             assertTrue(store.headers(old.url, old.contextIdentity, old.pageGeneration).isEmpty())
-            invoke(h.activity, "sendTrialPlayback", tab, listOf(old))
+            invoke(h.activity, "sendTrialPlayback", tab, listOf(old), "play")
             assertNull(shadowOf(h.activity).nextStartedActivity)
         }
     }
@@ -408,7 +457,7 @@ class BrowserTrialActivityIntegrationTest {
             val tab = tab(h.activity)
             val plain = seed(tab)
             sniffer(tab).observeDom("blob:https://example.org/protected-player", "protected")
-            invoke(h.activity, "sendTrialPlayback", tab, listOf(plain))
+            invoke(h.activity, "sendTrialPlayback", tab, listOf(plain), "play")
             assertEquals(plain.url, sent(h.activity).candidates.single().uri)
         }
     }
@@ -418,7 +467,7 @@ class BrowserTrialActivityIntegrationTest {
             val tab = tab(h.activity)
             val candidate = seed(tab)
             CookieManager.getInstance().setCookie(candidate.url, "fixture=synthetic-private-value; Secure; Path=/")
-            invoke(h.activity, "sendTrialPlayback", tab, listOf(candidate))
+            invoke(h.activity, "sendTrialPlayback", tab, listOf(candidate), "play")
             val state = android.os.Bundle()
             h.controller.saveInstanceState(state)
             assertFalse(state.toString().contains("synthetic-private-value"))

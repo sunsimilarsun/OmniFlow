@@ -38,17 +38,18 @@ class BrowserMediaPanelTest {
         } finally { panel.dismiss(); controller.pause().stop().destroy() }
     }
 
-    @Test fun copyAndRefreshKeepListOpenAndDismissedListNeverReopensFromAnUpdate() {
+    @Test fun saveClosesThePanelAndRefreshDoesNotReopenIt() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
-        var copies = 0; var scans = 0
-        val panel = BrowserMediaPanel(controller.get(), {}, { copies++ }, {}, { scans++ })
+        var saves = 0; var scans = 0
+        val panel = BrowserMediaPanel(controller.get(), {}, { saves++ }, {}, { scans++ })
         try {
             panel.show(listOf(MediaSniffer.Candidate("https://cdn.example/video.mp4", "VIDEO", MediaSniffer.Source.REQUEST)), "资源")
             val dialog = ShadowAlertDialog.getLatestAlertDialog()
             assertEquals(View.GONE, dialog.getButton(AlertDialog.BUTTON_POSITIVE).visibility)
-            button(dialog, 0, "复制").performClick()
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
-            assertEquals(1, copies); assertEquals(1, scans); assertTrue(panel.showing)
+            assertEquals(1, scans); assertTrue(panel.showing)
+            button(dialog, 0, "保存").performClick()
+            assertEquals(1, saves); assertFalse(panel.showing)
             panel.dismiss(); panel.update(emptyList(), "结束")
             assertFalse(panel.showing)
         } finally { panel.dismiss(); controller.pause().stop().destroy() }
@@ -67,14 +68,14 @@ class BrowserMediaPanelTest {
             val dialog = ShadowAlertDialog.getLatestAlertDialog()
             assertEquals(2, dialog.listView.adapter.count)
             assertTrue(dialog.listView.adapter.getItem(0).toString().startsWith("已核验视频\n"))
-            assertTrue(dialog.listView.adapter.getItem(1).toString().contains("请查看本页可试播资源"))
+            assertTrue(dialog.listView.adapter.getItem(1).toString().contains("已找到本页可播放资源"))
             assertFalse(dialog.listView.adapter.getItem(1).toString().contains("internal-id"))
             dialog.listView.performItemClick(dialog.listView.adapter.getView(0, null, dialog.listView), 0, 0)
             assertEquals(verified, selected)
         } finally { panel.dismiss(); controller.pause().stop().destroy() }
     }
 
-    @Test fun updatedPlayerGuidanceDoesNotKeepExpiredAlternativesOrOverrideProtection() {
+    @Test fun updatedPlayerGuidanceDoesNotKeepBlockedAlternativesOrOverrideProtection() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val panel = BrowserMediaPanel(controller.get(), {}, {}, {}, {})
         val web = MediaSniffer.Candidate("blob:https://page.example/internal-id", "WEB", MediaSniffer.Source.DOM,
@@ -84,14 +85,14 @@ class BrowserMediaPanelTest {
         try {
             panel.show(listOf(web, verified), "有可用资源")
             val dialog = ShadowAlertDialog.getLatestAlertDialog()
-            panel.update(listOf(web, verified.copy(status = MediaSniffer.Status.EXPIRED)), "资源已过期")
+            panel.update(listOf(web, verified.copy(status = MediaSniffer.Status.UNSUPPORTED, playbackBlocked = true)), "资源已过期")
             val webRow = dialog.listView.adapter.getItem(1).toString()
-            assertFalse(webRow.contains("请查看本页可试播资源"))
+            assertFalse(webRow.contains("已找到本页可播放资源"))
             assertTrue(webRow.contains("继续检查动态资源"))
             panel.update(listOf(web.copy(status = MediaSniffer.Status.PROTECTED), verified), "受保护内容")
             val protectedRow = dialog.listView.adapter.getItem(1).toString()
             assertTrue(protectedRow.contains("请使用网页播放"))
-            assertFalse(protectedRow.contains("请查看本页可试播资源"))
+            assertFalse(protectedRow.contains("已找到本页可播放资源"))
             assertFalse(protectedRow.contains("继续检查动态资源"))
             assertSame(dialog, ShadowAlertDialog.getLatestAlertDialog())
         } finally { panel.dismiss(); controller.pause().stop().destroy() }
@@ -116,20 +117,20 @@ class BrowserMediaPanelTest {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val first = MediaSniffer.Candidate("https://cdn.example/first.mp4", "VIDEO", MediaSniffer.Source.REQUEST)
         val next = first.copy(url = "https://cdn.example/next.mp4")
-        var copied: MediaSniffer.Candidate? = null
-        val panel = BrowserMediaPanel(controller.get(), {}, { copied = it }, {}, {})
+        var saved: MediaSniffer.Candidate? = null
+        val panel = BrowserMediaPanel(controller.get(), {}, { saved = it }, {}, {})
         try {
             panel.show(listOf(first), "资源")
-            val staleCopy = button(ShadowAlertDialog.getLatestAlertDialog(), 0, "复制")
+            val staleSave = button(ShadowAlertDialog.getLatestAlertDialog(), 0, "保存")
             panel.update(listOf(next), "资源")
-            staleCopy.performClick()
-            assertNull(copied)
-            button(ShadowAlertDialog.getLatestAlertDialog(), 0, "复制").performClick()
-            assertEquals(next, copied)
+            staleSave.performClick()
+            assertNull(saved)
+            button(ShadowAlertDialog.getLatestAlertDialog(), 0, "保存").performClick()
+            assertEquals(next, saved)
         } finally { panel.dismiss(); controller.pause().stop().destroy() }
     }
 
-    @Test fun internalPlayerRowOffersExplanationAndDisablesCopy() {
+    @Test fun internalPlayerWithoutAlternativesOffersExplanationAndDisablesSave() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         val web = MediaSniffer.Candidate("blob:https://page.example/internal", "WEB", MediaSniffer.Source.DOM,
             status = MediaSniffer.Status.WEB_ONLY)
@@ -138,7 +139,7 @@ class BrowserMediaPanelTest {
         try {
             panel.show(listOf(web), "资源")
             val dialog = ShadowAlertDialog.getLatestAlertDialog()
-            assertFalse(button(dialog, 0, "复制").isEnabled)
+            assertFalse(button(dialog, 0, "保存").isEnabled)
             button(dialog, 0, "查看").performClick()
             assertEquals(web, viewed)
         } finally { panel.dismiss(); controller.pause().stop().destroy() }
