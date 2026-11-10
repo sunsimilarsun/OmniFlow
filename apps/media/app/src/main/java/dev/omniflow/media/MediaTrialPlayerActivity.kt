@@ -3,9 +3,7 @@ package dev.omniflow.media
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Intent
 import android.graphics.Color
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
@@ -109,9 +107,12 @@ class MediaTrialPlayerActivity : Activity() {
 
     private fun openExternally() {
         val candidate = owner?.candidate ?: return
-        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(candidate.uri),
-            MediaTrialContentType.mimeType(candidate.uri, candidate.mimeType) ?: "video/*")
-        runCatching { startActivity(Intent.createChooser(intent, "选择播放器")) }.onFailure {
+        val chooser = runCatching { MediaTrialExternalPlayer.chooser(this, candidate) }.getOrNull()
+        if (chooser == null) {
+            Toast.makeText(this, "未找到其他播放器，可复制链接后手动打开", Toast.LENGTH_LONG).show()
+            return
+        }
+        runCatching { startActivity(chooser) }.onFailure {
             Toast.makeText(this, "未能打开其他播放器，可复制链接后手动打开", Toast.LENGTH_LONG).show()
         }
     }

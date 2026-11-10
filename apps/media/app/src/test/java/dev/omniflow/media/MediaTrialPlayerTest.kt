@@ -2,7 +2,9 @@ package dev.omniflow.media
 
 import android.content.Context
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageInfo
 import android.content.pm.Signature
 import android.os.Bundle
@@ -222,6 +224,14 @@ class MediaTrialPlayerTest {
     }
     @Test fun failedPlayerCanCopyExactCurrentUrlAndOpenChooserWithoutRequestHeaders() {
         MediaTrialPlayerActivity.engineFactory = factory
+        val externalPlayer = ComponentName("test.externalplayer", "test.externalplayer.PlayerActivity")
+        shadowOf(app.packageManager).addActivityIfNotPresent(externalPlayer).apply {
+            exported = true; enabled = true
+            applicationInfo.enabled = true
+        }
+        shadowOf(app.packageManager).addIntentFilterForActivity(externalPlayer, IntentFilter(Intent.ACTION_VIEW).apply {
+            addCategory(Intent.CATEGORY_DEFAULT); addDataScheme("https"); addDataType("application/vnd.apple.mpegurl")
+        })
         val url = "https://cdn.example/play?token=%2B&item=1&item=2&empty=&plus=a+b"
         val request = MediaTrialPlaybackContract.prepare("https://page.example/", listOf(
             MediaTrialPlaybackContract.Candidate(url, mimeType = "application/vnd.apple.mpegurl",
@@ -238,12 +248,15 @@ class MediaTrialPlayerTest {
             val clipboard = activity.getSystemService(ClipboardManager::class.java)
             assertEquals(url, clipboard.primaryClip!!.getItemAt(0).text.toString())
             assertTrue(clipboard.primaryClipDescription!!.extras!!.getBoolean("android.content.extra.IS_SENSITIVE"))
+            assertNotNull("Registered external player must resolve from the Activity", MediaTrialExternalPlayer.chooser(activity, request.candidates.single()))
             views.filterIsInstance<Button>().single { it.text == "其他播放器" }.performClick()
+            drain()
             val chooser = shadowOf(activity).nextStartedActivity
             assertEquals(Intent.ACTION_CHOOSER, chooser.action)
             @Suppress("DEPRECATION")
             val external = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
             assertEquals(url, external.dataString)
+            assertEquals(externalPlayer, external.component)
             assertTrue(external.extras == null || external.extras!!.isEmpty)
         } finally { controller.pause().stop().destroy() }
     }
