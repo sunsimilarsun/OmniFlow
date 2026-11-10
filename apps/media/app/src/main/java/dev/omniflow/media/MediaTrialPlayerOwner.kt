@@ -133,9 +133,7 @@ internal class MediaTrialPlayerOwner(
                         events.pausedByUser()
                 }
             })
-            val item = MediaItem.Builder().setUri(candidate.uri)
-                .apply { candidate.mimeType?.let(::setMimeType) }.build()
-            exo.setMediaItem(item)
+            exo.setMediaItem(mediaItem(candidate))
         }
         override fun prepare(position: Long) {
             if (position > 0) exo.seekTo(position)
@@ -151,6 +149,10 @@ internal class MediaTrialPlayerOwner(
         }
     }
     companion object {
+        internal fun mediaItem(candidate: MediaTrialPlaybackContract.Candidate): MediaItem =
+            MediaItem.Builder().setUri(candidate.uri).apply {
+                MediaTrialContentType.mimeType(candidate.uri, candidate.mimeType)?.let(::setMimeType)
+            }.build()
         internal fun defaultEngineFactory() = EngineFactory { app, candidate, events -> AndroidEngine(app, candidate, events) }
         const val PREPARE_TIMEOUT_MS = 12_000L
         internal fun errorCode(error: PlaybackException): String = when {
@@ -158,7 +160,8 @@ internal class MediaTrialPlayerOwner(
             error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "network_timeout"
             error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "http_error"
             error.errorCode in 2000..2999 -> "network_error"
-            error.errorCode in 3000..4999 -> "unsupported_media"
+            error.errorCode in 3000..3999 -> "invalid_media"
+            error.errorCode in 4000..4999 -> "unsupported_media"
             else -> "playback_unavailable"
         }
         internal fun describe(code: String) = when (code) {
@@ -166,6 +169,7 @@ internal class MediaTrialPlayerOwner(
             "prepare_timeout", "network_timeout" -> "准备或网络超时"
             "http_error" -> "服务器拒绝请求或链接已失效"
             "network_error" -> "网络、来源上下文或地址范围不满足播放要求"
+            "invalid_media" -> "未能识别返回的媒体内容；可复制链接或使用其他播放器"
             "unsupported_media" -> "媒体格式或设备解码不支持"
             "empty_resource" -> "资源没有可播放内容"
             else -> "暂时无法播放此资源"

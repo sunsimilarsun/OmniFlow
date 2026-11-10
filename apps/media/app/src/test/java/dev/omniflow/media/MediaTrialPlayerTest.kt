@@ -1,6 +1,7 @@
 package dev.omniflow.media
 
 import android.content.Context
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.Signature
@@ -218,6 +219,33 @@ class MediaTrialPlayerTest {
             assertTrue(descendants(restored.get().window.decorView).filterIsInstance<TextView>().any { it.text.contains("请返回网页") })
             assertEquals(2, engines.size)
         } finally { restored.destroy() }
+    }
+    @Test fun failedPlayerCanCopyExactCurrentUrlAndOpenChooserWithoutRequestHeaders() {
+        MediaTrialPlayerActivity.engineFactory = factory
+        val url = "https://cdn.example/play?token=%2B&item=1&item=2&empty=&plus=a+b"
+        val request = MediaTrialPlaybackContract.prepare("https://page.example/", listOf(
+            MediaTrialPlaybackContract.Candidate(url, mimeType = "application/vnd.apple.mpegurl",
+                requestContext = MediaTrialPlaybackContract.RequestContext("https://cdn.example/", mapOf("Cookie" to "sid=private")))))
+        val token = MediaTrialSessionStore.offer(request)!!
+        val controller = Robolectric.buildActivity(MediaTrialPlayerActivity::class.java,
+            Intent(app, MediaTrialPlayerActivity::class.java).putExtra(MediaTrialPlayerActivity.EXTRA_SESSION, token)).setup()
+        try {
+            engines.single().events.failed("invalid_media"); drain()
+            val activity = controller.get()
+            val views = descendants(activity.window.decorView)
+            assertTrue(views.filterIsInstance<TextView>().any { it.text.contains("未能识别返回的媒体内容") })
+            views.filterIsInstance<Button>().single { it.text == "复制链接" }.performClick()
+            val clipboard = activity.getSystemService(ClipboardManager::class.java)
+            assertEquals(url, clipboard.primaryClip!!.getItemAt(0).text.toString())
+            assertTrue(clipboard.primaryClipDescription!!.extras!!.getBoolean("android.content.extra.IS_SENSITIVE"))
+            views.filterIsInstance<Button>().single { it.text == "其他播放器" }.performClick()
+            val chooser = shadowOf(activity).nextStartedActivity
+            assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+            @Suppress("DEPRECATION")
+            val external = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+            assertEquals(url, external.dataString)
+            assertTrue(external.extras == null || external.extras!!.isEmpty)
+        } finally { controller.pause().stop().destroy() }
     }
     private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup)
         (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()

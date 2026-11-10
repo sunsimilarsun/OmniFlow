@@ -2,9 +2,11 @@
 
 安装身份：`dev.omniflow.media`。应用名：**OmniFlow Media**。本工程独立构建，启动、播放、保存、媒体库和数据库均由 Media 自己持有。
 
-当前源码 **0.4.1-dev / code 6** 修复 V2 试播失败清理 TLS 连接时在主线程关闭 socket 引发的闪退。取消请求、关闭连接池和回收该会话的网络线程移到有界 IO 清理器；关闭立即禁止新请求，重复关闭不会重复执行。真实默认 ExoPlayer 与 PlayerView 的启动回归也纳入检查。持久保存成功但后续播放器启动失败时保留任务接收状态，并显示明确反馈，不提示重复下载。
+当前源码 **0.4.2-dev / code 7** 修复 Browser HLS MIME 别名被 Media3 当作渐进式资源的问题；HLS/DASH MIME 先规范化，泛用 MIME 不再覆盖 `.m3u8` / `.mpd` 路径提示。没有增加播放前网络核验或预读请求。格式错误显示在视频上方，并提供复制完整链接和选择其他播放器的入口；外部播放器只收到链接，不传会话凭据。没有后缀也没有有效格式提示的资源仍依赖播放器自身识别，不声称已实现任意响应的内容自动判别。
 
-此前 **0.4.0-dev / code 5** 增加 Browser [V2 临时试播](../../docs/contracts/media-trial-playback-v2.md)：直接播放、每候选独立请求上下文、12 秒准备期限和失败切换所选候选。凭据会话只在内存中保留，进程退出需回网页重开；播放后的错误不会自动换另一视频。旧版构建证据保留在 `D:/Android/Builds/OmniFlow-media-direct-play-20261110`；本轮新证据位于 `D:/Android/Builds/OmniFlow-media-player-fix-20261110`，以对应版本实际 APK 报告为准。
+此前 **0.4.1-dev / code 6** 修复 V2 试播失败清理 TLS 连接时在主线程关闭 socket 引发的闪退。取消请求、关闭连接池和回收该会话的网络线程移到有界 IO 清理器；关闭立即禁止新请求，重复关闭不会重复执行。真实默认 ExoPlayer 与 PlayerView 的启动回归也纳入检查。持久保存成功但后续播放器启动失败时保留任务接收状态，并显示明确反馈，不提示重复下载。API 31 用户复测确认不再闪退，但该版仍有播放格式失败，见 [闪退修复记录](../../docs/MEDIA_PLAYER_CRASH_FIX_20261110.md)。
+
+此前 **0.4.0-dev / code 5** 增加 Browser [V2 临时试播](../../docs/contracts/media-trial-playback-v2.md)：直接播放、每候选独立请求上下文、12 秒准备期限和失败切换所选候选。凭据会话只在内存中保留，进程退出需回网页重开；播放后的错误不会自动换另一视频。0.4.0 / 0.4.1 证据分别保留在 `D:/Android/Builds/OmniFlow-media-direct-play-20261110` 与 `D:/Android/Builds/OmniFlow-media-player-fix-20261110`；0.4.2 新证据目录为 `D:/Android/Builds/OmniFlow-media-playback-compat-20261110`，以对应版本实际 APK 报告为准。
 
 此前 **0.3.0-dev / code 4** 已在 Windows 构建两个 variant，各 164 项测试通过、0 跳过，Lint 各 0 错误、91 警告。HLS/DASH 核验与 MP4 合并导出、媒体标题检索/命名继续保留，见 [合并导出记录](../../docs/MEDIA_MERGE_EXPORT_20261110.md)。真机安装、解码、SAF 提供方、后台生命周期与 Browser 双 APK 联调仍待验证。
 
