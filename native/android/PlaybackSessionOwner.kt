@@ -141,8 +141,12 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         }
         override fun onPlayerError(error: PlaybackException) {
             if (normalCacheSuspended) return
+            if (browserSession != null && browserSuspended) return
+            // Media3 replaces every UnknownHost cause with "no network". Retain the safe category,
+            // without logging exception text, URLs, query signatures or request headers.
+            android.util.Log.w("OmniFlowMediaNetwork", "playback_error code=${error.errorCode} dns=" +
+                (MediaPlaybackAddressPolicy.reason(error)?.code ?: "NONE"))
             if (browserSession != null) {
-                if (browserSuspended) return // Cancelling the loader is not a playback failure.
                 val currentId = engine.currentMediaItem?.mediaId
                 if (currentId == null || currentId == selection?.id) browserFailed(browserError(error))
                 return
@@ -152,7 +156,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
             val transfer = generateSequence<Throwable>(error) { it.cause }
                 .filterIsInstance<MediaTransferException>().firstOrNull()
             // Do not expose exception messages containing signed URLs or headers.
-            failure = if (transfer != null) MediaUiErrors.describe(transfer)
+            failure = MediaPlaybackAddressPolicy.describe(error) ?: if (transfer != null) MediaUiErrors.describe(transfer)
             else if (strictOffline && error.errorCode in setOf(
                     PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
                     PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
@@ -490,7 +494,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         }
     }
 
-    private fun browserError(error: PlaybackException): String = when {
+    private fun browserError(error: PlaybackException): String = MediaPlaybackAddressPolicy.describe(error) ?: when {
         error.errorCode in 6000..6999 -> "此媒体需要播放器授权许可，当前会话未配置"
         error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "网络连接超时"
         error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "服务器拒绝请求或链接已失效"

@@ -17,6 +17,7 @@ MediaHlsAes128Preflight.kt
 MediaHttpDataSources.kt
 MediaLocalSourcePolicy.kt
 MediaNetworkPolicy.kt
+MediaPlaybackAddressPolicy.kt
 MediaNetworkStats.kt
 MediaOfflineDownloads.kt
 MediaOfflinePolicy.kt

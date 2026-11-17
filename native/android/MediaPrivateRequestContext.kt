@@ -107,11 +107,10 @@ internal object MediaPrivateRequestContext {
 
     internal class Hop { var left = false }
     internal var testFactory: ((Value, TransferListener?) -> HttpDataSource.Factory)? = null
+    internal fun playbackDns(delegate: Dns = Dns.SYSTEM): Dns = MediaPlaybackAddressPolicy.dns(delegate)
     private val client = OkHttpClient.Builder().cookieJar(CookieJar.NO_COOKIES).cache(null).proxy(Proxy.NO_PROXY)
         .followSslRedirects(false).connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
-        .dns(object : Dns { override fun lookup(hostname: String) = Dns.SYSTEM.lookup(hostname).also { ips ->
-            if (ips.any { !publicAddress(it) }) throw IOException("UNSUPPORTED_URI")
-        } })
+        .dns(playbackDns())
         .build()
     internal fun factory(value: Value, listener: TransferListener? = null, base: OkHttpClient = client,
                          publicOnly: Boolean = true): HttpDataSource.Factory {
@@ -125,7 +124,7 @@ internal object MediaPrivateRequestContext {
             if (url.username.isNotEmpty() || url.password.isNotEmpty() || (root.startsWith("https://") && !url.isHttps))
                 throw MediaTransferException("UNSUPPORTED_URI")
             if (publicOnly && (url.host.contains(':') || url.host.all { it.isDigit() || it == '.' }) &&
-                !publicAddress(InetAddress.getByName(url.host))) throw MediaTransferException("UNSUPPORTED_URI")
+                !MediaPlaybackAddressPolicy.isPublicAddress(InetAddress.getByName(url.host))) throw MediaTransferException("UNSUPPORTED_URI")
         }
         return base.newBuilder().cookieJar(CookieJar.NO_COOKIES).cache(null).followSslRedirects(false)
             .addInterceptor { chain -> check(chain.request().url); chain.proceed(chain.request().newBuilder().tag(Hop::class.java, Hop()).build()) }
@@ -148,13 +147,4 @@ internal object MediaPrivateRequestContext {
         val port = if (uri.port < 0 || uri.port == if (scheme == "https") 443 else 80) "" else ":${uri.port}"
         "$scheme://$host$port/"
     } catch (_: Exception) { null }
-    private fun publicAddress(ip: InetAddress): Boolean {
-        if (ip.isAnyLocalAddress || ip.isLoopbackAddress || ip.isLinkLocalAddress || ip.isSiteLocalAddress || ip.isMulticastAddress) return false
-        val b = ip.address.map { it.toInt() and 255 }
-        return if (b.size == 4) b[0] in 1..223 && b[0] !in setOf(10, 127) &&
-            !(b[0] == 100 && b[1] in 64..127) && !(b[0] == 169 && b[1] == 254) &&
-            !(b[0] == 172 && b[1] in 16..31) && !(b[0] == 192 && (b[1] == 168 || b[1] == 0 || b[1] == 88 && b[2] == 99)) &&
-            !(b[0] == 198 && (b[1] in 18..19 || b[1] == 51 && b[2] == 100)) && !(b[0] == 203 && b[1] == 0 && b[2] == 113)
-        else (b[0] and 224) == 32 && !(b[0] == 32 && b[1] == 1 && b[2] == 13 && b[3] == 184)
-    }
 }

@@ -2,7 +2,7 @@ package dev.omniflow.omniflow
 
 /** Fixed error codes only; exception messages can contain URL credentials. */
 internal object MediaUiErrors {
-    fun describe(error: Throwable): String = when ((error as? MediaTransferException)?.detail) {
+    fun describe(error: Throwable): String = MediaPlaybackAddressPolicy.describe(error) ?: when ((error as? MediaTransferException)?.detail) {
         "CONTENT_ETAG_CHANGED" -> "服务器返回了不同的内容版本标识，不能和原缓存拼接。可不使用旧缓存重新在线播放，或确认后重新保存。"
         "CONTENT_LENGTH_CHANGED" -> "服务器报告的文件总长度发生变化，已停止拼接旧缓存。请核对来源后重新打开或保存。"
         "CONTENT_DATE_CHANGED" -> "服务器报告的资源修改时间发生变化，不能确认仍是原来的内容。"

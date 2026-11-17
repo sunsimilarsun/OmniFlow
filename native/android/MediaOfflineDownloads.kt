@@ -624,7 +624,8 @@ object MediaOfflineDownloads {
     }
 
     private fun publicError(error: Throwable?): Throwable =
-        if (error is MediaTransferException) error else MediaTransferException("PREPARE_FAILED")
+        if (error is MediaTransferException) error
+        else MediaTransferException(MediaPlaybackAddressPolicy.reason(error)?.code ?: "PREPARE_FAILED")
 
     /** One-byte Range probe establishes length, validators and explicit sequential-only fallback. */
     private fun probeProgressive(context: Context, url: String, headers: Map<String, String>, id: String,

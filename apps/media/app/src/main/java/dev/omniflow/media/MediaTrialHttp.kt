@@ -3,6 +3,7 @@ package dev.omniflow.media
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import dev.omniflow.omniflow.MediaPlaybackAddressPolicy
 import okhttp3.CookieJar
 import okhttp3.Dns
 import okhttp3.Dispatcher
@@ -14,10 +15,10 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.URI
-import java.net.UnknownHostException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /** In-memory streaming only. A new session cannot inherit another candidate's credentials. */
 @OptIn(UnstableApi::class)
@@ -94,20 +95,24 @@ internal class MediaTrialHttp(
         private val ioCloser = MediaTrialIoCloser()
         private val dnsWorkers = ThreadPoolExecutor(0, 2, 10, TimeUnit.SECONDS, SynchronousQueue<Runnable>(),
             { task -> Thread(task, "media-trial-dns").apply { isDaemon = true } }, ThreadPoolExecutor.AbortPolicy())
-        private val boundedDns = object : Dns {
+        internal fun playbackDns(resolve: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() }): Dns =
+          MediaPlaybackAddressPolicy.dns(object : Dns {
           override fun lookup(hostname: String): List<InetAddress> {
-            val pending = try { dnsWorkers.submit<List<InetAddress>> { InetAddress.getAllByName(hostname).toList() } }
-                catch (_: RuntimeException) { throw UnknownHostException("DNS busy") }
+            val pending = try { dnsWorkers.submit<List<InetAddress>> { resolve(hostname) } }
+                catch (_: RuntimeException) { throw MediaPlaybackAddressPolicy.DnsFailure(MediaPlaybackAddressPolicy.DnsReason.BUSY) }
             try {
-                return pending.get(2500, TimeUnit.MILLISECONDS).also { resolved ->
-                    if (resolved.isEmpty() || resolved.any { !publicAddress(it) }) throw UnknownHostException("Public address required")
-                }
-            } catch (_: Exception) { throw UnknownHostException("DNS unavailable or disallowed") }
+                return pending.get(2500, TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                throw MediaPlaybackAddressPolicy.DnsFailure(MediaPlaybackAddressPolicy.DnsReason.TIMEOUT)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw MediaPlaybackAddressPolicy.DnsFailure(MediaPlaybackAddressPolicy.DnsReason.INTERRUPTED)
+            } catch (_: Exception) { throw MediaPlaybackAddressPolicy.DnsFailure(MediaPlaybackAddressPolicy.DnsReason.FAILED) }
             finally { pending.cancel(true) }
           }
-        }
+        })
         private val publicClient = OkHttpClient.Builder()
-            .dns(boundedDns).proxy(Proxy.NO_PROXY).protocols(listOf(Protocol.HTTP_1_1))
+            .dns(playbackDns()).proxy(Proxy.NO_PROXY).protocols(listOf(Protocol.HTTP_1_1))
             .connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
             // Playback may legitimately keep one progressive response open for hours.
             // The player owner limits initial preparation; stalled reads still time out.
@@ -124,20 +129,6 @@ internal class MediaTrialHttp(
             }
         } catch (_: Exception) { null }
 
-        internal fun publicAddress(ip: InetAddress): Boolean {
-            if (ip.isAnyLocalAddress || ip.isLoopbackAddress || ip.isLinkLocalAddress || ip.isSiteLocalAddress || ip.isMulticastAddress) return false
-            val b = ip.address.map { it.toInt() and 255 }
-            return when (b.size) {
-                4 -> {
-                    val a = b[0]; val c = b[1]; val d = b[2]
-                    a in 1..223 && a !in setOf(10, 127) && !(a == 100 && c in 64..127) &&
-                        !(a == 169 && c == 254) && !(a == 172 && c in 16..31) &&
-                        !(a == 192 && (c == 168 || c == 0 || (c == 88 && d == 99))) &&
-                        !(a == 198 && (c in 18..19 || (c == 51 && d == 100))) && !(a == 203 && c == 0 && d == 113)
-                }
-                16 -> (b[0] and 224) == 32 && !(b[0] == 32 && b[1] == 1 && b[2] == 13 && b[3] == 184)
-                else -> false
-            }
-        }
+        internal fun publicAddress(ip: InetAddress): Boolean = MediaPlaybackAddressPolicy.isPublicAddress(ip)
     }
 }

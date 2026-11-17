@@ -118,6 +118,8 @@ internal object MediaAutoCache {
     }
     fun reportPlaybackFallback(context: Context, id: String, error: Throwable) {
         playbackFailures[id] = code(error)
+        android.util.Log.w("OmniFlowMediaNetwork", "cache_stream_fallback dns=" +
+            (MediaPlaybackAddressPolicy.reason(error)?.code ?: "NONE"))
     }
     fun failureReason(context: Context, id: String): String? {
         failures[id]?.let { return it }
@@ -215,7 +217,8 @@ internal object MediaAutoCache {
             .setRequiredNetworkType(if (MediaOfflineDownloads.wifiOnly(context)) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY)
             .setPersisted(true).setMinimumLatency(1000).setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL).build()) }
     }
-    private fun code(error: Throwable?) = (error as? MediaTransferException)?.detail ?: "PREPARE_FAILED"
+    private fun code(error: Throwable?) = MediaPlaybackAddressPolicy.reason(error)?.code
+        ?: (error as? MediaTransferException)?.detail ?: "PREPARE_FAILED"
     private fun describe(code: String) = if (code == "CONTEXT_PERSIST_FAILED") "无法安全保存访问上下文，可继续在线播放，请返回网页重试"
         else MediaUiErrors.describe(MediaTransferException(code))
 }
