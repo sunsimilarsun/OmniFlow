@@ -32,6 +32,159 @@ class BrowserMediaFrameSourcesTest {
         assertFalse(sources.contains(embed, 9))
     }
 
+    @Test fun unicodeAndPercentCaseDocumentSpellingsResolveToTheRegisteredOwner() {
+        val sources = BrowserMediaFrameSources()
+        val unicodeTop = "https://page.example/排行榜?分类=音乐"
+        val encodedTop = java.net.URI(unicodeTop).toASCIIString()
+        val unicodeFrame = "https://embed.example/播放/歌曲?token=a%2bB"
+        val encodedFrame = java.net.URI(unicodeFrame).toASCIIString()
+        sources.reset("$unicodeTop#view", 10)
+        assertEquals(unicodeTop, sources.resolve(encodedTop, 10))
+        assertEquals(unicodeTop, sources.currentDocument(encodedTop, 10))
+        assertTrue(sources.contains(encodedTop, 10))
+        assertEquals(1, sources.register(listOf(frame(unicodeFrame, encodedTop),
+            frame(encodedFrame, encodedTop)), 10))
+        assertEquals(unicodeFrame, sources.resolve(encodedFrame.replace("%2b", "%2B"), 10))
+        assertEquals(unicodeFrame, sources.currentDocument(encodedFrame, 10))
+        assertEquals(1, sources.register(listOf(frame(encodedFrame, encodedTop)), 10))
+        assertEquals(unicodeFrame, sources.currentDocument(encodedFrame, 10))
+        assertEquals(unicodeFrame, sources.resolve("https://embed.example/", 10))
+        // Exact document lookup is not the origin-only Referer heuristic.
+        assertNull(sources.currentDocument("https://embed.example/", 10))
+        assertNull(sources.currentDocument(encodedFrame, 9))
+        sources.register(emptyList(), 10)
+        assertNull(sources.resolve(encodedFrame, 10))
+        assertNull(sources.currentDocument(encodedFrame, 10))
+    }
+
+    @Test fun encodedParentChainsRemainOwnedByTheCurrentTop() {
+        val sources = BrowserMediaFrameSources()
+        val unicodeTop = "https://page.example/目录"
+        val first = "https://embed.example/第一层"
+        val second = "https://child.example/第二层"
+        sources.reset(unicodeTop, 10)
+        assertEquals(2, sources.register(listOf(
+            frame(second, java.net.URI(first).toASCIIString()),
+            frame(first, java.net.URI(unicodeTop).toASCIIString()),
+            frame("https://foreign.example/player", "https://page.example/其他目录")), 10))
+        assertEquals(second, sources.resolve(java.net.URI(second).toASCIIString(), 10))
+        assertNull(sources.resolve("https://foreign.example/player", 10))
+        sources.reset("https://page.example/其他目录", 11)
+        assertNull(sources.resolve(java.net.URI(second).toASCIIString(), 11))
+    }
+
+    @Test fun documentMatchingDoesNotDecodeReservedPathsQueriesOrMalformedEscapes() {
+        val sources = BrowserMediaFrameSources()
+        val exact = "https://page.example/目录/a%2fb/%2e/file?sig=A%2bB&part=1"
+        sources.reset(exact, 10)
+        assertEquals(exact, sources.resolve(java.net.URI(exact).toASCIIString()
+            .replace("%2f", "%2F").replace("%2e", "%2E").replace("%2b", "%2B"), 10))
+        val unowned = listOf(
+            exact.replace("a%2fb", "a/b"), exact.replace("%2e", "."),
+            exact.replace("/%2e/", "/"), exact.replace("A%2bB", "A+B"),
+            exact.replace("A%2bB", "A%252bB"), exact.replace("A%2bB", "a%2bB"),
+            exact.replace("sig=A%2bB&part=1", "part=1&sig=A%2bB"),
+            exact.replace("part=1", "part=2"), exact.replace("file?", "File?"),
+            exact.replace("%2f", "%2g"), exact.replace("%2f", "%"))
+        for (url in unowned) {
+            assertNull(url, sources.resolve(url, 10))
+            assertFalse(url, sources.contains(url, 10))
+        }
+        assertEquals(0, sources.register(listOf(frame("https://embed.example/bad%GG", exact)), 10))
+    }
+
+    @Test fun encodedFrameReplayPreservesSignedResourceSpellingAndObservedHeaders() {
+        val sources = BrowserMediaFrameSources()
+        val unicodeFrame = "https://embed.example/播放?key=a%2bB"
+        val encodedFrame = java.net.URI(unicodeFrame).toASCIIString().replace("%2b", "%2B")
+        val signed = "https://cdn.example/歌曲.m4a?signature=a%2bb%2fc&label=中文"
+        sources.reset(page, 10)
+        assertTrue(sources.defer(observation(url = signed, ref = encodedFrame)))
+        // Two differently signed request spellings are distinct even when their decoded bytes match.
+        assertTrue(sources.defer(observation(url = signed.replace("%2b", "%2B"), ref = encodedFrame)))
+        assertEquals(1, sources.register(listOf(frame(unicodeFrame)), 10))
+        val replayed = sources.replay(10)
+        assertEquals(listOf(signed, signed.replace("%2b", "%2B")), replayed.map { it.observation.url })
+        assertTrue(replayed.all { it.sourceDocumentUrl == unicodeFrame &&
+            it.observation.headers["Referer"] == encodedFrame && it.observation.method == "GET" })
+        assertTrue(sources.replay(10).isEmpty())
+    }
+
+    @Test fun confirmedSameOriginRouteCanConsumeOnlyItsExactEarlyRequestsWithFreshContext() {
+        val sources = BrowserMediaFrameSources()
+        val route = "https://page.example/目录/歌曲.m4a?view=a%2bB"
+        val encoded = java.net.URI(route).toASCIIString().replace("%2b", "%2B")
+        val signed = "https://cdn.example/歌曲.m4a?signature=a%2bb%2fc"
+        sources.reset(page, 10)
+        val early = observation(url = signed, ref = encoded).copy(headers = mapOf(
+            "Referer" to encoded, "Origin" to "https://page.example", "User-Agent" to "Observed/1",
+            "Cookie" to "old=never-transfer", "Authorization" to "Bearer never-transfer"))
+        assertTrue(sources.defer(early))
+        assertTrue(sources.defer(early.copy(method = "POST")))
+        assertTrue(sources.defer(early.copy(method = "HEAD")))
+        assertTrue(sources.defer(observation(ref = "${route}other", url = "https://cdn.example/other.m4a")))
+        val result = sources.takePendingForNavigation(route, 10)
+        assertEquals(listOf("POST", "HEAD", "GET"), result.map { it.method })
+        assertTrue(result.all { it.url == signed && it.contextIdentity.isEmpty() && it.generation == 10L &&
+            !it.isMainFrame && it.headers == mapOf("Referer" to encoded,
+                "Origin" to "https://page.example", "User-Agent" to "Observed/1") })
+        assertTrue(sources.takePendingForNavigation(route, 10).isEmpty())
+        // Taking a route does not consume some other future document's evidence.
+        sources.register(listOf(frame("${route}other")), 10)
+        assertEquals("https://cdn.example/other.m4a", sources.replay(10).single().observation.url)
+    }
+
+    @Test fun routeTransferCannotTakeKnownFrameOrCrossOriginDocumentEvidence() {
+        val sources = BrowserMediaFrameSources()
+        val route = "https://page.example/player"
+        sources.reset(page, 10)
+        assertTrue(sources.defer(observation(ref = route)))
+        sources.register(listOf(frame(route)), 10)
+        assertTrue(sources.takePendingForNavigation(route, 10).isEmpty())
+        assertEquals(route, sources.replay(10).single().sourceDocumentUrl)
+        assertTrue(sources.defer(observation(ref = embed)))
+        assertTrue(sources.takePendingForNavigation(embed, 10).isEmpty())
+        sources.register(listOf(frame(embed)), 10)
+        assertEquals(embed, sources.replay(10).single().sourceDocumentUrl)
+        assertTrue(sources.takePendingForNavigation(page, 10).isEmpty())
+    }
+
+    @Test fun routeTransferRejectsOriginOnlyReferersWrongQueriesAndMalformedTargets() {
+        val sources = BrowserMediaFrameSources()
+        val route = "https://page.example/song?part=1&sig=a%2Bb"
+        sources.reset(page, 10)
+        sources.register(listOf(frame("https://page.example/frame")), 10)
+        assertTrue(sources.defer(observation(ref = "https://page.example/")))
+        assertTrue(sources.defer(observation(ref = route, context = "new-route")))
+        val targets = listOf("https://page.example/", "https://page.example", "https://PAGE.example/",
+            "https://page.example/song?part=2&sig=a%2Bb", "https://page.example/song?sig=a%2Bb&part=1",
+            "https://page.example/song?part=1&sig=a+b", "https://page.example/song?part=1&sig=a%2Gb",
+            "https://user:pass@page.example/song", "javascript:alert(1)")
+        for (target in targets) assertTrue(target, sources.takePendingForNavigation(target, 10).isEmpty())
+        assertEquals(route, sources.takePendingForNavigation(route, 10).single().headers["Referer"])
+        assertTrue(sources.takePendingForNavigation("https://page.example/other", 10).isEmpty())
+    }
+
+    @Test fun routeTransferRequiresCurrentGenerationAndFreshMonotonicEvidence() {
+        var now = 1000L
+        val sources = BrowserMediaFrameSources { now }
+        val route = "https://page.example/song"
+        sources.reset(page, 10)
+        assertTrue(sources.defer(observation(ref = route)))
+        assertTrue(sources.takePendingForNavigation(route, 9).isEmpty())
+        assertEquals(1, sources.takePendingForNavigation(route, 10).size)
+        assertTrue(sources.defer(observation(ref = route)))
+        now += BrowserMediaFrameSources.PENDING_TTL_MS
+        assertTrue(sources.takePendingForNavigation(route, 10).isEmpty())
+        assertTrue(sources.defer(observation(ref = route)))
+        now--
+        assertTrue(sources.takePendingForNavigation(route, 10).isEmpty())
+        assertTrue(sources.defer(observation(ref = route)))
+        sources.reset("https://page.example/new", 11)
+        assertTrue(sources.takePendingForNavigation(route, 10).isEmpty())
+        assertTrue(sources.takePendingForNavigation(route, 11).isEmpty())
+    }
+
     @Test fun originOnlyRefererRequiresOneKnownDocumentEvenWhenTopIsTheOriginRoot() {
         val sources = BrowserMediaFrameSources()
         val top = "https://page.example/"

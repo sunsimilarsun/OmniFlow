@@ -1,6 +1,12 @@
 # OmniFlow Browser
 
-独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.5.4-dev` / `16`，minSdk 24、targetSdk 36。只编译本目录的源码，浏览功能不需要安装 Core、Search 或 Media；统一播放器、本页资源列表、自动完整缓存与保存文件请配套 Media `0.5.3-dev` / `13`。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
+独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.5.5-dev` / `17`，minSdk 24、targetSdk 36。只编译本目录的源码，浏览功能不需要安装 Core、Search 或 Media；统一播放器、本页资源列表、自动完整缓存与保存文件请配套 Media `0.5.3-dev` / `13`。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
+
+## 0.5.5 文件列表与动态音频页面
+
+页面上的音视频文件链接作为独立的“打开预览”入口显示，不把带 `.m4a` 后缀的 HTML 预览页直接交给 Media。页面加载、内部路径切换和手动检查后进行最多 20 秒的前台补扫，检测与网络核验开关分开。中文来源地址兼容等价百分号编码，保留实际资源 URL 的签名原文；只接续明确属于新同源路径的早到请求，不要求音频节点已插入 DOM。
+
+SPA 切换后不把旧 Resource Timing 记录归到新页面，继续使用新请求和当前媒体元素。文件预览入口不进入自动核验、缓存或 Media 播放队列。配套 Media 保持 0.5.3 / 13；实际网页复测与本地合成测试分别记录。
 
 ## 0.5.4 直接媒体地址识别
 

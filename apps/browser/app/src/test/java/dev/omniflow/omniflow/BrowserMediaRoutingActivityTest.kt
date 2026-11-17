@@ -143,6 +143,149 @@ class BrowserMediaRoutingActivityTest {
         JSONObject.quote(JSONObject().put("frames", JSONArray(frameDocuments.map {
             JSONObject().put("documentUrl", it).put("parentDocumentUrl", top)
         })).put("media", JSONArray(rows)).toString())
+
+    @Test fun spaNavigationFindsDelayedAudioWithoutAutoVerificationAndRejectsOldHistory() {
+        harness(pageQueue = true).use { h ->
+            val tab = tab(h.activity)
+            val view = browser(tab)
+            val route = "https://example.org/Top排行榜/歌曲.m4a"
+            val encodedRoute = java.net.URI(route).toASCIIString()
+            val audio = "https://audio.example/music/track.m4a?sign=fixture%2bexact"
+            val old = "https://audio.example/previous.m4a"
+            observe(tab, old)
+            val oldGeneration = sniffer(tab).generation()
+            view.loadUrl(route)
+            shadowOf(view).webViewClient.doUpdateVisitedHistory(view, route, false)
+            assertTrue(sniffer(tab).generation() > oldGeneration)
+            val initial = shadowOf(view).lastEvaluatedJavascriptCallback
+            initial.onReceiveValue(snapshot())
+            assertNotNull(field(h.activity, "lateMediaObservation"))
+            shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+            val delayed = shadowOf(view).lastEvaluatedJavascriptCallback
+            assertNotSame(initial, delayed)
+            delayed.onReceiveValue(snapshot(rows = listOf(
+                JSONObject().put("source", "performance").put("url", old).put("documentUrl", encodedRoute),
+                JSONObject().put("source", "dom").put("url", audio).put("hint", "audio")
+                    .put("documentUrl", encodedRoute).put("playerKey", "audio-player")
+            )))
+            val found = sniffer(tab).groupedSnapshot().single()
+            assertEquals(audio, found.url)
+            assertEquals(route, found.sourceDocumentUrl)
+            assertEquals("AUDIO", found.kind)
+            invoke(h.activity, "playMedia", tab, found)
+            assertEquals(audio, sent(h.activity).candidates.single().uri)
+            h.controller.pause()
+            assertNull(field(h.activity, "lateMediaObservation"))
+        }
+    }
+
+    @Test fun encodingOnlyHistoryUpdateKeepsTheCurrentGenerationAndObservedContext() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val route = "https://example.org/Top排行榜"
+            startDocument(tab, route)
+            val generation = sniffer(tab).generation()
+            val encoded = java.net.URI(route).toASCIIString()
+            val audio = "https://audio.example/track.m4a"
+            observe(tab, audio, encoded)
+            val view = browser(tab)
+            view.loadUrl(encoded)
+            shadowOf(view).webViewClient.doUpdateVisitedHistory(view, encoded, false)
+            assertEquals(generation, sniffer(tab).generation())
+            assertEquals(route, candidate(tab, audio).sourceDocumentUrl)
+        }
+    }
+
+    @Test fun detachedAudioRequestBeforeSpaHistorySurvivesWithoutAnyDomPlayer() {
+        harness(pageQueue = true).use { h ->
+            val tab = tab(h.activity)
+            val route = "https://example.org/Top排行榜/歌曲.m4a"
+            val encoded = java.net.URI(route).toASCIIString()
+            val audio = "https://audio.example/opaque/track.m4a?sign=exact%2bvalue"
+            val notGet = "https://audio.example/submission.m4a"
+            observe(tab, audio, encoded, mapOf("User-Agent" to "DetachedAudio/1", "Cookie" to "old=discard",
+                "Authorization" to "discard-token"))
+            observe(tab, notGet, encoded, method = "POST")
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            val view = browser(tab)
+            view.loadUrl(route)
+            shadowOf(view).webViewClient.doUpdateVisitedHistory(view, route, false)
+            // APlayer's audio is not appended to the page: the DOM snapshot remains empty.
+            shadowOf(view).lastEvaluatedJavascriptCallback.onReceiveValue(snapshot())
+            val selected = sniffer(tab).groupedSnapshot().single()
+            assertEquals(audio, selected.url)
+            assertEquals(route, selected.sourceDocumentUrl)
+            assertEquals(MediaSniffer.Source.REQUEST, selected.source)
+            assertFalse(sniffer(tab).observePerformance(notGet))
+            CookieManager.getInstance().setCookie(audio, "fresh=target; Secure; Path=/")
+            invoke(h.activity, "playMedia", tab, selected)
+            val context = sent(h.activity).candidates.single().requestContext!!
+            assertEquals("DetachedAudio/1", context.headers["User-Agent"])
+            assertTrue(context.headers["Cookie"]!!.contains("fresh=target"))
+            assertFalse(context.headers.values.any { it.contains("discard") })
+        }
+    }
+
+    @Test fun directoryEntryOpensPreviewWithoutProbeOrMediaHandoffAndExpiresWithNavigation() {
+        harness(pageQueue = true).use { h ->
+            val tab = tab(h.activity)
+            val view = browser(tab)
+            val preview = "https://example.org/ranking/song.m4a?sign=exact%2bvalue"
+            invoke(h.activity, "scanDom", tab, false)
+            shadowOf(view).lastEvaluatedJavascriptCallback.onReceiveValue(JSONObject.quote(JSONObject()
+                .put("frames", JSONArray()).put("media", JSONArray()).put("links", JSONArray().put(JSONObject()
+                    .put("url", preview).put("title", "Song.m4a").put("documentUrl", top))).toString()))
+            val links = field(tab, "pageLinks") as BrowserMediaPageLinks
+            val entry = links.snapshot().single()
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            assertTrue(sniffer(tab).probeTargets().isEmpty())
+            assertFalse(entry.canTryPlayback)
+            invoke(h.activity, "showMediaList", tab)
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            firstRowButton(dialog, "打开预览").performClick()
+            assertEquals(preview, view.url)
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+            startDocument(tab, "https://example.org/new")
+            assertTrue(links.snapshot().isEmpty())
+            invoke(h.activity, "playMedia", tab, entry)
+            assertEquals("https://example.org/new", view.url)
+        }
+    }
+
+    @Test fun pageFinishedAndManualInspectionStartABoundedPassiveWindowWithoutProbes() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val view = browser(tab)
+            shadowOf(view).webViewClient.onPageFinished(view, top)
+            assertNotNull(field(h.activity, "lateMediaObservation"))
+            shadowOf(view).lastEvaluatedJavascriptCallback.onReceiveValue(snapshot())
+            shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(21))
+            assertNull(field(h.activity, "lateMediaObservation"))
+            assertTrue(sniffer(tab).probeTargets().isEmpty())
+            invoke(h.activity, "showMediaCandidates")
+            assertNotNull(field(h.activity, "lateMediaObservation"))
+            invoke(h.activity, "resetMediaDocument", tab, "https://example.org/next")
+            assertNull(field(h.activity, "lateMediaObservation"))
+        }
+    }
+
+    @Test fun removedIframeResourceDoesNotHideCurrentPagePreviewLink() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            register(tab, frame)
+            observe(tab, media, frame)
+            invoke(h.activity, "scanDom", tab, false)
+            shadowOf(browser(tab)).lastEvaluatedJavascriptCallback.onReceiveValue(JSONObject.quote(JSONObject()
+                .put("frames", JSONArray()).put("media", JSONArray()).put("links", JSONArray().put(JSONObject()
+                    .put("url", media).put("title", "Preview").put("documentUrl", top))).toString()))
+            @Suppress("UNCHECKED_CAST")
+            val rows = invoke(h.activity, "mediaRows", tab) as List<MediaSniffer.Candidate>
+            val entry = rows.single { it.kind == "PAGE" }
+            invoke(h.activity, "playMedia", tab, entry)
+            assertEquals(media, browser(tab).url)
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+        }
+    }
     private fun addOversizedCookieHeader(url: String) {
         // Each cookie is ordinary-sized; their combined request header exceeds the V2 context limit.
         repeat(5) { index ->

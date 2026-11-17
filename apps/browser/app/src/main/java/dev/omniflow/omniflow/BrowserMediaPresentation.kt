@@ -6,7 +6,8 @@ import java.util.Locale
 /** Labels describe observed metadata, never infer a resolution or a complete download. */
 internal object BrowserMediaPresentation {
     fun statusLabel(candidate: MediaSniffer.Candidate): String =
-        if (candidate.needsFullReadForSave && !candidate.playbackBlocked && candidate.status != MediaSniffer.Status.PROTECTED)
+        if (isPageEntry(candidate)) "文件入口 · 打开后识别播放地址"
+        else if (candidate.needsFullReadForSave && !candidate.playbackBlocked && candidate.status != MediaSniffer.Status.PROTECTED)
             "已识别清单 · 保存时读取完整内容" else candidate.status.label
     fun title(candidate: MediaSniffer.Candidate): String = candidate.title
         .takeUnless { it == candidate.pageUrl || it.trim().startsWith("https://", true) ||
@@ -20,6 +21,8 @@ internal object BrowserMediaPresentation {
         candidate.kind == "WEB" || candidate.url.startsWith("blob:", true)
 
     fun isWebEntry(candidate: MediaSniffer.Candidate): Boolean = isWebAddress(candidate)
+
+    fun isPageEntry(candidate: MediaSniffer.Candidate): Boolean = candidate.kind == "PAGE"
 
     data class Sections(val primary: List<MediaSniffer.Candidate>, val webEntries: List<MediaSniffer.Candidate>)
 
@@ -53,12 +56,13 @@ internal object BrowserMediaPresentation {
         } }
 
     fun hasPlaybackAlternative(candidate: MediaSniffer.Candidate, candidates: List<MediaSniffer.Candidate>): Boolean =
-        candidate.status == MediaSniffer.Status.WEB_ONLY && candidate.pageUrl.isNotBlank() && candidates.any {
+        !isPageEntry(candidate) && candidate.status == MediaSniffer.Status.WEB_ONLY && candidate.pageUrl.isNotBlank() && candidates.any {
             it.id != candidate.id && it.canTryPlayback && it.pageUrl == candidate.pageUrl &&
                 it.pageGeneration == candidate.pageGeneration
         }
 
     private fun kindLabel(candidate: MediaSniffer.Candidate): String = when {
+        isPageEntry(candidate) -> "音视频文件入口"
         isWebAddress(candidate) -> "网页播放器"
         candidate.isAudioTrack -> "音轨清单"
         candidate.kind == "VIDEO" -> "视频"
@@ -83,7 +87,7 @@ internal object BrowserMediaPresentation {
         if (qualities.isNotEmpty()) add(qualities.take(4).joinToString(" / ", transform = ::quality) +
             if (qualities.size > 4) " 等 ${qualities.size} 种清晰度" else "")
         else if (candidate.resolution != null) add(quality(candidate.resolution))
-        else if (!isWebAddress(candidate) && candidate.kind != "AUDIO" && !candidate.isAudioTrack) add("清晰度未知")
+        else if (!isWebAddress(candidate) && !isPageEntry(candidate) && candidate.kind != "AUDIO" && !candidate.isAudioTrack) add("清晰度未知")
         if (candidate.audioTracks.isNotEmpty()) add("${candidate.audioTracks.size} 个音轨")
         candidate.segmentCount?.let { add("$it 个分片") }
         candidate.durationSeconds?.takeIf { it.isFinite() && it >= 0 }?.let {
@@ -96,7 +100,8 @@ internal object BrowserMediaPresentation {
 
     fun row(candidate: MediaSniffer.Candidate, hasPlaybackAlternative: Boolean = false): String =
         title(candidate) + "\n" + metadata(candidate) +
-            if (candidate.status == MediaSniffer.Status.WEB_ONLY) {
+            if (isPageEntry(candidate)) "\n打开预览后识别实际播放地址"
+            else if (candidate.status == MediaSniffer.Status.WEB_ONLY) {
                 if (hasPlaybackAlternative) "\n已找到本页可播放资源，点击播放"
                 else "\n此地址不能直接交接；播放后可继续检查动态资源"
             } else when {

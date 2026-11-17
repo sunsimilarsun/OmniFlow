@@ -94,11 +94,13 @@ class BrowserActivity : Activity() {
         val sniffer: MediaSniffer = MediaSniffer(),
         val playbackContexts: BrowserPlaybackContext.Store = BrowserPlaybackContext.Store(),
         val frameSources: BrowserMediaFrameSources = BrowserMediaFrameSources(),
+        val pageLinks: BrowserMediaPageLinks = BrowserMediaPageLinks(),
         val mainMediaNavigation: BrowserMainMediaNavigation = BrowserMainMediaNavigation(),
         val domScanGate: BrowserDomScanGate = BrowserDomScanGate(),
         val frameScanScheduled: java.util.concurrent.atomic.AtomicLong = java.util.concurrent.atomic.AtomicLong(-1L),
         var nextFrameScanAt: Long = 0L,
         var blobFollowupStarted: Boolean = false,
+        var allowMediaResourceHistory: Boolean = true,
         @Volatile var navigationGeneration: Long = 0L,
         @Volatile var document: DocumentSnapshot = DocumentSnapshot(url, UUID.randomUUID().toString(), 0L),
         val userScriptHandlers: MutableList<Any> = mutableListOf(),
@@ -1043,7 +1045,10 @@ class BrowserActivity : Activity() {
                     progress.visibility = View.GONE
                     if (!browserUi.isSearching) address.setText(if (loadedUrl == BrowserUrlPolicy.BLANK) "" else loadedUrl)
                     updateChrome()
-                    if (preferences.mediaAutoVerify && resumed) scanDom(tab)
+                    if (resumed && sniffingEnabled) {
+                        scanDom(tab)
+                        startLateMediaObservation(tab, manual = true)
+                    }
                     if (pendingExplicitReader && !tab.loadFailed &&
                         loadedUrl.startsWith("https://")) {
                         pendingExplicitReader = false
@@ -1062,11 +1067,25 @@ class BrowserActivity : Activity() {
                 if (tab.browser !== view || view.url != current) return
                 tab.url = current
                 scheduleSessionSave()
-                if (current.substringBefore('#') != tab.document.url.substringBefore('#')) {
+                if (current.substringBefore('#') != tab.document.url.substringBefore('#') &&
+                    !BrowserMainMediaNavigation.sameUrl(current, tab.document.url)) {
+                    val earlyRequests = tab.frameSources.takePendingForNavigation(current, tab.document.epoch)
                     tab.navigationGeneration++
                     resetMediaDocument(tab, current)
+                    // pushState retains ResourceTiming from the previous route. Only fresh
+                    // native observations and current media elements may establish new resources.
+                    tab.allowMediaResourceHistory = false
                     tab.url = current
-                    if (currentTab() === tab) { siteAccess.cancelPending(); cancelFileSelection(); updateChrome() }
+                    earlyRequests.forEach { request ->
+                        observeMediaRequest(tab, request.copy(generation = tab.document.epoch,
+                            contextIdentity = tab.document.context + ":" + MediaRequestContext.identity(request.headers)),
+                            current.substringBefore('#'))
+                    }
+                    if (currentTab() === tab) {
+                        siteAccess.cancelPending(); cancelFileSelection(); updateChrome()
+                        scanDom(tab)
+                        startLateMediaObservation(tab, manual = true)
+                    }
                 }
             }
 
@@ -1245,7 +1264,7 @@ class BrowserActivity : Activity() {
         val browser = currentBrowser()
         browserUi.update((browser?.url ?: currentTab()?.url)?.takeUnless { it == BrowserUrlPolicy.BLANK }.orEmpty(),
             browser?.canGoBack() == true, browser?.canGoForward() == true, tabs.size,
-            currentTab()?.sniffer?.groupedSnapshot()?.let(BrowserMediaPresentation::badgeCount) ?: 0)
+            currentTab()?.let(::mediaRows)?.let(BrowserMediaPresentation::badgeCount) ?: 0)
         browserUi.setDiscoveryEnabled(sniffingEnabled)
         refreshHome()
         val title = if (currentTab()?.url == BrowserUrlPolicy.BLANK) "首页" else currentTab()?.title?.take(42).orEmpty()
@@ -2453,7 +2472,7 @@ class BrowserActivity : Activity() {
         lateMediaTab = null
         lateMediaDeadline = 0L
     }
-    /** A short foreground-only window catches sources loaded after the initial blob element. */
+    /** Bounded foreground snapshots catch asynchronous players after navigation or explicit inspection. */
     private fun startLateMediaObservation(tab: Tab, manual: Boolean = false): Boolean {
         if (!resumed || !sniffingEnabled || currentTab() !== tab || tab.browser == null ||
             !BrowserUrlPolicy.isNetworkUrl(tab.url) || isFinishing || isDestroyed || domAssistEnabled) return false
@@ -2487,6 +2506,7 @@ class BrowserActivity : Activity() {
     private fun resetMediaDocumentState(tab: Tab, url: String, navigation: Boolean) {
         if (lateMediaTab === tab) stopLateMediaObservation()
         tab.blobFollowupStarted = false
+        tab.allowMediaResourceHistory = true
         mediaAutoVerifier.forget(tab.sniffer)
         if (currentTab() === tab) cancelManualProbes()
         if (mediaPanelTab === tab) dismissMediaPanel()
@@ -2495,6 +2515,7 @@ class BrowserActivity : Activity() {
         val epoch = tab.sniffer.beginPage(url)
         tab.playbackContexts.reset(epoch)
         tab.frameSources.reset(url, epoch)
+        tab.pageLinks.reset(url, epoch)
         tab.frameScanScheduled.set(-1L)
         tab.nextFrameScanAt = 0L
         tab.mainMediaNavigation.reset(url, epoch, navigation)
@@ -2549,15 +2570,18 @@ class BrowserActivity : Activity() {
                         }
                     }
                     val rows = snapshot.media
+                    tab.pageLinks.replace(snapshot.links, generation) { source ->
+                        tab.frameSources.currentDocument(source, generation)
+                    }
                     val userAgent = browser.settings.userAgentString.orEmpty()
                     for (i in 0 until minOf(rows.length(), MediaSniffer.MAX_CANDIDATES)) {
                         val row = rows.optJSONObject(i) ?: continue
+                        if (row.optString("source") == "performance" && !tab.allowMediaResourceHistory) continue
                         val rawUrl = row.optString("url")
                         if (tab.mainMediaNavigation.knownNonGet(rawUrl, generation)) continue
                         val url = tab.mainMediaNavigation.observed(rawUrl, generation)?.observation?.url ?: rawUrl
                         val rawDocument = row.optString("documentUrl").ifBlank { page }.substringBefore('#')
-                        val sourceDocument = tab.mainMediaNavigation.currentDocument(rawDocument, generation) ?: rawDocument
-                        if (!tab.frameSources.contains(sourceDocument, generation)) continue
+                        val sourceDocument = tab.frameSources.currentDocument(rawDocument, generation) ?: continue
                         val headers = MediaRequestContext.forCandidate(sourceDocument, url, emptyMap(), userAgent)
                         val sourceContext = MediaRequestContext.sha256(sourceDocument)
                         val contextIdentity = (if (row.optString("source") == "performance") "performance:" else "dom:") +
@@ -2591,6 +2615,7 @@ class BrowserActivity : Activity() {
         if (!sniffingEnabled) { showMessage("媒体检测已关闭，可从媒体检测设置开启"); return }
         if (!BrowserUrlPolicy.isNetworkUrl(tab.url)) { showMessage("请先打开网页，再检查媒体"); return }
         scanDom(tab, showResults = true)
+        startLateMediaObservation(tab, manual = true)
     }
     private fun scheduleMediaIndicatorUpdate() {
         if (!mediaUiQueued.compareAndSet(false, true)) return
@@ -2616,16 +2641,25 @@ class BrowserActivity : Activity() {
             onSave = { saveMediaFile(tab, it) },
             onMore = { showCandidate(tab, it) },
             onRescan = { if (currentTab() === tab) scanDom(tab) }
-        ).also { it.show(tab.sniffer.groupedSnapshot(), mediaSummary(tab)) }
+        ).also { it.show(mediaRows(tab), mediaSummary(tab)) }
         scanMediaAutomatically()
     }
 
+    private fun mediaRows(tab: Tab): List<MediaSniffer.Candidate> {
+        val resources = tab.sniffer.groupedSnapshot()
+        val usable = resources.filter { tab.sniffer.playbackCandidate(it.id, it.pageGeneration) != null &&
+            playbackDocument(tab, it) != null }
+        return resources + tab.pageLinks.snapshot(usable)
+    }
+
     private fun mediaSummary(tab: Tab): String {
-        val rows = tab.sniffer.groupedSnapshot()
-        if (rows.isEmpty()) return "先在网页播放视频，资源会自动出现在这里。"
+        val rows = mediaRows(tab)
+        if (rows.isEmpty()) return "可先打开或播放网页中的音视频，异步加载的资源会继续检测。"
+        val links = rows.count { it.kind == "PAGE" }
         val webPlayers = rows.count(BrowserMediaPresentation::isWebEntry)
         val folded = BrowserMediaPresentation.sections(rows).webEntries.isNotEmpty()
-        return "${rows.size - webPlayers} 个媒体资源" +
+        return "${rows.size - webPlayers - links} 个媒体资源" +
+            (if (links > 0) " · $links 个文件预览入口" else "") +
             (if (webPlayers > 0) " · $webPlayers 个网页播放入口${if (folded) "（可展开）" else ""}" else "") +
             "。配套新版 Media 播放时自动缓存，保存会在缓存完成后生成文件。"
     }
@@ -2635,7 +2669,7 @@ class BrowserActivity : Activity() {
         if (currentTab() !== tab || tab.sniffer.generation() != mediaPanelGeneration || !sniffingEnabled) {
             dismissMediaPanel(); return
         }
-        mediaPanel?.update(tab.sniffer.groupedSnapshot(), mediaSummary(tab))
+        mediaPanel?.update(mediaRows(tab), mediaSummary(tab))
     }
 
     private fun mediaChildren(tab: Tab, id: String): List<MediaSniffer.Candidate> =
@@ -2659,7 +2693,8 @@ class BrowserActivity : Activity() {
     private fun currentCandidate(tab: Tab, candidate: MediaSniffer.Candidate): MediaSniffer.Candidate? {
         if (isFinishing || isDestroyed || currentTab() !== tab ||
             tab.sniffer.generation() != candidate.pageGeneration || !sniffingEnabled) return null
-        return tab.sniffer.displayCandidate(candidate.id, candidate.pageGeneration)
+        return if (candidate.kind == "PAGE") tab.pageLinks.candidate(candidate.id, candidate.pageGeneration)
+            else tab.sniffer.displayCandidate(candidate.id, candidate.pageGeneration)
     }
     private fun currentPlaybackCandidate(tab: Tab, candidate: MediaSniffer.Candidate): MediaSniffer.Candidate? {
         if (!resumed || isFinishing || isDestroyed || currentTab() !== tab || !sniffingEnabled ||
@@ -2852,6 +2887,16 @@ class BrowserActivity : Activity() {
             }.setNegativeButton("关闭", null).show()
     }
     private fun playMedia(tab: Tab, original: MediaSniffer.Candidate) {
+        if (original.kind == "PAGE") {
+            val link = currentCandidate(tab, original)?.takeIf { resumed }
+            if (link == null || !tab.frameSources.contains(link.sourceDocumentUrl, link.pageGeneration)) {
+                showMessage("页面或入口已变化，请刷新媒体列表")
+                return
+            }
+            dismissMediaPanel()
+            tab.browser?.loadUrl(link.url)
+            return
+        }
         performMediaAction(tab, original, "play")
     }
     private fun saveMediaFile(tab: Tab, original: MediaSniffer.Candidate) {

@@ -31,7 +31,7 @@ class BrowserMediaFrameSources(private val nowMillis: () -> Long = { System.nano
         override fun toString(): String = "ResolvedFrameObservation(generation=${observation.generation})"
     }
 
-    private data class Document(val parent: String, val depth: Int)
+    private data class Document(val url: String, val parent: String, val depth: Int)
     private data class Pending(val observation: Observation, val addedAt: Long)
     private data class PendingKey(val url: String, val contextIdentity: String, val method: String)
     private var epoch = 0L
@@ -44,25 +44,27 @@ class BrowserMediaFrameSources(private val nowMillis: () -> Long = { System.nano
         top = canonical(pageUrl).orEmpty()
         documents.clear()
         pending.clear()
-        if (top.isNotEmpty()) documents[top] = Document("", 0)
+        if (top.isNotEmpty()) documents[top] = Document(pageUrl.substringBefore('#'), "", 0)
     }
 
     /** Replaces the frame snapshot, so a removed frame does not keep authorizing requests. */
     @Synchronized fun register(frames: List<Frame>, generation: Long): Int {
         if (generation != epoch || top.isEmpty()) return 0
-        val next = linkedMapOf(top to Document("", 0))
+        val next = linkedMapOf(top to documents.getValue(top))
         val rows = frames.take(MAX_FRAMES).mapNotNull {
             val url = canonical(it.documentUrl) ?: return@mapNotNull null
             val parent = canonical(it.parentDocumentUrl) ?: return@mapNotNull null
-            if (url == top || url == parent) null else Frame(url, parent)
+            if (url == top || url == parent) null else
+                Triple(url, parent, it.documentUrl.substringBefore('#'))
         }
         // Parent-before-child output is normal; bounded passes also handle unordered snapshots.
         repeat(MAX_FRAME_DEPTH) {
             for (frame in rows) {
-                if (frame.documentUrl in next || next.size > MAX_FRAMES) continue
-                val parent = next[frame.parentDocumentUrl] ?: continue
+                if (frame.first in next || next.size > MAX_FRAMES) continue
+                val parent = next[frame.second] ?: continue
                 if (parent.depth >= MAX_FRAME_DEPTH) continue
-                next[frame.documentUrl] = Document(frame.parentDocumentUrl, parent.depth + 1)
+                next[frame.first] = Document(documents[frame.first]?.url ?: frame.third,
+                    frame.second, parent.depth + 1)
             }
         }
         documents.clear()
@@ -77,17 +79,22 @@ class BrowserMediaFrameSources(private val nowMillis: () -> Long = { System.nano
      */
     @Synchronized fun resolve(referer: String?, generation: Long): String? {
         if (generation != epoch || top.isEmpty()) return null
-        if (referer == null) return top
+        if (referer == null) return documents.getValue(top).url
         val ref = canonical(referer) ?: return null
         val origin = BrowserTrialPlaybackContract.httpOrigin(ref) ?: return null
         if (ref == origin || ref == origin.removeSuffix("/")) {
-            return documents.keys.filter { BrowserTrialPlaybackContract.httpOrigin(it) == origin }.singleOrNull()
+            return documents.values.filter { BrowserTrialPlaybackContract.httpOrigin(it.url) == origin }
+                .singleOrNull()?.url
         }
-        return ref.takeIf(documents::containsKey)
+        return documents[ref]?.url
     }
 
+    /** Exact document identity only; unlike Referer resolution, an origin cannot imply a frame. */
+    @Synchronized fun currentDocument(documentUrl: String, generation: Long): String? =
+        if (generation == epoch) canonical(documentUrl)?.let { documents[it]?.url } else null
+
     @Synchronized fun contains(documentUrl: String, generation: Long): Boolean =
-        generation == epoch && canonical(documentUrl)?.let(documents::containsKey) == true
+        currentDocument(documentUrl, generation) != null
 
     /**
      * Buffers callers' media-shaped observations; non-GET methods are negative evidence only.
@@ -99,7 +106,8 @@ class BrowserMediaFrameSources(private val nowMillis: () -> Long = { System.nano
         if (observation.method.length !in 1..16 ||
             observation.method.any { it !in 'A'..'Z' && it !in 'a'..'z' }) return false
         val method = observation.method.uppercase(java.util.Locale.ROOT)
-        val url = canonical(observation.url) ?: return false
+        val url = observation.url.substringBefore('#')
+            .takeIf(BrowserTrialPlaybackContract::validHttpUri) ?: return false
         val refs = observation.headers.entries.filter { it.key.equals("Referer", true) }
         val ref = refs.singleOrNull()?.value ?: return false
         if (canonical(ref) == null || resolve(ref, epoch) != null) return false
@@ -111,6 +119,7 @@ class BrowserMediaFrameSources(private val nowMillis: () -> Long = { System.nano
         if (pending.size >= MAX_PENDING) return false
         val headers = BrowserPlaybackContext.sanitizeObservedHeaders(observation.headers)
         if (headers["Referer"] == null) return false
+        // Document matching must not rewrite or combine differently spelled signed request URLs.
         pending[key] = Pending(observation.copy(url = url, method = method, headers = headers.toMap()), nowMillis())
         return true
     }
@@ -130,6 +139,38 @@ class BrowserMediaFrameSources(private val nowMillis: () -> Long = { System.nano
         return result
     }
 
+    /**
+     * Call only for a WebView-confirmed same-document navigation, before resetting its epoch.
+     * A request may arrive before the UI history callback, but only an exact full Referer for
+     * the new, same-origin top document can cross that boundary. Known frames cannot transfer.
+     * The caller must bind a fresh context and generation after reset; credentials never transfer.
+     */
+    @Synchronized fun takePendingForNavigation(newDocument: String, generation: Long): List<Observation> {
+        if (generation != epoch || top.isEmpty()) return emptyList()
+        val target = canonical(newDocument) ?: return emptyList()
+        if (target in documents || originOnly(target) ||
+            BrowserTrialPlaybackContract.httpOrigin(target) != BrowserTrialPlaybackContract.httpOrigin(top))
+            return emptyList()
+        expirePending()
+        val result = mutableListOf<Observation>()
+        val iterator = pending.entries.iterator()
+        while (iterator.hasNext()) {
+            val observation = iterator.next().value.observation
+            val referer = observation.headers["Referer"] ?: continue
+            if (originOnly(referer) || canonical(referer) != target) continue
+            result += observation.copy(contextIdentity = "",
+                headers = BrowserPlaybackContext.sanitizeObservedHeaders(observation.headers))
+            iterator.remove()
+        }
+        // Record POST/HEAD negative evidence before any GET candidate may start verification.
+        return result.sortedBy { if (it.method == "GET") 1 else 0 }
+    }
+
+    private fun originOnly(raw: String): Boolean = runCatching {
+        val uri = java.net.URI(raw)
+        (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") && uri.rawQuery == null
+    }.getOrDefault(false)
+
     private fun expirePending() {
         val now = nowMillis()
         pending.entries.removeAll {
@@ -138,8 +179,12 @@ class BrowserMediaFrameSources(private val nowMillis: () -> Long = { System.nano
         }
     }
 
-    private fun canonical(raw: String): String? = raw.substringBefore('#')
-        .takeIf { BrowserTrialPlaybackContract.validHttpUri(it) }
+    /** No decoding or path normalization: %2F, dot segments and signed query values stay distinct. */
+    private fun canonical(raw: String): String? = runCatching {
+        val value = raw.substringBefore('#')
+        if (!BrowserTrialPlaybackContract.validHttpUri(value)) null else
+            java.net.URI(value).toASCIIString().replace(Regex("%[a-fA-F0-9]{2}")) { it.value.uppercase() }
+    }.getOrNull()
 
     @Synchronized override fun toString(): String =
         "MediaFrameSources(documents=${documents.size}, pending=${pending.size})"

@@ -23,10 +23,13 @@ assert.ok(snapshotExpression, 'Production combined snapshot expression must be f
 const snifferSource = fs.readFileSync(path.resolve(__dirname,
   '../app/src/main/java/dev/omniflow/omniflow/MediaSniffer.kt'), 'utf8');
 assert.match(snifferSource, /val DOM_SCAN_JS\s*=\s*BrowserDynamicMediaSources\.SCAN_JS/);
-// Expand only the actual Kotlin literal concatenation and its two production references.
+const linkSource = fs.readFileSync(path.resolve(__dirname,
+  '../app/src/main/java/dev/omniflow/omniflow/BrowserMediaPageLinks.kt'), 'utf8');
+scriptValues.LINK_SCAN_JS = linkSource.match(/val SCAN_JS\s*=\s*"""([\s\S]*?)"""\.trimIndent\(\)/)[1];
+// Expand only the actual Kotlin literal concatenation and its production references.
 // Reject any new expression form so this harness cannot silently keep executing an obsolete copy.
 const expression = snapshotExpression[1].trim();
-const tokens = /\s+|"(?:[^"\\]|\\.)*"|BrowserDynamicMediaSources\.FRAME_SCAN_JS|MediaSniffer\.DOM_SCAN_JS|\+/gy;
+const tokens = /\s+|"(?:[^"\\]|\\.)*"|BrowserDynamicMediaSources\.FRAME_SCAN_JS|MediaSniffer\.DOM_SCAN_JS|BrowserMediaPageLinks\.SCAN_JS|\+/gy;
 let combinedSource = '', expressionOffset = 0;
 while (expressionOffset < expression.length) {
   tokens.lastIndex = expressionOffset;
@@ -36,6 +39,7 @@ while (expressionOffset < expression.length) {
   if (token[0].startsWith('"')) combinedSource += JSON.parse(token[0]);
   else if (token[0] === 'BrowserDynamicMediaSources.FRAME_SCAN_JS') combinedSource += scriptValues.FRAME_SCAN_JS;
   else if (token[0] === 'MediaSniffer.DOM_SCAN_JS') combinedSource += scriptValues.SCAN_JS;
+  else if (token[0] === 'BrowserMediaPageLinks.SCAN_JS') combinedSource += scriptValues.LINK_SCAN_JS;
 }
 const combinedScript = new vm.Script(combinedSource, { filename: 'BrowserMediaDocumentSnapshot.production.js' });
 const TOP = 'https://page.example/watch';
@@ -49,6 +53,7 @@ function documentDouble(url = TOP, { base = url, frames = [], nodes = [], record
     querySelectorAll(selector) {
       if (selector === 'iframe,frame' || selector === 'iframe') return frames;
       if (selector === 'video,audio,source') return nodes;
+      if (selector === 'a[href]') return [];
       throw new Error('Unexpected selector ' + selector);
     }
   };
@@ -223,10 +228,11 @@ test('actual combined production snapshot returns independent frame and media ar
   })];
   for (const doc of docs) {
     const serialized = combinedScript.runInNewContext({ document: doc, URL }, { timeout: 1000 });
-    assert.ok(Buffer.byteLength(serialized, 'utf8') <= 80 * 1024 + 128);
+    assert.ok(Buffer.byteLength(serialized, 'utf8') <= 112 * 1024 + 128);
     const result = JSON.parse(serialized);
     assert.deepEqual(result.frames, scanFrames(doc));
     assert.deepEqual(result.media, scanMedia(doc));
+    assert.deepEqual(result.links, []);
   }
   const populated = JSON.parse(combinedScript.runInNewContext({ document: docs[2], URL }, { timeout: 1000 }));
   assert.equal(populated.frames[0].documentUrl, 'https://embed.example/player');

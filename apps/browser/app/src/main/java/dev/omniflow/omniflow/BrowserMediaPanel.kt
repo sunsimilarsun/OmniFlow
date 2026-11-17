@@ -76,11 +76,13 @@ internal class BrowserMediaPanel(
                 holder.label.text = getItem(position)
                 holder.play.isEnabled = true
                 val webEntry = BrowserMediaPresentation.isWebEntry(candidate)
-                holder.more.isEnabled = !webEntry
-                holder.play.text = if (webEntry) "查看网页入口" else if (candidate.canTryPlayback) "播放" else "查看"
-                holder.save.visibility = if (webEntry) View.GONE else View.VISIBLE
-                holder.more.visibility = if (webEntry) View.GONE else View.VISIBLE
-                holder.save.isEnabled = !webEntry && candidate.canTryPlayback
+                val pageEntry = BrowserMediaPresentation.isPageEntry(candidate)
+                val navigationEntry = webEntry || pageEntry
+                holder.more.isEnabled = !navigationEntry
+                holder.play.text = if (pageEntry) "打开预览" else if (webEntry) "查看网页入口" else if (candidate.canTryPlayback) "播放" else "查看"
+                holder.save.visibility = if (navigationEntry) View.GONE else View.VISIBLE
+                holder.more.visibility = if (navigationEntry) View.GONE else View.VISIBLE
+                holder.save.isEnabled = !navigationEntry && candidate.canTryPlayback
                 holder.play.contentDescription = "${holder.play.text} ${BrowserMediaPresentation.title(candidate)}"
                 holder.save.contentDescription = "保存 ${BrowserMediaPresentation.title(candidate)}为视频文件"
                 holder.more.contentDescription = "${BrowserMediaPresentation.title(candidate)}的更多操作"
@@ -89,7 +91,7 @@ internal class BrowserMediaPanel(
                 fun select() { current()?.let { dialog?.dismiss(); selectRow(it) } }
                 holder.label.setOnClickListener { select() }
                 holder.play.setOnClickListener { select() }
-                if (webEntry) {
+                if (navigationEntry) {
                     holder.save.setOnClickListener(null)
                     holder.more.setOnClickListener(null)
                 } else {
