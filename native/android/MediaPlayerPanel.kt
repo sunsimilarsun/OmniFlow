@@ -51,7 +51,11 @@ internal class MediaPlayerPanel(
         setPadding(dp(13), dp(13), dp(13), dp(13)); background = round(panel, 13, line)
         minimumWidth = dp(48); minimumHeight = dp(48); setOnClickListener { callback() }
     }
-    val videoView = PlayerView(context).apply { useController = false; setBackgroundColor(Color.BLACK) }
+    val videoView = PlayerView(context).apply {
+        useController = false
+        setKeepContentOnPlayerReset(true) // Pausing may release a cache loader while retaining this frame.
+        setBackgroundColor(Color.BLACK)
+    }
     private val stage = FrameLayout(context)
     private val header = LinearLayout(context)
     private val heading = label("媒体播放器", 16f)

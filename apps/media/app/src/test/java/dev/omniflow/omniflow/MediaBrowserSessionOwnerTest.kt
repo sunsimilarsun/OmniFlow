@@ -1,9 +1,17 @@
 package dev.omniflow.omniflow
 
 import android.content.Context
+import android.app.Application
+import android.net.Uri
 import android.os.Looper
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.offline.DefaultDownloadIndex
+import androidx.media3.exoplayer.offline.Download
+import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.SilenceMediaSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionResult
@@ -17,6 +25,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.annotation.SQLiteMode
 import java.io.IOException
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
@@ -28,6 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @Config(sdk = [35], manifest = Config.NONE)
 @LooperMode(LooperMode.Mode.PAUSED)
 class MediaBrowserSessionOwnerTest {
+    class CachePauseTestApplication : Application()
     private val app: Context get() = RuntimeEnvironment.getApplication()
 
     @After fun clear() { MediaBrowserSessions.clearForTests() }
@@ -68,28 +78,120 @@ class MediaBrowserSessionOwnerTest {
         } finally { owner.close() }
     }
 
-    @Test fun pauseWhilePreparationFailsPreventsFallbackAndDoesNotReleaseCapability() {
+    @Test fun pauseCancelsLatePreparationAndResumeKeepsCandidateSpeedAndTrackPreference() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
+        val firstAttempts = AtomicInteger()
+        val selectedAttempts = AtomicInteger()
+        val closed = AtomicInteger()
         val next = AtomicInteger()
-        val first = candidate("pause") { entered.countDown(); check(release.await(5, TimeUnit.SECONDS)); throw IOException() }
-        val second = candidate("must-not-run") { next.incrementAndGet(); throw IOException() }
-        val session = session(first, second)
+        val first = candidate("unavailable") { firstAttempts.incrementAndGet(); throw IOException() }
+        val second = candidate("selected") {
+            if (selectedAttempts.incrementAndGet() == 1) {
+                entered.countDown(); check(release.await(5, TimeUnit.SECONDS))
+                MediaBrowserSessions.Prepared(DefaultMediaSourceFactory(app), MediaItem.fromUri("https://example.com/selected.mp4")) { closed.incrementAndGet() }
+            } else throw IOException()
+        }
+        val third = candidate("must-not-run") { next.incrementAndGet(); throw IOException() }
+        val session = session(first, second, third)
         val owner = PlaybackSessionOwner(app)
         try {
             owner.selectBrowser(session)
-            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            await { entered.count == 0L }
+            owner.setSpeed(1.5f)
+            owner.player.trackSelectionParameters = owner.player.trackSelectionParameters.buildUpon()
+                .setPreferredTextLanguage("fr").build()
+            val tracks = owner.player.trackSelectionParameters
+            // Past-started state is injected only to check fallback policy. The
+            // actual playback/partial-hole pause/resume test lives in the HTTP fixture suite.
+            PlaybackSessionOwner::class.java.getDeclaredField("browserHasPlayed").apply { isAccessible = true }.setBoolean(owner, true)
             owner.player.pause()
             release.countDown()
-            await { owner.snapshot().error.isNotEmpty() }
+            await { closed.get() == 1 }
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(20))
             assertEquals(0, next.get())
-            assertEquals(0, session.currentIndex)
+            assertEquals(1, session.currentIndex)
+            assertEquals("已暂停", owner.snapshot().message)
+            assertEquals("", owner.snapshot().error)
+            assertEquals(0, owner.player.mediaItemCount)
             assertFalse(owner.snapshot().wantsPlay)
             assertSame(session, MediaBrowserSessions.peek(session.token))
+            assertEquals(1.5f, owner.snapshot().speed, .001f)
+            assertEquals(tracks, owner.player.trackSelectionParameters)
+            owner.player.play()
+            await { owner.snapshot().error.isNotEmpty() }
+            assertEquals(1, firstAttempts.get())
+            assertEquals(2, selectedAttempts.get())
+            assertEquals(0, next.get())
+            assertEquals(1, session.currentIndex)
+            assertTrue(owner.snapshot().error.contains("已开始播放"))
+            assertEquals(1.5f, owner.snapshot().speed, .001f)
+            assertEquals(tracks, owner.player.trackSelectionParameters)
             owner.stopSelection()
             assertNull(MediaBrowserSessions.peek(session.token))
         } finally { release.countDown(); owner.close() }
+    }
+
+    @Test
+    @Config(sdk = [35], manifest = Config.NONE, application = CachePauseTestApplication::class,
+        instrumentedPackages = ["dev.omniflow.omniflow"])
+    @SQLiteMode(SQLiteMode.Mode.NATIVE)
+    fun normalPauseYieldsOnlyToPendingSaveAndResumesTheSameTimeline() {
+        var initialized: Result<Unit>? = null
+        MediaOfflineDownloads.initialize(app) { initialized = it }
+        await { initialized != null && MediaOfflineDownloads.getManager(app).isInitialized }
+        initialized!!.getOrThrow()
+        val owner = PlaybackSessionOwner(app, wantsPlay = false)
+        val engine = PlaybackSessionOwner::class.java.getDeclaredField("engine").apply { isAccessible = true }.get(owner) as ExoPlayer
+        val index = MediaOfflineDownloads.getManager(app).downloadIndex as DefaultDownloadIndex
+        fun installSilence(item: MediaPlaylistStore.Item) {
+            owner.stopSelection()
+            PlaybackSessionOwner::class.java.getDeclaredField("selection").apply { isAccessible = true }.set(owner, item)
+            // The real engine/timeline is exercised without networking or decoding
+            // the index fixture: it supplies only the unfinished-save condition.
+            val source = SilenceMediaSource(60_000_000L).apply {
+                updateMediaItem(MediaItem.Builder().setUri(item.url).setMediaId(item.id).build())
+            }
+            engine.setMediaSource(source)
+            engine.prepare()
+            await { engine.playbackState == Player.STATE_READY }
+        }
+        fun unfinished(item: MediaPlaylistStore.Item) {
+            val request = DownloadRequest.Builder(item.id, Uri.parse(item.url)).setData(item.kind.toByteArray()).build()
+            index.putDownload(Download(request, Download.STATE_STOPPED, 1, 1, 1024,
+                MediaStoragePolicy.USER_PAUSE, Download.FAILURE_REASON_NONE))
+        }
+        try {
+            val remote = checkNotNull(MediaPlaylistStore.item("https://example.com/normal.wav", "AUDIO", "Normal", emptyMap()))
+            installSilence(remote)
+            owner.player.pause()
+            assertEquals("Ordinary audio without a save retains its previous paused engine behavior", Player.STATE_READY, engine.playbackState)
+            owner.setSpeed(1.5f)
+            val tracks = owner.player.trackSelectionParameters.buildUpon().setPreferredTextLanguage("fr").build()
+            owner.player.trackSelectionParameters = tracks
+            unfinished(remote) // The user starts a complete save after already pausing.
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+            await { engine.playbackState == Player.STATE_IDLE }
+            assertEquals(remote.id, engine.currentMediaItem?.mediaId)
+            assertEquals(60_000L, engine.duration)
+            assertTrue(engine.isCurrentMediaItemSeekable)
+            assertEquals("已暂停", owner.snapshot().message)
+            owner.player.seekTo(4_000)
+            assertEquals(4_000L, owner.snapshot().positionMs)
+            owner.player.play()
+            await { engine.playbackState == Player.STATE_READY }
+            assertEquals(1.5f, owner.snapshot().speed, .001f)
+            assertEquals(tracks, owner.player.trackSelectionParameters)
+            assertTrue(owner.snapshot().positionMs >= 4_000L)
+            owner.player.pause()
+            assertEquals(Player.STATE_IDLE, engine.playbackState)
+
+            val local = checkNotNull(MediaPlaylistStore.item("content://fixture/local.wav", "AUDIO", "Local", emptyMap()))
+            unfinished(local)
+            installSilence(local)
+            owner.player.pause()
+            assertEquals("Local files never yield a network cache writer", Player.STATE_READY, engine.playbackState)
+        } finally { owner.close(); MediaAesTestStoreIsolation.close(app) }
     }
 
     @Test fun timedOutPreparationClosesItsLateTransportAndDoesNotReplaceNewCandidate() {

@@ -49,6 +49,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -172,6 +173,8 @@ class MediaUnifiedPlaybackTest {
 class MediaUnifiedPlaybackCacheTest {
     private val app: Context get() = RuntimeEnvironment.getApplication()
     private val io = Executors.newSingleThreadExecutor()
+    private var deferDownloadStarts = false
+    private val pendingDownloadStarts = linkedMapOf<String, DownloadRequest>()
 
     @Before fun prepareStore() {
         ShadowStatFs.registerStats(app.noBackupFilesDir, 2_000_000, 1_500_000, 1_500_000)
@@ -359,20 +362,37 @@ class MediaUnifiedPlaybackCacheTest {
             val future = MediaController.Builder(app, mediaSession.token).buildAsync()
             var controller: MediaController? = null
             try {
+                // Model a slow Android service start. Playback must release its
+                // partially filled cache hole when paused before the downloader runs.
+                deferDownloadStarts = true
                 owner.selectBrowser(checkNotNull(MediaBrowserSessions.claim(token)))
-                await("canonical ExoPlayer actually started: ${owner.snapshot().error}") {
+                await("canonical ExoPlayer actually started", { playbackDiagnostics(owner, candidate.item.id, fixture) }) {
                     owner.player.isPlaying && future.isDone
                 }
                 controller = future.get()
-                await("playing callback automatically enqueued full cache") {
-                    MediaOfflineDownloads.task(app, candidate.item.id) != null
+                await("playing callback automatically requested the complete-cache service") {
+                    pendingDownloadStarts.containsKey(candidate.item.id)
                 }
-                assertNotEquals("Fixture withholds the tail until after pause", Download.STATE_COMPLETED,
-                    MediaOfflineDownloads.task(app, candidate.item.id)?.state)
+                assertNull("The actual download service has not started yet", MediaOfflineDownloads.task(app, candidate.item.id))
+                await("foreground streaming owns an unfinished cache hole", { playbackDiagnostics(owner, candidate.item.id, fixture) }) {
+                    cacheLocks(candidate.item.id).isNotEmpty()
+                }
+                controller.setPlaybackSpeed(1.5f)
+                await("selected playback speed reached the owner") { owner.snapshot().speed == 1.5f }
+                val beforePause = owner.snapshot()
+                assertTrue(beforePause.durationMs > 60_000L)
+                assertTrue(beforePause.seekable)
                 controller.pause()
                 await("real MediaController pause reached owner") { !owner.snapshot().wantsPlay }
+                val paused = owner.snapshot()
+                assertEquals("Pause retains the known duration", beforePause.durationMs, paused.durationMs)
+                assertTrue("Pause retains the seekable timeline", paused.seekable)
+                assertEquals(1.5f, paused.speed, 0f)
                 fixture.releaseTail.countDown()
-                await("complete cache continued after playback pause") {
+                deferDownloadStarts = false
+                pendingDownloadStarts.values.toList().forEach(::startRecordedDownload)
+                pendingDownloadStarts.clear()
+                await("complete cache continued after playback pause", { playbackDiagnostics(owner, candidate.item.id, fixture) }) {
                     MediaOfflineDownloads.task(app, candidate.item.id)?.state in setOf(Download.STATE_COMPLETED, Download.STATE_FAILED)
                 }
                 val download = checkNotNull(MediaOfflineDownloads.task(app, candidate.item.id))
@@ -382,6 +402,7 @@ class MediaUnifiedPlaybackCacheTest {
                 assertTrue("Every same-origin media request carries the captured user agent", fixture.userAgents.isNotEmpty())
                 assertTrue(fixture.userAgents.all { it == "UnifiedFixture/1" })
                 val networkAtCompletion = MediaNetworkStats.snapshot().downloadNetwork
+                val playerNetworkAtCompletion = MediaNetworkStats.snapshot().playerNetwork
                 val export = MediaOfflineDownloads.completeExportSource(app, candidate.item.id)
                 try {
                     val bytes = io.submit<ByteArray> {
@@ -401,7 +422,23 @@ class MediaUnifiedPlaybackCacheTest {
                     assertArrayEquals(fixture.bytes, bytes)
                 } finally { export.reference.close() }
                 assertEquals("Reading the complete export source is cache-only", networkAtCompletion, MediaNetworkStats.snapshot().downloadNetwork)
+                // Seek only after completion: a seek could otherwise release a
+                // stale foreground hole and accidentally hide the pause regression.
+                controller.seekTo(4_000L)
+                await("seeking a paused player retains the selected position") { owner.snapshot().positionMs == 4_000L }
+                assertFalse(owner.snapshot().wantsPlay)
+                assertFalse(owner.player.isPlaying)
+                controller.play()
+                await("same canonical player resumes from the paused seek", { playbackDiagnostics(owner, candidate.item.id, fixture) }) {
+                    owner.player.isPlaying
+                }
+                assertTrue("Resume keeps the paused seek rather than restarting", owner.snapshot().positionMs in 4_000L..4_999L)
+                assertEquals(1.5f, owner.snapshot().speed, 0f)
+                assertEquals(playerNetworkAtCompletion, MediaNetworkStats.snapshot().playerNetwork)
+                assertEquals(networkAtCompletion, MediaNetworkStats.snapshot().downloadNetwork)
             } finally {
+                deferDownloadStarts = false
+                pendingDownloadStarts.clear()
                 fixture.releaseTail.countDown()
                 controller?.release()
                 if (controller == null) MediaController.releaseFuture(future)
@@ -412,7 +449,7 @@ class MediaUnifiedPlaybackCacheTest {
         }
     }
 
-    private fun await(label: String, condition: () -> Boolean) {
+    private fun await(label: String, diagnostics: () -> String = { "" }, condition: () -> Boolean) {
         val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(25)
         while (System.nanoTime() < end) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10))
@@ -421,14 +458,61 @@ class MediaUnifiedPlaybackCacheTest {
             while (intent != null) {
                 if (intent.action?.endsWith("ADD_DOWNLOAD") == true) {
                     @Suppress("DEPRECATION") val request = intent.getParcelableExtra<DownloadRequest>("download_request")
-                    if (request != null) MediaOfflineDownloads.getManager(app).apply { addDownload(request); resumeDownloads() }
+                    if (request != null) {
+                        if (deferDownloadStarts) pendingDownloadStarts[request.id] = request else startRecordedDownload(request)
+                    }
                 }
                 intent = shadowOf(RuntimeEnvironment.getApplication()).nextStartedService
             }
             if (condition()) return
             Thread.sleep(5)
         }
-        fail(label)
+        fail(label + diagnostics().let { if (it.isEmpty()) "" else "\n$it" })
+    }
+
+    private fun startRecordedDownload(request: DownloadRequest) {
+        MediaOfflineDownloads.getManager(app).apply { addDownload(request); resumeDownloads() }
+    }
+
+    private fun cacheLocks(id: String): List<Pair<Long, Long>> {
+        val cache = field(MediaOfflineDownloads, "cache") as androidx.media3.datasource.cache.Cache
+        return synchronized(cache) {
+            val index = checkNotNull(field(cache, "contentIndex"))
+            val contents = field(index, "keyToContent") as Map<*, *>
+            cache.keys.filter { MediaResourceIdentity.owner(it) == id }.flatMap { key ->
+                (field(checkNotNull(contents[key]), "lockedRanges") as List<*>).filterNotNull().map { range ->
+                    (field(range, "position") as Long) to (field(range, "length") as Long)
+                }
+            }
+        }
+    }
+
+    private fun playbackDiagnostics(owner: PlaybackSessionOwner, id: String, fixture: WavServer): String {
+        val task = MediaOfflineDownloads.task(app, id)
+        val manager = MediaOfflineDownloads.getManager(app)
+        val cache = field(MediaOfflineDownloads, "cache") as androidx.media3.datasource.cache.Cache
+        val spans = synchronized(cache) {
+            val index = checkNotNull(field(cache, "contentIndex"))
+            val contents = field(index, "keyToContent") as Map<*, *>
+            cache.keys.filter { MediaResourceIdentity.owner(it) == id }.joinToString { key ->
+                val content = checkNotNull(contents[key])
+                val locks = (field(content, "lockedRanges") as List<*>).filterNotNull().joinToString { range ->
+                    "${field(range, "position")}+${field(range, "length")}"
+                }
+                "cached=" + cache.getCachedSpans(key).joinToString { "${it.position}+${it.length}" } + " locked=[$locks]"
+            }
+        }
+        val threads = Thread.getAllStackTraces().filter { (_, trace) ->
+            trace.any { it.className.startsWith("androidx.media3") } && trace.any {
+                it.className.contains("Loader") || it.className.contains("Downloader") || it.className.contains("cache.")
+            }
+        }.entries.joinToString("\n") { (thread, trace) ->
+            "${thread.name} ${thread.state}\n" + trace.joinToString("\n") { "  $it" }
+        }
+        return "player=${owner.snapshot()}\ndownload=${task?.state}/${task?.stopReason}/${task?.bytesDownloaded}" +
+            " paused=${manager.downloadsPaused} notMet=${manager.notMetRequirements}" +
+            "\ncache=${MediaAutoCache.snapshot(app, id)}\n$spans" +
+            "\nfixtureTail=${fixture.releaseTail.count} sent=${fixture.sent.get()} ranges=${fixture.ranges}" + "\n$threads"
     }
 
     private fun field(target: Any, name: String): Any? = target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target)
@@ -445,6 +529,8 @@ class MediaUnifiedPlaybackCacheTest {
     private class WavServer : AutoCloseable {
         val bytes: ByteArray
         val userAgents = Collections.synchronizedList(mutableListOf<String>())
+        val ranges = Collections.synchronizedList(mutableListOf<String>())
+        val sent = AtomicLong()
         val releaseTail = CountDownLatch(1)
         private val socket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         val origin = "http://127.0.0.1:${socket.localPort}/"
@@ -476,6 +562,7 @@ class MediaUnifiedPlaybackCacheTest {
                                 if (line.startsWith("User-Agent:", true)) userAgent = line.substringAfter(':').trim()
                             }
                             userAgents.add(userAgent)
+                            ranges.add(range ?: "full")
                             val start = range?.substringAfter('=')?.substringBefore('-')?.toInt() ?: 0
                             val finish = minOf(range?.substringAfter('-')?.toIntOrNull() ?: bytes.lastIndex, bytes.lastIndex)
                             val count = finish - start + 1
@@ -492,6 +579,7 @@ class MediaUnifiedPlaybackCacheTest {
                                 }
                                 val size = minOf(8192, finish - position + 1)
                                 output.write(bytes, position, size); output.flush(); position += size
+                                sent.addAndGet(size.toLong())
                                 Thread.sleep(2)
                             }
                         } catch (_: IOException) { } catch (_: InterruptedException) { Thread.currentThread().interrupt() } }

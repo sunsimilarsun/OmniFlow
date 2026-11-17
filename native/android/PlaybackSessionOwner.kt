@@ -18,6 +18,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.util.concurrent.Executors
 
@@ -44,12 +45,19 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
     private var browserSource: MediaBrowserSessions.Prepared? = null
     private var browserHasPlayed = false
     private var browserDeferred = false
+    private var browserSuspended = false
+    private var browserResumePositionMs = 0L
+    private var browserPausedUi: PlayerUiSnapshot? = null
+    private var normalCacheSuspended = false
+    private var normalPausedUi: PlayerUiSnapshot? = null
     private var browserTimeout: Runnable? = null
     private val browserCacheStarted = mutableSetOf<String>()
     val browserSessionToken: String? get() = browserSession?.token
     private val bufferingWatchdog = object : Runnable {
         override fun run() {
             if (closed) return
+            // Save may be requested after the user already paused this source.
+            if (!this@PlaybackSessionOwner.wantsPlay && !normalCacheSuspended && shouldYieldNormalCacheWriter()) suspendNormalCachePlayback()
             if (engine.playbackState == Player.STATE_BUFFERING && this@PlaybackSessionOwner.wantsPlay) {
                 val now = SystemClock.elapsedRealtime()
                 if (bufferingSince == 0L || engine.bufferedPosition > bufferedAtStart) {
@@ -95,7 +103,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         override fun onEvents(player: Player, events: Player.Events) { onChanged?.invoke() }
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val session = browserSession ?: return
-            if (!isPlaying || engine.currentMediaItem?.mediaId != session.candidate.item.id) return
+            if (!isPlaying || browserSuspended || engine.currentMediaItem?.mediaId != session.candidate.item.id) return
             browserHasPlayed = true
             cancelBrowserTimeout()
             val candidate = session.candidate
@@ -114,11 +122,27 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
             // this event would start playing again as soon as prepare completes.
             if (!syncingTransport) {
                 this@PlaybackSessionOwner.wantsPlay = playWhenReady
-                if (!playWhenReady) cancelBrowserTimeout()
+                if (!playWhenReady) {
+                    cancelBrowserTimeout()
+                    val session = browserSession
+                    if (session != null && !browserSuspended) main.post {
+                        // Becoming-noisy/system pauses also release an unfinished
+                        // cache hole, but a subsequent user play/new session wins.
+                        if (!closed && browserSession === session && !this@PlaybackSessionOwner.wantsPlay && !browserSuspended)
+                            suspendBrowserPlayback()
+                    }
+                    val selectedId = selection?.id
+                    if (session == null && selectedId != null) main.post {
+                        if (!closed && browserSession == null && selection?.id == selectedId && !this@PlaybackSessionOwner.wantsPlay &&
+                            !normalCacheSuspended && shouldYieldNormalCacheWriter()) suspendNormalCachePlayback()
+                    }
+                }
             }
         }
         override fun onPlayerError(error: PlaybackException) {
+            if (normalCacheSuspended) return
             if (browserSession != null) {
+                if (browserSuspended) return // Cancelling the loader is not a playback failure.
                 val currentId = engine.currentMediaItem?.mediaId
                 if (currentId == null || currentId == selection?.id) browserFailed(browserError(error))
                 return
@@ -162,11 +186,17 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         if (closed) return
         wantsPlay = value
         if (browserSession != null) {
-            if (!value) cancelBrowserTimeout()
-            else if (browserDeferred || failure.isNotEmpty()) {
+            if (!value) { suspendBrowserPlayback(); return }
+            else if (browserDeferred || browserSuspended || failure.isNotEmpty()) {
                 retryBrowser()
                 return
             } else if (!browserHasPlayed) scheduleBrowserTimeout()
+        } else if (!value && shouldYieldNormalCacheWriter()) {
+            suspendNormalCachePlayback(); return
+        } else if (value && normalCacheSuspended) {
+            normalCacheSuspended = false
+            try { engine.prepare() }
+            catch (_: Exception) { failure = "无法恢复当前播放，请重试；缓存和保存任务保留" }
         }
         syncTransport()
         onChanged?.invoke()
@@ -185,6 +215,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         val ticket = generation.next()
         rememberPosition(force = true)
         releaseBrowserSession()
+        normalCacheSuspended = false; normalPausedUi = null
         selection = item; requestedOffline = offline || cacheOnly; strictOffline = cacheOnly
         this.freshNetwork = freshNetwork
         selectionStartedAt = SystemClock.elapsedRealtime(); firstFrameReported = false
@@ -280,6 +311,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         if (closed || browserSession === session) return
         rememberPosition(force = true)
         releaseBrowserSession()
+        normalCacheSuspended = false; normalPausedUi = null
         browserSession = session
         browserHasPlayed = false
         browserCacheStarted.clear()
@@ -292,9 +324,68 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
     fun retryBrowser(wantsPlay: Boolean = true): Boolean {
         if (closed || browserSession == null) return false
         this.wantsPlay = wantsPlay
-        val position = if (browserHasPlayed) engine.currentPosition.coerceAtLeast(0L) else 0L
+        val position = if (browserHasPlayed || browserSuspended) browserPosition() else 0L
         loadBrowserCandidate(prepare = wantsPlay, positionMs = position)
         return true
+    }
+
+    private fun browserPosition(): Long = if (engine.currentMediaItem?.mediaId == selection?.id)
+        engine.currentPosition.coerceAtLeast(0L) else browserResumePositionMs
+
+    /**
+     * Pausing rendering alone can leave a CacheDataSource writable hole open.
+     * Stop the browser media period so its loader closes/commits that hole and
+     * the independent full downloader can continue. Keep the same Player and
+     * media item/timeline, selection, speed and track parameters for resumption.
+     */
+    private fun suspendBrowserPlayback() {
+        if (closed || browserSession == null) return
+        wantsPlay = false
+        cancelBrowserTimeout()
+        if (!browserSuspended) {
+            val previous = snapshot()
+            val retained = browserPausedUi
+            browserResumePositionMs = browserPosition()
+            browserPausedUi = previous.copy(positionMs = browserResumePositionMs,
+                durationMs = previous.durationMs.takeIf { it > 0 } ?: retained?.durationMs ?: previous.durationMs,
+                seekable = previous.seekable || retained?.seekable == true,
+                videoWidth = previous.videoWidth.takeIf { it > 0 } ?: retained?.videoWidth ?: 0,
+                videoHeight = previous.videoHeight.takeIf { it > 0 } ?: retained?.videoHeight ?: 0)
+            generation.next() // A source being constructed must not start after this pause.
+            browserSuspended = true
+            browserDeferred = false
+            preparing = false
+            syncingTransport = true
+            try {
+                engine.playWhenReady = false
+                engine.stop() // Deliberately keep media items and their timeline.
+            } finally { syncingTransport = false }
+            releaseBrowserSource()
+        }
+        onChanged?.invoke()
+    }
+
+    private fun shouldYieldNormalCacheWriter(): Boolean {
+        val item = selection ?: return false
+        if (browserSession != null || item.isLocal() || freshNetwork || preparing ||
+            engine.currentMediaItem?.mediaId != item.id) return false
+        val task = runCatching { MediaOfflineDownloads.task(app, item.id) }.getOrNull()
+        if (task != null && task.state !in setOf(Download.STATE_COMPLETED, Download.STATE_REMOVING)) return true
+        return runCatching { MediaAutoSave.snapshot(app, item.id)?.pending == true }.getOrDefault(false)
+    }
+
+    /** Existing normal media stays on the same MediaSource; only active save work needs this yield. */
+    private fun suspendNormalCachePlayback() {
+        if (normalCacheSuspended || !shouldYieldNormalCacheWriter()) return
+        normalPausedUi = snapshot()
+        normalCacheSuspended = true
+        wantsPlay = false
+        syncingTransport = true
+        try {
+            engine.playWhenReady = false
+            engine.stop()
+        } finally { syncingTransport = false }
+        onChanged?.invoke()
     }
 
     private fun loadBrowserCandidate(prepare: Boolean, positionMs: Long = 0L) {
@@ -305,7 +396,10 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         cancelBrowserTimeout()
         preparing = prepare
         browserDeferred = !prepare
+        browserSuspended = false
+        browserResumePositionMs = positionMs
         failure = ""
+        if (selection?.id != item.id) browserPausedUi = null
         selection = item
         requestedOffline = false; strictOffline = false; freshNetwork = false
         selectionStartedAt = SystemClock.elapsedRealtime(); firstFrameReported = false
@@ -376,6 +470,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
 
     private fun browserFailed(message: String) {
         val session = browserSession ?: return
+        if (browserSuspended) return
         generation.next() // Late source construction cannot undo a timeout/failure.
         cancelBrowserTimeout()
         preparing = false
@@ -416,6 +511,9 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         browserSession?.let { MediaBrowserSessions.release(it.token) }
         browserSession = null
         browserDeferred = false
+        browserSuspended = false
+        browserResumePositionMs = 0L
+        browserPausedUi = null
         browserHasPlayed = false
         browserCacheStarted.clear()
     }
@@ -423,6 +521,8 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
     private fun requestedOfflineFor(offline: Boolean, cacheOnly: Boolean) = offline || cacheOnly
     fun toggleFromPip() { if (!closed) toggle() }
     fun toggle() {
+        if (!closed && browserSession != null) { setWantsPlay(!wantsPlay); return }
+        if (!closed && normalCacheSuspended) { setWantsPlay(!wantsPlay); return }
         if (closed || preparing || failure.isNotEmpty()) return
         if (engine.playbackState == Player.STATE_ENDED) {
             engine.seekToDefaultPosition(); wantsPlay = true
@@ -431,6 +531,8 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
     }
     fun pause() {
         if (closed) return
+        if (browserSession != null) { suspendBrowserPlayback(); return }
+        if (shouldYieldNormalCacheWriter()) { suspendNormalCachePlayback(); return }
         wantsPlay = false
         cancelBrowserTimeout()
         syncTransport(); onChanged?.invoke()
@@ -439,6 +541,7 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         if (closed) return
         rememberPosition(force = true)
         generation.next()
+        normalCacheSuspended = false; normalPausedUi = null
         wantsPlay = false
         preparing = false
         failure = ""
@@ -468,6 +571,15 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
     fun setSpeed(value: Float) { engine.setPlaybackSpeed(PlaybackMath.speed(value)); onChanged?.invoke() }
     fun snapshot(): PlayerUiSnapshot {
         val size = engine.videoSize
+        if (browserSuspended || normalCacheSuspended) {
+            val paused = (if (browserSuspended) browserPausedUi else normalPausedUi) ?: PlayerUiSnapshot()
+            val position = if (browserSuspended) browserPosition() else engine.currentPosition.coerceAtLeast(0L)
+            return paused.copy(preparing = false, buffering = false, playing = false,
+                wantsPlay = false, ended = false, positionMs = position,
+                speed = engine.playbackParameters.speed,
+                message = if (failure.isEmpty()) "已暂停" else "播放未完成", error = failure,
+                cacheLabel = cacheLabel, bufferedPositionMs = position)
+        }
         return PlayerUiSnapshot(preparing, engine.playbackState == Player.STATE_BUFFERING,
             engine.isPlaying, wantsPlay, engine.playbackState == Player.STATE_ENDED,
             engine.currentPosition.coerceAtLeast(0), engine.duration, engine.isCurrentMediaItemSeekable,
