@@ -8,6 +8,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import dev.omniflow.browser.R
 
 /** Keeps one visible resource list current without reopening dialogs after background work. */
 internal class BrowserMediaPanel(
