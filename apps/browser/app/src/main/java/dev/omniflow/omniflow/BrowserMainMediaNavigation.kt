@@ -32,6 +32,8 @@ internal class BrowserMainMediaNavigation(private val nowMillis: () -> Long = { 
     private var pending: Pending? = null
     private var current: BrowserMediaFrameSources.ResolvedObservation? = null
     private var nonGet = ""
+    private var requestedPreview: Pair<String, Long>? = null
+    private var previewDocument = ""
     data class Change(val generation: Long, val matchesCurrent: Boolean,
         val resolved: BrowserMediaFrameSources.ResolvedObservation?,
         val revoked: BrowserMediaFrameSources.ResolvedObservation?)
@@ -40,6 +42,9 @@ internal class BrowserMainMediaNavigation(private val nowMillis: () -> Long = { 
     @Synchronized fun reset(url: String, generation: Long, navigation: Boolean = false): BrowserMediaFrameSources.ResolvedObservation? {
         val before = epoch
         val saved = pending
+        previewDocument = requestedPreview?.takeIf { navigation && generation == before + 1 &&
+            (nowMillis() - it.second) in 0 until TTL_MS && sameUrl(it.first, url) }?.first.orEmpty()
+        requestedPreview = null
         previousDocument = if (navigation && generation == before + 1) document else ""
         transferredEpoch = if (previousDocument.isNotEmpty()) before else null
         transferredAt = nowMillis()
@@ -49,6 +54,21 @@ internal class BrowserMainMediaNavigation(private val nowMillis: () -> Long = { 
         if (!navigation || saved == null || saved.observation.generation != before || generation != before + 1 ||
             !fresh(saved) || !sameUrl(saved.observation.url, document)) return null
         return bind(saved.copy(observation = saved.observation.copy(generation = generation)))
+    }
+
+    /** A directory href is navigation evidence, not proof that its response is a media file. */
+    @Synchronized fun expectPreview(url: String) {
+        requestedPreview = url.takeIf { matchUrl(it) != null }?.let { it to nowMillis() }
+    }
+
+    @Synchronized fun awaitingPreviewPlayer(url: String, generation: Long): Boolean =
+        generation == epoch && sameUrl(url, previewDocument)
+
+    /** Only a current actual media element can promote this exact preview URL; history cannot. */
+    @Synchronized fun confirmPreviewPlayer(url: String, generation: Long): BrowserMediaFrameSources.ResolvedObservation? {
+        if (!awaitingPreviewPlayer(url, generation) || knownNonGet(url, generation)) return null
+        previewDocument = ""
+        return observed(url, generation)
     }
 
     @Synchronized fun observe(observation: BrowserMediaFrameSources.Observation,

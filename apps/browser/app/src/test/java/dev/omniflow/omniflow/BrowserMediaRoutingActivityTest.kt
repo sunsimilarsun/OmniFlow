@@ -245,10 +245,48 @@ class BrowserMediaRoutingActivityTest {
             firstRowButton(dialog, "打开预览").performClick()
             assertEquals(preview, view.url)
             assertNull(shadowOf(h.activity).nextStartedActivity)
+            observe(tab, preview, extraHeaders = mapOf("Accept" to "text/html"), mainFrame = true)
+            startDocument(tab, preview)
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            invoke(h.activity, "scanDom", tab, false)
+            shadowOf(view).lastEvaluatedJavascriptCallback.onReceiveValue(snapshot(rows = listOf(
+                JSONObject().put("source", "performance").put("url", preview).put("documentUrl", preview))))
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            assertTrue(sniffer(tab).probeTargets().isEmpty())
+            val actualAudio = "https://audio.example/direct/song.m4a"
+            observe(tab, actualAudio, preview)
+            val audio = sniffer(tab).groupedSnapshot().single()
+            assertEquals(actualAudio, audio.url)
+            invoke(h.activity, "playMedia", tab, audio)
+            assertEquals(actualAudio, sent(h.activity).candidates.single().uri)
             startDocument(tab, "https://example.org/new")
             assertTrue(links.snapshot().isEmpty())
             invoke(h.activity, "playMedia", tab, entry)
             assertEquals("https://example.org/new", view.url)
+        }
+    }
+
+    @Test fun previewLinkToRealAudioPromotesOnlyTheActualTopMediaElementAndKeepsObservedContext() {
+        harness(pageQueue = true).use { h ->
+            val tab = tab(h.activity)
+            val url = "https://audio.example/direct/song.m4a?sign=exact%2Bvalue"
+            val links = field(tab, "pageLinks") as BrowserMediaPageLinks
+            links.replace(JSONArray().put(JSONObject().put("url", url).put("documentUrl", top)),
+                sniffer(tab).generation()) { top }
+            invoke(h.activity, "playMedia", tab, links.snapshot().single())
+            observe(tab, url, extraHeaders = mapOf("User-Agent" to "PreviewAudio/1"), mainFrame = true)
+            startDocument(tab, url)
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            invoke(h.activity, "scanDom", tab, false)
+            shadowOf(browser(tab)).lastEvaluatedJavascriptCallback.onReceiveValue(snapshot(rows = listOf(
+                JSONObject().put("source", "dom").put("url", url).put("hint", "audio").put("documentUrl", url))))
+            val audio = sniffer(tab).groupedSnapshot().single()
+            assertEquals(MediaSniffer.Source.REQUEST, audio.source)
+            invoke(h.activity, "playMedia", tab, audio)
+            val sent = sent(h.activity).candidates.single()
+            assertEquals(url, sent.uri)
+            assertEquals(top, sent.requestContext!!.headers["Referer"])
+            assertEquals("PreviewAudio/1", sent.requestContext!!.headers["User-Agent"])
         }
     }
 

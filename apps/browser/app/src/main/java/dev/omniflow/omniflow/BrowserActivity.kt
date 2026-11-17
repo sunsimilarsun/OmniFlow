@@ -2458,6 +2458,7 @@ class BrowserActivity : Activity() {
         val request = resolved.observation
         val generation = request.generation
         if (!sniffingEnabled || tab.document.epoch != generation || request.method != "GET" ||
+            tab.mainMediaNavigation.awaitingPreviewPlayer(request.url, generation) ||
             tab.mainMediaNavigation.source(request.url, request.contextIdentity, generation) != resolved.sourceDocumentUrl) return
         val ua = request.headers["User-Agent"].orEmpty()
         val headers = MediaRequestContext.forCandidate(resolved.sourceDocumentUrl, request.url, request.headers, ua)
@@ -2579,9 +2580,18 @@ class BrowserActivity : Activity() {
                         if (row.optString("source") == "performance" && !tab.allowMediaResourceHistory) continue
                         val rawUrl = row.optString("url")
                         if (tab.mainMediaNavigation.knownNonGet(rawUrl, generation)) continue
+                        if (row.optString("source") == "performance" &&
+                            tab.mainMediaNavigation.awaitingPreviewPlayer(rawUrl, generation)) continue
                         val url = tab.mainMediaNavigation.observed(rawUrl, generation)?.observation?.url ?: rawUrl
                         val rawDocument = row.optString("documentUrl").ifBlank { page }.substringBefore('#')
                         val sourceDocument = tab.frameSources.currentDocument(rawDocument, generation) ?: continue
+                        if (row.optString("source") == "dom" && row.optString("hint") in
+                            setOf("audio", "video", "source", "hls", "dash") &&
+                            BrowserMainMediaNavigation.sameUrl(sourceDocument, tab.document.url)) {
+                            tab.mainMediaNavigation.confirmPreviewPlayer(url, generation)?.let {
+                                observeMainMediaRequest(tab, it)
+                            }
+                        }
                         val headers = MediaRequestContext.forCandidate(sourceDocument, url, emptyMap(), userAgent)
                         val sourceContext = MediaRequestContext.sha256(sourceDocument)
                         val contextIdentity = (if (row.optString("source") == "performance") "performance:" else "dom:") +
@@ -2894,6 +2904,7 @@ class BrowserActivity : Activity() {
                 return
             }
             dismissMediaPanel()
+            tab.mainMediaNavigation.expectPreview(link.url)
             tab.browser?.loadUrl(link.url)
             return
         }

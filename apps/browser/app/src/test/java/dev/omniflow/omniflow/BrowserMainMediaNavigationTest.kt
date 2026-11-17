@@ -10,6 +10,50 @@ class BrowserMainMediaNavigationTest {
         BrowserMediaFrameSources.Observation(url, method, headers = mapOf("Referer" to page,
             "Cookie" to "never-retain", "Authorization" to "never-retain"), contextIdentity = "observed", generation = epoch, isMainFrame = true)
 
+    @Test fun pagePreviewWaitsForActualPlayerForTheWholeCurrentDocument() {
+        var now = 100L
+        val state = BrowserMainMediaNavigation { now }
+        state.reset(page, 1)
+        state.expectPreview(audio)
+        state.observe(request(1), page)
+        state.reset(audio, 2, true)
+        now += BrowserMainMediaNavigation.TTL_MS * 2
+        assertTrue(state.awaitingPreviewPlayer(audio, 2))
+        assertNull(state.confirmPreviewPlayer("https://audio.example/other.m4a", 2))
+        assertNull(state.confirmPreviewPlayer(audio, 1))
+        assertTrue(state.awaitingPreviewPlayer(audio, 2))
+        assertEquals(page, state.confirmPreviewPlayer(audio, 2)!!.sourceDocumentUrl)
+        assertFalse(state.awaitingPreviewPlayer(audio, 2))
+    }
+
+    @Test fun previewConfirmationCannotReviveNonGetOrLeakAcrossNavigation() {
+        val state = BrowserMainMediaNavigation()
+        state.reset(page, 1); state.expectPreview(audio); state.observe(request(1), page)
+        state.reset(audio, 2, true)
+        state.observe(request(2, "POST"), page)
+        assertNull(state.confirmPreviewPlayer(audio, 2))
+        assertTrue(state.awaitingPreviewPlayer(audio, 2))
+        assertNull(state.source(audio, "observed", 2))
+        state.reset(page, 3)
+        state.expectPreview(audio)
+        state.reset("https://audio.example/other.m4a", 4, true)
+        assertFalse(state.awaitingPreviewPlayer(audio, 4))
+        assertFalse(state.awaitingPreviewPlayer("https://audio.example/other.m4a", 4))
+    }
+
+    @Test fun previewExpectationNeverInventsARequestAndExpiresBeforeNavigation() {
+        var now = 100L
+        val state = BrowserMainMediaNavigation { now }
+        state.reset(page, 1); state.expectPreview(audio)
+        state.reset(audio, 2, true)
+        assertNull(state.confirmPreviewPlayer(audio, 2))
+        assertNull(state.observed(audio, 2))
+        state.expectPreview(audio)
+        now += BrowserMainMediaNavigation.TTL_MS
+        state.reset(audio, 3, true)
+        assertFalse(state.awaitingPreviewPlayer(audio, 3))
+    }
+
     @Test fun aPendingActualGetSurvivesOnlyTheImmediatelyMatchingNavigation() {
         val state = BrowserMainMediaNavigation()
         state.reset(page, 1)
