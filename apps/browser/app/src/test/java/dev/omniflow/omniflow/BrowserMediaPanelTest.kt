@@ -21,6 +21,8 @@ class BrowserMediaPanelTest {
         if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
     private fun button(dialog: AlertDialog, row: Int, text: String): Button = descendants(
         dialog.listView.adapter.getView(row, null, dialog.listView)).filterIsInstance<Button>().single { it.text == text }
+    private fun webToggle(dialog: AlertDialog): Button = descendants(dialog.window!!.decorView)
+        .filterIsInstance<Button>().single { it.text.startsWith("网页播放入口（") }
     @Test fun updatesVisibleRowsAndSelectsTheCurrentCandidateWithoutReopening() {
         val controller = Robolectric.buildActivity(Activity::class.java).setup()
         var selected: MediaSniffer.Candidate? = null
@@ -66,10 +68,15 @@ class BrowserMediaPanelTest {
         try {
             panel.show(listOf(web, verified), "检测到两个条目")
             val dialog = ShadowAlertDialog.getLatestAlertDialog()
-            assertEquals(2, dialog.listView.adapter.count)
+            assertEquals(1, dialog.listView.adapter.count)
             assertTrue(dialog.listView.adapter.getItem(0).toString().startsWith("已核验视频\n"))
-            assertTrue(dialog.listView.adapter.getItem(1).toString().contains("已找到本页可播放资源"))
+            assertTrue(webToggle(dialog).text.contains("展开"))
+            webToggle(dialog).performClick()
+            assertEquals(2, dialog.listView.adapter.count)
+            assertTrue(dialog.listView.adapter.getItem(1).toString().contains("网页播放入口"))
             assertFalse(dialog.listView.adapter.getItem(1).toString().contains("internal-id"))
+            assertEquals(View.GONE, button(dialog, 1, "保存").visibility)
+            assertEquals(View.GONE, button(dialog, 1, "更多").visibility)
             dialog.listView.performItemClick(dialog.listView.adapter.getView(0, null, dialog.listView), 0, 0)
             assertEquals(verified, selected)
         } finally { panel.dismiss(); controller.pause().stop().destroy() }
@@ -88,8 +95,10 @@ class BrowserMediaPanelTest {
             panel.update(listOf(web, verified.copy(status = MediaSniffer.Status.UNSUPPORTED, playbackBlocked = true)), "资源已过期")
             val webRow = dialog.listView.adapter.getItem(1).toString()
             assertFalse(webRow.contains("已找到本页可播放资源"))
-            assertTrue(webRow.contains("继续检查动态资源"))
+            assertTrue(webRow.contains("继续检测选项"))
             panel.update(listOf(web.copy(status = MediaSniffer.Status.PROTECTED), verified), "受保护内容")
+            assertEquals(1, dialog.listView.adapter.count)
+            webToggle(dialog).performClick()
             val protectedRow = dialog.listView.adapter.getItem(1).toString()
             assertTrue(protectedRow.contains("请使用网页播放"))
             assertFalse(protectedRow.contains("已找到本页可播放资源"))
@@ -135,13 +144,59 @@ class BrowserMediaPanelTest {
         val web = MediaSniffer.Candidate("blob:https://page.example/internal", "WEB", MediaSniffer.Source.DOM,
             status = MediaSniffer.Status.WEB_ONLY)
         var viewed: MediaSniffer.Candidate? = null
-        val panel = BrowserMediaPanel(controller.get(), { viewed = it }, {}, {}, {})
+        val panel = BrowserMediaPanel(controller.get(), {}, {}, { viewed = it }, {})
         try {
             panel.show(listOf(web), "资源")
             val dialog = ShadowAlertDialog.getLatestAlertDialog()
             assertFalse(button(dialog, 0, "保存").isEnabled)
-            button(dialog, 0, "查看").performClick()
+            assertEquals(View.GONE, button(dialog, 0, "保存").visibility)
+            button(dialog, 0, "查看网页入口").performClick()
             assertEquals(web, viewed)
+        } finally { panel.dismiss(); controller.pause().stop().destroy() }
+    }
+
+    @Test fun expandedPageEntryOpensItsOriginalDetailsWithoutPlayingOrSavingOtherMedia() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val web = MediaSniffer.Candidate("blob:https://page.example/internal", "WEB", MediaSniffer.Source.DOM,
+            status = MediaSniffer.Status.WEB_ONLY, pageUrl = "https://page.example/watch", pageGeneration = 2)
+        val media = MediaSniffer.Candidate("https://cdn.example/video.mp4", "VIDEO", MediaSniffer.Source.REQUEST,
+            pageUrl = web.pageUrl, pageGeneration = web.pageGeneration)
+        var played: MediaSniffer.Candidate? = null; var saved: MediaSniffer.Candidate? = null
+        var viewed: MediaSniffer.Candidate? = null
+        val panel = BrowserMediaPanel(controller.get(), { played = it }, { saved = it }, { viewed = it }, {})
+        try {
+            panel.show(listOf(web, media), "1 个媒体资源")
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            webToggle(dialog).performClick()
+            webToggle(dialog).performClick()
+            assertEquals(1, dialog.listView.adapter.count)
+            webToggle(dialog).performClick()
+            button(dialog, 1, "查看网页入口").performClick()
+            assertEquals(web, viewed)
+            assertNull(played); assertNull(saved)
+            assertFalse(panel.showing)
+        } finally { panel.dismiss(); controller.pause().stop().destroy() }
+    }
+
+    @Test fun newlyDiscoveredMediaCollapsesPageEntryAndRetainedHiddenRowCannotAct() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup()
+        val web = MediaSniffer.Candidate("blob:https://page.example/internal", "WEB", MediaSniffer.Source.DOM,
+            status = MediaSniffer.Status.WEB_ONLY, pageUrl = "https://page.example/watch", pageGeneration = 2)
+        val media = MediaSniffer.Candidate("https://cdn.example/video.mp4", "VIDEO", MediaSniffer.Source.REQUEST,
+            pageUrl = web.pageUrl, pageGeneration = web.pageGeneration)
+        var viewed: MediaSniffer.Candidate? = null
+        val panel = BrowserMediaPanel(controller.get(), {}, {}, { viewed = it }, {})
+        try {
+            panel.show(listOf(web), "等待动态资源")
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            val retainedView = button(dialog, 0, "查看网页入口")
+            panel.update(listOf(web, media), "1 个媒体资源")
+            assertEquals(1, dialog.listView.adapter.count)
+            assertTrue(dialog.listView.adapter.getItem(0).toString().contains("video.mp4"))
+            assertEquals(View.VISIBLE, webToggle(dialog).visibility)
+            retainedView.performClick()
+            assertNull(viewed)
+            assertTrue(panel.showing)
         } finally { panel.dismiss(); controller.pause().stop().destroy() }
     }
 }

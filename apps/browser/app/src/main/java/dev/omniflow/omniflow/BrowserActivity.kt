@@ -908,8 +908,10 @@ class BrowserActivity : Activity() {
                         tab.sniffer.observeRequestMethod(requestUrl, request.method, observedGeneration)
                     if (!recognized && !potential) return
                     val contextIdentity = documentContext + ":" + MediaRequestContext.identity(request.requestHeaders)
+                    val observedHeaders = if (request.requestHeaders.keys.any { it.equals("User-Agent", true) })
+                        request.requestHeaders else request.requestHeaders + ("User-Agent" to mediaUserAgent)
                     val observation = BrowserMediaFrameSources.Observation(requestUrl, request.method,
-                        accept, request.requestHeaders + ("User-Agent" to mediaUserAgent), contextIdentity,
+                        accept, observedHeaders, contextIdentity,
                         observedGeneration, request.isForMainFrame)
                     if (sourceDocument == null) {
                         // Retain bounded noncredential evidence while a current-page frame snapshot
@@ -1206,7 +1208,7 @@ class BrowserActivity : Activity() {
         val browser = currentBrowser()
         browserUi.update((browser?.url ?: currentTab()?.url)?.takeUnless { it == BrowserUrlPolicy.BLANK }.orEmpty(),
             browser?.canGoBack() == true, browser?.canGoForward() == true, tabs.size,
-            currentTab()?.sniffer?.groupedSnapshot()?.size ?: 0)
+            currentTab()?.sniffer?.groupedSnapshot()?.let(BrowserMediaPresentation::badgeCount) ?: 0)
         browserUi.setDiscoveryEnabled(sniffingEnabled)
         refreshHome()
         val title = if (currentTab()?.url == BrowserUrlPolicy.BLANK) "首页" else currentTab()?.title?.take(42).orEmpty()
@@ -2564,9 +2566,10 @@ class BrowserActivity : Activity() {
     private fun mediaSummary(tab: Tab): String {
         val rows = tab.sniffer.groupedSnapshot()
         if (rows.isEmpty()) return "先在网页播放视频，资源会自动出现在这里。"
-        val webPlayers = rows.count { it.kind == "WEB" }
+        val webPlayers = rows.count(BrowserMediaPresentation::isWebEntry)
+        val folded = BrowserMediaPresentation.sections(rows).webEntries.isNotEmpty()
         return "${rows.size - webPlayers} 个媒体资源" +
-            (if (webPlayers > 0) " · $webPlayers 个网页播放入口" else "") +
+            (if (webPlayers > 0) " · $webPlayers 个网页播放入口${if (folded) "（可展开）" else ""}" else "") +
             "。配套新版 Media 播放时自动缓存，保存会在缓存完成后生成文件。"
     }
 

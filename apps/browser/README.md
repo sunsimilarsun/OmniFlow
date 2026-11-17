@@ -1,6 +1,6 @@
 # OmniFlow Browser
 
-独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.5.1-dev` / `13`，minSdk 24、targetSdk 36。只编译本目录的源码，浏览功能不需要安装 Core、Search 或 Media；统一播放器、自动完整缓存与保存文件请配套 Media `0.5.1-dev` / `11`。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
+独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.5.2-dev` / `14`，minSdk 24、targetSdk 36。只编译本目录的源码，浏览功能不需要安装 Core、Search 或 Media；统一播放器、自动完整缓存与保存文件请配套 Media `0.5.2-dev` / `12`，该版补齐域名 Fake-IP 网络兼容。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
 
 独立工程保留原生 WebView 浏览器的标签页、书签、历史、阅读、广告过滤与用户脚本，并提供独立入口、网站权限、文件选择、媒体有限验证和独立 Media 发送端。没有引入 Flutter、Media3、ZIP 宿主或后台 HTTP 代理。
 
@@ -8,7 +8,13 @@
 
 历史功能、验证与 APK 交付记录见[0.3.0 媒体核验与合并交付报告](../../docs/BROWSER_MEDIA_DISCOVERY_20261110.md)、[0.3.1 动态媒体修正报告](../../docs/BROWSER_BLOB_DISCOVERY_20261110.md)与[0.2.0 完善与构建报告](../../docs/BROWSER_PRODUCT_COMPLETION_20261110.md)；`docs/BROWSER_BAR_GESTURES_LINT_20261109.md` 和 `docs/BROWSER_LOCAL_BUILD_20261109.md` 保留更早的 Windows 构建证据。原始源码交接见 `docs/dev_handoffs/Browser_Standalone_V1_20261109.md`。旧版本通过数和 APK 不作为当前版本的验证结果；设备安装、用户复测与自动构建证据分别记录。
 
-## 0.5.1 默认换源、iframe 来源与重复资源
+## 0.5.2 网页入口展示与请求上下文修正
+
+- 有独立媒体时，把网页内部 blob 播放入口放进可展开的辅助区域，主列表仅保留媒体的播放/保存按钮；徽标不再把内部播放入口算成另一个视频。无独立媒体时仍可查看网页入口并继续检测，不假定 blob 与某个 HTTP 地址等价。
+- 重复 HTTP 地址优先保留实际网络请求的 ID 和上下文；DOM 的来源信息不再压过原生请求。保留实际观察到的 User-Agent，只有请求未提供时才回退到浏览器默认值。未知框架来源仍不猜测、不进入跨来源自动队列。
+- 默认换源、完整缓存、暂停后继续缓存、保存后导出均保留。Media 网络修复与 Browser 展示修复是两项独立变化，详见本轮回归报告。
+
+## 保留的 0.5.1 默认换源、iframe 来源与重复资源
 
 - 点击播放默认携带最多 5 个候选，当前项优先；Media 仅在尚未播放成功时顺序切换。只使用同一已确认来源文档、类型兼容的备用地址；已知不同播放器、不同 iframe、独立音轨、子清单、分片和过期备用不加入。无来源证据的请求可单独播放；同页未知归属候选不构成“同一视频”证明，仍可从更多中手动选备用。
 - 一次有界快照同时登记当前 iframe 来源和媒体元素；跨源框架只读取父页面可见的 src，不能读取其 DOM。早到的媒体请求在 15 秒、120 条上限内等待来源登记；非 GET 只保留方法证据，不能变成补充 GET。跨源深层嵌套、重定向后父页无法获知的框架仍可能漏检。

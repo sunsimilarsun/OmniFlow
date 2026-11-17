@@ -18,6 +18,9 @@ internal class BrowserMediaPanel(
     private val onRescan: () -> Unit,
 ) {
     private var rows = emptyList<MediaSniffer.Candidate>()
+    private var sections = BrowserMediaPresentation.Sections(emptyList(), emptyList())
+    private var webEntriesExpanded = false
+    private var webEntriesToggle: Button? = null
     private var dialog: AlertDialog? = null
     private var adapter: ArrayAdapter<String>? = null
     private var summary: TextView? = null
@@ -35,10 +38,16 @@ internal class BrowserMediaPanel(
         val context = builder.context
         val dp = { n: Int -> OmniNativeUi.dp(context, n) }
         summary = TextView(context).apply { textSize = 12f; setTextColor(p.secondary); setPadding(0, dp(8), 0, 0) }
+        webEntriesToggle = Button(context).apply {
+            isAllCaps = false
+            visibility = View.GONE
+            setOnClickListener { webEntriesExpanded = !webEntriesExpanded; renderRows() }
+        }
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(8))
             addView(TextView(context).apply { text = "媒体资源"; textSize = 20f; setTextColor(p.text) })
             addView(summary)
+            addView(webEntriesToggle)
         }
         adapter = object : ArrayAdapter<String>(context, android.R.layout.simple_list_item_1, mutableListOf()) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
@@ -65,25 +74,32 @@ internal class BrowserMediaPanel(
                 }
                 holder.label.text = getItem(position)
                 holder.play.isEnabled = true
-                holder.more.isEnabled = true
-                val playable = candidate.canTryPlayback || BrowserMediaPresentation.hasPlaybackAlternative(candidate, rows)
-                holder.play.text = if (playable) "播放" else "查看"
-                holder.save.isEnabled = playable
+                val webEntry = BrowserMediaPresentation.isWebEntry(candidate)
+                holder.more.isEnabled = !webEntry
+                holder.play.text = if (webEntry) "查看网页入口" else if (candidate.canTryPlayback) "播放" else "查看"
+                holder.save.visibility = if (webEntry) View.GONE else View.VISIBLE
+                holder.more.visibility = if (webEntry) View.GONE else View.VISIBLE
+                holder.save.isEnabled = !webEntry && candidate.canTryPlayback
                 holder.play.contentDescription = "${holder.play.text} ${BrowserMediaPresentation.title(candidate)}"
                 holder.save.contentDescription = "保存 ${BrowserMediaPresentation.title(candidate)}为视频文件"
                 holder.more.contentDescription = "${BrowserMediaPresentation.title(candidate)}的更多操作"
                 // A retained row cannot operate on a different resource after an asynchronous reorder.
                 fun current() = rows.firstOrNull { it.id == candidate.id }
-                fun select() { current()?.let { dialog?.dismiss(); onSelect(it) } }
+                fun select() { current()?.let { dialog?.dismiss(); selectRow(it) } }
                 holder.label.setOnClickListener { select() }
                 holder.play.setOnClickListener { select() }
-                holder.save.setOnClickListener { current()?.let { dialog?.dismiss(); onSave(it) } }
-                holder.more.setOnClickListener { current()?.let { dialog?.dismiss(); onMore(it) } }
+                if (webEntry) {
+                    holder.save.setOnClickListener(null)
+                    holder.more.setOnClickListener(null)
+                } else {
+                    holder.save.setOnClickListener { current()?.let { dialog?.dismiss(); onSave(it) } }
+                    holder.more.setOnClickListener { current()?.let { dialog?.dismiss(); onMore(it) } }
+                }
                 return holder.root
             }
         }
         dialog = builder.setCustomTitle(header).setAdapter(adapter) { _, index ->
-            rows.getOrNull(index)?.let(onSelect)
+            rows.getOrNull(index)?.let(::selectRow)
         }.setNeutralButton("刷新列表", null)
             .setNegativeButton("关闭", null).create().also { d ->
                 d.show()
@@ -94,17 +110,33 @@ internal class BrowserMediaPanel(
 
     fun update(candidates: List<MediaSniffer.Candidate>, detail: String) {
         if (!showing) return
-        rows = BrowserMediaPresentation.orderedCandidates(candidates)
+        sections = BrowserMediaPresentation.sections(candidates)
+        if (sections.webEntries.isEmpty()) webEntriesExpanded = false
         summary?.text = detail
+        renderRows()
+    }
+
+    private fun selectRow(candidate: MediaSniffer.Candidate) {
+        if (BrowserMediaPresentation.isWebEntry(candidate)) onMore(candidate) else onSelect(candidate)
+    }
+
+    private fun renderRows() {
+        rows = sections.primary + if (webEntriesExpanded) sections.webEntries else emptyList()
+        webEntriesToggle?.apply {
+            visibility = if (sections.webEntries.isEmpty()) View.GONE else View.VISIBLE
+            text = "网页播放入口（${sections.webEntries.size}） · " + if (webEntriesExpanded) "收起" else "展开"
+        }
         adapter?.apply {
             clear()
-            addAll(rows.map { candidate -> BrowserMediaPresentation.row(candidate,
-                BrowserMediaPresentation.hasPlaybackAlternative(candidate, rows)) })
+            addAll(rows.map { candidate -> if (BrowserMediaPresentation.isWebEntry(candidate))
+                BrowserMediaPresentation.webEntryRow(candidate) else BrowserMediaPresentation.row(candidate) })
             notifyDataSetChanged()
         }
     }
 
     fun dismiss() {
         dialog?.dismiss(); dialog = null; adapter = null; summary = null; rows = emptyList()
+        sections = BrowserMediaPresentation.Sections(emptyList(), emptyList())
+        webEntriesToggle = null; webEntriesExpanded = false
     }
 }

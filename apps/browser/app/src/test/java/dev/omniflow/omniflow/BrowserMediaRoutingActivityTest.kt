@@ -178,7 +178,7 @@ class BrowserMediaRoutingActivityTest {
             val tab = tab(h.activity)
             register(tab, frame)
             observe(tab, media, frame, mapOf("Origin" to "https://embed.example", "Cookie" to "fixture=old",
-                "Authorization" to "not-exported"))
+                "Authorization" to "not-exported", "User-Agent" to "ObservedPlayer/1.0"))
             val current = candidate(tab, media)
             assertEquals(top, current.pageUrl)
             assertFalse(current.safeHeaders.containsKey("Cookie"))
@@ -192,6 +192,7 @@ class BrowserMediaRoutingActivityTest {
             assertEquals("https://cdn.example/", context.resourceOrigin)
             assertEquals(frame, context.headers["Referer"])
             assertEquals("https://embed.example", context.headers["Origin"])
+            assertEquals("ObservedPlayer/1.0", context.headers["User-Agent"])
             assertTrue(context.headers["Cookie"]!!.contains("fixture=current"))
             assertFalse(context.headers.containsKey("Authorization"))
             assertEquals(top, field(tab, "url"))

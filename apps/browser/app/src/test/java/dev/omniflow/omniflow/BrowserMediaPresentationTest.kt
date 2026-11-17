@@ -131,4 +131,50 @@ class BrowserMediaPresentationTest {
         assertFalse(BrowserMediaPresentation.row(candidate().copy(status = MediaSniffer.Status.UNSUPPORTED,
             playbackBlocked = true)).contains("点击播放"))
     }
+
+    @Test fun webPlayerBecomesAnAuxiliaryEntryWithoutClaimingItMatchesTheVideo() {
+        val web = webCandidate().copy(resolution = "1280x720")
+        val media = candidate().copy(pageUrl = web.pageUrl, pageGeneration = web.pageGeneration)
+        val input = listOf(web, media)
+        val sections = BrowserMediaPresentation.sections(input)
+        assertEquals(listOf(media), sections.primary)
+        assertEquals(listOf(web), sections.webEntries)
+        assertEquals(1, BrowserMediaPresentation.badgeCount(input))
+        assertEquals(input.map { it.id }.toSet(), (sections.primary + sections.webEntries).map { it.id }.toSet())
+        assertNull(media.resolution)
+        assertTrue(BrowserMediaPresentation.webEntryRow(web).startsWith("网页播放入口"))
+        assertFalse(BrowserMediaPresentation.webEntryRow(web).contains("同一视频"))
+        assertFalse(BrowserMediaPresentation.webEntryRow(web).contains("点击播放"))
+        assertFalse(BrowserMediaPresentation.webEntryRow(web).contains("34f457f5"))
+    }
+
+    @Test fun webOnlyPagesKeepTheirEntriesVisibleAndCounted() {
+        val web = webCandidate()
+        assertEquals(listOf(web), BrowserMediaPresentation.sections(listOf(web)).primary)
+        assertTrue(BrowserMediaPresentation.sections(listOf(web)).webEntries.isEmpty())
+        assertEquals(1, BrowserMediaPresentation.badgeCount(listOf(web)))
+        assertEquals(0, BrowserMediaPresentation.badgeCount(emptyList()))
+    }
+
+    @Test fun blockedOrUnrelatedMediaCannotHideTheOnlyCurrentPageEntry() {
+        val web = webCandidate()
+        val media = candidate().copy(pageUrl = web.pageUrl, pageGeneration = web.pageGeneration)
+        val ineligible = listOf(media.copy(playbackBlocked = true), media.copy(status = MediaSniffer.Status.PROTECTED),
+            media.copy(pageGeneration = web.pageGeneration - 1), media.copy(pageUrl = "https://page.example/another"))
+        for (entry in ineligible) {
+            val sections = BrowserMediaPresentation.sections(listOf(web, entry))
+            assertTrue(sections.primary.contains(web))
+            assertTrue(sections.webEntries.isEmpty())
+        }
+    }
+
+    @Test fun protectedWebEntryRemainsAvailableAsAnExplanationWithoutASecondMediaCount() {
+        val web = webCandidate().copy(status = MediaSniffer.Status.PROTECTED)
+        val media = candidate().copy(pageUrl = web.pageUrl, pageGeneration = web.pageGeneration)
+        val sections = BrowserMediaPresentation.sections(listOf(web, media))
+        assertEquals(listOf(media), sections.primary)
+        assertEquals(listOf(web), sections.webEntries)
+        assertTrue(BrowserMediaPresentation.webEntryRow(web).contains("请使用网页播放"))
+        assertEquals(1, BrowserMediaPresentation.badgeCount(listOf(web, media)))
+    }
 }

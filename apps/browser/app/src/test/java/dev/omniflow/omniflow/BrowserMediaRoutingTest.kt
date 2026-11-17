@@ -259,21 +259,55 @@ class BrowserMediaRoutingTest {
         assertEquals(listOf(unknown.id), sniffer.automaticPlaybackCandidates(unknown.id).map { it.id })
     }
 
-    @Test fun knownIframeDomOutranksDuplicateRequestWhoseSourceIsUnknown() {
+    @Test fun nativeRequestKeepsItsContextAheadOfKnownIframeDomWithoutAcquiringItsSource() {
         val sniffer = collector()
-        sniffer.observeRequest(video, false, contextIdentity = "no-referrer")
+        sniffer.observeRequest(video, false, mapOf("User-Agent" to "Native/1"), contextIdentity = "no-referrer")
         val unknown = sniffer.snapshot().single()
         val frame = "https://player.example/embed"
         val element = dom(sniffer, source = frame, player = "p")
         val alternative = dom(sniffer, "https://cdn.example/alternative.webm", context = "alternative",
             source = frame, player = "p")
         val shown = sniffer.groupedSnapshot().single { it.url == video }
-        assertEquals(element.id, shown.id)
-        assertEquals(frame, shown.sourceDocumentUrl)
-        assertEquals(listOf(element.id, alternative.id), sniffer.automaticPlaybackCandidates(shown.id).map { it.id })
-        // The independent request identity remains available without acquiring the DOM's provenance.
+        assertEquals(unknown.id, shown.id)
+        assertEquals(unknown.contextIdentity, shown.contextIdentity)
+        assertEquals(mapOf("User-Agent" to "Native/1"), shown.safeHeaders)
+        assertEquals("", shown.sourceDocumentUrl)
+        assertEquals("", shown.playerKey)
+        assertEquals(listOf(unknown.id), sniffer.automaticPlaybackCandidates(shown.id).map { it.id })
+        // An existing DOM selection still requires an explicitly matching source before upgrading.
+        assertEquals(element.id, sniffer.displayCandidate(element.id)!!.id)
+        assertEquals(listOf(element.id, alternative.id), sniffer.automaticPlaybackCandidates(element.id).map { it.id })
         assertEquals(unknown.id, sniffer.displayCandidate(unknown.id)!!.id)
         assertEquals("", sniffer.snapshot().single { it.id == unknown.id }.sourceDocumentUrl)
+    }
+
+    @Test fun defaultRepresentativeRetainsNativeUserAgentAndOriginFromItsOwnContextStore() {
+        val sniffer = collector()
+        val store = BrowserPlaybackContext.Store().apply { reset(sniffer.generation()) }
+        val nativeHeaders = mapOf("User-Agent" to "ObservedNative/7", "Origin" to "https://watch.example")
+        sniffer.observeRequest(video, false, nativeHeaders, contextIdentity = "native-without-referrer")
+        val native = sniffer.snapshot().single()
+        assertTrue(store.record(video, native.contextIdentity, native.pageGeneration, nativeHeaders))
+        val frame = "https://player.example/embed"
+        val element = dom(sniffer, source = frame, player = "frame-player")
+        sniffer.observeDomMetadata(video, "Iframe title", 1920, 1080, element.contextIdentity)
+        val domHeaders = mapOf("User-Agent" to "DomFallback/1", "Referer" to frame,
+            "Origin" to "https://player.example")
+        assertTrue(store.record(video, element.contextIdentity, element.pageGeneration, domHeaders))
+
+        val shown = sniffer.groupedSnapshot().single()
+        val selected = sniffer.automaticPlaybackCandidates(shown.id).single()
+        assertEquals(native.id, shown.id)
+        assertEquals(native.id, selected.id)
+        assertEquals(nativeHeaders, store.headers(selected.url, selected.contextIdentity, selected.pageGeneration))
+        assertFalse(store.headers(selected.url, selected.contextIdentity, selected.pageGeneration).containsKey("Referer"))
+        assertEquals(mapOf("User-Agent" to "ObservedNative/7"), selected.safeHeaders)
+        assertEquals("", selected.sourceDocumentUrl)
+        assertEquals("", selected.playerKey)
+        assertFalse(selected.titleFromMedia)
+        assertNull(selected.resolution)
+        assertEquals(domHeaders, store.headers(video, element.contextIdentity, element.pageGeneration))
+        assertEquals(2, sniffer.snapshot().size)
     }
 
     @Test fun domObservationCannotEraseNativeRequestHeadersOrSource() {

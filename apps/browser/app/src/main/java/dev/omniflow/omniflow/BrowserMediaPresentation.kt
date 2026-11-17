@@ -19,6 +19,30 @@ internal object BrowserMediaPresentation {
     private fun isWebAddress(candidate: MediaSniffer.Candidate): Boolean =
         candidate.kind == "WEB" || candidate.url.startsWith("blob:", true)
 
+    fun isWebEntry(candidate: MediaSniffer.Candidate): Boolean = isWebAddress(candidate)
+
+    data class Sections(val primary: List<MediaSniffer.Candidate>, val webEntries: List<MediaSniffer.Candidate>)
+
+    /** An internal player is an auxiliary page entry, never proof that another URL is the same video. */
+    fun sections(candidates: List<MediaSniffer.Candidate>): Sections {
+        val ordered = orderedCandidates(candidates)
+        val playable = ordered.filter { !isWebAddress(it) && it.canTryPlayback }
+        val auxiliary = ordered.filter { entry -> isWebAddress(entry) && playable.any {
+            it.pageUrl == entry.pageUrl && it.pageGeneration == entry.pageGeneration
+        } }
+        val auxiliaryIds = auxiliary.map { it.id }.toSet()
+        return Sections(ordered.filter { it.id !in auxiliaryIds }, auxiliary)
+    }
+
+    /** Count media display rows; keep the indicator useful when only page-player entries exist. */
+    fun badgeCount(candidates: List<MediaSniffer.Candidate>): Int =
+        candidates.count { !isWebAddress(it) }.takeIf { it > 0 } ?: candidates.size
+
+    fun webEntryRow(candidate: MediaSniffer.Candidate): String =
+        "网页播放入口 · " + title(candidate) + "\n" +
+            if (candidate.status == MediaSniffer.Status.PROTECTED) "请使用网页播放，点击查看说明"
+            else "查看网页入口与继续检测选项"
+
     /** Reorder only; never merge an internal player address with a different media candidate. */
     fun orderedCandidates(candidates: List<MediaSniffer.Candidate>): List<MediaSniffer.Candidate> =
         candidates.sortedBy { candidate -> when {

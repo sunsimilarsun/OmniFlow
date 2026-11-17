@@ -15,6 +15,7 @@ internal object BrowserMediaRouting {
         return groups.map { group -> metadata(group.maxByOrNull { preference(it, playable(it)) }!!, group) }
     }
 
+    // Document attribution limits fallback; it must not replace an observed request with synthetic DOM context.
     private fun preference(candidate: MediaSniffer.Candidate, playable: Boolean): Int =
         (if (playable) 10000 else 0) + (if (candidate.status == MediaSniffer.Status.EXPIRED) -5000 else 0) +
             (when (candidate.source) {
@@ -22,7 +23,7 @@ internal object BrowserMediaRouting {
                 MediaSniffer.Source.PROBE -> 700
                 MediaSniffer.Source.DOM -> 500
                 else -> 0
-            }) + (if (candidate.sourceDocumentUrl.isNotEmpty()) 2000 else 0) +
+            }) +
             (if (candidate.status == MediaSniffer.Status.VERIFIED) 100 else 0)
 
     /** Only unambiguous descriptive metadata may cross a duplicate display group. */
