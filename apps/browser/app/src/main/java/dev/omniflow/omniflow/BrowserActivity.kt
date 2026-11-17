@@ -2730,6 +2730,12 @@ class BrowserActivity : Activity() {
                     .filter { playbackDocument(tab, it)?.let(MediaRequestContext::origin) == MediaRequestContext.origin(firstDocument) }
                     .distinctBy { it.url }
                 if (group.isEmpty()) { omittedPageResources++; continue }
+                if (group.any { it.url in covered }) {
+                    // Save-only selects one candidate; the same player's remaining
+                    // sources still belong to that row, not a second video.
+                    covered += group.map { it.url }
+                    continue
+                }
                 try {
                     val groupWire = mutableListOf<BrowserTrialPlaybackContract.Candidate>()
                     group.forEachIndexed { index, candidate ->
@@ -2745,7 +2751,7 @@ class BrowserActivity : Activity() {
                         }
                     }
                     val resource = BrowserTrialPlaybackContract.PageResource(first.id,
-                        MediaRequestContext.origin(firstDocument)!!, groupWire)
+                        BrowserTrialPlaybackContract.httpOrigin(firstDocument)!!, groupWire)
                     val attempt = BrowserTrialPlaybackContract.withPageResources(selectedRequest, resources + resource, selectedId)
                     resources += resource
                     covered += group.map { it.url }
@@ -2763,7 +2769,8 @@ class BrowserActivity : Activity() {
         }
         showMessage(result.message + if (result.status == BrowserMediaHandoffSender.LaunchStatus.STARTED) buildString {
             if (omittedBackups) append("；部分备用地址超出交接范围，已保留可用候选")
-            if (omittedPageResources > 0) append("；部分页面资源因来源或交接容量限制未加入，仍可返回网页查看")
+            if (omittedPageResources > 0) append("；").append(getString(
+                dev.omniflow.browser.R.string.browser_media_page_omitted, request.pageResources.size, omittedPageResources))
         } else "")
     }
     private fun showCandidate(tab: Tab, original: MediaSniffer.Candidate) {

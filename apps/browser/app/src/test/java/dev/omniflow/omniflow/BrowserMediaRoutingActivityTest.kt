@@ -430,6 +430,35 @@ class BrowserMediaRoutingActivityTest {
         }
     }
 
+    @Test fun saveOnlyDoesNotListTheSelectedPlayersBackupsAsAnotherVideo() {
+        harness(pageQueue = true).use { h ->
+            val tab = tab(h.activity)
+            val backup = "https://backup.example/same-video.webm"
+            observe(tab, media)
+            observe(tab, backup)
+            associate(tab, "same-player", media, backup)
+            invoke(h.activity, "saveMediaFile", tab, candidate(tab, media))
+            val request = sent(h.activity)
+            assertEquals("save", request.operation)
+            assertEquals(1, request.pageResources.size)
+            assertEquals(listOf(media), request.candidates.map { it.uri })
+        }
+    }
+
+    @Test fun moreThanFiveSourcesForTheSamePlayerDoNotCreateDuplicateRows() {
+        harness(pageQueue = true).use { h ->
+            val tab = tab(h.activity)
+            observe(tab, media)
+            val backups = (1..8).map { "https://backup.example/source-$it.mp4" }
+            backups.forEach { observe(tab, it) }
+            associate(tab, "same-player", media, *backups.toTypedArray())
+            invoke(h.activity, "playMedia", tab, candidate(tab, media))
+            val request = sent(h.activity)
+            assertEquals(5, request.candidates.size)
+            assertEquals(1, request.pageResources.size)
+        }
+    }
+
     @Test fun invalidOtherPageResourceDoesNotPreventPlaybackOrHideItsOmission() {
         harness(pageQueue = true).use { h ->
             val tab = tab(h.activity)
@@ -442,7 +471,7 @@ class BrowserMediaRoutingActivityTest {
             invoke(h.activity, "playMedia", tab, candidate(tab, media))
             val request = sent(h.activity)
             assertEquals(setOf(media, valid), request.pageResources.map { it.candidates.first().uri }.toSet())
-            assertTrue((field(h.activity, "status") as TextView).text.contains("部分页面资源"))
+            assertTrue((field(h.activity, "status") as TextView).text.contains("已加入 2 组；1 条页面资源"))
         }
     }
 }
