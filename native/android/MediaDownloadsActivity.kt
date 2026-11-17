@@ -634,6 +634,7 @@ class MediaDownloadsActivity : Activity() {
     private fun playDownload(item: Download, safe: String) {
         startActivity(Intent(this, MediaPlayerActivity::class.java).apply {
             putExtra(MediaPlayerActivity.EXTRA_URL, safe)
+            putExtra(MediaPlayerActivity.EXTRA_RESOURCE_ID, item.request.id)
             putExtra(MediaPlayerActivity.EXTRA_KIND,
                 item.request.data.toString(Charsets.UTF_8).ifBlank { MediaSourcePolicy.detectKind(safe).orEmpty() })
             putExtra(MediaPlayerActivity.EXTRA_TITLE, "已保存媒体")

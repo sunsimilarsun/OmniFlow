@@ -39,8 +39,8 @@ android {
         applicationId = "dev.omniflow.media"
         minSdk = 24
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.5.0-dev"
+        versionCode = 11
+        versionName = "0.5.1-dev"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

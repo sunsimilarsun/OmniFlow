@@ -4,8 +4,10 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import org.json.JSONObject
+import dev.omniflow.omniflow.MediaBrowserSessions
+import dev.omniflow.omniflow.MediaPlayerActivity
 
-/** V2 has no durable receipt ledger, download preparation or serialized internal credentials. */
+/** V2 accepts a private session; playback starts in the common full player without a save preflight. */
 internal object MediaTrialHandoff {
     fun handle(activity: Activity): Boolean {
         val incoming = activity.intent ?: return false
@@ -27,17 +29,17 @@ internal object MediaTrialHandoff {
                 activity.packageManager.checkSignatures(caller, activity.packageName) != PackageManager.SIGNATURE_MATCH) {
                 "CONTEXT_UNSUPPORTED"
             } else {
-                token = MediaTrialSessionStore.offer(request)
+                token = MediaBrowserSessions.offer(MediaBrowserHandoffAdapter.request(request))
                 if (token == null) "BUSY" else {
-                    activity.startActivity(Intent(activity, MediaTrialPlayerActivity::class.java)
-                        .putExtra(MediaTrialPlayerActivity.EXTRA_SESSION, token))
+                    activity.startActivity(Intent(activity, MediaPlayerActivity::class.java)
+                        .putExtra(MediaPlayerActivity.EXTRA_BROWSER_SESSION, token))
                     null
                 }
             }
         } catch (error: MediaTrialPlaybackContract.InvalidRequest) {
             error.reasonCode.uppercase(java.util.Locale.ROOT)
         } catch (_: RuntimeException) {
-            token?.let(MediaTrialSessionStore::release)
+            token?.let(MediaBrowserSessions::release)
             "PLAYBACK_UNAVAILABLE"
         }
         val receipt = MediaHandoffContract.Receipt(requestId, if (reason == null) "accepted" else "rejected", reason = reason).toJson()

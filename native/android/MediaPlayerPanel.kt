@@ -55,6 +55,10 @@ internal class MediaPlayerPanel(
     private val stage = FrameLayout(context)
     private val header = LinearLayout(context)
     private val heading = label("媒体播放器", 16f)
+    private val back = image("back", "返回媒体入口") { action("back") }
+    private val returnWeb = button("返回网页") { action("return_web") }
+    private val audioReturnWeb = button("返回网页") { action("return_web") }
+    private var browserEntry = false
     private val origin = label("", 12f, muted)
     private val body = ScrollView(context)
     private val details = LinearLayout(context)
@@ -72,7 +76,8 @@ internal class MediaPlayerPanel(
     private val next = button("+10 秒") { action("seek_forward") }
     private val speed = button("1.0× 倍速") { action("speed") }
     private val summary = label("尚未开始保存", 13f)
-    private val summaryDetail = label("点击上方「下载」按钮保存资源", 12f, muted)
+    private val summaryDetail = label("点击「保存」，缓存完成后自动生成文件", 12f, muted)
+    private val cacheControl = button("缓存管理") { action("cache") }
     private val bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100; progressTintList = ColorStateList.valueOf(accent) }
     private val fullFooter = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(5), dp(16), dp(8)); setBackgroundColor(0xC0101817.toInt()) }
     private val fullBack = image("back", "退出全屏") { action("back") }
@@ -101,11 +106,12 @@ internal class MediaPlayerPanel(
         addView(stage)
         header.orientation = LinearLayout.HORIZONTAL; header.gravity = Gravity.CENTER_VERTICAL
         header.setPadding(dp(14), dp(4), dp(14), dp(4))
-        header.addView(image("back", "返回媒体入口") { action("back") }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        header.addView(back, LinearLayout.LayoutParams(dp(48), dp(48)))
         val headText = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0) }
         heading.maxLines = 1; origin.maxLines = 1; origin.ellipsize = android.text.TextUtils.TruncateAt.END
         headText.addView(heading); headText.addView(origin)
-        header.addView(headText, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)); addView(header)
+        header.addView(headText, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(returnWeb); returnWeb.visibility = View.GONE; addView(header)
         details.orientation = LinearLayout.VERTICAL; details.setPadding(dp(18), dp(16), dp(18), dp(25))
         title.maxLines = 3; subtitle.setPadding(0, dp(8), 0, dp(6))
         details.addView(title); details.addView(subtitle)
@@ -122,7 +128,7 @@ internal class MediaPlayerPanel(
         details.addView(label("播放操作", 12f, muted).apply { setPadding(0, dp(10), 0, dp(9)) })
         val operations = LinearLayout(context)
         val defs = listOf(Triple("landscape", "全屏", "expand"), Triple("playlist", "列表", "list"),
-            Triple("download", "下载", "download"), Triple("portrait", "竖屏全屏", "portrait"), Triple("pip", "画中画", "pip"))
+            Triple("save", "保存", "download"), Triple("portrait", "竖屏全屏", "portrait"), Triple("pip", "画中画", "pip"))
         defs.forEach { (id, caption, glyph) ->
             val cell = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isFocusable = true
@@ -142,12 +148,19 @@ internal class MediaPlayerPanel(
         val card = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(13), dp(13), dp(13), dp(13)); background = round(panel,16,line); isClickable = false }
         card.addView(summary); summaryDetail.setPadding(0, dp(6), 0, dp(9)); card.addView(summaryDetail)
         card.addView(bar, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(5))); details.addView(card)
-        details.addView(label("播放与下载相互独立；退出播放不会主动取消保存任务。", 12f, muted).apply { setPadding(0, dp(14), 0, 0) })
+        val cacheActions = LinearLayout(context).apply { setPadding(0, dp(10), 0, 0) }
+        cacheActions.addView(cacheControl, LinearLayout.LayoutParams(0, dp(48), 1f))
+        cacheActions.addView(button("复制链接") { action("copy") }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        cacheActions.addView(button("更多") { action("download") }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        details.addView(cacheActions)
+        details.addView(label("播放暂停或退出页面后，已启动的完整缓存和保存任务继续。", 12f, muted).apply { setPadding(0, dp(14), 0, 0) })
         body.addView(details); addView(body)
         addView(fullFooter, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)); fullFooter.visibility = View.GONE
         addView(fullBack, LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.START).apply { leftMargin = dp(12); topMargin = dp(12) }); fullBack.visibility = View.GONE
         addView(fullList, LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.END).apply { rightMargin=dp(12);topMargin=dp(12) }); fullList.visibility=View.GONE
         addView(audioSurface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)); audioSurface.visibility = View.GONE
+        addView(audioReturnWeb, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48), Gravity.TOP or Gravity.END).apply { rightMargin = dp(12); topMargin = dp(8) })
+        audioReturnWeb.visibility = View.GONE
         timeline.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onStartTrackingTouch(seekBar: SeekBar) { dragging = true; removeCallbacks(hideControls) }
             override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) = Unit
@@ -160,6 +173,7 @@ internal class MediaPlayerPanel(
         format.text = item.kind.ifBlank { "媒体" }
         audioSurface.setItem(item)
         audioSurface.visibility = if (audio) View.VISIBLE else View.GONE
+        audioReturnWeb.visibility = if (audio && browserEntry) View.VISIBLE else View.GONE
         stage.visibility = if (audio) View.GONE else View.VISIBLE
         videoView.visibility = if (audio) View.GONE else View.VISIBLE
         if (audio) {
@@ -169,6 +183,18 @@ internal class MediaPlayerPanel(
             setMode(mode)
         }
         requestLayout()
+    }
+    fun setBrowserEntry(value: Boolean) {
+        browserEntry = value
+        back.contentDescription = if (value) "返回网页" else "返回媒体入口"
+        returnWeb.visibility = if (value) View.VISIBLE else View.GONE
+        audioReturnWeb.visibility = if (audio && value) View.VISIBLE else View.GONE
+        if (value) { cacheControl.text = "暂停缓存"; cacheControl.isEnabled = false }
+    }
+    fun setCacheActions(caption: String, enabled: Boolean) {
+        cacheControl.text = caption
+        cacheControl.isEnabled = enabled
+        cacheControl.alpha = if (enabled) 1f else .5f
     }
     fun isAudioItem(): Boolean = audio
     fun setAudioQueue(position: Int, count: Int, previous: Boolean, next: Boolean, repeat: AudioRepeatMode) {

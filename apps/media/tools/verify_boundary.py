@@ -22,12 +22,11 @@ def verify(root):
         assert not banned.search(text), f"Forbidden independent Media dependency: {path}"
     combined = "\n".join(p.read_text(encoding="utf-8") for p in sources)
     builders = [p.name for p in sources if re.search(r'\bExoPlayer\.Builder\s*\(', p.read_text(encoding="utf-8"))]
-    assert sorted(builders) == ['MediaTrialPlayerOwner.kt', 'PlaybackSessionOwner.kt'], \
-        "Only the persistent playback owner and Browser playback owner may create players"
-    trial = (project / 'app/src/main/java/dev/omniflow/media/MediaTrialPlayerOwner.kt').read_text(encoding="utf-8")
-    assert not re.search(r'\b(?:SimpleCache|MediaPlaylistStore|MediaRecentItems|MediaHandoffLedger)\b', trial), \
-        "Browser playback must not create a second cache or implicitly write history/legacy ledgers"
-    assert 'MediaTrialCacheDataSource' in trial, 'Default Browser playback must use the shared-cache bridge'
+    assert builders == ['PlaybackSessionOwner.kt'], "All entry points must share the service-owned player"
+    adapter = (project / 'app/src/main/java/dev/omniflow/media/MediaBrowserHandoffAdapter.kt').read_text(encoding="utf-8")
+    assert 'MediaTrialCacheDataSource' in adapter, 'Browser sources must retain the shared-cache bridge'
+    handoff = (project / 'app/src/main/java/dev/omniflow/media/MediaTrialHandoff.kt').read_text(encoding='utf-8')
+    assert 'Intent(activity, MediaPlayerActivity::class.java)' in handoff and 'EXTRA_BROWSER_SESSION' in handoff
     private_context = (native / 'MediaPrivateRequestContext.kt').read_text(encoding='utf-8')
     assert all(marker in private_context for marker in ('noBackupFilesDir', 'AndroidKeyStore', 'AES/GCM/NoPadding')), \
         'Extended request context must use encrypted private, non-backed-up storage'
@@ -40,7 +39,7 @@ def verify(root):
     assert components['dev.omniflow.omniflow.MediaDownloadService'].get(a + 'foregroundServiceType') == 'dataSync'
     assert components['dev.omniflow.omniflow.MediaPlaybackService'].get(a + 'foregroundServiceType') == 'mediaPlayback'
     assert components['dev.omniflow.media.MediaHandoffActivity'].get(a + 'exported') == 'true'
-    assert components['dev.omniflow.media.MediaTrialPlayerActivity'].get(a + 'exported') == 'false'
+    assert 'dev.omniflow.media.MediaTrialPlayerActivity' not in components, 'Retire the separate trial UI'
     for component in ('MediaPlayerActivity', 'MediaDownloadsActivity', 'MediaDownloadService', 'MediaPlaybackService'):
         assert components['dev.omniflow.omniflow.' + component].get(a + 'exported') == 'false'
     for component in ('MediaAutoCacheJobService', 'MediaAutoSaveService', 'MediaAutoSaveLocationActivity'):

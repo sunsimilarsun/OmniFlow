@@ -12,8 +12,6 @@ import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.scheduler.Requirements
 import dev.omniflow.media.MediaTrialCacheDataSource
 import dev.omniflow.media.MediaTrialPlaybackContract
-import dev.omniflow.media.MediaTrialPlaybackState
-import dev.omniflow.media.MediaTrialPlayerOwner
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.*
@@ -92,7 +90,7 @@ class MediaAutoCacheTest {
         MediaPrivateRequestContext.testCodec = null; MediaPrivateRequestContext.testFactory = null
         worker.shutdownNow()
     }
-    @Test fun realSharedCacheContinuesAfterPlayerPauseAndDuplicatePlayDoesNotRedownload() {
+    @Test fun sharedCacheCompletesAfterForegroundSourceClosesAndDuplicateStartDoesNotRedownload() {
         Server().use { fixture ->
             val url = fixture.url; val id = MediaAutoCache.identity(url, emptyMap())
             val source = onIo { MediaOfflineDownloads.immediatePlaybackSource(app, url, emptyMap(), id) }
@@ -103,20 +101,12 @@ class MediaAutoCacheTest {
                 while (offset < first.size) offset += source.read(first, offset, first.size - offset)
                 assertArrayEquals(fixture.bytes.copyOf(first.size), first)
             }
-            val candidate = MediaTrialPlaybackContract.Candidate(url)
-            val owner = MediaTrialPlayerOwner(app, MediaTrialPlaybackContract.prepare("https://page.example/", listOf(candidate)), {},
-                MediaTrialPlayerOwner.EngineFactory { _, _, events -> object : MediaTrialPlayerOwner.Engine {
-                    override val player: androidx.media3.common.Player? = null
-                    override val position = 1000L
-                    override fun prepare(position: Long) { events.playing() }
-                    override fun close() { onIo { source.close() } }
-                } })
             try {
-                owner.begin()
                 assertEquals(id, MediaAutoCache.start(app, url, "VIDEO", emptyMap(), "Synthetic video"))
                 await { MediaOfflineDownloads.task(app, id) != null }
-                owner.pause()
-                assertEquals(MediaTrialPlaybackState.Phase.PAUSED, owner.state.phase)
+                // Exercise cache ownership directly. Real player-pause coverage belongs
+                // to the unified player's tests, not a fake engine that never decodes.
+                onIo { source.close() }
                 await { MediaOfflineDownloads.task(app, id)?.state in setOf(Download.STATE_COMPLETED, Download.STATE_FAILED) }
                 val download = MediaOfflineDownloads.task(app, id)!!
                 assertEquals(MediaOfflineDownloads.lastFailure(app, id), Download.STATE_COMPLETED, download.state)
@@ -137,7 +127,7 @@ class MediaAutoCacheTest {
                 } } finally { export.reference.close() }
                 assertEquals(network, MediaNetworkStats.snapshot().downloadNetwork)
                 assertEquals(id, MediaOfflineDownloads.playbackItem(app, url, "VIDEO", resourceId = id).mediaId)
-            } finally { owner.close() }
+            } finally { onIo { source.close() } }
         }
     }
     @Test fun waitingNetworkAndExplicitPauseRemainSeparateFromPlayback() {

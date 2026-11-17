@@ -327,6 +327,7 @@ class MediaMainActivity : Activity() {
     private fun launchPlayer(item: MediaPlaylistStore.Item, offline: Boolean = false, strict: Boolean = false) {
         startActivity(Intent(this, MediaPlayerActivity::class.java).apply {
             putExtra(MediaPlayerActivity.EXTRA_URL, item.url)
+            if (offline || strict) putExtra(MediaPlayerActivity.EXTRA_RESOURCE_ID, item.id)
             putExtra(MediaPlayerActivity.EXTRA_KIND, item.kind)
             putExtra(MediaPlayerActivity.EXTRA_TITLE, item.displayTitle())
             putExtra(MediaPlayerActivity.EXTRA_REFERER, item.referer)

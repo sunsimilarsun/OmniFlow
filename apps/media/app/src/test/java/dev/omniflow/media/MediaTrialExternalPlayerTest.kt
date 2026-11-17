@@ -10,6 +10,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.net.Uri
+import dev.omniflow.omniflow.MediaExternalPlayer
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,7 +28,7 @@ class MediaTrialExternalPlayerTest {
         MediaTrialPlaybackContract.Candidate(uri, "Selected media", mime)
 
     private fun register(packageId: String, mime: String, exported: Boolean = true, enabled: Boolean = true,
-        permission: String? = null): ComponentName {
+        permission: String? = null, scheme: String? = null): ComponentName {
         val component = ComponentName(packageId, "$packageId.PlayerActivity")
         val pm = shadowOf(app.packageManager)
         pm.addActivityIfNotPresent(component).apply {
@@ -38,8 +39,10 @@ class MediaTrialExternalPlayerTest {
         }
         pm.addIntentFilterForActivity(component, IntentFilter(Intent.ACTION_VIEW).apply {
             addCategory(Intent.CATEGORY_DEFAULT)
-            addDataScheme("https")
-            addDataScheme("http")
+            if (scheme != null) addDataScheme(scheme) else {
+                addDataScheme("https")
+                addDataScheme("http")
+            }
             addDataType(mime)
         })
         return component
@@ -143,5 +146,33 @@ class MediaTrialExternalPlayerTest {
         register("dev.omniflow.browser", "video/*")
         assertNull(MediaTrialExternalPlayer.chooser(app, candidate()))
         assertNull(MediaTrialExternalPlayer.chooser(app, candidate(null, "blob:https://page.example/token")))
+    }
+
+    @Test fun localContentTargetsReceiveOnlyReadGrantsAndTheSelectedUri() {
+        val uri = "content://synthetic.media/files/selected.mp4"
+        register("dev.omniflow.media", "video/*", scheme = "content")
+        val first = register("test.local.one", "video/*", scheme = "content")
+        val second = register("test.local.two", "video/*", scheme = "content")
+        val chooser = MediaExternalPlayer.chooser(app, uri, "video/mp4", isLocal = true)!!
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, chooser.flags and
+            (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        assertEquals(uri, chooser.clipData!!.getItemAt(0).uri.toString())
+        val intents = targets(chooser)
+        assertEquals(setOf(first, second), intents.map { it.component }.toSet())
+        intents.forEach {
+            assertEquals(uri, it.dataString)
+            assertEquals(uri, it.clipData!!.getItemAt(0).uri.toString())
+            assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, it.flags)
+            assertTrue(it.extras == null || it.extras!!.isEmpty)
+        }
+    }
+
+    @Test fun localCapabilityFlagDoesNotPermitFilesNetworkOrUnvalidatedContent() {
+        register("test.local", "video/*", scheme = "content")
+        val uri = "content://synthetic.media/files/selected.mp4"
+        assertNull(MediaExternalPlayer.chooser(app, uri, "video/mp4"))
+        assertNull(MediaExternalPlayer.chooser(app, "file:///sdcard/private.mp4", "video/mp4", isLocal = true))
+        assertNull(MediaExternalPlayer.chooser(app, url, "video/mp4", isLocal = true))
+        assertNull(MediaExternalPlayer.chooser(app, "content://user:password@synthetic.media/files/a.mp4", "video/mp4", isLocal = true))
     }
 }

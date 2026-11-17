@@ -148,6 +148,7 @@ internal class MediaLibraryPanel(
                         val headers = MediaOfflineDownloads.requestHeaders(activity.applicationContext, task.request.id)
                         val item = MediaPlaylistStore.item(url, task.request.data.toString(Charsets.UTF_8)
                             .ifBlank { MediaSourcePolicy.detectKind(url) ?: "VIDEO" }, Uri.parse(url).host.orEmpty(), headers)
+                            ?.copy(id = task.request.id)
                             ?: return@mapNotNull null
                         MediaLibraryRow(item, task.updateTimeMs, MediaDownloadPresentation.stateLabel(task.state) + " · " +
                             MediaDownloadPresentation.humanBytes(task.bytesDownloaded), task)

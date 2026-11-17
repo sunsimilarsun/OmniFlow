@@ -12,6 +12,22 @@
         <package android:name="dev.omniflow.browser" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:mimeType="video/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:mimeType="audio/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:mimeType="application/vnd.apple.mpegurl" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:mimeType="application/dash+xml" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" android:mimeType="video/*" />
         </intent>
         <intent>
@@ -80,8 +96,6 @@
                 <data android:mimeType="application/dash+xml" />
             </intent-filter>
         </activity>
-        <activity android:name="dev.omniflow.media.MediaTrialPlayerActivity" android:exported="false"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />
         <activity android:name="dev.omniflow.omniflow.MediaPlayerActivity" android:exported="false"
             android:supportsPictureInPicture="true" android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" />

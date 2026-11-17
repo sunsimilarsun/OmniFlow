@@ -28,7 +28,7 @@ internal class DownloadTaskProjection(context: Context, private val onChanged: (
         private set
     private val listener = object : DownloadManager.Listener {
         override fun onDownloadChanged(manager: DownloadManager, download: Download, finalException: Exception?) {
-            if (download.request.id == id && visible && !closed) {
+            if (download.request.id == id && download.request.uri.toString() == url && visible && !closed) {
                 generation++; current = download; onChanged(download, null, false)
             }
         }
@@ -44,8 +44,9 @@ internal class DownloadTaskProjection(context: Context, private val onChanged: (
             refresh(false); main.postDelayed(this, 1500)
         }
     }
-    fun watch(next: String, headers: Map<String, String> = emptyMap()) {
-        val nextId = MediaOfflineDownloads.stableId(next, headers)
+    fun watch(next: String, headers: Map<String, String> = emptyMap(),
+              resourceId: String = MediaOfflineDownloads.stableId(next, headers)) {
+        val nextId = resourceId
         if (next == url && nextId == id) return
         url = next; id = nextId; generation++; current = null; lastRead = 0
         onChanged(null, null, true)
@@ -66,13 +67,13 @@ internal class DownloadTaskProjection(context: Context, private val onChanged: (
     fun refresh(force: Boolean = true) {
         if (!visible || closed || url.isEmpty()) return
         val m = manager ?: return
-        val active = m.currentDownloads.firstOrNull { it.request.id == id }
+        val active = m.currentDownloads.firstOrNull { it.request.id == id && it.request.uri.toString() == url }
         if (active != null) { generation++; current = active; onChanged(active, null, false); return }
         if (lookupRunning || !force && SystemClock.elapsedRealtime() - lastRead < 5000) return
-        val ticket = generation; val requested = id; val index = m.downloadIndex
+        val ticket = generation; val requested = id; val requestedUrl = url; val index = m.downloadIndex
         lookupRunning = true; lastRead = SystemClock.elapsedRealtime()
         io.execute {
-            val found = runCatching { index.getDownload(requested) }
+            val found = runCatching { index.getDownload(requested)?.takeIf { it.request.uri.toString() == requestedUrl } }
             main.post {
                 lookupRunning = false
                 if (closed || !visible || ticket != generation || requested != id) return@post

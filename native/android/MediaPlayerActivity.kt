@@ -41,6 +41,8 @@ class MediaPlayerActivity : Activity() {
         const val EXTRA_MEDIA_ERROR = "omniflow.media.error"
         const val EXTRA_PLAYLIST_TOKEN = "omniflow.media.playlistToken"
         const val EXTRA_RESUME_SESSION = "omniflow.media.resumeSession"
+        const val EXTRA_BROWSER_SESSION = "omniflow.media.browserSession"
+        const val EXTRA_RESOURCE_ID = "omniflow.media.resourceId"
         const val RESULT_TRY_OTHER = Activity.RESULT_FIRST_USER
         private const val STATE_POSITION = "omniflow.media.position"
         private const val STATE_SPEED = "omniflow.media.speed"
@@ -54,6 +56,7 @@ class MediaPlayerActivity : Activity() {
         private const val STATE_AUDIO_STOP_END = "omniflow.audio.stopAtEnd"
         private const val STATE_FRESH_NETWORK = "omniflow.media.freshNetwork"
         private const val STATE_SAVE_OPERATION = "omniflow.media.saveOperation"
+        private const val STATE_BROWSER_SAVE_REQUESTED = "omniflow.media.browserSaveRequested"
     }
     private class Retained(val owner: PlaybackSessionClient?, val controlToken: String, val normalOrientation: Int,
                            val deferredRestore: SelectionRequest?, val saveOperation: MediaEntryState)
@@ -68,6 +71,9 @@ class MediaPlayerActivity : Activity() {
     private lateinit var downloads: DownloadTaskProjection
     private var controlToken = ""
     private var playlistToken: String? = null
+    private var browserToken: String? = null
+    private var browserSaveRequested = false
+    private var browserSelectionPending = false
     private var playlist = emptyList<MediaPlaylistStore.Item>()
     private var playlistRestored = false
     private var playlistLoading = false
@@ -84,6 +90,8 @@ class MediaPlayerActivity : Activity() {
     private var sampleBytes = 0L
     private var sampleAt = 0L
     private var started = false
+    private var everStarted = false
+    private var pendingBrowserSelection: (() -> Unit)? = null
     private var selectionGeneration = 0L
     private var activityError = ""
     private var lastError = ""
@@ -137,6 +145,17 @@ class MediaPlayerActivity : Activity() {
             }
         } else incoming?.extras ?: Bundle()
         resumeExistingSession = source.getBoolean(EXTRA_RESUME_SESSION, false)
+        browserToken = source.getString(EXTRA_BROWSER_SESSION)
+            ?: if (resumeExistingSession) MediaPlaybackRuntime.currentState()?.browserSessionToken else null
+        browserSelectionPending = browserToken != null
+        browserSaveRequested = source.getBoolean(STATE_BROWSER_SAVE_REQUESTED, false)
+        val browserSession = browserToken?.let(MediaBrowserSessions::peek)
+        if (browserToken != null && browserSession == null) {
+            notify("网页播放会话已结束，请返回网页重新选择资源；已开始的缓存和保存任务保留。")
+            setResult(RESULT_CANCELED)
+            finish()
+            return
+        }
         val runtimeItem = if (resumeExistingSession) MediaPlaybackRuntime.currentItem() else null
         val intentItem = MediaPlaylistStore.item(
             source.getString(EXTRA_URL).orEmpty(),
@@ -146,8 +165,12 @@ class MediaPlayerActivity : Activity() {
                 "Referer" to source.getString(EXTRA_REFERER).orEmpty(),
                 "User-Agent" to source.getString(EXTRA_USER_AGENT).orEmpty(),
             ),
-        )
-        val initial = runtimeItem ?: intentItem
+        )?.let { item ->
+            val savedId = source.getString(EXTRA_RESOURCE_ID)
+            if (!external && (source.getBoolean(EXTRA_USE_OFFLINE, false) || source.getBoolean(EXTRA_CACHE_ONLY, false)) &&
+                savedId?.matches(Regex("[a-f0-9]{64}")) == true) item.copy(id = savedId) else item
+        }
+        val initial = browserSession?.candidate?.item ?: runtimeItem ?: intentItem
         if (initial == null) {
             setResult(RESULT_CANCELED)
             if (!resumeExistingSession && !external &&
@@ -189,6 +212,7 @@ class MediaPlayerActivity : Activity() {
             if (this::owner.isInitialized) owner.seekFraction(it)
         }
         panel.setItem(current!!)
+        panel.setBrowserEntry(browserToken != null)
         panel.setAudioMini(audioMini)
         setContentView(panel)
         if (Build.VERSION.SDK_INT >= 30) {
@@ -240,7 +264,7 @@ class MediaPlayerActivity : Activity() {
                         val requestedStrict = source.getBoolean(EXTRA_CACHE_ONLY, false)
                         // Activity recreation and re-opening the same already active item
                         // must not prepare/re-request it a second time.
-                        val canReuse = live?.id == initial.id &&
+                        val canReuse = live?.id == initial.id && client.browserSessionToken == browserToken &&
                             (!requestedOffline || client.requestedOffline) &&
                             (!requestedStrict || client.strictOffline)
                         attachController(
@@ -272,17 +296,49 @@ class MediaPlayerActivity : Activity() {
         PlayerPipActionReceiver.register(controlToken, owner)
 
         val live = owner.selection
-        if (live != null) {
+        if (live != null && (!selectInitial || browserToken == null)) {
             current = live
             panel.setItem(live)
-            if (!live.isLocal()) downloads.watch(live.url, live.headers())
+            if (browserToken == null && !live.isLocal()) downloads.watch(live.url, live.headers(), live.id)
         } else {
             current = initial
             panel.setItem(initial)
-            if (!initial.isLocal()) downloads.watch(initial.url, initial.headers())
+            if (browserToken == null && !initial.isLocal()) downloads.watch(initial.url, initial.headers(), initial.id)
         }
         uiReady = true
-        downloads.setVisible(started && current?.isLocal() != true)
+        downloads.setVisible(started && browserToken == null && current?.isLocal() != true)
+
+        val token = browserToken
+        if (token != null) {
+            val session = MediaBrowserSessions.peek(token)
+            if (session == null) { notify("网页会话已结束，请返回网页重新选择"); finish(); return }
+            fun browserReady() {
+                if (isDestroyed || isFinishing) return
+                browserSelectionPending = false
+                if (session.saveOnly && !browserSaveRequested) {
+                    browserSaveRequested = true
+                    saveCurrentMedia()
+                }
+                render()
+            }
+            if (selectInitial) {
+                val begin = {
+                    val receipt = owner.selectBrowser(token, !session.saveOnly && started && source.getBoolean(STATE_WANTS, true))
+                    receipt.addListener({
+                        if (!isDestroyed && !isFinishing) {
+                            if (runCatching { receipt.get().resultCode }.getOrNull() != SessionResult.RESULT_SUCCESS) {
+                                browserSelectionPending = false
+                                activityError = "无法接入网页播放会话，请返回网页重新选择资源"
+                                render()
+                            } else browserReady()
+                        }
+                    }, { task -> main.post(task) })
+                }
+                if (!started && !everStarted) pendingBrowserSelection = begin else begin()
+            } else browserReady()
+            if (started) { main.removeCallbacks(tick); tick.run() }
+            return
+        }
 
         if (selectInitial) {
             val requested = SelectionRequest(initial,
@@ -374,7 +430,7 @@ class MediaPlayerActivity : Activity() {
                     if (!audioQueue.select(item.id)) audioQueue.replace(playlist.filter { it.isAudio() }.map { it.id }, item.id)
                 } else audioMini = false
                 panel.setItem(item); panel.setAudioMini(audioMini); updateAudioQueueUi()
-                if (!item.isLocal()) downloads.watch(item.url, item.headers())
+                if (!item.isLocal()) downloads.watch(item.url, item.headers(), item.id)
                 loadPlaylist(); render()
             }, java.util.concurrent.Executor { main.post(it) })
         }
@@ -403,12 +459,23 @@ class MediaPlayerActivity : Activity() {
         }
     }
     private fun action(name:String){
+        if (name == "back") { handleBackNavigation(); return }
+        if (name == "copy") { copyCurrentLink(); return }
+        if (name == "return_web") {
+            if (this::owner.isInitialized && owner.browserSessionToken == browserToken) owner.pause()
+            finish(); return
+        }
         if(!this::owner.isInitialized)return
+        if (browserToken != null && owner.browserSessionToken != browserToken) {
+            notify("当前网页播放会话已被替换，请返回网页重新选择资源")
+            return
+        }
         when(name){
             "play"->{
                 val state=owner.snapshot()
                 val restored = deferredRestore
-                if (restored != null) {
+                if (browserToken != null && state.error.isNotEmpty()) owner.retryBrowser()
+                else if (restored != null) {
                     deferredRestore = null
                     select(restored.item, restored.offline, restored.strict, restored.position, restored.speed, wantsPlay = true, freshNetwork = restored.freshNetwork)
                 }
@@ -438,6 +505,9 @@ class MediaPlayerActivity : Activity() {
             "speed"->showSheet("播放速度","只影响当前播放，不影响保存任务",listOf(.75f,1f,1.25f,1.5f,1.75f,2f).map{value->("${value}×" to {owner.setSpeed(value)})})
             "tracks"->showTrackTypes()
             "external"->openExternalPlayer()
+            "copy"->copyCurrentLink()
+            "save"->saveCurrentMedia()
+            "cache"->toggleWholeCache()
             "playlist"->showPlaylist()
             "download"->showDownload()
             "landscape"->{modeState.fullScreen(false);applyMode()}
@@ -446,6 +516,14 @@ class MediaPlayerActivity : Activity() {
         }
     }
     private fun showPlaylist(){
+        if (browserToken != null) {
+            val session = browserToken?.let(MediaBrowserSessions::peek) ?: return
+            showSheet("网页播放来源", "当前候选 ${session.currentIndex + 1}/${session.candidates.size}。仅在首次播放失败时自动尝试后续候选；开始播放后不会自动换成其他视频。", listOf(
+                "复制当前播放链接" to { copyCurrentLink() },
+                "返回网页选择资源" to { action("return_web") },
+            ))
+            return
+        }
         val selected=current
         val note=if(playlistRestored)"只切换你选择的资源。排序不改变当前播放位置；原下载不受影响。" else
             if (MediaPlaybackRuntime.currentPlaylistToken() != null) "队列快照已过期或不可读。当前项仍可播放；请从永久歌单重新载入，原后台队列未改动。"
@@ -564,6 +642,14 @@ class MediaPlayerActivity : Activity() {
 
     private fun showDownload(){
         val item=current?:return
+        if (browserToken != null) {
+            showSheet("缓存与保存", "暂停播放或返回网页后，完整缓存和已安排的保存继续。", listOf(
+                "保存为视频文件" to { saveCurrentMedia() },
+                "打开缓存与下载管理" to { startActivity(Intent(this, MediaDownloadsActivity::class.java)) },
+                "返回网页" to { action("return_web") },
+            ))
+            return
+        }
         if (item.isLocal()) {
             showSheet("本地文件", "此文件通过系统授予的 URI 读取，不创建网络下载。", listOf(
                 "用其他播放器打开" to { openExternalPlayer() },
@@ -571,7 +657,7 @@ class MediaPlayerActivity : Activity() {
             ))
             return
         }
-        val task=downloads.current?.takeIf{it.request.id==MediaOfflineDownloads.stableId(item.url, item.headers())}
+        val task=downloads.current?.takeIf{it.request.id==item.id}
         val rows=mutableListOf<Pair<String,()->Unit>>()
         when(task?.state){
             null->rows.add("保存当前资源" to {confirmSave(item)})
@@ -697,7 +783,7 @@ class MediaPlayerActivity : Activity() {
     }
     private fun downloadOperation(item:MediaPlaylistStore.Item, operation:String){
         if(current?.id!=item.id||saveBusy)return
-        val task=downloads.current?.takeIf{it.request.id==MediaOfflineDownloads.stableId(item.url, item.headers())}?:return
+        val task=downloads.current?.takeIf{it.request.id==item.id}?:return
         // Enforce actual state again, rather than executing a stale sheet action.
         saveBusy=true
         try{
@@ -720,6 +806,7 @@ class MediaPlayerActivity : Activity() {
     }
     private fun renderDownload(task:Download?,error:String?,loading:Boolean){
         if(!this::panel.isInitialized)return
+        if (browserToken != null) { renderWholeCache(); return }
         if(loading){panel.renderDownload("读取保存状态…","正在核对原任务，不创建新下载",null,true);return}
         if(error!=null){panel.renderDownload("保存状态暂不可读",error,null,false);return}
         if(task==null){panel.renderDownload("尚无保存记录","点击「下载」保存；播放缓存不等于离线下载",null,false);return}
@@ -735,7 +822,7 @@ class MediaPlayerActivity : Activity() {
             (MediaDownloadPresentation.speedLabel(speed)?.let{" · $it"}?:"")
         panel.renderDownload(title,detail,percent,percent==null&&task.state in listOf(Download.STATE_DOWNLOADING,Download.STATE_QUEUED))
         val item=current
-        if(item!=null&&adoptSavedCacheFor==item.id&&task.request.id==MediaOfflineDownloads.stableId(item.url, item.headers())&&
+        if(item!=null&&adoptSavedCacheFor==item.id&&task.request.id==item.id&&
             task.state in listOf(Download.STATE_QUEUED,Download.STATE_DOWNLOADING,Download.STATE_COMPLETED)){
             adoptSavedCacheFor=null
             if(this::owner.isInitialized&&!owner.requestedOffline&&!owner.freshNetwork&&owner.selection?.id==item.id){
@@ -791,7 +878,6 @@ class MediaPlayerActivity : Activity() {
     }
     private fun openExternalPlayer() {
         val item = current ?: return
-        val uri = android.net.Uri.parse(item.url)
         val mime = when {
             item.isAudio() -> "audio/*"
             item.kind == "HLS" -> "application/vnd.apple.mpegurl"
@@ -800,21 +886,101 @@ class MediaPlayerActivity : Activity() {
         }
         showSheet("用其他播放器打开", "将当前媒体地址交给你选择的应用。不会导出 Media3 缓存，也不会传递 Cookie 或 Authorization。", listOf(
             "选择外部播放器" to {
-                val target = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).apply {
-                    if (item.isLocal()) {
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        clipData = android.content.ClipData.newRawUri("media", uri)
-                    }
-                }
-                val chooser = Intent.createChooser(target, "选择播放器").putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
-                    arrayOf(android.content.ComponentName(packageName, "dev.omniflow.media.MediaHandoffActivity")))
-                runCatching { startActivity(chooser) }.onFailure { notify("没有可用的外部播放器") }
+                val chooser = MediaExternalPlayer.chooser(this, item.url, mime, item.isLocal())
+                if (chooser == null) notify("没有可用的外部播放器")
+                else runCatching { startActivity(chooser) }.onFailure { notify("没有可用的外部播放器") }
             }
         ))
+    }
+    private fun browserCandidate(): MediaBrowserSessions.Candidate? =
+        browserToken?.let(MediaBrowserSessions::peek)?.candidate
+
+    private fun copyCurrentLink() {
+        val item = current ?: return
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clip = android.content.ClipData.newPlainText("播放链接", item.url)
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+        clipboard.setPrimaryClip(clip)
+        if (Build.VERSION.SDK_INT < 33) notify("已复制播放链接")
+    }
+
+    /** One click records durable export intent; playback pause never changes it. */
+    private fun saveCurrentMedia() {
+        val item = current ?: return
+        if (item.isLocal()) { notify("这是本地文件，无需再次缓存"); return }
+        val token = browserToken
+        val candidate = browserCandidate()
+        fun submit(headers: Map<String, String>) {
+            if (isFinishing || isDestroyed || current?.id != item.id || token != browserToken) return
+            try {
+                val cache = MediaAutoCache.snapshot(this, item.id)
+                if (MediaAutoCache.identity(item.url, headers) != item.id) {
+                    notify("当前资源请求信息已失效，请返回来源重新打开"); return
+                }
+                MediaAutoCache.start(this, item.url, item.kind, headers, item.displayTitle(), retry = cache.state == "FAILED")
+                val saved = MediaAutoSave.snapshot(this, item.id)
+                if (saved?.failed == true) MediaAutoSave.retry(this, item.id)
+                else MediaAutoSave.request(this, item.id, item.displayTitle())
+                MediaAutoSave.ensureDestination(this)
+                renderWholeCache()
+            } catch (error: Exception) { notify(MediaUiErrors.describe(error)) }
+        }
+        if (candidate != null) submit(candidate.headers)
+        else io.execute {
+            // Reopened saved items can have a full-context identity. Never silently
+            // downgrade it to the two safe display headers on a playlist item.
+            val headers = runCatching {
+                MediaPrivateRequestContext.load(applicationContext, item.id)?.headers ?: item.headers()
+            }
+            main.post {
+                headers.onSuccess(::submit).onFailure { notify("无法读取保存所需的请求信息，请重新打开来源") }
+            }
+        }
+    }
+
+    private fun toggleWholeCache() {
+        val candidate = browserCandidate() ?: run { showDownload(); return }
+        try {
+            val cache = MediaAutoCache.snapshot(this, candidate.item.id)
+            when {
+                cache.state == "FAILED" -> MediaAutoCache.start(this, candidate.item.url, candidate.item.kind,
+                    candidate.headers, candidate.item.displayTitle(), retry = true)
+                cache.paused -> MediaAutoCache.resume(this, candidate.item.id)
+                cache.canPause -> MediaAutoCache.pause(this, candidate.item.id)
+            }
+            renderWholeCache()
+        } catch (error: Exception) { notify(MediaUiErrors.describe(error)) }
+    }
+
+    private fun renderWholeCache() {
+        if (!this::panel.isInitialized) return
+        val item = current ?: return
+        if (item.isLocal()) return
+        val saved = MediaAutoSave.snapshot(this, item.id)
+        if (browserToken == null && saved == null) return
+        val cache = MediaAutoCache.snapshot(this, item.id)
+        val progress = cache.percent?.toInt()?.coerceIn(0, 100)
+        val detail = listOfNotNull(
+            "已缓存 ${MediaDownloadPresentation.humanBytes(cache.bytes)}" + (progress?.let { " · $it%" } ?: ""),
+            saved?.message,
+        ).joinToString("\n")
+        panel.renderDownload(cache.message, detail, progress, progress == null && cache.state in setOf("CACHING", "PREPARING"))
+        panel.setCacheActions(
+            when { cache.state == "FAILED" -> "重试缓存"; cache.paused -> "继续缓存"; else -> "暂停缓存" },
+            browserToken != null && cache.canPause,
+        )
     }
     private fun notify(message:String){Toast.makeText(this,message,Toast.LENGTH_LONG).show()}
     private fun render(){
         if(!this::owner.isInitialized||!this::panel.isInitialized)return
+        if (browserToken != null && owner.browserSessionToken != browserToken) {
+            panel.render(PlayerUiSnapshot(message = if (browserSelectionPending) "正在接入网页资源…" else "网页播放会话已切换",
+                preparing = browserSelectionPending,
+                error = activityError.ifEmpty { if (browserSelectionPending) "" else "请返回网页重新选择资源；缓存和保存任务继续" }))
+            return
+        }
         val runtimeToken = MediaPlaybackRuntime.currentPlaylistToken()
         if (!playlistLoading && retryRequest == null && runtimeToken != null && runtimeToken != playlistToken) {
             playlistToken = runtimeToken; loadPlaylist()
@@ -823,7 +989,7 @@ class MediaPlayerActivity : Activity() {
         if (live != null && live.id != current?.id) {
             current = live
             panel.setItem(live)
-            if (!live.isLocal()) downloads.watch(live.url, live.headers())
+            if (browserToken == null && !live.isLocal()) downloads.watch(live.url, live.headers(), live.id)
         }
         var s=owner.snapshot()
         deferredRestore?.let { restored ->
@@ -834,6 +1000,7 @@ class MediaPlayerActivity : Activity() {
         if(activityError.isNotEmpty())s=s.copy(error=activityError,message="操作未完成",preparing=false)
         lastError=s.error
         panel.render(s)
+        renderWholeCache()
         if (current?.isLocal() == true) panel.renderDownload("本地文件", "使用系统文件权限读取，无需创建网络保存任务", null, false)
         if (current?.isAudio() == true) updateAudioQueueUi()
         if(actuallyPip())modes.update(panel.sourceRect(),s.videoWidth,s.videoHeight,s.wantsPlay)
@@ -862,14 +1029,17 @@ class MediaPlayerActivity : Activity() {
     }
     override fun onConfigurationChanged(newConfig:Configuration){super.onConfigurationChanged(newConfig);if(this::panel.isInitialized){panel.setMode(modeState.mode);panel.requestLayout();render()}}
     override fun onStart(){
-        super.onStart();started=true
+        super.onStart();started=true;everStarted=true
+        pendingBrowserSelection?.let { pendingBrowserSelection = null; if (!isFinishing) it() }
         if(!this::owner.isInitialized)return
-        if(uiReady)downloads.setVisible(current?.isLocal() != true)
+        if(uiReady)downloads.setVisible(browserToken == null && current?.isLocal() != true)
         main.removeCallbacks(tick);tick.run()
     }
     override fun onResume(){
         super.onResume()
         saveVisible = true
+        MediaAutoSave.recover(this, foreground = true)
+        MediaAutoCache.recover(this)
         consumeSaveCompletion()
         if(this::modeState.isInitialized&&modeState.mode==PlayerDisplayMode.PIP_REQUESTED&&!actuallyPip()){
             modeState.pipRejected();applyMode()
@@ -882,7 +1052,9 @@ class MediaPlayerActivity : Activity() {
     override fun onStop(){
         started=false;main.removeCallbacks(tick);sheet?.dismiss();sheet=null
         if(this::owner.isInitialized){
-            if(current?.isAudio()!=true && !actuallyPip() && !isChangingConfigurations) owner.pause()
+            val ownsVisibleSession = owner.browserSessionToken == browserToken &&
+                (browserToken != null || owner.selection?.id == current?.id)
+            if(ownsVisibleSession && current?.isAudio()!=true && !actuallyPip() && !isChangingConfigurations) owner.pause()
             downloads.setVisible(false)
         }
         super.onStop()
@@ -904,9 +1076,12 @@ class MediaPlayerActivity : Activity() {
     override fun onBackPressed() = handleBackNavigation()
     override fun onSaveInstanceState(outState:Bundle){
         outState.putBundle(STATE_SAVE_OPERATION, Bundle().also(saveOperation::save))
-        current?.let{item->
+        outState.putString(EXTRA_BROWSER_SESSION, browserToken)
+        outState.putBoolean(STATE_BROWSER_SAVE_REQUESTED, browserSaveRequested)
+        current?.takeIf { browserToken == null }?.let{item->
             outState.putString(EXTRA_URL,item.url);outState.putString(EXTRA_KIND,item.kind);outState.putString(EXTRA_TITLE,item.title)
             outState.putString(EXTRA_REFERER,item.referer);outState.putString(EXTRA_USER_AGENT,item.userAgent)
+            outState.putString(EXTRA_RESOURCE_ID, item.id)
         }
         if(this::owner.isInitialized){
             val s=owner.snapshot();outState.putLong(STATE_POSITION,deferredRestore?.position ?: s.positionMs);outState.putFloat(STATE_SPEED,deferredRestore?.speed ?: s.speed);outState.putBoolean(STATE_WANTS,deferredRestore == null && s.wantsPlay)

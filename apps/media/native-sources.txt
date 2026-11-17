@@ -9,6 +9,7 @@ MediaDownloadSelectionUi.kt
 MediaDownloadListPolicy.kt
 MediaDownloadsActivity.kt
 MediaEntryState.kt
+MediaExternalPlayer.kt
 MediaHlsHeaderIndex.kt
 MediaHlsScope.kt
 MediaHlsAes128Policy.kt
@@ -24,6 +25,7 @@ MediaPlaybackCache.kt
 MediaPlaybackHistoryStore.kt
 MediaPlaybackService.kt
 MediaPlayerActivity.kt
+MediaBrowserSessions.kt
 MediaPlayerPanel.kt
 MediaPlaylistStore.kt
 MediaPlaylistUi.kt
