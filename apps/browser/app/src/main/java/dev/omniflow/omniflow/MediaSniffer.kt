@@ -45,7 +45,13 @@ class MediaSniffer {
         /** Scoped to this exact manifest observation; never inherited from related URLs or groups. */
         val aes128SaveEligible: Boolean = false,
         /** Exact incomplete observation only; not inherited from another URL or context. */
-        val needsFullReadForSave: Boolean = false
+        val needsFullReadForSave: Boolean = false,
+        /** Validated document which actually observed this resource, not the top-level tab URL. */
+        val sourceDocumentUrl: String = "",
+        /** DOM player identity scoped to sourceDocumentUrl; descriptive association only. */
+        val playerKey: String = "",
+        /** Display-only count. Stored request and cache identities always remain independent. */
+        val observationCount: Int = 1
     ) {
         val id: String = key(url, contextIdentity)
         // Children must resolve through handoffCandidate so the master retains external audio.
@@ -67,6 +73,8 @@ class MediaSniffer {
     private val diagnostics = LinkedHashMap<String, Diagnostic>()
 
     private val candidates = LinkedHashMap<String, Candidate>()
+    private data class SourceEvidence(val documentUrl: String, val playerKey: String)
+    private val sources = LinkedHashMap<String, SourceEvidence>()
     private val fragments = linkedSetOf<String>()
     private val fragmentUrlKeys = linkedSetOf<String>()
     private val protectedUrls = linkedSetOf<String>()
@@ -86,7 +94,7 @@ class MediaSniffer {
     @Synchronized
     fun beginPage(pageUrl: String): Long {
         epoch++
-        candidates.clear(); potentials.clear(); diagnostics.clear(); fragments.clear(); protectedUrls.clear()
+        candidates.clear(); potentials.clear(); diagnostics.clear(); fragments.clear(); protectedUrls.clear(); sources.clear()
         encryptedUrls.clear()
         fragmentUrlKeys.clear(); nonGetUrls.clear(); performanceIds.clear(); nonGetOverflow = false
         attempted.clear(); attemptSequence = 0L
@@ -98,6 +106,29 @@ class MediaSniffer {
     @Synchronized
     fun clear() {
         beginPage("")
+    }
+
+    /** The caller must validate frame ownership before binding this already-observed resource. */
+    @Synchronized
+    fun observeSource(url: String, contextIdentity: String, generation: Long,
+        sourceDocumentUrl: String, playerKey: String = ""): Boolean {
+        if (generation != epoch || playerKey.length > 256 || playerKey.any { it < ' ' || it == '\u007f' }) return false
+        val document = safeHttpUrl(sourceDocumentUrl) ?: return false
+        val id = key(url.substringBefore('#'), contextIdentity)
+        val candidate = candidates[id]
+        if (candidate == null && id !in potentials) return false
+        if (id !in sources && sources.size >= MAX_CANDIDATES + MediaProbePolicy.MAX_PENDING_REQUESTS) {
+            sources.keys.removeAll { it !in candidates && it !in potentials }
+            if (sources.size >= MAX_CANDIDATES + MediaProbePolicy.MAX_PENDING_REQUESTS) return false
+        }
+        val previous = sources[id]
+        if (previous != null && (previous.documentUrl != document ||
+            (previous.playerKey.isNotEmpty() && playerKey.isNotEmpty() && previous.playerKey != playerKey))) return false
+        val evidence = SourceEvidence(document, playerKey.ifEmpty { previous?.playerKey.orEmpty() })
+        if (previous == evidence) return false
+        sources[id] = evidence
+        if (candidate != null) candidates[id] = candidate.copy(sourceDocumentUrl = document, playerKey = evidence.playerKey)
+        return true
     }
 
     /**
@@ -267,7 +298,7 @@ class MediaSniffer {
             (if (contextualPotential) "；已观察到疑似媒体 GET 请求，实际格式和可播放性尚未确认" else "")
         if (existing == null && candidates.size >= MAX_CANDIDATES) return false
         candidates[id] = Candidate(
-            safe, kind, existing?.source ?: if (contextualPotential) Source.REQUEST else Source.PROBE,
+            safe, kind, existing?.source ?: if (potential != null) Source.REQUEST else Source.PROBE,
             existing?.safeHeaders ?: potential?.safeHeaders ?: emptyMap(), label,
             resultState, page, contextIdentity, epoch,
             if (contextualPotential) existing?.mimeType else result.mimeType, result.sizeBytes,
@@ -280,7 +311,9 @@ class MediaSniffer {
             titleFromMedia = existing?.titleFromMedia ?: false,
             playbackBlocked = existing?.playbackBlocked ?: false,
             aes128SaveEligible = resultState == Status.ENCRYPTED && result.kind == "HLS" && manifest?.aes128SaveEligible == true,
-            needsFullReadForSave = resultState == Status.UNSUPPORTED && result.kind == "HLS" && manifest?.needsFullReadForSave == true
+            needsFullReadForSave = resultState == Status.UNSUPPORTED && result.kind == "HLS" && manifest?.needsFullReadForSave == true,
+            sourceDocumentUrl = existing?.sourceDocumentUrl ?: sources[id]?.documentUrl.orEmpty(),
+            playerKey = existing?.playerKey ?: sources[id]?.playerKey.orEmpty()
         )
         if (resultState == Status.PROTECTED || resultState == Status.ENCRYPTED) {
             if (resultState == Status.PROTECTED) protectedUrls += safe else encryptedUrls += safe
@@ -333,7 +366,8 @@ class MediaSniffer {
                             result.finalUrl ?: safe, variant.url),
                         "主清单声明的清晰度；尚未验证该子清单", inheritedState,
                         page, contextIdentity, epoch, "application/vnd.apple.mpegurl", parentId = id,
-                        resolution = variant.resolution, title = pageTitle, audioGroupId = variant.audioGroupId)
+                        resolution = variant.resolution, title = pageTitle, audioGroupId = variant.audioGroupId,
+                        sourceDocumentUrl = candidates[id]?.sourceDocumentUrl.orEmpty(), playerKey = candidates[id]?.playerKey.orEmpty())
             }
             for (audio in manifest.audioTracks) {
                 val audioUrl = audio.url ?: continue
@@ -352,18 +386,39 @@ class MediaSniffer {
                         MediaRequestContext.forRedirect(result.effectiveHeaders, result.finalUrl ?: safe, audioUrl),
                         "主清单声明的独立音轨；尚未验证该音轨清单", state,
                         page, contextIdentity, epoch, "application/vnd.apple.mpegurl", parentId = id,
-                        title = pageTitle, audioGroupId = audio.groupId, isAudioTrack = true)
+                        title = pageTitle, audioGroupId = audio.groupId, isAudioTrack = true,
+                        sourceDocumentUrl = candidates[id]?.sourceDocumentUrl.orEmpty(), playerKey = candidates[id]?.playerKey.orEmpty())
             }
         }
         propagateProtection()
         return true
     }
 
-    /** Only explicit manifest references create groups; page/title/URL resemblance never does. */
+    /** Exact duplicate URLs share a display row only; explicit manifest references still own their children. */
     @Synchronized
-    fun groupedSnapshot(): List<Candidate> = rankedSnapshot().filter { entry ->
+    fun groupedSnapshot(): List<Candidate> = BrowserMediaRouting.grouped(visibleRoots()) { playbackCandidate(it.id) != null }
+
+    private fun visibleRoots(): List<Candidate> = rankedSnapshot().filter { entry ->
         val parent = entry.parentId?.let(candidates::get)
         parent == null || parent.contextIdentity != entry.contextIdentity || parent.pageGeneration != epoch
+    }
+
+    /** Resolve a stale display row without borrowing another request's authentication context. */
+    @Synchronized
+    fun displayCandidate(id: String, expectedGeneration: Long = generation()): Candidate? {
+        if (expectedGeneration != epoch) return null
+        val selected = handoffCandidate(id) ?: return null
+        return BrowserMediaRouting.display(selected, visibleRoots()) { playbackCandidate(it.id, expectedGeneration) != null }
+    }
+
+    /** A bounded default failover queue. Each returned entry still owns its original ID and headers. */
+    @Synchronized
+    fun automaticPlaybackCandidates(id: String, expectedGeneration: Long = generation()): List<Candidate> {
+        val displayed = displayCandidate(id, expectedGeneration) ?: return emptyList()
+        val selected = playbackCandidate(displayed.id, expectedGeneration) ?: return emptyList()
+        val roots = visibleRoots()
+        val playable = roots.filter { !it.isAudioTrack && playbackCandidate(it.id, expectedGeneration)?.id == it.id }
+        return BrowserMediaRouting.automatic(selected, playable, candidates.values.toList()).map { BrowserMediaRouting.metadata(it, roots) }
     }
 
     /** Return the authoritative master even when it is blocked, so callers can show its real state. */
@@ -560,16 +615,21 @@ class MediaSniffer {
         val id = key(url, contextIdentity)
         if (id in fragments) return false
         val existing = candidates[id]
-        if (existing != null && source != Source.DOM &&
+        if (existing != null && source != Source.DOM && !(source == Source.REQUEST && existing.source != Source.REQUEST) &&
             (existing.safeHeaders.isNotEmpty() || safeHeaders.isEmpty())) return false
         val headers = MediaRequestContext.safeHeaders(safeHeaders)
         if (existing != null) {
-            // A DOM-identified playing element is more meaningful than a request.
-            if (source == Source.DOM || (existing.safeHeaders.isEmpty() && safeHeaders.isNotEmpty())) {
+            // DOM adds player metadata, but a native request remains the authoritative request context.
+            if (source == Source.DOM || source == Source.REQUEST || (existing.safeHeaders.isEmpty() && safeHeaders.isNotEmpty())) {
                 val effectiveKind = if (existing.status == Status.VERIFIED ||
                     (existing.kind in setOf("HLS", "DASH") && kind in setOf("VIDEO", "AUDIO"))) existing.kind else kind
-                val effectiveSource = if (source == Source.DOM) source else existing.source
-                val effectiveHeaders = if (headers.isNotEmpty()) headers else existing.safeHeaders
+                val effectiveSource = when {
+                    source == Source.REQUEST || existing.source == Source.REQUEST -> Source.REQUEST
+                    source == Source.DOM -> source
+                    else -> existing.source
+                }
+                val effectiveHeaders = if (source == Source.DOM && existing.source == Source.REQUEST) existing.safeHeaders
+                    else if (headers.isNotEmpty()) headers else existing.safeHeaders
                 if (existing.kind != effectiveKind || existing.source != effectiveSource || existing.safeHeaders != effectiveHeaders)
                     candidates[id] = existing.copy(kind = effectiveKind, source = effectiveSource, safeHeaders = effectiveHeaders,
                         aes128SaveEligible = existing.aes128SaveEligible && existing.safeHeaders == effectiveHeaders && existing.kind == effectiveKind,

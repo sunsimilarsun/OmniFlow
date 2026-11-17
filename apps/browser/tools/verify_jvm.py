@@ -75,7 +75,8 @@ def main() -> int:
     names = ["BrowserAbpRules", "BrowserAdBlockPolicy", "BrowserContentScripts", "BrowserUiState", "BrowserRecordCache",
              "BrowserSearchPolicy", "BrowserSitePolicy", "BrowserMediaHandoffContract", "BrowserMediaManifest", "BrowserBoundedDns",
              "MediaProbePolicy", "MediaProbeVerifier", "MediaRequestContext", "BrowserDynamicMediaSources", "MediaSniffer",
-             "BrowserMediaAutoVerifier", "BrowserMediaPresentation",
+             "BrowserMediaAutoVerifier", "BrowserMediaPresentation", "BrowserMediaRouting",
+             "BrowserMediaFrameSources", "BrowserMediaDocumentSnapshot",
              "BrowserTrialPlaybackContract", "BrowserPlaybackContext"]
     # Platform UI regressions run through Android Gradle/Robolectric, not this
     # deliberately pure-JVM compiler. Keep the boundary visible in the report.

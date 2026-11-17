@@ -1,0 +1,336 @@
+package dev.omniflow.omniflow
+
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.ResolveInfo
+import android.content.pm.Signature
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.widget.Button
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.ShadowAlertDialog
+
+/** Activity request observation -> selection -> actual V2 Intent; no remote network or Chromium claim. */
+@RunWith(org.robolectric.RobolectricTestRunner::class)
+@Config(sdk = [33])
+@LooperMode(LooperMode.Mode.PAUSED)
+class BrowserMediaRoutingActivityTest {
+    private val top = "https://example.org/watch"
+    private val frame = "https://embed.example/player?id=one"
+    private val media = "https://cdn.example/video.mp4?signature=fixture%2Bexact"
+
+    private fun invoke(receiver: Any, name: String, vararg args: Any?): Any? = receiver.javaClass.declaredMethods
+        .single { it.name == name && it.parameterCount == args.size }.apply { isAccessible = true }.invoke(receiver, *args)
+    private fun field(receiver: Any, name: String): Any? = receiver.javaClass.getDeclaredField(name)
+        .apply { isAccessible = true }.get(receiver)
+    private fun tab(activity: BrowserActivity): Any = invoke(activity, "currentTab")!!
+    private fun sniffer(tab: Any) = field(tab, "sniffer") as MediaSniffer
+    private fun browser(tab: Any) = field(tab, "browser") as WebView
+    private fun frames(tab: Any) = field(tab, "frameSources") as BrowserMediaFrameSources
+
+    private data class Harness(val controller: ActivityController<BrowserActivity>) : AutoCloseable {
+        val activity: BrowserActivity get() = controller.get()
+        override fun close() { controller.pause().stop().destroy() }
+    }
+
+    @Before fun reset() {
+        val context = RuntimeEnvironment.getApplication()
+        for (name in listOf(BrowserPreferences.PREFS, BrowserSessionStore.PREFERENCES,
+            "BrowserActivity", "omniflow_browser_history_b1", "omniflow_browser_bookmarks_v1")) {
+            context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+        }
+        // Request routing and explicit playback must not depend on automatic network verification.
+        val preferences = BrowserPreferences(context)
+        preferences.save(preferences.read().copy(mediaAutoVerify = false))
+        CookieManager.getInstance().removeAllCookies(null)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun installReceiver(context: Context) {
+        val manager = context.packageManager
+        val signature = Signature(byteArrayOf(1, 2, 3, 4))
+        val own = manager.getPackageInfo(context.packageName, 0)
+        own.signatures = arrayOf(signature)
+        shadowOf(manager).installPackage(own)
+        val target = BrowserMediaHandoffContract.TARGET_PACKAGE
+        val application = ApplicationInfo().apply { packageName = target; enabled = true }
+        val receiver = ActivityInfo().apply {
+            packageName = target; name = "dev.omniflow.media.MediaHandoffActivity"
+            enabled = true; exported = true; applicationInfo = application
+            metaData = Bundle().apply { putInt(BrowserMediaHandoffSender.PLAY_CACHE_EXPORT_CAPABILITY, 1) }
+        }
+        shadowOf(manager).installPackage(PackageInfo().apply {
+            packageName = target; applicationInfo = application; signatures = arrayOf(signature)
+            activities = arrayOf(receiver)
+        })
+        shadowOf(manager).addResolveInfoForIntent(Intent(BrowserMediaHandoffContract.ACTION)
+            .setPackage(target).addCategory(Intent.CATEGORY_DEFAULT), ResolveInfo().apply { activityInfo = receiver })
+    }
+
+    private fun harness(): Harness {
+        val controller = Robolectric.buildActivity(BrowserActivity::class.java,
+            Intent(Intent.ACTION_VIEW, Uri.parse(top))).create().start().resume().visible()
+        installReceiver(controller.get())
+        invoke(controller.get(), "resetMediaDocument", tab(controller.get()), top)
+        return Harness(controller)
+    }
+
+    private fun register(tab: Any, vararg documents: String) {
+        frames(tab).register(documents.map { BrowserMediaFrameSources.Frame(it, top) }, sniffer(tab).generation())
+    }
+
+    private fun observe(tab: Any, url: String, source: String = top,
+                        extraHeaders: Map<String, String> = emptyMap(), method: String = "GET") {
+        val request = object : WebResourceRequest {
+            override fun getUrl() = Uri.parse(url)
+            override fun isForMainFrame() = false
+            override fun isRedirect() = false
+            override fun hasGesture() = false
+            override fun getMethod() = method
+            override fun getRequestHeaders() = mapOf("Referer" to source) + extraHeaders
+        }
+        val view = browser(tab)
+        shadowOf(view).webViewClient.shouldInterceptRequest(view, request)
+    }
+
+    private fun candidate(tab: Any, url: String) = sniffer(tab).snapshot().single { it.url == url }
+    private fun sent(activity: BrowserActivity): BrowserTrialPlaybackContract.Request {
+        val intent = shadowOf(activity).nextStartedActivity ?: error("Media was not started")
+        assertEquals(BrowserMediaHandoffContract.TARGET_PACKAGE, intent.component!!.packageName)
+        return BrowserTrialPlaybackContract.decodeRequest(intent.getStringExtra(BrowserMediaHandoffContract.EXTRA_REQUEST)!!)
+    }
+    private fun descendants(view: View): List<View> = listOf(view) +
+        if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+    private fun firstRowButton(dialog: AlertDialog, label: String): Button = descendants(
+        dialog.listView.adapter.getView(0, null, dialog.listView)).filterIsInstance<Button>().single { it.text == label }
+    private fun snapshot(frameDocuments: List<String> = emptyList(), rows: List<JSONObject> = emptyList()): String =
+        JSONObject.quote(JSONObject().put("frames", JSONArray(frameDocuments.map {
+            JSONObject().put("documentUrl", it).put("parentDocumentUrl", top)
+        })).put("media", JSONArray(rows)).toString())
+    private fun addOversizedCookieHeader(url: String) {
+        // Each cookie is ordinary-sized; their combined request header exceeds the V2 context limit.
+        repeat(5) { index ->
+            CookieManager.getInstance().setCookie(url, "fixture$index=${"x".repeat(1000)}; Secure; Path=/")
+        }
+        assertTrue(CookieManager.getInstance().getCookie(url)!!.length > 4096)
+    }
+
+    @Test fun onePlayClickQueuesSameDocumentAlternativesWithoutAnotherMenu() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val alternative = "https://cdn.example/fallback.mp4"
+            observe(tab, media)
+            observe(tab, alternative)
+            invoke(h.activity, "showMediaList", tab)
+            val panel = ShadowAlertDialog.getLatestAlertDialog()
+            firstRowButton(panel, "播放").performClick()
+            val request = sent(h.activity)
+            assertEquals("play", request.operation)
+            assertEquals(listOf(media, alternative), request.candidates.map { it.uri })
+            assertSame(panel, ShadowAlertDialog.getLatestAlertDialog())
+            assertFalse(panel.isShowing)
+            assertNull(field(h.activity, "pendingMediaRequestId"))
+        }
+    }
+
+    @Test fun automaticAlternativesStayInsideTheSelectedFrameDocument() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val sibling = "https://embed.example/player?id=two"
+            val otherOrigin = "https://other-frame.example/player"
+            register(tab, frame, sibling, otherOrigin)
+            val alternative = "https://backup.example/fallback.mp4"
+            observe(tab, alternative, frame)
+            observe(tab, "https://cdn.example/sibling.mp4", sibling)
+            observe(tab, "https://cdn.example/other-frame.mp4", otherOrigin)
+            observe(tab, "https://cdn.example/top-video.mp4")
+            observe(tab, media, frame)
+            invoke(h.activity, "playMedia", tab, candidate(tab, media))
+            val request = sent(h.activity)
+            assertEquals(listOf(media, alternative), request.candidates.map { it.uri })
+            assertEquals("https://embed.example/", request.pageUrl)
+        }
+    }
+
+    @Test fun iframeHandoffKeepsItsExactRefererAndCurrentCookieWithoutChangingTheBrowserPage() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            register(tab, frame)
+            observe(tab, media, frame, mapOf("Origin" to "https://embed.example", "Cookie" to "fixture=old",
+                "Authorization" to "not-exported"))
+            val current = candidate(tab, media)
+            assertEquals(top, current.pageUrl)
+            assertFalse(current.safeHeaders.containsKey("Cookie"))
+            CookieManager.getInstance().setCookie(media, "fixture=current; Secure; Path=/")
+            invoke(h.activity, "playMedia", tab, current)
+            val request = sent(h.activity)
+            assertEquals(2, request.version)
+            assertEquals("https://embed.example/", request.pageUrl)
+            assertEquals(media, request.candidates.single().uri)
+            val context = request.candidates.single().requestContext!!
+            assertEquals("https://cdn.example/", context.resourceOrigin)
+            assertEquals(frame, context.headers["Referer"])
+            assertEquals("https://embed.example", context.headers["Origin"])
+            assertTrue(context.headers["Cookie"]!!.contains("fixture=current"))
+            assertFalse(context.headers.containsKey("Authorization"))
+            assertEquals(top, field(tab, "url"))
+            assertEquals(top, browser(tab).url)
+        }
+    }
+
+    @Test fun saveRemainsOneSelectedResourceEvenWhenPlaybackHasAlternatives() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            register(tab, frame)
+            observe(tab, media, frame)
+            observe(tab, "https://cdn.example/fallback.mp4", frame)
+            invoke(h.activity, "saveMediaFile", tab, candidate(tab, media))
+            val request = sent(h.activity)
+            assertEquals("save", request.operation)
+            assertEquals(listOf(media), request.candidates.map { it.uri })
+            assertEquals("save", field(h.activity, "pendingTrialOperation"))
+            assertNull(field(h.activity, "pendingMediaRequestId"))
+        }
+    }
+
+    @Test fun arbitraryForeignRefererCannotCreateAPlayableSource() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            observe(tab, media, "https://unregistered.example/player")
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            assertNull(frames(tab).resolve("https://unregistered.example/player", sniffer(tab).generation()))
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+        }
+    }
+
+    @Test fun navigationRejectsBothRetainedCandidateAndTheOldFrameRequest() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            register(tab, frame)
+            observe(tab, media, frame)
+            val stale = candidate(tab, media)
+            invoke(h.activity, "resetMediaDocument", tab, "https://example.org/next")
+            invoke(h.activity, "playMedia", tab, stale)
+            observe(tab, "https://cdn.example/late.mp4", frame)
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            assertNull(frames(tab).resolve(frame, sniffer(tab).generation()))
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+        }
+    }
+
+    @Test fun aFrameSnapshotReplaysTheRequestThatArrivedBeforeItsFrameWasKnown() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            observe(tab, media, frame)
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            invoke(h.activity, "scanDom", tab, false)
+            val callback = shadowOf(browser(tab)).lastEvaluatedJavascriptCallback
+            assertNotNull(callback)
+            callback.onReceiveValue(snapshot(listOf(frame)))
+            val current = candidate(tab, media)
+            invoke(h.activity, "playMedia", tab, current)
+            val request = sent(h.activity)
+            assertEquals("https://embed.example/", request.pageUrl)
+            assertEquals(frame, request.candidates.single().requestContext!!.headers["Referer"])
+        }
+    }
+
+    @Test fun aMediaRowCannotCreateTrustForItsOwnUnregisteredFrame() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            invoke(h.activity, "scanDom", tab, false)
+            shadowOf(browser(tab)).lastEvaluatedJavascriptCallback.onReceiveValue(snapshot(rows = listOf(
+                JSONObject().put("source", "dom").put("url", media).put("hint", "video")
+                    .put("documentUrl", frame).put("playerKey", "untrusted-player")
+            )))
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            assertNull(frames(tab).resolve(frame, sniffer(tab).generation()))
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+        }
+    }
+
+    @Test fun aLateSnapshotCannotReregisterThePreviousPagesFramesOrMedia() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            observe(tab, media, frame)
+            invoke(h.activity, "scanDom", tab, false)
+            val callback = shadowOf(browser(tab)).lastEvaluatedJavascriptCallback
+            assertNotNull(callback)
+            invoke(h.activity, "resetMediaDocument", tab, "https://example.org/next")
+            callback.onReceiveValue(snapshot(listOf(frame), listOf(
+                JSONObject().put("source", "dom").put("url", media).put("hint", "video")
+                    .put("documentUrl", frame).put("playerKey", "old-player")
+            )))
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            assertNull(frames(tab).resolve(frame, sniffer(tab).generation()))
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+        }
+    }
+
+    @Test fun anEarlyIframePostCannotBecomeAReplayableGetThroughResourceTiming() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            observe(tab, media, frame, method = "POST")
+            invoke(h.activity, "scanDom", tab, false)
+            shadowOf(browser(tab)).lastEvaluatedJavascriptCallback.onReceiveValue(snapshot(listOf(frame), listOf(
+                JSONObject().put("source", "performance").put("url", media).put("documentUrl", frame)
+            )))
+            assertTrue(sniffer(tab).snapshot().none {
+                sniffer(tab).playbackCandidate(it.id, it.pageGeneration) != null ||
+                    sniffer(tab).canProbe(it.url, it.contextIdentity, it.pageGeneration)
+            })
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+        }
+    }
+
+    @Test fun oversizedBackupContextDoesNotBlockTheSelectedSourceOrLaterUsableBackup() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val oversized = "https://large-context.example/fallback.mp4"
+            val usable = "https://backup.example/fallback.mp4"
+            observe(tab, media)
+            observe(tab, oversized)
+            observe(tab, usable)
+            addOversizedCookieHeader(oversized)
+            invoke(h.activity, "playMedia", tab, candidate(tab, media))
+            val request = sent(h.activity)
+            assertEquals("play", request.operation)
+            assertEquals(listOf(media, usable), request.candidates.map { it.uri })
+            assertTrue((field(h.activity, "status") as TextView).text.contains("部分备用地址"))
+        }
+    }
+
+    @Test fun oversizedSelectedContextCannotSilentlySwitchToAnotherVideo() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            observe(tab, media)
+            observe(tab, "https://backup.example/fallback.mp4")
+            addOversizedCookieHeader(media)
+            invoke(h.activity, "playMedia", tab, candidate(tab, media))
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+            assertNull(field(h.activity, "pendingTrialRequestId"))
+            assertTrue((field(h.activity, "status") as TextView).text.contains("超出"))
+        }
+    }
+}

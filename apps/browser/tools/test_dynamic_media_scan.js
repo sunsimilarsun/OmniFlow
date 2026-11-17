@@ -58,8 +58,8 @@ function documentDouble({ nodes = [], records = [], frames = [], origin = ORIGIN
     setResourceTimingBufferSize() { metrics.mutations++; throw new Error('Must not change page timings'); }
   });
   const doc = {
-    baseURI: origin + '/page.html',
-    defaultView: { location: { origin }, performance: performance === undefined ? defaultPerformance : performance },
+    baseURI: origin + '/page.html', URL: origin + '/page.html',
+    defaultView: { location: { origin, href: origin + '/page.html' }, performance: performance === undefined ? defaultPerformance : performance },
     querySelectorAll(selector) {
       if (selector === 'video,audio,source') return countedNodes;
       if (selector === 'iframe') return frames;
@@ -139,7 +139,8 @@ test('two blobs and a manifest stay independent without inferred title or relati
   const rows = runScan(fixture);
   assert.equal(rows.length, 3);
   const manifest = rows.find(row => row.source === 'performance');
-  assert.deepEqual(Object.keys(manifest).sort(), ['hint', 'source', 'url']);
+  assert.deepEqual(Object.keys(manifest).sort(), ['documentUrl', 'hint', 'source', 'url']);
+  assert.equal(manifest.documentUrl, ORIGIN + '/page.html');
 });
 
 test('deduplication keeps the DOM metadata and never downgrades protected duplicates', () => {

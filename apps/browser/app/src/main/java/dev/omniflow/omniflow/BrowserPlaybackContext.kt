@@ -6,7 +6,9 @@ object BrowserPlaybackContext {
 
     /**
      * Cookie is supplied only after the user chooses playback, from CookieManager for this exact URL.
-     * An observed Cookie/Authorization is deliberately ignored. Referer is retained only for this page.
+     * An observed Cookie/Authorization is deliberately ignored. pageUrl may be a frame document
+     * only after BrowserMediaFrameSources has established its current navigation ownership.
+     * Referer is retained only for that source origin; the V2 request must use the same origin.
      */
     fun capture(pageUrl: String, resourceUrl: String, observedHeaders: Map<String, String>,
         webViewUserAgent: String, cookie: String? = null): BrowserTrialPlaybackContract.RequestContext? {
@@ -40,7 +42,8 @@ object BrowserPlaybackContext {
     private fun clean(value: String, limit: Int): Boolean = value.length in 1..limit && value.isNotBlank() &&
         value.none { it.code < 32 || it.code == 127 }
 
-    private fun sanitizeObservedHeaders(headers: Map<String, String>): Map<String, String> = buildMap {
+    /** Bounded observation evidence suitable for in-memory frame replay; never retains credentials. */
+    internal fun sanitizeObservedHeaders(headers: Map<String, String>): Map<String, String> = buildMap {
         for ((canonical, limit) in limits) {
             val value = headers.entries.singleOrNull { it.key.equals(canonical, true) }?.value ?: continue
             if (!clean(value, limit)) continue

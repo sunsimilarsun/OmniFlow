@@ -67,6 +67,7 @@ internal object BrowserMediaPresentation {
             add("%d:%02d".format(Locale.ROOT, seconds / 60, seconds % 60))
         }
         if (candidate.isLive == true) add("直播")
+        if (candidate.observationCount > 1) add("${candidate.observationCount} 处来源")
     }.joinToString(" · ")
 
     fun row(candidate: MediaSniffer.Candidate, hasPlaybackAlternative: Boolean = false): String =

@@ -93,7 +93,10 @@ class BrowserActivity : Activity() {
         val blockedCount: AtomicInteger = AtomicInteger(),
         val sniffer: MediaSniffer = MediaSniffer(),
         val playbackContexts: BrowserPlaybackContext.Store = BrowserPlaybackContext.Store(),
+        val frameSources: BrowserMediaFrameSources = BrowserMediaFrameSources(),
         val domScanGate: BrowserDomScanGate = BrowserDomScanGate(),
+        val frameScanScheduled: java.util.concurrent.atomic.AtomicLong = java.util.concurrent.atomic.AtomicLong(-1L),
+        var nextFrameScanAt: Long = 0L,
         var blobFollowupStarted: Boolean = false,
         @Volatile var navigationGeneration: Long = 0L,
         @Volatile var document: DocumentSnapshot = DocumentSnapshot(url, UUID.randomUUID().toString(), 0L),
@@ -894,42 +897,27 @@ class BrowserActivity : Activity() {
                 }?.value
                 fun recordCandidate() {
                     if (!sniffingEnabled) return
-                    // WebView has no complete navigation ID for late network callbacks. Reject a
-                    // clearly different document Referer; origin-only/missing Referer is best-effort.
                     val ref = request.requestHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value
-                    val originRef = MediaRequestContext.origin(documentUrl)?.plus("/")
-                    if (ref != null && ref.substringBefore('#') != documentUrl.substringBefore('#') &&
-                        ref != originRef && ref != originRef?.removeSuffix("/")) return
-                    tab.sniffer.observeRequestMethod(requestUrl, request.method, observedGeneration)
                     val recognized = MediaSniffer.detectKind(requestUrl) != null ||
                         MediaSniffer.kindFromAccept(accept) != null
                     val potential = MediaProbePolicy.couldContainMedia(
                         requestUrl, request.method, request.isForMainFrame
                     )
+                    val sourceDocument = tab.frameSources.resolve(ref, observedGeneration)
+                    if (sourceDocument != null)
+                        tab.sniffer.observeRequestMethod(requestUrl, request.method, observedGeneration)
                     if (!recognized && !potential) return
-                    val safeHeaders = MediaRequestContext.forCandidate(
-                        documentUrl, requestUrl, request.requestHeaders, mediaUserAgent
-                    )
                     val contextIdentity = documentContext + ":" + MediaRequestContext.identity(request.requestHeaders)
-                    if (request.method.equals("GET", ignoreCase = true)) {
-                        // Keep only non-credential observation hints; cookies are read on explicit trial playback.
-                        tab.playbackContexts.record(requestUrl, contextIdentity, observedGeneration,
-                            request.requestHeaders + ("User-Agent" to mediaUserAgent))
+                    val observation = BrowserMediaFrameSources.Observation(requestUrl, request.method,
+                        accept, request.requestHeaders + ("User-Agent" to mediaUserAgent), contextIdentity,
+                        observedGeneration, request.isForMainFrame)
+                    if (sourceDocument == null) {
+                        // Retain bounded noncredential evidence while a current-page frame snapshot
+                        // catches up with its early requests. An arbitrary Referer never grants access.
+                        if (tab.frameSources.defer(observation)) scheduleFrameObservation(tab)
+                        return
                     }
-                    if (recognized && request.method.equals("GET", ignoreCase = true)) {
-                        tab.sniffer.observeRequest(
-                            requestUrl, request.isForMainFrame, safeHeaders, accept,
-                            contextIdentity, observedGeneration
-                        )
-                        if (observedActiveTab === tab) scheduleMediaIndicatorUpdate()
-                    }
-                    if (potential) {
-                        tab.sniffer.observePotentialRequest(
-                            requestUrl, request.isForMainFrame, request.method, safeHeaders,
-                            contextIdentity, observedGeneration
-                        )
-                    }
-                    if (observedActiveTab === tab) scheduleMediaIndicatorUpdate()
+                    observeMediaRequest(tab, observation, sourceDocument)
                 }
                 val enabled = sitePreferences.filteringEnabled(documentUrl)
                 if (!enabled) {
@@ -1119,6 +1107,7 @@ class BrowserActivity : Activity() {
                 if (tab.browser !== view || currentTab() !== tab) return
                 progress.progress = value
                 progress.visibility = if (tab.url != BrowserUrlPolicy.BLANK && value in 0..99) View.VISIBLE else View.GONE
+                if (value in 20..90 && sniffingEnabled) scheduleFrameObservation(tab)
             }
 
             override fun onReceivedTitle(view: WebView, title: String?) {
@@ -2355,6 +2344,57 @@ class BrowserActivity : Activity() {
         domObservation?.let { browserSearchHandler.removeCallbacks(it) }
         domObservation = null
     }
+    /** Called by WebView IO callbacks too; only the posted work reads UI state. */
+    private fun scheduleFrameObservation(tab: Tab) {
+        val generation = tab.document.epoch
+        if (!tab.frameScanScheduled.compareAndSet(-1L, generation)) return
+        val task = object : Runnable {
+            override fun run() {
+                if (tab.document.epoch != generation) {
+                    tab.frameScanScheduled.compareAndSet(generation, -1L)
+                    return
+                }
+                if (!resumed || !sniffingEnabled || currentTab() !== tab || isFinishing || isDestroyed) {
+                    tab.frameScanScheduled.compareAndSet(generation, -1L)
+                    return
+                }
+                val now = android.os.SystemClock.uptimeMillis()
+                if (now < tab.nextFrameScanAt) {
+                    browserSearchHandler.postDelayed(this, tab.nextFrameScanAt - now)
+                    return
+                }
+                tab.frameScanScheduled.compareAndSet(generation, -1L)
+                tab.nextFrameScanAt = now + 1000L
+                scanDom(tab)
+            }
+        }
+        browserSearchHandler.postDelayed(task, 250L)
+    }
+    /** Both immediate and deferred network observations pass this exact current-document boundary. */
+    private fun observeMediaRequest(tab: Tab, observation: BrowserMediaFrameSources.Observation,
+        sourceDocument: String) {
+        val generation = observation.generation
+        if (!sniffingEnabled || tab.document.epoch != generation ||
+            !tab.frameSources.contains(sourceDocument, generation)) return
+        tab.sniffer.observeRequestMethod(observation.url, observation.method, generation)
+        // A deferred non-GET is negative evidence only; never turn it into a candidate or probe.
+        if (!observation.method.equals("GET", true)) return
+        val ua = observation.headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value.orEmpty()
+        val headers = MediaRequestContext.forCandidate(sourceDocument, observation.url, observation.headers, ua)
+        if (observation.method.equals("GET", true)) {
+            tab.playbackContexts.record(observation.url, observation.contextIdentity, generation, observation.headers)
+            if (MediaSniffer.detectKind(observation.url) != null || MediaSniffer.kindFromAccept(observation.accept) != null)
+                tab.sniffer.observeRequest(observation.url, observation.isMainFrame, headers, observation.accept,
+                    observation.contextIdentity, generation)
+        }
+        if (MediaProbePolicy.couldContainMedia(observation.url, observation.method, observation.isMainFrame))
+            tab.sniffer.observePotentialRequest(observation.url, observation.isMainFrame, observation.method,
+                headers, observation.contextIdentity, generation)
+        // Missing Referer may be a no-referrer iframe. Preserve playback but do not guess its source group.
+        if (observation.headers.entries.any { it.key.equals("Referer", true) && it.value.isNotBlank() })
+            tab.sniffer.observeSource(observation.url, observation.contextIdentity, generation, sourceDocument)
+        if (observedActiveTab === tab) scheduleMediaIndicatorUpdate()
+    }
     private fun stopLateMediaObservation() {
         lateMediaObservation?.let(browserSearchHandler::removeCallbacks)
         lateMediaObservation = null
@@ -2400,6 +2440,9 @@ class BrowserActivity : Activity() {
         tab.domScanGate.invalidate()
         val epoch = tab.sniffer.beginPage(url)
         tab.playbackContexts.reset(epoch)
+        tab.frameSources.reset(url, epoch)
+        tab.frameScanScheduled.set(-1L)
+        tab.nextFrameScanAt = 0L
         tab.document = DocumentSnapshot(url, UUID.randomUUID().toString(), epoch)
     }
     private fun scheduleDomObservation() {
@@ -2430,28 +2473,46 @@ class BrowserActivity : Activity() {
         }
         browserSearchHandler.postDelayed(timeout, 5000L)
         try {
-            browser.evaluateJavascript(MediaSniffer.DOM_SCAN_JS) { raw ->
+            browser.evaluateJavascript(BrowserMediaDocumentSnapshot.SCRIPT) { raw ->
                 browserSearchHandler.removeCallbacks(timeout)
                 val openPanel = tab.domScanGate.complete(token) ?: return@evaluateJavascript
                 if (!resumed || isFinishing || isDestroyed || currentTab() !== tab || tab.browser !== browser ||
                     tab.sniffer.generation() != generation || browser.url != page || !sniffingEnabled) return@evaluateJavascript
                 try {
-                    val payload = JSONTokener(raw.take(100000)).nextValue() as? String ?: "[]"
-                    val rows = JSONArray(payload)
+                    val snapshot = BrowserMediaDocumentSnapshot.parse(raw) ?: run {
+                        if (openPanel) {
+                            showMessage("页面检测未返回有效结果，以下显示已发现的资源；可刷新后重试")
+                            showMediaList(tab)
+                        }
+                        return@evaluateJavascript
+                    }
+                    if (snapshot.hasFrameSnapshot) {
+                        tab.frameSources.register(snapshot.frames, generation)
+                        tab.frameSources.replay(generation).forEach {
+                            observeMediaRequest(tab, it.observation, it.sourceDocumentUrl)
+                        }
+                    }
+                    val rows = snapshot.media
                     val userAgent = browser.settings.userAgentString.orEmpty()
                     for (i in 0 until minOf(rows.length(), MediaSniffer.MAX_CANDIDATES)) {
                         val row = rows.optJSONObject(i) ?: continue
                         val url = row.optString("url")
-                        val headers = MediaRequestContext.forCandidate(page, url, emptyMap(), userAgent)
+                        val sourceDocument = row.optString("documentUrl").ifBlank { page }.substringBefore('#')
+                        if (!tab.frameSources.contains(sourceDocument, generation)) continue
+                        val headers = MediaRequestContext.forCandidate(sourceDocument, url, emptyMap(), userAgent)
+                        val sourceContext = MediaRequestContext.sha256(sourceDocument)
+                        val contextIdentity = (if (row.optString("source") == "performance") "performance:" else "dom:") +
+                            tab.document.context + ":" + sourceContext
                         // These snapshots cannot read HttpOnly cookies or recover original request headers.
                         if (row.optString("source") == "performance") {
-                            tab.sniffer.observePerformance(url, headers, "performance:${tab.document.context}", generation)
+                            tab.sniffer.observePerformance(url, headers, contextIdentity, generation)
                         } else {
-                            tab.sniffer.observeDom(url, row.optString("hint"), headers,
-                                "dom:${tab.document.context}", generation)
+                            tab.sniffer.observeDom(url, row.optString("hint"), headers, contextIdentity, generation)
                             tab.sniffer.observeDomMetadata(url, row.optString("title"), row.optInt("width"),
-                                row.optInt("height"), "dom:${tab.document.context}", generation)
+                                row.optInt("height"), contextIdentity, generation)
                         }
+                        tab.sniffer.observeSource(url, contextIdentity, generation, sourceDocument,
+                            row.optString("playerKey"))
                     }
                 } catch (_: Exception) { /* Keep passive observations if a DOM snapshot cannot be read. */ }
                 updateChrome()
@@ -2538,7 +2599,7 @@ class BrowserActivity : Activity() {
     private fun currentCandidate(tab: Tab, candidate: MediaSniffer.Candidate): MediaSniffer.Candidate? {
         if (isFinishing || isDestroyed || currentTab() !== tab ||
             tab.sniffer.generation() != candidate.pageGeneration || !sniffingEnabled) return null
-        return tab.sniffer.handoffCandidate(candidate.id)
+        return tab.sniffer.displayCandidate(candidate.id, candidate.pageGeneration)
     }
     private fun currentPlaybackCandidate(tab: Tab, candidate: MediaSniffer.Candidate): MediaSniffer.Candidate? {
         if (!resumed || isFinishing || isDestroyed || currentTab() !== tab || !sniffingEnabled ||
@@ -2549,11 +2610,17 @@ class BrowserActivity : Activity() {
         trialSelectionDialog?.dismiss()
         trialSelectionDialog = null
     }
+    private fun playbackDocument(tab: Tab, candidate: MediaSniffer.Candidate): String? {
+        val document = candidate.sourceDocumentUrl.ifBlank { candidate.pageUrl }.substringBefore('#')
+        return document.takeIf { tab.frameSources.contains(it, candidate.pageGeneration) }
+    }
     private fun trialCandidates(tab: Tab, first: MediaSniffer.Candidate): List<MediaSniffer.Candidate> {
         val current = currentPlaybackCandidate(tab, first) ?: return emptyList()
+        val origin = playbackDocument(tab, current)?.let(MediaRequestContext::origin) ?: return emptyList()
         return (listOf(current) + BrowserMediaPresentation.orderedCandidates(tab.sniffer.groupedSnapshot()))
             .filter { it.pageUrl == current.pageUrl && it.pageGeneration == current.pageGeneration }
-            .mapNotNull { currentPlaybackCandidate(tab, it) }.distinctBy { it.url }
+            .mapNotNull { currentPlaybackCandidate(tab, it) }
+            .filter { playbackDocument(tab, it)?.let(MediaRequestContext::origin) == origin }.distinctBy { it.url }
     }
     private fun showTrialSelection(tab: Tab, candidate: MediaSniffer.Candidate) {
         val options = trialCandidates(tab, candidate)
@@ -2589,24 +2656,44 @@ class BrowserActivity : Activity() {
         val current = selected.map { currentPlaybackCandidate(tab, it) }
         if (current.any { it == null }) { showMessage("网页或资源状态已变化，请重新选择"); return }
         val candidates = current.filterNotNull().distinctBy { it.url }
-        if (candidates.any { it.pageUrl != candidates.first().pageUrl }) {
-            showMessage("试播候选必须来自当前网页"); return
+        val documents = candidates.map { playbackDocument(tab, it) }
+        val sourceOrigin = documents.firstOrNull()?.let(MediaRequestContext::origin)
+        if (sourceOrigin == null || documents.any { it == null || MediaRequestContext.origin(it) != sourceOrigin } ||
+            candidates.any { it.pageUrl != candidates.first().pageUrl } || (operation == "save" && candidates.size != 1)) {
+            showMessage("媒体来源已变化或候选来自不同来源，请重新选择"); return
         }
+        var omittedBackups = false
         val request = try {
             val userAgent = tab.browser?.settings?.userAgentString.orEmpty()
-            BrowserTrialPlaybackContract.prepare(tab.url, candidates.map { c ->
-                val headers = tab.playbackContexts.headers(c.url, c.contextIdentity, c.pageGeneration)
-                val cookie = if (c.url.startsWith("https://", true)) runCatching {
-                    android.webkit.CookieManager.getInstance().getCookie(c.url)
-                }.getOrNull() else null
-                val mime = c.mimeType ?: when (c.kind) {
-                    "HLS" -> "application/vnd.apple.mpegurl"
-                    "DASH" -> "application/dash+xml"
-                    else -> null
+            val requestId = UUID.randomUUID().toString()
+            val wire = mutableListOf<BrowserTrialPlaybackContract.Candidate>()
+            var prepared: BrowserTrialPlaybackContract.Request? = null
+            candidates.forEachIndexed { index, c ->
+                try {
+                    val headers = tab.playbackContexts.headers(c.url, c.contextIdentity, c.pageGeneration)
+                    val cookie = if (c.url.startsWith("https://", true)) runCatching {
+                        android.webkit.CookieManager.getInstance().getCookie(c.url)
+                    }.getOrNull() else null
+                    val mime = c.mimeType ?: when (c.kind) {
+                        "HLS" -> "application/vnd.apple.mpegurl"
+                        "DASH" -> "application/dash+xml"
+                        else -> null
+                    }
+                    val display = tab.sniffer.displayCandidate(c.id, c.pageGeneration) ?: c
+                    val entry = BrowserTrialPlaybackContract.Candidate(c.url, BrowserMediaPresentation.title(display), mime,
+                        BrowserPlaybackContext.capture(documents[index]!!, c.url, headers, userAgent, cookie))
+                    // Adding an automatic backup must never prevent a valid first source from playing.
+                    val attempt = BrowserTrialPlaybackContract.prepare(documents.first()!!, wire + entry,
+                        requestId = requestId, operation = operation)
+                    BrowserTrialPlaybackContract.encode(attempt) // Enforce the combined 24 KiB wire budget too.
+                    prepared = attempt
+                    wire += entry
+                } catch (error: IllegalArgumentException) {
+                    if (index == 0) throw error
+                    omittedBackups = true
                 }
-                BrowserTrialPlaybackContract.Candidate(c.url, BrowserMediaPresentation.title(c), mime,
-                    BrowserPlaybackContext.capture(tab.url, c.url, headers, userAgent, cookie))
-            }, operation = operation)
+            }
+            prepared ?: throw IllegalArgumentException("No playback candidate")
         } catch (_: IllegalArgumentException) {
             showMessage("媒体地址或播放上下文超出支持范围，请减少候选或返回网页播放"); return
         }
@@ -2615,7 +2702,8 @@ class BrowserActivity : Activity() {
             pendingTrialRequestId = request.requestId
             pendingTrialOperation = request.operation
         }
-        showMessage(result.message)
+        showMessage(result.message + if (omittedBackups && result.status == BrowserMediaHandoffSender.LaunchStatus.STARTED)
+            "；部分备用地址超出交接范围，已保留可用候选" else "")
     }
     private fun showCandidate(tab: Tab, original: MediaSniffer.Candidate) {
         val c = currentCandidate(tab, original) ?: run { showMessage("网页或资源已变化，请重新选择"); return }
@@ -2651,7 +2739,11 @@ class BrowserActivity : Activity() {
     private fun performMediaAction(tab: Tab, original: MediaSniffer.Candidate, operation: String) {
         val current = currentCandidate(tab, original)?.takeIf { resumed }
             ?: run { showMessage("网页或资源已变化，请重新选择"); return }
-        if (currentPlaybackCandidate(tab, current) != null) sendTrialPlayback(tab, listOf(current), operation)
+        if (currentPlaybackCandidate(tab, current) != null) {
+            val candidates = if (operation == "play")
+                tab.sniffer.automaticPlaybackCandidates(current.id, current.pageGeneration) else listOf(current)
+            sendTrialPlayback(tab, candidates, operation)
+        }
         else if (current.status == MediaSniffer.Status.WEB_ONLY &&
             BrowserMediaPresentation.hasPlaybackAlternative(current, tab.sniffer.groupedSnapshot()))
             showPagePlaybackCandidates(tab, current, operation, directIfSingle = true)
@@ -2664,6 +2756,8 @@ class BrowserActivity : Activity() {
             BrowserMediaPresentation.groupStatus(mediaChildren(tab, c.id)).takeIf { it.isNotBlank() }
                 ?.let { append(it).append('\n') }
             append("来源页：").append(MediaRequestContext.redactedUrl(c.pageUrl)).append('\n')
+            if (c.sourceDocumentUrl.isNotBlank() && c.sourceDocumentUrl != c.pageUrl)
+                append("播放器所在页：").append(MediaRequestContext.redactedUrl(c.sourceDocumentUrl)).append('\n')
             append("资源：").append(MediaRequestContext.redactedUrl(c.url)).append('\n')
             append("发现：").append(when (c.source) {
                 MediaSniffer.Source.REQUEST -> "WebView 请求观察"
@@ -2728,7 +2822,7 @@ class BrowserActivity : Activity() {
         }
         if (directIfSingle && playable.size == 1) {
             val selected = currentPlaybackCandidate(tab, playable.single())
-            if (selected != null) sendTrialPlayback(tab, listOf(selected), operation)
+            if (selected != null) performMediaAction(tab, selected, operation)
             else showMessage("网页或资源状态已变化，请重新检查")
             return
         }
@@ -2736,7 +2830,7 @@ class BrowserActivity : Activity() {
             "本页有多个媒体地址，请选择目标视频。"))
             .setItems(playable.map { BrowserMediaPresentation.row(it) }.toTypedArray()) { _, index ->
                 val selected = currentPlaybackCandidate(tab, playable[index])
-                if (selected != null) sendTrialPlayback(tab, listOf(selected), operation)
+                if (selected != null) performMediaAction(tab, selected, operation)
                 else showMessage("网页或资源状态已变化，请重新检查")
             }.setNegativeButton("返回网页", null).show()
     }
