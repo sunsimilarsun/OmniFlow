@@ -69,7 +69,8 @@ internal class DownloadTaskProjection(context: Context, private val onChanged: (
         val m = manager ?: return
         val active = m.currentDownloads.firstOrNull { it.request.id == id && it.request.uri.toString() == url }
         if (active != null) { generation++; current = active; onChanged(active, null, false); return }
-        if (lookupRunning || !force && SystemClock.elapsedRealtime() - lastRead < 5000) return
+        // Zero means no index read yet, not a recent read at device boot.
+        if (lookupRunning || !force && lastRead > 0 && SystemClock.elapsedRealtime() - lastRead < 5000) return
         val ticket = generation; val requested = id; val requestedUrl = url; val index = m.downloadIndex
         lookupRunning = true; lastRead = SystemClock.elapsedRealtime()
         io.execute {

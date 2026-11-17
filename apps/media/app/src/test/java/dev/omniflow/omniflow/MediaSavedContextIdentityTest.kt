@@ -1,6 +1,7 @@
 package dev.omniflow.omniflow
 
 import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
@@ -31,10 +32,16 @@ import java.util.concurrent.TimeUnit
 
 /** Real DownloadIndex and service commands; identity checks do not claim cache bytes or decoding. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], manifest = Config.NONE)
+@Config(sdk = [35], manifest = Config.NONE,
+    application = MediaSavedContextIdentityTest.IsolatedStoreApplication::class,
+    instrumentedPackages = ["dev.omniflow.omniflow"])
 @LooperMode(LooperMode.Mode.PAUSED)
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class MediaSavedContextIdentityTest {
+    // A distinct sandbox prevents unrelated Activity tests from handing this
+    // real-store test a singleton manager whose receiver registry was reset.
+    class IsolatedStoreApplication : Application()
+
     private val app: Context get() = RuntimeEnvironment.getApplication()
     private val url = "https://saved-context.example/video.mp4"
     private val headers = mapOf("Cookie" to "sid=private-test", "Origin" to "https://page.example")
@@ -46,6 +53,7 @@ class MediaSavedContextIdentityTest {
         MediaOfflineDownloads.initialize(app) { result = it }
         await { result != null }
         result!!.getOrThrow()
+        await { MediaOfflineDownloads.getManager(app).isInitialized }
         val request = DownloadRequest.Builder(resourceId, Uri.parse(url)).setData("VIDEO".toByteArray()).build()
         saved = Download(request, Download.STATE_COMPLETED, 1, 1, 1024, 0, Download.FAILURE_REASON_NONE)
         (MediaOfflineDownloads.getManager(app).downloadIndex as DefaultDownloadIndex).putDownload(saved)

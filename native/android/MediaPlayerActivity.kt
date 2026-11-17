@@ -806,7 +806,9 @@ class MediaPlayerActivity : Activity() {
     }
     private fun renderDownload(task:Download?,error:String?,loading:Boolean){
         if(!this::panel.isInitialized)return
-        if (browserToken != null) { renderWholeCache(); return }
+        if (browserToken != null || current?.let { MediaAutoSave.snapshot(this, it.id) } != null) {
+            renderWholeCache(); return
+        }
         if(loading){panel.renderDownload("读取保存状态…","正在核对原任务，不创建新下载",null,true);return}
         if(error!=null){panel.renderDownload("保存状态暂不可读",error,null,false);return}
         if(task==null){panel.renderDownload("尚无保存记录","点击「下载」保存；播放缓存不等于离线下载",null,false);return}
