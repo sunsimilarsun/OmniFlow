@@ -124,7 +124,8 @@ internal class BrowserMediaPanel(
         rows = sections.primary + if (webEntriesExpanded) sections.webEntries else emptyList()
         webEntriesToggle?.apply {
             visibility = if (sections.webEntries.isEmpty()) View.GONE else View.VISIBLE
-            text = "网页播放入口（${sections.webEntries.size}） · " + if (webEntriesExpanded) "收起" else "展开"
+            text = activity.getString(if (webEntriesExpanded) R.string.browser_media_web_entries_collapse
+                else R.string.browser_media_web_entries_expand, sections.webEntries.size)
         }
         adapter?.apply {
             clear()
