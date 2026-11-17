@@ -27,7 +27,7 @@ class MediaAutoSaveService : Service() {
         super.onCreate()
         if (Build.VERSION.SDK_INT >= 26) {
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(
-                NotificationChannel(CHANNEL, "视频文件保存", NotificationManager.IMPORTANCE_LOW))
+                NotificationChannel(CHANNEL, "媒体文件保存", NotificationManager.IMPORTANCE_LOW))
         }
         startForeground(NOTIFICATION, notification())
         MediaAutoSave.serviceStarted(this)
@@ -77,7 +77,7 @@ class MediaAutoSaveService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else Notification.Builder(this)
         return builder.setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("OmniFlow · 保存视频")
+            .setContentTitle("OmniFlow · 保存媒体文件")
             .setContentText(state?.message ?: "正在准备已安排的保存任务")
             .setContentIntent(open).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true).setOngoing(true)

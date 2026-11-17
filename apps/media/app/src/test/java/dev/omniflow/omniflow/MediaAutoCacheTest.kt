@@ -56,6 +56,8 @@ class MediaAutoCacheTest {
     private val worker = Executors.newSingleThreadExecutor()
     @Before fun setup() {
         ShadowStatFs.registerStats(app.noBackupFilesDir, 2_000_000, 1_500_000, 1_500_000)
+        // Completed downloads stage their export in cacheDir, a different StatFs path.
+        ShadowStatFs.registerStats(app.cacheDir, 2_000_000, 1_500_000, 1_500_000)
         MediaPrivateRequestContext.testCodec = object : MediaPrivateRequestContext.Codec {
             private val key = SecretKeySpec(ByteArray(16) { it.toByte() }, "AES")
             override fun seal(bytes: ByteArray) = Cipher.getInstance("AES/GCM/NoPadding").run {
@@ -87,6 +89,7 @@ class MediaAutoCacheTest {
         }
         MediaAutoCache.javaClass.getDeclaredField("recovering").apply { isAccessible = true }.setBoolean(MediaAutoCache, false)
         MediaAesTestStoreIsolation.close(app)
+        ShadowStatFs.unregisterStats(app.cacheDir)
         MediaPrivateRequestContext.testCodec = null; MediaPrivateRequestContext.testFactory = null
         worker.shutdownNow()
     }

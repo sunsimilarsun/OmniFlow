@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.StatFs
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -21,7 +22,9 @@ import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.ContentMetadataMutations
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
-import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.BaseRenderer
+import androidx.media3.exoplayer.RendererCapabilities
+import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.offline.DefaultDownloadIndex
 import androidx.media3.exoplayer.offline.DefaultDownloaderFactory
 import androidx.media3.exoplayer.offline.Download
@@ -817,7 +820,7 @@ object MediaOfflineDownloads {
         if (headerPrefs(context).getBoolean("fresh_pending:$id", false) ||
             getCache(context).getContentMetadata(cacheKey(context, id, url)).get("custom_media_single_response", 0L) == 1L)
             sourceFactory.setCacheWriteDataSinkFactory(null)
-        val helper = DownloadHelper.Factory().setRenderersFactory(DefaultRenderersFactory(context))
+        val helper = DownloadHelper.Factory().setRenderersFactory(adaptiveDownloadRenderers())
             .setDataSourceFactory(DataSource.Factory { LeaseDataSource(id, sourceFactory.createDataSource()) })
             .create(request(url, kind, headers, id).toMediaItem())
         val finished = AtomicBoolean()
@@ -866,6 +869,20 @@ object MediaOfflineDownloads {
                     MediaTransferException("NOT_VOD") else publicError(e)))
             }
         })
+    }
+
+    /** Downloading copies encoded tracks and must not depend on the device's installed decoders. */
+    internal fun adaptiveDownloadRenderers(): RenderersFactory = RenderersFactory { _, _, _, _, _ -> arrayOf(
+        DownloadTrackRenderer(C.TRACK_TYPE_VIDEO), DownloadTrackRenderer(C.TRACK_TYPE_AUDIO),
+        DownloadTrackRenderer(C.TRACK_TYPE_TEXT)) }
+
+    private class DownloadTrackRenderer(private val type: Int) : BaseRenderer(type) {
+        override fun getName() = "DownloadTracks$type"
+        override fun supportsFormat(format: Format): Int = RendererCapabilities.create(
+            if (MimeTypes.getTrackType(format.sampleMimeType) == type) C.FORMAT_HANDLED else C.FORMAT_UNSUPPORTED_TYPE)
+        override fun render(positionUs: Long, elapsedRealtimeUs: Long) = Unit
+        override fun isReady() = true
+        override fun isEnded() = false
     }
 
     internal fun adaptiveCatalog(helper: DownloadHelper): AdaptiveTrackCatalog {

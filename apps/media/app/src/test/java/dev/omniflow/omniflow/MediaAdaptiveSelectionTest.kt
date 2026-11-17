@@ -3,13 +3,9 @@ package dev.omniflow.omniflow
 import android.content.Context
 import android.os.Looper
 import androidx.media3.common.C
-import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.StreamKey
-import androidx.media3.exoplayer.BaseRenderer
-import androidx.media3.exoplayer.RendererCapabilities
-import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.offline.DownloadHelper
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -23,7 +19,7 @@ import org.robolectric.annotation.LooperMode
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** Real DownloadHelper/HTTP manifests and selection. Synthetic capabilities do not test device codecs. */
+/** Real DownloadHelper/HTTP manifests using production download capabilities, without device codecs. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE)
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -31,6 +27,7 @@ class MediaAdaptiveSelectionTest {
     @Test fun actualHelperFreezesChosenHlsVideoAndChineseAudioAndKeepsEarlierRequestImmutable() {
         withHelper("HLS") { app, helper ->
             val catalog = MediaOfflineDownloads.adaptiveCatalog(helper)
+            assertDefaultSelectionComplete(catalog)
             val low = catalog.options.first { it.type == C.TRACK_TYPE_VIDEO && it.label.contains("180p") }
             val high = catalog.options.first { it.type == C.TRACK_TYPE_VIDEO && it.label.contains("360p") }
             val chinese = catalog.options.first { it.type == C.TRACK_TYPE_AUDIO && it.label.contains("zh") }
@@ -48,6 +45,7 @@ class MediaAdaptiveSelectionTest {
     @Test fun actualHelperFreezesDashAudioAndVideoWithoutBroadeningToAllTracks() {
         withHelper("DASH") { app, helper ->
             val catalog = MediaOfflineDownloads.adaptiveCatalog(helper)
+            assertDefaultSelectionComplete(catalog)
             val selected = catalog.options.groupBy { it.period to it.type }.values.map { options -> options.first().id }.toSet()
             MediaOfflineDownloads.applyAdaptiveSelection(app, helper, catalog, selected)
             val request = helper.getDownloadRequest("dash-selection", "DASH".toByteArray())
@@ -63,9 +61,7 @@ class MediaAdaptiveSelectionTest {
         assumeTrue("Provide mediaFixtureBaseUrl for real DownloadHelper/HTTP selection", !base.isNullOrBlank())
         val url = base!!.trimEnd('/') + if (kind == "HLS") "/hls/master.m3u8" else "/dash/manifest.mpd"
         val app: Context = RuntimeEnvironment.getApplication()
-        val renderers = RenderersFactory { _, _, _, _, _ -> arrayOf(
-            CapabilitiesRenderer(C.TRACK_TYPE_VIDEO), CapabilitiesRenderer(C.TRACK_TYPE_AUDIO), CapabilitiesRenderer(C.TRACK_TYPE_TEXT)) }
-        val helper = DownloadHelper.Factory().setRenderersFactory(renderers)
+        val helper = DownloadHelper.Factory().setRenderersFactory(MediaOfflineDownloads.adaptiveDownloadRenderers())
             .setDataSourceFactory(MediaHttpDataSources.factory(url))
             .create(MediaItem.Builder().setUri(url).setMimeType(if (kind == "HLS") MimeTypes.APPLICATION_M3U8 else MimeTypes.APPLICATION_MPD).build())
         var prepared = false; var error: IOException? = null
@@ -80,12 +76,10 @@ class MediaAdaptiveSelectionTest {
             block(app, helper)
         } finally { helper.release() }
     }
-    private class CapabilitiesRenderer(private val type: Int) : BaseRenderer(type) {
-        override fun getName() = "FixtureCapabilities$type"
-        override fun supportsFormat(format: Format): Int = RendererCapabilities.create(
-            if (MimeTypes.getTrackType(format.sampleMimeType) == type) C.FORMAT_HANDLED else C.FORMAT_UNSUPPORTED_TYPE)
-        override fun render(positionUs: Long, elapsedRealtimeUs: Long) = Unit
-        override fun isReady() = true
-        override fun isEnded() = false
+    private fun assertDefaultSelectionComplete(catalog: MediaOfflineDownloads.AdaptiveTrackCatalog) {
+        val selected = catalog.options.filter { it.selected }.mapTo(HashSet()) { it.id }
+        val chosen = MediaOfflineDownloads.validateAdaptiveSelection(catalog, selected)
+        assertTrue("default download keeps video", chosen.any { it.type == C.TRACK_TYPE_VIDEO })
+        assertTrue("default download keeps audio", chosen.any { it.type == C.TRACK_TYPE_AUDIO })
     }
 }

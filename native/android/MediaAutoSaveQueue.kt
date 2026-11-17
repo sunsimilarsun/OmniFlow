@@ -96,7 +96,7 @@ internal class MediaAutoSaveQueue(
                 record = updateActive(record.id) { it.copy(state = MediaAutoSaveStore.State.EXPORTING, error = null,
                     directory = it.directory ?: backend.directory(it)) }
                     ?: return@forEach
-                progress(record.id, "正在生成视频文件", null)
+                progress(record.id, "正在生成媒体文件", null)
                 val output = backend.prepare(record, cancelled) { stage, percent -> progress(record.id, stage, percent) }
                 prepared = output
                 checkCancelled(cancelled, record.id)
@@ -106,7 +106,7 @@ internal class MediaAutoSaveQueue(
                 val target = backend.create(record)
                 if (target.published) throw MediaTransferException("SAVE_PUBLICATION_UNCERTAIN")
                 record = updateActive(record.id) { it.copy(destination = target.uri) } ?: return@forEach
-                val written = backend.copy(output, target, cancelled) { progress(record.id, "正在保存视频文件", it) }
+                val written = backend.copy(output, target, cancelled) { progress(record.id, "正在保存媒体文件", it) }
                 checkCancelled(cancelled, record.id)
                 if (written <= 0 || written != output.file.length()) throw MediaTransferException("EXPORT_INCOMPLETE")
                 // Commit the completion proof BEFORE making the file visible.
@@ -116,7 +116,7 @@ internal class MediaAutoSaveQueue(
                 if (!published.published || published.bytes != written) throw MediaTransferException("EXPORT_INCOMPLETE")
                 store.update(record.id) { it.copy(state = MediaAutoSaveStore.State.SAVED,
                     destination = published.uri, error = null) }
-                progress(record.id, if (record.mime == "application/octet-stream") "已保存原始文件" else "已保存视频文件", 100)
+                progress(record.id, if (record.mime == "application/octet-stream") "已保存原始文件" else "已保存媒体文件", 100)
             } catch (error: Exception) {
                 val latest = store.get(record.id) ?: return@forEach
                 val found = runCatching { backend.find(latest) }

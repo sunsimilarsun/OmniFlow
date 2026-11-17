@@ -10,6 +10,8 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import androidx.media3.exoplayer.offline.Download
+import androidx.media3.exoplayer.offline.DownloadRequest
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -112,6 +114,72 @@ class MediaAutoSaveDestinationTest {
         assertEquals("audio/aac" to "aac", sniff(byteArrayOf(0xff.toByte(), 0xf1.toByte(), 0x50, 0x80.toByte())))
         assertNull(sniff(byteArrayOf(0, 0, 0, 24) + "ftypavif".toByteArray()))
         assertNull(sniff("not a known media header".toByteArray()))
+    }
+
+    @Test fun audioContainerEvidencePreservesFlacAndOpusInsteadOfGenericBinary() {
+        val flac = "fLaC".toByteArray() + ByteArray(38)
+        val opus = oggPage("OpusHead".toByteArray() + byteArrayOf(1, 2) + ByteArray(9))
+        val vorbis = oggPage(byteArrayOf(1) + "vorbis".toByteArray() + ByteArray(23))
+        // Header evidence wins over stale URL/MIME hints, including extensionless requests.
+        assertEquals("audio/flac" to "flac", exportFormat(flac, "https://media.example/wrong.mp3", "audio/mpeg"))
+        assertEquals("audio/ogg" to "opus", exportFormat(opus))
+        assertEquals("audio/ogg" to "ogg", exportFormat(vorbis))
+        assertEquals("application/ogg" to "ogg", exportFormat(oggPage("unknown codec".toByteArray())))
+        assertEquals("application/ogg" to "ogg", exportFormat(oggPage("prefixOpusHead".toByteArray() + ByteArray(19))))
+        assertEquals("application/ogg" to "ogg", exportFormat(opus.copyOf(30)))
+        assertEquals("application/ogg" to "ogg", exportFormat(opus.copyOf().apply { this[5] = 3 }))
+        // A packet beyond the bounded 4 KiB inspection limit must not be treated as verified audio.
+        val longPacket = "OpusHead".toByteArray() + ByteArray(4200)
+        assertEquals("application/ogg" to "ogg", exportFormat(oggPage(longPacket)))
+    }
+
+    @Test fun audioFormatFallbackAcceptsFlacAndOpusButNotQueryStringExtensions() {
+        val unknown = "unknown bytes".toByteArray()
+        assertEquals("audio/flac" to "flac", exportFormat(unknown, "https://media.example/track.FLAC?name=x.mp4"))
+        assertEquals("audio/ogg" to "opus", exportFormat(unknown, "https://media.example/track.opus"))
+        assertEquals("audio/flac" to "flac", exportFormat(unknown, mime = " Audio/X-FLAC; rate=44100 "))
+        assertEquals("audio/ogg" to "opus", exportFormat(unknown, mime = "audio/opus"))
+        assertEquals("application/octet-stream" to "bin", exportFormat(unknown, "https://media.example/get?name=track.flac"))
+        assertEquals("application/octet-stream" to "bin", exportFormat(unknown, mime = "audio/*"))
+    }
+
+    @Test fun recognizedAudioPublishesWithItsExtensionMimeAndOriginalBytes() {
+        val backend = MediaAutoSaveAndroidBackend(app)
+        val store = MediaAutoSaveStore(app)
+        val bytes = oggPage("OpusHead".toByteArray() + byteArrayOf(1, 2) + ByteArray(9))
+        val format = exportFormat(bytes)
+        val record = store.request("opus-publication", "录音").let { initial -> store.update(initial.id) {
+            it.copy(state = MediaAutoSaveStore.State.EXPORTING, filename = MediaAutoSaveStore.filename(it, format.second), mime = format.first)
+        }!! }
+        val input = File.createTempFile("audio-source", ".data", app.cacheDir).apply { writeBytes(bytes) }
+        MediaAutoSaveQueue.Prepared(input, format.first, format.second).use { prepared ->
+            val target = backend.create(record)
+            val written = backend.copy(prepared, target, AtomicBoolean()) {}
+            val publishing = store.update(record.id) { it.copy(state = MediaAutoSaveStore.State.PUBLISHING,
+                destination = target.uri, bytes = written) }!!
+            val result = backend.publish(publishing, target)
+            assertTrue(result.published)
+            val row = provider.rows.values.single()
+            assertTrue(row.values.getAsString(MediaStore.MediaColumns.DISPLAY_NAME).endsWith(".opus"))
+            assertEquals("audio/ogg", row.values.getAsString(MediaStore.MediaColumns.MIME_TYPE))
+            assertArrayEquals(bytes, row.file.readBytes())
+        }
+    }
+
+    private fun exportFormat(bytes: ByteArray, url: String = "https://media.example/get?id=1", mime: String? = null): Pair<String, String> {
+        val request = DownloadRequest.Builder("format", Uri.parse(url)).setMimeType(mime).build()
+        val download = Download(request, Download.STATE_COMPLETED, 1, 1, bytes.size.toLong(), 0, Download.FAILURE_REASON_NONE)
+        val file = File.createTempFile("export-format", ".data", app.cacheDir).apply { writeBytes(bytes) }
+        return try { MediaAutoSaveAndroidBackend(app).progressiveFormat(download, file) } finally { file.delete() }
+    }
+
+    private fun oggPage(packet: ByteArray): ByteArray {
+        val lacing = ByteArray(packet.size / 255 + 1) { if (it < packet.size / 255) 255.toByte() else (packet.size % 255).toByte() }
+        return ByteArray(27).apply {
+            "OggS".toByteArray().copyInto(this)
+            this[5] = 2 // Beginning-of-stream page with no continued packet.
+            this[26] = lacing.size.toByte()
+        } + lacing + packet
     }
 
     @Test @Config(sdk = [24]) fun olderAndroidSelectsDirectoryOnceAndReusesPersistentGrant() {

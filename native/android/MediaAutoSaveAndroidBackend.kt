@@ -72,7 +72,7 @@ internal class MediaAutoSaveAndroidBackend(private val app: Context) : MediaAuto
                             if (count == C.RESULT_END_OF_INPUT) break
                             sink.write(buffer, 0, count)
                             copied += count
-                            progress("正在生成视频文件", if (source.download.contentLength > 0)
+                            progress("正在生成媒体文件", if (source.download.contentLength > 0)
                                 ((copied.toDouble() * 100 / source.download.contentLength).toInt()).coerceIn(0, 100) else null)
                         }
                         sink.flush()
@@ -82,7 +82,7 @@ internal class MediaAutoSaveAndroidBackend(private val app: Context) : MediaAuto
                     }
                 } finally { data.close() }
             }
-            val format = if (adaptive) "video/mp4" to "mp4" else sniffFormat(output) ?: progressiveFormat(source.download)
+            val format = if (adaptive) "video/mp4" to "mp4" else progressiveFormat(source.download, output)
             return MediaAutoSaveQueue.Prepared(output, format.first, format.second) { source.reference.close() }
         } catch (error: Exception) {
             output.delete()
@@ -91,8 +91,11 @@ internal class MediaAutoSaveAndroidBackend(private val app: Context) : MediaAuto
         }
     }
 
-    private fun progressiveFormat(download: Download): Pair<String, String> {
-        val mime = download.request.mimeType.orEmpty().lowercase(Locale.ROOT)
+    internal fun progressiveFormat(download: Download, file: File): Pair<String, String> {
+        sniffFormat(file)?.let { return it }
+        val mime = download.request.mimeType.orEmpty().substringBefore(';').trim().lowercase(Locale.ROOT)
+        if (mime in setOf("audio/flac", "audio/x-flac")) return "audio/flac" to "flac"
+        if (mime == "audio/opus") return "audio/ogg" to "opus"
         val byMime = when (mime) {
             "video/mp4" -> "mp4"
             "audio/mp4" -> "m4a"
@@ -112,6 +115,8 @@ internal class MediaAutoSaveAndroidBackend(private val app: Context) : MediaAuto
             "aac" -> "audio/aac" to "aac"
             "ogg", "oga" -> "audio/ogg" to "ogg"
             "wav" -> "audio/wav" to "wav"
+            "flac" -> "audio/flac" to "flac"
+            "opus" -> "audio/ogg" to "opus"
             else -> "application/octet-stream" to "bin"
         }
     }
@@ -267,6 +272,7 @@ internal class MediaAutoSaveAndroidBackend(private val app: Context) : MediaAuto
             if (header.take(4) == listOf(0x1a.toByte(), 0x45.toByte(), 0xdf.toByte(), 0xa3.toByte())) {
                 return if (text(0, length).contains("webm")) "video/webm" to "webm" else "video/x-matroska" to "mkv"
             }
+            if (text(0, 4) == "fLaC") return "audio/flac" to "flac"
             if (text(0, 3) == "ID3") return "audio/mpeg" to "mp3"
             val first = header[0].toInt() and 0xff
             val second = header[1].toInt() and 0xff
@@ -274,7 +280,30 @@ internal class MediaAutoSaveAndroidBackend(private val app: Context) : MediaAuto
             if (first == 0xff && (second and 0xe0) == 0xe0 && (second and 0x18) != 0x08 && (second and 0x06) != 0)
                 return "audio/mpeg" to "mp3"
             if (text(0, 4) == "RIFF" && text(8, 4) == "WAVE") return "audio/wav" to "wav"
-            if (text(0, 4) == "OggS") return "application/ogg" to "ogg"
+            if (text(0, 4) == "OggS") {
+                // Identify only a complete first packet in this bounded beginning-of-stream page.
+                // A codec name elsewhere in payload or a continued packet is not format evidence.
+                if (length >= 27 && header[4] == 0.toByte() && (header[5].toInt() and 3) == 2) {
+                    val segments = header[26].toInt() and 0xff
+                    val packetStart = 27 + segments
+                    if (segments > 0 && packetStart <= length) {
+                        var packetLength = 0
+                        var complete = false
+                        for (index in 27 until packetStart) {
+                            val part = header[index].toInt() and 0xff
+                            packetLength += part
+                            if (part < 255) { complete = true; break }
+                        }
+                        if (complete && packetStart + packetLength <= length) {
+                            if (packetLength >= 19 && text(packetStart, 8) == "OpusHead")
+                                return "audio/ogg" to "opus"
+                            if (packetLength >= 30 && header[packetStart] == 1.toByte() &&
+                                text(packetStart + 1, 6) == "vorbis") return "audio/ogg" to "ogg"
+                        }
+                    }
+                }
+                return "application/ogg" to "ogg"
+            }
             return null
         }
     }

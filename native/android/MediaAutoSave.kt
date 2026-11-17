@@ -59,9 +59,9 @@ internal object MediaAutoSave {
                 !hasDestination(context) -> "已安排保存 · 首次使用请选择保存文件夹"
                 record.error == "BACKGROUND_START_RESTRICTED" -> "已安排保存 · 打开 Media 后继续"
                 record.error == "EXPORT_INTERRUPTED" -> "已安排保存 · 下次打开 Media 时继续"
-                else -> "已安排保存 · 缓存完成后自动生成视频文件"
+                else -> "已安排保存 · 缓存完成后自动生成媒体文件"
             }
-            MediaAutoSaveStore.State.EXPORTING -> live?.stage ?: "正在生成视频文件"
+            MediaAutoSaveStore.State.EXPORTING -> live?.stage ?: "正在生成媒体文件"
             MediaAutoSaveStore.State.CHECKING -> "正在检查已保存文件"
             MediaAutoSaveStore.State.PUBLISHING -> if (record.error == "SAVE_PUBLICATION_PENDING")
                 "保存结果待确认 · 打开 Media 后继续检查" else "正在完成保存"
