@@ -285,8 +285,9 @@ class BrowserMediaRoutingActivityTest {
             invoke(h.activity, "playMedia", tab, audio)
             val sent = sent(h.activity).candidates.single()
             assertEquals(url, sent.uri)
-            assertEquals(top, sent.requestContext!!.headers["Referer"])
-            assertEquals("PreviewAudio/1", sent.requestContext!!.headers["User-Agent"])
+            val context = sent.requestContext!!
+            assertEquals(top, context.headers["Referer"])
+            assertEquals("PreviewAudio/1", context.headers["User-Agent"])
         }
     }
 
