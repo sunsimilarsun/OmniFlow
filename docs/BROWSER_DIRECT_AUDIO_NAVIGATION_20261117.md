@@ -17,7 +17,7 @@
 - debug / benchmark 各 461 项测试，0 失败/错误/跳过；Lint 两变体均 0 错误、0 警告。
 - 优化 APK：`D:\Android\Builds\OmniFlow-browser-direct-audio-20261117\verified\OmniFlow-Browser-0.5.4-dev-16-benchmark.apk`，462526 字节，SHA-256 `800d98a7812dade27a8d7d3dae9983b69156e43a42ae29e53f01f6c961fcc95f`。
 - v2 签名通过，证书 `c56f6e68179eac4a7f98882e2b609e16d493f2e2f754bd5e466b60f6f977d713`；沿用本地测试签名。
-- 编译期间 ADB 再次不显示设备，已向用户请求重新连接，目前尚未安装 0.5.4。此前手机核对版本仍为 Browser 0.5.3-dev / 15、Media 0.5.3-dev / 13；未卸载/清除数据。恢复连接后运行同目录 install-verified.ps1，仅升级 Browser。
+- USB 安装于 `2026-11-17T10:04:13.4331167+00:00` 完成，adb install -r 返回 Success；手机版本 0.5.4-dev / 16，UID 和首次安装时间不变，未卸载/清除数据。Media 继续配套此前已安装的 0.5.3-dev / 13，本轮未改其代码或重新安装。
 
 证据目录：`D:\Android\Builds\OmniFlow-browser-direct-audio-20261117`，构建报告 `verified/build-result.json`，安装状态以 `installation-report.json`（成功后生成）或 `installation-attempt.json` 为准，定向 XML 在 `targeted-junit`。
 
