@@ -21,3 +21,13 @@
 暂停缓存回归特意延迟下载服务的 ADD 投递：先让前台真实播放器取得未完成缓存片段，暂停后再启动后台下载，要求仍能完成；之后核对缓存字节、暂停时长/倍速/拖动能力、从指定位置恢复播放且不新增网络传输。初次全量中该回归揭示了仅暂停渲染而不释放加载器的问题，失败记录保留在交付证据目录，未通过扩大超时或删除断言规避。
 
 最终构建、JUnit、Lint、签名与 APK 哈希证据位于 `D:/Android/Builds/OmniFlow-media-unified-player-20261117`。本轮不触发 GitHub Actions、不推送、不创建 PR、不合并 main；本地签名为既有测试证书。
+
+## 本地交付结果
+
+- 构建源码提交：`d0c3148b7726cb06f19f755190d81285071d8058`，版本 `0.5.1-dev` / code `11`。构建前后 152 个输入文件指纹一致，53 份生成源与 canonical 源逐字节一致。
+- Debug 与优化 Benchmark 均构建成功，各执行 328 项测试，失败、错误、跳过均为 0；各包含 12 项必需的真实 HTTP 缓存/导出用例。构建脚本的 5 项 Python 回归和 HTTP fixture 的 9 项回归也已通过。
+- 两种构建 Lint 均为 0 错误、79 警告；与上一版 91 警告按 issue、message、文件名逐项比较，没有新增警告。最终比对发现的两条旧试播文案资源已删除，并重新完成构建检查。
+- 优化 APK：`D:/Android/Builds/OmniFlow-media-unified-player-20261117/OmniFlow-Media-0.5.1-dev-11-optimized.apk`，2,255,060 字节；SHA-256 `a4befda9a7add30c7d5784073d922c822075f43e955a450eb4cd054760f3e1d9`。
+- Debug APK：同目录 `OmniFlow-Media-0.5.1-dev-11-debug.apk`；SHA-256 `cc41544fd9693a19db47abcee51c218f354af87d7f6b9389426efec37a38522b`。
+- 签名继续使用既有本地测试证书，v2 验签通过。实际优化 DEX 已确认 HLS/DASH 反射工厂与所需公开构造器仍在；实际 manifest 已确认统一完整播放器、PiP、Browser 交接和缓存能力声明，旧 Trial Activity 已移除。
+- 综合证据：交付目录 `delivery-report.json`、`apk-audit/manifest-verification.json`、`apk-audit/reflective-factory-verification.json`。本轮未安装手机、未执行真机验收；Browser 0.5.0 源码与协议不变。
