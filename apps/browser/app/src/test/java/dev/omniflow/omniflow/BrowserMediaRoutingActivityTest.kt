@@ -104,10 +104,10 @@ class BrowserMediaRoutingActivityTest {
     }
 
     private fun observe(tab: Any, url: String, source: String = top,
-                        extraHeaders: Map<String, String> = emptyMap(), method: String = "GET") {
+                        extraHeaders: Map<String, String> = emptyMap(), method: String = "GET", mainFrame: Boolean = false) {
         val request = object : WebResourceRequest {
             override fun getUrl() = Uri.parse(url)
-            override fun isForMainFrame() = false
+            override fun isForMainFrame() = mainFrame
             override fun isRedirect() = false
             override fun hasGesture() = false
             override fun getMethod() = method
@@ -115,6 +115,12 @@ class BrowserMediaRoutingActivityTest {
         }
         val view = browser(tab)
         shadowOf(view).webViewClient.shouldInterceptRequest(view, request)
+    }
+
+    private fun startDocument(tab: Any, url: String) {
+        val view = browser(tab)
+        view.loadUrl(url)
+        shadowOf(view).webViewClient.onPageStarted(view, url, null)
     }
 
     private fun candidate(tab: Any, url: String) = sniffer(tab).snapshot().single { it.url == url }
@@ -143,6 +149,105 @@ class BrowserMediaRoutingActivityTest {
             CookieManager.getInstance().setCookie(url, "fixture$index=${"x".repeat(1000)}; Secure; Path=/")
         }
         assertTrue(CookieManager.getInstance().getCookie(url)!!.length > 4096)
+    }
+
+    @Test fun directAudioRequestBeforeNavigationKeepsItsKnownSourceAndExactEncodedUrl() {
+        harness(pageQueue = true).use { h ->
+            val tab = tab(h.activity)
+            val raw = "https://audio.example/Top排行榜/周报1.m4a?sig=a%2Bb"
+            val encoded = java.net.URI(raw).toASCIIString()
+            observe(tab, encoded, extraHeaders = mapOf("User-Agent" to "MainAudio/1", "Cookie" to "old_page=never-copy",
+                "Authorization" to "never-copy", "Origin" to "https://example.org"), mainFrame = true)
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            startDocument(tab, raw)
+            val selected = candidate(tab, encoded)
+            assertEquals("AUDIO", selected.kind)
+            assertEquals(top, selected.sourceDocumentUrl)
+            assertFalse(frames(tab).contains(top, selected.pageGeneration))
+            invoke(h.activity, "scanDom", tab, false)
+            shadowOf(browser(tab)).lastEvaluatedJavascriptCallback.onReceiveValue(snapshot(rows = listOf(
+                JSONObject().put("source", "dom").put("url", encoded).put("hint", "audio").put("documentUrl", encoded))))
+            assertEquals(1, sniffer(tab).groupedSnapshot().size)
+            CookieManager.getInstance().setCookie(encoded, "target_session=fixture; Secure; Path=/")
+            invoke(h.activity, "playMedia", tab, selected)
+            val sent = sent(h.activity)
+            BrowserTrialPlaybackContract.validate(sent)
+            assertEquals("https://example.org/", sent.pageUrl)
+            val wire = sent.candidates.single()
+            assertEquals(encoded, wire.uri)
+            assertEquals("audio/*", wire.mimeType)
+            assertEquals("https://audio.example/", wire.requestContext!!.resourceOrigin)
+            assertEquals(top, wire.requestContext.headers["Referer"])
+            assertEquals("MainAudio/1", wire.requestContext.headers["User-Agent"])
+            assertTrue(wire.requestContext.headers["Cookie"]!!.contains("target_session=fixture"))
+            assertFalse(wire.requestContext.headers.values.any { it.contains("never-copy") })
+        }
+    }
+
+    @Test fun directAudioAfterNavigationKeepsOnlyAnActuallyKnownPreviousSource() {
+        for (ref in listOf(top, "https://unknown.example/not-the-previous-page")) {
+            harness().use { h ->
+                val tab = tab(h.activity)
+                val audio = "https://example.org/music/song.m4a"
+                startDocument(tab, audio)
+                observe(tab, audio, source = ref, extraHeaders = mapOf("Origin" to "https://unknown.example"), mainFrame = true)
+                val selected = candidate(tab, audio)
+                assertEquals(if (ref == top) top else audio, selected.sourceDocumentUrl)
+                invoke(h.activity, "playMedia", tab, selected)
+                val wire = sent(h.activity)
+                BrowserTrialPlaybackContract.validate(wire)
+                assertEquals(if (ref == top) top else null, wire.candidates.single().requestContext!!.headers["Referer"])
+                assertNull(wire.candidates.single().requestContext!!.headers["Origin"])
+            }
+        }
+    }
+
+    @Test fun nonGetMainNavigationCannotReuseAnEarlierGetOrLateVerification() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val audio = "https://audio.example/song.m4a"
+            startDocument(tab, audio)
+            observe(tab, audio, mainFrame = true)
+            val old = candidate(tab, audio)
+            assertTrue(sniffer(tab).canProbe(old.url, old.contextIdentity, old.pageGeneration))
+            observe(tab, audio, method = "POST", mainFrame = true)
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            assertFalse(sniffer(tab).canProbe(old.url, old.contextIdentity, old.pageGeneration))
+            assertFalse(sniffer(tab).observeProbeResult(old.url, MediaProbePolicy.Result("AUDIO", "late synthetic result"),
+                old.contextIdentity, old.pageGeneration))
+            invoke(h.activity, "playMedia", tab, old)
+            assertNull(shadowOf(h.activity).nextStartedActivity)
+            invoke(h.activity, "scanDom", tab, false)
+            shadowOf(browser(tab)).lastEvaluatedJavascriptCallback.onReceiveValue(snapshot(rows = listOf(
+                JSONObject().put("source", "dom").put("url", audio).put("hint", "audio").put("documentUrl", audio))))
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            shadowOf(browser(tab)).downloadListener.onDownloadStart(audio, "Agent", "", "audio/mp4", -1L)
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            observe(tab, audio, mainFrame = true)
+            val restored = candidate(tab, audio)
+            assertTrue(sniffer(tab).canProbe(restored.url, restored.contextIdentity, restored.pageGeneration))
+            assertTrue(sniffer(tab).observeProbeResult(restored.url, MediaProbePolicy.Result("AUDIO", "new synthetic GET result"),
+                restored.contextIdentity, restored.pageGeneration))
+        }
+    }
+
+    @Test fun postOnlyAndLaterHtmlNavigationCannotInventOrRetainMainMediaGet() {
+        harness().use { h ->
+            val tab = tab(h.activity)
+            val audio = "https://audio.example/song.m4a"
+            observe(tab, audio, method = "POST", mainFrame = true)
+            startDocument(tab, audio)
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            startDocument(tab, "https://example.org/another.html")
+            observe(tab, audio, mainFrame = true)
+            startDocument(tab, "https://example.org/final.html")
+            startDocument(tab, audio)
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+            observe(tab, audio, mainFrame = true)
+            assertEquals(1, sniffer(tab).snapshot().size)
+            startDocument(tab, "https://example.org/done.html")
+            assertTrue(sniffer(tab).snapshot().isEmpty())
+        }
     }
 
     @Test fun onePlayClickQueuesSamePlayerAlternativesWithoutAnotherMenu() {

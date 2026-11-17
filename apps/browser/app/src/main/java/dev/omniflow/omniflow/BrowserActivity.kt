@@ -94,6 +94,7 @@ class BrowserActivity : Activity() {
         val sniffer: MediaSniffer = MediaSniffer(),
         val playbackContexts: BrowserPlaybackContext.Store = BrowserPlaybackContext.Store(),
         val frameSources: BrowserMediaFrameSources = BrowserMediaFrameSources(),
+        val mainMediaNavigation: BrowserMainMediaNavigation = BrowserMainMediaNavigation(),
         val domScanGate: BrowserDomScanGate = BrowserDomScanGate(),
         val frameScanScheduled: java.util.concurrent.atomic.AtomicLong = java.util.concurrent.atomic.AtomicLong(-1L),
         var nextFrameScanAt: Long = 0L,
@@ -913,6 +914,24 @@ class BrowserActivity : Activity() {
                     val observation = BrowserMediaFrameSources.Observation(requestUrl, request.method,
                         accept, observedHeaders, contextIdentity,
                         observedGeneration, request.isForMainFrame)
+                    if (request.isForMainFrame && MediaSniffer.detectKind(requestUrl) != null) {
+                        val changed = tab.mainMediaNavigation.observeChange(observation, sourceDocument)
+                        changed?.resolved?.let {
+                            observeMainMediaRequest(tab, it)
+                        }
+                        if (!request.method.equals("GET", true) && changed?.matchesCurrent == true &&
+                            tab.document.epoch == changed.generation) {
+                            changed.revoked?.observation?.let { previous ->
+                                tab.sniffer.discardObservation(previous.url, previous.contextIdentity, changed.generation)
+                            }
+                            tab.sniffer.snapshot().filter {
+                                it.source in setOf(MediaSniffer.Source.DOM, MediaSniffer.Source.PERFORMANCE) &&
+                                    BrowserMainMediaNavigation.sameUrl(it.url, requestUrl) &&
+                                    BrowserMainMediaNavigation.sameUrl(it.sourceDocumentUrl, tab.document.url)
+                            }.forEach { tab.sniffer.discardObservation(it.url, it.contextIdentity, changed.generation) }
+                        }
+                        return
+                    }
                     if (sourceDocument == null) {
                         // Retain bounded noncredential evidence while a current-page frame snapshot
                         // catches up with its early requests. An arbitrary Referer never grants access.
@@ -974,7 +993,7 @@ class BrowserActivity : Activity() {
                 tab.userScriptResults.clear()
                 if (currentTab() === tab) dismissReader()
                 tab.blockedCount.set(0)
-                resetMediaDocument(tab, url ?: tab.url)
+                resetMediaDocumentState(tab, url ?: tab.url, navigation = true)
                 tab.loadFailed = false
                 tab.url = url ?: tab.url
                 scheduleSessionSave()
@@ -1163,6 +1182,10 @@ class BrowserActivity : Activity() {
         }
         browser.setDownloadListener(DownloadListener { url, userAgent, disposition, mime, _ ->
             if (tab.browser !== browser || currentTab() !== tab || !resumed) return@DownloadListener
+            if (tab.mainMediaNavigation.knownNonGet(url, tab.document.epoch)) {
+                showMessage("此媒体来自非 GET 请求，请使用网页提供的播放或保存方式")
+                return@DownloadListener
+            }
             val mimeKind = MediaSniffer.kindForMimeType(mime)
             val detectedKind = MediaSniffer.detectKind(url)
             val kind = if (detectedKind in setOf("HLS", "DASH")) detectedKind else mimeKind ?: detectedKind
@@ -1170,6 +1193,12 @@ class BrowserActivity : Activity() {
             if (kind != null || known || mime.orEmpty().startsWith("video/", true) || mime.orEmpty().startsWith("audio/", true)) {
                 if (!sniffingEnabled) showMessage("此下载是媒体资源，请开启媒体检测后验证并交给 Media")
                 else {
+                    val mainRequest = tab.mainMediaNavigation.observed(url, tab.document.epoch)
+                    if (mainRequest != null) {
+                        observeMainMediaRequest(tab, mainRequest)
+                        showMediaCandidates()
+                        return@DownloadListener
+                    }
                     val hint = when {
                         kind == "HLS" -> "hls"
                         kind == "DASH" -> "dash"
@@ -1178,6 +1207,7 @@ class BrowserActivity : Activity() {
                     }
                     tab.sniffer.observeDom(url, hint, MediaRequestContext.forCandidate(tab.url, url, emptyMap(), userAgent.orEmpty()),
                         "download:${tab.document.context}", tab.document.epoch)
+                    tab.sniffer.observeSource(url, "download:${tab.document.context}", tab.document.epoch, tab.document.url)
                     showMediaCandidates()
                 }
             } else requestDownload(url, userAgent, disposition, mime)
@@ -2404,6 +2434,19 @@ class BrowserActivity : Activity() {
             tab.sniffer.observeSource(observation.url, observation.contextIdentity, generation, sourceDocument)
         if (observedActiveTab === tab) scheduleMediaIndicatorUpdate()
     }
+    /** Main-document evidence belongs to this exact request, including its known initiating source. */
+    private fun observeMainMediaRequest(tab: Tab, resolved: BrowserMediaFrameSources.ResolvedObservation) {
+        val request = resolved.observation
+        val generation = request.generation
+        if (!sniffingEnabled || tab.document.epoch != generation || request.method != "GET" ||
+            tab.mainMediaNavigation.source(request.url, request.contextIdentity, generation) != resolved.sourceDocumentUrl) return
+        val ua = request.headers["User-Agent"].orEmpty()
+        val headers = MediaRequestContext.forCandidate(resolved.sourceDocumentUrl, request.url, request.headers, ua)
+        tab.playbackContexts.record(request.url, request.contextIdentity, generation, request.headers)
+        tab.sniffer.observeRequest(request.url, true, headers, request.accept, request.contextIdentity, generation)
+        tab.sniffer.observeSource(request.url, request.contextIdentity, generation, resolved.sourceDocumentUrl)
+        if (observedActiveTab === tab) scheduleMediaIndicatorUpdate()
+    }
     private fun stopLateMediaObservation() {
         lateMediaObservation?.let(browserSearchHandler::removeCallbacks)
         lateMediaObservation = null
@@ -2439,7 +2482,9 @@ class BrowserActivity : Activity() {
         }.also { browserSearchHandler.postDelayed(it, 2000L) }
         return true
     }
-    private fun resetMediaDocument(tab: Tab, url: String) {
+    private fun resetMediaDocument(tab: Tab, url: String) = resetMediaDocumentState(tab, url, navigation = false)
+
+    private fun resetMediaDocumentState(tab: Tab, url: String, navigation: Boolean) {
         if (lateMediaTab === tab) stopLateMediaObservation()
         tab.blobFollowupStarted = false
         mediaAutoVerifier.forget(tab.sniffer)
@@ -2452,7 +2497,9 @@ class BrowserActivity : Activity() {
         tab.frameSources.reset(url, epoch)
         tab.frameScanScheduled.set(-1L)
         tab.nextFrameScanAt = 0L
+        tab.mainMediaNavigation.reset(url, epoch, navigation)
         tab.document = DocumentSnapshot(url, UUID.randomUUID().toString(), epoch)
+        tab.mainMediaNavigation.observed(url, epoch)?.let { observeMainMediaRequest(tab, it) }
     }
     private fun scheduleDomObservation() {
         stopDomObservation()
@@ -2505,8 +2552,11 @@ class BrowserActivity : Activity() {
                     val userAgent = browser.settings.userAgentString.orEmpty()
                     for (i in 0 until minOf(rows.length(), MediaSniffer.MAX_CANDIDATES)) {
                         val row = rows.optJSONObject(i) ?: continue
-                        val url = row.optString("url")
-                        val sourceDocument = row.optString("documentUrl").ifBlank { page }.substringBefore('#')
+                        val rawUrl = row.optString("url")
+                        if (tab.mainMediaNavigation.knownNonGet(rawUrl, generation)) continue
+                        val url = tab.mainMediaNavigation.observed(rawUrl, generation)?.observation?.url ?: rawUrl
+                        val rawDocument = row.optString("documentUrl").ifBlank { page }.substringBefore('#')
+                        val sourceDocument = tab.mainMediaNavigation.currentDocument(rawDocument, generation) ?: rawDocument
                         if (!tab.frameSources.contains(sourceDocument, generation)) continue
                         val headers = MediaRequestContext.forCandidate(sourceDocument, url, emptyMap(), userAgent)
                         val sourceContext = MediaRequestContext.sha256(sourceDocument)
@@ -2621,6 +2671,9 @@ class BrowserActivity : Activity() {
         trialSelectionDialog = null
     }
     private fun playbackDocument(tab: Tab, candidate: MediaSniffer.Candidate): String? {
+        if (tab.mainMediaNavigation.knownNonGet(candidate.url, candidate.pageGeneration) &&
+            BrowserMainMediaNavigation.sameUrl(candidate.url, tab.document.url)) return null
+        tab.mainMediaNavigation.source(candidate.url, candidate.contextIdentity, candidate.pageGeneration)?.let { return it }
         val document = candidate.sourceDocumentUrl.ifBlank { candidate.pageUrl }.substringBefore('#')
         return document.takeIf { tab.frameSources.contains(it, candidate.pageGeneration) }
     }

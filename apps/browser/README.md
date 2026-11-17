@@ -1,6 +1,10 @@
 # OmniFlow Browser
 
-独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.5.3-dev` / `15`，minSdk 24、targetSdk 36。只编译本目录的源码，浏览功能不需要安装 Core、Search 或 Media；统一播放器、本页资源列表、自动完整缓存与保存文件请配套 Media `0.5.3-dev` / `13`。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
+独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.5.4-dev` / `16`，minSdk 24、targetSdk 36。只编译本目录的源码，浏览功能不需要安装 Core、Search 或 Media；统一播放器、本页资源列表、自动完整缓存与保存文件请配套 Media `0.5.3-dev` / `13`。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
+
+## 0.5.4 直接媒体地址识别
+
+修复直接打开 `.m4a` 等媒体文件时，主请求与页面开始回调的先后顺序导致资源丢失的问题。只接续实际观察到的主文档 GET，按精确地址、上下文和导航代次保存已确认的来源；普通网页导航、过期记录和非 GET 请求不变成播放候选。中文与百分号编码仅用于当前媒体文档的等价匹配，实际播放 URL 和签名查询不改写。配套 Media 继续使用 0.5.3 / 13。
 
 ## 0.5.3 本页资源列表与音频
 

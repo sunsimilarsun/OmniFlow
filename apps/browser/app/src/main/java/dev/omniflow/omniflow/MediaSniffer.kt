@@ -73,6 +73,7 @@ class MediaSniffer {
     }
     data class Diagnostic(val host: String, val reason: String, val status: Status = Status.UNVERIFIED)
     private val potentials = LinkedHashMap<String, Potential>()
+    private val discardedObservations = linkedSetOf<String>()
     private val diagnostics = LinkedHashMap<String, Diagnostic>()
 
     private val candidates = LinkedHashMap<String, Candidate>()
@@ -98,6 +99,7 @@ class MediaSniffer {
     fun beginPage(pageUrl: String): Long {
         epoch++
         candidates.clear(); potentials.clear(); diagnostics.clear(); fragments.clear(); protectedUrls.clear(); sources.clear()
+        discardedObservations.clear()
         encryptedUrls.clear()
         fragmentUrlKeys.clear(); nonGetUrls.clear(); performanceIds.clear(); nonGetOverflow = false
         attempted.clear(); attemptSequence = 0L
@@ -109,6 +111,18 @@ class MediaSniffer {
     @Synchronized
     fun clear() {
         beginPage("")
+    }
+
+    /** Revoke only this observed main-navigation context; unrelated GET subresources remain intact. */
+    @Synchronized internal fun discardObservation(url: String, contextIdentity: String, generation: Long) {
+        if (generation != epoch) return
+        val id = key(url.substringBefore('#'), contextIdentity)
+        val removedCandidate = candidates.remove(id)
+        val removedPotential = potentials.remove(id)
+        if (removedCandidate != null || removedPotential != null) {
+            sources.remove(id); attempted.remove(id); diagnostics.remove(id)
+            if (discardedObservations.size < MAX_CANDIDATES + MediaProbePolicy.MAX_PENDING_REQUESTS) discardedObservations += id
+        }
     }
 
     /** The caller must validate frame ownership before binding this already-observed resource. */
@@ -186,6 +200,7 @@ class MediaSniffer {
         if (candidates.values.any { it.url == safe } || potentials.values.any { it.url == safe }) return false
         val id = key(safe, contextIdentity)
         if (id in fragments) return false
+        if (id in discardedObservations) return false
         if (performanceIds.size >= BrowserDynamicMediaSources.MAX_HISTORY_RESOURCES) return false
         val changed = record(safe, resource.kind, Source.PERFORMANCE, safeHeaders, contextIdentity, expectedGeneration)
         if (changed) {
@@ -262,7 +277,7 @@ class MediaSniffer {
         val safe = safeHttpUrl(url) ?: return false
         if (expectedGeneration != epoch) return false
         val id = key(safe, contextIdentity)
-        if (id in fragments) return false
+        if (id in fragments || id in discardedObservations) return false
         val potential = potentials[id]
         val existing = candidates[id]
         if (existing?.status == Status.PROTECTED || safe in protectedUrls || blockedPerformance(id, safe)) return false
@@ -626,6 +641,7 @@ class MediaSniffer {
         if (expectedGeneration != epoch) return false
         val id = key(url, contextIdentity)
         if (id in fragments) return false
+        if (source == Source.REQUEST) discardedObservations.remove(id)
         val existing = candidates[id]
         if (existing != null && source != Source.DOM && !(source == Source.REQUEST && existing.source != Source.REQUEST) &&
             (existing.safeHeaders.isNotEmpty() || safeHeaders.isEmpty())) return false
