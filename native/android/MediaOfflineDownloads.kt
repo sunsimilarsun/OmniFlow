@@ -71,7 +71,7 @@ object MediaOfflineDownloads {
     private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
     private val preparing = mutableMapOf<String, MutableList<(Result<AddResult>) -> Unit>>()
     private val activeDownloadNamespaces = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    @Volatile private var cacheContext: Context? = null
+    @Volatile private var cacheContext: java.lang.ref.WeakReference<Context>? = null
 
     private val freshStartReasons = setOf("VALIDATOR_ABSENT", "VALIDATOR_WEAK_DATE", "VALIDATOR_MISSING", "VALIDATOR_ADDED")
 
@@ -138,7 +138,7 @@ object MediaOfflineDownloads {
     }
 
     private fun readerReleased(id: String) {
-        val app = cacheContext ?: return
+        val app = cacheContext?.get() ?: return
         if (cacheNamespace(app, id) == id) return
         io.execute { runCatching { cleanupRetiredGenerations(app, id) } }
     }
@@ -291,7 +291,7 @@ object MediaOfflineDownloads {
     private fun getCache(context: Context): SimpleCache {
         cache?.let { return it }
         val app = context.applicationContext
-        cacheContext = app
+        cacheContext = java.lang.ref.WeakReference(app)
         val directory = File(app.noBackupFilesDir, DIRECTORY).also {
             check(it.isDirectory || it.mkdirs()) { "CACHE_DIRECTORY_FAILED" }
         }
