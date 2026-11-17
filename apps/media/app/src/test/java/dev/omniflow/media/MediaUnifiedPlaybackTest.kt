@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.offline.Download
@@ -428,11 +429,28 @@ class MediaUnifiedPlaybackCacheTest {
                 await("seeking a paused player retains the selected position") { owner.snapshot().positionMs == 4_000L }
                 assertFalse(owner.snapshot().wantsPlay)
                 assertFalse(owner.player.isPlaying)
-                controller.play()
-                await("same canonical player resumes from the paused seek", { playbackDiagnostics(owner, candidate.item.id, fixture) }) {
-                    owner.player.isPlaying
+                // Sample the first real playing event. A later await() return can advance the
+                // simulated clock and turn an otherwise correct seek into a timing-only failure.
+                var resumedAt: Long? = null
+                var resumedMediaId: String? = null
+                val resumeListener = object : Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        if (isPlaying && resumedAt == null) {
+                            resumedAt = owner.player.currentPosition
+                            resumedMediaId = owner.player.currentMediaItem?.mediaId
+                        }
+                    }
                 }
-                assertTrue("Resume keeps the paused seek rather than restarting", owner.snapshot().positionMs in 4_000L..4_999L)
+                owner.player.addListener(resumeListener)
+                try {
+                    controller.play()
+                    await("same canonical player resumes from the paused seek", { playbackDiagnostics(owner, candidate.item.id, fixture) }) {
+                        owner.player.isPlaying && resumedAt != null
+                    }
+                } finally { owner.player.removeListener(resumeListener) }
+                assertEquals("Resume must keep the selected media", candidate.item.id, resumedMediaId)
+                assertTrue("Resume keeps the paused seek rather than restarting: firstPlaying=$resumedAt," +
+                    " afterAwait=${owner.snapshot().positionMs}, mediaId=$resumedMediaId", checkNotNull(resumedAt) in 4_000L..4_999L)
                 assertEquals(1.5f, owner.snapshot().speed, 0f)
                 assertEquals(playerNetworkAtCompletion, MediaNetworkStats.snapshot().playerNetwork)
                 assertEquals(networkAtCompletion, MediaNetworkStats.snapshot().downloadNetwork)

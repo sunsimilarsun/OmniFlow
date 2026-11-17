@@ -175,7 +175,6 @@ internal class MediaValidatedDataSource(
         } catch (error: IOException) {
             runCatching { upstream.close() }
             val reason = MediaPlaybackAddressPolicy.reason(error)?.code ?: "NETWORK_ERROR"
-            onFailure(reason)
             throw MediaTransferException(reason)
         }
     }
@@ -206,7 +205,6 @@ internal class MediaValidatedDataSource(
         throw error
     } catch (error: IOException) {
         val reason = MediaPlaybackAddressPolicy.reason(error)?.code ?: "NETWORK_ERROR"
-        onFailure(reason)
         throw MediaTransferException(reason)
     }
 
