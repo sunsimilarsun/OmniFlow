@@ -3,6 +3,7 @@ package dev.omniflow.omniflow
 import android.os.Looper
 import android.provider.Settings
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Future
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -15,6 +16,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
@@ -24,10 +26,10 @@ class SearchPermissionMonitorDedupTest {
     private val denied = SearchPermissionStateMonitor.Snapshot(
         SearchAssistantAccess.State(true, false, "host_permission_required", false), false, false)
 
-    private fun await(drainUi: Boolean = true, condition: () -> Boolean) {
+    private fun await(condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
         while (System.nanoTime() < deadline) {
-            if (drainUi) shadowOf(Looper.getMainLooper()).idle()
+            shadowOf(Looper.getMainLooper()).idle()
             if (condition()) return
             Thread.sleep(5)
         }
@@ -40,7 +42,7 @@ class SearchPermissionMonitorDedupTest {
             CompletableFuture<SearchPermissionStateMonitor.Snapshot>().also { pending.put(it) }.get()
     }
 
-    private fun completeProbe(reader: ControlledReader, advanceMs: Long,
+    private fun completeProbe(reader: ControlledReader, monitor: SearchPermissionStateMonitor, advanceMs: Long,
                               result: Result<SearchPermissionStateMonitor.Snapshot>) {
         val main = shadowOf(Looper.getMainLooper())
         // Only one timer becomes due at a time. Keep its read blocked until idleFor returns,
@@ -48,8 +50,13 @@ class SearchPermissionMonitorDedupTest {
         main.idleFor(advanceMs, TimeUnit.MILLISECONDS)
         val response = reader.pending.poll(8, TimeUnit.SECONDS)
         assertNotNull("The due permission probe must start", response)
+        val coordinator = ReflectionHelpers.getField<SearchLoadCoordinator>(monitor, "reader")
+        val inFlight = ReflectionHelpers.getField<Future<*>>(coordinator, "active")
+        assertNotNull("The started permission probe must own a task", inFlight)
         result.fold({ response!!.complete(it) }, { response!!.completeExceptionally(it) })
-        await(drainUi = false) { !main.isIdle }
+        // This task completes only after posting its own result. Any unrelated Looper
+        // work is insufficient evidence that this probe has reached the delivery queue.
+        inFlight.get(8, TimeUnit.SECONDS)
         main.idle()
     }
 
@@ -62,16 +69,16 @@ class SearchPermissionMonitorDedupTest {
         try {
             monitor.start()
             for (advance in longArrayOf(0, 250, 550, 1000, 1700)) {
-                completeProbe(reader, advance, Result.success(denied))
+                completeProbe(reader, monitor, advance, Result.success(denied))
                 assertEquals(1, seen.size)
                 assertEquals(1, invalidations.get())
             }
             app.contentResolver.notifyChange(Settings.Secure.getUriFor("voice_interaction_service"), null)
-            completeProbe(reader, 0, Result.success(denied))
+            completeProbe(reader, monitor, 0, Result.success(denied))
             assertEquals(1, seen.size)
             assertEquals(1, invalidations.get())
             monitor.refresh(forceDelivery = false)
-            completeProbe(reader, 0, Result.success(denied.copy(contacts = true)))
+            completeProbe(reader, monitor, 0, Result.success(denied.copy(contacts = true)))
             assertTrue(seen.last().contacts)
             assertEquals(2, seen.size)
             assertEquals("contact grants do not change shortcut visibility", 1, invalidations.get())
@@ -108,13 +115,13 @@ class SearchPermissionMonitorDedupTest {
         try {
             monitor.start()
             for (advance in longArrayOf(0, 250, 550, 1000, 1700)) {
-                completeProbe(reader, advance, Result.failure(IllegalStateException("fixture failure")))
+                completeProbe(reader, monitor, advance, Result.failure(IllegalStateException("fixture failure")))
                 assertEquals(1, seen.size)
             }
             assertTrue(seen.single().assistant.voiceQueryFailed)
             assertNotNull(seen.single().error)
             monitor.refresh(forceDelivery = false)
-            completeProbe(reader, 0, Result.success(denied))
+            completeProbe(reader, monitor, 0, Result.success(denied))
             assertNull(seen.last().error)
             assertEquals(listOf(false, true), seen.map { it == denied })
         } finally { monitor.close() }

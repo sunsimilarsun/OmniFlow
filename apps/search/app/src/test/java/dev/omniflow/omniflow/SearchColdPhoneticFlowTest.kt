@@ -79,6 +79,7 @@ class SearchColdPhoneticFlowTest {
 
     @Test fun namesAndPackagesReturnBeforeAndDuringBlockedIcuThenFullSearchRecallsPinyin() {
         val gate = gate()
+        worker { NativeLocalSearch.prepareAppNames(app, CancellationSignal()) }.get(5, TimeUnit.SECONDS)
         assertEquals(setOf("微讯"), appTitles(search("微", NativeLocalSearch.JointSource.FAST_NAMES).get(5, TimeUnit.SECONDS)))
         assertEquals(0, SearchColdPinyinShadow.reads.get())
         assertEquals(0, SearchColdPinyinShadow.initializations.get())
@@ -131,6 +132,7 @@ class SearchColdPhoneticFlowTest {
         entered(gate)
         SearchColdLauncherShadow.chatLabel = "新航"
         NativeLocalSearch.invalidateCaches()
+        worker { NativeLocalSearch.prepareAppNames(app, CancellationSignal()) }.get(5, TimeUnit.SECONDS)
         assertEquals(setOf("新航"), appTitles(search("新", NativeLocalSearch.JointSource.FAST_NAMES).get(5, TimeUnit.SECONDS)))
         gate.release.countDown()
         val failure = assertThrows(ExecutionException::class.java) { old.get(5, TimeUnit.SECONDS) }

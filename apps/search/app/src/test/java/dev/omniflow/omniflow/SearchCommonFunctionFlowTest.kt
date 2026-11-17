@@ -18,6 +18,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.util.ReflectionHelpers
 
 /** Exercises the real FAST retrieval, ranking and result actions. Alipay is not installed;
  * these are search/navigation checks, not proof that a third-party URI works on a phone.
@@ -44,14 +45,36 @@ class SearchCommonFunctionFlowTest {
     private fun action(panel: FloatingSearchPanel, titlePrefix: String) = views(panel.results).firstOrNull {
         it.isEnabled && it.isClickable && it.contentDescription?.toString()?.startsWith(titlePrefix) == true
     }
-    private fun await(note: String, condition: () -> Boolean) {
+    private fun await(note: String, diagnostics: (() -> String)? = null, condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
         while (System.nanoTime() < deadline) {
             shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS)
             if (condition()) return
             Thread.sleep(8)
         }
-        fail("Timed out: $note")
+        val detail = diagnostics?.let { read -> runCatching(read)
+            .getOrElse { "diagnostics failed: ${it.javaClass.simpleName}" } }
+        fail("Timed out: $note" + (detail?.let { "; $it" } ?: ""))
+    }
+    /** Failure-only observation of this synthetic fixture; no extra wait, source reads or writes. */
+    private fun queryDiagnostics(activity: SearchMainActivity, panel: FloatingSearchPanel): String {
+        val presented = ReflectionHelpers.getField<Any?>(activity, "lastPresented")
+        val batch = presented?.let { ReflectionHelpers.getField<Any>(it, "batch") }
+        val status = batch?.let { ReflectionHelpers.getField<NativeLocalSearch.Result?>(it, "status") }
+        val pending = batch?.let { ReflectionHelpers.getField<List<String>>(it, "pendingSources") }
+        val coordinator = ReflectionHelpers.getField<Any>(activity, "providers")
+        val states = synchronized(coordinator) {
+            ReflectionHelpers.getField<Map<String, Any>>(coordinator, "running").mapValues { (_, lane) ->
+                ReflectionHelpers.getField<Any>(lane, "state").toString()
+            }
+        }
+        return "fixtureQuery=${panel.input.text}; generation=${ReflectionHelpers.getField<Long>(activity, "requestGeneration")}; " +
+            "configurationReady=${ReflectionHelpers.getField<Boolean>(activity, "configurationReady")}; " +
+            "presentationComplete=${ReflectionHelpers.getField<Boolean>(activity, "presentationComplete")}; " +
+            "directoryActive=${ReflectionHelpers.getField<Any?>(activity, "directorySignal") != null}; " +
+            "directoryNeedsRefresh=${NativeLocalSearch.appNamesNeedRefresh(app)}; " +
+            "apps=${status?.appDiscoveryStatus}; configured=${status?.configuredShortcutsStatus}; " +
+            "picked=${status?.pickedShortcutStatus}; itemCount=${status?.items?.size}; pending=$pending; providers=$states"
     }
     private fun panel(activity: SearchMainActivity): FloatingSearchPanel {
         val panel = views(activity.window.decorView).filterIsInstance<FloatingSearchPanel>().single()
@@ -68,7 +91,9 @@ class SearchCommonFunctionFlowTest {
             val panel = panel(controller.get())
             for (query in listOf("扫一扫", "扫码", "支付宝扫码", "zfb", "alipay", "支付宝 扫码", "\"支付宝扫码\"")) {
                 panel.input.setText(query)
-                await("saved scan matches $query") { action(panel, rule.name + "，") != null }
+                await("saved scan matches $query", diagnostics = { queryDiagnostics(controller.get(), panel) }) {
+                    action(panel, rule.name + "，") != null
+                }
                 assertEquals(query, "my_qr", NativeRouteStore.loadAll(app).single { it.id == rule.id }.alias)
                 if (query.contains("支付宝")) assertNull(action(panel, "添加或试用"))
             }

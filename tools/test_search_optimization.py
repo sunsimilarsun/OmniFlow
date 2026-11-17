@@ -33,7 +33,9 @@ class SearchOptimizationSourceTest(unittest.TestCase):
         s=text('SearchMainActivity');self.assertIn('SearchQueryBatchPolicy.collect',s)
         self.assertIn('{ it is OperationCanceledException }',s);self.assertIn('currentLocal.failures > 0',s)
         self.assertIn('enriched?.local?.takeIf { it.failures == 0 }',s)
-        self.assertIn('enriched?.static?.takeIf { it.failures == 0 } ?: staticResult',s)
+        # Optional phonetics fall back to the independently delivered saved-static lane.
+        self.assertIn('enriched?.static?.takeIf { it.failures == 0 }',s)
+        self.assertIn('?: update?.values?.get("saved_static")?.static ?: staticResult',s)
     def test_all_keyword_statuses_merged(self):
         s=text('SearchMainActivity');self.assertIn('SearchQueryBatchPolicy.mergeStatus(results.map(field))',s)
         self.assertIn('contactsStatus = merge { it.contactsStatus }',s)

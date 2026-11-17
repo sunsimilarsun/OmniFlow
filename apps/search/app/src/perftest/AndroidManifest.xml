@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Included only with the explicit local searchPerf build property. -->
+    <instrumentation android:name="dev.omniflow.omniflow.SearchPerfInstrumentation"
+        android:targetPackage="dev.omniflow.search.perftest"
+        android:functionalTest="true" android:handleProfiling="false" />
+</manifest>

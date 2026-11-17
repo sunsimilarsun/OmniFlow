@@ -37,6 +37,7 @@ class SearchIncrementalResultFlowTest {
     private lateinit var controller: ActivityController<SearchMainActivity>
     private val activity get() = controller.get()
     private lateinit var panel: FloatingSearchPanel
+    private var suppliedGeneration = 0L
     private val defaultRule = NativeRouteStore.Rule("web", "网页搜索", "web",
         "https://example.org/search?q={query}", "system")
 
@@ -58,28 +59,39 @@ class SearchIncrementalResultFlowTest {
         }
         fail("Timed out: $note; rows=" + descendants(panel.results).filterIsInstance<TextView>().map { it.text })
     }
-    private fun finishPresentation() = await("presentation finished") {
-        ReflectionHelpers.getField<Boolean>(activity, "presentationComplete")
+    private fun assertSuppliedQueryCurrent() {
+        assertEquals("The manual-batch fixture must not let background discovery replace its query",
+            suppliedGeneration, ReflectionHelpers.getField<Long>(activity, "requestGeneration").toLong())
+    }
+    private fun finishPresentation() {
+        await("presentation finished") { ReflectionHelpers.getField<Boolean>(activity, "presentationComplete") }
+        assertSuppliedQueryCurrent()
     }
     private fun icons(): List<Future<*>> = ReflectionHelpers.getField(activity, "resultIconJobs")
     private fun finishIcons() {
         await("icon jobs finished") { icons().all { it.isDone } }
         shadowOf(Looper.getMainLooper()).idle()
+        assertSuppliedQueryCurrent()
     }
     private fun newQuery(raw: String) {
         panel.input.setText(raw) // Exercises the real immediate action revocation.
+        // scheduleSearch now starts an independent directory preparation on every cache miss.
+        // cancelSearch deliberately leaves that task alive in production, so a manual-batch
+        // fixture must cancel both; otherwise its completion starts an unrelated real query.
+        invoke("cancelAppDirectory")
         invoke("cancelSearch") // Cancel discovery; only completed batches below are delivered.
+        suppliedGeneration = ReflectionHelpers.getField(activity, "requestGeneration")
     }
     private fun deliver(items: List<NativeLocalSearch.Item>, pending: List<String> = emptyList(),
         contacts: Boolean = false, calendar: Boolean = false) {
         val batchClass = Class.forName("dev.omniflow.omniflow.SearchMainActivity\$QueryBatch")
-        val constructor = batchClass.declaredConstructors.single { it.parameterCount == 7 }
+        val constructor = batchClass.declaredConstructors.single { it.parameterCount == 8 }
             .apply { isAccessible = true }
         val raw = panel.input.text.toString()
         val status = NativeLocalSearch.Result(items, contacts, calendar,
             appDiscoveryStatus = "available", contactsStatus = "not_searched", calendarStatus = "not_searched")
         val batch = constructor.newInstance(SearchQueryParser.parse(raw), items, status, false,
-            emptyList<String>(), null, pending)
+            emptyList<String>(), null, pending, NativeLocalSearch.appDirectoryToken(app))
         invoke("presentBatch", raw, batch)
     }
     private fun compact(title: String, id: String = title) = NativeLocalSearch.Item("static_shortcut",
@@ -105,6 +117,7 @@ class SearchIncrementalResultFlowTest {
             card("来源与快捷入口") != null }
         (invoke("getPermissionMonitor") as SearchPermissionStateMonitor).stop()
         ReflectionHelpers.getField<SearchLoadCoordinator>(activity, "personalLoader").cancel()
+        invoke("cancelAppDirectory") // This fixture supplies batches; a warmup must not restart its query.
         invoke("cancelSearch")
         measure()
     }

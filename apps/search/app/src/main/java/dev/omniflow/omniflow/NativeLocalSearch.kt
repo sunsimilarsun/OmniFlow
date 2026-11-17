@@ -29,8 +29,8 @@ import android.provider.ContactsContract.CommonDataKinds.Phone
 /**
  * Local search for the one native Router UI.
  *
- * Only runs after text input, on a worker thread. It never silently requests
- * permissions, indexes personal data, calls Flutter, or initializes WebView.
+ * Search and public app preparation run on worker threads. They never silently request
+ * permissions, index personal data, call Flutter, or initialize WebView.
  * The existing Flutter settings page explicitly requests optional permissions.
  */
 object NativeLocalSearch {
@@ -108,12 +108,48 @@ object NativeLocalSearch {
     private data class LauncherSnapshot(
         val loadedAtMs: Long, val items: List<LauncherEntry>, val status: String,
         val identity: String = "", val generation: Long = 0L, val truncated: Boolean = false,
-        val readingsReady: Boolean = false
+        val readingsReady: Boolean = false, val locale: String = ""
     )
     private const val LAUNCHER_TTL_MS = 60000L
     @Volatile private var launcherSnapshot: LauncherSnapshot? = null
     private val launcherGeneration = AtomicLong()
     private val readingCache = SearchPreparedTextCache<String, String?>(1024)
+
+    private fun launcherIdentity(context: Context): String =
+        "${Process.myUid()}:${context.packageName}:${context.applicationInfo.dataDir}"
+
+    private fun launcherLocale(context: Context): String = context.resources.configuration.locales.toLanguageTags()
+
+    /** UI/query guard for hard invalidation only. A soft TTL refresh does not revoke usable
+     * public candidates. This reads no PackageManager, provider, preferences or discovery lock. */
+    internal fun appDirectoryToken(context: Context): String =
+        "${launcherIdentity(context)}|${launcherLocale(context)}|${launcherGeneration.get()}"
+
+    /** A TTL is a refresh request, not a hard invalidation. Queries never acquire the discovery
+     * lock, touch PackageManager or start ICU. Package/user/locale changes cannot reuse old rows. */
+    private fun cachedLauncherNames(context: Context): LauncherSnapshot? {
+        val snapshot = launcherSnapshot ?: return null
+        return snapshot.takeIf { it.generation == launcherGeneration.get() &&
+            it.identity == launcherIdentity(context) && it.locale == launcherLocale(context) }
+    }
+
+    private fun checkLauncherSnapshot(context: Context, snapshot: LauncherSnapshot) {
+        if (snapshot.identity.isNotEmpty() && (snapshot.generation != launcherGeneration.get() ||
+                snapshot.identity != launcherIdentity(context) || snapshot.locale != launcherLocale(context)))
+            throw OperationCanceledException()
+    }
+
+    internal fun appNamesNeedRefresh(context: Context): Boolean {
+        val snapshot = cachedLauncherNames(context) ?: return true
+        return SystemClock.elapsedRealtime() - snapshot.loadedAtMs !in 0 until LAUNCHER_TTL_MS
+    }
+
+    /** The caller owns the bounded background lane and generation/session checks. */
+    internal fun prepareAppNames(context: Context, cancellation: CancellationSignal) {
+        check(Looper.myLooper() != Looper.getMainLooper()) { "应用目录必须在后台准备" }
+        checkCancellation(cancellation)
+        launcherNames(context, cancellation)
+    }
 
     /** Explicit refresh/package-change hook. No binder calls, listeners or disk work on the caller. */
     fun invalidateCaches() {
@@ -179,7 +215,8 @@ object NativeLocalSearch {
             entry.copy(reading = readingForMatching(entry.label))
         }, readingsReady = true)
         checkCancellation(cancellation)
-        if (launcherGeneration.get() != names.generation) throw OperationCanceledException()
+        if (launcherGeneration.get() != names.generation || names.locale != launcherLocale(context))
+            throw OperationCanceledException()
         if (launcherGeneration.get() == names.generation && launcherSnapshot === names)
             launcherSnapshot = enriched
         return enriched
@@ -188,13 +225,16 @@ object NativeLocalSearch {
     private fun launcherNames(context: Context, cancellation: CancellationSignal?): LauncherSnapshot {
         val now = SystemClock.elapsedRealtime()
         val generation = launcherGeneration.get()
-        val identity = "${Process.myUid()}:${context.packageName}:${context.applicationInfo.dataDir}"
+        val identity = launcherIdentity(context)
+        val locale = launcherLocale(context)
         launcherSnapshot?.takeIf {
-            it.identity == identity && it.generation == generation && now - it.loadedAtMs in 0 until LAUNCHER_TTL_MS
+            it.identity == identity && it.locale == locale && it.generation == generation &&
+                now - it.loadedAtMs in 0 until LAUNCHER_TTL_MS
         }?.let { return it }
         return synchronized(this) {
             launcherSnapshot?.takeIf {
-                it.identity == identity && it.generation == generation && now - it.loadedAtMs in 0 until LAUNCHER_TTL_MS
+                it.identity == identity && it.locale == locale && it.generation == generation &&
+                    now - it.loadedAtMs in 0 until LAUNCHER_TTL_MS
             }?.let { return@synchronized it }
             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             val pm = context.packageManager
@@ -212,6 +252,7 @@ object NativeLocalSearch {
                 checkCancellation(cancellation)
                 val info = entry.activityInfo ?: continue
                 val pkg = info.packageName
+                if (!info.enabled || info.applicationInfo?.enabled == false) continue
                 if (pkg == context.packageName || pkg in entries) continue
                 if (entries.size >= 512) { truncated = true; break }
                 val label = runCatching { entry.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } }
@@ -230,8 +271,9 @@ object NativeLocalSearch {
                 for (entry in fallback.getOrDefault(emptyList())) {
                     checkCancellation(cancellation)
                     val pkg = entry.componentName.packageName
+                    if (!entry.applicationInfo.enabled) continue
                     if (pkg == context.packageName || pkg in entries) continue
-                if (entries.size >= 512) { truncated = true; break }
+                    if (entries.size >= 512) { truncated = true; break }
                     val label = runCatching { entry.label?.toString()?.takeIf { it.isNotBlank() } }
                         .getOrNull()?.take(200) ?: pkg
                     entries.putIfAbsent(pkg, LauncherEntry(pkg, label,
@@ -246,8 +288,21 @@ object NativeLocalSearch {
                 else -> "empty"
             }
             checkCancellation(cancellation)
-            if (launcherGeneration.get() != generation) throw OperationCanceledException()
-            LauncherSnapshot(SystemClock.elapsedRealtime(), entries.values.toList(), status, identity, generation, truncated)
+            if (launcherGeneration.get() != generation || locale != launcherLocale(context))
+                throw OperationCanceledException()
+            // A normal TTL refresh need not discard completed readings for unchanged names.
+            // A hard invalidation/locale change never inherits them from the previous snapshot.
+            val previous = cachedLauncherNames(context)?.takeIf { it.readingsReady }
+            val previousEntries = previous?.items?.associateBy { it.packageName }.orEmpty()
+            val readingsReady = previous != null && entries.values.all { entry ->
+                previousEntries[entry.packageName]?.let {
+                    it.label == entry.label && it.componentName == entry.componentName
+                } == true
+            }
+            val rows = entries.values.map { entry -> if (readingsReady)
+                entry.copy(reading = previousEntries.getValue(entry.packageName).reading) else entry }
+            LauncherSnapshot(SystemClock.elapsedRealtime(), rows, status, identity, generation, truncated,
+                readingsReady, locale)
                 .also { launcherSnapshot = it }
         }
     }
@@ -377,7 +432,7 @@ object NativeLocalSearch {
 
     internal data class JointResult(val result: Result, val verifiedMatches: Set<Item>, val warnings: List<String>)
 
-    internal enum class JointSource { ALL, FAST, FAST_NAMES, SYSTEM_SHORTCUTS, CONTACTS, CALENDAR, APP_SEARCH }
+    internal enum class JointSource { ALL, FAST, FAST_NAMES, APPS_CACHED, SYSTEM_SHORTCUTS, CONTACTS, CALENDAR, APP_SEARCH }
 
     /** Discovery receives no query. Its own bounded lane must never delay local matches. */
     private fun searchAppEndpoints(context: Context, cancellation: CancellationSignal,
@@ -408,21 +463,29 @@ object NativeLocalSearch {
         check(Looper.myLooper() != Looper.getMainLooper()) { "本机搜索必须在后台执行" }
         checkCancellation(cancellation)
         if (source == JointSource.APP_SEARCH) return searchAppEndpoints(context, cancellation, scopes)
-        if (NativeSearchUtilities.looksLikeCalculation(text) || !shouldSearchLocal(text))
+        val cachedAppsOnly = source == JointSource.APPS_CACHED
+        if (NativeSearchUtilities.looksLikeCalculation(text) || !shouldSearchLocal(text)) {
+            if (cachedAppsOnly) return JointResult(Result(emptyList(), false, false,
+                appsEnabled = scopes.apps, appDiscoveryStatus = if (scopes.apps) "not_searched" else "disabled"),
+                emptySet(), emptyList())
             return JointResult(search(context, text, cancellation, scopes), emptySet(), emptyList())
+        }
         val plan = SearchCandidatePolicy.plan(text)
         val fast = source in setOf(JointSource.ALL, JointSource.FAST, JointSource.FAST_NAMES)
-        val includePhonetics = source != JointSource.FAST_NAMES
+        val cachedApps = source == JointSource.FAST_NAMES || cachedAppsOnly
+        val includePhonetics = !cachedApps
         val systemShortcuts = source in setOf(JointSource.ALL, JointSource.SYSTEM_SHORTCUTS)
         val contacts = source in setOf(JointSource.ALL, JointSource.CONTACTS)
         val calendar = source in setOf(JointSource.ALL, JointSource.CALENDAR)
         val warnings = linkedSetOf<String>()
         val items = ArrayList<Item>()
         val verified = HashSet<Item>()
-        val readings = SearchTranscriptionMemo(::readingForMatching)
+        // A read-only query may use completed snapshot readings, but a miss must never
+        // initialize ICU. This includes the query text itself and secondary shortcut labels.
+        val readings = SearchTranscriptionMemo { value -> if (includePhonetics) readingForMatching(value) else null }
         fun transcribe(value: String): String? {
             checkCancellation(cancellation)
-            return if (includePhonetics) readings.read(value) else null
+            return readings.read(value)
         }
         fun score(fields: List<String>, label: String, pkg: String, allowFullName: Boolean = false,
                   secondary: String? = null): Int? = SearchCandidatePolicy.rank(plan, fields, { term ->
@@ -442,8 +505,10 @@ object NativeLocalSearch {
             items += selected.items; verified += selected.items
         }
         var appsSnapshot = LauncherSnapshot(0L, emptyList(), "disabled")
-        val appStatus = if (!fast) "not_searched" else if (!scopes.apps) "disabled" else guardedProvider {
-            appsSnapshot = launcherApps(context, cancellation, includePhonetics)
+        val appStatus = if (!fast && !cachedAppsOnly) "not_searched" else if (!scopes.apps) "disabled" else guardedProvider {
+            appsSnapshot = if (cachedApps) cachedLauncherNames(context)
+                ?: LauncherSnapshot(0L, emptyList(), "pending")
+                else launcherApps(context, cancellation, includePhonetics)
             // A names-only snapshot has not tried ICU; do not mistake its nulls for confirmed
             // unavailable readings. Completed phonetic snapshots reuse confirmed nulls too.
             if (appsSnapshot.readingsReady) appsSnapshot.items.forEach { readings.seed(it.label, it.reading) }
@@ -456,9 +521,16 @@ object NativeLocalSearch {
                     componentName = entry.componentName, rank = rank)
             })
         }
+        if (cachedAppsOnly) {
+            checkCancellation(cancellation)
+            checkLauncherSnapshot(context, appsSnapshot)
+            return JointResult(Result(items, false, false, appsSnapshot.items.size, scopes.apps,
+                appDiscoveryStatus = if (appStatus == "available") appsSnapshot.status else appStatus),
+                verified, warnings.toList())
+        }
         // Slow lanes start after FAST has published. Reading an existing public snapshot needs
         // no PackageManager call or launcher lock, even when that source later stalls.
-        val knownSnapshot = if (fast) appsSnapshot else launcherSnapshot
+        val knownSnapshot = if (fast) appsSnapshot else cachedLauncherNames(context)
         val knownApps = knownSnapshot?.items.orEmpty()
         if (knownSnapshot?.readingsReady == true) knownApps.forEach { readings.seed(it.label, it.reading) }
         val appNames = knownApps.associate { it.packageName to it.label }
@@ -544,6 +616,7 @@ object NativeLocalSearch {
             granted(context, Manifest.permission.READ_CALENDAR)
         if (calendarGranted) items += calendarRows
         checkCancellation(cancellation)
+        if (fast) checkLauncherSnapshot(context, appsSnapshot)
         return JointResult(Result(items, contactsGranted, calendarGranted, appsSnapshot.items.size, scopes.apps,
             appDiscoveryStatus = if (appStatus == "available") appsSnapshot.status else appStatus,
             shortcutStatus = if (shortcutReadStatus == "available") shortcuts.status else shortcutReadStatus,

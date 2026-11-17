@@ -81,14 +81,17 @@ class SearchAppShortcutMenuFlowTest {
         if (view is ViewGroup) for (index in 0 until view.childCount) addAll(views(view.getChildAt(index)))
     }
     private fun texts(view: View) = views(view).filterIsInstance<TextView>().map { it.text.toString() }
-    private fun await(note: String, condition: () -> Boolean) {
+    private fun await(note: String, diagnostics: (() -> String)? = null, condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
         while (System.nanoTime() < deadline) {
             shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.MILLISECONDS)
             if (condition()) return
             Thread.sleep(8)
         }
-        fail("Timed out: $note")
+        val details = diagnostics?.let { inspect ->
+            runCatching(inspect).getOrElse { "diagnostics failed: ${it.javaClass.simpleName}: ${it.message}" }
+        }
+        fail("Timed out: $note" + if (details == null) "" else "; $details")
     }
     private fun <T> background(block: () -> T): T {
         val task = FutureTask { block() }
@@ -130,8 +133,44 @@ class SearchAppShortcutMenuFlowTest {
         assertTrue(requireNotNull(action(panel, "$label，快捷入口")).performClick())
         val dialog = requireNotNull(ShadowAlertDialog.getLatestAlertDialog())
         assertTrue(dialog.isShowing)
-        if (ready) await("package shortcuts loaded") { list(dialog).adapter?.count == 1 && list(dialog).isEnabled }
+        if (ready) await("package shortcuts loaded", diagnostics = { menuDiagnostics(panel, dialog) }) {
+            list(dialog).adapter?.count == 1 && list(dialog).isEnabled
+        }
         return dialog
+    }
+    private fun menuDiagnostics(panel: FloatingSearchPanel, dialog: AlertDialog): String {
+        fun field(target: Any?, name: String): Any? = if (target == null) null else
+            runCatching { ReflectionHelpers.getField<Any?>(target, name) }
+                .getOrElse { "<${it.javaClass.simpleName}>" }
+        val activity = generateSequence(panel.context) { context ->
+            (context as? ContextWrapper)?.baseContext?.takeIf { it !== context }
+        }.take(8).filterIsInstance<SearchMainActivity>().firstOrNull()
+        val menu = field(activity, "appShortcutMenu")
+        val rows = dialog.window?.decorView?.let { views(it).filterIsInstance<ListView>().singleOrNull() }
+        val cancellation = field(menu, "cancellation") as? android.os.CancellationSignal
+        return listOf(
+            "dialog.isShowing=${dialog.isShowing}",
+            "dialog.text=${dialog.window?.decorView?.let(::texts)}",
+            "rows.count=${rows?.adapter?.count}",
+            "rows.enabled=${rows?.isEnabled}",
+            "rows.visibility=${rows?.visibility}",
+            "query=${panel.input.text}",
+            "generation=${field(activity, "requestGeneration")}",
+            "presentationComplete=${field(activity, "presentationComplete")}",
+            "resumedForInput=${field(activity, "resumedForInput")}",
+            "appShortcutMenu.present=${menu != null}",
+            "appShortcutMenu.sameDialog=${field(menu, "dialog") === dialog}",
+            "directoryRefreshPending=${field(activity, "directoryRefreshPending")}",
+            "permissionRefreshPending=${field(activity, "permissionRefreshPending")}",
+            "menu.active=${field(menu, "active")}",
+            "menu.loadProblem=${field(menu, "loadProblem")}",
+            "menu.rows=${(field(menu, "rows") as? List<*>)?.size}",
+            "menu.saving=${field(menu, "saving")}",
+            "menu.opening=${field(menu, "opening")}",
+            "menu.cancellation.isCanceled=${cancellation?.isCanceled}",
+            "fixtureGate.entered=${ShortcutMenuLauncherShadow.gate?.entered?.count}",
+            "fixtureGate.release=${ShortcutMenuLauncherShadow.gate?.release?.count}"
+        ).joinToString(", ")
     }
     private fun list(dialog: AlertDialog) = views(dialog.window!!.decorView).filterIsInstance<ListView>().single()
     private fun click(dialog: AlertDialog, position: Int = 0) {

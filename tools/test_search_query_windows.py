@@ -16,11 +16,11 @@ class QueryWindowWiring(unittest.TestCase):
         self.assertNotIn('prepare(', s)
     def test_static_full_query_single_dispatch(self):
         s = source('SearchMainActivity')
-        block = s.split('val staticQueries =', 1)[1].split('val aliasResult =', 1)[0]
+        block = s.split('val staticQueries =', 1)[1].split('fun provider(', 1)[0]
         self.assertIn('listOf(actual)', block)
         self.assertIn('choicesReady', block)
         self.assertNotIn('NativeStaticShortcutStore.search(', s)
-        self.assertIn('SearchStaticShortcutQuery.search(applicationContext, query, signal, false)', block)
+        self.assertEqual(block.count('SearchStaticShortcutQuery.search(applicationContext, query, staticSignal, false)'), 1)
         self.assertIn('SearchQueryBatchPolicy.collect(staticQueries, checkEnrichment', s)
         self.assertIn('SearchStaticShortcutQuery.search(applicationContext, query, enrichmentSignal)', s)
     def test_static_hide_before_scoring(self):

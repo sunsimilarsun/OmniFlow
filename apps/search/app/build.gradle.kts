@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Opt-in local measurement package. The delivery APK never includes its runner.
+val searchPerf = providers.gradleProperty("searchPerf").orNull == "true"
+
 android {
     namespace = "dev.omniflow.search"
     compileSdk = 36
@@ -11,8 +14,9 @@ android {
         applicationId = "dev.omniflow.search"
         minSdk = 24
         targetSdk = 36
-        versionCode = 36
-        versionName = "0.26.17-dev"
+        versionCode = 37
+        versionName = "0.26.18-dev"
+        if (searchPerf) applicationId = "dev.omniflow.search.perftest"
     }
     buildTypes {
         getByName("release") {
@@ -34,6 +38,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    if (searchPerf) sourceSets.getByName("benchmark") {
+        java.srcDir("src/perftest/java")
+        manifest.srcFile("src/perftest/AndroidManifest.xml")
+    }
 }
 
 kotlin {
