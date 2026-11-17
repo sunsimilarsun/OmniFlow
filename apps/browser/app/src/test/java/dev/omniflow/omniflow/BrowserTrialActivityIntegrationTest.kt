@@ -247,7 +247,7 @@ class BrowserTrialActivityIntegrationTest {
             }
             invoke(h.activity, "showMediaList", tab)
             val list = ShadowAlertDialog.getLatestAlertDialog()
-            resourceButton(list, "查看").performClick()
+            resourceButton(list, if (blob) "查看网页入口" else "查看").performClick()
             val explanation = ShadowAlertDialog.getLatestAlertDialog()
             assertNotSame(list, explanation)
             assertTrue(explanation.isShowing)
