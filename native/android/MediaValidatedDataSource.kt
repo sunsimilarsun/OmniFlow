@@ -12,7 +12,6 @@ import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.ContentMetadataMutations
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
 
 /** Validators are checked before new bytes reach the cache; changed versions never get appended. */
 @OptIn(UnstableApi::class)
@@ -29,7 +28,6 @@ internal class MediaValidatedDataSource(
         private const val ETAG = "custom_media_etag"
         private const val MODIFIED = "custom_media_modified"
         private const val RESPONSE_DATE = "custom_media_response_date"
-        private val validatedInProcess = ConcurrentHashMap.newKeySet<String>()
     }
     private var remaining = C.LENGTH_UNSET.toLong()
     private var budgetBytes = 0L
@@ -59,7 +57,8 @@ internal class MediaValidatedDataSource(
         val saved = MediaRepresentationPolicy.Version(metadata.get(ETAG, "").orEmpty(),
             metadata.get(MODIFIED, "").orEmpty(), ContentMetadata.getContentLength(metadata), metadata.get(RESPONSE_DATE, "").orEmpty())
         val oldBytes = cache.getCachedBytes(key, 0, C.LENGTH_UNSET.toLong())
-        if (oldBytes > 0 && key !in validatedInProcess && saved.validator == null)
+        // Process lifetime is not evidence that a second response contains the same bytes.
+        if (oldBytes > 0 && saved.validator == null)
             fail("UNVERIFIABLE_RESUME", if (saved.modified.isBlank()) "VALIDATOR_ABSENT" else "VALIDATOR_WEAK_DATE")
         val scoped = if (MediaSourcePolicy.sameOrigin(rootUrl, url))
             MediaSourcePolicy.safeHeaders(url, headers) else emptyMap()
@@ -91,14 +90,7 @@ internal class MediaValidatedDataSource(
             if (header("Content-Encoding")?.let { !it.equals("identity", true) } == true)
                 fail("HTTP_ENCODING_UNSUPPORTED")
             if (oldBytes > 0) {
-                if (saved.validator != null) {
-                    MediaRepresentationPolicy.reuseIssue(saved, current)?.let { fail(MediaRepresentationPolicy.failureReason(it), it) }
-                } else {
-                    // Preserve the in-process, validator-free path only when neither response
-                    // claims a validator. New validators cannot authorize already cached bytes.
-                    if (current.validator != null) fail("UNVERIFIABLE_RESUME", "VALIDATOR_ADDED")
-                    if (MediaRepresentationPolicy.changed(saved, current)) fail("CONTENT_CHANGED")
-                }
+                MediaRepresentationPolicy.reuseIssue(saved, current)?.let { fail(MediaRepresentationPolicy.failureReason(it), it) }
             }
             val priorTarget = ContentMetadata.getRedirectedUri(metadata)?.toString() ?: url
             if (oldBytes > 0 && upstream.uri?.toString()?.let { it != priorTarget } == true)
@@ -129,7 +121,9 @@ internal class MediaValidatedDataSource(
                 }
             }
             val mutations = ContentMetadataMutations()
-            if (status == 206) mutations.set("custom_media_range", 1L)
+            mutations.set("custom_media_single_response", if (current.validator == null ||
+                status == 200 && dataSpec.length > 0) 1L else 0L)
+            if (status == 206) mutations.set("custom_media_range", if (current.validator != null) 1L else 0L)
             else if (status == 200 && dataSpec.length > 0)
                 mutations.set("custom_media_no_range", 1L)
             if (current.etag.isNotBlank()) mutations.set(ETAG, current.etag)
@@ -138,7 +132,6 @@ internal class MediaValidatedDataSource(
             if (current.length >= 0) ContentMetadataMutations.setContentLength(mutations, current.length)
             ContentMetadataMutations.setRedirectedUri(mutations, upstream.uri?.takeIf { it.toString() != url })
             cache.applyContentMetadataMutations(key, mutations)
-            validatedInProcess.add(key)
             val available = if (sequential) current.length - dataSpec.position else result
             remaining = rangeLength ?: if (dataSpec.length == C.LENGTH_UNSET.toLong()) available else
                 if (available == C.LENGTH_UNSET.toLong()) dataSpec.length else minOf(available, dataSpec.length)

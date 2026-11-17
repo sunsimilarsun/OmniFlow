@@ -78,6 +78,78 @@ class MediaBrowserSessionOwnerTest {
         } finally { owner.close() }
     }
 
+    @Test fun pageGroupsKeepAutomaticFallbackInsideTheSelectedResourceAndManualSelectionRetainsContext() {
+        val attempts = mutableListOf<String>()
+        fun source(name: String) = candidate(name, "$name-private") {
+            synchronized(attempts) { attempts.add(name) }; throw IOException("synthetic")
+        }
+        val a = source("a"); val backup = source("a-backup"); val b = source("b")
+        val resources = listOf(MediaBrowserSessions.PageResource("video-a", listOf(a, backup)),
+            MediaBrowserSessions.PageResource("video-b", listOf(b)))
+        val token = checkNotNull(MediaBrowserSessions.offer(MediaBrowserSessions.Request(listOf(a, backup),
+            pageResources = resources, selectedResourceId = "video-a")))
+        val session = checkNotNull(MediaBrowserSessions.claim(token))
+        val owner = PlaybackSessionOwner(app)
+        try {
+            owner.selectBrowser(session)
+            await { session.currentIndex == 1 && owner.snapshot().error.isNotEmpty() && !owner.snapshot().preparing }
+            assertEquals(listOf("a", "a-backup"), synchronized(attempts) { attempts.toList() })
+            assertEquals("video-a", session.resource.id)
+            assertFalse(owner.selectBrowserResource("unknown"))
+            assertEquals(backup.item.id, owner.selection?.id)
+            assertTrue(owner.selectBrowserResource("video-b"))
+            await { session.resource.id == "video-b" && owner.snapshot().error.isNotEmpty() && !owner.snapshot().preparing }
+            assertEquals(listOf("a", "a-backup", "b"), synchronized(attempts) { attempts.toList() })
+            assertEquals("b-private", session.candidate.headers["Cookie"])
+            assertEquals(MediaAutoCache.identity(b.item.url, b.headers), owner.selection?.id)
+            assertTrue(owner.selectBrowserResource("video-b"))
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(13))
+            assertEquals(3, attempts.size)
+            assertSame(session, MediaBrowserSessions.peek(token))
+        } finally { owner.close() }
+    }
+
+    @Test fun saveOnlyDirectoryDoesNotPrepareOtherGroupsAndReattachmentRetainsManualSelection() {
+        val attempts = AtomicInteger()
+        val a = candidate("save-a") { attempts.incrementAndGet(); throw IOException() }
+        val b = candidate("save-b") { attempts.incrementAndGet(); throw IOException() }
+        val resources = listOf(MediaBrowserSessions.PageResource("a", listOf(a)), MediaBrowserSessions.PageResource("b", listOf(b)))
+        val token = checkNotNull(MediaBrowserSessions.offer(MediaBrowserSessions.Request(listOf(a), saveOnly = true,
+            pageResources = resources, selectedResourceId = "a")))
+        val session = checkNotNull(MediaBrowserSessions.claim(token))
+        val owner = PlaybackSessionOwner(app)
+        try {
+            owner.selectBrowser(session, wantsPlay = false)
+            assertTrue(owner.selectBrowserResource("b", wantsPlay = false))
+            owner.selectBrowser(session, wantsPlay = true)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(20))
+            assertEquals(b.item.id, owner.selection?.id)
+            assertEquals("b", session.resource.id)
+            assertFalse(owner.snapshot().wantsPlay)
+            assertEquals(0, attempts.get())
+        } finally { owner.close() }
+    }
+
+    @Test fun originalSaveIntentIsOneShotAndCannotMoveToAnotherPageResourceOnReentry() {
+        val a = candidate("intent-a") { throw IOException() }
+        val b = candidate("intent-b") { throw IOException() }
+        val request = MediaBrowserSessions.Request(listOf(a), saveOnly = true,
+            pageResources = listOf(MediaBrowserSessions.PageResource("a", listOf(a)), MediaBrowserSessions.PageResource("b", listOf(b))),
+            selectedResourceId = "a")
+        val firstToken = checkNotNull(MediaBrowserSessions.offer(request))
+        val first = checkNotNull(MediaBrowserSessions.claim(firstToken))
+        assertTrue(first.consumeInitialSaveRequest())
+        assertFalse(first.consumeInitialSaveRequest())
+        first.resourceIndex = 1
+        assertFalse(first.consumeInitialSaveRequest())
+        MediaBrowserSessions.release(firstToken)
+        val second = checkNotNull(MediaBrowserSessions.claim(checkNotNull(MediaBrowserSessions.offer(request))))
+        second.resourceIndex = 1
+        assertFalse(second.consumeInitialSaveRequest())
+        second.resourceIndex = 0
+        assertFalse(second.consumeInitialSaveRequest())
+    }
+
     @Test fun pauseCancelsLatePreparationAndResumeKeepsCandidateSpeedAndTrackPreference() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -291,6 +363,50 @@ class MediaBrowserSessionOwnerTest {
             if (client == null) MediaController.releaseFuture(future)
             serviceController.destroy()
             shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test fun realServiceSelectsPageResourceOnlyWithItsCurrentOpaqueSessionToken() {
+        val attempts = AtomicInteger()
+        val a = candidate("page-a", "a-private") { attempts.incrementAndGet(); throw IOException() }
+        val b = candidate("page-b", "b-private") { attempts.incrementAndGet(); throw IOException() }
+        val token = checkNotNull(MediaBrowserSessions.offer(MediaBrowserSessions.Request(listOf(a), saveOnly = true,
+            pageResources = listOf(MediaBrowserSessions.PageResource("a", listOf(a)), MediaBrowserSessions.PageResource("b", listOf(b))),
+            selectedResourceId = "a")))
+        val serviceController = Robolectric.buildService(MediaPlaybackService::class.java).create()
+        val session = MediaPlaybackService::class.java.getDeclaredField("mediaSession").apply { isAccessible = true }
+            .get(serviceController.get()) as MediaSession
+        val future = MediaController.Builder(app, session.token).buildAsync()
+        var client: PlaybackSessionClient? = null
+        try {
+            await { future.isDone }
+            val connected = PlaybackSessionClient::class.java.getDeclaredConstructor(MediaController::class.java)
+                .apply { isAccessible = true }.newInstance(future.get())
+            client = connected
+            val initial = connected.selectBrowser(token, false); await { initial.isDone }
+            assertEquals(SessionResult.RESULT_SUCCESS, initial.get().resultCode)
+            val stale = connected.selectBrowserResource("expired", "b"); await { stale.isDone }
+            val unknown = connected.selectBrowserResource(token, "missing"); await { unknown.isDone }
+            assertNotEquals(SessionResult.RESULT_SUCCESS, stale.get().resultCode)
+            assertNotEquals(SessionResult.RESULT_SUCCESS, unknown.get().resultCode)
+            assertEquals(a.item.id, connected.selection?.id)
+            assertEquals(0, attempts.get())
+            val selection = connected.selectBrowserResource(token, "b"); await { selection.isDone }
+            assertEquals(SessionResult.RESULT_SUCCESS, selection.get().resultCode)
+            await { connected.selection?.id == b.item.id && attempts.get() == 1 }
+            assertEquals("b-private", MediaBrowserSessions.peek(token)!!.candidate.headers["Cookie"])
+            assertFalse(MediaPlaybackRuntime.currentWire().toString().contains("b-private"))
+            for (automatic in listOf(false, true)) {
+                val next = connected.stepQueue(1, automatic); await { next.isDone }
+                assertNotEquals(SessionResult.RESULT_SUCCESS, next.get().resultCode)
+            }
+            assertEquals(token, connected.browserSessionToken)
+            assertEquals(b.item.id, connected.selection?.id)
+            assertEquals("b-private", MediaBrowserSessions.peek(token)!!.candidate.headers["Cookie"])
+        } finally {
+            client?.close()
+            if (client == null) MediaController.releaseFuture(future)
+            serviceController.destroy(); shadowOf(Looper.getMainLooper()).idle()
         }
     }
 

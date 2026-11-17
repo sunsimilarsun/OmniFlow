@@ -76,4 +76,24 @@ class MediaTrialPlayerTest {
             } finally { controller.destroy() }
         }
     }
+
+    @Test fun authenticatedV3PageDirectoryRetainsIndependentGroupsBehindOneOpaqueToken() {
+        val wire = javaClass.getResource("/media-trial-v3/page-request.json")!!.readText().trim()
+        val controller = Robolectric.buildActivity(MediaHandoffActivity::class.java,
+            Intent(MediaHandoffContract.ACTION).putExtra(MediaHandoffContract.EXTRA_REQUEST, wire))
+        configureCaller(controller.get(), "dev.omniflow.browser")
+        controller.create()
+        try {
+            val next = shadowOf(controller.get()).nextStartedActivity
+            assertEquals(setOf(MediaPlayerActivity.EXTRA_BROWSER_SESSION), next.extras!!.keySet())
+            val session = MediaBrowserSessions.claim(next.getStringExtra(MediaPlayerActivity.EXTRA_BROWSER_SESSION)!!)!!
+            assertEquals("video", session.resource.id)
+            assertEquals(2, session.candidates.size)
+            assertEquals(2, session.resources.size)
+            val audio = session.resources.single { it.id == "audio" }.candidates.single()
+            assertTrue(audio.item.isAudio())
+            assertEquals("audio=synthetic-only", audio.headers["Cookie"])
+            assertEquals("", audio.item.referer)
+        } finally { controller.destroy() }
+    }
 }

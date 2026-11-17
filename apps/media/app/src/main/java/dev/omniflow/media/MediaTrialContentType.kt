@@ -8,6 +8,18 @@ import java.util.Locale
 internal object MediaTrialContentType {
     private val hlsAliases = setOf("application/x-mpegurl", "application/vnd.apple.mpegurl",
         "application/mpegurl", "audio/mpegurl", "audio/x-mpegurl")
+    private val audioExtensions = setOf("mp3", "m4a", "aac", "ogg", "oga", "wav", "flac", "opus")
+
+    /** Audio is descriptive metadata; a wildcard must not force a Media3 extractor. */
+    fun kind(uri: String, declaredMime: String?): String = when (mimeType(uri, declaredMime)) {
+        MimeTypes.APPLICATION_M3U8 -> "HLS"
+        MimeTypes.APPLICATION_MPD -> "DASH"
+        else -> {
+            val mime = declaredMime?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+            val extension = runCatching { URI(uri).path?.substringAfterLast('.', "")?.lowercase(Locale.ROOT) }.getOrNull()
+            if (mime?.startsWith("audio/") == true || extension in audioExtensions) "AUDIO" else "VIDEO"
+        }
+    }
 
     fun mimeType(uri: String, declaredMime: String?): String? {
         val mime = declaredMime?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)

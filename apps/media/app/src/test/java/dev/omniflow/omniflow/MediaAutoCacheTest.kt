@@ -81,7 +81,7 @@ class MediaAutoCacheTest {
         val io = field(MediaAutoCache, "io") as ExecutorService
         io.submit {}.get(10, TimeUnit.SECONDS)
         (field(MediaAutoCache, "main") as Handler).removeCallbacksAndMessages(null)
-        for (name in listOf("preparing", "failures", "playbackFailures")) {
+        for (name in listOf("preparing", "failures", "playbackFailures", "restarting")) {
             val value = field(MediaAutoCache, name)
             if (value is MutableCollection<*>) value.clear() else if (value is MutableMap<*, *>) value.clear()
         }
@@ -142,6 +142,223 @@ class MediaAutoCacheTest {
         assertEquals("PAUSED", MediaAutoCache.snapshot(app, id).state)
         assertNull(MediaOfflineDownloads.task(app, id))
     }
+    @Test fun freshProgressiveWithoutValidatorsCachesOneCompleteResponseAndExportsExactBytes() {
+        for (ranges in listOf(true, false)) Server(allowRanges = ranges).use { fixture ->
+            fixture.etag = null
+            val id = MediaAutoCache.start(app, fixture.url, "VIDEO", emptyMap(), "No validator fixture")
+            await { MediaAutoCache.snapshot(app, id).state in setOf("COMPLETE", "FAILED") }
+            assertEquals(MediaAutoCache.snapshot(app, id).message, "COMPLETE", MediaAutoCache.snapshot(app, id).state)
+            val beforeExport = MediaNetworkStats.snapshot().downloadNetwork
+            assertArrayEquals(fixture.bytes, exportedBytes(id, fixture.url))
+            assertEquals(beforeExport, MediaNetworkStats.snapshot().downloadNetwork)
+        }
+    }
+
+    @Test fun uncertainOldBytesUseFreshGenerationAndRetiredReaderCannotStopNewDownload() {
+        Server().use { fixture ->
+            fixture.etag = null
+            val id = MediaAutoCache.identity(fixture.url, emptyMap())
+            val oldKey = MediaResourceIdentity.key(id, fixture.url)
+            val lease = MediaOfflineDownloads.acquirePlaybackReference(id)
+            val old = onIo { MediaOfflineDownloads.immediatePlaybackSource(app, fixture.url, emptyMap(), id) }
+            try {
+                onIo {
+                    old.open(DataSpec.Builder().setUri(fixture.url).build())
+                    readExactly(old, 100 * 1024)
+                    old.close()
+                }
+                val cache = field(MediaOfflineDownloads, "cache") as androidx.media3.datasource.cache.SimpleCache
+                assertTrue(cache.getCachedBytes(oldKey, 0, C.LENGTH_UNSET.toLong()) > 0)
+                // No validator can prove these old bytes match a new same-length representation.
+                fixture.bytes = ByteArray(fixture.bytes.size) { ((it + 83) % 251).toByte() }
+                MediaAutoCache.start(app, fixture.url, "VIDEO", emptyMap(), "Changed without validator")
+                await { MediaOfflineDownloads.task(app, id) != null || MediaAutoCache.snapshot(app, id).state == "FAILED" }
+                assertNotEquals(oldKey, MediaOfflineDownloads.cacheKey(app, id, fixture.url))
+                assertTrue("old bytes remain protected by the old playback session", cache.getCachedBytes(oldKey, 0, C.LENGTH_UNSET.toLong()) > 0)
+                onIo {
+                    try {
+                        old.open(DataSpec.Builder().setUri(fixture.url).setPosition(100 * 1024L).build())
+                        fail("a retired source must not append an unverified response")
+                    } catch (_: MediaTransferException) { /* This old failure must not affect the new namespace. */ }
+                    finally { old.close() }
+                }
+                await { MediaOfflineDownloads.task(app, id)?.state in setOf(Download.STATE_COMPLETED, Download.STATE_FAILED, Download.STATE_STOPPED) }
+                assertEquals(MediaOfflineDownloads.lastFailure(app, id), Download.STATE_COMPLETED, MediaOfflineDownloads.task(app, id)!!.state)
+                assertEquals(0, MediaOfflineDownloads.task(app, id)!!.stopReason)
+                assertArrayEquals("the whole export contains the current response, never an old prefix", fixture.bytes, exportedBytes(id, fixture.url))
+                lease.close()
+                await { cache.getCachedBytes(oldKey, 0, C.LENGTH_UNSET.toLong()) == 0L }
+                assertArrayEquals("retired cleanup preserves the completed current generation", fixture.bytes, exportedBytes(id, fixture.url))
+            } finally { onIo { old.close() }; lease.close() }
+        }
+    }
+
+    @Test fun interruptedFreshGenerationCommitSurvivesStoreRestartAndRequeuesFailedTask() {
+        Server().use { fixture ->
+            fixture.etag = null
+            val id = MediaAutoCache.identity(fixture.url, emptyMap())
+            onIo {
+                val source = MediaOfflineDownloads.immediatePlaybackSource(app, fixture.url, emptyMap(), id)
+                try { source.open(DataSpec.Builder().setUri(fixture.url).build()); readExactly(source, 100 * 1024) }
+                finally { source.close() }
+            }
+            val request = MediaOfflineDownloads.request(fixture.url, "VIDEO", resourceId = id)
+            (MediaOfflineDownloads.getManager(app).downloadIndex as androidx.media3.exoplayer.offline.DefaultDownloadIndex)
+                .putDownload(Download(request, Download.STATE_FAILED, 1, 1, -1, 0, Download.FAILURE_REASON_UNKNOWN))
+            app.getSharedPreferences("omniflow_offline_request_context", Context.MODE_PRIVATE)
+                .edit().putString("failure:$id", "VALIDATOR_ABSENT").commit()
+            val rotate = MediaOfflineDownloads::class.java.getDeclaredMethod("startFreshGeneration", Context::class.java, String::class.java)
+                .apply { isAccessible = true }
+            onIo { rotate.invoke(MediaOfflineDownloads, app, id) }
+            val committedKey = MediaOfflineDownloads.cacheKey(app, id, fixture.url)
+            val prefs = app.getSharedPreferences("omniflow_offline_request_context", Context.MODE_PRIVATE)
+            assertTrue(prefs.getBoolean("fresh_pending:$id", false))
+            assertNull(MediaOfflineDownloads.lastFailure(app, id))
+            // Reopen the real SQLite index/cache at the point between generation commit and submission.
+            MediaAesTestStoreIsolation.close(app)
+            ShadowStatFs.registerStats(app.noBackupFilesDir, 2_000_000, 1_500_000, 1_500_000)
+            var initialized: Result<Unit>? = null
+            MediaOfflineDownloads.initialize(app) { initialized = it }
+            await { initialized != null }; initialized!!.getOrThrow()
+            MediaOfflineDownloads.getManager(app).setRequirements(Requirements(0))
+            assertEquals(committedKey, MediaOfflineDownloads.cacheKey(app, id, fixture.url))
+            assertTrue(MediaOfflineDownloads.canRestartWithoutReuse(app, id))
+            MediaAutoCache.start(app, fixture.url, "VIDEO", emptyMap(), "Interrupted fresh task", retry = true)
+            val saving = MediaAutoSave.request(app, id, "Save while rebuilding")
+            assertEquals(MediaAutoSaveStore.State.WAITING, saving.state)
+            val store = MediaAutoSaveStore(app)
+            val backend = MediaAutoSaveAndroidBackend(app)
+            val queue = MediaAutoSaveQueue(store, backend)
+            assertNull("old failed index must not terminate the new save intent", backend.failure(store.get(id)!!))
+            assertFalse(queue.hasRunnableWork())
+            await { MediaAutoCache.snapshot(app, id).state in setOf("COMPLETE", "FAILED") }
+            assertEquals(MediaAutoCache.snapshot(app, id).message, "COMPLETE", MediaAutoCache.snapshot(app, id).state)
+            assertFalse(prefs.getBoolean("fresh_pending:$id", false))
+            assertArrayEquals(fixture.bytes, exportedBytes(id, fixture.url))
+            assertEquals(MediaAutoSaveStore.State.WAITING, store.get(id)!!.state)
+            assertTrue("completed replacement cache wakes the existing save", queue.hasRunnableWork())
+            onIo {
+                backend.prepare(store.get(id)!!, java.util.concurrent.atomic.AtomicBoolean()) { _, _ -> }.use {
+                    assertArrayEquals(fixture.bytes, it.file.readBytes())
+                }
+            }
+            MediaAutoSave.cancel(app, id)
+        }
+    }
+
+    @Test fun failedRebuildReleasesWaitingSaveWithTheActualFailure() {
+        Server().use { fixture ->
+            val id = MediaAutoCache.identity(fixture.url, emptyMap())
+            val request = MediaOfflineDownloads.request(fixture.url, "VIDEO", resourceId = id)
+            (MediaOfflineDownloads.getManager(app).downloadIndex as androidx.media3.exoplayer.offline.DefaultDownloadIndex)
+                .putDownload(Download(request, Download.STATE_FAILED, 1, 1, -1, 0, Download.FAILURE_REASON_UNKNOWN))
+            app.getSharedPreferences("omniflow_offline_request_context", Context.MODE_PRIVATE)
+                .edit().putString("failure:$id", "VALIDATOR_ABSENT").commit()
+            ShadowStatFs.registerStats(app.noBackupFilesDir, 1000, 1, 1)
+            MediaAutoCache.start(app, fixture.url, "VIDEO", emptyMap(), "No space for replacement", retry = true)
+            MediaAutoSave.request(app, id, "Pending replacement")
+            val store = MediaAutoSaveStore(app)
+            val backend = MediaAutoSaveAndroidBackend(app)
+            val queue = MediaAutoSaveQueue(store, backend)
+            assertNull(backend.failure(store.get(id)!!))
+            assertFalse(queue.hasRunnableWork())
+            await { MediaAutoCache.snapshot(app, id).state == "FAILED" }
+            assertEquals("LOW_SPACE", backend.failure(store.get(id)!!))
+            assertTrue(queue.hasRunnableWork())
+            onIo { queue.drain(java.util.concurrent.atomic.AtomicBoolean()) }
+            assertEquals(MediaAutoSaveStore.State.FAILED, store.get(id)!!.state)
+            assertEquals("LOW_SPACE", store.get(id)!!.error)
+            assertFalse(MediaAutoCache.retrying(app, id))
+            MediaAutoSave.cancel(app, id)
+        }
+    }
+
+    @Test fun rebuildWaitingForWifiKeepsSavePendingAndContinuesWhenNetworkPolicyAllows() {
+        Server().use { fixture ->
+            val id = MediaAutoCache.identity(fixture.url, emptyMap())
+            val request = MediaOfflineDownloads.request(fixture.url, "VIDEO", resourceId = id)
+            (MediaOfflineDownloads.getManager(app).downloadIndex as androidx.media3.exoplayer.offline.DefaultDownloadIndex)
+                .putDownload(Download(request, Download.STATE_FAILED, 1, 1, -1, 0, Download.FAILURE_REASON_UNKNOWN))
+            app.getSharedPreferences("omniflow_offline_request_context", Context.MODE_PRIVATE)
+                .edit().putString("failure:$id", "VALIDATOR_ABSENT").commit()
+            MediaOfflineDownloads.setWifiOnly(app, true)
+            MediaAutoCache.start(app, fixture.url, "VIDEO", emptyMap(), "Wait then rebuild", retry = true)
+            MediaAutoSave.request(app, id, "Save after Wi-Fi")
+            await { MediaAutoCache.snapshot(app, id).state == "WAITING" }
+            assertTrue(MediaAutoCache.snapshot(app, id).message.contains("Wi-Fi"))
+            val store = MediaAutoSaveStore(app)
+            val backend = MediaAutoSaveAndroidBackend(app)
+            val queue = MediaAutoSaveQueue(store, backend)
+            assertNull(backend.failure(store.get(id)!!))
+            assertFalse(queue.hasRunnableWork())
+            assertEquals(MediaAutoSaveStore.State.WAITING, store.get(id)!!.state)
+            MediaOfflineDownloads.setWifiOnly(app, false)
+            MediaOfflineDownloads.getManager(app).setRequirements(Requirements(0))
+            MediaAutoCache.recover(app)
+            await { MediaAutoCache.snapshot(app, id).state in setOf("COMPLETE", "FAILED") }
+            assertEquals(MediaAutoCache.snapshot(app, id).message, "COMPLETE", MediaAutoCache.snapshot(app, id).state)
+            assertTrue(queue.hasRunnableWork())
+            assertArrayEquals(fixture.bytes, exportedBytes(id, fixture.url))
+            MediaAutoSave.cancel(app, id)
+        }
+    }
+
+    @Test fun playedHlsWithoutValidatorsCompletesAfterPauseAndExportsRealAudioVideo() {
+        val base = System.getProperty("omniflow.media.fixtureUrl")
+        org.junit.Assume.assumeTrue("Provide synthetic mediaFixtureBaseUrl", !base.isNullOrBlank())
+        val segment = java.net.URL(base!!.trimEnd('/') + "/hls-aes/clear/seg_041.bin").readBytes()
+        assertTrue(segment.size > 100 * 1024)
+        Server(allowRanges = false, hls = true, payload = segment).use { fixture ->
+            fixture.etag = null
+            val id = MediaAutoCache.identity(fixture.url, emptyMap())
+            val lease = MediaOfflineDownloads.acquirePlaybackReference(id)
+            val playback = onIo { MediaOfflineDownloads.immediatePlaybackSource(app, fixture.url, emptyMap(), id, adaptive = true) }
+            try {
+                onIo {
+                    playback.open(DataSpec.Builder().setUri(fixture.url).build())
+                    while (playback.read(ByteArray(1024), 0, 1024) != C.RESULT_END_OF_INPUT) { }
+                    playback.close()
+                    playback.open(DataSpec.Builder().setUri(fixture.url.substringBeforeLast('/') + "/segment.bin").build())
+                    readExactly(playback, 100 * 1024)
+                }
+                MediaAutoCache.start(app, fixture.url, "HLS", emptyMap(), "Synthetic HLS without validators")
+                // Model the player's pause releasing its unfinished loader while the session stays alive.
+                onIo { playback.close() }
+                await { MediaAutoCache.snapshot(app, id).state in setOf("COMPLETE", "FAILED") }
+                assertEquals(MediaAutoCache.snapshot(app, id).message, "COMPLETE", MediaAutoCache.snapshot(app, id).state)
+                val beforeExport = MediaNetworkStats.snapshot().downloadNetwork
+                assertArrayEquals(segment, exportedBytes(id, fixture.url.substringBeforeLast('/') + "/segment.bin"))
+                val export = MediaOfflineDownloads.adaptiveExportSource(app, id)
+                val scratch = java.io.File(app.cacheDir, "without-validator-${java.util.UUID.randomUUID()}.mp4")
+                try {
+                    val result = onIo { MediaAdaptiveExport.transmux(app, export.download.request.toMediaItem(), export.dataSourceFactory, scratch) }
+                    assertEquals("video/avc", result.videoMimeType)
+                    assertEquals("audio/mp4a-latm", result.audioMimeType)
+                    assertTrue(scratch.length() > 1024)
+                    assertEquals("ftyp", scratch.inputStream().use { input -> val header = ByteArray(8); assertEquals(8, input.read(header)); header.copyOfRange(4, 8).toString(Charsets.US_ASCII) })
+                } finally { export.reference.close(); scratch.delete() }
+                assertEquals("export reads the complete generation without network", beforeExport, MediaNetworkStats.snapshot().downloadNetwork)
+            } finally { onIo { playback.close() }; lease.close() }
+        }
+    }
+
+    private fun readExactly(source: androidx.media3.datasource.DataSource, count: Int) {
+        val bytes = ByteArray(count); var offset = 0
+        while (offset < count) { val read = source.read(bytes, offset, count - offset); assertTrue(read > 0); offset += read }
+    }
+
+    private fun exportedBytes(id: String, url: String): ByteArray {
+        val export = MediaOfflineDownloads.completeExportSource(app, id)
+        try { return onIo {
+            val source = export.dataSourceFactory.createDataSource()
+            try {
+                source.open(DataSpec.Builder().setUri(url).build())
+                val output = java.io.ByteArrayOutputStream(); val buffer = ByteArray(32768)
+                while (true) { val count = source.read(buffer, 0, buffer.size); if (count == C.RESULT_END_OF_INPUT) break; output.write(buffer, 0, count) }
+                output.toByteArray()
+            } finally { source.close() }
+        } } finally { export.reference.close() }
+    }
     @Test fun partiallyPlayedHlsSegmentWithoutRangeResumesOnlyWithUnchangedStrongValidator() {
         for (mode in listOf("same", "changed", "missing")) {
         MediaNetworkStats.resetCounters()
@@ -177,7 +394,8 @@ class MediaAutoCacheTest {
                 } } finally { source.reference.close() }
             } else {
                 assertTrue(MediaOfflineDownloads.task(app, id)!!.state in setOf(Download.STATE_FAILED, Download.STATE_STOPPED))
-                assertTrue(MediaOfflineDownloads.lastFailure(app, id) in setOf("CONTENT_ETAG_CHANGED", "RANGE_UNSUPPORTED"))
+                assertEquals(if (mode == "missing") "VALIDATOR_ABSENT" else "CONTENT_ETAG_CHANGED",
+                    MediaOfflineDownloads.lastFailure(app, id))
             }
         }
         }
@@ -256,8 +474,8 @@ class MediaAutoCacheTest {
         fail("Timed out waiting for actual cache/download state; recovering=${field(MediaAutoCache, "recovering")}; preparing=${(field(MediaAutoCache, "preparing") as Set<*>).size}; states=$states")
     }
     private fun field(target: Any, name: String): Any? = target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target)
-    private class Server(private val allowRanges: Boolean = true, hls: Boolean = false) : AutoCloseable {
-        val bytes = ByteArray(2 * 1024 * 1024) { (it % 251).toByte() }
+    private class Server(private val allowRanges: Boolean = true, hls: Boolean = false, payload: ByteArray? = null) : AutoCloseable {
+        @Volatile var bytes = payload ?: ByteArray(2 * 1024 * 1024) { (it % 251).toByte() }
         @Volatile var etag: String? = "\"synthetic-v1\""
         private val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         val url = "http://127.0.0.1:${server.localPort}/" + if (hls) "index.m3u8" else "movie.mp4"
@@ -268,7 +486,7 @@ class MediaAutoCacheTest {
                 clients.execute { socket.use { peer -> try {
                     peer.soTimeout = 5000; val reader = peer.getInputStream().bufferedReader(Charsets.US_ASCII)
                     val path = reader.readLine().substringAfter(' ').substringBefore(' ')
-                    val body = if (path.endsWith("index.m3u8")) "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nsegment.bin\n#EXT-X-ENDLIST\n".toByteArray() else bytes
+                    val body = if (path.endsWith("index.m3u8")) "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nsegment.bin\n#EXT-X-ENDLIST\n".toByteArray() else bytes
                     var range: String? = null
                     while (true) { val line = reader.readLine() ?: break; if (line.isEmpty()) break
                         if (line.startsWith("Range:", true)) range = line.substringAfter(':').trim() }

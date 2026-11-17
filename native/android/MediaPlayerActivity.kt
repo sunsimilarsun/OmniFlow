@@ -315,7 +315,7 @@ class MediaPlayerActivity : Activity() {
             fun browserReady() {
                 if (isDestroyed || isFinishing) return
                 browserSelectionPending = false
-                if (session.saveOnly && !browserSaveRequested) {
+                if (session.saveOnly && !browserSaveRequested && session.consumeInitialSaveRequest()) {
                     browserSaveRequested = true
                     saveCurrentMedia()
                 }
@@ -518,10 +518,29 @@ class MediaPlayerActivity : Activity() {
     private fun showPlaylist(){
         if (browserToken != null) {
             val session = browserToken?.let(MediaBrowserSessions::peek) ?: return
-            showSheet("网页播放来源", "当前候选 ${session.currentIndex + 1}/${session.candidates.size}。仅在首次播放失败时自动尝试后续候选；开始播放后不会自动换成其他视频。", listOf(
-                "复制当前播放链接" to { copyCurrentLink() },
-                "返回网页选择资源" to { action("return_web") },
-            ))
+            val token = session.token
+            val rows = session.resources.mapIndexed { index, resource ->
+                val item = if (resource.id == session.resource.id) session.candidate.item else resource.candidates.first().item
+                val caption = (if (resource.id == session.resource.id) "✓ " else "") + "${index + 1}. " +
+                    item.displayTitle() + " · " + (if (item.isAudio()) "音频" else "视频")
+                caption to {
+                    if (resource.id != session.resource.id && this::owner.isInitialized) {
+                        val receipt = owner.selectBrowserResource(token, resource.id)
+                        receipt.addListener({
+                            if (!isDestroyed && !isFinishing) {
+                                if (runCatching { receipt.get().resultCode }.getOrNull() != SessionResult.RESULT_SUCCESS)
+                                    notify("网页播放会话已变化，请返回网页重新选择")
+                                else activityError = ""
+                                render()
+                            }
+                        }, { task -> main.post(task) })
+                    }
+                }
+            }.toMutableList()
+            rows.add("复制当前播放链接" to { copyCurrentLink() })
+            rows.add("返回网页更新资源列表" to { action("return_web") })
+            showSheet("本页资源（${session.resources.size}）",
+                "打开播放器时的资源快照；点选后切换资源，其他缓存和保存继续。当前资源有 ${session.candidates.size} 个候选，只在本资源内自动换源。网页新增资源请返回网页重新打开。", rows)
             return
         }
         val selected=current
@@ -644,7 +663,7 @@ class MediaPlayerActivity : Activity() {
         val item=current?:return
         if (browserToken != null) {
             showSheet("缓存与保存", "暂停播放或返回网页后，完整缓存和已安排的保存继续。", listOf(
-                "保存为视频文件" to { saveCurrentMedia() },
+                "保存文件" to { saveCurrentMedia() },
                 "打开缓存与下载管理" to { startActivity(Intent(this, MediaDownloadsActivity::class.java)) },
                 "返回网页" to { action("return_web") },
             ))
@@ -728,7 +747,7 @@ class MediaPlayerActivity : Activity() {
                     if(found.isNotEmpty()){
                         showSheet("可能已保存过此媒体",
                             "发现同网站、同路径但签名不同的完成记录。" +
-                                "它不一定是相同视频。请先人工检查旧版本，" +
+                                "它不一定是相同资源。请先人工检查旧版本，" +
                                 "或明确选择保存当前 URL；不会自动合并缓存。",
                             listOf(
                                 "打开媒体库查看已保存版本" to {
@@ -914,8 +933,13 @@ class MediaPlayerActivity : Activity() {
         if (item.isLocal()) { notify("这是本地文件，无需再次缓存"); return }
         val token = browserToken
         val candidate = browserCandidate()
+        if (token != null && (candidate == null || candidate.item.id != item.id ||
+                !this::owner.isInitialized || owner.browserSessionToken != token || owner.selection?.id != item.id)) {
+            render(); notify("资源正在切换，请稍后再保存"); return
+        }
         fun submit(headers: Map<String, String>) {
             if (isFinishing || isDestroyed || current?.id != item.id || token != browserToken) return
+            if (token != null && (owner.browserSessionToken != token || owner.selection?.id != item.id)) return
             try {
                 val cache = MediaAutoCache.snapshot(this, item.id)
                 if (MediaAutoCache.identity(item.url, headers) != item.id) {

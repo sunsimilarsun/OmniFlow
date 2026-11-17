@@ -77,6 +77,35 @@ class MediaUnifiedPlaybackTest {
     private fun intent(token: String) = Intent(app, MediaPlayerActivity::class.java)
         .putExtra(MediaPlayerActivity.EXTRA_BROWSER_SESSION, token)
 
+    @Test fun browserPlaylistShowsTheWholePageSnapshotIncludingIndependentAudioWithoutPreparingAnything() {
+        val prepares = AtomicInteger()
+        val video = candidate().copy(prepare = { prepares.incrementAndGet(); error("No playback requested") })
+        val audio = MediaBrowserHandoffAdapter.candidate(MediaTrialPlaybackContract.Candidate(
+            "https://audio.example/song.mp3", "Fixture audio", "audio/mpeg",
+            MediaTrialPlaybackContract.RequestContext("https://audio.example/", mapOf("Cookie" to "audio-private"))))
+            .copy(prepare = { prepares.incrementAndGet(); error("No playback requested") })
+        val token = checkNotNull(MediaBrowserSessions.offer(MediaBrowserSessions.Request(listOf(video),
+            pageResources = listOf(MediaBrowserSessions.PageResource("video", listOf(video)),
+                MediaBrowserSessions.PageResource("audio", listOf(audio))), selectedResourceId = "video")))
+        val controller = Robolectric.buildActivity(MediaPlayerActivity::class.java, intent(token)).create()
+        try {
+            val activity = controller.get()
+            MediaPlayerActivity::class.java.getDeclaredMethod("showPlaylist").apply { isAccessible = true }.invoke(activity)
+            val dialog = MediaPlayerActivity::class.java.getDeclaredField("sheet").apply { isAccessible = true }
+                .get(activity) as android.app.Dialog
+            val labels = descendants(dialog.window!!.decorView).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            assertTrue(labels.any { it == "本页资源（2）" })
+            assertTrue(labels.any { it.contains("1. Fixture video") && it.contains("视频") })
+            assertTrue(labels.any { it.contains("2. Fixture audio") && it.contains("音频") })
+            assertTrue(labels.any { it.contains("打开播放器时的资源快照") })
+            assertEquals(0, prepares.get())
+            assertFalse(labels.joinToString().contains("audio-private"))
+            val saved = Bundle(); controller.saveInstanceState(saved)
+            assertFalse(bundleText(saved).contains("audio-private"))
+            assertFalse(bundleText(saved).contains("song.mp3"))
+        } finally { controller.destroy() }
+    }
+
     @Test fun fullActivityRecreationKeepsOnlyOpaqueBrowserTokenAndShowsReturnToWeb() {
         val prepares = AtomicInteger()
         val source = candidate().copy(prepare = { prepares.incrementAndGet(); error("No playback was requested by this lifecycle test") })
@@ -242,7 +271,12 @@ class MediaUnifiedPlaybackCacheTest {
         val candidate = MediaBrowserHandoffAdapter.candidate(MediaTrialPlaybackContract.Candidate(
             "https://media.example/save-only.wav", "Save without sound", "audio/wav")).copy(
             prepare = { prepares.incrementAndGet(); error("Save-only must not prepare a playback source") })
-        val token = checkNotNull(MediaBrowserSessions.offer(MediaBrowserSessions.Request(listOf(candidate), saveOnly = true)))
+        val unselected = MediaBrowserHandoffAdapter.candidate(MediaTrialPlaybackContract.Candidate(
+            "https://media.example/not-selected.wav", "Other page audio", "audio/wav")).copy(
+            prepare = { prepares.incrementAndGet(); error("A different page resource must not start") })
+        val token = checkNotNull(MediaBrowserSessions.offer(MediaBrowserSessions.Request(listOf(candidate), saveOnly = true,
+            pageResources = listOf(MediaBrowserSessions.PageResource("selected", listOf(candidate)),
+                MediaBrowserSessions.PageResource("other", listOf(unselected))), selectedResourceId = "selected")))
         val serviceController = Robolectric.buildService(MediaPlaybackService::class.java).create()
         val service = serviceController.get()
         bindPlaybackService(service)
@@ -257,6 +291,8 @@ class MediaUnifiedPlaybackCacheTest {
             assertEquals(MediaAutoSaveStore.State.WAITING, record.state)
             assertEquals(0, prepares.get())
             assertFalse((field(service, "owner") as PlaybackSessionOwner).snapshot().wantsPlay)
+            assertNull(MediaAutoSave.snapshot(app, unselected.item.id))
+            assertNull(MediaOfflineDownloads.task(app, unselected.item.id))
             activityController.pause().stop().destroy()
             assertEquals("Closing the full player keeps the exact queued save", record.token,
                 MediaAutoSaveStore(app).get(candidate.item.id)?.token)

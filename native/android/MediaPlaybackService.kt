@@ -39,6 +39,7 @@ class MediaPlaybackService : MediaSessionService() {
     companion object {
         const val ACTION_SELECT = "dev.omniflow.media.SELECT"
         const val ACTION_SELECT_BROWSER = "dev.omniflow.media.SELECT_BROWSER"
+        const val ACTION_SELECT_BROWSER_RESOURCE = "dev.omniflow.media.SELECT_BROWSER_RESOURCE"
         const val ACTION_RETRY_BROWSER = "dev.omniflow.media.RETRY_BROWSER"
         const val ACTION_ATTACH_PLAYLIST = "dev.omniflow.media.ATTACH_PLAYLIST"
         const val ACTION_UPDATE_QUEUE = "dev.omniflow.media.UPDATE_QUEUE"
@@ -174,6 +175,7 @@ class MediaPlaybackService : MediaSessionService() {
                     .buildUpon()
                     .add(SessionCommand(ACTION_SELECT, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_SELECT_BROWSER, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_SELECT_BROWSER_RESOURCE, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_RETRY_BROWSER, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_ATTACH_PLAYLIST, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_UPDATE_QUEUE, Bundle.EMPTY))
@@ -222,6 +224,7 @@ class MediaPlaybackService : MediaSessionService() {
             val handled = when (customCommand.customAction) {
                 ACTION_SELECT -> selectFromArgs(args)
                 ACTION_SELECT_BROWSER -> selectBrowserFromArgs(args)
+                ACTION_SELECT_BROWSER_RESOURCE -> selectBrowserResourceFromArgs(args)
                 ACTION_RETRY_BROWSER -> {
                     val token = args.getString(ARG_BROWSER_SESSION)
                     token != null && token == owner.browserSessionToken && owner.retryBrowser()
@@ -260,6 +263,24 @@ class MediaPlaybackService : MediaSessionService() {
         sessionError = ""
         selectionGeneration += 1
         owner.selectBrowser(session, args.getBoolean(ARG_WANTS_PLAY, true) && !session.saveOnly)
+        publish()
+        return true
+    }
+
+    private fun selectBrowserResourceFromArgs(args: Bundle): Boolean {
+        val token = args.getString(ARG_BROWSER_SESSION) ?: return false
+        val resourceId = args.getString(ARG_RESOURCE_ID) ?: return false
+        if (token != owner.browserSessionToken) return false
+        val session = MediaBrowserSessions.peek(token) ?: return false
+        if (session.resources.none { it.id == resourceId }) return false
+        if (session.resource.id == resourceId) return true
+        invalidatePendingQueueCommands()
+        repeatGeneration += 1
+        cancelSleepTimer(); stopAtEndId = null; advancePendingId = null
+        sessionError = ""
+        selectionGeneration += 1
+        if (!owner.selectBrowserResource(resourceId)) return false
+        playlist = listOf(session.candidate.item)
         publish()
         return true
     }
@@ -872,6 +893,14 @@ internal class PlaybackSessionClient private constructor(
     fun retryBrowser(): ListenableFuture<SessionResult> = send(
         MediaPlaybackService.ACTION_RETRY_BROWSER,
         Bundle().apply { putString(MediaPlaybackService.ARG_BROWSER_SESSION, browserSessionToken) },
+    )
+
+    fun selectBrowserResource(token: String, resourceId: String): ListenableFuture<SessionResult> = send(
+        MediaPlaybackService.ACTION_SELECT_BROWSER_RESOURCE,
+        Bundle().apply {
+            putString(MediaPlaybackService.ARG_BROWSER_SESSION, token)
+            putString(MediaPlaybackService.ARG_RESOURCE_ID, resourceId)
+        },
     )
 
     fun select(

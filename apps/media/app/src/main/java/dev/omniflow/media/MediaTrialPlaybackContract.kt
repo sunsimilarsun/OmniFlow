@@ -7,6 +7,9 @@ import java.net.URI
 /** Ephemeral, user-selected playback only. V1 download validation and its credential policy stay separate. */
 object MediaTrialPlaybackContract {
     const val VERSION = 2
+    const val PAGE_VERSION = 3
+    const val MAX_PAGE_RESOURCES = 40
+    const val MAX_PAGE_JSON_BYTES = 196608
     const val MAX_CANDIDATES = 5
     const val MAX_JSON_BYTES = 24576
     private val opaqueId = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
@@ -22,10 +25,27 @@ object MediaTrialPlaybackContract {
         val requestContext: RequestContext? = null) {
         override fun toString(): String = "TrialCandidate(context=" + requestContext + ")"
     }
+    /** Explicit page snapshot; candidates within a resource are its failover sources only. */
+    data class PageResource(val id: String, val pageUrl: String, val candidates: List<Candidate>) {
+        override fun toString(): String = "PageResource(id=$id, candidates=${candidates.size})"
+    }
     data class Request(val requestId: String, val pageUrl: String, val candidates: List<Candidate>,
-        val version: Int = VERSION, val operation: String = "play") {
+        val version: Int = VERSION, val operation: String = "play",
+        val pageResources: List<PageResource> = emptyList(), val selectedResourceId: String? = null) {
         override fun toString(): String = "TrialRequest(version=" + version + ", requestId=" + requestId +
-            ", candidates=" + candidates.size + ")"
+            ", candidates=" + candidates.size + ", pageResources=" + pageResources.size + ")"
+    }
+
+    fun withoutPageResources(request: Request): Request = request.copy(version = VERSION,
+        pageResources = emptyList(), selectedResourceId = null).also(::validate)
+
+    fun withPageResources(selected: Request, resources: List<PageResource>, selectedResourceId: String): Request {
+        val base = withoutPageResources(selected).let { prepare(it.pageUrl, it.candidates, it.requestId, it.operation) }
+        val copied = resources.map { resource -> resource.copy(candidates = resource.candidates.map { candidate ->
+            candidate.copy(requestContext = candidate.requestContext?.let { it.copy(headers = it.headers.toMap()) })
+        }) }
+        return base.copy(version = PAGE_VERSION, pageResources = copied, selectedResourceId = selectedResourceId)
+            .also { validate(it); encode(it) }
     }
 
     fun prepare(pageUrl: String, candidates: List<Candidate>, requestId: String = UUID.randomUUID().toString(),
@@ -39,7 +59,16 @@ object MediaTrialPlaybackContract {
     }
 
     fun validate(request: Request) {
-        if (request.version != VERSION) invalid("unsupported_version")
+        if (request.version !in setOf(VERSION, PAGE_VERSION)) invalid("unsupported_version")
+        if (request.version == VERSION && (request.pageResources.isNotEmpty() || request.selectedResourceId != null)) invalid()
+        if (request.version == PAGE_VERSION) {
+            if (request.pageResources.size !in 1..MAX_PAGE_RESOURCES ||
+                request.pageResources.map { it.id }.distinct().size != request.pageResources.size ||
+                request.pageResources.any { !opaqueId.matches(it.id) }) invalid()
+            val selected = request.pageResources.singleOrNull { it.id == request.selectedResourceId } ?: invalid()
+            if (selected.pageUrl != request.pageUrl || selected.candidates != request.candidates) invalid()
+            request.pageResources.forEach { validate(Request(request.requestId, it.pageUrl, it.candidates)) }
+        }
         if (request.operation !in setOf("play", "save")) invalid("unsupported_operation")
         if (request.operation == "save" && request.candidates.size != 1) invalid()
         if (!opaqueId.matches(request.requestId) || request.pageUrl != httpOrigin(request.pageUrl)) invalid()
@@ -68,43 +97,61 @@ object MediaTrialPlaybackContract {
         }
     }
 
+    private fun candidateFields(candidates: List<Candidate>): List<Map<String, Any?>> = candidates.map { candidate ->
+        linkedMapOf<String, Any?>("uri" to candidate.uri).apply {
+            candidate.title?.let { put("title", it) }
+            candidate.mimeType?.let { put("mimeType", it) }
+            candidate.requestContext?.let { context -> put("requestContext", linkedMapOf(
+                "resourceOrigin" to context.resourceOrigin, "headers" to context.headers)) }
+        }
+    }
+
     fun encode(request: Request): String {
         validate(request)
         val fields = linkedMapOf<String, Any?>("version" to request.version.toLong(),
-            "requestId" to request.requestId, "operation" to request.operation, "pageUrl" to request.pageUrl)
-        fields["candidates"] = request.candidates.map { candidate ->
-            linkedMapOf<String, Any?>("uri" to candidate.uri).apply {
-                candidate.title?.let { put("title", it) }
-                candidate.mimeType?.let { put("mimeType", it) }
-                candidate.requestContext?.let { context -> put("requestContext", linkedMapOf(
-                    "resourceOrigin" to context.resourceOrigin, "headers" to context.headers)) }
-            }
+            "requestId" to request.requestId, "operation" to request.operation, "pageUrl" to request.pageUrl,
+            "candidates" to candidateFields(request.candidates))
+        if (request.version == PAGE_VERSION) {
+            fields["selectedResourceId"] = request.selectedResourceId
+            fields["pageResources"] = request.pageResources.map { resource -> linkedMapOf(
+                "id" to resource.id, "pageUrl" to resource.pageUrl, "candidates" to candidateFields(resource.candidates)) }
         }
         return writeJson(fields).also {
-            if (it.toByteArray(Charsets.UTF_8).size > MAX_JSON_BYTES) invalid("request_too_large")
+            if (it.toByteArray(Charsets.UTF_8).size > byteLimit(request.version)) invalid("request_too_large")
         }
+    }
+
+    private fun decodeCandidates(raw: Any?): List<Candidate> = (raw as? List<*> ?: invalid()).map { value ->
+        val entry = objectValue(value)
+        if (entry.keys.any { it !in setOf("uri", "title", "mimeType", "requestContext") }) invalid()
+        val context = entry["requestContext"]?.let { rawContext ->
+            val obj = objectValue(rawContext)
+            if (obj.keys != setOf("resourceOrigin", "headers")) invalid()
+            val headers = objectValue(obj["headers"]).mapValues { (_, header) -> header as? String ?: invalid() }
+            RequestContext(obj.requiredString("resourceOrigin"), headers)
+        }
+        Candidate(entry.requiredString("uri"), entry.optionalString("title"), entry.optionalString("mimeType"), context)
     }
 
     fun decodeRequest(json: String): Request {
         val fields = JsonReader(json).read()
-        if (fields.keys.any { it !in setOf("version", "requestId", "operation", "pageUrl", "candidates") }) invalid()
         val version = fields["version"] as? Long ?: invalid()
-        if (version != VERSION.toLong()) invalid("unsupported_version")
-        val entries = fields["candidates"] as? List<*> ?: invalid()
-        val candidates = entries.map { raw ->
-            val entry = objectValue(raw)
-            if (entry.keys.any { it !in setOf("uri", "title", "mimeType", "requestContext") }) invalid()
-            val context = entry["requestContext"]?.let { rawContext ->
-                val obj = objectValue(rawContext)
-                if (obj.keys != setOf("resourceOrigin", "headers")) invalid()
-                val headers = objectValue(obj["headers"]).mapValues { (_, value) -> value as? String ?: invalid() }
-                RequestContext(obj.requiredString("resourceOrigin"), headers)
-            }
-            Candidate(entry.requiredString("uri"), entry.optionalString("title"), entry.optionalString("mimeType"), context)
-        }
-        return Request(fields.requiredString("requestId"), fields.requiredString("pageUrl"), candidates,
-            version.toInt(), fields.requiredString("operation")).also(::validate)
+        if (version != VERSION.toLong() && version != PAGE_VERSION.toLong()) invalid("unsupported_version")
+        val allowed = setOf("version", "requestId", "operation", "pageUrl", "candidates") +
+            if (version == PAGE_VERSION.toLong()) setOf("pageResources", "selectedResourceId") else emptySet()
+        if (fields.keys.any { it !in allowed }) invalid()
+        if (json.toByteArray(Charsets.UTF_8).size > byteLimit(version.toInt())) invalid("request_too_large")
+        val resources = if (version == PAGE_VERSION.toLong()) (fields["pageResources"] as? List<*> ?: invalid()).map {
+            val entry = objectValue(it)
+            if (entry.keys != setOf("id", "pageUrl", "candidates")) invalid()
+            PageResource(entry.requiredString("id"), entry.requiredString("pageUrl"), decodeCandidates(entry["candidates"]))
+        } else emptyList()
+        return Request(fields.requiredString("requestId"), fields.requiredString("pageUrl"), decodeCandidates(fields["candidates"]),
+            version.toInt(), fields.requiredString("operation"), resources,
+            if (version == PAGE_VERSION.toLong()) fields.requiredString("selectedResourceId") else null).also(::validate)
     }
+
+    private fun byteLimit(version: Int) = if (version == PAGE_VERSION) MAX_PAGE_JSON_BYTES else MAX_JSON_BYTES
 
     /** The network receiver must also enforce scope on every redirect and subresource, before opening it. */
     fun headersForTarget(context: RequestContext?, targetUrl: String): Map<String, String> {
@@ -197,14 +244,14 @@ object MediaTrialPlaybackContract {
     private class JsonReader(private val source: String) {
         private var offset = 0
         fun read(): Map<String, Any?> {
-            if (source.length > MAX_JSON_BYTES || source.toByteArray(Charsets.UTF_8).size > MAX_JSON_BYTES) invalid()
+            if (source.length > MAX_PAGE_JSON_BYTES || source.toByteArray(Charsets.UTF_8).size > MAX_PAGE_JSON_BYTES) invalid()
             val result = objectValue(value(0))
             spaces()
             if (offset != source.length) invalid()
             return result
         }
         private fun value(depth: Int): Any? {
-            if (depth > 6) invalid()
+            if (depth > 8) invalid()
             spaces()
             if (offset == source.length) invalid()
             return when (source[offset]) {
@@ -234,7 +281,7 @@ object MediaTrialPlaybackContract {
                     spaces()
                     if (consume(']')) entries else {
                         while (true) {
-                            if (entries.size >= MAX_CANDIDATES) invalid()
+                            if (entries.size >= MAX_PAGE_RESOURCES) invalid()
                             entries += value(depth + 1)
                             spaces()
                             if (consume(']')) break

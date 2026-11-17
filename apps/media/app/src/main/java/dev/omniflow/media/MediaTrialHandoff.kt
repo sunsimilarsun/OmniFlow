@@ -14,10 +14,10 @@ internal object MediaTrialHandoff {
         if (incoming.action != MediaHandoffContract.ACTION) return false
         val raw = try { incoming.getStringExtra(MediaHandoffContract.EXTRA_REQUEST) } catch (_: RuntimeException) { null }
             ?: return false
-        if (raw.length > MediaTrialPlaybackContract.MAX_JSON_BYTES) return false
+        if (raw.length > MediaTrialPlaybackContract.MAX_PAGE_JSON_BYTES) return false
         // Routing only. The strict codec below rejects duplicates, coercions and unknown fields.
         val hint = runCatching { JSONObject(raw) }.getOrNull() ?: return false
-        if (!hint.has("candidates") && hint.optInt("version") != 2) return false
+        if (!hint.has("candidates") && hint.optInt("version") !in setOf(2, 3)) return false
         incoming.removeExtra(MediaHandoffContract.EXTRA_REQUEST)
         var requestId = hint.optString("requestId").takeIf { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")) }.orEmpty()
         var token: String? = null

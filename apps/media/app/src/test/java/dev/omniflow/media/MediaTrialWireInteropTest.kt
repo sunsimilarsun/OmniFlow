@@ -5,6 +5,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MediaTrialWireInteropTest {
+    @Test fun receiverConsumesTheExactBrowserV3PageFixtureWithoutMergingGroups() {
+        val wire = javaClass.getResource("/media-trial-v3/page-request.json")!!.readText().trim()
+        val received = MediaTrialPlaybackContract.decodeRequest(wire)
+        assertEquals(wire, MediaTrialPlaybackContract.encode(received))
+        assertEquals(3, received.version)
+        assertEquals("video", received.selectedResourceId)
+        assertEquals(2, received.candidates.size)
+        assertEquals(listOf(2, 1), received.pageResources.map { it.candidates.size })
+        assertEquals("https://frame.example/", received.pageResources[1].pageUrl)
+        assertEquals("audio=synthetic-only", received.pageResources[1].candidates.single().requestContext!!.headers["Cookie"])
+    }
     private fun fixture(name: String) = javaClass.getResource("/media-trial-v2/$name.json")!!.readText().trim()
 
     @Test fun actualMediaReceiverAcceptsExactBrowserEncoderFixtureAndKeepsCandidateContexts() {

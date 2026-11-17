@@ -339,7 +339,7 @@ internal object MediaAesTestStoreIsolation {
         cleanup { (field("cache") as? SimpleCache)?.release() }
         cleanup { (field("database") as? StandaloneDatabaseProvider)?.close() }
         // Always clear every fast-path reference, even if one resource release failed above.
-        listOf("manager", "cache", "boundedCache", "database", "networkCallback").forEach { name ->
+        listOf("manager", "cache", "boundedCache", "database", "networkCallback", "cacheContext").forEach { name ->
             cleanup { setField(name, null) }
         }
         cleanup {
@@ -354,11 +354,7 @@ internal object MediaAesTestStoreIsolation {
             }
         }
         cleanup { (field("preparing") as MutableMap<*, *>).clear() }
-        cleanup {
-            val validated = MediaValidatedDataSource::class.java.getDeclaredField("validatedInProcess")
-                .apply { isAccessible = true }.get(null) as MutableSet<*>
-            validated.clear()
-        }
+        cleanup { (field("activeDownloadNamespaces") as MutableSet<*>).clear() }
         cleanup { MediaNetworkStats.resetCounters() }
         cleanup { ShadowStatFs.unregisterStats(app.noBackupFilesDir) }
         // These AES tests never start DownloadService, so they do not create a Media3 service helper.

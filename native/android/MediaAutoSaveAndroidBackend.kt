@@ -31,9 +31,11 @@ internal class MediaAutoSaveAndroidBackend(private val app: Context) : MediaAuto
 
     override fun failure(record: MediaAutoSaveStore.Record): String? {
         val task = MediaOfflineDownloads.getManager(app).downloadIndex.getDownload(record.id)
+        if (task?.state == Download.STATE_COMPLETED || MediaAutoCache.retrying(app, record.id)) return null
+        MediaAutoCache.failureReason(app, record.id)?.let { return it }
         if (task?.state == Download.STATE_FAILED)
             return MediaOfflineDownloads.lastFailure(app, record.id) ?: "CACHE_FAILED"
-        return if (task?.state == Download.STATE_COMPLETED) null else MediaAutoCache.failureReason(app, record.id)
+        return null
     }
 
     override fun directory(record: MediaAutoSaveStore.Record): String? = record.directory ?:

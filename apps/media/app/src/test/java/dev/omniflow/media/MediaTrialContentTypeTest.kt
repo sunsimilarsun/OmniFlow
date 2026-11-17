@@ -41,4 +41,24 @@ class MediaTrialContentTypeTest {
         assertNull(type("text/plain", "https://media.example/play?name=manifest.mpd"))
         assertEquals(MimeTypes.APPLICATION_M3U8, type(null, "https://media.example/master.m3u8?signature=abc%2Bdef&name=manifest.mpd"))
     }
+
+    @Test fun browserAudioHintsAndLegacyAudioSuffixesKeepAudioPresentation() {
+        for (mime in listOf("audio/*", "audio/flac", " AUDIO/OGG; codecs=opus ")) {
+            assertEquals("AUDIO", MediaTrialContentType.kind("https://media.example/get?id=1", mime))
+            assertNull("Descriptive audio metadata must leave progressive extractor detection available", type(mime))
+        }
+        for (extension in listOf("mp3", "m4a", "aac", "ogg", "oga", "wav", "flac", "opus")) {
+            assertEquals(extension, "AUDIO", MediaTrialContentType.kind(
+                "https://media.example/sound.${extension.uppercase()}?name=video.mp4", null))
+        }
+        assertEquals("VIDEO", MediaTrialContentType.kind("https://media.example/get?name=sound.mp3", null))
+        assertEquals("VIDEO", MediaTrialContentType.kind("https://media.example/clip.webm", null))
+        assertEquals("VIDEO", MediaTrialContentType.kind("not a URI", null))
+    }
+
+    @Test fun audioOnlyAdaptiveHintsStillUseTheirManifestTransportKind() {
+        assertEquals("HLS", MediaTrialContentType.kind("https://media.example/get?id=1", "audio/mpegurl"))
+        assertEquals("HLS", MediaTrialContentType.kind("https://media.example/index.m3u8", "audio/*"))
+        assertEquals("DASH", MediaTrialContentType.kind("https://media.example/index.mpd", "audio/*"))
+    }
 }

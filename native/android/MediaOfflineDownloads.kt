@@ -6,7 +6,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
 import androidx.annotation.OptIn
-import androidx.core.content.edit
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -68,6 +67,87 @@ object MediaOfflineDownloads {
     private val rootValidationLock = Any()
     private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
     private val preparing = mutableMapOf<String, MutableList<(Result<AddResult>) -> Unit>>()
+    private val activeDownloadNamespaces = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var cacheContext: Context? = null
+
+    private val freshStartReasons = setOf("VALIDATOR_ABSENT", "VALIDATOR_WEAK_DATE", "VALIDATOR_MISSING", "VALIDATOR_ADDED")
+
+    /** Resource identity remains stable; only uncertain stored bytes move to another generation. */
+    private fun cacheNamespace(context: Context, id: String): String =
+        headerPrefs(context).getString("generation:$id", null)?.takeIf { it.matches(Regex("[a-f0-9]{32}")) }
+            ?.let { "$id:g$it" } ?: id
+
+    internal fun playbackCacheNamespace(context: Context, id: String): String = cacheNamespace(context, id)
+
+    internal fun cacheKey(context: Context, id: String, url: String): String =
+        MediaResourceIdentity.key(cacheNamespace(context, id), url)
+
+    private fun namespaceKeys(context: Context, namespace: String): Set<String> =
+        getCache(context).keys.filterTo(mutableSetOf()) { it.substringBeforeLast(':') == namespace }
+
+    private fun version(metadata: ContentMetadata) = MediaRepresentationPolicy.Version(
+        metadata.get("custom_media_etag", "").orEmpty(), metadata.get("custom_media_modified", "").orEmpty(),
+        ContentMetadata.getContentLength(metadata), metadata.get("custom_media_response_date", "").orEmpty())
+
+    private fun needsFreshGeneration(context: Context, id: String): Boolean {
+        val source = getCache(context)
+        return namespaceKeys(context, cacheNamespace(context, id)).any { key ->
+            (source.getCachedBytes(key, 0, C.LENGTH_UNSET.toLong()) > 0 ||
+                ContentMetadata.getContentLength(source.getContentMetadata(key)) >= 0) &&
+                version(source.getContentMetadata(key)).validator == null
+        }
+    }
+
+    internal fun canRestartWithoutReuse(context: Context, id: String): Boolean {
+        val task = task(context, id) ?: return false
+        return (task.state == Download.STATE_FAILED || task.state == Download.STATE_STOPPED &&
+            task.stopReason == MediaStoragePolicy.CONTENT_CHANGED) &&
+            (lastFailure(context, id) in freshStartReasons || headerPrefs(context).getBoolean("fresh_pending:$id", false) ||
+                task.state == Download.STATE_FAILED && getCache(context).getContentMetadata(
+                    cacheKey(context, id, task.request.uri.toString())).get("custom_media_single_response", 0L) == 1L)
+    }
+
+    internal fun hasPendingFreshStart(context: Context, id: String): Boolean =
+        headerPrefs(context).getBoolean("fresh_pending:$id", false)
+
+    private fun startFreshGeneration(context: Context, id: String) = synchronized(references) {
+        if (id in deleting || task(context, id)?.state in setOf(Download.STATE_DOWNLOADING, Download.STATE_QUEUED,
+                Download.STATE_COMPLETED, Download.STATE_REMOVING, Download.STATE_RESTARTING))
+            throw MediaTransferException("RESOURCE_IN_USE")
+        requireSpace(context)
+        val generation = java.util.UUID.randomUUID().toString().replace("-", "")
+        if (!headerPrefs(context).edit().putString("generation:$id", generation)
+                .putBoolean("fresh_pending:$id", true).remove("failure:$id").commit())
+            throw MediaTransferException("PERSISTENCE_FAILED")
+        // Existing factories captured their old namespace. Keep those bytes until every reader exits.
+        cleanupRetiredGenerations(context, id)
+        android.util.Log.i("OmniFlowMediaNetwork", "cache_fresh_generation reason=UNVERIFIABLE_REUSE")
+    }
+
+    private fun cleanupRetiredGenerations(context: Context, id: String) = synchronized(references) {
+        if ((readers[id] ?: 0) != 0 || id in deleting) return@synchronized
+        val current = cacheNamespace(context, id)
+        val source = getCache(context)
+        source.keys.filter { MediaResourceIdentity.owner(it) == id && it.substringBeforeLast(':') != current &&
+            it.substringBeforeLast(':') !in activeDownloadNamespaces }
+            .forEach(source::removeResource)
+        verifiedRoots.removeIf { it != current && it !in activeDownloadNamespaces && (it == id || it.startsWith("$id:g")) }
+    }
+
+    private fun readerReleased(id: String) {
+        val app = cacheContext ?: return
+        if (cacheNamespace(app, id) == id) return
+        io.execute { runCatching { cleanupRetiredGenerations(app, id) } }
+    }
+
+    private fun recordFailure(context: Context, id: String, namespace: String, reason: String?): Boolean =
+        synchronized(references) {
+            if (namespace != cacheNamespace(context, id)) return@synchronized false
+            val editor = headerPrefs(context).edit()
+            if (reason == null) editor.remove("failure:$id") else editor.putString("failure:$id", reason)
+            editor.apply()
+            true
+        }
 
     fun stableId(url: String, headers: Map<String, String> = emptyMap()): String =
         MediaResourceIdentity.id(url, headers)
@@ -208,6 +288,7 @@ object MediaOfflineDownloads {
     private fun getCache(context: Context): SimpleCache {
         cache?.let { return it }
         val app = context.applicationContext
+        cacheContext = app
         val directory = File(app.noBackupFilesDir, DIRECTORY).also {
             check(it.isDirectory || it.mkdirs()) { "CACHE_DIRECTORY_FAILED" }
         }
@@ -225,7 +306,15 @@ object MediaOfflineDownloads {
     fun initialize(context: Context, callback: (Result<Unit>) -> Unit) {
         val app = context.applicationContext
         io.execute {
-            val result = runCatching { getCache(app); Unit }
+            val result = runCatching {
+                getCache(app)
+                // A process death releases all old leases without invoking their close callbacks.
+                headerPrefs(app).all.keys.filter { it.startsWith("generation:") }.forEach { key ->
+                    runCatching { cleanupRetiredGenerations(app, key.removePrefix("generation:")) }
+                        .onFailure { android.util.Log.w("OmniFlowMediaNetwork", "cache_retired_cleanup reason=STORAGE_ERROR") }
+                }
+                Unit
+            }
             main.post { callback(result.mapCatching { getManager(app); Unit }) }
         }
     }
@@ -238,18 +327,24 @@ object MediaOfflineDownloads {
         val index = DefaultDownloadIndex(database(app))
         val downloaders = DownloaderFactory { request ->
             val headers = requestHeaders(app, request.id)
+            val namespace = cacheNamespace(app, request.id)
             val sources = cacheFactory(app, request.uri.toString(), headers, request.id, false, MediaNetworkStats.Role.DOWNLOAD,
-                request.mimeType in setOf(MimeTypes.APPLICATION_M3U8, MimeTypes.APPLICATION_MPD))
+                request.mimeType in setOf(MimeTypes.APPLICATION_M3U8, MimeTypes.APPLICATION_MPD), namespace)
             val delegate = DefaultDownloaderFactory(sources, Executor { it.run() }).createDownloader(request)
-            if (request.mimeType != MimeTypes.APPLICATION_M3U8) delegate else object : Downloader {
+            object : Downloader {
                 private val cancelled = AtomicBoolean()
                 override fun download(progressListener: Downloader.ProgressListener?) {
+                    activeDownloadNamespaces.add(namespace)
                     try {
-                        MediaHlsAes128Preflight.validate(request.uri.toString(), sources, cancelled = cancelled::get)
+                        if (request.mimeType == MimeTypes.APPLICATION_M3U8)
+                            MediaHlsAes128Preflight.validate(request.uri.toString(), sources, cancelled = cancelled::get)
                         delegate.download(progressListener)
                     } catch (error: MediaTransferException) {
-                        headerPrefs(app).edit { putString("failure:${request.id}", error.detail) }
+                        recordFailure(app, request.id, namespace, error.detail)
                         throw error
+                    } finally {
+                        activeDownloadNamespaces.remove(namespace)
+                        readerReleased(request.id)
                     }
                 }
                 override fun cancel() { cancelled.set(true); delegate.cancel() }
@@ -282,10 +377,11 @@ object MediaOfflineDownloads {
                                 getCache(app).keys.filter { MediaResourceIdentity.owner(it) == download.request.id }
                                     .forEach { getCache(app).removeResource(it) }
                                 headerPrefs(app).edit().remove(download.request.id).remove("failure:${download.request.id}")
-                                    .remove("title:${download.request.id}").commit()
+                                    .remove("title:${download.request.id}").remove("generation:${download.request.id}")
+                                    .remove("fresh_pending:${download.request.id}").commit()
                                 protect(app, download.request.id, false)
                                 deleting.remove(download.request.id)
-                                verifiedRoots.remove(download.request.id)
+                                verifiedRoots.removeIf { it == download.request.id || it.startsWith("${download.request.id}:g") }
                                 MediaPrivateRequestContext.remove(app, download.request.id)
                                 MediaAutoCache.forget(app, download.request.id)
                             }
@@ -299,15 +395,17 @@ object MediaOfflineDownloads {
     }
 
     private fun networkFactory(context: Context, rootUrl: String, headers: Map<String, String>,
-                               id: String, role: MediaNetworkStats.Role, adaptive: Boolean = false): DataSource.Factory = DataSource.Factory {
+                               id: String, role: MediaNetworkStats.Role, adaptive: Boolean = false,
+                               namespace: String = cacheNamespace(context, id)): DataSource.Factory = DataSource.Factory {
         val http = httpFactory(context, id, rootUrl, MediaNetworkStats.listener(role)).createDataSource()
-        MediaValidatedDataSource(http, getCache(context), id, rootUrl, headers, {
+        MediaValidatedDataSource(http, getCache(context), namespace, rootUrl, headers, {
             requireSpace(context)
             if (role == MediaNetworkStats.Role.DOWNLOAD) requireDownloadNetwork(context)
-            verifyRootForNetwork(context, rootUrl, headers, id)
+            verifyRootForNetwork(context, rootUrl, headers, id, namespace)
         }) { reason ->
-            headerPrefs(context).edit().putString("failure:$id", reason).apply()
-            val stop = when (reason) {
+            // A retired player may still fail independently. It must not stop the new download.
+            if (recordFailure(context, id, namespace, reason)) {
+                val stop = when (reason) {
                 "LOW_SPACE" -> storageStopReason(context).takeIf { it != 0 } ?: MediaStoragePolicy.LOW_SPACE
                 "WAITING_WIFI" -> if (MediaNetworkPolicy.needsExtraWifiGate(context)) MediaStoragePolicy.WAITING_WIFI else 0
                 "AUTH_REFRESH_REQUIRED" -> MediaStoragePolicy.AUTH_REFRESH_REQUIRED
@@ -316,7 +414,10 @@ object MediaOfflineDownloads {
                 "RANGE_UNSUPPORTED", "INVALID_CONTENT_RANGE", "RANGE_NOT_SATISFIABLE" -> MediaStoragePolicy.RANGE_UNSUPPORTED
                 else -> 0
             }
-            if (stop != 0) main.post { manager?.setStopReason(id, stop) }
+                if (stop != 0) main.post {
+                    if (namespace == cacheNamespace(context, id)) manager?.setStopReason(id, stop)
+                }
+            }
         }.apply { allowSequentialResume = adaptive }
     }
 
@@ -332,17 +433,22 @@ object MediaOfflineDownloads {
 
     /** Called lazily on the player's loader, never on the UI thread. No manifest preflight here. */
     internal fun immediatePlaybackSource(context: Context, url: String, headers: Map<String, String>, id: String,
-                                         adaptive: Boolean = false): DataSource {
+                                         adaptive: Boolean = false, namespace: String = cacheNamespace(context, id)): DataSource {
         check(Looper.myLooper() != Looper.getMainLooper())
         if (MediaPrivateRequestContext.save(context, url, headers) != id) throw MediaTransferException("AUTH_REFRESH_REQUIRED")
         val shared = sharedCache(context)
+        if ((shared.getContentMetadata(MediaResourceIdentity.key(namespace, url))
+                .get("custom_media_single_response", 0L) == 1L || hasPendingFreshStart(context, id)) &&
+            namespace == cacheNamespace(context, id) && protectedIds(context).contains(id) &&
+            task(context, id)?.state != Download.STATE_COMPLETED)
+            throw MediaTransferException("RANGE_UNSUPPORTED")
         // Bound even the first, not-yet-probed request: a downloader must not own an entire file hole.
         val bounded = object : Cache by shared {
             private fun boundedLength(value: Long) = if (value < 0) MediaBoundedCache.BLOCK_BYTES else minOf(value, MediaBoundedCache.BLOCK_BYTES)
             override fun startReadWrite(key: String, position: Long, length: Long) = shared.startReadWrite(key, position, boundedLength(length))
             override fun startReadWriteNonBlocking(key: String, position: Long, length: Long) = shared.startReadWriteNonBlocking(key, position, boundedLength(length))
         }
-        return LeaseDataSource(id, cacheFactory(context, url, headers, id, false, MediaNetworkStats.Role.PLAYER, adaptive)
+        return LeaseDataSource(id, cacheFactory(context, url, headers, id, false, MediaNetworkStats.Role.PLAYER, adaptive, namespace)
             .setCache(if (adaptive) shared else bounded).createDataSource())
     }
 
@@ -352,32 +458,35 @@ object MediaOfflineDownloads {
     }
 
     /** Before a resumed adaptive task fetches any missing child, verify its frozen root version. */
-    private fun verifyRootForNetwork(context: Context, url: String, headers: Map<String, String>, id: String) {
-        if (id in verifiedRoots) return
+    private fun verifyRootForNetwork(context: Context, url: String, headers: Map<String, String>, id: String,
+                                     namespace: String = cacheNamespace(context, id)) {
+        if (namespace in verifiedRoots) return
         synchronized(rootValidationLock) {
-            if (id in verifiedRoots) return
+            if (namespace in verifiedRoots) return
             val source = getCache(context)
-            val hasOldContent = source.keys.any {
-                MediaResourceIdentity.owner(it) == id && source.getCachedBytes(it, 0, C.LENGTH_UNSET.toLong()) > 0
+            val hasOldContent = namespaceKeys(context, namespace).any {
+                source.getCachedBytes(it, 0, C.LENGTH_UNSET.toLong()) > 0
             }
-            if (hasOldContent) probeProgressive(context, url, headers, id, false, true)
-            verifiedRoots.add(id)
+            if (hasOldContent) probeProgressive(context, url, headers, id, false, true, namespace)
+            verifiedRoots.add(namespace)
         }
     }
 
     private fun cacheFactory(context: Context, url: String, headers: Map<String, String>, id: String,
-                             cacheOnly: Boolean, role: MediaNetworkStats.Role, adaptive: Boolean = false): CacheDataSource.Factory =
-        CacheDataSource.Factory().setCache(sharedCache(context))
-            .setCacheKeyFactory(CacheKeyFactory { spec -> MediaResourceIdentity.key(id, spec.uri.toString()) })
+                             cacheOnly: Boolean, role: MediaNetworkStats.Role, adaptive: Boolean = false,
+                             namespace: String = cacheNamespace(context, id)): CacheDataSource.Factory {
+        return CacheDataSource.Factory().setCache(sharedCache(context))
+            .setCacheKeyFactory(CacheKeyFactory { spec -> MediaResourceIdentity.key(namespace, spec.uri.toString()) })
             // Cache errors fail closed. Ignoring the cache can hide missing offline data or duplicate bytes.
             .setFlags(CacheDataSource.FLAG_BLOCK_ON_CACHE)
-            .setUpstreamDataSourceFactory(if (cacheOnly) null else networkFactory(context, url, headers, id, role, adaptive))
+            .setUpstreamDataSourceFactory(if (cacheOnly) null else networkFactory(context, url, headers, id, role, adaptive, namespace))
             .setEventListener(object : CacheDataSource.EventListener {
                 override fun onCachedBytesRead(cacheSizeBytes: Long, cachedBytesRead: Long) {
                     if (role == MediaNetworkStats.Role.PLAYER) MediaNetworkStats.cachedRead(cachedBytesRead)
                 }
                 override fun onCacheIgnored(reason: Int) = Unit
             })
+    }
 
     /** Off-main preparation; root URL scopes child resources and cache identity. */
     fun mediaSourceFactory(context: Context, cacheOnly: Boolean = false, url: String = "",
@@ -385,17 +494,21 @@ object MediaOfflineDownloads {
                            resourceId: String = stableId(url, headers)): DefaultMediaSourceFactory {
         require(url.isNotBlank()) { "Root media URL is required" }
         val id = resourceId
+        val namespace = cacheNamespace(context, id)
         val saved = manager?.downloadIndex?.getDownload(id)
         val strictOffline = cacheOnly || saved?.state == Download.STATE_COMPLETED
         if (saved?.state == Download.STATE_COMPLETED && completedCacheEvidence(context, saved) == MediaCompletedCachePolicy.Evidence.MISSING)
             throw MediaTransferException("OFFLINE_INCOMPLETE")
-        val key = MediaResourceIdentity.key(id, url)
+        val key = MediaResourceIdentity.key(namespace, url)
+        if (!strictOffline && namespace == cacheNamespace(context, id) && protectedIds(context).contains(id) &&
+            (hasPendingFreshStart(context, id) || getCache(context).getContentMetadata(key)
+                .get("custom_media_single_response", 0L) == 1L)) throw MediaTransferException("RANGE_UNSUPPORTED")
         val progressive = kind.ifBlank { MediaSourcePolicy.detectKind(url).orEmpty() }.uppercase(Locale.ROOT) !in setOf("HLS", "DASH")
-        if (!strictOffline && progressive) probeProgressive(context, url, headers, id, false)
+        if (!strictOffline && progressive) probeProgressive(context, url, headers, id, false, namespace = namespace)
         if (!strictOffline && progressive && getCache(context).getContentMetadata(key).get("custom_media_no_range", 0L) == 1L &&
             protectedIds(context).contains(id)) throw MediaTransferException("RANGE_UNSUPPORTED")
         val factory = cacheFactory(context, url, headers, id, strictOffline, MediaNetworkStats.Role.PLAYER,
-            kind.uppercase(Locale.ROOT) in setOf("HLS", "DASH"))
+            kind.uppercase(Locale.ROOT) in setOf("HLS", "DASH"), namespace)
         if (kind.equals("HLS", true) && saved != null)
             MediaHlsAes128Preflight.validate(url, factory)
         val leased = DataSource.Factory { LeaseDataSource(id, factory.createDataSource()) }
@@ -414,6 +527,7 @@ object MediaOfflineDownloads {
             if (released.compareAndSet(false, true)) synchronized(references) {
                 val remaining = (readers[id] ?: 1) - 1
                 if (remaining <= 0) readers.remove(id) else readers[id] = remaining
+                if (remaining <= 0) readerReleased(id)
             }
         }
     }
@@ -434,6 +548,7 @@ object MediaOfflineDownloads {
                     if (acquired) {
                         val remaining = (readers[id] ?: 1) - 1
                         if (remaining == 0) readers.remove(id) else readers[id] = remaining
+                        if (remaining == 0) readerReleased(id)
                         acquired = false
                     }
                 }
@@ -466,7 +581,7 @@ object MediaOfflineDownloads {
         val url = completed.request.uri.toString()
         val kind = completed.request.data.toString(Charsets.UTF_8).ifBlank { MediaSourcePolicy.detectKind(url).orEmpty() }
         val source = getCache(context)
-        val key = MediaResourceIdentity.key(completed.request.id, url)
+        val key = cacheKey(context, completed.request.id, url)
         val cachedLength = ContentMetadata.getContentLength(source.getContentMetadata(key))
         val length = if (cachedLength > 0) cachedLength else completed.contentLength
         return MediaCompletedCachePolicy.classify(kind, length,
@@ -528,9 +643,9 @@ object MediaOfflineDownloads {
             } else {
                 callback(runCatching {
                     val task = manager?.downloadIndex?.getDownload(id)
-                    val noRange = getCache(app).getContentMetadata(MediaResourceIdentity.key(id, safe))
+                    val noRange = getCache(app).getContentMetadata(cacheKey(app, id, safe))
                         .get("custom_media_no_range", 0L) == 1L
-                    if (noRange && task?.state != Download.STATE_COMPLETED)
+                    if (noRange && task?.state != Download.STATE_COMPLETED && cacheNamespace(app, id) == id)
                         throw MediaTransferException("RANGE_UNSUPPORTED")
                     result.getOrThrow()
                 })
@@ -550,7 +665,8 @@ object MediaOfflineDownloads {
             if (control?.cancelled == true) { finish(Result.failure(MediaTransferException("SELECTION_CANCELLED"))); return@initialize }
             if (initialized.isFailure) { finish(Result.failure(MediaTransferException("STORAGE_ERROR"))); return@initialize }
             val existing = getManager(app).downloadIndex.getDownload(id)
-            val reused = existingResult(existing)
+            val restartUnverified = canRestartWithoutReuse(app, id)
+            val reused = if (restartUnverified) null else existingResult(existing)
             if (reused != null) {
                 io.execute {
                     val checked = runCatching {
@@ -567,10 +683,17 @@ object MediaOfflineDownloads {
                     requireDownloadNetwork(app)
                     if (id == stableId(safe, safeHeaders)) rememberHeaders(app, safe, safeHeaders, kind)
                     protect(app, id, true)
-                    if (kind.uppercase(Locale.ROOT) !in setOf("HLS", "DASH"))
-                        probeProgressive(app, safe, safeHeaders, id, requireConcurrent)
+                    var isolated = false
+                    if (restartUnverified || needsFreshGeneration(app, id)) { startFreshGeneration(app, id); isolated = true }
+                    if (kind.uppercase(Locale.ROOT) !in setOf("HLS", "DASH")) {
+                        try { probeProgressive(app, safe, safeHeaders, id, requireConcurrent && !isolated) }
+                        catch (error: MediaTransferException) {
+                            if (!requireConcurrent || isolated || error.reason != "RANGE_UNSUPPORTED") throw error
+                            startFreshGeneration(app, id)
+                            probeProgressive(app, safe, safeHeaders, id, false)
+                        }
+                    }
                     else {
-                        verifiedRoots.remove(id)
                         verifyRootForNetwork(app, safe, safeHeaders, id)
                         if (kind.equals("HLS", true)) MediaHlsAes128Preflight.validate(safe,
                             cacheFactory(app, safe, safeHeaders, id, false, MediaNetworkStats.Role.DOWNLOAD, true)) {
@@ -614,7 +737,7 @@ object MediaOfflineDownloads {
                         cacheFactory(context, existing.request.uri.toString(), headers, id, true, MediaNetworkStats.Role.PLAYER),
                         completeResource = { uri ->
                             val source = getCache(context)
-                            val key = MediaResourceIdentity.key(id, uri)
+                            val key = cacheKey(context, id, uri)
                             val length = ContentMetadata.getContentLength(source.getContentMetadata(key))
                             length > 0 && source.isCached(key, 0, length)
                         })
@@ -629,7 +752,8 @@ object MediaOfflineDownloads {
 
     /** One-byte Range probe establishes length, validators and explicit sequential-only fallback. */
     private fun probeProgressive(context: Context, url: String, headers: Map<String, String>, id: String,
-                                 requireConcurrent: Boolean, hasCachedChildren: Boolean = false) {
+                                 requireConcurrent: Boolean, hasCachedChildren: Boolean = false,
+                                 namespace: String = cacheNamespace(context, id)) {
         val source = httpFactory(context, id, url).createDataSource()
         try {
             source.open(DataSpec.Builder().setUri(url).setPosition(0).setLength(1)
@@ -644,33 +768,36 @@ object MediaOfflineDownloads {
                 value("Last-Modified").orEmpty().takeIf { it.length <= 128 }.orEmpty(),
                 MediaRepresentationPolicy.totalLength(status, value("Content-Range"), value("Content-Length")), value("Date").orEmpty().take(128))
             if (current.length == 0L) throw MediaTransferException("EMPTY_RESOURCE")
-            val key = MediaResourceIdentity.key(id, url)
+            val key = MediaResourceIdentity.key(namespace, url)
             val metadata = getCache(context).getContentMetadata(key)
             val previous = MediaRepresentationPolicy.Version(metadata.get("custom_media_etag", "").orEmpty(),
                 metadata.get("custom_media_modified", "").orEmpty(), ContentMetadata.getContentLength(metadata), metadata.get("custom_media_response_date", "").orEmpty())
             val hasPreviousBytes = hasCachedChildren || getCache(context).getCachedBytes(key, 0, C.LENGTH_UNSET.toLong()) > 0
             if (hasPreviousBytes) {
                 MediaRepresentationPolicy.reuseIssue(previous, current)?.let { issue ->
-                    headerPrefs(context).edit().putString("failure:$id", issue).apply()
+                    recordFailure(context, id, namespace, issue)
                     throw MediaTransferException(MediaRepresentationPolicy.failureReason(issue), issue)
                 }
                 val priorTarget = ContentMetadata.getRedirectedUri(metadata)?.toString() ?: url
                 if (source.uri?.toString()?.let { it != priorTarget } == true) {
-                    headerPrefs(context).edit().putString("failure:$id", "REDIRECT_CHANGED").apply()
+                    recordFailure(context, id, namespace, "REDIRECT_CHANGED")
                     throw MediaTransferException("UNVERIFIABLE_RESUME", "REDIRECT_CHANGED")
                 }
             }
             if (status != 206 && requireConcurrent) throw MediaTransferException("RANGE_UNSUPPORTED")
             val mutation = ContentMetadataMutations()
                 .set("custom_media_no_range", if (status == 206) 0L else 1L)
-                .set("custom_media_range", if (status == 206) 1L else 0L)
+                .set("custom_media_single_response", if (status != 206 || current.validator == null) 1L else 0L)
+                // Without a validator, cache the fresh response sequentially; do not split it
+                // into independent Range responses that cannot prove their shared version.
+                .set("custom_media_range", if (status == 206 && current.validator != null) 1L else 0L)
             if (current.etag.isNotBlank()) mutation.set("custom_media_etag", current.etag)
             if (current.modified.isNotBlank()) mutation.set("custom_media_modified", current.modified)
             if (current.responseDate.isNotBlank()) mutation.set("custom_media_response_date", current.responseDate)
             if (current.length >= 0) ContentMetadataMutations.setContentLength(mutation, current.length)
             ContentMetadataMutations.setRedirectedUri(mutation, source.uri?.takeIf { it.toString() != url })
             getCache(context).applyContentMetadataMutations(key, mutation)
-            headerPrefs(context).edit().remove("failure:$id").apply()
+            recordFailure(context, id, namespace, null)
         } catch (error: androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
             throw MediaTransferException(when (error.responseCode) {
                 401, 403, 404, 410 -> "AUTH_REFRESH_REQUIRED"
@@ -685,6 +812,11 @@ object MediaOfflineDownloads {
                                 selector: ((AdaptiveTrackCatalog, (Set<String>?) -> Unit) -> Unit)?,
                                 callback: (Result<DownloadRequest>) -> Unit) {
         val sourceFactory = cacheFactory(context, url, headers, id, false, MediaNetworkStats.Role.DOWNLOAD, true)
+        // Track preparation commonly closes a segment before EOF. Without validators those
+        // partial bytes cannot later be joined to another response, so keep this probe read-only.
+        if (headerPrefs(context).getBoolean("fresh_pending:$id", false) ||
+            getCache(context).getContentMetadata(cacheKey(context, id, url)).get("custom_media_single_response", 0L) == 1L)
+            sourceFactory.setCacheWriteDataSinkFactory(null)
         val helper = DownloadHelper.Factory().setRenderersFactory(DefaultRenderersFactory(context))
             .setDataSourceFactory(DataSource.Factory { LeaseDataSource(id, sourceFactory.createDataSource()) })
             .create(request(url, kind, headers, id).toMediaItem())
@@ -797,6 +929,7 @@ object MediaOfflineDownloads {
 
     private fun submitDurably(context: Context, request: DownloadRequest, control: SaveControl?, callback: (Result<AddResult>) -> Unit) {
         val active = getManager(context)
+        val submittedNamespace = cacheNamespace(context, request.id)
         val finished = AtomicBoolean()
         lateinit var listener: DownloadManager.Listener
         fun finish(result: Result<AddResult>) {
@@ -807,10 +940,19 @@ object MediaOfflineDownloads {
         listener = object : DownloadManager.Listener {
             override fun onDownloadChanged(downloadManager: DownloadManager, download: Download, finalException: Exception?) {
                 if (download.request.id != request.id) return
+                if (download.state !in setOf(Download.STATE_QUEUED, Download.STATE_DOWNLOADING, Download.STATE_COMPLETED)) return
                 io.execute {
                     val persisted = runCatching { downloadManager.downloadIndex.getDownload(request.id) }
                     main.post {
-                        if (persisted.getOrNull() != null) finish(Result.success(AddResult.STARTED))
+                        if (persisted.getOrNull() != null) {
+                            val committed = synchronized(references) {
+                                submittedNamespace == cacheNamespace(context, request.id) &&
+                                    headerPrefs(context).edit().remove("fresh_pending:${request.id}").commit()
+                            }
+                            if (!committed)
+                                finish(Result.failure(MediaTransferException("PERSISTENCE_FAILED")))
+                            else finish(Result.success(AddResult.STARTED))
+                        }
                         else if (persisted.isFailure) finish(Result.failure(MediaTransferException("PERSISTENCE_FAILED")))
                     }
                 }

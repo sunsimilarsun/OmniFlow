@@ -26,22 +26,42 @@ internal object MediaBrowserSessions {
     /** close must release transport resources without blocking the main thread. */
     class Prepared(val factory: MediaSource.Factory, val media: MediaItem, val close: () -> Unit)
 
+    data class PageResource(val id: String, val candidates: List<Candidate>) {
+        override fun toString(): String = "BrowserPageResource(id=$id, candidates=${candidates.size})"
+    }
+
     data class Request(
         val candidates: List<Candidate>,
         val saveOnly: Boolean = false,
         val requestId: String = "",
+        val pageResources: List<PageResource> = emptyList(),
+        val selectedResourceId: String? = null,
     ) {
         override fun toString(): String = "BrowserRequest(candidates=${candidates.size}, saveOnly=$saveOnly)"
     }
 
     class Session internal constructor(
         val token: String,
-        val candidates: List<Candidate>,
+        val resources: List<PageResource>,
         val saveOnly: Boolean,
+        initialResourceIndex: Int,
     ) {
+        private val initialSaveResourceId = resources[initialResourceIndex].id
+        private var initialSaveConsumed = false
+        var resourceIndex: Int = initialResourceIndex
+            internal set
+        val resource: PageResource get() = resources[resourceIndex]
+        val candidates: List<Candidate> get() = resource.candidates
         var currentIndex: Int = 0
             internal set
         val candidate: Candidate get() = candidates[currentIndex]
+
+        /** Activity recreation/notification re-entry cannot move the original save intent to another resource. */
+        @Synchronized internal fun consumeInitialSaveRequest(): Boolean {
+            if (!saveOnly || initialSaveConsumed) return false
+            initialSaveConsumed = true
+            return resource.id == initialSaveResourceId && currentIndex == 0
+        }
     }
 
     private data class Entry(val session: Session, val requestId: String, val created: Long, var claimed: Boolean = false)
@@ -53,11 +73,19 @@ internal object MediaBrowserSessions {
         prune(now)
         if (request.candidates.size !in 1..5 || request.saveOnly && request.candidates.size != 1 ||
             entries.size >= 2 || request.requestId.isNotEmpty() && entries.values.any { it.requestId == request.requestId }) return null
-        if (request.candidates.any { it.item.id != MediaAutoCache.identity(it.item.url, it.headers) } ||
-            request.candidates.map { it.item.id }.distinct().size != request.candidates.size) return null
+        val resources = request.pageResources.ifEmpty { listOf(PageResource("selected", request.candidates)) }
+        val selectedIndex = if (request.pageResources.isEmpty()) {
+            if (request.selectedResourceId != null) return null
+            0
+        } else resources.indexOfFirst { it.id == request.selectedResourceId }.takeIf { it >= 0 } ?: return null
+        if (resources.size !in 1..40 || resources.map { it.id }.distinct().size != resources.size ||
+            resources.any { !it.id.matches(Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")) ||
+                it.candidates.size !in 1..5 || it.candidates.any { c -> c.item.id != MediaAutoCache.identity(c.item.url, c.headers) } ||
+                it.candidates.map { c -> c.item.id }.distinct().size != it.candidates.size }) return null
+        if (resources[selectedIndex].candidates.map { it.item to it.headers } != request.candidates.map { it.item to it.headers }) return null
         val token = UUID.randomUUID().toString()
-        val candidates = request.candidates.map { it.copy(headers = it.headers.toMap()) }
-        entries[token] = Entry(Session(token, candidates, request.saveOnly), request.requestId, now)
+        val copied = resources.map { resource -> resource.copy(candidates = resource.candidates.map { it.copy(headers = it.headers.toMap()) }) }
+        entries[token] = Entry(Session(token, copied, request.saveOnly, selectedIndex), request.requestId, now)
         return token
     }
 

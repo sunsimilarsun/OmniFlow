@@ -333,6 +333,24 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         return true
     }
 
+    /** An explicit page-list choice changes resource groups; failures never cross this boundary. */
+    fun selectBrowserResource(resourceId: String, wantsPlay: Boolean = true): Boolean {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        val session = browserSession ?: return false
+        if (closed) return false
+        val index = session.resources.indexOfFirst { it.id == resourceId }
+        if (index < 0) return false
+        if (index == session.resourceIndex) return true // Opening/clicking the current row does not restart it.
+        rememberPosition(force = true)
+        cancelBrowserTimeout()
+        session.resourceIndex = index
+        session.currentIndex = 0
+        browserHasPlayed = false
+        this.wantsPlay = wantsPlay
+        loadBrowserCandidate(prepare = wantsPlay)
+        return true
+    }
+
     private fun browserPosition(): Long = if (engine.currentMediaItem?.mediaId == selection?.id)
         engine.currentPosition.coerceAtLeast(0L) else browserResumePositionMs
 
@@ -460,9 +478,11 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         cancelBrowserTimeout()
         if (!wantsPlay || browserHasPlayed || browserDeferred || failure.isNotEmpty()) return
         val index = session.currentIndex
+        val resourceId = session.resource.id
         browserTimeout = Runnable {
             browserTimeout = null
-            if (!closed && browserSession === session && session.currentIndex == index && !browserHasPlayed && wantsPlay)
+            if (!closed && browserSession === session && session.resource.id == resourceId &&
+                session.currentIndex == index && !browserHasPlayed && wantsPlay)
                 browserFailed("准备播放超时，可重试或返回网页刷新来源")
         }.also { main.postDelayed(it, BROWSER_PREPARE_TIMEOUT_MS) }
     }
@@ -483,10 +503,11 @@ internal class PlaybackSessionOwner(context: Context, wantsPlay: Boolean = true)
         onChanged?.invoke()
         if (browserHasPlayed || !wantsPlay || session.currentIndex + 1 >= session.candidates.size) return
         val failedIndex = session.currentIndex
+        val failedResourceId = session.resource.id
         // Do not replace a source from inside ExoPlayer's listener dispatch.
         // A user pause or new session before this runnable wins over fallback.
         main.post {
-            if (!closed && browserSession === session && session.currentIndex == failedIndex &&
+            if (!closed && browserSession === session && session.resource.id == failedResourceId && session.currentIndex == failedIndex &&
                 !browserHasPlayed && wantsPlay && failure.isNotEmpty()) {
                 session.currentIndex += 1
                 loadBrowserCandidate(prepare = true)

@@ -81,15 +81,39 @@ class MediaTransferReliabilityTest {
         assertEquals(16L, cache.getCachedBytes(key, 0, C.LENGTH_UNSET.toLong()))
     }
 
+    @Test fun sameProcessWithoutValidatorNeverAppendsASecondChangedResponse() = withCache { cache, server ->
+        server.etag = ""; server.modified = ""
+        val id = MediaResourceIdentity.id(server.url)
+        val key = MediaResourceIdentity.key(id, server.url)
+        fun source() = CacheDataSource.Factory().setCache(cache)
+            .setCacheKeyFactory(CacheKeyFactory { key })
+            .setUpstreamDataSourceFactory(DataSource.Factory { validated(cache, server.url) }).createDataSource()
+        val first = source()
+        try {
+            first.open(DataSpec.Builder().setUri(server.url).setLength(16).build())
+            val buffer = ByteArray(16); var offset = 0
+            while (offset < buffer.size) offset += first.read(buffer, offset, buffer.size - offset)
+        } finally { first.close() }
+        server.body.fill(83)
+        val next = source()
+        try {
+            val error = runCatching { next.open(DataSpec.Builder().setUri(server.url).setPosition(16).setLength(16).build()) }.exceptionOrNull()
+            assertEquals("VALIDATOR_ABSENT", (error as MediaTransferException).detail)
+            assertEquals(0L, cache.getCachedBytes(key, 16, 16))
+            assertEquals(16L, cache.getCachedBytes(key, 0, C.LENGTH_UNSET.toLong()))
+        } finally { next.close() }
+    }
+
     @Test fun oneByteProbeStoresFinalRedirectTargetBeforeAnyContentIsCached() {
         val app: Context = RuntimeEnvironment.getApplication()
         Fixture().use { server ->
             val url = server.url + "/redirect"
             val id = MediaResourceIdentity.id(url)
             val probe = MediaOfflineDownloads::class.java.getDeclaredMethod("probeProgressive", Context::class.java,
-                String::class.java, Map::class.java, String::class.java, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                String::class.java, Map::class.java, String::class.java, Boolean::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType, String::class.java)
                 .apply { isAccessible = true }
-            probe.invoke(MediaOfflineDownloads, app, url, emptyMap<String, String>(), id, false, false)
+            probe.invoke(MediaOfflineDownloads, app, url, emptyMap<String, String>(), id, false, false, id)
             val cache = MediaOfflineDownloads::class.java.getDeclaredField("cache").apply { isAccessible = true }
                 .get(MediaOfflineDownloads) as SimpleCache
             try {
@@ -99,7 +123,7 @@ class MediaTransferReliabilityTest {
                 val file = cache.startFile(key, 0, 16)
                 file.writeBytes(server.body.copyOfRange(0, 16)); cache.commitFile(file, 16); cache.releaseHoleSpan(span)
                 // Same redirect is valid on another probe with old bytes; no false base-URL mismatch.
-                probe.invoke(MediaOfflineDownloads, app, url, emptyMap<String, String>(), id, false, false)
+                probe.invoke(MediaOfflineDownloads, app, url, emptyMap<String, String>(), id, false, false, id)
                 assertEquals(16L, cache.getCachedBytes(key, 0, C.LENGTH_UNSET.toLong()))
             } finally { cache.release() }
         }

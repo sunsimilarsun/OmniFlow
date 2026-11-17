@@ -2,6 +2,7 @@ package dev.omniflow.media
 
 import android.content.Context
 import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
@@ -11,9 +12,11 @@ import dev.omniflow.omniflow.MediaOfflineDownloads
 /** Shared cache on its loader thread; a cache policy failure never removes compatible streaming. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class MediaTrialCacheDataSource(private val app: Context,
-    private val candidate: MediaTrialPlaybackContract.Candidate, private val direct: DataSource.Factory) : DataSource {
+    private val candidate: MediaTrialPlaybackContract.Candidate, private val direct: DataSource.Factory,
+    namespace: String? = null) : DataSource {
     private val headers = candidate.requestContext?.headers.orEmpty()
     private val id = MediaAutoCache.identity(candidate.uri, headers)
+    private val cacheNamespace = namespace ?: MediaOfflineDownloads.playbackCacheNamespace(app, id)
     private var source: DataSource? = null
     private var original: DataSpec? = null
     private var consumed = 0L
@@ -26,7 +29,9 @@ internal class MediaTrialCacheDataSource(private val app: Context,
         original = dataSpec; consumed = 0; streaming = false
         return try {
             source = MediaOfflineDownloads.immediatePlaybackSource(app, candidate.uri, headers, id,
-                MediaTrialContentType.mimeType(candidate.uri, candidate.mimeType) != null).also { next -> listeners.forEach(next::addTransferListener) }
+                MediaTrialContentType.mimeType(candidate.uri, candidate.mimeType) in
+                    setOf(MimeTypes.APPLICATION_M3U8, MimeTypes.APPLICATION_MPD),
+                namespace = cacheNamespace).also { next -> listeners.forEach(next::addTransferListener) }
             source!!.open(dataSpec)
         } catch (error: Exception) { fallback(error) }
     }

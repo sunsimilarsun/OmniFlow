@@ -74,6 +74,7 @@
             <meta-data android:name="dev.omniflow.media.capability.IDENTITY_AES128_HLS_VOD" android:value="1" />
             <meta-data android:name="dev.omniflow.media.capability.EXTENDED_AES128_HLS_VOD" android:value="1" />
             <meta-data android:name="dev.omniflow.media.capability.PLAY_CACHE_EXPORT" android:value="1" />
+            <meta-data android:name="dev.omniflow.media.capability.PAGE_RESOURCE_QUEUE" android:value="1" />
             <intent-filter>
                 <action android:name="dev.omniflow.media.action.HANDOFF" />
                 <category android:name="android.intent.category.DEFAULT" />
