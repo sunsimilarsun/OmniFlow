@@ -176,6 +176,11 @@ object BrowserDynamicMediaSources {
             var nodes = doc.querySelectorAll('video,audio,source');
             for (var i = 0; i < nodes.length && inspected < 120; i++, inspected++) {
               var el = nodes[i];
+              var tag = el.tagName.toLowerCase();
+              var owner = tag === 'source' ? el.parentElement : el;
+              // Picture sources are images, not media players; do not spend the
+              // bounded media list on responsive-image candidates.
+              if (tag === 'source' && (!owner || !/^(video|audio)$/i.test(owner.tagName || ''))) continue;
               var raw = el.currentSrc || el.src || el.getAttribute('src');
               if (!raw) continue;
               try {
@@ -187,9 +192,8 @@ object BrowserDynamicMediaSources {
                 var protectedMedia = !!el.mediaKeys || !!(el.parentElement && el.parentElement.mediaKeys);
                 var hint = protectedMedia ? 'protected' : parsed.protocol === 'blob:' ? 'blob' :
                   type.indexOf('mpegurl') >= 0 ? 'hls' : type.indexOf('dash+xml') >= 0 ? 'dash' :
-                  (el.tagName.toLowerCase() === 'audio' ? 'audio' :
-                    (el.tagName.toLowerCase() === 'source' ? 'source' : 'video'));
-                var owner = el.tagName.toLowerCase() === 'source' ? el.parentElement : el;
+                  (owner.tagName.toLowerCase() === 'audio' || type.indexOf('audio/') === 0 ? 'audio' :
+                    (tag === 'source' ? 'source' : 'video'));
                 var title = el.getAttribute('title') || el.getAttribute('aria-label') ||
                   (owner && (owner.getAttribute('title') || owner.getAttribute('aria-label'))) || '';
                 add({url: href, hint: hint, source: 'dom', title: title.substring(0, 160),
@@ -229,7 +233,7 @@ object BrowserDynamicMediaSources {
                   var path = decodeURIComponent(parsed.pathname).toLowerCase();
                   var ext = path.indexOf('.') >= 0 ? path.substring(path.lastIndexOf('.') + 1) : '';
                   var hint = ext === 'm3u8' ? 'hls' : ext === 'mpd' ? 'dash' :
-                    /^(mp4|m4v|webm)$/.test(ext) ? 'video' : /^(mp3|m4a|aac|ogg|oga|wav)$/.test(ext) ? 'audio' : '';
+                    /^(mp4|m4v|webm)$/.test(ext) ? 'video' : /^(mp3|m4a|aac|ogg|oga|wav|flac|opus)$/.test(ext) ? 'audio' : '';
                   if (!hint) continue;
                   if (add({url: href, hint: hint, source: 'performance', documentUrl: entry.documentUrl})) resourceRows++;
                 } catch (_) {}

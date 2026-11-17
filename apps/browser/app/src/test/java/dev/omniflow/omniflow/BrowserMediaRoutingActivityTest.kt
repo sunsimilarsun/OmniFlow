@@ -67,7 +67,7 @@ class BrowserMediaRoutingActivityTest {
     }
 
     @Suppress("DEPRECATION")
-    private fun installReceiver(context: Context) {
+    private fun installReceiver(context: Context, pageQueue: Boolean = false) {
         val manager = context.packageManager
         val signature = Signature(byteArrayOf(1, 2, 3, 4))
         val own = manager.getPackageInfo(context.packageName, 0)
@@ -78,7 +78,10 @@ class BrowserMediaRoutingActivityTest {
         val receiver = ActivityInfo().apply {
             packageName = target; name = "dev.omniflow.media.MediaHandoffActivity"
             enabled = true; exported = true; applicationInfo = application
-            metaData = Bundle().apply { putInt(BrowserMediaHandoffSender.PLAY_CACHE_EXPORT_CAPABILITY, 1) }
+            metaData = Bundle().apply {
+                putInt(BrowserMediaHandoffSender.PLAY_CACHE_EXPORT_CAPABILITY, 1)
+                if (pageQueue) putInt(BrowserMediaHandoffSender.PAGE_RESOURCE_QUEUE_CAPABILITY, 1)
+            }
         }
         shadowOf(manager).installPackage(PackageInfo().apply {
             packageName = target; applicationInfo = application; signatures = arrayOf(signature)
@@ -88,10 +91,10 @@ class BrowserMediaRoutingActivityTest {
             .setPackage(target).addCategory(Intent.CATEGORY_DEFAULT), ResolveInfo().apply { activityInfo = receiver })
     }
 
-    private fun harness(): Harness {
+    private fun harness(pageQueue: Boolean = false): Harness {
         val controller = Robolectric.buildActivity(BrowserActivity::class.java,
             Intent(Intent.ACTION_VIEW, Uri.parse(top))).create().start().resume().visible()
-        installReceiver(controller.get())
+        installReceiver(controller.get(), pageQueue)
         invoke(controller.get(), "resetMediaDocument", tab(controller.get()), top)
         return Harness(controller)
     }
@@ -115,6 +118,12 @@ class BrowserMediaRoutingActivityTest {
     }
 
     private fun candidate(tab: Any, url: String) = sniffer(tab).snapshot().single { it.url == url }
+    private fun associate(tab: Any, player: String, vararg urls: String) {
+        for (url in urls) {
+            val entry = candidate(tab, url)
+            sniffer(tab).observeSource(url, entry.contextIdentity, entry.pageGeneration, entry.sourceDocumentUrl, player)
+        }
+    }
     private fun sent(activity: BrowserActivity): BrowserTrialPlaybackContract.Request {
         val intent = shadowOf(activity).nextStartedActivity ?: error("Media was not started")
         assertEquals(BrowserMediaHandoffContract.TARGET_PACKAGE, intent.component!!.packageName)
@@ -136,12 +145,13 @@ class BrowserMediaRoutingActivityTest {
         assertTrue(CookieManager.getInstance().getCookie(url)!!.length > 4096)
     }
 
-    @Test fun onePlayClickQueuesSameDocumentAlternativesWithoutAnotherMenu() {
+    @Test fun onePlayClickQueuesSamePlayerAlternativesWithoutAnotherMenu() {
         harness().use { h ->
             val tab = tab(h.activity)
             val alternative = "https://cdn.example/fallback.mp4"
             observe(tab, media)
             observe(tab, alternative)
+            associate(tab, "main-player", media, alternative)
             invoke(h.activity, "showMediaList", tab)
             val panel = ShadowAlertDialog.getLatestAlertDialog()
             firstRowButton(panel, "播放").performClick()
@@ -166,6 +176,7 @@ class BrowserMediaRoutingActivityTest {
             observe(tab, "https://cdn.example/other-frame.mp4", otherOrigin)
             observe(tab, "https://cdn.example/top-video.mp4")
             observe(tab, media, frame)
+            associate(tab, "frame-player", media, alternative)
             invoke(h.activity, "playMedia", tab, candidate(tab, media))
             val request = sent(h.activity)
             assertEquals(listOf(media, alternative), request.candidates.map { it.uri })
@@ -313,6 +324,7 @@ class BrowserMediaRoutingActivityTest {
             observe(tab, media)
             observe(tab, oversized)
             observe(tab, usable)
+            associate(tab, "main-player", media, oversized, usable)
             addOversizedCookieHeader(oversized)
             invoke(h.activity, "playMedia", tab, candidate(tab, media))
             val request = sent(h.activity)
@@ -332,6 +344,105 @@ class BrowserMediaRoutingActivityTest {
             assertNull(shadowOf(h.activity).nextStartedActivity)
             assertNull(field(h.activity, "pendingTrialRequestId"))
             assertTrue((field(h.activity, "status") as TextView).text.contains("超出"))
+        }
+    }
+
+    @Test fun pageDirectoryIncludesSeparateVideoAndAudioWithTheirOwnFrameContexts() {
+        harness(pageQueue = true).use { h ->
+            val tab = tab(h.activity)
+            register(tab, frame)
+            val second = "https://second.example/video.mp4"
+            val audio = "https://audio.example/song.mp3"
+            observe(tab, media, extraHeaders = mapOf("User-Agent" to "ObservedVideo/1"))
+            observe(tab, second)
+            observe(tab, audio, frame, mapOf("User-Agent" to "ObservedAudio/2"))
+            CookieManager.getInstance().setCookie(audio, "audio_session=fixture; Secure; Path=/")
+            sniffer(tab).observeDom("blob:https://example.org/internal", "video", contextIdentity = "blob")
+            invoke(h.activity, "playMedia", tab, candidate(tab, media))
+            val request = sent(h.activity)
+            assertEquals(BrowserTrialPlaybackContract.PAGE_VERSION, request.version)
+            assertEquals(listOf(media), request.candidates.map { it.uri })
+            assertEquals(setOf(media, second, audio), request.pageResources.map { it.candidates.first().uri }.toSet())
+            assertEquals(request.candidates, request.pageResources.single { it.id == request.selectedResourceId }.candidates)
+            val audioResource = request.pageResources.single { it.candidates.first().uri == audio }
+            assertEquals("https://embed.example/", audioResource.pageUrl)
+            val entry = audioResource.candidates.single()
+            assertEquals("audio/*", entry.mimeType)
+            assertEquals(frame, entry.requestContext!!.headers["Referer"])
+            assertEquals("ObservedAudio/2", entry.requestContext.headers["User-Agent"])
+            assertTrue(entry.requestContext.headers["Cookie"]!!.contains("audio_session=fixture"))
+            assertEquals("ObservedVideo/1", request.candidates.single().requestContext!!.headers["User-Agent"])
+        }
+    }
+
+    @Test fun samePlayerBackupsShareOnePageDirectoryRow() {
+        harness(pageQueue = true).use { h ->
+            val tab = tab(h.activity)
+            val backup = "https://backup.example/video.webm"
+            val other = "https://other.example/video.mp4"
+            observe(tab, media)
+            observe(tab, backup)
+            observe(tab, other)
+            associate(tab, "first-player", media, backup)
+            associate(tab, "second-player", other)
+            invoke(h.activity, "playMedia", tab, candidate(tab, media))
+            val request = sent(h.activity)
+            assertEquals(listOf(media, backup), request.candidates.map { it.uri })
+            assertEquals(2, request.pageResources.size)
+            assertEquals(listOf(other), request.pageResources.single { it.id != request.selectedResourceId }.candidates.map { it.uri })
+        }
+    }
+
+    @Test fun nativeGenericContainerRetainsItsContextAndAnUnambiguousAudioElementHint() {
+        harness(pageQueue = true).use { h ->
+            val tab = tab(h.activity)
+            val audio = "https://audio.example/recording.webm"
+            observe(tab, audio, extraHeaders = mapOf("User-Agent" to "ObservedAudio/3"))
+            val native = candidate(tab, audio)
+            assertEquals("VIDEO", native.kind)
+            invoke(h.activity, "scanDom", tab, false)
+            shadowOf(browser(tab)).lastEvaluatedJavascriptCallback.onReceiveValue(snapshot(rows = listOf(
+                JSONObject().put("source", "dom").put("url", audio).put("hint", "audio")
+                    .put("documentUrl", top).put("playerKey", "audio-player")
+            )))
+            val shown = sniffer(tab).groupedSnapshot().single()
+            assertEquals(native.id, shown.id)
+            assertEquals("AUDIO", shown.kind)
+            invoke(h.activity, "playMedia", tab, shown)
+            val request = sent(h.activity)
+            assertEquals("audio/*", request.candidates.single().mimeType)
+            assertEquals("ObservedAudio/3", request.candidates.single().requestContext!!.headers["User-Agent"])
+            assertEquals("VIDEO", sniffer(tab).snapshot().single { it.id == native.id }.kind)
+        }
+    }
+
+    @Test fun saveOnlyRequestKeepsThePageDirectoryButSelectsOnlyOneResource() {
+        harness(pageQueue = true).use { h ->
+            val tab = tab(h.activity)
+            observe(tab, media)
+            observe(tab, "https://audio.example/song.m4a")
+            invoke(h.activity, "saveMediaFile", tab, candidate(tab, media))
+            val request = sent(h.activity)
+            assertEquals("save", request.operation)
+            assertEquals(2, request.pageResources.size)
+            assertEquals(listOf(media), request.candidates.map { it.uri })
+            assertEquals(request.candidates, request.pageResources.single { it.id == request.selectedResourceId }.candidates)
+        }
+    }
+
+    @Test fun invalidOtherPageResourceDoesNotPreventPlaybackOrHideItsOmission() {
+        harness(pageQueue = true).use { h ->
+            val tab = tab(h.activity)
+            val oversized = "https://large-context.example/video.mp4"
+            val valid = "https://audio.example/song.mp3"
+            observe(tab, media)
+            observe(tab, oversized)
+            observe(tab, valid)
+            addOversizedCookieHeader(oversized)
+            invoke(h.activity, "playMedia", tab, candidate(tab, media))
+            val request = sent(h.activity)
+            assertEquals(setOf(media, valid), request.pageResources.map { it.candidates.first().uri }.toSet())
+            assertTrue((field(h.activity, "status") as TextView).text.contains("部分页面资源"))
         }
     }
 }

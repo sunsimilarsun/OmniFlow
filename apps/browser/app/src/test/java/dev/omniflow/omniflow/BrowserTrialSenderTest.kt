@@ -25,7 +25,7 @@ class BrowserTrialSenderTest {
             BrowserTrialPlaybackContract.RequestContext("https://cdn.example/", mapOf("Cookie" to "sid=synthetic")))), "trial-1")
 
     @Suppress("DEPRECATION")
-    private fun installReceiver(activity: Activity, sameSignature: Boolean = true, capability: Any? = null) {
+    private fun installReceiver(activity: Activity, sameSignature: Boolean = true, capability: Any? = null, pageCapability: Any? = null) {
         val pm = activity.packageManager
         val shadow = shadowOf(pm)
         val own = pm.getPackageInfo(activity.packageName, 0)
@@ -42,6 +42,11 @@ class BrowserTrialSenderTest {
                     is Long -> putLong(key, capability)
                     is String -> putString(key, capability)
                     is Boolean -> putBoolean(key, capability)
+                }
+                val pageKey = BrowserMediaHandoffSender.PAGE_RESOURCE_QUEUE_CAPABILITY
+                when (pageCapability) {
+                    is Int -> putInt(pageKey, pageCapability)
+                    is String -> putString(pageKey, pageCapability)
                 }
             }
         }
@@ -68,6 +73,30 @@ class BrowserTrialSenderTest {
             assertEquals(request(), BrowserTrialPlaybackContract.decodeRequest(payload))
             assertNull(started.intent.data)
         } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun pageDirectoryIsNegotiatedAndOldMediaReceivesOnlyTheSelectedV2Group() {
+        val selected = request()
+        val other = BrowserTrialPlaybackContract.Candidate("https://cdn.example/song.mp3", "Audio", "audio/mpeg")
+        val directory = BrowserTrialPlaybackContract.withPageResources(selected, listOf(
+            BrowserTrialPlaybackContract.PageResource("selected", selected.pageUrl, selected.candidates),
+            BrowserTrialPlaybackContract.PageResource("other", selected.pageUrl, listOf(other))), "selected")
+        for (capability in listOf(null, "1", 1)) {
+            val controller = Robolectric.buildActivity(Activity::class.java).setup()
+            try {
+                val activity = controller.get()
+                installReceiver(activity, capability = 1, pageCapability = capability)
+                val result = BrowserMediaHandoffSender.launchTrial(activity, directory, 71)
+                assertEquals(BrowserMediaHandoffSender.LaunchStatus.STARTED, result.status)
+                val received = BrowserTrialPlaybackContract.decodeRequest(shadowOf(activity).nextStartedActivityForResult.intent
+                    .getStringExtra(BrowserMediaHandoffContract.EXTRA_REQUEST)!!)
+                if (capability is Int) assertEquals(directory, received)
+                else {
+                    assertEquals(selected, received)
+                    assertTrue(result.message.contains("仅接收所选资源"))
+                }
+            } finally { controller.pause().stop().destroy() }
+        }
     }
 
     @Test fun differentSignatureNeverReceivesCookieAndDoesNotFallBackToAnotherApp() {

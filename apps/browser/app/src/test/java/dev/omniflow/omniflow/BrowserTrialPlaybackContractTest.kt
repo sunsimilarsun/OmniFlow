@@ -119,4 +119,62 @@ class BrowserTrialPlaybackContractTest {
             assertTrue(BrowserTrialPlaybackContract.headersForTarget(context, target).isEmpty())
         assertTrue(BrowserTrialPlaybackContract.headersForTarget(context.copy(headers = mapOf("Authorization" to "secret")), uri).isEmpty())
     }
+
+    @Test fun pageDirectoryKeepsFrameOriginsAndFallbackGroupsIndependent() {
+        val selected = request()
+        val audio = BrowserTrialPlaybackContract.Candidate("https://audio.example/song.mp3", "Audio", "audio/mpeg",
+            BrowserTrialPlaybackContract.RequestContext("https://audio.example/", mapOf("Cookie" to "audio-secret",
+                "Referer" to "https://frame.example/player", "Origin" to "https://frame.example")))
+        val resources = listOf(BrowserTrialPlaybackContract.PageResource("video", selected.pageUrl, selected.candidates),
+            BrowserTrialPlaybackContract.PageResource("audio", "https://frame.example/", listOf(audio)))
+        val directory = BrowserTrialPlaybackContract.withPageResources(selected, resources, "video")
+        val restored = BrowserTrialPlaybackContract.decodeRequest(BrowserTrialPlaybackContract.encode(directory))
+        assertEquals(directory, restored)
+        assertEquals(2, restored.pageResources.size)
+        assertEquals(selected.candidates, restored.candidates)
+        assertEquals("https://frame.example/", restored.pageResources[1].pageUrl)
+        assertEquals(selected, BrowserTrialPlaybackContract.withoutPageResources(restored))
+        rejects { BrowserTrialPlaybackContract.withPageResources(selected, resources + resources.first(), "video") }
+        rejects { BrowserTrialPlaybackContract.withPageResources(selected, resources, "missing") }
+        rejects { BrowserTrialPlaybackContract.withPageResources(selected, resources.map { if (it.id == "audio") it.copy(pageUrl = page) else it }, "video") }
+        rejects { BrowserTrialPlaybackContract.encode(directory.copy(version = 2)) }
+        rejects { BrowserTrialPlaybackContract.encode(directory.copy(candidates = directory.candidates.reversed())) }
+    }
+
+    @Test fun pageDirectorySaveStillSelectsOnlyOneResourceAndCopiesCallerCollections() {
+        val headers = linkedMapOf("Cookie" to "original")
+        val c = candidate().copy(requestContext = BrowserTrialPlaybackContract.RequestContext("https://cdn.example/", headers))
+        val entries = mutableListOf(c)
+        val selected = BrowserTrialPlaybackContract.Request("save-page", page, entries, operation = "save")
+        val resources = mutableListOf(BrowserTrialPlaybackContract.PageResource("first", page, entries),
+            BrowserTrialPlaybackContract.PageResource("second", page, listOf(candidate("https://cdn.example/other.mp4"))))
+        val directory = BrowserTrialPlaybackContract.withPageResources(selected, resources, "first")
+        headers["Cookie"] = "changed"; entries.clear(); resources.clear()
+        val restored = BrowserTrialPlaybackContract.decodeRequest(BrowserTrialPlaybackContract.encode(directory))
+        assertEquals("save", restored.operation)
+        assertEquals(1, restored.candidates.size)
+        assertEquals(2, restored.pageResources.size)
+        assertEquals("original", restored.candidates.single().requestContext!!.headers["Cookie"])
+        assertEquals("original", restored.pageResources.first().candidates.single().requestContext!!.headers["Cookie"])
+    }
+
+    @Test fun pageDirectoryHasIndependentCountAndUtf8BudgetWithoutWeakeningV2() {
+        fun resources(cookieSize: Int, title: String = "Audio") = (1..40).map { index ->
+            BrowserTrialPlaybackContract.PageResource("resource-$index", page, listOf(BrowserTrialPlaybackContract.Candidate(
+                "https://cdn.example/$index.mp3", title, "audio/mpeg", BrowserTrialPlaybackContract.RequestContext(
+                    "https://cdn.example/", mapOf("Cookie" to "x".repeat(cookieSize), "User-Agent" to "a".repeat(384))))))
+        }
+        val normal = resources(1000)
+        val selected = BrowserTrialPlaybackContract.prepare(page, normal.first().candidates)
+        val directory = BrowserTrialPlaybackContract.withPageResources(selected, normal, normal.first().id)
+        val encoded = BrowserTrialPlaybackContract.encode(directory)
+        assertTrue(encoded.toByteArray(Charsets.UTF_8).size > BrowserTrialPlaybackContract.MAX_JSON_BYTES)
+        assertEquals(40, BrowserTrialPlaybackContract.decodeRequest(encoded).pageResources.size)
+        rejects { BrowserTrialPlaybackContract.withPageResources(selected, normal + normal.first().copy(id = "extra"), normal.first().id) }
+        val huge = resources(4096, "片".repeat(256))
+        val heavySelected = BrowserTrialPlaybackContract.prepare(page, huge.first().candidates)
+        rejects("request_too_large") { BrowserTrialPlaybackContract.withPageResources(heavySelected, huge, huge.first().id) }
+        rejects { BrowserTrialPlaybackContract.withPageResources(selected, normal.map { if (it.id == "resource-2")
+            it.copy(candidates = (1..6).map { n -> candidate("https://cdn.example/backup$n.mp4") }) else it }, normal.first().id) }
+    }
 }

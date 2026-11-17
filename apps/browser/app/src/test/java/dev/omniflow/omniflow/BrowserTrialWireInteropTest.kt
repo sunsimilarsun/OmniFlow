@@ -5,6 +5,18 @@ import org.junit.Test
 
 /** The identical UTF-8 fixtures are consumed by MediaTrialWireInteropTest in the Media build. */
 class BrowserTrialWireInteropTest {
+    @Test fun pageDirectoryEncoderProducesTheExactSharedV3ReceiverFixture() {
+        val selected = BrowserTrialPlaybackContract.decodeRequest(fixture("request")).copy(requestId = "interop-page-20261117")
+        val audio = BrowserTrialPlaybackContract.Candidate("https://audio.example/song.mp3?sig=synthetic", "独立音频", "audio/mpeg",
+            BrowserTrialPlaybackContract.RequestContext("https://audio.example/", linkedMapOf(
+                "User-Agent" to "OmniFlow-Synthetic/3", "Referer" to "https://frame.example/player",
+                "Origin" to "https://frame.example", "Cookie" to "audio=synthetic-only")))
+        val request = BrowserTrialPlaybackContract.withPageResources(selected, listOf(
+            BrowserTrialPlaybackContract.PageResource("video", selected.pageUrl, selected.candidates),
+            BrowserTrialPlaybackContract.PageResource("audio", "https://frame.example/", listOf(audio))), "video")
+        val expected = javaClass.getResource("/media-trial-v3/page-request.json")!!.readText().trim()
+        assertEquals(expected, BrowserTrialPlaybackContract.encode(request))
+    }
     private val requestId = "interop-trial-20261110"
     private fun fixture(name: String): String = requireNotNull(javaClass.classLoader)
         .getResourceAsStream("media-trial-v2/$name.json")!!.bufferedReader(Charsets.UTF_8).use { it.readText().trimEnd() }

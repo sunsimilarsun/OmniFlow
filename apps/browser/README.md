@@ -1,6 +1,12 @@
 # OmniFlow Browser
 
-独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.5.2-dev` / `14`，minSdk 24、targetSdk 36。只编译本目录的源码，浏览功能不需要安装 Core、Search 或 Media；统一播放器、自动完整缓存与保存文件请配套 Media `0.5.2-dev` / `12`，该版补齐域名 Fake-IP 网络兼容。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
+独立 Android 浏览器，应用 ID `dev.omniflow.browser`，版本 `0.5.3-dev` / `15`，minSdk 24、targetSdk 36。只编译本目录的源码，浏览功能不需要安装 Core、Search 或 Media；统一播放器、本页资源列表、自动完整缓存与保存文件请配套 Media `0.5.3-dev` / `13`。内部 Kotlin 包沿用 `dev.omniflow.omniflow`，不代表运行时依赖旧应用。
+
+## 0.5.3 本页资源列表与音频
+
+点击播放或保存时，向配套 Media 交接当前页面已发现的可独立播放资源快照。不同资源由用户在播放列表手动切换，只有同播放器明确关联的地址进入首播失败备用组；同页两个未知归属的 URL 不再互相当作自动备用。目录最多 40 组、V3 JSON 最多 192 KiB，每组保留各自来源及私有上下文；超出交接范围有明确提示。旧 Media 未声明目录能力时降级为 V2 单资源组，提示升级。
+
+补齐 FLAC、Opus、常见音频 MIME/Accept、audio/source 父级语义及音频交接分类。无后缀且没有 DOM、请求 MIME 或其他正向线索的私有接口仍可能无法识别；不读取任意 fetch/XHR 响应体，不把视频清单附属音轨当成独立视频。保留 0.5.2 的 Fake-IP 兼容及网页内部入口折叠。
 
 独立工程保留原生 WebView 浏览器的标签页、书签、历史、阅读、广告过滤与用户脚本，并提供独立入口、网站权限、文件选择、媒体有限验证和独立 Media 发送端。没有引入 Flutter、Media3、ZIP 宿主或后台 HTTP 代理。
 

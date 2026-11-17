@@ -107,13 +107,38 @@ test('DOM media retains title, dimensions, and source ownership', () => {
 });
 
 test('only complete media suffixes qualify as Performance hints', () => {
-  const extensions = ['mp4', 'm4v', 'webm', 'mp3', 'm4a', 'aac', 'ogg', 'oga', 'wav', 'm3u8', 'mpd'];
+  const extensions = ['mp4', 'm4v', 'webm', 'mp3', 'm4a', 'aac', 'ogg', 'oga', 'wav', 'flac', 'opus', 'm3u8', 'mpd'];
   const fixture = documentDouble({ records: extensions.map(ext => resource(ORIGIN + '/asset.' + ext + '?token=fixture#old')) });
   const rows = runScan(fixture);
   assert.equal(rows.length, extensions.length);
   assert.ok(rows.every(row => row.source === 'performance' && !row.url.includes('#')));
   assert.equal(rows.find(row => row.url.includes('.m3u8')).hint, 'hls');
   assert.equal(rows.find(row => row.url.includes('.mpd')).hint, 'dash');
+  for (const extension of ['flac', 'opus']) assert.equal(rows.find(row => row.url.includes('.' + extension)).hint, 'audio');
+});
+
+test('audio source elements retain their owner or explicit MIME without requiring a suffix', () => {
+  const audio = media('', { tagName: 'AUDIO' });
+  const video = media('', { tagName: 'VIDEO' });
+  const sources = [
+    media(ORIGIN + '/audio-get?id=1', { tagName: 'SOURCE', parent: audio }),
+    media(ORIGIN + '/audio-get?id=2', { tagName: 'SOURCE', parent: video, attributes: { type: 'audio/ogg' } }),
+    media(ORIGIN + '/manifest?id=3', { tagName: 'SOURCE', parent: audio, attributes: { type: 'audio/mpegurl' } })
+  ];
+  const rows = runScan(documentDouble({ nodes: sources }));
+  assert.deepEqual(rows.map(row => row.hint), ['audio', 'audio', 'hls']);
+  assert.ok(rows.every(row => row.playerKey));
+});
+
+test('picture and detached sources do not crowd an audio player out of the media budget', () => {
+  const picture = { tagName: 'PICTURE' };
+  const nodes = Array.from({ length: 45 }, (_, i) => media(ORIGIN + '/responsive-' + i + '.webp',
+    { tagName: 'SOURCE', parent: picture }));
+  nodes.push(media(ORIGIN + '/detached', { tagName: 'SOURCE', attributes: { type: 'audio/ogg' } }));
+  nodes.push(media(ORIGIN + '/actual-audio', { tagName: 'AUDIO' }));
+  const rows = runScan(documentDouble({ nodes }));
+  assert.deepEqual(urls(rows), [ORIGIN + '/actual-audio']);
+  assert.equal(rows[0].hint, 'audio');
 });
 
 test('API names, query hints, media fragments, keys, and images do not qualify', () => {

@@ -33,7 +33,10 @@ internal object BrowserMediaRouting {
             (selected.playerKey.isEmpty() || it.playerKey.isEmpty() || it.playerKey == selected.playerKey) }
         val title = descriptive.filter { it.titleFromMedia }.map { it.title }.filter { it.isNotBlank() }.distinct().singleOrNull()
         val resolution = descriptive.mapNotNull { it.resolution }.distinct().singleOrNull()
-        return selected.copy(title = if (!selected.titleFromMedia && title != null) title else selected.title,
+        val audioDescription = selected.sourceDocumentUrl.isNotEmpty() &&
+            descriptive.any { it.audioElementObserved } && descriptive.none { it.videoElementObserved }
+        return selected.copy(kind = if (audioDescription && selected.kind in setOf("VIDEO", "MEDIA")) "AUDIO" else selected.kind,
+            title = if (!selected.titleFromMedia && title != null) title else selected.title,
             titleFromMedia = selected.titleFromMedia || title != null,
             resolution = selected.resolution ?: resolution, observationCount = group.size.coerceAtLeast(1))
     }
@@ -62,7 +65,6 @@ internal object BrowserMediaRouting {
             scoped.filter { it.url == candidate.url }.map { it.playerKey }.filter { it.isNotEmpty() }.distinct().singleOrNull().orEmpty()
         }
         val selectedPlayer = player(selected)
-        val players = scoped.map { it.playerKey }.filter { it.isNotEmpty() }.distinct()
         // A separately observed child URL must not bypass its master's external audio in another context.
         val manifestChildren = observed.flatMap { entry ->
             entry.variants.map { it.url } + entry.audioTracks.mapNotNull { it.url } +
@@ -76,8 +78,9 @@ internal object BrowserMediaRouting {
             val entryPlayer = player(entry)
             if (selectedPlayer.isNotEmpty() && entryPlayer.isNotEmpty() && selectedPlayer != entryPlayer) return@filter false
             val samePlayer = selectedPlayer.isNotEmpty() && selectedPlayer == entryPlayer
-            if (samePlayer) mediaClass(entry.kind) == mediaClass(selected.kind)
-            else players.size <= 1 && entry.kind == selected.kind && entry.source in setOf(MediaSniffer.Source.REQUEST, MediaSniffer.Source.PROBE)
+            // Sharing a page is not evidence of sharing a video. Unassociated URLs
+            // remain separate page resources, available through explicit selection.
+            samePlayer && mediaClass(entry.kind) == mediaClass(selected.kind)
         }.sortedWith(compareByDescending<MediaSniffer.Candidate> {
             selectedPlayer.isNotEmpty() && player(it) == selectedPlayer
         }.thenByDescending { preference(it, true) })

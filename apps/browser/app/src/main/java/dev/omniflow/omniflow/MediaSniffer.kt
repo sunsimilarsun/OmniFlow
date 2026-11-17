@@ -51,7 +51,10 @@ class MediaSniffer {
         /** DOM player identity scoped to sourceDocumentUrl; descriptive association only. */
         val playerKey: String = "",
         /** Display-only count. Stored request and cache identities always remain independent. */
-        val observationCount: Int = 1
+        val observationCount: Int = 1,
+        /** Descriptive element evidence only; never supplies request headers or verification. */
+        val audioElementObserved: Boolean = false,
+        val videoElementObserved: Boolean = false
     ) {
         val id: String = key(url, contextIdentity)
         // Children must resolve through handoffCandidate so the master retains external audio.
@@ -313,7 +316,9 @@ class MediaSniffer {
             aes128SaveEligible = resultState == Status.ENCRYPTED && result.kind == "HLS" && manifest?.aes128SaveEligible == true,
             needsFullReadForSave = resultState == Status.UNSUPPORTED && result.kind == "HLS" && manifest?.needsFullReadForSave == true,
             sourceDocumentUrl = existing?.sourceDocumentUrl ?: sources[id]?.documentUrl.orEmpty(),
-            playerKey = existing?.playerKey ?: sources[id]?.playerKey.orEmpty()
+            playerKey = existing?.playerKey ?: sources[id]?.playerKey.orEmpty(),
+            audioElementObserved = existing?.audioElementObserved ?: false,
+            videoElementObserved = existing?.videoElementObserved ?: false
         )
         if (resultState == Status.PROTECTED || resultState == Status.ENCRYPTED) {
             if (resultState == Status.PROTECTED) protectedUrls += safe else encryptedUrls += safe
@@ -561,14 +566,20 @@ class MediaSniffer {
         val uri = httpUri(url) ?: return false
         val extension = pathExtension(uri)
         if (isFragmentExtension(extension)) return false
-        val kind = kindForExtension(extension) ?: when (hint) {
-            "audio" -> "AUDIO"
-            "hls" -> "HLS"
-            "dash" -> "DASH"
-            else -> "VIDEO"
+        val extensionKind = kindForExtension(extension)
+        // An audio element can use an MP4/WebM container. Keep its positive audio
+        // hint without changing the transport kind of an adaptive manifest.
+        val kind = when {
+            extensionKind == "HLS" -> "HLS"
+            extensionKind == "DASH" -> "DASH"
+            hint == "hls" -> "HLS"
+            hint == "dash" -> "DASH"
+            hint == "audio" -> "AUDIO"
+            else -> extensionKind ?: "VIDEO"
         }
         val safe = url.substringBefore('#')
-        val changed = record(safe, kind, Source.DOM, safeHeaders, contextIdentity, expectedGeneration)
+        val changed = record(safe, kind, Source.DOM, safeHeaders, contextIdentity, expectedGeneration,
+            audioElement = hint == "audio", videoElement = hint == "video" || hint == "source")
         if (hint == "protected") markProtected(safe, expectedGeneration)
         return changed
     }
@@ -609,7 +620,8 @@ class MediaSniffer {
     @Synchronized
     private fun record(
         url: String, kind: String, source: Source, safeHeaders: Map<String, String>,
-        contextIdentity: String, expectedGeneration: Long
+        contextIdentity: String, expectedGeneration: Long,
+        audioElement: Boolean = false, videoElement: Boolean = false
     ): Boolean {
         if (expectedGeneration != epoch) return false
         val id = key(url, contextIdentity)
@@ -621,8 +633,15 @@ class MediaSniffer {
         if (existing != null) {
             // DOM adds player metadata, but a native request remains the authoritative request context.
             if (source == Source.DOM || source == Source.REQUEST || (existing.safeHeaders.isEmpty() && safeHeaders.isNotEmpty())) {
-                val effectiveKind = if (existing.status == Status.VERIFIED ||
+                val hasAudioElement = existing.audioElementObserved || audioElement
+                val hasVideoElement = existing.videoElementObserved || videoElement
+                val effectiveKind = if ((source == Source.DOM && existing.source == Source.REQUEST &&
+                    kind in setOf("AUDIO", "VIDEO", "MEDIA")) ||
+                    existing.status == Status.VERIFIED ||
                     (existing.kind in setOf("HLS", "DASH") && kind in setOf("VIDEO", "AUDIO"))) existing.kind else kind
+                val descriptiveKind = if (existing.source != Source.REQUEST && source != Source.REQUEST &&
+                    hasAudioElement && hasVideoElement && effectiveKind in setOf("AUDIO", "VIDEO", "MEDIA"))
+                    detectKind(url) ?: "MEDIA" else effectiveKind
                 val effectiveSource = when {
                     source == Source.REQUEST || existing.source == Source.REQUEST -> Source.REQUEST
                     source == Source.DOM -> source
@@ -630,10 +649,12 @@ class MediaSniffer {
                 }
                 val effectiveHeaders = if (source == Source.DOM && existing.source == Source.REQUEST) existing.safeHeaders
                     else if (headers.isNotEmpty()) headers else existing.safeHeaders
-                if (existing.kind != effectiveKind || existing.source != effectiveSource || existing.safeHeaders != effectiveHeaders)
-                    candidates[id] = existing.copy(kind = effectiveKind, source = effectiveSource, safeHeaders = effectiveHeaders,
-                        aes128SaveEligible = existing.aes128SaveEligible && existing.safeHeaders == effectiveHeaders && existing.kind == effectiveKind,
-                        needsFullReadForSave = existing.needsFullReadForSave && existing.safeHeaders == effectiveHeaders && existing.kind == effectiveKind)
+                if (existing.kind != descriptiveKind || existing.source != effectiveSource || existing.safeHeaders != effectiveHeaders ||
+                    existing.audioElementObserved != hasAudioElement || existing.videoElementObserved != hasVideoElement)
+                    candidates[id] = existing.copy(kind = descriptiveKind, source = effectiveSource, safeHeaders = effectiveHeaders,
+                        aes128SaveEligible = existing.aes128SaveEligible && existing.safeHeaders == effectiveHeaders && existing.kind == descriptiveKind,
+                        needsFullReadForSave = existing.needsFullReadForSave && existing.safeHeaders == effectiveHeaders && existing.kind == descriptiveKind,
+                        audioElementObserved = hasAudioElement, videoElementObserved = hasVideoElement)
             }
             return false
         }
@@ -651,7 +672,8 @@ class MediaSniffer {
                 in encryptedUrls -> Status.ENCRYPTED
                 else -> Status.UNVERIFIED
             }, pageUrl = page,
-            contextIdentity = contextIdentity, pageGeneration = epoch, title = pageTitle)
+            contextIdentity = contextIdentity, pageGeneration = epoch, title = pageTitle,
+            audioElementObserved = audioElement, videoElementObserved = videoElement)
         return true
     }
 
@@ -672,8 +694,25 @@ class MediaSniffer {
             "aac" to "AUDIO",
             "ogg" to "AUDIO",
             "oga" to "AUDIO",
-            "wav" to "AUDIO"
+            "wav" to "AUDIO",
+            "flac" to "AUDIO",
+            "opus" to "AUDIO"
         )
+
+        /** Exact MIME evidence only; generic wildcards are not server format proof. */
+        fun kindForMimeType(value: String?): String? = when (
+            value?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+        ) {
+            "application/vnd.apple.mpegurl", "application/x-mpegurl", "application/mpegurl",
+            "audio/mpegurl", "audio/x-mpegurl" -> "HLS"
+            "application/dash+xml" -> "DASH"
+            "video/mp4", "video/webm", "video/quicktime" -> "VIDEO"
+            "audio/mpeg", "audio/mp3", "audio/x-mp3", "audio/mp4", "audio/x-m4a",
+            "audio/aac", "audio/aacp", "audio/x-aac", "audio/ogg", "audio/opus",
+            "audio/flac", "audio/x-flac", "audio/webm", "audio/wav", "audio/wave",
+            "audio/x-wav", "audio/vnd.wave" -> "AUDIO"
+            else -> null
+        }
 
         /** Strict scheme/host validation; userinfo and fragment are not forwarded. */
         fun safeHttpUrl(raw: String): String? {
@@ -713,14 +752,15 @@ class MediaSniffer {
 
         fun kindFromAccept(value: String?): String? {
             val accept = value?.lowercase(Locale.ROOT)?.take(256) ?: return null
-            return when {
-                "application/vnd.apple.mpegurl" in accept ||
-                    "application/x-mpegurl" in accept -> "HLS"
-                "application/dash+xml" in accept -> "DASH"
-                "video/mp4" in accept || "video/webm" in accept -> "VIDEO"
-                "audio/mpeg" in accept || "audio/mp4" in accept -> "AUDIO"
-                else -> null
-            }
+            val types = accept.split(',').filterNot { entry ->
+                entry.split(';').drop(1).any { parameter ->
+                    val pair = parameter.trim().split('=', limit = 2)
+                    pair.size == 2 && pair[0].trim() == "q" && pair[1].trim().toDoubleOrNull() == 0.0
+                }
+            }.map { it.substringBefore(';').trim() }
+            val kinds = types.mapNotNull(::kindForMimeType)
+            return listOf("HLS", "DASH", "VIDEO", "AUDIO").firstOrNull { it in kinds }
+                ?: "AUDIO".takeIf { "audio/*" in types }
         }
 
         /** Bounded DOM and passive resource-history snapshots; returns a JSON string. */

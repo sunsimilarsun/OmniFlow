@@ -18,6 +18,7 @@ object BrowserMediaHandoffSender {
     const val IDENTITY_AES128_CAPABILITY = "dev.omniflow.media.capability.IDENTITY_AES128_HLS_VOD"
     const val EXTENDED_AES128_CAPABILITY = "dev.omniflow.media.capability.EXTENDED_AES128_HLS_VOD"
     const val PLAY_CACHE_EXPORT_CAPABILITY = "dev.omniflow.media.capability.PLAY_CACHE_EXPORT"
+    const val PAGE_RESOURCE_QUEUE_CAPABILITY = "dev.omniflow.media.capability.PAGE_RESOURCE_QUEUE"
     enum class LaunchStatus { STARTED, NOT_INSTALLED, INCOMPATIBLE, NOT_VERIFIED, INVALID_REQUEST, BLOCKED, BUSY }
     data class LaunchResult(val status: LaunchStatus, val requestId: String?, val message: String)
     enum class ReceiptStatus { ACCEPTED, REUSED, REJECTED, UNKNOWN_RESULT }
@@ -30,7 +31,7 @@ object BrowserMediaHandoffSender {
     fun launchTrial(activity: Activity, request: BrowserTrialPlaybackContract.Request, requestCode: Int): LaunchResult {
         if (activity.isFinishing || activity.isDestroyed)
             return LaunchResult(LaunchStatus.BLOCKED, null, "当前页面已关闭，请重新选择媒体")
-        val encoded = try { BrowserTrialPlaybackContract.encode(request) } catch (_: IllegalArgumentException) {
+        var encoded = try { BrowserTrialPlaybackContract.encode(request) } catch (_: IllegalArgumentException) {
             return LaunchResult(LaunchStatus.INVALID_REQUEST, null, "试播请求或上下文超出支持范围，请减少候选或留在网页播放")
         }
         val pm = activity.packageManager
@@ -56,17 +57,24 @@ object BrowserMediaHandoffSender {
         if (entries.size != 1)
             return LaunchResult(LaunchStatus.INCOMPATIBLE, null, "Media 未提供唯一兼容入口，请安装配套新版 Media")
         val autoCache = entries.single().metaData?.get(PLAY_CACHE_EXPORT_CAPABILITY) == 1
+        val pageQueue = entries.single().metaData?.get(PAGE_RESOURCE_QUEUE_CAPABILITY) == 1
+        val directoryOmitted = request.version == BrowserTrialPlaybackContract.PAGE_VERSION && !pageQueue
+        if (directoryOmitted) encoded = try {
+            BrowserTrialPlaybackContract.encode(BrowserTrialPlaybackContract.withoutPageResources(request))
+        } catch (_: IllegalArgumentException) {
+            return LaunchResult(LaunchStatus.INVALID_REQUEST, null, "当前资源超出旧版 Media 交接范围，请升级配套 Media")
+        }
         if (request.operation == "save" && !autoCache)
             return LaunchResult(LaunchStatus.INCOMPATIBLE, null, "自动缓存并保存为视频文件需要配套 Media 0.5.0 或更新版，请先升级 Media")
         intent.component = ComponentName(entries.single().packageName, entries.single().name)
         intent.putExtra(BrowserMediaHandoffContract.EXTRA_REQUEST, encoded)
         return try {
             activity.startActivityForResult(intent, requestCode)
-            LaunchResult(LaunchStatus.STARTED, request.requestId, when {
+            LaunchResult(LaunchStatus.STARTED, request.requestId, (when {
                 request.operation == "save" -> "已交给 Media 安排保存，缓存完成后自动生成文件"
                 autoCache -> "已打开 Media，播放时自动缓存完整视频"
                 else -> "已打开 Media 播放；升级配套 Media 后可自动完整缓存和保存"
-            })
+            }) + if (directoryOmitted) "；当前 Media 仅接收所选资源，升级后可查看本页资源列表" else "")
         } catch (_: ActivityNotFoundException) {
             LaunchResult(LaunchStatus.NOT_INSTALLED, null, "Media 已卸载或接收入口发生变化")
         } catch (_: RuntimeException) {

@@ -22,7 +22,7 @@ object MediaProbePolicy {
         "jpeg", "gif", "svg", "ico", "woff", "woff2", "ttf", "otf", "webp",
         "avif", "map", "txt", "pdf", "zip", "apk", "vtt", "srt")
     private val mediaHints = listOf("video", "stream", "playlist", "manifest", "master", "media",
-        "play", "hls", "dash", "vod", "m3u8", "mpd")
+        "play", "hls", "dash", "vod", "m3u8", "mpd", "audio", "sound", "music")
     private val nonMediaTypes = setOf("text/html", "application/json", "application/javascript",
         "text/javascript", "image/png", "image/jpeg")
     private val mpdSignature = Regex("<(?:[A-Za-z_][\\w.-]*:)?MPD(?:\\s|>)")
@@ -67,7 +67,7 @@ object MediaProbePolicy {
         // metadata inside a genuine MP4/MP3 must not be mistaken for a DASH manifest.
         if (bytes.size >= 12 && bytes[4] == 102.toByte() && bytes[5] == 116.toByte() &&
             bytes[6] == 121.toByte() && bytes[7] == 112.toByte())
-            return Finding(if (type == "audio/mp4") "AUDIO" else "VIDEO", "MP4 ftyp 文件头")
+            return Finding(if (MediaSniffer.kindForMimeType(type) == "AUDIO") "AUDIO" else "VIDEO", "MP4 ftyp 文件头")
         if (bytes.size >= 3 && bytes[0] == 73.toByte() && bytes[1] == 68.toByte() && bytes[2] == 51.toByte())
             return Finding("AUDIO", "MP3 ID3 文件头")
         val prefix = String(bytes, 0, minOf(bytes.size, MAX_RESPONSE_BYTES), Charsets.UTF_8)
@@ -83,16 +83,7 @@ object MediaProbePolicy {
         if (mpdSignature.containsMatchIn(prefix.take(4096))) {
             return Finding("DASH", "DASH MPD 签名")
         }
-        return when (type) {
-            "application/vnd.apple.mpegurl", "application/x-mpegurl",
-            "audio/mpegurl", "audio/x-mpegurl" -> Finding("HLS", "服务器媒体 Content-Type")
-            "application/dash+xml" -> Finding("DASH", "服务器媒体 Content-Type")
-            "video/mp4", "video/webm", "video/quicktime" ->
-                Finding("VIDEO", "服务器媒体 Content-Type")
-            "audio/mpeg", "audio/mp4", "audio/aac", "audio/ogg", "audio/wav" ->
-                Finding("AUDIO", "服务器媒体 Content-Type")
-            else -> null
-        }
+        return MediaSniffer.kindForMimeType(type)?.let { Finding(it, "服务器媒体 Content-Type") }
     }
 
     /**

@@ -1163,12 +1163,19 @@ class BrowserActivity : Activity() {
         }
         browser.setDownloadListener(DownloadListener { url, userAgent, disposition, mime, _ ->
             if (tab.browser !== browser || currentTab() !== tab || !resumed) return@DownloadListener
-            val kind = MediaSniffer.detectKind(url) ?: MediaSniffer.kindFromAccept(mime)
+            val mimeKind = MediaSniffer.kindForMimeType(mime)
+            val detectedKind = MediaSniffer.detectKind(url)
+            val kind = if (detectedKind in setOf("HLS", "DASH")) detectedKind else mimeKind ?: detectedKind
             val known = tab.sniffer.rankedSnapshot().any { it.url == MediaSniffer.safeHttpUrl(url) }
             if (kind != null || known || mime.orEmpty().startsWith("video/", true) || mime.orEmpty().startsWith("audio/", true)) {
                 if (!sniffingEnabled) showMessage("此下载是媒体资源，请开启媒体检测后验证并交给 Media")
                 else {
-                    val hint = when (kind) { "HLS" -> "hls"; "DASH" -> "dash"; "AUDIO" -> "audio"; else -> "video" }
+                    val hint = when {
+                        kind == "HLS" -> "hls"
+                        kind == "DASH" -> "dash"
+                        kind == "AUDIO" || mime.orEmpty().startsWith("audio/", true) -> "audio"
+                        else -> "video"
+                    }
                     tab.sniffer.observeDom(url, hint, MediaRequestContext.forCandidate(tab.url, url, emptyMap(), userAgent.orEmpty()),
                         "download:${tab.document.context}", tab.document.epoch)
                     showMediaCandidates()
@@ -2666,25 +2673,30 @@ class BrowserActivity : Activity() {
             showMessage("媒体来源已变化或候选来自不同来源，请重新选择"); return
         }
         var omittedBackups = false
+        var omittedPageResources = 0
         val request = try {
             val userAgent = tab.browser?.settings?.userAgentString.orEmpty()
             val requestId = UUID.randomUUID().toString()
+            fun entry(c: MediaSniffer.Candidate, document: String): BrowserTrialPlaybackContract.Candidate {
+                val headers = tab.playbackContexts.headers(c.url, c.contextIdentity, c.pageGeneration)
+                val cookie = if (c.url.startsWith("https://", true)) runCatching {
+                    android.webkit.CookieManager.getInstance().getCookie(c.url)
+                }.getOrNull() else null
+                val display = tab.sniffer.displayCandidate(c.id, c.pageGeneration) ?: c
+                val mime = when (display.kind) {
+                    "HLS" -> c.mimeType ?: "application/vnd.apple.mpegurl"
+                    "DASH" -> c.mimeType ?: "application/dash+xml"
+                    "AUDIO" -> c.mimeType?.takeIf { it.startsWith("audio/", true) } ?: "audio/*"
+                    else -> c.mimeType
+                }
+                return BrowserTrialPlaybackContract.Candidate(c.url, BrowserMediaPresentation.title(display), mime,
+                    BrowserPlaybackContext.capture(document, c.url, headers, userAgent, cookie))
+            }
             val wire = mutableListOf<BrowserTrialPlaybackContract.Candidate>()
             var prepared: BrowserTrialPlaybackContract.Request? = null
             candidates.forEachIndexed { index, c ->
                 try {
-                    val headers = tab.playbackContexts.headers(c.url, c.contextIdentity, c.pageGeneration)
-                    val cookie = if (c.url.startsWith("https://", true)) runCatching {
-                        android.webkit.CookieManager.getInstance().getCookie(c.url)
-                    }.getOrNull() else null
-                    val mime = c.mimeType ?: when (c.kind) {
-                        "HLS" -> "application/vnd.apple.mpegurl"
-                        "DASH" -> "application/dash+xml"
-                        else -> null
-                    }
-                    val display = tab.sniffer.displayCandidate(c.id, c.pageGeneration) ?: c
-                    val entry = BrowserTrialPlaybackContract.Candidate(c.url, BrowserMediaPresentation.title(display), mime,
-                        BrowserPlaybackContext.capture(documents[index]!!, c.url, headers, userAgent, cookie))
+                    val entry = entry(c, documents[index]!!)
                     // Adding an automatic backup must never prevent a valid first source from playing.
                     val attempt = BrowserTrialPlaybackContract.prepare(documents.first()!!, wire + entry,
                         requestId = requestId, operation = operation)
@@ -2696,7 +2708,51 @@ class BrowserActivity : Activity() {
                     omittedBackups = true
                 }
             }
-            prepared ?: throw IllegalArgumentException("No playback candidate")
+            val selectedRequest = prepared ?: throw IllegalArgumentException("No playback candidate")
+            val selectedId = candidates.first().id
+            val resources = mutableListOf(BrowserTrialPlaybackContract.PageResource(
+                selectedId, selectedRequest.pageUrl, selectedRequest.candidates))
+            var pageRequest = BrowserTrialPlaybackContract.withPageResources(selectedRequest, resources, selectedId)
+            val covered = candidates.mapTo(mutableSetOf()) { it.url }
+            val roots = BrowserMediaPresentation.orderedCandidates(tab.sniffer.groupedSnapshot()).filter {
+                it.pageUrl == candidates.first().pageUrl && it.pageGeneration == candidates.first().pageGeneration
+            }
+            for (root in roots) {
+                if (root.url in covered) continue
+                val first = currentPlaybackCandidate(tab, root) ?: continue
+                val firstDocument = playbackDocument(tab, first)
+                if (firstDocument == null) { omittedPageResources++; continue }
+                if (resources.size >= BrowserTrialPlaybackContract.MAX_PAGE_RESOURCES) {
+                    omittedPageResources++; continue
+                }
+                val group = tab.sniffer.automaticPlaybackCandidates(first.id, first.pageGeneration)
+                    .mapNotNull { currentPlaybackCandidate(tab, it) }
+                    .filter { playbackDocument(tab, it)?.let(MediaRequestContext::origin) == MediaRequestContext.origin(firstDocument) }
+                    .distinctBy { it.url }
+                if (group.isEmpty()) { omittedPageResources++; continue }
+                try {
+                    val groupWire = mutableListOf<BrowserTrialPlaybackContract.Candidate>()
+                    group.forEachIndexed { index, candidate ->
+                        try {
+                            val next = entry(candidate, playbackDocument(tab, candidate)!!)
+                            val attempt = BrowserTrialPlaybackContract.prepare(firstDocument, groupWire + next,
+                                requestId = requestId)
+                            BrowserTrialPlaybackContract.encode(attempt)
+                            groupWire += next
+                        } catch (error: IllegalArgumentException) {
+                            if (index == 0) throw error
+                            omittedBackups = true
+                        }
+                    }
+                    val resource = BrowserTrialPlaybackContract.PageResource(first.id,
+                        MediaRequestContext.origin(firstDocument)!!, groupWire)
+                    val attempt = BrowserTrialPlaybackContract.withPageResources(selectedRequest, resources + resource, selectedId)
+                    resources += resource
+                    covered += group.map { it.url }
+                    pageRequest = attempt
+                } catch (_: IllegalArgumentException) { omittedPageResources++ }
+            }
+            pageRequest
         } catch (_: IllegalArgumentException) {
             showMessage("媒体地址或播放上下文超出支持范围，请减少候选或返回网页播放"); return
         }
@@ -2705,8 +2761,10 @@ class BrowserActivity : Activity() {
             pendingTrialRequestId = request.requestId
             pendingTrialOperation = request.operation
         }
-        showMessage(result.message + if (omittedBackups && result.status == BrowserMediaHandoffSender.LaunchStatus.STARTED)
-            "；部分备用地址超出交接范围，已保留可用候选" else "")
+        showMessage(result.message + if (result.status == BrowserMediaHandoffSender.LaunchStatus.STARTED) buildString {
+            if (omittedBackups) append("；部分备用地址超出交接范围，已保留可用候选")
+            if (omittedPageResources > 0) append("；部分页面资源因来源或交接容量限制未加入，仍可返回网页查看")
+        } else "")
     }
     private fun showCandidate(tab: Tab, original: MediaSniffer.Candidate) {
         val c = currentCandidate(tab, original) ?: run { showMessage("网页或资源已变化，请重新选择"); return }

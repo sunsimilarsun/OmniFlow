@@ -118,20 +118,23 @@ class BrowserMediaRoutingTest {
         assertFalse(shown.titleFromMedia)
     }
 
-    @Test fun documentOnlyNetworkBackupsAreAutomaticAndSelectedStaysFirst() {
+    @Test fun separateUrlsOnTheSameDocumentRemainIndependentResources() {
         val sniffer = collector()
         val first = request(sniffer, "https://cdn.example/first.mp4")
         val selected = request(sniffer, "https://cdn.example/second.mp4")
-        assertEquals(listOf(selected.id, first.id), sniffer.automaticPlaybackCandidates(selected.id).map { it.id })
+        assertEquals(listOf(selected.id), sniffer.automaticPlaybackCandidates(selected.id).map { it.id })
+        assertEquals(listOf(first.id), sniffer.automaticPlaybackCandidates(first.id).map { it.id })
+        assertEquals(2, sniffer.groupedSnapshot().size)
     }
 
-    @Test fun samePlayerAlternativePrecedesDocumentNetworkBackup() {
+    @Test fun samePlayerAlternativeDoesNotIncludeAnUnassociatedPageResource() {
         val sniffer = collector()
         val selected = request(sniffer, player = "p")
         val network = request(sniffer, "https://cdn.example/network.mp4")
         val samePlayer = dom(sniffer, "https://cdn.example/playlist.m3u8", context = "other-dom", player = "p")
-        assertEquals(listOf(selected.id, samePlayer.id, network.id),
+        assertEquals(listOf(selected.id, samePlayer.id),
             sniffer.automaticPlaybackCandidates(selected.id).map { it.id })
+        assertEquals(listOf(network.id), sniffer.automaticPlaybackCandidates(network.id).map { it.id })
     }
 
     @Test fun nativeRequestCanUseUnambiguousExactUrlDomPlayerAssociation() {
@@ -174,9 +177,9 @@ class BrowserMediaRoutingTest {
 
     @Test fun queueLimitCountsUniqueUrlsAndDoesNotReplaceSelectedContext() {
         val sniffer = collector()
-        val selected = request(sniffer)
-        request(sniffer, context = "same-url-other-account")
-        repeat(9) { request(sniffer, "https://cdn.example/backup-$it.mp4") }
+        val selected = request(sniffer, player = "main")
+        request(sniffer, context = "same-url-other-account", player = "main")
+        repeat(9) { request(sniffer, "https://cdn.example/backup-$it.mp4", player = "main") }
         val queue = sniffer.automaticPlaybackCandidates(selected.id)
         assertEquals(5, queue.size)
         assertEquals(5, queue.map { it.url }.distinct().size)
