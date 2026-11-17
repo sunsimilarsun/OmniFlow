@@ -334,7 +334,7 @@ class MediaAutoCacheTest {
                 val export = MediaOfflineDownloads.adaptiveExportSource(app, id)
                 val scratch = java.io.File(app.cacheDir, "without-validator-${java.util.UUID.randomUUID()}.mp4")
                 try {
-                    val result = onIo { MediaAdaptiveExport.transmux(app, export.download.request.toMediaItem(), export.dataSourceFactory, scratch) }
+                    val result = onIoWithClock { MediaAdaptiveExport.transmux(app, export.download.request.toMediaItem(), export.dataSourceFactory, scratch) }
                     assertEquals("video/avc", result.videoMimeType)
                     assertEquals("audio/mp4a-latm", result.audioMimeType)
                     assertTrue(scratch.length() > 1024)
@@ -453,6 +453,19 @@ class MediaAutoCacheTest {
         assertNotNull(manager.downloadIndex.getDownload(manual.id))
     }
     private fun <T> onIo(action: () -> T): T = worker.submit<T> { action() }.get(20, TimeUnit.SECONDS)
+    /** PAUSED-mode ExoPlayer schedules sample work against simulated time, not wall-clock sleep. */
+    private fun <T> onIoWithClock(action: () -> T): T {
+        val future = worker.submit<T> { action() }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        try {
+            while (!future.isDone && System.nanoTime() < deadline) {
+                org.robolectric.shadows.ShadowSystemClock.advanceBy(Duration.ofMillis(20))
+                Thread.sleep(5)
+            }
+            if (!future.isDone) throw java.util.concurrent.TimeoutException("Timed out waiting for cache-only export")
+            return future.get()
+        } finally { if (!future.isDone) future.cancel(true) }
+    }
     private fun await(condition: () -> Boolean) {
         val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(25)
         while (System.nanoTime() < end) {
