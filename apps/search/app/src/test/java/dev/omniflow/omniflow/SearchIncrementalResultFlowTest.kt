@@ -6,10 +6,12 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.widget.ImageView
 import android.widget.Space
 import android.widget.TextView
 import java.util.concurrent.Future
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.*
@@ -105,6 +107,50 @@ class SearchIncrementalResultFlowTest {
         decor.layout(0, 0, 320, 480)
     }
 
+    /** A real frame runs animation callbacks before traversal. Explicit layout/preDraw also makes
+     * this contract deterministic when Robolectric has not scheduled a window traversal itself. */
+    private fun finishPresentationAndLayout() {
+        await("presentation and layout finished") {
+            measure()
+            activity.window.decorView.viewTreeObserver.dispatchOnPreDraw()
+            ReflectionHelpers.getField<Boolean>(activity, "presentationComplete")
+        }
+        assertSuppliedQueryCurrent()
+        measure()
+    }
+    private fun viewportOffset(view: View): Int {
+        val child = IntArray(2); val viewport = IntArray(2)
+        view.getLocationInWindow(child)
+        panel.resultScroll.getLocationInWindow(viewport)
+        return child[1] - viewport[1]
+    }
+    private fun firstVisible(items: List<NativeLocalSearch.Item>): View? = items.asSequence()
+        .mapNotNull { card(it.title) }.firstOrNull { view ->
+            val top = viewportOffset(view)
+            top + view.height > panel.resultScroll.paddingTop &&
+                top < panel.resultScroll.height - panel.resultScroll.paddingBottom
+        }
+    private fun scrolledRows(): List<NativeLocalSearch.Item> {
+        newQuery("锚点")
+        val rows = (1..20).map { index ->
+            NativeLocalSearch.Item("setting", "锚点条目" + index.toString().padStart(2, '0'),
+                "系统设置", settingId = "anchor-$index")
+        }
+        deliver(rows)
+        finishPresentationAndLayout()
+        assertTrue("Fixture must have a real visible viewport", panel.resultScroll.height > 0)
+        assertTrue("Fixture must have enough content to scroll to its middle",
+            panel.results.height > panel.resultScroll.height * 2)
+        val middle = requireNotNull(card(rows[8].title))
+        panel.resultScroll.scrollTo(0, panel.resultScroll.scrollY + viewportOffset(middle) +
+            13 - panel.resultScroll.paddingTop)
+        measure()
+        assertTrue(panel.resultScroll.scrollY > 0)
+        assertSame("The anchor is a partially visible middle result", middle, firstVisible(rows))
+        assertEquals(panel.resultScroll.paddingTop - 13, viewportOffset(middle))
+        return rows
+    }
+
     @Before fun prepare() {
         StandardAppSearchPackageManagerShadow.resetState()
         shadowOf(app).denyPermissions(Manifest.permission.READ_CONTACTS, Manifest.permission.READ_CALENDAR)
@@ -197,9 +243,70 @@ class SearchIncrementalResultFlowTest {
         assertTrue(original.isEnabled)
         assertTrue(original.performLongClick())
         val handoff = requireNotNull(shadowOf(activity).nextStartedActivity)
-        assertEquals(SearchPersonalActivity::class.java.name, handoff.component?.className)
-        assertEquals(owner, handoff.getStringExtra("app_package"))
+        assertEquals(SearchAppearanceEditorActivity::class.java.name, handoff.component?.className)
+        assertEquals("app:$owner", handoff.getStringExtra("target_key"))
         assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test fun inputConnectionEnqueuesWithinItsEventAndSupersededRowsStayInert() {
+        newQuery("旧查询")
+        val previous = appResult("旧查询命中")
+        deliver(listOf(previous)); finishPresentation(); finishIcons()
+        val oldCard = requireNotNull(card(previous.title))
+        val oldListeners: Any = ReflectionHelpers.getField(oldCard, "mListenerInfo")
+        val oldClick: View.OnClickListener = ReflectionHelpers.getField(oldListeners, "mOnClickListener")
+        val oldLongClick: View.OnLongClickListener = ReflectionHelpers.getField(oldListeners, "mOnLongClickListener")
+        val priorListener = SearchQueryTelemetry.listener
+        val events = CopyOnWriteArrayList<SearchQueryTelemetry.Event>()
+        try {
+            SearchQueryTelemetry.listener = { events += it }
+            SearchQueryTelemetry.arm("input-connection-immediate-dispatch")
+            panel.input.requestFocus()
+            val connection = requireNotNull(panel.input.onCreateInputConnection(EditorInfo()))
+            assertTrue(connection.setSelection(0, panel.input.length()))
+            assertTrue(connection.commitText("中间输入", 1))
+            val intermediate = ReflectionHelpers.getField<Long>(activity, "requestGeneration")
+            // Deliberately no main-Looper drain: this observes the real TextWatcher/submit
+            // boundary inside InputConnection dispatch, without a wall-clock assertion.
+            assertTrue("The input event must enqueue its worker before returning",
+                events.any { it.generation == intermediate && it.stage == "query_enqueued" })
+            assertFalse(oldCard.isEnabled)
+
+            assertTrue(connection.setSelection(0, panel.input.length()))
+            assertTrue(connection.commitText("当前输入", 1))
+            val current = ReflectionHelpers.getField<Long>(activity, "requestGeneration")
+            assertTrue(current > intermediate)
+            assertTrue("Replacement input must also enqueue before any UI queue drain",
+                events.any { it.generation == current && it.stage == "query_enqueued" })
+            assertTrue(events.any { it.generation == intermediate && it.stage == "superseded" })
+            assertFalse(oldCard.isEnabled)
+            oldCard.performClick(); oldCard.performLongClick()
+            assertNull("Old actions remain revoked during immediate replacement", shadowOf(activity).nextStartedActivity)
+
+            // Reuse this fixture's controlled completed-batch boundary. Stop both independent
+            // discovery and query work before draining; their obsolete UI posts must not win.
+            invoke("cancelAppDirectory"); invoke("cancelSearch")
+            suppliedGeneration = ReflectionHelpers.getField(activity, "requestGeneration")
+            val latest = appResult("当前输入命中")
+            deliver(listOf(latest)); finishPresentation(); finishIcons()
+            assertEquals("当前输入", panel.input.text.toString())
+            assertNull("Superseded rows must not reappear after the UI queue drains", card(previous.title))
+            assertFalse(oldCard.isAttachedToWindow)
+            // Invoke the captured stale handlers directly. Framework performLongClick would
+            // try a default context menu after the guard returns false on this detached View.
+            oldClick.onClick(oldCard)
+            assertFalse(oldLongClick.onLongClick(oldCard))
+            assertNull("Detached old listeners cannot execute either", shadowOf(activity).nextStartedActivity)
+            assertTrue(requireNotNull(card(latest.title)).isEnabled)
+            assertTrue(requireNotNull(card(latest.title)).performLongClick())
+            val handoff = requireNotNull(shadowOf(activity).nextStartedActivity)
+            assertEquals(SearchAppearanceEditorActivity::class.java.name, handoff.component?.className)
+            assertEquals("app:$owner", handoff.getStringExtra("target_key"))
+            assertNull(shadowOf(activity).nextStartedActivity)
+        } finally {
+            SearchQueryTelemetry.cancel()
+            SearchQueryTelemetry.listener = priorListener
+        }
     }
 
     @Test fun permissionWithdrawalRemovesSensitiveRowsBeforeNewCardsAreBoundInLaterFrames() {
@@ -246,6 +353,62 @@ class SearchIncrementalResultFlowTest {
         assertNotSame(staticCard, card(static.title))
         staticCard.performClick()
         assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test fun gestureKeepsOrderWhileRemovingRevokedCardsAndAppliesRanksAfterRelease() {
+        newQuery("入口")
+        val a = compact("入口甲"); val b = compact("入口乙"); val removed = compact("移除入口")
+        deliver(listOf(a, b, removed)); finishPresentation(); measure()
+        val first = requireNotNull(card(a.title)); val second = requireNotNull(card(b.title))
+        val down = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 20f, 20f, 0)
+        panel.resultScroll.dispatchTouchEvent(down); down.recycle()
+        deliver(listOf(b, a)); finishPresentation(); measure()
+        assertNull(card(removed.title))
+        assertSame(first, (first.parent as ViewGroup).getChildAt(0))
+        assertSame(second, (second.parent as ViewGroup).getChildAt(1))
+        val cancel = android.view.MotionEvent.obtain(0, 10, android.view.MotionEvent.ACTION_CANCEL, 20f, 20f, 0)
+        panel.resultScroll.dispatchTouchEvent(cancel); cancel.recycle()
+        shadowOf(Looper.getMainLooper()).idleFor(160, TimeUnit.MILLISECONDS)
+        finishPresentation(); measure()
+        assertSame(second, (second.parent as ViewGroup).getChildAt(0))
+        assertSame(first, (first.parent as ViewGroup).getChildAt(1))
+    }
+
+    @Test fun sameQueryReorderWithoutNewCardsKeepsScrolledIdentityAndViewportOffsetAfterLayout() {
+        val rows = scrolledRows()
+        val anchor = requireNotNull(firstVisible(rows))
+        val offset = viewportOffset(anchor)
+        val before = rows.associate { it.title to requireNotNull(card(it.title)) }
+        val reordered = rows.drop(3) + rows.take(3)
+
+        // All identities/signatures already exist: SearchFrameBatcher completes synchronously.
+        // Moving child views requests a future layout; their old top cannot be used as the new top.
+        deliver(reordered)
+        assertTrue(panel.results.isLayoutRequested)
+        finishPresentationAndLayout()
+
+        before.forEach { (title, view) -> assertSame("No new card should mask the zero-addition path", view, card(title)) }
+        assertSame("Reordering must keep the same first visible result", anchor, firstVisible(reordered))
+        assertEquals("The anchor's pixel offset within the viewport must survive layout", offset, viewportOffset(anchor))
+        assertSuppliedQueryCurrent()
+    }
+
+    @Test fun sameQueryPrependKeepsScrolledIdentityAndViewportOffsetAfterLayout() {
+        val rows = scrolledRows()
+        val anchor = requireNotNull(firstVisible(rows))
+        val offset = viewportOffset(anchor)
+        val extra = (1..4).map { index ->
+            NativeLocalSearch.Item("setting", "锚点新增$index", "系统设置", settingId = "prepend-$index")
+        }
+        val enlarged = extra + rows
+
+        deliver(enlarged)
+        finishPresentationAndLayout()
+
+        assertTrue(extra.all { card(it.title) != null })
+        assertSame("New rows above the viewport must not displace its visible identity", anchor, firstVisible(enlarged))
+        assertEquals("Prepending must preserve the partial card's viewport offset", offset, viewportOffset(anchor))
+        assertSuppliedQueryCurrent()
     }
 
     @Test fun detectedLinkAndFooterRemainFullWidthDuringPartialResultUpdates() {

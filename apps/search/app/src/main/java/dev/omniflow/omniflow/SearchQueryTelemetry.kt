@@ -16,12 +16,13 @@ internal object SearchQueryTelemetry {
     data class Event(val sample: String, val generation: Long, val stage: String,
                      val atNs: Long, val inputAtNs: Long, val queryLength: Int)
     @Volatile var listener: ((Event) -> Unit)? = null
+    @Volatile var desiredResult: ((NativeLocalSearch.Item) -> Boolean)? = null
     @Volatile private var sample: String? = null
     @Volatile private var current: Probe? = null
     private class Probe(val sample: String, val generation: Long, val inputAtNs: Long,
                         val queryLength: Int) {
         val stages = mutableSetOf<String>()
-        var watch: DrawWatch? = null
+        val watches = mutableMapOf<String, DrawWatch>()
     }
 
     /** Main thread, immediately before the test changes the real EditText. */
@@ -37,7 +38,7 @@ internal object SearchQueryTelemetry {
         if (queryLength == 0 || inputAtNs <= 0L) return
         val old = current
         if (old != null && old.generation == generation) return
-        old?.let { emit(it, "superseded"); it.watch?.close() }
+        old?.let { emit(it, "superseded"); it.watches.values.forEach(DrawWatch::close) }
         val probe = Probe(id, generation, inputAtNs, queryLength)
         current = probe
         emit(probe, "input")
@@ -56,16 +57,19 @@ internal object SearchQueryTelemetry {
      * never a previous-generation row, heading, loading message or generic web-search action.
      * The lambda is re-evaluated at draw and frame-commit time.
      */
-    fun watchFirstDraw(generation: Long, root: View, currentCandidate: () -> View?) {
+    fun watchFirstDraw(generation: Long, root: View, currentCandidate: () -> View?) =
+        watchDraw(generation, root, "first_result_draw", currentCandidate)
+
+    fun watchDraw(generation: Long, root: View, stage: String, currentCandidate: () -> View?) {
         if (listener == null) return
         val probe = current?.takeIf { it.generation == generation } ?: return
-        if (probe.watch != null) return
-        DrawWatch(probe, root, currentCandidate).also { probe.watch = it; it.attach() }
+        if (stage in probe.watches) return
+        DrawWatch(probe, root, stage, currentCandidate).also { probe.watches[stage] = it; it.attach() }
     }
 
     /** Main thread: destroy/query-session cancellation or a completed measurement sample. */
     fun cancel() {
-        current?.watch?.close()
+        current?.watches?.values?.forEach(DrawWatch::close)
         current = null
         sample = null
     }
@@ -81,7 +85,7 @@ internal object SearchQueryTelemetry {
         sink(Event(probe.sample, probe.generation, stage, atNs, probe.inputAtNs, probe.queryLength))
     }
 
-    private class DrawWatch(val probe: Probe, val root: View, val candidate: () -> View?) :
+    private class DrawWatch(val probe: Probe, val root: View, val stage: String, val candidate: () -> View?) :
         ViewTreeObserver.OnPreDrawListener, ViewTreeObserver.OnDrawListener {
         private var observer: ViewTreeObserver? = null
         private var firstDraw = false
@@ -106,7 +110,7 @@ internal object SearchQueryTelemetry {
         }
 
         override fun onPreDraw(): Boolean {
-            if (!ready() || commitArmed || Build.VERSION.SDK_INT < 29 || !root.isHardwareAccelerated)
+            if (stage != "first_result_draw" || !ready() || commitArmed || Build.VERSION.SDK_INT < 29 || !root.isHardwareAccelerated)
                 return true
             commitArmed = true
             val callback = Runnable {
@@ -125,7 +129,7 @@ internal object SearchQueryTelemetry {
         override fun onDraw() {
             if (firstDraw || !ready()) return
             firstDraw = true
-            emit(probe, "first_result_draw")
+            emit(probe, stage)
             // ViewTreeObserver forbids removing OnDrawListener from inside onDraw.
             root.post {
                 observer?.takeIf { it.isAlive }?.let {

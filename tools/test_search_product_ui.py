@@ -19,7 +19,7 @@ class ProductUiSourceTest(unittest.TestCase):
     def test_private_product_activity(self):
         root = ET.parse(APP / 'AndroidManifest.xml').getroot()
         activities = root.findall('./application/activity')
-        required = {'SearchPersonalActivity', 'SearchBackupActivity', 'SearchSettingsHubActivity', 'SearchIconSettingsActivity'}
+        required = {'SearchPersonalActivity', 'SearchBackupActivity', 'SearchSettingsHubActivity', 'SearchIconSettingsActivity', 'SearchAppearanceEditorActivity'}
         self.assertTrue(required <= {a.get(NS+'name').split('.')[-1] for a in activities})
         self.assertTrue(all(a.get(NS+'exported') == 'false' for a in activities if a.get(NS+'name').split('.')[-1] in required))
         product = next(a for a in activities if a.get(NS+'name').endswith('SearchProductActivity'))
@@ -103,10 +103,13 @@ class ProductUiSourceTest(unittest.TestCase):
         self.assertIn('redirectedPermissions = true', product)
         self.assertIn('SearchSettingsNavigation.access(this)', product)
     def test_preserve_advanced_edit_recovery(self):
-        self.contains('SearchProductActivity.kt','SearchSettingsActivity::class.java','高级规则管理', '损坏隔离')
+        self.contains('SearchProductActivity.kt','SearchSettingsActivity::class.java','高级规则管理')
+        self.contains('SearchSettingsActivity.kt','exportCorruptBackup()', '复制此前隔离的损坏规则备份')
     def test_no_fake_full_completion_status(self):
         self.contains('SearchEntryPresentation.kt','配置有效 · 实际功能待验证')
-        self.contains('SearchProductActivity.kt','不是 Android 配置格式','尚未接入')
+        self.contains('SearchProductActivity.kt','发现、系统接收请求与用户确认功能到达是不同状态。', 'SearchSettingsNavigation.backup(this)')
+        self.contains('SearchSettingsNavigation.kt','if (page == "data") { backup(context); return }')
+        self.assertNotIn('差异预览、配置合并和删除撤销尚未接入此页面', self.code('SearchProductActivity.kt'))
     def test_scan_cancellable_without_fake_percent(self):
         self.contains('SearchCatalogActivity.kt','isIndeterminate = true', 'cancelScan()', 'scanSignal?.cancel()', 'generation++', '已载入候选保留')
         self.assertNotIn('scanProgress +',self.code('SearchCatalogActivity.kt'))

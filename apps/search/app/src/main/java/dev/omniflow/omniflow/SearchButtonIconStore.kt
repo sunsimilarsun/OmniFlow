@@ -21,10 +21,16 @@ internal object SearchButtonIconStore {
     @Synchronized fun read(context: Context): Map<String, String> =
         SearchAtomicFile.read(context, FILE)?.let(::decode) ?: emptyMap()
 
+    fun encode(values: Map<String, String>): String = JSONObject().put("schemaVersion", 1)
+        .put("icons", JSONObject(values)).toString().also { decode(it) }
+
+    @Synchronized fun replace(context: Context, expected: Map<String, String>, values: Map<String, String>) {
+        SearchImportPolicy.requireUnchanged(expected, read(context))
+        SearchAtomicFile.write(context, FILE, encode(values))
+    }
+
     @Synchronized fun update(context: Context, key: String, expected: String?, value: String?) {
         val next = SearchButtonIconPolicy.changed(read(context), key, expected, value)
-        val raw = JSONObject().put("schemaVersion", 1).put("icons", JSONObject(next)).toString()
-        decode(raw)
-        SearchAtomicFile.write(context, FILE, raw)
+        SearchAtomicFile.write(context, FILE, encode(next))
     }
 }

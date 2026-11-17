@@ -31,12 +31,15 @@ import java.util.concurrent.Future
  * Not exported; legacy advanced editing/recovery remains available without replacing its storage guards.
  */
 class SearchProductActivity : Activity() {
+    private val appearanceIcons by lazy { SearchButtonIconBinder(this) }
+    private var iconOverrides = emptyMap<String, String>()
     private val ui = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "search-product-settings") }
     private var reader: Future<*>? = null
     private var generation = 0L
     private var resumed = false
     private var redirectedPermissions = false
+    private var redirectedPage: String? = null
     private var busy = false
     private var snapshot: SearchEntryPresentation.Snapshot? = null
     private var style: SearchProductStyle = SearchProductStyle(this, false)
@@ -68,9 +71,12 @@ class SearchProductActivity : Activity() {
         super.onCreate(state)
         val requestedPage = state?.getString("page") ?: intent.getStringExtra("page")
         // Restore legacy saved navigation without keeping another permission screen underneath.
-        if (requestedPage == "permissions") {
+        if (requestedPage == "permissions" || requestedPage == "data") {
             redirectedPermissions = true
-            if (state?.getBoolean("permissions_redirected", false) != true) SearchSettingsNavigation.access(this)
+            redirectedPage = requestedPage
+            if (state?.getBoolean("permissions_redirected", false) != true) {
+                if (requestedPage == "data") SearchSettingsNavigation.backup(this) else SearchSettingsNavigation.access(this)
+            }
             finish()
             return
         }
@@ -94,7 +100,7 @@ class SearchProductActivity : Activity() {
         showLoading()
     }
     override fun onResume() { super.onResume(); if (!redirectedPermissions && !isFinishing) { resumed = true; reload() } }
-    override fun onPause() { resumed = false; generation++; reader?.cancel(true); super.onPause() }
+    override fun onPause() { resumed = false; generation++; reader?.cancel(true); appearanceIcons.cancel(); super.onPause() }
     override fun onDestroy() {
         unregisterPageBack?.invoke()
         generation++; reader?.cancel(true); worker.shutdown()
@@ -104,7 +110,7 @@ class SearchProductActivity : Activity() {
     }
     override fun onSaveInstanceState(out: Bundle) {
         if (redirectedPermissions) {
-            out.putString("page", "permissions")
+            out.putString("page", redirectedPage ?: "permissions")
             out.putBoolean("permissions_redirected", true)
             super.onSaveInstanceState(out)
             return
@@ -140,12 +146,12 @@ class SearchProductActivity : Activity() {
         val epoch = ++generation
         reader?.cancel(true)
         reader = worker.submit {
-            val result = runCatching { SearchEntryPresentation.load(applicationContext) }
+            val result = runCatching { SearchEntryPresentation.load(applicationContext) to SearchIconOverrides.read(applicationContext) }
             ui.post {
                 if (epoch != generation || !resumed || isFinishing || isDestroyed) return@post
                 result.onSuccess {
-                    snapshot = it
-                    style = SearchProductStyle(this, OmniPalette.current(this, it.prefs.theme).dark, it.options)
+                    snapshot = it.first; iconOverrides = it.second
+                    style = SearchProductStyle(this, OmniPalette.current(this, it.first.prefs.theme).dark, it.first.options)
                     render()
                     if (editor != null && sheet?.isShowing != true) renderEditor()
                 }.onFailure { error ->
@@ -159,6 +165,7 @@ class SearchProductActivity : Activity() {
         }
     }
     private fun go(target: String) {
+        if (target == "data") { SearchSettingsNavigation.backup(this); return }
         if (target !in pages || busy) return
         if (page != target) backStack += page
         updatePageBackCallback()
@@ -264,6 +271,7 @@ class SearchProductActivity : Activity() {
     private fun renderRows() {
         val target = list ?: return
         val data = snapshot ?: return
+        appearanceIcons.cancel()
         target.removeAllViews()
         val filtered = data.rows.filter { (filter == "all" || it.kind == filter) && SearchProductPolicy.matches(query, it.fields) }
         val start = SearchProductPolicy.pageStart(filtered.size, listPage)
@@ -335,10 +343,7 @@ class SearchProductActivity : Activity() {
             background = OmniNativeUi.background(this@SearchProductActivity, style.wash, 12)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        if (entry.owner.isNotBlank()) NativeSearchIconResolver.load(applicationContext, "app:" + entry.owner,
-            entry.owner, entry.rule?.targetClass, style.dp(32), style.accent) { bitmap ->
-            if (bitmap != null && image.isAttachedToWindow && !isDestroyed) image.setImageDrawable(BitmapDrawable(resources, bitmap))
-        }
+        snapshot?.let { appearanceIcons.imageTarget(image, SearchAppearanceTargets.item(entry), it.prefs, iconOverrides, style.ink, 32) }
         return image
     }
     private fun modal(title: String, content: LinearLayout) {
@@ -361,6 +366,11 @@ class SearchProductActivity : Activity() {
     private fun more(entry: SearchEntryPresentation.Row) {
         val r = entry.rule
         val content = vertical()
+        content.addView(style.button("编辑图标") {
+            sheet?.dismiss()
+            SearchSettingsNavigation.editAppearance(this, entry.key, entry.name, entry.owner,
+                r?.let(SearchIconTarget::fallback) ?: entry.owner.takeIf(String::isNotBlank)?.let { "app:$it" })
+        })
         if (r?.acceptsQuery == true) {
             content.addView(style.button("设为默认搜索方式") { sheet?.dismiss(); write {
                 require(NativeRouteStore.loadAll(applicationContext).firstOrNull { it.id == r.id } == r && r.enabled) { "入口已变化或停用，请刷新" }
@@ -504,7 +514,7 @@ class SearchProductActivity : Activity() {
         navigation("外观", "主题、玻璃材质、字号与搜索栏", "theme") { go("appearance") }
         navigation("权限与能力", "联系人、日历、助手与身份诊断", "shield") { SearchSettingsNavigation.access(this) }
         section("数据与维护")
-        navigation("数据与备份", "现有规则导入导出与损坏隔离", "download") { go("data") }
+        navigation("数据与备份", "配置、图标资产、导入预览与冲突处理", "download") { SearchSettingsNavigation.backup(this) }
         navigation("快捷方式与诊断", "实际访问资格、载入数量与失败原因", "shortcut") { startActivity(Intent(this, SearchShortcutsActivity::class.java)) }
         navigation("高级规则管理", "完整编辑、应用创建器与存储恢复", "settings", ::legacy)
     }
@@ -522,6 +532,7 @@ class SearchProductActivity : Activity() {
         body.addView(row)
     }
     private fun appearance(data: SearchEntryPresentation.Snapshot) {
+        navigation("逐项编辑应用与图标", "图片、文字、按钮和保存入口共用编辑器", "app") { SearchSettingsNavigation.icons(this) }
         section("主题")
         choiceRow(listOf("light" to "浅色", "auto" to "跟随系统", "dark" to "深色"), data.prefs.theme.wire) { value -> write {
             OmniUiPreferences.update(applicationContext) { it.copy(theme = when (value) { "light" -> OmniThemeMode.LIGHT; "dark" -> OmniThemeMode.DARK; else -> OmniThemeMode.AUTO }) }
@@ -541,8 +552,8 @@ class SearchProductActivity : Activity() {
         textNotice("隐藏最近任务卡片不等于结束进程。旋转与字号调整保留当前查询和筛选。")
     }
     private fun dataPage(data: SearchEntryPresentation.Snapshot) {
-        textNotice("普通规则 JSON 不包含设备绑定的静态引用、应用私有快捷回执、权限或 Root 身份。Demo 的导出格式不是 Android 配置格式。")
-        navigation("规则备份与恢复", "使用既有校验、冲突保护与损坏隔离流程", "download", ::legacy)
+        textNotice("配置与图标资产使用统一备份页面；系统权限与设备资格需要重新确认。")
+        navigation("完整备份与导入预览", "选择范围、预览差异并处理冲突", "download") { SearchSettingsNavigation.backup(this) }
         navigation("复制诊断摘要", "仅包含运行环境、配置数量和显示选项", "copy") {
             val summary = listOf("OmniFlow Search", "package=$packageName", "api=${Build.VERSION.SDK_INT}",
                 "rules=${data.rules.size}", "static_refs=${data.rows.count { it.staticRef != null }}",
@@ -551,7 +562,7 @@ class SearchProductActivity : Activity() {
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Search 诊断", summary))
             toast("诊断摘要已复制")
         }
-        textNotice("差异预览、配置合并和删除撤销尚未接入此页面；不会用提示成功代替实际保存。")
+        textNotice("导入会先显示范围与冲突，不会自动执行保存的入口。")
     }
     private fun write(onSuccess: () -> Unit = {}, onFailure: (String) -> Unit = {}, action: () -> Unit) {
         if (busy || isFinishing || isDestroyed) return

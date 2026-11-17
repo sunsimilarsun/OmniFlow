@@ -93,6 +93,11 @@ data class SourceIconSpec(val kind: String, val packageName: String? = null,
         fun parse(value: String?): SourceIconSpec? {
             if (value == null || value.length > 335) return null
             if (value in SearchUiPreferences.iconNames) return SourceIconSpec("glyph", resource = value)
+            if (value.startsWith("asset:")) return value.removePrefix("asset:")
+                .takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+                ?.let { SourceIconSpec("asset", resource = it) }
+            if (value.startsWith("text:")) return SearchIconTextSpec.parse(value)
+                ?.let { SourceIconSpec("text", resource = value) }
             val parts = value.split(':')
             if (parts.size !in 2..3 || !validPackage(parts[1])) return null
             return when {
@@ -103,6 +108,61 @@ data class SourceIconSpec(val kind: String, val packageName: String? = null,
                 else -> null
             }
         }
+    }
+}
+
+/** Portable, bounded text icon. The full Unicode string is retained; never truncate an emoji. */
+data class SearchIconTextSpec(
+    val text: String,
+    val foreground: Int = -1,
+    val background: Int = 0xff4466aa.toInt(),
+    val shape: String = "round",
+    val scale: Int = 68
+) {
+    init {
+        require(text.isNotBlank() && text.length <= 64 &&
+            text.toByteArray(Charsets.UTF_8).size <= 128) { "图标文字过长或为空，请减少完整文字或表情" }
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            require(!c.isISOControl() && c !in '\u202a'..'\u202e' && c !in '\u2066'..'\u2069') {
+                "图标文字不能包含控制字符"
+            }
+            if (c.isHighSurrogate()) {
+                require(i + 1 < text.length && text[i + 1].isLowSurrogate()) { "图标文字含不完整字符" }
+                i += 2
+            } else {
+                require(!c.isLowSurrogate()) { "图标文字含不完整字符" }; i++
+            }
+        }
+        require(shape in setOf("none", "square", "round", "circle") && scale in 25..90 &&
+            foreground ushr 24 != 0) { "图标样式无效" }
+    }
+    fun encode(): String = "text:v1." + hexColor(foreground) + "." + hexColor(background) +
+        "." + shape + "." + scale + "." +
+        text.toByteArray(Charsets.UTF_8).joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+
+    companion object {
+        private fun hexColor(value: Int) = (value.toLong() and 0xffffffffL).toString(16).padStart(8, '0')
+        fun parse(value: String): SearchIconTextSpec? = runCatching {
+            require(value.startsWith("text:") && value.length <= 335)
+            val parts = value.removePrefix("text:").split('.')
+            require(parts.size == 6 && parts[0] == "v1")
+            fun color(raw: String): Int {
+                require(raw.length == 8 && raw.all { it in '0'..'9' || it in 'a'..'f' })
+                return raw.toLong(16).toInt()
+            }
+            val raw = parts[5]
+            require(raw.length in 2..256 && raw.length % 2 == 0 &&
+                raw.all { it in '0'..'9' || it in 'a'..'f' })
+            val bytes = ByteArray(raw.length / 2) { raw.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+            val text = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+            SearchIconTextSpec(text, color(parts[1]), color(parts[2]), parts[3], parts[4].toInt())
+                .also { require(it.encode() == value) }
+        }.getOrNull()
     }
 }
 

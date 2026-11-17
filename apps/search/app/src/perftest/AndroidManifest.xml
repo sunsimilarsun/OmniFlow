@@ -1,7 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- The test package must never reuse the regular app's management task. -->
+    <application>
+        <activity android:name="dev.omniflow.omniflow.SearchSettingsHubActivity"
+            android:taskAffinity="dev.omniflow.search.perftest.settings" tools:replace="android:taskAffinity" />
+        <activity android:name="dev.omniflow.omniflow.SearchIconSettingsActivity"
+            android:taskAffinity="dev.omniflow.search.perftest.settings" tools:replace="android:taskAffinity" />
+        <activity android:name="dev.omniflow.omniflow.SearchAppearanceEditorActivity"
+            android:taskAffinity="dev.omniflow.search.perftest.settings" tools:replace="android:taskAffinity" />
+        <activity android:name="dev.omniflow.omniflow.SearchPersonalActivity"
+            android:taskAffinity="dev.omniflow.search.perftest.settings" tools:replace="android:taskAffinity" />
+        <activity android:name="dev.omniflow.omniflow.SearchBackupActivity"
+            android:taskAffinity="dev.omniflow.search.perftest.settings" tools:replace="android:taskAffinity" />
+        <activity android:name="dev.omniflow.omniflow.SearchProductActivity"
+            android:taskAffinity="dev.omniflow.search.perftest.settings" tools:replace="android:taskAffinity" />
+        <activity android:name="dev.omniflow.omniflow.SearchAccessActivity"
+            android:taskAffinity="dev.omniflow.search.perftest.settings" tools:replace="android:taskAffinity" />
+        <activity android:name="dev.omniflow.omniflow.SearchShortcutsActivity"
+            android:taskAffinity="dev.omniflow.search.perftest.settings" tools:replace="android:taskAffinity" />
+        <activity android:name="dev.omniflow.omniflow.SearchCatalogActivity"
+            android:taskAffinity="dev.omniflow.search.perftest.settings" tools:replace="android:taskAffinity" />
+        <activity android:name="dev.omniflow.omniflow.SearchSettingsActivity"
+            android:taskAffinity="dev.omniflow.search.perftest.settings" tools:replace="android:taskAffinity" />
+    </application>
     <!-- Included only with the explicit local searchPerf build property. -->
     <instrumentation android:name="dev.omniflow.omniflow.SearchPerfInstrumentation"
+        android:targetPackage="dev.omniflow.search.perftest"
+        android:functionalTest="true" android:handleProfiling="false" />
+    <instrumentation android:name="dev.omniflow.omniflow.SearchPersonalizationInstrumentation"
+        android:targetPackage="dev.omniflow.search.perftest"
+        android:functionalTest="true" android:handleProfiling="false" />
+    <instrumentation android:name="dev.omniflow.omniflow.SearchIconPerfFixtureInstrumentation"
         android:targetPackage="dev.omniflow.search.perftest"
         android:functionalTest="true" android:handleProfiling="false" />
 </manifest>

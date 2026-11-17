@@ -50,7 +50,8 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
             "dev.omniflow.omniflow.SearchPersonalActivity",
             "dev.omniflow.omniflow.SearchBackupActivity",
             "dev.omniflow.omniflow.SearchSettingsHubActivity",
-            "dev.omniflow.omniflow.SearchIconSettingsActivity"
+            "dev.omniflow.omniflow.SearchIconSettingsActivity",
+            "dev.omniflow.omniflow.SearchAppearanceEditorActivity"
         })
         services = {item.get(ns + "name"): item for item in application.findall("service")}
         self.assertEqual(set(services), {

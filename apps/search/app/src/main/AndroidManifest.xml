@@ -66,6 +66,12 @@
             android:theme="@style/Theme.OmniFlowSearch.SafePage"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity android:name="dev.omniflow.omniflow.SearchAppearanceEditorActivity"
+            android:exported="false" android:label="编辑应用与图标"
+            android:taskAffinity="dev.omniflow.search.settings" android:excludeFromRecents="false"
+            android:theme="@style/Theme.OmniFlowSearch.SafePage"
+            android:windowSoftInputMode="adjustResize" />
+
         <activity android:name="dev.omniflow.omniflow.SearchPersonalActivity"
             android:taskAffinity="dev.omniflow.search.settings" android:excludeFromRecents="false"
             android:label="Search 设置"

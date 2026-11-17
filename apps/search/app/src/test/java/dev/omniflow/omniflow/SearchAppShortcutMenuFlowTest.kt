@@ -196,13 +196,15 @@ class SearchAppShortcutMenuFlowTest {
         assertEquals(owner to "scan", ShortcutMenuLauncherShadow.launches.single())
         assertTrue(saved().isEmpty())
         assertNull(shadowOf(controller.get()).nextStartedActivity)
-        // The surrounding app card retains its pre-existing long-press preference action.
+        // App long press opens the unified editor; shortcut click still executes without saving.
         val appRow = views(panel.results).first { it.isLongClickable &&
             it.contentDescription?.toString()?.startsWith("示例应用，应用") == true }
         assertTrue(appRow.performLongClick())
         val settings = requireNotNull(shadowOf(controller.get()).nextStartedActivity)
-        assertEquals(SearchPersonalActivity::class.java.name, settings.component?.className)
-        assertEquals(owner, settings.getStringExtra("app_package"))
+        assertEquals(SearchAppearanceEditorActivity::class.java.name, settings.component?.className)
+        assertEquals("app:$owner", settings.getStringExtra("target_key"))
+        assertEquals(owner, settings.getStringExtra("target_owner"))
+        assertTrue(saved().isEmpty())
     }
 
     @Test fun longPressPersistsOnceRefreshesMainAndRemainsSearchableAfterReentry() {

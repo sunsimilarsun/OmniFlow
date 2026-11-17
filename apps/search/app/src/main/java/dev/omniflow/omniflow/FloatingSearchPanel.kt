@@ -142,10 +142,10 @@ internal class FloatingSearchPanel(
     fun cancelIconLoads() { iconBinder.cancel() }
     private fun bindButtonIcons() {
         iconBinder.cancel()
-        iconBinder.image(clear, buttonIcons["button:clear"], "close", style.sub, 24)
-        iconBinder.image(menu, buttonIcons["button:menu"], "more", style.sub, 24)
-        iconBinder.image(ai, buttonIcons["button:ai"], "sparkle", style.sub, 24)
-        iconBinder.image(manageIcon, buttonIcons["button:manage"], "settings", style.sub, 22)
+        iconBinder.image(clear, buttonIcons["button:clear"], SearchButtonIconPolicy.defaultGlyph("button:clear"), style.sub, 24)
+        iconBinder.image(menu, buttonIcons["button:menu"], SearchButtonIconPolicy.defaultGlyph("button:menu"), style.sub, 24)
+        iconBinder.image(ai, buttonIcons["button:ai"], SearchButtonIconPolicy.defaultGlyph("button:ai"), style.sub, 24)
+        iconBinder.image(manageIcon, buttonIcons["button:manage"], SearchButtonIconPolicy.defaultGlyph("button:manage"), style.sub, 22)
         scopeTabs.iconLabels().forEach { (id, label) ->
             // No default category icon: retain the compact text-only design until customized.
             iconBinder.text(label, buttonIcons["category:$id"], null, style.accent, 18)
@@ -267,7 +267,7 @@ internal class FloatingSearchPanel(
     /** Compact shortcut leaf. Callers retain their exact click and long-press guards on this view. */
     fun shortcutCardWithIcon(title: String, source: String, kind: String,
                              bindIcon: ((ImageView) -> Unit)? = null, saveLabel: String? = null,
-                             onSave: (() -> Unit)? = null, click: () -> Unit): View {
+                             onSave: (() -> Unit)? = null, onMore: (() -> Unit)? = null, click: () -> Unit): View {
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
@@ -316,6 +316,7 @@ internal class FloatingSearchPanel(
             if (Build.VERSION.SDK_INT >= 26) tooltipText = saveLabel
             setOnClickListener { onSave?.invoke() }
         }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        if (onMore != null) footer.addView(moreButton(title, onMore), LinearLayout.LayoutParams(dp(48), dp(48)))
         card.addView(footer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
         return card
     }
@@ -413,7 +414,7 @@ internal class FloatingSearchPanel(
     }
     fun cardWithIcon(title: String, subtitle: String, kind: String,
                      bindIcon: ((ImageView) -> Unit)? = null, saveLabel: String? = null,
-                     onSave: (() -> Unit)? = null, click: () -> Unit): View {
+                     onSave: (() -> Unit)? = null, onMore: (() -> Unit)? = null, click: () -> Unit): View {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(68); setPadding(dp(11), dp(10), dp(11), dp(10))
@@ -440,12 +441,22 @@ internal class FloatingSearchPanel(
                 isEnabled = onSave != null
                 contentDescription = "$title，$saveLabel"
             })
-        } else {
+        } else if (onMore == null) {
             row.addView(ImageView(context).apply { setImageDrawable(SearchProductGlyph(if (kind == "calculator") "copy" else "forward", style.quiet)) },
                 LinearLayout.LayoutParams(dp(15), dp(15)))
         }
+        if (onMore != null) row.addView(moreButton(title, onMore), LinearLayout.LayoutParams(dp(48), dp(48)))
         row.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
         return row
+    }
+    private fun moreButton(title: String, action: () -> Unit) = ImageButton(context).apply {
+        tag = "result_more"
+        setImageDrawable(OmniGlyph("menu", style.accent))
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+        background = OmniNativeUi.touchFeedback(context, palette, 12)
+        contentDescription = "$title，更多操作"
+        if (Build.VERSION.SDK_INT >= 26) tooltipText = "更多操作"
+        setOnClickListener { action() }
     }
     fun resultHeadingView(title: String, subtitle: String): View {
         val row = LinearLayout(context).apply {

@@ -10,6 +10,8 @@ import android.os.Looper
 import android.os.Process
 import android.util.LruCache
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -25,13 +27,17 @@ internal object SearchShortcutIcons {
     private val worker = ThreadPoolExecutor(1, 1, 15, TimeUnit.SECONDS,
         ArrayBlockingQueue<Runnable>(16), { task -> Thread(task, "search-shortcut-icons").apply { isDaemon = true } })
         .apply { allowCoreThreadTimeOut(true) }
-    fun clear() { epoch.incrementAndGet(); cache.evictAll(); worker.queue.clear() }
-    fun load(context: Context, owner: String, id: String, pixels: Int, complete: (Bitmap?) -> Unit) {
-        if (Build.VERSION.SDK_INT < 25) { complete(null); return }
+    fun clear() {
+        epoch.incrementAndGet(); cache.evictAll()
+        worker.queue.toList().forEach { (it as? Future<*>)?.cancel(false) }
+    }
+    fun load(context: Context, owner: String, id: String, pixels: Int, complete: (Bitmap?) -> Unit): Future<*>? {
+        if (Build.VERSION.SDK_INT < 25) { complete(null); return null }
         val size = pixels.coerceIn(16, 192)
         val app = context.applicationContext
         val generation = epoch.get()
-        try { worker.execute {
+        lateinit var task: FutureTask<Unit>
+        task = object : FutureTask<Unit>({
             val bitmap = runCatching {
                 if (generation != epoch.get()) return@runCatching null
                 val launcher = app.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps ?: return@runCatching null
@@ -53,7 +59,10 @@ internal object SearchShortcutIcons {
                     if (generation == epoch.get()) cache.put(key, it)
                 }
             }.getOrNull()
-            ui.post { complete(if (generation == epoch.get()) bitmap else null) }
-        } } catch (_: RejectedExecutionException) { complete(null) } // Parent-app icon is already bound as a safe fallback.
+            if (!task.isCancelled) ui.post { if (!task.isCancelled) complete(if (generation == epoch.get()) bitmap else null) }
+            Unit
+        }) { override fun done() { if (isCancelled) worker.remove(this) } }
+        return try { worker.execute(task); task }
+            catch (_: RejectedExecutionException) { task.cancel(false); complete(null); null }
     }
 }

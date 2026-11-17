@@ -215,6 +215,33 @@ class OmniGlyph(private val name: String, private val tint: Int): Drawable() {
 
 /** A tap between floating cards dismisses; a scroll must never dismiss. */
 class FloatingResultScroll(context: Context, private val dismiss: () -> Unit): ScrollView(context) {
+    /** Includes pointer-down and fling settling, so asynchronous ranks cannot move a tap target. */
+    var interactionActive = false
+        private set
+    var onInteractionSettled: (() -> Unit)? = null
+    private var pointerDown = false
+    private val settled = Runnable {
+        if (!pointerDown && interactionActive) {
+            interactionActive = false
+            onInteractionSettled?.invoke()
+        }
+    }
+    /** A paused window may never receive the pointer's terminal event. Do not replay a gesture on resume. */
+    internal fun resetInteraction() {
+        removeCallbacks(settled)
+        pointerDown = false
+        interactionActive = false
+        moved = true
+        blank = false
+    }
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        if (interactionActive) { removeCallbacks(settled); postDelayed(settled, 140) }
+    }
+    override fun onDetachedFromWindow() {
+        removeCallbacks(settled); pointerDown = false; interactionActive = false
+        super.onDetachedFromWindow()
+    }
     private var downX=0f;private var downY=0f;private var moved=false;private var blank=false
     private val slop=ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private fun interactive(v: View, rawX: Float, rawY: Float): Boolean {
@@ -225,6 +252,10 @@ class FloatingResultScroll(context: Context, private val dismiss: () -> Unit): S
         return false
     }
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { pointerDown = true; interactionActive = true; removeCallbacks(settled) }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { pointerDown = false; postDelayed(settled, 140) }
+        }
         when(event.actionMasked){
             MotionEvent.ACTION_DOWN -> {downX=event.rawX;downY=event.rawY;moved=false;blank=!interactive(this,event.rawX,event.rawY)}
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {moved=true;blank=false}

@@ -23,11 +23,11 @@ class SearchVisualConsistencyTest(unittest.TestCase):
             "SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity",
             "SearchProductActivity", "SearchAccessActivity", "SearchShortcutsActivity",
             "SearchPersonalActivity", "SearchBackupActivity", "SearchSettingsHubActivity",
-            "SearchIconSettingsActivity"})
+            "SearchIconSettingsActivity", "SearchAppearanceEditorActivity"})
         names = {x.get(ANDROID + "name"): x for x in activities}
         self.assertEqual(names["dev.omniflow.omniflow.SearchMainActivity"].get(
             ANDROID + "theme"), "@style/SearchTransparentWindow")
-        for name in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity", "SearchAccessActivity"):
+        for name in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity", "SearchAccessActivity", "SearchAppearanceEditorActivity"):
             self.assertEqual(names["dev.omniflow.omniflow." + name].get(
                 ANDROID + "theme"), "@style/Theme.OmniFlowSearch.SafePage")
         self.assertEqual(sum(x.get(ANDROID + "exported") == "true"

@@ -51,7 +51,7 @@ class SearchUiSettingsSourceTest(unittest.TestCase):
         product = text("SearchProductActivity")
         self.assertNotIn('private fun permissions(', product)
         self.assertNotIn('requestPermissions(', product)
-        redirect = method(product, "onCreate").split('if (requestedPage == "permissions")', 1)[1].split('page = requestedPage', 1)[0]
+        redirect = method(product, "onCreate").split('if (requestedPage == "permissions" || requestedPage == "data")', 1)[1].split('page = requestedPage', 1)[0]
         self.assertIn('SearchSettingsNavigation.access(this)', redirect)
         self.assertIn('permissions_redirected', redirect)
         self.assertIn('finish()', redirect)
@@ -68,7 +68,7 @@ class SearchUiSettingsSourceTest(unittest.TestCase):
         activities = {x.get(NS+"name").split(".")[-1]: x for x in root.findall("application/activity")}
         self.assertEqual(set(activities), {"SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity",
             "SearchAccessActivity", "SearchShortcutsActivity", "SearchProductActivity", "SearchPersonalActivity",
-            "SearchBackupActivity", "SearchSettingsHubActivity", "SearchIconSettingsActivity"})
+            "SearchBackupActivity", "SearchSettingsHubActivity", "SearchIconSettingsActivity", "SearchAppearanceEditorActivity"})
         for name, item in activities.items():
             if name == "SearchMainActivity":
                 self.assertEqual(item.get(NS+"excludeFromRecents"), "true")
@@ -112,20 +112,27 @@ class SearchUiSettingsSourceTest(unittest.TestCase):
         self.assertIn("SourceIconSpec.parse", text("SearchButtonIconPolicy"))
     def test_icon_picker_uses_real_apps_and_paging(self):
         picker = text("SearchIconSettingsActivity")
-        self.assertIn("NativeSearchIconResolver.listSources(applicationContext)", picker)
-        self.assertIn('value["packageName"]', picker)
-        self.assertIn("take(20)", picker)
+        editor = text("SearchAppearanceEditorActivity")
+        self.assertIn("SearchSettingsNavigation.editAppearance", picker)
+        self.assertIn("NativeSearchIconResolver.listSources(applicationContext)", editor)
+        self.assertIn('entry["packageName"]', editor)
+        self.assertIn("found.take(40)", editor)
+        self.assertIn("SearchProductPolicy.matches(filter.text.toString()", editor)
         self.assertIn("take(24)", picker)
-        self.assertIn('"appsTruncated"', picker)
-        self.assertNotIn("QUERY_ALL_PACKAGES", picker)
+        self.assertIn('sources["appsTruncated"] == true', editor)
+        self.assertIn("应用图标目录已截断", editor)
+        self.assertNotIn("QUERY_ALL_PACKAGES", picker + editor)
     def test_source_icon_writes_revalidate_same_rule(self):
-        picker = text("SearchIconSettingsActivity")
-        self.assertIn("synchronized(NativeRouteStore)", picker)
-        self.assertIn("any { it == expectedRule }", picker)
-        self.assertIn("current.sourceIcons[target.key] == target.expected", picker)
-        self.assertIn("current.copy(sourceIcons", picker)
-        self.assertNotRegex(picker, r"defaultRuleId\s*=(?!=)")
-        self.assertNotIn("NativeRouteStore.save", picker)
+        editor = text("SearchAppearanceEditorActivity")
+        write = method(editor, "writeValue")
+        self.assertIn("synchronized(NativeRouteStore)", write)
+        self.assertIn("any { it == expectedRule }", write)
+        self.assertIn("prefs.sourceIcons[id] == before", write)
+        self.assertIn("prefs.copy(sourceIcons", write)
+        self.assertIn('out.putString("expected_rule"', editor)
+        self.assertIn('state.getString("expected_rule")', editor)
+        self.assertNotRegex(editor, r"defaultRuleId\s*=(?!=)")
+        self.assertNotIn("NativeRouteStore.save", editor)
     def test_icons_cannot_retarget_actions(self):
         policy = text("SearchButtonIconPolicy")
         self.assertIn("icons.keys.all { it in acceptedKeys }", policy)
@@ -135,7 +142,7 @@ class SearchUiSettingsSourceTest(unittest.TestCase):
         self.assertNotIn("Intent", policy.split("internal object",1)[1])
     def test_icon_callbacks_cancelled_and_generation_checked(self):
         binder = text("SearchButtonIconBinder")
-        self.assertIn("epoch == generation && view.isAttachedToWindow", binder)
+        self.assertIn("epoch == generation && bindings[view] === token && view.isAttachedToWindow", binder)
         self.assertIn("it.cancel(true)", binder)
         self.assertIn("panel.cancelIconLoads()", text("SearchMainActivity"))
         self.assertIn("iconBinder.cancel()", text("FloatingSearchPanel"))

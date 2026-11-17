@@ -158,7 +158,7 @@ internal object NativePickedShortcutStore {
         }.values
     }
 
-    private fun decode(raw: String): List<Entry> {
+    internal fun decode(raw: String): List<Entry> {
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)
         val root = JSONObject(raw)
         require(root.keys().asSequence().toSet() == setOf("version", "entries") &&
@@ -179,6 +179,38 @@ internal object NativePickedShortcutStore {
             restore(result.owner, result.intentUri)
             result
         }
+    }
+
+    internal fun encode(entries: List<Entry>): String = JSONObject().put("version", 1)
+        .put("entries", JSONArray().apply { entries.forEach {
+            put(JSONObject().put("id", it.id).put("label", it.label)
+                .put("owner", it.owner).put("intentUri", it.intentUri))
+        } }).toString().also { decode(it) }
+
+    /** Re-resolve imported device-bound targets without launching or granting anything. */
+    @Suppress("DEPRECATION")
+    internal fun requireCurrent(context: Context, entry: Entry) {
+        validateDraft(Draft(entry.label, entry.owner, entry.intentUri))
+        val target = restore(entry.owner, entry.intentUri)
+        val info = context.packageManager.resolveActivity(target, 0)?.activityInfo
+            ?: error("创建器入口的目标应用未安装或入口不可见，请在此设备重新添加：${entry.label}")
+        require(info.packageName == entry.owner && info.exported && info.enabled && info.applicationInfo.enabled) {
+            "创建器入口在本机不可用或不是公开组件：${entry.label}"
+        }
+        require(info.permission.isNullOrBlank() || context.packageManager.checkPermission(
+            info.permission, context.packageName) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            "创建器入口需要尚未具备的权限：${entry.label}"
+        }
+    }
+
+    @Synchronized internal fun importEntries(context: Context, expected: List<Entry>, incoming: List<Entry>,
+                                             mode: SearchImportPolicy.Mode) {
+        val current = load(context)
+        SearchImportPolicy.requireUnchanged(expected, current)
+        val merged = SearchImportPolicy.plan(current, incoming, { it.id }, mode, LIMIT).merged
+        decode(encode(merged))
+        merged.filter { it !in current }.forEach { requireCurrent(context, it) }
+        SearchBackupTransaction.commit(current, merged, { load(context) }, { persist(context, it) })
     }
 
     @Synchronized

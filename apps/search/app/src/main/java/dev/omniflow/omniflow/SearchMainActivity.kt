@@ -26,6 +26,7 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -66,13 +67,15 @@ class SearchMainActivity : Activity() {
     private val savingSystemShortcuts = mutableSetOf<String>()
     private var appChoices = emptyMap<String, SearchPersonalPolicy.AppChoice>()
     private var appChoicesReady = false
+    private var iconOverrides = emptyMap<String, String>()
     private var pinnedAppItems = emptyList<NativeLocalSearch.Item>()
     private var historyTicket: SearchHistoryStore.Ticket? = null
     private var personalWarning: String? = null
     private data class LoadedSources(
         val rules: List<NativeRouteStore.Rule>,
         val shortcuts: kotlin.Result<List<NativeSystemShortcutStore.Ref>>,
-        val choices: kotlin.Result<Map<String, SearchPersonalPolicy.AppChoice>>
+        val choices: kotlin.Result<Map<String, SearchPersonalPolicy.AppChoice>>,
+        val icons: kotlin.Result<Map<String, String>>
     )
     private var appearance = SearchUiPreferences()
     private var loading = true
@@ -101,6 +104,7 @@ class SearchMainActivity : Activity() {
     private var active: Future<*>? = null
     private var cancellation: CancellationSignal? = null
     private val resultIconJobs = mutableListOf<Future<*>>()
+    private val sourceIconJobs = mutableListOf<Future<*>>()
     private val resultRevision = SearchResultRevision()
     private var blurEnabled = false
     private lateinit var componentGlass: SearchComponentGlass
@@ -136,6 +140,11 @@ class SearchMainActivity : Activity() {
         val items: List<NativeLocalSearch.Item>, val matched: Int, val saved: Map<String, NativeSystemShortcutStore.Ref>)
     private var boundRows: BoundRows? = null
     private val resultCards = linkedMapOf<String, SearchResultCardBinding>()
+    private var displayedResultOrder = emptyList<String>()
+    private var renderedQuery: Triple<String, String, Long>? = null
+    private var deferredResultOrder = false
+    private var anchorPreDraw: ViewTreeObserver.OnPreDrawListener? = null
+    private var pendingResultAnchor: Pair<String, Int>? = null
     private var resultPrefixSignature: List<Any?>? = null
     private var resultPrefix = emptyList<View>()
     private var resultFooterStart = 0
@@ -171,6 +180,12 @@ class SearchMainActivity : Activity() {
         panel.setMenuAction { showMenu() }
         panel.setSourceLongPressAction { openSettings() }
         panel.setResultScope(resultScope, ::selectResultScope)
+        panel.resultScroll.onInteractionSettled = {
+            if (deferredResultOrder && resumedForInput && configurationReady) {
+                deferredResultOrder = false
+                lastPresented?.takeIf { currentResult(it.raw, requestGeneration) }?.let { presentBatch(it.raw, it.batch) }
+            }
+        }
         root.addView(panel, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         panel.input.addTextChangedListener(object : TextWatcher {
@@ -208,6 +223,9 @@ class SearchMainActivity : Activity() {
     }
     override fun onPause() {
         resumedForInput = false
+        panel.resultScroll.resetInteraction()
+        cancelAnchorRestore(); pendingResultAnchor = null
+        sourceIconJobs.forEach { it.cancel(true) }; sourceIconJobs.clear()
         if (directoryReceiverRegistered) {
             unregisterReceiver(directoryChanges); directoryReceiverRegistered = false
         }
@@ -416,8 +434,9 @@ class SearchMainActivity : Activity() {
                 if (!current()) throw OperationCanceledException()
                 val shortcuts = runCatching { NativeSystemShortcutStore.load(app) }
                 val choices = runCatching { SearchAppChoices.load(app) }
+                val icons = runCatching { SearchIconOverrides.read(app) }
                 if (!current()) throw OperationCanceledException()
-                LoadedSources(rules, shortcuts, choices)
+                LoadedSources(rules, shortcuts, choices, icons)
             }
             ui.post {
                 if (!resumedForInput || isFinishing || isDestroyed || loadGeneration != loadId) return@post
@@ -427,6 +446,8 @@ class SearchMainActivity : Activity() {
                     savedSystemShortcuts = loaded.shortcuts.getOrDefault(emptyList()).associateBy { it.key }
                     appChoicesReady = loaded.choices.isSuccess
                     appChoices = loaded.choices.getOrDefault(emptyMap())
+                    iconOverrides = loaded.icons.getOrDefault(emptyMap())
+                    loaded.icons.onFailure { showMessage("自定义图标读取失败，暂用原图标；原配置未覆盖") }
                     personalWarning = if (loaded.choices.isFailure)
                         "应用偏好读取失败，暂不显示应用及快捷入口结果；原文件未覆盖，请到应用偏好中检查" else null
                     paintSources(); lastInputAtMs = null
@@ -879,7 +900,10 @@ class SearchMainActivity : Activity() {
             }
         }
         pending = task
-        ui.post(task)
+        // Submit the in-memory lane before returning to the UI queue. The executor never
+        // runs queries on this thread; delivery still checks the current input generation.
+        // Heavy providers retain their independent delayed/coalesced launch above.
+        task.run()
     }
 
     private fun hasPermission(permission: String) =
@@ -942,6 +966,22 @@ class SearchMainActivity : Activity() {
             if (currentResult(raw, generation)) resultCards.values.firstOrNull {
                 resultCardIsDisplayed(it.view) && it.view.isEnabled
             }?.view else null
+        }
+        if (SearchQueryTelemetry.listener != null) {
+            SearchQueryTelemetry.watchDraw(generation, root, "desired_result_draw") {
+                if (currentResult(raw, generation)) resultCards.values.firstOrNull {
+                    resultCardIsDisplayed(it.view) && it.view.isEnabled &&
+                        SearchQueryTelemetry.desiredResult?.invoke(it.signature.item) == true
+                }?.view else null
+            }
+            SearchQueryTelemetry.watchDraw(generation, root, "first_screen_icons_draw") {
+                if (!currentResult(raw, generation)) null else {
+                    val rect = android.graphics.Rect()
+                    val visible = resultCards.values.filter { it.view.isShown && it.view.getGlobalVisibleRect(rect) }
+                    visible.firstOrNull()?.view?.takeIf { presentationComplete && visible.all { it.realIconReady } }
+                }
+            }
+            if (safe.pendingSources.isEmpty()) SearchQueryTelemetry.stage(generation, "all_sources_complete")
         }
         reconcileInitialPermissionRead()
     }
@@ -1070,8 +1110,14 @@ class SearchMainActivity : Activity() {
             else issues
         val rows = BoundRows(raw, resultScope, queryGeneration, visible, page?.matched ?: visible.size, savedSystemShortcuts)
         val presentation = ++presentationGeneration
-        val keepScroll = boundRows?.let { it.raw == raw && it.scope == resultScope && it.generation == queryGeneration } == true
+        val identity = Triple(raw, resultScope, queryGeneration)
+        val keepScroll = renderedQuery == identity
+        renderedQuery = identity
         val previousScroll = panel.resultScroll.scrollY
+        // At the top allow fresh ranks to become the first row. Once scrolled, preserve reading position.
+        val anchor = if (keepScroll && previousScroll > 0) pendingResultAnchor ?: captureResultAnchor() else null
+        cancelAnchorRestore()
+        pendingResultAnchor = anchor
         presentationComplete = false
         boundRows = null
         resultBinder.cancel()
@@ -1121,7 +1167,7 @@ class SearchMainActivity : Activity() {
             } } + panel.resultHeadingView("本机结果", heading)
         }
         val occurrences = mutableMapOf<String, Int>()
-        val plans = visible.map { hit ->
+        val incomingPlans = visible.map { hit ->
             // A static declaration and a LauncherApps shortcut must never exchange dispatch identity.
             val base = hit.kind + ":" + resultKey(hit)
             val occurrence = occurrences.getOrDefault(base, 0)
@@ -1129,9 +1175,16 @@ class SearchMainActivity : Activity() {
             val ref = systemShortcutRef(hit)
             val signature = SearchResultCardSignature(hit.copy(rank = 0, matchType = null), hit.configuredRule,
                 resultSaveLabel(hit, ref), OmniPalette.current(this, appearance.theme).dark, displayOptions,
-                hit.configuredRule?.let { appearance.sourceIcons[it.id] })
+                SearchIconTarget.resolve(SearchIconTarget.key(hit), appearance, iconOverrides, null))
             Triple("$base:$occurrence", hit, signature)
         }
+        val incomingOrder = incomingPlans.map { it.first }
+        val stableOrder = SearchResultStability.order(displayedResultOrder, incomingOrder,
+            keepScroll && panel.resultScroll.interactionActive)
+        deferredResultOrder = stableOrder != incomingOrder
+        displayedResultOrder = stableOrder
+        val byKey = incomingPlans.associateBy { it.first }
+        val plans = stableOrder.mapNotNull(byKey::get)
         val signatures = plans.associate { it.first to it.third }
         val obsolete = resultCards.filter { (key, binding) ->
             binding.signature != signatures[key] || !resultCardIsDisplayed(binding.view) || binding.iconJobs.any { it.isCancelled }
@@ -1161,22 +1214,44 @@ class SearchMainActivity : Activity() {
             val onSave: (() -> Unit)? = binding.save?.let { { binding.save() } }
             val card = if (isShortcut) panel.shortcutCardWithIcon(hit.title, hit.subtitle, glyph,
                 bindIcon = { image -> bindResultIcon(hit, image, binding) }, saveLabel = signature.saveLabel,
-                onSave = onSave, click = binding::open)
+                onSave = onSave, onMore = binding.more?.let { { binding.more() } }, click = binding::open)
             else panel.cardWithIcon(hit.title, hit.subtitle, glyph,
                 bindIcon = { image -> bindResultIcon(hit, image, binding) }, saveLabel = signature.saveLabel,
-                onSave = onSave, click = binding::open)
+                onSave = onSave, onMore = binding.more?.let { { binding.more() } }, click = binding::open)
             if (binding.longClick != null) card.setOnLongClickListener { binding.longPress() }
             binding.view = card
             resultCards[key] = binding
             reconcile()
         }, complete = {
+            if (pendingSources.isEmpty()) SearchQueryTelemetry.stage(queryGeneration, "all_results_bound")
             boundRows = rows
             resultFooterStart = panel.results.childCount
             renderResultFooter(raw, parsed, items, status, staticReadFailed, visible.isEmpty(), pageIssues, pendingSources)
-            if (keepScroll) panel.resultScroll.postOnAnimation {
-                if (presentation == presentationGeneration && resumedForInput) {
-                    panel.resultScroll.scrollTo(0, previousScroll)
-                    presentationComplete = true
+            if (keepScroll) {
+                if (anchor != null) {
+                    val listener = object : ViewTreeObserver.OnPreDrawListener {
+                        override fun onPreDraw(): Boolean {
+                            if (anchorPreDraw !== this) return true
+                            cancelAnchorRestore(); pendingResultAnchor = null
+                            if (presentation == presentationGeneration && currentResult(raw, queryGeneration) && !panel.resultScroll.interactionActive) {
+                                val position = resultCards[anchor.first]?.view?.let { resultTop(it) - anchor.second } ?: previousScroll
+                                panel.resultScroll.scrollTo(0, position.coerceAtLeast(0))
+                            }
+                            return true
+                        }
+                    }
+                    anchorPreDraw = listener
+                    // Reordering can complete without binding any new card. Animation callbacks run
+                    // before layout, so resolve the new top only at pre-draw, after that layout.
+                    panel.results.viewTreeObserver.addOnPreDrawListener(listener)
+                    panel.results.invalidate()
+                }
+                panel.resultScroll.postOnAnimation {
+                    if (presentation == presentationGeneration && resumedForInput) {
+                        if (anchor == null && !panel.resultScroll.interactionActive) panel.resultScroll.scrollTo(0, previousScroll)
+                        presentationComplete = true
+                        if (SearchQueryTelemetry.listener != null) root.invalidate()
+                    }
                 }
             } else restoreScopeScroll(presentation)
         })
@@ -1191,9 +1266,30 @@ class SearchMainActivity : Activity() {
         return false
     }
 
+    private fun resultTop(view: View): Int {
+        var top = view.top
+        var parent = view.parent
+        while (parent is View && parent !== panel.results) { top += parent.top; parent = parent.parent }
+        return top
+    }
+
+    private fun captureResultAnchor(): Pair<String, Int>? = displayedResultOrder.firstNotNullOfOrNull { key ->
+        resultCards[key]?.takeIf { resultCardIsDisplayed(it.view) }?.view?.let { view ->
+            val top = resultTop(view)
+            if (top + view.height > panel.resultScroll.scrollY) key to (top - panel.resultScroll.scrollY) else null
+        }
+    }
+
+    private fun cancelAnchorRestore() {
+        anchorPreDraw?.let { listener -> panel.results.viewTreeObserver.takeIf { it.isAlive }?.removeOnPreDrawListener(listener) }
+        anchorPreDraw = null
+    }
+
     private fun discardResultCards() {
         resultCards.values.forEach(SearchResultCardBinding::deactivate)
         resultCards.clear(); resultPrefixSignature = null; resultPrefix = emptyList()
+        displayedResultOrder = emptyList(); renderedQuery = null; deferredResultOrder = false
+        cancelAnchorRestore(); pendingResultAnchor = null
     }
 
     private fun systemShortcutRef(hit: NativeLocalSearch.Item): NativeSystemShortcutStore.Ref? =
@@ -1216,6 +1312,9 @@ class SearchMainActivity : Activity() {
         raw: String, parsed: SearchQueryParser.Parsed, queryGeneration: Long) {
         val ref = systemShortcutRef(hit)
         val previous = savedSystemShortcuts[ref?.key]
+        binding.more = if (hit.kind == "app" || SearchPersonalPolicy.shortcutKind(hit.kind)) { {
+            if (currentResult(raw, queryGeneration)) showResultActions(binding, hit, raw, queryGeneration)
+        } } else null
         binding.save = if (hit.kind == "app" && hit.packageName != null) { {
                     if (currentResult(raw, queryGeneration)) showAppShortcuts(hit, raw, queryGeneration)
                 } } else if (ref != null && ref != previous) { {
@@ -1249,10 +1348,48 @@ class SearchMainActivity : Activity() {
                 }
             }
         binding.longClick = if (hit.kind == "app" && hit.packageName != null) { {
-                    if (currentResult(raw, queryGeneration)) openPersonal("apps", hit.packageName, hit.title)
+                    if (currentResult(raw, queryGeneration)) SearchSettingsNavigation.editAppAppearance(this, hit.packageName, hit.title)
                 } } else if (hit.kind == "shortcut") { {
                     if (currentResult(raw, queryGeneration)) openPersonal("pins")
                 } } else null
+    }
+
+    private fun showResultActions(binding: SearchResultCardBinding, hit: NativeLocalSearch.Item,
+        raw: String, generation: Long) {
+        val actions = mutableListOf(SearchGlassMenu.Item("打开", hit.title, "forward") { binding.open() })
+        binding.save?.let { actions += SearchGlassMenu.Item(
+            if (hit.kind == "app") "应用快捷入口" else "添加快捷入口", "查看或保存此应用的入口", "shortcut") { binding.save() } }
+        SearchIconTarget.key(hit)?.let { key ->
+            actions += SearchGlassMenu.Item("编辑图标与外观", "图片、文字、Emoji；应用可编辑别名", "grid") {
+                if (currentResult(raw, generation)) SearchSettingsNavigation.editAppearance(this,
+                    key, hit.title, hit.packageName, hit.packageName?.let { "app:$it" })
+            }
+        }
+        if (hit.kind == "app" && hit.packageName != null) {
+            val expected = appChoices[hit.packageName]
+            val choice = expected ?: SearchPersonalPolicy.AppChoice(hit.packageName, hit.title)
+            fun save(value: SearchPersonalPolicy.AppChoice) {
+                if (!currentResult(raw, generation)) return
+                Thread({
+                    val result = runCatching { SearchAppChoices.update(applicationContext, expected, value) }
+                    ui.post { if (resumedForInput) result.onSuccess { loadSettingsAndSources() }
+                        .onFailure { showMessage(it.message ?: "应用偏好保存失败") } }
+                }, "search-result-preference").start()
+            }
+            actions += SearchGlassMenu.Item(if (choice.pinned) "取消置顶" else "置顶", "空搜索及同等相关性结果优先", "bookmark") {
+                save(choice.copy(pinned = !choice.pinned, hidden = false, hideShortcuts = false))
+            }
+            actions += SearchGlassMenu.Item("隐藏应用", "可在设置中的应用列表恢复", "app") {
+                save(choice.copy(hidden = true, pinned = false))
+            }
+        }
+        actions += SearchGlassMenu.Item("分享名称", "通过系统分享面板发送名称和所属应用", "globe") {
+            if (currentResult(raw, generation)) runCatching {
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, listOfNotNull(hit.title, hit.packageName).joinToString("\n")), "分享"))
+            }.onFailure { showMessage("没有可用的分享应用") }
+        }
+        trackTransientDialog(SearchGlassMenu.show(this, hit.title, actions))
     }
 
     private fun renderResultFooter(raw: String, parsed: SearchQueryParser.Parsed,
@@ -1392,7 +1529,8 @@ class SearchMainActivity : Activity() {
                         result.onFailure { showMessage(it.message ?: "应用暂不可用") }
                 }
             }.apply { setOnLongClickListener {
-                if (currentResult("", queryGeneration)) openPersonal("apps", hit.packageName, hit.title)
+                if (currentResult("", queryGeneration) && hit.packageName != null)
+                    SearchSettingsNavigation.editAppAppearance(this@SearchMainActivity, hit.packageName, hit.title)
                 true
             } })
         }
@@ -1740,6 +1878,7 @@ class SearchMainActivity : Activity() {
     /** The upper-left glyph always represents the persisted default.
      * Dock buttons dispatch directly and never mutate selection/preferences. */
     private fun paintSources() {
+        sourceIconJobs.forEach { it.cancel(true) }; sourceIconJobs.clear()
         panel.setSourceLabelVisibility(appearance.showSourceLabels)
         panel.sources.removeAllViews()
         val chosen = sourceRules.firstOrNull { it.id == appearance.defaultRuleId } ?: defaultRule()
@@ -1747,7 +1886,7 @@ class SearchMainActivity : Activity() {
         iconGeneration++
         val epoch = iconGeneration
         if (chosen != null) {
-            loadSourceIcon(chosen, panel.selectedIconView, epoch)
+            loadSourceIcon(chosen, panel.selectedIconView, epoch, source = true)
         }
         sourceBinder.submit(sourceRules.filter { it.dockVisible }, bind = { rule ->
             val tile = panel.sourceTileWithIcon(rule.name,
@@ -1755,54 +1894,83 @@ class SearchMainActivity : Activity() {
                 selected = false, showLabel = appearance.showSourceLabels,
                 onTap = { executeRule(rule, panel.input.text.toString(), directTarget = true) },
                 onLongPress = { openSettings() },
-                bindIcon = { image -> loadSourceIcon(rule, image, epoch) })
+                bindIcon = { image -> loadSourceIcon(rule, image, epoch, source = true) })
             panel.sources.addView(tile)
         })
         panel.finishSources { showDiagnostics() }
     }
 
-    private fun loadSourceIcon(rule: NativeRouteStore.Rule, image: ImageView, epoch: Long) {
-        val value = appearance.sourceIcons[rule.id] ?: if (rule.packageName != null)
-            "app:" + rule.packageName else sourceGlyph(rule)
+    private fun loadSourceIcon(rule: NativeRouteStore.Rule, image: ImageView, epoch: Long,
+        binding: SearchResultCardBinding? = null, source: Boolean = false) {
+        val value = SearchIconTarget.resolve(SearchProductPolicy.routeKey(rule.id), appearance,
+            iconOverrides, SearchIconTarget.fallback(rule)) ?: return
         val spec = SourceIconSpec.parse(value)
         if (spec?.kind == "glyph") {
             val drawable = OmniGlyph(requireNotNull(spec.resource), OmniPalette.current(this, appearance.theme).accent)
             if (image === panel.selectedIconView) panel.setSelectedIconDrawable(drawable)
             else image.setImageDrawable(drawable)
+            binding?.realIconReady = true
             return
         }
-        if (spec == null || spec.kind !in setOf("app", "pack")) return
+        if (spec == null) return
         NativeSearchIconResolver.load(applicationContext, value, rule.packageName,
             rule.targetClass, dp(32), OmniPalette.current(this, appearance.theme).accent) { bitmap ->
-            if (bitmap != null && resumedForInput && epoch == iconGeneration && image.isAttachedToWindow) {
+            if (bitmap != null && resumedForInput && epoch == iconGeneration && image.isAttachedToWindow && binding?.active != false) {
                 val drawable = BitmapDrawable(resources, bitmap)
                 if (image === panel.selectedIconView) panel.setSelectedIconDrawable(drawable)
                 else image.setImageDrawable(drawable)
+                binding?.realIconReady = true
+            } else if (bitmap == null && value != SearchIconTarget.fallback(rule) && resumedForInput && epoch == iconGeneration && binding?.active != false) {
+                val fallback = SearchIconTarget.fallback(rule)
+                NativeSearchIconResolver.load(applicationContext, fallback, rule.packageName, rule.targetClass,
+                    dp(32), OmniPalette.current(this, appearance.theme).accent) { restored ->
+                    if (restored != null && resumedForInput && epoch == iconGeneration && binding?.active != false && image.isAttachedToWindow) {
+                        val restoredDrawable = BitmapDrawable(resources, restored)
+                        if (image === panel.selectedIconView) panel.setSelectedIconDrawable(restoredDrawable)
+                        else image.setImageDrawable(restoredDrawable)
+                    }
+                }?.let { (if (source) sourceIconJobs else resultIconJobs).add(it); binding?.iconJobs?.add(it) }
             }
-        }
+        }?.let { (if (source) sourceIconJobs else resultIconJobs).add(it); binding?.iconJobs?.add(it) }
     }
 
     private fun bindResultIcon(item: NativeLocalSearch.Item, image: ImageView, binding: SearchResultCardBinding? = null) {
         item.configuredRule?.let { rule ->
             // A configured shortcut uses the same icon override as its management entry and Dock.
-            loadSourceIcon(rule, image, iconGeneration)
+            loadSourceIcon(rule, image, iconGeneration, binding)
             return
         }
-        val pkg = item.packageName ?: return
+        val custom = SearchIconTarget.resolve(SearchIconTarget.key(item), appearance, iconOverrides, null)
+        val pkg = item.packageName
+        if (pkg == null && custom == null) { binding?.realIconReady = true; return }
         val epoch = presentationGeneration
         fun currentIcon() = if (binding == null) epoch == presentationGeneration
             else binding.active && resumedForInput
         var shortcutApplied = false
-        NativeSearchIconResolver.load(applicationContext, "app:" + pkg, pkg,
+        if (custom != null && SourceIconSpec.parse(custom)?.kind == "glyph") {
+            image.setImageDrawable(OmniGlyph(requireNotNull(SourceIconSpec.parse(custom)?.resource), OmniPalette.current(this, appearance.theme).accent))
+            binding?.realIconReady = true
+            return
+        }
+        NativeSearchIconResolver.load(applicationContext, custom ?: "app:" + pkg, pkg,
             item.componentName, dp(32), OmniPalette.current(this, appearance.theme).accent) { bmp ->
-            if (bmp != null && !shortcutApplied && currentIcon() && image.isAttachedToWindow)
+            if (bmp != null && !shortcutApplied && currentIcon() && image.isAttachedToWindow) {
                 image.setImageDrawable(BitmapDrawable(resources, bmp))
+                if (custom != null || item.kind != "shortcut") binding?.realIconReady = true
+            } else if (bmp == null && custom != null && pkg != null && currentIcon()) {
+                NativeSearchIconResolver.load(applicationContext, "app:$pkg", pkg, item.componentName, dp(32),
+                    OmniPalette.current(this, appearance.theme).accent) { fallback ->
+                    if (fallback != null && currentIcon() && image.isAttachedToWindow)
+                        image.setImageDrawable(BitmapDrawable(resources, fallback))
+                }?.let { resultIconJobs.add(it); binding?.iconJobs?.add(it) }
+            }
         }?.let { resultIconJobs.add(it); binding?.iconJobs?.add(it) }
-        if (item.kind == "shortcut" && item.shortcutId != null) {
+        if (custom == null && pkg != null && item.kind == "shortcut" && item.shortcutId != null) {
             SearchShortcutIcons.load(applicationContext, pkg, item.shortcutId, dp(32)) { bmp ->
                 if (bmp != null && currentIcon() && image.isAttachedToWindow) {
                     shortcutApplied = true
                     image.setImageDrawable(BitmapDrawable(resources, bmp))
+                    binding?.realIconReady = true
                 }
             }
         }

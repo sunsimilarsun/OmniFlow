@@ -11,7 +11,8 @@ import math
 from pathlib import Path
 
 STAGES = ("input", "query_enqueued", "worker_start", "first_batch", "presentation",
-          "first_result_draw", "frame_commit")
+          "first_result_draw", "frame_commit", "desired_result_draw", "first_screen_icons_draw",
+          "all_sources_complete", "all_results_bound")
 
 
 def percentile(values: list[float], percentage: int) -> float | None:
@@ -46,6 +47,10 @@ def sample_metrics(sample: dict) -> dict:
     chosen_draw = min(valid_draws, key=lambda e: e["at_ns"]) if valid_draws else None
     generation = chosen_draw["generation"] if chosen_draw else latest["generation"]
     selected = [event for event in events if event["generation"] == generation]
+    invalidations = [e["at_ns"] for e in selected if e["stage"] == "superseded"]
+    chosen_begin = next(e for e in starts if e["generation"] == generation)
+    invalidations += [e["at_ns"] for e in starts if e["at_ns"] > chosen_begin["at_ns"]]
+    deadline = min(invalidations) if invalidations else None
     first: dict[str, int] = {}
     for event in selected:
         if event["sample"] != sample["id"] or event["input_at_ns"] != start:
@@ -53,6 +58,8 @@ def sample_metrics(sample: dict) -> dict:
         at = event["at_ns"]
         if not isinstance(at, int) or at < start:
             raise ValueError("Event precedes the input timestamp")
+        if deadline is not None and at >= deadline and event["stage"] != "superseded":
+            continue
         first.setdefault(event["stage"], at)
     for earlier, later in (("query_enqueued", "worker_start"), ("worker_start", "first_batch"),
                            ("first_result_draw", "frame_commit")):

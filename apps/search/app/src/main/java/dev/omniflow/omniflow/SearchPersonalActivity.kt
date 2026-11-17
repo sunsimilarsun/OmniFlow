@@ -32,6 +32,9 @@ class SearchPersonalActivity : Activity() {
     private var error: String? = null
     private var history = SearchHistoryStore.Snapshot()
     private var apps = emptyMap<String, SearchPersonalPolicy.AppChoice>()
+    private data class AppDirectory(val choices: Map<String, SearchPersonalPolicy.AppChoice>, val labels: Map<String, String>)
+    private var appLabels = emptyMap<String, String>()
+    private val icons by lazy { SearchButtonIconBinder(this) }
     private var shortcuts = emptyList<NativeSystemShortcutStore.Ref>()
     private var pins = emptyMap<String, SearchPinnedShortcuts.Receipt>()
     private var pinAudit: NativeSystemShortcutStore.Audit? = null
@@ -117,6 +120,7 @@ class SearchPersonalActivity : Activity() {
     override fun onResume() { super.onResume(); resumed = true; opening = false; reload() }
     override fun onPause() {
         captureDraft(); resumed = false; epoch++; modal?.dismiss(); modal = null
+        icons.cancel()
         super.onPause()
     }
     override fun onDestroy() {
@@ -169,9 +173,23 @@ class SearchPersonalActivity : Activity() {
             val result = runCatching {
                 when (selected) {
                     "history" -> SearchHistoryStore.load(applicationContext)
-                    "apps", "edit" -> SearchAppChoices.load(applicationContext)
+                    "apps", "edit" -> {
+                        val choices = SearchAppChoices.load(applicationContext)
+                        SearchIconOverrides.read(applicationContext)
+                        @Suppress("DEPRECATION")
+                        val visible = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                            .mapNotNull { result ->
+                                val info = result.activityInfo ?: return@mapNotNull null
+                                if (!info.enabled || info.applicationInfo?.enabled != true) return@mapNotNull null
+                                info.packageName to result.loadLabel(packageManager).toString().ifBlank { info.packageName }
+                            }.distinctBy { it.first }.toMap()
+                        AppDirectory(choices, visible)
+                    }
                     "audit" -> NativeSystemShortcutStore.audit(applicationContext)
-                    else -> NativeSystemShortcutStore.load(applicationContext) to NativeSystemShortcutStore.receipts(applicationContext)
+                    else -> {
+                        SearchIconOverrides.read(applicationContext)
+                        NativeSystemShortcutStore.load(applicationContext) to NativeSystemShortcutStore.receipts(applicationContext)
+                    }
                 }
             }
             ui.post {
@@ -181,7 +199,10 @@ class SearchPersonalActivity : Activity() {
                     @Suppress("UNCHECKED_CAST")
                     when (selected) {
                         "history" -> history = value as SearchHistoryStore.Snapshot
-                        "apps", "edit" -> apps = value as Map<String, SearchPersonalPolicy.AppChoice>
+                        "apps", "edit" -> {
+                            val directory = value as AppDirectory
+                            apps = directory.choices; appLabels = directory.labels
+                        }
                         "audit" -> pinAudit = value as NativeSystemShortcutStore.Audit
                         else -> {
                             val pair = value as Pair<List<NativeSystemShortcutStore.Ref>, Map<String, SearchPinnedShortcuts.Receipt>>
@@ -193,7 +214,8 @@ class SearchPersonalActivity : Activity() {
                         runCatching {
                             val entry = apps[pkg] ?: SearchPersonalPolicy.AppChoice(pkg, text)
                             SearchPersonalPolicy.validate(entry)
-                            expected = apps[pkg]; draft = entry; page = "edit"
+                            page = "apps"
+                            SearchSettingsNavigation.editAppAppearance(this, pkg, entry.label)
                         }.onFailure { error = it.message ?: "应用偏好无效" }
                     }
                 }.onFailure { error = "读取失败，原数据未覆盖：${it.message ?: it.javaClass.simpleName}" }
@@ -221,10 +243,11 @@ class SearchPersonalActivity : Activity() {
     }
     private fun render() {
         if (!this::body.isInitialized) return
+        icons.cancel()
         filter.visibility = if (page == "edit") View.GONE else View.VISIBLE
         status.text = error ?: if (busy) "正在处理…" else when (page) {
             "history" -> "历史默认关闭；仅记录明确提交/选择的关键词，不记录逐字输入。常见敏感格式会过滤，但不能保证识别所有隐私。"
-            "apps" -> "长按主搜索中的应用结果可编辑别名、置顶或隐藏。可选择同时隐藏首页和搜索结果中的快捷入口。发现和管理页仍保留，隐藏不是系统级权限限制。"
+            "apps" -> "搜索全部可见应用，在这里编辑别名、置顶、隐藏和图标。已隐藏应用仍可在此恢复；系统停用或已卸载项仅保留已有偏好。"
             "pins" -> "系统固定与添加清单是两步。固定到 Search 不会添加桌面图标；撤销助手后的启动最终由 Android 判断。"
             "audit" -> "只核对当前用户资料中由 Search 固定的入口；修复不会新建系统固定或恢复任何权限。"
             else -> "修改保存后生效；离开前会提示未保存的更改。"
@@ -285,15 +308,24 @@ class SearchPersonalActivity : Activity() {
         paging(rows.size, 20)
     }
     private fun renderApps(needle: String) {
-        val rows = apps.values.filter { needle in SearchPersonalPolicy.fold("${it.label} ${it.packageName} ${it.alias}") }
+        val all = appLabels.mapValues { (pkg, text) -> apps[pkg]?.copy(label = text) ?: SearchPersonalPolicy.AppChoice(pkg, text) } +
+            apps.filterKeys { it !in appLabels }
+        val rows = all.values.filter { needle in SearchPersonalPolicy.fold("${it.label} ${it.packageName} ${it.alias}") }
             .sortedWith(compareByDescending<SearchPersonalPolicy.AppChoice> { it.pinned }.thenBy { it.label }.thenBy { it.packageName })
-        if (rows.isEmpty()) body.addView(label("暂无自定义应用；请先在主搜索结果中长按一个应用。", 14f))
+        if (rows.isEmpty()) body.addView(label("没有匹配的可见应用或已保存偏好。", 14f))
         pageRows(rows, 40).forEach { entry ->
             card(entry.label, entry.packageName + "\n别名：${entry.alias.ifBlank { "无" }} · ${if (entry.hideShortcuts) "应用及搜索快捷入口已隐藏" else if (entry.hidden) "应用已隐藏" else if (entry.pinned) "已置顶" else "正常"}") {
-                addView(button("编辑 / 恢复显示") { expected = entry; draft = entry; page = "edit"; render() })
-                addView(button("恢复此应用默认偏好") {
+                val image = ImageView(this@SearchPersonalActivity).apply { contentDescription = "${entry.label} 图标" }
+                addView(image, LinearLayout.LayoutParams(dp(40), dp(40)))
+                val appKey = "app:${entry.packageName}"
+                icons.imageTarget(image, NativeLocalSearch.Item("app", entry.label, "应用", packageName = entry.packageName),
+                    OmniUiPreferences.peek(), SearchIconOverrides.peek(applicationContext, appKey)?.let { mapOf(appKey to it) }.orEmpty(),
+                    OmniPalette.current(this@SearchPersonalActivity).text, 36)
+                if (entry.packageName !in appLabels) addView(label("当前没有可见启动项；仍可恢复或清理已有偏好。", 12f))
+                addView(button("编辑别名、隐藏与图标") { SearchSettingsNavigation.editAppAppearance(this@SearchPersonalActivity, entry.packageName, appLabels[entry.packageName] ?: entry.label) })
+                if (apps.containsKey(entry.packageName)) addView(button("恢复此应用默认偏好") {
                     confirm("恢复默认偏好？", "将移除别名、置顶与隐藏，不卸载应用。") {
-                        mutate("已恢复", { SearchAppChoices.update(applicationContext, entry,
+                        mutate("已恢复", { SearchAppChoices.update(applicationContext, apps[entry.packageName],
                             SearchPersonalPolicy.AppChoice(entry.packageName, entry.label)) })
                     }
                 })
@@ -307,6 +339,14 @@ class SearchPersonalActivity : Activity() {
         if (rows.isEmpty()) body.addView(label("暂无匹配的系统入口。请先从发现或完整目录添加到清单。", 14f))
         pageRows(rows, 40).forEach { ref ->
             card(ref.label, ref.owner + if (pins.containsKey(ref.key)) "\n已保存系统固定回执；每次启动仍由系统核验" else "\n仅保存引用，未记录系统固定") {
+                val image = ImageView(this@SearchPersonalActivity).apply { contentDescription = "${ref.label} 图标" }
+                addView(image, LinearLayout.LayoutParams(dp(40), dp(40)))
+                val item = NativeLocalSearch.Item("shortcut", ref.label, "系统入口", packageName = ref.owner, shortcutId = ref.id)
+                icons.imageTarget(image, item, OmniUiPreferences.peek(),
+                    SearchIconOverrides.peek(applicationContext, ref.key)?.let { mapOf(ref.key to it) }.orEmpty(),
+                    OmniPalette.current(this@SearchPersonalActivity).text, 36)
+                addView(button("编辑图标") { SearchSettingsNavigation.editAppearance(this@SearchPersonalActivity,
+                    ref.key, ref.label, ref.owner, "app:${ref.owner}") })
                 addView(button("打开") {
                     if (opening || !resumed) return@button
                     opening = true

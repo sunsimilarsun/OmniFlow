@@ -82,7 +82,7 @@ class SearchSettingsHubActivity : Activity() {
             startActivity(Intent(this, SearchCatalogActivity::class.java).putExtra("catalog_group", "shortcuts"))
         }
         action("来源与快捷入口", p) { SearchSettingsNavigation.product(this, "sources") }
-        action("逐个设置按钮和来源图标", p) { SearchSettingsNavigation.icons(this) }
+        action("图片、文字与逐项图标", p) { SearchSettingsNavigation.icons(this) }
         action("应用别名、置顶与隐藏", p) { SearchSettingsNavigation.personal(this, "apps") }
         action("历史记录与隐私", p) { SearchSettingsNavigation.personal(this, "history") }
         action("系统固定与失效入口恢复", p) { SearchSettingsNavigation.personal(this, "pins") }

@@ -5,15 +5,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
-/** Explicit section-at-a-time restoration. No cross-store transaction, grants or automatic execution. */
+/** Explicit section-at-a-time restoration. Each icon partition stages validated immutable assets
+ * before its one CAS configuration commit. A failed commit may leave unreferenced assets only. */
 internal object SearchBackupStore {
     private const val FORMAT = "omniflow.search.backup"
     val titles = linkedMapOf("rules" to "搜索来源与自定义规则", "apps" to "应用偏好",
+        "appearance" to "主题、默认来源、搜索范围与来源图标", "display" to "键盘、字号与动效",
+        "buttonIcons" to "按钮与分类图标", "iconOverrides" to "逐应用与快捷入口图标",
+        "staticRefs" to "静态快捷方式引用", "pickedRefs" to "创建器快捷方式引用",
         "history" to "搜索历史", "systemRefs" to "系统快捷方式引用")
-    data class Bundle(val sections: Map<String, String>)
+    private val legacySections = setOf("rules", "apps", "history", "systemRefs")
+    data class Bundle(val sections: Map<String, String>, val assets: Map<String, ByteArray> = emptyMap())
     data class Detail(val key: String, val change: SearchImportPolicy.Change, val before: String, val after: String)
     data class Preview(val section: String, val expected: Any, val incoming: Any,
-                       val mode: SearchImportPolicy.Mode, val rows: List<Detail>, val note: String)
+                       val mode: SearchImportPolicy.Mode, val rows: List<Detail>, val note: String,
+                       val assets: Map<String, ByteArray> = emptyMap())
     private fun keys(json: JSONObject) = json.keys().asSequence().toSet()
     private fun sha(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it.toInt() and 255) }
@@ -65,38 +71,62 @@ internal object SearchBackupStore {
             "apps" -> apps(raw)
             "history" -> history(raw)
             "systemRefs" -> references(raw)
+            "appearance" -> SearchBackupPersonalization.preferences(raw)
+            "display" -> SearchBackupPersonalization.display(raw)
+            "buttonIcons" -> SearchButtonIconStore.decode(raw)
+            "iconOverrides" -> SearchIconOverrides.decode(raw)
+            "staticRefs" -> NativeStaticShortcutStore.decode(raw)
+            "pickedRefs" -> SearchBackupPickedShortcuts.decode(raw)
             else -> error("不支持的备份分区")
         }
     }
     fun decode(raw: String): Bundle {
-        SearchImportPolicy.checkShape(raw)
+        SearchImportPolicy.checkShape(raw, SearchImportPolicy.MAX_BACKUP_BYTES)
         val root = JSONObject(raw)
         // Accept the existing Android rules export; never accept HTML prototype JSON.
         if (keys(root) == setOf("schemaVersion", "rules")) {
             val payload = NativeRouteStore.encode(NativeRouteStore.decode(raw))
             return Bundle(mapOf("rules" to payload))
         }
-        require(keys(root) == setOf("format", "version", "createdAt", "sections")) { "未知备份字段或非Search格式" }
+        val version = root.opt("version")
+        require(version is Int && version in 1..2) { "不支持此备份版本" }
+        require(keys(root) == if (version == 1) setOf("format", "version", "createdAt", "sections")
+            else setOf("format", "version", "createdAt", "sections", "assets")) { "未知备份字段或非Search格式" }
         require(root.get("format") == FORMAT)
-        SearchValuePolicy.versionOne(root.get("version"))
         SearchValuePolicy.nonNegativeLong(root.get("createdAt"), "备份时间")
         val sections = root.getJSONObject("sections")
         require(keys(sections).isNotEmpty() && keys(sections).all { it in titles })
+        if (version == 1) require(keys(sections).all { it in legacySections }) { "旧版备份不能包含新版分区" }
         val decoded = titles.keys.filter { sections.has(it) }.associateWith { section ->
             val item = sections.getJSONObject(section)
             require(keys(item) == setOf("payload", "sha256"))
             val payload = item.get("payload") as? String ?: error("分区载荷必须是文本")
+            SearchImportPolicy.checkShape(payload)
             require(sha(payload) == item.get("sha256")) { "分区校验失败，未写入任何数据" }
             validate(section, payload)
             payload
         }
-        return Bundle(decoded)
+        val assets = if (version == 2) SearchBackupPersonalization.decodeAssets(root.getJSONObject("assets")) else emptyMap()
+        SearchBackupPersonalization.requireAssets(decoded, assets)
+        return Bundle(decoded, assets)
+    }
+    internal fun encode(bundle: Bundle, createdAt: Long = System.currentTimeMillis()): String {
+        require(bundle.sections.isNotEmpty() && bundle.sections.keys.all { it in titles })
+        require(createdAt >= 0)
+        SearchBackupPersonalization.requireAssets(bundle.sections, bundle.assets)
+        val sections = JSONObject()
+        titles.keys.filter { it in bundle.sections }.forEach { section ->
+            val payload = bundle.sections.getValue(section)
+            SearchImportPolicy.checkShape(payload); validate(section, payload)
+            sections.put(section, JSONObject().put("payload", payload).put("sha256", sha(payload)))
+        }
+        return JSONObject().put("format", FORMAT).put("version", 2).put("createdAt", createdAt)
+            .put("sections", sections).put("assets", SearchBackupPersonalization.encodeAssets(bundle.assets))
+            .toString().also { SearchImportPolicy.checkShape(it, SearchImportPolicy.MAX_BACKUP_BYTES) }
     }
     fun export(context: Context, selected: Set<String>): String {
         require(selected.isNotEmpty() && selected.all { it in titles })
-        val sections = JSONObject()
-        titles.keys.filter { it in selected }.forEach { section ->
-            val payload = when (section) {
+        fun payload(section: String): String = when (section) {
                 "rules" -> synchronized(NativeRouteStore) { NativeRouteStore.encode(NativeRouteStore.loadAll(context)) }
                 "apps" -> JSONObject().put("version", 2).put("apps", JSONArray().apply {
                     SearchAppChoices.load(context).values.sortedBy { it.packageName }.forEach { put(SearchAppChoices.encode(it)) }
@@ -106,25 +136,86 @@ internal object SearchBackupStore {
                         put(JSONObject().put("id", it.id).put("query", it.query).put("usedAt", it.usedAt))
                     }
                 }).toString()
-                else -> JSONObject().put("version", 1).put("references", JSONArray().apply {
+                "appearance" -> SearchBackupPersonalization.encodePreferences(OmniUiPreferences.read(context))
+                "display" -> SearchBackupPersonalization.encodeDisplay(SearchDisplayOptions.read(context))
+                "buttonIcons" -> SearchButtonIconStore.encode(SearchButtonIconStore.read(context))
+                "iconOverrides" -> SearchIconOverrides.encode(SearchIconOverrides.read(context))
+                "staticRefs" -> NativeStaticShortcutStore.encode(NativeStaticShortcutStore.load(context))
+                "pickedRefs" -> SearchBackupPickedShortcuts.export(context)
+                "systemRefs" -> JSONObject().put("version", 1).put("references", JSONArray().apply {
                     NativeSystemShortcutStore.load(context).forEach {
                         put(JSONObject().put("package", it.owner).put("id", it.id).put("label", it.label))
                     }
                 }).toString()
-            }
-            validate(section, payload)
-            sections.put(section, JSONObject().put("payload", payload).put("sha256", sha(payload)))
+                else -> error("不支持的备份分区")
         }
-        return JSONObject().put("format", FORMAT).put("version", 1).put("createdAt", System.currentTimeMillis())
-            .put("sections", sections).toString().also { SearchImportPolicy.checkShape(it) }
+        val iconSections = setOf("appearance", "buttonIcons", "iconOverrides")
+        val sections = titles.keys.filter { it in selected && it !in iconSections }.associateWith(::payload).toMutableMap()
+        // Same order as asset cleanup. Do not acquire unrelated stores while holding these locks.
+        val assets = synchronized(OmniUiPreferences) { synchronized(SearchButtonIconStore) { synchronized(SearchIconOverrides) {
+            selected.filter { it in iconSections }.forEach { sections[it] = payload(it) }
+            SearchIconAssets.export(context, sections.flatMap { (key, value) ->
+                SearchBackupPersonalization.iconValues(key, value)
+            })
+        } } }
+        return encode(Bundle(sections, assets))
     }
     private fun <T> details(plan: SearchImportPolicy.Plan<T>, describe: (T) -> String): List<Detail> = plan.rows.map {
         Detail(it.key, it.change, it.before?.let(describe) ?: "不存在", describe(it.after))
     }
     private fun ruleDetail(rule: NativeRouteStore.Rule) = NativeRouteStore.encode(listOf(rule))
+    private fun mapDetails(before: Map<String, String>, incoming: Map<String, String>, mode: SearchImportPolicy.Mode) =
+        details(SearchImportPolicy.plan(before.entries.map { it.key to it.value },
+            incoming.entries.map { it.key to it.value }, { it.first }, mode, 2048)) { it.second }
+    private fun preferenceDetails(value: SearchUiPreferences): Map<String, String> = linkedMapOf(
+        "theme" to value.theme.wire, "defaultRuleId" to (value.defaultRuleId ?: "自动选择"),
+        "scopes.apps" to value.scopes.apps.toString(), "scopes.contacts" to value.scopes.contacts.toString(),
+        "scopes.calendar" to value.scopes.calendar.toString(), "scopes.content" to value.scopes.content.toString(),
+        "scopes.memos" to value.scopes.memos.toString(), "scopes.todos" to value.scopes.todos.toString(),
+        "showSourceLabels" to value.showSourceLabels.toString()
+    ) + value.sourceIcons.mapKeys { "sourceIcon:${it.key}" }
+    private fun displayDetails(value: SearchDisplayOptions) = mapOf("keyboard" to value.keyboard.toString(),
+        "material" to value.material, "textScale" to value.textScale.toString(), "reduceMotion" to value.reduceMotion.toString())
+    private const val ASSET_NOTE = "图片随本分区先校验再保存，文字图标保留内容和样式；失败时保留旧图片，配置写入或回滚未确认会明确提示重新核对。未安装的图标包/应用图标使用默认回退；安装后可重新解析。"
     fun preview(context: Context, bundle: Bundle, section: String, mode: SearchImportPolicy.Mode): Preview {
         val payload = bundle.sections[section] ?: error("备份没有此分区")
+        validate(section, payload)
+        val ids = SearchBackupPersonalization.assetIds(SearchBackupPersonalization.iconValues(section, payload))
+        val assets = bundle.assets.filterKeys { it in ids }
+        require(assets.keys == ids) { "此分区缺少图片资产，未写入任何数据" }
+        SearchIconAssets.validateBundle(assets)
         return when (section) {
+            "appearance" -> {
+                val before = OmniUiPreferences.read(context)
+                val incoming = SearchBackupPersonalization.preferences(payload)
+                SearchBackupPersonalization.validateSourceDependencies(context,
+                    SearchBackupPersonalization.mergePreferences(before, incoming, mode))
+                Preview(section, before, incoming, mode, mapDetails(preferenceDetails(before), preferenceDetails(incoming), mode),
+                    "先恢复来源规则，再恢复本分区。保留模式仅补充来源图标；替换模式覆盖本分区的主题、默认来源、范围及标签选项，不删除其他来源图标。搜索范围开关不授予联系人、日历或内容读取权限。$ASSET_NOTE", assets)
+            }
+            "display" -> {
+                val before = SearchDisplayOptions.read(context); val incoming = SearchBackupPersonalization.display(payload)
+                Preview(section, before, incoming, mode, mapDetails(displayDetails(before), displayDetails(incoming), mode),
+                    "替换模式更新键盘、材质、字号和减少动效；保留模式保留本机显示设置。")
+            }
+            "buttonIcons", "iconOverrides" -> {
+                val before = if (section == "buttonIcons") SearchButtonIconStore.read(context) else SearchIconOverrides.read(context)
+                val incoming = if (section == "buttonIcons") SearchButtonIconStore.decode(payload) else SearchIconOverrides.decode(payload)
+                Preview(section, before, incoming, mode, mapDetails(before, incoming, mode),
+                    "按对象身份合并，不删除备份以外的图标。逐对象图标在对应应用/入口尚未恢复时暂不显示，恢复入口后生效，不会创建或启动入口。$ASSET_NOTE", assets)
+            }
+            "staticRefs" -> {
+                val before = NativeStaticShortcutStore.load(context); val incoming = NativeStaticShortcutStore.decode(payload)
+                val plan = SearchImportPolicy.plan(before, incoming, { it.key }, mode, StaticShortcutPolicy.MAX_SELECTED)
+                Preview(section, before, incoming, mode, details(plan) { NativeStaticShortcutStore.encodeRef(it) },
+                    "只保存引用。新增或变化的入口须在本机逐项复验签名、应用版本、声明及目标；跨设备或应用变化后可能需要重新扫描添加。任何一项不能复验，本分区全部不写入；不恢复可信标志、不启动入口。")
+            }
+            "pickedRefs" -> {
+                val before = NativePickedShortcutStore.load(context); val incoming = SearchBackupPickedShortcuts.decode(payload)
+                val plan = SearchImportPolicy.plan(before, incoming.map { it.entry }, { it.id }, mode, 64)
+                Preview(section, before, incoming, mode, details(plan) { "${it.label} / ${it.owner}\n${it.intentUri}" },
+                    "保存应用创建器返回的可恢复Intent，文件可能含个人参数。新增或变化入口必须核对本机应用签名、公开目标及既有权限；缺应用、签名或不可用目标会拒绝整个分区，请在本机重新添加。绝不恢复URI授权、系统权限或固定回执。")
+            }
             "rules" -> {
                 val before = NativeRouteStore.loadAll(context); val incoming = NativeRouteStore.decode(payload)
                 val plan = SearchImportPolicy.plan(before, incoming, { it.id }, mode, 200)
@@ -164,6 +255,46 @@ internal object SearchBackupStore {
     @Suppress("UNCHECKED_CAST")
     fun apply(context: Context, preview: Preview) {
         when (preview.section) {
+            "appearance" -> synchronized(NativeRouteStore) { synchronized(OmniUiPreferences) {
+                val before = OmniUiPreferences.read(context)
+                SearchImportPolicy.requireUnchanged(preview.expected, before)
+                val incoming = preview.incoming as SearchUiPreferences
+                val merged = SearchBackupPersonalization.mergePreferences(before, incoming, preview.mode)
+                SearchBackupPersonalization.encodePreferences(merged)
+                SearchBackupPersonalization.validateSourceDependencies(context, merged)
+                stageAssets(context, preview, incoming.sourceIcons.values)
+                SearchBackupTransaction.commit(before, merged, { OmniUiPreferences.read(context) },
+                    { OmniUiPreferences.write(context, it) })
+            } }
+            "display" -> synchronized(SearchDisplayOptions) {
+                val before = SearchDisplayOptions.read(context)
+                SearchImportPolicy.requireUnchanged(preview.expected, before)
+                val next = if (preview.mode == SearchImportPolicy.Mode.REPLACE_CONFLICTS) preview.incoming as SearchDisplayOptions else before
+                SearchBackupTransaction.commit(before, next, { SearchDisplayOptions.read(context) },
+                    { value -> SearchDisplayOptions.update(context) { value } })
+            }
+            "buttonIcons" -> synchronized(SearchButtonIconStore) {
+                val before = SearchButtonIconStore.read(context)
+                SearchImportPolicy.requireUnchanged(preview.expected, before)
+                val incoming = preview.incoming as Map<String, String>
+                val merged = SearchBackupPersonalization.mergeIcons(before, incoming, preview.mode)
+                SearchButtonIconStore.encode(merged)
+                stageAssets(context, preview, incoming.values)
+                SearchButtonIconStore.replace(context, before, merged)
+            }
+            "iconOverrides" -> synchronized(SearchIconOverrides) {
+                val before = SearchIconOverrides.read(context)
+                SearchImportPolicy.requireUnchanged(preview.expected, before)
+                val incoming = preview.incoming as Map<String, String>
+                val merged = SearchBackupPersonalization.mergeIcons(before, incoming, preview.mode)
+                SearchIconOverrides.encode(merged)
+                stageAssets(context, preview, incoming.values)
+                SearchIconOverrides.replace(context, before, merged)
+            }
+            "staticRefs" -> NativeStaticShortcutStore.importReferences(context,
+                preview.expected as List<StaticShortcutPolicy.Ref>, preview.incoming as List<StaticShortcutPolicy.Ref>, preview.mode)
+            "pickedRefs" -> SearchBackupPickedShortcuts.apply(context,
+                preview.expected as List<NativePickedShortcutStore.Entry>, preview.incoming as List<SearchBackupPickedShortcuts.Ref>, preview.mode)
             "rules" -> synchronized(NativeRouteStore) { synchronized(OmniUiPreferences) {
                 val before = NativeRouteStore.loadAll(context)
                 SearchImportPolicy.requireUnchanged(preview.expected, before)
@@ -178,8 +309,8 @@ internal object SearchBackupStore {
                 require(oldId == newId && oldDefault == newDefault) {
                     "导入将改变当前默认来源；请先在来源管理中明确选择其他默认，再重新预览"
                 }
-                NativeRouteStore.save(context, merged)
-                check(NativeRouteStore.loadAll(context) == merged) { "规则写入回读未确认，请重新核对" }
+                SearchBackupTransaction.commit(before, merged, { NativeRouteStore.loadAll(context) },
+                    { NativeRouteStore.save(context, it) })
             } }
             "apps" -> SearchAppChoices.importChoices(context,
                 preview.expected as Map<String, SearchPersonalPolicy.AppChoice>,
@@ -191,5 +322,11 @@ internal object SearchBackupStore {
                 preview.incoming as List<NativeSystemShortcutStore.Ref>, preview.mode)
             else -> error("不支持的恢复分区")
         }
+    }
+    private fun stageAssets(context: Context, preview: Preview, values: Collection<String>) {
+        require(SearchBackupPersonalization.assetIds(values) == preview.assets.keys) { "图片资产与本次预览不一致，请重新读取备份" }
+        // Asset files are immutable/content-addressed. No cleanup in this transaction: a failed
+        // config CAS or interrupted staging cannot remove anything referenced by existing state.
+        SearchIconAssets.restore(context, preview.assets)
     }
 }

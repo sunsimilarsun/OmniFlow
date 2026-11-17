@@ -11,6 +11,14 @@ internal object SearchButtonIconPolicy {
         "category:contact" to "联系人", "category:calendar" to "日程", "category:setting" to "设置"
     )
     val targets: Map<String, String> = controls + categories
+    /** Trusted native defaults, not additions to the persisted user-selectable icon schema. */
+    fun defaultGlyph(key: String): String? = when (key) {
+        "button:clear" -> "close"
+        "button:menu" -> "more"
+        "button:manage" -> "settings"
+        "button:ai" -> "sparkle"
+        else -> null // Category labels remain text-only until explicitly customized.
+    }
     // Read old presentation keys without showing removed controls or discarding user settings.
     private val acceptedKeys = targets.keys + setOf("button:assistant", "button:root")
     fun validate(icons: Map<String, String>): Map<String, String> {

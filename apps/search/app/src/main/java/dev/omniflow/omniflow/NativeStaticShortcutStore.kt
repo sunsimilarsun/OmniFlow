@@ -50,6 +50,22 @@ internal object NativeStaticShortcutStore {
     @Synchronized fun load(context: Context): List<StaticShortcutPolicy.Ref> {
         return readSnapshot(context).values
     }
+
+    fun encode(refs: List<StaticShortcutPolicy.Ref>): String = JSONObject().put("schemaVersion", 1)
+        .put("entries", JSONArray().apply { refs.forEach { put(JSONObject(encodeRef(it))) } })
+        .toString().also { decode(it) }
+
+    @Synchronized fun importReferences(context: Context, expected: List<StaticShortcutPolicy.Ref>,
+                                        incoming: List<StaticShortcutPolicy.Ref>, mode: SearchImportPolicy.Mode) {
+        val current = load(context)
+        SearchImportPolicy.requireUnchanged(expected, current)
+        val merged = SearchImportPolicy.plan(current, incoming, { it.key }, mode,
+            StaticShortcutPolicy.MAX_SELECTED).merged
+        decode(encode(merged))
+        // Fingerprints are comparison evidence, never an imported grant or trusted flag.
+        merged.filter { it !in current }.forEach { NativeStaticShortcuts.prepare(context, it) }
+        SearchBackupTransaction.commit(current, merged, { load(context) }, { write(context, it) })
+    }
     private fun readSnapshot(context: Context): SearchDecodedStoreCache.Snapshot<StaticShortcutPolicy.Ref> {
         check(Looper.myLooper() != Looper.getMainLooper()) { "配置读取必须在后台执行" }
         return decoded.read(context, FILE, KEY) { raw -> if (raw == null) emptyList() else decode(raw) }

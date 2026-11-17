@@ -12,6 +12,7 @@ internal object SearchSettingsNavigation {
     fun product(context: Context, page: String) {
         require(page in setOf("sources", "settings", "appearance", "launch", "permissions", "data"))
         if (page == "permissions") { access(context); return }
+        if (page == "data") { backup(context); return }
         launch(context, Intent(context, SearchProductActivity::class.java).putExtra("page", page))
     }
     fun access(context: Context, focus: String? = null) {
@@ -27,6 +28,11 @@ internal object SearchSettingsNavigation {
             .putExtra("focus_permission", permission).putExtra("request_permission", permission))
     }
     fun icons(context: Context) = launch(context, Intent(context, SearchIconSettingsActivity::class.java))
+    fun editAppearance(context: Context, targetKey: String, title: String,
+                       packageName: String? = null, fallbackIcon: String? = null) =
+        launch(context, SearchAppearanceEditorActivity.intent(context, targetKey, title, packageName, fallbackIcon))
+    fun editAppAppearance(context: Context, packageName: String, label: String) =
+        editAppearance(context, "app:$packageName", label, packageName, "app:$packageName")
     fun backup(context: Context) = launch(context, Intent(context, SearchBackupActivity::class.java))
     fun personal(context: Context, page: String) {
         require(page in setOf("history", "apps", "pins", "audit"))

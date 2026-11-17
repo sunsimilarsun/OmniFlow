@@ -8,6 +8,8 @@ import java.nio.charset.CodingErrorAction
 /** Bounded, deterministic preview/merge. No storage mutation or platform grants. */
 internal object SearchImportPolicy {
     const val MAX_BYTES = 2 * 1024 * 1024
+    // Opt-in limit for schema-2 backups with bounded, embedded PNG assets.
+    const val MAX_BACKUP_BYTES = 48 * 1024 * 1024
     enum class Mode { KEEP_CURRENT, REPLACE_CONFLICTS }
     enum class Change { ADD, SAME, CONFLICT }
     data class Difference<T>(val key: String, val before: T?, val after: T, val change: Change)
@@ -34,7 +36,7 @@ internal object SearchImportPolicy {
         require(expected == current) { "预览后数据已变化，请重新生成预览再确认" }
     }
     fun readUtf8(input: InputStream, limit: Int = MAX_BYTES): String {
-        require(limit in 1..MAX_BYTES)
+        require(limit in 1..MAX_BACKUP_BYTES)
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(4096)
         while (true) {
@@ -52,8 +54,9 @@ internal object SearchImportPolicy {
             .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(output.toByteArray())).toString()
     }
     /** Before JSONObject: bound nesting; braces in strings do not affect depth. */
-    fun checkShape(text: String) {
-        require(text.toByteArray(Charsets.UTF_8).size <= MAX_BYTES && text.isNotBlank()) { "备份为空或过大" }
+    fun checkShape(text: String, limit: Int = MAX_BYTES) {
+        require(limit in 1..MAX_BACKUP_BYTES)
+        require(text.toByteArray(Charsets.UTF_8).size <= limit && text.isNotBlank()) { "备份为空或过大" }
         val stack = ArrayList<Char>()
         var quoted = false; var escaped = false
         var started = false; var finished = false
