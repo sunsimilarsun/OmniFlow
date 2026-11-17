@@ -166,7 +166,9 @@ class SearchCompactSourceTest(unittest.TestCase):
         for token in ["isMinifyEnabled = true", "isShrinkResources = true", 'create("benchmark")', "isDebuggable = false"]:
             self.assertIn(token, gradle)
         self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", gradle).group(1)), 16)
-        self.assertNotIn("implementation(", gradle)
+        self.assertEqual([line.strip() for line in gradle.splitlines()
+            if re.match(r"^\s*(?:implementation|api|runtimeOnly)\s*\(", line)],
+            ['implementation("com.google.zxing:core:3.5.4")'])
 
 
 if __name__ == "__main__":

@@ -53,6 +53,8 @@ class SearchMainActivity : Activity() {
     private var directoryRetries = 0
     private val mergeWorker = SearchLoadCoordinator("search-result-merge")
     private val appShortcutLoader = SearchLoadCoordinator("search-app-shortcut-menu")
+    private val quickActionLoader = SearchLoadCoordinator("search-quick-actions")
+    private val quickActionOpener = SearchLoadCoordinator("search-quick-action-open")
     private val providers = SearchProviderCoordinator<QueryContribution>(
         setOf("local", "saved_static", "aliases", "shortcuts", "contacts", "calendar", "app_search", "phonetic"))
     private val queryWorker = ThreadPoolExecutor(1, 1, 15L, TimeUnit.SECONDS,
@@ -178,6 +180,9 @@ class SearchMainActivity : Activity() {
             { openSettings() }, { showMessage("AI 接口尚未接入") })
         panel.setAiVisible(false)
         panel.setMenuAction { showMenu() }
+        panel.setQuickActions(SearchQuickActionStore.defaults, emptyMap(), ::openQuickAction) {
+            SearchSettingsNavigation.actions(this)
+        }
         panel.setSourceLongPressAction { openSettings() }
         panel.setResultScope(resultScope, ::selectResultScope)
         panel.resultScroll.onInteractionSettled = {
@@ -218,11 +223,13 @@ class SearchMainActivity : Activity() {
         SearchShortcutIcons.clear()
         componentGlass.start()
         loadSettingsAndSources()
+        loadQuickActions()
         permissionMonitor.start()
         scheduleLaunchKeyboard()
     }
     override fun onPause() {
         resumedForInput = false
+        quickActionLoader.cancel(); quickActionOpener.cancel()
         panel.resultScroll.resetInteraction()
         cancelAnchorRestore(); pendingResultAnchor = null
         sourceIconJobs.forEach { it.cancel(true) }; sourceIconJobs.clear()
@@ -274,6 +281,7 @@ class SearchMainActivity : Activity() {
     override fun onRetainNonConfigurationInstance(): Any? = if (this::panel.isInitialized)
         ConfigurationSearchState(panel.input.text.toString(), resultScope, scopeScrolls.toMap()) else null
     override fun onDestroy() {
+        quickActionLoader.close(); quickActionOpener.close()
         launchKeyboardPending = false
         ui.removeCallbacks(showLaunchKeyboard)
         dismissTransientDialog()
@@ -1828,6 +1836,7 @@ class SearchMainActivity : Activity() {
     }
 
     private fun executeRule(rule: NativeRouteStore.Rule, input: String, directTarget: Boolean = false) {
+        if (rule.actionType in setOf("intent", "shell")) { openShortcut(rule, input); return }
         if (!resumedForInput || loading || !configurationReady) {
             showMessage("搜索配置正在恢复，请稍后重试；未执行旧入口"); return
         }
@@ -1976,8 +1985,67 @@ class SearchMainActivity : Activity() {
         }
     }
 
+    private fun loadQuickActions() {
+        quickActionLoader.submit { current ->
+            val loaded = runCatching { SearchQuickActionStore.read(applicationContext) to SearchIconOverrides.read(applicationContext) }
+            ui.post {
+                if (!current() || !resumedForInput || isFinishing || isDestroyed) return@post
+                loaded.onSuccess { (rows, icons) -> panel.setQuickActions(rows, icons, ::openQuickAction) {
+                    SearchSettingsNavigation.actions(this)
+                } }.onFailure { panel.setQuickActions(emptyList(), emptyMap(), {}, {})
+                    showMessage("动作区读取失败：${it.message}；原配置未覆盖") }
+            }
+        }
+    }
+    private fun openQuickAction(row: SearchQuickActionStore.Entry) {
+        val session = sessionGeneration
+        val generation = requestGeneration; val raw = panel.input.text.toString()
+        val active = { resumedForInput && session == sessionGeneration && generation == requestGeneration &&
+            panel.input.text.toString() == raw && !isFinishing && !isDestroyed }
+        quickActionOpener.submit { current ->
+            val prepared = runCatching { SearchQuickActionTargets.prepare(applicationContext, row) }
+            ui.post {
+                if (!current() || !active()) return@post
+                prepared.onFailure { showMessage(it.message ?: "动作不可用") }.onSuccess { target ->
+                    val completed: (Result<Unit>) -> Unit = { result -> if (active()) result.onFailure { showMessage(it.message ?: "入口不可用") } }
+                    when {
+                        target.rule != null -> {
+                            val rule = target.rule
+                            if (rule.acceptsQuery) executeRule(rule, panel.input.text.toString(), directTarget = true)
+                            else openShortcut(rule, panel.input.text.toString(), currentQuery = active)
+                        }
+                        target.item != null -> {
+                            val item = target.item
+                            if (item.kind == "app") SearchAppChoices.openAsync(this, item, active, completed)
+                            else SearchAppChoices.withVisibleShortcut(this, item, active, action = { valid ->
+                                if (target.system != null) NativeSystemShortcutStore.openAsync(this, target.system, valid, completed)
+                                else if (item.kind == "static_shortcut") NativeStaticShortcutStore.openAsync(this, item, valid, completed)
+                                else NativeLocalSearch.openInSession(this, item, valid, completed)
+                            }, failed = { completed(Result.failure(it)) })
+                        }
+                        else -> runCatching { when (row.kind) {
+                            "qr" -> SearchSettingsNavigation.qr(this)
+                            "words" -> SearchSettingsNavigation.words(this, panel.input.text)
+                            "settings" -> SearchSettingsNavigation.home(this)
+                            "advanced" -> SearchSettingsNavigation.advanced(this)
+                            "search" -> { panel.input.requestFocus(); launchKeyboardPending = true
+                                keyboardAttemptsRemaining = 3; scheduleLaunchKeyboard() }
+                        } }.onFailure { showMessage(it.message ?: "无法打开工具") }
+                    }
+                }
+            }
+        }
+    }
+
     private fun showMenu() {
         val actions = listOf(
+            SearchGlassMenu.Item("扫一扫", "相机或图片识别二维码", "grid") { SearchSettingsNavigation.qr(this) },
+            SearchGlassMenu.Item("分词选词", "粘贴文本、选择词块后搜索", "layers") {
+                runCatching { SearchSettingsNavigation.words(this, panel.input.text) }
+                    .onFailure { showMessage(it.message ?: "无法打开分词工具") }
+            },
+            SearchGlassMenu.Item("自定义快捷动作区", "添加、排序和编辑常用动作", "zap") { SearchSettingsNavigation.actions(this) },
+            SearchGlassMenu.Item("高级 Intent 与 Shell", "编辑入口、预览和导入配置", "shortcut") { SearchSettingsNavigation.advanced(this) },
             SearchGlassMenu.Item("来源与快捷入口", "管理搜索来源与已保存动作", "layers") { openSettings() },
             SearchGlassMenu.Item("添加搜索与快捷入口", "常用候选与已保存入口；本机发现需手动运行", "search") {
                 startActivity(Intent(this, SearchCatalogActivity::class.java))

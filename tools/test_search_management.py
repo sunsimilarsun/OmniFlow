@@ -98,7 +98,7 @@ class SearchManagementSourceTest(unittest.TestCase):
         self.assertIn('preview = null',p)
     def test_no_unknown_format_silently_accepted(self):
         s=source('SearchBackupStore');self.assertIn('root.get("format") == FORMAT',s)
-        self.assertIn('require(version is Int && version in 1..2)',s)
+        self.assertIn('require(version is Int && version in 1..3)',s)
         self.assertIn('require(keys(root) == if (version == 1) setOf("format", "version", "createdAt", "sections")',s)
         self.assertIn('else setOf("format", "version", "createdAt", "sections", "assets"))',s)
         self.assertIn('if (version == 1) require(keys(sections).all { it in legacySections })',s)

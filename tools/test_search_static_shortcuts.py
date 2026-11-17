@@ -29,7 +29,7 @@ class StaticShortcutIntegrationTest(unittest.TestCase):
         root = ET.parse(ROOT / "apps/search/app/src/main/AndroidManifest.xml").getroot()
         ns = '{http://schemas.android.com/apk/res/android}'
         self.assertEqual({p.get(ns + 'name') for p in root.findall('uses-permission')},
-            {'android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR'})
+            {'android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR', 'android.permission.CAMERA'})
 
     def test_scan_does_not_start_activities(self):
         code = self.read("NativeStaticShortcuts.kt")

@@ -32,7 +32,8 @@ class FrostedSearchWindowTest(unittest.TestCase):
             "SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity",
             "SearchProductActivity", "SearchAccessActivity", "SearchShortcutsActivity",
             "SearchPersonalActivity", "SearchBackupActivity", "SearchSettingsHubActivity",
-            "SearchIconSettingsActivity", "SearchAppearanceEditorActivity"})
+            "SearchIconSettingsActivity", "SearchAppearanceEditorActivity",
+            "SearchQuickActionsActivity", "SearchAdvancedActionsActivity", "SearchQrActivity", "SearchTextSelectionActivity"})
         launcher = activities["dev.omniflow.omniflow.SearchMainActivity"]
         self.assertEqual(launcher.get(ANDROID + "theme"),
                          "@style/SearchTransparentWindow")

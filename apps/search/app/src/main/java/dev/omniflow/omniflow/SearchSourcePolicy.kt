@@ -6,6 +6,10 @@ package dev.omniflow.omniflow
  * Pure policy for JVM tests; independent of Android UI and the old Core.
  */
 internal object SearchSourcePolicy {
+    /** Advanced actions are explicit shortcuts, including templates that prompt at invocation. */
+    fun isConfiguredShortcut(actionType: String, entryType: String = ""): Boolean =
+        actionType in setOf("activity", "deepLink", "intent", "shell") || actionType == "app_search" && entryType == "open_only"
+
     fun acceptsQuery(actionType: String, entryType: String = ""): Boolean =
         actionType == "url" || (actionType == "app_search" &&
             entryType in setOf("public_intent", "public_deeplink",

@@ -18,6 +18,7 @@ internal object SearchIconTarget {
         return when {
             key.startsWith("app:") -> SourceIconSpec.validPackage(id)
             key.startsWith("picked:") -> id.isNotBlank() && id.length <= 200
+            key.startsWith("quick:") -> SearchQuickActionStore.validId(id)
             key.startsWith("static:") -> id.length == 64 && id.all { it in '0'..'9' || it in 'a'..'f' }
             key.startsWith("system:") -> '/' in id && SourceIconSpec.validPackage(id.substringBefore('/')) &&
                 id.substringAfter('/').length in 1..1024

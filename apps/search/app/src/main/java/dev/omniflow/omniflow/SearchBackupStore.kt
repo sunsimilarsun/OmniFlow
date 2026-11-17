@@ -9,7 +9,7 @@ import java.security.MessageDigest
  * before its one CAS configuration commit. A failed commit may leave unreferenced assets only. */
 internal object SearchBackupStore {
     private const val FORMAT = "omniflow.search.backup"
-    val titles = linkedMapOf("rules" to "搜索来源与自定义规则", "apps" to "应用偏好",
+    val titles = linkedMapOf("rules" to "搜索来源与自定义规则", "quickActions" to "快捷动作区与顺序", "apps" to "应用偏好",
         "appearance" to "主题、默认来源、搜索范围与来源图标", "display" to "键盘、字号与动效",
         "buttonIcons" to "按钮与分类图标", "iconOverrides" to "逐应用与快捷入口图标",
         "staticRefs" to "静态快捷方式引用", "pickedRefs" to "创建器快捷方式引用",
@@ -68,6 +68,7 @@ internal object SearchBackupStore {
     private fun validate(section: String, raw: String) {
         when (section) {
             "rules" -> { SearchImportPolicy.checkShape(raw); NativeRouteStore.decode(raw) }
+            "quickActions" -> SearchQuickActionStore.decode(raw)
             "apps" -> apps(raw)
             "history" -> history(raw)
             "systemRefs" -> references(raw)
@@ -89,7 +90,7 @@ internal object SearchBackupStore {
             return Bundle(mapOf("rules" to payload))
         }
         val version = root.opt("version")
-        require(version is Int && version in 1..2) { "不支持此备份版本" }
+        require(version is Int && version in 1..3) { "不支持此备份版本" }
         require(keys(root) == if (version == 1) setOf("format", "version", "createdAt", "sections")
             else setOf("format", "version", "createdAt", "sections", "assets")) { "未知备份字段或非Search格式" }
         require(root.get("format") == FORMAT)
@@ -106,7 +107,7 @@ internal object SearchBackupStore {
             validate(section, payload)
             payload
         }
-        val assets = if (version == 2) SearchBackupPersonalization.decodeAssets(root.getJSONObject("assets")) else emptyMap()
+        val assets = if (version >= 2) SearchBackupPersonalization.decodeAssets(root.getJSONObject("assets")) else emptyMap()
         SearchBackupPersonalization.requireAssets(decoded, assets)
         return Bundle(decoded, assets)
     }
@@ -120,7 +121,9 @@ internal object SearchBackupStore {
             SearchImportPolicy.checkShape(payload); validate(section, payload)
             sections.put(section, JSONObject().put("payload", payload).put("sha256", sha(payload)))
         }
-        return JSONObject().put("format", FORMAT).put("version", 2).put("createdAt", createdAt)
+        val version = if (bundle.sections.containsKey("quickActions") || bundle.sections["rules"]?.let {
+            JSONObject(it).optInt("schemaVersion") >= 3 } == true) 3 else 2
+        return JSONObject().put("format", FORMAT).put("version", version).put("createdAt", createdAt)
             .put("sections", sections).put("assets", SearchBackupPersonalization.encodeAssets(bundle.assets))
             .toString().also { SearchImportPolicy.checkShape(it, SearchImportPolicy.MAX_BACKUP_BYTES) }
     }
@@ -128,6 +131,7 @@ internal object SearchBackupStore {
         require(selected.isNotEmpty() && selected.all { it in titles })
         fun payload(section: String): String = when (section) {
                 "rules" -> synchronized(NativeRouteStore) { NativeRouteStore.encode(NativeRouteStore.loadAll(context)) }
+                "quickActions" -> SearchQuickActionStore.encode(SearchQuickActionStore.read(context))
                 "apps" -> JSONObject().put("version", 2).put("apps", JSONArray().apply {
                     SearchAppChoices.load(context).values.sortedBy { it.packageName }.forEach { put(SearchAppChoices.encode(it)) }
                 }).toString()
@@ -185,6 +189,20 @@ internal object SearchBackupStore {
         require(assets.keys == ids) { "此分区缺少图片资产，未写入任何数据" }
         SearchIconAssets.validateBundle(assets)
         return when (section) {
+            "quickActions" -> {
+                val before = SearchQuickActionStore.read(context); val incoming = SearchQuickActionStore.decode(payload)
+                SearchQuickActionStore.merge(before, incoming, mode)
+                val plan = SearchImportPolicy.plan(before, incoming, { it.id }, mode, SearchQuickActionStore.LIMIT)
+                val rows = plan.rows.mapIndexed { index, row ->
+                    val oldIndex = before.indexOfFirst { it.id == row.key }
+                    val change = if (row.change == SearchImportPolicy.Change.SAME && oldIndex != index)
+                        SearchImportPolicy.Change.CONFLICT else row.change
+                    Detail(row.key, change, row.before?.let { "第${oldIndex + 1}项：" + SearchQuickActionStore.encode(listOf(it)) } ?: "不存在",
+                        "第${index + 1}项：" + SearchQuickActionStore.encode(listOf(row.after)))
+                }
+                Preview(section, before, incoming, mode, rows,
+                    "仅恢复动作引用和顺序，不执行动作。建议先恢复来源及快捷方式；缺少目标时保留引用并在点击时提示。替换模式按备份顺序排列，再保留其他本机动作；保留模式只追加新动作。图标请另恢复逐项图标分区。")
+            }
             "appearance" -> {
                 val before = OmniUiPreferences.read(context)
                 val incoming = SearchBackupPersonalization.preferences(payload)
@@ -255,6 +273,13 @@ internal object SearchBackupStore {
     @Suppress("UNCHECKED_CAST")
     fun apply(context: Context, preview: Preview) {
         when (preview.section) {
+            "quickActions" -> synchronized(SearchQuickActionStore) {
+                val before = SearchQuickActionStore.read(context)
+                SearchImportPolicy.requireUnchanged(preview.expected, before)
+                val merged = SearchQuickActionStore.merge(before, preview.incoming as List<SearchQuickActionStore.Entry>, preview.mode)
+                SearchBackupTransaction.commit(before, merged, { SearchQuickActionStore.read(context) },
+                    { SearchQuickActionStore.replace(context, SearchQuickActionStore.read(context), it) })
+            }
             "appearance" -> synchronized(NativeRouteStore) { synchronized(OmniUiPreferences) {
                 val before = OmniUiPreferences.read(context)
                 SearchImportPolicy.requireUnchanged(preview.expected, before)

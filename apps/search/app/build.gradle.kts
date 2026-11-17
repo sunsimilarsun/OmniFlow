@@ -14,8 +14,8 @@ android {
         applicationId = "dev.omniflow.search"
         minSdk = 24
         targetSdk = 36
-        versionCode = 38
-        versionName = "0.26.19-dev"
+        versionCode = 39
+        versionName = "0.26.20-dev"
         if (searchPerf) applicationId = "dev.omniflow.search.perftest"
     }
     buildTypes {
@@ -49,6 +49,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("com.google.zxing:core:3.5.4")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("org.robolectric:robolectric:4.14.1")

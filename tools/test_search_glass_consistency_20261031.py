@@ -23,7 +23,8 @@ class SearchVisualConsistencyTest(unittest.TestCase):
             "SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity",
             "SearchProductActivity", "SearchAccessActivity", "SearchShortcutsActivity",
             "SearchPersonalActivity", "SearchBackupActivity", "SearchSettingsHubActivity",
-            "SearchIconSettingsActivity", "SearchAppearanceEditorActivity"})
+            "SearchIconSettingsActivity", "SearchAppearanceEditorActivity",
+            "SearchQuickActionsActivity", "SearchAdvancedActionsActivity", "SearchQrActivity", "SearchTextSelectionActivity"})
         names = {x.get(ANDROID + "name"): x for x in activities}
         self.assertEqual(names["dev.omniflow.omniflow.SearchMainActivity"].get(
             ANDROID + "theme"), "@style/SearchTransparentWindow")
@@ -113,7 +114,7 @@ class SearchVisualConsistencyTest(unittest.TestCase):
         permissions = {node.get(ANDROID + "name")
                        for node in tree.findall("uses-permission")}
         self.assertEqual(permissions, {"android.permission.READ_CONTACTS",
-                                       "android.permission.READ_CALENDAR"})
+                                       "android.permission.READ_CALENDAR", "android.permission.CAMERA"})
         gradle = (ROOT / "apps/search/app/build.gradle.kts").read_text(encoding="utf-8")
         self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", gradle).group(1)), 13)
         self.assertRegex(gradle, r'versionName = "[0-9]+\.[0-9]+\.[0-9]+-dev"')

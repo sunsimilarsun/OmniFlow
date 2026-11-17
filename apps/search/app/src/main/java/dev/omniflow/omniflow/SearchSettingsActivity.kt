@@ -1023,7 +1023,8 @@ class SearchSettingsActivity : Activity() {
     }
 
     private fun editRule(rule: NativeRouteStore.Rule) {
-        if (rule.actionType == "app_search") showAppSearchEditor(rule)
+        if (rule.actionType in setOf("intent", "shell")) SearchSettingsNavigation.advanced(this, rule.id)
+        else if (rule.actionType == "app_search") showAppSearchEditor(rule)
         else showEditor(rule, rule.actionType == "activity")
     }
 

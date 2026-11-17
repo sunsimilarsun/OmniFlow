@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <!-- Bounded launcher visibility; no QUERY_ALL_PACKAGES permission. -->
     <queries>
@@ -53,6 +57,20 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <activity android:name="dev.omniflow.omniflow.SearchAdvancedActionsActivity"
+            android:exported="false" android:theme="@style/Theme.OmniFlowSearch.SafePage"
+            android:taskAffinity="dev.omniflow.search.settings" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="dev.omniflow.omniflow.SearchQuickActionsActivity"
+            android:exported="false" android:theme="@style/Theme.OmniFlowSearch.SafePage"
+            android:taskAffinity="dev.omniflow.search.settings" android:windowSoftInputMode="adjustResize" />
+        <activity android:name="dev.omniflow.omniflow.SearchQrActivity"
+            android:exported="false" android:theme="@style/Theme.OmniFlowSearch.SafePage"
+            android:taskAffinity="dev.omniflow.search.qr" android:excludeFromRecents="true" />
+        <activity android:name="dev.omniflow.omniflow.SearchTextSelectionActivity"
+            android:exported="false" android:theme="@style/Theme.OmniFlowSearch.SafePage"
+            android:taskAffinity="dev.omniflow.search.text" android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- Independent management task, not a background service; Search itself stays hidden in Recents. -->
         <activity android:name="dev.omniflow.omniflow.SearchSettingsHubActivity"

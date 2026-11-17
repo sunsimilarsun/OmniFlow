@@ -46,7 +46,8 @@ class SearchU3DataSafetyTest(unittest.TestCase):
         self.assertIn('require(json.opt(key) is Boolean)', store)
         self.assertIn("upgradeLegacyRule(Rule(", store)
         self.assertIn('rule.actionType != "appSearch"', store)
-        self.assertIn('"schemaVersion", 2', store)
+        self.assertIn('"schemaVersion", if (rules.any { it.advancedAction }) 3 else 2', store)
+        self.assertIn('root.optInt("schemaVersion", -1) in 1..3', store)
 
     def test_commits_retry_to_disk_and_corruption_never_silently_disappears(self):
         store = self.source("NativeRouteStore.kt")
@@ -86,7 +87,7 @@ class SearchU3DataSafetyTest(unittest.TestCase):
         root = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         perms = {x.get(ANDROID+"name") for x in root.findall("uses-permission")}
         self.assertEqual(perms, {"android.permission.READ_CONTACTS",
-                                 "android.permission.READ_CALENDAR"})
+                                 "android.permission.READ_CALENDAR", "android.permission.CAMERA"})
 
     def test_glass_window_and_direct_dock_are_unchanged(self):
         root = ET.parse(MAIN / "AndroidManifest.xml").getroot()

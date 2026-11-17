@@ -807,8 +807,7 @@ object NativeLocalSearch {
     }
 
     internal fun isConfiguredShortcut(rule: NativeRouteStore.Rule): Boolean =
-        rule.actionType in setOf("activity", "deepLink") ||
-            rule.actionType == "app_search" && rule.entryType == "open_only"
+        SearchSourcePolicy.isConfiguredShortcut(rule.actionType, rule.entryType)
 
     internal fun configuredRoute(rules: List<NativeRouteStore.Rule>, selected: Item, query: String = ""): NativeRouteStore.Resolved {
         val rule = rules.firstOrNull { it.id == selected.routeRuleId && it.enabled && isConfiguredShortcut(it) }
@@ -923,9 +922,13 @@ object NativeLocalSearch {
             main.post {
                 if (!currentSession() || activity.isFinishing || activity.isDestroyed) {
                     completed(kotlin.Result.failure(IllegalStateException("搜索页面已关闭")))
-                } else completed(prepared.fold({ route -> runCatching {
-                    NativeRouteDispatch.executeInSession(activity, route, currentSession) { error("快捷入口不是浏览器规则") }
-                } }, { kotlin.Result.failure(it) }))
+                } else prepared.fold({ route ->
+                    if (route.rule.advancedAction) NativeRouteDispatch.executeAdvancedInSession(activity, route,
+                        currentSession) { result -> completed(result.map { Unit }) }
+                    else completed(runCatching {
+                        NativeRouteDispatch.executeInSession(activity, route, currentSession) { error("快捷入口不是浏览器规则") }
+                    })
+                }, { completed(kotlin.Result.failure(it)) })
             }
         }
         if (job == null) completed(kotlin.Result.failure(IllegalStateException("操作繁忙，请稍后重试")))

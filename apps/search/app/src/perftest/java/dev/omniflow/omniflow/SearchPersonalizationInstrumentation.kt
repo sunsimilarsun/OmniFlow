@@ -59,9 +59,19 @@ class SearchPersonalizationInstrumentation : Instrumentation() {
     private val ownOverrides = mutableSetOf<Map<String, String>>()
     private val createdAssets = mutableSetOf<String>()
     private val cases = JSONArray()
+    private var runnerArguments = Bundle()
 
-    override fun onCreate(arguments: Bundle?) { super.onCreate(arguments); start() }
+    override fun onCreate(arguments: Bundle?) {
+        super.onCreate(arguments); runnerArguments = arguments?.let(::Bundle) ?: Bundle(); start()
+    }
     override fun onStart() {
+        when (runnerArguments.getString("action") ?: "personalization") {
+            "actions-smoke" -> { SearchActionsSmoke(this, runnerArguments).run(); return }
+            "personalization" -> Unit
+            else -> { finish(Activity.RESULT_CANCELED, Bundle().apply {
+                putString("personalization_status", "unknown_action")
+            }); return }
+        }
         val report = JSONObject().put("schema_version", 1).put("package", targetContext.packageName)
             .put("sdk", Build.VERSION.SDK_INT).put("model", Build.MODEL).put("cases", cases)
             .put("boundary", "Only the isolated perftest package. Real editor text input/save, real Android stores/AtomicFile/PNG rendering; no SAF picker, external app launch, OS permission grant, system pin, daily-app access or performance timing.")

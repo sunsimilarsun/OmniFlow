@@ -68,19 +68,22 @@ class SearchUiSettingsSourceTest(unittest.TestCase):
         activities = {x.get(NS+"name").split(".")[-1]: x for x in root.findall("application/activity")}
         self.assertEqual(set(activities), {"SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity",
             "SearchAccessActivity", "SearchShortcutsActivity", "SearchProductActivity", "SearchPersonalActivity",
-            "SearchBackupActivity", "SearchSettingsHubActivity", "SearchIconSettingsActivity", "SearchAppearanceEditorActivity"})
+            "SearchBackupActivity", "SearchSettingsHubActivity", "SearchIconSettingsActivity", "SearchAppearanceEditorActivity",
+            "SearchQuickActionsActivity", "SearchAdvancedActionsActivity", "SearchQrActivity", "SearchTextSelectionActivity"})
         for name, item in activities.items():
             if name == "SearchMainActivity":
                 self.assertEqual(item.get(NS+"excludeFromRecents"), "true")
                 continue
             self.assertEqual(item.get(NS+"exported"), "false")
-            self.assertEqual(item.get(NS+"taskAffinity"), "dev.omniflow.search.settings")
-            self.assertEqual(item.get(NS+"excludeFromRecents"), "false")
+            tool_affinity = {"SearchQrActivity": "dev.omniflow.search.qr",
+                             "SearchTextSelectionActivity": "dev.omniflow.search.text"}
+            self.assertEqual(item.get(NS+"taskAffinity"), tool_affinity.get(name, "dev.omniflow.search.settings"))
+            self.assertEqual(item.get(NS+"excludeFromRecents", "false"), "true" if name in tool_affinity else "false")
             self.assertNotIn(item.get(NS+"launchMode"), ("singleTask", "singleInstance"))
     def test_no_new_permissions_or_services(self):
         root = ET.parse(APP / "AndroidManifest.xml").getroot()
         self.assertEqual({p.get(NS+"name") for p in root.findall("uses-permission")},
-            {"android.permission.READ_CONTACTS", "android.permission.READ_CALENDAR"})
+            {"android.permission.READ_CONTACTS", "android.permission.READ_CALENDAR", "android.permission.CAMERA"})
         self.assertEqual(len(root.findall("application/service")),3)
         self.assertFalse(root.findall("application/provider"))
     def test_search_closing_does_not_remove_settings_task(self):
@@ -186,8 +189,11 @@ class SearchUiSettingsSourceTest(unittest.TestCase):
         self.assertNotIn("getSharedPreferences(", hub)
     def test_no_build_lint_waiver(self):
         gradle = (ROOT/'apps/search/app/build.gradle.kts').read_text(encoding='utf-8')
-        for bad in ["abortOnError = false", 'disable +=', 'lintOptions', 'lintBaseline', 'implementation(']:
+        for bad in ["abortOnError = false", 'disable +=', 'lintOptions', 'lintBaseline']:
             self.assertNotIn(bad,gradle)
+        self.assertEqual([line.strip() for line in gradle.splitlines()
+            if re.match(r"^\s*(?:implementation|api|runtimeOnly)\s*\(", line)],
+            ['implementation("com.google.zxing:core:3.5.4")'])
         self.assertIn("minSdk = 24",gradle)
         self.assertIn("targetSdk = 36",gradle)
         self.assertGreaterEqual(int(re.search(r"versionCode\s*=\s*(\d+)", gradle).group(1)), 25)

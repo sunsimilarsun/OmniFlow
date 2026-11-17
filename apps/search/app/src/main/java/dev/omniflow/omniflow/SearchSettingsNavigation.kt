@@ -28,6 +28,11 @@ internal object SearchSettingsNavigation {
             .putExtra("focus_permission", permission).putExtra("request_permission", permission))
     }
     fun icons(context: Context) = launch(context, Intent(context, SearchIconSettingsActivity::class.java))
+    fun actions(context: Context) = launch(context, Intent(context, SearchQuickActionsActivity::class.java))
+    fun advanced(context: Context, ruleId: String? = null) = launch(context,
+        Intent(context, SearchAdvancedActionsActivity::class.java).apply { if (ruleId != null) putExtra("rule_id", ruleId) })
+    fun qr(context: Context) = launch(context, Intent(context, SearchQrActivity::class.java))
+    fun words(context: Context, text: CharSequence? = null) = launch(context, SearchTextSelectionActivity.intent(context, text))
     fun editAppearance(context: Context, targetKey: String, title: String,
                        packageName: String? = null, fallbackIcon: String? = null) =
         launch(context, SearchAppearanceEditorActivity.intent(context, targetKey, title, packageName, fallbackIcon))

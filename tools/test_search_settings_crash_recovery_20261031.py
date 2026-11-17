@@ -89,7 +89,7 @@ class SearchSourcesCrashRecoveryTest(unittest.TestCase):
         tree = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         permissions = {x.get(ANDROID + "name") for x in tree.findall("uses-permission")}
         self.assertEqual(permissions, {"android.permission.READ_CONTACTS",
-                                       "android.permission.READ_CALENDAR"})
+                                       "android.permission.READ_CALENDAR", "android.permission.CAMERA"})
 
     def test_version_is_upgradeable(self):
         gradle = (APP / "build.gradle.kts").read_text(encoding="utf-8")

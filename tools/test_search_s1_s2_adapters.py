@@ -52,7 +52,7 @@ class S1S2AppAdapterTest(unittest.TestCase):
         permissions = {x.get(ANDROID + "name")
                        for x in root.findall("uses-permission")}
         self.assertEqual(permissions, {"android.permission.READ_CONTACTS",
-                                       "android.permission.READ_CALENDAR"})
+                                       "android.permission.READ_CALENDAR", "android.permission.CAMERA"})
         self.assertNotIn("android.permission.QUERY_ALL_PACKAGES", permissions)
 
     def test_adapter_policy_remains_data_only_and_import_explicit(self):

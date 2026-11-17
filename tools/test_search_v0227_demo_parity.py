@@ -96,7 +96,7 @@ class SearchV0227DemoParityTest(unittest.TestCase):
                              "@style/Theme.OmniFlowSearch.SafePage")
         perms = {item.get(ANDROID + "name") for item in manifest.findall("uses-permission")}
         self.assertEqual(perms, {"android.permission.READ_CONTACTS",
-                                 "android.permission.READ_CALENDAR"})
+                                 "android.permission.READ_CALENDAR", "android.permission.CAMERA"})
         self.assertNotIn("setBlurBehindRadius(",
                          self.source("SearchGlassPageWindow.kt"))
 

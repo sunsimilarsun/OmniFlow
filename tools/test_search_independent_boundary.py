@@ -36,7 +36,7 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
         perms = {x.get(ns + "name") for x in root.findall("uses-permission")}
         self.assertEqual(perms, {
             "android.permission.READ_CONTACTS",
-            "android.permission.READ_CALENDAR"
+            "android.permission.READ_CALENDAR", "android.permission.CAMERA"
         })
         activities = application.findall("activity")
         names = {x.get(ns + "name") for x in activities}
@@ -51,7 +51,11 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
             "dev.omniflow.omniflow.SearchBackupActivity",
             "dev.omniflow.omniflow.SearchSettingsHubActivity",
             "dev.omniflow.omniflow.SearchIconSettingsActivity",
-            "dev.omniflow.omniflow.SearchAppearanceEditorActivity"
+            "dev.omniflow.omniflow.SearchAppearanceEditorActivity",
+            "dev.omniflow.omniflow.SearchQuickActionsActivity",
+            "dev.omniflow.omniflow.SearchAdvancedActionsActivity",
+            "dev.omniflow.omniflow.SearchQrActivity",
+            "dev.omniflow.omniflow.SearchTextSelectionActivity"
         })
         services = {item.get(ns + "name"): item for item in application.findall("service")}
         self.assertEqual(set(services), {
@@ -119,7 +123,8 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
         activity = (SRC / "SearchMainActivity.kt").read_text(encoding="utf-8")
         tests = (ROOT / "apps/search/app/src/test/java/dev/omniflow/omniflow"
                  / "SearchDeepLinkShortcutTest.kt").read_text(encoding="utf-8")
-        self.assertIn('actionType in setOf("activity", "deepLink")', native_search)
+        self.assertIn('rule == selected.configuredRule', native_search)
+        self.assertIn('route.rule.advancedAction', native_search)
         self.assertIn('actionType !in setOf("url", "activity", "deepLink")', policy)
         self.assertIn('r.actionType == "deepLink"', rule)
         self.assertIn('if (rule.browsableShortcut)', dispatch)

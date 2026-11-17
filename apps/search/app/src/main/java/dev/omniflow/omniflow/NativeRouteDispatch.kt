@@ -6,10 +6,91 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Search-owned explicit dispatch. Never inject text or silently change the chosen app.
  * Success means Android accepted a handoff, not that the target performed a search. */
 object NativeRouteDispatch {
+    /** Must be called on the UI thread. Shell cancellation polls the same UI-owned session guard. */
+    fun executeAdvancedInSession(activity: Activity, route: NativeRouteStore.Resolved,
+                                 currentSession: () -> Boolean,
+                                 completed: (Result<String>) -> Unit): Future<*>? {
+        check(Looper.myLooper() == Looper.getMainLooper()) { "高级动作需从界面提交" }
+        val prepared = runCatching {
+            NativeRouteStore.validateAll(listOf(route.rule))
+            require(route.rule.advancedAction && route.rule.enabled && currentSession() && !activity.isFinishing && !activity.isDestroyed) {
+                "入口已停用或页面已改变"
+            }
+        }
+        prepared.onFailure { completed(Result.failure(it)); return null }
+        if (route.rule.actionType == "intent") {
+            val main = Handler(Looper.getMainLooper())
+            val job = SearchAsyncWorker.submit {
+                val checked = runCatching {
+                val target = SearchAdvancedIntentPolicy.build(requireNotNull(route.rule.advancedIntent), route.query)
+                val info = target.component?.let { activity.packageManager.getActivityInfo(it, 0) }
+                    ?: activity.packageManager.resolveActivity(target, 0)?.activityInfo
+                require(info != null && info.packageName != activity.packageName && info.exported && info.enabled &&
+                    info.applicationInfo?.enabled != false &&
+                    (info.permission.isNullOrBlank() || activity.checkSelfPermission(info.permission) == PackageManager.PERMISSION_GRANTED)) {
+                    "Intent目标不存在、未公开或当前无权限；未改投其他入口"
+                }
+                require(route.rule.packageName == null || info.packageName == route.rule.packageName) { "Intent解析到了其他应用" }
+                    if (Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException("启动已取消")
+                    target
+                }
+                main.post {
+                    completed(checked.fold({ target -> runCatching {
+                        require(currentSession() && !activity.isFinishing && !activity.isDestroyed) { "页面已改变，未启动" }
+                        // Preserve requested flags; PM/Binder preflight happens off the main thread.
+                        activity.startActivity(target)
+                        "Android已接受Intent；不代表目标功能已完成"
+                    } }, { Result.failure(it) }))
+                }
+            }
+            if (job == null) completed(Result.failure(IllegalStateException("启动队列已满，请稍后重试")))
+            return job
+        }
+        val main = Handler(Looper.getMainLooper()); val done = AtomicBoolean()
+        var job: Future<*>? = null
+        val guard = object : Runnable {
+            override fun run() {
+                if (done.get()) return
+                if (!currentSession() || activity.isFinishing || activity.isDestroyed) {
+                    job?.cancel(true)
+                    if (done.compareAndSet(false, true)) completed(Result.failure(IllegalStateException("页面已改变，启动已取消")))
+                } else main.postDelayed(this, 80)
+            }
+        }
+        job = SearchShellExecutor.submit {
+            val outcome = runCatching {
+                // A queued launch must pass a fresh UI-owned guard before creating any process.
+                // Polling alone could otherwise race a paused page or a changed query.
+                val gate = FutureTask<Boolean> { !done.get() && currentSession() && !activity.isFinishing && !activity.isDestroyed }
+                main.post(gate)
+                try { require(gate.get(2, TimeUnit.SECONDS)) { "页面已改变，未启动" } }
+                finally { main.removeCallbacks(gate); gate.cancel(false) }
+                if (Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException("启动已取消")
+                SearchShellExecutor.run(requireNotNull(route.rule.shellLaunch)).requireAccepted()
+            }
+            main.post {
+                main.removeCallbacks(guard)
+                if (done.compareAndSet(false, true)) {
+                    if (!currentSession() || activity.isFinishing || activity.isDestroyed)
+                        completed(Result.failure(IllegalStateException("页面已改变，请核对目标状态")))
+                    else completed(outcome)
+                }
+            }
+        }
+        if (job == null) { done.set(true); completed(Result.failure(IllegalStateException("启动队列已满，请稍后重试"))) }
+        else main.post(guard)
+        return job
+    }
     /** A user-tapped URL suggestion always opens this URL, regardless of default search source. */
     fun openWebUrlInSession(activity: Activity, url: String, currentSession: () -> Boolean) {
         require(SearchTextUrls.wholeWebAddress(url) == url) { "网页链接无效" }
@@ -36,6 +117,7 @@ object NativeRouteDispatch {
         val rule=route.rule
         NativeRouteStore.validateAll(listOf(rule))
         require(rule.enabled) { "此搜索来源已停用" }
+        require(!rule.advancedAction) { "高级动作必须通过可取消的executeAdvancedInSession入口执行" }
         if (rule.actionType == "app_search") {
             executeAppSearch(activity, route, currentSession, requireDeclaredStandard)
             return

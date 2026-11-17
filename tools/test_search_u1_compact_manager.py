@@ -89,7 +89,7 @@ class SearchCompactSourceManagerTest(unittest.TestCase):
         root = ET.parse(MAIN / "AndroidManifest.xml").getroot()
         permissions = {x.get(ANDROID + "name") for x in root.findall("uses-permission")}
         self.assertEqual(permissions, {"android.permission.READ_CONTACTS",
-                                       "android.permission.READ_CALENDAR"})
+                                       "android.permission.READ_CALENDAR", "android.permission.CAMERA"})
 
 
 if __name__ == "__main__":

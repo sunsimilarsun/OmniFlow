@@ -410,10 +410,12 @@ class SearchProductActivity : Activity() {
         val content = vertical()
         content.addView(style.button("添加搜索与快捷入口", true) { sheet?.dismiss(); catalog() })
         content.addView(style.button("新建网页搜索来源") { sheet?.dismiss(); edit(null) })
-        content.addView(style.button("应用创建器 / 高级 Intent 配置") { sheet?.dismiss(); legacy() })
+        content.addView(style.button("高级 Intent / Shell / 导入") { sheet?.dismiss(); SearchSettingsNavigation.advanced(this) })
+        content.addView(style.button("应用创建器与其他入口") { sheet?.dismiss(); legacy() })
         modal("添加来源或入口", content)
     }
     private fun edit(rule: NativeRouteStore.Rule?) {
+        if (rule?.actionType in setOf("intent", "shell")) { SearchSettingsNavigation.advanced(this, rule?.id); return }
         val seed = rule ?: NativeRouteStore.Rule(UUID.randomUUID().toString(), "新搜索来源", "",
             "https://example.com/search?q={query}", "system", showInDock = false)
         editor = Editor(rule, seed, rule?.name.orEmpty(), rule?.alias.orEmpty(), rule?.urlTemplate.orEmpty())

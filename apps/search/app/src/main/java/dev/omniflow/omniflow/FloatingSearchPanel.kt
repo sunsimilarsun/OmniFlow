@@ -58,6 +58,14 @@ internal class FloatingSearchPanel(
     private val scopeTabs = SearchLineTabs(context, SearchResultScope.choices) { onScopeChanged(it) }
     private val dock = LinearLayout(context)
     private val sourceScroll = HorizontalScrollView(context)
+    private val quickScroll = HorizontalScrollView(context)
+    private val quickStrip = LinearLayout(context)
+    private val quickBinder = SearchButtonIconBinder(context)
+    private var quickRows = emptyList<SearchQuickActionStore.Entry>()
+    private var quickIcons = emptyMap<String, String>()
+    private var quickSelect: (SearchQuickActionStore.Entry) -> Unit = {}
+    private var quickEdit: () -> Unit = {}
+    private var quickDirty = false
     private val manage = LinearLayout(context)
     private val manageIcon = ImageView(context)
     private val manageLabel = TextView(context)
@@ -99,10 +107,18 @@ internal class FloatingSearchPanel(
         header.addView(scopeSurface, LinearLayout.LayoutParams(-1, dp(48)).apply {
             topMargin = dp(4); bottomMargin = dp(6)
         })
+        quickScroll.isHorizontalScrollBarEnabled = false
+        quickStrip.orientation = LinearLayout.HORIZONTAL
+        quickScroll.addView(quickStrip)
+        quickScroll.visibility = View.GONE
+        header.addView(quickScroll, LinearLayout.LayoutParams(-1, -2))
         input.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 clear.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
+                if (s.isNullOrEmpty()) { if (quickDirty) paintQuickActions() else bindQuickActionIcons() }
+                if (!s.isNullOrEmpty() && quickScroll.visibility == View.VISIBLE) quickBinder.cancel()
+                quickScroll.visibility = if (s.isNullOrEmpty() && quickRows.any { it.enabled }) View.VISIBLE else View.GONE
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -139,7 +155,43 @@ internal class FloatingSearchPanel(
     }
     fun setMenuAction(action: () -> Unit) { onMenu = action }
     fun setButtonIcons(value: Map<String, String>) { buttonIcons = value.toMap(); bindButtonIcons() }
-    fun cancelIconLoads() { iconBinder.cancel() }
+    fun cancelIconLoads() { iconBinder.cancel(); quickBinder.cancel() }
+    fun setQuickActions(rows: List<SearchQuickActionStore.Entry>, icons: Map<String, String>,
+                        select: (SearchQuickActionStore.Entry) -> Unit, edit: () -> Unit) {
+        quickRows = rows.toList(); quickIcons = icons.toMap(); quickSelect = select; quickEdit = edit
+        paintQuickActions()
+    }
+    private fun paintQuickActions() {
+        // A resumed search may already contain shared/typed text. Defer action Views and image
+        // decoding until the empty screen; action configuration never gates query scheduling.
+        if (!input.text.isNullOrEmpty()) { quickDirty = true; quickScroll.visibility = View.GONE; quickBinder.cancel(); return }
+        quickDirty = false
+        quickBinder.cancel(); quickStrip.removeAllViews()
+        quickRows.filter { it.enabled }.forEach { row ->
+            val item = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; minimumHeight = dp(48)
+                setPadding(dp(12), dp(4), dp(12), dp(4)); background = style.glass(12, false)
+                isClickable = true; isFocusable = true; contentDescription = row.name
+                setOnClickListener { quickSelect(row) }; setOnLongClickListener { quickEdit(); true }
+            }
+            val icon = ImageView(context)
+            item.addView(icon, LinearLayout.LayoutParams(dp(22), dp(22)))
+            item.addView(TextView(context).apply { text = row.name; textSize = style.sp(12f); setTextColor(style.ink)
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END; maxWidth = dp(150); setPadding(dp(6), 0, 0, 0) })
+            quickStrip.addView(item, LinearLayout.LayoutParams(-2, dp(48)).apply { rightMargin = dp(6); bottomMargin = dp(6) })
+        }
+        bindQuickActionIcons()
+        quickScroll.visibility = if (input.text.isNullOrEmpty() && quickRows.any { it.enabled }) View.VISIBLE else View.GONE
+    }
+    private fun bindQuickActionIcons() {
+        quickBinder.cancel()
+        quickRows.filter { it.enabled }.forEachIndexed { index, row ->
+            val view = quickStrip.getChildAt(index) as? LinearLayout ?: return@forEachIndexed
+            val image = view.getChildAt(0) as? ImageView ?: return@forEachIndexed
+            quickBinder.image(image, quickIcons[row.iconKey] ?: row.fallback, row.glyph, style.accent, 22,
+                targetPackage = (if (row.kind == "app") row.target else row.owner).ifBlank { null })
+        }
+    }
     private fun bindButtonIcons() {
         iconBinder.cancel()
         iconBinder.image(clear, buttonIcons["button:clear"], SearchButtonIconPolicy.defaultGlyph("button:clear"), style.sub, 24)
@@ -151,7 +203,7 @@ internal class FloatingSearchPanel(
             iconBinder.text(label, buttonIcons["category:$id"], null, style.accent, 18)
         }
     }
-    override fun onDetachedFromWindow() { iconBinder.cancel(); super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() { iconBinder.cancel(); quickBinder.cancel(); super.onDetachedFromWindow() }
     fun setSourceLongPressAction(action: () -> Unit) {
         current.setOnLongClickListener { action(); true }
     }
@@ -218,6 +270,7 @@ internal class FloatingSearchPanel(
         for (i in 0 until sources.childCount) sources.getChildAt(i).background = style.glass(12, backgroundBlur)
         hints.forEach { it.setTextColor(style.sub) }
         bindButtonIcons()
+        paintQuickActions()
     }
     /** Search surfaces only; permission management belongs to settings. */
     fun glassSurfaces(): List<View> {

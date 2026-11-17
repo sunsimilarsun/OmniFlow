@@ -32,7 +32,7 @@ class ProductUiSourceTest(unittest.TestCase):
         self.assertTrue(all(s.get(NS+'permission') in {'android.permission.BIND_VOICE_INTERACTION','android.permission.BIND_SPEECH_RECOGNITION'} for s in services))
     def test_minimal_runtime_permissions(self):
         permissions = {p.get(NS+'name') for p in ET.parse(APP/'AndroidManifest.xml').findall('uses-permission')}
-        self.assertEqual(permissions, {'android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR'})
+        self.assertEqual(permissions, {'android.permission.READ_CONTACTS', 'android.permission.READ_CALENDAR', 'android.permission.CAMERA'})
     def test_new_session_task_flags_preserved(self):
         main=next(a for a in ET.parse(APP/'AndroidManifest.xml').findall('./application/activity') if a.get(NS+'name').endswith('SearchMainActivity'))
         for key,value in {'launchMode':'singleTask','excludeFromRecents':'true','clearTaskOnLaunch':'true'}.items(): self.assertEqual(main.get(NS+key),value)

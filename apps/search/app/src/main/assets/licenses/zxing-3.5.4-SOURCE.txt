@@ -1,0 +1,7 @@
+ZXing Core 3.5.4 (com.google.zxing:core:3.5.4)
+Copyright ZXing authors. Licensed under Apache License 2.0.
+Source: https://github.com/zxing/zxing/tree/zxing-3.5.4/core
+Dependency: Maven Central, original core JAR; no decoder source copied or modified.
+Upstream LICENSE and NOTICE are included unchanged from tag zxing-3.5.4.
+The upstream combined notices also describe modules not used by this application;
+OmniFlow Search depends only on core, not the ZXing Android Barcode Scanner app.

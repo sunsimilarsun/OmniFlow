@@ -83,7 +83,8 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
             "SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity",
             "SearchProductActivity", "SearchAccessActivity", "SearchShortcutsActivity",
             "SearchPersonalActivity", "SearchBackupActivity", "SearchSettingsHubActivity",
-            "SearchIconSettingsActivity", "SearchAppearanceEditorActivity"})
+            "SearchIconSettingsActivity", "SearchAppearanceEditorActivity",
+            "SearchQuickActionsActivity", "SearchAdvancedActionsActivity", "SearchQrActivity", "SearchTextSelectionActivity"})
         for name in ("SearchSettingsActivity", "SearchCatalogActivity", "SearchProductActivity", "SearchAccessActivity", "SearchAppearanceEditorActivity"):
             self.assertEqual(pages["dev.omniflow.omniflow." + name].get(
                 ANDROID + "theme"), "@style/Theme.OmniFlowSearch.SafePage")
@@ -93,7 +94,7 @@ class SearchU2AtomicPagingTest(unittest.TestCase):
         self.assertIn("NativeLocalSearch.searchJoint(", main)
         perms = {x.get(ANDROID + "name") for x in root.findall("uses-permission")}
         self.assertEqual(perms, {"android.permission.READ_CONTACTS",
-                                 "android.permission.READ_CALENDAR"})
+                                 "android.permission.READ_CALENDAR", "android.permission.CAMERA"})
 
     def test_unit_tests_added_and_incremental_version(self):
         junit_dir = APP / "src/test/java/dev/omniflow/omniflow"

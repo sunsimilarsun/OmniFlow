@@ -27,7 +27,7 @@ class SearchAccessSourceTest(unittest.TestCase):
     def test_no_new_runtime_or_global_permissions(self):
         root = ET.parse(APP / "AndroidManifest.xml").getroot()
         self.assertEqual({x.get(NS + "name") for x in root.findall("uses-permission")},
-            {"android.permission.READ_CONTACTS", "android.permission.READ_CALENDAR"})
+            {"android.permission.READ_CONTACTS", "android.permission.READ_CALENDAR", "android.permission.CAMERA"})
         categories = {x.get(NS + "name") for x in root.findall(".//category")}
         self.assertNotIn("android.intent.category.HOME", categories)
 
