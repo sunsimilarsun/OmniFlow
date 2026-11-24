@@ -24,8 +24,8 @@ class SearchAccessSourceTest(unittest.TestCase):
                 metadata = item.find("meta-data")
                 self.assertEqual(metadata.get(NS + "resource"), "@xml/messaging_search_fill")
                 config = ET.parse(APP / "res/xml/messaging_search_fill.xml").getroot()
-                self.assertEqual(set(config.get(NS + "packageNames").split(",")), {"com.tencent.mobileqq", "com.tencent.mm"})
-                self.assertEqual(config.get(NS + "accessibilityEventTypes"), "typeWindowStateChanged")
+                self.assertEqual(config.get(NS + "packageNames"), "dev.omniflow.search")
+                self.assertIsNone(config.get(NS + "accessibilityEventTypes"))
                 self.assertEqual(config.get(NS + "accessibilityFlags"), "flagReportViewIds")
                 continue
             expected = ("android.permission.BIND_SPEECH_RECOGNITION"

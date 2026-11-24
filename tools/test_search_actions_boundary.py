@@ -28,7 +28,7 @@ class SearchActionsBoundaryTest(unittest.TestCase):
     def test_new_tool_pages_are_private_and_use_safe_theme(self):
         root = ET.parse(APP / "src/main/AndroidManifest.xml").getroot()
         activities = {node.get(NS + "name").split(".")[-1]: node for node in root.findall("./application/activity")}
-        for name in ("SearchQrActivity", "SearchTextSelectionActivity", "SearchAdvancedActionsActivity", "SearchQuickActionsActivity"):
+        for name in ("SearchQrActivity", "SearchTextSelectionActivity", "SearchAdvancedActionsActivity", "SearchQuickActionsActivity", "SearchPageSetupActivity"):
             page = activities[name]
             self.assertEqual(page.get(NS + "exported"), "false")
             self.assertEqual(page.get(NS + "theme"), "@style/Theme.OmniFlowSearch.SafePage")

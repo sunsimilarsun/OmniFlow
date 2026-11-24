@@ -225,7 +225,7 @@ internal object SearchEntryCatalog {
     fun installedLaunchers(context: Context): List<Entry> = visibleLaunchers(context).take(120)
 
     @Suppress("DEPRECATION")
-    private fun visibleLaunchers(context: Context): List<Entry> {
+    internal fun visibleLaunchers(context: Context): List<Entry> {
         val pm = context.packageManager
         val request = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         return pm.queryIntentActivities(request, 0).asSequence().mapNotNull {

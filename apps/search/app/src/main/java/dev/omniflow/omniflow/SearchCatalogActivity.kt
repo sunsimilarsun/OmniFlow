@@ -435,6 +435,9 @@ class SearchCatalogActivity : Activity() {
             showTechnical = !showTechnical; render()
         })
         if (showTechnical) itemsView.addView(label(note, 12f, palette.secondary))
+        if (group == SearchCompactPolicy.SEARCH) itemsView.addView(textAction("为应用配置搜索填词  ›") {
+            startActivity(SearchPageSetupActivity.intent(this))
+        })
         // Keep alternate discovery reachable on short screens, inside the scrollable body.
         if (compact && group == SearchCompactPolicy.SHORTCUTS) itemsView.addView(textAction("系统快捷方式 / 应用创建器  ›") { shortcuts.performClick() })
         val keyword = query.text.toString()

@@ -21,6 +21,7 @@ class SearchVisualConsistencyTest(unittest.TestCase):
         activities = tree.findall("./application/activity")
         self.assertEqual({x.get(ANDROID + "name").rsplit(".", 1)[-1] for x in activities}, {
             "SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity",
+            "SearchPageSetupActivity",
             "SearchProductActivity", "SearchAccessActivity", "SearchShortcutsActivity",
             "SearchPersonalActivity", "SearchBackupActivity", "SearchSettingsHubActivity",
             "SearchIconSettingsActivity", "SearchAppearanceEditorActivity",

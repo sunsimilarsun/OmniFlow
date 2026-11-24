@@ -44,6 +44,7 @@ class IndependentSearchBoundaryTest(unittest.TestCase):
             "dev.omniflow.omniflow.SearchMainActivity",
             "dev.omniflow.omniflow.SearchSettingsActivity",
             "dev.omniflow.omniflow.SearchCatalogActivity",
+            "dev.omniflow.omniflow.SearchPageSetupActivity",
             "dev.omniflow.omniflow.SearchAccessActivity",
             "dev.omniflow.omniflow.SearchShortcutsActivity",
             "dev.omniflow.omniflow.SearchProductActivity",

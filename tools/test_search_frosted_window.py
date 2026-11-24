@@ -30,6 +30,7 @@ class FrostedSearchWindowTest(unittest.TestCase):
         }
         self.assertEqual({name.rsplit(".", 1)[-1] for name in activities}, {
             "SearchMainActivity", "SearchSettingsActivity", "SearchCatalogActivity",
+            "SearchPageSetupActivity",
             "SearchProductActivity", "SearchAccessActivity", "SearchShortcutsActivity",
             "SearchPersonalActivity", "SearchBackupActivity", "SearchSettingsHubActivity",
             "SearchIconSettingsActivity", "SearchAppearanceEditorActivity",

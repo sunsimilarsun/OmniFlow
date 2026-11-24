@@ -32,14 +32,15 @@ object NativeRouteStore {
         val queryKey: String = "query",
         val showInDock: Boolean = true,
         val advancedIntent: SearchAdvancedIntentSpec? = null,
-        val shellLaunch: SearchShellLaunchSpec? = null
+        val shellLaunch: SearchShellLaunchSpec? = null,
+        val searchPageFill: SearchPageFillSpec? = null
     ) {
         val acceptsQuery: Boolean get() = SearchSourcePolicy.acceptsQuery(actionType, entryType)
         val manualSearchPage: Boolean get() = SearchSourcePolicy.isManualSearchPage(actionType, entryType)
-        internal val fillTarget: MessagingSearchTarget? get() =
-            if (manualSearchPage) MessagingSearchTarget.forPage(packageName, targetClass) else null
+        internal val fillTarget: MessagingSearchTarget? get() = MessagingSearchTarget.forRule(this)
+        val usesSearchPageFill: Boolean get() = fillTarget != null
         internal val searchPageLabel: String get() =
-            if (fillTarget != null) "应用内搜索 · 可自动填词" else "应用内搜索 · 手动输入"
+            if (usesSearchPageFill) "应用内搜索 · 可自动填词" else "应用内搜索 · 手动输入"
         val canShowInDock: Boolean get() = SearchSourcePolicy.canShowInDock(actionType, entryType)
         val needsShortcutInput: Boolean get() = actionType == "deepLink" && "{query}" in urlTemplate ||
             actionType == "intent" && advancedIntent?.let(SearchAdvancedIntentPolicy::needsQuery) == true
@@ -91,14 +92,14 @@ object NativeRouteStore {
         val root = JSONObject(raw)
         val schemaVersion = root.opt("schemaVersion")
         require(root.keys().asSequence().toSet() == setOf("schemaVersion", "rules") &&
-            schemaVersion is Int && schemaVersion in 1..4) { "规则文件格式或版本无效" }
+            schemaVersion is Int && schemaVersion in 1..5) { "规则文件格式或版本无效" }
         val rows = root.getJSONArray("rules")
         require(rows.length() in 1..SearchRuleLimits.COUNT) { "规则数量必须为 1–${SearchRuleLimits.COUNT}" }
         val rules = (0 until rows.length()).map { n ->
             val json = rows.getJSONObject(n)
             val allowed = setOf("id", "name", "alias", "urlTemplate", "mode",
                 "actionType", "packageName", "targetClass", "enabled", "iconKey",
-                "entryType", "intentAction", "queryKey", "showInDock", "advancedIntent", "shellLaunch")
+                "entryType", "intentAction", "queryKey", "showInDock", "advancedIntent", "shellLaunch", "searchPageFill")
             require(json.keys().asSequence().all { it in allowed }) { "含有未知规则字段" }
             // Reject incorrect types rather than letting optBoolean/optString
             // silently turn corrupt exported data into different user choices.
@@ -142,6 +143,12 @@ object NativeRouteStore {
                 shellLaunch = if (!json.has("shellLaunch") || json.isNull("shellLaunch")) null else {
                     require(schemaVersion >= 3) { "Shell 入口需要规则格式 v3 或更高版本" }
                     SearchShellLaunchPolicy.decode(json.getJSONObject("shellLaunch"))
+                },
+                searchPageFill = if (!json.has("searchPageFill")) null else {
+                    require(schemaVersion >= 5 && json.opt("searchPageFill") is JSONObject) {
+                        "自动填词需要规则格式 v5 的配置对象"
+                    }
+                    SearchPageFillSpec.decode(json.getJSONObject("searchPageFill"))
                 }
             ))
         }
@@ -241,9 +248,11 @@ object NativeRouteStore {
                 .put("queryKey", r.queryKey).put("showInDock", r.showInDock).apply {
                     r.advancedIntent?.let { put("advancedIntent", SearchAdvancedIntentPolicy.encode(it)) }
                     r.shellLaunch?.let { put("shellLaunch", SearchShellLaunchPolicy.encode(it)) }
+                    r.searchPageFill?.let { put("searchPageFill", it.encode()) }
                 })
         }
         val schemaVersion = when {
+            rules.any { it.searchPageFill != null } -> 5
             rules.any { it.manualSearchPage } -> 4
             rules.any { it.advancedAction } -> 3
             else -> 2
@@ -338,6 +347,11 @@ object NativeRouteStore {
         val ids = HashSet<String>()
         val aliases = HashSet<String>()
         for (r in rules) {
+            r.searchPageFill?.let {
+                require(r.manualSearchPage) { "只有应用内搜索页可以配置自动填词" }
+                require(SearchPageFillSpec.validActivityClass(r.targetClass.orEmpty())) { "搜索页 Activity 类名无效" }
+                it.validate(requireNotNull(r.packageName) { "自动填词缺少目标包名" })
+            }
             if (r.advancedAction) {
                 RouterOpenRule.validateIdentity(r.id, r.name, r.alias, r.iconKey)
                 require(r.urlTemplate.isEmpty() && r.entryType.isEmpty() && r.intentAction.isEmpty() && r.queryKey == "query") {
@@ -447,7 +461,7 @@ object NativeRouteStore {
             return Resolved(rule, url, query)
         }
         if (rule.actionType == "app_search") {
-            if (rule.manualSearchPage) return Resolved(rule, "", if (rule.fillTarget != null) query else "")
+            if (rule.manualSearchPage) return Resolved(rule, "", if (rule.usesSearchPageFill) query else "")
             if (rule.entryType == "open_only") return Resolved(rule, "")
             require(query.isNotBlank()) { "请输入应用内部搜索关键词" }
             val url = if (rule.entryType in setOf("public_deeplink", "public_web"))

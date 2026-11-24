@@ -39,7 +39,8 @@ class SearchUnifiedIntegrationTest(unittest.TestCase):
         self.assertIn('fun update(context: Context', store)
         self.assertIn('rules.any { it.manualSearchPage } -> 4', store)
         self.assertIn('rules.any { it.advancedAction } -> 3', store)
-        self.assertIn('schemaVersion in 1..4', store)
+        self.assertIn('schemaVersion in 1..5', store)
+        self.assertIn('rules.any { it.searchPageFill != null } -> 5', store)
         self.assertIn("upgradeLegacyRule", store)
         self.assertIn('showInDock = false', catalog)
 

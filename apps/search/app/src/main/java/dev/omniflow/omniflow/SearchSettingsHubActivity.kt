@@ -82,6 +82,7 @@ class SearchSettingsHubActivity : Activity() {
             startActivity(Intent(this, SearchCatalogActivity::class.java).putExtra("catalog_group", "shortcuts"))
         }
         action("来源与快捷入口", p) { SearchSettingsNavigation.product(this, "sources") }
+        action("配置应用搜索填词", p) { startActivity(SearchPageSetupActivity.intent(this)) }
         action("高级 Intent、Shell 与配置导入", p) { SearchSettingsNavigation.advanced(this) }
         action("自定义快捷动作区", p) { SearchSettingsNavigation.actions(this) }
         action("扫一扫", p) { SearchSettingsNavigation.qr(this) }

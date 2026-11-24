@@ -220,6 +220,56 @@ class SearchWebCardsAndShortcutGridFlowTest {
         }
     }
 
+    @Test fun customSearchPagesRetainTheirFieldAfterBackupAndFillFromTheDock() {
+        // Component names from the migrated rules. The field ID is a synthetic device selection.
+        val pages = listOf(
+            NativeRouteStore.Rule("coolapk-page", "酷安", "", "", "specifiedApp", "app_search",
+                "com.coolapk.market", "com.coolapk.market.view.search.SuperSearchActivity", entryType = "search_page"),
+            NativeRouteStore.Rule("wandoujia-page", "豌豆荚", "", "", "specifiedApp", "app_search",
+                "com.wandoujia.phoenix2", "com.pp.assistant.activity.PPSearchActivity", entryType = "search_page")
+        )
+        val configured = pages.map { it.copy(searchPageFill = SearchPageFillSpec(editorId = "keyword"), showInDock = true) }
+        background {
+            NativeRouteStore.save(app, configured + source)
+            val backup = SearchBackupStore.decode(SearchBackupStore.export(app, setOf("rules")))
+            NativeRouteStore.save(app, pages + source)
+            assertTrue(NativeRouteStore.loadAll(app).none { it.usesSearchPageFill })
+            SearchBackupStore.apply(app, SearchBackupStore.preview(app, backup, "rules", SearchImportPolicy.Mode.REPLACE_CONFLICTS))
+            assertEquals(configured + source, NativeRouteStore.loadAll(app))
+        }
+        val service = Robolectric.buildService(MessagingSearchAccessibilityService::class.java).create()
+        try {
+            MessagingTestWindow.connect(service.get())
+            main { controller, panel ->
+                val query = "周末天气 ☀"
+                panel.input.setText(query)
+                for (rule in configured) {
+                    val target = requireNotNull(rule.fillTarget)
+                    fun tile() = views(panel.sources).firstOrNull { it.contentDescription == "立即使用 ${rule.name} 搜索" }
+                    await("restored custom search source ${rule.name}") { tile()?.isShown == true }
+                    val writes = mutableListOf<String>()
+                    val field = MessagingTestWindow.control(target, 42, true).apply {
+                        viewIdResourceName = "${rule.packageName}:id/keyword"
+                    }
+                    shadowOf(field).setOnPerformActionListener { action, args ->
+                        assertEquals(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, action)
+                        writes += args.getCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE).toString()
+                        true
+                    }
+                    MessagingWindowShadow.root = null
+                    assertTrue(requireNotNull(tile()).performClick())
+                    assertEquals(ComponentName(target.pkg, target.page), launch(controller.get()).component)
+                    MessagingWindowShadow.root = field
+                    repeat(2) { MessagingTestWindow.event(service.get(), target, 42) }
+                    assertEquals(listOf(query), writes)
+                }
+            }
+        } finally {
+            MessagingWindowShadow.root = null
+            service.destroy()
+        }
+    }
+
     @Test fun paragraphLinksOpenExactAddressesEvenWhenDefaultSourceIsAppSearch() = main { controller, panel ->
         val urls = listOf("https://example.org/a?x=a+b&keep=%2F#part", "http://example.net/b?q=two%20words")
         val raw = "阅读 ${urls[0]} ，还有 ${urls[1]} 。"

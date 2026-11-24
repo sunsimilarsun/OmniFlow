@@ -1,6 +1,7 @@
 package dev.omniflow.omniflow
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
@@ -26,7 +27,15 @@ import org.robolectric.util.ReflectionHelpers
 
 @Implements(AccessibilityService::class)
 class MessagingWindowShadow : ShadowAccessibilityService() {
-    companion object { var root: AccessibilityNodeInfo? = null }
+    companion object {
+        var root: AccessibilityNodeInfo? = null
+        var subscribed: List<String> = emptyList()
+        var events: Int = 0
+    }
+    @Implementation fun setServiceInfo(info: AccessibilityServiceInfo) {
+        subscribed = info.packageNames.toList()
+        events = info.eventTypes
+    }
     @Suppress("DEPRECATION")
     @Implementation fun getRootInActiveWindow(): AccessibilityNodeInfo? = root?.let { AccessibilityNodeInfo.obtain(it) }
 }
@@ -86,7 +95,7 @@ class MessagingSearchFillTest {
     }
 
     @Test fun restoredRulesCarryTheKeywordOnlyForTheTwoKnownPackageAndPagePairs() {
-        for (target in MessagingSearchTarget.entries) {
+        for (target in listOf(qq, wx)) {
             val rule = NativeRouteStore.Rule("search", target.label, "", "", "specifiedApp",
                 "app_search", target.pkg, target.page, entryType = "search_page")
             val restored = NativeRouteStore.decode(NativeRouteStore.encode(listOf(rule))).single()
@@ -154,6 +163,115 @@ class MessagingSearchFillTest {
         request.windowChanged(qq.pkg, qq.page, id)
         request.inspect(input, own)
         assertEquals(listOf(AccessibilityNodeInfo.ACTION_CLICK, AccessibilityNodeInfo.ACTION_SET_TEXT), actions)
+    }
+
+    @Test fun genericSearchRequiresUniqueSearchSemanticsAndSkipsChatAndPasswordEditors() {
+        val target = MessagingSearchTarget("org.example.notes", "org.example.notes.Main", "笔记", "", SearchPageFillSpec())
+        val request = MessagingSearchFill(target, query, 0)
+        request.windowChanged(target.pkg, target.page, id)
+        fun field() = MessagingTestWindow.control(target, id, true).apply {
+            shadowOf(this).setOnPerformActionListener { _, _ -> true }
+        }
+        fun page(vararg controls: AccessibilityNodeInfo) = MessagingTestWindow.control(target, id).also {
+            controls.forEach(shadowOf(it)::addChild)
+        }
+        val anonymous = field()
+        val chat = field().apply { hintText = "输入消息"; viewIdResourceName = target.pkg + ":id/search_box" }
+        val password = field().apply { hintText = "搜索"; inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        val foreignId = field().apply { viewIdResourceName = "org.example.other:id/search_box" }
+        val decoy = field().apply { viewIdResourceName = target.pkg + ":id/research_notes" }
+        assertEquals(MessagingSearchFill.Result.WAIT, request.inspect(page(anonymous, chat, password, foreignId, decoy), own))
+        val search = field().apply { hintText = "搜索笔记" }
+        val other = field().apply { viewIdResourceName = target.pkg + ":id/search_box" }
+        assertEquals(MessagingSearchFill.Result.WAIT, request.inspect(page(other, search), own))
+        assertEquals(MessagingSearchFill.Result.FILLED, request.inspect(page(chat, search, anonymous), own))
+        assertTrue(shadowOf(chat).performedActions.isEmpty())
+        assertTrue(shadowOf(anonymous).performedActions.isEmpty())
+    }
+
+    @Test fun singleActivityClicksOnlySavedButtonThenRequiresMatchingMarkerAndBothEditorSelectors() {
+        val target = MessagingSearchTarget("org.example.notes", "ui.MainPage", "笔记", "ui.MainPage",
+            SearchPageFillSpec(editorId = "editor", editorHint = "请输入", marker = "搜索历史",
+                homeClass = "ui.MainPage", buttonId = "open", buttonLabel = "查找"))
+        val request = MessagingSearchFill(target, query, 0)
+        request.windowChanged(target.pkg, target.page, id)
+        val actions = mutableListOf<Int>()
+        fun control(editable: Boolean = false) = MessagingTestWindow.control(target, id, editable).apply {
+            shadowOf(this).setOnPerformActionListener { action, _ -> actions += action; true }
+        }
+        fun page(vararg controls: AccessibilityNodeInfo) = control().also { controls.forEach(shadowOf(it)::addChild) }
+        val matching = control(true).apply { viewIdResourceName = target.pkg + ":id/editor"; hintText = "请输入" }
+        val otherHint = control(true).apply { viewIdResourceName = target.pkg + ":id/editor"; hintText = "标题" }
+        val button = control().apply { isClickable = true; contentDescription = "查找"; viewIdResourceName = target.pkg + ":id/open" }
+        val wrongButton = control().apply { isClickable = true; contentDescription = "查找"; viewIdResourceName = target.pkg + ":id/close" }
+        val marker = control().apply { text = "搜索历史" }
+        assertEquals(MessagingSearchFill.Result.WAIT, request.inspect(page(matching, wrongButton), own))
+        assertTrue(actions.isEmpty())
+        repeat(2) { assertEquals(MessagingSearchFill.Result.WAIT, request.inspect(page(matching, button), own)) }
+        assertEquals(listOf(AccessibilityNodeInfo.ACTION_CLICK), actions)
+        assertEquals(MessagingSearchFill.Result.WAIT, request.inspect(page(marker, otherHint), own))
+        assertEquals(MessagingSearchFill.Result.FILLED, request.inspect(page(marker, matching), own))
+        assertEquals(listOf(AccessibilityNodeInfo.ACTION_CLICK, AccessibilityNodeInfo.ACTION_SET_TEXT), actions)
+    }
+
+    @Test fun sharedActivityWithUnmarkedGenericIdWaitsUntilHomeButtonIsGone() {
+        val target = MessagingSearchTarget("org.example.notes", "ui.Main", "笔记", "ui.Main",
+            SearchPageFillSpec(editorId = "input", homeClass = "ui.Main", buttonId = "open_search"))
+        val request = MessagingSearchFill(target, query, 0)
+        request.windowChanged(target.pkg, target.page, id)
+        val field = MessagingTestWindow.control(target, id, true).apply {
+            viewIdResourceName = target.pkg + ":id/input"
+            shadowOf(this).setOnPerformActionListener { _, _ -> true }
+        }
+        val button = MessagingTestWindow.control(target, id).apply {
+            viewIdResourceName = target.pkg + ":id/open_search"
+            isClickable = true
+            shadowOf(this).setOnPerformActionListener { _, _ -> true }
+        }
+        val home = MessagingTestWindow.control(target, id).apply {
+            shadowOf(this).addChild(field)
+            shadowOf(this).addChild(button)
+        }
+        assertEquals(MessagingSearchFill.Result.WAIT, request.inspect(field, own))
+        repeat(2) { assertEquals(MessagingSearchFill.Result.WAIT, request.inspect(home, own)) }
+        assertTrue(shadowOf(field).performedActions.isEmpty())
+        assertEquals(listOf(AccessibilityNodeInfo.ACTION_CLICK), shadowOf(button).performedActions)
+        assertEquals(MessagingSearchFill.Result.FILLED, request.inspect(field, own))
+    }
+
+    @Test fun captureHasOnePackageAndStopsAtReplacementTimeoutAndInterruption() {
+        val service = Robolectric.buildService(MessagingSearchAccessibilityService::class.java).create()
+        try {
+            MessagingTestWindow.connect(service.get())
+            val seen = mutableListOf<String>()
+            var ended = 0
+            fun start(target: MessagingSearchTarget) {
+                assertTrue(MessagingSearchAccessibilityService.startRecording(target.pkg,
+                    { event, _ -> seen += event.packageName.toString() }, { ended++ }))
+                assertEquals(listOf(target.pkg), MessagingWindowShadow.subscribed)
+                assertTrue(MessagingWindowShadow.events and AccessibilityEvent.TYPE_VIEW_CLICKED != 0)
+            }
+            assertEquals(0, MessagingWindowShadow.events)
+            start(qq)
+            MessagingTestWindow.event(service.get(), wx, id)
+            MessagingTestWindow.event(service.get(), qq, id)
+            start(wx)
+            assertEquals(1, ended)
+            MessagingTestWindow.event(service.get(), qq, id)
+            MessagingTestWindow.event(service.get(), wx, id)
+            shadowOf(Looper.getMainLooper()).idleFor(61, TimeUnit.SECONDS)
+            assertEquals(2, ended)
+            assertEquals(0, MessagingWindowShadow.events)
+            MessagingTestWindow.event(service.get(), wx, id)
+            assertEquals(listOf(qq.pkg, wx.pkg), seen)
+            start(qq)
+            service.get().onInterrupt()
+            assertEquals(3, ended)
+            assertEquals(0, MessagingWindowShadow.events)
+        } finally {
+            service.destroy()
+        }
     }
 
     @Test fun serviceDiscardsExpiredReplacedAndInterruptedRequests() {

@@ -1,6 +1,7 @@
 package dev.omniflow.omniflow
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
@@ -9,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
 
 class MessagingSearchAccessibilityService : AccessibilityService() {
@@ -16,7 +18,30 @@ class MessagingSearchAccessibilityService : AccessibilityService() {
         private const val TIMEOUT_MS = 10_000L
         private var connected: MessagingSearchAccessibilityService? = null
         internal val isConnected get() = connected != null
-        internal fun cancelPending() { connected?.cancel() }
+        internal fun cancelPending() { connected?.let { if (it.pending != null) it.cancel() } }
+
+        internal fun startRecording(pkg: String, onEvent: (AccessibilityEvent, AccessibilityNodeInfo?) -> Unit,
+                                    onEnd: () -> Unit): Boolean {
+            check(Looper.myLooper() == Looper.getMainLooper())
+            val service = connected ?: return false
+            if (!SourceIconSpec.validPackage(pkg) || pkg == service.packageName || service.locked()) return false
+            service.cancel()
+            service.recording = Recording(pkg, SystemClock.uptimeMillis(), onEvent, onEnd)
+            service.expiresAt = SystemClock.elapsedRealtime() + 60_000L
+            service.setEventScope(pkg, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_VIEW_CLICKED or
+                AccessibilityEvent.TYPE_VIEW_FOCUSED)
+            service.handler.postDelayed(service.expireRecording, 60_000L)
+            return true
+        }
+
+        internal fun stopRecording() { connected?.let { if (it.recording != null) it.cancel() } }
+
+        private fun openConfiguredHome(activity: Activity, target: MessagingSearchTarget): Boolean = try {
+            activity.startActivity(Intent(Intent.ACTION_MAIN).setClassName(target.pkg, target.home)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (_: SecurityException) { false }
+          catch (_: ActivityNotFoundException) { false }
 
         internal fun open(activity: Activity, target: MessagingSearchTarget, query: String) {
             check(Looper.myLooper() == Looper.getMainLooper())
@@ -33,9 +58,12 @@ class MessagingSearchAccessibilityService : AccessibilityService() {
                     activity.startActivity(direct)
                 } catch (error: RuntimeException) {
                     if (error !is SecurityException && error !is ActivityNotFoundException) throw error
-                    val home = activity.packageManager.getLaunchIntentForPackage(target.pkg)
-                    if (home?.component?.packageName != target.pkg) throw error
-                    activity.startActivity(home)
+                    val configuredHome = target.selectors?.homeClass?.isNotEmpty() == true && target.home != target.page
+                    if (!configuredHome || !openConfiguredHome(activity, target)) {
+                        val home = activity.packageManager.getLaunchIntentForPackage(target.pkg)
+                        if (home?.component?.packageName != target.pkg) throw error
+                        activity.startActivity(home)
+                    }
                     viaHome = true
                 }
                 val message = when {
@@ -52,6 +80,11 @@ class MessagingSearchAccessibilityService : AccessibilityService() {
         }
     }
 
+    private data class Recording(val pkg: String, val startedAt: Long,
+                                 val onEvent: (AccessibilityEvent, AccessibilityNodeInfo?) -> Unit, val onEnd: () -> Unit)
+
+    private var recording: Recording? = null
+    private val expireRecording = Runnable { cancel() }
     private val handler = Handler(Looper.getMainLooper())
     private var pending: MessagingSearchFill? = null
     private var expiresAt = 0L
@@ -61,22 +94,59 @@ class MessagingSearchAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         connected?.cancel()
         connected = this
+        setEventScope(null, 0)
+    }
+
+    private fun locked() = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+
+    private fun setEventScope(pkg: String?, types: Int) {
+        val info = serviceInfo ?: AccessibilityServiceInfo()
+        info.packageNames = arrayOf(pkg ?: packageName)
+        info.eventTypes = types
+        serviceInfo = info
     }
 
     private fun begin(request: MessagingSearchFill) {
         pending = request
+        setEventScope(request.target.pkg, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
         expiresAt = SystemClock.elapsedRealtime() + TIMEOUT_MS
         handler.postDelayed(poll, 120L)
     }
 
     private fun cancel() {
         handler.removeCallbacks(poll)
+        handler.removeCallbacks(expireRecording)
         pending = null
+        val previous = recording
+        recording = null
+        setEventScope(null, 0)
+        previous?.onEnd?.invoke()
     }
 
+    @Suppress("DEPRECATION")
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+        recording?.let { session ->
+            if (event.packageName?.toString() != session.pkg || event.eventTime < session.startedAt) return
+            if (locked() || SystemClock.elapsedRealtime() >= expiresAt) { cancel(); return }
+            var root: AccessibilityNodeInfo? = null
+            try {
+                when (event.eventType) {
+                    AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> session.onEvent(event, null)
+                    AccessibilityEvent.TYPE_VIEW_CLICKED, AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
+                        root = rootInActiveWindow
+                        session.onEvent(event, root?.takeIf { it.packageName?.toString() == session.pkg && it.windowId == event.windowId })
+                    }
+                }
+            } catch (_: IllegalStateException) {
+                // The app replaced the selected node during the tap.
+            } catch (_: SecurityException) {
+                cancel()
+            } finally { root?.recycle() }
+            return
+        }
         val request = pending ?: return
-        if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             event.eventTime < request.startedAt) return
         val pkg = event.packageName?.toString() ?: return
         val cls = event.className?.toString() ?: return
@@ -91,7 +161,7 @@ class MessagingSearchAccessibilityService : AccessibilityService() {
     @Suppress("DEPRECATION")
     private fun inspectWindow() {
         val request = pending ?: return
-        if (getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) { cancel(); return }
+        if (locked()) { cancel(); return }
         if (SystemClock.elapsedRealtime() >= expiresAt) {
             cancel()
             Toast.makeText(this, "未找到可填写的${request.target.label}搜索框，请在应用内输入", Toast.LENGTH_SHORT).show()
